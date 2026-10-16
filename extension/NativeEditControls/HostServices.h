@@ -40,6 +40,9 @@ struct HostServices
 
     // Open a file in an editor at a line - fire and forget (see HostLocationOpener.h).
     HostOpenLocationCallback openLocation;
+
+    // openLocation, and the lines it names are highlighted when they land in our own editor.
+    HostOpenRangeCallback openRange;
 };
 
 namespace CodeToolsVsix

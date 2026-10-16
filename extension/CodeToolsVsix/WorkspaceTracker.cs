@@ -27,25 +27,24 @@ namespace CodeToolsVsix
 
         public static async Task<WorkspaceTracker> CreateAsync(AsyncPackage package)
         {
-            await package.JoinableTaskFactory.SwitchToMainThreadAsync();
-
+            // Services and the MEF lookup (which can compose half of VS) come from this background thread; only the
+            // subscriptions need the UI thread. The first read of what is open is the caller's: Push(), when idle.
             var tracker = new WorkspaceTracker
             {
                 _solution = await package.GetServiceAsync(typeof(SVsSolution)) as IVsSolution,
                 _dte = await package.GetServiceAsync(typeof(SDTE)) as DTE,
             };
-            tracker._solution?.AdviseSolutionEvents(tracker, out tracker._cookie);
-
             if (await package.GetServiceAsync(typeof(SComponentModel)) is IComponentModel components)
             {
                 tracker._folders = components.GetService<IVsFolderWorkspaceService>();
-                if (tracker._folders != null)
-                {
-                    tracker._folders.OnActiveWorkspaceChanged += tracker.OnActiveWorkspaceChanged;
-                }
             }
 
-            tracker.Push();
+            await package.JoinableTaskFactory.SwitchToMainThreadAsync();
+            tracker._solution?.AdviseSolutionEvents(tracker, out tracker._cookie);
+            if (tracker._folders != null)
+            {
+                tracker._folders.OnActiveWorkspaceChanged += tracker.OnActiveWorkspaceChanged;
+            }
             return tracker;
         }
 
@@ -59,7 +58,7 @@ namespace CodeToolsVsix
         }
 
         /// <summary>Reads what is open now and tells native (and listeners) if it changed.</summary>
-        private void Push()
+        public void Push()
         {
             ThreadHelper.ThrowIfNotOnUIThread();
 

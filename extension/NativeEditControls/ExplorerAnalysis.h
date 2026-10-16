@@ -3,6 +3,7 @@
 #include "ExplorerModel.h"
 
 #include <cpptools_analysis/macroanalysis.h>
+#include <cpptools_analysis/templateanalysis.h>
 
 #include <functional>
 #include <memory>
@@ -40,4 +41,17 @@ namespace CodeToolsVsix
     // regions then name their file. Selecting a use shows its expansion steps in the detail pane (the row's `card`).
     ExplorerNode buildMacroTree(const std::vector<MacroFile>& files, const std::string& root, bool folderScope,
                                 const std::string& filter = std::string());
+
+    // One analyzed file, for the Templates view.
+    struct TemplateFile
+    {
+        std::string path;
+        cpptools_analysis::TemplateAnalysis analysis;
+    };
+
+    // Templates: each class or function template the file(s) instantiate, most instantiations first, opening onto
+    // its distinct instantiations (each once across all the files, with the file count when `folderScope`). Selecting
+    // a template shows where it is declared and where each instantiation is first needed (the row's `card`).
+    ExplorerNode buildTemplateTree(const std::vector<TemplateFile>& files, const std::string& root, bool folderScope,
+                                   const std::string& filter = std::string());
 }

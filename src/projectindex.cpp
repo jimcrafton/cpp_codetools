@@ -214,6 +214,10 @@ CXChildVisitResult collectReferences(CXCursor cursor, CXCursor /*parent*/, CXCli
     const CXCursorKind kind = clang_getCursorKind(cursor);
     if (clang_isReference(kind) != 0 || kind == CXCursor_DeclRefExpr || kind == CXCursor_MemberRefExpr) {
         CXCursor referenced = clang_getCursorReferenced(cursor);
+        // A call twice(2) refers to the instantiated twice<int>, which has a USR of its own: count the template it
+        // came from, the declaration someone can look up.
+        const CXCursor templated = clang_getSpecializedCursorTemplate(referenced);
+        if (!clang_Cursor_isNull(templated)) referenced = templated;
         if (!clang_Cursor_isNull(referenced) && referenceIsProject(*context, referenced)) {
             const std::string usr = toStdString(clang_getCursorUSR(referenced));
             if (!usr.empty()) ++context->file->references[usr];
@@ -341,7 +345,7 @@ IndexedFile indexOne(CXIndex index, const std::string& path, const std::vector<s
 // --- persistence helpers -------------------------------------------------------------------------
 
 constexpr char kMagic[8] = { 'C', 'P', 'T', 'O', 'O', 'L', 'I', 'X' };
-constexpr std::uint32_t kFormatVersion = 6;   // 6: content hash; 2: per-file error and warning counts; 3: and unresolved includes; 4: those counted through headers; 5: sample diagnostics
+constexpr std::uint32_t kFormatVersion = 7;   // 7: a use of a template specialization counts for the template; 6: content hash; 2: per-file error and warning counts; 3: and unresolved includes; 4: those counted through headers; 5: sample diagnostics
 
 void put(std::ostream& out, std::uint64_t value) { out.write(reinterpret_cast<const char*>(&value), sizeof value); }
 void put(std::ostream& out, const std::string& text) {
@@ -587,6 +591,8 @@ std::map<std::string, std::vector<std::string>> ProjectIndex::declaringFiles() c
     std::lock_guard<std::mutex> lock(impl_->mutex);
     for (const auto& entry : impl_->files) {
         for (const IndexedSymbol& symbol : entry.second.symbols) {
+            // Every header that opens a namespace declares it, so naming one says nothing about which header is used.
+            if (symbol.kind == SymbolKind::Namespace) continue;
             std::vector<std::string>& files = found[symbol.usr];
             if (std::find(files.begin(), files.end(), entry.second.path) == files.end()) files.push_back(entry.second.path);
         }

@@ -99,11 +99,12 @@ TEST(HostServices, ANewerHostsExtraMembersAreIgnoredNotRead) {
 }
 
 TEST(HostServices, TheTableIsLaidOutTheWayTheManagedStructIs) {
-    // NativeMethods.HostServices (C#): a uint, then four pointers, sequential. Appended members only.
+    // NativeMethods.HostServices (C#): a uint, then five pointers, sequential. Appended members only.
     EXPECT_EQ(offsetof(HostServices, size), 0u);
     EXPECT_EQ(offsetof(HostServices, logSink), sizeof(void*)) << "after the uint, padded to a pointer";
     EXPECT_EQ(offsetof(HostServices, getText), 2 * sizeof(void*));
     EXPECT_EQ(offsetof(HostServices, applyEdits), 3 * sizeof(void*));
     EXPECT_EQ(offsetof(HostServices, openLocation), 4 * sizeof(void*));
-    EXPECT_EQ(sizeof(HostServices), 5 * sizeof(void*));
+    EXPECT_EQ(offsetof(HostServices, openRange), 5 * sizeof(void*));
+    EXPECT_EQ(sizeof(HostServices), 6 * sizeof(void*));
 }

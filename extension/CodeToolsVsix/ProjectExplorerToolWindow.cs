@@ -44,6 +44,7 @@ namespace CodeToolsVsix
     {
         private readonly ToolWindowType _type;
         private IntPtr _child;
+        private bool _followingTheme;
 
         public NativeToolHost(ToolWindowType type)
         {
@@ -55,6 +56,24 @@ namespace CodeToolsVsix
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
+            EnsureChild();
+            if (!_followingTheme)
+            {
+                _followingTheme = true;
+                ThemeTracker.Changed += OnThemeChanged;   // raised once per real change, after the palette is sent
+            }
+        }
+
+        /// <summary>A pane takes its colors when it is built, so a new VS theme gets a new pane (the explorer
+        /// reloads from its cache; its tab and scope start over).</summary>
+        private void OnThemeChanged()
+        {
+            if (_child == IntPtr.Zero || !IsHandleCreated)
+            {
+                return;
+            }
+            NativeMethods.NativeToolWindow_RequestClose(_child);
+            _child = IntPtr.Zero;
             EnsureChild();
         }
 
@@ -90,6 +109,11 @@ namespace CodeToolsVsix
 
         protected override void Dispose(bool disposing)
         {
+            if (_followingTheme)
+            {
+                ThemeTracker.Changed -= OnThemeChanged;
+                _followingTheme = false;
+            }
             if (_child != IntPtr.Zero)
             {
                 NativeMethods.NativeToolWindow_RequestClose(_child);

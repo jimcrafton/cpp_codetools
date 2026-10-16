@@ -96,6 +96,11 @@ namespace CodeToolsVsix
         std::shared_ptr<const ExplorerCard> card;   // what the detail pane shows while this row is selected; null for none
         std::string path;        // what a double-click opens; empty for nothing
         std::size_t line = 0;    // 1-based; 0 = open the file without moving the caret
+        std::size_t endLine = 0; // the last line of the section to highlight when it opens (0: none)
+        // With endColumn > 0, instead of whole lines: the exact text line:column .. endLine:endColumn is the section
+        // (1-based, the end just past the last character).
+        std::size_t column = 0;
+        std::size_t endColumn = 0;
         std::string search;      // lower case text a filter is matched against (a qualified name, a path)
         std::string iconHint;    // a product's finer kind the type does not say: "test", "custom-command"
         std::vector<ExplorerNode> children;

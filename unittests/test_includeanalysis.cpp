@@ -118,6 +118,34 @@ TEST_F(IncludeGraphTest, AnIncludeWhoseNamesNothingUsesIsHintedAndAForwardingHea
     EXPECT_TRUE(graph.pruneHintsFor(path("other.cpp")).empty());
 }
 
+// Every header that opens `namespace shared` declares it: naming shared:: is no use of any one of them.
+TEST_F(IncludeGraphTest, ANamespaceSharedByHeadersIsNotAUseOfAnyOfThem) {
+    write("ns_used.h", "#pragma once\nnamespace shared { struct Used { int v; }; }\n");
+    write("ns_unused.h", "#pragma once\nnamespace shared { inline int neverCalled() { return 0; } }\n");
+    write("ns_main.cpp", "#include \"ns_used.h\"\n#include \"ns_unused.h\"\nshared::Used g;\n");
+    index_.indexFiles({ path("ns_used.h"), path("ns_unused.h"), path("ns_main.cpp") }, {}, 2);
+
+    const IncludeGraph graph(index_);
+    const std::vector<PruneHint> hints = graph.pruneHintsFor(path("ns_main.cpp"));
+    ASSERT_EQ(hints.size(), 1u);
+    EXPECT_EQ(fs::path(hints[0].header).filename(), "ns_unused.h");
+    EXPECT_EQ(hints[0].line, 2u);
+}
+
+// A call twice(2) refers to the instantiated twice<int>, which has a USR of its own: it must count as a use of the
+// header that declares the template.
+TEST_F(IncludeGraphTest, CallingAFunctionTemplateUsesTheHeaderThatDeclaresIt) {
+    write("tpl_used.h", "#pragma once\ntemplate <typename T> T twice(T x) { return x + x; }\n");
+    write("tpl_unused.h", "#pragma once\ntemplate <typename T> T thrice(T x) { return x * 3; }\n");
+    write("tpl_main.cpp", "#include \"tpl_used.h\"\n#include \"tpl_unused.h\"\nint f() { return twice(2); }\n");
+    index_.indexFiles({ path("tpl_used.h"), path("tpl_unused.h"), path("tpl_main.cpp") }, {}, 2);
+
+    const IncludeGraph graph(index_);
+    const std::vector<PruneHint> hints = graph.pruneHintsFor(path("tpl_main.cpp"));
+    ASSERT_EQ(hints.size(), 1u) << "only the header whose template is never called";
+    EXPECT_EQ(fs::path(hints[0].header).filename(), "tpl_unused.h");
+}
+
 TEST_F(IncludeGraphTest, AFileTheIndexNeverSawGivesNothing) {
     const IncludeGraph graph(index_);
     EXPECT_TRUE(graph.pruneHintsFor(path("missing.cpp")).empty());

@@ -17,6 +17,8 @@
 #include <cpptools/projectindex.h>
 
 #include <newui/bundle.h>
+#include <newui/fontmanager.h>
+#include <newui/viewstyle.h>
 #include <newui/layout.h>
 #include <newui/uicolormanager.h>
 #include <newui/utils.h>
@@ -308,12 +310,25 @@ namespace CodeToolsVsix
         sub->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
         host.addChild(sub);
         view_ = sub;
+        unsavedConnection_ = WorkspaceInfo::instance().onUnsavedChanged.add(this, &ProjectExplorer::handleUnsavedChanged);
 
         rootName_ = dynamic_cast<newui::Label*>(sub->findView("rootName"));
         rootPath_ = dynamic_cast<newui::Label*>(sub->findView("rootPath"));
         status_ = dynamic_cast<newui::Label*>(sub->findView("statusLabel"));
         filter_ = dynamic_cast<newui::TextField*>(sub->findView("filterInput"));
         infoButton_ = dynamic_cast<newui::Button*>(sub->findView("infoButton"));
+        // Fluent chrome is painted from the role colors, so the host's palette reaches it as it is; the uxtheme parts
+        // these start with are bitmaps that newui can only invert for a dark panel.
+        if (filter_ != nullptr) {
+            auto style = std::make_unique<newui::FluentEditStyle>();
+            style->setFont(filter_->style().font());
+            filter_->setStyle(std::move(style));
+        }
+        if (infoButton_ != nullptr) {
+            auto style = std::make_unique<newui::FluentButtonStyle>();
+            style->setFont(newui::FontManager::getSystemFont(newui::SystemUIFont::Message));   // else its text is not drawn
+            infoButton_->setStyle(std::move(style));
+        }
         auto* modeHost = dynamic_cast<newui::SubView*>(sub->findView("modeHost"));
         auto* analysisHost = dynamic_cast<newui::SubView*>(sub->findView("analysisHost"));
         auto* includeViewHost = dynamic_cast<newui::SubView*>(sub->findView("includeViewHost"));
@@ -438,6 +453,7 @@ namespace CodeToolsVsix
     ProjectExplorer::~ProjectExplorer()
     {
         alive_->alive.store(false);
+        if (view_ != nullptr) WorkspaceInfo::instance().onUnsavedChanged.remove(unsavedConnection_);
         watcher_.reset();   // stops its workers before anything they post can go stale
         stopWork();
         stopProgressSweep();
@@ -453,7 +469,21 @@ namespace CodeToolsVsix
         if (cardSteps_ != nullptr) cardSteps_->onSelectionChanged.remove(cardStepConnection_);
         if (cardGraph_ != nullptr) cardGraph_->onClick.remove(cardGraphConnection_);
         stopMacroWork();
+        stopTemplateWork();
+        joinRetiredWorkers(false);
         stopSymbolsWork();
+    }
+
+    newui::SyncReturn ProjectExplorer::handleUnsavedChanged(WorkspaceInfo& /*sender*/)
+    {
+        // Typing in the active file: redo what the Macros / Templates tab shows, from the text now in the editor.
+        if (mode_ != ExplorerMode::Analysis || showInfo_ || !followsActiveFile()) return newui::SyncReturn::Ignored;
+        AnalysisTarget target;
+        std::string message;
+        if (!analysisTarget(analysisTab_ == AnalysisTab::Macros ? "macros" : "templates", target, message)) return newui::SyncReturn::Ignored;
+        const std::string& shown = analysisTab_ == AnalysisTab::Macros ? macroKey_ : templateKey_;
+        if (target.key != shown) rebuild();
+        return newui::SyncReturn::Handled;
     }
 
     std::wstring ProjectExplorer::filter() const
@@ -564,7 +594,7 @@ namespace CodeToolsVsix
         const bool analysis = mode_ == ExplorerMode::Analysis;
         if (analysisHost_ != nullptr) analysisHost_->setVisible(analysis);
         if (includeViewHost_ != nullptr) includeViewHost_->setVisible(analysis && analysisTab_ == AnalysisTab::Includes);
-        if (macroScopeHost_ != nullptr) macroScopeHost_->setVisible(analysis && analysisTab_ == AnalysisTab::Macros);
+        if (macroScopeHost_ != nullptr) macroScopeHost_->setVisible(analysis && (analysisTab_ == AnalysisTab::Macros || analysisTab_ == AnalysisTab::Templates));
     }
 
     newui::SyncReturn ProjectExplorer::handleAnalysisTabChanged(newui::SegmentedControl& sender)
@@ -841,14 +871,19 @@ namespace CodeToolsVsix
         const std::string normalized = path.empty() ? std::string() : cpptools::ProjectIndex::normalizePath(path);
         if (normalized == activeFile_) return;
         activeFile_ = normalized;
-        if (mode_ == ExplorerMode::Analysis && analysisTab_ == AnalysisTab::Macros && !showInfo_) rebuild();
+        if (mode_ == ExplorerMode::Analysis && followsActiveFile() && !showInfo_) rebuild();
+    }
+
+    bool ProjectExplorer::followsActiveFile() const
+    {
+        return analysisTab_ == AnalysisTab::Macros || analysisTab_ == AnalysisTab::Templates;
     }
 
     void ProjectExplorer::setMacroScope(MacroScope scope)
     {
         macroScope_ = scope;
         if (macroScopeControl_ != nullptr) macroScopeControl_->setSelectedIndex(static_cast<std::size_t>(scope));
-        if (mode_ == ExplorerMode::Analysis && analysisTab_ == AnalysisTab::Macros && !showInfo_) rebuild();
+        if (mode_ == ExplorerMode::Analysis && followsActiveFile() && !showInfo_) rebuild();
     }
 
     newui::SyncReturn ProjectExplorer::handleMacroScopeChanged(newui::SegmentedControl& sender)
@@ -899,6 +934,17 @@ namespace CodeToolsVsix
         cardWarning_->setVisible(!warnings.empty());
         cardGraph_->setVisible(!card->graphFile.empty());
 
+        // A card of plain text is as tall as its lines need (up to a limit); the others keep the usual height.
+        float height = kCardMinHeight;
+        if (card->spans.empty() && card->steps.empty()) {
+            const std::size_t lines = static_cast<std::size_t>(std::count(card->body.begin(), card->body.end(), '\n')) + 1;
+            height = std::clamp(kCardChromeHeight + kCardLineHeight * static_cast<float>(lines), kCardMinHeight, kCardMaxHeight);
+        }
+        if (cardHost_->desiredSize().height != height) {
+            cardHost_->setDesiredSize(newui::Size(cardHost_->desiredSize().width, height));
+            if (newui::View* parent = cardHost_->parent()) parent->updateLayout();
+        }
+
         if (!card->spans.empty()) {
             cardSteps_->setVisible(false);
             showCardSpans(*card);
@@ -927,7 +973,7 @@ namespace CodeToolsVsix
         auto show = [this, alive = alive_, anchor, file]() {
             if (!alive->alive.load() || cardGraph_ == nullptr) return;
             IncludeGraphPopup::show(*cardGraph_, anchor, includeGraph_, file, [this, alive](const std::string& path) {
-                if (alive->alive.load() && open_) open_(path, 0);
+                if (alive->alive.load() && open_) open_(path, 0, 0, 0, 0);
             });
         };
         if (loop_ != nullptr) loop_->post(std::move(show));
@@ -976,33 +1022,69 @@ namespace CodeToolsVsix
         cardText_->inputTraits().setReadOnly(true);
     }
 
-    void ProjectExplorer::stopMacroWork()
+    void ProjectExplorer::retireWorker(std::thread& thread, const std::shared_ptr<std::atomic<bool>>& done)
+    {
+        joinRetiredWorkers(true);
+        retired_.push_back(RetiredWorker{ std::move(thread), done });
+    }
+
+    void ProjectExplorer::joinRetiredWorkers(bool onlyFinished)
+    {
+        for (auto it = retired_.begin(); it != retired_.end();) {
+            if (onlyFinished && !it->done->load()) {
+                ++it;
+                continue;
+            }
+            if (it->thread.joinable()) it->thread.join();
+            it = retired_.erase(it);
+        }
+    }
+
+    bool ProjectExplorer::sameBase(const std::string& key, const std::string& shown)
+    {
+        return !shown.empty() && key.substr(0, key.find('\x1f')) == shown.substr(0, shown.find('\x1f'));
+    }
+
+    void ProjectExplorer::stopMacroWork(bool wait)
     {
         if (macroCancel_ != nullptr) macroCancel_->store(true);
-        if (macroThread_.joinable()) macroThread_.join();
+        if (macroThread_.joinable()) {
+            if (wait) macroThread_.join();
+            else retireWorker(macroThread_, macroDone_);
+        }
         macroRunningKey_.clear();
     }
 
     bool ProjectExplorer::requestMacros(const std::string& key, const std::vector<std::string>& files)
     {
         if (macroRunningKey_ == key) return false;
-        stopMacroWork();
+        stopMacroWork(false);
 
         struct Job
         {
             std::string path;
             std::vector<std::string> args;
+            std::shared_ptr<const std::string> unsaved;
         };
         std::vector<Job> jobs;
-        for (const std::string& file : files) jobs.push_back(Job{ file, WorkspaceInfo::instance().compileFlagsFor(file).args });
+        for (const std::string& file : files) {
+            jobs.push_back(Job{ file, WorkspaceInfo::instance().compileFlagsFor(file).args, WorkspaceInfo::instance().unsavedText(file) });
+        }
         auto result = std::make_shared<std::vector<MacroFile>>();
         auto cancel = std::make_shared<std::atomic<bool>>(false);
+        auto done = std::make_shared<std::atomic<bool>>(false);
         macroCancel_ = cancel;
-        auto run = [jobs, result, cancel]() {   // each file as the editor would parse it: its flags, its text on disk
+        macroDone_ = done;
+        auto run = [jobs, result, cancel]() {   // each file as the editor would parse it: its flags, its text (unsaved, or on disk)
             for (const Job& job : jobs) {
                 if (cancel->load()) return;
-                std::ifstream in(job.path, std::ios::binary);
-                const std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                std::string content;
+                if (job.unsaved != nullptr) {
+                    content = *job.unsaved;
+                } else {
+                    std::ifstream in(job.path, std::ios::binary);
+                    content.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+                }
                 MacroFile file;
                 file.path = job.path;
                 file.analysis = cpptools_analysis::analyzeMacros(content, job.path, job.args);
@@ -1019,7 +1101,8 @@ namespace CodeToolsVsix
             return true;
         }
         macroRunningKey_ = key;
-        macroThread_ = std::thread([this, run, loop, cancel, key, result, alive = alive_]() {
+        macroThread_ = std::thread([this, run, loop, cancel, done, key, result, alive = alive_]() {
+            struct Finish { std::shared_ptr<std::atomic<bool>> flag; ~Finish() { flag->store(true); } } finish{ done };
             run();
             if (cancel->load()) return;
             loop->post([this, alive, key, result, cancel]() {
@@ -1033,33 +1116,155 @@ namespace CodeToolsVsix
         return false;
     }
 
-    ExplorerNode ProjectExplorer::buildMacroView(const std::string& filter)
+    bool ProjectExplorer::analysisTarget(const std::string& what, AnalysisTarget& target, std::string& message)
     {
-        if (!stats_.complete) return buildMessageTree("Reading the project; macros appear when indexing is done.");
-        const bool folder = macroScope_ == MacroScope::Folder;
-        std::string target = activeFile_;
-        if (folder) target = activeFile_.empty() ? cpptools::ProjectIndex::normalizePath(root_) : fs::path(activeFile_).parent_path().generic_string();
-        if (target.empty()) return buildMessageTree("Open a C++ file in the editor to see its macros.");
+        if (!stats_.complete) {
+            message = "Reading the project; " + what + " appear when indexing is done.";
+            return false;
+        }
+        target.folder = macroScope_ == MacroScope::Folder;
+        target.path = activeFile_;
+        if (target.folder) target.path = activeFile_.empty() ? cpptools::ProjectIndex::normalizePath(root_) : fs::path(activeFile_).parent_path().generic_string();
+        if (target.path.empty()) {
+            message = "Open a C++ file in the editor to see its " + what + ".";
+            return false;
+        }
 
-        std::vector<std::string> files;
-        std::string key = std::string(folder ? "folder:" : "file:") + lowered(target) + "|" +
-                          std::to_string(WorkspaceInfo::instance().compileSettingsVersion());
-        if (folder) {
+        target.key = std::string(target.folder ? "folder:" : "file:") + lowered(target.path) + "|" +
+                     std::to_string(WorkspaceInfo::instance().compileSettingsVersion());
+        target.files.clear();
+        if (target.folder) {
             for (const std::string& file : index_->files()) {
-                if (lowered(fs::path(file).parent_path().generic_string()) == lowered(target)) files.push_back(file);
+                if (lowered(fs::path(file).parent_path().generic_string()) == lowered(target.path)) target.files.push_back(file);
             }
         } else {
-            files.push_back(target);
+            target.files.push_back(target.path);
             std::error_code ec;
-            const auto stamp = fs::last_write_time(target, ec);
-            key += "|" + std::to_string(ec ? 0 : stamp.time_since_epoch().count());
+            const auto stamp = fs::last_write_time(target.path, ec);
+            target.key += "|" + std::to_string(ec ? 0 : stamp.time_since_epoch().count());
         }
-        if (files.empty()) return buildMessageTree("No C++ file is indexed in this folder.");
+        if (target.files.empty()) {
+            message = "No C++ file is indexed in this folder.";
+            return false;
+        }
+        // An editor's unsaved text changes the answer: the key says which version of it was analyzed.
+        target.baseKey = target.key;
+        if (std::any_of(target.files.begin(), target.files.end(),
+                        [](const std::string& file) { return WorkspaceInfo::instance().unsavedText(file) != nullptr; })) {
+            target.key += "\x1f" + std::to_string(WorkspaceInfo::instance().unsavedVersion());
+        }
+        return true;
+    }
 
-        if ((macroKey_ != key || macroResult_ == nullptr) && !requestMacros(key, files)) {
-            return buildMessageTree("Analyzing " + fs::path(target).filename().string() + "...");
+    ExplorerNode ProjectExplorer::buildMacroView(const std::string& filter)
+    {
+        AnalysisTarget target;
+        std::string message;
+        if (!analysisTarget("macros", target, message)) return buildMessageTree(message);
+
+        if ((macroKey_ != target.key || macroResult_ == nullptr) && !requestMacros(target.key, target.files)) {
+            if (macroResult_ == nullptr || !sameBase(target.key, macroKey_)) {
+                return buildMessageTree("Analyzing " + fs::path(target.path).filename().string() + "...");
+            }
         }
-        return buildMacroTree(*macroResult_, root_, folder, filter);
+        return buildMacroTree(*macroResult_, root_, target.folder, filter);
+    }
+
+    void ProjectExplorer::stopTemplateWork(bool wait)
+    {
+        if (templateCancel_ != nullptr) templateCancel_->store(true);
+        if (templateThread_.joinable()) {
+            if (wait) templateThread_.join();
+            else retireWorker(templateThread_, templateDone_);
+        }
+        templateRunningKey_.clear();
+    }
+
+    bool ProjectExplorer::requestTemplates(const std::string& key, const std::vector<std::string>& files)
+    {
+        if (templateRunningKey_ == key) return false;
+        stopTemplateWork(false);
+
+        struct Job
+        {
+            std::string path;
+            std::vector<std::string> args;
+            std::shared_ptr<const std::string> unsaved;
+        };
+        std::vector<Job> jobs;
+        for (const std::string& file : files) {
+            jobs.push_back(Job{ file, WorkspaceInfo::instance().compileFlagsFor(file).args, WorkspaceInfo::instance().unsavedText(file) });
+        }
+        auto result = std::make_shared<std::vector<TemplateFile>>();
+        auto cancel = std::make_shared<std::atomic<bool>>(false);
+        auto done = std::make_shared<std::atomic<bool>>(false);
+        templateCancel_ = cancel;
+        templateDone_ = done;
+        // Only the project's own templates: everything the standard library instantiates would drown them.
+        const std::string declaredUnder = cpptools::ProjectIndex::normalizePath(root_);
+        auto run = [jobs, result, cancel, declaredUnder]() {   // each file as the editor would parse it: its flags, its text (unsaved, or on disk)
+            for (const Job& job : jobs) {
+                if (cancel->load()) return;
+                std::string content;
+                if (job.unsaved != nullptr) {
+                    content = *job.unsaved;
+                } else {
+                    std::ifstream in(job.path, std::ios::binary);
+                    content.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+                }
+                TemplateFile file;
+                file.path = job.path;
+                file.analysis = cpptools_analysis::analyzeTemplates(content, job.path, job.args, declaredUnder);
+                result->push_back(std::move(file));
+            }
+        };
+
+        newui::RunLoop& current = newui::RunLoop::current();
+        newui::RunLoop* loop = current ? &current : nullptr;
+        if (!background_ || loop == nullptr) {
+            run();
+            templateKey_ = key;
+            templateResult_ = result;
+            return true;
+        }
+        templateRunningKey_ = key;
+        templateThread_ = std::thread([this, run, loop, cancel, done, key, result, alive = alive_]() {
+            struct Finish { std::shared_ptr<std::atomic<bool>> flag; ~Finish() { flag->store(true); } } finish{ done };
+            run();
+            if (cancel->load()) return;
+            loop->post([this, alive, key, result, cancel]() {
+                if (!alive->alive.load() || cancel->load()) return;
+                templateKey_ = key;
+                templateResult_ = result;
+                templateRunningKey_.clear();
+                rebuild();
+            });
+        });
+        return false;
+    }
+
+    ExplorerNode ProjectExplorer::buildTemplateView(const std::string& filter)
+    {
+        AnalysisTarget target;
+        std::string message;
+        if (!analysisTarget("templates", target, message)) return buildMessageTree(message);
+
+        // A folder's templates are counted per translation unit: a header is seen through the sources that include it,
+        // so parsing it on its own only repeats them (and would count what it declares, like a specialization, once more).
+        if (target.folder) {
+            std::vector<std::string> sources;
+            for (const std::string& file : target.files) {
+                if (isCppSourceExtension(lowered(fs::path(file).extension().string()))) sources.push_back(file);
+            }
+            if (!sources.empty()) target.files = std::move(sources);
+        }
+        if ((templateKey_ != target.key || templateResult_ == nullptr) && !requestTemplates(target.key, target.files)) {
+            // Typing only changes the text: the last result stays up (not a flash of a message) until the new one lands.
+            if (templateResult_ == nullptr || !sameBase(target.key, templateKey_)) {
+                return buildMessageTree("Analyzing " + fs::path(target.path).filename().string() + "...");
+            }
+        }
+        return buildTemplateTree(*templateResult_, root_, target.folder, filter);
     }
 
     ExplorerNode ProjectExplorer::cachedTree(const std::string& key, const std::function<ExplorerNode()>& build)
@@ -1090,7 +1295,7 @@ namespace CodeToolsVsix
             case AnalysisTab::Macros:
                 return buildMacroView(filter);
             case AnalysisTab::Templates:
-                return buildMessageTree("Template instantiation analysis needs the Clang AST library, which is not built yet.");
+                return buildTemplateView(filter);
         }
         return ExplorerNode();
     }
@@ -1100,7 +1305,7 @@ namespace CodeToolsVsix
         if (model_ == nullptr) return false;
         const ExplorerNode* node = model_->nodeAt(path);
         if (node == nullptr || node->path.empty() || node->kind == ExplorerNode::Kind::Folder) return false;
-        return open_ ? open_(node->path, node->line) : false;
+        return open_ ? open_(node->path, node->line, node->endLine, node->column, node->endColumn) : false;
     }
 
     newui::SyncReturn ProjectExplorer::handleDoubleClick(newui::View&, const newui::Point&, std::uint32_t, std::uint32_t)

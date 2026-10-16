@@ -28,6 +28,10 @@
 #include "../DocumentTabs.h"
 #include "../NativeEditor.h"
 #include "../ProjectExplorer.h"
+
+#ifdef CPPTOOLS_GUI_AUTOMATION
+#include <newui/automation.h>
+#endif
 #include "../TextEncoding.h"
 
 #include <commdlg.h>
@@ -161,6 +165,14 @@ int main(int argc, char** argv)
 
     tabs = new DocumentTabs([&tabs](DocumentType type, HWND parent) {
         std::unique_ptr<NativeEditor> editor = makeEditor(type, parent);
+#ifdef CPPTOOLS_GUI_AUTOMATION
+        // Each tab's editor has a RootView of its own; a driver finds its views only if it is exposed too
+        // (expose() only records the window; nothing listens unless --automation was given).
+        if (editor && editor->automationRootView() != nullptr)
+        {
+            newui::Automation::expose(*editor->automationRootView());
+        }
+#endif
         // A problem in the Designer's controller header opens that header in a tab of its own, at the line.
         if (auto* designer = dynamic_cast<DesignerEditor*>(editor.get()))
         {
@@ -229,11 +241,24 @@ int main(int argc, char** argv)
     });
 
     // What a row of the explorer opens: a tab, at the line when the row names one. A .newui file is a design.
-    explorer->setOpenHandler([&tabs](const std::string& path, std::size_t line) {
+    explorer->setOpenHandler([&tabs](const std::string& path, std::size_t line, std::size_t endLine, std::size_t column,
+                                 std::size_t endColumn) {
         const std::wstring wide = toWide(path);
         const std::size_t dot = wide.rfind(L'.');
         const bool design = dot != std::wstring::npos && wide.substr(dot) == L".newui";
-        return tabs->openAt(wide, design ? DocumentType::Designer : DocumentType::CppSource, line, 1) != nullptr;
+        NativeEditor* editor = tabs->openAt(wide, design ? DocumentType::Designer : DocumentType::CppSource, line, 1);
+        const bool exact = line > 0 && column > 0 && endColumn > 0 && endLine >= line;
+        const bool lines = line > 0 && endLine >= line;
+        if (editor != nullptr && !design && lines) {
+            const std::wstring span = exact
+                ? std::to_wstring(line) + L":" + std::to_wstring(column) + L":" + std::to_wstring(endLine) + L":" + std::to_wstring(endColumn)
+                : std::to_wstring(line) + L":" + std::to_wstring(endLine);
+            EditorCommandArgs args{};
+            args.text1 = span.c_str();
+            args.text1Length = span.size();
+            editor->execCommand(exact ? EditorCommand::HighlightSpan : EditorCommand::HighlightLines, 0, &args);
+        }
+        return editor != nullptr;
     });
 
     std::vector<std::unique_ptr<newui::MenuItem>> menuItems;
@@ -297,19 +322,49 @@ int main(int argc, char** argv)
         return true;
     });
 
+    // Arguments: [folder] [--automation <pipe>]
+    std::string folder;
+    std::string automationPipe;
+    for (int i = 1; i < argc; ++i)
+    {
+        const std::string arg = argv[i];
+        if (arg == "--automation" && i + 1 < argc)
+        {
+            automationPipe = argv[++i];
+        }
+        else if (folder.empty())
+        {
+            folder = arg;
+        }
+    }
+
     // A folder given on the command line is open from the start.
-    if (argc > 1)
+    if (!folder.empty())
     {
         // From the loop, so the explorer's background work has one to deliver to.
-        const std::string folder = argv[1];
         app.runLoop().postIdle([&explorer, folder]() {
             explorer->setRoot(folder);
             return true;
         });
-        frame.setTitle(std::string("codetools++ NativeEditor test harness - ") + argv[1]);
+        frame.setTitle(std::string("codetools++ NativeEditor test harness - ") + folder);
     }
 
+#ifdef CPPTOOLS_GUI_AUTOMATION
+    if (!automationPipe.empty())
+    {
+        newui::Automation::expose(root);
+        if (!newui::Automation::start(automationPipe, app.runLoop()))
+        {
+            printf("Could not start automation on pipe '%s'.\n", automationPipe.c_str());
+        }
+    }
+#endif
+
     app.run();
+
+#ifdef CPPTOOLS_GUI_AUTOMATION
+    newui::Automation::stop();
+#endif
 
     return 0;
 }

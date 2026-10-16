@@ -6,9 +6,12 @@
 
 #include <cpptools/compileflags.h>
 #include <cpptools/version.h>
+#include <newui/uicolormanager.h>
 #include <newui/version.h>
 
 #include <cwchar>
+#include <optional>
+#include <vector>
 
 
 
@@ -115,6 +118,7 @@ void __stdcall NativeEditControl_SetHost(const HostServices* services)
     });
 
     HostLocationOpener::instance().setCallback(host.openLocation);
+    HostLocationOpener::instance().setRangeCallback(host.openRange);
 }
 
 HWND __cdecl NativeToolWindow_Create(HWND hwndParent, int x, int y, int width, int height, ToolWindowType type)
@@ -148,6 +152,29 @@ void __stdcall NativeEditControl_WorkspaceChanged(const wchar_t* roots, const wc
         from = to + 1;
     }
     WorkspaceInfo::instance().set(std::move(folders), configuration != nullptr ? wideToUtf8(std::wstring(configuration)) : std::string());
+}
+
+void __stdcall NativeEditControl_ActiveFileChanged(const wchar_t* path)
+{
+    NativeEditManager::startRunLoop();   // idempotent, as in the exports around it
+    WorkspaceInfo::instance().setRunLoop(NativeEditManager::runLoop());
+    WorkspaceInfo::instance().setActiveFile(path != nullptr ? wideToUtf8(std::wstring(path)) : std::string());
+}
+
+void __stdcall NativeEditControl_ThemeChanged(int dark, const unsigned int* colors, int count)
+{
+    NativeEditManager::startRunLoop();   // idempotent, as in the exports around it
+    std::vector<unsigned int> palette;
+    if (colors != nullptr && count > 0) palette.assign(colors, colors + count);
+    // On the edit thread, where the windows are built and painted, and queued ahead of any window the host asks for next.
+    NativeEditManager::runLoop()->post([dark, palette]() {
+        newui::UIColorManager::setDarkModeOverride(dark != 0);
+        // One entry per newui::UIColorRole, in its order; 0 leaves that role to newui.
+        for (std::size_t i = 0; i < palette.size(); ++i) {
+            newui::UIColorManager::setColorOverride(static_cast<newui::UIColorRole>(i),
+                palette[i] != 0 ? std::optional<newui::Color>(newui::Color(palette[i] & 0xFFFFFFu, false)) : std::nullopt);
+        }
+    });
 }
 
 void __stdcall NativeEditControl_SettingChanged(const wchar_t* settingName, const wchar_t* value)

@@ -99,6 +99,8 @@ enum class EditorCommand : uint32_t
     Find = 5,
     Replace = 6,
     GotoLine = 7,
+    HighlightLines = 8,   // text1 "first:last" (1-based lines, inclusive): tint them until the next edit
+    HighlightSpan = 9,    // text1 "line:column:endLine:endColumn" (1-based, end just past the last character): tint that text
 };
 
 // A deliberately generic, fixed-shape payload - the closest a P/Invoke-crossable C ABI gets to
@@ -157,6 +159,17 @@ NATIVEEDITCONTROL_API BOOL __stdcall NativeToolWindow_RequestClose(HWND hwnd);
 // open); configuration may be empty. Both are null-terminated UTF-16, copied before this returns; from
 // any thread.
 NATIVEEDITCONTROL_API void __stdcall NativeEditControl_WorkspaceChanged(const wchar_t* roots, const wchar_t* configuration);
+
+// The file in the host's active editor tab, pushed whenever it changes. path is null-terminated UTF-16 (null or
+// empty: no document is active), copied before this returns; from any thread.
+NATIVEEDITCONTROL_API void __stdcall NativeEditControl_ActiveFileChanged(const wchar_t* path);
+
+// The host's own light/dark theme (non-zero: dark) and palette, which the native UI follows instead of the Windows
+// setting. colors holds count 0xAARRGGBB values, one per newui::UIColorRole in its declaration order (WindowBackground,
+// WindowText, ControlBackground, ControlText, ControlBorder, DisabledText, HighlightBackground, HighlightText, LinkText,
+// LinkHoverText); 0 leaves that role to newui, and colors may be null. Push it before the first window is created, and
+// again when the host's theme changes (a window already built keeps the colors it took when it was made); any thread.
+NATIVEEDITCONTROL_API void __stdcall NativeEditControl_ThemeChanged(int dark, const unsigned int* colors, int count);
 
 // The host's side of the options: a codetools++ setting (the CodeTools.* names in
 // CodeToolsSettings.registration.json) and its value as text ("true"/"false" for booleans, decimal for

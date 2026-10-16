@@ -39,6 +39,20 @@ namespace CodeToolsVsix
         // Any thread. Roots are absolute folder paths, UTF-8.
         void set(std::vector<std::string> roots, std::string configuration);
 
+        // The file in the host's active editor tab (UTF-8 path; empty: none). Pushed by the host
+        // (NativeEditControl_ActiveFileChanged); any thread. onActiveFileChanged runs as onChanged does.
+        newui::Delegate<WorkspaceInfo> onActiveFileChanged;
+        void setActiveFile(std::string path);
+        std::string activeFile() const;
+
+        // The text of the editor being edited, while it differs from the file on disk (a normalized path, UTF-8), so an
+        // analysis sees what is being typed; null text: that file is saved or closed. Any thread. onUnsavedChanged runs as
+        // onChanged does; unsavedVersion() changes with every call that changed something.
+        newui::Delegate<WorkspaceInfo> onUnsavedChanged;
+        void setUnsavedText(const std::string& path, std::shared_ptr<const std::string> text);
+        std::shared_ptr<const std::string> unsavedText(const std::string& path) const;   // null unless path is the one set
+        unsigned unsavedVersion() const;
+
         std::vector<std::string> roots() const;
         std::string primaryRoot() const;     // the first root, or empty
         std::string configuration() const;   // "Debug"; empty when the host did not say
@@ -55,6 +69,10 @@ namespace CodeToolsVsix
         mutable std::mutex mutex_;
         std::vector<std::string> roots_;
         std::string configuration_;
+        std::string activeFile_;
+        std::string unsavedPath_;
+        std::shared_ptr<const std::string> unsavedText_;
+        unsigned unsavedVersion_ = 0;
         newui::RunLoop* loop_ = nullptr;
         std::shared_ptr<const cmakemodel::CompileSettingsIndex> settings_;
         unsigned settingsVersion_ = 0;

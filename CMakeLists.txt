@@ -470,6 +470,15 @@ target_link_libraries(NativeEditControls PRIVATE nativeeditcontrols_core)
 add_executable(testharness extension/NativeEditControls/testharness/testharness.cpp)
 target_link_libraries(testharness PRIVATE nativeeditcontrols_core)
 
+# GUI automation (newui's opt-in newui_automation): lets a test driver find views and read state
+# over a pipe when the exe is started with --automation <pipe>. Only the testharness has it; the
+# DLL never links it.
+option(CPPTOOLS_GUI_AUTOMATION "Build the testharness with newui's automation server" ON)
+if(CPPTOOLS_GUI_AUTOMATION)
+    target_link_libraries(testharness PRIVATE newui_automation)
+    target_compile_definitions(testharness PRIVATE CPPTOOLS_GUI_AUTOMATION)
+endif()
+
 cpptools_copy_libclang_dll(NativeEditControls)
 cpptools_copy_libclang_dll(testharness)
 
@@ -502,3 +511,8 @@ endif()
 
 enable_testing()
 add_subdirectory(unittests)
+
+# GUI tests need the testharness built with its automation server.
+if(CPPTOOLS_GUI_AUTOMATION)
+    add_subdirectory(guitest)
+endif()

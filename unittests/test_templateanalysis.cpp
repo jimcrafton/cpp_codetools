@@ -5,6 +5,9 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 
 using namespace cpptools_analysis;
 
@@ -47,6 +50,73 @@ TEST(TemplateAnalysisTest, EachDistinctInstantiationOfAClassTemplateIsListedOnce
     EXPECT_EQ(box->instantiations[0].kind, TemplateInstantiationInfo::Kind::Implicit);
 }
 
+TEST(TemplateAnalysisTest, ATemplateKnowsWhereItsDeclarationEnds) {
+    const TemplateAnalysis result = analyzeTemplates(
+        "template <typename T>\n"
+        "struct Box {\n"
+        "    T value;\n"
+        "};\n"
+        "template <typename T> T twice(T x) {\n"
+        "    return x + x;\n"
+        "}\n"
+        "Box<int> b;\n"
+        "int n = twice(2);\n", kPath);
+
+    const TemplateInfo* box = find(result, "Box");
+    ASSERT_NE(box, nullptr);
+    EXPECT_EQ(box->line, 1u) << "the `template <...>` line, not the name's";
+    EXPECT_EQ(box->endLine, 4u);
+    const TemplateInfo* twice = find(result, "twice");
+    ASSERT_NE(twice, nullptr);
+    EXPECT_EQ(twice->line, 5u);
+    EXPECT_EQ(twice->endLine, 7u);
+}
+
+TEST(TemplateAnalysisTest, AnInstantiationKnowsTheExactTextItIsWrittenAs) {
+    const TemplateAnalysis result = analyzeTemplates(
+        "namespace demo {\n"
+        "template <typename T, int N = 1> struct Box { T value; };\n"
+        "template <typename T> T twice(T x) { return x + x; }\n"
+        "}\n"
+        "int x;   demo::Box<int, 2> b;\n"
+        "int y = 1 + demo::twice(7);\n", kPath);
+
+    const TemplateInfo* box = find(result, "demo::Box");
+    ASSERT_NE(box, nullptr);
+    ASSERT_EQ(box->instantiations.size(), 1u);
+    EXPECT_EQ(box->instantiations[0].line, 5u);
+    EXPECT_EQ(box->instantiations[0].column, 10u) << "from `demo::`, not from `Box` or the variable";
+    EXPECT_EQ(box->instantiations[0].endLine, 5u);
+    EXPECT_EQ(box->instantiations[0].endColumn, 10u + std::string("demo::Box<int, 2>").size());
+
+    const TemplateInfo* twice = find(result, "demo::twice");
+    ASSERT_NE(twice, nullptr);
+    ASSERT_EQ(twice->instantiations.size(), 1u);
+    EXPECT_EQ(twice->instantiations[0].line, 6u);
+    EXPECT_EQ(twice->instantiations[0].column, 13u) << "from `demo::twice`, without its call";
+    EXPECT_EQ(twice->instantiations[0].endColumn, 13u + std::string("demo::twice").size());
+}
+
+// A deduced call whose result type is another instantiation: the call is where the function is needed.
+TEST(TemplateAnalysisTest, ADeducedCallInAnAutoInitializerIsFoundByItsName) {
+    const TemplateAnalysis result = analyzeTemplates(
+        "namespace demo {\n"
+        "template <typename A, typename B> struct Pair { A first; B second; };\n"
+        "template <typename A, typename B> Pair<A, B> makePair(A a, B b) { return Pair<A, B>{ a, b }; }\n"
+        "}\n"
+        "int useB() {\n"
+        "    auto made = demo::makePair(1, 2.0);\n"
+        "    return static_cast<int>(made.second);\n"
+        "}\n", kPath);
+
+    const TemplateInfo* make = find(result, "demo::makePair");
+    ASSERT_NE(make, nullptr);
+    ASSERT_EQ(make->instantiations.size(), 1u);
+    EXPECT_EQ(make->instantiations[0].line, 6u);
+    EXPECT_EQ(make->instantiations[0].column, 17u);
+    EXPECT_EQ(make->instantiations[0].endColumn, 17u + std::string("demo::makePair").size());
+}
+
 TEST(TemplateAnalysisTest, APointerToAnInstantiationIsNotComplete) {
     const TemplateAnalysis result = analyzeTemplates(
         "template <typename T> struct Box { T value; };\n"
@@ -55,6 +125,9 @@ TEST(TemplateAnalysisTest, APointerToAnInstantiationIsNotComplete) {
     ASSERT_NE(box, nullptr);
     ASSERT_EQ(box->instantiations.size(), 1u);
     EXPECT_FALSE(box->instantiations[0].complete);
+    EXPECT_EQ(box->instantiations[0].line, 2u) << "a name-only use still knows where it is written";
+    EXPECT_EQ(box->instantiations[0].column, 1u);
+    EXPECT_EQ(box->instantiations[0].endColumn, 1u + std::string("Box<int>").size());
 }
 
 TEST(TemplateAnalysisTest, FunctionTemplatesListTheirArguments) {
@@ -92,10 +165,75 @@ TEST(TemplateAnalysisTest, ExplicitSpecializationsAndInstantiationsAreToldApart)
     EXPECT_EQ(kindOf("Traits<int>"), TemplateInstantiationInfo::Kind::Implicit);
 }
 
+TEST(TemplateAnalysisTest, AnExplicitSpecializationKnowsTheTextItIsDeclaredAs) {
+    const TemplateAnalysis result = analyzeTemplates(
+        "template <typename T> struct Box { T v; };\n"
+        "template <>\n"
+        "struct Box<bool> { bool v; };\n", kPath);
+    const TemplateInfo* box = find(result, "Box");
+    ASSERT_NE(box, nullptr);
+    ASSERT_EQ(box->instantiations.size(), 1u);
+    const TemplateInstantiationInfo& spec = box->instantiations[0];
+    EXPECT_EQ(spec.line, 3u);
+    EXPECT_EQ(spec.column, 8u) << "from `Box<bool>` after `struct `";
+    EXPECT_EQ(spec.endLine, 3u);
+    EXPECT_EQ(spec.endColumn, 8u + std::string("Box<bool>").size());
+}
+
 TEST(TemplateAnalysisTest, OnlyTemplatesDeclaredUnderTheFolderAreKept) {
     const std::string source =
         "template <typename T> struct Mine { T v; };\n"
         "Mine<int> m;\n";
     EXPECT_NE(find(analyzeTemplates(source, kPath, {}, "C:/analysis_test"), "Mine"), nullptr);
     EXPECT_EQ(find(analyzeTemplates(source, kPath, {}, "C:/elsewhere"), "Mine"), nullptr);
+}
+
+// An include written "../external/ext.h" from inside the folder is not under that folder, though its spelling starts with it.
+TEST(TemplateAnalysisTest, ADotDotIncludeIsJudgedByWhereItReallyIs) {
+    namespace fs = std::filesystem;
+    const fs::path base = fs::temp_directory_path() / ("template_dotdot_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(base / "proj");
+    fs::create_directories(base / "external");
+    std::ofstream(base / "external" / "ext.h") << "#pragma once\ntemplate <typename T> struct Outside { T v; };\n";
+    const std::string source = "#include \"../external/ext.h\"\nOutside<int> o;\n";
+    const std::string path = (base / "proj" / "m.cpp").generic_string();
+
+    const TemplateAnalysis inside = analyzeTemplates(source, path, {}, (base / "proj").generic_string());
+    EXPECT_TRUE(inside.ok);
+    EXPECT_EQ(find(inside, "Outside"), nullptr) << "declared beside the folder, not in it";
+
+    const TemplateAnalysis both = analyzeTemplates(source, path, {}, base.generic_string());
+    const TemplateInfo* outside = find(both, "Outside");
+    ASSERT_NE(outside, nullptr);
+    EXPECT_EQ(outside->file.find(".."), std::string::npos) << outside->file;
+    EXPECT_EQ(outside->file, (base / "external" / "ext.h").generic_string());
+
+    std::error_code ec;
+    fs::remove_all(base, ec);
+}
+
+// A use written in a header knows which line of the analyzed file brought the header in, directly or through another.
+TEST(TemplateAnalysisTest, AUseInAHeaderKnowsTheIncludeLineThatBroughtItIn) {
+    namespace fs = std::filesystem;
+    const fs::path base = fs::temp_directory_path() / ("template_incline_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(base);
+    std::ofstream(base / "box.h") << "#pragma once\ntemplate <typename T> struct Box { T v; };\ntemplate <> struct Box<bool> { bool flag; };\n";
+    std::ofstream(base / "wrap.h") << "#pragma once\n#include \"box.h\"\n";
+    const std::string source = "// first\n#include \"wrap.h\"\nBox<int> a;\n";
+    const TemplateAnalysis result = analyzeTemplates(source, (base / "m.cpp").generic_string());
+
+    const TemplateInfo* box = find(result, "Box");
+    ASSERT_NE(box, nullptr);
+    for (const TemplateInstantiationInfo& inst : box->instantiations) {
+        if (inst.type == "Box<bool>") {
+            EXPECT_EQ(inst.file, (base / "box.h").generic_string());
+            EXPECT_EQ(inst.line, 3u);
+            EXPECT_EQ(inst.includeLine, 2u) << "the main file's `#include \"wrap.h\"`, which reaches box.h";
+        } else if (inst.type == "Box<int>") {
+            EXPECT_EQ(inst.includeLine, 0u) << "written in the file itself";
+        }
+    }
+
+    std::error_code ec;
+    fs::remove_all(base, ec);
 }

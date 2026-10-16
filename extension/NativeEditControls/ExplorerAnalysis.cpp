@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <memory>
 #include <set>
+#include <tuple>
 
 namespace CodeToolsVsix
 {
@@ -19,6 +20,8 @@ namespace CodeToolsVsix
         constexpr std::size_t kMostHeaders = 300;      // a long tail of one-includer headers is not a list to read
         constexpr std::size_t kMostIncluders = 200;
         constexpr std::size_t kMostHints = 300;
+        constexpr std::size_t kMostCardLines = 6;      // files listed under a heading of the detail card
+        constexpr std::size_t kMostInstances = 24;     // instantiations listed in a template's detail card
 
         std::string lowered(std::string text)
         {
@@ -114,8 +117,26 @@ namespace CodeToolsVsix
 
     namespace
     {
+        // The prune hints of one tree build looked up by file, so each card does not search them all (and the graph
+        // is not asked for them once per card).
+        struct PruneLookup
+        {
+            std::vector<cpptools::PruneHint> hints;
+            std::map<std::string, std::vector<std::size_t>> byHeader;     // lowered header -> indexes into hints
+            std::map<std::string, std::vector<std::size_t>> byIncluder;   // lowered includer -> indexes into hints
+
+            explicit PruneLookup(std::vector<cpptools::PruneHint> all) : hints(std::move(all))
+            {
+                for (std::size_t i = 0; i < hints.size(); ++i) {
+                    byHeader[lowered(hints[i].header)].push_back(i);
+                    byIncluder[lowered(hints[i].includer)].push_back(i);
+                }
+            }
+        };
+
         // What the detail pane says about one file's place in the include graph.
-        std::shared_ptr<const ExplorerCard> includeCard(const IncludeGraph& graph, const std::string& root, const cpptools::HeaderImpact& impact)
+        std::shared_ptr<const ExplorerCard> includeCard(const IncludeGraph& graph, const std::string& root, const cpptools::HeaderImpact& impact,
+                                                        const PruneLookup& prune)
         {
             const std::string br = "\r\n";
             auto card = std::make_shared<ExplorerCard>();
@@ -127,8 +148,29 @@ namespace CodeToolsVsix
                    " reach it in all." + br + "It pulls in " + countText(impact.transitiveIncludes) + " files itself.";
             const std::vector<std::string> includers = graph.includersOf(impact.path);
             if (!includers.empty()) body += br + br + "Included by:";
-            for (std::size_t i = 0; i < includers.size() && i < 6; ++i) body += br + "  " + relativeTo(root, includers[i]);
-            if (includers.size() > 6) body += br + "  and " + countText(includers.size() - 6) + " more";
+            for (std::size_t i = 0; i < includers.size() && i < kMostCardLines; ++i) body += br + "  " + relativeTo(root, includers[i]);
+            if (includers.size() > kMostCardLines) body += br + "  and " + countText(includers.size() - kMostCardLines) + " more";
+
+            // Hints, worded as hints: what these includes may not need is not proven (macros and templates go unseen).
+            const std::string key = lowered(impact.path);
+            auto includersToDrop = prune.byHeader.find(key);
+            if (includersToDrop != prune.byHeader.end()) {
+                body += br + br + "May not need this include (nothing they use is declared here):";
+                for (std::size_t i = 0; i < includersToDrop->second.size() && i < kMostCardLines; ++i) {
+                    const cpptools::PruneHint& hint = prune.hints[includersToDrop->second[i]];
+                    body += br + "  " + relativeTo(root, hint.includer) + ", line " + std::to_string(hint.line);
+                }
+                if (includersToDrop->second.size() > kMostCardLines) body += br + "  and " + countText(includersToDrop->second.size() - kMostCardLines) + " more";
+            }
+            auto unneeded = prune.byIncluder.find(key);
+            if (unneeded != prune.byIncluder.end()) {
+                body += br + br + "Includes it may not need (nothing it uses is declared there):";
+                for (std::size_t i = 0; i < unneeded->second.size() && i < kMostCardLines; ++i) {
+                    const cpptools::PruneHint& hint = prune.hints[unneeded->second[i]];
+                    body += br + "  " + relativeTo(root, hint.header) + ", line " + std::to_string(hint.line);
+                }
+                if (unneeded->second.size() > kMostCardLines) body += br + "  and " + countText(unneeded->second.size() - kMostCardLines) + " more";
+            }
             return card;
         }
     }
@@ -150,6 +192,7 @@ namespace CodeToolsVsix
             if (matches(wanted, relativeTo(root, impact.path))) kept.push_back(&impact);
         }
         const std::size_t sourceCount = graph->sourceFileCount();
+        const PruneLookup pruneLookup(graph->pruneHints());   // asked once: the cards and the group below both use it
         std::size_t most = 1;
         for (const cpptools::HeaderImpact* impact : kept) most = std::max(most, impact->transitiveSources);
         ExplorerNode headers = group("Most expensive headers", "(" + countText(kept.size()) + ") by translation units reached");
@@ -163,7 +206,7 @@ namespace CodeToolsVsix
             row.cells = { countText(impact.transitiveSources) };
             row.cellTones = { impactTone(impact.transitiveSources, sourceCount) };
             row.cellWidth = 44.0f;
-            row.card = includeCard(*graph, root, impact);
+            row.card = includeCard(*graph, root, impact, pruneLookup);
             const std::vector<std::string> includers = graph->includersOf(impact.path);
             for (std::size_t j = 0; j < includers.size() && j < kMostIncluders; ++j) {
                 ExplorerNode includer = fileRow(root, includers[j]);
@@ -183,9 +226,8 @@ namespace CodeToolsVsix
         if (kept.empty()) headers.children.push_back(note(wanted.empty() ? "No project header is included by another file." : "No header matches the filter."));
         top.children.push_back(std::move(headers));
 
-        std::vector<cpptools::PruneHint> hints = graph->pruneHints();
         std::vector<const cpptools::PruneHint*> shown;
-        for (const cpptools::PruneHint& hint : hints) {
+        for (const cpptools::PruneHint& hint : pruneLookup.hints) {
             if (matches(wanted, relativeTo(root, hint.includer) + " " + relativeTo(root, hint.header))) shown.push_back(&hint);
         }
         ExplorerNode prune = group("Includes that may be unneeded", "(" + countText(shown.size()) + ")");
@@ -210,6 +252,7 @@ namespace CodeToolsVsix
             return top;
         }
         const std::string wanted = lowered(filter);
+        const PruneLookup pruneLookup(graph->pruneHints());
         std::vector<cpptools::HeaderImpact> files = graph->projectFiles();
         std::sort(files.begin(), files.end(), [&](const cpptools::HeaderImpact& a, const cpptools::HeaderImpact& b) {
             return lowered(relativeTo(root, a.path)) < lowered(relativeTo(root, b.path));
@@ -220,7 +263,7 @@ namespace CodeToolsVsix
             row.cells = { countText(graph->includesOf(file.path).size()) + " includes", filesText(file.transitiveIncludes) + " in all" };
             row.cellTones = { Tone::Normal, Tone::Muted };
             row.cellWidth = 96.0f;
-            row.card = includeCard(*graph, root, file);
+            row.card = includeCard(*graph, root, file, pruneLookup);
             if (!graph->includesOf(file.path).empty()) {
                 row.loaded = false;
                 row.loader = [graph, root, path = file.path](ExplorerNode& node) { fillIncludes(node, graph, root, path, {}); };
@@ -433,6 +476,183 @@ namespace CodeToolsVsix
             warnings.detail = "(" + std::to_string(warningCount) + ")";
             top.children.push_back(std::move(warnings));
         }
+        return top;
+    }
+
+    namespace
+    {
+        using cpptools_analysis::TemplateInfo;
+        using cpptools_analysis::TemplateInstantiationInfo;
+
+        // What the files say about one template, merged: each distinct instantiation once, with the files that need it.
+        struct TemplateGroup
+        {
+            TemplateInfo info;                                  // the first met; its instantiations are not used
+            struct Instance
+            {
+                TemplateInstantiationInfo first;
+                std::set<std::string> files;
+                std::map<std::string, TemplateInstantiationInfo> uses;   // translation unit -> where it needs this one
+                bool complete = false;                          // complete in any file
+            };
+            std::vector<Instance> instances;
+            std::map<std::string, std::size_t> byType;
+        };
+
+        std::string kindText(const TemplateInstantiationInfo& inst)
+        {
+            switch (inst.kind) {
+                case TemplateInstantiationInfo::Kind::ExplicitInstantiation: return "explicit instantiation";
+                case TemplateInstantiationInfo::Kind::ExplicitSpecialization: return "explicit specialization";
+                case TemplateInstantiationInfo::Kind::Implicit: break;
+            }
+            return inst.complete ? "complete" : "name only";
+        }
+
+        std::string where(const std::string& root, const std::string& file, std::size_t line)
+        {
+            return relativeTo(root, file) + (line > 0 ? ":" + std::to_string(line) : std::string());
+        }
+
+        std::shared_ptr<const ExplorerCard> templateCard(const TemplateGroup& group, const std::string& root, bool folderScope)
+        {
+            const std::string br = "\r\n";
+            auto card = std::make_shared<ExplorerCard>();
+            card->title = group.info.name;
+            std::string& body = card->body;
+            body = std::string(group.info.kind == TemplateInfo::Kind::Class ? "Class" : "Function") + " template, declared at " +
+                   where(root, group.info.file, group.info.line) + "." + br +
+                   countText(group.instances.size()) + (group.instances.size() == 1 ? " distinct instantiation." : " distinct instantiations.");
+            body += br;
+            for (std::size_t i = 0; i < group.instances.size() && i < kMostInstances; ++i) {
+                const TemplateGroup::Instance& inst = group.instances[i];
+                body += br + inst.first.type + "  (" + kindText(inst.first);
+                if (folderScope) body += ", " + countText(inst.files.size()) + (inst.files.size() == 1 ? " TU" : " TUs");
+                body += ")" + br + "  first needed at " + where(root, inst.first.file, inst.first.line);
+            }
+            if (group.instances.size() > kMostInstances) body += br + br + "and " + countText(group.instances.size() - kMostInstances) + " more";
+            return card;
+        }
+    }
+
+    ExplorerNode buildTemplateTree(const std::vector<TemplateFile>& files, const std::string& root, bool folderScope, const std::string& filter)
+    {
+        ExplorerNode top;
+        const std::string wanted = lowered(filter);
+
+        std::vector<TemplateGroup> groups;
+        std::map<std::string, std::size_t> byName;   // qualified name + kind -> groups
+        bool anyFailed = false;
+        for (const TemplateFile& file : files) {
+            if (!file.analysis.ok) {
+                anyFailed = true;
+                continue;
+            }
+            for (const TemplateInfo& info : file.analysis.templates) {
+                const std::string key = (info.kind == TemplateInfo::Kind::Class ? "c " : "f ") + info.name;
+                auto found = byName.find(key);
+                if (found == byName.end()) {
+                    found = byName.emplace(key, groups.size()).first;
+                    groups.emplace_back();
+                    groups.back().info = info;
+                    groups.back().info.instantiations.clear();
+                }
+                TemplateGroup& group = groups[found->second];
+                for (const TemplateInstantiationInfo& inst : info.instantiations) {
+                    auto at = group.byType.find(inst.type);
+                    if (at == group.byType.end()) {
+                        at = group.byType.emplace(inst.type, group.instances.size()).first;
+                        group.instances.emplace_back();
+                        group.instances.back().first = inst;
+                    }
+                    TemplateGroup::Instance& merged = group.instances[at->second];
+                    merged.files.insert(file.path);
+                    merged.uses.emplace(file.path, inst);
+                    if (inst.complete && !merged.complete) {
+                        merged.complete = true;
+                        merged.first.complete = true;
+                    }
+                }
+            }
+        }
+
+        std::vector<const TemplateGroup*> kept;
+        for (const TemplateGroup& group : groups) {
+            bool match = matches(wanted, group.info.name);
+            for (std::size_t i = 0; i < group.instances.size() && !match; ++i) match = matches(wanted, group.instances[i].first.type);
+            if (match) kept.push_back(&group);
+        }
+        std::stable_sort(kept.begin(), kept.end(), [](const TemplateGroup* a, const TemplateGroup* b) {
+            if (a->instances.size() != b->instances.size()) return a->instances.size() > b->instances.size();
+            return a->info.name < b->info.name;
+        });
+
+        std::size_t most = 1;
+        for (const TemplateGroup* group : kept) most = std::max(most, group->instances.size());
+        ExplorerNode list = group("Templates instantiated", "(" + countText(kept.size()) + ") by distinct instantiations");
+        for (const TemplateGroup* item : kept) {
+            ExplorerNode row;
+            row.kind = item->info.kind == TemplateInfo::Kind::Class ? ExplorerNode::Kind::Class : ExplorerNode::Kind::Function;
+            row.text = item->info.name;
+            row.search = lowered(item->info.name);
+            row.path = item->info.file;
+            row.line = item->info.line;
+            row.endLine = item->info.endLine;
+            row.bar = static_cast<float>(item->instances.size()) / static_cast<float>(most);
+            row.barTone = row.bar > 0.7f ? Tone::Bad : row.bar > 0.35f ? Tone::Warn : Tone::Accent;
+            row.cells = { countText(item->instances.size()) };
+            row.cellTones = { Tone::Normal };
+            row.cellWidth = 44.0f;
+            row.card = templateCard(*item, root, folderScope);
+            for (const TemplateGroup::Instance& inst : item->instances) {
+                ExplorerNode child;
+                child.kind = row.kind;
+                child.text = inst.first.type;
+                child.search = lowered(inst.first.type);
+                child.detail = kindText(inst.first);
+                child.path = inst.first.file;
+                child.line = inst.first.line;
+                child.column = inst.first.column;
+                child.endLine = inst.first.endLine;
+                child.endColumn = inst.first.endColumn;
+                if (folderScope) {
+                    child.cells = { countText(inst.files.size()) + (inst.files.size() == 1 ? " TU" : " TUs") };
+                    child.cellTones = { Tone::Muted };
+                    child.cellWidth = 64.0f;
+                    // One row per translation unit that needs it. A TU opens at its own use; when the use is in a
+                    // header (an explicit specialization, say), it opens at the #include that brings the header in.
+                    if (inst.uses.size() > 1) {
+                        for (const auto& [unit, use] : inst.uses) {
+                            ExplorerNode unitRow;
+                            unitRow.kind = ExplorerNode::Kind::File;
+                            unitRow.text = relativeTo(root, unit);
+                            unitRow.search = lowered(unitRow.text);
+                            if (use.file != unit && use.includeLine > 0) {
+                                unitRow.detail = "#include at line " + std::to_string(use.includeLine) + " (" + relativeTo(root, use.file) + ")";
+                                unitRow.path = unit;
+                                unitRow.line = use.includeLine;
+                                unitRow.endLine = use.includeLine;
+                            } else {
+                                unitRow.detail = (use.file != unit ? relativeTo(root, use.file) + ":" : std::string("line ")) +
+                                                 (use.line > 0 ? std::to_string(use.line) : std::string());
+                                unitRow.path = use.file;
+                                unitRow.line = use.line;
+                                unitRow.column = use.column;
+                                unitRow.endLine = use.endLine;
+                                unitRow.endColumn = use.endColumn;
+                            }
+                            child.children.push_back(std::move(unitRow));
+                        }
+                    }
+                }
+                row.children.push_back(std::move(child));
+            }
+            list.children.push_back(std::move(row));
+        }
+        if (list.children.empty()) {
+            list.children.push_back(note(anyFailed ? "The file could not be analyzed." : wanted.empty() ? "No template of the project is instantiated here." : "No template matches the filter."));
+        }
+        top.children.push_back(std::move(list));
         return top;
     }
 }

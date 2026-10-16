@@ -126,6 +126,24 @@ Runs the `ParserTest` suite directly (9 cases: each symbol kind, tree nesting, `
 exclusion, invalid-code diagnostics, and `parseFile`'s disk read) - **not** wired into `ctest`,
 matching `newui`'s own testing convention.
 
+## GUI automation (testharness)
+
+The testharness can be driven by an external GUI test driver (real `SendInput` input, plus a
+named-pipe server that reports where views are and what they show). It is opt-in:
+
+- Built in by default; configure with `-DCPPTOOLS_GUI_AUTOMATION=OFF` to leave it out entirely.
+- Off at run time unless started with `--automation <pipe-name>` (folder argument still works:
+  `testharness.exe [folder] [--automation <pipe>]`).
+- Only the testharness has it; the VSIX DLL never links it.
+
+The driver (`guitest/`, tests in `guitest/guitest_tests.cpp`, built as `guitest_tests`) shares your real
+mouse and keyboard while it runs. It waits until you have been idle for 1.5 s before injecting input
+(up to 30 s, then fails), and stops with an error if it sees input that isn't its own. Set
+`guitest::App::userInputGuard = false` only for an unattended machine or VM.
+
+The server lives in newui (`3rdparty/newui/automation.md` has the full setup, enable/disable,
+security and protocol details); the plan for the driver and tests is in
+[gui-test-harness-plan.md](gui-test-harness-plan.md).
 
 ##Fonts
 I've collected some fonts to use in the editor in the Resources/Fonts directory. 

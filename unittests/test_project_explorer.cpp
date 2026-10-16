@@ -6,6 +6,7 @@
 #include "../extension/NativeEditControls/CppDiagnostics.h"
 #include "../extension/NativeEditControls/ProjectExplorer.h"
 #include "../extension/NativeEditControls/WorkspaceInfo.h"
+#include "test_args.h"
 
 #include <cmakemodel/fileapi.h>
 #include <cmakemodel/model.h>
@@ -56,6 +57,9 @@ struct Opened
 {
     std::string path;
     std::size_t line = 0;
+    std::size_t endLine = 0;
+    std::size_t column = 0;
+    std::size_t endColumn = 0;
     int calls = 0;
 };
 
@@ -79,9 +83,13 @@ protected:
         root_->setLayout(std::make_unique<newui::FlexLayout>(newui::Orientation::Vertical));
         explorer_ = std::make_unique<ProjectExplorer>(*root_);
         explorer_->setBackground(false);
-        explorer_->setOpenHandler([this](const std::string& path, std::size_t line) {
+        explorer_->setOpenHandler([this](const std::string& path, std::size_t line, std::size_t endLine, std::size_t column,
+                                            std::size_t endColumn) {
+            opened_.endColumn = endColumn;
             opened_.path = path;
             opened_.line = line;
+            opened_.endLine = endLine;
+            opened_.column = column;
             ++opened_.calls;
             return true;
         });
@@ -274,6 +282,74 @@ TEST_F(ProjectExplorerTest, AnalysisIncludesPerFileOpensOntoWhatAFileIncludes) {
     EXPECT_EQ(rows().size(), 1u) << "only the file whose path matches";
 }
 
+TEST_F(ProjectExplorerTest, TheDetailPaneGrowsToFitAPlainTextCardWithinALimit) {
+    for (const char* name : { "c1.cpp", "c2.cpp", "c3.cpp", "c4.cpp", "c5.cpp" }) write(name, "#include \"a.h\"\nint f() { return 0; }\n");
+    explorer_->setBackground(false);
+    explorer_->setRoot(dir_.generic_string());
+    explorer_->waitForIndexing();
+    explorer_->setMode(ExplorerMode::Analysis);
+
+    explorer_->treeView()->setSelectedPath(std::vector<std::size_t>{ 0, 0 });   // a.h: seven includers
+    const float grown = explorer_->cardHost()->desiredSize().height;
+    EXPECT_GT(grown, ProjectExplorer::kCardMinHeight) << "its includers need more lines than the usual pane has";
+    EXPECT_LE(grown, ProjectExplorer::kCardMaxHeight);
+
+    explorer_->setAnalysisTab(AnalysisTab::Macros);
+    write("m.cpp", "#define ONE 1\nint a = ONE;\n");
+    explorer_->setActiveFile((dir_ / "m.cpp").generic_string());
+    explorer_->treeView()->setSelectedPath(std::vector<std::size_t>{ 0, 0, 0 });   // a macro use: a tinted card
+    EXPECT_EQ(explorer_->cardHost()->desiredSize().height, ProjectExplorer::kCardMinHeight) << "the other cards keep the usual height";
+}
+
+TEST_F(ProjectExplorerTest, IncludesCardOfAHeaderNamesTheFilesThatMayNotNeedIt) {
+    write("unused.h", "#pragma once\ninline int unusedFn() { return 0; }\n");
+    write("user.cpp", "#include \"a.h\"\n#include \"unused.h\"\nint main() { shapes::Circle c; (void)c; return 0; }\n");
+    explorer_->setBackground(false);
+    explorer_->setRoot(dir_.generic_string());
+    explorer_->waitForIndexing();
+    explorer_->setMode(ExplorerMode::Analysis);
+
+    const auto headers = rows({ 0 });
+    ASSERT_GE(headers.size(), 2u);
+    ASSERT_TRUE(headers[0].compare(0, 3, "a.h") == 0 && headers[1].compare(0, 8, "unused.h") == 0) << "by translation units: a.h, then unused.h";
+
+    explorer_->treeView()->setSelectedPath(std::vector<std::size_t>{ 0, 1 });   // unused.h
+    std::wstring text = explorer_->cardText()->model().text();
+    EXPECT_NE(text.find(L"May not need this include"), std::wstring::npos) << "a hint, worded as one";
+    EXPECT_NE(text.find(L"user.cpp, line 2"), std::wstring::npos);
+
+    explorer_->treeView()->setSelectedPath(std::vector<std::size_t>{ 0, 0 });   // a.h: everything uses it
+    text = explorer_->cardText()->model().text();
+    EXPECT_EQ(text.find(L"May not need"), std::wstring::npos);
+    EXPECT_EQ(text.find(L"may not need"), std::wstring::npos);
+}
+
+TEST_F(ProjectExplorerTest, IncludesCardOfASourceFileListsItsIncludesItMayNotNeed) {
+    write("unused.h", "#pragma once\ninline int unusedFn() { return 0; }\n");
+    write("user.cpp", "#include \"a.h\"\n#include \"unused.h\"\nint main() { shapes::Circle c; (void)c; return 0; }\n");
+    explorer_->setBackground(false);
+    explorer_->setRoot(dir_.generic_string());
+    explorer_->waitForIndexing();
+    explorer_->setMode(ExplorerMode::Analysis);
+    explorer_->setIncludeView(IncludeView::PerFile);
+
+    const auto files = rows();
+    std::size_t user = 0;
+    while (user < files.size() && files[user].compare(0, 8, "user.cpp") != 0) ++user;
+    ASSERT_LT(user, files.size());
+    explorer_->treeView()->setSelectedPath(std::vector<std::size_t>{ user });
+    std::wstring text = explorer_->cardText()->model().text();
+    EXPECT_NE(text.find(L"Includes it may not need"), std::wstring::npos);
+    EXPECT_NE(text.find(L"unused.h, line 2"), std::wstring::npos);
+    EXPECT_EQ(text.find(L"a.h, line"), std::wstring::npos) << "a.h is used";
+
+    std::size_t b = 0;
+    while (b < files.size() && files[b].compare(0, 5, "b.cpp") != 0) ++b;
+    ASSERT_LT(b, files.size());
+    explorer_->treeView()->setSelectedPath(std::vector<std::size_t>{ b });
+    EXPECT_EQ(explorer_->cardText()->model().text().find(L"may not need"), std::wstring::npos) << "nothing to prune in b.cpp";
+}
+
 TEST_F(ProjectExplorerTest, AnalysisMacrosListsTheMacrosOfTheActiveFileFirst) {
     write("macros.cpp",
         "#define MIN(a, b) ((a) < (b) ? (a) : (b))\n"
@@ -352,6 +428,138 @@ TEST_F(ProjectExplorerTest, SelectingAUseShowsWhatItBecameTintedByMacroAndOpensI
     EXPECT_FALSE(explorer_->cardHost()->isVisible());
 }
 
+TEST_F(ProjectExplorerTest, AnalysisTemplatesListsTheProjectTemplatesTheActiveFileInstantiates) {
+    write("external/ext.h", "#pragma once\ntemplate <typename T> struct Outside { T v; };\n");   // not under the project root
+    write("proj/boxes.cpp",
+        "#include \"../external/ext.h\"\n"
+        "template <typename T> struct Box { T value; T get() const { return value; } };\n"
+        "template <typename T> T twice(T x) { return x + x; }\n"
+        "int main() {\n"
+        "    Box<int> a; Box<double> b; Box<int> again; Outside<int> o;\n"
+        "    return a.get() + twice(2) + static_cast<int>(b.get()) + again.get() + o.v;\n"
+        "}\n");
+    explorer_->setBackground(false);
+    explorer_->setRoot((dir_ / "proj").generic_string());
+    explorer_->waitForIndexing();
+    explorer_->setMode(ExplorerMode::Analysis);
+    explorer_->setAnalysisTab(AnalysisTab::Templates);
+    explorer_->setActiveFile((dir_ / "proj" / "boxes.cpp").generic_string());
+
+    const auto groups = rows();
+    ASSERT_EQ(groups.size(), 1u);
+    EXPECT_TRUE(hasRow(groups, "Templates instantiated"));
+    const auto templates = rows({ 0 });
+    ASSERT_EQ(templates.size(), 2u) << "Box and twice; Outside is declared beyond the project root";
+    EXPECT_EQ(templates[0], "class Box   2") << "two distinct instantiations, most first";
+    EXPECT_TRUE(hasRow(templates, "function twice") || hasRow(templates, "twice"));
+    for (const std::string& row : templates) EXPECT_EQ(row.find("Outside"), std::string::npos) << row;
+    const auto boxes = rows({ 0, 0 });
+    ASSERT_EQ(boxes.size(), 2u) << "Box<int> once, though it is made twice";
+    EXPECT_NE(boxes[0].find("Box<int>"), std::string::npos) << boxes[0];
+    EXPECT_NE(boxes[1].find("Box<double>"), std::string::npos) << boxes[1];
+
+    ExplorerTreeModel* model = explorer_->model();
+    EXPECT_EQ(model->nodeAt({ 0, 0 })->path, (dir_ / "proj" / "boxes.cpp").generic_string()) << "a template opens where it is declared";
+    EXPECT_EQ(model->nodeAt({ 0, 0 })->line, 2u);
+    EXPECT_EQ(model->nodeAt({ 0, 0 })->endLine, 2u) << "the declaration is one line, which is also what gets highlighted";
+    ASSERT_TRUE(explorer_->activate({ 0, 0 }));
+    EXPECT_EQ(opened_.line, 2u);
+    EXPECT_EQ(opened_.endLine, 2u) << "the declaration's lines travel with the open request";
+
+    ASSERT_TRUE(explorer_->activate({ 0, 0, 0 }));   // Box<int>, the first use: `Box<int> a;` on line 5 of the source
+    EXPECT_EQ(opened_.line, 5u);
+    EXPECT_EQ(opened_.column, 5u) << "where `Box<int>` starts, after `    `";
+    EXPECT_EQ(opened_.endLine, 5u);
+    EXPECT_EQ(opened_.endColumn, 13u) << "and just past its `>`: the exact text travels with the open request";
+
+    explorer_->treeView()->setSelectedPath(std::vector<std::size_t>{ 0, 0 });
+    EXPECT_TRUE(explorer_->cardHost()->isVisible());
+    const std::wstring text = explorer_->cardText()->model().text();
+    EXPECT_NE(text.find(L"declared at boxes.cpp:2"), std::wstring::npos);
+    EXPECT_NE(text.find(L"2 distinct instantiations"), std::wstring::npos);
+    EXPECT_NE(text.find(L"Box<double>"), std::wstring::npos);
+}
+
+TEST_F(ProjectExplorerTest, AnalysisTemplatesFollowTheUnsavedTextOfTheEditor) {
+    const std::string source =
+        "template <typename T> struct Box { T value; };\n"
+        "int main() {\n"
+        "    Box<int> a;\n"
+        "    return a.value;\n"
+        "}\n";
+    write("proj/boxes.cpp", source);
+    explorer_->setBackground(false);
+    explorer_->setRoot((dir_ / "proj").generic_string());
+    explorer_->waitForIndexing();
+    explorer_->setMode(ExplorerMode::Analysis);
+    explorer_->setAnalysisTab(AnalysisTab::Templates);
+    const std::string path = (dir_ / "proj" / "boxes.cpp").generic_string();
+    explorer_->setActiveFile(path);
+    ExplorerTreeModel* model = explorer_->model();
+    ASSERT_EQ(rows({ 0, 0 }).size(), 1u);
+    EXPECT_EQ(model->nodeAt({ 0, 0, 0 })->line, 3u);
+
+    // A line typed above, and another instantiation: the explorer shows the text in the editor, not the one on disk.
+    WorkspaceInfo::instance().setUnsavedText(path, std::make_shared<const std::string>("\n" + source + "Box<char> c;\n"));
+    EXPECT_EQ(rows({ 0, 0 }).size(), 2u);
+    EXPECT_EQ(model->nodeAt({ 0, 0, 0 })->line, 4u) << "the use moved down with the new line";
+
+    WorkspaceInfo::instance().setUnsavedText(path, nullptr);   // saved or closed: the disk again
+    EXPECT_EQ(rows({ 0, 0 }).size(), 1u);
+    EXPECT_EQ(explorer_->model()->nodeAt({ 0, 0, 0 })->line, 3u);
+}
+
+TEST_F(ProjectExplorerTest, AnalysisTemplatesMergesTheFilesOfAFolderAndCountsThem) {
+    write("one.cpp", "template <typename T> struct Box { T v; };\nint a() { Box<int> x; (void)x; return 0; }\n");
+    write("two.cpp", "template <typename T> struct Box { T v; };\nint b() { Box<int> x; Box<char> y; (void)x; (void)y; return 0; }\n");
+    explorer_->setBackground(false);
+    explorer_->setRoot(dir_.generic_string());
+    explorer_->waitForIndexing();
+    explorer_->setMode(ExplorerMode::Analysis);
+    explorer_->setAnalysisTab(AnalysisTab::Templates);
+    explorer_->setMacroScope(MacroScope::Folder);
+    explorer_->setActiveFile((dir_ / "one.cpp").generic_string());
+
+    const auto templates = rows({ 0 });
+    ASSERT_EQ(templates.size(), 1u) << "one template, declared in each file";
+    EXPECT_EQ(templates[0], "class Box   2");
+    const auto instances = rows({ 0, 0 });
+    ASSERT_EQ(instances.size(), 2u);
+    EXPECT_NE(instances[0].find("Box<int>"), std::string::npos);
+    EXPECT_NE(instances[0].find("2 TUs"), std::string::npos) << instances[0];
+    EXPECT_NE(instances[1].find("1 TU"), std::string::npos) << instances[1];
+
+    const auto units = rows({ 0, 0, 0 });   // Box<int>: one row per translation unit, each at its own use
+    ASSERT_EQ(units.size(), 2u);
+    EXPECT_NE(units[0].find("one.cpp"), std::string::npos) << units[0];
+    EXPECT_NE(units[1].find("two.cpp"), std::string::npos) << units[1];
+    EXPECT_TRUE(rows({ 0, 0, 1 }).empty()) << "Box<char> is in one unit: nothing to choose between";
+    ASSERT_TRUE(explorer_->activate({ 0, 0, 0, 1 }));
+    EXPECT_EQ(opened_.path, (dir_ / "two.cpp").generic_string());
+    EXPECT_EQ(opened_.line, 2u);
+}
+
+TEST_F(ProjectExplorerTest, AnalysisTemplatesFilterKeepsTemplatesByNameOrInstantiation) {
+    write("boxes.cpp",
+        "template <typename T> struct Box { T v; };\n"
+        "template <typename T> struct Crate { T v; };\n"
+        "int a() { Box<int> x; Crate<double> y; (void)x; (void)y; return 0; }\n");
+    explorer_->setBackground(false);
+    explorer_->setRoot(dir_.generic_string());
+    explorer_->waitForIndexing();
+    explorer_->setMode(ExplorerMode::Analysis);
+    explorer_->setAnalysisTab(AnalysisTab::Templates);
+    explorer_->setActiveFile((dir_ / "boxes.cpp").generic_string());
+    ASSERT_EQ(rows({ 0 }).size(), 2u);
+
+    explorer_->setFilter(L"crate");
+    EXPECT_EQ(rows({ 0 }).size(), 1u);
+    explorer_->setFilter(L"<int>");
+    const auto byInstance = rows({ 0 });
+    ASSERT_EQ(byInstance.size(), 1u) << "matched by one of its instantiations";
+    EXPECT_NE(byInstance[0].find("Box"), std::string::npos);
+}
+
 TEST_F(ProjectExplorerTest, AnalysisMacrosCanCoverTheWholeFolder) {
     write("one.cpp", "#define ONE 1\nint a = ONE;\n");
     write("two.cpp", "#define TWO 2\nint b = TWO; int c = TWO;\n");
@@ -385,12 +593,18 @@ TEST_F(ProjectExplorerTest, AnalysisMacrosWithNoActiveFileAsksForOne) {
     EXPECT_NE(rows({ 0 })[0].find("No macros"), std::string::npos);
 }
 
-TEST_F(ProjectExplorerTest, AnalysisTemplatesSaysWhatItNeeds) {
+TEST_F(ProjectExplorerTest, AnalysisTemplatesAsksForAFileWhenNoneIsOpen) {
+    explorer_->setBackground(false);
     explorer_->setRoot(dir_.generic_string());
+    explorer_->waitForIndexing();
     explorer_->setMode(ExplorerMode::Analysis);
     explorer_->setAnalysisTab(AnalysisTab::Templates);
     ASSERT_EQ(rows().size(), 1u);
-    EXPECT_NE(rows()[0].find("Clang AST library"), std::string::npos);
+    EXPECT_NE(rows()[0].find("Open a C++ file"), std::string::npos);
+    EXPECT_NE(rows()[0].find("templates"), std::string::npos);
+
+    explorer_->setActiveFile((dir_ / "b.cpp").generic_string());
+    EXPECT_NE(rows({ 0 })[0].find("No template of the project"), std::string::npos);
 }
 
 TEST_F(ProjectExplorerTest, TheAnalysisSubTabsShowOnlyWhileAnalysisIsTheMode) {
@@ -894,12 +1108,12 @@ TEST(ProjectExplorerReply, TheNewestIndexIsFoundByItsStampedName) {
     fs::remove_all(dir, ec);
 }
 
-// A developer's profile of a real folder, skipped unless EXPLORER_PROFILE_ROOT names one: loads it the way the
-// explorer does (inline, so every UI-thread step shows up in the "took N ms on the UI thread" log lines) and
-// then times a rebuild of each view.
+// A developer's profile of a real folder, skipped unless --profile-root=<folder> is on the command line: loads it
+// the way the explorer does (inline, so every UI-thread step shows up in the "took N ms on the UI thread" log
+// lines) and then times a rebuild of each view.
 TEST(ProjectExplorerProfile, ARealFolder) {
-    const char* root = std::getenv("EXPLORER_PROFILE_ROOT");
-    if (root == nullptr) GTEST_SKIP() << "set EXPLORER_PROFILE_ROOT to a folder to profile";
+    std::string root;
+    if (!testargs::find("profile-root", root)) GTEST_SKIP() << "pass --profile-root=<folder> to profile a folder";
     newui::RootView view(nullptr, newui::Rect(0, 0, 380, 700), "profile");
     view.setLayout(std::make_unique<newui::FlexLayout>(newui::Orientation::Vertical));
     ProjectExplorer explorer(view);

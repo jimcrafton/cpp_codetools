@@ -9,6 +9,8 @@
 
 #include <cpptools/compileflags.h>
 #include <cpptools/parser.h>
+#include <cpptools/projectindex.h>
+#include "WorkspaceInfo.h"
 #include <cpptools/symbol.h>
 #include <cpptools/log.h>
 
@@ -19,6 +21,7 @@
 #include <newui/uicolormanager.h>
 
 #include <cmath>
+#include <cwctype>
 #include <vector>
 
 namespace CodeToolsVsix
@@ -102,6 +105,8 @@ namespace CodeToolsVsix
             case EditorCommand::Find: return L"Find";
             case EditorCommand::Replace: return L"Replace";
             case EditorCommand::GotoLine: return L"GotoLine";
+            case EditorCommand::HighlightLines: return L"HighlightLines";
+            case EditorCommand::HighlightSpan: return L"HighlightSpan";
             default: return L"Unknown";
             }
         }
@@ -364,6 +369,7 @@ namespace CodeToolsVsix
             if (status_ != nullptr) {
                 status_->refresh();   // the squiggles - and so the problems - may have changed
             }
+            publishUnsavedText();
         });
         highlight_->setOnApplied([this](HighlightResult&) {
             if (status_ != nullptr) {
@@ -529,6 +535,7 @@ namespace CodeToolsVsix
         Settings::instance().onChanged.remove(settingsConnection_);
         if (!registeredPath_.empty())
         {
+            WorkspaceInfo::instance().setUnsavedText(cpptools::ProjectIndex::normalizePath(registeredPath_.generic_u8string()), nullptr);
             documentEditService().unregisterEditor(registeredPath_, this);
         }
         // The root can outlive this editor (a host that gives it its own window): stop listening.
@@ -700,7 +707,22 @@ namespace CodeToolsVsix
 
         clearDirty();
         registerForEdits(path);
+        publishUnsavedText();   // saved: the disk has it now
         return true;
+    }
+
+    void CppEditor::publishUnsavedText()
+    {
+        if (registeredPath_.empty() || textControl_ == nullptr || fileKind_ != FileKind::Cpp) {
+            return;
+        }
+        const std::string path = cpptools::ProjectIndex::normalizePath(registeredPath_.generic_u8string());
+        std::shared_ptr<const std::string> text;
+        if (isDirty()) {
+            const std::wstring& wide = textControl_->text();
+            text = std::make_shared<const std::string>(wideToUtf8(wide.c_str(), wide.size()));
+        }
+        WorkspaceInfo::instance().setUnsavedText(path, std::move(text));
     }
 
     void CppEditor::registerForEdits(const std::wstring& path)
@@ -778,6 +800,108 @@ namespace CodeToolsVsix
         return EditStatus::Ok;
     }
 
+    bool CppEditor::highlightSpan(const EditorCommandArgs* args)
+    {
+        if (highlight_ == nullptr || textControl_ == nullptr || args == nullptr || args->text1 == nullptr)
+        {
+            return false;
+        }
+        // "line:column:endLine:endColumn", 1-based, the end just past the last character.
+        const std::wstring spec(args->text1, args->text1Length);
+        long part[4] = {};
+        const wchar_t* at = spec.c_str();
+        for (long& value : part)
+        {
+            wchar_t* next = nullptr;
+            value = std::wcstol(at, &next, 10);
+            if (next == at)
+            {
+                return false;
+            }
+            at = *next == L':' ? next + 1 : next;
+        }
+        if (part[0] < 1 || part[1] < 1 || part[2] < part[0] || part[3] < 1)
+        {
+            return false;
+        }
+
+        const std::wstring& text = textControl_->text();
+        auto offsetOf = [&](long line, long column, std::size_t& offset) {
+            std::size_t lineStart = 0;
+            for (long n = 1; n < line; ++n)
+            {
+                const std::size_t next = text.find(L'\n', lineStart);
+                if (next == std::wstring::npos)
+                {
+                    return false;
+                }
+                lineStart = next + 1;
+            }
+            offset = (std::min)(lineStart + static_cast<std::size_t>(column - 1), text.size());
+            return true;
+        };
+        std::size_t begin = 0;
+        std::size_t end = 0;
+        if (!offsetOf(part[0], part[1], begin) || !offsetOf(part[2], part[3], end) || end <= begin)
+        {
+            return false;
+        }
+        highlight_->setTargetRanges({ { begin, end - begin, kTargetSpanStyleName } });
+        return true;
+    }
+
+    bool CppEditor::highlightLines(const EditorCommandArgs* args)
+    {
+        if (highlight_ == nullptr || textControl_ == nullptr || args == nullptr || args->text1 == nullptr)
+        {
+            return false;
+        }
+        const std::wstring spec(args->text1, args->text1Length);
+        const std::size_t colon = spec.find(L':');
+        if (colon == std::wstring::npos)
+        {
+            return false;
+        }
+        const long first = std::wcstol(spec.c_str(), nullptr, 10);
+        const long last = std::wcstol(spec.c_str() + colon + 1, nullptr, 10);
+        if (first < 1 || last < first)
+        {
+            return false;
+        }
+
+        // [start of line `first`, end of line `last` without its break)
+        const std::wstring& text = textControl_->text();
+        std::size_t line = 1;
+        std::size_t start = 0;
+        while (line < static_cast<std::size_t>(first))
+        {
+            const std::size_t next = text.find(L'\n', start);
+            if (next == std::wstring::npos)
+            {
+                return false;   // past the end
+            }
+            start = next + 1;
+            ++line;
+        }
+        std::size_t end = start;
+        for (; line <= static_cast<std::size_t>(last); ++line)
+        {
+            const std::size_t next = text.find(L'\n', end);
+            if (next == std::wstring::npos)
+            {
+                end = text.size();
+                break;
+            }
+            end = line == static_cast<std::size_t>(last) ? next : next + 1;
+        }
+        while (end > start && (text[end - 1] == L'\n' || text[end - 1] == L'\r'))
+        {
+            --end;
+        }
+        highlight_->setTargetRanges({ { start, end > start ? end - start : 1, kTargetStyleName } });
+        return true;
+    }
+
     bool CppEditor::execCommand(EditorCommand command, std::uint32_t flags, const EditorCommandArgs* args)
     {
         // The editing commands act on the source pane (what "handled" means to the caller: false
@@ -791,6 +915,8 @@ namespace CodeToolsVsix
             case EditorCommand::Cut: return textControl_->cut();
             case EditorCommand::Copy: return textControl_->copy();
             case EditorCommand::Paste: return textControl_->paste();
+            case EditorCommand::HighlightLines: return highlightLines(args);
+            case EditorCommand::HighlightSpan: return highlightSpan(args);
             default: break;
             }
         }

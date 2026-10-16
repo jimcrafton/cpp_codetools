@@ -29,11 +29,18 @@ namespace CodeToolsVsix
             return;
         }
 
-        explorer_->setOpenHandler([](const std::string& path, std::size_t line) {
-            return HostLocationOpener::instance().open(utf8ToWide(path), line > 0 ? line : 1, 1);
+        explorer_->setOpenHandler([](const std::string& path, std::size_t line, std::size_t endLine, std::size_t column,
+                                      std::size_t endColumn) {
+            std::uint64_t mark = 0;
+            if (line > 0 && column > 0 && endColumn > 0 && endLine >= line) mark = static_cast<std::uint64_t>(HostMark::Span);
+            else if (line > 0 && endLine >= line) mark = static_cast<std::uint64_t>(HostMark::Lines);
+            return HostLocationOpener::instance().open(utf8ToWide(path), line > 0 ? line : 1, column > 0 ? column : 1, endLine, endColumn,
+                                                       mark);
         });
         workspaceConnection_ = WorkspaceInfo::instance().onChanged.add(this, &ExplorerToolWindow::handleWorkspaceChanged);
         explorer_->setRoot(WorkspaceInfo::instance().primaryRoot());
+        activeFileConnection_ = WorkspaceInfo::instance().onActiveFileChanged.add(this, &ExplorerToolWindow::handleActiveFileChanged);
+        explorer_->setActiveFile(WorkspaceInfo::instance().activeFile());
 
         setRootView(std::move(root));
     }
@@ -41,7 +48,14 @@ namespace CodeToolsVsix
     ExplorerToolWindow::~ExplorerToolWindow()
     {
         WorkspaceInfo::instance().onChanged.remove(workspaceConnection_);
+        WorkspaceInfo::instance().onActiveFileChanged.remove(activeFileConnection_);
         explorer_.reset();   // before the RootView (and the views it owns) goes
+    }
+
+    newui::SyncReturn ExplorerToolWindow::handleActiveFileChanged(WorkspaceInfo& sender)
+    {
+        explorer_->setActiveFile(sender.activeFile());
+        return newui::SyncReturn::Handled;
     }
 
     newui::SyncReturn ExplorerToolWindow::handleWorkspaceChanged(WorkspaceInfo& sender)

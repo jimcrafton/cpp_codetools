@@ -4,6 +4,8 @@
 
 #include <newui/runloop.h>
 
+#include <cctype>
+
 namespace CodeToolsVsix
 {
     cpptools::CompileFlags compileFlagsWithBuild(const std::string& path, const cmakemodel::CompileSettingsIndex* settings)
@@ -72,6 +74,72 @@ namespace CodeToolsVsix
         } else {
             onChanged.syncCall(*this);
         }
+    }
+
+    void WorkspaceInfo::setActiveFile(std::string path)
+    {
+        newui::RunLoop* loop = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (path == activeFile_) {
+                return;
+            }
+            activeFile_ = std::move(path);
+            loop = loop_;
+        }
+        if (loop != nullptr) {
+            loop->post([this]() { onActiveFileChanged.syncCall(*this); });
+        } else {
+            onActiveFileChanged.syncCall(*this);
+        }
+    }
+
+    std::string WorkspaceInfo::activeFile() const
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return activeFile_;
+    }
+
+    namespace
+    {
+        // Windows paths: the editor's and the index's may differ in the case of a drive letter or folder.
+        std::string pathKey(std::string path)
+        {
+            for (char& c : path) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return path;
+        }
+    }
+
+    void WorkspaceInfo::setUnsavedText(const std::string& path, std::shared_ptr<const std::string> text)
+    {
+        newui::RunLoop* loop = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (text == nullptr && (pathKey(path) != unsavedPath_ || unsavedText_ == nullptr)) {
+                return;   // nothing held for this file (another editor closing, or already given back)
+            }
+            unsavedPath_ = pathKey(path);
+            unsavedText_ = std::move(text);
+            ++unsavedVersion_;
+            loop = loop_;
+        }
+        if (loop != nullptr) {
+            loop->post([this]() { onUnsavedChanged.syncCall(*this); });
+        } else {
+            onUnsavedChanged.syncCall(*this);
+        }
+    }
+
+    std::shared_ptr<const std::string> WorkspaceInfo::unsavedText(const std::string& path) const
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return pathKey(path) == unsavedPath_ ? unsavedText_ : nullptr;
+    }
+
+    unsigned WorkspaceInfo::unsavedVersion() const
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return unsavedVersion_;
     }
 
     std::vector<std::string> WorkspaceInfo::roots() const

@@ -60,6 +60,9 @@ namespace CodeToolsVsix
 
         HWND windowHandle() const { return rootView_ ? rootView_->windowHandle() : nullptr; }
 
+        // This editor's RootView, for the testharness to expose to GUI automation; nothing else reaches in.
+        newui::RootView* automationRootView() const { return rootView_.get(); }
+
         // Moves and sizes this editor's window within its parent window (client coordinates). Goes
         // through the RootView, never a raw ::SetWindowPos(): the RootView keeps its own idea of where
         // it is and re-applies that position on every WM_SIZE, so a window moved behind its back snaps

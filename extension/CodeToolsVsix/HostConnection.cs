@@ -23,6 +23,8 @@ namespace CodeToolsVsix
                 return;
             }
 
+            ThemeTracker.EnsureStarted();   // before any native window is made: they take their colors when built
+
             var services = new HostServices
             {
                 Size = (uint)Marshal.SizeOf<HostServices>(),
@@ -32,6 +34,7 @@ namespace CodeToolsVsix
                 GetText = Marshal.GetFunctionPointerForDelegate(HostDocumentEditor.GetTextCallback),
                 ApplyEdits = Marshal.GetFunctionPointerForDelegate(HostDocumentEditor.ApplyEditsCallback),
                 OpenLocation = Marshal.GetFunctionPointerForDelegate(HostDocumentOpener.OpenLocationCallback),
+                OpenRange = Marshal.GetFunctionPointerForDelegate(HostDocumentOpener.OpenRangeCallback),
             };
             NativeMethods.NativeEditControl_SetHost(ref services);
 

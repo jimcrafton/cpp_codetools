@@ -99,6 +99,9 @@ namespace CodeToolsVsix
         std::uint64_t editVersion_ = 1;
         std::filesystem::path registeredPath_;
         void registerForEdits(const std::wstring& path);
+        // Gives the explorer's analyses this editor's text while it differs from the file on disk (WorkspaceInfo), and
+        // takes it back once it is saved, reloaded or closed.
+        void publishUnsavedText();
 
         // Each pane is a text control hosted by a ScrollView, which scrolls it (a TextControl has no
         // scrollbar of its own). All owned by the base's RootView child tree.
@@ -108,6 +111,10 @@ namespace CodeToolsVsix
         newui::TextControl* outlineControl_ = nullptr;       // read-only outline
         // Colors, folds and syntax-error squiggles for textControl_, computed off the UI thread.
         std::unique_ptr<HighlightController> highlight_;
+        // EditorCommand::HighlightLines: args->text1 "first:last", 1-based and inclusive.
+        bool highlightLines(const EditorCommandArgs* args);
+        // EditorCommand::HighlightSpan: args->text1 "line:column:endLine:endColumn", 1-based.
+        bool highlightSpan(const EditorCommandArgs* args);
         std::shared_ptr<CppDocument> document_;   // what the parse thinks the text is (its path), shared with the worker
 
         // Points the highlight passes at what kind of file is loaded (see FileKind).

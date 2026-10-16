@@ -24,9 +24,11 @@ namespace CodeToolsVsix
 
     private:
         newui::SyncReturn handleWorkspaceChanged(WorkspaceInfo& sender);
+        newui::SyncReturn handleActiveFileChanged(WorkspaceInfo& sender);
 
         // Declared before the RootView's own storage in the base: this is destroyed first.
         std::unique_ptr<ProjectExplorer> explorer_;
         newui::Connection workspaceConnection_;
+        newui::Connection activeFileConnection_;
     };
 }

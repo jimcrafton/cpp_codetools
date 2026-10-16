@@ -1210,6 +1210,72 @@ TEST(CppEditorFind, CommandArgumentsSeedTheSearchAndGoToALineDirectly)
     EXPECT_FALSE(editor.execCommand(EditorCommand::GotoLine, 0, &past));   // no such line: reported, not moved
 }
 
+TEST(CppEditorFind, HighlightLinesTintsTheNamedLinesUntilTheTextIsEdited)
+{
+    auto* root = new newui::RootView(nullptr, newui::Rect(0, 0, 900, 700), "cppFindRoot");
+    CodeToolsVsix::CppEditor editor(root);
+    editor.textControl()->setText(L"int a;\r\ntemplate <class T>\r\nstruct Box {\r\n};\r\nint b;\r\n");
+
+    auto targets = [&]() {
+        std::vector<newui::text::TextStyleRange> found;
+        for (const auto& range : editor.textControl()->styledRanges()) {
+            if (range.style == CodeToolsVsix::kTargetStyleName) found.push_back(range);
+        }
+        return found;
+    };
+
+    const wchar_t span[] = L"2:4";
+    EditorCommandArgs args{ span, 3, nullptr, 0, 0 };
+    EXPECT_TRUE(editor.execCommand(EditorCommand::HighlightLines, 0, &args));
+    ASSERT_EQ(targets().size(), 1u);
+    EXPECT_EQ(targets()[0].start, 8u) << "the start of line 2";
+    EXPECT_EQ(targets()[0].length, std::wstring(L"template <class T>\r\nstruct Box {\r\n};").size()) << "to the end of line 4, without its break";
+
+    const wchar_t past[] = L"9:10";
+    EditorCommandArgs beyond{ past, 4, nullptr, 0, 0 };
+    EXPECT_FALSE(editor.execCommand(EditorCommand::HighlightLines, 0, &beyond));
+
+    editor.textControl()->model().insert(0, L"x");
+    EXPECT_TRUE(targets().empty()) << "an edit moves the lines, so the tint goes";
+}
+
+TEST(CppEditorFind, HighlightSpanTintsExactlyTheTextItIsGiven)
+{
+    auto* root = new newui::RootView(nullptr, newui::Rect(0, 0, 900, 700), "cppFindRoot");
+    CodeToolsVsix::CppEditor editor(root);
+    editor.textControl()->setText(L"int a;\r\n  demo::Box<int, 2> x = demo::twice(3);\r\nint b;\r\n");
+
+    auto target = [&]() {
+        std::vector<newui::text::TextStyleRange> found;
+        for (const auto& range : editor.textControl()->styledRanges()) {
+            if (range.style == CodeToolsVsix::kTargetSpanStyleName) found.push_back(range);
+        }
+        return found;
+    };
+
+    const wchar_t box[] = L"2:3:2:20";   // `demo::Box<int, 2>`: columns 3 up to, not including, 20
+    EditorCommandArgs args{ box, 8, nullptr, 0, 0 };
+    EXPECT_TRUE(editor.execCommand(EditorCommand::HighlightSpan, 0, &args));
+    ASSERT_EQ(target().size(), 1u);
+    EXPECT_EQ(target()[0].start, 10u) << "line 1 is 8 characters, plus two spaces";
+    EXPECT_EQ(target()[0].length, std::wstring(L"demo::Box<int, 2>").size());
+
+    const wchar_t call[] = L"2:25:2:36";   // `demo::twice`
+    EditorCommandArgs second{ call, 9, nullptr, 0, 0 };
+    EXPECT_TRUE(editor.execCommand(EditorCommand::HighlightSpan, 0, &second));
+    ASSERT_EQ(target().size(), 1u) << "the new target replaces the old one";
+    EXPECT_EQ(target()[0].length, std::wstring(L"demo::twice").size());
+
+    const wchar_t across[] = L"1:5:3:4";   // from `a;` to the `b` of line 3, over the line breaks
+    EditorCommandArgs wide{ across, 7, nullptr, 0, 0 };
+    EXPECT_TRUE(editor.execCommand(EditorCommand::HighlightSpan, 0, &wide));
+    ASSERT_EQ(target().size(), 1u);
+    EXPECT_EQ(target()[0].start, 4u);
+
+    const wchar_t nonsense[] = L"2:9:1:1";   // ends before it starts
+    EditorCommandArgs bad{ nonsense, 7, nullptr, 0, 0 };
+    EXPECT_FALSE(editor.execCommand(EditorCommand::HighlightSpan, 0, &bad));
+}
 TEST(CppEditorFind, GoToLineLeavesRoomAroundTheLineInsteadOfLandingOnTheEdgeOfThePage)
 {
     auto* root = new newui::RootView(nullptr, newui::Rect(0, 0, 900, 400), "cppFindRoot");

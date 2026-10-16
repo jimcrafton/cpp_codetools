@@ -3,6 +3,8 @@
 #include <lex/cpp_language.h>
 #include <lex/cpp_lexer.h>
 
+#include "../test_args.h"
+
 #include <gtest/gtest.h>
 
 #include <cstdlib>
@@ -481,10 +483,10 @@ TEST(CppLexer, LineBreaksAreLfCrLfAndALoneCr) {
 }
 
 namespace {
-// Set CPPLEXER_SOAK=N to run N times as many random inputs in the property tests.
+// Pass --soak=N to run N times as many random inputs in the property tests.
 int rounds(int base) {
-    const char* soak = std::getenv("CPPLEXER_SOAK");
-    const int factor = soak != nullptr ? std::atoi(soak) : 1;
+    std::string soak;
+    const int factor = testargs::find("soak", soak) ? std::atoi(soak.c_str()) : 1;
     return base * (factor > 0 ? factor : 1);
 }
 

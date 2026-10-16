@@ -6,9 +6,11 @@
 #include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/Frontend/CompilerInstance.h>
 #include <clang/Frontend/FrontendAction.h>
+#include <clang/Lex/Lexer.h>
 
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
 #include <map>
 
 #include "analysistool.h"
@@ -19,9 +21,14 @@ namespace cpptools_analysis {
 
 namespace {
 
+// Forward slashes, with "." and ".." segments collapsed: clang spells an include as written ("proj/../external/x.h"),
+// which would otherwise count as under "proj".
 std::string normalized(std::string path) {
     std::replace(path.begin(), path.end(), '\\', '/');
-    return path;
+    if (path.find("/.") == std::string::npos) return path;   // nothing to collapse
+    std::string clean = std::filesystem::path(path).lexically_normal().generic_string();
+    while (clean.size() > 1 && clean.back() == '/') clean.pop_back();
+    return clean;
 }
 
 std::string lowered(std::string text) {
@@ -64,9 +71,61 @@ public:
         info.type = QualType(context_.getCanonicalTagType(decl)).getAsString(policy_);
         info.kind = kindOf(decl->getSpecializationKind());
         info.complete = decl->isCompleteDefinition();
-        record(tmpl->getQualifiedNameAsString(), TemplateInfo::Kind::Class, tmpl->getLocation(),
+        record(tmpl->getQualifiedNameAsString(), TemplateInfo::Kind::Class, tmpl->getLocation(), tmpl->getSourceRange(),
                decl->getPointOfInstantiation().isValid() ? decl->getPointOfInstantiation() : decl->getLocation(), std::move(info));
+        // `template <> struct Box<bool>`: the declaration is where it is written, and the visitor below does not reach it.
+        if (decl->getSpecializationKind() == TSK_ExplicitSpecialization) {
+            if (const ASTTemplateArgumentListInfo* args = decl->getTemplateArgsAsWritten()) {   // from the name to the `>`
+                noteUse("c:" + tmpl->getQualifiedNameAsString() + "\n" + QualType(context_.getCanonicalTagType(decl)).getAsString(policy_),
+                        SourceRange(decl->getLocation(), args->getRAngleLoc()));
+            }
+        }
         return true;
+    }
+
+    // The uses, for the exact text each instantiation is needed at: `demo::Box<int>` as written...
+    bool VisitTemplateSpecializationTypeLoc(TemplateSpecializationTypeLoc loc) {
+        const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(loc.getTypePtr()->getAsCXXRecordDecl());
+        if (spec == nullptr || isa<ClassTemplatePartialSpecializationDecl>(spec) || spec->getSpecializedTemplate() == nullptr) return true;
+        noteUse("c:" + spec->getSpecializedTemplate()->getQualifiedNameAsString() + "\n" +
+                    QualType(context_.getCanonicalTagType(spec)).getAsString(policy_),
+                loc.getSourceRange());
+        return true;
+    }
+
+    // ...and `demo::twice` (with any explicit arguments) at a call.
+    bool VisitDeclRefExpr(DeclRefExpr* expr) {
+        const auto* decl = dyn_cast<FunctionDecl>(expr->getDecl());
+        if (decl == nullptr || decl->getPrimaryTemplate() == nullptr || decl->getTemplateSpecializationArgs() == nullptr) return true;
+        noteUse("f:" + decl->getPrimaryTemplate()->getQualifiedNameAsString() + "\n" + argumentText(decl), expr->getSourceRange());
+        return true;
+    }
+
+    // Gives each instantiation the first use in its own file (on its line when it has one there); run once the
+    // whole translation unit has been visited.
+    void attachUses() {
+        for (TemplateInfo& entry : out_.templates) {
+            const std::string prefix = (entry.kind == TemplateInfo::Kind::Class ? "c:" : "f:") + entry.name + "\n";
+            for (TemplateInstantiationInfo& info : entry.instantiations) {
+                auto found = uses_.find(prefix + info.type);
+                if (found == uses_.end()) continue;
+                const Use* pick = nullptr;
+                for (const Use& use : found->second) {
+                    if (use.file != info.file) continue;
+                    if (pick == nullptr || (pick->line != info.line && use.line == info.line)) pick = &use;
+                }
+                // A name-only use (a pointer, say) has no point of instantiation, so info.file is the template's own
+                // file; the written use is the only place it is needed.
+                if (pick == nullptr && !found->second.empty()) pick = &found->second.front();
+                if (pick == nullptr) continue;
+                info.file = pick->file;
+                info.line = pick->line;
+                info.column = pick->column;
+                info.endLine = pick->endLine;
+                info.endColumn = pick->endColumn;
+                info.includeLine = pick->includeLine;
+            }
+        }
     }
 
     bool VisitFunctionDecl(FunctionDecl* decl) {
@@ -74,19 +133,63 @@ public:
         const TemplateArgumentList* args = decl->getTemplateSpecializationArgs();
         if (tmpl == nullptr || args == nullptr) return true;
         TemplateInstantiationInfo info;
-        llvm::raw_string_ostream text(info.type);
-        printTemplateArgumentList(text, args->asArray(), policy_);
-        text.flush();
+        info.type = argumentText(decl);
         info.kind = kindOf(decl->getTemplateSpecializationKind());
         info.complete = decl->isDefined();
-        record(tmpl->getQualifiedNameAsString(), TemplateInfo::Kind::Function, tmpl->getLocation(),
+        record(tmpl->getQualifiedNameAsString(), TemplateInfo::Kind::Function, tmpl->getLocation(), tmpl->getSourceRange(),
                decl->getPointOfInstantiation().isValid() ? decl->getPointOfInstantiation() : decl->getLocation(), std::move(info));
         return true;
     }
 
 private:
-    void record(const std::string& name, TemplateInfo::Kind kind, SourceLocation declared, SourceLocation needed,
-                TemplateInstantiationInfo info) {
+    struct Use {
+        std::string file;
+        std::size_t line = 0, column = 0, endLine = 0, endColumn = 0, includeLine = 0;
+    };
+
+    // The line of the main file whose #include (directly or through other headers) brought `at`'s file in; 0 for the main file.
+    std::size_t includeLineOf(SourceLocation at) const {
+        const FileID main = sm_.getMainFileID();
+        FileID file = sm_.getFileID(at);
+        for (int guard = 0; guard < 256 && file.isValid() && file != main; ++guard) {
+            const SourceLocation includedAt = sm_.getIncludeLoc(file);
+            if (includedAt.isInvalid()) return 0;
+            if (sm_.getFileID(includedAt) == main) return sm_.getSpellingLineNumber(includedAt);
+            file = sm_.getFileID(includedAt);
+        }
+        return 0;
+    }
+
+    // "<int>" for a function specialization's arguments, as the instantiation lists them.
+    std::string argumentText(const FunctionDecl* decl) {
+        std::string text;
+        llvm::raw_string_ostream stream(text);
+        printTemplateArgumentList(stream, decl->getTemplateSpecializationArgs()->asArray(), policy_);
+        stream.flush();
+        return text;
+    }
+
+    void noteUse(const std::string& key, SourceRange range) {
+        if (range.isInvalid()) return;
+        const CharSourceRange written = sm_.getExpansionRange(range);
+        const SourceLocation begin = written.getBegin();
+        const SourceLocation end = written.isTokenRange()
+            ? Lexer::getLocForEndOfToken(written.getEnd(), 0, sm_, context_.getLangOpts()) : written.getEnd();
+        if (begin.isInvalid() || end.isInvalid() || sm_.getFileID(begin) != sm_.getFileID(end)) return;
+        Use use;
+        use.file = normalized(sm_.getFilename(begin).str());
+        use.line = sm_.getExpansionLineNumber(begin);
+        use.column = sm_.getExpansionColumnNumber(begin);
+        use.endLine = sm_.getExpansionLineNumber(end);
+        use.endColumn = sm_.getExpansionColumnNumber(end);
+        use.includeLine = includeLineOf(begin);
+        uses_[key].push_back(std::move(use));
+    }
+
+    void record(const std::string& name, TemplateInfo::Kind kind, SourceLocation declared, SourceRange declaredRange,
+                SourceLocation needed, TemplateInstantiationInfo info) {
+        const SourceLocation declaredBegin = declaredRange.getBegin();
+        const SourceLocation declaredEnd = declaredRange.getEnd();
         const SourceLocation declaredAt = sm_.getExpansionLoc(declared);
         const std::string declaredFile = normalized(sm_.getFilename(declaredAt).str());
         if (!isUnder(declaredFile, under_)) return;
@@ -94,6 +197,7 @@ private:
         const SourceLocation neededAt = sm_.getExpansionLoc(needed);
         info.file = neededAt.isValid() ? normalized(sm_.getFilename(neededAt).str()) : declaredFile;
         info.line = neededAt.isValid() ? sm_.getSpellingLineNumber(neededAt) : 0;
+        info.includeLine = neededAt.isValid() ? includeLineOf(neededAt) : 0;
 
         const std::string key = (kind == TemplateInfo::Kind::Class ? "c:" : "f:") + name;
         auto found = index_.find(key);
@@ -102,7 +206,15 @@ private:
             entry.name = name;
             entry.kind = kind;
             entry.file = declaredFile;
-            entry.line = sm_.getSpellingLineNumber(declaredAt);
+            // The declaration's first line (its `template <...>`), not the line the name is on.
+            const SourceLocation beginAt = sm_.getExpansionLoc(declaredBegin);
+            entry.line = sm_.getSpellingLineNumber(
+                beginAt.isValid() && sm_.getFileID(beginAt) == sm_.getFileID(declaredAt) ? beginAt : declaredAt);
+            // Only when the end is in the same file (a macro-expanded template can end elsewhere).
+            const SourceLocation endAt = sm_.getExpansionLoc(declaredEnd);
+            entry.endLine = endAt.isValid() && sm_.getFileID(endAt) == sm_.getFileID(declaredAt)
+                                ? sm_.getSpellingLineNumber(endAt) : entry.line;
+            if (entry.endLine < entry.line) entry.endLine = entry.line;
             found = index_.emplace(key, out_.templates.size()).first;
             out_.templates.push_back(std::move(entry));
         }
@@ -119,6 +231,7 @@ private:
     TemplateAnalysis& out_;
     PrintingPolicy policy_{ LangOptions() };
     std::map<std::string, std::size_t> index_;
+    std::map<std::string, std::vector<Use>> uses_;   // "c:name\ntype" / "f:name\n<args>" -> where written
 };
 
 class Consumer : public ASTConsumer {
@@ -128,6 +241,7 @@ public:
     void HandleTranslationUnit(ASTContext& context) override {
         Visitor visitor(context, declaredUnder_, out_);
         visitor.TraverseDecl(context.getTranslationUnitDecl());
+        visitor.attachUses();
     }
 
 private:

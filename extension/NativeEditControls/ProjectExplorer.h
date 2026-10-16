@@ -27,6 +27,8 @@ namespace cpptools { class ProjectIndex; class IncludeGraph; }
 
 namespace CodeToolsVsix
 {
+    class WorkspaceInfo;
+
     enum class ExplorerMode
     {
         Files = 0,
@@ -45,7 +47,10 @@ namespace CodeToolsVsix
     public:
         // Called when a row is activated: open `path`, at `line` (1-based) or just the file when 0. Return
         // whether anything opened.
-        using OpenHandler = std::function<bool(const std::string& path, std::size_t line)>;
+        // What to highlight once it opens (see ExplorerNode): endColumn > 0, the exact text line:column..endLine:endColumn;
+        // else endLine >= line, those whole lines; else nothing.
+        using OpenHandler = std::function<bool(const std::string& path, std::size_t line, std::size_t endLine,
+                                               std::size_t column, std::size_t endColumn)>;
 
         // Loads explorer.newui into `host`, which owns it and lays it out filling itself. loaded() says whether
         // that worked; nothing else is usable if it did not.
@@ -129,6 +134,13 @@ namespace CodeToolsVsix
         newui::SegmentedControl* macroScopeControl() const { return macroScopeControl_; }
         newui::SegmentedControl* cardStepsControl() const { return cardSteps_; }
         newui::View* cardHost() const { return cardHost_; }
+
+        // The detail pane grows with a plain-text card, so a long list is not cut off: its height is the title and
+        // button plus a line height per line of text, kept between these.
+        static constexpr float kCardMinHeight = 190.0f;
+        static constexpr float kCardMaxHeight = 340.0f;
+        static constexpr float kCardLineHeight = 17.0f;
+        static constexpr float kCardChromeHeight = 64.0f;   // title, button, spacing and the text area's padding
         newui::TextControl* cardText() const { return cardText_; }
         newui::TextField* filterField() const { return filter_; }
         const cpptools::ProjectIndex& index() const { return *index_; }
@@ -156,8 +168,35 @@ namespace CodeToolsVsix
         // True when the result is already there (no worker: it ran here).
         bool requestMacros(const std::string& key, const std::vector<std::string>& files);
         ExplorerNode buildMacroView(const std::string& filter);
-        void stopMacroWork();
+        void stopMacroWork(bool wait = true);
+        // The same for the Templates tab.
+        bool requestTemplates(const std::string& key, const std::vector<std::string>& files);
+        ExplorerNode buildTemplateView(const std::string& filter);
+        void stopTemplateWork(bool wait = true);
+        // A stopped worker is joined (wait), or left to finish on its own - a parse cannot be interrupted, and typing
+        // would otherwise freeze the UI behind it - and joined later, by the next stop or the destructor.
+        void retireWorker(std::thread& thread, const std::shared_ptr<std::atomic<bool>>& done);
+        void joinRetiredWorkers(bool onlyFinished);
+        // The analyses that follow the unsaved text of the editor (WorkspaceInfo::onUnsavedChanged).
+        newui::SyncReturn handleUnsavedChanged(WorkspaceInfo& sender);
+        // What the Macros and Templates tabs analyze: the active file, or the files of its folder, per the scope.
+        struct AnalysisTarget
+        {
+            bool folder = false;
+            std::string path;                 // the file or folder
+            std::string key;                  // changes when the analysis would
+            std::vector<std::string> files;
+            // The files' text where an editor holds it unsaved (same order as files; null: read the disk), and the key
+            // without that part: while only it changes, the last result stays on show until the new one is in.
+            std::vector<std::shared_ptr<const std::string>> texts;
+            std::string baseKey;
+        };
+        // Whether `key` names the same analysis as `shown` apart from the unsaved text.
+        static bool sameBase(const std::string& key, const std::string& shown);
+        // False with `message` to show when there is nothing to analyze (yet); `what` is the tab's subject ("macros").
+        bool analysisTarget(const std::string& what, AnalysisTarget& target, std::string& message);
         void showAnalysisControls();   // the sub-tab rows only while Analysis is the mode
+        bool followsActiveFile() const;   // the Analysis tab shows the active file's (or its folder's) analysis
         newui::SyncReturn handleInfoToggled(newui::Button& sender);
         newui::SyncReturn handleDoubleClick(newui::View& sender, const newui::Point& pt, std::uint32_t buttons, std::uint32_t keys);
 
@@ -236,6 +275,20 @@ namespace CodeToolsVsix
         std::string macroRunningKey_;
         std::shared_ptr<std::atomic<bool>> macroCancel_;
         std::thread macroThread_;
+        std::shared_ptr<std::atomic<bool>> macroDone_;
+        struct RetiredWorker
+        {
+            std::thread thread;
+            std::shared_ptr<std::atomic<bool>> done;
+        };
+        std::vector<RetiredWorker> retired_;
+        newui::Connection unsavedConnection_;
+        std::shared_ptr<std::vector<TemplateFile>> templateResult_;   // the analysis of what templateKey_ names
+        std::string templateKey_;
+        std::string templateRunningKey_;
+        std::shared_ptr<std::atomic<bool>> templateCancel_;
+        std::thread templateThread_;
+        std::shared_ptr<std::atomic<bool>> templateDone_;
         std::shared_ptr<const cpptools::IncludeGraph> includeGraph_;   // built when Analysis first needs it; dropped when the index changes
         OpenHandler open_;
 

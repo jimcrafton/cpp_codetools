@@ -37,6 +37,7 @@ namespace CodeToolsVsix
         public IntPtr GetText;        // HostGetTextCallback      (with ApplyEdits: files open in VS's editor)
         public IntPtr ApplyEdits;     // HostApplyEditsCallback
         public IntPtr OpenLocation;   // HostOpenLocationCallback
+        public IntPtr OpenRange;      // HostOpenRangeCallback
     }
 
     /// <summary>Mirrors NativeEditControlApi.h's DocumentType - which concrete NativeEditor
@@ -76,6 +77,8 @@ namespace CodeToolsVsix
         Find = 5,
         Replace = 6,
         GotoLine = 7,
+        HighlightLines = 8,
+        HighlightSpan = 9,
     }
 
     /// <summary>Mirrors NativeEditor.h's EditorCommandArgs field-for-field (same order,
@@ -126,6 +129,15 @@ namespace CodeToolsVsix
         /// folders open and close.</summary>
         [DllImport("NativeEditControls.dll", CallingConvention = CallingConvention.StdCall, CharSet = CharSet.Unicode)]
         public static extern void NativeEditControl_WorkspaceChanged(string roots, string configuration);
+
+        /// <summary>The file in the active editor tab (empty: none). Pushed by <see cref="ActiveDocumentTracker"/>.</summary>
+        [DllImport("NativeEditControls.dll", CallingConvention = CallingConvention.StdCall, CharSet = CharSet.Unicode)]
+        public static extern void NativeEditControl_ActiveFileChanged(string path);
+
+        /// <summary>VS's own light/dark theme (non-zero: dark), which the native UI follows instead of the Windows
+        /// setting. Pushed by <see cref="ThemeTracker"/>.</summary>
+        [DllImport("NativeEditControls.dll", CallingConvention = CallingConvention.StdCall)]
+        public static extern void NativeEditControl_ThemeChanged(int dark, uint[] colors, int count);
 
         /// <summary>Creates a tool-window pane (the project explorer) as a child of hwndParent. Like
         /// <see cref="NativeEditControl_Create"/>, the window lives on native's edit thread: close it with

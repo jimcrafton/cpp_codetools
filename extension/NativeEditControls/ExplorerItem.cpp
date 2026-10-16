@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <map>
+#include <unordered_map>
 
 namespace CodeToolsVsix
 {
@@ -33,22 +34,44 @@ namespace CodeToolsVsix
             return UIColorManager::colorFor(UIColorRole::ControlText).toBLRgba32();
         }
 
+        // Shaping is the cost of a paint, and every hover change repaints the rows: remember each width per font size.
         double textWidth(BLFont& font, const std::string& text)
         {
             if (text.empty()) return 0.0;
+            static std::unordered_map<std::string, double> cache;
+            const std::string key = std::to_string(int(font.size() * 100.0f)) + "|" + text;
+            auto found = cache.find(key);
+            if (found != cache.end()) return found->second;
+
             BLGlyphBuffer glyphs;
             glyphs.set_utf8_text(text.c_str(), text.size());
             font.shape(glyphs);
             BLTextMetrics metrics;
             font.get_text_metrics(glyphs, metrics);
+            if (cache.size() >= 8192) cache.clear();
+            cache.emplace(key, metrics.advance.x);
             return metrics.advance.x;
         }
+
+        std::string fitTextUncached(BLFont& font, const std::string& text, double available, double width);
 
         // `text` as it fits in `available` pixels: itself, or cut at a whole character with an ellipsis.
         std::string fitText(BLFont& font, const std::string& text, double available)
         {
             const double width = textWidth(font, text);
             if (width <= available) return text;
+            static std::unordered_map<std::string, std::string> cut;
+            const std::string key = std::to_string(int(font.size() * 100.0f)) + "|" + std::to_string(int(available)) + "|" + text;
+            auto found = cut.find(key);
+            if (found != cut.end()) return found->second;
+            std::string fitted = fitTextUncached(font, text, available, width);
+            if (cut.size() >= 4096) cut.clear();
+            cut.emplace(key, fitted);
+            return fitted;
+        }
+
+        std::string fitTextUncached(BLFont& font, const std::string& text, double available, double width)
+        {
             const std::string ellipsis = "\xE2\x80\xA6";
             if (available <= 0.0) return std::string();
 

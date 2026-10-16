@@ -35,6 +35,12 @@ namespace CodeToolsVsix
     // Find's own matches so both can be shown at once.
     constexpr const char* kOccurrenceStyleName = "occurrence";
 
+    // The lines a jump from the explorer landed on (a template's declaration): the theme's accent over the whole line.
+    constexpr const char* kTargetStyleName = "target";
+
+    // The exact text a jump landed on (a template's use): the same accent behind just those characters.
+    constexpr const char* kTargetSpanStyleName = "target-span";
+
     // A line tint for code the preprocessor skipped: one neutral shade, whatever skipped it.
     constexpr const char* kInactiveStyleName = "inactive";
 
@@ -156,6 +162,10 @@ namespace CodeToolsVsix
         // can both be shown together - one doesn't overwrite the other. UI thread.
         void setOccurrenceRanges(std::vector<newui::text::TextStyleRange> ranges);
 
+        // The jump-target tint (kTargetStyleName). Kept until the text is next edited, or replaced by
+        // the next call. UI thread.
+        void setTargetRanges(std::vector<newui::text::TextStyleRange> ranges);
+
     private:
         static constexpr int kColorPass = 0;
         static constexpr int kOverlayPass = 1;
@@ -200,6 +210,7 @@ namespace CodeToolsVsix
         std::vector<newui::text::TextStyleRange> overlay_;   // the second pass's, for overlayText_
         std::vector<newui::text::TextStyleRange> extra_;     // Find's matches (setExtraRanges)
         std::vector<newui::text::TextStyleRange> occurrences_;   // symbol-occurrence highlight (setOccurrenceRanges)
+        std::vector<newui::text::TextStyleRange> target_;    // the jump target (setTargetRanges)
         newui::text::PieceTree overlayText_;
         bool fadeInactive_ = true;
         int fadeStrength_ = kDefaultFadeStrength;

@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Microsoft.VisualStudio;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Shell.Interop;
+using Microsoft.VisualStudio.Threading;
 
 namespace CodeToolsVsix
 {
@@ -21,6 +22,7 @@ namespace CodeToolsVsix
 
         private readonly AsyncPackage _package;
         private WorkspaceTracker _tracker;
+        private ActiveDocumentTracker _activeDocument;
         private bool _hiddenByUs;
         private bool _shownOnce;
 
@@ -29,31 +31,45 @@ namespace CodeToolsVsix
             _package = package;
         }
 
+        /// <summary>Wires the explorer up. Runs inside the package's InitializeAsync, so it only fetches services
+        /// and subscribes; the first read of the workspace and showing the window are queued for when the UI
+        /// thread is idle, so loading the package never holds up VS or other extensions.</summary>
         public static async Task<ProjectExplorerHost> CreateAsync(AsyncPackage package)
         {
-            await package.JoinableTaskFactory.SwitchToMainThreadAsync();
-
             var host = new ProjectExplorerHost(package);
-            if (await package.GetServiceAsync(typeof(IMenuCommandService)) is OleMenuCommandService commands)
-            {
-                commands.AddCommand(new MenuCommand((s, e) => host.ShowExplorer(), new CommandID(CommandSet, ShowExplorerCommandId)));
-            }
+            var commands = await package.GetServiceAsync(typeof(IMenuCommandService)) as OleMenuCommandService;
 
             host._tracker = await WorkspaceTracker.CreateAsync(package);
+            host._activeDocument = await ActiveDocumentTracker.CreateAsync(package);
+
+            await package.JoinableTaskFactory.SwitchToMainThreadAsync();
+            commands?.AddCommand(new MenuCommand((s, e) => host.ShowExplorerAsync().FileAndForget("codetools/show-explorer"),
+                                                 new CommandID(CommandSet, ShowExplorerCommandId)));
             host._tracker.RootChanged += host.OnRootChanged;
             if (CodeToolsPackage.Options != null)
             {
                 CodeToolsPackage.Options.ExplorerSettingChanged += host.OnSettingChanged;
             }
-            host.OnRootChanged(host._tracker.Root);
+
+            // Not here: the first Push() loads NativeEditControls.dll and reads DTE, and showing the window builds the
+            // native explorer. Both are queued behind everything VS has to do at startup.
+            package.JoinableTaskFactory.StartOnIdle(async () =>
+            {
+                await package.JoinableTaskFactory.SwitchToMainThreadAsync();
+                ThemeTracker.EnsureStarted();   // ahead of the first native window
+                host._tracker.Push();
+                host._activeDocument.Push();
+                host.OnRootChanged(host._tracker.Root);
+            }, VsTaskRunContext.UIThreadIdlePriority).FileAndForget("codetools/explorer-startup");
             return host;
         }
 
-        /// <summary>Brings the explorer to the front, creating it the first time.</summary>
-        public void ShowExplorer()
+        /// <summary>Brings the explorer to the front, creating it the first time (an async tool window: the frame
+        /// is made without a synchronous package load).</summary>
+        public async Task ShowExplorerAsync()
         {
-            ThreadHelper.ThrowIfNotOnUIThread();
-            ToolWindowPane window = _package.FindToolWindow(typeof(ProjectExplorerToolWindow), 0, true);
+            ToolWindowPane window = await _package.ShowToolWindowAsync(typeof(ProjectExplorerToolWindow), 0, true, _package.DisposalToken);
+            await _package.JoinableTaskFactory.SwitchToMainThreadAsync();
             if (window?.Frame is IVsWindowFrame frame)
             {
                 ErrorHandler.ThrowOnFailure(frame.Show());
@@ -72,7 +88,7 @@ namespace CodeToolsVsix
             if (HideNative && !_shownOnce)
             {
                 _shownOnce = true;
-                ShowExplorer();
+                ShowExplorerAsync().FileAndForget("codetools/show-explorer");
             }
             ApplyHideNative();
         }
@@ -85,7 +101,7 @@ namespace CodeToolsVsix
                 ApplyHideNative();
                 if (HideNative && _tracker?.Root != null)
                 {
-                    ShowExplorer();
+                    await ShowExplorerAsync();
                 }
             }).FileAndForget("codetools/explorer-setting");
         }

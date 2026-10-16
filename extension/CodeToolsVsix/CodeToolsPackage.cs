@@ -72,8 +72,26 @@ namespace CodeToolsVsix
                 OutputWindowLogger.Write("options: no ISettingsManager, so no codetools++ option reaches the editor");
             }
 
-            // The project explorer: its command, the open workspace, hiding the built-in explorer.
+            // The project explorer: its command, the open workspace, hiding the built-in explorer. What needs the
+            // UI thread for long (the first workspace push, showing the window) waits for it to be idle.
             Explorer = await ProjectExplorerHost.CreateAsync(this);
+        }
+
+        // The explorer is an async tool window: VS creates it (and restores it from the saved layout) without
+        // loading this package synchronously on the UI thread.
+        public override IVsAsyncToolWindowFactory GetAsyncToolWindowFactory(Guid toolWindowType)
+        {
+            return toolWindowType == new Guid(ProjectExplorerToolWindow.WindowGuidString) ? this : null;
+        }
+
+        protected override string GetToolWindowTitle(Type toolWindowType, int id)
+        {
+            return toolWindowType == typeof(ProjectExplorerToolWindow) ? "C++ Project Explorer" : base.GetToolWindowTitle(toolWindowType, id);
+        }
+
+        protected override System.Threading.Tasks.Task<object> InitializeToolWindowAsync(Type toolWindowType, int id, CancellationToken cancellationToken)
+        {
+            return System.Threading.Tasks.Task.FromResult<object>(null);
         }
     }
 }

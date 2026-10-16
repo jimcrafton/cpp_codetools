@@ -98,6 +98,18 @@ namespace CodeToolsVsix
         occurrence->setBackgroundColor(occurrenceColor);
         sheet->addStyle(occurrence);
 
+        // The jump target: the same accent role, stronger than the occurrence tint, over the whole line.
+        newui::Color targetColor = newui::UIColorManager::colorFor(newui::UIColorRole::HighlightBackground);
+        targetColor.a = dark ? 0.30f : 0.24f;
+        auto* target = new newui::TextStyle(kTargetStyleName);
+        target->setLineBackgroundColor(targetColor);
+        sheet->addStyle(target);
+        newui::Color spanColor = targetColor;
+        spanColor.a = dark ? 0.55f : 0.45f;
+        auto* targetSpan = new newui::TextStyle(kTargetSpanStyleName);
+        targetSpan->setBackgroundColor(spanColor);
+        sheet->addStyle(targetSpan);
+
         // Code the preprocessor skipped: a faint tint over the whole line.
         auto* inactive = new newui::TextStyle(kInactiveStyleName);
         inactive->setLineBackgroundColor(dark ? newui::Color(1.0f, 1.0f, 1.0f, 0.07f) : newui::Color(0.0f, 0.0f, 0.0f, 0.06f));
@@ -218,6 +230,15 @@ namespace CodeToolsVsix
     void HighlightController::handleTextChanged()
     {
         ++state_->generation;
+        if (!target_.empty()) {
+            // An edit moves the lines and the control would shift the tint badly: drop it now, not at the next pass.
+            target_.clear();
+            std::vector<newui::text::TextStyleRange> kept = control_.styledRanges();
+            kept.erase(std::remove_if(kept.begin(), kept.end(), [](const newui::text::TextStyleRange& range) {
+                return range.style == kTargetStyleName || range.style == kTargetSpanStyleName;
+            }), kept.end());
+            control_.setStyledRanges(std::move(kept));
+        }
         newui::RunLoop& loop = newui::RunLoop::current();
         if (!loop) {
             refresh();
@@ -413,12 +434,19 @@ namespace CodeToolsVsix
         ranges.insert(ranges.end(), overlay.begin(), overlay.end());
         ranges.insert(ranges.end(), extra_.begin(), extra_.end());
         ranges.insert(ranges.end(), occurrences_.begin(), occurrences_.end());
+        ranges.insert(ranges.end(), target_.begin(), target_.end());
         control_.setStyledRanges(std::move(ranges));
     }
 
     void HighlightController::setOccurrenceRanges(std::vector<newui::text::TextStyleRange> ranges)
     {
         occurrences_ = std::move(ranges);
+        publishRanges();
+    }
+
+    void HighlightController::setTargetRanges(std::vector<newui::text::TextStyleRange> ranges)
+    {
+        target_ = std::move(ranges);
         publishRanges();
     }
 

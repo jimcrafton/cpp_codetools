@@ -449,6 +449,57 @@ namespace CodeToolsVsix
 
         int IVsPersistDocData.ReloadDocData(uint grfFlags) => LoadDocDataCore(_filePath);
 
+        /// <summary>Moves the caret to line:column (both 1-based) and scrolls it into view: what a jump from the
+        /// project explorer asks of a document open in this editor, which has no VS text view to do it with.</summary>
+        internal bool GoTo(int line, int column)
+        {
+            string target = line + ":" + column;
+            IntPtr text = System.Runtime.InteropServices.Marshal.StringToHGlobalUni(target);
+            try
+            {
+                var args = new EditorCommandArgs { Text1 = text, Text1Length = (UIntPtr)target.Length };
+                return _host.ExecCommand(EditorCommand.GotoLine, 0, args);
+            }
+            finally
+            {
+                System.Runtime.InteropServices.Marshal.FreeHGlobal(text);
+            }
+        }
+
+        /// <summary>Tints lines first..last (1-based, inclusive) until the text is next edited: the target of an
+        /// explorer jump (a template's declaration).</summary>
+        internal bool HighlightLines(int first, int last)
+        {
+            string span = first + ":" + last;
+            IntPtr text = System.Runtime.InteropServices.Marshal.StringToHGlobalUni(span);
+            try
+            {
+                var args = new EditorCommandArgs { Text1 = text, Text1Length = (UIntPtr)span.Length };
+                return _host.ExecCommand(EditorCommand.HighlightLines, 0, args);
+            }
+            finally
+            {
+                System.Runtime.InteropServices.Marshal.FreeHGlobal(text);
+            }
+        }
+
+        /// <summary>Tints the exact text line:column .. endLine:endColumn (1-based, the end just past the last character)
+        /// until the text is next edited.</summary>
+        internal bool HighlightSpan(int line, int column, int endLine, int endColumn)
+        {
+            string at = line + ":" + column + ":" + endLine + ":" + endColumn;
+            IntPtr text = System.Runtime.InteropServices.Marshal.StringToHGlobalUni(at);
+            try
+            {
+                var args = new EditorCommandArgs { Text1 = text, Text1Length = (UIntPtr)at.Length };
+                return _host.ExecCommand(EditorCommand.HighlightSpan, 0, args);
+            }
+            finally
+            {
+                System.Runtime.InteropServices.Marshal.FreeHGlobal(text);
+            }
+        }
+
         public void Dispose()
         {
             UnadviseFileChangeCore();

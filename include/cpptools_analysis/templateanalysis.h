@@ -13,6 +13,12 @@ struct TemplateInstantiationInfo {
     bool complete = false;
     std::string file;                      // where it is first needed (normalized, forward slashes); the template's own when unknown
     std::size_t line = 0;
+    // The exact text of the first use there (`demo::Box<int>`, `demo::twice`): from line:column to
+    // endLine:endColumn, 1-based, the end just past the last character. All 0 when no use was found in `file`.
+    std::size_t column = 0;
+    std::size_t endLine = 0;
+    std::size_t endColumn = 0;
+    std::size_t includeLine = 0;           // when `file` is a header: the line of the analyzed file whose #include brought it in; else 0
 };
 
 struct TemplateInfo {
@@ -20,6 +26,7 @@ struct TemplateInfo {
     enum class Kind { Class, Function } kind = Kind::Class;
     std::string file;                      // where the template is declared
     std::size_t line = 0;
+    std::size_t endLine = 0;               // the last line of the declaration (the same as line when unknown)
     std::vector<TemplateInstantiationInfo> instantiations;   // each distinct one once, in the order met
 };
 
