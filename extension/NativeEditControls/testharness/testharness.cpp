@@ -302,6 +302,7 @@ int main(int argc, char** argv)
     menuItems.push_back(std::move(fileMenu));
 
     auto* menuBar = new newui::MenuBar();
+    menuBar->setName("testharnessMenuBar");
     menuBar->setMenuItems(std::move(menuItems));
     menuBar->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(0.0f));
     root.addChild(menuBar);
