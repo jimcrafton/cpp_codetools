@@ -1013,6 +1013,13 @@ namespace CodeToolsVsix
             + ". Valid: 1-" + std::to_string(lineCount(document)));
     }
 
+    void FindReplaceController::applyTheme()
+    {
+        if (renameBtn_ != nullptr) {
+            renameBtn_->setTextColor(newui::UIColorManager::colorFor(newui::UIColorRole::HighlightBackground));
+        }
+    }
+
     bool FindReplaceController::goToLine(const std::wstring& input)
     {
         std::size_t at = 0;

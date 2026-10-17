@@ -81,6 +81,16 @@ namespace CodeToolsVsix
         return newui::SyncReturn::Handled;
     }
 
+    void EditorStatusBar::applyTheme()
+    {
+        row_->style().setBackgroundColor(newui::UIColorManager::colorFor(newui::UIColorRole::HighlightBackground));
+        const BLRgba32 textColor = newui::UIColorManager::colorFor(newui::UIColorRole::HighlightText).toBLRgba32();
+        for (newui::Label* label : { position_, previous_, summary_, next_ }) {
+            if (label != nullptr) label->setTextColor(textColor);
+        }
+        row_->redraw();
+    }
+
     newui::Label* EditorStatusBar::makeArrow(const std::string& glyph, bool forward)
     {
         auto* arrow = new newui::Label();

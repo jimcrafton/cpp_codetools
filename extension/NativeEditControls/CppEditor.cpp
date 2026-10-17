@@ -378,6 +378,7 @@ namespace CodeToolsVsix
         });
         applySettings();
         settingsConnection_ = Settings::instance().onChanged.add(this, &CppEditor::handleSettingChanged);
+        themeConnection_ = ThemeEvents::instance().onChanged.add(this, &CppEditor::handleThemeChanged);
 
         // Find / Replace / Go to line: overlays added to the same host as the two panes.
         find_ = std::make_unique<FindReplaceController>(*host, *textControl, highlight_.get());
@@ -408,6 +409,21 @@ namespace CodeToolsVsix
         caretConnection_ = textControl->caret().onPositionChanged.add(this, &CppEditor::handleCaretMoved);
 
         return true;
+    }
+
+    newui::SyncReturn CppEditor::handleThemeChanged(ThemeEvents&)
+    {
+        if (newui::RootView* root = getRootView()) {
+            root->style().setBackgroundColor(newui::UIColorManager::colorFor(newui::UIColorRole::WindowBackground));
+        }
+        if (outlineControl_ != nullptr) {
+            outlineControl_->style().setBackgroundColor(newui::UIColorManager::colorFor(newui::UIColorRole::ControlBackground));
+        }
+        if (status_ != nullptr) status_->applyTheme();
+        if (find_ != nullptr) find_->applyTheme();
+        if (highlight_ != nullptr) highlight_->refreshTheme();
+        if (host_ != nullptr) host_->redraw();
+        return newui::SyncReturn::Ignored;
     }
 
     newui::SyncReturn CppEditor::handleSettingChanged(Settings&, std::string key)
@@ -533,6 +549,7 @@ namespace CodeToolsVsix
     CppEditor::~CppEditor()
     {
         Settings::instance().onChanged.remove(settingsConnection_);
+        ThemeEvents::instance().onChanged.remove(themeConnection_);
         if (!registeredPath_.empty())
         {
             WorkspaceInfo::instance().setUnsavedText(cpptools::ProjectIndex::normalizePath(registeredPath_.generic_u8string()), nullptr);

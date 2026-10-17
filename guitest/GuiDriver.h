@@ -1,0 +1,168 @@
+#pragma once
+
+// Drives a newui app from outside: real input through SendInput, and questions answered over the
+// app's automation pipe (newui's Automation; protocol in 3rdparty/newui/automation.md). Win32 only,
+// no newui dependency - the protocol is the only coupling.
+
+#include <chrono>
+#include <string>
+#include <vector>
+
+#include <windows.h>
+
+namespace guitest {
+
+// One reply line from the app. The replies are flat objects the app writes itself, so fields are
+// read by key rather than through a JSON parser.
+struct TreeRowInfo {
+    std::string text;
+    int depth = 0;
+    bool expanded = false;
+    bool hasChildren = false;
+    double x = 0, y = 0, w = 0, h = 0;   // screen pixels
+};
+
+class Reply {
+public:
+    explicit Reply(std::string line) : line_(std::move(line)) {}
+
+    bool ok() const;
+    std::string error() const;
+    std::string text(const std::string& key) const;
+    double number(const std::string& key, double fallback = 0.0) const;
+    bool flag(const std::string& key) const;
+    // For a tree reply: each row's text, top to bottom.
+    std::vector<std::string> rowTexts() const;
+    // The objects of an array field, each as a Reply of its own (fields read the same way).
+    std::vector<Reply> objects(const std::string& key) const;
+    // For a tree reply: each row with its depth, state and screen rect.
+    std::vector<TreeRowInfo> rows() const;
+    const std::string& raw() const { return line_; }
+
+private:
+    // The JSON string starting at line_[at] (a quote), unescaped to UTF-8; empty if there is none
+    std::string stringAt(size_t at) const;
+
+    // The text after "key": in the line, or npos
+    size_t valueStart(const std::string& key) const;
+
+    std::string line_;
+};
+
+struct ScreenRect {
+    double x = 0, y = 0, w = 0, h = 0;
+    bool visible = false;
+    POINT center() const { return POINT{ static_cast<LONG>(x + w / 2), static_cast<LONG>(y + h / 2) }; }
+};
+
+struct MenuEntry {
+    std::string text;            // mnemonic marker and shortcut text removed
+    bool separator = false;
+    bool enabled = true;
+    bool checked = false;
+    bool hasSubmenu = false;
+    ScreenRect box;
+};
+
+class App {
+public:
+    static constexpr std::chrono::milliseconds kConnectTimeout{ 20000 };
+    static constexpr std::chrono::milliseconds kReplyTimeout{ 30000 };   // how long one request may go unanswered
+
+    // SendInput shares the real mouse and keyboard, so the driver stays out of the way of a person
+    // using the machine: before injecting input it waits until nobody has touched the mouse or
+    // keyboard for kQuietPeriod (up to kQuietTimeout, then throws), and while it injects, any input
+    // that is not its own stops the test with an error (a held mouse button is released first).
+    // Turn off only for an unattended session (a VM or a build machine).
+    static constexpr std::chrono::milliseconds kQuietPeriod{ 1500 };
+    static constexpr std::chrono::milliseconds kQuietTimeout{ 30000 };
+    static inline bool userInputGuard = true;
+
+    // Starts exe with args plus --automation <random pipe>, and connects. Throws std::runtime_error
+    // when it can't (the message says why). The process dies with the App (job object), even if
+    // the test crashes.
+    App(const std::string& exe, const std::vector<std::string>& args = {});
+    ~App();
+    App(const App&) = delete;
+    App& operator=(const App&) = delete;
+
+    // One request line; the reply. Throws if the pipe is gone.
+    Reply ask(const std::string& requestJson);
+
+    // Blocks until the app has nothing pending (use instead of sleeping after input).
+    void waitIdle();
+
+    // Where a named view is, in screen pixels. Throws if there is no such view.
+    ScreenRect find(const std::string& name);
+    std::string textOf(const std::string& name);
+    std::string focusedName();
+
+    // A ScrollView's bars (see scrollInfo in newui's automation.md): vValue/vMax/vPage and the
+    // thumb's screen rect vx/vy/vw/vh, same with an h prefix. Throws if it isn't a ScrollView.
+    Reply scrollInfo(const std::string& name);
+
+    // One segment of a SegmentedControl: count, selected, label and the segment's screen rect x/y/w/h.
+    Reply segment(const std::string& name, int index);
+    void clickSegment(const std::string& name, int index);
+
+    // One reflected property of a view, as the app reports it (JSON literal text: numbers as-is,
+    // strings in quotes); see `describe`/`get` in newui's automation.md.
+    std::string property(const std::string& name, const std::string& property);
+
+    // Menus: opens a menu bar's top-level menu by clicking its button and returns the dropdown's items. The dropdown
+    // is a native modal menu, so nothing else can be asked while it is open except popupMenu (and this).
+    std::vector<MenuEntry> openMenu(const std::string& bar, const std::string& menu);
+    // Opens the menu and clicks the item with that text; throws if it is missing or disabled.
+    void chooseMenuItem(const std::string& bar, const std::string& menu, const std::string& item);
+    // Closes an open menu with Escape.
+    void closeMenu();
+
+    // A text editor's caret: line and column (1-based) and offset.
+    Reply caret(const std::string& name);
+
+    // A TreeView's visible rows: count, and rows (see Reply::rowTexts) - the first `limit`.
+    Reply tree(const std::string& name, int limit = 50);
+
+    // The first visible tree row whose text contains `text` (throws if none); clicking it clicks
+    // its middle, double-clicking opens/toggles it like a user would.
+    TreeRowInfo findRow(const std::string& tree, const std::string& text, int limit = 200);
+    void clickRow(const std::string& tree, const std::string& text);
+    void doubleClickRow(const std::string& tree, const std::string& text);
+    // Opens or closes the row by clicking its toggle triangle, at the row's depth indent.
+    void toggleRow(const std::string& tree, const std::string& text);
+
+    // Input. Each brings the app's window to the front first and throws if something else covers the
+    // target point; each ends with waitIdle().
+    void click(const std::string& name);
+    void doubleClick(const std::string& name);
+    // toFront=false inside an open menu (taking the foreground would close it); settle=false when the click opens
+    // a modal loop that idle cannot answer in.
+    void clickAt(POINT screen, bool toFront = true, bool settle = true);
+    void doubleClickAt(POINT screen);                          // both clicks in one batch, so they are a real double-click
+    void type(const std::wstring& text);
+    void key(WORD virtualKey, bool ctrl = false, bool shift = false, bool alt = false);
+    void wheel(const std::string& name, int notches);          // positive = up
+    void drag(POINT from, POINT to);
+    void drag(const std::string& name, int dx, int dy);        // from the view's center
+
+    bool running() const;
+
+private:
+    void waitForQuietUser();       // start of every input operation; sets the baseline
+    void requireNoInterruption();  // during one: throws if someone else used the mouse/keyboard
+    static DWORD lastInputTick();
+    void bringToFront();
+    void requireVisibleAt(POINT screen);
+    void moveTo(POINT screen);
+    void send(INPUT* inputs, UINT count);
+    HWND mainWindow() const;
+
+    HANDLE process_ = nullptr;
+    HANDLE job_ = nullptr;
+    HANDLE pipe_ = INVALID_HANDLE_VALUE;
+    DWORD pid_ = 0;
+    DWORD ownInput_ = 0;          // GetLastInputInfo time right after our last injection (or the baseline)
+    bool haveOwnInput_ = false;
+};
+
+}

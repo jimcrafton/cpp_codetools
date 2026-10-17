@@ -412,6 +412,11 @@ namespace CodeToolsVsix
         return found->second;
     }
 
+    void HighlightController::refreshTheme()
+    {
+        control_.setStyleSheet(currentSheet());
+    }
+
     void HighlightController::setFadeStrength(int percent)
     {
         percent = std::clamp(percent, 0, 100);

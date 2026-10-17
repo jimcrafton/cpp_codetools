@@ -15,6 +15,7 @@
 #include "HighlightController.h"
 #include "NativeEditor.h"
 #include "Settings.h"
+#include "ThemeEvents.h"
 
 namespace CodeToolsVsix
 {
@@ -125,6 +126,10 @@ namespace CodeToolsVsix
         void applySettings();
         newui::SyncReturn handleSettingChanged(Settings& settings, std::string key);
         newui::Connection settingsConnection_;
+
+        // The host's theme changed: take the colors that were set when this editor was built again.
+        newui::SyncReturn handleThemeChanged(ThemeEvents& events);
+        newui::Connection themeConnection_;
 
         // host as passed to setupUI() (root itself, or a caller-supplied contentHost - see
         // setupUI()'s own comment) - kept so load() can size/position loadingProgress_ against it;

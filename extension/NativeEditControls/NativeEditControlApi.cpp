@@ -2,6 +2,7 @@
 #include "NativeToolWindow.h"
 #include "Settings.h"
 #include "TextEncoding.h"
+#include "ThemeEvents.h"
 #include "WorkspaceInfo.h"
 
 #include <cpptools/compileflags.h>
@@ -174,6 +175,8 @@ void __stdcall NativeEditControl_ThemeChanged(int dark, const unsigned int* colo
             newui::UIColorManager::setColorOverride(static_cast<newui::UIColorRole>(i),
                 palette[i] != 0 ? std::optional<newui::Color>(newui::Color(palette[i] & 0xFFFFFFu, false)) : std::nullopt);
         }
+        // Editors already open took their colors when they were built.
+        CodeToolsVsix::ThemeEvents::instance().onChanged(CodeToolsVsix::ThemeEvents::instance());
     });
 }
 

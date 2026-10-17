@@ -137,6 +137,8 @@ namespace CodeToolsVsix
         void clearOverlayAnalyzer();
         // Runs the second pass again on the text as it is (a setting it reads changed), after its usual pause.
         void rerunOverlay();
+        // The theme (dark/light) changed: restyle with the matching sheet.
+        void refreshTheme();
         // Whether skipped code (the overlay's kInactiveStyleName lines) shows its colors faded; on by default.
         void setFadeInactive(bool fade);
         // How strong the fade is, 0 to 100 percent (clamped); restyles the control.

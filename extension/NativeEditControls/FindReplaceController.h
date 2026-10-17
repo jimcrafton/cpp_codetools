@@ -127,6 +127,8 @@ namespace CodeToolsVsix
         // "128" or "128:15" (1-based). False, with the message shown in the bar, for anything else or a
         // line that doesn't exist; true closes the bar and puts the caret there.
         bool goToLine(const std::wstring& input);
+        // The theme changed: take the colors set at build time again.
+        void applyTheme();
 
         // Enables the Rename button (hidden until this is called) and what it asks when clicked.
         void setRenameProvider(RenameProvider provider);

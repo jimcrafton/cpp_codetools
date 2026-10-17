@@ -1506,3 +1506,30 @@ TEST(CppEditor, TheEditorsDirectWriteTextCanUseTheFontsShippedWithIt) {
     ASSERT_TRUE(SUCCEEDED(collection->FindFamilyName(newui::utf8ToWide(face.family_name().data()).c_str(), &index, &exists)));
     EXPECT_TRUE(exists) << face.family_name().data();
 }
+
+// An editor that is already open takes the new theme's colors when the host's theme changes, not only on its next open.
+TEST(CppEditor, AnOpenEditorFollowsAThemeChange)
+{
+    auto* root = new newui::RootView(nullptr, newui::Rect(0, 0, 900, 700), "cppThemeRoot");
+    CodeToolsVsix::CppEditor editor(root);
+    ASSERT_NE(editor.outlineControl(), nullptr);
+
+    const auto rgb = [](newui::View& view) { return view.style().backgroundFill().color().toBLRgba32().value & 0xFFFFFFu; };
+    auto* statusRow = root->findView("cppEditorStatusRow");
+    ASSERT_NE(statusRow, nullptr);
+    const std::uint32_t outlineBefore = rgb(*editor.outlineControl());
+
+    newui::UIColorManager::setColorOverride(newui::UIColorRole::WindowBackground, newui::Color(0x112233u, false));
+    newui::UIColorManager::setColorOverride(newui::UIColorRole::ControlBackground, newui::Color(0x445566u, false));
+    newui::UIColorManager::setColorOverride(newui::UIColorRole::HighlightBackground, newui::Color(0x778899u, false));
+    CodeToolsVsix::ThemeEvents::instance().onChanged(CodeToolsVsix::ThemeEvents::instance());
+
+    EXPECT_EQ(rgb(*root), 0x112233u);
+    EXPECT_EQ(rgb(*editor.outlineControl()), 0x445566u);
+    EXPECT_NE(rgb(*editor.outlineControl()), outlineBefore);
+    EXPECT_EQ(rgb(*statusRow), 0x778899u);
+
+    for (auto role : { newui::UIColorRole::WindowBackground, newui::UIColorRole::ControlBackground, newui::UIColorRole::HighlightBackground }) {
+        newui::UIColorManager::setColorOverride(role, std::nullopt);
+    }
+}

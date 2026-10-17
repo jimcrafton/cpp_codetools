@@ -47,6 +47,9 @@ namespace CodeToolsVsix
         void goToNextProblem();
         void goToPreviousProblem();
 
+        // The theme changed: take the accent bar's colors again.
+        void applyTheme();
+
         newui::SubView* row() const { return row_; }
         const std::vector<Problem>& problems() const { return problems_; }
         // What the labels say - for tests and for hosts that want it.
