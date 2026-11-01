@@ -260,6 +260,8 @@ namespace CodeToolsVsix
         state->list->setModel(std::move(model));
         state->list->setRowHeight(kRowHeight);
         auto* scroll = new newui::ScrollView();
+        scroll->vBar()->useFluentStyle(true);
+        scroll->hBar()->useFluentStyle(true);
         scroll->setVisible(true);
         scroll->addChild(state->list);
         scroll->setBounds(newui::Rect(contentLeft, y, contentWidth, listHeight));

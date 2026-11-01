@@ -151,6 +151,8 @@ namespace CodeToolsVsix
 
         scrollView_ = new newui::ScrollView();
         scrollView_->setName("designSourceScroll");
+        scrollView_->vBar()->useFluentStyle(true);
+        scrollView_->hBar()->useFluentStyle(true);
         scrollView_->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
         addChild(scrollView_);
 

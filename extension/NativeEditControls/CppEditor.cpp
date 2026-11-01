@@ -284,6 +284,8 @@ namespace CodeToolsVsix
         // scrollbar of its own). The scroll views share the vertical space: most of it to the source.
         auto* scrollView = new newui::ScrollView();
         scrollView->setName("cppEditorScroll");
+        scrollView->vBar()->useFluentStyle(true);
+        scrollView->hBar()->useFluentStyle(true);
         scrollView->setVisible(true);
         scrollView->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(3.0f));
         host->addChild(scrollView);
@@ -300,6 +302,8 @@ namespace CodeToolsVsix
 
         auto* outlineScroll = new newui::ScrollView();
         outlineScroll->setName("cppEditorOutlineScroll");
+        outlineScroll->vBar()->useFluentStyle(true);
+        outlineScroll->hBar()->useFluentStyle(true);
         outlineScroll->setVisible(true);
         outlineScroll->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
         host->addChild(outlineScroll);

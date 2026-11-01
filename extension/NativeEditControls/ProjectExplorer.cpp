@@ -418,6 +418,8 @@ namespace CodeToolsVsix
         scroll->setVisible(true);
         scroll->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
         treeHost->addChild(scroll);
+        if (scroll->vBar() != nullptr) scroll->vBar()->useFluentStyle(true);
+        if (scroll->hBar() != nullptr) scroll->hBar()->useFluentStyle(true);
         tree_ = new newui::TreeView();
         tree_->setName("explorerTree");
         tree_->setVisible(true);

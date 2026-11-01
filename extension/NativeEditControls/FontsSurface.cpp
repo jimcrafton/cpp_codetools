@@ -381,6 +381,8 @@ namespace CodeToolsVsix
 
         sourcesScroll_ = new newui::ScrollView();
         sourcesScroll_->setName("fontsSourcesScroll");
+        sourcesScroll_->vBar()->useFluentStyle(true);
+        sourcesScroll_->hBar()->useFluentStyle(true);
         sourcesScroll_->style().setBackgroundColor(roleColor(UIColorRole::ControlBackground));
         sourcesScroll_->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(0.0f));
         sourcesScroll_->setDesiredSize(newui::Size(kSourcesWidth, 0.0f));
@@ -391,6 +393,8 @@ namespace CodeToolsVsix
 
         cardsScroll_ = new newui::ScrollView();
         cardsScroll_->setName("fontsCardsScroll");
+        cardsScroll_->vBar()->useFluentStyle(true);
+        cardsScroll_->hBar()->useFluentStyle(true);
         cardsScroll_->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
         cards_ = new FontCardsView(model_);
         cards_->setName("fontsCards");

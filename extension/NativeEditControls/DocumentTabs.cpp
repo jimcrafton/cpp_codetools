@@ -105,6 +105,7 @@ namespace CodeToolsVsix
 
         tabControl_ = new newui::TabControl();
         tabControl_->setName("documentTabs");
+        tabControl_->useFluentStyle(true);
         tabControl_->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
         tabControl_->onTabChanged.add(this, &DocumentTabs::handleTabChanged);
         addChild(tabControl_);
