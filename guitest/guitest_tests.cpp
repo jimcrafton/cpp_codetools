@@ -410,6 +410,44 @@ TEST(GuiTest, TheFileMenuOpensAndListsItsItems) {
     EXPECT_FALSE(app.ask("{\"cmd\":\"popupMenu\"}").ok()) << "the menu should be closed";
 }
 
+TEST(GuiTest, AnOpenDesignerFollowsALiveThemeSwitch) {
+    std::filesystem::path folder = std::filesystem::temp_directory_path() / ("guitest_theme_" + std::to_string(::GetTickCount64()));
+    std::filesystem::create_directories(folder);
+    std::ofstream(folder / "frag.newui") <<
+        "{ type: \"SubView\", visible: true, name: \"fragRoot\", childViews: [ { type: \"Label\", name: \"fragLabel\", text: \"hi\" } ] }\n";
+    {
+        guitest::App app(TESTHARNESS_EXE, { folder.string() });
+        app.clickSegment("explorerModes", 0);
+        ASSERT_TRUE([&] {
+            for (int i = 0; i < 100; ++i) {
+                expandAll(app, "explorerTree");
+                if (hasRow(app.tree("explorerTree", 50).rows(), "frag.newui")) return true;
+                ::Sleep(100);
+            }
+            return false;
+        }());
+        app.doubleClickRow("explorerTree", "frag.newui");
+        for (int i = 0; i < 100; ++i) {
+            try { if (app.find("workspaceStatusBar").visible) break; } catch (const std::exception&) {}
+            ::Sleep(100);
+        }
+        app.waitIdle();
+
+        const unsigned statusBefore = app.colorOf("workspaceStatusBar");
+        const unsigned paneBefore = app.colorOf("workspaceAnimationPane");
+
+        app.chooseMenuItem("testharnessMenuBar", "File", "Toggle Test Theme");
+        EXPECT_EQ(0x40A060u, app.colorOf("workspaceStatusBar"));
+        EXPECT_EQ(0x304050u, app.colorOf("workspaceAnimationPane"));
+
+        app.chooseMenuItem("testharnessMenuBar", "File", "Toggle Test Theme");
+        EXPECT_EQ(statusBefore, app.colorOf("workspaceStatusBar"));
+        EXPECT_EQ(paneBefore, app.colorOf("workspaceAnimationPane"));
+    }
+    std::error_code ignored;
+    std::filesystem::remove_all(folder, ignored);
+}
+
 TEST(GuiTest, SavingFromTheFileMenuWritesTheEditedFileToDisk) {
     TemplateProject project;
     guitest::App app(TESTHARNESS_EXE, { project.path() });

@@ -24,7 +24,11 @@ namespace CodeToolsVsix
 
         static constexpr float kHeaderHeight = 30.0f;
 
+        // Re-reads the colors taken at construction (after a theme change).
+        void applyTheme();
+
     private:
+        newui::SubView* header_ = nullptr;
         newui::SyncReturn handleFilterTextChanged(newui::Model& sender);
         newui::SyncReturn handleSortToggled(newui::Button& sender);
 

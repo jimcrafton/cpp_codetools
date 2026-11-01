@@ -28,6 +28,7 @@
 #include "../DocumentTabs.h"
 #include "../NativeEditor.h"
 #include "../ProjectExplorer.h"
+#include "../ThemeEvents.h"
 
 #ifdef CPPTOOLS_GUI_AUTOMATION
 #include <newui/automation.h>
@@ -37,6 +38,8 @@
 #include <commdlg.h>
 #include <cstdio>
 #include <memory>
+#include <optional>
+#include <utility>
 #include <vector>
 
 // Defined in the reflectgen-generated .cpp (compiled into the `newui` target, global namespace) -
@@ -292,6 +295,22 @@ int main(int argc, char** argv)
     fileMenu->addChild(std::make_unique<newui::MenuItem>("Save"))->onClick.add(
         [saveActive](newui::MenuItem&) {
             saveActive();
+            return newui::SyncReturn::Handled;
+        });
+    // Stands in for the host's live theme switch: overrides a few roles (or clears them) and fires the same event.
+    fileMenu->addChild(std::make_unique<newui::MenuItem>("Toggle Test Theme"))->onClick.add(
+        [](newui::MenuItem&) {
+            static bool on = false;
+            on = !on;
+            using newui::UIColorRole;
+            const std::pair<UIColorRole, unsigned> roles[] = {
+                {UIColorRole::WindowBackground, 0x203040u}, {UIColorRole::ControlBackground, 0x304050u},
+                {UIColorRole::HighlightBackground, 0x40A060u}};
+            for (const auto& role : roles) {
+                newui::UIColorManager::setColorOverride(role.first,
+                    on ? std::optional<newui::Color>(newui::Color(role.second, false)) : std::nullopt);
+            }
+            CodeToolsVsix::ThemeEvents::instance().onChanged(CodeToolsVsix::ThemeEvents::instance());
             return newui::SyncReturn::Handled;
         });
     fileMenu->addChild(std::make_unique<newui::MenuItem>("Close Tab"))->onClick.add(

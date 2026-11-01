@@ -97,6 +97,10 @@ public:
     std::string textOf(const std::string& name);
     std::string focusedName();
 
+    // The color actually on screen just inside a named view's top-left corner, as 0xRRGGBB. Real pixels, so only
+    // meaningful while nothing covers the window.
+    unsigned colorOf(const std::string& name);
+
     // A ScrollView's bars (see scrollInfo in newui's automation.md): vValue/vMax/vPage and the
     // thumb's screen rect vx/vy/vw/vh, same with an h prefix. Throws if it isn't a ScrollView.
     Reply scrollInfo(const std::string& name);

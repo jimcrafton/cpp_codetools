@@ -7,12 +7,18 @@
 
 namespace CodeToolsVsix
 {
+    void PropertiesPanel::applyTheme()
+    {
+        header_->style().setBackgroundColor(newui::UIColorManager::colorFor(newui::UIColorRole::ControlBackground));
+    }
+
     PropertiesPanel::PropertiesPanel()
     {
         setVisible(true);
         setLayout(std::make_unique<newui::FlexLayout>(newui::Orientation::Vertical));
 
         auto* header = new newui::SubView();
+        header_ = header;
         header->setName("propertiesFilterBar");
         header->setVisible(true);
         header->style().setBackgroundColor(newui::UIColorManager::colorFor(newui::UIColorRole::ControlBackground));

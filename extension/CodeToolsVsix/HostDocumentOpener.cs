@@ -34,21 +34,6 @@ namespace CodeToolsVsix
         // delegate must stay alive for good.
         internal static readonly HostOpenLocationCallback OpenLocationCallback = OnOpenLocation;
 
-        // TEMPORARY hang diagnostic: one line per step, appended to a file at once (the Output pane would need the UI
-        // thread, which is the one that stalls). %TEMP%\codetools_open.log
-        private static void Trace(string text)
-        {
-            try
-            {
-                System.IO.File.AppendAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "codetools_open.log"),
-                    DateTime.Now.ToString("HH:mm:ss.fff") + " [t" + Thread.CurrentThread.ManagedThreadId + "] " + text + Environment.NewLine);
-            }
-            catch (Exception)
-            {
-                // a diagnostic must never be the failure
-            }
-        }
-
         internal static readonly HostOpenRangeCallback OpenRangeCallback = OnOpenRange;
 
         private static void OnOpenLocation(IntPtr path, UIntPtr pathLength, ulong line, ulong column)
@@ -64,7 +49,6 @@ namespace CodeToolsVsix
             string filePath = Marshal.PtrToStringUni(path, (int)pathLength);  // copy before returning
             int line0 = line > 0 ? (int)line - 1 : 0;       // VS counts from 0
             int column0 = column > 0 ? (int)column - 1 : 0;
-            Trace("native asked to open " + filePath + " line " + line + " column " + column + " end " + endLine + ":" + endColumn + " mark " + mark);
 
             // The highlight, in our editor's own 1-based terms; null for none.
             Highlight highlight = null;
@@ -97,32 +81,26 @@ namespace CodeToolsVsix
             ThreadHelper.ThrowIfNotOnUIThread();
 
             // Guid.Empty: the file's default view, in whichever editor VS picks for it.
-            Trace("UI thread: OpenDocument " + filePath);
             VsShellUtilities.OpenDocument(ServiceProvider.GlobalProvider, filePath, Guid.Empty,
                 out _, out _, out IVsWindowFrame frame);
-            Trace("UI thread: OpenDocument returned, frame " + (frame == null ? "null" : "ok"));
             if (frame == null)
             {
                 return;
             }
             frame.Show();
-            Trace("UI thread: frame shown");
 
             // A text editor has a text view; a document open in one of our own designers does not, and
             // there is no line to go to in it.
             IVsTextView view = VsShellUtilities.GetTextView(frame);
-            Trace("UI thread: text view " + (view == null ? "null" : "ok"));
             if (view == null)
             {
                 // A document held by one of our own editors has no VS text view, but the editor can go to a line
                 // itself (its own Go to line).
                 bool ours = frame.GetProperty((int)__VSFPROPID.VSFPROPID_DocView, out object docView) == VSConstants.S_OK
                             && docView is CodeToolsEditorPane;
-                Trace("UI thread: document view " + (docView == null ? "none" : docView.GetType().Name) + (ours ? " (ours)" : ""));
                 if (ours)
                 {
-                    bool moved = ((CodeToolsEditorPane)docView).GoTo(line + 1, column + 1);   // ours counts from 1
-                    Trace("UI thread: our editor went to " + (line + 1) + ":" + (column + 1) + " -> " + moved);
+                    ((CodeToolsEditorPane)docView).GoTo(line + 1, column + 1);   // ours counts from 1
                     if (highlight != null && highlight.Column > 0)
                     {
                         ((CodeToolsEditorPane)docView).HighlightSpan(highlight.Line, highlight.Column, highlight.EndLine, highlight.EndColumn);
@@ -136,7 +114,6 @@ namespace CodeToolsVsix
             }
             view.SetCaretPos(line, column);
             view.CenterLines(line, 1);
-            Trace("UI thread: caret placed at " + line + "," + column);
         }
     }
 }

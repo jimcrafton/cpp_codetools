@@ -234,6 +234,7 @@ namespace CodeToolsVsix
             verifyState_->alive = false;   // a worker still running drops its result
         }
         *aliveFlag_ = false;
+        ThemeEvents::instance().onChanged.remove(themeConnection_);
         if (workspace_ != nullptr && workspace_->canvasWell() != nullptr) {
             workspace_->canvasWell()->onSizeChanged.remove(canvasWellSizeConnection_);
         }
@@ -277,8 +278,20 @@ namespace CodeToolsVsix
         logToDebugOut(L"DesignerEditor completed");
     }
 
+    newui::SyncReturn DesignerEditor::handleThemeChanged(ThemeEvents&)
+    {
+        if (newui::RootView* root = getRootView()) {
+            root->style().setBackgroundColor(newui::UIColorManager::colorFor(newui::UIColorRole::WindowBackground));
+            if (workspace_ != nullptr) workspace_->applyTheme();
+            root->refreshThemes();   // reopens the uxtheme handles the themed styles hold
+            root->redraw();
+        }
+        return newui::SyncReturn::Ignored;
+    }
+
     bool DesignerEditor::setupUI(newui::RootView* root, newui::SubView* contentHost)
     {
+        themeConnection_ = ThemeEvents::instance().onChanged.add(this, &DesignerEditor::handleThemeChanged);
         document_ = new DesignerDocument(*this);
         documentController_.addDocument(document_);  // takes ownership
         document_->onModifiedChanged.add([this](newui::Document&) {

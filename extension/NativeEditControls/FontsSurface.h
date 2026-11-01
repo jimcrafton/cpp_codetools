@@ -45,7 +45,12 @@ namespace CodeToolsVsix
 
         void updateLayout() override;
 
+        // Re-reads the colors taken at construction (after a theme change).
+        void applyTheme();
+
     private:
+        newui::SubView* header_ = nullptr;
+        newui::SubView* footer_ = nullptr;
         void fitContent();
         void updateLabels();
 

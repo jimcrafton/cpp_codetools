@@ -18,6 +18,7 @@
 #include "ControllerWiringAction.h"
 #include "ViewDesignerController.h"
 #include "ViewDesignerModel.h"
+#include "ThemeEvents.h"
 #include "Workspace.h"
 
 #include <newui/controllers.h>
@@ -692,5 +693,9 @@ namespace CodeToolsVsix
         // Removed in the destructor - the canvas well (in the root's tree) can outlive this editor
         // and keep laying out while the root is torn down.
         newui::Connection canvasWellSizeConnection_;
+
+        // Re-applies the colors the panes took at construction when the host's theme changes.
+        newui::SyncReturn handleThemeChanged(ThemeEvents& events);
+        newui::Connection themeConnection_;
     };
 }

@@ -322,6 +322,15 @@ namespace CodeToolsVsix
         std::map<std::string, newui::Font> fonts_;
     };
 
+    void FontsSurface::applyTheme()
+    {
+        style().setBackgroundColor(roleColor(UIColorRole::WindowBackground));
+        header_->style().setBackgroundColor(roleColor(UIColorRole::ControlBackground));
+        footer_->style().setBackgroundColor(roleColor(UIColorRole::ControlBackground));
+        sourcesScroll_->style().setBackgroundColor(roleColor(UIColorRole::ControlBackground));
+        properties_->style().setBackgroundColor(roleColor(UIColorRole::ControlBackground));
+    }
+
     FontsSurface::FontsSurface()
     {
         setVisible(true);
@@ -331,6 +340,7 @@ namespace CodeToolsVsix
 
         // header: the filter, then the face count at the right
         auto* header = new newui::SubView();
+        header_ = header;
         header->setName("fontsHeader");
         header->setVisible(true);
         header->style().setBackgroundColor(roleColor(UIColorRole::ControlBackground));
@@ -411,6 +421,7 @@ namespace CodeToolsVsix
 
         // footer: the totals
         auto* footer = new newui::SubView();
+        footer_ = footer;
         footer->setName("fontsFooter");
         footer->setVisible(true);
         footer->style().setBackgroundColor(roleColor(UIColorRole::ControlBackground));

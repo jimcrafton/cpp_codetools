@@ -161,6 +161,8 @@ namespace CodeToolsVsix
     Toolbox::Toolbox()
     {
         setVisible(true);
+        vBar()->useFluentStyle(true);
+        hBar()->useFluentStyle(true);
         style().setBackgroundColor(newui::UIColorManager::colorFor(newui::UIColorRole::ControlBackground));
 
         treeView_ = new newui::TreeView();

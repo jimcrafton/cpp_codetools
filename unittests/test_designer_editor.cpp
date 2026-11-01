@@ -91,6 +91,32 @@ TEST_F(DesignerEditorFileFixture, ConstructionSetsDesignTimeOnlyOnTheDesignSurfa
     EXPECT_TRUE(editor.workspace()->rootViewProxy()->isDesignTime());
 }
 
+TEST_F(DesignerEditorFileFixture, TheDesignerFollowsAThemeChange)
+{
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerThemeRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    ASSERT_NE(editor.workspace(), nullptr);
+
+    const auto rgb = [](newui::View& v) { return v.style().backgroundFill().color().toBLRgba32().value & 0xFFFFFFu; };
+    const std::uint32_t toolboxBefore = rgb(*editor.workspace()->toolboxPane());
+
+    newui::UIColorManager::setColorOverride(newui::UIColorRole::WindowBackground, newui::Color(0x112233u, false));
+    newui::UIColorManager::setColorOverride(newui::UIColorRole::ControlBackground, newui::Color(0x445566u, false));
+    newui::UIColorManager::setColorOverride(newui::UIColorRole::HighlightBackground, newui::Color(0x778899u, false));
+    CodeToolsVsix::ThemeEvents::instance().onChanged(CodeToolsVsix::ThemeEvents::instance());
+
+    EXPECT_EQ(rgb(view), 0x112233u);
+    EXPECT_EQ(rgb(*editor.workspace()), 0x112233u);
+    EXPECT_EQ(rgb(*editor.workspace()->toolboxPane()), 0x445566u);
+    EXPECT_NE(rgb(*editor.workspace()->toolboxPane()), toolboxBefore);
+    EXPECT_EQ(rgb(*editor.workspace()->propertiesPane()), 0x445566u);
+    EXPECT_EQ(rgb(*editor.workspace()->statusBar()), 0x778899u);
+
+    for (auto role : { newui::UIColorRole::WindowBackground, newui::UIColorRole::ControlBackground, newui::UIColorRole::HighlightBackground }) {
+        newui::UIColorManager::setColorOverride(role, std::nullopt);
+    }
+}
+
 // Reproduces testharness.cpp's real construction sequence, which is not
 // what any existing Workspace/DesignerEditor test exercises: those all
 // either call Workspace::setBounds() directly (bypassing a parent's own

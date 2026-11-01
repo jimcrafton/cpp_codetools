@@ -218,6 +218,9 @@ namespace CodeToolsVsix
         std::string surfaceButtonText() const;
 
         newui::Delegate<Workspace> onSurfaceChanged;
+
+        // Re-reads the role colors the panes took at construction (after a theme change).
+        void applyTheme();
     private:
         void refreshSurfaceButton();
         newui::ToolbarButton* surfaceButton_ = nullptr;

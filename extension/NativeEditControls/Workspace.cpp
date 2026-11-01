@@ -106,6 +106,23 @@ namespace CodeToolsVsix
         frameProxy_->updateLayout();
     }
 
+    void Workspace::applyTheme()
+    {
+        using newui::UIColorManager;
+        using newui::UIColorRole;
+        style().setBackgroundColor(UIColorManager::colorFor(UIColorRole::WindowBackground));
+        for (newui::SubView* pane : {static_cast<newui::SubView*>(toolboxPane_), static_cast<newui::SubView*>(documentOutlinePane_),
+                                     static_cast<newui::SubView*>(propertiesPane_), animationPane_}) {
+            if (pane != nullptr) pane->style().setBackgroundColor(UIColorManager::colorFor(UIColorRole::ControlBackground));
+        }
+        if (statusBar_ != nullptr) statusBar_->style().setBackgroundColor(UIColorManager::colorFor(UIColorRole::HighlightBackground));
+        for (newui::Label* label : {undoRedoStatusLabel_, issuesLabel_}) {
+            if (label != nullptr) label->setTextColor(UIColorManager::colorFor(UIColorRole::HighlightText).toBLRgba32());
+        }
+        if (propertiesPanel_ != nullptr) propertiesPanel_->applyTheme();
+        if (fontsSurface_ != nullptr) fontsSurface_->applyTheme();
+    }
+
     Workspace::Workspace()
     {
         setVisible(true);

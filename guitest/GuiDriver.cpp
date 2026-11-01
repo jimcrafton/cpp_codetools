@@ -268,6 +268,20 @@ ScreenRect App::find(const std::string& name) {
     return rect;
 }
 
+unsigned App::colorOf(const std::string& name) {
+    ScreenRect rect = find(name);
+    if (!rect.visible) {
+        throw std::runtime_error("'" + name + "' is not visible");
+    }
+    HDC screen = ::GetDC(nullptr);
+    COLORREF pixel = ::GetPixel(screen, static_cast<int>(rect.x) + 3, static_cast<int>(rect.y) + 3);
+    ::ReleaseDC(nullptr, screen);
+    if (pixel == CLR_INVALID) {
+        throw std::runtime_error("could not read the pixel of '" + name + "'");
+    }
+    return (GetRValue(pixel) << 16) | (GetGValue(pixel) << 8) | GetBValue(pixel);
+}
+
 std::string App::textOf(const std::string& name) {
     Reply reply = ask("{\"cmd\":\"getText\",\"name\":" + quoteJson(name) + "}");
     if (!reply.ok()) {
