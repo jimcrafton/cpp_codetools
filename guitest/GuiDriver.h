@@ -97,6 +97,12 @@ public:
     std::string textOf(const std::string& name);
     std::string focusedName();
 
+    // Whether the app has a newui popup (a topmost layered WS_POPUP window; native menus don't count) on
+    // screen, and whether the OS foreground window is that popup / the app's main window.
+    bool popupOpen() const;
+    bool popupIsForeground() const;
+    bool mainWindowIsForeground() const;
+
     // The color actually on screen just inside a named view's top-left corner, as 0xRRGGBB. Real pixels, so only
     // meaningful while nothing covers the window.
     unsigned colorOf(const std::string& name);
@@ -145,11 +151,23 @@ public:
     void doubleClickAt(POINT screen);                          // both clicks in one batch, so they are a real double-click
     void type(const std::wstring& text);
     void key(WORD virtualKey, bool ctrl = false, bool shift = false, bool alt = false);
+    // Holds the key down for `repeats` key-down events (the first is the press, the rest auto-repeats), then
+    // releases it. The events go out intervalMs apart, like a keyboard's auto-repeat; intervalMs <= 0 sends
+    // them in one batch, which Windows folds into a single message with a repeat count.
+    void holdKey(WORD virtualKey, int repeats, int intervalMs = 40);
     void wheel(const std::string& name, int notches);          // positive = up
     void drag(POINT from, POINT to);
     void drag(const std::string& name, int dx, int dy);        // from the view's center
 
     bool running() const;
+
+    // The app's main window as the OS sees it: its DPI, its outer rect in screen pixels, and moving it so its
+    // top-left corner lands at the given screen point (size unchanged; Windows may resize it on a DPI change).
+    unsigned windowDpi() const;
+    RECT windowRect() const;
+    void moveWindowTo(POINT topLeft);
+    // Drags the window by its title bar with the real mouse, so Windows runs its own move loop and DPI change.
+    void dragWindowBy(int dx, int dy);
 
 private:
     void waitForQuietUser();       // start of every input operation; sets the baseline

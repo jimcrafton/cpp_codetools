@@ -2,7 +2,7 @@
 # pipe (3rdparty/newui/automation.md). Needs a desktop session nobody is using - SendInput moves the real
 # cursor and the app must be in the foreground - so it is built apart from the unit tests and not run by
 # them. Run it directly:  build\guitest\Debug\guitest_tests.exe
-add_library(guitest_driver STATIC GuiDriver.cpp GuiDriver.h)
+add_library(guitest_driver STATIC GuiDriver.cpp GuiDriver.h DisplayScale.cpp DisplayScale.h)
 target_include_directories(guitest_driver PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
 add_executable(guitest_tests guitest_tests.cpp)

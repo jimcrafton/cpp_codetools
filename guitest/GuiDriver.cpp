@@ -367,6 +367,45 @@ std::string App::focusedName() {
     return ask("{\"cmd\":\"focused\"}").text("name");
 }
 
+namespace {
+// The app's visible newui popup window, or null (WS_POPUP + layered + topmost; not a #32768 menu).
+HWND findPopupWindow(DWORD pid) {
+    struct Search { DWORD pid; HWND found; } search = { pid, nullptr };
+    ::EnumWindows([](HWND window, LPARAM param) -> BOOL {
+        auto* s = reinterpret_cast<Search*>(param);
+        DWORD owner = 0;
+        ::GetWindowThreadProcessId(window, &owner);
+        if (owner != s->pid || !::IsWindowVisible(window)) {
+            return TRUE;
+        }
+        const LONG_PTR style = ::GetWindowLongPtrW(window, GWL_STYLE);
+        const LONG_PTR ex = ::GetWindowLongPtrW(window, GWL_EXSTYLE);
+        wchar_t cls[16] = {};
+        ::GetClassNameW(window, cls, 16);
+        if ((style & WS_POPUP) && (ex & WS_EX_LAYERED) && (ex & WS_EX_TOPMOST) && wcscmp(cls, L"#32768") != 0) {
+            s->found = window;
+            return FALSE;
+        }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&search));
+    return search.found;
+}
+}
+
+bool App::popupOpen() const {
+    return findPopupWindow(pid_) != nullptr;
+}
+
+bool App::popupIsForeground() const {
+    HWND popup = findPopupWindow(pid_);
+    return popup != nullptr && ::GetForegroundWindow() == popup;
+}
+
+bool App::mainWindowIsForeground() const {
+    HWND window = mainWindow();
+    return window != nullptr && ::GetAncestor(::GetForegroundWindow(), GA_ROOT) == window;
+}
+
 HWND App::mainWindow() const {
     struct Search { DWORD pid; HWND found; } search = { pid_, nullptr };
     ::EnumWindows([](HWND window, LPARAM param) -> BOOL {
@@ -381,6 +420,33 @@ HWND App::mainWindow() const {
         return TRUE;
     }, reinterpret_cast<LPARAM>(&search));
     return search.found;
+}
+
+unsigned App::windowDpi() const {
+    HWND window = mainWindow();
+    if (window == nullptr) {
+        throw std::runtime_error("the app has no visible window");
+    }
+    return ::GetDpiForWindow(window);
+}
+
+RECT App::windowRect() const {
+    HWND window = mainWindow();
+    if (window == nullptr) {
+        throw std::runtime_error("the app has no visible window");
+    }
+    RECT rect = {};
+    ::GetWindowRect(window, &rect);
+    return rect;
+}
+
+void App::moveWindowTo(POINT topLeft) {
+    HWND window = mainWindow();
+    if (window == nullptr) {
+        throw std::runtime_error("the app has no visible window");
+    }
+    ::SetWindowPos(window, nullptr, topLeft.x, topLeft.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    waitIdle();
 }
 
 DWORD App::lastInputTick() {
@@ -666,6 +732,33 @@ void App::key(WORD virtualKey, bool ctrl, bool shift, bool alt) {
     waitIdle();
 }
 
+void App::holdKey(WORD virtualKey, int repeats, int intervalMs) {
+    bringToFront();
+    INPUT down = {};
+    down.type = INPUT_KEYBOARD;
+    down.ki.wVk = virtualKey;
+    down.ki.wScan = static_cast<WORD>(::MapVirtualKeyW(virtualKey, MAPVK_VK_TO_VSC));
+    down.ki.dwFlags = isExtendedKey(virtualKey) ? KEYEVENTF_EXTENDEDKEY : 0;
+    INPUT up = down;
+    up.ki.dwFlags |= KEYEVENTF_KEYUP;
+
+    // Key-down again with no key-up between: Windows marks each as an auto-repeat (lParam bit 30).
+    if (intervalMs <= 0) {
+        // One batch: the app can't drain the queue in between, so Windows folds the repeats into one
+        // message whose repeat count is `repeats`.
+        std::vector<INPUT> inputs(static_cast<size_t>(repeats > 1 ? repeats : 1), down);
+        inputs.push_back(up);
+        send(inputs.data(), static_cast<UINT>(inputs.size()));
+    } else {
+        for (int i = 0; i < repeats; ++i) {
+            send(&down, 1);
+            ::Sleep(static_cast<DWORD>(intervalMs));
+        }
+        send(&up, 1);
+    }
+    waitIdle();
+}
+
 void App::wheel(const std::string& name, int notches) {
     POINT center = find(name).center();
     bringToFront();
@@ -704,6 +797,39 @@ void App::drag(POINT from, POINT to) {
     up.type = INPUT_MOUSE;
     up.mi.dwFlags = MOUSEEVENTF_LEFTUP;
     send(&up, 1);
+    waitIdle();
+}
+
+void App::dragWindowBy(int dx, int dy) {
+    RECT rect = windowRect();
+    UINT dpi = windowDpi();
+    POINT from = { (rect.left + rect.right) / 2, rect.top + static_cast<LONG>(12 * dpi / 96) };   // inside the title bar
+    bringToFront();
+    requireVisibleAt(from);
+    moveTo(from);
+    INPUT down = {};
+    down.type = INPUT_MOUSE;
+    down.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+    send(&down, 1);
+    // The title bar runs the OS's modal move loop, which `idle` can't answer in: pace with sleeps instead.
+    const int steps = 20;
+    try {
+        for (int i = 1; i <= steps; ++i) {
+            moveTo(POINT{ from.x + dx * i / steps, from.y + dy * i / steps });
+            ::Sleep(40);
+        }
+    } catch (...) {
+        INPUT release = {};
+        release.type = INPUT_MOUSE;
+        release.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+        ::SendInput(1, &release, sizeof(INPUT));
+        throw;
+    }
+    INPUT up = {};
+    up.type = INPUT_MOUSE;
+    up.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+    send(&up, 1);
+    ::Sleep(200);
     waitIdle();
 }
 

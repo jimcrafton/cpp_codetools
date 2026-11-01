@@ -1,3 +1,4 @@
+#include "DisplayScale.h"
 #include "GuiDriver.h"
 
 #include <gtest/gtest.h>
@@ -448,6 +449,145 @@ TEST(GuiTest, AnOpenDesignerFollowsALiveThemeSwitch) {
     std::filesystem::remove_all(folder, ignored);
 }
 
+TEST(GuiTest, TheDesignerProblemsPopupTakesKeyboardFocusAndGivesItBackOnEscape) {
+    std::filesystem::path folder = std::filesystem::temp_directory_path() / ("guitest_popup_" + std::to_string(::GetTickCount64()));
+    std::filesystem::create_directories(folder);
+    std::ofstream(folder / "frag.newui") <<
+        "{ controller: { class: \"BadController\", header: \"BadController.h\" },\n"
+        "  rootView: { type: \"RootView\", childViews: [ { type: \"Button\", name: \"okButton\", text: \"OK\", visible: true,\n"
+        "    delegates: { onClick: [ \"this@BadController.onOk\" ] } } ] } }\n";
+    std::ofstream(folder / "BadController.h") << "#pragma once\nstruct BadController {\n    NoSuchType member;\n};\n";
+    {
+        guitest::App app(TESTHARNESS_EXE, { folder.string() });
+        app.clickSegment("explorerModes", 0);
+        ASSERT_TRUE([&] {
+            for (int i = 0; i < 100; ++i) {
+                expandAll(app, "explorerTree");
+                if (hasRow(app.tree("explorerTree", 50).rows(), "frag.newui")) return true;
+                ::Sleep(100);
+            }
+            return false;
+        }());
+        app.doubleClickRow("explorerTree", "frag.newui");
+
+        // The header is checked on a worker; the status bar says "N problems" once it is done.
+        bool shown = false;
+        for (int i = 0; i < 300 && !shown; ++i) {
+            try { shown = app.find("workspaceIssuesLabel").visible; } catch (const std::exception&) {}
+            if (!shown) ::Sleep(100);
+        }
+        ASSERT_TRUE(shown) << "the problems indicator never appeared";
+        app.waitIdle();
+        EXPECT_FALSE(app.popupOpen());
+        const std::string focusBefore = app.focusedName();
+
+        app.click("workspaceIssuesLabel");
+        bool open = false;
+        for (int i = 0; i < 50 && !open; ++i) {
+            open = app.popupOpen();
+            if (!open) ::Sleep(100);
+        }
+        ASSERT_TRUE(open) << "clicking the indicator did not open the popup";
+        EXPECT_TRUE(app.popupIsForeground()) << "the popup should hold the OS foreground";
+
+        // Escape reaches the popup (it has the keyboard) and closes it.
+        app.key(VK_ESCAPE);
+        bool closed = false;
+        for (int i = 0; i < 50 && !closed; ++i) {
+            closed = !app.popupOpen();
+            if (!closed) ::Sleep(100);
+        }
+        EXPECT_TRUE(closed) << "Escape did not close the popup";
+        app.waitIdle();
+        EXPECT_TRUE(app.mainWindowIsForeground()) << "the main window should get the foreground back";
+        EXPECT_EQ(focusBefore, app.focusedName()) << "focus did not return to where it was";
+    }
+    std::error_code ignored;
+    std::filesystem::remove_all(folder, ignored);
+}
+
+TEST(GuiTest, AHeldKeyRepeatsInTheEditorAndStopsWhenReleased) {
+    TemplateProject project;
+    guitest::App app(TESTHARNESS_EXE, { project.path() });
+
+    app.clickSegment("explorerModes", 0);
+    ASSERT_TRUE([&] {
+        for (int i = 0; i < 100; ++i) {
+            expandAll(app, "explorerTree");
+            if (hasRow(app.tree("explorerTree", 50).rows(), "a.cpp")) return true;
+            ::Sleep(100);
+        }
+        return false;
+    }());
+    app.doubleClickRow("explorerTree", "a.cpp");
+    for (int i = 0; i < 100; ++i) {
+        try { if (app.textOf("cppEditorText").find("Box<int> a;") != std::string::npos) break; } catch (const std::exception&) {}
+        ::Sleep(100);
+    }
+    app.click("cppEditorText");
+    // Plain Home/End stay on the line; Ctrl+Home/End go to the document's start/end.
+    app.holdKey(VK_UP, 8);
+    app.key(VK_END);
+    EXPECT_EQ(1, static_cast<int>(app.caret("cppEditorText").number("line")));
+    EXPECT_EQ(17, static_cast<int>(app.caret("cppEditorText").number("column"))) << "End should stop at the end of line 1";
+    app.key(VK_END, true);
+    const int lastLine = static_cast<int>(app.caret("cppEditorText").number("line"));
+    EXPECT_GT(lastLine, 1) << "Ctrl+End should reach the document's last line";
+    app.key(VK_HOME, true);
+    ASSERT_EQ(1, static_cast<int>(app.caret("cppEditorText").number("line"))) << "Ctrl+Home should reach the first line";
+    ASSERT_EQ(1, static_cast<int>(app.caret("cppEditorText").number("column")));
+
+    // Seven key-downs on one press: the caret moves seven columns (line 1 is `#include "box.h"`).
+    app.holdKey(VK_RIGHT, 7);
+    EXPECT_EQ(8, static_cast<int>(app.caret("cppEditorText").number("column")));
+    app.holdKey(VK_LEFT, 3);
+    EXPECT_EQ(5, static_cast<int>(app.caret("cppEditorText").number("column")));
+
+    // A held character key types it once per repeat; nothing more arrives after the release.
+    app.key(VK_END);
+    const std::string before = app.textOf("cppEditorText");
+    app.holdKey('X', 5);
+    app.waitIdle();
+    const std::string after = app.textOf("cppEditorText");
+    EXPECT_EQ(before.size() + 5, after.size());
+    std::string lowered = after;
+    std::transform(lowered.begin(), lowered.end(), lowered.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    EXPECT_NE(lowered.find("xxxxx"), std::string::npos) << "expected five x's at the caret, got: " << after;   // case: Caps Lock may be on
+    ::Sleep(300);
+    EXPECT_EQ(after, app.textOf("cppEditorText")) << "text kept changing after the key was released";
+}
+
+TEST(GuiTest, RepeatsFoldedIntoOneMessageStillActOncePerRepeat) {
+    TemplateProject project;
+    guitest::App app(TESTHARNESS_EXE, { project.path() });
+
+    app.clickSegment("explorerModes", 0);
+    ASSERT_TRUE([&] {
+        for (int i = 0; i < 100; ++i) {
+            expandAll(app, "explorerTree");
+            if (hasRow(app.tree("explorerTree", 50).rows(), "a.cpp")) return true;
+            ::Sleep(100);
+        }
+        return false;
+    }());
+    app.doubleClickRow("explorerTree", "a.cpp");
+    for (int i = 0; i < 100; ++i) {
+        try { if (app.textOf("cppEditorText").find("Box<int> a;") != std::string::npos) break; } catch (const std::exception&) {}
+        ::Sleep(100);
+    }
+    app.click("cppEditorText");
+    app.key(VK_HOME, true);
+    ASSERT_EQ(1, static_cast<int>(app.caret("cppEditorText").number("line")));
+
+    // intervalMs 0 sends the key-downs in one batch, which Windows delivers as one message with a repeat count.
+    app.holdKey(VK_RIGHT, 7, 0);
+    EXPECT_EQ(8, static_cast<int>(app.caret("cppEditorText").number("column")));
+    app.key(VK_END);
+    const std::string before = app.textOf("cppEditorText");
+    app.holdKey('X', 5, 0);
+    EXPECT_EQ(before.size() + 5, app.textOf("cppEditorText").size());
+}
+
 TEST(GuiTest, SavingFromTheFileMenuWritesTheEditedFileToDisk) {
     TemplateProject project;
     guitest::App app(TESTHARNESS_EXE, { project.path() });
@@ -487,4 +627,86 @@ TEST(GuiTest, SavingFromTheFileMenuWritesTheEditedFileToDisk) {
     // The Templates view now reads the saved file and still has the new instantiation.
     showTemplates(app, 0);
     EXPECT_TRUE(waitForTemplates(app, [](const auto& rows) { return hasRow(rows, "Box<char>"); }));
+}
+
+namespace {
+
+bool inside(const RECT& outer, const guitest::ScreenRect& r) {
+    return r.x >= outer.left - 1 && r.y >= outer.top - 1 && r.x + r.w <= outer.right + 1 && r.y + r.h <= outer.bottom + 1;
+}
+
+// Polls until the window reports `dpi` (a DPI change reaches the window a moment after the move).
+bool waitForWindowDpi(guitest::App& app, unsigned dpi) {
+    for (int i = 0; i < 60; ++i) {
+        if (app.windowDpi() == dpi) {
+            return true;
+        }
+        ::Sleep(50);
+    }
+    return false;
+}
+
+}
+
+// Changes the real display scaling of a second monitor (restored afterwards), so it needs two monitors.
+TEST(GuiTest, TheWindowSurvivesADpiRoundTripBetweenTwoMonitors) {
+    std::vector<guitest::MonitorInfo> all = guitest::monitors();
+    const guitest::MonitorInfo* primary = nullptr;
+    const guitest::MonitorInfo* other = nullptr;
+    for (const guitest::MonitorInfo& m : all) {
+        (m.primary ? primary : other) = &m;
+    }
+    if (primary == nullptr || other == nullptr || primary->dpi != 96 || other->dpi != 96) {
+        GTEST_SKIP() << "needs a primary and a second monitor, both at 100%";
+    }
+
+    guitest::App app = launchHarness();
+    app.moveWindowTo(POINT{ primary->bounds.left + 80, primary->bounds.top + 80 });
+    ASSERT_TRUE(waitForWindowDpi(app, 96));
+    auto dragTo = [&app](LONG x, LONG y) {
+        RECT r = app.windowRect();
+        app.dragWindowBy(x - r.left, y - r.top);
+    };
+    guitest::ScreenRect filter0 = app.find("filterInput");
+    guitest::ScreenRect scroll0 = app.find("explorerScroll");
+    RECT window0 = app.windowRect();
+    ASSERT_TRUE(inside(window0, filter0) && inside(window0, scroll0));
+
+    {
+        guitest::ScopedMonitorScale scale(other->deviceName, 150);   // restores 100% when it goes out of scope
+        dragTo(other->bounds.left + 80, other->bounds.top + 80);   // by the title bar, like a person
+        ASSERT_TRUE(waitForWindowDpi(app, 144)) << "the window never reported 144 DPI";
+        app.waitIdle();
+
+        RECT window = app.windowRect();
+        guitest::ScreenRect filter = app.find("filterInput");
+        guitest::ScreenRect scroll = app.find("explorerScroll");
+        EXPECT_GT(window.right - window.left, window0.right - window0.left);   // Windows' suggested rect is larger
+        EXPECT_TRUE(filter.visible);
+        EXPECT_TRUE(inside(window, filter)) << "filter box outside the window";
+        EXPECT_TRUE(inside(window, scroll)) << "explorer tree outside the window";
+        EXPECT_GE(scroll.y + scroll.h, window.bottom - 60) << "the tree stopped short of the bottom: stale layout";
+
+        // And the real input still lands where the views are drawn.
+        app.click("filterInput");
+        app.type(L"ab");
+        EXPECT_EQ(app.textOf("filterInput"), "ab");
+        app.key(VK_BACK);
+        app.key(VK_BACK);
+    }
+
+    dragTo(primary->bounds.left + 80, primary->bounds.top + 80);
+    ASSERT_TRUE(waitForWindowDpi(app, 96)) << "the window never went back to 96 DPI";
+    app.waitIdle();
+    for (int i = 0; i < 40 && std::abs((app.windowRect().right - app.windowRect().left) - (window0.right - window0.left)) > 2; ++i) {
+        ::Sleep(50);   // the frame applies Windows' suggested rect a moment after the DPI changes
+    }
+    guitest::ScreenRect filter1 = app.find("filterInput");
+    guitest::ScreenRect scroll1 = app.find("explorerScroll");
+    RECT window1 = app.windowRect();
+    EXPECT_NEAR(window1.right - window1.left, window0.right - window0.left, 2);
+    EXPECT_NEAR(window1.bottom - window1.top, window0.bottom - window0.top, 2);
+    EXPECT_NEAR(filter1.w, filter0.w, 2);
+    EXPECT_NEAR(filter1.h, filter0.h, 2);
+    EXPECT_NEAR(scroll1.h, scroll0.h, 2);
 }
