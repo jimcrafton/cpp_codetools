@@ -43,6 +43,9 @@ namespace CodeToolsVsix
         // Project explorer
         static constexpr Def kExplorerDefaultView{ "CodeTools.explorer.defaultView", "Symbols" };
 
+        // GUI test automation. Only a DLL built with CPPTOOLS_VS_AUTOMATION acts on it; empty = off.
+        static constexpr Def kAutomationPipe{ "CodeTools.automation.pipe", "" };
+
         static Settings& instance();
 
         // Fires with the key that changed, only when its value did.

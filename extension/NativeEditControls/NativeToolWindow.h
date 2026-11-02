@@ -27,6 +27,9 @@ namespace CodeToolsVsix
 
         HWND windowHandle() const { return rootView_ ? rootView_->windowHandle() : nullptr; }
 
+        // For GUI automation only (see AutomationHook.h).
+        newui::RootView* automationRootView() const { return rootView_.get(); }
+
         // Moves and sizes the window within its parent (client coordinates). Through the RootView, never a
         // raw SetWindowPos(): the RootView re-applies the position it remembers on every WM_SIZE.
         void setWindowBounds(const newui::Rect& bounds)

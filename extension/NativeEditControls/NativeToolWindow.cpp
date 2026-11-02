@@ -1,6 +1,7 @@
 #include "NativeToolWindow.h"
 
 #include "ExplorerToolWindow.h"
+#include "AutomationHook.h"
 #include "NativeEditor.h"
 
 namespace CodeToolsVsix
@@ -32,6 +33,9 @@ namespace CodeToolsVsix
             const HWND hwnd = window->windowHandle();
             if (hwnd == nullptr) {
                 return nullptr;
+            }
+            if (newui::RootView* root = window->automationRootView()) {
+                AutomationHook::expose(*root);
             }
             windows().emplace(hwnd, std::move(window));
             return hwnd;

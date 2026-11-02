@@ -71,6 +71,16 @@ public:
         info.type = QualType(context_.getCanonicalTagType(decl)).getAsString(policy_);
         info.kind = kindOf(decl->getSpecializationKind());
         info.complete = decl->isCompleteDefinition();
+        info.depth = depthOf(decl->getTemplateArgs().asArray());
+        const QualType whole = context_.getCanonicalTagType(decl);
+        if (info.complete && !decl->isInvalidDecl() && !whole->isDependentType()) {
+            info.sizeBytes = static_cast<std::size_t>(context_.getTypeSizeInChars(whole).getQuantity());
+            info.alignBytes = static_cast<std::size_t>(context_.getTypeAlignInChars(whole).getQuantity());
+            info.fieldCount = static_cast<std::size_t>(std::distance(decl->field_begin(), decl->field_end()));
+            for (const CXXMethodDecl* method : decl->methods()) {
+                if (!method->isImplicit()) ++info.methodCount;
+            }
+        }
         record(tmpl->getQualifiedNameAsString(), TemplateInfo::Kind::Class, tmpl->getLocation(), tmpl->getSourceRange(),
                decl->getPointOfInstantiation().isValid() ? decl->getPointOfInstantiation() : decl->getLocation(), std::move(info));
         // `template <> struct Box<bool>`: the declaration is where it is written, and the visitor below does not reach it.
@@ -136,6 +146,7 @@ public:
         info.type = argumentText(decl);
         info.kind = kindOf(decl->getTemplateSpecializationKind());
         info.complete = decl->isDefined();
+        info.depth = depthOf(args->asArray());
         record(tmpl->getQualifiedNameAsString(), TemplateInfo::Kind::Function, tmpl->getLocation(), tmpl->getSourceRange(),
                decl->getPointOfInstantiation().isValid() ? decl->getPointOfInstantiation() : decl->getLocation(), std::move(info));
         return true;
@@ -158,6 +169,24 @@ private:
             file = sm_.getFileID(includedAt);
         }
         return 0;
+    }
+
+    // Nesting of the type arguments that are themselves template specializations; packs are looked into.
+    std::size_t depthOf(llvm::ArrayRef<TemplateArgument> args, int guard = 0) const {
+        std::size_t deepest = 0;
+        if (guard > 64) {
+            return 0;
+        }
+        for (const TemplateArgument& arg : args) {
+            if (arg.getKind() == TemplateArgument::Pack) {
+                deepest = std::max(deepest, depthOf(arg.pack_elements(), guard + 1));
+            } else if (arg.getKind() == TemplateArgument::Type) {
+                const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(arg.getAsType()->getAsCXXRecordDecl());
+                const std::size_t inner = spec != nullptr ? depthOf(spec->getTemplateArgs().asArray(), guard + 1) : 0;
+                deepest = std::max(deepest, (spec != nullptr ? std::size_t(1) : std::size_t(0)) + inner);
+            }
+        }
+        return deepest + (guard == 0 ? 1 : 0);
     }
 
     // "<int>" for a function specialization's arguments, as the instantiation lists them.
@@ -222,7 +251,13 @@ private:
         auto same = std::find_if(entry.instantiations.begin(), entry.instantiations.end(),
                                  [&](const TemplateInstantiationInfo& other) { return other.type == info.type; });
         if (same == entry.instantiations.end()) entry.instantiations.push_back(std::move(info));
-        else if (info.complete && !same->complete) same->complete = true;
+        else if (info.complete && !same->complete) {
+            same->complete = true;
+            same->sizeBytes = info.sizeBytes;
+            same->alignBytes = info.alignBytes;
+            same->fieldCount = info.fieldCount;
+            same->methodCount = info.methodCount;
+        }
     }
 
     ASTContext& context_;

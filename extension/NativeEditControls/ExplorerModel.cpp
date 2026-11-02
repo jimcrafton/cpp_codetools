@@ -278,7 +278,11 @@ namespace CodeToolsVsix
                 return themed("files/document");
             }
             case Kind::Namespace: return themed("symbols/namespace");
-            case Kind::Class: return themed(node.forwardDeclared ? "symbols/class-forward" : "symbols/class");
+            case Kind::Class:
+                if (node.templated) {
+                    return themed("symbols/template");
+                }
+                return themed(node.forwardDeclared ? "symbols/class-forward" : "symbols/class");
             case Kind::Struct: return themed(node.forwardDeclared ? "symbols/struct-forward" : "symbols/struct");
             case Kind::Enum: return themed("symbols/enum");
             case Kind::Function: return themed("symbols/function");
@@ -477,7 +481,8 @@ namespace CodeToolsVsix
             const cpptools::IndexedSymbol& symbol = entry.second;
             ExplorerNode node;
             node.kind = nodeKindOf(symbol.kind);
-            node.text = node.kind == ExplorerNode::Kind::Function ? symbol.name + "()" : symbol.name;
+            node.text = node.kind == ExplorerNode::Kind::Function ? symbol.name + "()" : symbol.name + symbol.templateArgs;
+            node.templated = symbol.kind == cpptools::SymbolKind::ClassTemplate;
             // A namespace is declared all over the project: a double-click on it just expands it.
             if (symbol.kind != cpptools::SymbolKind::Namespace) {
                 node.path = symbol.location.file;
@@ -503,6 +508,37 @@ namespace CodeToolsVsix
         for (std::size_t i = 0; i < indexed; ++i) {
             if (isScopeKind(members[i]->kind)) scopeByName.emplace(members[i]->qualifiedName, i);
         }
+        // A stand-in is itself placed in its enclosing scope: the indexed one when there is one, else a stand-in
+        // namespace, so `jitnodes::Arena` lands under `jitnodes` and not at the top level. Keyed by qualified name.
+        std::map<std::string, std::string> standKeyByOwner;
+        std::function<std::string(const std::string&, bool)> standIn = [&](const std::string& owner, bool ofClass) {
+            auto have = standKeyByOwner.find(owner);
+            if (have != standKeyByOwner.end()) {
+                return have->second;
+            }
+            std::string parentKey;
+            const std::size_t last = owner.rfind("::");
+            if (last != std::string::npos) {
+                const std::string outer = owner.substr(0, last);
+                auto enclosing = scopeByName.find(outer);
+                if (enclosing != scopeByName.end()) {
+                    parentKey = members[enclosing->second]->usr;
+                }
+            }
+            ExplorerNode stand;
+            stand.kind = ofClass ? ExplorerNode::Kind::Class : ExplorerNode::Kind::Namespace;
+            stand.text = last == std::string::npos ? owner : owner.substr(last + 2);
+            stand.search = lowered(owner);
+            if (owner.size() != stand.text.size()) {
+                stand.detail = owner;
+            }
+            const std::string key = "\x01stand:" + owner;
+            indexOf[key] = nodes.size();
+            nodes.push_back(std::move(stand));
+            parents.push_back(parentKey);
+            standKeyByOwner[owner] = key;
+            return key;
+        };
         for (std::size_t i = 0; i < indexed; ++i) {
             if (parents[i].empty() || indexOf.count(parents[i]) != 0) continue;
             const cpptools::IndexedSymbol& symbol = *members[i];
@@ -516,15 +552,7 @@ namespace CodeToolsVsix
             }
             const bool ofClass = symbol.kind == cpptools::SymbolKind::Method || symbol.kind == cpptools::SymbolKind::Constructor
                 || symbol.kind == cpptools::SymbolKind::Destructor || symbol.kind == cpptools::SymbolKind::Field;
-            ExplorerNode stand;
-            stand.kind = ofClass ? ExplorerNode::Kind::Class : ExplorerNode::Kind::Namespace;
-            const std::size_t last = owner.rfind("::");
-            stand.text = last == std::string::npos ? owner : owner.substr(last + 2);
-            stand.search = lowered(owner);
-            if (owner.size() != stand.text.size()) stand.detail = owner;
-            indexOf[parents[i]] = nodes.size();
-            nodes.push_back(std::move(stand));
-            parents.push_back(std::string());
+            indexOf[parents[i]] = indexOf[standIn(owner, ofClass)];
         }
         std::vector<std::vector<std::size_t>> kids(nodes.size());
         std::vector<std::size_t> top;

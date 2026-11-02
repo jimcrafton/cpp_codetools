@@ -98,6 +98,12 @@
 			"description": "Width of a control dropped from the toolbox, in device-independent pixels",
 			"default": 120
 		},
+		"CodeTools.automation.pipe": {
+			"type": "string",
+			"title": "GUI automation pipe name",
+			"description": "For GUI tests only: a pipe name makes a test build of codetools++ listen for a test driver. Does nothing in a normal build. Leave empty",
+			"default": ""
+		},
 		"CodeTools.explorer.hideNative": {
 			"type": "boolean",
 			"title": "Hide Visual Studio's Solution Explorer",

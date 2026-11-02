@@ -24,6 +24,7 @@ struct IndexedSymbol {
     SourceLocation location;     // where this declaration is written (file is normalized, see below)
     bool isDefinition = false;   // a class body, a function body; false for a forward declaration or prototype
     std::string parentUsr;       // the enclosing class or namespace; empty at the top level
+    std::string templateArgs;    // "<bool>" for an explicit specialization (`template <> struct Box<bool>`); else empty
     std::vector<std::string> bases;   // for a class: its base classes as written, qualified ("shapes::Shape")
 };
 

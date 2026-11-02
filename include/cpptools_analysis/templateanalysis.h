@@ -19,6 +19,14 @@ struct TemplateInstantiationInfo {
     std::size_t endLine = 0;
     std::size_t endColumn = 0;
     std::size_t includeLine = 0;           // when `file` is a header: the line of the analyzed file whose #include brought it in; else 0
+    // How deeply the arguments nest: Box<int> is 1, Box<Box<int>> is 2, Box<vector<Box<int>>> is 3. 0 when there are no type arguments.
+    std::size_t depth = 0;
+    // Classes only, and only when the class is complete (not a bare name): its layout and what it declares.
+    // sizeBytes and alignBytes are 0 when unknown (a name-only use, or an argument that is still dependent).
+    std::size_t sizeBytes = 0;
+    std::size_t alignBytes = 0;
+    std::size_t fieldCount = 0;            // non-static data members
+    std::size_t methodCount = 0;           // methods the class declares, the implicit ones the compiler adds not counted
 };
 
 struct TemplateInfo {

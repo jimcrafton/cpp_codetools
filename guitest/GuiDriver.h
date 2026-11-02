@@ -82,6 +82,19 @@ public:
     // when it can't (the message says why). The process dies with the App (job object), even if
     // the test crashes.
     App(const std::string& exe, const std::vector<std::string>& args = {});
+
+    // A Visual Studio Experimental instance running a NativeEditControls.dll built with CPPTOOLS_VS_AUTOMATION.
+    // The driver puts a random pipe name into the CodeTools.automation.pipe option of that instance's
+    // settings.json (restored on destruction), starts devenv.exe /rootsuffix <rootSuffix> with `openPath` (a
+    // folder or solution; may be empty) and connects once the DLL is listening. The explorer pane is exposed
+    // as soon as it exists. Throws if VS or the pipe does not come up; the instance dies with the App.
+    struct VisualStudio {
+        std::string devenv = "C:/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/devenv.exe";
+        std::string hiveFolder;                  // under %LOCALAPPDATA%/Microsoft/VisualStudio, e.g. 18.0_926deec6Exp; empty = the newest 18.0_*Exp with a settings.json
+        std::string rootSuffix;                  // devenv /rootsuffix value; empty = what follows the instance id in hiveFolder (Exp)
+        std::string openPath;
+    };
+    explicit App(const VisualStudio& vs);
     ~App();
     App(const App&) = delete;
     App& operator=(const App&) = delete;
@@ -185,6 +198,11 @@ private:
     DWORD pid_ = 0;
     DWORD ownInput_ = 0;          // GetLastInputInfo time right after our last injection (or the baseline)
     bool haveOwnInput_ = false;
+    std::string settingsPath_;       // VS case: the settings.json we edited
+    std::string settingsOriginal_;   // ...and its original text, put back by the destructor
+    bool settingsEdited_ = false;
+
+    void launch(const std::string& commandLine, const std::string& pipeName, std::chrono::milliseconds timeout);
 };
 
 }

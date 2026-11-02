@@ -290,6 +290,26 @@ TEST(GuiTest, FolderScopeTemplatesListOneRowPerTranslationUnit) {
     EXPECT_FALSE(doubleRow->hasChildren);
 }
 
+TEST(GuiTest, TemplateInstantiationRowsShowTheirSizeWhenTheyAreComplete) {
+    TemplateProject project;
+    guitest::App app(TESTHARNESS_EXE, { project.path() });
+    showTemplates(app, 1);
+    ASSERT_TRUE(waitForTemplates(app, [](const auto& rows) { return hasRow(rows, "Box<double>"); }));
+
+    // Box<int> { int } is 4 bytes, Box<double> { double } is 8; both are complete (a variable of the type).
+    const std::vector<guitest::TreeRowInfo> rows = app.tree("explorerTree", 200).rows();
+    auto rowFor = [&](const std::string& type) {
+        return std::find_if(rows.begin(), rows.end(), [&](const auto& r) { return r.text.find(type) != std::string::npos; });
+    };
+    auto intRow = rowFor("Box<int>");
+    auto doubleRow = rowFor("Box<double>");
+    ASSERT_NE(intRow, rows.end());
+    ASSERT_NE(doubleRow, rows.end());
+    EXPECT_NE(intRow->text.find("4 B"), std::string::npos) << intRow->text;
+    EXPECT_NE(doubleRow->text.find("8 B"), std::string::npos) << doubleRow->text;
+    EXPECT_EQ(intRow->text.find("depth"), std::string::npos) << "depth shows only when arguments nest: " << intRow->text;
+}
+
 TEST(GuiTest, ClickingAPerTuTemplateRowOpensThatFileInTheEditor) {
     TemplateProject project;
     guitest::App app(TESTHARNESS_EXE, { project.path() });
@@ -709,4 +729,42 @@ TEST(GuiTest, TheWindowSurvivesADpiRoundTripBetweenTwoMonitors) {
     EXPECT_NEAR(filter1.w, filter0.w, 2);
     EXPECT_NEAR(filter1.h, filter0.h, 2);
     EXPECT_NEAR(scroll1.h, scroll0.h, 2);
+}
+
+// Visual Studio hosting the real extension. Needs a NativeEditControls.dll built with CPPTOOLS_VS_AUTOMATION
+// deployed to the Experimental instance (F5 once), and runs only with --vs-folder=<folder to open>.
+TEST(GuiTestVs, TheExplorerInsideVisualStudioAnswersAndTakesTyping) {
+    std::string folder;
+    {
+        std::string command = ::GetCommandLineA();
+        const std::string flag = "--vs-folder=";
+        size_t at = command.find(flag);
+        if (at != std::string::npos) {
+            at += flag.size();
+            bool quoted = at < command.size() && command[at] == '"';
+            size_t end = quoted ? command.find('"', at + 1) : command.find(' ', at);
+            folder = command.substr(at + (quoted ? 1 : 0), end == std::string::npos ? std::string::npos : end - at - (quoted ? 1 : 0));
+        }
+    }
+    if (folder.empty()) {
+        GTEST_SKIP() << "run with --vs-folder=<folder> to drive the Experimental instance";
+    }
+    guitest::App::VisualStudio vs;
+    vs.openPath = folder;
+    guitest::App app(vs);
+
+    // The explorer is built when the folder opens; poll for it.
+    bool found = false;
+    for (int i = 0; i < 600 && !found; ++i) {
+        try {
+            found = app.find("filterInput").visible;
+        } catch (const std::exception&) {
+            ::Sleep(100);
+        }
+    }
+    ASSERT_TRUE(found) << "the explorer's filter box never appeared";
+
+    app.click("filterInput");
+    app.type(L"ab");
+    EXPECT_EQ(app.textOf("filterInput"), "ab");
 }

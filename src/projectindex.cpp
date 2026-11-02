@@ -155,6 +155,25 @@ bool referenceIsProject(const ExtractContext& context, CXCursor referenced) {
     return file != nullptr && context.roots->contains(toStdString(clang_getFileName(file)));
 }
 
+// `template struct demo::Box<long>;`: asks for an instantiation, declares nothing, so it is no symbol of its own.
+// (`template <> struct Box<bool> {...}`, an explicit specialization, is written out by hand and is one.) Both
+// are specializations of a template; only the tokens after `template` tell them apart.
+bool isExplicitInstantiation(CXCursor cursor) {
+    if (clang_Cursor_isNull(clang_getSpecializedCursorTemplate(cursor))) {
+        return false;
+    }
+    CXTranslationUnit unit = clang_Cursor_getTranslationUnit(cursor);
+    CXToken* tokens = nullptr;
+    unsigned count = 0;
+    clang_tokenize(unit, clang_getCursorExtent(cursor), &tokens, &count);
+    bool instantiation = false;
+    if (count >= 2 && toStdString(clang_getTokenSpelling(unit, tokens[0])) == "template") {
+        instantiation = toStdString(clang_getTokenSpelling(unit, tokens[1])) != "<";
+    }
+    clang_disposeTokens(unit, tokens, count);
+    return instantiation;
+}
+
 CXChildVisitResult collectSymbols(CXCursor cursor, CXCursor /*parent*/, CXClientData data) {
     auto* context = static_cast<ExtractContext*>(data);
     if (clang_Location_isFromMainFile(clang_getCursorLocation(cursor)) == 0) {
@@ -166,6 +185,10 @@ CXChildVisitResult collectSymbols(CXCursor cursor, CXCursor /*parent*/, CXClient
     }
     const SymbolKind symbolKind = kindOf(kind);
     if (symbolKind == SymbolKind::Other) {
+        return CXChildVisit_Continue;
+    }
+    if ((symbolKind == SymbolKind::Class || symbolKind == SymbolKind::Struct || symbolKind == SymbolKind::Union) &&
+        isExplicitInstantiation(cursor)) {
         return CXChildVisit_Continue;
     }
 
@@ -183,6 +206,15 @@ CXChildVisitResult collectSymbols(CXCursor cursor, CXCursor /*parent*/, CXClient
         CXCursor parent = clang_getCursorSemanticParent(cursor);
         if (!clang_Cursor_isNull(parent) && isScope(clang_getCursorKind(parent))) {
             symbol.parentUsr = toStdString(clang_getCursorUSR(parent));
+        }
+        // An explicit specialization (explicit instantiations were left out above) is a specialization of a template:
+        // its display name is "Box<bool>", the name followed by its arguments.
+        const bool aType = symbolKind == SymbolKind::Class || symbolKind == SymbolKind::Struct || symbolKind == SymbolKind::Union;
+        if (aType && !clang_Cursor_isNull(clang_getSpecializedCursorTemplate(cursor))) {
+            const std::string display = toStdString(clang_getCursorDisplayName(cursor));
+            if (display.size() > name.size() && display.compare(0, name.size(), name) == 0 && display[name.size()] == '<') {
+                symbol.templateArgs = display.substr(name.size());
+            }
         }
         if (symbolKind == SymbolKind::Class || symbolKind == SymbolKind::Struct || symbolKind == SymbolKind::ClassTemplate) {
             clang_visitChildren(cursor, [](CXCursor child, CXCursor, CXClientData bases) {
@@ -345,7 +377,7 @@ IndexedFile indexOne(CXIndex index, const std::string& path, const std::vector<s
 // --- persistence helpers -------------------------------------------------------------------------
 
 constexpr char kMagic[8] = { 'C', 'P', 'T', 'O', 'O', 'L', 'I', 'X' };
-constexpr std::uint32_t kFormatVersion = 7;   // 7: a use of a template specialization counts for the template; 6: content hash; 2: per-file error and warning counts; 3: and unresolved includes; 4: those counted through headers; 5: sample diagnostics
+constexpr std::uint32_t kFormatVersion = 8;   // 8: an explicit instantiation is no symbol; 7: a use of a template specialization counts for the template; 6: content hash; 2: per-file error and warning counts; 3: and unresolved includes; 4: those counted through headers; 5: sample diagnostics
 
 void put(std::ostream& out, std::uint64_t value) { out.write(reinterpret_cast<const char*>(&value), sizeof value); }
 void put(std::ostream& out, const std::string& text) {
@@ -733,6 +765,7 @@ bool ProjectIndex::write(const std::string& cachePath) const {
             put(out, static_cast<std::uint64_t>(s.location.offset));
             put(out, static_cast<std::uint64_t>(s.isDefinition ? 1 : 0));
             put(out, s.parentUsr);
+            put(out, s.templateArgs);
             put(out, static_cast<std::uint64_t>(s.bases.size()));
             for (const std::string& base : s.bases) put(out, base);
         }
@@ -796,6 +829,7 @@ bool ProjectIndex::load(const std::string& cachePath) {
             s.location.offset = static_cast<std::size_t>(reader.number());
             s.isDefinition = reader.number() != 0;
             s.parentUsr = reader.text();
+            s.templateArgs = reader.text();
             const std::uint64_t bases = reader.number();
             for (std::uint64_t b = 0; b < bases && reader.good; ++b) s.bases.push_back(reader.text());
             file.symbols.push_back(std::move(s));

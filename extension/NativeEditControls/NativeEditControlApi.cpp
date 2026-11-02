@@ -1,4 +1,5 @@
 #include "NativeEditor.h"
+#include "VsAutomation.h"
 #include "NativeToolWindow.h"
 #include "Settings.h"
 #include "TextEncoding.h"
@@ -117,6 +118,8 @@ void __stdcall NativeEditControl_SetHost(const HostServices* services)
         hostBridge().setCallbacks(getText, applyEdits);
         documentEditService().setHost(hostBridge().connected() ? &hostBridge() : nullptr);
     });
+
+    VsAutomation::install();   // no-op unless built with CPPTOOLS_VS_AUTOMATION
 
     HostLocationOpener::instance().setCallback(host.openLocation);
     HostLocationOpener::instance().setRangeCallback(host.openRange);

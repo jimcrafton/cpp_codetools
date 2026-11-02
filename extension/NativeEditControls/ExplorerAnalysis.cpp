@@ -509,6 +509,23 @@ namespace CodeToolsVsix
             return inst.complete ? "complete" : "name only";
         }
 
+        // "8 B, align 4, 2 fields, 2 methods, depth 1": what is known of the instantiation, nothing for what is not.
+        std::string shapeText(const TemplateInstantiationInfo& inst)
+        {
+            std::string text;
+            auto add = [&](const std::string& part) { text += (text.empty() ? "" : ", ") + part; };
+            if (inst.sizeBytes > 0) {
+                add(std::to_string(inst.sizeBytes) + " B");
+                add("align " + std::to_string(inst.alignBytes));
+                add(countText(inst.fieldCount) + (inst.fieldCount == 1 ? " field" : " fields"));
+                add(countText(inst.methodCount) + (inst.methodCount == 1 ? " method" : " methods"));
+            }
+            if (inst.depth > 1) {
+                add("depth " + std::to_string(inst.depth));
+            }
+            return text;
+        }
+
         std::string where(const std::string& root, const std::string& file, std::size_t line)
         {
             return relativeTo(root, file) + (line > 0 ? ":" + std::to_string(line) : std::string());
@@ -529,6 +546,10 @@ namespace CodeToolsVsix
                 body += br + inst.first.type + "  (" + kindText(inst.first);
                 if (folderScope) body += ", " + countText(inst.files.size()) + (inst.files.size() == 1 ? " TU" : " TUs");
                 body += ")" + br + "  first needed at " + where(root, inst.first.file, inst.first.line);
+                const std::string shape = shapeText(inst.first);
+                if (!shape.empty()) {
+                    body += br + "  " + shape;
+                }
             }
             if (group.instances.size() > kMostInstances) body += br + br + "and " + countText(group.instances.size() - kMostInstances) + " more";
             return card;
@@ -571,6 +592,10 @@ namespace CodeToolsVsix
                     if (inst.complete && !merged.complete) {
                         merged.complete = true;
                         merged.first.complete = true;
+                        merged.first.sizeBytes = inst.sizeBytes;
+                        merged.first.alignBytes = inst.alignBytes;
+                        merged.first.fieldCount = inst.fieldCount;
+                        merged.first.methodCount = inst.methodCount;
                     }
                 }
             }
@@ -610,6 +635,12 @@ namespace CodeToolsVsix
                 child.text = inst.first.type;
                 child.search = lowered(inst.first.type);
                 child.detail = kindText(inst.first);
+                if (inst.first.sizeBytes > 0) {
+                    child.detail += ", " + std::to_string(inst.first.sizeBytes) + " B";
+                }
+                if (inst.first.depth > 1) {
+                    child.detail += ", depth " + std::to_string(inst.first.depth);
+                }
                 child.path = inst.first.file;
                 child.line = inst.first.line;
                 child.column = inst.first.column;

@@ -1,5 +1,9 @@
 #include "GuiDriver.h"
 
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <stdexcept>
 #include <thread>
 
@@ -146,14 +150,109 @@ std::string Reply::error() const {
     return text("error");
 }
 
+namespace {
+
+std::string randomPipeName() {
+    return "codetools_guitest_" + std::to_string(::GetCurrentProcessId()) + "_" + std::to_string(::GetTickCount64());
+}
+
+std::string readFile(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+void writeFile(const std::string& path, const std::string& text) {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out << text;
+}
+
+// settings.json is a flat JSON object after one comment line. Returns it with `key` set to `value`.
+std::string withSetting(std::string text, const std::string& key, const std::string& value) {
+    if (text.find("\"" + key + "\"") != std::string::npos) {
+        throw std::runtime_error("settings.json already sets " + key + " (a previous run did not restore it?)");
+    }
+    size_t closeAt = text.rfind('}');
+    const std::string entry = "  \"" + key + "\": \"" + value + "\"";
+    if (closeAt == std::string::npos) {
+        return "{\n" + entry + "\n}\n";
+    }
+    size_t before = text.find_last_not_of(" \t\r\n", closeAt - 1);
+    std::string insert = (before != std::string::npos && text[before] != '{' && text[before] != ',') ? "," : "";
+    insert += "\n" + entry;
+    text.insert(before + 1, insert);
+    return text;
+}
+
+}
+
+App::App(const VisualStudio& vs) {
+    namespace fs = std::filesystem;
+    const char* local = std::getenv("LOCALAPPDATA");
+    if (local == nullptr) {
+        throw std::runtime_error("LOCALAPPDATA is not set");
+    }
+    fs::path root = fs::path(local) / "Microsoft" / "VisualStudio";
+    std::string hive = vs.hiveFolder;
+    if (hive.empty()) {
+        fs::file_time_type newest{};
+        for (const fs::directory_entry& entry : fs::directory_iterator(root)) {
+            std::string name = entry.path().filename().string();
+            if (name.rfind("18.0_", 0) == 0 && name.size() > 3 && name.compare(name.size() - 3, 3, "Exp") == 0
+                && fs::exists(entry.path() / "settings.json") && entry.last_write_time() >= newest
+                && [&entry]() {   // only a hive the extension is deployed to (not a junk one from a wrong /rootsuffix)
+                       std::error_code ignored;
+                       for (const fs::directory_entry& ext : fs::directory_iterator(entry.path() / "Extensions", ignored)) {
+                           if (fs::exists(ext.path() / "CodeToolsVsix.dll")) return true;
+                       }
+                       return false;
+                   }()) {
+                newest = entry.last_write_time();
+                hive = name;
+            }
+        }
+    }
+    if (hive.empty() || !fs::exists(root / hive / "settings.json")) {
+        throw std::runtime_error("no Experimental instance with a settings.json under " + root.string());
+    }
+    // The hive is 18.0_<8-char instance id><root suffix>, and /rootsuffix wants only the last part ("Exp").
+    std::string suffix = vs.rootSuffix;
+    if (suffix.empty()) {
+        size_t afterId = hive.find('_') + 1 + 8;
+        suffix = afterId < hive.size() ? hive.substr(afterId) : std::string("Exp");
+    }
+
+    std::string pipeName = randomPipeName();
+    settingsPath_ = (root / hive / "settings.json").string();
+    settingsOriginal_ = readFile(settingsPath_);
+    writeFile(settingsPath_, withSetting(settingsOriginal_, "CodeTools.automation.pipe", pipeName));
+    settingsEdited_ = true;
+
+    std::string commandLine = "\"" + vs.devenv + "\" /rootsuffix " + suffix;
+    if (!vs.openPath.empty()) {
+        commandLine += " \"" + vs.openPath + "\"";
+    }
+    try {
+        launch(commandLine, pipeName, std::chrono::minutes(3));
+    } catch (...) {
+        writeFile(settingsPath_, settingsOriginal_);
+        settingsEdited_ = false;
+        throw;
+    }
+}
+
 App::App(const std::string& exe, const std::vector<std::string>& args) {
-    std::string pipeName = "codetools_guitest_" + std::to_string(::GetCurrentProcessId()) + "_" + std::to_string(::GetTickCount64());
+    std::string pipeName = randomPipeName();
 
     std::string commandLine = "\"" + exe + "\"";
     for (const std::string& arg : args) {
         commandLine += " \"" + arg + "\"";
     }
     commandLine += " --automation " + pipeName;
+    launch(commandLine, pipeName, kConnectTimeout);
+}
+
+void App::launch(const std::string& commandLine, const std::string& pipeName, std::chrono::milliseconds timeout) {
+    const std::string exe = commandLine;
 
     // The job kills the app when this process or the App goes away, however the test ends.
     job_ = ::CreateJobObjectW(nullptr, nullptr);
@@ -175,14 +274,17 @@ App::App(const std::string& exe, const std::vector<std::string>& args) {
     pid_ = info.dwProcessId;
 
     std::wstring pipePath = L"\\\\.\\pipe\\" + widen(pipeName);
-    auto deadline = std::chrono::steady_clock::now() + kConnectTimeout;
+    auto deadline = std::chrono::steady_clock::now() + timeout;
     while (pipe_ == INVALID_HANDLE_VALUE) {
         pipe_ = ::CreateFileW(pipePath.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
         if (pipe_ != INVALID_HANDLE_VALUE) {
             break;
         }
         if (!running() || std::chrono::steady_clock::now() > deadline) {
-            std::string why = running() ? "timed out waiting for its automation pipe" : "it exited before opening its automation pipe";
+            DWORD exitCode = 0;
+            ::GetExitCodeProcess(process_, &exitCode);
+            std::string why = running() ? "timed out waiting for its automation pipe"
+                                        : "it exited (code " + std::to_string(exitCode) + ") before opening its automation pipe";
             ::CloseHandle(job_);
             ::CloseHandle(process_);
             throw std::runtime_error(exe + ": " + why);
@@ -206,6 +308,9 @@ App::~App() {
     if (process_ != nullptr) {
         ::WaitForSingleObject(process_, 5000);
         ::CloseHandle(process_);
+    }
+    if (settingsEdited_) {
+        writeFile(settingsPath_, settingsOriginal_);   // the instance is gone; leave its options as they were
     }
 }
 
@@ -407,15 +512,21 @@ bool App::mainWindowIsForeground() const {
 }
 
 HWND App::mainWindow() const {
-    struct Search { DWORD pid; HWND found; } search = { pid_, nullptr };
+    // The app's frame is owned by a hidden helper window, so "titled and visible" picks it out; Visual Studio also
+    // has a splash screen and tool windows of its own, so the largest of those wins.
+    struct Search { DWORD pid; HWND found; long area; } search = { pid_, nullptr, 0 };
     ::EnumWindows([](HWND window, LPARAM param) -> BOOL {
         auto* s = reinterpret_cast<Search*>(param);
         DWORD pid = 0;
         ::GetWindowThreadProcessId(window, &pid);
-        // The app's frame is owned by a hidden helper window, so "titled and visible" picks it out.
         if (pid == s->pid && ::IsWindowVisible(window) && ::GetWindowTextLengthW(window) > 0) {
-            s->found = window;
-            return FALSE;
+            RECT r = {};
+            ::GetWindowRect(window, &r);
+            long area = (r.right - r.left) * (r.bottom - r.top);
+            if (area > s->area) {
+                s->found = window;
+                s->area = area;
+            }
         }
         return TRUE;
     }, reinterpret_cast<LPARAM>(&search));

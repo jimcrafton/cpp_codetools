@@ -497,3 +497,36 @@ TEST_F(ProjectIndexTest, CountsTheErrorsAndWarningsEachFileReportsInItself) {
     EXPECT_EQ(loaded.problemsIn(path("bad.cpp")).samples[0].message, bad.samples[0].message);
     EXPECT_EQ(loaded.problemsIn(path("bad.cpp")).samples[0].line, bad.samples[0].line);
 }
+
+TEST(ProjectIndexSpecialization, AnExplicitInstantiationIsNoSymbolButASpecializationIs) {
+    static int counter = 0;
+    const fs::path dir = fs::temp_directory_path() / ("cpptools_spec_" + std::to_string(++counter) + "_" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(dir);
+    {
+        std::ofstream(dir / "box.h", std::ios::binary) <<
+            "#pragma once\n"
+            "template <typename T> struct Box { T value; };\n"
+            "template <> struct Box<bool> { bool flag; };\n";
+        std::ofstream(dir / "b.cpp", std::ios::binary) <<
+            "#include \"box.h\"\n"
+            "template struct Box<long>;\n"
+            "Box<int> used;\n";
+    }
+    ProjectIndex index;
+    index.setFlagsProvider(plainFlags);
+    index.indexFiles({ (dir / "box.h").string(), (dir / "b.cpp").string() }, {}, 1);
+
+    std::size_t boxes = 0;
+    for (const std::string& file : index.files()) {
+        for (const IndexedSymbol& symbol : index.symbolsIn(file)) {
+            if (symbol.name == "Box" && (symbol.kind == SymbolKind::Struct || symbol.kind == SymbolKind::Class)) {
+                ++boxes;
+                EXPECT_NE(file.find("box.h"), std::string::npos) << "the instantiation in b.cpp must not be a symbol";
+            }
+        }
+    }
+    EXPECT_EQ(boxes, 1u) << "the specialization Box<bool>; the primary template is a ClassTemplate";
+    std::error_code ignored;
+    fs::remove_all(dir, ignored);
+}

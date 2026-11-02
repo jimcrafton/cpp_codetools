@@ -50,6 +50,56 @@ TEST(TemplateAnalysisTest, EachDistinctInstantiationOfAClassTemplateIsListedOnce
     EXPECT_EQ(box->instantiations[0].kind, TemplateInstantiationInfo::Kind::Implicit);
 }
 
+TEST(TemplateAnalysisTest, ACompleteClassInstantiationKnowsItsSizeAndMembers) {
+    const TemplateAnalysis result = analyzeTemplates(
+        "template <typename T> struct Pair { T a; T b; T sum() const { return a; } void swap(); };\n"
+        "Pair<int> i;\n"
+        "Pair<char> c;\n"
+        "Pair<double>* named = nullptr;\n", kPath);
+
+    ASSERT_TRUE(result.ok);
+    const TemplateInfo* pair = find(result, "Pair");
+    ASSERT_NE(pair, nullptr);
+    auto of = [&](const std::string& type) -> const TemplateInstantiationInfo& {
+        for (const auto& i : pair->instantiations) if (i.type == type) return i;
+        ADD_FAILURE() << type;
+        return pair->instantiations.front();
+    };
+    EXPECT_EQ(of("Pair<int>").sizeBytes, 8u);
+    EXPECT_EQ(of("Pair<int>").alignBytes, 4u);
+    EXPECT_EQ(of("Pair<char>").sizeBytes, 2u);
+    EXPECT_EQ(of("Pair<int>").fieldCount, 2u);
+    EXPECT_EQ(of("Pair<int>").methodCount, 2u) << "implicit constructors and operators are not counted";
+    EXPECT_FALSE(of("Pair<double>").complete);
+    EXPECT_EQ(of("Pair<double>").sizeBytes, 0u) << "a bare name has no layout";
+}
+
+TEST(TemplateAnalysisTest, DepthCountsHowDeeplyTheArgumentsNest) {
+    const TemplateAnalysis result = analyzeTemplates(
+        "template <typename T> struct Box { T v; };\n"
+        "template <typename A, typename B> struct Two { A a; B b; };\n"
+        "template <typename T> T id(T t) { return t; }\n"
+        "Box<int> one;\n"
+        "Box<Box<int>> two;\n"
+        "Two<int, Box<Box<char>>> three;\n"
+        "auto f = id<Box<int>>;\n", kPath);
+
+    ASSERT_TRUE(result.ok);
+    const TemplateInfo* box = find(result, "Box");
+    ASSERT_NE(box, nullptr);
+    auto depth = [&](const TemplateInfo* t, const std::string& type) -> std::size_t {
+        for (const auto& i : t->instantiations) if (i.type == type) return i.depth;
+        ADD_FAILURE() << type;
+        return 99;
+    };
+    EXPECT_EQ(depth(box, "Box<int>"), 1u);
+    EXPECT_EQ(depth(box, "Box<Box<int>>"), 2u);
+    EXPECT_EQ(depth(find(result, "Two"), "Two<int, Box<Box<char>>>"), 3u);
+    const TemplateInfo* id = find(result, "id");
+    ASSERT_NE(id, nullptr);
+    EXPECT_EQ(id->instantiations.front().depth, 2u) << "a function's arguments nest the same way";
+}
+
 TEST(TemplateAnalysisTest, ATemplateKnowsWhereItsDeclarationEnds) {
     const TemplateAnalysis result = analyzeTemplates(
         "template <typename T>\n"

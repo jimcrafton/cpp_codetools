@@ -452,11 +452,20 @@ add_library(NativeEditControls SHARED
     extension/NativeEditControls/NativeEditControlApi.h
     extension/NativeEditControls/NativeEditControlApi.cpp
     extension/NativeEditControls/dllmain.cpp
+    extension/NativeEditControls/VsAutomation.cpp
     extension/NativeEditControls/NativeEditControl.rc)
 
 target_compile_definitions(NativeEditControls PRIVATE NATIVEEDITCONTROL_EXPORTS)
 
 target_link_libraries(NativeEditControls PRIVATE nativeeditcontrols_core)
+
+# GUI tests inside VS: the DLL links newui's automation server and listens on the pipe named by the
+# CodeTools.automation.pipe option. OFF for anything that ships; turn it on only to run guitest's VS tests.
+option(CPPTOOLS_VS_AUTOMATION "Build NativeEditControls.dll with newui's automation server (test builds only)" OFF)
+if(CPPTOOLS_VS_AUTOMATION)
+    target_link_libraries(NativeEditControls PRIVATE newui_automation)
+    target_compile_definitions(NativeEditControls PRIVATE CPPTOOLS_VS_AUTOMATION)
+endif()
 
 # testharness - a plain newui::Application/newui::Frame .exe (extension/NativeEditControls/
 # testharness/testharness.cpp) for exercising NativeEditControls' editing code directly, without

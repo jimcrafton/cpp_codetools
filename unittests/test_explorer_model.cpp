@@ -1,6 +1,7 @@
 // ExplorerModel: the rows the project explorer shows for its Files, Symbols and Products views, built
 // from a folder on disk, a ProjectIndex and a cmakemodel::Model. No UI.
 
+#include "../extension/NativeEditControls/ExplorerAnalysis.h"
 #include "../extension/NativeEditControls/ExplorerModel.h"
 
 #include <cmakemodel/model.h>
@@ -273,17 +274,99 @@ TEST_F(SymbolsTest, AMethodWhoseClassIsNotIndexedStillSitsUnderItsClass) {
     ExplorerTreeModel model;
     model.setRoot(buildSymbolsTree(partial));
 
+    // b.cpp opens `namespace shapes`, so that namespace is indexed and the Circle stand-in sits inside it.
     const ExplorerNode* circle = nullptr;
     for (std::size_t i = 0; i < model.childCount({}); ++i) {
         const ExplorerNode* node = model.nodeAt({ i });
-        if (node != nullptr && node->kind == ExplorerNode::Kind::Class && node->text == "Circle") circle = node;
         EXPECT_FALSE(node != nullptr && node->kind == ExplorerNode::Kind::Function && node->text == "area()")
             << "a member must not be listed as a free function";
+        if (node != nullptr && node->kind == ExplorerNode::Kind::Namespace && node->text == "shapes") {
+            for (const ExplorerNode& child : node->children) {
+                if (child.kind == ExplorerNode::Kind::Class && child.text == "Circle") {
+                    circle = &child;
+                }
+            }
+        }
     }
     ASSERT_NE(circle, nullptr) << "a stand-in class named from the qualified name";
     EXPECT_EQ(circle->detail, "shapes::Circle");
     ASSERT_EQ(circle->children.size(), 1u);
     EXPECT_EQ(circle->children[0].text, "area()");
+}
+
+TEST_F(SymbolsTest, AStandInClassSitsUnderItsIndexedNamespaceNotAtTheTopLevel) {
+    // `jitnodes` is indexed (this file opens it) but `Arena` is declared in a header that was not parsed, so only
+    // its member is here: the Arena stand-in belongs inside jitnodes.
+    write("arena.h", "namespace jitnodes { class Arena { public: int grow(); }; }\n");
+    write("arena.cpp",
+        "#include \"arena.h\"\n"
+        "namespace jitnodes {\n"
+        "int Arena::grow() { return 2; }\n"
+        "}\n");
+    cpptools::ProjectIndex arena;
+    arena.setFlagsProvider([](const std::string&) { return std::vector<std::string>{ "-std=c++17", "-xc++", "-fsyntax-only" }; });
+    arena.indexFiles({ (dir_ / "arena.cpp").string() }, {}, 1);
+
+    ExplorerTreeModel model;
+    model.setRoot(buildSymbolsTree(arena));
+
+    const ExplorerNode* jitnodes = nullptr;
+    for (std::size_t i = 0; i < model.childCount({}); ++i) {
+        const ExplorerNode* node = model.nodeAt({ i });
+        EXPECT_FALSE(node != nullptr && node->text == "Arena") << "Arena is not a top-level symbol";
+        if (node != nullptr && node->text == "jitnodes") {
+            jitnodes = node;
+        }
+    }
+    ASSERT_NE(jitnodes, nullptr);
+    bool found = false;
+    for (const ExplorerNode& child : jitnodes->children) {
+        if (child.text == "Arena") {
+            found = true;
+            ASSERT_EQ(child.children.size(), 1u);
+            EXPECT_EQ(child.children[0].text, "grow()");
+        }
+    }
+    EXPECT_TRUE(found) << "Arena sits inside jitnodes";
+}
+
+TEST_F(SymbolsTest, ATemplateAndItsSpecializationLookDifferentAndAreNamedApart) {
+    write("tbox.h",
+        "#pragma once\n"
+        "template <typename T> struct Box { T value; };\n"
+        "template <> struct Box<bool> { bool flag; };\n");
+    write("tbox.cpp",
+        "#include \"tbox.h\"\n"
+        "template struct Box<long>;\n"
+        "Box<int> used;\n");
+    cpptools::ProjectIndex boxes;
+    boxes.setFlagsProvider([](const std::string&) { return std::vector<std::string>{ "-std=c++17", "-xc++" }; });
+    boxes.indexFiles({ (dir_ / "tbox.h").string(), (dir_ / "tbox.cpp").string() }, {}, 1);
+
+    ExplorerTreeModel model;
+    model.setRoot(buildSymbolsTree(boxes));
+
+    const ExplorerNode* primary = nullptr;
+    const ExplorerNode* special = nullptr;
+    std::size_t rows = 0;
+    for (std::size_t i = 0; i < model.childCount({}); ++i) {
+        const ExplorerNode* node = model.nodeAt({ i });
+        if (node == nullptr) {
+            continue;
+        }
+        if (node->text == "Box") {
+            primary = node;
+            ++rows;
+        } else if (node->text == "Box<bool>") {
+            special = node;
+            ++rows;
+        }
+    }
+    ASSERT_NE(primary, nullptr);
+    ASSERT_NE(special, nullptr) << "the specialization is named with its arguments";
+    EXPECT_EQ(rows, 2u) << "the explicit instantiation Box<long> is no row";
+    EXPECT_EQ(explorerIconFor(*primary).name, "symbols/template");
+    EXPECT_NE(explorerIconFor(*special).name, "symbols/template");
 }
 
 TEST_F(SymbolsTest, MembersOfAnAnonymousNamespaceSitInTheEnclosingNamespaceNotInASecondOne) {
@@ -790,4 +873,40 @@ TEST(ExplorerIcons, ABadgeSelectsTheComposedIconWhereOneExistsAndLeavesTheBaseWh
             }
         }
     }
+}
+
+TEST(ExplorerTemplates, AnInstantiationShowsItsSizeAndDepthWhenKnown) {
+    using namespace cpptools_analysis;
+    TemplateInstantiationInfo known;
+    known.type = "Box<Box<int>>";
+    known.complete = true;
+    known.file = "C:/p/a.cpp";
+    known.line = 3;
+    known.sizeBytes = 8;
+    known.alignBytes = 4;
+    known.fieldCount = 1;
+    known.methodCount = 2;
+    known.depth = 2;
+    TemplateInstantiationInfo bare;
+    bare.type = "Box<char>";
+    bare.file = "C:/p/a.cpp";
+    bare.line = 4;
+    bare.depth = 1;
+    TemplateFile file;
+    file.path = "C:/p/a.cpp";
+    file.analysis.ok = true;
+    TemplateInfo box;
+    box.name = "Box";
+    box.file = "C:/p/box.h";
+    box.line = 1;
+    box.instantiations = { known, bare };
+    file.analysis.templates.push_back(box);
+
+    const ExplorerNode top = buildTemplateTree({ file }, "C:/p", false);
+    const ExplorerNode& row = top.children.at(0).children.at(0);
+    ASSERT_NE(row.card, nullptr);
+    EXPECT_NE(row.card->body.find("8 B, align 4, 1 field, 2 methods, depth 2"), std::string::npos) << row.card->body;
+    EXPECT_NE(row.children.at(0).detail.find("8 B"), std::string::npos);
+    EXPECT_NE(row.children.at(0).detail.find("depth 2"), std::string::npos);
+    EXPECT_EQ(row.children.at(1).detail.find(" B"), std::string::npos) << "a bare name has no size";
 }

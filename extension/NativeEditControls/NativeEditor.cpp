@@ -1,4 +1,5 @@
 #include "NativeEditor.h"
+#include "AutomationHook.h"
 #include "Logging.h"
 #include "TextEncoding.h"
 
@@ -150,6 +151,9 @@ namespace CodeToolsVsix
                 return nullptr;
             }
 			auto editorPtr = editor.get();
+            if (newui::RootView* root = editor->automationRootView()) {
+                AutomationHook::expose(*root);
+            }
 
             instance.controlMap_.emplace(hwnd, std::move(editor));
             return editorPtr;

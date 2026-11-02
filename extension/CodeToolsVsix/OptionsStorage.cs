@@ -41,6 +41,7 @@ public class OptionsStorage
         { "CodeTools.explorer.defaultView", "Symbols" },
         { "CodeTools.explorer.compileCommandsPaths", "build-ninja;build;out/build/*" },
         { "CodeTools.explorer.dimUnreferenced", true },
+        { "CodeTools.automation.pipe", "" },
     };
 
     /// <summary>Raised when a CodeTools.explorer.* setting changes - the managed side of the explorer
