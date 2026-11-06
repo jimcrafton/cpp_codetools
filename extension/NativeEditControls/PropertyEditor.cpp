@@ -9,6 +9,7 @@
 #include <newui/application.h>
 #include <newui/controls.h>
 #include <newui/dialogs.h>
+#include <newui/models.h>
 #include <newui/rootview.h>
 #include <newui/uicolormanager.h>
 
@@ -51,11 +52,6 @@ namespace CodeToolsVsix
             }
         }
 
-        constexpr float kTypePickerCellSize = 84.0f;
-        constexpr float kTypePickerGap = 10.0f;
-        constexpr float kTypePickerLabelHeight = 16.0f;
-        constexpr float kTypePickerTopReserve = 20.0f;  // clears CalloutTool's own top tail+margin
-
         // One clickable option cell in the Layout/ViewStyle type-swap popup - plain SubView + its
         // own click detection, same "custom control, own onMouseDown" shape PresetButton/
         // AddPresetButton (GradientEditorDialog.cpp) already establish for a custom-painted
@@ -74,6 +70,11 @@ namespace CodeToolsVsix
         class TypePickerCell : public newui::SubView
         {
         public:
+            static constexpr float kTypePickerCellSize = 84.0f;
+            static constexpr float kTypePickerGap = 10.0f;
+            static constexpr float kTypePickerLabelHeight = 16.0f;
+            static constexpr float kTypePickerTopReserve = 20.0f;  // clears CalloutTool's own top tail+margin
+
             TypePickerCell(const std::string& label, std::function<void()> onSelected,
                     std::function<void(BLContext&, const newui::Rect&)> paintPreview = nullptr)
                 : onSelected_(std::move(onSelected)), paintPreview_(std::move(paintPreview))
@@ -196,11 +197,11 @@ namespace CodeToolsVsix
         {
             std::vector<newui::Rect> rects;
             rects.reserve(count);
-            float totalWidth = float(count) * kTypePickerCellSize + float(count > 0 ? count - 1 : 0) * kTypePickerGap;
+            float totalWidth = float(count) * TypePickerCell::kTypePickerCellSize + float(count > 0 ? count - 1 : 0) * TypePickerCell::kTypePickerGap;
             float startX = (popupSize.width - totalWidth) * 0.5f;
             for (std::size_t i = 0; i < count; ++i) {
-                float x = startX + float(i) * (kTypePickerCellSize + kTypePickerGap);
-                rects.emplace_back(x, kTypePickerTopReserve, kTypePickerCellSize, kTypePickerCellSize);
+                float x = startX + float(i) * (TypePickerCell::kTypePickerCellSize + TypePickerCell::kTypePickerGap);
+                rects.emplace_back(x, TypePickerCell::kTypePickerTopReserve, TypePickerCell::kTypePickerCellSize, TypePickerCell::kTypePickerCellSize);
             }
             return rects;
         }
@@ -212,8 +213,8 @@ namespace CodeToolsVsix
         newui::Size typePickerPopupSize(std::size_t optionCount)
         {
             return newui::Size(
-                float(optionCount) * (kTypePickerCellSize + kTypePickerGap) - kTypePickerGap + kTypePickerTopReserve * 2.0f,
-                kTypePickerCellSize + kTypePickerTopReserve * 2.0f);
+                float(optionCount) * (TypePickerCell::kTypePickerCellSize + TypePickerCell::kTypePickerGap) - TypePickerCell::kTypePickerGap + TypePickerCell::kTypePickerTopReserve * 2.0f,
+                TypePickerCell::kTypePickerCellSize + TypePickerCell::kTypePickerTopReserve * 2.0f);
         }
 
         // Whether a candidate Font would actually resolve to a real, loadable BLFont -
@@ -337,6 +338,233 @@ namespace CodeToolsVsix
         return std::nullopt;
     }
 
+    std::string GridTracksPropertyEditor::format(const std::vector<newui::GridTrack>& tracks)
+    {
+        std::string text;
+        for (const newui::GridTrack& track : tracks) {
+            if (!text.empty()) {
+                text += ", ";
+            }
+            switch (track.kind) {
+            case newui::GridTrackKind::Auto: text += "Auto"; break;
+            case newui::GridTrackKind::Star:
+                text += track.value == 1.0f ? std::string("*") : formatFloat(track.value) + "*";
+                break;
+            case newui::GridTrackKind::Fixed: text += formatFloat(track.value); break;
+            }
+        }
+        return text;
+    }
+
+    std::optional<std::vector<newui::GridTrack>> GridTracksPropertyEditor::parse(const std::string& text)
+    {
+        std::vector<newui::GridTrack> tracks;
+        bool blank = true;
+        for (char c : text) {
+            if (c != ' ' && c != '\t') {
+                blank = false;
+            }
+        }
+        if (blank) {
+            return tracks;
+        }
+
+        std::size_t start = 0;
+        while (start <= text.size()) {
+            std::size_t end = text.find(',', start);
+            if (end == std::string::npos) {
+                end = text.size();
+            }
+            std::string token = toLower(text.substr(start, end - start));
+            const std::size_t first = token.find_first_not_of(" \t");
+            const std::size_t last = token.find_last_not_of(" \t");
+            std::string trimmedToken = first == std::string::npos ? std::string() : token.substr(first, last - first + 1);
+            if (trimmedToken.empty()) {
+                return std::nullopt;   // "40,,*" - a track is missing
+            }
+
+            newui::GridTrack track;
+            if (trimmedToken == "auto") {
+                track = newui::GridTrack{ newui::GridTrackKind::Auto, 0.0f };
+            } else {
+                const bool star = trimmedToken.back() == '*';
+                std::string number = trimmedToken;
+                if (star) {
+                    number.pop_back();
+                } else if (number.size() > 2 && number.compare(number.size() - 2, 2, "px") == 0) {
+                    number.resize(number.size() - 2);
+                }
+                float value = 1.0f;
+                if (!number.empty()) {
+                    try {
+                        std::size_t consumed = 0;
+                        value = std::stof(number, &consumed);
+                        if (consumed != number.size()) {
+                            return std::nullopt;
+                        }
+                    } catch (const std::exception&) {
+                        return std::nullopt;
+                    }
+                } else if (!star) {
+                    return std::nullopt;
+                }
+                if (!(value >= 0.0f) || (star && value == 0.0f)) {
+                    return std::nullopt;   // negative sizes and a zero-weight star make no sense
+                }
+                track = newui::GridTrack{ star ? newui::GridTrackKind::Star : newui::GridTrackKind::Fixed, value };
+            }
+            tracks.push_back(track);
+
+            if (end == text.size()) {
+                break;
+            }
+            start = end + 1;
+        }
+        return tracks;
+    }
+
+    std::string GridTracksPropertyEditor::valueAsString() const
+    {
+        return format(std::any_cast<std::vector<newui::GridTrack>>(rawValue()));
+    }
+
+    std::optional<std::any> GridTracksPropertyEditor::parseValue(const std::string& text) const
+    {
+        std::optional<std::vector<newui::GridTrack>> tracks = parse(text);
+        if (!tracks.has_value()) {
+            return std::nullopt;
+        }
+        return std::any(*tracks);
+    }
+
+    std::string StringListPropertyEditor::format(const std::vector<std::string>& items)
+    {
+        std::string text;
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            if (i > 0) {
+                text += "; ";
+            }
+            text += items[i];
+        }
+        return text;
+    }
+
+    std::vector<std::string> StringListPropertyEditor::parse(const std::string& text)
+    {
+        std::vector<std::string> items;
+        std::size_t start = 0;
+        while (start <= text.size()) {
+            std::size_t end = text.find(';', start);
+            if (end == std::string::npos) {
+                end = text.size();
+            }
+            std::size_t first = start;
+            std::size_t last = end;
+            while (first < last && std::isspace(static_cast<unsigned char>(text[first]))) {
+                ++first;
+            }
+            while (last > first && std::isspace(static_cast<unsigned char>(text[last - 1]))) {
+                --last;
+            }
+            if (last > first) {
+                items.push_back(text.substr(first, last - first));
+            }
+            start = end + 1;
+        }
+        return items;
+    }
+
+    std::string StringListPropertyEditor::valueAsString() const
+    {
+        return format(std::any_cast<std::vector<std::string>>(rawValue()));
+    }
+
+    std::optional<std::any> StringListPropertyEditor::parseValue(const std::string& text) const
+    {
+        return std::any(parse(text));
+    }
+
+    std::function<void(const std::any&)> StringListPropertyEditor::valueWriter() const
+    {
+        const newui::reflection::Property* property = property_;
+        void* instance = instance_;
+        return [property, instance](const std::any& value) {
+            *static_cast<std::vector<std::string>*>(property->address(instance)) =
+                std::any_cast<std::vector<std::string>>(value);
+            // Writing through the container bypasses the model's own notification.
+            auto* model = static_cast<newui::StringListModel*>(instance);
+            model->onChanged(*model);
+        };
+    }
+
+    std::string TreeRowsPropertyEditor::format(const std::vector<newui::TreeRow>& rows)
+    {
+        std::string text;
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            if (i > 0) {
+                text += "; ";
+            }
+            text += std::string(rows[i].depth, '>') + rows[i].text;
+        }
+        return text;
+    }
+
+    std::vector<newui::TreeRow> TreeRowsPropertyEditor::parse(const std::string& text)
+    {
+        std::vector<newui::TreeRow> rows;
+        std::size_t start = 0;
+        while (start <= text.size()) {
+            std::size_t end = text.find(';', start);
+            if (end == std::string::npos) {
+                end = text.size();
+            }
+            std::size_t first = start;
+            std::size_t last = end;
+            while (first < last && std::isspace(static_cast<unsigned char>(text[first]))) {
+                ++first;
+            }
+            while (last > first && std::isspace(static_cast<unsigned char>(text[last - 1]))) {
+                --last;
+            }
+            std::size_t depth = 0;
+            while (first < last && text[first] == '>') {
+                ++depth;
+                ++first;
+            }
+            while (first < last && std::isspace(static_cast<unsigned char>(text[first]))) {
+                ++first;
+            }
+            if (last > first) {
+                rows.push_back(newui::TreeRow{ depth, text.substr(first, last - first) });
+            }
+            start = end + 1;
+        }
+        return rows;
+    }
+
+    std::string TreeRowsPropertyEditor::valueAsString() const
+    {
+        return format(std::any_cast<std::vector<newui::TreeRow>>(rawValue()));
+    }
+
+    std::optional<std::any> TreeRowsPropertyEditor::parseValue(const std::string& text) const
+    {
+        return std::any(parse(text));
+    }
+
+    std::function<void(const std::any&)> TreeRowsPropertyEditor::valueWriter() const
+    {
+        const newui::reflection::Property* property = property_;
+        void* instance = instance_;
+        return [property, instance](const std::any& value) {
+            *static_cast<std::vector<newui::TreeRow>*>(property->address(instance)) =
+                std::any_cast<std::vector<newui::TreeRow>>(value);
+            // Writing through the container bypasses the model's own notification.
+            auto* model = static_cast<newui::StringTreeModel*>(instance);
+            model->onChanged(*model);
+        };
+    }
+
     std::string FloatPropertyEditor::valueAsString() const
     {
         return std::to_string(std::any_cast<float>(rawValue()));
@@ -405,7 +633,7 @@ namespace CodeToolsVsix
 
     std::string ColorPropertyEditor::valueAsString() const
     {
-        return std::any_cast<newui::Color>(rawValue()).toString();
+        return colorDisplayText(std::any_cast<newui::Color>(rawValue()));
     }
 
     std::vector<std::string> ColorPropertyEditor::dropdownValues() const
@@ -440,7 +668,7 @@ namespace CodeToolsVsix
     std::optional<std::any> ColorPropertyEditor::parseValue(const std::string& text) const
     {
         newui::Color color;
-        if (newui::Color::fromString(text, color)) {
+        if (parseColorText(text, color)) {
             return std::any(color);
         }
         return std::nullopt;
@@ -449,10 +677,7 @@ namespace CodeToolsVsix
     void ColorPropertyEditor::paintValue(BLContext& ctx, const newui::Rect& rect, const newui::Color& textColor) const
     {
         newui::Rect box(rect.left(), rect.top() + (rect.size().height - kSwatchSize) * 0.5f, kSwatchSize, kSwatchSize);
-        newui::Color parsed;
-        if (newui::Color::fromString(valueAsString(), parsed)) {
-            paintSwatch(ctx, box, parsed, textColor);
-        }
+        paintSwatch(ctx, box, std::any_cast<newui::Color>(rawValue()), textColor);
         newui::Rect textRect(rect.left() + kSwatchSize + 6.0f, rect.top(),
             rect.size().width - kSwatchSize - 6.0f, rect.size().height);
         paintText(ctx, textRect, valueAsString(), textColor);
@@ -1014,6 +1239,23 @@ namespace CodeToolsVsix
         paintText(ctx, rect, subPropertyValueAsString(index), textColor);
     }
 
+    std::function<void(const std::any&)> PropertyEditor::valueWriter() const
+    {
+        const newui::reflection::Property* property = property_;
+        void* instance = instance_;
+        return [property, instance](const std::any& value) { property->set(instance, value); };
+    }
+
+    std::function<void(const std::any&)> GridTracksPropertyEditor::valueWriter() const
+    {
+        const newui::reflection::Property* property = property_;
+        void* instance = instance_;
+        return [property, instance](const std::any& value) {
+            *static_cast<std::vector<newui::GridTrack>*>(property->address(instance)) =
+                std::any_cast<std::vector<newui::GridTrack>>(value);
+        };
+    }
+
     void PropertyEditor::commitValue(const std::any& newValue) const
     {
         if (undoStack_ == nullptr) {
@@ -1024,22 +1266,21 @@ namespace CodeToolsVsix
             return;
         }
 
-        const newui::reflection::Property* property = property_;
-        void* instance = instance_;
         std::any oldValue = rawValue();
         PostCommitSync sync = postCommitSync_;
+        std::function<void(const std::any&)> write = valueWriter();
 
         newui::UndoableAction action;
         action.description = "Change " + property_->name();
-        // sync() (if any) runs after property->set() in *both* directions, reading whatever the
+        // sync() (if any) runs after the write in *both* directions, reading whatever the
         // property's own value now is - see setPostCommitSync()'s own comment for why this lives
         // here rather than in a per-instance side call outside the undo system.
-        action.doIt = [property, instance, newValue, sync] {
-            property->set(instance, newValue);
+        action.doIt = [write, newValue, sync] {
+            write(newValue);
             if (sync) { sync(); }
         };
-        action.undoIt = [property, instance, oldValue, sync] {
-            property->set(instance, oldValue);
+        action.undoIt = [write, oldValue, sync] {
+            write(oldValue);
             if (sync) { sync(); }
         };
         undoStack_->push(std::move(action));  // push() calls doIt() immediately
@@ -1122,6 +1363,16 @@ namespace CodeToolsVsix
         return best->factory(property, instance);
     }
 
+    bool PropertyEditorRegistry::hasTypeEditor(std::type_index type) const
+    {
+        for (const Entry& entry : entries_) {
+            if (entry.propertyType == type) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     void PropertyEditorRegistry::registerBuiltinEditors()
     {
         if (builtinsRegistered_) {
@@ -1135,6 +1386,18 @@ namespace CodeToolsVsix
             [](const newui::reflection::Property* p, void* instance) { return std::make_unique<IntPropertyEditor>(p, instance); });
         registerEditor(std::type_index(typeid(std::size_t)),
             [](const newui::reflection::Property* p, void* instance) { return std::make_unique<SizeTPropertyEditor>(p, instance); });
+        registerEditor(std::type_index(typeid(std::vector<newui::GridTrack>)),
+            [](const newui::reflection::Property* p, void* instance) { return std::make_unique<GridTracksPropertyEditor>(p, instance); });
+        if (const newui::reflection::Class* stringListModelClass = newui::reflection::classinfo(typeid(newui::StringListModel))) {
+            registerEditor(std::type_index(typeid(std::vector<std::string>)),
+                [](const newui::reflection::Property* p, void* instance) { return std::make_unique<StringListPropertyEditor>(p, instance); },
+                stringListModelClass, "items");
+        }
+        if (const newui::reflection::Class* stringTreeModelClass = newui::reflection::classinfo(typeid(newui::StringTreeModel))) {
+            registerEditor(std::type_index(typeid(std::vector<newui::TreeRow>)),
+                [](const newui::reflection::Property* p, void* instance) { return std::make_unique<TreeRowsPropertyEditor>(p, instance); },
+                stringTreeModelClass, "rows");
+        }
         registerEditor(std::type_index(typeid(float)),
             [](const newui::reflection::Property* p, void* instance) { return std::make_unique<FloatPropertyEditor>(p, instance); });
         registerEditor(std::type_index(typeid(std::string)),

@@ -47,17 +47,34 @@ add_custom_target(cpptools_version ALL
 # ======================
 # Not vendored (unlike newui's blend2d/wil/json5/googletest) - libclang is a large, separately
 # versioned LLVM install, not something to check into this repo. CPPCODETOOLS_LLVM_ROOT points at
-# a standalone LLVM install (https://github.com/llvm/llvm-project/releases,
-# `LLVM-*-win64.exe`) - override with -DCPPCODETOOLS_LLVM_ROOT=... if yours isn't at the default.
+# a standalone LLVM install - override with -DCPPCODETOOLS_LLVM_ROOT=... if yours isn't at the
+# default.
+#
+# As of 2026-09-28 this is a from-source LLVM+Clang+clang-tools-extra build (llvmorg-23.1.2, built
+# on a separate machine with -DLLVM_ENABLE_PROJECTS=clang;clang-tools-extra and no CRT override -
+# the same /MD-by-default recipe already proven for D:\code\llvm-project-llvmorg-19.1.6 (see
+# scratch-lang), then `cmake --install`'d and transferred here), not the plain official llvm.org
+# binary release (`LLVM-*-win64.exe`) this used to point at - that release only ships libclang, no
+# LibTooling/AST/ASTMatchers/Format libs or their CMake package files, which cpptools_codegen
+# (below) needs. Deliberately reusing this one root for both rather than keeping the old binary
+# release around separately - one LLVM version for the whole project.
 
-set(CPPCODETOOLS_LLVM_ROOT "C:/Program Files/LLVM" CACHE PATH
-    "Root of a standalone LLVM install containing include/clang-c, lib/libclang.lib, bin/libclang.dll")
+set(CPPCODETOOLS_LLVM_ROOT "D:/code/LLVM-23.1.2" CACHE PATH
+    "Root of an LLVM+Clang install containing include/clang-c, lib/libclang.lib, bin/libclang.dll, and (for cpptools_codegen) lib/cmake/clang's Clang CMake package")
 
-find_path(CPPCODETOOLS_LIBCLANG_INCLUDE_DIR clang-c/Index.h
+# NO_CACHE: these must follow CPPCODETOOLS_LLVM_ROOT on every configure. Cached, they kept pointing
+# at whatever the very first configure found (an old C:/Program Files/LLVM 19.1.0) after the root
+# was moved to a newer install - the tests then ran a libclang too old for the current MSVC STL
+# ("STL1000: expected Clang 20 or newer") while the headers/codegen libs came from the new one.
+# (Entries cached by an older configure would otherwise still win, so drop them first.)
+unset(CPPCODETOOLS_LIBCLANG_INCLUDE_DIR CACHE)
+unset(CPPCODETOOLS_LIBCLANG_IMPLIB CACHE)
+unset(CPPCODETOOLS_LIBCLANG_DLL CACHE)
+find_path(CPPCODETOOLS_LIBCLANG_INCLUDE_DIR clang-c/Index.h NO_CACHE
     HINTS "${CPPCODETOOLS_LLVM_ROOT}/include")
-find_library(CPPCODETOOLS_LIBCLANG_IMPLIB NAMES libclang
+find_library(CPPCODETOOLS_LIBCLANG_IMPLIB NAMES libclang NO_CACHE
     HINTS "${CPPCODETOOLS_LLVM_ROOT}/lib")
-find_file(CPPCODETOOLS_LIBCLANG_DLL NAMES libclang.dll
+find_file(CPPCODETOOLS_LIBCLANG_DLL NAMES libclang.dll NO_CACHE
     HINTS "${CPPCODETOOLS_LLVM_ROOT}/bin")
 
 if(NOT CPPCODETOOLS_LIBCLANG_INCLUDE_DIR OR NOT CPPCODETOOLS_LIBCLANG_IMPLIB OR NOT CPPCODETOOLS_LIBCLANG_DLL)
@@ -82,6 +99,64 @@ function(cpptools_copy_libclang_dll target)
             "${CPPCODETOOLS_LIBCLANG_DLL}" "$<TARGET_FILE_DIR:${target}>"
         COMMENT "Copying libclang.dll for ${target}")
 endfunction()
+
+# Clang LibTooling - Dependency (cpptools_codegen)
+# ==================================================
+# See bluesky/cpp-codegen-plan.md - libclang (above) has no write API at all, so generating new
+# C++ source (starting with delegate-wiring, DE-01/CCE-06) needs Clang's own C++ libraries (AST
+# Matchers to find WHERE, a Fluent Builder + clang::format::reformat to build/format WHAT) linked
+# in-process, not just the C ABI cpptools already uses. Same CPPCODETOOLS_LLVM_ROOT as libclang
+# above (see its own comment) - resolved via Clang's own exported CMake package rather than
+# hand-listing library names: ClangConfig.cmake's own CLANG_EXPORTED_TARGETS pulls in every
+# transitively-required LLVM*.lib itself (~30-40 of them), which would be easy to get wrong by
+# hand and silently break on a future LLVM version bump.
+find_package(Clang CONFIG QUIET HINTS "${CPPCODETOOLS_LLVM_ROOT}" NO_DEFAULT_PATH)
+if(NOT Clang_FOUND)
+    message(FATAL_ERROR
+        "Clang's CMake package (LibTooling/AST/ASTMatchers/Format) not found under "
+        "CPPCODETOOLS_LLVM_ROOT='${CPPCODETOOLS_LLVM_ROOT}'. This needs a from-source LLVM build "
+        "configured with -DLLVM_ENABLE_PROJECTS=clang;clang-tools-extra and cmake --install'd (the "
+        "official llvm.org binary release doesn't ship these) - see bluesky/cpp-codegen-plan.md, "
+        "or pass -DCPPCODETOOLS_LLVM_ROOT=<path> pointing at one.")
+endif()
+
+# find_package(Clang) above only knows one configuration's library paths - whichever
+# CMAKE_BUILD_TYPE the CPPCODETOOLS_LLVM_ROOT tree itself was built+installed with (Release, a
+# /MD build). This project's own build is a multi-config MSBuild tree though, and
+# NativeEditControls/testharness build --config Debug (/MDd) - linking cpptools_codegen's
+# Release-CRT Clang static libs into a Debug target is exactly the LNK2038 CRT mismatch recorded
+# in bluesky/cpp-codegen-plan.md's "First slice" section. Rather than hand-listing the ~30-40
+# transitively-pulled LLVM*/clang* imported targets a second time, patch an IMPORTED_LOCATION_DEBUG
+# onto every already-declared imported target above whose name matches a .lib under a separate,
+# Debug-configured (/MDd) install of the *same* LLVM version - CMake's imported-target config
+# matching (case-insensitive) then picks the Debug path automatically for a --config Debug build
+# and the Release path (set by find_package(Clang) above) for --config Release, same as any other
+# multi-config imported target.
+set(CPPCODETOOLS_LLVM_ROOT_DEBUG "D:/code/LLVM-23.1.2_debug" CACHE PATH
+    "Root of a Debug (/MDd) install of the same LLVM+Clang version as CPPCODETOOLS_LLVM_ROOT (built with -DCMAKE_BUILD_TYPE=Debug, then cmake --install'd) - patches in Debug-configuration library paths for cpptools_codegen's Clang imported targets so it can link into a --config Debug build. Leave unset/nonexistent to skip - cpptools_codegen will then only link in Release builds.")
+
+if(EXISTS "${CPPCODETOOLS_LLVM_ROOT_DEBUG}")
+    file(GLOB _cpptools_debug_clang_libs "${CPPCODETOOLS_LLVM_ROOT_DEBUG}/lib/*.lib")
+    foreach(_cpptools_debug_lib ${_cpptools_debug_clang_libs})
+        get_filename_component(_cpptools_debug_lib_target "${_cpptools_debug_lib}" NAME_WE)
+        if(TARGET ${_cpptools_debug_lib_target})
+            get_target_property(_cpptools_debug_lib_configs ${_cpptools_debug_lib_target} IMPORTED_CONFIGURATIONS)
+            if(NOT _cpptools_debug_lib_configs)
+                set(_cpptools_debug_lib_configs "")
+            endif()
+            if(NOT "DEBUG" IN_LIST _cpptools_debug_lib_configs)
+                list(APPEND _cpptools_debug_lib_configs DEBUG)
+                set_property(TARGET ${_cpptools_debug_lib_target} PROPERTY IMPORTED_CONFIGURATIONS ${_cpptools_debug_lib_configs})
+            endif()
+            set_property(TARGET ${_cpptools_debug_lib_target} PROPERTY IMPORTED_LOCATION_DEBUG "${_cpptools_debug_lib}")
+        endif()
+    endforeach()
+    unset(_cpptools_debug_clang_libs)
+else()
+    message(STATUS
+        "CPPCODETOOLS_LLVM_ROOT_DEBUG='${CPPCODETOOLS_LLVM_ROOT_DEBUG}' not found - cpptools_codegen "
+        "will only link in Release builds (see its CMakeLists.txt comment above).")
+endif()
 
 # newui - Dependency
 # ===================
@@ -152,8 +227,16 @@ add_subdirectory(${newui_SOURCE_DIR} ${newui_BINARY_DIR} EXCLUDE_FROM_ALL)
 
 add_library(cpptools STATIC
     src/parser.cpp
+    src/compileflags.cpp
     src/log.cpp
+    src/delegatebindings.cpp
+    src/projectindex.cpp
+    src/includeanalysis.cpp
+    include/cpptools/delegatebindings.h
+    include/cpptools/projectindex.h
+    include/cpptools/includeanalysis.h
     include/cpptools/symbol.h
+    include/cpptools/compileflags.h
     include/cpptools/diagnostic.h
     include/cpptools/parser.h
     include/cpptools/log.h)
@@ -161,6 +244,111 @@ add_library(cpptools STATIC
 target_include_directories(cpptools PUBLIC include ${CMAKE_CURRENT_BINARY_DIR}/include)
 target_link_libraries(cpptools PUBLIC libclang::libclang)
 add_dependencies(cpptools cpptools_version)
+
+# cpptools_codegen - Clang LibTooling-based C++ source generation (bluesky/cpp-codegen-plan.md).
+# Deliberately separate from cpptools (above), not folded into it - cpptools's own consumers
+# (cppoutline, the existing NativeEditControls outline/diagnostics/rename/occurrence-highlighting
+# code) only ever need the small, stable libclang C ABI; this pulls in Clang's much larger,
+# non-ABI-stable C++ libraries (clangTooling/clangASTMatchers, see the Clang LibTooling dependency
+# section above), which nothing else in this repo needs yet. First real slice, per the design
+# doc's own "suggested first slice": classInsertionPoint() - given a class's current source, where
+# does a new member go - proven with AST Matchers/getBraceRange() before any text-generation
+# (Fluent Builder) work starts.
+add_library(cpptools_codegen STATIC
+    src/codegen/classinsertion.cpp
+    src/codegen/accessmerge.cpp
+    include/cpptools_codegen/classinsertion.h
+    src/codegen/methodbuilder.cpp
+    include/cpptools_codegen/methodbuilder.h
+    src/codegen/classbuilder.cpp
+    include/cpptools_codegen/classbuilder.h
+    src/codegen/methodinsertion.cpp
+    include/cpptools_codegen/methodinsertion.h
+    src/codegen/delegatewiring.cpp
+    include/cpptools_codegen/delegatewiring.h
+    src/codegen/fieldinsertion.cpp
+    include/cpptools_codegen/fieldinsertion.h
+    src/codegen/controllerwiring.cpp
+    include/cpptools_codegen/controllerwiring.h)
+
+target_include_directories(cpptools_codegen PUBLIC include)
+# LLVM's own exported CMake targets (ClangTargets.cmake) don't set INTERFACE_INCLUDE_DIRECTORIES/
+# INTERFACE_COMPILE_DEFINITIONS on themselves at all (confirmed - a known LLVM CMake quirk, unlike
+# a "modern" CMake package) - LLVM_INCLUDE_DIRS/LLVM_DEFINITIONS (set by LLVMConfig.cmake, pulled
+# in transitively by find_package(Clang) above) are the documented way to add them by hand.
+# PRIVATE: only classinsertion.cpp itself needs Clang's headers - the public
+# cpptools_codegen/classinsertion.h above is deliberately Clang-opaque (plain std types only), so
+# consumers of this library don't need them too.
+target_include_directories(cpptools_codegen PRIVATE ${LLVM_INCLUDE_DIRS})
+target_compile_definitions(cpptools_codegen PRIVATE ${LLVM_DEFINITIONS})
+target_link_libraries(cpptools_codegen PUBLIC clangTooling clangASTMatchers)
+
+# cpptools_analysis - preprocessor and template analysis for the explorer's Analysis view (macro
+# expansions, inactive #if regions, template instantiation lists), on Clang's own C++ libraries like
+# cpptools_codegen above and with the same plain-std-types public headers, so consumers need no Clang headers.
+add_library(cpptools_analysis STATIC
+    src/analysis/macroanalysis.cpp
+    src/analysis/templateanalysis.cpp
+    src/analysis/analysistool.h
+    include/cpptools_analysis/macroanalysis.h
+    include/cpptools_analysis/templateanalysis.h)
+
+target_include_directories(cpptools_analysis PUBLIC include)
+target_include_directories(cpptools_analysis PRIVATE ${LLVM_INCLUDE_DIRS})
+target_compile_definitions(cpptools_analysis PRIVATE ${LLVM_DEFINITIONS})
+target_link_libraries(cpptools_analysis PUBLIC clangTooling)
+
+# lex - lossless lexing/parsing, semantic diff and syntax highlighting (JSON5 and C++ lexing),
+# brought over from lexer-base. Standard library only, so the editors can highlight without
+# pulling in libclang the way cpptools does.
+add_library(lex STATIC
+    src/lex/lexer_base.cpp
+    src/lex/json5_lexer.cpp
+    src/lex/json5_parser.cpp
+    src/lex/json5_hash.cpp
+    src/lex/json5_diff.cpp
+    src/lex/json5_presentation.cpp
+    src/lex/highlight.cpp
+    src/lex/json5_language.cpp
+    src/lex/cpp_lexer.cpp
+    src/lex/cpp_language.cpp
+    src/lex/cmake_lexer.cpp
+    src/lex/cmake_parser.cpp
+    src/lex/cmake_language.cpp
+    include/lex/lex.h
+    include/lex/lexer_base.h
+    include/lex/json5_lexer.h
+    include/lex/json5_ast.h
+    include/lex/json5_parser.h
+    include/lex/json5_hash.h
+    include/lex/json5_diff.h
+    include/lex/json5_presentation.h
+    include/lex/highlight.h
+    include/lex/json5_language.h
+    include/lex/cpp_lexer.h
+    include/lex/cpp_language.h
+    include/lex/cmake_lexer.h
+    include/lex/cmake_parser.h
+    include/lex/cmake_language.h)
+
+target_include_directories(lex PUBLIC include)
+if(MSVC)
+    target_compile_options(lex PRIVATE /utf-8)
+endif()
+
+# cmakemodel - the project as CMake's File API describes it (targets, sources, link edges, and the
+# CMakeLists line behind each). No CMake or Clang dependency: lex's JSON parser only. See
+# solution-explorer-plan.md, Phase 1.
+add_library(cmakemodel STATIC
+    src/cmakemodel/model.cpp
+    src/cmakemodel/fileapi.cpp
+    include/cmakemodel/model.h
+    include/cmakemodel/fileapi.h)
+target_include_directories(cmakemodel PUBLIC include)
+target_link_libraries(cmakemodel PUBLIC lex)
+if(MSVC)
+    target_compile_options(cmakemodel PRIVATE /utf-8)
+endif()
 
 add_subdirectory(tools/cppoutline)
 
@@ -174,95 +362,10 @@ add_subdirectory(tools/cppoutline)
 # (see CppEditorControl.cpp/EditThreadHost.cpp). CodeToolsVsix.csproj's own build invokes
 # `cmake --build --target NativeEditControls` against this build tree before deploying the result
 # alongside itself - nothing needs to be add_subdirectory()'d here for that.
-add_library(NativeEditControls SHARED
-    extension/NativeEditControls/NativeEditControlApi.h
-    extension/NativeEditControls/CppEditor.h
-    extension/NativeEditControls/CppEditor.cpp
-    extension/NativeEditControls/DesignerEditor.h
-    extension/NativeEditControls/DesignerEditor.cpp
-    extension/NativeEditControls/PropertyEditor.h
-    extension/NativeEditControls/PropertyEditor.cpp
-    extension/NativeEditControls/CalloutPlacement.h
-    extension/NativeEditControls/CalloutPlacement.cpp
-    extension/NativeEditControls/ViewStyleRegistry.h
-    extension/NativeEditControls/ViewStyleRegistry.cpp
-    extension/NativeEditControls/GradientEditorDialog.h
-    extension/NativeEditControls/GradientEditorDialog.cpp
-    extension/NativeEditControls/ColorPicker.h
-    extension/NativeEditControls/ColorPicker.cpp
-    extension/NativeEditControls/ColorEditorDialog.h
-    extension/NativeEditControls/ColorEditorDialog.cpp
-    extension/NativeEditControls/PaintUtils.h
-    extension/NativeEditControls/PaintUtils.cpp
-    extension/NativeEditControls/ColorChoices.h
-    extension/NativeEditControls/ColorChoices.cpp
-    extension/NativeEditControls/ComponentEditor.h
-    extension/NativeEditControls/ComponentEditor.cpp
-    extension/NativeEditControls/DesignerClipboard.h
-    extension/NativeEditControls/DesignerClipboard.cpp
-    extension/NativeEditControls/DesignerArrange.h
-    extension/NativeEditControls/DesignerArrange.cpp
-    extension/NativeEditControls/ToolboxRegistry.h
-    extension/NativeEditControls/ToolboxRegistry.cpp
-    extension/NativeEditControls/Toolbox.h
-    extension/NativeEditControls/Toolbox.cpp
-    extension/NativeEditControls/Workspace.h
-    extension/NativeEditControls/Workspace.cpp
-    extension/NativeEditControls/CanvasWell.h
-    extension/NativeEditControls/CanvasWell.cpp
-    extension/NativeEditControls/ViewDesignerController.h
-    extension/NativeEditControls/ViewDesignerController.cpp
-    extension/NativeEditControls/ViewDesignerModel.h
-    extension/NativeEditControls/ViewDesignerModel.cpp
-    extension/NativeEditControls/PropertiesModel.h
-    extension/NativeEditControls/PropertiesModel.cpp
-    extension/NativeEditControls/PropertyItem.h
-    extension/NativeEditControls/PropertyItem.cpp
-    extension/NativeEditControls/PropertiesGrid.h
-    extension/NativeEditControls/PropertiesGrid.cpp
-    extension/NativeEditControls/DocumentOutline.h
-    extension/NativeEditControls/DocumentOutline.cpp
-    extension/NativeEditControls/SelectionOverlay.h
-    extension/NativeEditControls/SelectionOverlay.cpp
-    extension/NativeEditControls/LayoutEditingPolicy.h
-    extension/NativeEditControls/LayoutEditingPolicy.cpp
-
-
-    extension/NativeEditControls/NativeEditControlApi.cpp
-    extension/NativeEditControls/TextEncoding.h
-    extension/NativeEditControls/TextEncoding.cpp
-    extension/NativeEditControls/Logging.h
-    extension/NativeEditControls/Logging.cpp
-    extension/NativeEditControls/dllmain.cpp
-    extension/NativeEditControls/NativeEditControl.rc
-    extension/NativeEditControls/NativeEditor.cpp)
-
-target_compile_definitions(NativeEditControls PRIVATE
-    NATIVEEDITCONTROL_EXPORTS
-    WIN32_LEAN_AND_MEAN
-    UNICODE
-    _UNICODE
-)
-
-set(VSEXT_INCLUDES "C:/Program Files/Microsoft Visual Studio/18/Community/VSSDK/VisualStudioIntegration/Common/Inc")
-
-
-target_include_directories(NativeEditControls PUBLIC include ${VSEXT_INCLUDES})
-
-target_link_libraries(NativeEditControls PRIVATE cpptools newui user32.lib gdi32.lib)
-add_dependencies(NativeEditControls cpptools_version)
-
-# testharness - a plain newui::Application/newui::Frame .exe (extension/NativeEditControls/
-# testharness/testharness.cpp) for exercising NativeEditControls' editing code directly, without
-# going through VS/the managed VSIX layer at all. Compiles NativeEditor.cpp/CppEditor.cpp/
-# DesignerEditor.cpp/TextEncoding.cpp/Logging.cpp directly into this .exe rather than linking
-# NativeEditControls.dll - NativeEditor/NativeEditManager/CppEditor/DesignerEditor are plain
-# classes, never __declspec(dllexport)'d (only the extern "C" functions in
-# NativeEditControlApi.cpp are), so the DLL's import library wouldn't expose them for this
-# harness to call directly the way it does (createEditor(newui::RootView*, ...), editor->load()/
-# save()) - see NativeEditor.h's own comment on that overload.
-add_executable(testharness
-    extension/NativeEditControls/testharness/testharness.cpp
+# nativeeditcontrols_core - every NativeEditControls source shared by the DLL, testharness and
+# nativeeditcontrols_tests, compiled once. An OBJECT library (not STATIC) so no translation unit
+# is dropped by the linker for lack of a reference (static registrations).
+add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/NativeEditor.cpp
     extension/NativeEditControls/CppEditor.cpp
     extension/NativeEditControls/DesignerEditor.cpp
@@ -275,6 +378,26 @@ add_executable(testharness
     extension/NativeEditControls/PaintUtils.cpp
     extension/NativeEditControls/ColorChoices.cpp
     extension/NativeEditControls/ComponentEditor.cpp
+    extension/NativeEditControls/MenuDesigner.cpp
+    extension/NativeEditControls/SourceView.cpp
+    extension/NativeEditControls/HighlightController.cpp
+    extension/NativeEditControls/IncludeManager.cpp
+    extension/NativeEditControls/IncludePlanner.cpp
+    extension/NativeEditControls/NewControllerDialog.cpp
+    extension/NativeEditControls/ControllerWiringAction.cpp
+    extension/NativeEditControls/ControllerBindings.cpp
+    extension/NativeEditControls/ControllerRef.cpp
+    extension/NativeEditControls/DelegateChips.cpp
+    extension/NativeEditControls/WiringRequestBuilder.cpp
+    extension/NativeEditControls/CodegenEditAdapter.cpp
+    extension/NativeEditControls/HostEditorBridge.cpp
+    extension/NativeEditControls/HostLocationOpener.cpp
+    extension/NativeEditControls/DocumentEditService.cpp
+    extension/NativeEditControls/FindEngine.cpp
+    extension/NativeEditControls/FindReplaceController.cpp
+    extension/NativeEditControls/MinimapStrip.cpp
+    extension/NativeEditControls/CppHighlight.cpp
+    extension/NativeEditControls/CppDiagnostics.cpp
     extension/NativeEditControls/DesignerClipboard.cpp
     extension/NativeEditControls/DesignerArrange.cpp
     extension/NativeEditControls/ToolboxRegistry.cpp
@@ -286,23 +409,84 @@ add_executable(testharness
     extension/NativeEditControls/PropertiesModel.cpp
     extension/NativeEditControls/PropertyItem.cpp
     extension/NativeEditControls/PropertiesGrid.cpp
+    extension/NativeEditControls/IssuesPopup.cpp
+    extension/NativeEditControls/IncludeGraphLayout.cpp
+    extension/NativeEditControls/IncludeGraphPopup.cpp
+    extension/NativeEditControls/FontCatalog.cpp
+    extension/NativeEditControls/FontsModel.cpp
+    extension/NativeEditControls/FontsSurface.cpp
+    extension/NativeEditControls/DesignerSurface.cpp
+    extension/NativeEditControls/IssuePeek.cpp
+    extension/NativeEditControls/ProblemList.cpp
+    extension/NativeEditControls/EditorStatusBar.cpp
+    extension/NativeEditControls/DocumentTabs.cpp
+    extension/NativeEditControls/PropertiesPanel.cpp
     extension/NativeEditControls/DocumentOutline.cpp
     extension/NativeEditControls/SelectionOverlay.cpp
     extension/NativeEditControls/LayoutEditingPolicy.cpp
     extension/NativeEditControls/DirectoryTree.cpp
     extension/NativeEditControls/TextEncoding.cpp
+    extension/NativeEditControls/Settings.cpp
+    extension/NativeEditControls/ExplorerModel.cpp
+    extension/NativeEditControls/HeaderFlags.cpp
+    extension/NativeEditControls/ExplorerItem.cpp
+    extension/NativeEditControls/ExplorerAnalysis.cpp
+    extension/NativeEditControls/WorkspaceInfo.cpp
+    extension/NativeEditControls/NativeToolWindow.cpp
+    extension/NativeEditControls/ProjectExplorer.cpp
+    extension/NativeEditControls/ExplorerToolWindow.cpp
     extension/NativeEditControls/Logging.cpp)
 
-target_compile_definitions(testharness PRIVATE
+target_compile_definitions(nativeeditcontrols_core PUBLIC
     WIN32_LEAN_AND_MEAN
     UNICODE
     _UNICODE
 )
 
-target_include_directories(testharness PRIVATE include ${VSEXT_INCLUDES})
+set(VSEXT_INCLUDES "C:/Program Files/Microsoft Visual Studio/18/Community/VSSDK/VisualStudioIntegration/Common/Inc")
+target_include_directories(nativeeditcontrols_core PUBLIC include ${VSEXT_INCLUDES})
+target_link_libraries(nativeeditcontrols_core PUBLIC cpptools cpptools_codegen cpptools_analysis cmakemodel newui lex user32.lib gdi32.lib comdlg32.lib)
+add_dependencies(nativeeditcontrols_core cpptools_version)
 
-target_link_libraries(testharness PRIVATE cpptools newui user32.lib gdi32.lib comdlg32.lib)
-add_dependencies(testharness cpptools_version)
+add_library(NativeEditControls SHARED
+    extension/NativeEditControls/NativeEditControlApi.h
+    extension/NativeEditControls/NativeEditControlApi.cpp
+    extension/NativeEditControls/dllmain.cpp
+    extension/NativeEditControls/VsAutomation.cpp
+    extension/NativeEditControls/NativeEditControl.rc)
+
+target_compile_definitions(NativeEditControls PRIVATE NATIVEEDITCONTROL_EXPORTS)
+
+target_link_libraries(NativeEditControls PRIVATE nativeeditcontrols_core)
+
+# GUI tests inside VS: the DLL links newui's automation server and listens on the pipe named by the
+# CodeTools.automation.pipe option. OFF for anything that ships; turn it on only to run guitest's VS tests.
+option(CPPTOOLS_VS_AUTOMATION "Build NativeEditControls.dll with newui's automation server (test builds only)" OFF)
+if(CPPTOOLS_VS_AUTOMATION)
+    target_link_libraries(NativeEditControls PRIVATE newui_automation)
+    target_compile_definitions(NativeEditControls PRIVATE CPPTOOLS_VS_AUTOMATION)
+endif()
+
+# testharness - a plain newui::Application/newui::Frame .exe (extension/NativeEditControls/
+# testharness/testharness.cpp) for exercising NativeEditControls' editing code directly, without
+# going through VS/the managed VSIX layer at all. Compiles NativeEditor.cpp/CppEditor.cpp/
+# DesignerEditor.cpp/TextEncoding.cpp/Logging.cpp directly into this .exe rather than linking
+# NativeEditControls.dll - NativeEditor/NativeEditManager/CppEditor/DesignerEditor are plain
+# classes, never __declspec(dllexport)'d (only the extern "C" functions in
+# NativeEditControlApi.cpp are), so the DLL's import library wouldn't expose them for this
+# harness to call directly the way it does (createEditor(newui::RootView*, ...), editor->load()/
+# save()) - see NativeEditor.h's own comment on that overload.
+add_executable(testharness extension/NativeEditControls/testharness/testharness.cpp)
+target_link_libraries(testharness PRIVATE nativeeditcontrols_core)
+
+# GUI automation (newui's opt-in newui_automation): lets a test driver find views and read state
+# over a pipe when the exe is started with --automation <pipe>. Only the testharness has it; the
+# DLL never links it.
+option(CPPTOOLS_GUI_AUTOMATION "Build the testharness with newui's automation server" ON)
+if(CPPTOOLS_GUI_AUTOMATION)
+    target_link_libraries(testharness PRIVATE newui_automation)
+    target_compile_definitions(testharness PRIVATE CPPTOOLS_GUI_AUTOMATION)
+endif()
 
 cpptools_copy_libclang_dll(NativeEditControls)
 cpptools_copy_libclang_dll(testharness)
@@ -336,3 +520,8 @@ endif()
 
 enable_testing()
 add_subdirectory(unittests)
+
+# GUI tests need the testharness built with its automation server.
+if(CPPTOOLS_GUI_AUTOMATION)
+    add_subdirectory(guitest)
+endif()

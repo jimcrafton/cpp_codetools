@@ -2,6 +2,7 @@
 #include <Windows.h>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <unordered_map>
@@ -9,10 +10,15 @@
 
 #include "ComponentEditor.h"
 #include "DesignerArrange.h"
+#include "MenuDesigner.h"
 #include "NativeEditor.h"
 #include "SelectionOverlay.h"
+#include "ControllerBindings.h"
+#include "ControllerRef.h"
+#include "ControllerWiringAction.h"
 #include "ViewDesignerController.h"
 #include "ViewDesignerModel.h"
+#include "ThemeEvents.h"
 #include "Workspace.h"
 
 #include <newui/controllers.h>
@@ -33,6 +39,12 @@ namespace CodeToolsVsix
     // document's tree directly alongside Workspace's chrome) - load()/save() work against
     // workspace()->rootViewProxy() instead.
     class DesignerEditor;
+
+    // The two shapes a designer document can have on disk. Frame is what the designer authors: a
+    // "rootView" object (plus Frame properties such as the title). Fragment is a bare View tree - one
+    // root object with a "type", the shape Bundle::loadView()/writeView() use for a panel, popup or
+    // overlay that a program loads into an existing tree. A file keeps the shape it was opened in.
+    enum class DocumentShape { Frame, Fragment };
 
     // The designer's newui::Document - owns path/modified tracking and (via Document::save())
     // the ".bak" of the original file. readFromFile()/writeToFile() just hand back to the
@@ -55,6 +67,11 @@ namespace CodeToolsVsix
         friend class DesignerDocument;
 
     public:
+        // Canvas left around a fragment. A View draws its drop shadow (and focus ring) outside its own
+        // bounds, but the design surface clips to its own - a fragment flush against the edge would lose
+        // them - so it sits this far in from the canvas edge. Design-time only: not saved (below).
+        static constexpr float kFragmentCanvasMargin = 24.0f;
+
         DesignerEditor(HWND hwndParent, int x, int y, int width, int height);
 
         // contentHost: see NativeEditManager::createEditor()'s own comment - nullptr (default)
@@ -108,8 +125,8 @@ namespace CodeToolsVsix
         // whenever that tree structurally changes elsewhere (load()
         // below, Workspace's own Toolbox-add wiring via
         // onDesignSurfaceChanged).
-        ViewDesignerModel& viewDesignerModel() { return viewDesignerModel_; }
-        const ViewDesignerModel& viewDesignerModel() const { return viewDesignerModel_; }
+        ViewDesignerModel& viewDesignerModel() { return *viewDesignerModel_; }
+        const ViewDesignerModel& viewDesignerModel() const { return *viewDesignerModel_; }
 
         // Backs the toolbar's Undo/Redo buttons and PropertiesGrid's own
         // undo-aware property commits (PropertyEditor::setUndoStack(),
@@ -140,6 +157,10 @@ namespace CodeToolsVsix
         // shortcuts above (and Delete) only act then. Decided by focus, which UIInputManager
         // resolves on every click - clicking the canvas clears it, clicking a field focuses that.
         bool canvasOwnsKeyboard() const;
+        // Undo / redo one step (the toolbar buttons, Ctrl+Z / Shift+Ctrl+Z, and the host's Edit
+        // commands all come here); false if there was nothing to undo/redo.
+        bool undo();
+        bool redo();
         bool copySelection();
         bool cutSelection();
         bool pasteFromClipboard();
@@ -176,6 +197,125 @@ namespace CodeToolsVsix
         // tests can run them without the blocking native popup.
         std::unique_ptr<ComponentEditor> createComponentEditorFor(newui::SubView* view);
 
+        // Every ComponentEditor that applies to view: the class's own (createComponentEditorFor()) and,
+        // when its Layout is a GridLayout, the row/column editor. The context menu lists each one's verbs.
+        std::vector<std::unique_ptr<ComponentEditor>> createComponentEditorsFor(newui::SubView* view);
+
+        // Double-click default action: the first applicable editor (class's own, then GridLayout)
+        // that canEdit() opens its property in the Properties grid, selecting the property's owner
+        // first when that's a child (a tab page). rootPt is where the double-click landed, if it
+        // was one. Posted to the RunLoop when one is running, so the double-click's own focus
+        // change can't close the new editor. Public for tests.
+        void editComponent(newui::SubView* view, std::optional<newui::Point> rootPt = std::nullopt);
+
+        // Menu editing on the design surface - open while a MenuBar is selected.
+        MenuDesigner* menuDesigner() const { return menuDesigner_.get(); }
+
+        // Source mode (the toolbar's Design/Source switch; public so tests can drive it). Entering
+        // shows the document as text. Leaving applies edited text to the canvas as one undoable
+        // step - or, if it doesn't parse, stays in Source with the error shown and returns false.
+        bool setSourceMode(bool source);
+        bool isSourceMode() const { return sourceMode_; }
+        // The shape the current document was opened (or started) in; New is always a Frame.
+        DocumentShape documentShape() const { return shape_; }
+        // The document as text - exactly what Save writes.
+        std::string documentText() const;
+        // Rebuilds the canvas from text as one undoable step (the old controls are detached and
+        // kept, so undo puts them back and earlier undo steps stay valid). False, changing
+        // nothing, with *error set if text doesn't parse.
+        bool applyDocumentText(const std::string& text, std::string* error);
+
+        // The class holding this document's event handlers - the file's top-level `controller` key
+        // (see ControllerRef.h) - or null. Held here, not only in the file: a Save As target has no
+        // such key yet, and writing the open file behind the Designer's back would make VS offer a
+        // reload that could drop unsaved design edits. Save and the Source view add it to the text.
+        // Only Frame documents have one (a View fragment is a single view, not a screen).
+        const ControllerRef* controllerRef() const { return controllerRef_ ? &*controllerRef_ : nullptr; }
+        // Sets it (an empty className clears it) and marks the document modified so Save writes it.
+        void setControllerRef(const ControllerRef& ref);
+
+        // What the last check of the document's recorded delegate bindings (the "delegates" blocks
+        // the design-time load keeps on controls) against the controller's source found - one entry
+        // per binding, empty when there is no controller, nothing recorded, or no check has run.
+        const std::vector<VerifiedBinding>& bindingChecks() const { return bindingChecks_; }
+        // Fired, on the UI thread, each time bindingChecks() is replaced.
+        newui::Delegate<DesignerEditor> onBindingsVerified;
+
+        // The warnings and errors that same check's parse found in the controller's own header (not in
+        // what it includes), with the project's real compile flags - what the status bar's
+        // "N problems" item counts. Locations are in the header's text.
+        const std::vector<cpptools::Diagnostic>& controllerIssues() const { return controllerIssues_; }
+
+        // How a problem's location gets shown: the host opens the file in an editor at that line
+        // (testharness: a new tab; VS: its own editor) and returns true, or false if it couldn't. With
+        // none set, openIssue() just reports where the problem is in the status bar.
+        using OpenLocationHandler = std::function<bool(const std::wstring& path, std::size_t line, std::size_t column)>;
+        void setOpenLocationHandler(OpenLocationHandler handler) { openLocationHandler_ = std::move(handler); }
+
+        // Opens the Nth of controllerIssues() through that handler - what the problems popup's Open in
+        // editor button does.
+        void openIssue(std::size_t index);
+
+        // Re-checks the recorded bindings against the controller's header (next to the document; its
+        // live text if that is open in an editor). With a run loop (a real host) the libclang parse runs
+        // on a worker thread and the result arrives later; with none (unit tests) it runs inline. A
+        // newer call supersedes one still running. Also runs after every load.
+        void verifyControllerBindings();
+
+        // Step 0: creates the controller header beside the (saved) document - never overwriting a file -
+        // and records it as this document's controller. Adopted = a header of that name already
+        // defines the class, so it is just recorded.
+        CreateControllerStatus createController(const std::string& className, const std::string& header);
+
+        // Wires `view`'s event to a new handler on the document's controller (see wireDelegate() in
+        // ControllerWiringAction.h): the controller's source is edited through the edit service, the
+        // mapping is recorded on the control, the document is marked modified and the bindings are
+        // re-checked. `view` must stay alive until done runs (it always has by return, unless a host
+        // answers later). handlerName empty = on<Control><Event>.
+        // reuseExisting: handlerName is a handler the controller already has - nothing is generated, the
+        // event is just connected to it.
+        void wireDelegate(newui::SubView& view, const std::string& delegateName, const std::string& handlerName,
+                          std::function<void(WireResult)> done, bool reuseExisting = false);
+
+        // What double-clicking a Delegates row does (PropertiesGrid's delegate-activated handler): with
+        // nothing recorded on the event yet, creates the document's controller if it has none (default
+        // name beside the saved document - see defaultControllerClassName()) and wires the event to a new
+        // on<Control><Event> handler; with a handler already there, just says so (jumping to its source
+        // needs editor navigation, not built yet). recorded = the descriptors already on the event.
+        void activateDelegate(newui::SubView& view, const std::string& delegateName,
+                              const std::vector<std::string>& recorded);
+        // What the Delegates row's "+ Generate new handler..." does with the name the user typed: the
+        // same controller-create-if-needed and wiring as activateDelegate(), but with that handler name
+        // (empty = default) and even when the event already has a listener - it adds another. A name that
+        // isn't a C++ identifier is refused with a status message.
+        // reuseExisting: connect to the controller's existing handler of that name instead (the Delegates
+        // row's "use <handler>" entries).
+        void wireDelegateAs(newui::SubView& view, const std::string& delegateName, const std::string& handlerName,
+                            bool reuseExisting = false);
+        // The controller's methods an event could be pointed at instead of a new handler: every method in
+        // its header (live text if known, else the file) that isn't already on this event. Empty without a
+        // controller.
+        std::vector<std::string> reusableHandlers(const newui::SubView& view, const std::string& delegateName) const;
+        // Opens the controller's header at the handler a recorded descriptor ("this@Class.method") names -
+        // through the open-location handler, else the status bar says where it is.
+        void openHandlerSource(const std::string& descriptor);
+        // Removes one listener: its `.add()` line from the controller's header and its record on the
+        // control (see unwireDelegate() in ControllerWiringAction.h). The handler method stays.
+        void unwireDelegate(newui::SubView& view, const std::string& delegateName, const std::string& descriptor);
+        // The name wiring would use for `view`'s event by default - what the name field starts with.
+        static std::string defaultHandlerNameFor(const newui::SubView& view, const std::string& delegateName);
+        // Asked, when the document has no controller yet, which class and header to create - given the
+        // document and a suggestion; nullopt cancels. Unset (a bare editor, e.g. in unit tests) means
+        // "take the suggestion". installDialogPrompts() sets it to the New Controller dialog.
+        using NewControllerPrompt = std::function<std::optional<ControllerRef>(
+            const std::filesystem::path& documentPath, const std::string& className, const std::string& header)>;
+        void setNewControllerPrompt(NewControllerPrompt prompt) { newControllerPrompt_ = std::move(prompt); }
+        // Installs the real, modal prompts (the New Controller dialog). Only a real host calls this
+        // (NativeEditManager) - a modal dialog would hang a headless test.
+        void installDialogPrompts();
+        // What the last activateDelegate() did, or why it couldn't - also shown in the status bar.
+        const std::string& delegateStatusMessage() const { return delegateStatusMessage_; }
+
         // Hover feedback for a Toolbox drag at rootLocalPt (this editor's root space): highlights
         // the target container and shows where the control would land - an insertion line (flex),
         // cell (grid), or ghost outline (free position) - the same cues a canvas drag gets. Returns
@@ -200,7 +340,8 @@ namespace CodeToolsVsix
         newui::DocumentController& documentController() { return documentController_; }
 
         // NativeEditor's flag is replaced by document()'s own.
-        bool isDirty() const override { return document_ != nullptr && document_->isModified(); }
+        // Unapplied Source edits count as unsaved changes too.
+        bool isDirty() const override { return (document_ != nullptr && document_->isModified()) || hasUnappliedSource(); }
         void markDirty() override { if (document_ != nullptr) { document_->markModified(); } }
 
         // filePath can be any real, absolute ".newui" path - a user's
@@ -208,6 +349,7 @@ namespace CodeToolsVsix
         // Uses Bundle::loadRootViewFromFile()/loadFrameFromFile() directly,
         // not setExecutableDirOverride() (see bundle.h).
         bool load(const wchar_t* filePath, std::size_t filePathLength) override;
+        std::wstring currentPath() const override;
 
         // Write-side counterpart to load() - Bundle::writeRootViewToFile().
         bool save(const wchar_t* filePath, std::size_t filePathLength) override;
@@ -234,6 +376,16 @@ namespace CodeToolsVsix
         // Blocks in a native popup until a verb is picked or the menu is dismissed.
         void showComponentContextMenu(newui::SubView* view, const newui::Point& rootLocalPt);
 
+        // The selectable control under root-local pt on the design surface (nullptr on empty
+        // canvas); false when pt isn't on the design surface at all.
+        // False while the Fonts (or another) surface covers the canvas: no selecting, dragging or canvas keys then.
+        bool designerSurfaceShown() const;
+        bool hitTestDesignSurface(const newui::Point& pt, newui::SubView*& target) const;
+
+        // Left double-click on a control: editComponent().
+        newui::SyncReturn handleMouseDblClick(newui::View& sender, const newui::Point& pt,
+            std::uint32_t btnMask, std::uint32_t keyMask);
+
         // One authoritative onMouseMove/onMouseUp pair for root, covering both CanvasWell's
         // resize-guide drag and the canvas selection's own Move drag - deliberately NOT two
         // independent listeners on the same delegate (a real, found bug: Delegate<> calls every
@@ -253,6 +405,13 @@ namespace CodeToolsVsix
             std::uint32_t btnMask, std::uint32_t keyMask);
         newui::SyncReturn handleMouseUp(newui::View& sender, const newui::Point& pt,
             std::uint32_t btnMask, std::uint32_t keyMask);
+        newui::SyncReturn handleMouseUpCore(newui::View& sender, const newui::Point& pt,
+            std::uint32_t btnMask, std::uint32_t keyMask);
+
+        // A MenuItem picked in the menu designer (nullptr: back to the MenuBar itself).
+        void handleMenuItemSelected(newui::MenuItem* item);
+        // Keeps the menu designer's columns on the bar as the canvas resizes.
+        newui::SyncReturn handleCanvasWellSizeChanged(newui::View& sender, const newui::Size& size);
 
         // Deletes the current canvas selection (viewDesignerController_.
         // selected()) as one undo-aware step - only fires when the canvas
@@ -301,6 +460,8 @@ namespace CodeToolsVsix
         // wiring mutates rootViewProxy()'s children directly (see
         // Workspace::onDesignSurfaceChanged's own comment).
         newui::SyncReturn handleDesignSurfaceChanged(Workspace& sender);
+
+        newui::SyncReturn handleViewDesignerModelChanged(newui::Model& sender);
 
         // Toolbar handlers - New/Open/Save/Undo/Redo are a temporary
         // testing-phase convenience (see workspace()->newButton() etc.'s
@@ -351,6 +512,11 @@ namespace CodeToolsVsix
         // bookkeeping and the .bak happen in Document::load()/save()). UTF-8 paths.
         bool loadFromFile(const std::string& utf8Path);
         bool saveToFile(const std::string& utf8Path);
+        // loadFromFile() for a Fragment document: its one root view becomes the surface's only child.
+        bool loadFragment(const std::string& text);
+        // What every load ends with: repaint, refresh the Outline, drop selection and undo history.
+        void finishLoad();
+        DocumentShape shape_ = DocumentShape::Frame;
 
         newui::DocumentController documentController_;
         DesignerDocument* document_ = nullptr;  // owned by documentController_
@@ -363,6 +529,10 @@ namespace CodeToolsVsix
         // sites can each change canUndo()/canRedo(), so this is the one
         // place that actually pushes that state onto the two buttons.
         newui::SyncReturn handleUndoStackActionPushed(newui::UndoStack& sender, const newui::UndoableAction& action);
+        // The Source page's own text history changed: the buttons follow it while it's showing.
+        newui::SyncReturn handleSourceHistoryChanged(newui::text::TextModel& sender);
+        // Follows whichever history is active: the document's UndoStack, or the Source page's text
+        // history while that page is showing.
         void refreshUndoRedoButtons();
 
         // One dragged view's starting state, captured at mouseDown - parent is the view's real
@@ -484,7 +654,48 @@ namespace CodeToolsVsix
         Workspace* workspace_ = nullptr;
         SelectionOverlay* selectionOverlay_ = nullptr;
         ViewDesignerController viewDesignerController_;
-        ViewDesignerModel viewDesignerModel_;
+        ViewDesignerModel* viewDesignerModel_ = nullptr;   // owned by viewDesignerController_
         newui::UndoStack undoStack_;
+        // Cleared in the destructor; guards editComponent()'s posted task.
+        std::shared_ptr<bool> aliveFlag_ = std::make_shared<bool>(true);
+        std::unique_ptr<MenuDesigner> menuDesigner_;
+
+        newui::SyncReturn handleModeChanged(newui::SegmentedControl& sender);
+        // Whether Source is showing text that differs from what it last loaded.
+        bool hasUnappliedSource() const;
+        // While Source shows unedited text, keeps it in step with the document.
+        void refreshSourceIfUnedited();
+        void reloadSourceText();
+        bool sourceMode_ = false;
+        std::string sourceBaseline_;   // the text Source last loaded
+        std::optional<ControllerRef> controllerRef_;   // see controllerRef()
+        std::vector<VerifiedBinding> bindingChecks_;
+        std::string delegateStatusMessage_;
+        NewControllerPrompt newControllerPrompt_;
+        void setDelegateStatusMessage(std::string message);
+        void refreshDelegateRows();   // repaint the Delegates rows (recorded handlers / their status changed)
+        struct VerifyState;                            // shared with the worker thread
+        std::shared_ptr<VerifyState> verifyState_;
+        void verifyControllerBindingsFor(const std::string& documentPath);
+        void finishBindingVerification(std::vector<VerifiedBinding> results,
+                                       std::vector<cpptools::Diagnostic> diagnostics, std::string headerText,
+                                       unsigned generation);
+        std::vector<cpptools::Diagnostic> controllerIssues_;
+        std::string controllerHeaderText_;   // what controllerIssues_' positions refer to
+        OpenLocationHandler openLocationHandler_;
+        void refreshIssuesIndicator();   // the status bar's "N problems" item
+        void showControllerIssues();     // its click: a list of them
+
+        // text with controllerRef_ set as its top-level `controller` key (unchanged if it is already
+        // that, there is none, or this isn't a Frame document).
+        std::string withControllerRef(std::string text) const;
+        bool changingMode_ = false;
+        // Removed in the destructor - the canvas well (in the root's tree) can outlive this editor
+        // and keep laying out while the root is torn down.
+        newui::Connection canvasWellSizeConnection_;
+
+        // Re-applies the colors the panes took at construction when the host's theme changes.
+        newui::SyncReturn handleThemeChanged(ThemeEvents& events);
+        newui::Connection themeConnection_;
     };
 }

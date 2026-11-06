@@ -1,4 +1,5 @@
 #include "NativeEditor.h"
+#include "AutomationHook.h"
 #include "Logging.h"
 #include "TextEncoding.h"
 
@@ -8,6 +9,7 @@
 
 #include "CppEditor.h"
 #include "DesignerEditor.h"
+#include "HostLocationOpener.h"
 #include "PropertyEditor.h"
 
 // Defined in the reflectgen-generated .cpp (compiled into the `newui`
@@ -40,9 +42,14 @@ namespace CodeToolsVsix
     NativeEditManager::NativeEditManager()
     {
         registerReflectionData();
+
+        newui::setDefaultPresentBackend(newui::PresentBackend::Dxgi);
+        newui::setDefaultRepaintMode(newui::RepaintMode::Dirty);   // Full to rule Dirty out
+        newui::setDefaultVerifyRepaint(false);
+
         PropertyEditorRegistry::instance().registerBuiltinEditors();
         ComponentEditorRegistry::instance().registerBuiltinEditors();
-    }
+    }   
 
 	void NativeEditManager::startRunLoop()
 	{
@@ -79,6 +86,7 @@ namespace CodeToolsVsix
         {
             case DocumentType::Designer:
                 editor = std::make_unique<DesignerEditor>(rootView, contentHost);
+                static_cast<DesignerEditor*>(editor.get())->installDialogPrompts();
                 break;
             case DocumentType::CppSource:
             default:
@@ -113,15 +121,22 @@ namespace CodeToolsVsix
 
         NativeEditor* result = nullptr;
 
-        result = instance.runLoop()->postAndWait([&]() -> NativeEditor* {
+        result = runOnEditThread([&]() -> NativeEditor* {
 
-            logToDebugOut(L"runloop runAndWait");
+            logToDebugOut(L"edit thread: creating editor");
 
             std::unique_ptr<NativeEditor> editor;
             switch (documentType)
             {
             case DocumentType::Designer:
                 editor = std::make_unique<DesignerEditor>(hwndParent, x, y, width, height);
+                static_cast<DesignerEditor*>(editor.get())->installDialogPrompts();
+                // A problem in the controller's header opens it in the host's own editor, at the line
+                // (false when no host is connected: the Designer then reports the position instead).
+                static_cast<DesignerEditor*>(editor.get())->setOpenLocationHandler(
+                    [](const std::wstring& path, std::size_t line, std::size_t column) {
+                        return HostLocationOpener::instance().open(path, line, column);
+                    });
                 break;
             case DocumentType::CppSource:
             default:
@@ -136,6 +151,9 @@ namespace CodeToolsVsix
                 return nullptr;
             }
 			auto editorPtr = editor.get();
+            if (newui::RootView* root = editor->automationRootView()) {
+                AutomationHook::expose(*root);
+            }
 
             instance.controlMap_.emplace(hwnd, std::move(editor));
             return editorPtr;

@@ -7,6 +7,10 @@
 #include <vsshell.h>
 #include <wil/com.h>
 
+#include "HostEditorBridge.h"
+#include "HostLocationOpener.h"
+#include "HostServices.h"
+
 
 typedef wil::com_ptr<IServiceProvider> IServiceProviderPtr;
 
@@ -37,14 +41,15 @@ typedef wil::com_ptr<IServiceProvider> IServiceProviderPtr;
 // NativeEditManager::createEditor picking one fixed editor type.
 enum class DocumentType : int32_t
 {
-    CppSource = 0,  // CppEditor - source text + cpptools-derived outline.
-    Designer = 1,   // DesignerEditor - placeholder today; a future visual designer surface.
+    UnrecognizedType = 0,
+    CppSource = 1, // CppEditor - source text + cpptools-derived outline.
+    Designer = 2   // DesignerEditor - placeholder today; a future visual designer surface.
 };
 
 // Creates a new CppEditorControl - a real newui::RootView (standalone, no Application/Frame) -
 // as a child of hwndParent, filling (x, y, width, height), hosting the NativeEditor subclass
 // documentType selects (see DocumentType above). The returned HWND lives on this DLL's own
-// dedicated background thread (see EditThreadHost.h, "win32 loop in VSIX.docx" (D:\code\newui)
+// dedicated background thread (see NativeEditManager::startRunLoop(), "win32 loop in VSIX.docx" (D:\code\newui)
 // for the hosting model this follows), not the calling thread - this call blocks until that
 // thread's RootView is actually constructed and ready. Returns the control's HWND, or nullptr on
 // failure.
@@ -94,6 +99,8 @@ enum class EditorCommand : uint32_t
     Find = 5,
     Replace = 6,
     GotoLine = 7,
+    HighlightLines = 8,   // text1 "first:last" (1-based lines, inclusive): tint them until the next edit
+    HighlightSpan = 9,    // text1 "line:column:endLine:endColumn" (1-based, end just past the last character): tint that text
 };
 
 // A deliberately generic, fixed-shape payload - the closest a P/Invoke-crossable C ABI gets to
@@ -121,11 +128,61 @@ struct EditorCommandArgs
 NATIVEEDITCONTROL_API BOOL __stdcall NativeEditControl_ExecCommand(
     HWND hwnd, EditorCommand command, uint32_t flags, const EditorCommandArgs* args);
 
-// Registers a sink this DLL relays its own log lines to, in addition to the always-on
-// OutputDebugStringA baseline (see Logging.h) - typically used by the managed host to surface
-// logging in a real UI (e.g. a VS Output window pane) for the case where nothing is attached to
-// catch OutputDebugString. Optional: never calling this just means OutputDebugStringA-only
-// logging. message is never assumed to be null-terminated (see this header's own note on
-// filePath above) - messageLength is authoritative. Pass nullptr to unregister.
-using LogSinkCallback = void(__stdcall*)(cpptools::Severity severity, const wchar_t* message, size_t messageLength);
-NATIVEEDITCONTROL_API void __stdcall NativeEditControl_SetLogSink(LogSinkCallback sink);
+// Connects (or, with nullptr, disconnects) everything the managed host offers this DLL, in one call: the
+// log sink, reading/editing a file open in VS's own text editor, and opening a file at a line. See
+// HostServices.h for the table itself and why it is versioned. The table is copied before this returns;
+// the callbacks it points at must stay valid for as long as they are registered. Calling it again
+// replaces the whole set.
+NATIVEEDITCONTROL_API void __stdcall NativeEditControl_SetHost(const HostServices* services);
+
+// Which tool-window pane NativeToolWindow_Create builds. A tool window (the project explorer) is not a
+// document: it has no file, and VS keeps one of it for the whole session.
+enum class ToolWindowType : int32_t
+{
+    Unknown = 0,
+    ProjectExplorer = 1
+};
+
+// Creates a tool-window pane as a child of hwndParent (the window the managed tool window gives it),
+// filling (x, y, width, height). Like NativeEditControl_Create the pane lives on this DLL's edit thread and
+// must be closed with NativeToolWindow_RequestClose(), never DestroyWindow(). Returns its HWND, or null.
+NATIVEEDITCONTROL_API HWND __cdecl NativeToolWindow_Create(
+    HWND hwndParent, int x, int y, int width, int height, ToolWindowType type);
+
+// Moves and sizes the pane within its parent - call it when the managed host window is resized.
+NATIVEEDITCONTROL_API BOOL __stdcall NativeToolWindow_SetBounds(HWND hwnd, int x, int y, int width, int height);
+
+NATIVEEDITCONTROL_API BOOL __stdcall NativeToolWindow_RequestClose(HWND hwnd);
+
+// What the host has open: the workspace's root folders and the active build configuration, pushed whenever
+// a solution or folder opens or closes. roots is the folders' paths separated by '\n' (empty: nothing is
+// open); configuration may be empty. Both are null-terminated UTF-16, copied before this returns; from
+// any thread.
+NATIVEEDITCONTROL_API void __stdcall NativeEditControl_WorkspaceChanged(const wchar_t* roots, const wchar_t* configuration);
+
+// The file in the host's active editor tab, pushed whenever it changes. path is null-terminated UTF-16 (null or
+// empty: no document is active), copied before this returns; from any thread.
+NATIVEEDITCONTROL_API void __stdcall NativeEditControl_ActiveFileChanged(const wchar_t* path);
+
+// The host's own light/dark theme (non-zero: dark) and palette, which the native UI follows instead of the Windows
+// setting. colors holds count 0xAARRGGBB values, one per newui::UIColorRole in its declaration order (WindowBackground,
+// WindowText, ControlBackground, ControlText, ControlBorder, DisabledText, HighlightBackground, HighlightText, LinkText,
+// LinkHoverText); 0 leaves that role to newui, and colors may be null. Push it before the first window is created, and
+// again when the host's theme changes (a window already built keeps the colors it took when it was made); any thread.
+NATIVEEDITCONTROL_API void __stdcall NativeEditControl_ThemeChanged(int dark, const unsigned int* colors, int count);
+
+// The host's side of the options: a codetools++ setting (the CodeTools.* names in
+// CodeToolsSettings.registration.json) and its value as text ("true"/"false" for booleans, decimal for
+// numbers; the native side knows each key's type, so none is passed). Pushed once per setting after the
+// host connects, then again on each change; from any thread. Both strings are null-terminated UTF-16 and
+// copied before this returns.
+NATIVEEDITCONTROL_API void __stdcall NativeEditControl_SettingChanged(const wchar_t* settingName, const wchar_t* value);
+
+// How the host answers HostServices::getText / applyEdits requests (see HostEditorBridge.h and
+// DocumentEditService.h): from any thread, never from inside the request callback itself (VS's UI thread
+// can be mid-call into this DLL). Text is UTF-16 and offsets are UTF-16 indices. status is EditStatus
+// (DocumentEditService.h): 0 Ok, 1 NotOpen (the file isn't open in VS's native editor - native then falls
+// back to the file on disk), 2 NotFound, 3 VersionMismatch, 4 InvalidEdit, 5 IoError, 6 Rejected.
+NATIVEEDITCONTROL_API void __stdcall NativeEditControl_HostGetTextReply(
+    uint64_t requestId, int32_t status, const wchar_t* text, size_t textLength, uint64_t version);
+NATIVEEDITCONTROL_API void __stdcall NativeEditControl_HostApplyEditsReply(uint64_t requestId, int32_t status);

@@ -1,7 +1,10 @@
+#include "../extension/NativeEditControls/ControllerRef.h"
 #include "../extension/NativeEditControls/DesignerClipboard.h"
+#include "../extension/NativeEditControls/TextEncoding.h"
 #include "../extension/NativeEditControls/DesignerEditor.h"
 
 #include <newui/bundle.h>
+#include <newui/clipboardmgr.h>
 #include <newui/dragndrop.h>
 #include <newui/controls.h>
 #include <newui/frame.h>
@@ -12,12 +15,17 @@
 #include <newui/rootview.h>
 #include <newui/rootviewproxy.h>
 #include <newui/subview.h>
+#include <newui/uicolormanager.h>
 #include <newui/controls.h>
 
 #include <gtest/gtest.h>
 
 #include <any>
+#include <chrono>
+#include <filesystem>
 #include <fstream>
+#include <future>
+#include <thread>
 #include <iterator>
 #include <memory>
 #include <string>
@@ -81,6 +89,32 @@ TEST_F(DesignerEditorFileFixture, ConstructionSetsDesignTimeOnlyOnTheDesignSurfa
     EXPECT_TRUE(editor.workspace()->frameProxy()->isDesignTime());
     ASSERT_NE(editor.workspace()->rootViewProxy(), nullptr);
     EXPECT_TRUE(editor.workspace()->rootViewProxy()->isDesignTime());
+}
+
+TEST_F(DesignerEditorFileFixture, TheDesignerFollowsAThemeChange)
+{
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerThemeRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    ASSERT_NE(editor.workspace(), nullptr);
+
+    const auto rgb = [](newui::View& v) { return v.style().backgroundFill().color().toBLRgba32().value & 0xFFFFFFu; };
+    const std::uint32_t toolboxBefore = rgb(*editor.workspace()->toolboxPane());
+
+    newui::UIColorManager::setColorOverride(newui::UIColorRole::WindowBackground, newui::Color(0x112233u, false));
+    newui::UIColorManager::setColorOverride(newui::UIColorRole::ControlBackground, newui::Color(0x445566u, false));
+    newui::UIColorManager::setColorOverride(newui::UIColorRole::HighlightBackground, newui::Color(0x778899u, false));
+    CodeToolsVsix::ThemeEvents::instance().onChanged(CodeToolsVsix::ThemeEvents::instance());
+
+    EXPECT_EQ(rgb(view), 0x112233u);
+    EXPECT_EQ(rgb(*editor.workspace()), 0x112233u);
+    EXPECT_EQ(rgb(*editor.workspace()->toolboxPane()), 0x445566u);
+    EXPECT_NE(rgb(*editor.workspace()->toolboxPane()), toolboxBefore);
+    EXPECT_EQ(rgb(*editor.workspace()->propertiesPane()), 0x445566u);
+    EXPECT_EQ(rgb(*editor.workspace()->statusBar()), 0x778899u);
+
+    for (auto role : { newui::UIColorRole::WindowBackground, newui::UIColorRole::ControlBackground, newui::UIColorRole::HighlightBackground }) {
+        newui::UIColorManager::setColorOverride(role, std::nullopt);
+    }
 }
 
 // Reproduces testharness.cpp's real construction sequence, which is not
@@ -280,7 +314,7 @@ TEST_F(DesignerEditorFileFixture, ClickInFrameProxysOverflowPastCanvasWellIsIgno
     // Confirms this test setup actually reproduces the overflow condition -
     // otherwise the assertion below would trivially pass for the wrong
     // reason (nothing to do with the bug at all).
-    ASSERT_LT(canvasWellBounds.size().width, CodeToolsVsix::Workspace::kDefaultCanvasWidth);
+    ASSERT_LT(canvasWellBounds.size().width, CodeToolsVsix::Workspace::defaultCanvasWidth());
 
     newui::Point nearControl(surfaceBounds.left() + 20.0f, surfaceBounds.top() + 15.0f);
     ASSERT_FALSE(canvasWellBounds.contains(nearControl))
@@ -1093,7 +1127,7 @@ TEST_F(DesignerEditorFileFixture, LoadSizesTheFrameProxyAroundTheFilesRootViewCl
 
     // New goes back to the default blank-document size.
     editor.workspace()->newButton()->onClick(*editor.workspace()->newButton());
-    EXPECT_FLOAT_EQ(editor.workspace()->frameProxy()->bounds().width(), CodeToolsVsix::Workspace::kDefaultCanvasWidth);
+    EXPECT_FLOAT_EQ(editor.workspace()->frameProxy()->bounds().width(), CodeToolsVsix::Workspace::defaultCanvasWidth());
     EXPECT_FLOAT_EQ(editor.workspace()->frameProxy()->bounds().height(), CodeToolsVsix::Workspace::kDefaultCanvasHeight);
 }
 
@@ -1108,6 +1142,243 @@ TEST_F(DesignerEditorFileFixture, LoadingAnUnreadableFileLeavesTheOpenDocumentUn
     EXPECT_FALSE(editor.load(path.c_str(), path.size()));
 
     EXPECT_EQ(editor.workspace()->rootViewProxy()->childViews().size(), 1u);
+}
+
+// --- View fragments: a file whose root is one View (Bundle::loadView()/writeView() shape) rather
+// than a Frame with a rootView. The designer opens it as the surface's single top-level view and
+// saves it back the same way.
+
+namespace
+{
+    const char* const kFragmentText = R"({
+        type: "SubView",
+        name: "panel",
+        visible: true,
+        desiredSize: { type: "Size", width: 200, height: 100 },
+        desiredSizeOverride: true,
+        childViews: [
+            { type: "SubView", name: "inner" },
+        ],
+    })";
+
+    std::string readWholeFile(const std::string& path)
+    {
+        std::ifstream in(path, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    }
+}
+
+TEST_F(DesignerEditorFileFixture, LoadingAViewFragmentOpensItAsTheSingleTopLevelView)
+{
+    writeFile(kFragmentText);
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+
+    EXPECT_EQ(editor.documentShape(), CodeToolsVsix::DocumentShape::Fragment);
+    newui::RootViewProxy* surface = editor.workspace()->rootViewProxy();
+    ASSERT_EQ(surface->childViews().size(), 1u);
+    newui::SubView* panel = surface->childViews()[0];
+    EXPECT_EQ(panel->name(), "panel");
+    EXPECT_TRUE(panel->isDesignTime());
+    ASSERT_EQ(panel->childViews().size(), 1u);
+    EXPECT_EQ(panel->childViews()[0]->name(), "inner");
+
+    // The canvas is sized to the fragment (which has no saved bounds - only a desiredSize) plus a
+    // 24px margin all round, so effects drawn outside its bounds (its drop shadow) aren't clipped.
+    EXPECT_FLOAT_EQ(panel->bounds().left(), 24.0f);
+    EXPECT_FLOAT_EQ(panel->bounds().top(), 24.0f);
+    EXPECT_FLOAT_EQ(panel->bounds().size().width, 200.0f);
+    EXPECT_FLOAT_EQ(editor.workspace()->frameProxy()->bounds().width(), 200.0f + 48.0f);
+    EXPECT_FLOAT_EQ(editor.workspace()->frameProxy()->bounds().height(), 100.0f + 48.0f + newui::FrameProxy::kTitleBarHeight);
+    EXPECT_EQ(editor.workspace()->frameProxy()->title(), "panel");
+}
+
+TEST_F(DesignerEditorFileFixture, SavingAFragmentWritesItBackAsAFragmentNotAFrame)
+{
+    writeFile(kFragmentText);
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+
+    ASSERT_TRUE(editor.save(path.c_str(), path.size()));
+    ::DeleteFileA((path_ + ".bak").c_str());
+
+    const std::string saved = readWholeFile(path_);
+    EXPECT_EQ(saved.find("rootView"), std::string::npos) << "a fragment must stay a fragment";
+    EXPECT_NE(saved.find("panel"), std::string::npos);
+    EXPECT_NE(saved.find("inner"), std::string::npos);
+
+    // The design-time canvas margin is not saved: the file's position is (0,0), size unchanged, and the
+    // open document is left exactly where it was.
+    newui::SubView* onDisk = CodeToolsVsix::DesignerClipboard::create(saved);
+    ASSERT_NE(onDisk, nullptr);
+    EXPECT_FLOAT_EQ(onDisk->bounds().left(), 0.0f);
+    EXPECT_FLOAT_EQ(onDisk->bounds().top(), 0.0f);
+    EXPECT_FLOAT_EQ(onDisk->bounds().size().width, 200.0f);
+    onDisk->destroy();
+    delete onDisk;
+    EXPECT_FLOAT_EQ(editor.workspace()->rootViewProxy()->childViews()[0]->bounds().left(), 24.0f);
+
+    // And it opens again the same way.
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+    EXPECT_EQ(editor.documentShape(), CodeToolsVsix::DocumentShape::Fragment);
+    ASSERT_EQ(editor.workspace()->rootViewProxy()->childViews().size(), 1u);
+    EXPECT_EQ(editor.workspace()->rootViewProxy()->childViews()[0]->name(), "panel");
+}
+
+TEST_F(DesignerEditorFileFixture, AFragmentThatNoLongerHasExactlyOneTopLevelViewIsSavedAsAFrame)
+{
+    writeFile(kFragmentText);
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+    editor.workspace()->rootViewProxy()->addChild(new newui::SubView());   // a second top-level view
+
+    ASSERT_TRUE(editor.save(path.c_str(), path.size()));
+    ::DeleteFileA((path_ + ".bak").c_str());
+
+    const std::string saved = readWholeFile(path_);
+    EXPECT_NE(saved.find("rootView"), std::string::npos);
+    EXPECT_EQ(editor.documentShape(), CodeToolsVsix::DocumentShape::Frame);
+
+    // Nothing of the old fragment's own top-level keys leaked into the Frame document.
+    newui::Frame reloaded;
+    ASSERT_TRUE(newui::Bundle::instance().loadFrameFromFile(reloaded, path_));
+    EXPECT_EQ(reloaded.rootView().childViews().size(), 2u);
+}
+
+TEST_F(DesignerEditorFileFixture, SourceTextOfAFragmentIsTheFragmentAndCannotBecomeAFrame)
+{
+    writeFile(kFragmentText);
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+
+    const std::string text = editor.documentText();
+    EXPECT_EQ(text.find("rootView"), std::string::npos);
+
+    std::string error;
+    ASSERT_TRUE(editor.applyDocumentText(text, &error)) << error;
+    ASSERT_EQ(editor.workspace()->rootViewProxy()->childViews().size(), 1u);
+    EXPECT_EQ(editor.workspace()->rootViewProxy()->childViews()[0]->name(), "panel");
+
+    EXPECT_FALSE(editor.applyDocumentText(R"({ type: "Frame", rootView: { type: "RootView" } })", &error));
+    EXPECT_FALSE(error.empty());
+    EXPECT_EQ(editor.workspace()->rootViewProxy()->childViews().size(), 1u);   // unchanged
+}
+
+TEST_F(DesignerEditorFileFixture, NewAndLoadingAFrameAfterAFragmentGoBackToTheFrameShape)
+{
+    writeFile(kFragmentText);
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+    ASSERT_EQ(editor.documentShape(), CodeToolsVsix::DocumentShape::Fragment);
+
+    writeFile(R"({ type: "Frame", rootView: { type: "RootView", childViews: [ { type: "SubView", name: "c" } ] } })");
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+    EXPECT_EQ(editor.documentShape(), CodeToolsVsix::DocumentShape::Frame);
+
+    writeFile(kFragmentText);
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+    ASSERT_EQ(editor.documentShape(), CodeToolsVsix::DocumentShape::Fragment);
+    editor.workspace()->newButton()->onClick(*editor.workspace()->newButton());
+    EXPECT_EQ(editor.documentShape(), CodeToolsVsix::DocumentShape::Frame);
+    EXPECT_TRUE(editor.workspace()->rootViewProxy()->childViews().empty());
+}
+
+TEST_F(DesignerEditorFileFixture, ADocumentWithNeitherARootViewNorARootTypeStillFailsToLoad)
+{
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    editor.workspace()->rootViewProxy()->addChild(new newui::SubView());
+    std::wstring path = filePath();
+
+    writeFile(R"({ title: "no root anywhere" })");
+    EXPECT_FALSE(editor.load(path.c_str(), path.size()));
+    writeFile(R"({ type: "NoSuchViewClass" })");
+    EXPECT_FALSE(editor.load(path.c_str(), path.size()));
+
+    EXPECT_EQ(editor.workspace()->rootViewProxy()->childViews().size(), 1u);   // still the old document
+}
+
+// The real overlay resources this feature was written for (copied next to the test exe).
+TEST_F(DesignerEditorFileFixture, TheFindBarAndGoToLineResourcesOpenAsFragments)
+{
+    const char* const files[] = { "findbar", "gotoline" };
+    const char* const requiredNames[][2] = { { "findbar", "findInput" }, { "gotobox", "gotoInput" } };
+    for (int i = 0; i < 2; ++i) {
+        const std::filesystem::path resource = std::filesystem::path(newui::Bundle::instance().resourcesDir()) / (std::string(files[i]) + ".newui");
+        if (!std::filesystem::exists(resource)) {
+            GTEST_SKIP() << resource.string() << " was not copied next to the test binary";
+        }
+        newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+        CodeToolsVsix::DesignerEditor editor(&view);
+        const std::wstring path = resource.wstring();
+        ASSERT_TRUE(editor.load(path.c_str(), path.size())) << files[i];
+        EXPECT_EQ(editor.documentShape(), CodeToolsVsix::DocumentShape::Fragment) << files[i];
+        newui::RootViewProxy* surface = editor.workspace()->rootViewProxy();
+        ASSERT_EQ(surface->childViews().size(), 1u) << files[i];
+        EXPECT_EQ(surface->childViews()[0]->name(), requiredNames[i][0]);
+        EXPECT_NE(surface->findView(requiredNames[i][1]), nullptr) << requiredNames[i][1];
+    }
+}
+
+// Real pixels: findbar.newui's `elevation` has to be read into its style and painted as a drop shadow
+// *outside* the view's own bounds - visible whenever the parent leaves room around it.
+TEST_F(DesignerEditorFileFixture, TheFindBarsElevationPaintsARealDropShadowOutsideItsBounds)
+{
+    const std::filesystem::path resource = std::filesystem::path(newui::Bundle::instance().resourcesDir()) / "findbar.newui";
+    if (!std::filesystem::exists(resource)) {
+        GTEST_SKIP() << resource.string() << " was not copied next to the test binary";
+    }
+    const std::string text = readWholeFile(resource.string());
+
+    auto shadowAlphaRightOfTheBar = [&text](bool keepElevation, float& elevationRead) {
+        newui::SubView* bar = CodeToolsVsix::DesignerClipboard::create(text);
+        EXPECT_NE(bar, nullptr);
+        if (bar == nullptr) {
+            return 0u;
+        }
+        elevationRead = bar->style().elevation();
+        if (!keepElevation) {
+            bar->style().setElevation(0.0f);
+        }
+        newui::SubView host;
+        host.setBounds(newui::Rect(0, 0, 500, 220));
+        bar->setBounds(newui::Rect(24, 24, 420, 118));
+        host.addChild(bar);
+
+        BLImage image(500, 220, BL_FORMAT_PRGB32);
+        {
+            BLContext ctx(image);
+            ctx.clear_all();
+            host.paintChildren(ctx);
+            ctx.end();
+        }
+        BLImageData data{};
+        EXPECT_EQ(image.get_data(&data), BL_SUCCESS);
+        // 6 px right of the bar's right edge (444), mid-height: only a shadow can have painted there.
+        const auto* row = static_cast<const std::uint8_t*>(data.pixel_data) + (24 + 60) * data.stride;
+        const std::uint32_t alpha = reinterpret_cast<const std::uint32_t*>(row)[444 + 6] >> 24;
+        host.removeChild(bar);
+        bar->destroy();
+        delete bar;
+        return alpha;
+    };
+
+    float elevation = 0.0f;
+    EXPECT_GT(shadowAlphaRightOfTheBar(true, elevation), 0u) << "elevation " << elevation << " painted no shadow";
+    EXPECT_FLOAT_EQ(elevation, 32.0f);
+    float ignored = 0.0f;
+    EXPECT_EQ(shadowAlphaRightOfTheBar(false, ignored), 0u) << "the control (elevation 0) must paint nothing there";
 }
 
 TEST_F(DesignerEditorFileFixture, LoadAdoptsThePathAndLeavesTheDocumentCleanThenNewResetsBoth)
@@ -1257,6 +1528,855 @@ TEST_F(DesignerEditorFileFixture, SavePreservesTitleAndBoundsWhileReplacingRootV
     EXPECT_EQ(reloaded.rootView().childViews()[0]->name(), "editedChild");
 }
 
+TEST_F(DesignerEditorFileFixture, SaveKeepsTheTopLevelControllerKey)
+{
+    writeFile(R"({
+        title: "Original Title",
+        controller: { class: "SaveDialogController", header: "SaveDialogController.h" },
+        rootView: { type: "RootView" },
+    })");
+
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    newui::SubView* child = new newui::SubView();
+    child->setName("edited");
+    editor.workspace()->rootViewProxy()->addChild(child);
+
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.save(path.c_str(), path.size()));
+
+    std::ifstream in(path_, std::ios::binary);
+    const std::string saved((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    CodeToolsVsix::ControllerRef ref;
+    ASSERT_TRUE(CodeToolsVsix::readControllerRef(CodeToolsVsix::utf8ToWide(saved), ref)) << saved;
+    EXPECT_EQ(ref.className, "SaveDialogController");
+    EXPECT_EQ(ref.header, "SaveDialogController.h");
+}
+
+// The controller reference (the file's top-level `controller` key) lives in the editor across
+// load / save / Source, so a Save As or an unsaved change never depends on the file on disk.
+namespace {
+    std::string readAll(const std::string& path)
+    {
+        std::ifstream in(path, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    }
+
+    bool controllerOnDisk(const std::string& path, CodeToolsVsix::ControllerRef& out)
+    {
+        return CodeToolsVsix::readControllerRef(CodeToolsVsix::utf8ToWide(readAll(path)), out);
+    }
+
+    const CodeToolsVsix::ControllerRef kSaveController{"SaveDialogController", "SaveDialogController.h"};
+}
+
+TEST_F(DesignerEditorFileFixture, LoadReadsTheControllerReferenceFromTheFile)
+{
+    writeFile(R"({ title: "T", controller: { class: "SaveDialogController", header: "SaveDialogController.h" }, rootView: { type: "RootView" } })");
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    EXPECT_EQ(editor.controllerRef(), nullptr) << "a blank document has none";
+
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+    ASSERT_NE(editor.controllerRef(), nullptr);
+    EXPECT_EQ(*editor.controllerRef(), kSaveController);
+}
+
+TEST_F(DesignerEditorFileFixture, LoadingAFileWithoutOneClearsTheReferenceFromThePreviousDocument)
+{
+    writeFile(R"({ controller: { class: "A", header: "A.h" }, rootView: { type: "RootView" } })");
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+    ASSERT_NE(editor.controllerRef(), nullptr);
+
+    writeFile(R"({ title: "Other", rootView: { type: "RootView" } })");
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+    EXPECT_EQ(editor.controllerRef(), nullptr);
+}
+
+TEST_F(DesignerEditorFileFixture, SetControllerRefMarksTheDocumentModifiedAndSaveWritesTheKey)
+{
+    writeFile(R"({ title: "Keep Me", rootView: { type: "RootView" } })");
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+    ASSERT_FALSE(editor.document().isModified());
+
+    editor.setControllerRef(kSaveController);
+    EXPECT_TRUE(editor.document().isModified());
+    // Nothing is written behind the open document's back.
+    CodeToolsVsix::ControllerRef onDisk;
+    EXPECT_FALSE(controllerOnDisk(path_, onDisk));
+
+    ASSERT_TRUE(editor.save(path.c_str(), path.size()));
+    ASSERT_TRUE(controllerOnDisk(path_, onDisk));
+    EXPECT_EQ(onDisk, kSaveController);
+    EXPECT_NE(readAll(path_).find("Keep Me"), std::string::npos) << "the rest of the file is kept";
+}
+
+TEST_F(DesignerEditorFileFixture, SaveAsToANewPathStillWritesTheKey)
+{
+    writeFile(R"({ controller: { class: "SaveDialogController", header: "SaveDialogController.h" }, rootView: { type: "RootView" } })");
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+
+    const std::string other = dir_ + "\\DesignerEditorProbeCopy.newui";
+    const std::wstring otherWide(other.begin(), other.end());
+    ASSERT_TRUE(editor.save(otherWide.c_str(), otherWide.size()));   // no key in that file to inherit
+    CodeToolsVsix::ControllerRef onDisk;
+    ASSERT_TRUE(controllerOnDisk(other, onDisk));
+    EXPECT_EQ(onDisk, kSaveController);
+    ::DeleteFileA(other.c_str());
+    ::DeleteFileA((other + ".bak").c_str());
+}
+
+TEST_F(DesignerEditorFileFixture, ChangingTheReferenceReplacesTheKeyInTheSavedFile)
+{
+    writeFile(R"({ controller: { class: "Old", header: "Old.h" }, rootView: { type: "RootView" } })");
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+
+    editor.setControllerRef(kSaveController);
+    ASSERT_TRUE(editor.save(path.c_str(), path.size()));
+
+    CodeToolsVsix::ControllerRef onDisk;
+    ASSERT_TRUE(controllerOnDisk(path_, onDisk));
+    EXPECT_EQ(onDisk, kSaveController);
+    EXPECT_EQ(readAll(path_).find("Old"), std::string::npos);
+}
+
+TEST_F(DesignerEditorFileFixture, ClearingTheReferenceWithAnEmptyClassNameLeavesNoneInTheEditor)
+{
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    editor.setControllerRef(kSaveController);
+    ASSERT_NE(editor.controllerRef(), nullptr);
+    editor.setControllerRef(CodeToolsVsix::ControllerRef{});
+    EXPECT_EQ(editor.controllerRef(), nullptr);
+}
+
+TEST_F(DesignerEditorFileFixture, TheSourceViewsTextIncludesAReferenceThatIsNotSavedYet)
+{
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    EXPECT_EQ(editor.documentText().find("controller:"), std::string::npos);
+
+    editor.setControllerRef(kSaveController);
+    const std::string text = editor.documentText();
+    CodeToolsVsix::ControllerRef inText;
+    ASSERT_TRUE(CodeToolsVsix::readControllerRef(CodeToolsVsix::utf8ToWide(text), inText)) << text;
+    EXPECT_EQ(inText, kSaveController);
+}
+
+TEST_F(DesignerEditorFileFixture, EditingTheKeyInSourceUpdatesOrClearsTheReference)
+{
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    editor.setControllerRef(kSaveController);
+
+    // A Source edit that names a different controller...
+    std::string text = editor.documentText();
+    const std::size_t at = text.find("SaveDialogController.h");
+    ASSERT_NE(at, std::string::npos);
+    text.replace(at, std::string("SaveDialogController.h").size(), "Renamed.h");
+    std::string error;
+    ASSERT_TRUE(editor.applyDocumentText(text, &error)) << error;
+    ASSERT_NE(editor.controllerRef(), nullptr);
+    EXPECT_EQ(editor.controllerRef()->header, "Renamed.h");
+
+    // ...and one that deletes the key altogether.
+    ASSERT_TRUE(editor.applyDocumentText(R"({ rootView: { type: "RootView" } })", &error)) << error;
+    EXPECT_EQ(editor.controllerRef(), nullptr);
+}
+
+// Recorded delegate bindings (a control's "delegates" block) are checked against the controller's
+// header on every load. No run loop exists in unit tests, so the check runs inline.
+namespace {
+    // A controller that compiles on its own (a stand-in newui with the same Delegate::add shape).
+    const char* kBindingHeader =
+        "namespace newui {\n"
+        "enum class SyncReturn { Handled, Ignored };\n"
+        "template<typename S, typename... A> struct Delegate {\n"
+        "    template<typename T> void add(T* i, SyncReturn (T::*m)(S&, A...)) {}\n"
+        "};\n"
+        "struct Control { Delegate<Control> onClick; };\n"
+        "struct Button : Control {};\n"
+        "class Component { protected: virtual bool internal_init() { return true; } };\n"
+        "class RootController : public Component {};\n"
+        "}\n"
+        "class SaveDialogController : public newui::RootController {\n"
+        "protected:\n"
+        "    bool internal_init() override {\n"
+        "        if (!newui::Component::internal_init()) { return false; }\n"
+        "        saveButton_->onClick.add(this, &SaveDialogController::onSaveButtonClick);\n"
+        "        return true;\n"
+        "    }\n"
+        "private:\n"
+        "    newui::SyncReturn onSaveButtonClick(newui::Control& sender) { return newui::SyncReturn::Handled; }\n"
+        "    newui::Button* saveButton_ = nullptr;\n"
+        "};\n";
+
+    const char* kBoundDocument = R"({
+        title: "T",
+        controller: { class: "SaveDialogController", header: "SaveDialogController.h" },
+        rootView: { type: "RootView", childViews: [
+            { type: "Button", name: "saveButton",
+              delegates: { onClick: ["this@SaveDialogController.onSaveButtonClick"] } },
+        ] },
+    })";
+}
+
+TEST_F(DesignerEditorFileFixture, LoadChecksTheRecordedBindingsAgainstTheControllersHeader)
+{
+    const std::string header = dir_ + "\\SaveDialogController.h";
+    { std::ofstream(header, std::ios::binary) << kBindingHeader; }
+    writeFile(kBoundDocument);
+
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    int fired = 0;
+    editor.onBindingsVerified.add([&fired](CodeToolsVsix::DesignerEditor&) { ++fired; return newui::SyncReturn::Handled; });
+
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+
+    ASSERT_EQ(editor.bindingChecks().size(), 1u);
+    const CodeToolsVsix::VerifiedBinding& check = editor.bindingChecks()[0];
+    EXPECT_EQ(check.viewName, "saveButton");
+    EXPECT_EQ(check.delegate, "onClick");
+    EXPECT_EQ(check.descriptor, "this@SaveDialogController.onSaveButtonClick");
+    EXPECT_EQ(check.check.status, cpptools::BindingStatus::Ok) << check.check.detail;
+    EXPECT_GE(fired, 1);
+    ::DeleteFileA(header.c_str());
+}
+
+TEST_F(DesignerEditorFileFixture, ADeletedHandlerIsFoundWhenTheBindingsAreRecheckedAgainstTheEditedHeader)
+{
+    const std::string header = dir_ + "\\SaveDialogController.h";
+    { std::ofstream(header, std::ios::binary) << kBindingHeader; }
+    writeFile(kBoundDocument);
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+    ASSERT_EQ(editor.bindingChecks().at(0).check.status, cpptools::BindingStatus::Ok);
+
+    // The handler is renamed in code.
+    std::string edited = kBindingHeader;
+    const std::size_t at = edited.find("onSaveButtonClick(newui::Control& sender)");
+    ASSERT_NE(at, std::string::npos);
+    edited.replace(at, std::string("onSaveButtonClick").size(), "onRenamedHandler");
+    { std::ofstream(header, std::ios::binary | std::ios::trunc) << edited; }
+
+    editor.verifyControllerBindings();
+    ASSERT_EQ(editor.bindingChecks().size(), 1u);
+    EXPECT_EQ(editor.bindingChecks()[0].check.status, cpptools::BindingStatus::MethodMissing)
+        << editor.bindingChecks()[0].check.detail;   // the descriptor still names the old method
+    ::DeleteFileA(header.c_str());
+}
+
+TEST_F(DesignerEditorFileFixture, AnErrorInTheControllersHeaderShowsInTheStatusBarWithoutTouchingTheBindings)
+{
+    const std::string header = dir_ + "\\SaveDialogController.h";
+    { std::ofstream(header, std::ios::binary) << "#include <bojangle>\n" << kBindingHeader; }
+    writeFile(kBoundDocument);
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+
+    ASSERT_FALSE(editor.controllerIssues().empty());
+    EXPECT_NE(editor.controllerIssues()[0].message.find("bojangle"), std::string::npos)
+        << editor.controllerIssues()[0].message;
+    EXPECT_EQ(editor.controllerIssues()[0].location.line, 1u);
+
+    newui::Label* label = editor.workspace()->issuesLabel();
+    ASSERT_NE(label, nullptr);
+    EXPECT_TRUE(label->isVisible());
+    EXPECT_EQ(label->text(), std::to_string(editor.controllerIssues().size()) +
+                                 (editor.controllerIssues().size() == 1 ? " problem" : " problems"));
+    ::DeleteFileA(header.c_str());
+}
+
+TEST_F(DesignerEditorFileFixture, TheProblemsItemSitsInsideTheStatusBarAtItsRightEndOnceItAppears)
+{
+    const std::string header = dir_ + "\\SaveDialogController.h";
+    { std::ofstream(header, std::ios::binary) << "#include <bojangle>\n" << kBindingHeader; }
+    writeFile(kBoundDocument);
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    view.setBounds(newui::Rect(0, 0, 1000, 700));
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+    ASSERT_FALSE(editor.controllerIssues().empty());
+
+    const newui::Rect bar = editor.workspace()->statusBar()->bounds();
+    const newui::Rect item = editor.workspace()->issuesLabel()->bounds();
+    EXPECT_GT(item.width(), 0.0f);
+    EXPECT_GT(item.height(), 0.0f);
+    EXPECT_LE(item.right(), bar.width()) << "item " << item.left() << ".." << item.right() << " bar " << bar.width();
+    EXPECT_GT(item.left(), bar.width() * 0.5f) << "should be at the right end, not the left";
+    ::DeleteFileA(header.c_str());
+}
+
+TEST_F(DesignerEditorFileFixture, OpeningAProblemHandsTheHeadersPathAndPositionToTheHost)
+{
+    const std::string header = dir_ + "\\SaveDialogController.h";
+    { std::ofstream(header, std::ios::binary) << "#include <bojangle>\n" << kBindingHeader; }
+    writeFile(kBoundDocument);
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+    ASSERT_FALSE(editor.controllerIssues().empty());
+
+    std::wstring openedPath;
+    std::size_t openedLine = 0;
+    std::size_t openedColumn = 0;
+    editor.setOpenLocationHandler([&](const std::wstring& p, std::size_t line, std::size_t column) {
+        openedPath = p;
+        openedLine = line;
+        openedColumn = column;
+        return true;
+    });
+    editor.openIssue(0);
+
+    EXPECT_EQ(std::filesystem::path(openedPath).filename().wstring(), L"SaveDialogController.h");
+    EXPECT_EQ(std::filesystem::path(openedPath).parent_path(), std::filesystem::path(path).parent_path());
+    EXPECT_EQ(openedLine, 1u);
+    EXPECT_EQ(openedColumn, 10u);   // the '<' of <bojangle>
+    ::DeleteFileA(header.c_str());
+}
+
+TEST_F(DesignerEditorFileFixture, TheHostGetsAUtf16ColumnWhenMultiByteCharactersComeBeforeTheProblem)
+{
+    const std::string header = dir_ + "\\SaveDialogController.h";
+    // The comment's e-acute is two UTF-8 bytes but one UTF-16 unit, so clang's byte column is one too big.
+    { std::ofstream(header, std::ios::binary) << "/*\xC3\xA9*/ #include <bojangle>\n" << kBindingHeader; }
+    writeFile(kBoundDocument);
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+    ASSERT_FALSE(editor.controllerIssues().empty());
+    const cpptools::Diagnostic& issue = editor.controllerIssues()[0];
+    ASSERT_EQ(issue.location.line, 1u);
+
+    std::size_t openedColumn = 0;
+    editor.setOpenLocationHandler([&](const std::wstring&, std::size_t, std::size_t column) {
+        openedColumn = column;
+        return true;
+    });
+    editor.openIssue(0);
+
+    EXPECT_EQ(openedColumn + 1, issue.location.column);
+    ::DeleteFileA(header.c_str());
+}
+
+TEST_F(DesignerEditorFileFixture, WithNoHostToOpenItOpeningAProblemSaysWhereItIs)
+{
+    const std::string header = dir_ + "\\SaveDialogController.h";
+    { std::ofstream(header, std::ios::binary) << "#include <bojangle>\n" << kBindingHeader; }
+    writeFile(kBoundDocument);
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+    ASSERT_FALSE(editor.controllerIssues().empty());
+
+    editor.openIssue(0);
+    EXPECT_NE(editor.delegateStatusMessage().find("SaveDialogController.h:1:10"), std::string::npos)
+        << editor.delegateStatusMessage();
+
+    editor.setOpenLocationHandler([](const std::wstring&, std::size_t, std::size_t) { return false; });
+    editor.openIssue(0);   // a host that can't open it falls back the same way
+    EXPECT_NE(editor.delegateStatusMessage().find("SaveDialogController.h:1:10"), std::string::npos);
+
+    editor.openIssue(99);  // out of range changes nothing
+    ::DeleteFileA(header.c_str());
+}
+
+TEST_F(DesignerEditorFileFixture, FixingTheHeaderClearsTheStatusBarItem)
+{
+    const std::string header = dir_ + "\\SaveDialogController.h";
+    { std::ofstream(header, std::ios::binary) << "#include <bojangle>\n" << kBindingHeader; }
+    writeFile(kBoundDocument);
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+    ASSERT_FALSE(editor.controllerIssues().empty());
+
+    { std::ofstream(header, std::ios::binary | std::ios::trunc) << kBindingHeader; }
+    editor.verifyControllerBindings();
+    EXPECT_TRUE(editor.controllerIssues().empty());
+    EXPECT_FALSE(editor.workspace()->issuesLabel()->isVisible());
+    ::DeleteFileA(header.c_str());
+}
+
+TEST_F(DesignerEditorFileFixture, AControllerWhoseHeaderIsMissingCannotBeVerified)
+{
+    writeFile(kBoundDocument);   // no SaveDialogController.h beside it
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+
+    ASSERT_EQ(editor.bindingChecks().size(), 1u);
+    EXPECT_EQ(editor.bindingChecks()[0].check.status, cpptools::BindingStatus::CannotVerify);
+    EXPECT_NE(editor.bindingChecks()[0].check.detail.find("SaveDialogController.h"), std::string::npos);
+}
+
+TEST_F(DesignerEditorFileFixture, WithoutAControllerThereIsNothingToCheck)
+{
+    writeFile(R"({ rootView: { type: "RootView", childViews: [
+        { type: "Button", name: "saveButton", delegates: { onClick: ["this@SaveDialogController.onSaveButtonClick"] } } ] } })");
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+    EXPECT_TRUE(editor.bindingChecks().empty());
+}
+
+TEST_F(DesignerEditorFileFixture, ARecordedBindingSurvivesLoadAndSave)
+{
+    writeFile(kBoundDocument);
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+    ASSERT_TRUE(editor.save(path.c_str(), path.size()));
+
+    // This is what used to be lost on every designer save: the binding, kept through load and save.
+    const std::string saved = readAll(path_);
+    EXPECT_NE(saved.find("this@SaveDialogController.onSaveButtonClick"), std::string::npos) << saved;
+    CodeToolsVsix::ControllerRef ref;
+    EXPECT_TRUE(controllerOnDisk(path_, ref));
+}
+
+namespace {
+    // Like kBindingHeader above but with nothing wired yet.
+    const char* kBindingHeaderNoWiring =
+        "namespace newui {\n"
+        "enum class SyncReturn { Handled, Ignored };\n"
+        "template<typename S, typename... A> struct Delegate {\n"
+        "    template<typename T> void add(T* i, SyncReturn (T::*m)(S&, A...)) {}\n"
+        "};\n"
+        "struct Control { Delegate<Control> onClick; };\n"
+        "struct Button : Control {};\n"
+        "class Component { protected: virtual bool internal_init() { return true; } };\n"
+        "class RootController : public Component {};\n"
+        "}\n"
+        "class SaveDialogController : public newui::RootController {\n"
+        "public:\n"
+        "    using RootController::RootController;\n"
+        "};\n";
+}
+
+// The whole "wire this event" loop through the editor: adopt/create the controller, wire, save, reload in
+// a fresh editor and have the recorded binding still verify against the (edited) header.
+TEST_F(DesignerEditorFileFixture, WiringAnEventThroughTheEditorSurvivesSaveAndReload)
+{
+    const std::string header = dir_ + "\\SaveDialogController.h";
+    { std::ofstream(header, std::ios::binary) << kBindingHeaderNoWiring; }
+    writeFile(R"({ title: "T", rootView: { type: "RootView", childViews: [ { type: "Button", name: "saveButton" } ] } })");
+
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+    ASSERT_EQ(editor.controllerRef(), nullptr);
+
+    // Step 0: the header is already there and defines the class, so it is adopted, not rewritten.
+    ASSERT_EQ(editor.createController("SaveDialogController", "SaveDialogController.h"),
+              CodeToolsVsix::CreateControllerStatus::Adopted);
+    ASSERT_NE(editor.controllerRef(), nullptr);
+
+    newui::Button* button = nullptr;
+    for (newui::SubView* child : editor.workspace()->rootViewProxy()->childViews()) {
+        button = dynamic_cast<newui::Button*>(child);
+    }
+    ASSERT_NE(button, nullptr);
+
+    CodeToolsVsix::WireResult wired;
+    bool called = false;
+    editor.wireDelegate(*button, "onClick", "", [&](CodeToolsVsix::WireResult r) { wired = std::move(r); called = true; });
+    ASSERT_TRUE(called);
+    ASSERT_EQ(wired.status, CodeToolsVsix::WireStatus::Ok);
+    EXPECT_EQ(wired.descriptor, "this@SaveDialogController.onSaveButtonClick");
+    EXPECT_TRUE(editor.document().isModified());
+    ASSERT_EQ(editor.bindingChecks().size(), 1u);
+    EXPECT_EQ(editor.bindingChecks()[0].check.status, cpptools::BindingStatus::Ok) << editor.bindingChecks()[0].check.detail;
+
+    ASSERT_TRUE(editor.save(path.c_str(), path.size()));
+
+    // A fresh editor reads the mapping and the controller reference back, and it still verifies.
+    newui::RootView view2(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot2");
+    CodeToolsVsix::DesignerEditor reopened(&view2);
+    ASSERT_TRUE(reopened.load(path.c_str(), path.size()));
+    ASSERT_NE(reopened.controllerRef(), nullptr);
+    EXPECT_EQ(reopened.controllerRef()->className, "SaveDialogController");
+    ASSERT_EQ(reopened.bindingChecks().size(), 1u);
+    EXPECT_EQ(reopened.bindingChecks()[0].descriptor, "this@SaveDialogController.onSaveButtonClick");
+    EXPECT_EQ(reopened.bindingChecks()[0].check.status, cpptools::BindingStatus::Ok) << reopened.bindingChecks()[0].check.detail;
+    ::DeleteFileA(header.c_str());
+}
+
+TEST_F(DesignerEditorFileFixture, WiringNeedsASavedDocumentAndAControllerFirst)
+{
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    auto* button = new newui::Button();
+    button->setName("saveButton");
+    editor.workspace()->rootViewProxy()->addChild(button);
+
+    // A blank, never-saved document has nowhere to put a controller.
+    EXPECT_EQ(editor.createController("C", "C.h"), CodeToolsVsix::CreateControllerStatus::NoDocument);
+    CodeToolsVsix::WireResult result;
+    editor.wireDelegate(*button, "onClick", "", [&](CodeToolsVsix::WireResult r) { result = std::move(r); });
+    EXPECT_EQ(result.status, CodeToolsVsix::WireStatus::NoDocument);
+
+    // A saved document without a controller must have one created first.
+    writeFile(R"({ rootView: { type: "RootView", childViews: [ { type: "Button", name: "saveButton" } ] } })");
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+    newui::Button* loaded = nullptr;
+    for (newui::SubView* child : editor.workspace()->rootViewProxy()->childViews()) {
+        loaded = dynamic_cast<newui::Button*>(child);
+    }
+    ASSERT_NE(loaded, nullptr);
+    editor.wireDelegate(*loaded, "onClick", "", [&](CodeToolsVsix::WireResult r) { result = std::move(r); });
+    EXPECT_EQ(result.status, CodeToolsVsix::WireStatus::NoController);
+}
+
+TEST_F(DesignerEditorFileFixture, CreatingAControllerWritesTheHeaderAndRecordsItAsTheDocumentsController)
+{
+    writeFile(R"({ rootView: { type: "RootView" } })");
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+    ASSERT_FALSE(editor.document().isModified());
+
+    ASSERT_EQ(editor.createController("DialogController", "DialogController.h"), CodeToolsVsix::CreateControllerStatus::Created);
+    const std::string header = dir_ + "\\DialogController.h";
+    EXPECT_NE(readAll(header).find("class DialogController : public newui::RootController"), std::string::npos);
+    ASSERT_NE(editor.controllerRef(), nullptr);
+    EXPECT_EQ(editor.controllerRef()->header, "DialogController.h");
+    EXPECT_TRUE(editor.document().isModified()) << "the reference still has to be saved";
+    ::DeleteFileA(header.c_str());
+}
+
+// What double-clicking a Delegates row does (the action itself; the input handling is PropertiesGrid's).
+namespace {
+    newui::Button* firstButton(CodeToolsVsix::DesignerEditor& editor)
+    {
+        newui::Button* found = nullptr;
+        for (newui::SubView* child : editor.workspace()->rootViewProxy()->childViews()) {
+            if (auto* button = dynamic_cast<newui::Button*>(child)) {
+                found = button;
+            }
+        }
+        return found;
+    }
+
+    std::string delegateRowTextFor(CodeToolsVsix::DesignerEditor& editor, newui::Button& button, const char* delegateName)
+    {
+        editor.workspace()->propertiesPane()->setSelection(&button);
+        auto& model = editor.workspace()->propertiesPane()->model();
+        const std::size_t rootChildren = model.childCount(std::vector<std::size_t>{});
+        for (std::size_t i = 0; i < rootChildren; ++i) {
+            if (model.nodeAt({i}).kind != CodeToolsVsix::PropertiesModel::Kind::DelegatesHeader) {
+                continue;
+            }
+            for (std::size_t j = 0; j < model.childCount({i}); ++j) {
+                CodeToolsVsix::PropertiesModel::Node node = model.nodeAt({i, j});
+                if (node.delegate != nullptr && node.delegate->name() == delegateName) {
+                    return model.delegateRowText(node);
+                }
+            }
+        }
+        return "<no such row>";
+    }
+}
+
+TEST_F(DesignerEditorFileFixture, ActivatingAnUnwiredEventCreatesTheControllerAndWiresItAndTheRowShowsTheHandler)
+{
+    writeFile(R"({ title: "T", rootView: { type: "RootView", childViews: [ { type: "Button", name: "saveButton" } ] } })");
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+    newui::Button* button = firstButton(editor);
+    ASSERT_NE(button, nullptr);
+    EXPECT_EQ(delegateRowTextFor(editor, *button, "onClick"), "(double-click to add a handler)");
+
+    editor.activateDelegate(*button, "onClick", {});
+
+    // The controller was created beside the document, named after it, and recorded.
+    ASSERT_NE(editor.controllerRef(), nullptr);
+    EXPECT_EQ(editor.controllerRef()->className, "DesignerEditorProbeController");
+    const std::string header = (std::filesystem::path(path_).parent_path() / "DesignerEditorProbeController.h").string();
+    const std::string text = readAll(header);
+    EXPECT_NE(text.find("onSaveButtonClick"), std::string::npos) << text;
+    EXPECT_NE(text.find("saveButton_->onClick.add(this, &DesignerEditorProbeController::onSaveButtonClick);"), std::string::npos);
+
+    EXPECT_EQ(editor.delegateStatusMessage(), "Wired onClick to DesignerEditorProbeController::onSaveButtonClick");
+    EXPECT_TRUE(editor.document().isModified());
+    EXPECT_NE(delegateRowTextFor(editor, *button, "onClick").find("onSaveButtonClick"), std::string::npos);
+    ::DeleteFileA(header.c_str());
+}
+
+TEST_F(DesignerEditorFileFixture, ActivatingAnEventThatIsAlreadyWiredJustSaysSoAndCreatesNothing)
+{
+    writeFile(R"({ rootView: { type: "RootView", childViews: [ { type: "Button", name: "saveButton" } ] } })");
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+
+    editor.activateDelegate(*firstButton(editor), "onClick", {"this@SomeController.onSaveButtonClick"});
+
+    EXPECT_EQ(editor.delegateStatusMessage(), "onClick is already wired to onSaveButtonClick");
+    EXPECT_EQ(editor.controllerRef(), nullptr);
+    EXPECT_FALSE(std::filesystem::exists(std::filesystem::path(path_).parent_path() / "DesignerEditorProbeController.h"));
+}
+
+TEST_F(DesignerEditorFileFixture, WiringWithAChosenNameUsesThatNameInTheControllersCode)
+{
+    writeFile(R"({ title: "T", rootView: { type: "RootView", childViews: [ { type: "Button", name: "saveButton" } ] } })");
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+
+    editor.wireDelegateAs(*firstButton(editor), "onClick", "handleSave");
+
+    const std::string header = (std::filesystem::path(path_).parent_path() / "DesignerEditorProbeController.h").string();
+    const std::string text = readAll(header);
+    EXPECT_NE(text.find("&DesignerEditorProbeController::handleSave);"), std::string::npos) << text;
+    EXPECT_EQ(text.find("onSaveButtonClick"), std::string::npos);
+    EXPECT_EQ(editor.delegateStatusMessage(), "Wired onClick to DesignerEditorProbeController::handleSave");
+    ::DeleteFileA(header.c_str());
+}
+
+TEST_F(DesignerEditorFileFixture, WiringAgainWithAnotherNameAddsASecondListener)
+{
+    writeFile(R"({ title: "T", rootView: { type: "RootView", childViews: [ { type: "Button", name: "saveButton" } ] } })");
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+    newui::Button* button = firstButton(editor);
+
+    editor.activateDelegate(*button, "onClick", {});
+    editor.wireDelegateAs(*button, "onClick", "alsoOnSave");
+
+    const std::string header = (std::filesystem::path(path_).parent_path() / "DesignerEditorProbeController.h").string();
+    const std::string text = readAll(header);
+    EXPECT_NE(text.find("&DesignerEditorProbeController::onSaveButtonClick);"), std::string::npos) << text;
+    EXPECT_NE(text.find("&DesignerEditorProbeController::alsoOnSave);"), std::string::npos) << text;
+    const std::string row = delegateRowTextFor(editor, *button, "onClick");
+    EXPECT_NE(row.find("onSaveButtonClick"), std::string::npos) << row;
+    EXPECT_NE(row.find("alsoOnSave"), std::string::npos) << row;
+    ::DeleteFileA(header.c_str());
+}
+
+TEST_F(DesignerEditorFileFixture, AnExistingHandlerCanBeReusedUnwiredAndJumpedTo)
+{
+    writeFile(R"({ title: "T", rootView: { type: "RootView", childViews: [ { type: "Button", name: "saveButton" }, { type: "Button", name: "otherButton" } ] } })");
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+    newui::Button* save = nullptr;
+    newui::Button* other = nullptr;
+    for (newui::SubView* child : editor.workspace()->rootViewProxy()->childViews()) {
+        if (child->name() == "saveButton") {
+            save = dynamic_cast<newui::Button*>(child);
+        } else if (child->name() == "otherButton") {
+            other = dynamic_cast<newui::Button*>(child);
+        }
+    }
+    ASSERT_NE(save, nullptr);
+    ASSERT_NE(other, nullptr);
+    const std::string header = (std::filesystem::path(path_).parent_path() / "DesignerEditorProbeController.h").string();
+
+    editor.activateDelegate(*save, "onClick", {});
+
+    // Reuse: the first control's handler is on offer to the second, and wiring it adds only a call.
+    const std::vector<std::string> offered = editor.reusableHandlers(*other, "onClick");
+    EXPECT_NE(std::find(offered.begin(), offered.end(), "onSaveButtonClick"), offered.end());
+    EXPECT_EQ(std::find(offered.begin(), offered.end(), "internal_init"), offered.end());
+    EXPECT_TRUE(editor.reusableHandlers(*save, "onClick").empty() ||
+                std::find(editor.reusableHandlers(*save, "onClick").begin(), editor.reusableHandlers(*save, "onClick").end(),
+                          "onSaveButtonClick") == editor.reusableHandlers(*save, "onClick").end())
+        << "already wired to this event: not offered again";
+    editor.wireDelegateAs(*other, "onClick", "onSaveButtonClick", /*reuseExisting=*/true);
+    std::string text = readAll(header);
+    EXPECT_NE(text.find("otherButton_->onClick.add(this, &DesignerEditorProbeController::onSaveButtonClick);"), std::string::npos) << text;
+    EXPECT_EQ(editor.delegateStatusMessage(), "Wired onClick to DesignerEditorProbeController::onSaveButtonClick");
+
+    // Jump: the host is asked to open the header at the handler's line.
+    std::wstring openedPath;
+    std::size_t openedLine = 0;
+    editor.setOpenLocationHandler([&](const std::wstring& p, std::size_t line, std::size_t) {
+        openedPath = p;
+        openedLine = line;
+        return true;
+    });
+    editor.openHandlerSource("this@DesignerEditorProbeController.onSaveButtonClick");
+    EXPECT_NE(openedPath.find(L"DesignerEditorProbeController.h"), std::wstring::npos);
+    EXPECT_GT(openedLine, 1u);
+
+    // Unwire: the second control's call and record go, the handler and the first control's wiring stay.
+    editor.unwireDelegate(*other, "onClick", "this@DesignerEditorProbeController.onSaveButtonClick");
+    text = readAll(header);
+    EXPECT_EQ(text.find("otherButton_->onClick.add("), std::string::npos) << text;
+    EXPECT_NE(text.find("saveButton_->onClick.add(this, &DesignerEditorProbeController::onSaveButtonClick);"), std::string::npos) << text;
+    EXPECT_NE(text.find("newui::SyncReturn onSaveButtonClick("), std::string::npos) << text;
+    EXPECT_NE(editor.delegateStatusMessage().find("Unwired"), std::string::npos) << editor.delegateStatusMessage();
+    EXPECT_EQ(delegateRowTextFor(editor, *other, "onClick").find("onSaveButtonClick"), std::string::npos);
+    ::DeleteFileA(header.c_str());
+}
+
+TEST_F(DesignerEditorFileFixture, AHandlerNameThatIsNotAnIdentifierIsRefusedAndCreatesNothing)
+{
+    writeFile(R"({ title: "T", rootView: { type: "RootView", childViews: [ { type: "Button", name: "saveButton" } ] } })");
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+
+    editor.wireDelegateAs(*firstButton(editor), "onClick", "not a name");
+
+    EXPECT_NE(editor.delegateStatusMessage().find("isn't a valid C++ name"), std::string::npos);
+    EXPECT_EQ(editor.controllerRef(), nullptr);
+}
+
+TEST(DesignerEditorDelegateNaming, TheDefaultHandlerNameIsOnControlEvent)
+{
+    newui::Button button;
+    button.setName("saveButton");
+    EXPECT_EQ(CodeToolsVsix::DesignerEditor::defaultHandlerNameFor(button, "onClick"), "onSaveButtonClick");
+}
+
+TEST_F(DesignerEditorFileFixture, ActivatingInAnUnsavedDocumentAsksForASaveFirstAndCreatesNothing)
+{
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    auto* button = new newui::Button();
+    button->setName("saveButton");
+    editor.workspace()->rootViewProxy()->addChild(button);
+
+    EXPECT_EQ(delegateRowTextFor(editor, *button, "onClick"), "(no listeners)") << "no hint: nowhere to put a controller";
+    editor.activateDelegate(*button, "onClick", {});
+
+    EXPECT_NE(editor.delegateStatusMessage().find("Save the document first"), std::string::npos);
+    EXPECT_EQ(editor.controllerRef(), nullptr);
+}
+
+TEST_F(DesignerEditorFileFixture, ActivatingWontOverwriteAFileThatIsNotTheController)
+{
+    writeFile(R"({ rootView: { type: "RootView", childViews: [ { type: "Button", name: "saveButton" } ] } })");
+    const std::string header = (std::filesystem::path(path_).parent_path() / "DesignerEditorProbeController.h").string();
+    { std::ofstream(header, std::ios::binary) << "// somebody's own file\nclass Unrelated {};\n"; }
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+
+    editor.activateDelegate(*firstButton(editor), "onClick", {});
+
+    EXPECT_NE(editor.delegateStatusMessage().find("already exists but doesn't define"), std::string::npos)
+        << editor.delegateStatusMessage();
+    EXPECT_EQ(editor.controllerRef(), nullptr);
+    EXPECT_EQ(readAll(header), "// somebody's own file\nclass Unrelated {};\n");
+    ::DeleteFileA(header.c_str());
+}
+
+// Asking which controller to create (the New Controller dialog in a real host; here a stand-in prompt).
+TEST_F(DesignerEditorFileFixture, ThePromptIsGivenTheDocumentAndASuggestionAndItsAnswerIsWhatGetsCreated)
+{
+    writeFile(R"({ rootView: { type: "RootView", childViews: [ { type: "Button", name: "saveButton" } ] } })");
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+
+    std::filesystem::path seenDocument;
+    std::string seenClass, seenHeader;
+    editor.setNewControllerPrompt([&](const std::filesystem::path& document, const std::string& className,
+                                      const std::string& header) -> std::optional<CodeToolsVsix::ControllerRef> {
+        seenDocument = document;
+        seenClass = className;
+        seenHeader = header;
+        return CodeToolsVsix::ControllerRef{"MyOwnController", "MyOwnController.hpp"};
+    });
+
+    editor.activateDelegate(*firstButton(editor), "onClick", {});
+
+    EXPECT_EQ(seenDocument, std::filesystem::path(path_));
+    EXPECT_EQ(seenClass, "DesignerEditorProbeController");
+    EXPECT_EQ(seenHeader, "DesignerEditorProbeController.h");
+    ASSERT_NE(editor.controllerRef(), nullptr);
+    EXPECT_EQ(editor.controllerRef()->className, "MyOwnController");
+    EXPECT_EQ(editor.controllerRef()->header, "MyOwnController.hpp");
+    const std::filesystem::path header = std::filesystem::path(path_).parent_path() / "MyOwnController.hpp";
+    EXPECT_TRUE(std::filesystem::exists(header));
+    EXPECT_FALSE(std::filesystem::exists(std::filesystem::path(path_).parent_path() / "DesignerEditorProbeController.h"))
+        << "the suggestion was not used";
+    EXPECT_EQ(editor.delegateStatusMessage(), "Wired onClick to MyOwnController::onSaveButtonClick");
+    ::DeleteFileA(header.string().c_str());
+}
+
+TEST_F(DesignerEditorFileFixture, CancellingThePromptCreatesNothingAndWiresNothing)
+{
+    writeFile(R"({ rootView: { type: "RootView", childViews: [ { type: "Button", name: "saveButton" } ] } })");
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+    editor.setNewControllerPrompt([](const std::filesystem::path&, const std::string&, const std::string&)
+                                      -> std::optional<CodeToolsVsix::ControllerRef> { return std::nullopt; });
+
+    editor.activateDelegate(*firstButton(editor), "onClick", {});
+
+    EXPECT_EQ(editor.delegateStatusMessage(), "Cancelled - no controller created");
+    EXPECT_EQ(editor.controllerRef(), nullptr);
+    EXPECT_FALSE(std::filesystem::exists(std::filesystem::path(path_).parent_path() / "DesignerEditorProbeController.h"));
+    EXPECT_FALSE(editor.document().isModified());
+}
+
+TEST_F(DesignerEditorFileFixture, ThePromptIsNotAskedWhenTheDocumentAlreadyHasAController)
+{
+    const std::string header = (std::filesystem::path(path_).parent_path() / "Existing.h").string();
+    { std::ofstream(header, std::ios::binary) << kBindingHeaderNoWiring; }
+    writeFile(R"({ controller: { class: "SaveDialogController", header: "Existing.h" },
+        rootView: { type: "RootView", childViews: [ { type: "Button", name: "saveButton" } ] } })");
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&view);
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+    int asked = 0;
+    editor.setNewControllerPrompt([&](const std::filesystem::path&, const std::string&, const std::string&)
+                                      -> std::optional<CodeToolsVsix::ControllerRef> { ++asked; return std::nullopt; });
+
+    editor.activateDelegate(*firstButton(editor), "onClick", {});
+
+    EXPECT_EQ(asked, 0);
+    EXPECT_EQ(editor.delegateStatusMessage(), "Wired onClick to SaveDialogController::onSaveButtonClick");
+    ::DeleteFileA(header.c_str());
+}
+
 // Toolbar (top of Workspace) - real newui::Toolbar/ToolbarButton/
 // SegmentedControl, not the plain SubView it used to be. No file needed -
 // same bare-RootView construction as ConstructionSetsDesignTimeOnly... above.
@@ -1274,7 +2394,7 @@ TEST(DesignerEditorToolbar, TopBarHasFiveButtonsAndAModeControl)
     EXPECT_NE(editor.workspace()->modeControl(), nullptr);
 }
 
-TEST(DesignerEditorToolbar, ModeControlHasDesignSourceDataFlowWithOnlyDesignEnabled)
+TEST(DesignerEditorToolbar, ModeControlHasDesignSourceDataFlowWithDesignAndSourceEnabled)
 {
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
     CodeToolsVsix::DesignerEditor editor(&view);
@@ -1285,7 +2405,7 @@ TEST(DesignerEditorToolbar, ModeControlHasDesignSourceDataFlowWithOnlyDesignEnab
     EXPECT_EQ(mode->segments()[1], "Source");
     EXPECT_EQ(mode->segments()[2], "Data Flow");
     EXPECT_TRUE(mode->isSegmentEnabled(CodeToolsVsix::Workspace::kDesignModeSegment));
-    EXPECT_FALSE(mode->isSegmentEnabled(CodeToolsVsix::Workspace::kSourceModeSegment));
+    EXPECT_TRUE(mode->isSegmentEnabled(CodeToolsVsix::Workspace::kSourceModeSegment));
     EXPECT_FALSE(mode->isSegmentEnabled(CodeToolsVsix::Workspace::kDataFlowModeSegment));
     EXPECT_EQ(mode->selectedIndex(), CodeToolsVsix::Workspace::kDesignModeSegment);
 }
@@ -1717,7 +2837,7 @@ TEST(DesignerEditorToolboxDrop, DroppingOntoAContainerNestsItThereAtTheDropPoint
     EXPECT_TRUE(created->isVisible());
     EXPECT_FLOAT_EQ(created->bounds().left(), 40.0f);   // container-local, top-left at the drop point
     EXPECT_FLOAT_EQ(created->bounds().top(), 25.0f);
-    EXPECT_FLOAT_EQ(created->bounds().width(), CodeToolsVsix::Workspace::kNewControlDefaultWidth);
+    EXPECT_FLOAT_EQ(created->bounds().width(), CodeToolsVsix::Workspace::newControlDefaultWidth());
     EXPECT_FLOAT_EQ(created->bounds().height(), CodeToolsVsix::Workspace::kNewControlDefaultHeight);
     EXPECT_TRUE(editor.isDirty());
     EXPECT_EQ(editor.viewDesignerModel().childCount({0, 0}), 1u);  // Outline refreshed
@@ -1876,7 +2996,7 @@ TEST(DesignerEditorToolboxHover, OverAFreePositionContainerHighlightsItAndShowsA
     newui::Rect boxRoot = CodeToolsVsix::SelectionOverlay::boundsInRootView(f.anchorBox);
     EXPECT_FLOAT_EQ(ghost->left(), boxRoot.left() + 40.0f);
     EXPECT_FLOAT_EQ(ghost->top(), boxRoot.top() + 25.0f);
-    EXPECT_FLOAT_EQ(ghost->size().width, CodeToolsVsix::Workspace::kNewControlDefaultWidth);
+    EXPECT_FLOAT_EQ(ghost->size().width, CodeToolsVsix::Workspace::newControlDefaultWidth());
 
     // Hovering creates nothing and pushes no undo step.
     EXPECT_EQ(f.anchorBox->childViews().size(), 0u);
@@ -2055,6 +3175,7 @@ TEST(DesignerEditorToolboxHover, TheGhostOutlineIsActuallyPaintedByTheOverlayWit
 TEST(DesignerEditorComponentEditor, ATabControlsAddTabVerbIsUndoableRefreshesTheOutlineAndMarksDirty)
 {
     CodeToolsVsix::ComponentEditorRegistry::instance().registerBuiltinEditors();
+    CodeToolsVsix::PropertyEditorRegistry::instance().registerBuiltinEditors();
 
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
     CodeToolsVsix::DesignerEditor editor(&root);
@@ -2082,6 +3203,7 @@ TEST(DesignerEditorComponentEditor, ATabControlsAddTabVerbIsUndoableRefreshesThe
 TEST(DesignerEditorComponentEditor, AClassWithNoRegisteredEditorYieldsNone)
 {
     CodeToolsVsix::ComponentEditorRegistry::instance().registerBuiltinEditors();
+    CodeToolsVsix::PropertyEditorRegistry::instance().registerBuiltinEditors();
 
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
     CodeToolsVsix::DesignerEditor editor(&root);
@@ -2094,6 +3216,7 @@ TEST(DesignerEditorComponentEditor, AClassWithNoRegisteredEditorYieldsNone)
 TEST(DesignerEditorComponentEditor, InternalAndReadOnlyViewsGetNoComponentEditor)
 {
     CodeToolsVsix::ComponentEditorRegistry::instance().registerBuiltinEditors();
+    CodeToolsVsix::PropertyEditorRegistry::instance().registerBuiltinEditors();
 
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
     CodeToolsVsix::DesignerEditor editor(&root);
@@ -2113,6 +3236,7 @@ TEST(DesignerEditorComponentEditor, InternalAndReadOnlyViewsGetNoComponentEditor
 TEST_F(DesignerEditorFileFixture, TabsAddedInTheDesignerSurviveSaveAndReopen)
 {
     CodeToolsVsix::ComponentEditorRegistry::instance().registerBuiltinEditors();
+    CodeToolsVsix::PropertyEditorRegistry::instance().registerBuiltinEditors();
     std::wstring path = filePath();
     {
         newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
@@ -2353,4 +3477,1500 @@ TEST(DesignerEditorKeyboardOwnership, TheCanvasOwnsTheKeyboardOnlyWhileNothingIs
 
     root.setFocusedSubView(nullptr);                     // what a canvas click resolves to
     EXPECT_TRUE(editor.canvasOwnsKeyboard());
+}
+
+// Ctrl+Z / Shift+Ctrl+Z, the toolbar buttons and the host's Edit commands all go through undo()/redo().
+TEST(DesignerEditorUndoRedo, UndoAndRedoStepThroughTheStackAndKeepTheToolbarButtonsInStep)
+{
+    HoverFixture f;
+    auto* button = new newui::Button();
+    button->setBounds(newui::Rect(20, 30, 80, 24));
+    f.anchorBox->addChild(button);
+    f.editor.viewDesignerModel().refresh();
+    f.editor.viewDesignerController().selectExclusive(button);
+
+    EXPECT_FALSE(f.editor.undo());                                  // nothing yet
+    EXPECT_FALSE(f.editor.redo());
+
+    ASSERT_TRUE(f.editor.duplicateSelection());
+    ASSERT_EQ(f.anchorBox->childViews().size(), 2u);
+    EXPECT_TRUE(f.editor.workspace()->undoButton()->isEnabled());
+    EXPECT_FALSE(f.editor.workspace()->redoButton()->isEnabled());
+
+    EXPECT_TRUE(f.editor.undo());
+    EXPECT_EQ(f.anchorBox->childViews().size(), 1u);
+    EXPECT_FALSE(f.editor.workspace()->undoButton()->isEnabled());
+    EXPECT_TRUE(f.editor.workspace()->redoButton()->isEnabled());
+
+    EXPECT_TRUE(f.editor.redo());
+    EXPECT_EQ(f.anchorBox->childViews().size(), 2u);
+    EXPECT_FALSE(f.editor.redo());                                  // nothing further to redo
+}
+
+// ---------------------------------------------------------------------------
+// Grid row / column verbs.
+// ---------------------------------------------------------------------------
+
+TEST(DesignerEditorGridVerbs, AddAndRemoveRowsAndColumnsAreUndoableAndOnlyOfferWhatApplies)
+{
+    HoverFixture f;
+    auto* panel = new newui::SubView();
+    panel->setVisible(true);
+    panel->setBounds(newui::Rect(10, 250, 200, 100));
+    panel->setLayout(std::make_unique<newui::GridLayout>());
+    f.surface->addChild(panel);
+    f.editor.viewDesignerModel().refresh();
+    auto* grid = dynamic_cast<newui::GridLayout*>(panel->layout());
+
+    auto editors = f.editor.createComponentEditorsFor(panel);
+    ASSERT_EQ(editors.size(), 1u);
+    ASSERT_EQ(editors[0]->verbCount(), 2u);            // nothing to remove yet
+    EXPECT_EQ(editors[0]->verb(0), "Add Row");
+    EXPECT_EQ(editors[0]->verb(1), "Add Column");
+
+    editors[0]->executeVerb(0);
+    editors[0]->executeVerb(0);
+    editors[0]->executeVerb(1);
+    EXPECT_EQ(grid->rows().size(), 2u);
+    EXPECT_EQ(grid->columns().size(), 1u);
+    EXPECT_EQ(grid->rows()[0].kind, newui::GridTrackKind::Star);
+    EXPECT_EQ(f.editor.undoStack().undoDescription(), "Add Column");
+    EXPECT_TRUE(f.editor.isDirty());
+
+    ASSERT_EQ(editors[0]->verbCount(), 4u);            // remove appears once there is something to remove
+    EXPECT_EQ(editors[0]->verb(2), "Remove Last Row");
+    EXPECT_EQ(editors[0]->verb(3), "Remove Last Column");
+    editors[0]->executeVerb(2);
+    EXPECT_EQ(grid->rows().size(), 1u);
+    EXPECT_EQ(f.editor.undoStack().undoDescription(), "Remove Row");
+
+    f.editor.undoStack().undo();                        // the removal
+    EXPECT_EQ(grid->rows().size(), 2u);
+    f.editor.undoStack().undo();                        // the column
+    EXPECT_EQ(grid->columns().size(), 0u);
+    f.editor.undoStack().redo();
+    EXPECT_EQ(grid->columns().size(), 1u);
+}
+
+TEST(DesignerEditorGridVerbs, ViewsWithoutAGridLayoutGetNoGridVerbsAndAGridWithAClassEditorGetsBoth)
+{
+    CodeToolsVsix::ComponentEditorRegistry::instance().registerBuiltinEditors();
+    CodeToolsVsix::PropertyEditorRegistry::instance().registerBuiltinEditors();
+    HoverFixture f;
+    EXPECT_TRUE(f.editor.createComponentEditorsFor(f.anchorBox).empty());   // Anchor layout, no class editor
+
+    auto* tabs = new newui::TabControl();
+    tabs->setBounds(newui::Rect(10, 10, 100, 60));
+    f.surface->addChild(tabs);
+    auto editors = f.editor.createComponentEditorsFor(tabs);
+    ASSERT_EQ(editors.size(), 1u);                       // TabControl's own; its layout is Flex, not Grid
+    EXPECT_NE(dynamic_cast<CodeToolsVsix::TabControlEditor*>(editors[0].get()), nullptr);
+}
+
+TEST(DesignerEditor, EditComponentOpensTheDefaultPropertyInThePropertiesGrid)
+{
+    CodeToolsVsix::ComponentEditorRegistry::instance().registerBuiltinEditors();
+    CodeToolsVsix::PropertyEditorRegistry::instance().registerBuiltinEditors();
+    newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&root);
+    ASSERT_NE(editor.workspace(), nullptr);
+    root.setBounds(newui::Rect(0, 0, 1400, 700));
+
+    auto* button = new newui::Button();
+    button->setText("OK");
+    button->setVisible(true);
+    button->setBounds(newui::Rect(10, 10, 80, 24));
+    editor.workspace()->rootViewProxy()->addChild(button);
+    editor.viewDesignerController().selectExclusive(button);
+
+    // No RunLoop in tests, so the grid edit runs inline.
+    editor.editComponent(button);
+
+    CodeToolsVsix::PropertiesGrid* grid = editor.workspace()->propertiesPane();
+    std::optional<std::vector<std::size_t>> path = grid->treeView()->selectedPath();
+    ASSERT_TRUE(path.has_value());
+    ASSERT_EQ(path->size(), 1u);
+    const newui::reflection::Property* property = grid->model().nodeAt(*path).property;
+    ASSERT_NE(property, nullptr);
+    EXPECT_EQ(property->name(), "text");
+    ASSERT_EQ(grid->treeView()->childViews().size(), 1u);
+    auto* field = dynamic_cast<newui::TextField*>(grid->treeView()->childViews()[0]);
+    ASSERT_NE(field, nullptr);
+    EXPECT_EQ(root.focusedSubView(), field);
+    ASSERT_EQ(field->selection().ranges().size(), 1u);
+    EXPECT_EQ(field->selection().ranges()[0].start(), 0u);
+    EXPECT_EQ(field->selection().ranges()[0].length(), 2u);
+}
+
+TEST(DesignerEditor, EditComponentOnATabSwitchesToItAndOpensItsPageTitle)
+{
+    CodeToolsVsix::ComponentEditorRegistry::instance().registerBuiltinEditors();
+    CodeToolsVsix::PropertyEditorRegistry::instance().registerBuiltinEditors();
+    newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&root);
+    ASSERT_NE(editor.workspace(), nullptr);
+    root.setBounds(newui::Rect(0, 0, 1400, 700));
+
+    auto* tabs = new newui::TabControl();
+    tabs->setVisible(true);
+    tabs->setBounds(newui::Rect(10, 10, 300, 200));
+    editor.workspace()->rootViewProxy()->addChild(tabs);
+    for (int i = 0; i < 2; ++i) {
+        auto* page = new newui::TabPage();
+        page->setVisible(true);
+        tabs->addTab("Tab " + std::to_string(i + 1), page);
+    }
+    tabs->selectTab(0);
+    editor.viewDesignerController().selectExclusive(tabs);
+
+    newui::Rect secondTab = CodeToolsVsix::SelectionOverlay::boundsInRootView(tabs->tabButton(1));
+    ASSERT_GT(secondTab.size().width, 0.0f);
+    editor.editComponent(tabs, newui::Point(secondTab.left() + 2.0f, secondTab.top() + 2.0f));
+
+    EXPECT_EQ(tabs->selectedIndex(), 1u);
+    EXPECT_EQ(editor.viewDesignerController().primary(), tabs->page(1));
+    CodeToolsVsix::PropertiesGrid* grid = editor.workspace()->propertiesPane();
+    std::optional<std::vector<std::size_t>> path = grid->treeView()->selectedPath();
+    ASSERT_TRUE(path.has_value());
+    const newui::reflection::Property* property = grid->model().nodeAt(*path).property;
+    ASSERT_NE(property, nullptr);
+    EXPECT_EQ(property->name(), "title");
+}
+
+TEST(DesignerEditor, EditComponentOnATabControlWithNoTabsDoesNothing)
+{
+    CodeToolsVsix::ComponentEditorRegistry::instance().registerBuiltinEditors();
+    CodeToolsVsix::PropertyEditorRegistry::instance().registerBuiltinEditors();
+    newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&root);
+    root.setBounds(newui::Rect(0, 0, 1400, 700));
+
+    auto* tabs = new newui::TabControl();
+    tabs->setVisible(true);
+    tabs->setBounds(newui::Rect(10, 10, 300, 200));
+    editor.workspace()->rootViewProxy()->addChild(tabs);
+    editor.viewDesignerController().selectExclusive(tabs);
+
+    editor.editComponent(tabs, newui::Point(20, 20));
+
+    EXPECT_EQ(editor.viewDesignerController().primary(), tabs);
+    EXPECT_FALSE(editor.workspace()->propertiesPane()->treeView()->selectedPath().has_value());
+}
+
+namespace
+{
+    // A designer with a MenuBar on its surface: File (Open, Recent > a.txt, -, Exit) and Edit.
+    struct MenuDesignerFixture
+    {
+        MenuDesignerFixture() : root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot"), editor(&root)
+        {
+            CodeToolsVsix::PropertyEditorRegistry::instance().registerBuiltinEditors();
+            root.setBounds(newui::Rect(0, 0, 1400, 700));
+            bar = new newui::MenuBar();
+            bar->setBounds(newui::Rect(10, 10, 400, 28));
+            file = new newui::MenuItem("&File");
+            open = file->addChild(std::make_unique<newui::MenuItem>("Open"));
+            recent = file->addChild(std::make_unique<newui::MenuItem>("Recent"));
+            recent->addChild(std::make_unique<newui::MenuItem>("a.txt"));
+            file->addChild(newui::MenuItem::Separator());
+            file->addChild(std::make_unique<newui::MenuItem>("Exit"));
+            bar->addMenu(file);
+            edit = new newui::MenuItem("Edit");
+            bar->addMenu(edit);
+            editor.workspace()->rootViewProxy()->addChild(bar);
+            bar->updateLayout();
+        }
+
+        CodeToolsVsix::MenuDesigner& designer() { return *editor.menuDesigner(); }
+
+        newui::RootView root;
+        CodeToolsVsix::DesignerEditor editor;
+        newui::MenuBar* bar = nullptr;
+        newui::MenuItem* file = nullptr;
+        newui::MenuItem* open = nullptr;
+        newui::MenuItem* recent = nullptr;
+        newui::MenuItem* edit = nullptr;
+    };
+}
+
+TEST(MenuDesigner, SelectingAMenuBarOpensItWithAPlaceholderAfterTheLastMenu)
+{
+    MenuDesignerFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+
+    ASSERT_TRUE(f.designer().isOpen());
+    EXPECT_EQ(f.designer().menuBar(), f.bar);
+    EXPECT_TRUE(f.designer().visibleColumns().empty());
+    ASSERT_NE(f.designer().barPlaceholder(), nullptr);
+    ASSERT_TRUE(f.designer().barPlaceholder()->isVisible());
+
+    newui::Rect lastButton = CodeToolsVsix::SelectionOverlay::boundsInRootView(f.bar->childViews().back());
+    newui::Rect placeholder = CodeToolsVsix::SelectionOverlay::boundsInRootView(f.designer().barPlaceholder());
+    EXPECT_GE(placeholder.left(), lastButton.right());
+    EXPECT_TRUE(f.designer().contains(newui::Point(placeholder.left() + 4, placeholder.top() + 4)));
+}
+
+TEST(MenuDesigner, SelectingATopLevelMenuShowsItsItemsBelowItsButtonAndInTheGrid)
+{
+    MenuDesignerFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+
+    f.designer().select(f.file);
+
+    std::vector<CodeToolsVsix::MenuColumnView*> columns = f.designer().visibleColumns();
+    ASSERT_EQ(columns.size(), 1u);
+    EXPECT_EQ(columns[0]->menu(), f.file);
+    newui::Rect fileButton = CodeToolsVsix::SelectionOverlay::boundsInRootView(f.bar->childViews()[0]);
+    newui::Rect column = CodeToolsVsix::SelectionOverlay::boundsInRootView(columns[0]);
+    EXPECT_FLOAT_EQ(column.left(), fileButton.left());
+    EXPECT_FLOAT_EQ(column.top(), CodeToolsVsix::SelectionOverlay::boundsInRootView(f.bar).bottom());
+
+    EXPECT_EQ(f.editor.workspace()->propertiesPane()->selected(), f.file);
+    EXPECT_EQ(f.editor.viewDesignerController().primary(), f.bar) << "the canvas selection stays on the bar";
+}
+
+TEST(MenuDesigner, SelectingAnItemWithASubmenuOpensItBesideItsRow)
+{
+    MenuDesignerFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+
+    f.designer().select(f.recent);
+
+    std::vector<CodeToolsVsix::MenuColumnView*> columns = f.designer().visibleColumns();
+    ASSERT_EQ(columns.size(), 2u);
+    EXPECT_EQ(columns[0]->menu(), f.file);
+    EXPECT_EQ(columns[1]->menu(), f.recent);
+    newui::Rect first = CodeToolsVsix::SelectionOverlay::boundsInRootView(columns[0]);
+    newui::Rect second = CodeToolsVsix::SelectionOverlay::boundsInRootView(columns[1]);
+    EXPECT_LT(second.left(), first.right());   // overlaps by a hair, like a native cascade
+    EXPECT_FLOAT_EQ(second.top(), first.top() + columns[0]->rowTop(1) - 2.0f);
+}
+
+TEST(MenuDesigner, SelectingALeafOpensNoSubmenu)
+{
+    MenuDesignerFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+
+    f.designer().select(f.open);
+
+    ASSERT_EQ(f.designer().visibleColumns().size(), 1u);
+    EXPECT_EQ(f.designer().visibleColumns()[0]->menu(), f.file);
+    EXPECT_EQ(f.editor.workspace()->propertiesPane()->selected(), f.open);
+}
+
+TEST(MenuDesigner, SelectingAnotherControlClosesIt)
+{
+    MenuDesignerFixture f;
+    auto* other = new newui::SubView();
+    other->setVisible(true);
+    other->setBounds(newui::Rect(10, 200, 50, 50));
+    f.editor.workspace()->rootViewProxy()->addChild(other);
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+    f.designer().select(f.recent);
+
+    f.editor.viewDesignerController().selectExclusive(other);
+
+    EXPECT_FALSE(f.designer().isOpen());
+    EXPECT_TRUE(f.designer().visibleColumns().empty());
+    EXPECT_FALSE(f.designer().barPlaceholder()->isVisible());
+    EXPECT_EQ(f.editor.workspace()->propertiesPane()->selected(), other);
+}
+
+TEST(MenuDesigner, TopLevelMenuAtMapsBarButtonsToTheirMenus)
+{
+    MenuDesignerFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+
+    newui::Rect editButton = CodeToolsVsix::SelectionOverlay::boundsInRootView(f.bar->childViews()[1]);
+    EXPECT_EQ(f.designer().topLevelMenuAt(newui::Point(editButton.left() + 3, editButton.top() + 3)), f.edit);
+    EXPECT_EQ(f.designer().topLevelMenuAt(newui::Point(5, 600)), nullptr);
+}
+
+TEST(MenuDesigner, AColumnRowMapsPointsToItemsAndThePlaceholder)
+{
+    MenuDesignerFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+    f.designer().select(f.file);
+    CodeToolsVsix::MenuColumnView* column = f.designer().visibleColumns()[0];
+
+    EXPECT_EQ(column->rowAt(newui::Point(10, column->rowTop(1) + 2)), 1u);
+    EXPECT_EQ(column->rowAt(newui::Point(10, column->rowTop(4) + 2)), 4u) << "row 4 is the Type Here placeholder";
+    EXPECT_LT(column->rowTop(3) - column->rowTop(2), CodeToolsVsix::MenuColumnView::kRowHeight) << "row 2 is a separator";
+}
+
+TEST(MenuDesignerEditing, TypingIntoTheBarPlaceholderCreatesAMenuAndMovesIntoIt)
+{
+    MenuDesignerFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+    const std::size_t before = f.bar->menus().size();
+
+    f.designer().beginEdit(&f.bar->root(), before);
+    ASSERT_TRUE(f.designer().isEditing());
+    newui::TextField* field = f.designer().editField();
+    EXPECT_EQ(f.root.focusedSubView(), field);
+    EXPECT_EQ(field->bounds(), f.designer().barPlaceholder()->bounds()) << "the field sits over the placeholder";
+
+    field->setText(L"View");
+    f.designer().commitEdit(true);
+
+    ASSERT_EQ(f.bar->menus().size(), before + 1);
+    newui::MenuItem* view = f.bar->menus().back();
+    EXPECT_EQ(view->text(), "View");
+    EXPECT_EQ(f.bar->childViews().size(), before + 1) << "a button for the new menu";
+    EXPECT_EQ(f.designer().selectedItem(), view);
+    EXPECT_TRUE(f.designer().isEditing()) << "Enter moves on to the new menu's first placeholder";
+    EXPECT_TRUE(f.editor.isDirty());
+
+    field->setText(L"Zoom");
+    f.designer().commitEdit(true);
+    field->setText(L"-");
+    f.designer().commitEdit(true);
+    field->setText(L"");
+    f.designer().commitEdit(true);   // empty: nothing more, editing ends
+
+    ASSERT_EQ(view->children().size(), 2u);
+    EXPECT_EQ(view->children()[0]->text(), "Zoom");
+    EXPECT_TRUE(view->children()[1]->isSeparator());
+    EXPECT_FALSE(f.designer().isEditing());
+    EXPECT_NE(f.root.focusedSubView(), field);
+}
+
+TEST(MenuDesignerEditing, AddingAnItemIsUndoableAndRedoable)
+{
+    MenuDesignerFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+
+    newui::MenuItem* help = f.designer().insertItem(&f.bar->root(), f.bar->menus().size(), "Help");
+    ASSERT_EQ(f.bar->menus().size(), 3u);
+
+    ASSERT_TRUE(f.editor.undoStack().canUndo());
+    f.editor.undoStack().undo();
+    EXPECT_EQ(f.bar->menus().size(), 2u);
+    EXPECT_EQ(f.bar->childViews().size(), 2u);
+
+    f.editor.undoStack().redo();
+    ASSERT_EQ(f.bar->menus().size(), 3u);
+    EXPECT_EQ(f.bar->menus()[2], help);
+}
+
+TEST(MenuDesignerEditing, RenamingAnItemIsUndoable)
+{
+    MenuDesignerFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+    f.designer().select(f.file);
+
+    f.designer().beginEdit(f.file, 0);   // "Open"
+    ASSERT_TRUE(f.designer().isEditing());
+    EXPECT_EQ(f.designer().editField()->text(), L"Open");
+    EXPECT_EQ(f.designer().selectedItem(), f.open);
+    f.designer().editField()->setText(L"Open...");
+    f.designer().commitEdit(false);
+
+    EXPECT_EQ(f.open->text(), "Open...");
+    EXPECT_FALSE(f.designer().isEditing());
+    f.editor.undoStack().undo();
+    EXPECT_EQ(f.open->text(), "Open");
+}
+
+TEST(MenuDesignerEditing, CancelLeavesTheMenuUnchanged)
+{
+    MenuDesignerFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+    f.designer().select(f.file);
+    const std::size_t count = f.file->children().size();
+
+    f.designer().beginEdit(f.file, count);
+    f.designer().editField()->setText(L"Print");
+    f.designer().cancelEdit();
+
+    EXPECT_EQ(f.file->children().size(), count);
+    EXPECT_FALSE(f.designer().isEditing());
+    EXPECT_FALSE(f.editor.undoStack().canUndo());
+}
+
+TEST(MenuDesignerEditing, RenamingATopLevelMenuRelabelsItsButton)
+{
+    MenuDesignerFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+
+    f.designer().renameItem(f.edit, "Edit2");
+
+    EXPECT_EQ(f.bar->childViews()[1]->name(), "Edit2");
+}
+
+TEST(MenuDesignerStructure, DeleteRemovesTheItemSelectsTheNextAndUndoRestoresItInPlace)
+{
+    MenuDesignerFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+    f.designer().select(f.open);
+
+    f.designer().deleteItem(f.open);
+
+    ASSERT_EQ(f.file->children().size(), 3u);
+    EXPECT_EQ(f.file->children()[0], f.recent);
+    EXPECT_EQ(f.designer().selectedItem(), f.recent);
+    EXPECT_TRUE(f.editor.isDirty());
+
+    f.editor.undoStack().undo();
+    ASSERT_EQ(f.file->children().size(), 4u);
+    EXPECT_EQ(f.file->children()[0], f.open);
+}
+
+TEST(MenuDesignerStructure, DeletingATopLevelMenuRemovesItsButton)
+{
+    MenuDesignerFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+    f.designer().select(f.edit);
+
+    f.designer().deleteItem(f.edit);
+
+    EXPECT_EQ(f.bar->menus().size(), 1u);
+    EXPECT_EQ(f.bar->childViews().size(), 1u);
+    EXPECT_EQ(f.designer().selectedItem(), f.file);
+}
+
+TEST(MenuDesignerStructure, InsertBeforeAddsANewItemAboveAndStartsRenamingIt)
+{
+    MenuDesignerFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+    f.designer().select(f.recent);
+
+    newui::MenuItem* created = f.designer().insertBefore(f.recent);
+
+    ASSERT_NE(created, nullptr);
+    EXPECT_EQ(f.file->children()[1], created);
+    EXPECT_EQ(f.file->children()[2], f.recent);
+    EXPECT_EQ(created->text(), "New Item");
+    EXPECT_EQ(f.designer().selectedItem(), created);
+    ASSERT_TRUE(f.designer().isEditing());
+    EXPECT_EQ(f.designer().editField()->text(), L"New Item");
+
+    f.designer().editField()->setText(L"Save");
+    f.designer().commitEdit(false);
+    EXPECT_EQ(created->text(), "Save");
+}
+
+TEST(MenuDesignerStructure, InsertSeparatorAddsOneAboveAndKeepsTheSelection)
+{
+    MenuDesignerFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+    f.designer().select(f.recent);
+
+    newui::MenuItem* created = f.designer().insertBefore(f.recent, true);
+
+    ASSERT_NE(created, nullptr);
+    EXPECT_TRUE(created->isSeparator());
+    EXPECT_EQ(f.file->children()[1], created);
+    EXPECT_EQ(f.designer().selectedItem(), f.recent);
+    EXPECT_FALSE(f.designer().isEditing());
+}
+
+TEST(MenuDesignerStructure, CreateSubmenuOnALeafAddsAFirstItemAndRenamesIt)
+{
+    MenuDesignerFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+    f.designer().select(f.open);
+
+    f.designer().createSubmenu(f.open);
+
+    ASSERT_EQ(f.open->children().size(), 1u);
+    EXPECT_EQ(f.designer().selectedItem(), f.open->children()[0]);
+    EXPECT_TRUE(f.designer().isEditing());
+    ASSERT_EQ(f.designer().visibleColumns().size(), 2u);
+    EXPECT_EQ(f.designer().visibleColumns()[1]->menu(), f.open);
+}
+
+TEST(MenuDesignerStructure, CreateSubmenuOnAnItemWithOneSelectsItsFirstItem)
+{
+    MenuDesignerFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+    f.designer().select(f.recent);
+
+    f.designer().createSubmenu(f.recent);
+
+    EXPECT_EQ(f.recent->children().size(), 1u);
+    EXPECT_EQ(f.designer().selectedItem(), f.recent->children()[0]);
+    EXPECT_FALSE(f.designer().isEditing());
+    EXPECT_FALSE(f.editor.undoStack().canUndo());
+}
+
+TEST(MenuDesignerStructure, ArrowNavigationSkipsSeparatorsWrapsAndCrossesMenus)
+{
+    MenuDesignerFixture f;
+    using D = CodeToolsVsix::MenuDesigner::Direction;
+    newui::MenuItem* exitItem = f.file->children()[3];
+    newui::MenuItem* aTxt = f.recent->children()[0];
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+
+    f.designer().select(f.file);
+    f.designer().moveSelection(D::Down);
+    EXPECT_EQ(f.designer().selectedItem(), f.open) << "Down from a bar menu opens it";
+    f.designer().moveSelection(D::Down);
+    EXPECT_EQ(f.designer().selectedItem(), f.recent);
+    f.designer().moveSelection(D::Down);
+    EXPECT_EQ(f.designer().selectedItem(), exitItem) << "skips the separator";
+    f.designer().moveSelection(D::Down);
+    EXPECT_EQ(f.designer().selectedItem(), f.open) << "wraps";
+    f.designer().moveSelection(D::Up);
+    EXPECT_EQ(f.designer().selectedItem(), exitItem);
+
+    f.designer().select(f.recent);
+    f.designer().moveSelection(D::Right);
+    EXPECT_EQ(f.designer().selectedItem(), aTxt) << "Right enters a submenu";
+    f.designer().moveSelection(D::Left);
+    EXPECT_EQ(f.designer().selectedItem(), f.recent) << "Left leaves it";
+
+    f.designer().select(f.open);
+    f.designer().moveSelection(D::Right);
+    EXPECT_EQ(f.designer().selectedItem(), f.edit) << "Right on a leaf moves to the next bar menu";
+    f.designer().moveSelection(D::Left);
+    EXPECT_EQ(f.designer().selectedItem(), f.file);
+}
+
+TEST(MenuDesignerDrag, MoveItemReordersWithinAMenuAndUndoRestores)
+{
+    MenuDesignerFixture f;
+    newui::MenuItem* exitItem = f.file->children()[3];
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+
+    f.designer().moveItem(f.open, f.file, 4);   // after Exit (index counted before the move)
+    EXPECT_EQ(f.file->children().back(), f.open);
+    EXPECT_EQ(f.file->children()[2], exitItem);
+
+    f.designer().moveItem(f.open, f.file, 0);   // back to the top
+    EXPECT_EQ(f.file->children()[0], f.open);
+
+    f.editor.undoStack().undo();
+    EXPECT_EQ(f.file->children().back(), f.open);
+    f.editor.undoStack().undo();
+    EXPECT_EQ(f.file->children()[0], f.open);
+}
+
+TEST(MenuDesignerDrag, MoveItemCarriesAnItemIntoAnotherMenuOrOntoTheBar)
+{
+    MenuDesignerFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+
+    f.designer().moveItem(f.open, f.edit, 0);
+    EXPECT_EQ(f.open->parent(), f.edit);
+    EXPECT_EQ(f.file->children().size(), 3u);
+
+    f.designer().moveItem(f.recent, &f.bar->root(), 1);   // between File and Edit
+    ASSERT_EQ(f.bar->menus().size(), 3u);
+    EXPECT_EQ(f.bar->menus()[1], f.recent);
+    EXPECT_EQ(f.bar->childViews().size(), 3u) << "a button for the new top-level menu";
+
+    f.editor.undoStack().undo();
+    EXPECT_EQ(f.recent->parent(), f.file);
+    EXPECT_EQ(f.bar->childViews().size(), 2u);
+}
+
+TEST(MenuDesignerDrag, MoveItemRefusesADropIntoItsOwnSubmenu)
+{
+    MenuDesignerFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+
+    f.designer().moveItem(f.file, f.recent, 0);
+
+    EXPECT_EQ(f.file->parent(), &f.bar->root());
+    EXPECT_FALSE(f.editor.undoStack().canUndo());
+}
+
+TEST(MenuDesignerDrag, DropTargetsFollowRowHalvesAndBarButtonHalves)
+{
+    MenuDesignerFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+    f.designer().select(f.open);
+    CodeToolsVsix::MenuColumnView* column = f.designer().visibleColumns()[0];
+    const newui::Rect c = CodeToolsVsix::SelectionOverlay::boundsInRootView(column);
+    f.designer().armDrag(f.open, newui::Point(c.left() + 10, c.top() + 10));
+
+    auto upperOfRecent = f.designer().dropTargetAt(newui::Point(c.left() + 20, c.top() + column->rowTop(1) + 3));
+    ASSERT_TRUE(upperOfRecent.has_value());
+    EXPECT_EQ(upperOfRecent->parent, f.file);
+    EXPECT_EQ(upperOfRecent->index, 1u);
+    auto lowerOfRecent = f.designer().dropTargetAt(newui::Point(c.left() + 20, c.top() + column->rowTop(2) - 3));
+    ASSERT_TRUE(lowerOfRecent.has_value());
+    EXPECT_EQ(lowerOfRecent->index, 2u);
+
+    const newui::Rect editButton = CodeToolsVsix::SelectionOverlay::boundsInRootView(f.bar->childViews()[1]);
+    auto leftOfEdit = f.designer().dropTargetAt(newui::Point(editButton.left() + 2, editButton.top() + 5));
+    ASSERT_TRUE(leftOfEdit.has_value());
+    EXPECT_EQ(leftOfEdit->parent, &f.bar->root());
+    EXPECT_EQ(leftOfEdit->index, 1u);
+
+    EXPECT_FALSE(f.designer().dropTargetAt(newui::Point(5, 650)).has_value()) << "nowhere near the menus";
+    f.designer().cancelDrag();
+}
+
+TEST(MenuDesignerDrag, ADragMovesTheItemShowsAMarkAndAShortPressIsJustAClick)
+{
+    MenuDesignerFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+    f.designer().select(f.open);
+    CodeToolsVsix::MenuColumnView* column = f.designer().visibleColumns()[0];
+    const newui::Rect c = CodeToolsVsix::SelectionOverlay::boundsInRootView(column);
+    const newui::Point press(c.left() + 20, c.top() + column->rowTop(0) + 5);
+
+    f.designer().armDrag(f.open, press);
+    f.designer().dragTo(newui::Point(press.x + 1, press.y + 1));
+    EXPECT_FALSE(f.designer().isDragActive()) << "under the threshold";
+    f.designer().endDrag(newui::Point(press.x + 1, press.y + 1));
+    EXPECT_EQ(f.file->children()[0], f.open);
+    EXPECT_FALSE(f.editor.undoStack().canUndo());
+
+    const newui::Point belowExit(c.left() + 20, c.top() + column->rowTop(4) - 2);
+    f.designer().armDrag(f.open, press);
+    f.designer().dragTo(belowExit);
+    EXPECT_TRUE(f.designer().isDragActive());
+    ASSERT_NE(f.designer().dropMark(), nullptr);
+    EXPECT_TRUE(f.designer().dropMark()->isVisible());
+    f.designer().endDrag(belowExit);
+
+    EXPECT_EQ(f.file->children().back(), f.open);
+    EXPECT_FALSE(f.designer().dropMark()->isVisible());
+    EXPECT_EQ(f.designer().selectedItem(), f.open);
+}
+
+TEST(MenuDesignerPolish, TheOpenMenusBarButtonIsHighlighted)
+{
+    MenuDesignerFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+    f.designer().select(f.recent);
+
+    ASSERT_NE(f.designer().barHighlight(), nullptr);
+    EXPECT_TRUE(f.designer().barHighlight()->isVisible());
+    EXPECT_EQ(CodeToolsVsix::SelectionOverlay::boundsInRootView(f.designer().barHighlight()),
+        CodeToolsVsix::SelectionOverlay::boundsInRootView(f.bar->childViews()[0]));
+
+    f.designer().select(nullptr);
+    EXPECT_FALSE(f.designer().barHighlight()->isVisible());
+}
+
+// testharness destroys the editor on close, then the frame destroys its RootView (canvas well and
+// all). That teardown used to lay the tree out again and reach a canvas-well listener pointing at
+// the dead editor.
+TEST(MenuDesigner, TheEditorCanBeDestroyedWhileItsRootViewLivesOn)
+{
+    CodeToolsVsix::PropertyEditorRegistry::instance().registerBuiltinEditors();
+    newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    auto* editor = new CodeToolsVsix::DesignerEditor(&root);
+    root.setBounds(newui::Rect(0, 0, 1400, 700));
+
+    auto* bar = new newui::MenuBar();
+    bar->setBounds(newui::Rect(10, 10, 400, 28));
+    auto* file = new newui::MenuItem("File");
+    file->addChild(std::make_unique<newui::MenuItem>("Open"));
+    bar->addMenu(file);
+    editor->workspace()->rootViewProxy()->addChild(bar);
+    editor->viewDesignerController().selectExclusive(bar);
+    editor->menuDesigner()->select(file);
+    editor->menuDesigner()->beginEdit(file, 1);   // an edit left open
+    editor->menuDesigner()->editField()->setText(L"Unsaved");
+
+    delete editor;
+    EXPECT_EQ(file->children().size(), 1u) << "an open edit is dropped, not committed, on teardown";
+    root.destroy();   // what the frame does next - its teardown used to lay out the canvas well
+}
+
+TEST(MenuDesignerEditing, EnterAfterRenamingANewSubmenuItemMovesToTheNextRow)
+{
+    MenuDesignerFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+    f.designer().select(f.open);
+
+    f.designer().createSubmenu(f.open);   // "New Item", being renamed
+    f.designer().editField()->setText(L"Recent A");
+    f.designer().commitEdit(true);
+
+    ASSERT_TRUE(f.designer().isEditing()) << "Enter moves on to the submenu's Type Here row";
+    EXPECT_EQ(f.designer().editField()->text(), L"");
+    f.designer().editField()->setText(L"Recent B");
+    f.designer().commitEdit(true);
+
+    ASSERT_EQ(f.open->children().size(), 2u);
+    EXPECT_EQ(f.open->children()[0]->text(), "Recent A");
+    EXPECT_EQ(f.open->children()[1]->text(), "Recent B");
+}
+
+TEST(MenuDesignerEditing, EnterAfterRenamingAMiddleItemMovesToRenameTheNextOne)
+{
+    MenuDesignerFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+    f.designer().select(f.open);
+
+    f.designer().beginEdit(f.file, 0);   // rename Open
+    f.designer().commitEdit(true);
+
+    ASSERT_TRUE(f.designer().isEditing());
+    EXPECT_EQ(f.designer().selectedItem(), f.recent);
+    EXPECT_EQ(f.designer().editField()->text(), L"Recent");
+}
+
+TEST(MenuDesignerEditing, CreateSubmenuOpensTheNewItemWithAllItsTextSelected)
+{
+    MenuDesignerFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+    f.designer().select(f.open);
+
+    f.designer().createSubmenu(f.open);
+
+    newui::TextField* field = f.designer().editField();
+    ASSERT_TRUE(f.designer().isEditing());
+    ASSERT_EQ(field->selection().ranges().size(), 1u);
+    EXPECT_EQ(field->selection().ranges()[0].start(), 0u);
+    EXPECT_EQ(field->selection().ranges()[0].length(), field->text().size());
+}
+
+TEST(MenuDesignerNames, NewItemsGetUniqueNamesFromTheirCaptions)
+{
+    MenuDesignerFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+
+    newui::MenuItem* saveAs = f.designer().insertItem(f.file, 0, "Save &As...");
+    newui::MenuItem* open2 = f.designer().insertItem(f.file, 0, "Open");
+    newui::MenuItem* separator = f.designer().insertItem(f.file, 0, "-");
+    newui::MenuItem* digits = f.designer().insertItem(f.file, 0, "123");
+
+    EXPECT_EQ(saveAs->name(), "saveAs1");
+    EXPECT_EQ(open2->name(), "open2") << "the fixture's own Open was named open1 when the bar opened";
+    EXPECT_EQ(separator->name(), "separator2") << "the fixture's File menu already has separator1";
+    EXPECT_EQ(digits->name(), "menuItem1") << "not a valid identifier start";
+}
+
+TEST(MenuDesignerNames, OpeningABarNamesItsUnnamedItemsAndKeepsLoadedNames)
+{
+    MenuDesignerFixture f;
+    f.edit->setName("editMenu");   // as if loaded from a file
+
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+
+    EXPECT_EQ(f.file->name(), "file1");
+    EXPECT_EQ(f.open->name(), "open1");
+    EXPECT_EQ(f.edit->name(), "editMenu");
+    EXPECT_TRUE(f.root.nameManager().isTaken("editMenu"));
+}
+
+TEST(MenuDesignerNames, APlaceholderItemIsRenamedFromItsFirstCaptionAndUndoRestoresIt)
+{
+    MenuDesignerFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+    f.designer().select(f.open);
+
+    f.designer().createSubmenu(f.open);   // "New Item"
+    newui::MenuItem* created = f.open->children()[0];
+    EXPECT_EQ(created->name(), "newItem1");
+    f.designer().editField()->setText(L"Recent Files");
+    f.designer().commitEdit(false);
+
+    EXPECT_EQ(created->name(), "recentFiles1");
+    f.editor.undoStack().undo();
+    EXPECT_EQ(created->name(), "newItem1");
+    EXPECT_EQ(created->text(), "New Item");
+}
+
+TEST(MenuDesignerNames, RenamingARealItemKeepsItsName)
+{
+    MenuDesignerFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.bar);
+
+    f.designer().renameItem(f.open, "Open File");
+
+    EXPECT_EQ(f.open->name(), "open1");
+}
+
+namespace
+{
+    void collectMenuItemNames(const newui::MenuItem& parent, std::vector<std::string>& out)
+    {
+        for (const newui::MenuItem* item : parent.children()) {
+            out.push_back(item->name());
+            collectMenuItemNames(*item, out);
+        }
+    }
+}
+
+TEST(MenuDesignerNames, DuplicatingAMenuBarGivesTheCopysItemsUniqueNames)
+{
+    MenuDesignerFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.bar);   // names the items: file1, open1, ...
+    std::vector<std::string> originalNames;
+    collectMenuItemNames(f.bar->root(), originalNames);
+
+    ASSERT_TRUE(f.editor.duplicateSelection());
+
+    const auto& surfaceChildren = f.editor.workspace()->rootViewProxy()->childViews();
+    auto* copy = dynamic_cast<newui::MenuBar*>(surfaceChildren.back());
+    ASSERT_NE(copy, nullptr);
+    ASSERT_NE(copy, f.bar);
+    std::vector<std::string> copyNames;
+    collectMenuItemNames(copy->root(), copyNames);
+    ASSERT_EQ(copyNames.size(), originalNames.size());
+    for (const std::string& name : copyNames) {
+        EXPECT_FALSE(name.empty());
+        EXPECT_EQ(std::find(originalNames.begin(), originalNames.end(), name), originalNames.end()) << name;
+    }
+    EXPECT_EQ(copy->menus()[0]->name(), "file2");
+}
+
+TEST(MenuDesignerNames, PastingABarWhoseOriginalWasNeverOpenedStillAvoidsItsNames)
+{
+    MenuDesignerFixture f;
+    f.file->setName("fileMenu");   // as loaded from a file, never opened in the menu designer
+
+    newui::MenuBar copy;
+    copy.addMenu(new newui::MenuItem("File"));
+    copy.menus()[0]->setName("fileMenu");
+    CodeToolsVsix::DesignerClipboard::uniquifyNames(copy, f.root);
+
+    EXPECT_NE(copy.menus()[0]->name(), "fileMenu");
+    EXPECT_EQ(copy.menus()[0]->name(), "file1");
+}
+
+TEST(DesignerPasteText, EditedBoundsInPastedTextAreRespectedUnderAnAnchorLayout)
+{
+    newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    CodeToolsVsix::DesignerEditor editor(&root);
+    root.setBounds(newui::Rect(0, 0, 1400, 700));
+    newui::RootViewProxy* surface = editor.workspace()->rootViewProxy();
+
+    auto* original = new newui::Button();
+    original->setText("OK");
+    original->setBounds(newui::Rect(10, 20, 80, 24));
+    surface->addChild(original);
+    std::string text = CodeToolsVsix::DesignerClipboard::serialize(*original);
+
+    // What a user does in Notepad: move bounds.pos, leave layoutParams' margins alone.
+    auto replaceFirst = [&text](const std::string& from, const std::string& to) {
+        const std::size_t at = text.find(from, text.find("bounds"));
+        ASSERT_NE(at, std::string::npos) << from;
+        text.replace(at, from.size(), to);
+    };
+    replaceFirst("x: 10", "x: 200");
+    replaceFirst("y: 20", "y: 150");
+
+    ASSERT_TRUE(editor.pasteSerializedViews({ text }, 0.0f));
+    newui::SubView* pasted = surface->childViews().back();
+    ASSERT_NE(pasted, original);
+    EXPECT_FLOAT_EQ(pasted->bounds().left(), 200.0f);
+    EXPECT_FLOAT_EQ(pasted->bounds().top(), 150.0f);
+}
+
+namespace
+{
+    struct SourceFixture
+    {
+        SourceFixture() : root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot"), editor(&root)
+        {
+            CodeToolsVsix::PropertyEditorRegistry::instance().registerBuiltinEditors();
+            root.setBounds(newui::Rect(0, 0, 1400, 700));
+            button = new newui::Button();
+            button->setName("okButton");
+            button->setText("OK");
+            button->setBounds(newui::Rect(10, 20, 80, 24));
+            editor.workspace()->rootViewProxy()->addChild(button);
+        }
+
+        CodeToolsVsix::SourceView& source() { return *editor.workspace()->sourceView(); }
+        newui::RootViewProxy& surface() { return *editor.workspace()->rootViewProxy(); }
+
+        newui::RootView root;
+        CodeToolsVsix::DesignerEditor editor;
+        newui::Button* button = nullptr;
+    };
+
+    void replaceOnce(std::string& text, const std::string& from, const std::string& to)
+    {
+        const std::size_t at = text.find(from);
+        ASSERT_NE(at, std::string::npos) << from;
+        text.replace(at, from.size(), to);
+    }
+}
+
+TEST(DesignerSourceClipboard, CopyCutAndPasteOnTheSourcePageActOnTheText)
+{
+    SourceFixture f;
+    f.editor.setSourceMode(true);
+    newui::TextFoldingControl* text = f.source().textControl();
+    const std::string original = f.source().text();
+
+    // Copy: the selected text, not the design selection.
+    text->selection().setRange(newui::text::TextRange(0, 1));
+    ASSERT_TRUE(f.editor.execCommand(EditorCommand::Copy, 0, nullptr));
+    std::wstring onClipboard;
+    ASSERT_TRUE(newui::ClipboardManager::getText(onClipboard));
+    EXPECT_EQ(onClipboard, std::wstring(1, static_cast<wchar_t>(original[0])));
+    EXPECT_EQ(f.source().text(), original);
+
+    // Cut removes it; Paste puts it back - each one undo step on the Source page.
+    ASSERT_TRUE(f.editor.execCommand(EditorCommand::Cut, 0, nullptr));
+    EXPECT_EQ(f.source().text(), original.substr(1));
+    text->caret().setPosition(newui::text::TextPosition(0));
+    ASSERT_TRUE(f.editor.execCommand(EditorCommand::Paste, 0, nullptr));
+    EXPECT_EQ(f.source().text(), original);
+
+    ASSERT_TRUE(f.editor.undo());   // the paste
+    EXPECT_EQ(f.source().text(), original.substr(1));
+    ASSERT_TRUE(f.editor.undo());   // the cut
+    EXPECT_EQ(f.source().text(), original);
+    EXPECT_FALSE(f.editor.undoStack().canUndo()) << "the document's history was never involved";
+}
+
+TEST(DesignerSourceClipboard, TheDesignSurfaceStillCopiesItsSelectionOnTheDesignPage)
+{
+    SourceFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.button);
+    ASSERT_TRUE(f.editor.execCommand(EditorCommand::Copy, 0, nullptr));
+    std::wstring onClipboard;
+    ASSERT_TRUE(newui::ClipboardManager::getText(onClipboard));
+    EXPECT_NE(onClipboard.find(L"okButton"), std::wstring::npos) << "the serialized control, not source text";
+}
+
+
+TEST(DesignerSourceUndo, UndoAndRedoOnTheSourcePageActOnTheSourceTextNotTheDocument)
+{
+    SourceFixture f;
+    int documentUndos = 0;
+    newui::UndoableAction action;
+    action.description = "Document change";
+    action.doIt = [] {};
+    action.undoIt = [&documentUndos] { ++documentUndos; };
+    f.editor.undoStack().push(std::move(action));
+
+    f.editor.setSourceMode(true);
+    const std::string original = f.source().text();
+    f.source().textControl()->model().insert(0, L"  ");
+    ASSERT_NE(f.source().text(), original);
+
+    ASSERT_TRUE(f.editor.undo());
+    EXPECT_EQ(f.source().text(), original);
+    EXPECT_EQ(documentUndos, 0) << "the document's history isn't touched from the Source page";
+    EXPECT_TRUE(f.editor.undoStack().canUndo());
+
+    ASSERT_TRUE(f.editor.redo());
+    EXPECT_NE(f.source().text(), original);
+    EXPECT_EQ(documentUndos, 0);
+
+    // Nothing more to undo there - and still not the document's step.
+    ASSERT_TRUE(f.editor.undo());
+    EXPECT_FALSE(f.editor.undo());
+    EXPECT_EQ(documentUndos, 0);
+}
+
+TEST(DesignerSourceUndo, TheToolbarButtonsFollowTheHistoryThatIsShowing)
+{
+    SourceFixture f;
+    newui::UndoableAction action;
+    action.description = "Document change";
+    action.doIt = [] {};
+    action.undoIt = [] {};
+    f.editor.undoStack().push(std::move(action));
+    EXPECT_TRUE(f.editor.workspace()->undoButton()->isEnabled());
+
+    f.editor.setSourceMode(true);
+    EXPECT_FALSE(f.editor.workspace()->undoButton()->isEnabled()) << "nothing to undo in the fresh Source text";
+    EXPECT_FALSE(f.editor.workspace()->redoButton()->isEnabled());
+
+    f.source().textControl()->model().insert(0, L" ");
+    EXPECT_TRUE(f.editor.workspace()->undoButton()->isEnabled());
+    EXPECT_FALSE(f.editor.workspace()->redoButton()->isEnabled());
+
+    f.editor.undo();
+    EXPECT_FALSE(f.editor.workspace()->undoButton()->isEnabled());
+    EXPECT_TRUE(f.editor.workspace()->redoButton()->isEnabled());
+
+    ASSERT_TRUE(f.editor.setSourceMode(false));
+    EXPECT_TRUE(f.editor.workspace()->undoButton()->isEnabled()) << "back to the document's own history";
+    EXPECT_FALSE(f.editor.workspace()->redoButton()->isEnabled());
+}
+
+TEST(DesignerSourceUndo, EnteringSourceStartsAFreshTextHistory)
+{
+    SourceFixture f;
+    f.editor.setSourceMode(true);
+    f.source().textControl()->model().insert(0, L" ");
+    ASSERT_TRUE(f.source().textControl()->canUndo());
+    ASSERT_TRUE(f.editor.setSourceMode(false));
+
+    f.editor.setSourceMode(true);
+    EXPECT_FALSE(f.source().textControl()->canUndo());
+}
+
+
+TEST(DesignerSource, EnteringSourceShowsTheDocumentText)
+{
+    SourceFixture f;
+
+    ASSERT_TRUE(f.editor.setSourceMode(true));
+
+    EXPECT_TRUE(f.editor.isSourceMode());
+    EXPECT_EQ(f.editor.workspace()->modeControl()->selectedIndex(), CodeToolsVsix::Workspace::kSourceModeSegment);
+    EXPECT_EQ(f.source().text(), f.editor.documentText());
+    EXPECT_NE(f.source().text().find("okButton"), std::string::npos);
+    EXPECT_FALSE(f.editor.isDirty());
+}
+
+TEST(DesignerSource, LeavingWithoutEditsChangesNothing)
+{
+    SourceFixture f;
+    f.editor.setSourceMode(true);
+
+    ASSERT_TRUE(f.editor.setSourceMode(false));
+
+    EXPECT_FALSE(f.editor.isSourceMode());
+    EXPECT_FALSE(f.editor.undoStack().canUndo());
+    ASSERT_EQ(f.surface().childViews().size(), 1u);
+    EXPECT_EQ(f.surface().childViews()[0], f.button);
+}
+
+TEST(DesignerSource, LeavingWithEditsAppliesThemAsOneUndoableStep)
+{
+    SourceFixture f;
+    f.editor.setSourceMode(true);
+    std::string text = f.source().text();
+    replaceOnce(text, "text: \"OK\"", "text: \"Apply\"");
+    f.source().setText(text);
+    EXPECT_TRUE(f.editor.isDirty()) << "unapplied Source edits are unsaved changes";
+
+    ASSERT_TRUE(f.editor.setSourceMode(false));
+
+    ASSERT_EQ(f.surface().childViews().size(), 1u);
+    auto* rebuilt = dynamic_cast<newui::Button*>(f.surface().childViews()[0]);
+    ASSERT_NE(rebuilt, nullptr);
+    EXPECT_NE(rebuilt, f.button);
+    EXPECT_EQ(rebuilt->text(), "Apply");
+
+    ASSERT_TRUE(f.editor.undoStack().canUndo());
+    f.editor.undoStack().undo();
+    ASSERT_EQ(f.surface().childViews().size(), 1u);
+    EXPECT_EQ(f.surface().childViews()[0], f.button) << "undo puts the very same control back";
+    EXPECT_EQ(f.button->text(), "OK");
+
+    f.editor.undoStack().redo();
+    EXPECT_EQ(f.surface().childViews()[0], rebuilt);
+}
+
+TEST(DesignerSource, TextThatDoesNotParseKeepsYouInSourceWithTheError)
+{
+    SourceFixture f;
+    f.editor.setSourceMode(true);
+    f.source().setText("{ rootView: { ");
+
+    EXPECT_FALSE(f.editor.setSourceMode(false));
+
+    EXPECT_TRUE(f.editor.isSourceMode());
+    EXPECT_EQ(f.editor.workspace()->modeControl()->selectedIndex(), CodeToolsVsix::Workspace::kSourceModeSegment);
+    EXPECT_FALSE(f.source().error().empty());
+    EXPECT_TRUE(f.source().errorBar()->isVisible());
+    ASSERT_EQ(f.surface().childViews().size(), 1u);
+    EXPECT_EQ(f.surface().childViews()[0], f.button) << "the canvas is untouched";
+    EXPECT_FALSE(f.editor.undoStack().canUndo());
+}
+
+TEST(DesignerSource, AnEditElsewhereRefreshesUneditedSourceText)
+{
+    SourceFixture f;
+    f.editor.setSourceMode(true);
+
+    newui::Button extra;
+    extra.setName("extraButton");
+    ASSERT_TRUE(f.editor.pasteSerializedViews({ CodeToolsVsix::DesignerClipboard::serialize(extra) }, 0.0f));
+
+    EXPECT_NE(f.source().text().find("extraButton"), std::string::npos);
+    EXPECT_EQ(f.source().text(), f.editor.documentText());
+}
+
+TEST(DesignerSource, UndoOnTheSourcePageLeavesTheDocumentsHistoryAlone)
+{
+    // Undo is scoped to the page that's showing: on Source it's the text's own history, so it can't
+    // silently revert a design change you can't see (and rewrite the text under you).
+    SourceFixture f;
+    newui::Button extra;
+    extra.setName("extraButton");
+    ASSERT_TRUE(f.editor.pasteSerializedViews({ CodeToolsVsix::DesignerClipboard::serialize(extra) }, 0.0f));
+    f.editor.setSourceMode(true);
+    ASSERT_NE(f.source().text().find("extraButton"), std::string::npos);
+
+    EXPECT_FALSE(f.editor.undo()) << "nothing has been typed on the Source page";
+
+    EXPECT_NE(f.source().text().find("extraButton"), std::string::npos);
+    EXPECT_TRUE(f.editor.undoStack().canUndo()) << "the paste is still there to undo from Design";
+
+    // From the Design page it does undo, and the Source page then shows the document as it is.
+    ASSERT_TRUE(f.editor.setSourceMode(false));
+    ASSERT_TRUE(f.editor.undo());
+    f.editor.setSourceMode(true);
+    EXPECT_EQ(f.source().text().find("extraButton"), std::string::npos);
+}
+
+namespace
+{
+    std::size_t paintedOverlayPixels(newui::RootView& root)
+    {
+        BLImage image(1400, 700, BL_FORMAT_PRGB32);
+        {
+            BLContext ctx(image);
+            ctx.clear_all();
+            root.overlay()->paint(ctx, newui::Rect(0, 0, 1400, 700));
+            ctx.end();
+        }
+        BLImageData data{};
+        image.get_data(&data);
+        std::size_t count = 0;
+        for (int y = 0; y < 700; ++y) {
+            const auto* row = reinterpret_cast<const std::uint32_t*>(static_cast<const std::uint8_t*>(data.pixel_data) + y * data.stride);
+            for (int x = 0; x < 1400; ++x) {
+                count += row[x] != 0 ? 1 : 0;
+            }
+        }
+        return count;
+    }
+}
+
+TEST(DesignerSource, TheSelectionOverlayDrawsNothingOverTheSourceText)
+{
+    SourceFixture f;
+    f.editor.viewDesignerController().selectExclusive(f.button);
+    ASSERT_GT(paintedOverlayPixels(f.root), 0u) << "handles are drawn in Design mode";
+
+    f.editor.setSourceMode(true);
+
+    EXPECT_EQ(paintedOverlayPixels(f.root), 0u);
+    EXPECT_EQ(f.editor.viewDesignerController().primary(), f.button) << "the selection itself is kept";
+}
+
+TEST(DesignerSource, ToolboxDropsAreRefusedWhileSourceShows)
+{
+    SourceFixture f;
+    const std::wstring payload = CodeToolsVsix::Toolbox::dragPayloadFor(0, 0);
+    const newui::Rect surfaceRect = CodeToolsVsix::SelectionOverlay::boundsInRootView(&f.surface());
+    const newui::Point onSurface(surfaceRect.left() + 200, surfaceRect.top() + 150);
+    const std::size_t before = f.surface().childViews().size();
+    ASSERT_TRUE(f.editor.dropToolboxEntryAt(payload, onSurface)) << "the same drop works in Design mode";
+    f.editor.undoStack().undo();
+    ASSERT_EQ(f.surface().childViews().size(), before);
+
+    f.editor.setSourceMode(true);
+
+    EXPECT_FALSE(f.editor.dropToolboxEntryAt(payload, onSurface));
+    EXPECT_EQ(f.surface().childViews().size(), before);
+}
+
+namespace
+{
+    // The run covering text position `at`, or nullptr.
+    const newui::text::TextColorRun* runAt(const CodeToolsVsix::SourceView& view, std::size_t at)
+    {
+        for (const newui::text::TextColorRun& run : view.colorRuns()) {
+            if (at >= run.start && at < run.start + run.length) {
+                return &run;
+            }
+        }
+        return nullptr;
+    }
+
+    newui::Color themeColor(lex::StyleId style)
+    {
+        const lex::Theme theme = newui::UIColorManager::isDarkMode() ? lex::Theme::dark() : lex::Theme::light();
+        const std::uint32_t argb = theme.style(style).foreground;
+        return newui::Color(((argb >> 16) & 0xFF) / 255.0f, ((argb >> 8) & 0xFF) / 255.0f,
+            (argb & 0xFF) / 255.0f, ((argb >> 24) & 0xFF) / 255.0f);
+    }
+}
+
+TEST(SourceViewHighlight, KeysStringsNumbersAndLiteralsGetTheirThemeColors)
+{
+    CodeToolsVsix::SourceView view;
+    const std::string text = "{ name: \"OK\", size: 12, on: true }";
+    view.setText(text);
+
+    const newui::text::TextColorRun* key = runAt(view, text.find("name"));
+    const newui::text::TextColorRun* str = runAt(view, text.find("\"OK\""));
+    const newui::text::TextColorRun* num = runAt(view, text.find("12"));
+    const newui::text::TextColorRun* lit = runAt(view, text.find("true"));
+    ASSERT_NE(key, nullptr);
+    ASSERT_NE(str, nullptr);
+    ASSERT_NE(num, nullptr);
+    ASSERT_NE(lit, nullptr);
+    EXPECT_EQ(key->color, themeColor(lex::StyleId::PropertyName));
+    EXPECT_EQ(str->color, themeColor(lex::StyleId::String));
+    EXPECT_EQ(num->color, themeColor(lex::StyleId::Number));
+    EXPECT_EQ(lit->color, themeColor(lex::StyleId::Constant));
+    for (const newui::text::TextColorRun& run : view.colorRuns()) {
+        EXPECT_LE(run.start + run.length, text.size());
+    }
+}
+
+namespace
+{
+    // Runs fn on the loop's thread and waits for it.
+    template <typename Fn>
+    void onLoop(newui::RunLoop& loop, Fn fn)
+    {
+        std::promise<void> done;
+        loop.post([&]() { fn(); done.set_value(); });
+        done.get_future().wait();
+    }
+}
+
+TEST(SourceViewHighlight, WithARunLoopTheColorsArriveAfterTheBackgroundPass)
+{
+    newui::RunLoop::RunLoopThread loopThread = newui::RunLoop::runThreaded();
+    newui::RunLoop& loop = *loopThread.loop;
+    loop.waitForStart();
+
+    std::unique_ptr<CodeToolsVsix::SourceView> view;
+    onLoop(loop, [&]() {
+        view = std::make_unique<CodeToolsVsix::SourceView>();
+        view->setText("{ a: 1 }");
+        EXPECT_TRUE(view->colorRuns().empty());   // deferred, not synchronous
+    });
+
+    bool colored = false;
+    for (int i = 0; i < 100 && !colored; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        onLoop(loop, [&]() { colored = runAt(*view, 5) != nullptr; });
+    }
+    EXPECT_TRUE(colored);
+    if (colored) {
+        onLoop(loop, [&]() { EXPECT_EQ(runAt(*view, 5)->color, themeColor(lex::StyleId::Number)); });
+    }
+
+    onLoop(loop, [&]() { view.reset(); });
+    loop.quit();
+    loopThread.thread.join();
+}
+
+TEST(SourceViewHighlight, ADestroyedViewIsNotTouchedByAWorkerStillRunning)
+{
+    newui::RunLoop::RunLoopThread loopThread = newui::RunLoop::runThreaded();
+    newui::RunLoop& loop = *loopThread.loop;
+    loop.waitForStart();
+
+    std::unique_ptr<CodeToolsVsix::SourceView> view;
+    std::string big = "[\n";
+    for (int i = 0; i < 20000; ++i) {
+        big += "  { a: " + std::to_string(i) + ", b: 'x' },\n";
+    }
+    big += "]";
+    onLoop(loop, [&]() {
+        view = std::make_unique<CodeToolsVsix::SourceView>();
+        view->setText(big);
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(80));   // past the debounce: the worker is running
+    onLoop(loop, [&]() { view.reset(); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));  // let its completion task run and bail
+    onLoop(loop, []() {});
+
+    loop.quit();
+    loopThread.thread.join();
+}
+
+TEST(SourceViewHighlight, RecolorsWhenTheTextChanges)
+{
+    CodeToolsVsix::SourceView view;
+    view.setText("{ a: 1 }");
+    ASSERT_EQ(runAt(view, 5)->color, themeColor(lex::StyleId::Number));
+
+    view.setText("{ a: 'x' }");
+
+    const newui::text::TextColorRun* str = runAt(view, 5);
+    ASSERT_NE(str, nullptr);
+    EXPECT_EQ(str->color, themeColor(lex::StyleId::String));
+}
+
+TEST(SourceViewHistory, EditsCanBeUndoneTheHighlightingFollowsAndSetTextForgetsTheHistory)
+{
+    CodeToolsVsix::SourceView view;
+    view.setText("{ a: 1 }");
+    newui::text::TextModel& model = view.textControl()->model();
+    EXPECT_FALSE(model.canUndo());   // loading isn't an edit
+
+    model.replace(newui::text::TextRange(5, 1), L"'x'");
+    ASSERT_EQ(view.text(), "{ a: 'x' }");
+    ASSERT_EQ(runAt(view, 5)->color, themeColor(lex::StyleId::String));
+    EXPECT_TRUE(model.canUndo());
+
+    ASSERT_TRUE(model.undo());
+    EXPECT_EQ(view.text(), "{ a: 1 }");
+    EXPECT_EQ(runAt(view, 5)->color, themeColor(lex::StyleId::Number));   // re-highlighted for the restored text
+    ASSERT_TRUE(model.redo());
+    EXPECT_EQ(view.text(), "{ a: 'x' }");
+
+    view.setText("{ b: 2 }");
+    EXPECT_FALSE(model.canUndo());
+    EXPECT_FALSE(model.canRedo());
+}
+
+TEST(SourceViewHighlight, ValidTextHasNoSquiggles)
+{
+    CodeToolsVsix::SourceView view;
+    view.setText("{ name: \"OK\", size: [1, 2] }");
+    EXPECT_TRUE(view.problems().empty());
+}
+
+TEST(SourceViewHighlight, ProblemsAreSquiggledWhereTheyAre)
+{
+    CodeToolsVsix::SourceView view;
+    const std::string text = "{ name: \"OK, size: 12 }";   // the string never closes
+    view.setText(text);
+
+    ASSERT_FALSE(view.problems().empty());
+    bool coversTheString = false;
+    for (const newui::text::TextDecoration& problem : view.problems()) {
+        EXPECT_EQ(problem.kind, newui::text::TextDecorationKind::Squiggle);
+        EXPECT_GE(problem.length, 1u);
+        EXPECT_LE(problem.start + problem.length, text.size());
+        const std::size_t quote = text.find('"');
+        coversTheString = coversTheString || (problem.start <= quote && quote < problem.start + problem.length);
+    }
+    EXPECT_TRUE(coversTheString);
+}
+
+TEST(SourceViewHighlight, AMissingEndIsStillSquiggledOnTheLastCharacter)
+{
+    CodeToolsVsix::SourceView view;
+    const std::string text = "{ a: 1";
+    view.setText(text);
+
+    ASSERT_FALSE(view.problems().empty());
+    for (const newui::text::TextDecoration& problem : view.problems()) {
+        EXPECT_LE(problem.start + problem.length, text.size());
+        EXPECT_GE(problem.length, 1u);
+    }
+}
+
+namespace
+{
+    // What a fold hides, as text.
+    std::string hidden(const CodeToolsVsix::SourceView& view, const newui::text::TextFold& fold)
+    {
+        return view.text().substr(fold.start, fold.length);
+    }
+}
+
+TEST(SourceViewFolding, MultiLineObjectsArraysAndBlockCommentsFold)
+{
+    CodeToolsVsix::SourceView view;
+    view.setText("/* a\n   note */\n{\n  a: [\n    1,\n    2\n  ],\n  b: { c: 1 },\n  d: [3]\n}");
+    const std::vector<newui::text::TextFold>& folds = view.textControl()->folds();
+
+    ASSERT_EQ(folds.size(), 3u) << "the one-line { c: 1 } and [3] don't fold";
+    EXPECT_EQ(hidden(view, folds[0]), " a\n   note ");
+    EXPECT_EQ(hidden(view, folds[1]), "\n  a: [\n    1,\n    2\n  ],\n  b: { c: 1 },\n  d: [3]\n");
+    EXPECT_EQ(hidden(view, folds[2]), "\n    1,\n    2\n  ");
+    for (const newui::text::TextFold& fold : folds) {
+        EXPECT_FALSE(fold.collapsed);
+        EXPECT_EQ(fold.placeholder, L"...");
+    }
+}
+
+TEST(SourceViewFolding, ACollapsedFoldStaysCollapsedThroughEdits)
+{
+    CodeToolsVsix::SourceView view;
+    view.setText("{\n  a: [\n    1,\n    2\n  ]\n}");
+    ASSERT_EQ(view.textControl()->folds().size(), 2u);
+    view.textControl()->setFoldCollapsed(1, true);   // the array
+
+    view.textControl()->model().insert(1, L" // top");   // before it: re-parsed, moved
+    const std::vector<newui::text::TextFold>& folds = view.textControl()->folds();
+    ASSERT_EQ(folds.size(), 2u);
+    EXPECT_FALSE(folds[0].collapsed);
+    EXPECT_TRUE(folds[1].collapsed);
+    EXPECT_EQ(hidden(view, folds[1]), "\n    1,\n    2\n  ");
+
+    view.textControl()->model().insert(view.text().find("1,"), L"0, ");   // inside it: expands
+    EXPECT_FALSE(view.textControl()->folds()[1].collapsed);
+}
+
+TEST(SourceViewFolding, UnparsableTextKeepsTheFolds)
+{
+    CodeToolsVsix::SourceView view;
+    view.setText("{\n  a: 1\n}");
+    ASSERT_EQ(view.textControl()->folds().size(), 1u);
+    view.textControl()->setFoldCollapsed(0, true);
+
+    view.textControl()->model().insert(0, L"@@@ ");
+    ASSERT_EQ(view.textControl()->folds().size(), 1u);
+    EXPECT_TRUE(view.textControl()->folds()[0].collapsed);
+}
+
+TEST(SourceViewStatus, LineAndCharacterAreOneBased)
+{
+    const std::wstring text = L"{\n  a: 1,\n  b: 2\n}";
+    EXPECT_EQ(CodeToolsVsix::SourceView::statusFor(text, 0, {}, false), "Ln 1, Ch 1    INS");
+    EXPECT_EQ(CodeToolsVsix::SourceView::statusFor(text, 4, {}, false), "Ln 2, Ch 3    INS");
+    EXPECT_EQ(CodeToolsVsix::SourceView::statusFor(text, text.size(), {}, true), "Ln 4, Ch 2    OVR");
+}
+
+TEST(SourceViewStatus, SelectionShowsItsSizeAndLines)
+{
+    const std::wstring text = L"{\n  a: 1,\n  b: 2\n}";
+    EXPECT_EQ(CodeToolsVsix::SourceView::statusFor(text, 5, { newui::text::TextRange(2, 3) }, false),
+        "Ln 2, Ch 4    Sel 3    INS");
+    EXPECT_EQ(CodeToolsVsix::SourceView::statusFor(text, 12, { newui::text::TextRange(2, 10) }, false),
+        "Ln 3, Ch 3    Sel 10 (2 lines)    INS");
+}
+
+TEST(SourceViewStatus, TheBarFollowsTheCaretSelectionAndMode)
+{
+    CodeToolsVsix::SourceView view;
+    view.setText("{\n  a: 1\n}");
+    view.textControl()->caret().setPosition(newui::text::TextPosition(4));
+    EXPECT_EQ(view.statusBar()->text(), "  Ln 2, Ch 3    INS");
+
+    view.textControl()->selection().setRange(newui::text::TextRange(2, 6));
+    EXPECT_EQ(view.statusBar()->text(), "  Ln 2, Ch 3    Sel 6    INS");
+
+    view.textControl()->controller().setOverwriteMode(true);
+    EXPECT_EQ(view.statusBar()->text(), "  Ln 2, Ch 3    Sel 6    OVR");
+}
+
+namespace
+{
+    const std::wstring kCrumbDoc =
+        L"{\n"
+        L"  panel: {\n"
+        L"    type: \"DemoPanel\",\n"
+        L"    flags: [\"Resizable\", \"AlwaysOnTop\"],\n"
+        L"    children: [\n"
+        L"      { type: \"Button\", name: \"ok\", bounds: { x: 1 } }\n"
+        L"    ]\n"
+        L"  }\n"
+        L"}";
+    const std::string kSep = "  \xE2\x80\xBA  ";
+
+    std::string crumbsAt(const std::wstring& find, std::size_t plus = 0)
+    {
+        return CodeToolsVsix::SourceView::breadcrumbsFor(lex::json5::parse(kCrumbDoc), kCrumbDoc.find(find) + plus);
+    }
+}
+
+TEST(SourceViewBreadcrumbs, FollowPropertiesIndexesNamesAndTypes)
+{
+    EXPECT_EQ(crumbsAt(L"panel"), "root" + kSep + "panel (DemoPanel)");
+    EXPECT_EQ(crumbsAt(L"\"DemoPanel\""), "root" + kSep + "panel (DemoPanel)" + kSep + "type");
+    EXPECT_EQ(crumbsAt(L"\"AlwaysOnTop\""), "root" + kSep + "panel (DemoPanel)" + kSep + "flags" + kSep + "[1]");
+    EXPECT_EQ(crumbsAt(L"x: 1", 3),
+        "root" + kSep + "panel (DemoPanel)" + kSep + "children" + kSep + "ok (Button)" + kSep + "bounds" + kSep + "x");
+    EXPECT_EQ(crumbsAt(L"{"), "root");
+    EXPECT_EQ(CodeToolsVsix::SourceView::breadcrumbsFor(lex::json5::parse(L""), 0), "");
+}
+
+TEST(SourceViewBreadcrumbs, TheBarFollowsTheCaret)
+{
+    CodeToolsVsix::SourceView view;
+    view.textControl()->setText(kCrumbDoc);
+    view.textControl()->caret().setPosition(newui::text::TextPosition(kCrumbDoc.find(L"\"AlwaysOnTop\"")));
+    EXPECT_EQ(view.breadcrumbBar()->text(), "  root" + kSep + "panel (DemoPanel)" + kSep + "flags" + kSep + "[1]");
+}
+
+TEST(SourceViewWhitespace, TheToggleShowsWhitespace)
+{
+    CodeToolsVsix::SourceView view;
+    EXPECT_FALSE(view.textControl()->showsWhitespace());
+    view.whitespaceToggle()->setChecked(true);
+    EXPECT_TRUE(view.textControl()->showsWhitespace());
+    view.whitespaceToggle()->setChecked(false);
+    EXPECT_FALSE(view.textControl()->showsWhitespace());
 }

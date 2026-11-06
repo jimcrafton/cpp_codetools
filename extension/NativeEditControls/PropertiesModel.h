@@ -2,12 +2,16 @@
 
 #include "PropertyEditor.h"
 
+#include <cpptools/delegatebindings.h>
+
 #include <newui/models.h>
 #include <newui/reflection.h>
 #include <newui/subview.h>
 #include <newui/view.h>
 
 #include <any>
+#include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -105,6 +109,9 @@ namespace CodeToolsVsix
             // this matches that same resolution rather than inventing a finer one.
             bool readOnly = false;
             std::string readOnlyReason;
+            // Group nodes only: whether every child is listed (no filter, or this group's own name
+            // matched the filter) as opposed to only the children that match it - see setFilter().
+            bool showAllChildren = true;
         };
 
         // Re-points at a newly-selected object (nullptr clears to an empty
@@ -114,8 +121,26 @@ namespace CodeToolsVsix
         // expand/collapse stays exactly as the TreeController already
         // tracks it, same "sticky across selection" convention
         // PropertiesPanel::expandedGroups_ used.
-        void setSelection(newui::SubView* selected);
-        newui::SubView* selected() const { return selected_; }
+        // Any reflected Component - a View, or a non-View part of one such as a MenuItem.
+        void setSelection(newui::Component* selected);
+        newui::Component* selected() const { return selected_; }
+
+        // How the rows are presented - view settings that, unlike the selection, persist across
+        // setSelection() so the grid keeps its filter and order as different controls are picked.
+        // Each fires onChanged() when it actually changes.
+        //
+        // setFilter(): only properties whose name contains text (case-insensitive) are listed - a
+        // group is kept when its own name matches (then all of its fields show) or when any field
+        // inside it does (then only the matching ones show), so "margin" finds layoutParams >
+        // leftMargin. Nothing is filtered when text is blank. Sub-property rows (a Rect's x/y/width/
+        // height, a flags enum's bits) are matched by name but never filtered out of a kept group.
+        void setFilter(const std::string& text);
+        const std::string& filter() const { return filter_; }
+        // setAlphabetical(): rows are ordered A-Z by name instead of in reflection order - name and
+        // bounds first at the top level, the synthetic Parent row and the Delegates group where
+        // they always are. Groups are ordered the same way inside.
+        void setAlphabetical(bool alphabetical);
+        bool alphabetical() const { return alphabetical_; }
 
         std::size_t childCount(const std::vector<std::size_t>& path) const override;
 
@@ -126,12 +151,52 @@ namespace CodeToolsVsix
 
         Node nodeAt(const std::vector<std::size_t>& path) const;
 
+        // How a Delegates row's value reads (delegateRowText()). Set by whoever knows what the last
+        // check of the recorded handlers found; without one each handler just shows by name.
+        struct DelegatePresenter
+        {
+            // What the last check said about `descriptor` on owner's `delegateName`, if it has run.
+            std::function<std::optional<cpptools::BindingCheck>(newui::Component* owner, const std::string& delegateName,
+                                                                const std::string& descriptor)> status;
+            // The row's text while nothing is recorded on it ("" = "(no listeners)").
+            std::function<std::string()> emptyText;
+        };
+        void setDelegatePresenter(DelegatePresenter presenter) { delegatePresenter_ = std::move(presenter); }
+
+        // The value cell of a Kind::DelegateEntry row: each recorded handler by name - "onSaveButtonClick",
+        // or "presenter_.onSave" when it lives on a member - and, when its last check found a problem,
+        // "! name (method missing)" ("? name (can't verify)" when it couldn't be checked). Joined with ", ".
+        // UIColorRole has no error/warning color, so the marker and words carry it, not a color.
+        std::string delegateRowText(const Node& node) const;
+        // The same per-handler text delegateRowText() joins, one entry per recorded handler in the order
+        // describedListeners() gives - what each chip on the row says. Empty when nothing is recorded.
+        std::vector<std::string> delegateChipLabels(const Node& node) const;
+        // "this@Class.method" -> "method"; "object@Class.method" -> "object.method"; anything else as is.
+        static std::string handlerLabelOf(const std::string& descriptor);
+        static std::string statusPhrase(cpptools::BindingStatus status);
+
     private:
+        DelegatePresenter delegatePresenter_;
         Node resolveNode(const std::vector<std::size_t>& path) const;
         // Also marks every editable row read-only when the selected view is
         // newui::DesignTimeFlags::ReadOnly (its owning control manages its state).
         Node childOf(const Node& container, std::size_t index) const;
         std::size_t childCountOf(const Node& node) const;
+
+        // Filter/order machinery - see setFilter()/setAlphabetical().
+        bool filterActive() const { return !filterLower_.empty(); }
+        bool matches(const std::string& name) const;
+        bool propertyPasses(const newui::reflection::Property* property,
+            const newui::reflection::Class* ownerClass, void* ownerInstance, int depth) const;
+        std::vector<const newui::reflection::Property*> listedProperties(
+            const newui::reflection::Class* cls, void* instance, bool showAll, bool topLevel) const;
+        std::vector<const newui::reflection::Delegate*> listedDelegates(const newui::reflection::Class* cls) const;
+        bool parentRowVisible() const;
+        bool delegatesHeaderVisible(const newui::reflection::Class* cls) const;
+        std::string filter_;
+        std::string filterLower_;
+        bool alphabetical_ = false;
+
         static Node classifyProperty(const newui::reflection::Property* property,
             const newui::reflection::Class* ownerClass, void* ownerInstance);
 
@@ -152,7 +217,7 @@ namespace CodeToolsVsix
         }
 
         Node childOfUnflagged(const Node& container, std::size_t index) const;
-        newui::SubView* selected_ = nullptr;
+        newui::Component* selected_ = nullptr;
         const newui::reflection::Class* rootClass_ = nullptr;
     };
 }

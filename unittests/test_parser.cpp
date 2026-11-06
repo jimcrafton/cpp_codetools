@@ -1,12 +1,20 @@
 #include "cpptools/parser.h"
 
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <string>
+#include <thread>
+#include <vector>
 
 #include <gtest/gtest.h>
 
 namespace {
 
+namespace fs = std::filesystem;
 using cpptools::Parser;
 using cpptools::Severity;
 using cpptools::Symbol;
@@ -159,4 +167,326 @@ TEST(ParserTest, ParseFileReadsFromDisk) {
     std::filesystem::remove(filePath);
 
     EXPECT_NE(findChild(result.symbols, "fromDisk"), nullptr);
+}
+
+const cpptools::Diagnostic* findDiagnostic(const cpptools::ParseResult& result, const std::string& messagePart) {
+    for (const cpptools::Diagnostic& diagnostic : result.diagnostics) {
+        if (diagnostic.message.find(messagePart) != std::string::npos) {
+            return &diagnostic;
+        }
+    }
+    return nullptr;
+}
+
+TEST(ParserTest, DiagnosticsCarryByteOffsetCategoryAndWhetherTheyAreInTheMainFile) {
+    Parser parser;
+    const std::string code = "int ok = 1;\nint x = ;\n";
+    auto result = parser.parseBuffer("test.cpp", code);
+
+    const cpptools::Diagnostic* expression = findDiagnostic(result, "expected expression");
+    ASSERT_NE(expression, nullptr);
+    EXPECT_EQ(expression->category, "Parse Issue");
+    EXPECT_TRUE(expression->fromMainFile);
+    EXPECT_EQ(expression->location.offset, code.find(';', 12));   // the ';' where an expression was wanted
+    EXPECT_EQ(expression->location.line, 2u);
+    EXPECT_EQ(expression->location.column, 9u);
+}
+
+TEST(ParserTest, SemanticAndPreprocessorProblemsHaveTheirOwnCategories) {
+    Parser parser;
+    auto result = parser.parseBuffer("test.cpp", "#include <nope_missing_header.h>\nint main() { foo(); }\n");
+
+    const cpptools::Diagnostic* include = findDiagnostic(result, "file not found");
+    ASSERT_NE(include, nullptr);
+    EXPECT_EQ(include->category, "Lexical or Preprocessor Issue");
+    EXPECT_GT(include->rangeEndOffset, include->location.offset) << "the diagnostic covers the header name";
+    const cpptools::Diagnostic* undeclared = findDiagnostic(result, "undeclared identifier 'foo'");
+    ASSERT_NE(undeclared, nullptr);
+    EXPECT_EQ(undeclared->category, "Semantic Issue");
+}
+
+TEST(ParserTest, AMissingIncludeDoesNotHideTheSyntaxErrorsAfterIt) {
+    // Without KeepGoing a missing header is fatal and everything after it goes unreported.
+    Parser parser;
+    auto result = parser.parseBuffer("test.cpp", "#include <nope_missing_header.h>\nint x = ;\n");
+    const cpptools::Diagnostic* expression = findDiagnostic(result, "expected expression");
+    ASSERT_NE(expression, nullptr);
+    EXPECT_EQ(expression->category, "Parse Issue");
+}
+
+TEST(ParserTest, SymbolsCarryTheirByteOffset) {
+    Parser parser;
+    const std::string code = "int a;\nvoid f();\n";
+    auto result = parser.parseBuffer("test.cpp", code);
+    const Symbol* f = findChild(result.symbols, "f");
+    ASSERT_NE(f, nullptr);
+    EXPECT_EQ(f->location.offset, code.find("f()"));
+}
+
+TEST(ParserTest, ExtraTokensAfterAnIncludeAreAPreprocessorWarning) {
+    Parser parser;
+    const std::string code = "#include <nope.h> zsd;klfjsl;dl\nint a;\n";
+    auto result = parser.parseBuffer("test.cpp", code);
+    const cpptools::Diagnostic* extra = findDiagnostic(result, "extra tokens at end of #include");
+    ASSERT_NE(extra, nullptr);
+    EXPECT_EQ(extra->severity, Severity::Warning);
+    EXPECT_EQ(extra->category, "Lexical or Preprocessor Issue");
+    EXPECT_EQ(extra->location.offset, code.find("zsd"));   // reported at the first extra token
+}
+
+// ---- Session: a kept translation unit, reparsed ------------------------------------------------
+
+namespace {
+long errorCount(const cpptools::ParseResult& result) {
+    return std::count_if(result.diagnostics.begin(), result.diagnostics.end(), [](const cpptools::Diagnostic& d) {
+        return d.severity == Severity::Error || d.severity == Severity::Fatal;
+    });
+}
+} // namespace
+
+TEST(SessionTest, TheFirstUpdateParsesAndTheNextOnesReparseWithTheNewContent) {
+    cpptools::Session session;
+    auto first = session.update("session.cpp", "int x = ;\n");
+    EXPECT_GT(errorCount(first), 0);
+    EXPECT_EQ(session.parseCount(), 1u);
+    EXPECT_EQ(session.reparseCount(), 0u);
+
+    auto second = session.update("session.cpp", "int x = 1;\nvoid later();\n");
+    EXPECT_EQ(errorCount(second), 0) << "the new content, not the old";
+    EXPECT_NE(findChild(second.symbols, "later"), nullptr);
+    EXPECT_EQ(session.parseCount(), 1u);
+    EXPECT_EQ(session.reparseCount(), 1u);
+
+    auto third = session.update("session.cpp", "void changed();\n");
+    EXPECT_EQ(findChild(third.symbols, "later"), nullptr);
+    EXPECT_NE(findChild(third.symbols, "changed"), nullptr);
+    EXPECT_EQ(session.reparseCount(), 2u);
+}
+
+TEST(SessionTest, ADifferentFileOrDifferentFlagsStartOver) {
+    cpptools::Session session;
+    session.update("a.cpp", "int a;\n");
+    session.update("a.cpp", "int a2;\n");
+    EXPECT_EQ(session.parseCount(), 1u);
+
+    session.update("b.cpp", "int b;\n");
+    EXPECT_EQ(session.parseCount(), 2u) << "another file";
+
+    session.update("b.cpp", "int b;\n", { "-std=c++20", "-xc++" });
+    EXPECT_EQ(session.parseCount(), 3u) << "other flags";
+    session.update("b.cpp", "int b2;\n", { "-std=c++20", "-xc++" });
+    EXPECT_EQ(session.parseCount(), 3u);
+    EXPECT_EQ(session.reparseCount(), 2u);
+}
+
+TEST(SessionTest, AnEditInThePreambleIsStillReflected) {
+    cpptools::Session session;
+    session.update("preamble.cpp", "#include <vector>\nstd::vector<int> v;\n");
+    // The includes are the part libclang caches - change them and the answer must change too.
+    auto broken = session.update("preamble.cpp", "#include <no_such_header_at_all.h>\nint x;\n");
+    EXPECT_NE(findDiagnostic(broken, "file not found"), nullptr);
+    auto fixed = session.update("preamble.cpp", "#include <vector>\nstd::vector<int> v;\n");
+    EXPECT_EQ(findDiagnostic(fixed, "file not found"), nullptr);
+    EXPECT_EQ(errorCount(fixed), 0);
+}
+
+TEST(SessionTest, ReparsingAFileWithHeavyIncludesIsMuchFasterThanTheFirstParse) {
+    using clock = std::chrono::steady_clock;
+    const std::string includes =
+        "#include <vector>\n#include <string>\n#include <map>\n#include <unordered_map>\n#include <algorithm>\n"
+        "#include <functional>\n#include <memory>\n#include <sstream>\n#include <regex>\n#include <filesystem>\n";
+    // libclang reuses a preamble only for a main file that exists on disk (it validates it against the file).
+    const fs::path file = fs::temp_directory_path() / "cpptools_session_heavy.cpp";
+    {
+        std::ofstream out(file);
+        out << includes;
+    }
+    cpptools::Session session;
+    auto milliseconds = [](clock::time_point from) {
+        return std::chrono::duration<double, std::milli>(clock::now() - from).count();
+    };
+
+    auto start = clock::now();
+    auto first = session.update(file.string(), includes + "int f() { return 1; }\n");
+    const double firstMs = milliseconds(start);
+    if (errorCount(first) > 0 || firstMs < 40.0) {
+        std::error_code ignored;
+        fs::remove(file, ignored);
+        GTEST_SKIP() << "the standard headers weren't found or parsed too fast to compare (" << firstMs << " ms)";
+    }
+
+    double bestReparse = 1e9;
+    std::string sequence;
+    for (int i = 0; i < 4; ++i) {
+        start = clock::now();
+        auto again = session.update(file.string(), includes + "int f() { return " + std::to_string(i) + "; }\nint g" + std::to_string(i) + ";\n");
+        const double ms = milliseconds(start);
+        bestReparse = std::min(bestReparse, ms);
+        sequence += " " + std::to_string(static_cast<int>(ms));
+        EXPECT_EQ(errorCount(again), 0);
+    }
+    std::error_code ignored;
+    fs::remove(file, ignored);
+    std::printf("heavy includes: first parse %.0f ms, reparses (ms):%s\n", firstMs, sequence.c_str());
+    EXPECT_LT(bestReparse, firstMs * 0.5) << "the preamble (the includes) should be reused";
+}
+
+// ---- Session::findOccurrences: what a rename would replace -------------------------------------
+
+TEST(SessionOccurrencesTest, FindsAVariableDeclarationAndEveryUseOfIt) {
+    cpptools::Session session;
+    const std::string code = "int count = 0;\nvoid f() { count = count + 1; }\n";
+    session.update("occ.cpp", code);
+
+    auto occurrences = session.findOccurrences(code.find("count"));   // the declaration
+    ASSERT_EQ(occurrences.size(), 3u);
+    std::size_t at = 0;
+    for (const cpptools::Occurrence& occurrence : occurrences) {
+        at = code.find("count", at);
+        ASSERT_NE(at, std::string::npos);
+        EXPECT_EQ(occurrence.offset, at);
+        EXPECT_EQ(occurrence.length, 5u);
+        at += 5;
+    }
+}
+
+TEST(SessionOccurrencesTest, StartingFromAUseFindsTheDeclarationAndEveryOtherUse) {
+    cpptools::Session session;
+    const std::string code = "int count = 0;\nvoid f() { count = count + 1; }\n";
+    session.update("occ.cpp", code);
+
+    const std::size_t secondUse = code.find("count", code.find("count = ") + 1);
+    auto occurrences = session.findOccurrences(secondUse);
+    EXPECT_EQ(occurrences.size(), 3u);
+}
+
+TEST(SessionOccurrencesTest, FindsAFunctionsDeclarationDefinitionAndCallSite) {
+    cpptools::Session session;
+    const std::string code = "void greet();\nvoid greet() { }\nint main() { greet(); return 0; }\n";
+    session.update("occ.cpp", code);
+
+    auto occurrences = session.findOccurrences(code.find("greet"));
+    ASSERT_EQ(occurrences.size(), 3u);
+    for (const cpptools::Occurrence& occurrence : occurrences) {
+        EXPECT_EQ(code.substr(occurrence.offset, occurrence.length), "greet");
+    }
+}
+
+TEST(SessionOccurrencesTest, FindsAFieldFromItsMemberAccessUse) {
+    cpptools::Session session;
+    const std::string code = "struct Widget { int width; };\nvoid f(Widget& w) { w.width = w.width + 1; }\n";
+    session.update("occ.cpp", code);
+
+    auto occurrences = session.findOccurrences(code.find("width", code.find("w.") + 2));
+    ASSERT_EQ(occurrences.size(), 3u);   // the field itself and both member accesses
+}
+
+TEST(SessionOccurrencesTest, EmptyWhenTheOffsetIsNotOnARenamableSymbol) {
+    cpptools::Session session;
+    const std::string code = "int count = 0;\n";
+    session.update("occ.cpp", code);
+
+    EXPECT_TRUE(session.findOccurrences(code.find('=')).empty());
+    EXPECT_TRUE(session.findOccurrences(code.find(';')).empty());
+}
+
+TEST(SessionOccurrencesTest, DoesNotMatchAnUnrelatedIdentifierWithTheSameSpelling) {
+    cpptools::Session session;
+    const std::string code = "int count = 0;\nint recount = count;\n";
+    session.update("occ.cpp", code);
+
+    auto occurrences = session.findOccurrences(code.find("count"));
+    for (const cpptools::Occurrence& occurrence : occurrences) {
+        EXPECT_EQ(code.substr(occurrence.offset, occurrence.length), "count");
+        EXPECT_NE(code.substr(occurrence.offset > 0 ? occurrence.offset - 2 : 0, 2), "re");
+    }
+    EXPECT_EQ(occurrences.size(), 2u);   // the declaration and the read in "= count", not "recount"
+}
+
+// ---- Session::renameConflict: a rename onto a name already taken -------------------------------
+
+TEST(SessionRenameConflictTest, RenamingAMethodOntoAnotherMembersNameIsAClash) {
+    cpptools::Session session;
+    const std::string code = "struct C { int onA() { return 0; } int onB() { return 1; } int f; };\n";
+    session.update("rc.cpp", code);
+    const std::size_t onB = code.find("onB");
+    EXPECT_NE(session.renameConflict(onB, "f").find("already exists"), std::string::npos) << "a field with that name";
+    EXPECT_EQ(session.renameConflict(onB, "onC"), "");
+    EXPECT_EQ(session.renameConflict(onB, "onB"), "") << "renaming to its own name is no clash";
+}
+
+TEST(SessionRenameConflictTest, MethodsMayShareANameAsOverloads) {
+    cpptools::Session session;
+    const std::string code = "struct C { int a(int); int b(); };\n";
+    session.update("rc.cpp", code);
+    EXPECT_EQ(session.renameConflict(code.find("b()"), "a"), "");
+}
+
+TEST(SessionRenameConflictTest, AFunctionTakingAFieldsNameIsAClashAndTheMessageNamesTheClass) {
+    cpptools::Session session;
+    const std::string code = "struct Widget { int width; int g(); };\n";
+    session.update("rc.cpp", code);
+    const std::string message = session.renameConflict(code.find("g()"), "width");
+    EXPECT_NE(message.find("Widget"), std::string::npos) << message;
+}
+
+TEST(SessionRenameConflictTest, GlobalsClashWithOtherGlobals) {
+    cpptools::Session session;
+    const std::string code = "int count = 0;\nint total = 0;\n";
+    session.update("rc.cpp", code);
+    EXPECT_NE(session.renameConflict(code.find("total"), "count"), "");
+    EXPECT_EQ(session.renameConflict(code.find("total"), "sum"), "");
+}
+
+TEST(SessionRenameConflictTest, ANameThatIsNotAnIdentifierIsRefused) {
+    cpptools::Session session;
+    const std::string code = "int count = 0;\n";
+    session.update("rc.cpp", code);
+    EXPECT_NE(session.renameConflict(code.find("count"), ""), "");
+    EXPECT_NE(session.renameConflict(code.find("count"), "a b"), "");
+    EXPECT_NE(session.renameConflict(code.find("count"), "9lives"), "");
+    EXPECT_EQ(session.renameConflict(code.find("count"), "_ok9"), "");
+}
+
+TEST(SessionRenameConflictTest, NothingToSayWhenTheOffsetIsNotOnASymbol) {
+    cpptools::Session session;
+    const std::string code = "int count = 0;\n";
+    session.update("rc.cpp", code);
+    EXPECT_EQ(session.renameConflict(code.find('='), "count2"), "");
+}
+
+TEST(SessionOccurrencesTest, EmptyBeforeAnyUpdate) {
+    cpptools::Session session;
+    EXPECT_TRUE(session.findOccurrences(0).empty());
+}
+
+TEST(SessionOccurrencesTest, UpdatingTheContentMovesTheOccurrencesToTheNewOffsets) {
+    cpptools::Session session;
+    session.update("occ.cpp", "int count = 0;\n");
+    const std::string code = "\nint count = 0;\nint total = count;\n";
+    session.update("occ.cpp", code);
+
+    auto occurrences = session.findOccurrences(code.find("count"));
+    EXPECT_EQ(occurrences.size(), 2u);
+}
+
+TEST(SessionOccurrencesTest, UpdatesFromSeveralThreadsAreSerializedNotCorrupting) {
+    cpptools::Session session;
+    std::atomic<int> withoutErrors{ 0 };
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 4; ++t) {
+        threads.emplace_back([&, t]() {
+            for (int i = 0; i < 5; ++i) {
+                auto result = session.update("threads.cpp", "int v" + std::to_string(t) + "_" + std::to_string(i) + ";\n");
+                if (errorCount(result) == 0) {
+                    ++withoutErrors;
+                }
+            }
+        });
+    }
+    for (std::thread& thread : threads) {
+        thread.join();
+    }
+    EXPECT_EQ(withoutErrors.load(), 20);
+    EXPECT_EQ(session.parseCount() + session.reparseCount(), 20u);
 }

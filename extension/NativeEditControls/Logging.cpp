@@ -3,6 +3,7 @@
 
 #include <newui/runloop.h>
 
+#include <cstdio>
 #include <mutex>
 #include <utility>
 #include <vector>
@@ -66,7 +67,7 @@ namespace CodeToolsVsix
         // process-wide Win32 mutex (DBWIN_BUFFER_READY/DBWIN_DATA_READY) shared by every
         // OutputDebugString caller on the system, and is a documented real deadlock vector when
         // called from a background thread while the VS UI/STA thread is simultaneously blocked
-        // pumping for something else (exactly EditThreadHost::runAndWait's own nested pump-wait,
+        // pumping for something else (exactly RunLoop::postAndWait's own nested pump-wait (runTillNotified()),
         // itself nested inside VS's own JoinableTaskFactory.Run()) - confirmed as the live cause
         // of the NativeEditControl_Create hang investigated 2026-08-29. The managed-sink path
         // below (IVsOutputWindowPane::OutputStringThreadSafe, via OutputWindowLogger.cs) is VS's
@@ -74,6 +75,17 @@ namespace CodeToolsVsix
 
         if (!g_managedSink)
         {
+            // No managed sink means no VS Output window pane to reach - either this is
+            // testharness (nothing there ever calls setManagedLogSink(), which is only wired from
+            // the VS-managed side; NativeEditControl_SetHost is never invoked outside VS), or a
+            // real VS host that just has not passed a logSink in its HostServices yet. Print to stdout instead of
+            // silently discarding, so cpptools's own log messages (now always registered, see
+            // CppEditor::setupUI()) are visible somewhere when running in testharness - plain
+            // console I/O, not OutputDebugString, so none of the process-wide DBWIN mutex hazard
+            // this function's own doc comment rules that out for applies here.
+            std::fputs(line.c_str(), stdout);
+            std::fputc('\n', stdout);
+            std::fflush(stdout);
             return;
         }
 

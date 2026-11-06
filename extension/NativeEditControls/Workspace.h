@@ -1,8 +1,12 @@
 #pragma once
 
 #include "CanvasWell.h"
+#include "DesignerSurface.h"
 #include "DocumentOutline.h"
+#include "FontsSurface.h"
 #include "PropertiesGrid.h"
+#include "SourceView.h"
+#include "PropertiesPanel.h"
 #include "Toolbox.h"
 
 #include <newui/controls.h>
@@ -39,8 +43,11 @@ namespace CodeToolsVsix
     class Workspace : public newui::SubView
     {
     public:
+        static constexpr float kNewControlDefaultMargin = 20.0f;
+
         static constexpr float kTopBarHeight = 32.0f;
         static constexpr float kStatusBarHeight = 22.0f;
+        static constexpr float kIssuesLabelWidth = 140.0f;
 
         // Fixed-dock sizes - matching bluesky/designer-surface/Main.dc.html's
         // own real CSS proportions (".toolbox { width: 220px }",
@@ -48,8 +55,9 @@ namespace CodeToolsVsix
         // 58px), not arbitrary guesses - see centerAndRight/mainRow/middle's
         // own setFixedPane()/setSplitPosition() calls (Workspace.cpp) for
         // which pane each of these actually sizes.
-        static constexpr float kToolboxPaneWidth = 220.0f;
-        static constexpr float kPropertiesPaneWidth = 300.0f;
+        // Widths come from the options (Settings), those 220 and 300 by default.
+        static float toolboxPaneWidth();
+        static float propertiesPaneWidth();
 
         // Document Outline's own fixed height within the right-hand dock,
         // above Properties (which absorbs the rest) - Main.dc.html's own
@@ -72,12 +80,14 @@ namespace CodeToolsVsix
         // bluesky/designer-surface/Main.dc.html's own ".artboard" (640x460),
         // itself an arbitrary reference size. A loaded document overrides it via
         // setCanvasFrameSize() below.
-        static constexpr float kDefaultCanvasWidth = 640.0f;
+        // The width is an option (640 by default).
+        static float defaultCanvasWidth();
         static constexpr float kDefaultCanvasHeight = 460.0f;
 
         // A brand-new control's default size (Toolbox double-click and drag-drop both use it) -
         // nothing in newui measures itself, so a fixed default is the honest v1 answer.
-        static constexpr float kNewControlDefaultWidth = 120.0f;
+        // The width is an option (120 by default).
+        static float newControlDefaultWidth();
         static constexpr float kNewControlDefaultHeight = 32.0f;
 
         // Thinner than newui::Splitter's own generic 6px default - a
@@ -103,6 +113,9 @@ namespace CodeToolsVsix
         Toolbox* toolboxPane() const { return toolboxPane_; }
         DocumentOutline* documentOutlinePane() const { return documentOutlinePane_; }
         PropertiesGrid* propertiesPane() const { return propertiesPane_; }
+        // The Properties pane as docked: the filter/sort header above propertiesPane() - what the
+        // right dock actually holds.
+        PropertiesPanel* propertiesPanel() const { return propertiesPanel_; }
         newui::SubView* animationPane() const { return animationPane_; }
         newui::SubView* statusBar() const { return statusBar_; }
 
@@ -113,6 +126,10 @@ namespace CodeToolsVsix
         // Main.dc.html's own three-section status bar (bounds/filename)
         // isn't built yet - a separate, deferred piece.
         newui::Label* undoRedoStatusLabel() const { return undoRedoStatusLabel_; }
+
+        // Right-aligned in statusBar_: "N problems" for the controller's header, hidden when there
+        // are none. DesignerEditor owns its text and what a click on it does.
+        newui::Label* issuesLabel() const { return issuesLabel_; }
         newui::FrameProxy* frameProxy() const { return frameProxy_; }
 
         // Sets frameProxy_'s total size, mock title bar included (so rootViewProxy()'s client
@@ -179,12 +196,43 @@ namespace CodeToolsVsix
             primarySelectionProvider_ = std::move(provider);
         }
 
+        // Shows the Design (canvas) or Source page and keeps the mode control in step. Only the
+        // page - what entering or leaving Source means for the document is DesignerEditor's job.
+        void showMode(std::size_t mode);
+        SourceView* sourceView() const { return sourceView_; }
+
+        // The surface switcher at the toolbar's far left: logo, "codetools++ - <surface>" and a chevron. A click
+        // lists every surface (showSurfaceMenu()); picking one calls showSurface(). A surface other than Designer
+        // replaces everything under the toolbar.
+        static constexpr float kSurfaceButtonWidth = 230.0f;
+        static constexpr const char* kSurfaceButtonIcon = "Images/icons/app/codetools.svg";
+
+        newui::ToolbarButton* surfaceButton() const { return surfaceButton_; }
+        DesignerSurface surface() const { return surface_; }
+        // False, and nothing changes, for a surface not built yet.
+        bool showSurface(DesignerSurface surface);
+        // The list as a native popup under the button; blocks until a choice or dismissal.
+        void showSurfaceMenu();
+        FontsSurface* fontsSurface() const { return fontsSurface_; }
+        // What the button says now: "codetools++ - Fonts" and a chevron.
+        std::string surfaceButtonText() const;
+
+        newui::Delegate<Workspace> onSurfaceChanged;
+
+        // Re-reads the role colors the panes took at construction (after a theme change).
+        void applyTheme();
     private:
+        void refreshSurfaceButton();
+        newui::ToolbarButton* surfaceButton_ = nullptr;
+        newui::SubView* bodyViews_ = nullptr;
+        FontsSurface* fontsSurface_ = nullptr;
+        DesignerSurface surface_ = DesignerSurface::Designer;
         newui::Toolbar* topBar_ = nullptr;
         CanvasWell* canvasWell_ = nullptr;
         Toolbox* toolboxPane_ = nullptr;
         DocumentOutline* documentOutlinePane_ = nullptr;
         PropertiesGrid* propertiesPane_ = nullptr;
+        PropertiesPanel* propertiesPanel_ = nullptr;
         newui::SubView* animationPane_ = nullptr;
         newui::SubView* statusBar_ = nullptr;
         newui::FrameProxy* frameProxy_ = nullptr;
@@ -197,7 +245,12 @@ namespace CodeToolsVsix
         newui::SegmentedControl* modeControl_ = nullptr;
         newui::Label* zoomLabel_ = nullptr;
         newui::Label* undoRedoStatusLabel_ = nullptr;
+        newui::Label* issuesLabel_ = nullptr;
         newui::UndoStack* undoStack_ = nullptr;
+        newui::SubView* designerViews_ = nullptr;
+        SourceView* sourceView_ = nullptr;
         std::function<newui::SubView*()> primarySelectionProvider_;
+
+        
     };
 }

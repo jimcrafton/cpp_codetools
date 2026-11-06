@@ -5,6 +5,8 @@ using Microsoft.VisualStudio;
 using Microsoft.VisualStudio.OLE.Interop;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Shell.Interop;
+using System.Linq;
+
 
 namespace CodeToolsVsix
 {
@@ -152,18 +154,32 @@ namespace CodeToolsVsix
         /// switch in sync with that attribute list.</summary>
         private static DocumentType DocumentTypeFromPath(string filePath)
         {
-            switch (Path.GetExtension(filePath)?.ToLowerInvariant())
+            string cppTypes = ".cpp;.cc;.cxx;.h;.hpp;.hxx";
+            List<string> typesList = cppTypes.Split(';').ToList().Select(ext => ext.Trim().ToLowerInvariant()).ToList();
+
+            if (typesList.FindIndex(ext => ext == Path.GetExtension(filePath).ToLowerInvariant()) != -1)
             {
-                case ".newui":
-                    return DocumentType.Designer;
-                default:
-                    return DocumentType.CppSource;
+                return DocumentType.CppSource;
             }
+            else if (Path.GetExtension(filePath)?.ToLowerInvariant() == ".newui")
+            {
+                return DocumentType.Designer;
+            }
+
+            return DocumentType.UnrecognizedType;
         }
 
         int IVsWindowPane.CreatePaneWindow(IntPtr hwndParent, int x, int y, int cx, int cy, out IntPtr hwnd)
         {
-            hwnd = _host.CreateChildWindow(hwndParent, x, y, cx, cy, _oleServiceProvider, DocumentTypeFromPath(_filePath));
+            DocumentType docType = DocumentTypeFromPath(_filePath);
+
+            if (docType == DocumentType.UnrecognizedType)
+            {
+                hwnd = IntPtr.Zero;
+                return VSConstants.E_FAIL;
+            }
+
+            hwnd = _host.CreateChildWindow(hwndParent, x, y, cx, cy, _oleServiceProvider, docType);
 
             // LoadDocData can run before or after the window exists depending on how the doc
             // was opened; flush whichever arrived first now that both are ready.
@@ -432,6 +448,57 @@ namespace CodeToolsVsix
         }
 
         int IVsPersistDocData.ReloadDocData(uint grfFlags) => LoadDocDataCore(_filePath);
+
+        /// <summary>Moves the caret to line:column (both 1-based) and scrolls it into view: what a jump from the
+        /// project explorer asks of a document open in this editor, which has no VS text view to do it with.</summary>
+        internal bool GoTo(int line, int column)
+        {
+            string target = line + ":" + column;
+            IntPtr text = System.Runtime.InteropServices.Marshal.StringToHGlobalUni(target);
+            try
+            {
+                var args = new EditorCommandArgs { Text1 = text, Text1Length = (UIntPtr)target.Length };
+                return _host.ExecCommand(EditorCommand.GotoLine, 0, args);
+            }
+            finally
+            {
+                System.Runtime.InteropServices.Marshal.FreeHGlobal(text);
+            }
+        }
+
+        /// <summary>Tints lines first..last (1-based, inclusive) until the text is next edited: the target of an
+        /// explorer jump (a template's declaration).</summary>
+        internal bool HighlightLines(int first, int last)
+        {
+            string span = first + ":" + last;
+            IntPtr text = System.Runtime.InteropServices.Marshal.StringToHGlobalUni(span);
+            try
+            {
+                var args = new EditorCommandArgs { Text1 = text, Text1Length = (UIntPtr)span.Length };
+                return _host.ExecCommand(EditorCommand.HighlightLines, 0, args);
+            }
+            finally
+            {
+                System.Runtime.InteropServices.Marshal.FreeHGlobal(text);
+            }
+        }
+
+        /// <summary>Tints the exact text line:column .. endLine:endColumn (1-based, the end just past the last character)
+        /// until the text is next edited.</summary>
+        internal bool HighlightSpan(int line, int column, int endLine, int endColumn)
+        {
+            string at = line + ":" + column + ":" + endLine + ":" + endColumn;
+            IntPtr text = System.Runtime.InteropServices.Marshal.StringToHGlobalUni(at);
+            try
+            {
+                var args = new EditorCommandArgs { Text1 = text, Text1Length = (UIntPtr)at.Length };
+                return _host.ExecCommand(EditorCommand.HighlightSpan, 0, args);
+            }
+            finally
+            {
+                System.Runtime.InteropServices.Marshal.FreeHGlobal(text);
+            }
+        }
 
         public void Dispose()
         {

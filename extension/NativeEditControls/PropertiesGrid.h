@@ -1,5 +1,7 @@
 #pragma once
 
+#include "DelegateChips.h"
+#include "HoverTooltip.h"
 #include "PropertiesModel.h"
 #include "PropertyItem.h"
 
@@ -51,18 +53,36 @@ namespace CodeToolsVsix
         // PropertiesPanel::setSelection() used to (a leftover selected
         // path from a previous object would otherwise silently resolve
         // against completely different data at that same index).
-        void setSelection(newui::SubView* selected);
-        newui::SubView* selected() const { return model_.selected(); }
+        void setSelection(newui::Component* selected);
+        newui::Component* selected() const { return model_->selected(); }
+
+        // Runs after every property commit and each undo/redo of one, with the edited object -
+        // for whatever else shows it (a MenuItem's MenuBar buttons).
+        using AfterCommitHandler = std::function<void(newui::Component* edited)>;
+        void setAfterCommitHandler(AfterCommitHandler handler) { afterCommitHandler_ = std::move(handler); }
+
+        // Narrow the rows to properties whose name contains text, and/or order them A-Z - see
+        // PropertiesModel::setFilter()/setAlphabetical(). Either one changes which row is which, so
+        // the selected row and any open editor are dropped, and the expansion is reset: with a filter
+        // every group on the way to a match opens (so the matches are visible without hunting), and
+        // with none everything closes again.
+        void setFilterText(const std::string& text);
+        void setAlphabetical(bool alphabetical);
 
         // Attaches the UndoStack every live PropertyEditor this class
         // creates is given (PropertyEditor::setUndoStack()) - same
         // nullptr-means-direct-commit default as PropertyEditor itself.
         void setUndoStack(newui::UndoStack* undoStack) { undoStack_ = undoStack; }
 
+        // Selects the row reached by following propertyNames down from the selection (expanding
+        // groups on the way, scrolling it into view), then opens its editor: the "..." dialog if it
+        // has one, else the live editor. Stops at the deepest row found; false if not even the first.
+        bool editProperty(const std::vector<std::string>& propertyNames);
+
         // Exposed for testability - same convention Toolbox::treeView()
         // already uses.
         newui::TreeView* treeView() const { return treeView_; }
-        PropertiesModel& model() { return model_; }
+        PropertiesModel& model() { return *model_; }
 
         // PropertiesModel::Kind::ParentPicker's own live editor - not a PropertyEditor at all (see
         // that Kind's own comment for why parent()/setParent() can't be a real registered
@@ -82,17 +102,75 @@ namespace CodeToolsVsix
         using ParentChangeRequestedHandler = std::function<void(newui::SubView* view, newui::SubView* newParent)>;
         void setParentChangeRequestedHandler(ParentChangeRequestedHandler handler) { parentChangeRequestedHandler_ = std::move(handler); }
 
-    private:
-        // Minimal newui::ListModel over a plain string list - mirrors
-        // PropertyRow::StringListModel exactly (same reasoning: local to
-        // one class, not exported).
-        class StringListModel : public newui::ListModel
+        // Fired when a Delegates row is double-clicked: the selected control, the event's name and the
+        // handlers already recorded on it (empty when none) - what to do with that (add a handler, jump
+        // to an existing one) is the caller's (DesignerEditor::activateDelegate()). Nothing is done here.
+        using DelegateActivatedHandler = std::function<void(newui::Component* owner, const std::string& delegateName,
+                                                            const std::vector<std::string>& recordedDescriptors)>;
+        void setDelegateActivatedHandler(DelegateActivatedHandler handler) { delegateActivatedHandler_ = std::move(handler); }
+
+        // The Delegates row's "..." picker: lists the handlers already wired and "+ Generate new
+        // handler...", which swaps the cell for a name field prefilled from the default-name provider;
+        // Enter fires the wire handler with the typed name, Escape cancels. Wiring itself is the caller's.
+        using DelegateDefaultNameProvider = std::function<std::string(newui::Component* owner, const std::string& delegateName)>;
+        using DelegateWireHandler = std::function<void(newui::Component* owner, const std::string& delegateName,
+                                                       const std::string& handlerName)>;
+        void setDelegateNaming(DelegateDefaultNameProvider defaultName, DelegateWireHandler wire)
         {
-        public:
-            std::vector<std::string> rows;
-            std::any value(const std::any& key) override;
-            std::size_t size() const override { return rows.size(); }
-        };
+            delegateDefaultName_ = std::move(defaultName);
+            delegateWireHandler_ = std::move(wire);
+        }
+
+        // "use <handler>" entries in the picker: the controller's existing methods an event could be
+        // pointed at (the provider's answer, capped), and what to do when one is picked. Without a
+        // provider the picker lists none.
+        using DelegateReuseProvider = std::function<std::vector<std::string>(newui::Component* owner,
+                                                                             const std::string& delegateName)>;
+        void setDelegateReuse(DelegateReuseProvider provider, DelegateWireHandler reuse)
+        {
+            delegateReuseProvider_ = std::move(provider);
+            delegateReuseHandler_ = std::move(reuse);
+        }
+        // What clicking a handler's chip (or its row in the picker) and a chip's "x" do - each given the
+        // control, the event and the handler's descriptor ("this@Class.method"). Jumping to source and
+        // unwiring are the caller's.
+        using DelegateListenerHandler = std::function<void(newui::Component* owner, const std::string& delegateName,
+                                                           const std::string& descriptor)>;
+        void setDelegateListenerHandlers(DelegateListenerHandler jump, DelegateListenerHandler remove)
+        {
+            delegateJumpHandler_ = std::move(jump);
+            delegateRemoveHandler_ = std::move(remove);
+        }
+        // The chips of the selected Delegates row as laid out now (value-cell coordinates of the tree
+        // view) - for tests and hit-testing; empty when the row isn't a Delegates row or has none.
+        std::vector<DelegateChip> selectedDelegateChips() const;
+        // What a click at `point` (tree-view coordinates) on the selected Delegates row's chips does:
+        // jump for a chip's label, remove for its "x". False if it isn't on a chip.
+        bool clickDelegateChip(const newui::Point& point);
+
+        // Shows (or hides) the tooltip for the selected Delegates row's chip under `point`: its full
+        // label (status included), or "Unwire" over its "x". Returns whether one is showing.
+        bool updateDelegateChipTooltip(const newui::Point& point);
+
+        // Where the grid tells the user what to do next (the name field's "type a name, press Enter").
+        void setDelegateHint(std::function<void(const std::string&)> hint) { delegateHint_ = std::move(hint); }
+        // `wanted`, or - if it is already in `taken` - `wanted` with 2, 3, ... appended until it isn't.
+        static std::string uniqueHandlerName(const std::string& wanted, const std::vector<std::string>& taken);
+        // Opens the picker for the selected Delegates row: a popup (the same CalloutTool the Layout type picker uses) beside its "...". What clicking
+        // the row's "..." does; public so it can be driven without a real click.
+        void openDelegatePicker();
+        // Whether the picker is open (or its popup is on its way up) or its name field is the live editor,
+        // and the rows the picker lists (wired handlers first, "+ Generate new handler..." last) - for tests.
+        bool delegatePickerOpen() const { return liveEditorIsDelegatePicker_; }
+        const std::vector<std::string>& delegatePickerRows() const { return delegatePickerRows_; }
+        bool delegateNameEditorOpen() const { return liveEditorIsDelegateName_; }
+        // Picks the picker's row `index` / types `name` into the name field and presses Enter.
+        void chooseDelegatePickerRow(std::size_t index);
+        void commitDelegateName(const std::string& name);
+
+    private:
+        // Prefix of a wired handler's row: a bullet (the UI font has no check mark).
+        static inline const std::string kPickerRowMarker = "\xE2\x80\xA2 ";
 
         newui::SyncReturn handleSelectionChanged(newui::TreeView& sender);
         // Commits the typed text (rebuildLiveEditor()'s own TextField),
@@ -138,6 +216,7 @@ namespace CodeToolsVsix
         // precondition rebuildLiveEditor()'s other branches share).
         void buildParentPickerLiveEditor(const PropertiesModel::Node& node, const newui::Rect& valueRect);
         void destroyLiveEditor();
+        void resetExpansion();   // see setFilterText()
 
         // Real, live-caught bug this exists to close: every live-editor commit path already marks
         // treeView_'s own style dirty (so the row's own text/swatch/checkbox updates), but nothing
@@ -149,6 +228,9 @@ namespace CodeToolsVsix
         // selected (matches this project's own "guard the corresponding real state, don't assume"
         // convention, e.g. ViewStyle::markDirty()'s own null checks).
         void markSelectedViewDirty();
+        // Refreshes whatever shows edited (layout and repaint for a View), then the after-commit
+        // handler.
+        void refreshAfterCommit(newui::Component* edited);
 
         // Explicitly claims real keyboard focus for liveEditorView_ - a
         // real, reported bug otherwise: this View is created *during* the
@@ -209,6 +291,8 @@ namespace CodeToolsVsix
         bool isPointNearDivider(const newui::Point& localPt) const;
         newui::SyncReturn handleTreeMouseDown(newui::View& sender, const newui::Point& pt,
             std::uint32_t btnMask, std::uint32_t keyMask);
+        newui::SyncReturn handleTreeMouseLeft(newui::View& sender, const newui::Point& pt,
+            std::uint32_t btnMask, std::uint32_t keyMask);
         newui::SyncReturn handleTreeMouseMove(newui::View& sender, const newui::Point& pt,
             std::uint32_t btnMask, std::uint32_t keyMask);
         newui::SyncReturn handleTreeMouseUp(newui::View& sender, const newui::Point& pt,
@@ -250,19 +334,21 @@ namespace CodeToolsVsix
         // dismiss()'s own doc comment) - never called directly.
         newui::SyncReturn handleTypePickerDismissed(newui::PopupTool& sender);
 
-        PropertiesModel model_;
+        PropertiesModel* model_ = nullptr;   // owned by treeView_'s controller
         newui::TreeView* treeView_ = nullptr;
         newui::UndoStack* undoStack_ = nullptr;
+        AfterCommitHandler afterCommitHandler_;
         bool draggingDivider_ = false;
+        HoverTooltip chipTooltip_;
 
         std::unique_ptr<PropertyEditor> liveEditor_;
         newui::SubView* liveEditorView_ = nullptr;
-        StringListModel dropdownModel_;
 
         ParentCandidatesProvider parentCandidatesProvider_;
         ParentChangeRequestedHandler parentChangeRequestedHandler_;
-        // Parallel to dropdownModel_.rows (same index) while liveEditorView_ is a ParentPicker's
-        // own DropDownList - dropdownModel_ itself only ever holds plain display strings
+        DelegateActivatedHandler delegateActivatedHandler_;
+        // Parallel to the rows of the model (same index) while liveEditorView_ is a ParentPicker's
+        // own DropDownList - that model itself only ever holds plain display strings
         // (newui::ListModel's own generic contract), so this is where the real newui::SubView*
         // each row actually refers to lives. Cleared by destroyLiveEditor() same as every other
         // live-editor-only state.
@@ -272,6 +358,32 @@ namespace CodeToolsVsix
         // all, so liveEditor_ == nullptr can't be reused as the signal: that's also the
         // otherwise-unreachable "no editor built" case).
         bool liveEditorIsParentPicker_ = false;
+
+        // The Delegates row picker (a DropDownList) or its name field (a TextField) is the live editor;
+        // the owner and event are what Enter wires, and delegatePickerWired_ is how many listed rows
+        // are already-wired handlers (the "Generate" row follows them).
+        bool liveEditorIsDelegatePicker_ = false;
+        bool liveEditorIsDelegateName_ = false;
+        newui::Component* delegateEditorOwner_ = nullptr;
+        std::string delegateEditorName_;
+        std::size_t delegatePickerWired_ = 0;
+        std::vector<std::string> delegatePickerRows_;
+        // Rows [0, wired) are wired handlers (descriptors below), then one per reusable handler, then
+        // the "Generate" row.
+        std::vector<std::string> delegatePickerDescriptors_;
+        std::vector<std::string> delegatePickerReuse_;
+        static constexpr std::size_t kMaxReuseRows = 8;
+        DelegateReuseProvider delegateReuseProvider_;
+        DelegateWireHandler delegateReuseHandler_;
+        DelegateListenerHandler delegateJumpHandler_;
+        DelegateListenerHandler delegateRemoveHandler_;
+        void showDelegatePickerPopup(const newui::Rect& anchorScreenRect);
+        DelegateDefaultNameProvider delegateDefaultName_;
+        DelegateWireHandler delegateWireHandler_;
+        std::function<void(const std::string&)> delegateHint_;
+        void openDelegateNameEditor();
+        // The selected row's value cell, or nothing when the row isn't visible.
+        std::optional<newui::Rect> selectedValueRect() const;
 
         // Set only when the currently-selected row is a
         // PropertiesModel::Kind::SubPropertyEntry (e.g. bounds' own "x"

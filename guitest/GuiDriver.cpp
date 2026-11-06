@@ -1,0 +1,952 @@
+#include "GuiDriver.h"
+
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <stdexcept>
+#include <thread>
+
+namespace guitest {
+
+namespace {
+
+// Pixel coordinates from newui are physical, so this process must be per-monitor DPI aware too.
+struct DpiAwareness {
+    DpiAwareness() { ::SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); }
+};
+const DpiAwareness dpiAwareness;
+
+void appendUtf8(std::string& out, unsigned code) {
+    if (code < 0x80) {
+        out += static_cast<char>(code);
+    } else if (code < 0x800) {
+        out += static_cast<char>(0xC0 | (code >> 6));
+        out += static_cast<char>(0x80 | (code & 0x3F));
+    } else {
+        out += static_cast<char>(0xE0 | (code >> 12));
+        out += static_cast<char>(0x80 | ((code >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (code & 0x3F));
+    }
+}
+
+std::wstring widen(const std::string& text) {
+    if (text.empty()) {
+        return std::wstring();
+    }
+    int length = ::MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), nullptr, 0);
+    std::wstring wide(static_cast<size_t>(length), L'\0');
+    ::MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), wide.data(), length);
+    return wide;
+}
+
+std::string quoteJson(const std::string& text) {
+    std::string out = "\"";
+    for (char c : text) {
+        if (c == '"' || c == '\\') {
+            out += '\\';
+        }
+        out += c;
+    }
+    return out + "\"";
+}
+
+bool isExtendedKey(WORD key) {
+    switch (key) {
+    case VK_PRIOR: case VK_NEXT: case VK_END: case VK_HOME: case VK_LEFT: case VK_UP:
+    case VK_RIGHT: case VK_DOWN: case VK_INSERT: case VK_DELETE:
+        return true;
+    default:
+        return false;
+    }
+}
+
+}
+
+size_t Reply::valueStart(const std::string& key) const {
+    size_t at = line_.find("\"" + key + "\":");
+    return at == std::string::npos ? at : at + key.size() + 3;
+}
+
+bool Reply::ok() const {
+    return flag("ok");
+}
+
+bool Reply::flag(const std::string& key) const {
+    size_t at = valueStart(key);
+    return at != std::string::npos && line_.compare(at, 4, "true") == 0;
+}
+
+double Reply::number(const std::string& key, double fallback) const {
+    size_t at = valueStart(key);
+    return at == std::string::npos ? fallback : std::strtod(line_.c_str() + at, nullptr);
+}
+
+std::string Reply::text(const std::string& key) const {
+    return stringAt(valueStart(key));
+}
+
+// The row texts of a tree reply, in order: every "text" inside the "rows" array.
+std::vector<std::string> Reply::rowTexts() const {
+    std::vector<std::string> rows;
+    size_t at = valueStart("rows");
+    while (at != std::string::npos && (at = line_.find("\"text\":", at)) != std::string::npos) {
+        at += 7;
+        rows.push_back(stringAt(at));
+    }
+    return rows;
+}
+
+std::vector<TreeRowInfo> Reply::rows() const {
+    std::vector<TreeRowInfo> rows;
+    const std::string marker = "{\"depth\":";
+    size_t at = line_.find(marker, valueStart("rows"));
+    while (at != std::string::npos) {
+        size_t next = line_.find(marker, at + marker.size());
+        Reply one(line_.substr(at, next == std::string::npos ? std::string::npos : next - at));
+        TreeRowInfo row;
+        row.text = one.text("text");
+        row.depth = static_cast<int>(one.number("depth"));
+        row.expanded = one.flag("expanded");
+        row.hasChildren = one.flag("hasChildren");
+        row.x = one.number("x");
+        row.y = one.number("y");
+        row.w = one.number("w");
+        row.h = one.number("h");
+        rows.push_back(row);
+        at = next;
+    }
+    return rows;
+}
+
+std::string Reply::stringAt(size_t at) const {
+    std::string out;
+    if (at == std::string::npos || at >= line_.size() || line_[at] != '"') {
+        return out;
+    }
+    for (size_t i = at + 1; i < line_.size() && line_[i] != '"'; ++i) {
+        if (line_[i] != '\\' || i + 1 >= line_.size()) {
+            out += line_[i];
+            continue;
+        }
+        char escaped = line_[++i];
+        switch (escaped) {
+        case 'n': out += '\n'; break;
+        case 'r': out += '\r'; break;
+        case 't': out += '\t'; break;
+        case 'u':
+            if (i + 4 < line_.size()) {
+                appendUtf8(out, static_cast<unsigned>(std::strtoul(line_.substr(i + 1, 4).c_str(), nullptr, 16)));
+                i += 4;
+            }
+            break;
+        default: out += escaped;
+        }
+    }
+    return out;
+}
+
+std::string Reply::error() const {
+    return text("error");
+}
+
+namespace {
+
+std::string randomPipeName() {
+    return "codetools_guitest_" + std::to_string(::GetCurrentProcessId()) + "_" + std::to_string(::GetTickCount64());
+}
+
+std::string readFile(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+void writeFile(const std::string& path, const std::string& text) {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out << text;
+}
+
+// settings.json is a flat JSON object after one comment line. Returns it with `key` set to `value`.
+std::string withSetting(std::string text, const std::string& key, const std::string& value) {
+    if (text.find("\"" + key + "\"") != std::string::npos) {
+        throw std::runtime_error("settings.json already sets " + key + " (a previous run did not restore it?)");
+    }
+    size_t closeAt = text.rfind('}');
+    const std::string entry = "  \"" + key + "\": \"" + value + "\"";
+    if (closeAt == std::string::npos) {
+        return "{\n" + entry + "\n}\n";
+    }
+    size_t before = text.find_last_not_of(" \t\r\n", closeAt - 1);
+    std::string insert = (before != std::string::npos && text[before] != '{' && text[before] != ',') ? "," : "";
+    insert += "\n" + entry;
+    text.insert(before + 1, insert);
+    return text;
+}
+
+}
+
+App::App(const VisualStudio& vs) {
+    namespace fs = std::filesystem;
+    const char* local = std::getenv("LOCALAPPDATA");
+    if (local == nullptr) {
+        throw std::runtime_error("LOCALAPPDATA is not set");
+    }
+    fs::path root = fs::path(local) / "Microsoft" / "VisualStudio";
+    std::string hive = vs.hiveFolder;
+    if (hive.empty()) {
+        fs::file_time_type newest{};
+        for (const fs::directory_entry& entry : fs::directory_iterator(root)) {
+            std::string name = entry.path().filename().string();
+            if (name.rfind("18.0_", 0) == 0 && name.size() > 3 && name.compare(name.size() - 3, 3, "Exp") == 0
+                && fs::exists(entry.path() / "settings.json") && entry.last_write_time() >= newest
+                && [&entry]() {   // only a hive the extension is deployed to (not a junk one from a wrong /rootsuffix)
+                       std::error_code ignored;
+                       for (const fs::directory_entry& ext : fs::directory_iterator(entry.path() / "Extensions", ignored)) {
+                           if (fs::exists(ext.path() / "CodeToolsVsix.dll")) return true;
+                       }
+                       return false;
+                   }()) {
+                newest = entry.last_write_time();
+                hive = name;
+            }
+        }
+    }
+    if (hive.empty() || !fs::exists(root / hive / "settings.json")) {
+        throw std::runtime_error("no Experimental instance with a settings.json under " + root.string());
+    }
+    // The hive is 18.0_<8-char instance id><root suffix>, and /rootsuffix wants only the last part ("Exp").
+    std::string suffix = vs.rootSuffix;
+    if (suffix.empty()) {
+        size_t afterId = hive.find('_') + 1 + 8;
+        suffix = afterId < hive.size() ? hive.substr(afterId) : std::string("Exp");
+    }
+
+    std::string pipeName = randomPipeName();
+    settingsPath_ = (root / hive / "settings.json").string();
+    settingsOriginal_ = readFile(settingsPath_);
+    writeFile(settingsPath_, withSetting(settingsOriginal_, "CodeTools.automation.pipe", pipeName));
+    settingsEdited_ = true;
+
+    std::string commandLine = "\"" + vs.devenv + "\" /rootsuffix " + suffix;
+    if (!vs.openPath.empty()) {
+        commandLine += " \"" + vs.openPath + "\"";
+    }
+    try {
+        launch(commandLine, pipeName, std::chrono::minutes(3));
+    } catch (...) {
+        writeFile(settingsPath_, settingsOriginal_);
+        settingsEdited_ = false;
+        throw;
+    }
+}
+
+App::App(const std::string& exe, const std::vector<std::string>& args) {
+    std::string pipeName = randomPipeName();
+
+    std::string commandLine = "\"" + exe + "\"";
+    for (const std::string& arg : args) {
+        commandLine += " \"" + arg + "\"";
+    }
+    commandLine += " --automation " + pipeName;
+    launch(commandLine, pipeName, kConnectTimeout);
+}
+
+void App::launch(const std::string& commandLine, const std::string& pipeName, std::chrono::milliseconds timeout) {
+    const std::string exe = commandLine;
+
+    // The job kills the app when this process or the App goes away, however the test ends.
+    job_ = ::CreateJobObjectW(nullptr, nullptr);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    ::SetInformationJobObject(job_, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+
+    std::wstring wideCommand = widen(commandLine);
+    STARTUPINFOW startup = { sizeof(startup) };
+    PROCESS_INFORMATION info = {};
+    if (!::CreateProcessW(nullptr, wideCommand.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr, nullptr, &startup, &info)) {
+        ::CloseHandle(job_);
+        throw std::runtime_error("could not start " + exe + " (error " + std::to_string(::GetLastError()) + ")");
+    }
+    ::AssignProcessToJobObject(job_, info.hProcess);
+    ::ResumeThread(info.hThread);
+    ::CloseHandle(info.hThread);
+    process_ = info.hProcess;
+    pid_ = info.dwProcessId;
+
+    std::wstring pipePath = L"\\\\.\\pipe\\" + widen(pipeName);
+    auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (pipe_ == INVALID_HANDLE_VALUE) {
+        pipe_ = ::CreateFileW(pipePath.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (pipe_ != INVALID_HANDLE_VALUE) {
+            break;
+        }
+        if (!running() || std::chrono::steady_clock::now() > deadline) {
+            DWORD exitCode = 0;
+            ::GetExitCodeProcess(process_, &exitCode);
+            std::string why = running() ? "timed out waiting for its automation pipe"
+                                        : "it exited (code " + std::to_string(exitCode) + ") before opening its automation pipe";
+            ::CloseHandle(job_);
+            ::CloseHandle(process_);
+            throw std::runtime_error(exe + ": " + why);
+        }
+        ::Sleep(50);
+    }
+
+    Reply hello = ask("{\"cmd\":\"hello\"}");
+    if (!hello.ok() || hello.number("protocol") != 1) {
+        throw std::runtime_error("unexpected automation protocol: " + hello.raw());
+    }
+}
+
+App::~App() {
+    if (pipe_ != INVALID_HANDLE_VALUE) {
+        ::CloseHandle(pipe_);
+    }
+    if (job_ != nullptr) {
+        ::CloseHandle(job_);   // kills the app
+    }
+    if (process_ != nullptr) {
+        ::WaitForSingleObject(process_, 5000);
+        ::CloseHandle(process_);
+    }
+    if (settingsEdited_) {
+        writeFile(settingsPath_, settingsOriginal_);   // the instance is gone; leave its options as they were
+    }
+}
+
+bool App::running() const {
+    return process_ != nullptr && ::WaitForSingleObject(process_, 0) == WAIT_TIMEOUT;
+}
+
+Reply App::ask(const std::string& requestJson) {
+    std::string line = requestJson + "\n";
+    DWORD done = 0;
+    if (!::WriteFile(pipe_, line.data(), static_cast<DWORD>(line.size()), &done, nullptr)) {
+        throw std::runtime_error("the app's automation pipe is closed");
+    }
+    std::string answer;
+    char c;
+    auto deadline = std::chrono::steady_clock::now() + kReplyTimeout;
+    for (;;) {
+        // Wait for a byte rather than blocking in ReadFile: an app stuck in a modal loop answers nothing.
+        DWORD available = 0;
+        if (!::PeekNamedPipe(pipe_, nullptr, 0, nullptr, &available, nullptr)) {
+            break;
+        }
+        if (available == 0) {
+            if (std::chrono::steady_clock::now() > deadline) {
+                throw std::runtime_error("the app did not answer " + requestJson + " within " +
+                                         std::to_string(kReplyTimeout.count() / 1000) + " s (a modal loop, or a hang?)");
+            }
+            ::Sleep(2);
+            continue;
+        }
+        if (!::ReadFile(pipe_, &c, 1, &done, nullptr) || done != 1) {
+            break;
+        }
+        if (c == '\n') {
+            return Reply(answer);
+        }
+        answer += c;
+    }
+    throw std::runtime_error("the app's automation pipe closed while waiting for a reply to " + requestJson);
+}
+
+void App::waitIdle() {
+    Reply reply = ask("{\"cmd\":\"idle\"}");
+    if (!reply.ok()) {
+        throw std::runtime_error("idle failed: " + reply.raw());
+    }
+}
+
+ScreenRect App::find(const std::string& name) {
+    Reply reply = ask("{\"cmd\":\"findView\",\"name\":" + quoteJson(name) + "}");
+    if (!reply.ok()) {
+        throw std::runtime_error(reply.error());
+    }
+    ScreenRect rect;
+    rect.x = reply.number("x");
+    rect.y = reply.number("y");
+    rect.w = reply.number("w");
+    rect.h = reply.number("h");
+    rect.visible = reply.flag("visible");
+    return rect;
+}
+
+unsigned App::colorOf(const std::string& name) {
+    ScreenRect rect = find(name);
+    if (!rect.visible) {
+        throw std::runtime_error("'" + name + "' is not visible");
+    }
+    HDC screen = ::GetDC(nullptr);
+    COLORREF pixel = ::GetPixel(screen, static_cast<int>(rect.x) + 3, static_cast<int>(rect.y) + 3);
+    ::ReleaseDC(nullptr, screen);
+    if (pixel == CLR_INVALID) {
+        throw std::runtime_error("could not read the pixel of '" + name + "'");
+    }
+    return (GetRValue(pixel) << 16) | (GetGValue(pixel) << 8) | GetBValue(pixel);
+}
+
+std::string App::textOf(const std::string& name) {
+    Reply reply = ask("{\"cmd\":\"getText\",\"name\":" + quoteJson(name) + "}");
+    if (!reply.ok()) {
+        throw std::runtime_error(reply.error());
+    }
+    return reply.text("text");
+}
+
+Reply App::scrollInfo(const std::string& name) {
+    Reply reply = ask("{\"cmd\":\"scrollInfo\",\"name\":" + quoteJson(name) + "}");
+    if (!reply.ok()) {
+        throw std::runtime_error(reply.error());
+    }
+    return reply;
+}
+
+Reply App::segment(const std::string& name, int index) {
+    Reply reply = ask("{\"cmd\":\"segment\",\"name\":" + quoteJson(name) + ",\"index\":" + std::to_string(index) + "}");
+    if (!reply.ok()) {
+        throw std::runtime_error(reply.error());
+    }
+    return reply;
+}
+
+Reply App::caret(const std::string& name) {
+    Reply reply = ask("{\"cmd\":\"caret\",\"name\":" + quoteJson(name) + "}");
+    if (!reply.ok()) {
+        throw std::runtime_error(reply.error());
+    }
+    return reply;
+}
+
+std::string App::property(const std::string& name, const std::string& property) {
+    Reply reply = ask("{\"cmd\":\"get\",\"name\":" + quoteJson(name) + ",\"property\":" + quoteJson(property) + "}");
+    if (!reply.ok()) {
+        throw std::runtime_error(reply.error());
+    }
+    size_t at = reply.raw().find("\"value\":");
+    return at == std::string::npos ? std::string() : reply.raw().substr(at + 8, reply.raw().size() - at - 9);
+}
+
+TreeRowInfo App::findRow(const std::string& tree, const std::string& text, int limit) {
+    for (const TreeRowInfo& row : this->tree(tree, limit).rows()) {
+        if (row.text.find(text) != std::string::npos) {
+            return row;
+        }
+    }
+    throw std::runtime_error("no row containing '" + text + "' in " + tree);
+}
+
+void App::clickRow(const std::string& tree, const std::string& text) {
+    TreeRowInfo row = findRow(tree, text);
+    // A bit in from the left: the row's own icon/toggle sits at its indent, the label further right.
+    clickAt(POINT{ static_cast<LONG>(row.x + row.w * 0.6), static_cast<LONG>(row.y + row.h / 2) });
+}
+
+void App::toggleRow(const std::string& tree, const std::string& text) {
+    TreeRowInfo row = findRow(tree, text);
+    const double indentPerLevel = 16;   // newui TreeView's indent; the triangle sits at the row's depth
+    clickAt(POINT{ static_cast<LONG>(row.x + 12 + indentPerLevel * (row.depth - 1)), static_cast<LONG>(row.y + row.h / 2) });
+}
+
+void App::doubleClickRow(const std::string& tree, const std::string& text) {
+    TreeRowInfo row = findRow(tree, text);
+    doubleClickAt(POINT{ static_cast<LONG>(row.x + row.w * 0.6), static_cast<LONG>(row.y + row.h / 2) });
+}
+
+Reply App::tree(const std::string& name, int limit) {
+    Reply reply = ask("{\"cmd\":\"tree\",\"name\":" + quoteJson(name) + ",\"limit\":" + std::to_string(limit) + "}");
+    if (!reply.ok()) {
+        throw std::runtime_error(reply.error());
+    }
+    return reply;
+}
+
+void App::clickSegment(const std::string& name, int index) {
+    Reply reply = segment(name, index);
+    clickAt(POINT{ static_cast<LONG>(reply.number("x") + reply.number("w") / 2),
+                   static_cast<LONG>(reply.number("y") + reply.number("h") / 2) });
+}
+
+std::string App::focusedName() {
+    return ask("{\"cmd\":\"focused\"}").text("name");
+}
+
+namespace {
+// The app's visible newui popup window, or null (WS_POPUP + layered + topmost; not a #32768 menu).
+HWND findPopupWindow(DWORD pid) {
+    struct Search { DWORD pid; HWND found; } search = { pid, nullptr };
+    ::EnumWindows([](HWND window, LPARAM param) -> BOOL {
+        auto* s = reinterpret_cast<Search*>(param);
+        DWORD owner = 0;
+        ::GetWindowThreadProcessId(window, &owner);
+        if (owner != s->pid || !::IsWindowVisible(window)) {
+            return TRUE;
+        }
+        const LONG_PTR style = ::GetWindowLongPtrW(window, GWL_STYLE);
+        const LONG_PTR ex = ::GetWindowLongPtrW(window, GWL_EXSTYLE);
+        wchar_t cls[16] = {};
+        ::GetClassNameW(window, cls, 16);
+        if ((style & WS_POPUP) && (ex & WS_EX_LAYERED) && (ex & WS_EX_TOPMOST) && wcscmp(cls, L"#32768") != 0) {
+            s->found = window;
+            return FALSE;
+        }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&search));
+    return search.found;
+}
+}
+
+bool App::popupOpen() const {
+    return findPopupWindow(pid_) != nullptr;
+}
+
+bool App::popupIsForeground() const {
+    HWND popup = findPopupWindow(pid_);
+    return popup != nullptr && ::GetForegroundWindow() == popup;
+}
+
+bool App::mainWindowIsForeground() const {
+    HWND window = mainWindow();
+    return window != nullptr && ::GetAncestor(::GetForegroundWindow(), GA_ROOT) == window;
+}
+
+HWND App::mainWindow() const {
+    // The app's frame is owned by a hidden helper window, so "titled and visible" picks it out; Visual Studio also
+    // has a splash screen and tool windows of its own, so the largest of those wins.
+    struct Search { DWORD pid; HWND found; long area; } search = { pid_, nullptr, 0 };
+    ::EnumWindows([](HWND window, LPARAM param) -> BOOL {
+        auto* s = reinterpret_cast<Search*>(param);
+        DWORD pid = 0;
+        ::GetWindowThreadProcessId(window, &pid);
+        if (pid == s->pid && ::IsWindowVisible(window) && ::GetWindowTextLengthW(window) > 0) {
+            RECT r = {};
+            ::GetWindowRect(window, &r);
+            long area = (r.right - r.left) * (r.bottom - r.top);
+            if (area > s->area) {
+                s->found = window;
+                s->area = area;
+            }
+        }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&search));
+    return search.found;
+}
+
+unsigned App::windowDpi() const {
+    HWND window = mainWindow();
+    if (window == nullptr) {
+        throw std::runtime_error("the app has no visible window");
+    }
+    return ::GetDpiForWindow(window);
+}
+
+RECT App::windowRect() const {
+    HWND window = mainWindow();
+    if (window == nullptr) {
+        throw std::runtime_error("the app has no visible window");
+    }
+    RECT rect = {};
+    ::GetWindowRect(window, &rect);
+    return rect;
+}
+
+void App::moveWindowTo(POINT topLeft) {
+    HWND window = mainWindow();
+    if (window == nullptr) {
+        throw std::runtime_error("the app has no visible window");
+    }
+    ::SetWindowPos(window, nullptr, topLeft.x, topLeft.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    waitIdle();
+}
+
+DWORD App::lastInputTick() {
+    LASTINPUTINFO info = { sizeof(info) };
+    ::GetLastInputInfo(&info);
+    return info.dwTime;
+}
+
+void App::waitForQuietUser() {
+    if (!userInputGuard) {
+        return;
+    }
+    auto deadline = std::chrono::steady_clock::now() + kQuietTimeout;
+    for (;;) {
+        DWORD last = lastInputTick();
+        bool ours = haveOwnInput_ && last == ownInput_;   // our own injection is not a person
+        bool recent = ::GetTickCount() - last < static_cast<DWORD>(kQuietPeriod.count());
+        if (ours || !recent) {
+            break;
+        }
+        if (std::chrono::steady_clock::now() > deadline) {
+            throw std::runtime_error("someone is using the mouse or keyboard; the GUI test will not inject input over them");
+        }
+        ::Sleep(100);
+    }
+    ownInput_ = lastInputTick();   // from here, any input that is not ours is someone else's
+    haveOwnInput_ = true;
+}
+
+void App::requireNoInterruption() {
+    if (userInputGuard && haveOwnInput_ && lastInputTick() != ownInput_) {
+        throw std::runtime_error("mouse or keyboard input from outside the test was detected; stopping");
+    }
+}
+
+void App::bringToFront() {
+    waitForQuietUser();   // before taking the foreground from whatever a person is doing
+    // The pipe opens before the frame is shown, so give the window a moment to appear.
+    HWND window = mainWindow();
+    for (int i = 0; i < 100 && window == nullptr; ++i) {
+        ::Sleep(50);
+        window = mainWindow();
+    }
+    if (window == nullptr) {
+        throw std::runtime_error("the app has no visible window");
+    }
+    if (::IsIconic(window)) {
+        ::ShowWindow(window, SW_RESTORE);
+    }
+    // Windows only lets the foreground thread hand over the foreground; attach to it for the call.
+    HWND current = ::GetForegroundWindow();
+    DWORD currentThread = current != nullptr ? ::GetWindowThreadProcessId(current, nullptr) : 0;
+    DWORD ourThread = ::GetCurrentThreadId();
+    if (currentThread != 0 && currentThread != ourThread) {
+        ::AttachThreadInput(ourThread, currentThread, TRUE);
+    }
+    ::SetForegroundWindow(window);
+    if (currentThread != 0 && currentThread != ourThread) {
+        ::AttachThreadInput(ourThread, currentThread, FALSE);
+    }
+    auto inFront = [window]() { return ::GetAncestor(::GetForegroundWindow(), GA_ROOT) == window; };
+    for (int attempt = 0; attempt < 3 && !inFront(); ++attempt) {
+        for (int i = 0; i < 20 && !inFront(); ++i) {
+            ::Sleep(25);
+        }
+        if (!inFront()) {
+            // The foreground lock sometimes refuses; minimizing and restoring the window gets past it.
+            ::ShowWindow(window, SW_MINIMIZE);
+            ::ShowWindow(window, SW_RESTORE);
+            ::SetForegroundWindow(window);
+        }
+    }
+    if (!inFront()) {
+        throw std::runtime_error("could not bring the app to the foreground");
+    }
+}
+
+void App::requireVisibleAt(POINT screen) {
+    HWND hit = ::WindowFromPoint(screen);
+    DWORD pid = 0;
+    if (hit != nullptr) {
+        ::GetWindowThreadProcessId(hit, &pid);
+    }
+    if (pid != pid_) {
+        throw std::runtime_error("another window covers (" + std::to_string(screen.x) + "," + std::to_string(screen.y) + ")");
+    }
+}
+
+void App::send(INPUT* inputs, UINT count) {
+    requireNoInterruption();
+    if (::SendInput(count, inputs, sizeof(INPUT)) != count) {
+        throw std::runtime_error("SendInput was blocked (error " + std::to_string(::GetLastError()) + ")");
+    }
+    ownInput_ = lastInputTick();
+    haveOwnInput_ = true;
+}
+
+void App::moveTo(POINT screen) {
+    int left = ::GetSystemMetrics(SM_XVIRTUALSCREEN);
+    int top = ::GetSystemMetrics(SM_YVIRTUALSCREEN);
+    int width = ::GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    int height = ::GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    INPUT input = {};
+    input.type = INPUT_MOUSE;
+    input.mi.dx = static_cast<LONG>((screen.x - left) * 65535.0 / (width - 1) + 0.5);
+    input.mi.dy = static_cast<LONG>((screen.y - top) * 65535.0 / (height - 1) + 0.5);
+    input.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+    send(&input, 1);
+}
+
+void App::clickAt(POINT screen, bool toFront, bool settle) {
+    if (toFront) {
+        bringToFront();
+    } else {
+        waitForQuietUser();   // inside an open menu: taking the foreground would close it
+    }
+    requireVisibleAt(screen);
+    moveTo(screen);
+    INPUT inputs[2] = {};
+    inputs[0].type = INPUT_MOUSE;
+    inputs[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+    inputs[1].type = INPUT_MOUSE;
+    inputs[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+    send(inputs, 2);
+    if (settle) {
+        waitIdle();
+    }
+}
+
+std::vector<Reply> Reply::objects(const std::string& key) const {
+    std::vector<Reply> found;
+    size_t at = valueStart(key);
+    if (at == std::string::npos || at >= line_.size() || line_[at] != '[') {
+        return found;
+    }
+    int depth = 0;
+    bool inString = false;
+    size_t begin = 0;
+    for (size_t i = at + 1; i < line_.size(); ++i) {
+        char c = line_[i];
+        if (inString) {
+            if (c == '\\') ++i;
+            else if (c == '"') inString = false;
+        } else if (c == '"') {
+            inString = true;
+        } else if (c == '{') {
+            if (depth++ == 0) begin = i;
+        } else if (c == '}') {
+            if (--depth == 0) found.push_back(Reply(line_.substr(begin, i - begin + 1)));
+        } else if (c == ']' && depth == 0) {
+            break;
+        }
+    }
+    return found;
+}
+
+std::vector<MenuEntry> App::openMenu(const std::string& bar, const std::string& menu) {
+    Reply buttons = ask("{\"cmd\":\"menuBar\",\"name\":" + quoteJson(bar) + "}");
+    if (!buttons.ok()) {
+        throw std::runtime_error(buttons.error());
+    }
+    for (const Reply& button : buttons.objects("menus")) {
+        if (button.text("text") != menu) {
+            continue;
+        }
+        // The dropdown runs a modal loop, so there is no waitIdle after opening it: poll for the popup.
+        clickAt(POINT{ static_cast<LONG>(button.number("x") + button.number("w") / 2),
+                       static_cast<LONG>(button.number("y") + button.number("h") / 2) }, true, false);
+        for (int i = 0; i < 100; ++i) {
+            Reply popup = ask("{\"cmd\":\"popupMenu\"}");
+            if (popup.ok()) {
+                std::vector<MenuEntry> entries;
+                for (const Reply& item : popup.objects("items")) {
+                    MenuEntry entry;
+                    entry.text = item.text("text");
+                    entry.separator = item.flag("separator");
+                    entry.enabled = item.flag("enabled");
+                    entry.checked = item.flag("checked");
+                    entry.hasSubmenu = item.flag("hasSubmenu");
+                    entry.box = ScreenRect{ item.number("x"), item.number("y"), item.number("w"), item.number("h"), true };
+                    entries.push_back(entry);
+                }
+                return entries;
+            }
+            ::Sleep(50);
+        }
+        throw std::runtime_error("the '" + menu + "' menu did not open");
+    }
+    throw std::runtime_error("no menu named '" + menu + "' in " + bar);
+}
+
+void App::chooseMenuItem(const std::string& bar, const std::string& menu, const std::string& item) {
+    std::vector<MenuEntry> entries = openMenu(bar, menu);
+    for (const MenuEntry& entry : entries) {
+        if (entry.separator || entry.text != item) {
+            continue;
+        }
+        if (!entry.enabled) {
+            closeMenu();
+            throw std::runtime_error("the menu item '" + item + "' is disabled");
+        }
+        clickAt(entry.box.center(), false, false);
+        waitIdle();   // the menu has closed and the command has run
+        return;
+    }
+    closeMenu();
+    throw std::runtime_error("no item '" + item + "' in the '" + menu + "' menu");
+}
+
+void App::closeMenu() {
+    waitForQuietUser();   // no bringToFront: the menu is open and taking the foreground would close it anyway
+    INPUT inputs[2] = {};
+    for (INPUT& input : inputs) {
+        input.type = INPUT_KEYBOARD;
+        input.ki.wVk = VK_ESCAPE;
+    }
+    inputs[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    send(inputs, 2);
+    waitIdle();
+}
+
+void App::click(const std::string& name) {
+    clickAt(find(name).center());
+}
+
+void App::doubleClickAt(POINT screen) {
+    bringToFront();
+    requireVisibleAt(screen);
+    moveTo(screen);
+    INPUT inputs[4] = {};
+    for (INPUT& input : inputs) {
+        input.type = INPUT_MOUSE;
+    }
+    inputs[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+    inputs[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+    inputs[2].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+    inputs[3].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+    send(inputs, 4);
+    waitIdle();
+}
+
+void App::doubleClick(const std::string& name) {
+    doubleClickAt(find(name).center());
+}
+
+void App::type(const std::wstring& text) {
+    bringToFront();
+    for (wchar_t c : text) {
+        INPUT inputs[2] = {};
+        for (INPUT& input : inputs) {
+            input.type = INPUT_KEYBOARD;
+            input.ki.wScan = c;
+            input.ki.dwFlags = KEYEVENTF_UNICODE;
+        }
+        inputs[1].ki.dwFlags |= KEYEVENTF_KEYUP;
+        send(inputs, 2);
+    }
+    waitIdle();
+}
+
+void App::key(WORD virtualKey, bool ctrl, bool shift, bool alt) {
+    bringToFront();
+    std::vector<WORD> modifiers;
+    if (ctrl) modifiers.push_back(VK_CONTROL);
+    if (shift) modifiers.push_back(VK_SHIFT);
+    if (alt) modifiers.push_back(VK_MENU);
+
+    auto makeKey = [](WORD key, bool up) {
+        INPUT input = {};
+        input.type = INPUT_KEYBOARD;
+        input.ki.wVk = key;
+        input.ki.wScan = static_cast<WORD>(::MapVirtualKeyW(key, MAPVK_VK_TO_VSC));
+        input.ki.dwFlags = (up ? KEYEVENTF_KEYUP : 0) | (isExtendedKey(key) ? KEYEVENTF_EXTENDEDKEY : 0);
+        return input;
+    };
+
+    std::vector<INPUT> inputs;
+    for (WORD m : modifiers) inputs.push_back(makeKey(m, false));
+    inputs.push_back(makeKey(virtualKey, false));
+    inputs.push_back(makeKey(virtualKey, true));
+    for (auto m = modifiers.rbegin(); m != modifiers.rend(); ++m) inputs.push_back(makeKey(*m, true));
+    send(inputs.data(), static_cast<UINT>(inputs.size()));
+    waitIdle();
+}
+
+void App::holdKey(WORD virtualKey, int repeats, int intervalMs) {
+    bringToFront();
+    INPUT down = {};
+    down.type = INPUT_KEYBOARD;
+    down.ki.wVk = virtualKey;
+    down.ki.wScan = static_cast<WORD>(::MapVirtualKeyW(virtualKey, MAPVK_VK_TO_VSC));
+    down.ki.dwFlags = isExtendedKey(virtualKey) ? KEYEVENTF_EXTENDEDKEY : 0;
+    INPUT up = down;
+    up.ki.dwFlags |= KEYEVENTF_KEYUP;
+
+    // Key-down again with no key-up between: Windows marks each as an auto-repeat (lParam bit 30).
+    if (intervalMs <= 0) {
+        // One batch: the app can't drain the queue in between, so Windows folds the repeats into one
+        // message whose repeat count is `repeats`.
+        std::vector<INPUT> inputs(static_cast<size_t>(repeats > 1 ? repeats : 1), down);
+        inputs.push_back(up);
+        send(inputs.data(), static_cast<UINT>(inputs.size()));
+    } else {
+        for (int i = 0; i < repeats; ++i) {
+            send(&down, 1);
+            ::Sleep(static_cast<DWORD>(intervalMs));
+        }
+        send(&up, 1);
+    }
+    waitIdle();
+}
+
+void App::wheel(const std::string& name, int notches) {
+    POINT center = find(name).center();
+    bringToFront();
+    requireVisibleAt(center);
+    moveTo(center);
+    INPUT input = {};
+    input.type = INPUT_MOUSE;
+    input.mi.dwFlags = MOUSEEVENTF_WHEEL;
+    input.mi.mouseData = static_cast<DWORD>(notches * WHEEL_DELTA);
+    send(&input, 1);
+    waitIdle();
+}
+
+void App::drag(POINT from, POINT to) {
+    bringToFront();
+    requireVisibleAt(from);
+    moveTo(from);
+    INPUT down = {};
+    down.type = INPUT_MOUSE;
+    down.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+    send(&down, 1);
+    const int steps = 10;   // a real drag passes through points; some controls need the moves
+    try {
+        for (int i = 1; i <= steps; ++i) {
+            moveTo(POINT{ from.x + (to.x - from.x) * i / steps, from.y + (to.y - from.y) * i / steps });
+            waitIdle();
+        }
+    } catch (...) {
+        INPUT release = {};   // never leave the button held, whatever stopped the drag
+        release.type = INPUT_MOUSE;
+        release.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+        ::SendInput(1, &release, sizeof(INPUT));
+        throw;
+    }
+    INPUT up = {};
+    up.type = INPUT_MOUSE;
+    up.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+    send(&up, 1);
+    waitIdle();
+}
+
+void App::dragWindowBy(int dx, int dy) {
+    RECT rect = windowRect();
+    UINT dpi = windowDpi();
+    POINT from = { (rect.left + rect.right) / 2, rect.top + static_cast<LONG>(12 * dpi / 96) };   // inside the title bar
+    bringToFront();
+    requireVisibleAt(from);
+    moveTo(from);
+    INPUT down = {};
+    down.type = INPUT_MOUSE;
+    down.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+    send(&down, 1);
+    // The title bar runs the OS's modal move loop, which `idle` can't answer in: pace with sleeps instead.
+    const int steps = 20;
+    try {
+        for (int i = 1; i <= steps; ++i) {
+            moveTo(POINT{ from.x + dx * i / steps, from.y + dy * i / steps });
+            ::Sleep(40);
+        }
+    } catch (...) {
+        INPUT release = {};
+        release.type = INPUT_MOUSE;
+        release.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+        ::SendInput(1, &release, sizeof(INPUT));
+        throw;
+    }
+    INPUT up = {};
+    up.type = INPUT_MOUSE;
+    up.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+    send(&up, 1);
+    ::Sleep(200);
+    waitIdle();
+}
+
+void App::drag(const std::string& name, int dx, int dy) {
+    POINT from = find(name).center();
+    drag(from, POINT{ from.x + dx, from.y + dy });
+}
+
+}

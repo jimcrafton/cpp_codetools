@@ -19,7 +19,7 @@
 
     <!-- In-proc VS packages that implement legacy COM editor interfaces (IVsEditorFactory,
          IVsWindowPane) must be .NET Framework - the shell loads them in-proc, not OOP. -->
-    <UseWindowsForms>false</UseWindowsForms>
+    <UseWindowsForms>true</UseWindowsForms>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Platforms>AnyCPU;x64</Platforms>
     <ExtensionInstallationRoot>CommonExtensions</ExtensionInstallationRoot>
@@ -43,7 +43,7 @@
          at the default location - same property name/default as this repo's root CMakeLists.txt
          (CPPCODETOOLS_LLVM_ROOT), kept in sync via -D below so an override actually reaches the
          native build, not just the deployment-file lookup. -->
-    <LLVMInstallDir Condition="'$(LLVMInstallDir)'==''">C:\Program Files\LLVM</LLVMInstallDir>
+    <LLVMInstallDir Condition="'$(LLVMInstallDir)'==''">D:\code\LLVM-23.1.2</LLVMInstallDir>
 
     <!-- cpp_codetools' own repo root and CMake build directory (extension/CodeToolsVsix -> up
          two levels). NativeEditControls.dll is a CMake target (root CMakeLists.txt), built by
@@ -92,11 +92,36 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <None Remove="CodeToolsSettings.registration.json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="CodeToolsSettings.registration.json">
+      <CopyToOutputDirectory>Never</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Meta-package pulling in the VS shell / editor / OLE interop assemblies.
          Bump this to match the SDK version shipped for your installed VS build
          if VS 2026 publishes its own package line (17.14.x is current as of Aug 2026). -->
     <PackageReference Include="Microsoft.VisualStudio.SDK" Version="17.14.40265" ExcludeAssets="runtime" />
     <PackageReference Include="Microsoft.VSSDK.BuildTools" Version="18.9.820" />
+    <!-- IVsFolderWorkspaceService (Open Folder mode: which folder is open, and when it changes). It lives in
+         Microsoft.VisualStudio.Workspace.VSIntegration.Contracts, shipped by this package. -->
+    <PackageReference Include="Microsoft.VisualStudio.Workspace.VSIntegration" Version="17.12.19" ExcludeAssets="runtime" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- MenuCommand (the View menu command) is in System.Design. -->
+    <Reference Include="System.Design" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- View > Other Windows > C++ Project Explorer; compiled into the package as Menus.ctmenu. -->
+    <VSCTCompile Include="CodeToolsPackage.vsct">
+      <ResourceName>Menus.ctmenu</ResourceName>
+    </VSCTCompile>
   </ItemGroup>
 
   <ItemGroup>
@@ -125,7 +150,7 @@
        extension's install folder, not from this project's own build output. There is no separate
        C API/bridge DLL - NativeEditControls.dll calls cpptools::Parser in-process (see
        CppEditorControl.cpp), and hosts a real newui::RootView the same way (see
-       EditThreadHost.cpp).
+       NativeEditor.cpp).
 
        This is done as an imperative Target rather than plain <Content Include> items pointing at
        the CMake build's own output path: a static Content item's Exists() condition is evaluated
@@ -182,9 +207,7 @@
       <_NativeResourceFile Include="$(RepoBuildDir)\$(Configuration)\Resources\**\*.*" />
     </ItemGroup>
 
-    <Copy SourceFiles="@(_NativeResourceFile)"
-          DestinationFiles="@(_NativeResourceFile -> '$(OutDir)Resources\%(RecursiveDir)%(Filename)%(Extension)')"
-          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_NativeResourceFile)" DestinationFiles="@(_NativeResourceFile -> '$(OutDir)Resources\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
 
     <ItemGroup>
       <Content Include="@(_NativeDeploymentFile)">

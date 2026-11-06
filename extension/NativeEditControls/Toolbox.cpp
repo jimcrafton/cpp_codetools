@@ -161,13 +161,15 @@ namespace CodeToolsVsix
     Toolbox::Toolbox()
     {
         setVisible(true);
+        vBar()->useFluentStyle(true);
+        hBar()->useFluentStyle(true);
         style().setBackgroundColor(newui::UIColorManager::colorFor(newui::UIColorRole::ControlBackground));
 
         treeView_ = new newui::TreeView();
         treeView_->setName("toolboxTreeView");
         treeView_->setVisible(true);
         treeView_->setController(std::make_unique<ToolboxController>());
-        treeView_->setModel(&model_);
+        treeView_->setModel(std::make_unique<ToolboxModel>());   // owned by the view's controller
 
         // Every category always expanded on build - the mockup shows
         // them that way, and nothing here needs the collapsed state
@@ -192,7 +194,6 @@ namespace CodeToolsVsix
 
     namespace
     {
-        const wchar_t kDragPayloadPrefix[] = L"codetools-toolbox-entry:";
     }
 
     std::wstring Toolbox::dragPayloadFor(std::size_t categoryIndex, std::size_t entryIndex)
@@ -205,7 +206,7 @@ namespace CodeToolsVsix
         // The registry entry a payload names, or nullptr for anything else.
         const ToolboxEntry* entryForPayload(const std::wstring& text)
         {
-            const std::wstring prefix(kDragPayloadPrefix);
+            const std::wstring prefix(Toolbox::kDragPayloadPrefix);
             if (text.compare(0, prefix.size(), prefix) != 0) {
                 return nullptr;
             }

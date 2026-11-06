@@ -2,6 +2,7 @@
 #include <Windows.h>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -36,8 +37,8 @@ namespace CodeToolsVsix
     // its own concern; this only owns the pieces that are genuinely about being a
     // newui::RootView-hosted control VS can create/destroy/ask about, not what's inside it.
     //
-    // Every public method here is only ever called from EditThreadHost::runAndWait() - see
-    // NativeEditControlApi.cpp's own wrappers for where that marshaling actually happens - so,
+    // Every public method here is only ever called through NativeEditManager::runOnEditThread() - see
+    // its wrappers below for where that marshaling actually happens - so,
     // like CppEditorControl, this has no thread-safety of its own; callers are responsible for
     // only ever reaching an instance from the edit thread.
     class NativeEditor
@@ -59,6 +60,20 @@ namespace CodeToolsVsix
 
         HWND windowHandle() const { return rootView_ ? rootView_->windowHandle() : nullptr; }
 
+        // This editor's RootView, for the testharness to expose to GUI automation; nothing else reaches in.
+        newui::RootView* automationRootView() const { return rootView_.get(); }
+
+        // Moves and sizes this editor's window within its parent window (client coordinates). Goes
+        // through the RootView, never a raw ::SetWindowPos(): the RootView keeps its own idea of where
+        // it is and re-applies that position on every WM_SIZE, so a window moved behind its back snaps
+        // straight back to the position it still remembers.
+        void setWindowBounds(const newui::Rect& bounds)
+        {
+            if (rootView_) {
+                rootView_->setBounds(bounds);
+            }
+        }
+
         virtual bool load(const wchar_t* filePath, std::size_t filePathLength) = 0;
         virtual bool save(const wchar_t* filePath, std::size_t filePathLength) = 0;
         // Virtual so an editor backed by a newui::Document (DesignerEditor) can report that
@@ -66,8 +81,22 @@ namespace CodeToolsVsix
         virtual bool isDirty() const { return dirty_; }
         virtual bool execCommand(EditorCommand command, std::uint32_t flags, const EditorCommandArgs* args) = 0;
 
+        // The file this editor currently shows - it can change under the host (a Save As) - or empty
+        // if the editor doesn't track one.
+        virtual std::wstring currentPath() const { return std::wstring(); }
+
+        // Called when what a tab label shows (path, dirty state) may have changed.
+        void setStateChangedHandler(std::function<void()> handler) { stateChanged_ = std::move(handler); }
+
     protected:
         NativeEditor() = default;
+
+        void notifyStateChanged()
+        {
+            if (stateChanged_) {
+                stateChanged_();
+            }
+        }
 
         // A subclass constructor calls this once its own RootView (and whatever child View tree
         // it builds, and initialize()) is fully built - see this class's own comment on why the
@@ -87,6 +116,7 @@ namespace CodeToolsVsix
         
         std::unique_ptr<newui::RootView> rootView_;
         bool dirty_ = false;
+        std::function<void()> stateChanged_;
     };
 
 
@@ -122,6 +152,9 @@ namespace CodeToolsVsix
 					newui::Bundle::instance().setExecutableDirOverride(path.substr(0, pos));
 				}
 			}
+			// The fonts shipped in Resources/Fonts, for text blend2d draws (a line annotation's italic face needs
+			// them); finding none just leaves the system fonts.
+			newui::Bundle::instance().loadFonts();
 		}
         static void setServiceProvider(IServiceProviderPtr svcProvPtr) {
             instance().svcProvPtr_ = svcProvPtr;
@@ -141,6 +174,24 @@ namespace CodeToolsVsix
 
         static newui::RunLoop* runLoop() { return instance().runLoop_; }
 
+        // Runs func on the edit thread and waits for its result (RunLoop::postAndWait). While it waits,
+        // the calling thread - VS's UI thread - wakes every 100 ms to pump its own messages
+        // (RunLoop::runTillNotified), so it is not hard-blocked but it is re-entrant. Afterwards, back on
+        // the calling thread, delivers the log lines the edit thread queued (Logging.h's log()): the
+        // managed log sink may only be called from a thread the CLR knows, and nothing else flushes them.
+        template <typename Func>
+        static auto runOnEditThread(Func&& func) {
+            using Result = decltype(func());
+            if constexpr (std::is_void_v<Result>) {
+                instance().runLoop()->postAndWait(std::forward<Func>(func));
+                flushQueuedLogs();
+            } else {
+                Result result = instance().runLoop()->postAndWait(std::forward<Func>(func));
+                flushQueuedLogs();
+                return result;
+            }
+        }
+
         static NativeEditor* createEditor(HWND hwndParent, int x, int y, int width, int height, DocumentType documentType);
 
         // contentHost: where the editor's own content children get added -
@@ -157,7 +208,7 @@ namespace CodeToolsVsix
 		static bool closeEditor(HWND hwnd) {
 			auto& instance = NativeEditManager::instance();
 
-            bool result = instance.runLoop()->postAndWait([&]() -> bool {
+            bool result = runOnEditThread([&]() -> bool {
                 auto it = instance.controlMap_.find(hwnd);
                 if (it != instance.controlMap_.end()) {
                     instance.controlMap_.erase(it);
@@ -175,7 +226,7 @@ namespace CodeToolsVsix
         static bool loadFileForEditor(HWND hwnd, const wchar_t* filePath, size_t filePathLength) {
             auto& instance = NativeEditManager::instance();
 
-            bool result = instance.runLoop()->postAndWait([&]() -> bool {
+            bool result = runOnEditThread([&]() -> bool {
                 auto it = instance.controlMap_.find(hwnd);
                 if (it != instance.controlMap_.end()) {
                     return it->second->load(filePath, filePathLength);
@@ -193,7 +244,7 @@ namespace CodeToolsVsix
         static bool saveFileForEditor(HWND hwnd, const wchar_t* filePath, size_t filePathLength) {
             auto& instance = NativeEditManager::instance();
 
-            bool result = instance.runLoop()->postAndWait([&]() -> bool {
+            bool result = runOnEditThread([&]() -> bool {
                 auto it = instance.controlMap_.find(hwnd);
                 if (it != instance.controlMap_.end()) {
                     return it->second->save(filePath, filePathLength);
@@ -211,7 +262,7 @@ namespace CodeToolsVsix
         static bool isEditorDirty(HWND hwnd) {
             auto& instance = NativeEditManager::instance();
 
-            bool result = instance.runLoop()->postAndWait([&]() -> bool {
+            bool result = runOnEditThread([&]() -> bool {
                 auto it = instance.controlMap_.find(hwnd);
                 if (it != instance.controlMap_.end()) {
                     return it->second->isDirty();
@@ -229,7 +280,7 @@ namespace CodeToolsVsix
         static bool execCmdForEditor(HWND hwnd, EditorCommand command, uint32_t flags, const EditorCommandArgs* args) {
             auto& instance = NativeEditManager::instance();
 
-            bool result = instance.runLoop()->postAndWait([&]() -> bool {
+            bool result = runOnEditThread([&]() -> bool {
                 auto it = instance.controlMap_.find(hwnd);
                 if (it != instance.controlMap_.end()) {
                     return it->second->execCommand(command, flags, args);

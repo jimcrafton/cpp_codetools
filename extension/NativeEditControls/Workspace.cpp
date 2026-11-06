@@ -1,16 +1,51 @@
 #include "Workspace.h"
 
+#include "SelectionOverlay.h"
+
 #include <newui/layout.h>
+#include <newui/menus.h>
 #include <newui/reflection.h>
 #include <newui/uicolormanager.h>
 #include <newui/viewbuilder.h>
+#include <newui/utils.h>
 
 #include <algorithm>
 #include <memory>
 #include <string>
 
+#include "newui/reflectionio.h"
+
+#include "Settings.h"
+
+#include <json5/json5.hpp>
+#include <json5/json5_input.hpp>
+#include <json5/json5_output.hpp>
+
+
+
+
 namespace CodeToolsVsix
 {
+    float Workspace::toolboxPaneWidth()
+    {
+        return static_cast<float>(Settings::instance().getInt(Settings::kToolboxWidth, 120, 800));
+    }
+
+    float Workspace::propertiesPaneWidth()
+    {
+        return static_cast<float>(Settings::instance().getInt(Settings::kPropertiesWidth, 160, 900));
+    }
+
+    float Workspace::defaultCanvasWidth()
+    {
+        return static_cast<float>(Settings::instance().getInt(Settings::kCanvasWidth, 100, 4000));
+    }
+
+    float Workspace::newControlDefaultWidth()
+    {
+        return static_cast<float>(Settings::instance().getInt(Settings::kNewControlWidth, 20, 1000));
+    }
+
     namespace
     {
         void styleAsPane(newui::ViewBuilder<newui::SubView>& builder, newui::UIColorRole role)
@@ -36,20 +71,17 @@ namespace CodeToolsVsix
         // documented behavior), stays pinned there through every future resize too - a real,
         // reported bug. Real per-class natural sizing would need an actual measurement pass,
         // which doesn't exist in this toolkit at all - a fixed default is the honest v1 answer.
-        constexpr float kNewControlDefaultWidth = Workspace::kNewControlDefaultWidth;
-        constexpr float kNewControlDefaultHeight = Workspace::kNewControlDefaultHeight;
-        constexpr float kNewControlDefaultMargin = 20.0f;
 
         void applyDefaultDesignTimeGeometry(newui::SubView* view)
         {
             view->setVisible(true);
-            view->setBounds(newui::Rect(kNewControlDefaultMargin, kNewControlDefaultMargin,
-                kNewControlDefaultWidth, kNewControlDefaultHeight));
+            view->setBounds(newui::Rect(Workspace::kNewControlDefaultMargin, Workspace::kNewControlDefaultMargin,
+                Workspace::newControlDefaultWidth(), Workspace::kNewControlDefaultHeight));
             auto params = std::make_unique<newui::AnchorLayoutParams>(newui::Anchor::Left | newui::Anchor::Top);
-            params->setLeftMargin(kNewControlDefaultMargin);
-            params->setTopMargin(kNewControlDefaultMargin);
-            params->setWidth(kNewControlDefaultWidth);
-            params->setHeight(kNewControlDefaultHeight);
+            params->setLeftMargin(Workspace::kNewControlDefaultMargin);
+            params->setTopMargin(Workspace::kNewControlDefaultMargin);
+            params->setWidth(Workspace::newControlDefaultWidth());
+            params->setHeight(Workspace::kNewControlDefaultHeight);
             view->setLayoutParams(std::move(params));
         }
 
@@ -68,10 +100,27 @@ namespace CodeToolsVsix
             return;
         }
         bool usable = frameSize.width > 0.0f && frameSize.height > 0.0f;
-        params->setWidth(usable ? frameSize.width : kDefaultCanvasWidth);
+        params->setWidth(usable ? frameSize.width : defaultCanvasWidth());
         params->setHeight(usable ? frameSize.height : kDefaultCanvasHeight);
         canvasWell_->updateLayout();
         frameProxy_->updateLayout();
+    }
+
+    void Workspace::applyTheme()
+    {
+        using newui::UIColorManager;
+        using newui::UIColorRole;
+        style().setBackgroundColor(UIColorManager::colorFor(UIColorRole::WindowBackground));
+        for (newui::SubView* pane : {static_cast<newui::SubView*>(toolboxPane_), static_cast<newui::SubView*>(documentOutlinePane_),
+                                     static_cast<newui::SubView*>(propertiesPane_), animationPane_}) {
+            if (pane != nullptr) pane->style().setBackgroundColor(UIColorManager::colorFor(UIColorRole::ControlBackground));
+        }
+        if (statusBar_ != nullptr) statusBar_->style().setBackgroundColor(UIColorManager::colorFor(UIColorRole::HighlightBackground));
+        for (newui::Label* label : {undoRedoStatusLabel_, issuesLabel_}) {
+            if (label != nullptr) label->setTextColor(UIColorManager::colorFor(UIColorRole::HighlightText).toBLRgba32());
+        }
+        if (propertiesPanel_ != nullptr) propertiesPanel_->applyTheme();
+        if (fontsSurface_ != nullptr) fontsSurface_->applyTheme();
     }
 
     Workspace::Workspace()
@@ -95,15 +144,15 @@ namespace CodeToolsVsix
         topBuilder.name("workspaceTopBar").desiredSize(newui::Size(0.0f, kTopBarHeight));
         topBar_ = topBuilder.build();
 
-        // Fixed widths matching examples/controls1.cpp's own real
-        // ToolbarButton usage (50x24) - a ToolbarButton never
+        // Fixed 64x24 - wide enough for the icon plus label (the 50px
+        // examples/controls1.cpp uses is text-only). A ToolbarButton never
         // self-measures its own text the way this project's own Item-
         // based rows do (ToolbarButton::paint() just centers whatever
         // text within its already-assigned clientBounds()), so an
         // explicit desiredSize() is required, not optional.
         auto makeToolbarButton = [](const char* name, const std::string& text, const std::string& icon) {
             newui::ViewBuilder<newui::ToolbarButton> b;
-            b.name(name).desiredSize(newui::Size(50.0f, 24.0f))
+            b.name(name).desiredSize(newui::Size(64.0f, 24.0f))
                 .configure([&text, &icon](newui::ToolbarButton& btn) {
                     btn.setText(text);
                     btn.setIcon(icon);
@@ -139,11 +188,12 @@ namespace CodeToolsVsix
         modeControlBuilder.name("workspaceModeControl")
             .configure([](newui::SegmentedControl& control) {
                 control.setSegments({"Design", "Source", "Data Flow"});
-                control.setSegmentEnabled(Workspace::kSourceModeSegment, false);
+                control.setSegmentEnabled(Workspace::kSourceModeSegment, true);
                 control.setSegmentEnabled(Workspace::kDataFlowModeSegment, false);
             });
         modeControl_ = modeControlBuilder.build();
         modeControl_->setDesiredSize(modeControl_->naturalSize());
+
 
         // "100%" (Main.dc.html's own ".tb-zoom") - a static placeholder,
         // not wired to anything real (no canvas zoom feature exists yet -
@@ -168,6 +218,23 @@ namespace CodeToolsVsix
             .layoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
         newui::SubView* toolbarSpacer = toolbarSpacerBuilder.build();
 
+        // The surface switcher, first in the bar; its text and chevron are set by refreshSurfaceButton().
+        newui::ViewBuilder<newui::ToolbarButton> surfaceButtonBuilder;
+        surfaceButtonBuilder.name("workspaceSurfaceButton").desiredSize(newui::Size(kSurfaceButtonWidth, 24.0f))
+            .configure([](newui::ToolbarButton& btn) { btn.setIcon(kSurfaceButtonIcon); });
+        surfaceButton_ = surfaceButtonBuilder.build();
+        surfaceButton_->onClick.add([this](newui::Control&) {
+            showSurfaceMenu();
+            return newui::SyncReturn::Handled;
+        });
+        refreshSurfaceButton();
+
+        newui::ViewBuilder<newui::ToolbarSeparator> surfaceSepBuilder;
+        surfaceSepBuilder.name("workspaceToolbarSurfaceSep");
+        newui::ToolbarSeparator* surfaceSep = surfaceSepBuilder.build();
+
+        topBar_->addChild(surfaceButton_);
+        topBar_->addChild(surfaceSep);
         topBar_->addChild(newButton_);
         topBar_->addChild(openButton_);
         topBar_->addChild(saveButton_);
@@ -226,7 +293,7 @@ namespace CodeToolsVsix
                 // (width/height come from these params, not the child's
                 // own desiredSize() - see AnchorLayoutParams's own comment).
                 p.setAnchors(newui::Anchor::CenterX | newui::Anchor::CenterY);
-                p.setWidth(Workspace::kDefaultCanvasWidth);
+                p.setWidth(Workspace::defaultCanvasWidth());
                 p.setHeight(Workspace::kDefaultCanvasHeight);
             })
             .configure([](newui::FrameProxy& f) { f.setDesignTime(true); });
@@ -252,6 +319,20 @@ namespace CodeToolsVsix
         canvasWellBuilder.child(frameProxy_);
         canvasWell_ = canvasWellBuilder.build();
 
+
+
+        newui::ViewBuilder<newui::SubView> designerViewsBuilder;
+        designerViewsBuilder.name("workspaceDesignerViews")
+            .visible(true)
+            .layout<newui::CardLayout>();
+
+        // Design and Source pages, one visible at a time - showMode() flips them.
+        sourceView_ = new SourceView();
+        designerViews_ = designerViewsBuilder.build();
+        designerViews_->addChild(canvasWell_);
+        designerViews_->addChild(sourceView_);
+        showMode(kDesignModeSegment);
+
         // PropertiesGrid's own constructor already sets visible(true) and
         // its background color (matching FrameProxy/RootViewProxy/
         // Splitter's own convention of doing that in the constructor
@@ -272,9 +353,13 @@ namespace CodeToolsVsix
         outlineBuilder.name("workspaceDocumentOutlinePane");
         documentOutlinePane_ = outlineBuilder.build();
 
-        newui::ViewBuilder<PropertiesGrid> propertiesBuilder;
-        propertiesBuilder.name("workspacePropertiesPane");
-        propertiesPane_ = propertiesBuilder.build();
+        // The grid sits under a slim filter/sort header (PropertiesPanel) - the right dock holds
+        // the panel, and propertiesPane_ stays the grid inside it, so every caller that drives the
+        // grid (selection, undo, reparent hooks) is unchanged.
+        propertiesPanel_ = new PropertiesPanel();
+        propertiesPanel_->setName("workspacePropertiesPanel");
+        propertiesPane_ = propertiesPanel_->grid();
+        propertiesPane_->setName("workspacePropertiesPane");
 
         // rightDock: documentOutlinePane_ over propertiesPane_, a vertical
         // split - fixedPane(First) is Splitter's own default (the Outline
@@ -290,7 +375,7 @@ namespace CodeToolsVsix
                 s.setSplitPosition(kDocumentOutlinePaneHeight);
                 s.setDividerThickness(kDividerThickness);
             });
-        rightDockBuilder.child(documentOutlinePane_).child(propertiesPane_);
+        rightDockBuilder.child(documentOutlinePane_).child(propertiesPanel_);
         newui::Splitter* rightDock = rightDockBuilder.build();
 
         // centerAndRight: canvasWell_ (holding the design space) |
@@ -304,10 +389,10 @@ namespace CodeToolsVsix
         centerAndRightBuilder.name("workspaceCenterAndRight")
             .configure([](newui::Splitter& s) {
                 s.setFixedPane(newui::SplitterFixedPane::Second);
-                s.setSplitPosition(kPropertiesPaneWidth);
+                s.setSplitPosition(propertiesPaneWidth());
                 s.setDividerThickness(kDividerThickness);
             });
-        centerAndRightBuilder.child(canvasWell_).child(rightDock);
+        centerAndRightBuilder.child(designerViews_).child(rightDock);
         newui::Splitter* centerAndRight = centerAndRightBuilder.build();
 
         // Double-click an entry creates it and attaches it onto the current primary
@@ -362,7 +447,7 @@ namespace CodeToolsVsix
         newui::ViewBuilder<newui::Splitter> mainRowBuilder;
         mainRowBuilder.name("workspaceMainRow")
             .configure([](newui::Splitter& s) {
-                s.setSplitPosition(kToolboxPaneWidth);
+                s.setSplitPosition(toolboxPaneWidth());
                 s.setDividerThickness(kDividerThickness);
             });
         mainRowBuilder.child(toolboxPane_).child(centerAndRight);
@@ -423,9 +508,122 @@ namespace CodeToolsVsix
             });
         undoRedoStatusLabel_ = undoRedoStatusLabelBuilder.build();
 
-        statusBuilder.layout<newui::AnchorLayout>().child(undoRedoStatusLabel_);
+        // Right end: "N problems" in the controller's header, clickable (DesignerEditor lists them).
+        // Hidden until there are some.
+        newui::ViewBuilder<newui::Label> issuesLabelBuilder;
+        issuesLabelBuilder.name("workspaceIssuesLabel")
+            .layoutParams<newui::AnchorLayoutParams>([](newui::AnchorLayoutParams& p) {
+                p.setAnchors(newui::Anchor::Right | newui::Anchor::CenterY);
+                p.setRightMargin(8.0f);
+                p.setWidth(Workspace::kIssuesLabelWidth);
+                p.setHeight(Workspace::kStatusBarHeight);
+            })
+            .configure([](newui::Label& label) {
+                label.setTextColor(newui::UIColorManager::colorFor(newui::UIColorRole::HighlightText).toBLRgba32());
+                label.setTextAlignment(newui::TextAlignment::Right);
+                label.setCursor(newui::Cursor(newui::CursorKind::Hand));
+                label.setVisible(false);
+            });
+        issuesLabel_ = issuesLabelBuilder.build();
+
+        statusBuilder.layout<newui::AnchorLayout>().child(undoRedoStatusLabel_).child(issuesLabel_);
         statusBar_ = statusBuilder.build();
 
-        self.child(topBar_).child(middle).child(statusBar_);
+        // The Designer proper (docks and status bar) is one page of bodyViews_; the other surfaces are the
+        // other pages, each filling everything under the toolbar.
+        newui::ViewBuilder<newui::SubView> designerPageBuilder;
+        designerPageBuilder.name("workspaceDesignerPage")
+            .visible(true)
+            .layout<newui::FlexLayout>([](newui::FlexLayout& l) {
+                l.setOrientation(newui::Orientation::Vertical);
+                l.setSpacing(0.0f);
+                l.setPadding(0.0f);
+            });
+        designerPageBuilder.child(middle).child(statusBar_);
+        newui::SubView* designerPage = designerPageBuilder.build();
+
+        fontsSurface_ = new FontsSurface();
+
+        newui::ViewBuilder<newui::SubView> bodyBuilder;
+        bodyBuilder.name("workspaceBody")
+            .visible(true)
+            .layoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f))
+            .layout<newui::CardLayout>();
+        bodyViews_ = bodyBuilder.build();
+        bodyViews_->addChild(designerPage);
+        bodyViews_->addChild(fontsSurface_);
+        static_cast<newui::CardLayout*>(bodyViews_->layout())->show(0);
+
+        self.child(topBar_).child(bodyViews_);
+    }
+
+    std::string Workspace::surfaceButtonText() const
+    {
+        // a small down triangle (U+25BE) as UTF-8: the narrow literal must not depend on the compiler's code page
+        return designerSurfaceTitle(surface_) + "  \xE2\x96\xBE";
+    }
+
+    void Workspace::refreshSurfaceButton()
+    {
+        surfaceButton_->setText(surfaceButtonText());
+    }
+
+    bool Workspace::showSurface(DesignerSurface surface)
+    {
+        if (!designerSurfaceInfo(surface).available) {
+            return false;
+        }
+        if (surface == DesignerSurface::Fonts && !fontsSurface_->loaded()) {
+            fontsSurface_->refresh();
+        }
+        surface_ = surface;
+        static_cast<newui::CardLayout*>(bodyViews_->layout())->show(surface == DesignerSurface::Fonts ? 1 : 0);
+        refreshSurfaceButton();
+        bodyViews_->updateLayout();
+        bodyViews_->redraw();
+        surfaceButton_->redraw();
+        onSurfaceChanged(*this);
+        return true;
+    }
+
+    void Workspace::showSurfaceMenu()
+    {
+        newui::RootView* root = rootView();
+        HWND hwnd = root != nullptr ? root->windowHandle() : nullptr;
+        if (hwnd == nullptr) {
+            return;
+        }
+
+        newui::MenuItem menu;
+        for (const DesignerSurfaceInfo& info : designerSurfaces()) {
+            std::string text = info.name;
+            if (!info.available) {
+                text += "   (coming)";
+            }
+            newui::MenuItem* item = menu.addChild(std::make_unique<newui::MenuItem>(text));
+            item->state().setEnabled(info.available);
+            item->setChecked(info.id == surface_);
+            const DesignerSurface id = info.id;
+            item->onClick.add([this, id](newui::MenuItem&) {
+                showSurface(id);
+                return newui::SyncReturn::Handled;
+            });
+        }
+
+        const newui::Rect button = SelectionOverlay::boundsInRootView(surfaceButton_);
+        POINT screenPt = { static_cast<LONG>(button.left()), static_cast<LONG>(button.top() + button.height()) };
+        ::ClientToScreen(hwnd, &screenPt);
+        newui::ContextMenu contextMenu;
+        contextMenu.show(hwnd, menu, screenPt.x, screenPt.y);
+    }
+
+    void Workspace::showMode(std::size_t mode)
+    {
+        auto* cards = static_cast<newui::CardLayout*>(designerViews_->layout());
+        cards->show(mode == kSourceModeSegment ? 1 : 0);
+        if (modeControl_->selectedIndex() != mode) {
+            modeControl_->setSelectedIndex(mode);
+        }
+        designerViews_->redraw();
     }
 }

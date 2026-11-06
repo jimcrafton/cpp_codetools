@@ -1,6 +1,9 @@
 #include "DesignerEditor.h"
+#include "WorkspaceInfo.h"
 #include "ComponentEditor.h"
 #include "DesignerClipboard.h"
+#include "NewControllerDialog.h"
+#include "IssuesPopup.h"
 #include "Logging.h"
 #include "TextEncoding.h"
 
@@ -8,6 +11,7 @@
 #include <newui/mouse_constants.h>
 #include <newui/rootview.h>
 #include <newui/rootviewproxy.h>
+#include <newui/runloop.h>
 #include <newui/cursor.h>
 #include <newui/layout.h>
 #include <newui/uicolormanager.h>
@@ -16,9 +20,27 @@
 #include <newui/dragndrop.h>
 #include <newui/frame.h>
 #include <newui/viewbuilder.h>
+// json5's writer uses std::numeric_limits<>::max(), which the windows.h min/max macros break.
+#pragma push_macro("min")
+#pragma push_macro("max")
+#undef min
+#undef max
+#include <newui/reflection.h>
+#include <newui/reflectionio.h>
+#pragma pop_macro("max")
+#pragma pop_macro("min")
 #include <newui/keyboard_constants.h>
 
+#include <cpptools/compileflags.h>
+#include <cpptools_codegen/controllerwiring.h>
+
 #include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <thread>
 #include <utility>
 
 namespace CodeToolsVsix
@@ -66,6 +88,88 @@ namespace CodeToolsVsix
                 return std::wstring();
             }
             return std::wstring(filePath, filePathLength);
+        }
+
+        // Which shape a document's text is in - see DocumentShape (DesignerEditor.h). Frame if it has
+        // a "rootView" object; Fragment if it is instead a single root object naming a View class
+        // (a panel/popup/overlay saved with Bundle::writeView()).
+        bool detectShape(const std::string& text, DocumentShape& shape, std::string* error)
+        {
+            auto fail = [error](const char* message) {
+                if (error != nullptr) {
+                    *error = message;
+                }
+                return false;
+            };
+            if (text.empty()) {
+                return fail("the document is empty");
+            }
+            json5::document doc;
+            if (json5::error parseError = json5::from_string(text, doc)) {
+                if (error != nullptr) {
+                    *error = json5::to_string(parseError);
+                }
+                return false;
+            }
+            if (!doc.is_object()) {
+                return fail("the document is not an object");
+            }
+            bool hasType = false;
+            for (const auto& [key, value] : json5::object_view(doc)) {
+                const std::string name(key);
+                if (name == "rootView" && value.is_object()) {
+                    shape = DocumentShape::Frame;
+                    return true;
+                }
+                if (name == "type" && value.is_string()) {
+                    hasType = true;
+                }
+            }
+            if (!hasType) {
+                return fail("the document has neither a rootView object nor a root view type");
+            }
+            shape = DocumentShape::Fragment;
+            return true;
+        }
+
+        // Positions a freshly loaded fragment on the canvas and returns the canvas size it needs (empty
+        // if the fragment has no size at all, so the default canvas is kept). A fragment usually has a
+        // fixed desiredSize and no saved bounds.
+        newui::Size placeFragmentOnCanvas(newui::SubView& fragment)
+        {
+            newui::Size size = fragment.bounds().size();
+            if (size.width <= 0.0f || size.height <= 0.0f) {
+                size = fragment.desiredSize();
+            }
+            if (size.width <= 0.0f || size.height <= 0.0f) {
+                return newui::Size();
+            }
+            fragment.setBounds(newui::Rect(DesignerEditor::kFragmentCanvasMargin, DesignerEditor::kFragmentCanvasMargin, size.width, size.height));
+            return newui::Size(size.width + 2.0f * DesignerEditor::kFragmentCanvasMargin, size.height + 2.0f * DesignerEditor::kFragmentCanvasMargin);
+        }
+
+        // A Fragment document's file text: the one root view, exactly as Bundle::writeView() writes it -
+        // except its position is written as (0,0): where a program puts it is up to that program, and the
+        // canvas margin above is only a design-time convenience.
+        std::string fragmentText(newui::SubView& view)
+        {
+            const newui::reflection::Class* clazz = newui::reflection::classinfo(typeid(view));
+            if (clazz == nullptr) {
+                return std::string();
+            }
+            const newui::Rect placed = view.bounds();
+            view.setBounds(newui::Rect(0.0f, 0.0f, placed.size().width, placed.size().height));
+            newui::reflection::ObjectWriter writer;
+            writer.setDesignMode(true);
+            clazz->write(&view, &writer, std::string());
+            view.setBounds(placed);
+            return json5::to_string(writer.doc);
+        }
+
+        std::string readTextFile(const std::string& utf8Path)
+        {
+            std::ifstream in(utf8ToWide(utf8Path), std::ios::binary);
+            return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         }
 
         // Splits at the final \ or / into (everything before, everything
@@ -118,8 +222,24 @@ namespace CodeToolsVsix
         }
     }
 
+    struct DesignerEditor::VerifyState
+    {
+        std::atomic<bool> alive{true};
+        std::atomic<unsigned> generation{0};
+    };
+
     DesignerEditor::~DesignerEditor()
     {
+        if (verifyState_ != nullptr) {
+            verifyState_->alive = false;   // a worker still running drops its result
+        }
+        *aliveFlag_ = false;
+        ThemeEvents::instance().onChanged.remove(themeConnection_);
+        if (workspace_ != nullptr && workspace_->canvasWell() != nullptr) {
+            workspace_->canvasWell()->onSizeChanged.remove(canvasWellSizeConnection_);
+        }
+        // Before any member it calls back into (undo stack, workspace) goes away.
+        menuDesigner_.reset();
         // See this declaration's own doc comment (DesignerEditor.h) - must
         // run before viewDesignerController_'s own destruction, which an
         // implicit/defaulted destructor wouldn't guarantee relative to
@@ -158,10 +278,26 @@ namespace CodeToolsVsix
         logToDebugOut(L"DesignerEditor completed");
     }
 
+    newui::SyncReturn DesignerEditor::handleThemeChanged(ThemeEvents&)
+    {
+        if (newui::RootView* root = getRootView()) {
+            root->style().setBackgroundColor(newui::UIColorManager::colorFor(newui::UIColorRole::WindowBackground));
+            if (workspace_ != nullptr) workspace_->applyTheme();
+            root->refreshThemes();   // reopens the uxtheme handles the themed styles hold
+            root->redraw();
+        }
+        return newui::SyncReturn::Ignored;
+    }
+
     bool DesignerEditor::setupUI(newui::RootView* root, newui::SubView* contentHost)
     {
+        themeConnection_ = ThemeEvents::instance().onChanged.add(this, &DesignerEditor::handleThemeChanged);
         document_ = new DesignerDocument(*this);
         documentController_.addDocument(document_);  // takes ownership
+        document_->onModifiedChanged.add([this](newui::Document&) {
+            notifyStateChanged();
+            return newui::SyncReturn::Handled;
+        });
 
         root->style().setBackgroundColor(newui::UIColorManager::colorFor(newui::UIColorRole::WindowBackground));
 
@@ -220,9 +356,16 @@ namespace CodeToolsVsix
         selectionOverlay_->setReparentTargetProvider([this]() { return reparentTargets(); });
         selectionOverlay_->setDropGhostProvider([this]() { return toolboxHoverGhostRect(); });
         root->setOverlay(std::move(selectionOverlay));
+        // The handles and tags belong to the canvas; another surface covers it, so they go too.
+        workspace_->onSurfaceChanged.add([this](Workspace&) {
+            selectionOverlay_->setVisible(designerSurfaceShown());
+            if (newui::RootView* shown = getRootView()) shown->redraw();
+            return newui::SyncReturn::Handled;
+        });
         root->onMouseDown.add(this, &DesignerEditor::handleMouseDownForSelection);
         root->onMouseMove.add(this, &DesignerEditor::handleMouseMove);
         root->onMouseUp.add(this, &DesignerEditor::handleMouseUp);
+        root->onMouseDblClick.add(this, &DesignerEditor::handleMouseDblClick);
 
         // root->onKeyDown fires for EVERY key (RootView::keyEvent() calls it first, then also
         // hands the key to focusedSubView_), so handleKeyDown() itself checks
@@ -242,12 +385,16 @@ namespace CodeToolsVsix
         // identity never changes for this editor's lifetime (only its
         // children do, over time - see refresh()'s own call sites below
         // and in load()).
-        viewDesignerModel_.setRoot(workspace_->rootViewProxy());
-        viewDesignerController_.setModel(&viewDesignerModel_);
-        workspace_->documentOutlinePane()->setViewDesignerModel(&viewDesignerModel_);
+        auto viewDesignerModel = std::make_unique<ViewDesignerModel>();
+        viewDesignerModel_ = viewDesignerModel.get();
+        viewDesignerModel_->setRoot(workspace_->rootViewProxy());
+        viewDesignerController_.setModel(std::move(viewDesignerModel));   // the controller owns it
+        workspace_->documentOutlinePane()->setViewDesignerModel(viewDesignerModel_);
         workspace_->documentOutlinePane()->onSelectionActivated.add(this, &DesignerEditor::handleOutlineSelectionActivated);
         workspace_->documentOutlinePane()->onDropRequested.add(this, &DesignerEditor::handleOutlineDropRequested);
         workspace_->onDesignSurfaceChanged.add(this, &DesignerEditor::handleDesignSurfaceChanged);
+		viewDesignerModel_->onChanged.add(this, &DesignerEditor::handleViewDesignerModelChanged);
+
 
         // A drop target on the design surface's root: COMDropTarget's hit-test walks up from
         // whichever View is under the cursor, so this catches a drop anywhere over the document,
@@ -273,8 +420,100 @@ namespace CodeToolsVsix
                 handlePropertiesParentChangeRequested(view, newParent);
             });
         workspace_->setUndoStack(&undoStack_);
+
+        // The Delegates rows: each recorded handler with what its last check found, and a hint when
+        // there is nothing yet; a double-click adds a handler (activateDelegate()).
+        {
+            PropertiesModel::DelegatePresenter presenter;
+            presenter.status = [this](newui::Component* owner, const std::string& delegateName,
+                                      const std::string& descriptor) -> std::optional<cpptools::BindingCheck> {
+                const auto* view = dynamic_cast<const newui::SubView*>(owner);
+                if (view == nullptr) {
+                    return std::nullopt;
+                }
+                for (const VerifiedBinding& binding : bindingChecks_) {
+                    if (binding.viewName == view->name() && binding.delegate == delegateName &&
+                        binding.descriptor == descriptor) {
+                        return binding.check;
+                    }
+                }
+                return std::nullopt;
+            };
+            presenter.emptyText = [this]() -> std::string {
+                const bool canWire = document_ != nullptr && document_->hasFilePath() && shape_ == DocumentShape::Frame;
+                return canWire ? "(double-click to add a handler)" : std::string();
+            };
+            workspace_->propertiesPane()->model().setDelegatePresenter(std::move(presenter));
+            workspace_->propertiesPane()->setDelegateActivatedHandler(
+                [this](newui::Component* owner, const std::string& delegateName, const std::vector<std::string>& recorded) {
+                    if (auto* view = dynamic_cast<newui::SubView*>(owner)) {
+                        activateDelegate(*view, delegateName, recorded);
+                    }
+                });
+            workspace_->propertiesPane()->setDelegateHint(
+                [this](const std::string& message) { setDelegateStatusMessage(message); });
+            workspace_->propertiesPane()->setDelegateNaming(
+                [](newui::Component* owner, const std::string& delegateName) -> std::string {
+                    auto* view = dynamic_cast<newui::SubView*>(owner);
+                    return view != nullptr ? defaultHandlerNameFor(*view, delegateName) : std::string();
+                },
+                [this](newui::Component* owner, const std::string& delegateName, const std::string& handlerName) {
+                    if (auto* view = dynamic_cast<newui::SubView*>(owner)) {
+                        wireDelegateAs(*view, delegateName, handlerName);
+                    }
+                });
+            workspace_->propertiesPane()->setDelegateReuse(
+                [this](newui::Component* owner, const std::string& delegateName) -> std::vector<std::string> {
+                    auto* view = dynamic_cast<newui::SubView*>(owner);
+                    return view != nullptr ? reusableHandlers(*view, delegateName) : std::vector<std::string>();
+                },
+                [this](newui::Component* owner, const std::string& delegateName, const std::string& handlerName) {
+                    if (auto* view = dynamic_cast<newui::SubView*>(owner)) {
+                        wireDelegateAs(*view, delegateName, handlerName, /*reuseExisting=*/true);
+                    }
+                });
+            workspace_->propertiesPane()->setDelegateListenerHandlers(
+                [this](newui::Component*, const std::string&, const std::string& descriptor) {
+                    openHandlerSource(descriptor);
+                },
+                [this](newui::Component* owner, const std::string& delegateName, const std::string& descriptor) {
+                    if (auto* view = dynamic_cast<newui::SubView*>(owner)) {
+                        unwireDelegate(*view, delegateName, descriptor);
+                    }
+                });
+            onBindingsVerified.add([this](DesignerEditor&) {
+                refreshDelegateRows();
+                return newui::SyncReturn::Handled;
+            });
+            workspace_->issuesLabel()->onMouseDown.add(
+                [this](newui::View&, const newui::Point&, std::uint32_t, std::uint32_t) {
+                    showControllerIssues();
+                    return newui::SyncReturn::Handled;
+                });
+        }
+
+        workspace_->modeControl()->onSelectionChanged.add(this, &DesignerEditor::handleModeChanged);
+
+        menuDesigner_ = std::make_unique<MenuDesigner>(workspace_->canvasWell());
+        menuDesigner_->setSelectionChangedHandler([this](newui::MenuItem* item) { handleMenuItemSelected(item); });
+        menuDesigner_->setUndoStack(&undoStack_);
+        menuDesigner_->setChangedHandler([this] {
+            markDirty();
+            workspace_->propertiesPane()->treeView()->style().markDirty();
+            getRootView()->markDirty();
+        });
+        canvasWellSizeConnection_ = workspace_->canvasWell()->onSizeChanged.add(this, &DesignerEditor::handleCanvasWellSizeChanged);
+        // A menu item's text is its bar button's label.
+        workspace_->propertiesPane()->setAfterCommitHandler([this](newui::Component* edited) {
+            if (dynamic_cast<newui::MenuItem*>(edited) != nullptr && menuDesigner_->menuBar() != nullptr) {
+                menuDesigner_->menuBar()->rebuildButtons();
+            }
+            menuDesigner_->refresh();
+            refreshSourceIfUnedited();
+        });
         workspace_->setPrimarySelectionProvider([this]() { return viewDesignerController_.primary(); });
         undoStack_.onActionPushed.add(this, &DesignerEditor::handleUndoStackActionPushed);
+        workspace_->sourceView()->textControl()->model().onHistoryChanged.add(this, &DesignerEditor::handleSourceHistoryChanged);
 
         // New/Open/Save/Undo/Redo - temporary testing-phase convenience,
         // see workspace_->newButton() etc.'s own header comment
@@ -312,24 +551,86 @@ namespace CodeToolsVsix
         return true;
     }
 
-    std::unique_ptr<ComponentEditor> DesignerEditor::createComponentEditorFor(newui::SubView* view)
+    std::vector<std::unique_ptr<ComponentEditor>> DesignerEditor::createComponentEditorsFor(newui::SubView* view)
     {
+        std::vector<std::unique_ptr<ComponentEditor>> editors;
         if (view == nullptr || view->hasDesignTimeFlag(newui::DesignTimeFlags::Internal)
             || view->hasDesignTimeFlag(newui::DesignTimeFlags::ReadOnly)) {
-            return nullptr;
+            return editors;
         }
+
         const newui::reflection::Class* clazz = newui::reflection::classinfo(typeid(*view));
-        std::unique_ptr<ComponentEditor> editor = ComponentEditorRegistry::instance().createEditor(clazz, view);
-        if (editor == nullptr || editor->verbCount() == 0) {
-            return nullptr;
+        editors.push_back(ComponentEditorRegistry::instance().createEditor(clazz, view));   // may be null
+        if (dynamic_cast<newui::GridLayout*>(view->layout()) != nullptr) {
+            editors.push_back(std::make_unique<GridLayoutEditor>(view));
         }
-        editor->setUndoStack(&undoStack_);
-        editor->setPostExecuteSync([this] {
-            viewDesignerModel_.refresh();
-            markDirty();
+
+        editors.erase(std::remove_if(editors.begin(), editors.end(),
+            [](const std::unique_ptr<ComponentEditor>& e) { return e == nullptr || e->verbCount() == 0; }), editors.end());
+        for (auto& editor : editors) {
+            editor->setUndoStack(&undoStack_);
+            editor->setPostExecuteSync([this] {
+                viewDesignerModel_->refresh();
+                markDirty();
+                getRootView()->markDirty();
+            });
+        }
+        return editors;
+    }
+
+    std::unique_ptr<ComponentEditor> DesignerEditor::createComponentEditorFor(newui::SubView* view)
+    {
+        std::vector<std::unique_ptr<ComponentEditor>> editors = createComponentEditorsFor(view);
+        return editors.empty() ? nullptr : std::move(editors.front());
+    }
+
+    void DesignerEditor::editComponent(newui::SubView* view, std::optional<newui::Point> rootPt)
+    {
+        if (view == nullptr || workspace_ == nullptr || view->hasDesignTimeFlag(newui::DesignTimeFlags::Internal)
+            || view->hasDesignTimeFlag(newui::DesignTimeFlags::ReadOnly)) {
+            return;
+        }
+
+        // Unlike createComponentEditorsFor(), verbless editors count here - only the default
+        // property matters.
+        std::vector<std::unique_ptr<ComponentEditor>> editors;
+        const newui::reflection::Class* clazz = newui::reflection::classinfo(typeid(*view));
+        editors.push_back(ComponentEditorRegistry::instance().createEditor(clazz, view));
+        if (dynamic_cast<newui::GridLayout*>(view->layout()) != nullptr) {
+            editors.push_back(std::make_unique<GridLayoutEditor>(view));
+        }
+
+        for (auto& editor : editors) {
+            if (editor == nullptr || !editor->canEdit()) {
+                continue;
+            }
+            editor->setEditPropertyHandler([this](newui::View* target, const std::vector<std::string>& path) {
+                std::shared_ptr<bool> alive = aliveFlag_;
+                auto* targetView = dynamic_cast<newui::SubView*>(target);
+                auto open = [this, alive, targetView, path] {
+                    if (!*alive || workspace_ == nullptr || targetView == nullptr) {
+                        return;
+                    }
+                    if (workspace_->propertiesPane()->selected() != targetView) {
+                        viewDesignerController_.selectExclusive(targetView);
+                        getRootView()->markDirty();
+                    }
+                    workspace_->propertiesPane()->editProperty(path);
+                };
+                if (newui::RunLoop::current()) {
+                    newui::RunLoop::current().post(std::move(open));
+                } else {
+                    open();
+                }
+            });
+            if (rootPt.has_value()) {
+                editor->editAt(*rootPt);
+            } else {
+                editor->edit();
+            }
             getRootView()->markDirty();
-        });
-        return editor;
+            return;
+        }
     }
 
     void DesignerEditor::showComponentContextMenu(newui::SubView* view, const newui::Point& rootLocalPt)
@@ -338,7 +639,7 @@ namespace CodeToolsVsix
         if (view == nullptr || hwnd == nullptr) {
             return;
         }
-        std::unique_ptr<ComponentEditor> editor = createComponentEditorFor(view);   // null: no per-class verbs
+        std::vector<std::unique_ptr<ComponentEditor>> editors = createComponentEditorsFor(view);   // may be empty
 
         newui::MenuItem menu;
         // Every item's action runs inside ContextMenu::show() (dispatchCommand() fires onClick before
@@ -346,8 +647,8 @@ namespace CodeToolsVsix
         auto add = [](newui::MenuItem& parent, const std::string& text, std::function<void()> action,
                        bool enabled = true, const std::string& shortcut = std::string()) {
             newui::MenuItem* item = parent.addChild(std::make_unique<newui::MenuItem>(text));
-            item->state.setEnabled(enabled);
-            item->shortcutText = shortcut;
+            item->state().setEnabled(enabled);
+            item->setShortcutText(shortcut);
             item->onClick.add([action](newui::MenuItem&) {
                 action();
                 return newui::SyncReturn::Handled;
@@ -364,7 +665,7 @@ namespace CodeToolsVsix
         add(menu, title, [] {}, false);
         menu.addChild(newui::MenuItem::Separator());
 
-        if (editor != nullptr) {
+        for (auto& editor : editors) {
             ComponentEditor* rawEditor = editor.get();
             for (std::size_t i = 0; i < rawEditor->verbCount(); ++i) {
                 add(menu, rawEditor->verb(i), [rawEditor, i] { rawEditor->executeVerb(i); });
@@ -414,21 +715,11 @@ namespace CodeToolsVsix
         contextMenu.show(hwnd, menu, screenPt.x, screenPt.y);
     }
 
-    newui::SyncReturn DesignerEditor::handleMouseDownForSelection(newui::View& /*sender*/, const newui::Point& pt,
-        std::uint32_t btnMask, std::uint32_t keyMask)
+    bool DesignerEditor::hitTestDesignSurface(const newui::Point& pt, newui::SubView*& target) const
     {
-        // Checked first, so grabbing a guide line always starts a resize
-        // rather than a selection - CanvasWell.h's own class comment has
-        // the full reasoning for why this is driven from here rather than
-        // CanvasWell's own onMouseDown.
+        target = nullptr;
         CanvasWell* canvasWell = workspace_ ? workspace_->canvasWell() : nullptr;
         newui::Rect canvasWellBounds = canvasWell != nullptr ? SelectionOverlay::boundsInRootView(canvasWell) : newui::Rect();
-        if (canvasWell != nullptr) {
-            newui::Point canvasLocalPt(pt.x - canvasWellBounds.left(), pt.y - canvasWellBounds.top());
-            if (canvasWell->beginResizeDrag(canvasLocalPt)) {
-                return newui::SyncReturn::Handled;
-            }
-        }
 
         // Gate on canvasWellBounds first, before ever consulting
         // rootViewProxy()'s own bounds below - a real, reported bug
@@ -442,12 +733,12 @@ namespace CodeToolsVsix
         // guaranteed never to overlap those panes, so nothing outside it
         // can possibly be a real click on the design surface.
         if (canvasWell == nullptr || !canvasWellBounds.contains(pt)) {
-            return newui::SyncReturn::Ignored;
+            return false;
         }
 
         newui::RootViewProxy* surface = workspace_ ? workspace_->rootViewProxy() : nullptr;
         if (surface == nullptr || !surface->isVisible()) {
-            return newui::SyncReturn::Ignored;
+            return false;
         }
 
         // pt is already root-local (same space RootView::mouseDown() passes
@@ -458,22 +749,104 @@ namespace CodeToolsVsix
         // *inside* canvasWell around a smaller/centered canvas).
         newui::Rect surfaceBounds = SelectionOverlay::boundsInRootView(surface);
         if (!surfaceBounds.contains(pt)) {
-            return newui::SyncReturn::Ignored;
+            return false;
         }
 
         newui::Point localPt(pt.x - surfaceBounds.left(), pt.y - surfaceBounds.top());
         newui::Point unused;
-        newui::SubView* target = surface->hitTestChildren(localPt, unused);
+        target = surface->hitTestChildren(localPt, unused);
         // Clicking a part that can't be selected (a tab button, a slider's thumb) selects the
         // nearest selectable ancestor instead.
         while (target != nullptr && !target->isSelectableAtDesignTime()) {
             target = dynamic_cast<newui::SubView*>(target->parent());
+        }
+        return true;
+    }
+
+    newui::SyncReturn DesignerEditor::handleMouseDblClick(newui::View& /*sender*/, const newui::Point& pt,
+        std::uint32_t btnMask, std::uint32_t /*keyMask*/)
+    {
+        if (sourceMode_ || !designerSurfaceShown()) {
+            return newui::SyncReturn::Ignored;   // the canvas is hidden - its area belongs to the Source text or another surface
+        }
+        newui::SubView* target = nullptr;
+        if ((btnMask & newui::mbmLeftButton) == 0 || !hitTestDesignSurface(pt, target) || target == nullptr) {
+            return newui::SyncReturn::Ignored;
+        }
+        // The double-click's first click already selected target (handleMouseDownForSelection()).
+        viewDesignerController_.selectExclusive(target);
+
+        // On a MenuBar's button: rename that menu in place. Posted - RootView resets focus after
+        // this handler, which would end the edit before it starts.
+        auto* bar = dynamic_cast<newui::MenuBar*>(target);
+        newui::MenuItem* menu = bar != nullptr ? menuDesigner_->topLevelMenuAt(pt) : nullptr;
+        if (menu != nullptr) {
+            const auto& menus = bar->menus();
+            const std::size_t index = static_cast<std::size_t>(std::find(menus.begin(), menus.end(), menu) - menus.begin());
+            std::shared_ptr<bool> alive = aliveFlag_;
+            auto rename = [this, alive, bar, index] {
+                if (*alive && menuDesigner_->menuBar() == bar) {
+                    menuDesigner_->beginEdit(&bar->root(), index);
+                }
+            };
+            if (newui::RunLoop::current()) {
+                newui::RunLoop::current().post(std::move(rename));
+            } else {
+                rename();
+            }
+            return newui::SyncReturn::Handled;
+        }
+        editComponent(target, pt);
+        return newui::SyncReturn::Handled;
+    }
+
+    newui::SyncReturn DesignerEditor::handleMouseDownForSelection(newui::View& /*sender*/, const newui::Point& pt,
+        std::uint32_t btnMask, std::uint32_t keyMask)
+    {
+        if (sourceMode_ || !designerSurfaceShown()) {
+            return newui::SyncReturn::Ignored;   // the canvas is hidden - its area belongs to the Source text or another surface
+        }
+        // A click on the menu designer's own columns belongs to them, not the canvas.
+        if (menuDesigner_ != nullptr && menuDesigner_->contains(pt)) {
+            moveDragEntries_.clear();
+            moveDragStarted_ = false;
+            return newui::SyncReturn::Ignored;
+        }
+
+        // Checked first, so grabbing a guide line always starts a resize
+        // rather than a selection - CanvasWell.h's own class comment has
+        // the full reasoning for why this is driven from here rather than
+        // CanvasWell's own onMouseDown.
+        CanvasWell* canvasWell = workspace_ ? workspace_->canvasWell() : nullptr;
+        newui::Rect canvasWellBounds = canvasWell != nullptr ? SelectionOverlay::boundsInRootView(canvasWell) : newui::Rect();
+        if (canvasWell != nullptr) {
+            newui::Point canvasLocalPt(pt.x - canvasWellBounds.left(), pt.y - canvasWellBounds.top());
+            if (canvasWell->beginResizeDrag(canvasLocalPt)) {
+                return newui::SyncReturn::Handled;
+            }
+        }
+
+        newui::SubView* target = nullptr;
+        if (!hitTestDesignSurface(pt, target)) {
+            return newui::SyncReturn::Ignored;
         }
 
         // Right-click: select what's under the cursor (unless it's already part of the selection -
         // the menu then applies to it without collapsing a multi-selection), then show its
         // ComponentEditor's verbs. Never arms a move-drag.
         if ((btnMask & newui::mbmRightButton) != 0) {
+            // On a MenuBar's button: that menu's item commands.
+            newui::MenuItem* menu = nullptr;
+            if (dynamic_cast<newui::MenuBar*>(target) != nullptr && menuDesigner_ != nullptr) {
+                viewDesignerController_.selectExclusive(target);   // opens the menu designer
+                menu = menuDesigner_->topLevelMenuAt(pt);
+            }
+            if (menu != nullptr) {
+                menuDesigner_->select(menu);
+                getRootView()->markDirty();
+                menuDesigner_->showContextMenu(menu, pt);
+                return newui::SyncReturn::Handled;
+            }
             if (target != nullptr) {
                 const std::vector<newui::SubView*> selected = viewDesignerController_.selected();
                 if (std::find(selected.begin(), selected.end(), target) == selected.end()) {
@@ -489,6 +862,20 @@ namespace CodeToolsVsix
             viewDesignerController_.toggleSelection(target);
         } else {
             viewDesignerController_.selectExclusive(target);
+            // A MenuBar's buttons aren't selectable views - a press on one selects that menu and
+            // can drag it (the bar itself moves by its empty area).
+            if (dynamic_cast<newui::MenuBar*>(target) != nullptr) {
+                newui::MenuItem* menu = menuDesigner_->topLevelMenuAt(pt);
+                menuDesigner_->select(menu);
+                if (menu != nullptr) {
+                    menuDesigner_->armDrag(menu, pt);
+                    getRootView()->markDirty();
+                    endDragCursors();
+                    moveDragEntries_.clear();
+                    moveDragStarted_ = false;
+                    return newui::SyncReturn::Ignored;
+                }
+            }
         }
 
         // Same reasoning as setupUI()'s/load()'s own markDirty() calls -
@@ -522,7 +909,7 @@ namespace CodeToolsVsix
                 if (parent == nullptr) {                    
                     continue;
                 }
-                const LayoutEditingPolicy& policy = policyFor(parent->layout());
+                const LayoutEditingPolicy& policy = policyFor(parent, view);   // a layout-ignored view is free wherever it sits
                 if (policy.kind() == GeometryEditKind::None) {
                     
                     continue;
@@ -583,7 +970,7 @@ namespace CodeToolsVsix
                 // insertion-line cue here, resolved fresh against the target itself - the same
                 // "view isn't actually attached there yet, don't trust its own bounds()" trap
                 // buildReparentAction() already has to work around.
-                const LayoutEditingPolicy& targetPolicy = policyFor(entry.pendingReparentTarget->layout());
+                const LayoutEditingPolicy& targetPolicy = policyFor(entry.pendingReparentTarget, entry.view);
                 if (targetPolicy.kind() == GeometryEditKind::LinearReorder) {
                     newui::Rect viewRootLocalBounds = currentDraggedRootLocalBounds(entry);
                     newui::Point targetRootLocalOrigin = SelectionOverlay::boundsInRootView(entry.pendingReparentTarget).pos();
@@ -687,7 +1074,7 @@ namespace CodeToolsVsix
         newCtx.startBounds = targetLocalBounds;
         newCtx.startPt = entry.lastPt;
         newCtx.currentPt = entry.lastPt;
-        const LayoutEditingPolicy& newPolicy = policyFor(target->layout());
+        const LayoutEditingPolicy& newPolicy = policyFor(target, view);
         GeometryEditResult newResult = newPolicy.resolve(newCtx);
         // Zero-delta commit (start == end) against the fresh context - reuses the same,
         // already-tested placement logic a brand-new same-parent commit uses (writes fresh
@@ -706,21 +1093,21 @@ namespace CodeToolsVsix
         newui::UndoableAction action;
         action.description = "Reparent Control";
         // Unlike an ordinary same-parent Move commit, this actually changes the tree's real
-        // structure (which parent owns view) - viewDesignerModel_.refresh() is what Document
+        // structure (which parent owns view) - viewDesignerModel_->refresh() is what Document
         // Outline's own TreeController re-derives its rows from (same call Add/Delete already
         // make for their own structural changes); without it, Outline keeps showing the
         // pre-reparent shape until something unrelated happens to trigger a refresh.
         action.doIt = [this, view, target, doIt = newPlacement.doIt]() {
             view->setParent(target);
             doIt();
-            viewDesignerModel_.refresh();
+            viewDesignerModel_->refresh();
             markDirty();
             getRootView()->markDirty();
         };
         action.undoIt = [this, view, oldParent, doIt = oldPlacement.doIt]() {
             view->setParent(oldParent);
             doIt();
-            viewDesignerModel_.refresh();
+            viewDesignerModel_->refresh();
             markDirty();
             getRootView()->markDirty();
         };
@@ -732,7 +1119,7 @@ namespace CodeToolsVsix
         // before recursing into its children, so the whole subtree rooted at the View actually
         // being reparented (never a legal target for itself, per View::setParent()'s own cycle
         // guard) is skipped rather than just node itself. isRoot always includes
-        // viewDesignerModel_.root() (rootViewProxy()) regardless of ToolboxRegistry::isContainer()
+        // viewDesignerModel_->root() (rootViewProxy()) regardless of ToolboxRegistry::isContainer()
         // - it has no Layout of its own to satisfy that check, but Workspace's own Toolbox-add
         // fallback (targetParent = isContainer(selected) ? selected : rootViewProxy_) already
         // treats it as an always-valid container, so this matches that same convention.
@@ -761,7 +1148,7 @@ namespace CodeToolsVsix
     std::vector<std::pair<newui::SubView*, std::string>> DesignerEditor::parentCandidatesFor(newui::SubView* view) const
     {
         std::vector<std::pair<newui::SubView*, std::string>> candidates;
-        collectParentCandidates(viewDesignerModel_.root(), std::string(), view, true, candidates);
+        collectParentCandidates(viewDesignerModel_->root(), std::string(), view, true, candidates);
         return candidates;
     }
 
@@ -797,8 +1184,17 @@ namespace CodeToolsVsix
     newui::SyncReturn DesignerEditor::handleKeyDown(newui::View& /*sender*/, std::uint32_t keyMask,
         int /*keyCharVal*/, int /*repeatCount*/, std::uint32_t VKeyCode)
     {
-        if (workspace_ == nullptr || !canvasOwnsKeyboard()) {
+        if (workspace_ == nullptr || !designerSurfaceShown() || !canvasOwnsKeyboard()) {
             return newui::SyncReturn::Ignored;
+        }
+        // While a menu item is selected, keys belong to the menu designer - the canvas commands
+        // would act on its MenuBar. Undo/redo still apply.
+        const bool undoKey = (keyMask & newui::kmCtrl) != 0 && VKeyCode == static_cast<std::uint32_t>(newui::vkLetterZ);
+        if (sourceMode_ && !undoKey) {
+            return newui::SyncReturn::Ignored;   // the canvas is hidden
+        }
+        if (menuDesigner_ != nullptr && menuDesigner_->selectedItem() != nullptr && !undoKey) {
+            return menuDesigner_->handleKeyDown(keyMask, VKeyCode) ? newui::SyncReturn::Handled : newui::SyncReturn::Ignored;
         }
 
         bool handled = false;
@@ -809,6 +1205,7 @@ namespace CodeToolsVsix
             case newui::vkLetterX: handled = cutSelection(); break;
             case newui::vkLetterV: handled = pasteFromClipboard(); break;
             case newui::vkLetterD: handled = duplicateSelection(); break;
+            case newui::vkLetterZ: handled = (keyMask & newui::kmShift) != 0 ? redo() : undo(); break;
             // z-order: newui doesn't translate the "[" / "]" keys on key-down, so PageUp/PageDown.
             case newui::vkPgUp:
                 handled = reorderSelection((keyMask & newui::kmShift) != 0 ? ZOrderOp::BringToFront : ZOrderOp::BringForward);
@@ -822,6 +1219,11 @@ namespace CodeToolsVsix
             handled = deleteSelection();
         }
         return handled ? newui::SyncReturn::Handled : newui::SyncReturn::Ignored;
+    }
+
+    bool DesignerEditor::designerSurfaceShown() const
+    {
+        return workspace_ == nullptr || workspace_->surface() == DesignerSurface::Designer;
     }
 
     bool DesignerEditor::canvasOwnsKeyboard() const
@@ -881,7 +1283,7 @@ namespace CodeToolsVsix
             for (const auto& [view, parent] : toDelete) {
                 parent->removeChild(view);
             }
-            viewDesignerModel_.refresh();
+            viewDesignerModel_->refresh();
             markDirty();
             getRootView()->markDirty();
         };
@@ -889,7 +1291,7 @@ namespace CodeToolsVsix
             for (const auto& [view, parent] : toDelete) {
                 parent->addChild(view);
             }
-            viewDesignerModel_.refresh();
+            viewDesignerModel_->refresh();
             markDirty();
             getRootView()->markDirty();
         };
@@ -901,6 +1303,13 @@ namespace CodeToolsVsix
     newui::SyncReturn DesignerEditor::handleMouseMove(newui::View& /*sender*/, const newui::Point& pt,
         std::uint32_t /*btnMask*/, std::uint32_t /*keyMask*/)
     {
+        if (sourceMode_ || !designerSurfaceShown()) {
+            return newui::SyncReturn::Ignored;   // the canvas is hidden - its area belongs to the Source text or another surface
+        }
+        if (menuDesigner_ != nullptr && menuDesigner_->isDragging()) {
+            menuDesigner_->dragTo(pt);
+            return newui::SyncReturn::Handled;
+        }
         // CanvasWell's own resize-guide drag takes priority - handleMouseDownForSelection() never
         // arms a move-drag at all once beginResizeDrag() has already claimed the click, so the two
         // gestures are mutually exclusive by construction; check first regardless.
@@ -993,7 +1402,39 @@ namespace CodeToolsVsix
         return newui::SyncReturn::Ignored;
     }
 
-    newui::SyncReturn DesignerEditor::handleMouseUp(newui::View& /*sender*/, const newui::Point& pt,
+    newui::SyncReturn DesignerEditor::handleMouseUp(newui::View& sender, const newui::Point& pt,
+        std::uint32_t btnMask, std::uint32_t keyMask)
+    {
+        if (menuDesigner_ != nullptr && menuDesigner_->isDragging()) {
+            menuDesigner_->endDrag(pt);
+            return newui::SyncReturn::Handled;
+        }
+        newui::SyncReturn result = handleMouseUpCore(sender, pt, btnMask, keyMask);
+        if (menuDesigner_ != nullptr && menuDesigner_->isOpen()) {
+            menuDesigner_->refresh();   // the bar may have moved
+        }
+        return result;
+    }
+
+    void DesignerEditor::handleMenuItemSelected(newui::MenuItem* item)
+    {
+        newui::Component* shown = item;
+        if (shown == nullptr) {
+            shown = menuDesigner_->menuBar();
+        }
+        workspace_->propertiesPane()->setSelection(shown);
+        getRootView()->markDirty();
+    }
+
+    newui::SyncReturn DesignerEditor::handleCanvasWellSizeChanged(newui::View& /*sender*/, const newui::Size& /*size*/)
+    {
+        if (menuDesigner_ != nullptr && menuDesigner_->isOpen()) {
+            menuDesigner_->refresh();
+        }
+        return newui::SyncReturn::Ignored;
+    }
+
+    newui::SyncReturn DesignerEditor::handleMouseUpCore(newui::View& /*sender*/, const newui::Point& pt,
         std::uint32_t /*btnMask*/, std::uint32_t /*keyMask*/)
     {
         CanvasWell* canvasWell = workspace_ ? workspace_->canvasWell() : nullptr;
@@ -1063,6 +1504,13 @@ namespace CodeToolsVsix
         if (workspace_ != nullptr) {
             workspace_->propertiesPane()->setSelection(sender.primary());
             workspace_->documentOutlinePane()->setSelection(sender.selected());
+            if (menuDesigner_ != nullptr) {
+                if (auto* bar = dynamic_cast<newui::MenuBar*>(sender.primary())) {
+                    menuDesigner_->open(bar);
+                } else {
+                    menuDesigner_->close();
+                }
+            }
         }
         return newui::SyncReturn::Ignored;
     }
@@ -1143,13 +1591,13 @@ namespace CodeToolsVsix
             action.description = "Reorder Control";
             action.doIt = [this, dragged, newParent, targetIndex]() {
                 newParent->reorderChild(dragged, targetIndex);
-                viewDesignerModel_.refresh();
+                viewDesignerModel_->refresh();
                 markDirty();
                 getRootView()->markDirty();
             };
             action.undoIt = [this, dragged, oldParent, startIndex]() {
                 oldParent->reorderChild(dragged, startIndex);
-                viewDesignerModel_.refresh();
+                viewDesignerModel_->refresh();
                 markDirty();
                 getRootView()->markDirty();
             };
@@ -1167,7 +1615,7 @@ namespace CodeToolsVsix
         // local space, the "on-screen position preserved" placement buildReparentAction() itself
         // computes from a real drag's current point instead.
         newui::Rect startBounds = dragged->bounds();
-        const LayoutEditingPolicy& oldPolicy = policyFor(oldParent->layout());
+        const LayoutEditingPolicy& oldPolicy = policyFor(oldParent, dragged);
         GeometryDragContext oldCtx;
         oldCtx.view = dragged;
         oldCtx.parent = oldParent;
@@ -1184,7 +1632,7 @@ namespace CodeToolsVsix
         newCtx.view = dragged;
         newCtx.parent = newParent;
         newCtx.startBounds = targetLocalBounds;
-        const LayoutEditingPolicy& newPolicy = policyFor(newParent->layout());
+        const LayoutEditingPolicy& newPolicy = policyFor(newParent, dragged);
         GeometryEditResult newResult = newPolicy.resolve(newCtx);
         newui::UndoableAction newPlacement = newPolicy.commit(newCtx, newResult, newResult);
         newui::UndoableAction oldPlacement = oldPolicy.commit(oldCtx, startResult, startResult);
@@ -1195,7 +1643,7 @@ namespace CodeToolsVsix
             dragged->setParent(newParent);
             doIt();
             newParent->reorderChild(dragged, targetIndex);
-            viewDesignerModel_.refresh();
+            viewDesignerModel_->refresh();
             markDirty();
             getRootView()->markDirty();
         };
@@ -1203,7 +1651,7 @@ namespace CodeToolsVsix
             dragged->setParent(oldParent);
             doIt();
             oldParent->reorderChild(dragged, startIndex);
-            viewDesignerModel_.refresh();
+            viewDesignerModel_->refresh();
             markDirty();
             getRootView()->markDirty();
         };
@@ -1212,10 +1660,693 @@ namespace CodeToolsVsix
     }
 
     newui::SyncReturn DesignerEditor::handleDesignSurfaceChanged(Workspace& /*sender*/)
-    {
-        viewDesignerModel_.refresh();
+    {        
+        viewDesignerModel_->refresh();
         markDirty();
         return newui::SyncReturn::Ignored;
+    }
+
+    newui::SyncReturn DesignerEditor::handleViewDesignerModelChanged(newui::Model& /*sender*/)
+    {
+        refreshSourceIfUnedited();
+        return newui::SyncReturn::Handled;
+    }
+
+    // --- Source mode ---------------------------------------------------------------------
+
+    std::string DesignerEditor::documentText() const
+    {
+        if (shape_ == DocumentShape::Fragment) {
+            const std::vector<newui::SubView*>& top = workspace_->rootViewProxy()->childViews();
+            if (top.size() == 1) {
+                return fragmentText(*top.front());
+            }
+            return newui::Bundle::instance().writeRootViewToText(*workspace_->rootViewProxy(), std::string(), /*designMode=*/true);
+        }
+
+        // The saved file's other top-level keys (its title, ...) ride along, as they do on Save.
+        std::string existing;
+        if (document_ != nullptr && document_->hasFilePath()) {
+            std::ifstream in(utf8ToWide(document_->filePath()), std::ios::binary);
+            existing.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
+        return withControllerRef(newui::Bundle::instance().writeRootViewToText(*workspace_->rootViewProxy(), existing, /*designMode=*/true));
+    }
+
+    std::string DesignerEditor::withControllerRef(std::string text) const
+    {
+        if (!controllerRef_ || shape_ != DocumentShape::Frame) {
+            return text;
+        }
+        const std::wstring wide = utf8ToWide(text);
+        ControllerRef current;
+        if (readControllerRef(wide, current) && current == *controllerRef_) {
+            return text;
+        }
+        std::vector<TextEdit> edits;
+        std::wstring edited = wide;
+        if (!planSetControllerRef(wide, *controllerRef_, edits) || !applyTextEdits(edited, edits)) {
+            return text;   // a document that doesn't parse cleanly is left as it is
+        }
+        return wideToUtf8(edited);
+    }
+
+    void DesignerEditor::setControllerRef(const ControllerRef& ref)
+    {
+        if (shape_ != DocumentShape::Frame) {
+            return;
+        }
+        if (ref.className.empty()) {
+            controllerRef_.reset();
+        } else {
+            controllerRef_ = ref;
+        }
+        if (document_ != nullptr) {
+            document_->markModified();
+        }
+        refreshSourceIfUnedited();
+    }
+
+    CreateControllerStatus DesignerEditor::createController(const std::string& className, const std::string& header)
+    {
+        if (document_ == nullptr || !document_->hasFilePath() || shape_ != DocumentShape::Frame) {
+            return CreateControllerStatus::NoDocument;
+        }
+        const CreateControllerStatus status = CodeToolsVsix::createController(
+            std::filesystem::path(utf8ToWide(document_->filePath())), className, header);
+        if (status == CreateControllerStatus::Created || status == CreateControllerStatus::Adopted) {
+            setControllerRef(ControllerRef{className, header});
+        }
+        return status;
+    }
+
+    void DesignerEditor::wireDelegate(newui::SubView& view, const std::string& delegateName,
+                                      const std::string& handlerName, std::function<void(WireResult)> done,
+                                      bool reuseExisting)
+    {
+        WireResult result;
+        if (document_ == nullptr || !document_->hasFilePath() || shape_ != DocumentShape::Frame) {
+            result.status = WireStatus::NoDocument;
+            done(std::move(result));
+            return;
+        }
+        if (!controllerRef_) {
+            result.status = WireStatus::NoController;
+            done(std::move(result));
+            return;
+        }
+        const newui::reflection::Class* clazz = newui::reflection::classinfo(std::type_index(typeid(view)));
+        if (clazz == nullptr) {
+            result.status = WireStatus::UnknownDelegate;
+            done(std::move(result));
+            return;
+        }
+
+        if (verifyState_ == nullptr) {
+            verifyState_ = std::make_shared<VerifyState>();
+        }
+        std::shared_ptr<VerifyState> state = verifyState_;
+        CodeToolsVsix::wireDelegate(documentEditService(), std::filesystem::path(utf8ToWide(document_->filePath())),
+            *controllerRef_, view, view.name(), *clazz, delegateName, handlerName,
+            [this, state, done = std::move(done)](WireResult wired) mutable
+            {
+                if (state->alive && wired.status == WireStatus::Ok) {
+                    document_->markModified();   // the control now records a mapping the file doesn't have yet
+                    verifyControllerBindings();
+                }
+                done(std::move(wired));
+            },
+            reuseExisting);
+    }
+
+    namespace
+    {
+        // "this@Class.method" -> "method" when Class is className; empty otherwise.
+        std::string handlerOnController(const std::string& descriptor, const std::string& className)
+        {
+            const std::string prefix = "this@" + className + ".";
+            return descriptor.compare(0, prefix.size(), prefix) == 0 ? descriptor.substr(prefix.size()) : std::string();
+        }
+    }
+
+    std::vector<std::string> DesignerEditor::reusableHandlers(const newui::SubView& view, const std::string& delegateName) const
+    {
+        std::vector<std::string> names;
+        if (!controllerRef_ || document_ == nullptr || !document_->hasFilePath()) {
+            return names;
+        }
+        std::string text = controllerHeaderText_;
+        if (text.empty()) {
+            text = readTextFile(
+                (std::filesystem::path(utf8ToWide(document_->filePath())).parent_path() /
+                 std::filesystem::u8path(controllerRef_->header)).u8string());
+        }
+
+        std::vector<std::string> already;
+        if (const newui::reflection::Class* clazz = newui::reflection::classinfo(std::type_index(typeid(view)))) {
+            std::vector<const newui::reflection::Delegate*> delegates;
+            clazz->allDelegates(delegates);
+            for (const newui::reflection::Delegate* delegate : delegates) {
+                if (delegate->name() == delegateName) {
+                    for (const std::string& descriptor : delegate->describedListeners(const_cast<newui::SubView*>(&view))) {
+                        already.push_back(handlerOnController(descriptor, controllerRef_->className));
+                    }
+                }
+            }
+        }
+        for (const ControllerMethod& method : controllerMethods(text, controllerRef_->className)) {
+            if (std::find(already.begin(), already.end(), method.name) == already.end()) {
+                names.push_back(method.name);
+            }
+        }
+        return names;
+    }
+
+    void DesignerEditor::openHandlerSource(const std::string& descriptor)
+    {
+        if (!controllerRef_ || document_ == nullptr || !document_->hasFilePath()) {
+            return;
+        }
+        const std::string handler = handlerOnController(descriptor, controllerRef_->className);
+        if (handler.empty()) {
+            setDelegateStatusMessage(PropertiesModel::handlerLabelOf(descriptor) + " isn't a method of " + controllerRef_->className);
+            return;
+        }
+        const std::filesystem::path headerPath =
+            std::filesystem::path(utf8ToWide(document_->filePath())).parent_path() / std::filesystem::u8path(controllerRef_->header);
+        const std::string text = controllerHeaderText_.empty() ? readTextFile(headerPath.u8string()) : controllerHeaderText_;
+        for (const ControllerMethod& method : controllerMethods(text, controllerRef_->className)) {
+            if (method.name != handler) {
+                continue;
+            }
+            const std::size_t column = utf16Column(text, method.line, method.column);
+            if (openLocationHandler_ && openLocationHandler_(headerPath.wstring(), method.line, column)) {
+                return;
+            }
+            setDelegateStatusMessage(controllerRef_->header + ":" + std::to_string(method.line) + "  " + handler);
+            return;
+        }
+        setDelegateStatusMessage("Can't find " + handler + " in " + controllerRef_->header);
+    }
+
+    void DesignerEditor::unwireDelegate(newui::SubView& view, const std::string& delegateName, const std::string& descriptor)
+    {
+        if (!controllerRef_ || document_ == nullptr || !document_->hasFilePath()) {
+            return;
+        }
+        const newui::reflection::Class* clazz = newui::reflection::classinfo(std::type_index(typeid(view)));
+        if (clazz == nullptr) {
+            return;
+        }
+        if (verifyState_ == nullptr) {
+            verifyState_ = std::make_shared<VerifyState>();
+        }
+        std::shared_ptr<VerifyState> state = verifyState_;
+        const std::string label = PropertiesModel::handlerLabelOf(descriptor);
+        CodeToolsVsix::unwireDelegate(documentEditService(), std::filesystem::path(utf8ToWide(document_->filePath())),
+            *controllerRef_, view, view.name(), *clazz, delegateName, descriptor,
+            [this, state, delegateName, label](UnwireStatus status) {
+                if (!state->alive) {
+                    return;
+                }
+                switch (status) {
+                case UnwireStatus::Ok:
+                    setDelegateStatusMessage("Unwired " + label + " from " + delegateName + " (the handler stays in the controller)");
+                    break;
+                case UnwireStatus::DocumentOnly:
+                    setDelegateStatusMessage("Removed " + label + " from " + delegateName +
+                                             " - no matching .add() line was found in the controller");
+                    break;
+                case UnwireStatus::HeaderUnreadable:
+                    setDelegateStatusMessage("Can't read the controller's header");
+                    break;
+                default:
+                    setDelegateStatusMessage("Couldn't edit the controller's header");
+                    break;
+                }
+                if (status == UnwireStatus::Ok || status == UnwireStatus::DocumentOnly) {
+                    document_->markModified();
+                    verifyControllerBindings();
+                }
+                refreshDelegateRows();
+            });
+    }
+
+    void DesignerEditor::setDelegateStatusMessage(std::string message)
+    {
+        delegateStatusMessage_ = std::move(message);
+        if (workspace_ != nullptr && workspace_->undoRedoStatusLabel() != nullptr) {
+            workspace_->undoRedoStatusLabel()->setText(delegateStatusMessage_);
+        }
+    }
+
+    void DesignerEditor::installDialogPrompts()
+    {
+        newControllerPrompt_ = [this](const std::filesystem::path& documentPath, const std::string& className,
+                                      const std::string& header) -> std::optional<ControllerRef> {
+            NewControllerDialog dialog;
+            dialog.setContext(documentPath, className, header);
+            if (dialog.showModal(getRootView()) != newui::DialogResult::Ok) {
+                return std::nullopt;
+            }
+            return dialog.choice();
+        };
+    }
+
+    void DesignerEditor::refreshDelegateRows()
+    {
+        if (workspace_ == nullptr) {
+            return;
+        }
+        workspace_->propertiesPane()->treeView()->style().markDirty();   // the row text is read at paint time
+        getRootView()->markDirty();
+    }
+
+    void DesignerEditor::activateDelegate(newui::SubView& view, const std::string& delegateName,
+                                          const std::vector<std::string>& recorded)
+    {
+        if (!recorded.empty()) {
+            setDelegateStatusMessage(delegateName + " is already wired to " + PropertiesModel::handlerLabelOf(recorded.front()));
+            return;
+        }
+        wireDelegateAs(view, delegateName, std::string());
+    }
+
+    std::string DesignerEditor::defaultHandlerNameFor(const newui::SubView& view, const std::string& delegateName)
+    {
+        return cpptools_codegen::defaultHandlerName(view.name(), delegateName);
+    }
+
+    void DesignerEditor::wireDelegateAs(newui::SubView& view, const std::string& delegateName, const std::string& handlerName,
+                                        bool reuseExisting)
+    {
+        if (!handlerName.empty()) {
+            const bool identifier = !std::isdigit(static_cast<unsigned char>(handlerName[0])) &&
+                std::all_of(handlerName.begin(), handlerName.end(), [](char c) {
+                    return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
+                });
+            if (!identifier) {
+                setDelegateStatusMessage("\"" + handlerName + "\" isn't a valid C++ name");
+                return;
+            }
+        }
+        if (document_ == nullptr || !document_->hasFilePath() || shape_ != DocumentShape::Frame) {
+            setDelegateStatusMessage("Save the document first - its controller is created next to it");
+            return;
+        }
+
+        if (!controllerRef_) {
+            const std::filesystem::path documentPath(utf8ToWide(document_->filePath()));
+            std::string className = defaultControllerClassName(documentPath);
+            std::string header = className + ".h";
+            // A header that already defines the class is simply used - nothing to ask.
+            std::error_code existsError;
+            const bool adoptsExisting = std::filesystem::exists(documentPath.parent_path() / std::filesystem::u8path(header), existsError) &&
+                checkNewController(documentPath, className, header).ok;
+            if (newControllerPrompt_ && !adoptsExisting) {
+                const std::optional<ControllerRef> chosen = newControllerPrompt_(documentPath, className, header);
+                if (!chosen) {
+                    setDelegateStatusMessage("Cancelled - no controller created");
+                    return;
+                }
+                className = chosen->className;
+                header = chosen->header;
+            }
+            switch (createController(className, header)) {
+            case CreateControllerStatus::Created:
+            case CreateControllerStatus::Adopted:
+                break;
+            case CreateControllerStatus::ExistsWithout:
+                setDelegateStatusMessage(header + " already exists but doesn't define " + className);
+                return;
+            case CreateControllerStatus::WriteFailed:
+                setDelegateStatusMessage("Couldn't create " + header);
+                return;
+            default:
+                setDelegateStatusMessage("Couldn't create a controller for this document");
+                return;
+            }
+        }
+
+        const std::string controllerClass = controllerRef_->className;
+        wireDelegate(view, delegateName, handlerName,
+            [this, delegateName, controllerClass](WireResult result) {
+                switch (result.status) {
+                case WireStatus::Ok:
+                    setDelegateStatusMessage("Wired " + delegateName + " to " + controllerClass + "::" + result.handlerName);
+                    break;
+                case WireStatus::HandlerExists:
+                    setDelegateStatusMessage(controllerClass + " already has " + result.handlerName);
+                    break;
+                case WireStatus::HandlerNotFound:
+                    setDelegateStatusMessage(controllerClass + " has no " + result.handlerName);
+                    break;
+                case WireStatus::HeaderUnreadable:
+                    setDelegateStatusMessage("Can't read the controller's header");
+                    break;
+                case WireStatus::ControllerClassMissing:
+                    setDelegateStatusMessage("The controller's header doesn't define " + controllerClass);
+                    break;
+                case WireStatus::UnknownDelegate:
+                    setDelegateStatusMessage("Can't wire " + delegateName);
+                    break;
+                case WireStatus::EditFailed:
+                    setDelegateStatusMessage("Couldn't edit the controller's header (status " +
+                                             std::to_string(static_cast<int>(result.editStatus)) + ")");
+                    break;
+                default:
+                    setDelegateStatusMessage("Can't wire " + delegateName + " here");
+                    break;
+                }
+                refreshDelegateRows();
+            },
+            reuseExisting);
+    }
+
+    void DesignerEditor::verifyControllerBindings()
+    {
+        verifyControllerBindingsFor(document_ != nullptr && document_->hasFilePath() ? document_->filePath() : std::string());
+    }
+
+    void DesignerEditor::finishBindingVerification(std::vector<VerifiedBinding> results,
+                                                   std::vector<cpptools::Diagnostic> diagnostics,
+                                                   std::string headerText, unsigned generation)
+    {
+        if (verifyState_ == nullptr || generation != verifyState_->generation) {
+            return;   // superseded by a newer check
+        }
+        bindingChecks_ = std::move(results);
+        controllerHeaderText_ = std::move(headerText);
+
+        // What's worth showing: warnings and errors written in the header itself - not notes, and not
+        // whatever the headers it includes complain about.
+        controllerIssues_.clear();
+        for (cpptools::Diagnostic& diagnostic : diagnostics) {
+            if (diagnostic.fromMainFile && diagnostic.severity != cpptools::Severity::Note) {
+                controllerIssues_.push_back(std::move(diagnostic));
+            }
+        }
+        refreshIssuesIndicator();
+        onBindingsVerified(*this);
+    }
+
+    void DesignerEditor::refreshIssuesIndicator()
+    {
+        if (workspace_ == nullptr || workspace_->issuesLabel() == nullptr) {
+            return;
+        }
+        newui::Label* label = workspace_->issuesLabel();
+        const std::size_t count = controllerIssues_.size();
+        label->setVisible(count > 0);
+        if (count > 0) {
+            label->setText(std::to_string(count) + (count == 1 ? " problem" : " problems"));
+        }
+        workspace_->statusBar()->style().markDirty();
+        getRootView()->markDirty();
+    }
+
+    void DesignerEditor::showControllerIssues()
+    {
+        newui::Label* label = workspace_ != nullptr ? workspace_->issuesLabel() : nullptr;
+        if (label == nullptr || controllerIssues_.empty() || !controllerRef_) {
+            return;
+        }
+        std::vector<IssuePeek> peeks = buildIssuePeeks(controllerIssues_, controllerHeaderText_);
+        const std::string title = std::filesystem::u8path(controllerRef_->header).filename().u8string();
+        const newui::Rect anchor = label->localToScreen(label->getClientBounds());
+
+        // Posted, never inline: this runs inside the label's mouse-down dispatch, and RootView's
+        // mouse-down tail would steal focus straight back from a popup created now (see
+        // PropertiesGrid::openDelegatePicker()).
+        std::weak_ptr<bool> alive = aliveFlag_;
+        auto show = [this, alive, label, anchor, title, peeks = std::move(peeks)]() mutable {
+            if (alive.expired()) {
+                return;
+            }
+            IssuesPopup::show(*label, anchor, title, std::move(peeks), [this, alive](std::size_t index) {
+                if (!alive.expired()) {
+                    openIssue(index);
+                }
+            });
+        };
+        if (newui::RunLoop::current()) {
+            newui::RunLoop::current().post(std::move(show));
+        } else {
+            show();
+        }
+    }
+
+    void DesignerEditor::openIssue(std::size_t index)
+    {
+        if (index >= controllerIssues_.size() || !controllerRef_ || document_ == nullptr || !document_->hasFilePath()) {
+            return;
+        }
+        const cpptools::Diagnostic& issue = controllerIssues_[index];
+        const std::filesystem::path headerPath =
+            std::filesystem::path(utf8ToWide(document_->filePath())).parent_path() / std::filesystem::u8path(controllerRef_->header);
+        // The host counts UTF-16 columns; clang counted UTF-8 bytes.
+        const std::size_t column = utf16Column(controllerHeaderText_, issue.location.line, issue.location.column);
+        if (openLocationHandler_ && openLocationHandler_(headerPath.wstring(), issue.location.line, column)) {
+            return;
+        }
+        // Nothing here can open a file at a line: say where it is.
+        setDelegateStatusMessage(controllerRef_->header + ":" + std::to_string(issue.location.line) + ":" +
+                                 std::to_string(issue.location.column) + "  " + issue.message);
+    }
+
+    void DesignerEditor::verifyControllerBindingsFor(const std::string& documentPath)
+    {
+        if (workspace_ == nullptr) {
+            return;
+        }
+        if (verifyState_ == nullptr) {
+            verifyState_ = std::make_shared<VerifyState>();
+        }
+        const unsigned generation = ++verifyState_->generation;
+
+        std::vector<DesignerBinding> bindings = collectRecordedBindings(*workspace_->rootViewProxy());
+        if (!controllerRef_ || bindings.empty() || documentPath.empty()) {
+            finishBindingVerification({}, {}, std::string(), generation);   // nothing to check: clears the last result
+            return;
+        }
+
+        const std::filesystem::path headerPath =
+            std::filesystem::path(utf8ToWide(documentPath)).parent_path() / std::filesystem::u8path(controllerRef_->header);
+        const std::string className = controllerRef_->className;
+        std::shared_ptr<VerifyState> state = verifyState_;
+        newui::RunLoop& loop = newui::RunLoop::current();
+        newui::RunLoop* runLoop = loop ? &loop : nullptr;
+
+        // The header's text comes through the edit service, so an unsaved edit in an open editor is
+        // what gets checked. The editor and disk routes answer at once; a host may answer later.
+        documentEditService().getText(headerPath,
+            [this, state, generation, bindings = std::move(bindings), className, headerPath, runLoop]
+            (EditStatus status, DocumentSnapshot snapshot) mutable
+            {
+                if (!state->alive || generation != state->generation) {
+                    return;
+                }
+                if (status != EditStatus::Ok) {
+                    finishBindingVerification(
+                        unverifiableBindings(bindings, "the controller's header can't be read (status " +
+                                                      std::to_string(static_cast<int>(status)) + "): " + headerPath.u8string()),
+                        {}, std::string(), generation);
+                    return;
+                }
+
+                struct Verified
+                {
+                    std::vector<VerifiedBinding> results;
+                    std::vector<cpptools::Diagnostic> diagnostics;
+                    std::string headerText;
+                };
+                auto verify = [bindings, className, headerPath, text = wideToUtf8(snapshot.text)]() {
+                    Verified verified;
+                    verified.results = verifyBindings(bindings, className, text,
+                                                      WorkspaceInfo::instance().compileFlagsFor(headerPath.u8string()).args,
+                                                      &verified.diagnostics);
+                    verified.headerText = text;
+                    return verified;
+                };
+                if (runLoop == nullptr) {
+                    Verified verified = verify();
+                    finishBindingVerification(std::move(verified.results), std::move(verified.diagnostics),
+                                              std::move(verified.headerText), generation);
+                    return;
+                }
+                // libclang on real headers takes seconds: off this thread, result back onto it.
+                std::thread([this, state, generation, runLoop, verify]() {
+                    Verified verified = verify();
+                    runLoop->post([this, state, generation, verified = std::move(verified)]() mutable {
+                        if (state->alive && generation == state->generation) {
+                            finishBindingVerification(std::move(verified.results), std::move(verified.diagnostics),
+                                                      std::move(verified.headerText), generation);
+                        }
+                    });
+                }).detach();
+            });
+    }
+
+    bool DesignerEditor::applyDocumentText(const std::string& text, std::string* error)
+    {
+        DocumentShape incomingShape = DocumentShape::Frame;
+        if (!detectShape(text, incomingShape, error)) {
+            return false;
+        }
+        if (incomingShape != shape_) {
+            if (error != nullptr) {
+                *error = shape_ == DocumentShape::Fragment
+                    ? "this document is a View fragment - it can't be changed into a Frame here"
+                    : "this document is a Frame - it can't be changed into a View fragment here";
+            }
+            return false;
+        }
+
+        // Read into a scratch surface first: a text that doesn't parse changes nothing.
+        std::vector<newui::SubView*> incoming;
+        newui::Size clientSize;
+        if (shape_ == DocumentShape::Fragment) {
+            newui::SubView* fragment = DesignerClipboard::create(text);
+            if (fragment == nullptr) {
+                if (error != nullptr) {
+                    *error = "the document's root is not a View the designer can edit";
+                }
+                return false;
+            }
+            clientSize = placeFragmentOnCanvas(*fragment);
+            incoming.push_back(fragment);
+        } else {
+            auto* scratch = new newui::RootViewProxy();
+            if (!newui::Bundle::instance().loadRootViewFromText(*scratch, text, /*designMode=*/true, error)) {
+                scratch->destroy();
+                delete scratch;
+                return false;
+            }
+            incoming = scratch->childViews();
+            for (newui::SubView* child : incoming) {
+                scratch->removeChild(child);
+            }
+            clientSize = scratch->bounds().size();
+            scratch->destroy();
+            delete scratch;
+        }
+
+        newui::RootViewProxy* surface = workspace_->rootViewProxy();
+        const std::vector<newui::SubView*> outgoing = surface->childViews();
+        const bool hasClientSize = clientSize.width > 0.0f && clientSize.height > 0.0f;
+        const newui::Size newFrameSize = hasClientSize
+            ? newui::Size(clientSize.width, clientSize.height + newui::FrameProxy::kTitleBarHeight) : newui::Size();
+        const newui::Size oldFrameSize = workspace_->frameProxy()->bounds().size();
+        const std::string oldTitle = workspace_->frameProxy()->title();
+        std::string newTitle = oldTitle;
+        if (shape_ == DocumentShape::Fragment) {
+            newTitle = incoming.front()->name();
+        } else {
+            newui::Frame scratchFrame;
+            if (newui::Bundle::instance().loadFrameFromText(scratchFrame, text)) {
+                newTitle = scratchFrame.getTitle();
+            }
+        }
+
+        // Swaps whole trees rather than rebuilding: the detached one is kept alive by this
+        // action, so undoing restores the very same controls earlier undo steps refer to.
+        auto swapIn = [this, surface](const std::vector<newui::SubView*>& in, const std::vector<newui::SubView*>& out,
+                          const newui::Size& frameSize, const std::string& title) {
+            viewDesignerController_.clearSelection();
+            for (newui::SubView* child : out) {
+                surface->removeChild(child);
+            }
+            for (newui::SubView* child : in) {
+                surface->addChild(child);
+            }
+            workspace_->setCanvasFrameSize(frameSize);
+            workspace_->frameProxy()->updateLayout();
+            workspace_->frameProxy()->setTitle(title);
+            viewDesignerModel_->refresh();
+            markDirty();
+            getRootView()->markDirty();
+        };
+
+        newui::UndoableAction action;
+        action.description = "Edit Source";
+        action.doIt = [swapIn, incoming, outgoing, newFrameSize, newTitle] { swapIn(incoming, outgoing, newFrameSize, newTitle); };
+        action.undoIt = [swapIn, incoming, outgoing, oldFrameSize, oldTitle] { swapIn(outgoing, incoming, oldFrameSize, oldTitle); };
+        undoStack_.push(std::move(action));
+
+        // The controller key is document metadata, not part of the undoable tree swap above: a
+        // Source edit of it takes effect at once (and isn't undone by Undo).
+        if (shape_ == DocumentShape::Frame) {
+            ControllerRef edited;
+            if (readControllerRef(utf8ToWide(text), edited)) {
+                controllerRef_ = edited;
+            } else {
+                controllerRef_.reset();
+            }
+        }
+        return true;
+    }
+
+    bool DesignerEditor::hasUnappliedSource() const
+    {
+        return sourceMode_ && workspace_ != nullptr && workspace_->sourceView()->text() != sourceBaseline_;
+    }
+
+    void DesignerEditor::reloadSourceText()
+    {
+        sourceBaseline_ = documentText();
+        workspace_->sourceView()->setText(sourceBaseline_);
+        workspace_->sourceView()->setError(std::string());
+    }
+
+    void DesignerEditor::refreshSourceIfUnedited()
+    {
+        if (sourceMode_ && workspace_ != nullptr && workspace_->sourceView()->text() == sourceBaseline_) {
+            reloadSourceText();
+        }
+    }
+
+    bool DesignerEditor::setSourceMode(bool source)
+    {
+        if (workspace_ == nullptr || source == sourceMode_) {
+            return true;
+        }
+        SourceView* sourceView = workspace_->sourceView();
+        if (source) {
+            reloadSourceText();
+            sourceMode_ = true;
+            refreshUndoRedoButtons();
+            workspace_->showMode(Workspace::kSourceModeSegment);
+            getRootView()->markDirty();
+            return true;
+        }
+
+        const std::string text = sourceView->text();
+        if (text != sourceBaseline_) {
+            std::string error;
+            if (!applyDocumentText(text, &error)) {
+                sourceView->setError(error);
+                workspace_->showMode(Workspace::kSourceModeSegment);   // the switch stays on Source
+                getRootView()->markDirty();
+                return false;
+            }
+        }
+        sourceView->setError(std::string());
+        sourceMode_ = false;
+        refreshUndoRedoButtons();
+        workspace_->showMode(Workspace::kDesignModeSegment);
+        getRootView()->markDirty();
+        return true;
+    }
+
+    newui::SyncReturn DesignerEditor::handleModeChanged(newui::SegmentedControl& sender)
+    {
+        if (changingMode_) {
+            return newui::SyncReturn::Handled;   // showMode() moving the switch back
+        }
+        changingMode_ = true;
+        setSourceMode(sender.selectedIndex() == Workspace::kSourceModeSegment);
+        changingMode_ = false;
+        return newui::SyncReturn::Handled;
     }
 
     newui::SyncReturn DesignerEditor::handleNewClicked(newui::Control& /*sender*/)
@@ -1266,7 +2397,7 @@ namespace CodeToolsVsix
         ToolboxPlacement placement;
         placement.target = target;
         placement.dropBounds = newui::Rect(rootLocalPt.x - targetOrigin.x, rootLocalPt.y - targetOrigin.y,
-            Workspace::kNewControlDefaultWidth, Workspace::kNewControlDefaultHeight);
+            Workspace::newControlDefaultWidth(), Workspace::kNewControlDefaultHeight);
 
         // What the target's own layout policy would do with it - the same zero-delta resolve()
         // buildReparentAction() uses for a canvas drag into a container.
@@ -1282,7 +2413,7 @@ namespace CodeToolsVsix
 
     bool DesignerEditor::hoverToolboxEntryAt(const std::wstring& payload, const newui::Point& rootLocalPt)
     {
-        if (workspace_ == nullptr || !Toolbox::isDragPayload(payload)) {
+        if (workspace_ == nullptr || sourceMode_ || !Toolbox::isDragPayload(payload)) {
             endToolboxHover();
             return false;
         }
@@ -1348,7 +2479,7 @@ namespace CodeToolsVsix
     bool DesignerEditor::dropToolboxEntryAt(const std::wstring& payload, const newui::Point& rootLocalPt)
     {
         endToolboxHover();  // a drop ends the hover - the cues must not linger over the new control
-        if (workspace_ == nullptr || document_ == nullptr) {
+        if (workspace_ == nullptr || document_ == nullptr || sourceMode_) {
             return false;
         }
         newui::SubView* created = Toolbox::createFromDragPayload(payload);
@@ -1380,13 +2511,13 @@ namespace CodeToolsVsix
         action.doIt = [this, created, target, doPlacement = placementAction.doIt]() {
             target->addChild(created);  // placement (reorder / anchor params / grid cell) needs it attached
             doPlacement();
-            viewDesignerModel_.refresh();
+            viewDesignerModel_->refresh();
             markDirty();
             getRootView()->markDirty();
         };
         action.undoIt = [this, created, target]() {
             target->removeChild(created);
-            viewDesignerModel_.refresh();
+            viewDesignerModel_->refresh();
             markDirty();
             getRootView()->markDirty();
         };
@@ -1442,7 +2573,7 @@ namespace CodeToolsVsix
                     change.parent->reorderChild(order[i], i);
                 }
             }
-            viewDesignerModel_.refresh();
+            viewDesignerModel_->refresh();
             markDirty();
             getRootView()->markDirty();
         };
@@ -1526,7 +2657,7 @@ namespace CodeToolsVsix
             }
             DesignerClipboard::uniquifyNames(*clone, *getRootView());
             newui::Rect bounds = clone->bounds();
-            const bool free = policyFor(plan.target->layout()).kind() == GeometryEditKind::FreePosition;
+            const bool free = policyFor(plan.target, clone).kind() == GeometryEditKind::FreePosition;
             if (free) {
                 bounds = newui::Rect(bounds.left() + offset, bounds.top() + offset, bounds.width(), bounds.height());
             }
@@ -1564,7 +2695,7 @@ namespace CodeToolsVsix
             for (newui::SubView* target : targets) {
                 syncChildLayoutParams(*target);   // e.g. Anchor params pasted under a FlexLayout
             }
-            viewDesignerModel_.refresh();
+            viewDesignerModel_->refresh();
             viewDesignerController_.setSelection(clones);
             markDirty();
             getRootView()->markDirty();
@@ -1574,7 +2705,7 @@ namespace CodeToolsVsix
             for (const Entry& entry : entries) {
                 entry.target->removeChild(entry.clone);
             }
-            viewDesignerModel_.refresh();
+            viewDesignerModel_->refresh();
             markDirty();
             getRootView()->markDirty();
         };
@@ -1584,12 +2715,18 @@ namespace CodeToolsVsix
 
     bool DesignerEditor::copySelection()
     {
+        if (sourceMode_ && workspace_ != nullptr) {
+            return workspace_->sourceView()->textControl()->copy();   // the text, not the design selection
+        }
         pasteCount_ = 0;
         return DesignerClipboard::copyToClipboard(viewDesignerController_.selected(), getRootView());
     }
 
     bool DesignerEditor::cutSelection()
     {
+        if (sourceMode_ && workspace_ != nullptr) {
+            return workspace_->sourceView()->textControl()->cut();
+        }
         if (!copySelection()) {
             return false;
         }
@@ -1598,11 +2735,18 @@ namespace CodeToolsVsix
 
     bool DesignerEditor::pasteFromClipboard()
     {
-        std::vector<std::string> texts = DesignerClipboard::readClipboard();
+        if (sourceMode_ && workspace_ != nullptr) {
+            return workspace_->sourceView()->textControl()->paste();
+        }
+        bool fromText = false;
+        std::vector<std::string> texts = DesignerClipboard::readClipboard(&fromText);
         if (texts.empty()) {
             return false;
         }
-        return pasteSerializedViews(texts, kPasteOffsetPixels * static_cast<float>(++pasteCount_));
+        // Text from outside the designer lands exactly where it says - its position may have been
+        // edited on purpose. Only the designer's own copies cascade, so repeats don't stack.
+        const float offset = fromText ? 0.0f : kPasteOffsetPixels * static_cast<float>(++pasteCount_);
+        return pasteSerializedViews(texts, offset);
     }
 
     bool DesignerEditor::pasteSerializedViews(const std::vector<std::string>& texts, float offset)
@@ -1659,6 +2803,8 @@ namespace CodeToolsVsix
         savedDragCursors_.clear();
         newui::RootViewProxy* surface = workspace_->rootViewProxy();
 
+        shape_ = DocumentShape::Frame;   // New and every load start as a Frame; loadFragment() overrides
+        controllerRef_.reset();
         viewDesignerController_.clearSelection();
 
         // removeChild() only detaches - it never deletes (same "raw-
@@ -1674,11 +2820,14 @@ namespace CodeToolsVsix
 
         workspace_->frameProxy()->setTitle(std::string());
         workspace_->setCanvasFrameSize(newui::Size());  // back to the default blank-document size
-        viewDesignerModel_.refresh();
+        viewDesignerModel_->refresh();
         undoStack_.clear();
         refreshUndoRedoButtons();
         if (resetDocument) {
             document_->reset();
+        }
+        if (sourceMode_) {
+            reloadSourceText();
         }
         getRootView()->markDirty();
     }
@@ -1718,23 +2867,59 @@ namespace CodeToolsVsix
         return newui::SyncReturn::Handled;
     }
 
-    newui::SyncReturn DesignerEditor::handleUndoClicked(newui::Control& /*sender*/)
+    bool DesignerEditor::undo()
     {
-        if (undoStack_.canUndo()) {
+        if (sourceMode_ && workspace_ != nullptr) {
+            // The Source page has its own history; the document's isn't touched while it's showing
+            // (an undo there would change a design you can't see).
+            const bool did = workspace_->sourceView()->textControl()->undo();
+            refreshUndoRedoButtons();
+            getRootView()->markDirty();
+            return did;
+        }
+        const bool could = undoStack_.canUndo();
+        if (could) {
             undoStack_.undo();
         }
         refreshUndoRedoButtons();
+        refreshSourceIfUnedited();
+        if (menuDesigner_ != nullptr) {
+            menuDesigner_->refresh();
+        }
         getRootView()->markDirty();
+        return could;
+    }
+
+    bool DesignerEditor::redo()
+    {
+        if (sourceMode_ && workspace_ != nullptr) {
+            const bool did = workspace_->sourceView()->textControl()->redo();
+            refreshUndoRedoButtons();
+            getRootView()->markDirty();
+            return did;
+        }
+        const bool could = undoStack_.canRedo();
+        if (could) {
+            undoStack_.redo();
+        }
+        refreshUndoRedoButtons();
+        refreshSourceIfUnedited();
+        if (menuDesigner_ != nullptr) {
+            menuDesigner_->refresh();
+        }
+        getRootView()->markDirty();
+        return could;
+    }
+
+    newui::SyncReturn DesignerEditor::handleUndoClicked(newui::Control& /*sender*/)
+    {
+        undo();
         return newui::SyncReturn::Handled;
     }
 
     newui::SyncReturn DesignerEditor::handleRedoClicked(newui::Control& /*sender*/)
     {
-        if (undoStack_.canRedo()) {
-            undoStack_.redo();
-        }
-        refreshUndoRedoButtons();
-        getRootView()->markDirty();
+        redo();
         return newui::SyncReturn::Handled;
     }
 
@@ -1745,9 +2930,25 @@ namespace CodeToolsVsix
         return newui::SyncReturn::Ignored;
     }
 
+    newui::SyncReturn DesignerEditor::handleSourceHistoryChanged(newui::text::TextModel& /*sender*/)
+    {
+        if (sourceMode_) {
+            refreshUndoRedoButtons();
+        }
+        return newui::SyncReturn::Ignored;
+    }
+
     void DesignerEditor::refreshUndoRedoButtons()
     {
         if (workspace_ == nullptr) {
+            return;
+        }
+        if (sourceMode_) {
+            const newui::TextControl* text = workspace_->sourceView()->textControl();
+            workspace_->undoButton()->setEnabled(text->canUndo());
+            workspace_->redoButton()->setEnabled(text->canRedo());
+            workspace_->undoRedoStatusLabel()->setText(text->canUndo() ? "Undo: Source edit"
+                : text->canRedo() ? "Redo: Source edit" : std::string());
             return;
         }
         workspace_->undoButton()->setEnabled(undoStack_.canUndo());
@@ -1771,13 +2972,33 @@ namespace CodeToolsVsix
             logToDebugOut(L"DesignerEditor::load: workspace is null (construction must have failed)");
             return false;
         }
-        return document_->load(wideToUtf8(copyPath(filePath, filePathLength)));
+        const bool loaded = document_->load(wideToUtf8(copyPath(filePath, filePathLength)));
+        notifyStateChanged();
+        return loaded;
+    }
+
+    std::wstring DesignerEditor::currentPath() const
+    {
+        return document_ != nullptr ? utf8ToWide(document_->filePath()) : std::wstring();
     }
 
     bool DesignerEditor::loadFromFile(const std::string& absolutePath)
     {
         std::wstring path = utf8ToWide(absolutePath);
         std::string bundleName = bundleDisplayNameFor(path);
+
+        const std::string text = readTextFile(absolutePath);
+        DocumentShape shape = DocumentShape::Frame;
+        std::string shapeError;
+        if (!detectShape(text, shape, &shapeError))
+        {
+            logToDebugOut(L"DesignerEditor::load: not a recognizable document");
+            return false;
+        }
+        if (shape == DocumentShape::Fragment)
+        {
+            return loadFragment(text);
+        }
 
         // A failed load never touches its target (missing/empty/unparsable file - see
         // Bundle::loadRootViewFromFile()), but clearDocument() below would already have wiped the
@@ -1798,6 +3019,12 @@ namespace CodeToolsVsix
         // position instead of replacing them, so anything left from the previous document would
         // survive (extra children, stale properties, old title).
         clearDocument(/*resetDocument=*/false);
+        {
+            ControllerRef loaded;
+            if (readControllerRef(utf8ToWide(text), loaded)) {
+                controllerRef_ = loaded;
+            }
+        }
 
         // designMode=true propagates setDesignTime(true) onto freshly-
         // constructed children (reflection.h's TypedClass<T>::read()).
@@ -1861,6 +3088,44 @@ namespace CodeToolsVsix
         // meaningful for a target standing in for a real top-level window.
         workspace_->rootViewProxy()->setVisible(true);
 
+        finishLoad();
+        verifyControllerBindingsFor(absolutePath);   // Document adopts the path only after this returns
+
+        // Document::load() marks the document clean and adopts the path once this returns true.
+        return true;
+    }
+
+    bool DesignerEditor::loadFragment(const std::string& text)
+    {
+        // Read into a detached view first: a fragment that can't be read changes nothing.
+        newui::SubView* fragment = DesignerClipboard::create(text);
+        if (fragment == nullptr)
+        {
+            logToDebugOut(L"DesignerEditor::load: the fragment's root is not a View the designer can edit");
+            return false;
+        }
+
+        clearDocument(/*resetDocument=*/false);
+        shape_ = DocumentShape::Fragment;
+
+        // The fragment is the document's one top-level view, sitting on the design surface like any
+        // other control; its own size (plus a margin, see kFragmentCanvasMargin) sets the canvas.
+        const newui::Size canvas = placeFragmentOnCanvas(*fragment);
+        workspace_->rootViewProxy()->addChild(fragment);
+        const bool hasSize = canvas.width > 0.0f && canvas.height > 0.0f;
+        workspace_->setCanvasFrameSize(hasSize
+            ? newui::Size(canvas.width, canvas.height + newui::FrameProxy::kTitleBarHeight)
+            : newui::Size());
+        workspace_->frameProxy()->updateLayout();
+        workspace_->frameProxy()->setTitle(fragment->name());
+        workspace_->rootViewProxy()->setVisible(true);
+
+        finishLoad();
+        return true;
+    }
+
+    void DesignerEditor::finishLoad()
+    {
         // Same reasoning as setupUI()'s own markDirty() call - loadRootView()
         // just repopulated rootViewProxy()'s children in place, and nothing
         // in that path asks Windows to actually paint the result.
@@ -1872,7 +3137,7 @@ namespace CodeToolsVsix
         // refresh()'s own header comment documents) - Document Outline
         // (and anything else reading viewDesignerModel_) needs this to
         // pick up the freshly loaded tree.
-        viewDesignerModel_.refresh();
+        viewDesignerModel_->refresh();
 
         // A freshly loaded document has no undo history of its own - same
         // "New" already does (handleNewClicked()). Without this, a stale
@@ -1881,9 +3146,9 @@ namespace CodeToolsVsix
         viewDesignerController_.clearSelection();
         undoStack_.clear();
         refreshUndoRedoButtons();
-
-        // Document::load() marks the document clean and adopts the path once this returns true.
-        return true;
+        if (sourceMode_) {
+            reloadSourceText();
+        }
     }
 
     bool DesignerEditor::save(const wchar_t* filePath, std::size_t filePathLength)
@@ -1893,11 +3158,55 @@ namespace CodeToolsVsix
             logToDebugOut(L"DesignerEditor::save: workspace is null (construction must have failed)");
             return false;
         }
-        return document_->save(wideToUtf8(copyPath(filePath, filePathLength)));
+        const bool saved = document_->save(wideToUtf8(copyPath(filePath, filePathLength)));
+        notifyStateChanged();   // a Save As changes the path without flipping the modified flag
+        return saved;
     }
 
     bool DesignerEditor::saveToFile(const std::string& absolutePath)
     {
+        // Unapplied Source edits are what's being saved - apply them first, or refuse.
+        if (hasUnappliedSource()) {
+            std::string error;
+            const std::string text = workspace_->sourceView()->text();
+            if (!applyDocumentText(text, &error)) {
+                workspace_->sourceView()->setError(error);
+                return false;
+            }
+            sourceBaseline_ = text;
+        }
+
+        // A Fragment goes back out as the fragment it came in as - one root view - so a program
+        // that loads it with Bundle::loadView() still can. If it no longer has exactly one top-level
+        // view (one was deleted, or another added) it can't be that, so it is written as a Frame
+        // document instead (from a blank base, so none of the old fragment's keys leak in).
+        if (shape_ == DocumentShape::Fragment)
+        {
+            const std::vector<newui::SubView*>& top = workspace_->rootViewProxy()->childViews();
+            std::string out;
+            if (top.size() == 1)
+            {
+                out = fragmentText(*top.front());
+            }
+            else
+            {
+                logToDebugOut(L"DesignerEditor::save: fragment no longer has exactly one top-level view; saving as a Frame document");
+                out = newui::Bundle::instance().writeRootViewToText(*workspace_->rootViewProxy(), std::string(), /*designMode=*/true);
+            }
+            std::ofstream file(utf8ToWide(absolutePath), std::ios::binary | std::ios::trunc);
+            file << out;
+            file.flush();
+            if (out.empty() || !file)
+            {
+                logToDebugOut(L"DesignerEditor::save: writing the document failed");
+                return false;
+            }
+            if (top.size() != 1)
+            {
+                shape_ = DocumentShape::Frame;
+            }
+            return true;
+        }
 
         // No Bundle::setExecutableDirOverride() call here - see load()'s
         // own comment. writeRootViewToFile() resolves directly against
@@ -1906,6 +3215,25 @@ namespace CodeToolsVsix
         {
             logToDebugOut(L"DesignerEditor::save: Bundle::writeRootViewToFile failed");
             return false;
+        }
+
+        // The file just written carries only the keys it already had; add the controller reference
+        // if it isn't there (a new file, a Save As, or one set since the file was last saved).
+        if (controllerRef_)
+        {
+            const std::string written = readTextFile(absolutePath);
+            const std::string withKey = withControllerRef(written);
+            if (withKey != written)
+            {
+                std::ofstream file(utf8ToWide(absolutePath), std::ios::binary | std::ios::trunc);
+                file << withKey;
+                file.flush();
+                if (!file)
+                {
+                    logToDebugOut(L"DesignerEditor::save: writing the controller reference failed");
+                    return false;
+                }
+            }
         }
 
         return true;  // Document::save() clears the modified flag and adopts the path
@@ -1920,6 +3248,8 @@ namespace CodeToolsVsix
         case EditorCommand::Copy: return copySelection();
         case EditorCommand::Cut: return cutSelection();
         case EditorCommand::Paste: return pasteFromClipboard();
+        case EditorCommand::Undo: return undo();
+        case EditorCommand::Redo: return redo();
         default:
             logToDebugOut(L"DesignerEditor::execCommand: command not handled by the designer");
             return false;

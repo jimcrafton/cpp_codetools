@@ -3,6 +3,7 @@
 
 #include <newui/controls.h>
 #include <newui/layout.h>
+#include <newui/menus.h>
 #include <newui/reflection.h>
 #include <newui/rootview.h>
 #include <newui/undostack.h>
@@ -685,4 +686,295 @@ TEST_F(PropertiesGridParentPickerTest, PickingADifferentEntryFiresTheHandlerNotA
     // an undo-aware action) - this class never mutates the tree itself, so
     // button_'s own real parent() is untouched by picking a dropdown entry.
     EXPECT_EQ(button_.parent(), &container_);
+}
+
+TEST_F(PropertiesGridTest, EditPropertySelectsTheNamedRowAndOpensItsLiveEditor)
+{
+    grid_->setSelection(&button_);
+    const std::size_t textIndex = indexOfChildNamed({}, "text");
+    ASSERT_LT(textIndex, grid_->model().childCount({}));
+
+    EXPECT_TRUE(grid_->editProperty({ "text" }));
+
+    EXPECT_EQ(grid_->treeView()->selectedPath(), std::optional<std::vector<std::size_t>>({ textIndex }));
+    ASSERT_EQ(grid_->treeView()->childViews().size(), 1u);
+    EXPECT_NE(dynamic_cast<newui::TextField*>(grid_->treeView()->childViews()[0]), nullptr);
+}
+
+TEST_F(PropertiesGridTest, EditPropertyExpandsGroupsOnTheWayToANestedRow)
+{
+    auto* list = new newui::ListView();
+    auto model = std::make_unique<newui::StringListModel>();
+    model->items() = { "a", "b" };
+    list->setModel(std::move(model));
+    grid_->setSelection(list);
+
+    EXPECT_TRUE(grid_->editProperty({ "model", "items" }));
+
+    const std::size_t modelIndex = indexOfChildNamed({}, "model");
+    ASSERT_LT(modelIndex, grid_->model().childCount({}));
+    const std::size_t itemsIndex = indexOfChildNamed({ modelIndex }, "items");
+    EXPECT_TRUE(grid_->treeView()->controller().isExpanded({ modelIndex }));
+    EXPECT_EQ(grid_->treeView()->selectedPath(), std::optional<std::vector<std::size_t>>({ modelIndex, itemsIndex }));
+    ASSERT_EQ(grid_->treeView()->childViews().size(), 1u);
+    EXPECT_NE(dynamic_cast<newui::TextField*>(grid_->treeView()->childViews()[0]), nullptr);
+
+    grid_->setSelection(nullptr);
+    list->destroy();
+    delete list;
+}
+
+TEST_F(PropertiesGridTest, EditPropertyStopsAtTheDeepestRowFound)
+{
+    grid_->setSelection(&button_);
+    const std::size_t textIndex = indexOfChildNamed({}, "text");
+
+    EXPECT_TRUE(grid_->editProperty({ "text", "noSuchChild" }));
+    EXPECT_EQ(grid_->treeView()->selectedPath(), std::optional<std::vector<std::size_t>>({ textIndex }));
+}
+
+TEST_F(PropertiesGridTest, EditPropertyWithAnUnknownNameDoesNothing)
+{
+    grid_->setSelection(&button_);
+
+    EXPECT_FALSE(grid_->editProperty({ "noSuchProperty" }));
+    EXPECT_FALSE(grid_->treeView()->selectedPath().has_value());
+    EXPECT_TRUE(grid_->treeView()->childViews().empty());
+}
+
+TEST_F(PropertiesGridTest, AMenuItemSelectionListsItsEditableProperties)
+{
+    newui::MenuItem item("File");
+    grid_->setSelection(&item);
+
+    EXPECT_EQ(grid_->selected(), &item);
+    for (const char* name : { "text", "shortcutText", "checked", "separator", "name" }) {
+        const std::size_t index = indexOfChildNamed({}, name);
+        ASSERT_LT(index, grid_->model().childCount({})) << name;
+        EXPECT_EQ(grid_->model().nodeAt({ index }).kind, PropertiesModel::Kind::PropertyLeaf) << name;
+    }
+    grid_->setSelection(nullptr);
+}
+
+TEST_F(PropertiesGridTest, EditPropertyOnAMenuItemOpensItsTextWithTheCurrentValue)
+{
+    newui::MenuItem item("File");
+    grid_->setSelection(&item);
+
+    EXPECT_TRUE(grid_->editProperty({ "text" }));
+
+    ASSERT_EQ(grid_->treeView()->childViews().size(), 1u);
+    auto* field = dynamic_cast<newui::TextField*>(grid_->treeView()->childViews()[0]);
+    ASSERT_NE(field, nullptr);
+    EXPECT_EQ(field->text(), L"File");
+    grid_->setSelection(nullptr);
+}
+
+TEST_F(PropertiesGridTest, AMenuItemPropertyEditorWritesThroughItsSetter)
+{
+    newui::MenuItem item("File");
+    grid_->setSelection(&item);
+    const std::size_t index = indexOfChildNamed({}, "shortcutText");
+    PropertiesModel::Node node = grid_->model().nodeAt({ index });
+    auto editor = CodeToolsVsix::PropertyEditorRegistry::instance().createEditor(node.property, node.ownerClass, node.ownerInstance);
+    ASSERT_NE(editor, nullptr);
+
+    editor->setValueFromString("Ctrl+F");
+
+    EXPECT_EQ(item.shortcutText(), "Ctrl+F");
+    grid_->setSelection(nullptr);
+}
+
+// ---- Delegates row picker ("▾"): driven through its own methods, not synthetic mouse input ----
+
+namespace {
+struct WireCall { newui::Component* owner; std::string delegateName; std::string handlerName; };
+}
+
+// Selects the Delegates group's first row (expanded) as `path`. The header's index isn't fixed -
+// synthetic rows like Parent sit among the root's children - so it is found by kind.
+#define SELECT_FIRST_DELEGATE_ROW(path)                                                                  grid_->setSelection(&button_);                                                                       std::size_t headerIndex = grid_->model().childCount(std::vector<std::size_t>{});                     for (std::size_t i = 0; i < headerIndex; ++i) {                                                          if (grid_->model().nodeAt({i}).kind == PropertiesModel::Kind::DelegatesHeader) {                         headerIndex = i;                                                                                     break;                                                                                           }                                                                                                }                                                                                                    ASSERT_LT(headerIndex, grid_->model().childCount(std::vector<std::size_t>{}));                       grid_->treeView()->controller().setExpanded(std::vector<std::size_t>{headerIndex}, true);            const std::vector<std::size_t> path{headerIndex, 0};                                                 grid_->treeView()->setSelectedPath(path);
+
+TEST_F(PropertiesGridTest, TheDelegatePickerListsJustTheGenerateRowWhenNothingIsWired)
+{
+    SELECT_FIRST_DELEGATE_ROW(rowPath);
+    grid_->openDelegatePicker();
+    EXPECT_TRUE(grid_->delegatePickerOpen());
+    EXPECT_EQ(grid_->delegatePickerRows(), std::vector<std::string>{"+ Generate new handler..."});
+}
+
+TEST_F(PropertiesGridTest, ChoosingGenerateSwapsThePickerForANameFieldPrefilledWithTheDefault)
+{
+    std::string asked;
+    grid_->setDelegateNaming(
+        [&](newui::Component*, const std::string& delegateName) { asked = delegateName; return std::string("onThingHappened"); },
+        nullptr);
+    SELECT_FIRST_DELEGATE_ROW(rowPath);
+    grid_->openDelegatePicker();
+
+    grid_->chooseDelegatePickerRow(0);
+
+    EXPECT_FALSE(grid_->delegatePickerOpen());
+    EXPECT_TRUE(grid_->delegateNameEditorOpen());
+    EXPECT_FALSE(asked.empty());
+    auto* field = dynamic_cast<newui::TextField*>(grid_->treeView()->childViews().at(0));
+    ASSERT_NE(field, nullptr);
+    EXPECT_EQ(field->text(), L"onThingHappened");
+}
+
+TEST_F(PropertiesGridTest, CommittingTheNameClosesTheFieldAndWiresWithTheTrimmedName)
+{
+    std::vector<WireCall> calls;
+    grid_->setDelegateNaming(nullptr, [&](newui::Component* owner, const std::string& d, const std::string& h) {
+        calls.push_back({owner, d, h});
+    });
+    SELECT_FIRST_DELEGATE_ROW(rowPath);
+    grid_->openDelegatePicker();
+    grid_->chooseDelegatePickerRow(0);
+
+    grid_->commitDelegateName("  onMine ");
+
+    EXPECT_FALSE(grid_->delegateNameEditorOpen());
+    EXPECT_TRUE(grid_->treeView()->childViews().empty());
+    ASSERT_EQ(calls.size(), 1u);
+    EXPECT_EQ(calls[0].owner, &button_);
+    EXPECT_EQ(calls[0].handlerName, "onMine");
+    EXPECT_FALSE(calls[0].delegateName.empty());
+}
+
+TEST_F(PropertiesGridTest, CommittingWithNoNameFieldOpenDoesNothing)
+{
+    int calls = 0;
+    grid_->setDelegateNaming(nullptr, [&](newui::Component*, const std::string&, const std::string&) { ++calls; });
+    grid_->commitDelegateName("onX");
+    EXPECT_EQ(calls, 0);
+}
+
+TEST_F(PropertiesGridTest, SelectingAnotherRowDiscardsTheOpenPickerWithoutWiring)
+{
+    int calls = 0;
+    grid_->setDelegateNaming(nullptr, [&](newui::Component*, const std::string&, const std::string&) { ++calls; });
+    SELECT_FIRST_DELEGATE_ROW(rowPath);
+    grid_->openDelegatePicker();
+    grid_->chooseDelegatePickerRow(0);
+    ASSERT_TRUE(grid_->delegateNameEditorOpen());
+
+    grid_->treeView()->clearSelection();
+
+    EXPECT_FALSE(grid_->delegateNameEditorOpen());
+    EXPECT_EQ(calls, 0);
+}
+
+namespace {
+// Records `descriptor` on button's delegate `delegateName`, so its Delegates row has a listener.
+void recordOn(newui::Button& button, const std::string& delegateName, const std::string& descriptor)
+{
+    std::vector<const newui::reflection::Delegate*> delegates;
+    newui::reflection::classinfo(std::string("Button"))->allDelegates(delegates);
+    for (const newui::reflection::Delegate* delegate : delegates) {
+        if (delegate->name() == delegateName) {
+            delegate->addDescriptorListener(&button, descriptor);
+        }
+    }
+}
+}
+
+TEST_F(PropertiesGridTest, ThePickerOffersTheControllersExistingHandlersBetweenTheWiredOnesAndGenerate)
+{
+    std::vector<std::string> reused;
+    grid_->setDelegateReuse(
+        [](newui::Component*, const std::string&) { return std::vector<std::string>{"onA", "onB"}; },
+        [&](newui::Component*, const std::string& d, const std::string& h) { reused.push_back(d + ":" + h); });
+    SELECT_FIRST_DELEGATE_ROW(rowPath);
+    recordOn(button_, grid_->model().nodeAt(rowPath).delegate->name(), "this@C.onWired");
+    grid_->openDelegatePicker();
+
+    const std::vector<std::string> expected{"\xE2\x80\xA2 onWired", "use onA", "use onB", "+ Generate new handler..."};
+    EXPECT_EQ(grid_->delegatePickerRows(), expected);
+
+    grid_->chooseDelegatePickerRow(2);   // "use onB"
+
+    EXPECT_FALSE(grid_->delegatePickerOpen());
+    ASSERT_EQ(reused.size(), 1u);
+    EXPECT_NE(reused[0].find(":onB"), std::string::npos) << reused[0];
+}
+
+TEST_F(PropertiesGridTest, ChoosingAWiredHandlerInThePickerJumpsToIt)
+{
+    std::vector<std::string> jumped;
+    grid_->setDelegateListenerHandlers(
+        [&](newui::Component*, const std::string&, const std::string& descriptor) { jumped.push_back(descriptor); }, nullptr);
+    SELECT_FIRST_DELEGATE_ROW(rowPath);
+    recordOn(button_, grid_->model().nodeAt(rowPath).delegate->name(), "this@C.onWired");
+    grid_->openDelegatePicker();
+
+    grid_->chooseDelegatePickerRow(0);
+
+    EXPECT_EQ(jumped, std::vector<std::string>{"this@C.onWired"});
+}
+
+TEST_F(PropertiesGridTest, AGeneratedNameNeverCollidesWithAnExistingHandlerOfTheController)
+{
+    grid_->setDelegateNaming([](newui::Component*, const std::string&) { return std::string("onThing"); }, nullptr);
+    grid_->setDelegateReuse(
+        [](newui::Component*, const std::string&) { return std::vector<std::string>{"onThing"}; }, nullptr);
+    SELECT_FIRST_DELEGATE_ROW(rowPath);
+    grid_->openDelegatePicker();
+
+    grid_->chooseDelegatePickerRow(1);   // Generate, after the one "use onThing" row
+
+    auto* field = dynamic_cast<newui::TextField*>(grid_->treeView()->childViews().at(0));
+    ASSERT_NE(field, nullptr);
+    EXPECT_EQ(field->text(), L"onThing2");
+}
+
+TEST_F(PropertiesGridTest, AChipsLabelJumpsAndItsXUnwires)
+{
+    std::vector<std::string> jumped, removed;
+    grid_->setDelegateListenerHandlers(
+        [&](newui::Component*, const std::string&, const std::string& d) { jumped.push_back(d); },
+        [&](newui::Component*, const std::string&, const std::string& d) { removed.push_back(d); });
+    SELECT_FIRST_DELEGATE_ROW(rowPath);
+    const std::string delegateName = grid_->model().nodeAt(rowPath).delegate->name();
+    recordOn(button_, delegateName, "this@C.onFirst");
+    recordOn(button_, delegateName, "this@C.onSecond");
+    grid_->treeView()->style().markDirty();
+
+    const std::vector<CodeToolsVsix::DelegateChip> chips = grid_->selectedDelegateChips();
+    ASSERT_EQ(chips.size(), 2u);
+
+    const newui::Point onSecondLabel(chips[1].bounds.left() + 8.0f, chips[1].bounds.top() + 8.0f);
+    EXPECT_TRUE(grid_->clickDelegateChip(onSecondLabel));
+    const newui::Point onFirstX(chips[0].removeBox.left() + 2.0f, chips[0].removeBox.top() + 2.0f);
+    EXPECT_TRUE(grid_->clickDelegateChip(onFirstX));
+    EXPECT_FALSE(grid_->clickDelegateChip(newui::Point(-50.0f, -50.0f)));
+
+    EXPECT_EQ(jumped, std::vector<std::string>{"this@C.onSecond"});
+    EXPECT_EQ(removed, std::vector<std::string>{"this@C.onFirst"});
+}
+
+TEST(PropertiesGridHandlerNames, ASuggestionAlreadyWiredGetsANumberAppendedUntilFree)
+{
+    using CodeToolsVsix::PropertiesGrid;
+    EXPECT_EQ(PropertiesGrid::uniqueHandlerName("onSaveClick", {}), "onSaveClick");
+    EXPECT_EQ(PropertiesGrid::uniqueHandlerName("onSaveClick", {"onOther"}), "onSaveClick");
+    EXPECT_EQ(PropertiesGrid::uniqueHandlerName("onSaveClick", {"onSaveClick"}), "onSaveClick2");
+    EXPECT_EQ(PropertiesGrid::uniqueHandlerName("onSaveClick", {"onSaveClick", "onSaveClick2"}), "onSaveClick3");
+    EXPECT_EQ(PropertiesGrid::uniqueHandlerName("", {"x"}), "") << "no default to vary";
+}
+
+TEST_F(PropertiesGridTest, TheNameFieldStartsOnTheDefaultAndTellsTheUserWhatToDo)
+{
+    std::string hint;
+    grid_->setDelegateHint([&](const std::string& message) { hint = message; });
+    grid_->setDelegateNaming([](newui::Component*, const std::string&) { return std::string("onMine"); }, nullptr);
+    SELECT_FIRST_DELEGATE_ROW(rowPath);
+    grid_->openDelegatePicker();
+
+    grid_->chooseDelegatePickerRow(0);
+
+    auto* field = dynamic_cast<newui::TextField*>(grid_->treeView()->childViews().at(0));
+    ASSERT_NE(field, nullptr);
+    EXPECT_EQ(field->text(), L"onMine");
+    EXPECT_NE(hint.find("press Enter"), std::string::npos) << hint;
 }

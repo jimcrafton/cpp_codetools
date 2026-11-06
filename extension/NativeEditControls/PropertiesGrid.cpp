@@ -1,26 +1,21 @@
 #include "PropertiesGrid.h"
 #include "LayoutEditingPolicy.h"
+#include "CalloutPlacement.h"
 #include "PaintUtils.h"
+#include "PickerRow.h"
 #include "TextEncoding.h"
 
+#include <newui/application.h>
+#include <newui/popuptool.h>
 #include <newui/rootview.h>
 #include <newui/uicolormanager.h>
 
+#include <algorithm>
 #include <cmath>
 #include <typeindex>
 
 namespace CodeToolsVsix
 {
-    std::any PropertiesGrid::StringListModel::value(const std::any& key)
-    {
-        if (const std::size_t* index = std::any_cast<std::size_t>(&key)) {
-            if (*index < rows.size()) {
-                return rows[*index];
-            }
-        }
-        return std::any();
-    }
-
     namespace
     {
         // A dropdown live editor's rect within valueRect: the full cell, or - for an editor that
@@ -39,16 +34,21 @@ namespace CodeToolsVsix
     PropertiesGrid::PropertiesGrid()
     {
         setVisible(true);
+        vBar()->useFluentStyle(true);
+        hBar()->useFluentStyle(true);
         style().setBackgroundColor(newui::UIColorManager::colorFor(newui::UIColorRole::ControlBackground));
 
         treeView_ = new newui::TreeView();
         treeView_->setName("propertiesTreeView");
         treeView_->setVisible(true);
         treeView_->setController(std::make_unique<PropertiesTreeController>());
-        treeView_->setModel(&model_);
+        auto model = std::make_unique<PropertiesModel>();
+        model_ = model.get();
+        treeView_->setModel(std::move(model));
         treeView_->onSelectionChanged.add(this, &PropertiesGrid::handleSelectionChanged);
         treeView_->onMouseDown.add(this, &PropertiesGrid::handleTreeMouseDown);
         treeView_->onMouseMove.add(this, &PropertiesGrid::handleTreeMouseMove);
+        treeView_->onMouseLeft.add(this, &PropertiesGrid::handleTreeMouseLeft);
         treeView_->onMouseUp.add(this, &PropertiesGrid::handleTreeMouseUp);
         treeView_->onMouseDblClick.add(this, &PropertiesGrid::handleTreeMouseDblClick);
         // The live editor is placed by absolute bounds inside treeView_, so it has to follow the
@@ -86,11 +86,135 @@ namespace CodeToolsVsix
         }
     }
 
-    void PropertiesGrid::setSelection(newui::SubView* selected)
+    void PropertiesGrid::setSelection(newui::Component* selected)
     {
         treeView_->clearSelection();
         destroyLiveEditor();
-        model_.setSelection(selected);
+        model_->setSelection(selected);
+    }
+
+    void PropertiesGrid::setFilterText(const std::string& text)
+    {
+        treeView_->clearSelection();
+        destroyLiveEditor();
+        model_->setFilter(text);
+        resetExpansion();
+    }
+
+    bool PropertiesGrid::editProperty(const std::vector<std::string>& propertyNames)
+    {
+        std::vector<std::size_t> found;
+        std::vector<std::size_t> parent;
+        for (const std::string& name : propertyNames) {
+            std::optional<std::size_t> match;
+            const std::size_t count = model_->childCount(parent);
+            for (std::size_t i = 0; i < count && !match.has_value(); ++i) {
+                std::vector<std::size_t> childPath = parent;
+                childPath.push_back(i);
+                PropertiesModel::Node node = model_->nodeAt(childPath);
+                if (node.property != nullptr && node.kind != PropertiesModel::Kind::SubPropertyEntry
+                    && node.property->name() == name) {
+                    match = i;
+                }
+            }
+            if (!match.has_value()) {
+                break;
+            }
+            if (!found.empty()) {
+                treeView_->controller().setExpanded(found, true);
+            }
+            found.push_back(*match);
+            parent = found;
+        }
+        if (found.empty()) {
+            return false;
+        }
+
+        treeView_->setSelectedPath(found);
+
+        // Scroll now rather than waiting for TreeView::paint()'s own request - the live editor
+        // below is placed from rectForPath(), which has to see the scrolled position.
+        newui::TreeController& controller = treeView_->controller();
+        if (std::optional<std::size_t> index = controller.visibleIndexOf(found)) {
+            newui::Rect contentRect(0.0f, controller.itemOffset(*index), treeView_->bounds().size().width,
+                controller.itemHeight(*index));
+            treeView_->onRequestScrollIntoView(*treeView_, contentRect);
+        }
+        std::optional<newui::Rect> rowRect = treeView_->rectForPath(found);
+
+        PropertiesModel::Node node = model_->nodeAt(found);
+        if (node.readOnly || !rowRect.has_value()) {
+            treeView_->style().markDirty();
+            return true;
+        }
+        if (node.kind == PropertiesModel::Kind::PropertyGroup) {
+            openDialogEditorFor(node, treeView_->localToScreen(PropertyItem::ellipsisButtonRectFor(*rowRect)));
+            return true;
+        }
+        if (node.kind != PropertiesModel::Kind::PropertyLeaf) {
+            treeView_->style().markDirty();
+            return true;
+        }
+
+        auto editor = PropertyEditorRegistry::instance().createEditor(node.property, node.ownerClass, node.ownerInstance);
+        if (editor != nullptr && editor->hasDialog() && !editor->hasDropdown()) {
+            auto* propsController = dynamic_cast<PropertiesTreeController*>(&treeView_->controller());
+            float keyColumnFraction = propsController != nullptr
+                ? propsController->keyColumnFraction() : PropertiesTreeController::kDefaultKeyColumnFraction;
+            newui::Rect valueRect = PropertyItem::valueRectFor(*rowRect, found, keyColumnFraction);
+            openDialogEditorFor(node, treeView_->localToScreen(PropertyItem::ellipsisButtonRectFor(valueRect)));
+            return true;
+        }
+        rebuildLiveEditor();
+        // Ready to type over: rebuildLiveEditor() already focused it.
+        if (auto* textField = dynamic_cast<newui::TextField*>(liveEditorView_)) {
+            textField->controller().selectAll();
+        }
+        treeView_->style().markDirty();
+        return true;
+    }
+
+    void PropertiesGrid::setAlphabetical(bool alphabetical)
+    {
+        treeView_->clearSelection();
+        destroyLiveEditor();
+        model_->setAlphabetical(alphabetical);
+        resetExpansion();
+    }
+
+    void PropertiesGrid::resetExpansion()
+    {
+        // TreeController remembers expansion by index path, which a filter or re-sort just
+        // re-pointed at different rows - so it is set afresh rather than trusted. (It has no
+        // "collapse everything", so walk the model.)
+        newui::TreeController& controller = treeView_->controller();
+        const bool filtering = !model_->filter().empty();
+        std::vector<std::size_t> path;
+
+        std::function<void(int)> visit = [&](int depth) {
+            const std::size_t count = model_->childCount(path);
+            const PropertiesModel::Node node = model_->nodeAt(path);
+            // The root has no row of its own. A row with nothing under it is still set (closed): the
+            // path may have been an open group before this change, and would reappear open if a
+            // group ever lands there again.
+            if (!path.empty()) {
+                controller.setExpanded(path, filtering && count > 0);
+            }
+            if (count == 0 || depth > 6) {
+                return;
+            }
+            // Filtering opens only the way to what matched: a group that matched by its own name
+            // opens one level to show its fields, but its sub-groups stay closed.
+            if (filtering && node.showAllChildren) {
+                return;
+            }
+            for (std::size_t i = 0; i < count; ++i) {
+                path.push_back(i);
+                visit(depth + 1);
+                path.pop_back();
+            }
+        };
+        visit(0);
     }
 
     newui::SyncReturn PropertiesGrid::handleSelectionChanged(newui::TreeView& /*sender*/)
@@ -124,6 +248,8 @@ namespace CodeToolsVsix
         liveEditor_.reset();
         liveEditorSubIndex_.reset();
         liveEditorIsParentPicker_ = false;
+        liveEditorIsDelegatePicker_ = false;
+        liveEditorIsDelegateName_ = false;
         parentPickerCandidates_.clear();
 
         // An ordinary teardown path (this class is still alive throughout, unlike the destructor
@@ -165,7 +291,15 @@ namespace CodeToolsVsix
 
     void PropertiesGrid::markSelectedViewDirty()
     {
-        refreshAfterPropertyChange(model_.selected());
+        refreshAfterCommit(model_->selected());
+    }
+
+    void PropertiesGrid::refreshAfterCommit(newui::Component* edited)
+    {
+        refreshAfterPropertyChange(dynamic_cast<newui::SubView*>(edited));
+        if (edited != nullptr && afterCommitHandler_) {
+            afterCommitHandler_(edited);
+        }
     }
 
     void PropertiesGrid::rebuildLiveEditor()
@@ -177,7 +311,7 @@ namespace CodeToolsVsix
             return;
         }
 
-        PropertiesModel::Node node = model_.nodeAt(*path);
+        PropertiesModel::Node node = model_->nodeAt(*path);
         bool isSubProperty = node.kind == PropertiesModel::Kind::SubPropertyEntry;
         bool isParentPicker = node.kind == PropertiesModel::Kind::ParentPicker;
         if (node.kind != PropertiesModel::Kind::PropertyLeaf && !isSubProperty && !isParentPicker) {
@@ -223,12 +357,13 @@ namespace CodeToolsVsix
         // View's real parent affords free positioning) - keeps AnchorLayoutParams in sync with
         // whatever bounds() ends up being after this commit (or after an undo/redo of it), the
         // same real trap FreePositionPolicy::commit() already guards against for a canvas drag.
-        // model_.selected() is used here rather than node.ownerInstance precisely because this
+        // model_->selected() is used here rather than node.ownerInstance precisely because this
         // class already knows it's a real newui::SubView* - PropertyEditor/RectPropertyEditor
         // themselves deliberately don't assume that (see setPostCommitSync()'s own comment).
         // Every live-editor commit - and each undo/redo of it, PropertyEditor runs this both ways -
         // ends by refreshing whatever reads the edited view (see refreshAfterPropertyChange()).
-        newui::SubView* editedView = model_.selected();
+        newui::Component* edited = model_->selected();
+        auto* editedView = dynamic_cast<newui::SubView*>(edited);
         std::function<void()> boundsSync;
         if (node.property != nullptr && node.property->name() == "bounds") {
             boundsSync = [editedView]() {
@@ -240,11 +375,11 @@ namespace CodeToolsVsix
                 }
             };
         }
-        liveEditor_->setPostCommitSync([editedView, boundsSync]() {
+        liveEditor_->setPostCommitSync([this, edited, boundsSync]() {
             if (boundsSync) {
                 boundsSync();
             }
-            refreshAfterPropertyChange(editedView);
+            refreshAfterCommit(edited);
         });
 
         std::string initialText = isSubProperty
@@ -279,7 +414,7 @@ namespace CodeToolsVsix
             ? !subDropdownValues.empty()
             : liveEditor_->hasDropdown();
         if (showsAsDropdown) {
-            dropdownModel_.rows = isSubProperty ? subDropdownValues : liveEditor_->dropdownValues();
+            const std::vector<std::string> dropdownRows = isSubProperty ? subDropdownValues : liveEditor_->dropdownValues();
             // What the dropdown highlights: valueAsString() for every plain dropdown, but a Color's
             // hex text is never a row - it's the matching preset's name, or nothing (custom color).
             if (!isSubProperty) {
@@ -294,10 +429,12 @@ namespace CodeToolsVsix
             if (!isSubProperty) {
                 liveEditor_->customizeDropdown(*dropdown);
             }
-            dropdown->setModel(&dropdownModel_);
+            auto dropdownModel = std::make_unique<newui::StringListModel>();
+            dropdownModel->items() = dropdownRows;
+            dropdown->setModel(std::move(dropdownModel));
 
-            for (std::size_t i = 0; i < dropdownModel_.rows.size(); ++i) {
-                if (dropdownModel_.rows[i] == initialText) {
+            for (std::size_t i = 0; i < dropdownRows.size(); ++i) {
+                if (dropdownRows[i] == initialText) {
                     dropdown->setSelectedIndex(i);
                     break;
                 }
@@ -332,6 +469,304 @@ namespace CodeToolsVsix
         focusLiveEditorView();
     }
 
+    std::optional<newui::Rect> PropertiesGrid::selectedValueRect() const
+    {
+        std::optional<std::vector<std::size_t>> path = treeView_->selectedPath();
+        std::optional<newui::Rect> rowRect = path.has_value() ? treeView_->rectForPath(*path) : std::nullopt;
+        if (!rowRect.has_value()) {
+            return std::nullopt;
+        }
+        auto* propsController = dynamic_cast<PropertiesTreeController*>(&treeView_->controller());
+        float keyColumnFraction = propsController != nullptr
+            ? propsController->keyColumnFraction() : PropertiesTreeController::kDefaultKeyColumnFraction;
+        return PropertyItem::valueRectFor(*rowRect, *path, keyColumnFraction);
+    }
+
+    namespace
+    {
+    }
+
+    void PropertiesGrid::openDelegatePicker()
+    {
+        destroyLiveEditor();
+        std::optional<std::vector<std::size_t>> path = treeView_->selectedPath();
+        std::optional<newui::Rect> valueRect = selectedValueRect();
+        if (!path.has_value() || !valueRect.has_value()) {
+            return;
+        }
+        PropertiesModel::Node node = model_->nodeAt(*path);
+        if (node.kind != PropertiesModel::Kind::DelegateEntry || node.delegate == nullptr) {
+            return;
+        }
+
+        delegatePickerRows_.clear();
+        delegatePickerDescriptors_ = node.delegate->describedListeners(node.ownerInstance);
+        for (const std::string& descriptor : delegatePickerDescriptors_) {
+            delegatePickerRows_.push_back(kPickerRowMarker + PropertiesModel::handlerLabelOf(descriptor));   // "bullet name": the UI font has no check mark
+        }
+        delegatePickerReuse_.clear();
+        if (delegateReuseProvider_) {
+            delegatePickerReuse_ = delegateReuseProvider_(static_cast<newui::Component*>(node.ownerInstance), node.delegate->name());
+            if (delegatePickerReuse_.size() > kMaxReuseRows) {
+                delegatePickerReuse_.resize(kMaxReuseRows);
+            }
+        }
+        for (const std::string& name : delegatePickerReuse_) {
+            delegatePickerRows_.push_back("use " + name);
+        }
+        delegatePickerRows_.push_back("+ Generate new handler...");
+
+        liveEditorIsDelegatePicker_ = true;
+        delegateEditorOwner_ = static_cast<newui::Component*>(node.ownerInstance);
+        delegateEditorName_ = node.delegate->name();
+        delegatePickerWired_ = delegatePickerDescriptors_.size();
+
+        const newui::Rect anchor = treeView_->localToScreen(PropertyItem::ellipsisButtonRectFor(*valueRect));
+        // Posted, never inline: this runs inside the row's mouse-down dispatch, and RootView's mouse-down
+        // tail would steal focus straight back from a popup created now (see openDialogEditorFor()).
+        std::weak_ptr<bool> alive = aliveFlag_;
+        auto show = [this, alive, anchor]() {
+            if (!alive.expired()) {
+                showDelegatePickerPopup(anchor);
+            }
+        };
+        if (newui::RunLoop::current()) {
+            newui::RunLoop::current().post(std::move(show));
+        } else {
+            show();
+        }
+    }
+
+    void PropertiesGrid::showDelegatePickerPopup(const newui::Rect& anchorScreenRect)
+    {
+        // Closed (a row selected, the editor torn down) between the click and this running.
+        newui::RootView* rootView = treeView_->rootView();
+        if (!liveEditorIsDelegatePicker_ || rootView == nullptr || rootView->windowHandle() == nullptr) {
+            return;
+        }
+
+        const float width = 232.0f;
+        const float height = PickerRow::kTopReserve + PickerRow::kPadding * 2.0f +
+            PickerRow::kRowHeight * static_cast<float>(delegatePickerRows_.size());
+        const newui::Size popupSize(width, height);
+        const CalloutPlacement placement = placeCallout(anchorScreenRect, popupSize, designerWindowScreenRect(treeView_));
+
+        auto* popup = new newui::CalloutTool(rootView->windowHandle(), newui::Application::instance().instanceHandle(),
+                                             placement.bounds, "delegatePicker");
+        if (!popup->initialize()) {
+            delete popup;
+            return;
+        }
+        popup->setTailSide(placement.tailSide);
+        popup->setTailPosition(placement.tailPosition);
+
+        // Rows start below the reserved band whichever side the tail is on (the type picker's simplification).
+        const newui::Size actual = placement.bounds.size();
+        for (std::size_t i = 0; i < delegatePickerRows_.size(); ++i) {
+            // Every row does something: a wired handler jumps to its source, "use x" re-points the
+            // event at it, "Generate" asks for a name.
+            std::function<void()> onChosen;
+            {
+                std::weak_ptr<bool> alive = aliveFlag_;
+                onChosen = [this, alive, popup, i]() {
+                    // Locals first: dismiss() may free the popup, and this closure with it.
+                    PropertiesGrid* self = this;
+                    std::weak_ptr<bool> aliveCopy = alive;
+                    const std::size_t index = i;
+                    popup->dismiss();
+                    // After the popup is gone: this runs inside the popup's own click dispatch.
+                    auto choose = [self, aliveCopy, index]() {
+                        if (!aliveCopy.expired()) {
+                            self->chooseDelegatePickerRow(index);
+                        }
+                    };
+                    if (newui::RunLoop::current()) {
+                        newui::RunLoop::current().post(std::move(choose));
+                    } else {
+                        choose();
+                    }
+                };
+            }
+            auto* row = new PickerRow(delegatePickerRows_[i], std::move(onChosen));
+            row->setBounds(newui::Rect(PickerRow::kPadding, PickerRow::kTopReserve + PickerRow::kPadding + PickerRow::kRowHeight * static_cast<float>(i),
+                                       actual.width - PickerRow::kPadding * 2.0f, PickerRow::kRowHeight - 2.0f));
+            popup->addChild(row);
+        }
+
+        popup->present();
+        openTypePicker_ = popup;
+        openTypePickerDismissConnection_ = popup->onDismissed.add(this, &PropertiesGrid::handleTypePickerDismissed);
+    }
+
+    void PropertiesGrid::chooseDelegatePickerRow(std::size_t index)
+    {
+        if (!liveEditorIsDelegatePicker_) {
+            return;
+        }
+        newui::Component* owner = delegateEditorOwner_;
+        const std::string delegateName = delegateEditorName_;
+        if (index < delegatePickerWired_) {
+            const std::string descriptor = delegatePickerDescriptors_[index];
+            destroyLiveEditor();
+            if (delegateJumpHandler_ && owner != nullptr) {
+                delegateJumpHandler_(owner, delegateName, descriptor);
+            }
+        } else if (index < delegatePickerWired_ + delegatePickerReuse_.size()) {
+            const std::string handler = delegatePickerReuse_[index - delegatePickerWired_];
+            destroyLiveEditor();
+            if (delegateReuseHandler_ && owner != nullptr) {
+                delegateReuseHandler_(owner, delegateName, handler);
+            }
+        } else {
+            openDelegateNameEditor();
+            return;
+        }
+        if (newui::RootView* root = treeView_->rootView()) {
+            root->repaintNow();
+        }
+    }
+
+    std::vector<DelegateChip> PropertiesGrid::selectedDelegateChips() const
+    {
+        std::optional<std::vector<std::size_t>> path = treeView_->selectedPath();
+        std::optional<newui::Rect> valueRect = selectedValueRect();
+        if (!path.has_value() || !valueRect.has_value()) {
+            return {};
+        }
+        const PropertiesModel::Node node = model_->nodeAt(*path);
+        if (node.kind != PropertiesModel::Kind::DelegateEntry || node.delegate == nullptr) {
+            return {};
+        }
+        return DelegateChips::layout(model_->delegateChipLabels(node), PropertyItem::delegateChipAreaFor(*valueRect));
+    }
+
+    bool PropertiesGrid::clickDelegateChip(const newui::Point& point)
+    {
+        std::optional<std::vector<std::size_t>> path = treeView_->selectedPath();
+        if (!path.has_value()) {
+            return false;
+        }
+        const PropertiesModel::Node node = model_->nodeAt(*path);
+        if (node.kind != PropertiesModel::Kind::DelegateEntry || node.delegate == nullptr) {
+            return false;
+        }
+        const std::optional<DelegateChipHit> hit = DelegateChips::hitTest(selectedDelegateChips(), point);
+        if (!hit) {
+            return false;
+        }
+        const std::vector<std::string> descriptors = node.delegate->describedListeners(node.ownerInstance);
+        if (hit->index >= descriptors.size()) {
+            return false;
+        }
+        auto* owner = static_cast<newui::Component*>(node.ownerInstance);
+        const DelegateListenerHandler& handler = hit->remove ? delegateRemoveHandler_ : delegateJumpHandler_;
+        if (handler) {
+            handler(owner, node.delegate->name(), descriptors[hit->index]);
+        }
+        return true;
+    }
+
+    bool PropertiesGrid::updateDelegateChipTooltip(const newui::Point& point)
+    {
+        newui::RootView* root = treeView_->rootView();
+        std::optional<std::vector<std::size_t>> path = treeView_->selectedPath();
+        if (root == nullptr || root->windowHandle() == nullptr || !path.has_value()) {
+            chipTooltip_.hide();
+            return false;
+        }
+        const PropertiesModel::Node node = model_->nodeAt(*path);
+        if (node.kind != PropertiesModel::Kind::DelegateEntry || node.delegate == nullptr) {
+            chipTooltip_.hide();
+            return false;
+        }
+        const std::optional<DelegateChipHit> hit = DelegateChips::hitTest(selectedDelegateChips(), point);
+        const std::vector<std::string> labels = model_->delegateChipLabels(node);
+        if (!hit || hit->index >= labels.size()) {
+            chipTooltip_.hide();
+            return false;
+        }
+        const std::string text = hit->remove ? "Unwire " + labels[hit->index] : labels[hit->index] + "\nClick to jump to the handler";
+        const newui::Rect screen = treeView_->localToScreen(newui::Rect(point.x, point.y, 0.0f, 0.0f));
+        chipTooltip_.show(root->windowHandle(), static_cast<long>(screen.left()) + 12, static_cast<long>(screen.top()) + 20,
+                          utf8ToWide(text));
+        return true;
+    }
+
+    std::string PropertiesGrid::uniqueHandlerName(const std::string& wanted, const std::vector<std::string>& taken)
+    {
+        std::string name = wanted;
+        for (std::size_t n = 2; !name.empty() && std::find(taken.begin(), taken.end(), name) != taken.end(); ++n) {
+            name = wanted + std::to_string(n);
+        }
+        return name;
+    }
+
+    void PropertiesGrid::openDelegateNameEditor()
+    {
+        newui::Component* owner = delegateEditorOwner_;
+        const std::string delegateName = delegateEditorName_;
+        std::optional<newui::Rect> valueRect = selectedValueRect();
+        destroyLiveEditor();
+        if (!valueRect.has_value() || owner == nullptr) {
+            return;
+        }
+
+        auto* textField = new newui::TextField();
+        textField->setVisible(true);
+        // The default name, unless the event already has a handler of that name - then a field that
+        // looks exactly like the cell is no use, so suggest the next free one.
+        std::vector<std::string> taken;
+        for (std::size_t i = 0; i < delegatePickerWired_ && i < delegatePickerRows_.size(); ++i) {
+            taken.push_back(delegatePickerRows_[i].substr(kPickerRowMarker.size()));
+        }
+        // A new handler can't share a name with a method the controller already has.
+        taken.insert(taken.end(), delegatePickerReuse_.begin(), delegatePickerReuse_.end());
+        const std::string suggested = uniqueHandlerName(
+            delegateDefaultName_ ? delegateDefaultName_(owner, delegateName) : std::string(), taken);
+        textField->setText(utf8ToWide(suggested));
+        textField->setBounds(*valueRect);
+        textField->onReturnPressed.add([this](newui::TextField& sender) {
+            commitDelegateName(wideToUtf8(sender.text()));
+            return newui::SyncReturn::Handled;
+        });
+        textField->onKeyDown.add(this, &PropertiesGrid::handleLiveEditorKeyDown);
+        treeView_->addChild(textField);
+        liveEditorView_ = textField;
+        liveEditorIsDelegateName_ = true;
+        delegateEditorOwner_ = owner;
+        delegateEditorName_ = delegateName;
+        focusLiveEditorView();
+        textField->controller().selectAll();
+        treeView_->style().markDirty();
+        if (delegateHint_) {
+            delegateHint_("Type a name for the " + delegateName + " handler and press Enter (Esc cancels)");
+        }
+        // Created from a posted task (the popup has just closed), not inside a mouse-down, so nothing
+        // else schedules the paint that would show it.
+        if (newui::RootView* root = treeView_->rootView()) {
+            root->repaintNow();
+        }
+    }
+
+    void PropertiesGrid::commitDelegateName(const std::string& name)
+    {
+        if (!liveEditorIsDelegateName_) {
+            return;
+        }
+        newui::Component* owner = delegateEditorOwner_;
+        const std::string delegateName = delegateEditorName_;
+        const std::size_t first = name.find_first_not_of(" \t");
+        const std::size_t last = name.find_last_not_of(" \t");
+        const std::string trimmed = first == std::string::npos ? std::string() : name.substr(first, last - first + 1);
+        destroyLiveEditor();
+        if (delegateWireHandler_ && owner != nullptr) {
+            delegateWireHandler_(owner, delegateName, trimmed);
+        }
+        if (newui::RootView* root = treeView_->rootView()) {
+            root->repaintNow();
+        }
+    }
+
     void PropertiesGrid::buildParentPickerLiveEditor(const PropertiesModel::Node& node, const newui::Rect& valueRect)
     {
         auto* view = static_cast<newui::SubView*>(node.ownerInstance);
@@ -340,16 +775,16 @@ namespace CodeToolsVsix
         }
         std::vector<std::pair<newui::SubView*, std::string>> candidates = parentCandidatesProvider_(view);
 
-        dropdownModel_.rows.clear();
+        auto parentRows = std::make_unique<newui::StringListModel>();
         parentPickerCandidates_.clear();
         for (const auto& [candidate, label] : candidates) {
-            dropdownModel_.rows.push_back(label);
+            parentRows->items().push_back(label);
             parentPickerCandidates_.push_back(candidate);
         }
 
         auto* dropdown = new newui::DropDownList();
         dropdown->setVisible(true);
-        dropdown->setModel(&dropdownModel_);
+        dropdown->setModel(std::move(parentRows));
 
         newui::View* currentParent = view->parent();
         for (std::size_t i = 0; i < parentPickerCandidates_.size(); ++i) {
@@ -392,7 +827,27 @@ namespace CodeToolsVsix
             return;
         }
 
-        PropertiesModel::Node node = model_.nodeAt(*path);
+        PropertiesModel::Node node = model_->nodeAt(*path);
+        if (node.kind == PropertiesModel::Kind::DelegateEntry) {
+            // A chip's label jumps to the handler, its "x" unwires it; the "..." button opens the
+            // handler picker; the rest of the cell is left to double-click.
+            if (clickDelegateChip(pt)) {
+                return;
+            }
+            if (std::optional<newui::Rect> valueRect = selectedValueRect()) {
+                if (PropertyItem::ellipsisButtonRectFor(*valueRect).contains(pt)) {
+                    openDelegatePicker();
+                } else if (node.delegate != nullptr && PropertyItem::wireButtonRectFor(*valueRect).contains(pt)) {
+                    // Only drawn on a row with no listeners; same as a double-click on it.
+                    const std::vector<std::string> listeners = node.delegate->describedListeners(node.ownerInstance);
+                    if (listeners.empty() && delegateActivatedHandler_) {
+                        delegateActivatedHandler_(static_cast<newui::Component*>(node.ownerInstance), node.delegate->name(),
+                                                  listeners);
+                    }
+                }
+            }
+            return;
+        }
         if (node.readOnly) {
             return;
         }
@@ -474,12 +929,13 @@ namespace CodeToolsVsix
         // commits (if at all) before editAsync() returns below.
         // Swapping the Layout must also re-kind every child's LayoutParams to match it (an
         // AnchorLayoutParams left under a FlexLayout is silently ignored) - before the refresh
-        // below, so it arranges with the right params. model_.selected() is read when this runs
+        // below, so it arranges with the right params. model_->selected() is read when this runs
         // (from the picker popup, later), not captured, so it never dangles.
         const bool swapsLayout = node.property != nullptr && node.property->name() == "layout";
         editor->setPostCommitSync([this, swapsLayout] {
-            if (swapsLayout && model_.selected() != nullptr) {
-                syncChildLayoutParams(*model_.selected());
+            auto* selectedView = dynamic_cast<newui::SubView*>(model_->selected());
+            if (swapsLayout && selectedView != nullptr) {
+                syncChildLayoutParams(*selectedView);
             }
             markSelectedViewDirty();
             treeView_->style().markDirty();
@@ -503,7 +959,9 @@ namespace CodeToolsVsix
         // once it actually shows. Harmless timing-wise for a blocking editor (Color/Gradient/
         // FilePath's real showModal()/showOpenFile(), reached via the base editAsync() -> edit()
         // wrapper) - opening one tick later than the click that requested it is unobservable.
-        newui::SubView* owner = model_.selected();
+        // A dialog needs a View to own it - the grid itself when the selection isn't one.
+        auto* ownerView = dynamic_cast<newui::View*>(model_->selected());
+        newui::View* owner = ownerView != nullptr ? ownerView : static_cast<newui::View*>(treeView_);
         std::shared_ptr<PropertyEditor> sharedEditor = std::move(editor);
         std::shared_ptr<bool> alive = aliveFlag_;
         auto openNow = [this, alive, sharedEditor, owner, anchorScreenRect] {
@@ -540,7 +998,14 @@ namespace CodeToolsVsix
             return newui::SyncReturn::Ignored;
         }
 
-        PropertiesModel::Node node = model_.nodeAt(*path);
+        PropertiesModel::Node node = model_->nodeAt(*path);
+        if (node.kind == PropertiesModel::Kind::DelegateEntry) {
+            if (delegateActivatedHandler_ && node.delegate != nullptr) {
+                delegateActivatedHandler_(static_cast<newui::Component*>(node.ownerInstance), node.delegate->name(),
+                                          node.delegate->describedListeners(node.ownerInstance));
+            }
+            return newui::SyncReturn::Handled;
+        }
         if (node.readOnly) {
             return newui::SyncReturn::Ignored;
         }
@@ -726,7 +1191,7 @@ namespace CodeToolsVsix
             if (index >= parentPickerCandidates_.size() || !path.has_value()) {
                 return newui::SyncReturn::Ignored;
             }
-            auto* view = static_cast<newui::SubView*>(model_.nodeAt(*path).ownerInstance);
+            auto* view = static_cast<newui::SubView*>(model_->nodeAt(*path).ownerInstance);
             newui::SubView* newParent = parentPickerCandidates_[index];
             if (view != nullptr && newParent != nullptr && parentChangeRequestedHandler_) {
                 parentChangeRequestedHandler_(view, newParent);
@@ -775,6 +1240,7 @@ namespace CodeToolsVsix
     newui::SyncReturn PropertiesGrid::handleTreeMouseDown(newui::View& /*sender*/, const newui::Point& pt,
         std::uint32_t /*btnMask*/, std::uint32_t /*keyMask*/)
     {
+        chipTooltip_.hide();
         if (isPointNearDivider(pt)) {
             draggingDivider_ = true;
             return newui::SyncReturn::Handled;
@@ -783,10 +1249,18 @@ namespace CodeToolsVsix
         return newui::SyncReturn::Ignored;
     }
 
+    newui::SyncReturn PropertiesGrid::handleTreeMouseLeft(newui::View& /*sender*/, const newui::Point& /*pt*/,
+        std::uint32_t /*btnMask*/, std::uint32_t /*keyMask*/)
+    {
+        chipTooltip_.hide();
+        return newui::SyncReturn::Ignored;
+    }
+
     newui::SyncReturn PropertiesGrid::handleTreeMouseMove(newui::View& /*sender*/, const newui::Point& pt,
         std::uint32_t /*btnMask*/, std::uint32_t /*keyMask*/)
     {
         if (!draggingDivider_) {
+            updateDelegateChipTooltip(pt);
             return newui::SyncReturn::Ignored;
         }
 

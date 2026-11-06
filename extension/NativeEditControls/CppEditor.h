@@ -4,19 +4,30 @@
 #include <cstdint>
 
 #include <newui/controls.h>
+#include <newui/textfolding.h>
 
+#include <memory>
+
+#include "CppDiagnostics.h"
+#include "DocumentEditService.h"
+#include "EditorStatusBar.h"
+#include "FindReplaceController.h"
+#include "HighlightController.h"
 #include "NativeEditor.h"
+#include "Settings.h"
+#include "ThemeEvents.h"
 
 namespace CodeToolsVsix
 {
     // Hosts a real newui::RootView (standalone - no Application/Frame, see newui's HANDOFF.md
-    // Part 91) with two newui::TextControl children stacked vertically, as a child of hwndParent:
-    // the editable source buffer (textControl_, most of the space) and a read-only outline pane
+    // Part 91) with two scrolled text panes stacked vertically, as a child of hwndParent:
+    // the editable source buffer (textControl_, most of the space - syntax highlighted, foldable,
+    // with undo) and a read-only outline pane
     // below it (outlineControl_) - kept as two separate controls, not one buffer with the outline
     // text appended, specifically so save() only ever writes real source text (see load()'s own
     // comment). Replaces StandInEditControl's hand-rolled Win32 window - see "win32 loop in
     // VSIX.docx" (D:\code\newui) for the hosting architecture this follows: this control's
-    // RootView lives entirely on EditThreadHost's dedicated background thread, never on the
+    // RootView lives entirely on the edit thread (NativeEditManager's dedicated RunLoop thread), never on the
     // caller's (VS's UI) thread.
     //
     // The VS-communication contract itself (windowHandle()/isDirty()/RootView storage/teardown)
@@ -25,15 +36,15 @@ namespace CodeToolsVsix
     // and the load/save/execCommand behavior that goes with them.
     //
     // Every public method here (aside from the constructor, which is only ever called from
-    // EditThreadHost::runAndWait() - see NativeEditControlApi.cpp's own wrappers for where that
+    // NativeEditManager::runOnEditThread() - see NativeEditor.h for where that
     // marshaling actually happens) touches RootView/TextControl state directly with no
     // thread-safety of its own - callers are responsible for only ever reaching this class from
     // the edit thread.
-    class CppEditor : public NativeEditor
+    class CppEditor : public NativeEditor, public IEditableDocument
     {
     public:
         // Constructs the RootView as a child of hwndParent filling (x, y, width, height). Must
-        // be called on EditThreadHost's own thread. On success, windowHandle() returns the new
+        // be called on the edit thread. On success, windowHandle() returns the new
         // control's real HWND; on failure it stays null (check before use - the constructor
         // itself can't fail loudly, matching this DLL's existing "return null/false, don't
         // throw across the P/Invoke boundary" convention).
@@ -43,6 +54,13 @@ namespace CodeToolsVsix
         // means the two TextControls below are added directly to rootView, matching every
         // pre-existing caller.
         CppEditor(newui::RootView* rootView, newui::SubView* contentHost = nullptr);
+        ~CppEditor() override;
+
+        // What a file is, which decides how its text is analyzed: C++ is colored, folded and parsed by libclang
+        // for problems and an outline; CMake is colored and folded; anything else is plain text.
+        enum class FileKind { Cpp, CMake, Plain };
+        static FileKind fileKindFor(const std::wstring& path);
+        FileKind fileKind() const { return fileKind_; }
 
         // Reads filePath (UTF-8), sets it as the editable TextControl's text, and separately
         // populates the read-only outline pane with a cpptools outline if parsing finds any
@@ -55,14 +73,102 @@ namespace CodeToolsVsix
         // pane, which is a separate, read-only control. Returns false on I/O failure.
         bool save(const wchar_t* filePath, std::size_t filePathLength) override;
 
-        // Generic stub dispatch, unchanged from StandInEditControl - every command just logs and
-        // returns true; real per-command behavior is out of scope for this phase.
+        // Editing commands act on the source pane (false when there is nothing to undo / redo / copy /
+        // paste). Find / Replace / GotoLine open the Find and Go to line overlays (a GotoLine that names a
+        // line goes straight there; text the command carries seeds the search). Anything else is logged.
         bool execCommand(EditorCommand command, std::uint32_t flags, const EditorCommandArgs* args) override;
 
 		// contentHost: see the constructor's own comment above.
 		bool setupUI(newui::RootView* root, newui::SubView* contentHost = nullptr);
+
+        // IEditableDocument, so other editors (the Designer) can edit this file's live text through
+        // documentEditService() - registered under the path of the last load()/save(). Text and edit
+        // offsets are UTF-16, the model's own. All edits of one call are a single undo step; the
+        // snapshot's version changes on every change to the text.
+        DocumentSnapshot snapshot() const override;
+        EditStatus applyEdits(std::uint64_t expectedVersion, const std::vector<TextEdit>& edits) override;
+
+        // The editable source's control (a TextFoldingControl: line numbers, folding, colors), the
+        // ScrollView that scrolls it, and the read-only outline's control - for tests.
+        newui::TextFoldingControl* textControl() const { return textControl_; }
+        newui::ScrollView* scrollView() const { return scrollView_; }
+        newui::TextControl* outlineControl() const { return outlineControl_; }
+        // Find / Replace / Go to line (null if construction failed) - for tests.
+        FindReplaceController* findReplace() const { return find_.get(); }
+        EditorStatusBar* statusBar() const { return status_.get(); }
     private:
-        newui::TextControl* textControl_ = nullptr;     // owned by the base's RootView child tree - editable source
-        newui::TextControl* outlineControl_ = nullptr;  // owned by the base's RootView child tree - read-only outline
+        std::uint64_t editVersion_ = 1;
+        std::filesystem::path registeredPath_;
+        void registerForEdits(const std::wstring& path);
+        // Gives the explorer's analyses this editor's text while it differs from the file on disk (WorkspaceInfo), and
+        // takes it back once it is saved, reloaded or closed.
+        void publishUnsavedText();
+
+        // Each pane is a text control hosted by a ScrollView, which scrolls it (a TextControl has no
+        // scrollbar of its own). All owned by the base's RootView child tree.
+        newui::ScrollView* scrollView_ = nullptr;
+        newui::TextFoldingControl* textControl_ = nullptr;   // editable source; keeps its edits for undo
+        newui::ScrollView* outlineScroll_ = nullptr;
+        newui::TextControl* outlineControl_ = nullptr;       // read-only outline
+        // Colors, folds and syntax-error squiggles for textControl_, computed off the UI thread.
+        std::unique_ptr<HighlightController> highlight_;
+        // EditorCommand::HighlightLines: args->text1 "first:last", 1-based and inclusive.
+        bool highlightLines(const EditorCommandArgs* args);
+        // EditorCommand::HighlightSpan: args->text1 "line:column:endLine:endColumn", 1-based.
+        bool highlightSpan(const EditorCommandArgs* args);
+        std::shared_ptr<CppDocument> document_;   // what the parse thinks the text is (its path), shared with the worker
+
+        // Points the highlight passes at what kind of file is loaded (see FileKind).
+        void applyFileKind(FileKind kind);
+        FileKind fileKind_ = FileKind::Cpp;
+
+        // Word wrap and the highlight pauses, from the options (Settings); re-applied when one changes.
+        void applySettings();
+        newui::SyncReturn handleSettingChanged(Settings& settings, std::string key);
+        newui::Connection settingsConnection_;
+
+        // The host's theme changed: take the colors that were set when this editor was built again.
+        newui::SyncReturn handleThemeChanged(ThemeEvents& events);
+        newui::Connection themeConnection_;
+
+        // host as passed to setupUI() (root itself, or a caller-supplied contentHost - see
+        // setupUI()'s own comment) - kept so load() can size/position loadingProgress_ against it;
+        // nothing else here previously needed to remember it.
+        newui::View* host_ = nullptr;
+
+        // A thin, indeterminate progress bar across the top of the editor, shown for however long
+        // the first background parse of a freshly loaded file takes (see load()'s own comment on
+        // why that can't run synchronously) and hidden once it lands - there's no way to know real
+        // percent-complete from an opaque libclang parse, so this just animates to say "working",
+        // the same "at least show it's not locked up" ask this exists for in the first place.
+        newui::Progress* loadingProgress_ = nullptr;
+        newui::RunLoop::TimerHandle loadingProgressTimer_ = newui::RunLoop::kInvalidTimerHandle;
+        float loadingProgressPhase_ = 0.0f;   // radians; drives a smooth 0<->1 back-and-forth sweep
+        void startLoadingAnimation();
+        void stopLoadingAnimation();
+        // Find / Replace / Go to line overlays over the editor. Declared after highlight_ (which it feeds
+        // matches to) so it is destroyed first.
+        std::unique_ptr<FindReplaceController> find_;
+        // The row under the panes: the caret's position and `< 1 of N problems >`. Declared after find_
+        // (its arrows and ticks go through it) so it is destroyed first.
+        std::unique_ptr<EditorStatusBar> status_;
+
+        // Shows a new outline in the read-only pane (unchanged: left alone).
+        void setOutlineText(const std::wstring& outline);
+
+        // Ctrl+F / Ctrl+H / Ctrl+G, for a host that doesn't route those commands to execCommand() itself
+        // (VS does, through the managed Exec; a plain newui window such as testharness does not). Subscribed
+        // to the root's onKeyDown, which fires for every key before the focused control sees it - the same
+        // way the designer's own hot keys are hooked.
+        newui::SyncReturn handleKeyDown(newui::View& sender, std::uint32_t keyMask, int keyCharVal,
+            int repeatCount, std::uint32_t VKeyCode);
+        newui::Connection keyConnection_;
+
+        // Re-resolves the symbol-occurrence highlight (semantic, via cpptools) for wherever the
+        // caret now is, every time it moves. Subscribed to textControl_'s own caret, not any
+        // higher-level "the document changed" event - this needs to react to a plain caret move
+        // with no edit at all (e.g. arrow keys, clicking around).
+        newui::SyncReturn handleCaretMoved(newui::text::Caret& sender);
+        newui::Connection caretConnection_;
     };
 }

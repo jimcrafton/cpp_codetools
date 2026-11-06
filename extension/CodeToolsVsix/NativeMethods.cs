@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 namespace CodeToolsVsix
 {
     /// <summary>Mirrors cpptools/diagnostic.h's Severity (cpptools::Severity) exactly - this is
-    /// the type NativeEditControl_SetLogSink's callback receives, since NativeEditControls.dll's
+    /// the type the HostServices logSink callback receives, since NativeEditControls.dll's
     /// Log() (and, through it, cpptools's own logging - see CppEditorControl.cpp's
     /// EnsureCpptoolsLogSinkRegistered) is typed in terms of cpptools::Severity directly rather
     /// than a second, separate severity concept.</summary>
@@ -23,6 +23,23 @@ namespace CodeToolsVsix
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     internal delegate void LogSinkCallback(Severity severity, IntPtr message, UIntPtr messageLength);
 
+    /// <summary>Mirrors HostServices.h's HostServices - everything this host offers the native editors,
+    /// handed over in ONE call (NativeEditControl_SetHost). Each member is a function pointer from
+    /// Marshal.GetFunctionPointerForDelegate (the delegate must stay alive while registered), or
+    /// IntPtr.Zero for a capability this host doesn't provide. Versioned: members are only ever
+    /// APPENDED, in the same order as the native struct, and Size is what this build of the struct
+    /// measures - native reads only that many bytes, so an older host leaves newer members null.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct HostServices
+    {
+        public uint Size;
+        public IntPtr LogSink;        // LogSinkCallback
+        public IntPtr GetText;        // HostGetTextCallback      (with ApplyEdits: files open in VS's editor)
+        public IntPtr ApplyEdits;     // HostApplyEditsCallback
+        public IntPtr OpenLocation;   // HostOpenLocationCallback
+        public IntPtr OpenRange;      // HostOpenRangeCallback
+    }
+
     /// <summary>Mirrors NativeEditControlApi.h's DocumentType - which concrete NativeEditor
     /// subclass NativeEditControl_Create should instantiate. VS itself never tells this extension
     /// what kind of document is being opened (editor-factory selection is a pure
@@ -33,8 +50,18 @@ namespace CodeToolsVsix
     /// type. Values are explicit on both sides, same discipline as EditorCommand below.</summary>
     internal enum DocumentType : int
     {
-        CppSource = 0,
-        Designer = 1,
+        UnrecognizedType = 0,
+        CppSource = 1,
+        Designer = 2
+    }
+
+    /// <summary>Mirrors NativeEditControlApi.h's ToolWindowType - which native tool-window pane
+    /// NativeToolWindow_Create builds. A tool window is not a document, so it has its own enum rather than a
+    /// <see cref="DocumentType"/>.</summary>
+    internal enum ToolWindowType : int
+    {
+        Unknown = 0,
+        ProjectExplorer = 1
     }
 
     /// <summary>Mirrors NativeEditor.h's EditorCommand. Values are explicit on both sides
@@ -50,6 +77,8 @@ namespace CodeToolsVsix
         Find = 5,
         Replace = 6,
         GotoLine = 7,
+        HighlightLines = 8,
+        HighlightSpan = 9,
     }
 
     /// <summary>Mirrors NativeEditor.h's EditorCommandArgs field-for-field (same order,
@@ -77,7 +106,7 @@ namespace CodeToolsVsix
     /// CppEditorControl.cpp).</summary>
     internal static class NativeMethods
     {
-        /// <summary>CppEditorControl::Create (via EditThreadHost - see NativeEditor.h's own
+        /// <summary>CppEditorControl::Create (via NativeEditManager::runOnEditThread() - see NativeEditor.h's own
         /// comment), exported by the sibling NativeEditControl native project
         /// (NativeEditControls.dll, deployed alongside this assembly - see the csproj's Target for
         /// NativeEditControls.dll). The returned HWND lives on NativeEditControls.dll's own
@@ -90,7 +119,40 @@ namespace CodeToolsVsix
 
         [DllImport("NativeEditControls.dll", EntryPoint = "NativeEditControl_SetServiceProvider", CallingConvention = CallingConvention.Cdecl, SetLastError = true)]
         public static extern bool NativeEditControl_SetServiceProvider([MarshalAs(UnmanagedType.IUnknown)] object servicerProviderPtr);
-        
+
+
+        [DllImport("NativeEditControls.dll", CallingConvention = CallingConvention.StdCall, CharSet = CharSet.Unicode)]
+        public static extern void NativeEditControl_SettingChanged(string settingName, string value);
+
+        /// <summary>What is open: the workspace's root folders (separated by '\n'; empty when nothing is) and
+        /// the active build configuration. Pushed by <see cref="WorkspaceTracker"/> as solutions and
+        /// folders open and close.</summary>
+        [DllImport("NativeEditControls.dll", CallingConvention = CallingConvention.StdCall, CharSet = CharSet.Unicode)]
+        public static extern void NativeEditControl_WorkspaceChanged(string roots, string configuration);
+
+        /// <summary>The file in the active editor tab (empty: none). Pushed by <see cref="ActiveDocumentTracker"/>.</summary>
+        [DllImport("NativeEditControls.dll", CallingConvention = CallingConvention.StdCall, CharSet = CharSet.Unicode)]
+        public static extern void NativeEditControl_ActiveFileChanged(string path);
+
+        /// <summary>VS's own light/dark theme (non-zero: dark), which the native UI follows instead of the Windows
+        /// setting. Pushed by <see cref="ThemeTracker"/>.</summary>
+        [DllImport("NativeEditControls.dll", CallingConvention = CallingConvention.StdCall)]
+        public static extern void NativeEditControl_ThemeChanged(int dark, uint[] colors, int count);
+
+        /// <summary>Creates a tool-window pane (the project explorer) as a child of hwndParent. Like
+        /// <see cref="NativeEditControl_Create"/>, the window lives on native's edit thread: close it with
+        /// <see cref="NativeToolWindow_RequestClose"/>, never DestroyWindow.</summary>
+        [DllImport("NativeEditControls.dll", EntryPoint = "NativeToolWindow_Create", CallingConvention = CallingConvention.Cdecl, SetLastError = true)]
+        public static extern IntPtr NativeToolWindow_Create(IntPtr hwndParent, int x, int y, int width, int height, ToolWindowType type);
+
+        [DllImport("NativeEditControls.dll", EntryPoint = "NativeToolWindow_SetBounds", CallingConvention = CallingConvention.StdCall)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool NativeToolWindow_SetBounds(IntPtr hwnd, int x, int y, int width, int height);
+
+        [DllImport("NativeEditControls.dll", EntryPoint = "NativeToolWindow_RequestClose", CallingConvention = CallingConvention.StdCall)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool NativeToolWindow_RequestClose(IntPtr hwnd);
+
 
         /// <summary>Destroys the control behind hwnd - must be used instead of
         /// <see cref="DestroyWindow"/> (see <see cref="NativeEditControl_Create"/>'s own comment
@@ -128,12 +190,25 @@ namespace CodeToolsVsix
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool NativeEditControl_ExecCommand(IntPtr hwnd, EditorCommand command, uint flags, ref EditorCommandArgs args);
 
-        /// <summary>Registers a sink NativeEditControls.dll relays its own log lines to (see
-        /// Logging.h), in addition to its always-on OutputDebugStringA baseline. sink must be
-        /// kept alive by the caller for as long as it stays registered - see
-        /// OutputWindowLogger.SinkDelegate's own comment on why.</summary>
-        [DllImport("NativeEditControls.dll", EntryPoint = "NativeEditControl_SetLogSink", CallingConvention = CallingConvention.StdCall)]
-        public static extern void NativeEditControl_SetLogSink(LogSinkCallback sink);
+        /// <summary>Connects everything this host offers NativeEditControls.dll in one call - see
+        /// <see cref="HostServices"/> and HostConnection. Copied before this returns; the delegates the
+        /// table's pointers came from must stay alive for as long as they are registered.</summary>
+        [DllImport("NativeEditControls.dll", EntryPoint = "NativeEditControl_SetHost", CallingConvention = CallingConvention.StdCall)]
+        public static extern void NativeEditControl_SetHost(ref HostServices services);
+
+        /// <summary>Disconnects everything (a null table).</summary>
+        [DllImport("NativeEditControls.dll", EntryPoint = "NativeEditControl_SetHost", CallingConvention = CallingConvention.StdCall)]
+        public static extern void NativeEditControl_SetHost(IntPtr services);
+
+        /// <summary>Answers a HostGetTextCallback request (from any thread). textLength (in chars) is
+        /// explicit; text may be null when status is not Ok.</summary>
+        [DllImport("NativeEditControls.dll", EntryPoint = "NativeEditControl_HostGetTextReply", CallingConvention = CallingConvention.StdCall)]
+        public static extern void NativeEditControl_HostGetTextReply(ulong requestId, int status,
+            [MarshalAs(UnmanagedType.LPWStr)] string text, UIntPtr textLength, ulong version);
+
+        /// <summary>Answers a HostApplyEditsCallback request (from any thread).</summary>
+        [DllImport("NativeEditControls.dll", EntryPoint = "NativeEditControl_HostApplyEditsReply", CallingConvention = CallingConvention.StdCall)]
+        public static extern void NativeEditControl_HostApplyEditsReply(ulong requestId, int status);
 
         [DllImport("user32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
