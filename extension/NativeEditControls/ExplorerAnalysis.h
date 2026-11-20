@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ExplorerModel.h"
+#include "ObjectLookup.h"
 
 #include <cpptools_analysis/macroanalysis.h>
 #include <cpptools_analysis/templateanalysis.h>
@@ -47,6 +48,7 @@ namespace CodeToolsVsix
     {
         std::string path;
         cpptools_analysis::TemplateAnalysis analysis;
+        ObjectChoice object;   // the build output the code sizes came from (or why there are none)
     };
 
     // Templates: each class or function template the file(s) instantiate, most instantiations first, opening onto

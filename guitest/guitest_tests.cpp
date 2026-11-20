@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -414,6 +415,145 @@ TEST(GuiTest, OpeningASpecializationsTuRowPutsTheCaretOnTheIncludeLine) {
     app.doubleClickRow("explorerTree", "d.cpp");
     EXPECT_EQ(1, waitForCaretLine(app, 1));
     EXPECT_NE(app.textOf("cppEditorText").find("Box<bool> e;"), std::string::npos);
+}
+
+namespace {
+
+// A real CMake project (Visual Studio generator) built in Debug and Release, so the explorer finds MSVC object
+// files to read code sizes from. Optimization is off in both so the member functions keep their own COMDATs.
+class BuiltTemplateProject {
+public:
+    BuiltTemplateProject() {
+        path_ = std::filesystem::temp_directory_path() / ("guitest_codesize_" + std::to_string(::GetTickCount64()));
+        std::filesystem::create_directories(path_);
+        write("CMakeLists.txt",
+            "cmake_minimum_required(VERSION 3.20)\n"
+            "project(codesize CXX)\n"
+            "set(CMAKE_CXX_FLAGS_RELEASE \"/Od\")\n"
+            "add_library(boxes STATIC a.cpp)\n");
+        write("box.h",
+            "#pragma once\n"
+            "template <typename T> struct Box {\n"
+            "    T value;\n"
+            "    T get() const { return value; }\n"
+            "    T twice() const { return value + value; }\n"
+            "};\n");
+        write("a.cpp",
+            "#include \"box.h\"\n"
+            "int use() {\n"
+            "    Box<int> a{ 4 };\n"
+            "    Box<double> d{ 2.0 };\n"
+            "    return a.get() + a.twice() + static_cast<int>(d.get() + d.twice());\n"
+            "}\n");
+        // CMake only describes a build to a client that asked before the configure.
+        std::filesystem::create_directories(path_ / "build" / ".cmake" / "api" / "v1" / "query");
+        std::ofstream(path_ / "build" / ".cmake" / "api" / "v1" / "query" / "codemodel-v2").flush();
+        built_ = run("-S . -B build -G \"" CMAKE_GENERATOR_NAME "\"") && run("--build build --config Debug") && run("--build build --config Release");
+    }
+    ~BuiltTemplateProject() {
+        std::error_code ignored;
+        std::filesystem::remove_all(path_, ignored);
+    }
+    bool built() const { return built_; }
+    std::string path() const { return path_.string(); }
+    std::string file(const std::string& name) const { return (path_ / name).string(); }
+    std::string log() const {
+        std::ifstream in(path_ / "cmake.log", std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    }
+
+private:
+    void write(const std::string& name, const std::string& text) { std::ofstream(path_ / name, std::ios::binary) << text; }
+    bool run(const std::string& arguments) {
+        // cmd strips the outer quotes of the whole line, so the line is quoted once more.
+        const std::string line = "cd /d \"" + path_.string() + "\" && \"" CMAKE_EXE_PATH "\" " + arguments + " >> cmake.log 2>&1";
+        return std::system(("\"" + line + "\"").c_str()) == 0;
+    }
+    std::filesystem::path path_;
+    bool built_ = false;
+};
+
+// The text of the first row mentioning `type`, "" when there is none.
+std::string rowText(guitest::App& app, const std::string& type) {
+    for (const guitest::TreeRowInfo& row : app.tree("explorerTree", 200).rows()) {
+        if (row.text.find(type) != std::string::npos) {
+            return row.text;
+        }
+    }
+    return std::string();
+}
+
+// Opens `name` from the Files tree and waits for its text to reach the editor.
+void openFromFilesTree(guitest::App& app, const std::string& name, const std::string& expectedText) {
+    app.clickSegment("explorerModes", 0);
+    for (int i = 0; i < 100; ++i) {
+        expandAll(app, "explorerTree");
+        if (hasRow(app.tree("explorerTree", 50).rows(), name)) {
+            break;
+        }
+        ::Sleep(100);
+    }
+    app.doubleClickRow("explorerTree", name);
+    for (int i = 0; i < 100; ++i) {
+        try {
+            if (app.textOf("cppEditorText").find(expectedText) != std::string::npos) {
+                return;
+            }
+        } catch (const std::exception&) {}
+        ::Sleep(100);
+    }
+}
+
+}  // namespace
+
+TEST(GuiTest, TemplatesShowCodeSizeFromTheObjectFilesAndASwitchPicksTheConfiguration) {
+    BuiltTemplateProject project;
+    if (!project.built()) {
+        GTEST_SKIP() << "could not configure and build the sample project with CMake:\n" << project.log();
+    }
+    guitest::App app(TESTHARNESS_EXE, { project.path() });
+    // Indexing has to finish first: the staleness check needs the include graph.
+    openFromFilesTree(app, "a.cpp", "Box<int> a");
+    showTemplates(app, 0);   // This file
+
+    auto hasSize = [](const auto& rows) {
+        return std::any_of(rows.begin(), rows.end(), [](const auto& r) { return r.text.find("Box<int>") != std::string::npos && r.text.find("code ") != std::string::npos; });
+    };
+    ASSERT_TRUE(waitForTemplates(app, hasSize, 60)) << "no code size ever showed; rows: " << rowText(app, "Box<int>");
+
+    // Both configurations were built, so the switch is there with both, and one is selected.
+    ASSERT_TRUE(app.find("configHost").visible) << "the configuration switch is hidden with two configurations built";
+    guitest::Reply first = app.segment("codeSizeConfig", 0);
+    ASSERT_EQ(2, first.number("count"));
+    const int selected = static_cast<int>(first.number("selected"));
+    ASSERT_TRUE(selected == 0 || selected == 1);
+    const std::string shown = app.segment("codeSizeConfig", selected).text("label");
+    const std::string other = app.segment("codeSizeConfig", 1 - selected).text("label");
+    EXPECT_NE(rowText(app, "Box<int>").find("(" + shown + ")"), std::string::npos) << rowText(app, "Box<int>");
+
+    // Picking the other one re-reads the sizes from its object files.
+    app.clickSegment("codeSizeConfig", 1 - selected);
+    ASSERT_TRUE(waitForTemplates(app, [&](const auto& rows) {
+        return std::any_of(rows.begin(), rows.end(), [&](const auto& r) { return r.text.find("Box<int>") != std::string::npos && r.text.find("(" + other + ")") != std::string::npos; });
+    }, 60)) << "the sizes never switched to " << other << ": " << rowText(app, "Box<int>");
+
+    // Text the build has not seen is out of date: no sizes, and the view says why.
+    app.click("cppEditorText");
+    app.key(VK_END, true);
+    app.type(L"Box<char> typed;");
+    EXPECT_TRUE(waitForTemplates(app, [](const auto& rows) { return hasRow(rows, "Box<char>") && hasRow(rows, "build out of date"); }, 60))
+        << "unsaved text should say the build is out of date";
+}
+
+TEST(GuiTest, TemplatesOfAFolderWithoutACMakeBuildSayNothingAboutCodeSize) {
+    TemplateProject project;
+    guitest::App app(TESTHARNESS_EXE, { project.path() });
+    showTemplates(app, 1);
+    ASSERT_TRUE(waitForTemplates(app, [](const auto& rows) { return hasRow(rows, "Box<double>"); }));
+    const std::vector<guitest::TreeRowInfo> rows = app.tree("explorerTree", 200).rows();
+    EXPECT_FALSE(hasRow(rows, "code size")) << "no build system, so no message";
+    EXPECT_FALSE(hasRow(rows, "not built"));
+    EXPECT_FALSE(app.find("configHost").visible) << "nothing to choose between";
 }
 
 TEST(GuiTest, TheFileMenuOpensAndListsItsItems) {

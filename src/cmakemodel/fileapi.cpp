@@ -243,7 +243,7 @@ namespace cmakemodel
         }
 
         bool readTarget(const fs::path& replyDir, const Json& entry, const std::map<std::string, std::string>& idToName,
-                        const std::vector<std::string>& directories, Target& target, std::string& error)
+                        const std::vector<std::pair<std::string, std::string>>& directories, Target& target, std::string& error)
         {
             Document doc;
             if (!readJson(replyDir / entry.get(L"jsonFile").str(), doc, error)) {
@@ -262,7 +262,8 @@ namespace cmakemodel
             target.defined = backtrace.at(t.get(L"backtrace").integer(-1));
             const long long dirIndex = entry.get(L"directoryIndex").integer(-1);
             if (dirIndex >= 0 && dirIndex < static_cast<long long>(directories.size())) {
-                target.directory = directories[static_cast<std::size_t>(dirIndex)];
+                target.directory = directories[static_cast<std::size_t>(dirIndex)].first;
+                target.buildDirectory = directories[static_cast<std::size_t>(dirIndex)].second;
             }
 
             std::map<long long, std::string> groupOfSource;
@@ -432,9 +433,9 @@ namespace cmakemodel
         }
         model.configuration = chosen->get(L"name").str();
 
-        std::vector<std::string> directories;
+        std::vector<std::pair<std::string, std::string>> directories;   // source, build: both relative to their roots
         for (const Json& d : chosen->get(L"directories").items()) {
-            directories.push_back(d.get(L"source").str());
+            directories.emplace_back(d.get(L"source").str(), d.get(L"build").str());
         }
         const std::vector<Json> entries = chosen->get(L"targets").items();
         std::map<std::string, std::string> idToName;

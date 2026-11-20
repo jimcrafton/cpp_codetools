@@ -3,11 +3,13 @@
 // the last read this repo's own build tree, when it has one.
 
 #include <cmakemodel/fileapi.h>
+#include <cmakemodel/objectfiles.h>
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
 #include <string>
 
 using namespace cmakemodel;
@@ -245,6 +247,14 @@ TEST(CMakeModel, ReadsThisRepositorysOwnBuildTree) {
     EXPECT_GT(all.size(), dll->sources.size()) << "the object library's sources come along";
     EXPECT_TRUE(std::any_of(all.begin(), all.end(), [](const SourceFile& s) { return s.via == "nativeeditcontrols_core"; }));
 
+    // The Visual Studio layout against the real thing, when this tree has built that test.
+    const std::filesystem::path built = std::filesystem::path(build) / "unittests" / "cpptools_analysis_tests.dir" / "Debug" / "test_templateanalysis.obj";
+    if (model.generator.rfind("Visual Studio", 0) == 0 && std::filesystem::exists(built)) {
+        const std::vector<ObjectFile> objects = ObjectFileIndex(model).find(std::string(model.sourceDir) + "/unittests/test_templateanalysis.cpp");
+        const bool hasDebug = std::any_of(objects.begin(), objects.end(), [](const ObjectFile& o) { return o.configuration == "Debug"; });
+        EXPECT_TRUE(hasDebug);
+    }
+
     EXPECT_FALSE(loadFileApi(build, "NoSuchConfig").ok());
 }
 
@@ -267,4 +277,93 @@ TEST(CMakeModel, BorrowingFromAFileWithNoSettingsChangesNothing) {
     settings.borrow("C:/elsewhere/lonely.h", "C:/elsewhere/nobody.cpp");
 
     EXPECT_EQ(settings.find("C:/elsewhere/lonely.h"), nullptr);
+}
+
+TEST(CMakeModel, ATargetKnowsItsDirectorysBuildFolder) {
+    const Model model = loadFixture();
+    const Target* app = model.find("app");
+    ASSERT_NE(app, nullptr);
+    EXPECT_EQ(app->directory, "tools");
+    EXPECT_EQ(app->buildDirectory, "tools");
+}
+
+namespace {
+
+namespace fs = std::filesystem;
+
+// A model of one executable `app` in `tools/` with main.cpp and ../shared/util.cpp, for a generator.
+Model objectModel(const fs::path& base, const std::string& generator, const std::string& configuration) {
+    Model model;
+    model.sourceDir = (base / "src").generic_string();
+    model.buildDir = (base / "build").generic_string();
+    model.generator = generator;
+    model.configuration = configuration;
+    Target app;
+    app.name = "app";
+    app.type = TargetType::Executable;
+    app.directory = "tools";
+    app.buildDirectory = "tools";
+    SourceFile main;
+    main.path = "tools/main.cpp";
+    SourceFile util;
+    util.path = "shared/util.cpp";
+    app.sources = { main, util };
+    model.targets.push_back(app);
+    return model;
+}
+
+void touch(const fs::path& file) {
+    fs::create_directories(file.parent_path());
+    std::ofstream(file) << "x";
+}
+
+fs::path freshDir(const char* name) {
+    const fs::path base = fs::temp_directory_path() / name;
+    std::error_code ec;
+    fs::remove_all(base, ec);
+    return base;
+}
+
+}  // namespace
+
+TEST(CMakeModel, ANinjaObjectFileIsFoundUnderCMakeFilesWithADotDotSpelledAsUnderscores) {
+    const fs::path base = freshDir("cmakemodel_objects_ninja");
+    const Model model = objectModel(base, "Ninja", "Release");
+    touch(base / "build/tools/CMakeFiles/app.dir/main.cpp.obj");
+    touch(base / "build/tools/CMakeFiles/app.dir/__/shared/util.cpp.obj");
+    const ObjectFileIndex index(model);
+
+    const std::vector<ObjectFile> main = index.find((base / "src/tools/main.cpp").generic_string());
+    ASSERT_EQ(main.size(), 1u);
+    EXPECT_EQ(main[0].configuration, "Release") << "a single-config build dir has the one it was configured with";
+    EXPECT_NE(main[0].path.find("CMakeFiles/app.dir/main.cpp.obj"), std::string::npos);
+    EXPECT_EQ(index.find((base / "src/shared/util.cpp").generic_string()).size(), 1u);
+    std::error_code ec;
+    fs::remove_all(base, ec);
+}
+
+TEST(CMakeModel, AVisualStudioBuildDirKeepsAnObjectPerConfigurationBuilt) {
+    const fs::path base = freshDir("cmakemodel_objects_vs");
+    const Model model = objectModel(base, "Visual Studio 18 2026", "Debug");
+    touch(base / "build/tools/app.dir/Debug/main.obj");
+    touch(base / "build/tools/app.dir/Release/main.obj");
+    touch(base / "build/tools/app.dir/MinSizeRel/other.obj");
+    const ObjectFileIndex index(model);
+
+    std::vector<ObjectFile> found = index.find((base / "src/tools/main.cpp").generic_string());
+    ASSERT_EQ(found.size(), 2u);
+    std::sort(found.begin(), found.end(), [](const ObjectFile& a, const ObjectFile& b) { return a.configuration < b.configuration; });
+    EXPECT_EQ(found[0].configuration, "Debug");
+    EXPECT_EQ(found[1].configuration, "Release");
+    std::error_code ec;
+    fs::remove_all(base, ec);
+}
+
+TEST(CMakeModel, AFileNeverBuiltOrNotListedHasNoObjectFiles) {
+    const fs::path base = freshDir("cmakemodel_objects_none");
+    const Model model = objectModel(base, "Ninja", "Debug");
+    const ObjectFileIndex index(model);
+
+    EXPECT_TRUE(index.find((base / "src/tools/main.cpp").generic_string()).empty()) << "listed, not built";
+    EXPECT_TRUE(index.find((base / "src/tools/unlisted.cpp").generic_string()).empty());
 }

@@ -3,6 +3,8 @@
 #include <clang/AST/ASTConsumer.h>
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/DeclTemplate.h>
+#include <clang/AST/GlobalDecl.h>
+#include <clang/AST/Mangle.h>
 #include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/Frontend/CompilerInstance.h>
 #include <clang/Frontend/FrontendAction.h>
@@ -14,6 +16,7 @@
 #include <map>
 
 #include "analysistool.h"
+#include "cpptools_analysis/coffobj.h"
 
 using namespace clang;
 
@@ -54,8 +57,8 @@ TemplateInstantiationInfo::Kind kindOf(TemplateSpecializationKind kind) {
 
 class Visitor : public RecursiveASTVisitor<Visitor> {
 public:
-    Visitor(ASTContext& context, const std::string& declaredUnder, TemplateAnalysis& out)
-        : context_(context), sm_(context.getSourceManager()), under_(lowered(normalized(declaredUnder))), out_(out) {
+    Visitor(ASTContext& context, const std::string& declaredUnder, const CodeComdats* comdats, TemplateAnalysis& out)
+        : context_(context), sm_(context.getSourceManager()), under_(lowered(normalized(declaredUnder))), comdats_(comdats), out_(out) {
         while (!under_.empty() && under_.back() == '/') under_.pop_back();
         policy_ = context.getPrintingPolicy();
         policy_.SuppressTagKeyword = true;
@@ -66,7 +69,7 @@ public:
     bool VisitClassTemplateSpecializationDecl(ClassTemplateSpecializationDecl* decl) {
         if (isa<ClassTemplatePartialSpecializationDecl>(decl)) return true;
         const ClassTemplateDecl* tmpl = decl->getSpecializedTemplate();
-        if (tmpl == nullptr) return true;
+        if (tmpl == nullptr || !ours(tmpl->getLocation())) return true;
         TemplateInstantiationInfo info;
         info.type = QualType(context_.getCanonicalTagType(decl)).getAsString(policy_);
         info.kind = kindOf(decl->getSpecializationKind());
@@ -80,6 +83,7 @@ public:
             for (const CXXMethodDecl* method : decl->methods()) {
                 if (!method->isImplicit()) ++info.methodCount;
             }
+            info.codeBytes = codeOfMembers(decl);
         }
         record(tmpl->getQualifiedNameAsString(), TemplateInfo::Kind::Class, tmpl->getLocation(), tmpl->getSourceRange(),
                decl->getPointOfInstantiation().isValid() ? decl->getPointOfInstantiation() : decl->getLocation(), std::move(info));
@@ -97,6 +101,7 @@ public:
     bool VisitTemplateSpecializationTypeLoc(TemplateSpecializationTypeLoc loc) {
         const auto* spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(loc.getTypePtr()->getAsCXXRecordDecl());
         if (spec == nullptr || isa<ClassTemplatePartialSpecializationDecl>(spec) || spec->getSpecializedTemplate() == nullptr) return true;
+        if (!ours(spec->getSpecializedTemplate()->getLocation())) return true;
         noteUse("c:" + spec->getSpecializedTemplate()->getQualifiedNameAsString() + "\n" +
                     QualType(context_.getCanonicalTagType(spec)).getAsString(policy_),
                 loc.getSourceRange());
@@ -107,6 +112,7 @@ public:
     bool VisitDeclRefExpr(DeclRefExpr* expr) {
         const auto* decl = dyn_cast<FunctionDecl>(expr->getDecl());
         if (decl == nullptr || decl->getPrimaryTemplate() == nullptr || decl->getTemplateSpecializationArgs() == nullptr) return true;
+        if (!ours(decl->getPrimaryTemplate()->getLocation())) return true;
         noteUse("f:" + decl->getPrimaryTemplate()->getQualifiedNameAsString() + "\n" + argumentText(decl), expr->getSourceRange());
         return true;
     }
@@ -141,18 +147,80 @@ public:
     bool VisitFunctionDecl(FunctionDecl* decl) {
         const FunctionTemplateDecl* tmpl = decl->getPrimaryTemplate();
         const TemplateArgumentList* args = decl->getTemplateSpecializationArgs();
-        if (tmpl == nullptr || args == nullptr) return true;
+        if (tmpl == nullptr || args == nullptr || !ours(tmpl->getLocation())) return true;
         TemplateInstantiationInfo info;
         info.type = argumentText(decl);
         info.kind = kindOf(decl->getTemplateSpecializationKind());
         info.complete = decl->isDefined();
         info.depth = depthOf(args->asArray());
+        info.codeBytes = codeOfFunction(decl);
         record(tmpl->getQualifiedNameAsString(), TemplateInfo::Kind::Function, tmpl->getLocation(), tmpl->getSourceRange(),
                decl->getPointOfInstantiation().isValid() ? decl->getPointOfInstantiation() : decl->getLocation(), std::move(info));
         return true;
     }
 
 private:
+    // Whether a template declared at `declared` is one of the project's: asked first, so nothing is worked out for
+    // the standard library's thousands of specializations. The answer is kept per file.
+    bool ours(SourceLocation declared) {
+        const FileID file = sm_.getFileID(sm_.getExpansionLoc(declared));
+        const auto cached = ours_.find(file);
+        if (cached != ours_.end()) {
+            return cached->second;
+        }
+        const bool under = isUnder(normalized(sm_.getFilename(sm_.getExpansionLoc(declared)).str()), under_);
+        ours_.emplace(file, under);
+        return under;
+    }
+
+    // The bytes of the COMDAT the object file holds for `decl`'s symbol; 0 when there is none.
+    std::size_t codeOf(GlobalDecl decl) {
+        if (comdats_ == nullptr) {
+            return 0;
+        }
+        if (mangler_ == nullptr) {
+            mangler_.reset(context_.createMangleContext());
+        }
+        std::string name;
+        llvm::raw_string_ostream stream(name);
+        mangler_->mangleName(decl, stream);
+        stream.flush();
+        const auto found = comdats_->find(name);
+        return found == comdats_->end() ? 0 : found->second;
+    }
+
+    // Every member function of an instantiated class, constructors and destructors in the forms MSVC emits
+    // (the base-object destructor `??1` and the deleting one `??_G`, each its own COMDAT).
+    std::size_t codeOfMembers(const CXXRecordDecl* decl) {
+        if (comdats_ == nullptr) {
+            return 0;
+        }
+        std::size_t total = 0;
+        for (const CXXMethodDecl* method : decl->methods()) {
+            if (method->isDeleted() || method->isPureVirtual()) {
+                continue;
+            }
+            total += codeOfFunction(method);
+        }
+        return total;
+    }
+
+    // One function's code. A constructor or destructor has no single symbol and clang refuses a plain GlobalDecl for
+    // one, so each is asked for in the forms MSVC emits (the base-object destructor `??1` and the deleting one
+    // `??_G`; Dtor_Complete is the vbase form `??_D`). Nothing is built without an object file to look in.
+    std::size_t codeOfFunction(const FunctionDecl* fn) {
+        if (comdats_ == nullptr) {
+            return 0;
+        }
+        if (const auto* ctor = dyn_cast<CXXConstructorDecl>(fn)) {
+            return codeOf(GlobalDecl(ctor, Ctor_Complete));
+        }
+        if (const auto* dtor = dyn_cast<CXXDestructorDecl>(fn)) {
+            return codeOf(GlobalDecl(dtor, Dtor_Base)) + codeOf(GlobalDecl(dtor, Dtor_Deleting));
+        }
+        return codeOf(GlobalDecl(fn));
+    }
+
     struct Use {
         std::string file;
         std::size_t line = 0, column = 0, endLine = 0, endColumn = 0, includeLine = 0;
@@ -257,53 +325,64 @@ private:
             same->alignBytes = info.alignBytes;
             same->fieldCount = info.fieldCount;
             same->methodCount = info.methodCount;
+            same->codeBytes = info.codeBytes;
         }
     }
 
     ASTContext& context_;
     SourceManager& sm_;
     std::string under_;
+    const CodeComdats* comdats_;
     TemplateAnalysis& out_;
+    std::unique_ptr<MangleContext> mangler_;
     PrintingPolicy policy_{ LangOptions() };
+    std::map<FileID, bool> ours_;   // file -> under the project folder
     std::map<std::string, std::size_t> index_;
-    std::map<std::string, std::vector<Use>> uses_;   // "c:name\ntype" / "f:name\n<args>" -> where written
+    std::map<std::string, std::vector<Use>> uses_;  // "c:name\ntype" / "f:name\n<args>" -> where written
 };
 
 class Consumer : public ASTConsumer {
 public:
-    Consumer(const std::string& declaredUnder, TemplateAnalysis& out) : declaredUnder_(declaredUnder), out_(out) {}
+    Consumer(const std::string& declaredUnder, const CodeComdats* comdats, TemplateAnalysis& out)
+        : declaredUnder_(declaredUnder), comdats_(comdats), out_(out) {}
 
     void HandleTranslationUnit(ASTContext& context) override {
-        Visitor visitor(context, declaredUnder_, out_);
+        Visitor visitor(context, declaredUnder_, comdats_, out_);
         visitor.TraverseDecl(context.getTranslationUnitDecl());
         visitor.attachUses();
     }
 
 private:
     std::string declaredUnder_;
+    const CodeComdats* comdats_;
     TemplateAnalysis& out_;
 };
 
 class TemplateAction : public ASTFrontendAction {
 public:
-    TemplateAction(const std::string& declaredUnder, TemplateAnalysis& out) : declaredUnder_(declaredUnder), out_(out) {}
+    TemplateAction(const std::string& declaredUnder, const CodeComdats* comdats, TemplateAnalysis& out)
+        : declaredUnder_(declaredUnder), comdats_(comdats), out_(out) {}
 
 protected:
     std::unique_ptr<ASTConsumer> CreateASTConsumer(CompilerInstance&, StringRef) override {
-        return std::make_unique<Consumer>(declaredUnder_, out_);
+        return std::make_unique<Consumer>(declaredUnder_, comdats_, out_);
     }
 
 private:
     std::string declaredUnder_;
+    const CodeComdats* comdats_;
     TemplateAnalysis& out_;
 };
 
 }  // namespace
 
 TemplateAnalysis analyzeTemplates(const std::string& content, const std::string& path, const std::vector<std::string>& args,
-                                  const std::string& declaredUnder) {
+                                  const std::string& declaredUnder, const std::string& objectFile) {
     TemplateAnalysis result;
-    result.ok = runAnalysisTool(std::make_unique<TemplateAction>(declaredUnder, result), content, path, args);
+    CodeComdats comdats;
+    result.codeSizesKnown = !objectFile.empty() && readCodeComdats(objectFile, comdats);
+    result.ok = runAnalysisTool(std::make_unique<TemplateAction>(declaredUnder, result.codeSizesKnown ? &comdats : nullptr, result),
+                                content, path, args);
     return result;
 }
 

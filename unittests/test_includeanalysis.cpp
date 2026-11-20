@@ -100,6 +100,17 @@ TEST_F(IncludeGraphTest, DirectIncludersAndIncludesComeBackInOrder) {
     EXPECT_TRUE(graph.includersOf(path("nothing.h")).empty());
 }
 
+TEST_F(IncludeGraphTest, ProjectIncludesAreEverythingAFileReachesAtAnyDepth) {
+    const IncludeGraph graph(index_);
+    const std::vector<std::string> reached = graph.projectIncludesOf(path("main.cpp"));
+    ASSERT_EQ(reached.size(), 3u);
+    EXPECT_TRUE(named(reached, "util.h"));
+    EXPECT_TRUE(named(reached, "unused.h"));
+    EXPECT_TRUE(named(reached, "types.h")) << "through util.h";
+    EXPECT_TRUE(graph.projectIncludesOf(path("types.h")).empty());
+    EXPECT_TRUE(graph.projectIncludesOf(path("nothing.h")).empty());
+}
+
 TEST_F(IncludeGraphTest, AnIncludeWhoseNamesNothingUsesIsHintedAndAForwardingHeaderIsNot) {
     const IncludeGraph graph(index_);
     const std::vector<PruneHint> hints = graph.pruneHints();

@@ -289,7 +289,9 @@ target_link_libraries(cpptools_codegen PUBLIC clangTooling clangASTMatchers)
 add_library(cpptools_analysis STATIC
     src/analysis/macroanalysis.cpp
     src/analysis/templateanalysis.cpp
+    src/analysis/coffobj.cpp
     src/analysis/analysistool.h
+    include/cpptools_analysis/coffobj.h
     include/cpptools_analysis/macroanalysis.h
     include/cpptools_analysis/templateanalysis.h)
 
@@ -342,7 +344,9 @@ endif()
 add_library(cmakemodel STATIC
     src/cmakemodel/model.cpp
     src/cmakemodel/fileapi.cpp
+    src/cmakemodel/objectfiles.cpp
     include/cmakemodel/model.h
+    include/cmakemodel/objectfiles.h
     include/cmakemodel/fileapi.h)
 target_include_directories(cmakemodel PUBLIC include)
 target_link_libraries(cmakemodel PUBLIC lex)
@@ -431,6 +435,7 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/HeaderFlags.cpp
     extension/NativeEditControls/ExplorerItem.cpp
     extension/NativeEditControls/ExplorerAnalysis.cpp
+    extension/NativeEditControls/ObjectLookup.cpp
     extension/NativeEditControls/WorkspaceInfo.cpp
     extension/NativeEditControls/NativeToolWindow.cpp
     extension/NativeEditControls/ProjectExplorer.cpp

@@ -119,6 +119,24 @@
       desiredSizeOverride: true
     },
     {
+      type: "SubView",
+      visible: false,
+      name: "configHost",
+      layout: {
+        type: "FlexLayout",
+        orientation: "Vertical",
+        spacing: 0,
+        padding: 0,
+        crossAxisAlignment: "Stretch"
+      },
+      desiredSize: {
+        type: "Size",
+        width: 200,
+        height: 28
+      },
+      desiredSizeOverride: true
+    },
+    {
       type: "TextField",
       name: "filterInput",
       placeholder: "Filter...",

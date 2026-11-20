@@ -27,6 +27,10 @@ struct TemplateInstantiationInfo {
     std::size_t alignBytes = 0;
     std::size_t fieldCount = 0;            // non-static data members
     std::size_t methodCount = 0;           // methods the class declares, the implicit ones the compiler adds not counted
+    // Machine code the object file holds for it: the COMDAT sections of its members (a class) or of the function itself.
+    // 0 when no object file was given, or it holds none (inlined away, not instantiated in that file, extern template).
+    // Nested classes and static data members are not counted.
+    std::size_t codeBytes = 0;
 };
 
 struct TemplateInfo {
@@ -40,13 +44,16 @@ struct TemplateInfo {
 
 struct TemplateAnalysis {
     bool ok = false;
+    bool codeSizesKnown = false;           // an object file was given and read, so a 0 codeBytes means "no code"
     std::vector<TemplateInfo> templates;   // in the order first instantiated
 };
 
 // Parses `content` as the file `path` with the compile arguments `args` and lists the class and function
 // templates instantiated in it. Only templates declared under `declaredUnder` are kept (a folder; empty: all, which
 // includes everything in the standard library). As analyzeMacros, `content` stands in for the file on disk.
+// `objectFile`, when not empty, is the COFF .obj MSVC built from this file: each instantiation's members are mangled
+// (MSVC ABI) and matched to its COMDAT sections for codeBytes.
 TemplateAnalysis analyzeTemplates(const std::string& content, const std::string& path, const std::vector<std::string>& args = {},
-                                  const std::string& declaredUnder = std::string());
+                                  const std::string& declaredUnder = std::string(), const std::string& objectFile = std::string());
 
 }  // namespace cpptools_analysis

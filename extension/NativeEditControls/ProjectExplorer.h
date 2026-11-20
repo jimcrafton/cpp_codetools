@@ -157,6 +157,8 @@ namespace CodeToolsVsix
         newui::SyncReturn handleAnalysisTabChanged(newui::SegmentedControl& sender);
         newui::SyncReturn handleIncludeViewChanged(newui::SegmentedControl& sender);
         newui::SyncReturn handleMacroScopeChanged(newui::SegmentedControl& sender);
+        newui::SyncReturn handleConfigChanged(newui::SegmentedControl& sender);
+        void updateConfigChoices(const std::vector<TemplateFile>& files);
         newui::SyncReturn handleSelectionChanged(newui::TreeView& sender);
         newui::SyncReturn handleCardStepChanged(newui::SegmentedControl& sender);
         void showCard(const std::shared_ptr<const ExplorerCard>& card);
@@ -245,6 +247,10 @@ namespace CodeToolsVsix
         newui::SegmentedControl* includeViewControl_ = nullptr;
         newui::SegmentedControl* macroScopeControl_ = nullptr;
         newui::View* macroScopeHost_ = nullptr;
+        newui::SegmentedControl* configControl_ = nullptr;   // which configuration's object files give the code sizes
+        newui::View* configHost_ = nullptr;
+        std::vector<std::string> configChoices_;              // what configControl_ lists (shown when more than one)
+        std::string pinnedConfiguration_;                     // the user's pick; empty: the IDE's active configuration
         newui::View* cardHost_ = nullptr;
         newui::Label* cardTitle_ = nullptr;
         newui::SegmentedControl* cardSteps_ = nullptr;
@@ -330,6 +336,7 @@ namespace CodeToolsVsix
         newui::Connection analysisConnection_;
         newui::Connection includeViewConnection_;
         newui::Connection macroScopeConnection_;
+        newui::Connection configConnection_;
         newui::Connection cardStepConnection_;
     };
 }

@@ -45,6 +45,10 @@ public:
     std::vector<std::string> includersOf(const std::string& path) const;
     std::vector<IncludeEdge> includesOf(const std::string& path) const;
 
+    // Every project file `path` reaches through #include at any depth (not itself; headers outside the project
+    // roots left out), sorted: what a change to would make `path`'s object file out of date.
+    std::vector<std::string> projectIncludesOf(const std::string& path) const;
+
     // Every include that may be removable, see PruneHint. Only project headers are judged.
     std::vector<PruneHint> pruneHints() const;
     // The hints for one file's includes.

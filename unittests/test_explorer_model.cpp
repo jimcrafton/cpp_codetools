@@ -910,3 +910,58 @@ TEST(ExplorerTemplates, AnInstantiationShowsItsSizeAndDepthWhenKnown) {
     EXPECT_NE(row.children.at(0).detail.find("depth 2"), std::string::npos);
     EXPECT_EQ(row.children.at(1).detail.find(" B"), std::string::npos) << "a bare name has no size";
 }
+
+TEST(ExplorerTemplates, CodeSizeShowsWithItsConfigurationOrWhyThereIsNone) {
+    using namespace cpptools_analysis;
+    auto make = [](bool known, ObjectChoice::Status status) {
+        TemplateInstantiationInfo inst;
+        inst.type = "Box<int>";
+        inst.complete = true;
+        inst.file = "C:/p/a.cpp";
+        inst.line = 3;
+        inst.codeBytes = known ? 4300 : 0;
+        TemplateFile file;
+        file.path = "C:/p/a.cpp";
+        file.analysis.ok = true;
+        file.analysis.codeSizesKnown = known;
+        file.object.status = status;
+        file.object.configuration = "Debug";
+        TemplateInfo box;
+        box.name = "Box";
+        box.file = "C:/p/box.h";
+        box.line = 1;
+        box.instantiations = { inst };
+        file.analysis.templates.push_back(box);
+        return file;
+    };
+
+    const ExplorerNode known = buildTemplateTree({ make(true, ObjectChoice::Status::Found) }, "C:/p", false);
+    const ExplorerNode& row = known.children.at(0).children.at(0);
+    ASSERT_EQ(row.cells.size(), 2u);
+    EXPECT_EQ(row.cells[1], "4.2 KB");
+    EXPECT_NE(row.children.at(0).detail.find("code 4.2 KB (Debug)"), std::string::npos) << row.children.at(0).detail;
+    EXPECT_NE(row.card->body.find("Code: 4.2 KB (Debug)"), std::string::npos) << row.card->body;
+
+    const ExplorerNode stale = buildTemplateTree({ make(false, ObjectChoice::Status::OutOfDate) }, "C:/p", false);
+    EXPECT_EQ(stale.children.at(0).children.at(0).cells.size(), 1u);
+    EXPECT_NE(stale.children.at(0).children.at(0).card->body.find("build out of date (Debug)"), std::string::npos);
+    const ExplorerNode none = buildTemplateTree({ make(false, ObjectChoice::Status::NotBuilt) }, "C:/p", false);
+    EXPECT_NE(none.children.at(0).children.at(0).card->body.find("not built"), std::string::npos);
+}
+
+TEST(ExplorerTemplates, NoCodeSizeMessageWithoutABuildSystem) {
+    using namespace cpptools_analysis;
+    TemplateFile file;
+    file.path = "C:/p/a.cpp";
+    file.analysis.ok = true;
+    TemplateInfo box;
+    box.name = "Box";
+    box.file = "C:/p/box.h";
+    TemplateInstantiationInfo inst;
+    inst.type = "Box<int>";
+    box.instantiations = { inst };
+    file.analysis.templates.push_back(box);
+    const ExplorerNode top = buildTemplateTree({ file }, "C:/p", false);
+    EXPECT_EQ(top.children.at(0).detail.find("code size"), std::string::npos) << top.children.at(0).detail;
+    EXPECT_EQ(top.children.at(0).children.at(0).card->body.find("Code size"), std::string::npos);
+}

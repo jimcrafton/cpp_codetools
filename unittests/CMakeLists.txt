@@ -56,8 +56,11 @@ cpptools_copy_libclang_dll(cpptools_codegen_tests)
 add_executable(cpptools_analysis_tests
     test_macroanalysis.cpp
     test_templateanalysis.cpp
+    test_coffobj.cpp
 )
 target_link_libraries(cpptools_analysis_tests PRIVATE cpptools_analysis GTest::gtest_main Threads::Threads)
+# data/box_msvc.obj: a real MSVC object (see test_templateanalysis.cpp).
+target_compile_definitions(cpptools_analysis_tests PRIVATE ANALYSIS_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
 
 # The lex library's checks (from lexer-base) - their CHECK macro reports through GoogleTest, see
 # lex/test_util.h.
@@ -107,6 +110,7 @@ add_executable(nativeeditcontrols_tests
     test_host_location_opener.cpp
     test_settings.cpp
     test_explorer_model.cpp
+    test_object_lookup.cpp
     test_project_explorer.cpp
     test_header_flags.cpp
     test_editor_file_kinds.cpp

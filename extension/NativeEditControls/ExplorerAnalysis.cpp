@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <map>
 #include <cctype>
+#include <cstdio>
 #include <filesystem>
 #include <memory>
 #include <set>
@@ -494,6 +495,7 @@ namespace CodeToolsVsix
                 std::set<std::string> files;
                 std::map<std::string, TemplateInstantiationInfo> uses;   // translation unit -> where it needs this one
                 bool complete = false;                          // complete in any file
+                std::size_t codeBytes = 0;                      // machine code, the largest of any TU (the linker keeps one copy)
             };
             std::vector<Instance> instances;
             std::map<std::string, std::size_t> byType;
@@ -526,12 +528,46 @@ namespace CodeToolsVsix
             return text;
         }
 
+        // "4.2 KB" / "812 B"
+        std::string codeText(std::size_t bytes)
+        {
+            if (bytes < 1024) {
+                return std::to_string(bytes) + " B";
+            }
+            char buffer[32];
+            std::snprintf(buffer, sizeof(buffer), bytes < 10 * 1024 ? "%.1f KB" : "%.0f KB", static_cast<double>(bytes) / 1024.0);
+            return buffer;
+        }
+
+        std::size_t groupCode(const TemplateGroup& group)
+        {
+            std::size_t total = 0;
+            for (const TemplateGroup::Instance& inst : group.instances) {
+                total += inst.codeBytes;
+            }
+            return total;
+        }
+
+        // Why a file has no code sizes, "" when it has them.
+        std::string objectProblem(const TemplateFile& file)
+        {
+            switch (file.object.status) {
+                case ObjectChoice::Status::Unavailable: break;
+                case ObjectChoice::Status::NotBuilt: return "not built";
+                case ObjectChoice::Status::OutOfDate:
+                    return "build out of date" + (file.object.configuration.empty() ? std::string() : " (" + file.object.configuration + ")");
+                case ObjectChoice::Status::Found: break;
+            }
+            return std::string();
+        }
+
         std::string where(const std::string& root, const std::string& file, std::size_t line)
         {
             return relativeTo(root, file) + (line > 0 ? ":" + std::to_string(line) : std::string());
         }
 
-        std::shared_ptr<const ExplorerCard> templateCard(const TemplateGroup& group, const std::string& root, bool folderScope)
+        std::shared_ptr<const ExplorerCard> templateCard(const TemplateGroup& group, const std::string& root, bool folderScope,
+                                                         const std::string& config, const std::string& problem)
         {
             const std::string br = "\r\n";
             auto card = std::make_shared<ExplorerCard>();
@@ -540,6 +576,15 @@ namespace CodeToolsVsix
             body = std::string(group.info.kind == TemplateInfo::Kind::Class ? "Class" : "Function") + " template, declared at " +
                    where(root, group.info.file, group.info.line) + "." + br +
                    countText(group.instances.size()) + (group.instances.size() == 1 ? " distinct instantiation." : " distinct instantiations.");
+            const std::size_t code = groupCode(group);
+            if (code > 0) {
+                body += br + "Code: " + codeText(code) + (config.empty() ? std::string() : " (" + config + ")");
+                if (folderScope) {
+                    body += br + "Per translation unit, the largest copy of each instantiation; the linker keeps one.";
+                }
+            } else if (!problem.empty()) {
+                body += br + "Code size: " + problem + ".";
+            }
             body += br;
             for (std::size_t i = 0; i < group.instances.size() && i < kMostInstances; ++i) {
                 const TemplateGroup::Instance& inst = group.instances[i];
@@ -549,6 +594,9 @@ namespace CodeToolsVsix
                 const std::string shape = shapeText(inst.first);
                 if (!shape.empty()) {
                     body += br + "  " + shape;
+                }
+                if (inst.codeBytes > 0) {
+                    body += br + "  code " + codeText(inst.codeBytes);
                 }
             }
             if (group.instances.size() > kMostInstances) body += br + br + "and " + countText(group.instances.size() - kMostInstances) + " more";
@@ -564,10 +612,19 @@ namespace CodeToolsVsix
         std::vector<TemplateGroup> groups;
         std::map<std::string, std::size_t> byName;   // qualified name + kind -> groups
         bool anyFailed = false;
+        std::string config;    // the configuration the sizes came from (the first file's that has one)
+        std::string problem;   // why some file has no sizes
         for (const TemplateFile& file : files) {
             if (!file.analysis.ok) {
                 anyFailed = true;
                 continue;
+            }
+            if (file.analysis.codeSizesKnown) {
+                if (config.empty()) {
+                    config = file.object.configuration;
+                }
+            } else if (problem.empty()) {
+                problem = objectProblem(file);
             }
             for (const TemplateInfo& info : file.analysis.templates) {
                 const std::string key = (info.kind == TemplateInfo::Kind::Class ? "c " : "f ") + info.name;
@@ -589,6 +646,7 @@ namespace CodeToolsVsix
                     TemplateGroup::Instance& merged = group.instances[at->second];
                     merged.files.insert(file.path);
                     merged.uses.emplace(file.path, inst);
+                    merged.codeBytes = std::max(merged.codeBytes, inst.codeBytes);
                     if (inst.complete && !merged.complete) {
                         merged.complete = true;
                         merged.first.complete = true;
@@ -615,6 +673,12 @@ namespace CodeToolsVsix
         std::size_t most = 1;
         for (const TemplateGroup* group : kept) most = std::max(most, group->instances.size());
         ExplorerNode list = group("Templates instantiated", "(" + countText(kept.size()) + ") by distinct instantiations");
+        if (!config.empty()) {
+            list.detail += ", code size from " + config;
+        }
+        if (!problem.empty()) {
+            list.detail += std::string(config.empty() ? ", " : "; ") + "code size: " + problem;
+        }
         for (const TemplateGroup* item : kept) {
             ExplorerNode row;
             row.kind = item->info.kind == TemplateInfo::Kind::Class ? ExplorerNode::Kind::Class : ExplorerNode::Kind::Function;
@@ -628,7 +692,13 @@ namespace CodeToolsVsix
             row.cells = { countText(item->instances.size()) };
             row.cellTones = { Tone::Normal };
             row.cellWidth = 44.0f;
-            row.card = templateCard(*item, root, folderScope);
+            const std::size_t code = groupCode(*item);
+            if (code > 0) {
+                row.cells.push_back(codeText(code));
+                row.cellTones.push_back(Tone::Muted);
+                row.cellWidth = 64.0f;
+            }
+            row.card = templateCard(*item, root, folderScope, config, problem);
             for (const TemplateGroup::Instance& inst : item->instances) {
                 ExplorerNode child;
                 child.kind = row.kind;
@@ -637,6 +707,9 @@ namespace CodeToolsVsix
                 child.detail = kindText(inst.first);
                 if (inst.first.sizeBytes > 0) {
                     child.detail += ", " + std::to_string(inst.first.sizeBytes) + " B";
+                }
+                if (inst.codeBytes > 0) {
+                    child.detail += ", code " + codeText(inst.codeBytes) + (config.empty() ? std::string() : " (" + config + ")");
                 }
                 if (inst.first.depth > 1) {
                     child.detail += ", depth " + std::to_string(inst.first.depth);

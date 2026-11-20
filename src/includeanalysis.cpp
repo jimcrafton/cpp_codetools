@@ -186,6 +186,18 @@ std::vector<IncludeEdge> IncludeGraph::includesOf(const std::string& path) const
     return node == std::size_t(-1) ? std::vector<IncludeEdge>() : nodes_[node].includes;
 }
 
+std::vector<std::string> IncludeGraph::projectIncludesOf(const std::string& path) const {
+    std::vector<std::string> files;
+    const std::size_t node = find(path);
+    if (node == std::size_t(-1)) return files;
+    const std::vector<bool> seen = reach(node);
+    for (std::size_t i = 0; i < seen.size(); ++i) {
+        if (seen[i] && i != node && !nodes_[i].external) files.push_back(nodes_[i].path);
+    }
+    std::sort(files.begin(), files.end());
+    return files;
+}
+
 std::vector<PruneHint> IncludeGraph::pruneHintsFor(const std::string& includer) const {
     std::vector<PruneHint> hints;
     const std::size_t from = find(includer);

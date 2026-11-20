@@ -29,6 +29,27 @@ bool hasType(const TemplateInfo& info, const std::string& type) {
 
 }  // namespace
 
+// A constructor template is a function template whose specialization is a constructor: clang refuses a plain
+// GlobalDecl for one, which used to abort the process (src/lex/cpp_lexer.cpp hit it).
+TEST(TemplateAnalysisTest, AConstructorTemplateIsAnalyzedWithAndWithoutAnObjectFile) {
+    const std::string source =
+        "struct Holder {\n"
+        "    template <typename T> Holder(T v) : value(static_cast<int>(v)) {}\n"
+        "    int value;\n"
+        "};\n"
+        "Holder h(2.5);\n";
+    const TemplateAnalysis plain = analyzeTemplates(source, kPath);
+    ASSERT_TRUE(plain.ok);
+    const TemplateInfo* ctor = find(plain, "Holder::Holder");
+    ASSERT_NE(ctor, nullptr);
+    EXPECT_EQ(ctor->kind, TemplateInfo::Kind::Function);
+
+    const std::string object = std::string(ANALYSIS_TEST_DATA_DIR) + "/box_msvc.obj";
+    const TemplateAnalysis withObject = analyzeTemplates(source, kPath, {}, std::string(), object);
+    ASSERT_TRUE(withObject.ok);
+    EXPECT_NE(find(withObject, "Holder::Holder"), nullptr);
+}
+
 TEST(TemplateAnalysisTest, EachDistinctInstantiationOfAClassTemplateIsListedOnce) {
     const TemplateAnalysis result = analyzeTemplates(
         "namespace shapes {\n"
@@ -286,4 +307,59 @@ TEST(TemplateAnalysisTest, AUseInAHeaderKnowsTheIncludeLineThatBroughtItIn) {
 
     std::error_code ec;
     fs::remove_all(base, ec);
+}
+
+// Code size from a real MSVC object: data/box_msvc.obj is `cl /c /Od /EHsc` of data/box_msvc.cpp. Its COMDATs (bytes):
+// Box<int>: ctor(int) 42, set 22, dtor 21, get 14, tag 11; Box<double>: ctor() 39, dtor 21, tag 11; twice<int> 17.
+namespace {
+
+std::string readFile(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+const TemplateInstantiationInfo* instance(const TemplateInfo& info, const std::string& type) {
+    for (const TemplateInstantiationInfo& i : info.instantiations) {
+        if (i.type == type) {
+            return &i;
+        }
+    }
+    return nullptr;
+}
+
+}  // namespace
+
+TEST(TemplateAnalysisTest, CodeBytesAreTheSumOfTheMembersCOMDATsInTheObjectFile) {
+    const std::filesystem::path dir(ANALYSIS_TEST_DATA_DIR);
+    const TemplateAnalysis result = analyzeTemplates(readFile(dir / "box_msvc.cpp"), (dir / "box_msvc.cpp").generic_string(), {}, "",
+                                                     (dir / "box_msvc.obj").generic_string());
+    ASSERT_TRUE(result.ok);
+    EXPECT_TRUE(result.codeSizesKnown);
+
+    const TemplateInfo* box = find(result, "demo::Box");
+    ASSERT_NE(box, nullptr);
+    const TemplateInstantiationInfo* ofInt = instance(*box, "demo::Box<int>");
+    const TemplateInstantiationInfo* ofDouble = instance(*box, "demo::Box<double>");
+    ASSERT_NE(ofInt, nullptr);
+    ASSERT_NE(ofDouble, nullptr);
+    EXPECT_EQ(ofInt->codeBytes, 42u + 22u + 21u + 14u + 11u);
+    EXPECT_EQ(ofDouble->codeBytes, 39u + 21u + 11u) << "only the members the object emitted: the default constructor, not set/get";
+
+    const TemplateInfo* twice = find(result, "demo::twice");
+    ASSERT_NE(twice, nullptr);
+    ASSERT_EQ(twice->instantiations.size(), 1u);
+    EXPECT_EQ(twice->instantiations[0].codeBytes, 17u);
+}
+
+TEST(TemplateAnalysisTest, WithoutAnObjectFileCodeBytesAreZeroAndNotKnown) {
+    const std::filesystem::path dir(ANALYSIS_TEST_DATA_DIR);
+    const TemplateAnalysis none = analyzeTemplates(readFile(dir / "box_msvc.cpp"), (dir / "box_msvc.cpp").generic_string());
+    EXPECT_FALSE(none.codeSizesKnown);
+    const TemplateAnalysis missing = analyzeTemplates(readFile(dir / "box_msvc.cpp"), (dir / "box_msvc.cpp").generic_string(), {}, "",
+                                                      (dir / "nope.obj").generic_string());
+    EXPECT_TRUE(missing.ok);
+    EXPECT_FALSE(missing.codeSizesKnown);
+    const TemplateInfo* box = find(none, "demo::Box");
+    ASSERT_NE(box, nullptr);
+    EXPECT_EQ(box->instantiations[0].codeBytes, 0u);
 }

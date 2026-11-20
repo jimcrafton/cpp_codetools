@@ -12,6 +12,7 @@
 
 #include <cmakemodel/fileapi.h>
 #include <cmakemodel/model.h>
+#include <cmakemodel/objectfiles.h>
 #include <cpptools/compileflags.h>
 #include <cpptools/includeanalysis.h>
 #include <cpptools/projectindex.h>
@@ -335,8 +336,10 @@ namespace CodeToolsVsix
         auto* macroScopeHost = dynamic_cast<newui::SubView*>(sub->findView("macroScopeHost"));
         auto* cardHost = dynamic_cast<newui::SubView*>(sub->findView("cardHost"));
         auto* treeHost = dynamic_cast<newui::SubView*>(sub->findView("treeHost"));
+        auto* configHost = dynamic_cast<newui::SubView*>(sub->findView("configHost"));
         if (rootName_ == nullptr || rootPath_ == nullptr || status_ == nullptr || filter_ == nullptr || infoButton_ == nullptr ||
-            modeHost == nullptr || analysisHost == nullptr || includeViewHost == nullptr || macroScopeHost == nullptr || cardHost == nullptr || treeHost == nullptr) {
+            modeHost == nullptr || analysisHost == nullptr || includeViewHost == nullptr || macroScopeHost == nullptr || configHost == nullptr ||
+            cardHost == nullptr || treeHost == nullptr) {
             logToDebugOut(L"ProjectExplorer: explorer.newui is missing a named view");
             view_ = nullptr;
             return;
@@ -370,6 +373,11 @@ namespace CodeToolsVsix
         macroScopeControl_->setDesiredSize(macroScopeControl_->naturalSize());
         macroScopeHost->addChild(macroScopeControl_);
         macroScopeHost_ = macroScopeHost;
+        configControl_ = new newui::SegmentedControl();
+        configControl_->setName("codeSizeConfig");
+        configControl_->setVisible(true);
+        configHost->addChild(configControl_);
+        configHost_ = configHost;
 
         // The detail pane under the tree: what the selected row has to say (an expansion's steps).
         cardTitle_ = new newui::Label();
@@ -433,6 +441,7 @@ namespace CodeToolsVsix
         analysisConnection_ = analysisControl_->onSelectionChanged.add(this, &ProjectExplorer::handleAnalysisTabChanged);
         includeViewConnection_ = includeViewControl_->onSelectionChanged.add(this, &ProjectExplorer::handleIncludeViewChanged);
         macroScopeConnection_ = macroScopeControl_->onSelectionChanged.add(this, &ProjectExplorer::handleMacroScopeChanged);
+        configConnection_ = configControl_->onSelectionChanged.add(this, &ProjectExplorer::handleConfigChanged);
         cardStepConnection_ = cardSteps_->onSelectionChanged.add(this, &ProjectExplorer::handleCardStepChanged);
         cardGraphConnection_ = cardGraph_->onClick.add([this](newui::Control&) {
             openIncludeGraph();
@@ -468,6 +477,7 @@ namespace CodeToolsVsix
         if (analysisControl_ != nullptr) analysisControl_->onSelectionChanged.remove(analysisConnection_);
         if (includeViewControl_ != nullptr) includeViewControl_->onSelectionChanged.remove(includeViewConnection_);
         if (macroScopeControl_ != nullptr) macroScopeControl_->onSelectionChanged.remove(macroScopeConnection_);
+        if (configControl_ != nullptr) configControl_->onSelectionChanged.remove(configConnection_);
         if (cardSteps_ != nullptr) cardSteps_->onSelectionChanged.remove(cardStepConnection_);
         if (cardGraph_ != nullptr) cardGraph_->onClick.remove(cardGraphConnection_);
         stopMacroWork();
@@ -597,6 +607,43 @@ namespace CodeToolsVsix
         if (analysisHost_ != nullptr) analysisHost_->setVisible(analysis);
         if (includeViewHost_ != nullptr) includeViewHost_->setVisible(analysis && analysisTab_ == AnalysisTab::Includes);
         if (macroScopeHost_ != nullptr) macroScopeHost_->setVisible(analysis && (analysisTab_ == AnalysisTab::Macros || analysisTab_ == AnalysisTab::Templates));
+        if (configHost_ != nullptr) configHost_->setVisible(analysis && analysisTab_ == AnalysisTab::Templates && configChoices_.size() > 1);
+    }
+
+    // The selector lists every configuration with an object file for any of the files, and only shows when there is a choice.
+    void ProjectExplorer::updateConfigChoices(const std::vector<TemplateFile>& files)
+    {
+        std::set<std::string> all;
+        for (const TemplateFile& file : files) {
+            all.insert(file.object.built.begin(), file.object.built.end());
+        }
+        std::vector<std::string> choices(all.begin(), all.end());
+        if (choices == configChoices_) {
+            return;
+        }
+        configChoices_ = std::move(choices);
+        if (configControl_ != nullptr) {
+            configControl_->setSegments(configChoices_);
+            configControl_->setDesiredSize(configControl_->naturalSize());
+            const std::string shown = !pinnedConfiguration_.empty() ? pinnedConfiguration_ : cmake_ != nullptr ? cmake_->configuration : std::string();
+            auto at = std::find(configChoices_.begin(), configChoices_.end(), shown);
+            if (at != configChoices_.end()) {
+                configControl_->setSelectedIndex(static_cast<std::size_t>(at - configChoices_.begin()));
+            }
+        }
+        showAnalysisControls();
+    }
+
+    newui::SyncReturn ProjectExplorer::handleConfigChanged(newui::SegmentedControl& sender)
+    {
+        const std::size_t index = sender.selectedIndex();
+        if (index >= configChoices_.size() || configChoices_[index] == pinnedConfiguration_) {
+            return newui::SyncReturn::Handled;
+        }
+        pinnedConfiguration_ = configChoices_[index];
+        templateKey_.clear();   // the sizes come from other object files now
+        if (!showInfo_) rebuild();
+        return newui::SyncReturn::Handled;
     }
 
     newui::SyncReturn ProjectExplorer::handleAnalysisTabChanged(newui::SegmentedControl& sender)
@@ -1197,6 +1244,18 @@ namespace CodeToolsVsix
         for (const std::string& file : files) {
             jobs.push_back(Job{ file, WorkspaceInfo::instance().compileFlagsFor(file).args, WorkspaceInfo::instance().unsavedText(file) });
         }
+        // Object files, for the code size of each instantiation: only a CMake project knows where a build put them.
+        std::shared_ptr<const cmakemodel::ObjectFileIndex> objects;
+        std::shared_ptr<const cpptools::IncludeGraph> graph;
+        std::string preferredConfiguration;
+        if (cmake_ != nullptr) {
+            objects = std::make_shared<const cmakemodel::ObjectFileIndex>(*cmake_);
+            preferredConfiguration = pinnedConfiguration_.empty() ? cmake_->configuration : pinnedConfiguration_;
+            if (stats_.complete && index_ != nullptr) {
+                if (includeGraph_ == nullptr) includeGraph_ = std::make_shared<const cpptools::IncludeGraph>(*index_);
+                graph = includeGraph_;
+            }
+        }
         auto result = std::make_shared<std::vector<TemplateFile>>();
         auto cancel = std::make_shared<std::atomic<bool>>(false);
         auto done = std::make_shared<std::atomic<bool>>(false);
@@ -1204,7 +1263,7 @@ namespace CodeToolsVsix
         templateDone_ = done;
         // Only the project's own templates: everything the standard library instantiates would drown them.
         const std::string declaredUnder = cpptools::ProjectIndex::normalizePath(root_);
-        auto run = [jobs, result, cancel, declaredUnder]() {   // each file as the editor would parse it: its flags, its text (unsaved, or on disk)
+        auto run = [jobs, result, cancel, declaredUnder, objects, graph, preferredConfiguration]() {   // each file as the editor would parse it: its flags, its text (unsaved, or on disk)
             for (const Job& job : jobs) {
                 if (cancel->load()) return;
                 std::string content;
@@ -1216,7 +1275,20 @@ namespace CodeToolsVsix
                 }
                 TemplateFile file;
                 file.path = job.path;
-                file.analysis = cpptools_analysis::analyzeTemplates(content, job.path, job.args, declaredUnder);
+                if (objects != nullptr) {
+                    std::vector<std::string> inputs{ job.path };
+                    if (graph != nullptr) {
+                        const std::vector<std::string> included = graph->projectIncludesOf(job.path);
+                        inputs.insert(inputs.end(), included.begin(), included.end());
+                    }
+                    file.object = chooseObjectFile(objects->find(job.path), inputs, preferredConfiguration);
+                    // Text the editor holds but the disk does not is not what the build compiled.
+                    if (job.unsaved != nullptr && file.object.status == ObjectChoice::Status::Found) {
+                        file.object.status = ObjectChoice::Status::OutOfDate;
+                    }
+                }
+                file.analysis = cpptools_analysis::analyzeTemplates(content, job.path, job.args, declaredUnder,
+                                                                    file.object.status == ObjectChoice::Status::Found ? file.object.path : std::string());
                 result->push_back(std::move(file));
             }
         };
@@ -1266,6 +1338,7 @@ namespace CodeToolsVsix
                 return buildMessageTree("Analyzing " + fs::path(target.path).filename().string() + "...");
             }
         }
+        updateConfigChoices(*templateResult_);
         return buildTemplateTree(*templateResult_, root_, target.folder, filter);
     }
 

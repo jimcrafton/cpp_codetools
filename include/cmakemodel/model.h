@@ -79,6 +79,7 @@ namespace cmakemodel
         std::vector<std::string> artifacts;    // relative to the build dir
         Location defined;                      // its add_library / add_executable
         std::string directory;                 // source dir it was declared in, relative to the source root
+        std::string buildDirectory;            // that directory's build dir, relative to the build root (usually the same path)
         std::vector<SourceFile> sources;
         std::vector<LinkItem> links;
         std::vector<std::string> dependencies; // target names (build order), including implied ones
