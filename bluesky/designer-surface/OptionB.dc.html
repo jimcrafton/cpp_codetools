@@ -1,0 +1,168 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    :root{
+      --bg-app: oklch(98.4% 0.002 90);
+      --bg-panel: oklch(97.2% 0.003 90);
+      --bg-panel-alt: oklch(95.3% 0.004 90);
+      --bg-canvas-well: oklch(90.5% 0.005 90);
+      --border: oklch(85% 0.006 90);
+      --border-strong: oklch(76% 0.008 90);
+      --text: oklch(24% 0.006 90);
+      --text-dim: oklch(48% 0.008 90);
+      --text-faint: oklch(62% 0.008 90);
+      --accent: oklch(55% 0.16 255);
+      --accent-bg: oklch(94% 0.03 255);
+      --accent-line: oklch(60% 0.15 255);
+      font-family: "Segoe UI", "Segoe UI Variable", system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--text); background: var(--bg-app); }
+    a { color: var(--accent); } a:hover { color: var(--accent-line); }
+    .app { display: flex; flex-direction: column; width: 1440px; height: 900px; background: var(--bg-app); overflow: hidden; }
+
+    .toolbar { display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 10px; background: var(--bg-panel); border-bottom: 1px solid var(--border); flex-shrink: 0; }
+    .app-title { font-size: 12.5px; font-weight: 600; color: var(--text-dim); margin-right: 14px; display: flex; align-items: center; gap: 7px; }
+    .app-title svg { color: var(--accent); }
+    .tb-btn { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 4px; color: var(--text-dim); flex-shrink: 0; }
+    .tb-btn.disabled { color: var(--text-faint); opacity: 0.45; }
+    .tb-sep { width: 1px; height: 20px; background: var(--border-strong); margin: 0 8px; flex-shrink: 0; }
+    .tb-spacer { flex: 1; }
+    .tb-zoom { font-size: 12px; color: var(--text-dim); padding: 0 10px; display: flex; align-items: center; gap: 4px; }
+    .segmented { display: flex; border: 1px solid var(--border-strong); border-radius: 5px; overflow: hidden; margin-left: 10px; }
+    .segmented div { padding: 4px 12px; font-size: 12px; color: var(--text-dim); }
+    .segmented div.on { background: var(--accent); color: white; }
+    .segmented div + div { border-left: 1px solid var(--border-strong); }
+
+    .workarea { display: flex; flex: 1; min-height: 0; }
+
+    /* ---- icon rail ---- */
+    .iconrail { width: 46px; flex-shrink: 0; background: var(--bg-panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; align-items: center; padding-top: 8px; gap: 4px; }
+    .rail-btn { width: 34px; height: 34px; border-radius: 6px; display: flex; align-items: center; justify-content: center; color: var(--text-dim); }
+    .rail-btn.on { background: var(--accent-bg); color: var(--accent); }
+    .rail-sep { width: 24px; height: 1px; background: var(--border-strong); margin: 4px 0; }
+
+    /* ---- Canvas ---- */
+    .canvas-wrap { flex: 1; min-width: 0; background: var(--bg-canvas-well); display: flex; align-items: center; justify-content: center; padding: 24px; overflow: auto; }
+    .artboard { width: 760px; height: 540px; background: white; border: 1px solid var(--border-strong); box-shadow: 0 1px 3px oklch(0% 0 0 / 0.12); display: flex; flex-direction: column; position: relative; }
+    .ab-label { position: absolute; top: -18px; left: -1px; background: var(--accent); color: white; font-size: 10px; padding: 1px 6px; border-radius: 2px 2px 0 0; font-weight: 600; }
+    .ab-menubar { height: 24px; background: oklch(95.3% 0.004 90); border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 14px; padding: 0 10px; font-size: 11px; color: var(--text-dim); flex-shrink: 0; }
+    .node-wrap { position: relative; }
+    .node-wrap.selected { outline: 2px solid var(--accent-line); outline-offset: -1px; z-index: 2; }
+    .handle { position: absolute; width: 7px; height: 7px; background: white; border: 1.5px solid var(--accent-line); border-radius: 1px; }
+    .h-tl { top: -4px; left: -4px; } .h-tr { top: -4px; right: -4px; } .h-bl { bottom: -4px; left: -4px; } .h-br { bottom: -4px; right: -4px; }
+    .source-node { font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; color: var(--text-dim); line-height: 1.6; padding: 14px; }
+    .source-node .ln { color: var(--text-faint); display: inline-block; width: 18px; }
+    .outline-node { background: oklch(95.3% 0.004 90); border-top: 1px solid var(--border); padding: 10px 14px; font-family: "Cascadia Code", Consolas, monospace; font-size: 11px; color: var(--text-faint); }
+
+    /* ---- tab panel ---- */
+    .tabpanel { width: 320px; flex-shrink: 0; background: var(--bg-panel); border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+    .tabs { display: flex; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+    .tabs div { flex: 1; text-align: center; padding: 9px 0; font-size: 12px; color: var(--text-faint); border-bottom: 2px solid transparent; }
+    .tabs div.on { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+    .panel-sub { font-size: 12px; font-weight: 600; padding: 10px 12px 6px; color: var(--text); }
+
+    .properties-panel { flex: 1; overflow-y: auto; min-height: 0; }
+    .prop-cat { padding: 5px 12px; font-size: 10.5px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--text-faint); background: var(--bg-panel-alt); }
+    .prop-row { display: flex; align-items: center; border-bottom: 1px solid var(--border); min-height: 28px; }
+    .prop-row .k { width: 44%; flex-shrink: 0; padding: 0 12px; font-size: 12px; color: var(--text-dim); }
+    .prop-row .v { flex: 1; padding: 0 10px; font-size: 12px; color: var(--text); display: flex; align-items: center; gap: 6px; }
+    .prop-row .v select, .prop-row .v input[type=text] { width: 100%; border: 1px solid transparent; background: transparent; font-size: 12px; color: var(--text); padding: 3px 4px; font-family: inherit; }
+    .prop-row .v.editing select, .prop-row .v.editing input { border-color: var(--accent-line); background: white; border-radius: 2px; }
+    .swatch { width: 12px; height: 12px; border-radius: 2px; border: 1px solid var(--border-strong); flex-shrink: 0; }
+    .checkbox { width: 13px; height: 13px; border: 1.5px solid var(--border-strong); border-radius: 2px; display: flex; align-items: center; justify-content: center; }
+    .checkbox.checked { background: var(--accent); border-color: var(--accent); }
+
+    .statusbar { height: 24px; flex-shrink: 0; background: var(--accent); color: white; display: flex; align-items: center; gap: 16px; padding: 0 12px; font-size: 11px; }
+    .statusbar .sep { opacity: 0.5; }
+
+    .opt-tag { position: absolute; top: -34px; left: 0; font-size: 13px; font-weight: 700; color: var(--text); }
+    .opt-sub { position: absolute; top: -34px; left: 195px; font-size: 12px; color: var(--text-faint); }
+  </style>
+</helmet>
+
+<div style="position: relative; width: 1440px; height: 934px; padding-top: 34px;">
+  <div class="opt-tag">Option B — Focused Canvas</div>
+  <div class="opt-sub">Toolbox / Outline / Properties share one tabbed panel — max. canvas space, one panel visible at a time</div>
+
+<div class="app">
+  <div class="toolbar">
+    <div class="app-title">
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2" width="12" height="12" rx="1.5"/><path d="M5 5h6M5 8h6M5 11h3"/></svg>
+      cppEditorRoot.newui *
+    </div>
+    <div class="tb-sep"></div>
+    <div class="tb-btn"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 2h6l3 3v9H3z"/><path d="M9 2v3h3"/></svg></div>
+    <div class="tb-btn"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 5.5l1-2h4l1 1.5h5.5v7a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/></svg></div>
+    <div class="tb-btn"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 2h8l2 2v10H3z"/><path d="M5 2v4h5V2M5 10h6v4H5z"/></svg></div>
+    <div class="tb-sep"></div>
+    <div class="tb-btn"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 6H11a3 3 0 0 1 0 6H7"/><path d="M6 3L3 6l3 3"/></svg></div>
+    <div class="tb-btn"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M12 6H5a3 3 0 0 0 0 6H9"/><path d="M10 3l3 3-3 3"/></svg></div>
+    <div class="tb-spacer"></div>
+    <div class="tb-zoom">
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+      100%
+    </div>
+    <div class="segmented"><div class="on">Design</div><div>Source</div></div>
+  </div>
+
+  <div class="workarea">
+    <div class="iconrail">
+      <div class="rail-btn"><svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="2" width="5" height="5" rx="0.5"/><rect x="9" y="2" width="5" height="5" rx="0.5"/><rect x="2" y="9" width="5" height="5" rx="0.5"/><rect x="9" y="9" width="5" height="5" rx="0.5"/></svg></div>
+      <div class="rail-btn"><svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2 3h5M4 3v9M2 7h4M2 11h4"/><rect x="8" y="2" width="6" height="3.5" rx="0.5"/><rect x="8" y="10" width="6" height="3.5" rx="0.5"/></svg></div>
+      <div class="rail-btn on"><svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 4h10M3 8h10M3 12h6"/><circle cx="13" cy="4" r="1.2" fill="currentColor" stroke="none"/><circle cx="13" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg></div>
+      <div class="rail-sep"></div>
+      <div class="rail-btn"><svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg></div>
+    </div>
+
+    <div class="canvas-wrap">
+      <div class="artboard">
+        <div class="ab-label">cppEditorRoot</div>
+        <div class="ab-menubar">File&nbsp;&nbsp;Edit&nbsp;&nbsp;View</div>
+        <div class="node-wrap selected" style="flex: 3; display: flex; flex-direction: column;">
+          <div class="handle h-tl"></div><div class="handle h-tr"></div><div class="handle h-bl"></div><div class="handle h-br"></div>
+          <div class="source-node" style="flex:1;"><span class="ln">1</span>#include &lt;cpptools/parser.h&gt;<br><span class="ln">2</span><br><span class="ln">3</span>int main() {<br><span class="ln">4</span>&nbsp;&nbsp;return 0;<br><span class="ln">5</span>}</div>
+        </div>
+        <div class="node-wrap" style="flex: 1;">
+          <div class="outline-node" style="height:100%;">Function main @ 3:5</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="tabpanel">
+      <div class="tabs"><div>Toolbox</div><div>Outline</div><div class="on">Properties</div></div>
+      <div class="panel-sub">TextControl — textControl_</div>
+      <div class="properties-panel">
+        <div class="prop-cat">Identity</div>
+        <div class="prop-row"><div class="k">Name</div><div class="v editing"><input type="text" value="textControl_"></div></div>
+        <div class="prop-row"><div class="k">Visible</div><div class="v"><div class="checkbox checked"></div></div></div>
+        <div class="prop-row"><div class="k">ReadOnly</div><div class="v"><div class="checkbox"></div></div></div>
+        <div class="prop-cat">Layout</div>
+        <div class="prop-row"><div class="k">Layout weight</div><div class="v">3.0</div></div>
+        <div class="prop-row"><div class="k">Desired size</div><div class="v">auto × auto</div></div>
+        <div class="prop-cat">Appearance</div>
+        <div class="prop-row"><div class="k">Background</div><div class="v editing"><span class="swatch" style="background: white;"></span><select><option>WindowBackground</option></select></div></div>
+        <div class="prop-row"><div class="k">Text color</div><div class="v"><span class="swatch" style="background: oklch(24% 0.006 90);"></span>WindowText</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="statusbar">
+    <span>TextControl "textControl_" selected</span>
+    <span class="sep">|</span>
+    <span>96, 24 · 616 × 340</span>
+    <span class="sep">|</span>
+    <span>cppEditorRoot.newui</span>
+  </div>
+</div>
+</div>
+</x-dc>
+</body>
+</html>

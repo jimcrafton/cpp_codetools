@@ -82,6 +82,31 @@ if(MSVC)
     target_compile_options(lex_tests PRIVATE /utf-8)
 endif()
 
+# cppdebug_tests - the debugger session against a small real debuggee (fixtures/debug_target).
+add_executable(cppdebug_fixture fixtures/debug_target/target.cpp)
+set_target_properties(cppdebug_fixture PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded")
+if(MSVC)
+    target_compile_options(cppdebug_fixture PRIVATE /Zi /Od /JMC-)
+    target_link_options(cppdebug_fixture PRIVATE /DEBUG)
+endif()
+
+add_library(cppdebug_fixture_dll SHARED fixtures/debug_target/dll.cpp)
+set_target_properties(cppdebug_fixture_dll PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded")
+if(MSVC)
+    target_compile_options(cppdebug_fixture_dll PRIVATE /Zi /Od /JMC-)
+    target_link_options(cppdebug_fixture_dll PRIVATE /DEBUG)
+endif()
+
+add_executable(cppdebug_tests test_debug_session.cpp test_debug_service.cpp test_debug_controller.cpp
+    ../extension/NativeEditControls/DebugController.cpp)
+add_dependencies(cppdebug_tests cppdebug_fixture cppdebug_fixture_dll)
+target_link_libraries(cppdebug_tests PRIVATE cppdebug GTest::gtest_main Threads::Threads)
+target_compile_definitions(cppdebug_tests PRIVATE
+    DEBUG_FIXTURE_EXE="$<TARGET_FILE:cppdebug_fixture>"
+    DEBUG_FIXTURE_DLL_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/debug_target/dll.cpp"
+    DEBUG_FIXTURE_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/debug_target/target.cpp")
+cppdebug_copy_dbgeng(cppdebug_tests)
+
 # PropertyEditor (extension/NativeEditControls/) needs real newui::reflection
 # types - a separate executable from cpptools_tests (which doesn't link
 # newui at all) rather than adding that dependency there.
@@ -126,6 +151,7 @@ add_executable(nativeeditcontrols_tests
     test_controller_bindings.cpp
     test_controller_wiring_action.cpp
     test_new_controller_dialog.cpp
+    test_debug_dialogs.cpp
     test_include_manager.cpp
     test_include_planner.cpp
     test_delegate_rows.cpp

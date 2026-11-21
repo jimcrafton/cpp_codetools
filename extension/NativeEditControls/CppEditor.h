@@ -116,6 +116,12 @@ namespace CodeToolsVsix
         bool highlightLines(const EditorCommandArgs* args);
         // EditorCommand::HighlightSpan: args->text1 "line:column:endLine:endColumn", 1-based.
         bool highlightSpan(const EditorCommandArgs* args);
+        // EditorCommand::SetGutterMarks: args->text1 "b:12,20;d:5;c:30", 1-based lines.
+        bool setGutterMarks(const EditorCommandArgs* args);
+        std::function<void(std::size_t)> marginClicked_;
+    public:
+        void setMarginClickedHandler(std::function<void(std::size_t)> handler) override { marginClicked_ = std::move(handler); }
+    private:
         std::shared_ptr<CppDocument> document_;   // what the parse thinks the text is (its path), shared with the worker
 
         // Points the highlight passes at what kind of file is loaded (see FileKind).

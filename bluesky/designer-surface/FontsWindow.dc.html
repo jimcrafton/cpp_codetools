@@ -1,0 +1,183 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    :root{
+      --bg-app: oklch(98.4% 0.002 90);
+      --bg-panel: oklch(97.2% 0.003 90);
+      --bg-panel-alt: oklch(95.3% 0.004 90);
+      --border: oklch(85% 0.006 90);
+      --border-strong: oklch(76% 0.008 90);
+      --text: oklch(24% 0.006 90);
+      --text-dim: oklch(48% 0.008 90);
+      --text-faint: oklch(62% 0.008 90);
+      --accent: oklch(55% 0.16 255);
+      --accent-bg: oklch(94% 0.03 255);
+      --accent-line: oklch(60% 0.15 255);
+      font-family: "Segoe UI", "Segoe UI Variable", system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--text); background: var(--bg-app); }
+    a { color: var(--accent); } a:hover { color: var(--accent-line); }
+    .app { display: flex; flex-direction: column; width: 1440px; height: 900px; background: var(--bg-app); overflow: hidden; }
+
+    .toolbar { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; background: var(--bg-panel); border-bottom: 1px solid var(--border); flex-shrink: 0; }
+    .app-title { font-size: 12.5px; font-weight: 600; color: var(--text-dim); display: flex; align-items: center; gap: 7px; margin-right: 8px; }
+    .app-title svg { color: var(--accent); }
+    .jumpfield { width: 260px; height: 26px; border: 1px solid var(--border-strong); border-radius: 5px; background: white; display: flex; align-items: center; gap: 6px; padding: 0 8px; font-size: 12px; color: var(--text-faint); }
+    .tb-btn2 { display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border-radius: 5px; border: 1px solid var(--border-strong); font-size: 12px; color: var(--text-dim); }
+    .tb-spacer { flex: 1; }
+    .tb-count { font-size: 12px; color: var(--text-faint); }
+
+    .workarea { display: flex; flex: 1; min-height: 0; }
+
+    /* ---- source tree - the three real, unrelated ways FontManager
+       resolves a font (fontmanager.h): enumerated system fonts, a bundled
+       file resolved through Bundle::resourcePath() and tried as a path,
+       and the live, uncached NONCLIENTMETRICS snapshot. Not one list -
+       these have different lifetimes and none of them is "Bundle's font
+       API", since Bundle itself has none. ---- */
+    .leftpane { width: 260px; flex-shrink: 0; background: var(--bg-panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; overflow-y: auto; }
+    .src-head { padding: 9px 10px 4px; font-size: 10.5px; font-weight: 600; letter-spacing: .02em; color: var(--text-faint); background: var(--bg-panel-alt); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+    .src-head .fn { display: block; font-family: "Cascadia Code", Consolas, monospace; font-weight: 400; font-size: 9.5px; color: var(--text-faint); margin-top: 1px; text-transform: none; letter-spacing: 0; }
+    .tree-row { display: flex; align-items: center; gap: 7px; padding: 6px 10px; font-size: 12px; color: var(--text-dim); cursor: pointer; border-bottom: 1px solid oklch(93% 0.004 90); }
+    .tree-row svg { color: var(--text-faint); flex-shrink: 0; }
+    .tree-row .name { font-family: "Cascadia Code", Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tree-row .count { margin-left: auto; font-size: 10px; color: var(--text-faint); background: var(--bg-panel-alt); border-radius: 8px; padding: 1px 7px; }
+    .tree-row.selected { background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+    .tree-row.selected svg { color: var(--accent); }
+    .tree-row.selected .count { background: white; color: var(--accent); }
+    .tree-row.dim { color: var(--text-faint); }
+    .tree-row.dim .name { font-family: inherit; }
+    .tree-row .badge { margin-left: auto; font-size: 7px; text-transform: uppercase; letter-spacing: .03em; padding: 1px 5px; border-radius: 3px; flex-shrink: 0; font-weight: 600; background: oklch(93% 0.03 150); color: oklch(42% 0.11 150); }
+
+    /* ---- specimen list ---- */
+    .grid-wrap { flex: 1; min-width: 0; overflow: hidden; background: var(--bg-app); padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+    .grid-heading { font-size: 12.5px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 8px; }
+    .grid-heading .sub { font-weight: 400; color: var(--text-faint); font-size: 11px; }
+    .specimen { border: 1px solid var(--border-strong); border-radius: 7px; background: white; padding: 12px 16px; cursor: pointer; }
+    .specimen.selected { border: 1.5px solid var(--accent-line); box-shadow: 0 0 0 3px var(--accent-bg); }
+    .specimen .sp-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+    .specimen .sp-name { font-size: 12px; font-weight: 600; color: var(--text); }
+    .specimen .sp-meta { font-size: 10px; color: var(--text-faint); font-family: "Cascadia Code", Consolas, monospace; margin-left: auto; }
+    .specimen .sp-sample { font-size: 28px; color: var(--text); line-height: 1.2; }
+    .specimen.mono .sp-sample { font-family: "Cascadia Code", Consolas, monospace; }
+
+    /* ---- inspector ---- */
+    .rightpane { width: 300px; flex-shrink: 0; background: var(--bg-panel); border-left: 1px solid var(--border); display: flex; flex-direction: column; }
+    .panel-head { height: 28px; display: flex; align-items: center; padding: 0 10px; font-size: 11px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--text-faint); background: var(--bg-panel-alt); border-bottom: 1px solid var(--border); flex-shrink: 0; }
+    .prop-row { display: flex; align-items: flex-start; gap: 8px; padding: 6px 14px; font-size: 11.5px; }
+    .prop-row .k { color: var(--text-faint); width: 88px; flex-shrink: 0; padding-top: 1px; }
+    .prop-row .v { color: var(--text); font-family: "Cascadia Code", Consolas, monospace; font-size: 11px; line-height: 1.5; }
+    .insp-note { margin: 12px 14px; padding: 10px 11px; background: var(--bg-panel-alt); border-radius: 6px; font-size: 10.5px; color: var(--text-dim); line-height: 1.5; }
+    .insp-note b { color: var(--text); }
+    .insp-note.idea { background: var(--accent-bg); border: 1px dashed var(--accent-line); color: var(--text); }
+    .insp-note.idea b { color: var(--accent); }
+    .insp-note code { font-family: "Cascadia Code", Consolas, monospace; font-size: 10px; }
+    .cache-strip { margin-top: auto; border-top: 1px solid var(--border); padding: 10px 14px 12px; }
+    .cache-title { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; color: var(--text-faint); margin-bottom: 6px; }
+    .cache-row { display: flex; align-items: center; gap: 6px; padding: 3px 0; font-size: 10.5px; font-family: "Cascadia Code", Consolas, monospace; color: var(--text-dim); }
+    .cache-row .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
+
+    .statusbar { height: 24px; flex-shrink: 0; background: var(--accent); color: white; display: flex; align-items: center; gap: 16px; padding: 0 12px; font-size: 11px; }
+  </style>
+</helmet>
+
+<div class="app">
+  <div class="toolbar">
+    <div class="app-title">
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 13V3l4 2 4-2v10"/></svg>
+      codetools++ · Fonts
+    </div>
+    <div class="jumpfield"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>Filter fonts…</div>
+    <div class="tb-btn2"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 3v10M3 8h10"/></svg>Add to Resources\Fonts…</div>
+    <div class="tb-spacer"></div>
+    <div class="tb-count">142 available</div>
+  </div>
+
+  <div class="workarea">
+    <div class="leftpane">
+      <div class="src-head">System<span class="fn">FontManager::listFonts()</span></div>
+      <div class="tree-row">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 13V3l4 2 4-2v10"/></svg>
+        <span class="name">Segoe UI Variable</span>
+      </div>
+      <div class="tree-row">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 13V3l4 2 4-2v10"/></svg>
+        <span class="name">Segoe UI</span>
+      </div>
+      <div class="tree-row">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 13V3l4 2 4-2v10"/></svg>
+        <span class="name">Consolas</span>
+      </div>
+      <div class="tree-row">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 13V3l4 2 4-2v10"/></svg>
+        <span class="name">Arial</span>
+        <span class="count">+ 133 more</span>
+      </div>
+
+      <div class="src-head">Bundled — Resources\Fonts\<span class="fn">tried as a file path when the name above doesn't match</span></div>
+      <div class="tree-row selected">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="2" width="10" height="12" rx="1"/><path d="M6 5.5h4M6 8h4"/></svg>
+        <span class="name">CascadiaCode.ttf</span>
+      </div>
+      <div class="tree-row">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="2" width="10" height="12" rx="1"/><path d="M6 5.5h4M6 8h4"/></svg>
+        <span class="name">Inter-Variable.ttf</span>
+      </div>
+
+      <div class="src-head">Live System UI<span class="fn">FontManager::getSystemFont() — uncached, tracks theme</span></div>
+      <div class="tree-row dim"><span class="name">Caption</span></div>
+      <div class="tree-row dim"><span class="name">Small Caption</span></div>
+      <div class="tree-row dim"><span class="name">Menu</span></div>
+      <div class="tree-row dim"><span class="name">Status</span></div>
+      <div class="tree-row dim"><span class="name">Message</span><span class="badge">default UI font</span></div>
+    </div>
+
+    <div class="grid-wrap">
+      <div class="grid-heading">Resources\Fonts <span class="sub">2 items — not enumerated by FontManager::listFonts(), only reachable by resolving this path yourself</span></div>
+      <div class="specimen mono selected">
+        <div class="sp-head"><span class="sp-name">Cascadia Code</span><span class="sp-meta">CascadiaCode.ttf · TrueType</span></div>
+        <div class="sp-sample">Aa Bg Qy 123</div>
+      </div>
+      <div class="specimen">
+        <div class="sp-head"><span class="sp-name">Inter</span><span class="sp-meta">Inter-Variable.ttf · OpenType (variable)</span></div>
+        <div class="sp-sample">Aa Bg Qy 123</div>
+      </div>
+    </div>
+
+    <div class="rightpane">
+      <div class="panel-head">Properties — CascadiaCode.ttf</div>
+      <div class="prop-row"><div class="k">Name</div><div class="v">Cascadia Code</div></div>
+      <div class="prop-row"><div class="k">Source</div><div class="v">bundled file</div></div>
+      <div class="prop-row"><div class="k">Path</div><div class="v">Resources\Fonts\CascadiaCode.ttf</div></div>
+      <div class="prop-row"><div class="k">Resolved via</div><div class="v">FontManager::createFont() — name lookup misses, falls back to this as a file path</div></div>
+      <div class="prop-row"><div class="k">Face type</div><div class="v">TrueType (BLFontFaceType)</div></div>
+
+      <div class="insp-note"><b>Not loaded through Bundle.</b> Bundle has no font API — Resources\Fonts\ is just the expected folder (bundle.h's own layout comment). An app resolves the path itself, e.g. <code>FontManager::createFont(Bundle::instance().resourcePath("Fonts\\CascadiaCode.ttf"), 11, font)</code>.</div>
+
+      <div class="insp-note idea"><b>Open idea, not built:</b> a bundled font never appears in <code>listFonts()</code> and has to be hand-resolved by path every time it's used. Auto-scanning Resources\Fonts\ at startup and registering each file the same way — usable by plain name, cached like any other — would make "drop a .ttf in the folder, use it" actually true, instead of this manual fallback.</div>
+
+      <div class="cache-strip">
+        <div class="cache-title">FontManager cache — getFont()</div>
+        <div class="cache-row"><span class="dot"></span>Segoe UI Variable + 12</div>
+        <div class="cache-row"><span class="dot"></span>Cascadia Code + 11</div>
+        <div class="cache-row"><span class="dot"></span>Segoe UI + 12.5</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="statusbar">
+    <span>Resources\Fonts\CascadiaCode.ttf selected</span><span style="opacity:.5;">|</span><span>137 system · 2 bundled · 5 live system UI roles</span><span style="opacity:.5;">|</span><span>3 BLFont instances cached</span>
+  </div>
+</div>
+
+</x-dc>
+</body>
+</html>

@@ -1,0 +1,29 @@
+﻿clang++.exe : CTU loaded AST file: D:/code/cpp_codetools/bluesky/spike/ctu/allocator.cpp
+At line:12 char:1
++ & clang++.exe @args *> ctu_diag3.txt
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (CTU loaded AST ...u/allocator.cpp:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+consumer.cpp:9:1: warning: Potential leak of memory pointed to by 'w' [cplusplus.NewDeleteLeaks]
+    9 | }
+      | ^
+consumer.cpp:4:17: note: Calling 'makeWidget'
+    4 |     Widget* w = makeWidget();
+      |                 ^~~~~~~~~~~~
+D:\code\cpp_codetools\bluesky\spike\ctu\allocator.cpp:4:12: note: Memory is allocated
+    4 |     return new Widget();
+      |            ^~~~~~~~~~~~
+consumer.cpp:4:17: note: Returned allocated memory
+    4 |     Widget* w = makeWidget();
+      |                 ^~~~~~~~~~~~
+consumer.cpp:6:9: note: Assuming 'ready' is false
+    6 |     if (ready) {
+      |         ^~~~~
+consumer.cpp:6:5: note: Taking false branch
+    6 |     if (ready) {
+      |     ^
+consumer.cpp:9:1: note: Potential leak of memory pointed to by 'w'
+    9 | }
+      | ^
+1 warning generated.

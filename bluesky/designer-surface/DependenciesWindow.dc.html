@@ -1,0 +1,260 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    :root{
+      --bg-app: oklch(98.4% 0.002 90);
+      --bg-panel: oklch(97.2% 0.003 90);
+      --bg-panel-alt: oklch(95.3% 0.004 90);
+      --bg-canvas-well: oklch(92% 0.005 90);
+      --border: oklch(85% 0.006 90);
+      --border-strong: oklch(76% 0.008 90);
+      --text: oklch(24% 0.006 90);
+      --text-dim: oklch(48% 0.008 90);
+      --text-faint: oklch(62% 0.008 90);
+      --accent: oklch(55% 0.16 255);
+      --accent-bg: oklch(94% 0.03 255);
+      --accent-line: oklch(60% 0.15 255);
+      --stale: oklch(55% 0.18 30);
+      --stale-bg: oklch(94% 0.04 30);
+      font-family: "Segoe UI", "Segoe UI Variable", system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--text); background: var(--bg-app); }
+    a { color: var(--accent); } a:hover { color: var(--accent-line); }
+    .app { display: flex; flex-direction: column; width: 1560px; height: 900px; background: var(--bg-app); overflow: hidden; }
+
+    .toolbar { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; background: var(--bg-panel); border-bottom: 1px solid var(--border); flex-shrink: 0; }
+    .app-title { font-size: 12.5px; font-weight: 600; color: var(--text-dim); display: flex; align-items: center; gap: 7px; margin-right: 4px; }
+    .app-title svg { color: var(--accent); }
+    .jumpfield { width: 240px; height: 26px; border: 1px solid var(--border-strong); border-radius: 5px; background: white; display: flex; align-items: center; gap: 6px; padding: 0 8px; font-size: 12px; color: var(--text-faint); }
+    .depth-ctl { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px 0 10px; border: 1px solid var(--border-strong); border-radius: 5px; background: white; font-size: 12px; color: var(--text-dim); }
+    .depth-step { width: 18px; height: 18px; display: flex; align-items: center; justify-content: center; border-radius: 3px; color: var(--text-dim); }
+    .depth-step:hover { background: var(--hover); }
+    .tb-btn2 { display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border-radius: 5px; border: 1px solid var(--border-strong); font-size: 12px; color: var(--text-dim); }
+    .tb-spacer { flex: 1; }
+    .tb-count { font-size: 12px; color: var(--text-faint); }
+
+    .workarea { display: flex; flex: 1; min-height: 0; }
+    .panel-head { height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 10px; font-size: 11px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--text-faint); background: var(--bg-panel-alt); border-bottom: 1px solid var(--border); flex-shrink: 0; }
+
+    /* ---- legend rail ---- */
+    .leftpane { width: 170px; flex-shrink: 0; background: var(--bg-panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; }
+    .legend-row { display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: 11.5px; color: var(--text-dim); }
+    .legend-dot { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
+    .legend-dot.app { background: var(--accent); }
+    .legend-dot.frame { background: oklch(55% 0.16 255 / 0.35); border: 1.5px solid var(--accent-line); }
+    .legend-dot.image { background: oklch(60% 0.13 190); }
+    .legend-dot.font { background: oklch(58% 0.16 340); }
+    .legend-dot.template { background: oklch(62% 0.14 60); }
+    .legend-dot.config { background: oklch(55% 0.08 230); }
+    .legend-note { padding: 10px 12px; font-size: 10.5px; color: var(--text-faint); line-height: 1.5; border-top: 1px dashed var(--border-strong); margin-top: 8px; }
+    .legend-stale { display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin-top: 6px; border-top: 1px solid var(--border); font-size: 11px; color: var(--stale); }
+    .legend-stale .ring { width: 10px; height: 10px; border-radius: 3px; border: 2px solid var(--stale); flex-shrink: 0; }
+
+    /* ---- graph canvas ---- */
+    .graph-wrap { flex: 1; min-width: 0; position: relative; overflow: hidden; background:
+        linear-gradient(var(--bg-canvas-well) 1px, transparent 1px) 0 0/26px 26px,
+        linear-gradient(90deg, var(--bg-canvas-well) 1px, transparent 1px) 0 0/26px 26px,
+        oklch(94% 0.004 90);
+    }
+    .col-label { position: absolute; top: 10px; font-size: 10.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-faint); }
+
+    .node { position: absolute; border-radius: 7px; background: white; box-shadow: 0 1px 3px oklch(0% 0 0 / 0.10); cursor: pointer; overflow: hidden; }
+    .node.app-node { border: 1.5px solid var(--accent-line); }
+    .node.frame-node { border: 1px solid var(--accent-line); }
+    .node.res-node { border: 1px solid var(--border-strong); }
+    .node.selected { box-shadow: 0 0 0 3px var(--accent-bg), 0 2px 8px -2px oklch(0% 0 0 / 0.3); }
+    .node.stale { border: 1.5px solid var(--stale) !important; }
+    .node.dimmed { opacity: 0.32; }
+    .node.highlight { box-shadow: 0 0 0 3px var(--stale-bg); }
+    .node-bar { display: flex; align-items: center; gap: 5px; height: 20px; padding: 0 7px; font-size: 9.5px; font-weight: 600; color: var(--text-dim); background: var(--bg-panel-alt); border-bottom: 1px solid var(--border); }
+    .node-bar .type-dot { width: 7px; height: 7px; border-radius: 2px; flex-shrink: 0; }
+    .node-body { padding: 6px 8px 7px; font-size: 10.5px; color: var(--text-dim); font-family: "Cascadia Code", Consolas, monospace; }
+    .node.stale .node-body::after { content: "⚠ modified since checked"; display: block; margin-top: 3px; font-family: "Segoe UI", sans-serif; font-size: 9px; color: var(--stale); font-weight: 600; }
+    .node-expand { position: absolute; right: 5px; bottom: 4px; font-size: 8.5px; color: var(--text-faint); font-family: "Segoe UI", sans-serif; }
+
+    .edges { position: absolute; top: 0; left: 0; pointer-events: none; }
+
+    /* ---- inspector ---- */
+    .rightpane { width: 300px; flex-shrink: 0; background: var(--bg-panel); border-left: 1px solid var(--border); display: flex; flex-direction: column; }
+    .prop-row { display: flex; align-items: flex-start; gap: 8px; padding: 6px 14px; font-size: 11.5px; border-bottom: 1px solid oklch(93% 0.004 90); }
+    .prop-row .k { color: var(--text-faint); width: 70px; flex-shrink: 0; padding-top: 1px; }
+    .prop-row .v { color: var(--text); font-family: "Cascadia Code", Consolas, monospace; font-size: 11px; line-height: 1.5; }
+    .prop-row .v.stale-v { color: var(--stale); font-family: "Segoe UI", sans-serif; font-weight: 600; }
+    .used-by-list { padding: 6px 14px 10px; }
+    .used-by-row { display: flex; align-items: center; gap: 6px; padding: 3px 0; font-size: 11px; color: var(--accent); cursor: pointer; }
+    .insp-actions { display: flex; gap: 6px; padding: 10px 14px; }
+    .insp-actions .tb-btn2 { flex: 1; justify-content: center; }
+    .insp-actions .tb-btn2.primary { background: var(--accent); color: white; border-color: var(--accent); }
+    .insp-note { margin: 4px 14px 12px; padding: 10px 11px; background: var(--accent-bg); border: 1px dashed var(--accent-line); border-radius: 6px; font-size: 10.5px; color: var(--text); line-height: 1.55; }
+    .insp-note b { color: var(--accent); }
+    .insp-note code { font-family: "Cascadia Code", Consolas, monospace; font-size: 10px; }
+
+    .statusbar { height: 24px; flex-shrink: 0; background: var(--accent); color: white; display: flex; align-items: center; gap: 16px; padding: 0 12px; font-size: 11px; }
+  </style>
+</helmet>
+
+<div class="app">
+  <div class="toolbar">
+    <div class="app-title">
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="3" cy="8" r="1.6"/><circle cx="8" cy="3" r="1.6"/><circle cx="8" cy="13" r="1.6"/><circle cx="13" cy="8" r="1.6"/><path d="M4.4 7.2L6.8 4M4.4 8.8L6.8 12M9.2 4L11.6 7.2M9.2 12L11.6 8.8"/></svg>
+      codetools++ · Dependencies
+    </div>
+    <div class="jumpfield"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>Jump to node…</div>
+    <div class="depth-ctl">Search depth: 2<span class="depth-step">−</span><span class="depth-step">+</span></div>
+    <div class="tb-btn2"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M13.5 8A5.5 5.5 0 1 1 8 2.5M13.5 2.5V6h-3.5"/></svg>Rescan</div>
+    <div class="tb-spacer"></div>
+    <div class="tb-count">13 nodes · 1 stale</div>
+  </div>
+
+  <div class="workarea">
+    <div class="leftpane">
+      <div class="panel-head">Legend</div>
+      <div class="legend-row"><span class="legend-dot app"></span>Application</div>
+      <div class="legend-row"><span class="legend-dot frame"></span>Frame</div>
+      <div class="legend-row"><span class="legend-dot template"></span>Template</div>
+      <div class="legend-row"><span class="legend-dot image"></span>Image</div>
+      <div class="legend-row"><span class="legend-dot font"></span>Font</div>
+      <div class="legend-row"><span class="legend-dot config"></span>Config</div>
+      <div class="legend-stale"><span class="ring"></span>stale</div>
+      <div class="legend-note">Root-and-expand, not the whole graph at once — same shape as Unreal's Reference Viewer. Depth caps how far it draws before a node just shows a "+N more" affordance instead.</div>
+      <div class="legend-note">DLL linkages (link-time, not resource-load-time) are a deliberately separate concern — parked for now rather than half-sketched here.</div>
+    </div>
+
+    <div class="graph-wrap">
+      <div class="col-label" style="left: 24px;">Application</div>
+      <div class="col-label" style="left: 250px;">Frames</div>
+      <div class="col-label" style="left: 560px;">Resources</div>
+
+      <svg class="edges" width="900" height="700">
+        <defs>
+          <marker id="e-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+            <path d="M0,0 L8,4 L0,8 z" fill="oklch(58% 0.01 90)"/>
+          </marker>
+        </defs>
+        <!-- Application -> Info.json (config, not a Frame - see Bundle::ensureInfoLoaded()) -->
+        <path d="M 90 164 C 90 185, 90 190, 90 210" fill="none" stroke="oklch(55% 0.08 230)" stroke-width="1.4" marker-end="url(#e-arrow)"/>
+
+        <!-- Application -> Frames -->
+        <path d="M 174 130 C 210 130, 210 66, 250 66" fill="none" stroke="oklch(58% 0.01 90)" stroke-width="1.4" marker-end="url(#e-arrow)"/>
+        <path d="M 174 140 C 210 140, 210 146, 250 146" fill="none" stroke="oklch(58% 0.01 90)" stroke-width="1.4" marker-end="url(#e-arrow)"/>
+        <path d="M 174 150 C 210 150, 210 226, 250 226" fill="none" stroke="oklch(58% 0.01 90)" stroke-width="1.4" marker-end="url(#e-arrow)"/>
+        <path d="M 174 160 C 210 160, 210 306, 250 306" fill="none" stroke="oklch(58% 0.01 90)" stroke-width="1.4" marker-end="url(#e-arrow)"/>
+        <path d="M 174 170 C 210 170, 210 386, 250 386" fill="none" stroke="oklch(58% 0.01 90)" stroke-width="1.4" marker-end="url(#e-arrow)"/>
+
+        <!-- cppEditorRoot -> Cascadia Code, icon-save.png (stale) -->
+        <path d="M 430 76 C 480 76, 480 40, 560 40" fill="none" stroke="oklch(58% 0.01 90)" stroke-width="1.4" marker-end="url(#e-arrow)"/>
+        <path d="M 430 86 C 480 86, 480 114, 560 114" fill="none" stroke="oklch(72% 0.14 30)" stroke-width="1.5" marker-end="url(#e-arrow)"/>
+
+        <!-- openFileDialog -> icon-folder.png, dialogButtons.newui -->
+        <path d="M 430 156 C 480 156, 480 190, 560 190" fill="none" stroke="oklch(58% 0.01 90)" stroke-width="1.4" marker-end="url(#e-arrow)"/>
+        <path d="M 430 166 C 500 166, 500 268, 560 268" fill="none" stroke="oklch(58% 0.01 90)" stroke-width="1.4" marker-end="url(#e-arrow)"/>
+
+        <!-- preferencesWindow -> Inter, dialogButtons.newui (2nd inbound) -->
+        <path d="M 430 236 C 480 236, 480 344, 560 344" fill="none" stroke="oklch(58% 0.01 90)" stroke-width="1.4" marker-end="url(#e-arrow)"/>
+        <path d="M 430 246 C 500 246, 500 278, 560 278" fill="none" stroke="oklch(58% 0.01 90)" stroke-width="1.4" marker-end="url(#e-arrow)"/>
+
+        <!-- aboutDialog -> app-icon.png -->
+        <path d="M 430 316 C 480 316, 480 420, 560 420" fill="none" stroke="oklch(58% 0.01 90)" stroke-width="1.4" marker-end="url(#e-arrow)"/>
+      </svg>
+
+      <!-- Application (root) -->
+      <div class="node app-node" style="left: 24px; top: 118px; width: 150px;">
+        <div class="node-bar"><span class="type-dot" style="background: var(--accent);"></span>Application</div>
+        <div class="node-body">codetools++.exe</div>
+      </div>
+
+      <!-- Config - a sibling of Resources\, not a Frame; read once via
+           Bundle::ensureInfoLoaded() for appName()/appVersion() -->
+      <div class="node res-node" style="left: 24px; top: 210px; width: 150px;">
+        <div class="node-bar"><span class="type-dot" style="background: oklch(55% 0.08 230);"></span>Config</div>
+        <div class="node-body">Info.json</div>
+      </div>
+
+      <!-- Frames -->
+      <div class="node frame-node" style="left: 250px; top: 52px; width: 180px;">
+        <div class="node-bar"><span class="type-dot" style="background: var(--accent-line);"></span>Frame · Main</div>
+        <div class="node-body">cppEditorRoot.newui</div>
+      </div>
+      <div class="node frame-node" style="left: 250px; top: 132px; width: 180px;">
+        <div class="node-bar"><span class="type-dot" style="background: var(--accent-line);"></span>Frame · Dialog</div>
+        <div class="node-body">openFileDialog.newui</div>
+      </div>
+      <div class="node frame-node" style="left: 250px; top: 212px; width: 180px;">
+        <div class="node-bar"><span class="type-dot" style="background: var(--accent-line);"></span>Frame · Window</div>
+        <div class="node-body">preferencesWindow.newui</div>
+      </div>
+      <div class="node frame-node" style="left: 250px; top: 292px; width: 180px;">
+        <div class="node-bar"><span class="type-dot" style="background: var(--accent-line);"></span>Frame · Dialog</div>
+        <div class="node-body">aboutDialog.newui</div>
+      </div>
+      <div class="node frame-node dimmed" style="left: 250px; top: 372px; width: 180px;">
+        <div class="node-bar"><span class="type-dot" style="background: var(--accent-line);"></span>Frame · Dialog</div>
+        <div class="node-body">findReplaceDialog.newui</div>
+        <div class="node-expand">no resources at depth 2</div>
+      </div>
+
+      <!-- Resources -->
+      <div class="node res-node" style="left: 560px; top: 26px; width: 190px;">
+        <div class="node-bar"><span class="type-dot" style="background: oklch(58% 0.16 340);"></span>Font</div>
+        <div class="node-body">Cascadia Code</div>
+      </div>
+      <div class="node res-node stale" style="left: 560px; top: 100px; width: 190px;">
+        <div class="node-bar"><span class="type-dot" style="background: oklch(60% 0.13 190);"></span>Image</div>
+        <div class="node-body">icon-save.png</div>
+      </div>
+      <div class="node res-node" style="left: 560px; top: 176px; width: 190px;">
+        <div class="node-bar"><span class="type-dot" style="background: oklch(60% 0.13 190);"></span>Image</div>
+        <div class="node-body">icon-folder.png</div>
+      </div>
+      <div class="node res-node selected" style="left: 560px; top: 252px; width: 190px;">
+        <div class="node-bar"><span class="type-dot" style="background: oklch(62% 0.14 60);"></span>Template</div>
+        <div class="node-body">dialogButtons.newui</div>
+        <div class="node-expand">▸ 2 controls</div>
+      </div>
+      <div class="node res-node" style="left: 560px; top: 330px; width: 190px;">
+        <div class="node-bar"><span class="type-dot" style="background: oklch(58% 0.16 340);"></span>Font</div>
+        <div class="node-body">Inter</div>
+      </div>
+      <div class="node res-node" style="left: 560px; top: 406px; width: 190px;">
+        <div class="node-bar"><span class="type-dot" style="background: oklch(60% 0.13 190);"></span>Image</div>
+        <div class="node-body">app-icon.png</div>
+      </div>
+    </div>
+
+    <div class="rightpane">
+      <div class="panel-head">Selected — dialogButtons.newui</div>
+      <div class="prop-row"><div class="k">Type</div><div class="v">Template</div></div>
+      <div class="prop-row"><div class="k">Path</div><div class="v">Resources\Templates\dialogButtons.newui</div></div>
+      <div class="prop-row"><div class="k">Status</div><div class="v">Fresh — checked 2 min ago</div></div>
+
+      <div class="panel-head">Used by (2)</div>
+      <div class="used-by-list">
+        <div class="used-by-row">↳ openFileDialog.newui</div>
+        <div class="used-by-row">↳ preferencesWindow.newui</div>
+      </div>
+
+      <div class="insp-actions">
+        <div class="tb-btn2 primary">Edit in Templates…</div>
+        <div class="tb-btn2">Highlight users</div>
+      </div>
+
+      <div class="insp-note"><b>Open idea, needs real support code.</b> Bundle has no concept of "what uses what" today — nothing records that a Frame references a given font or image. Two ways to build this: (1) a <b>static scan</b> of each *.newui file's JSON5 (font names/paths, image paths under Resources\Images\, and — trickier — spotting a template's own structure once it's been inserted, since loadView() just returns plain View nodes with no provenance marker left behind); or (2) <b>instrumenting</b> Bundle::loadImage()/createFont()/loadView() to log real requests as they happen, which is more accurate for a resource picked at runtime but needs new plumbing either way. "Fresh/stale" above would come from comparing each resource file's mtime against when a Frame's own *.newui was last saved.</div>
+    </div>
+  </div>
+
+  <div class="statusbar">
+    <span>dialogButtons.newui selected</span><span style="opacity:.5;">|</span><span>used by 2 Frames</span><span style="opacity:.5;">|</span><span>depth 2 of 3 possible</span>
+  </div>
+</div>
+
+</x-dc>
+</body>
+</html>

@@ -1,0 +1,422 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    :root{
+      --bg-app: oklch(98.4% 0.002 90);
+      --bg-panel: oklch(97.2% 0.003 90);
+      --bg-panel-alt: oklch(95.3% 0.004 90);
+      --bg-canvas-well: oklch(89% 0.006 90);
+      --border: oklch(85% 0.006 90);
+      --border-strong: oklch(76% 0.008 90);
+      --text: oklch(24% 0.006 90);
+      --text-dim: oklch(48% 0.008 90);
+      --text-faint: oklch(62% 0.008 90);
+      --accent: oklch(55% 0.16 255);
+      --accent-bg: oklch(94% 0.03 255);
+      --accent-line: oklch(60% 0.15 255);
+      font-family: "Segoe UI", "Segoe UI Variable", system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--text); background: var(--bg-app); }
+    a { color: var(--accent); } a:hover { color: var(--accent-line); }
+    .app { display: flex; flex-direction: column; width: 1620px; height: 900px; background: var(--bg-app); overflow: hidden; }
+
+    .toolbar { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; background: var(--bg-panel); border-bottom: 1px solid var(--border); flex-shrink: 0; }
+    .app-title { font-size: 12.5px; font-weight: 600; color: var(--text-dim); display: flex; align-items: center; gap: 7px; margin-right: 8px; }
+    .app-title svg { color: var(--accent); }
+    .jumpfield { width: 260px; height: 26px; border: 1px solid var(--border-strong); border-radius: 5px; background: white; display: flex; align-items: center; gap: 6px; padding: 0 8px; font-size: 12px; color: var(--text-faint); }
+    .tb-btn2 { display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border-radius: 5px; border: 1px solid var(--border-strong); font-size: 12px; color: var(--text-dim); }
+    .tb-spacer { flex: 1; }
+    .tb-zoom { font-size: 12px; color: var(--text-dim); display: flex; align-items: center; gap: 4px; }
+
+    .workarea { display: flex; flex: 1; min-height: 0; position: relative; }
+
+    .leftpane { width: 250px; flex-shrink: 0; background: var(--bg-panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; }
+    .panel-head { height: 28px; display: flex; align-items: center; padding: 0 10px; font-size: 11px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--text-faint); background: var(--bg-panel-alt); border-bottom: 1px solid var(--border); flex-shrink: 0; }
+    .win-row { padding: 8px 10px; border-bottom: 1px solid oklch(93% 0.004 90); }
+    .win-row.focused { background: var(--accent-bg); }
+    .win-row .name { font-size: 12.5px; color: var(--text); display: flex; align-items: center; gap: 6px; }
+    .win-row.focused .name { color: var(--accent); font-weight: 600; }
+    .win-row .badge { font-size: 9px; text-transform: uppercase; letter-spacing: .03em; padding: 1px 6px; border-radius: 3px; flex-shrink: 0; }
+    .badge.main { background: oklch(93% 0.02 255); color: oklch(45% 0.14 255); }
+    .badge.dialog { background: oklch(94% 0.03 30); color: oklch(48% 0.15 40); }
+    .badge.window { background: oklch(93% 0.03 300); color: oklch(45% 0.14 300); }
+    .badge.tool { background: oklch(93% 0.03 150); color: oklch(42% 0.11 150); }
+    .win-row .from { font-size: 10.5px; color: var(--text-faint); margin-top: 3px; padding-left: 2px; }
+    .win-row.add-row { border-top: 1px dashed var(--border-strong); border-bottom: none; cursor: grab; }
+    .win-row.add-row .name { color: var(--text-faint); font-style: italic; }
+
+    .ghost-chip { position: absolute; border: 1.5px dashed var(--accent-line); border-radius: 6px; background: oklch(97% 0.015 255 / 0.7); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; }
+    .ghost-chip span { font-size: 10.5px; color: var(--accent); font-style: italic; }
+    .ghost-caption { position: absolute; font-size: 9.5px; color: var(--text-faint); line-height: 1.4; }
+
+    /* ---- infinite canvas ---- */
+    .canvas-wrap { flex: 1; min-width: 0; background:
+        linear-gradient(var(--bg-canvas-well) 1px, transparent 1px) 0 0/28px 28px,
+        linear-gradient(90deg, var(--bg-canvas-well) 1px, transparent 1px) 0 0/28px 28px,
+        oklch(92% 0.005 90);
+      position: relative; overflow: hidden; }
+
+    .arrow { position: absolute; pointer-events: none; }
+    .arrow-label { position: absolute; font-size: 10px; color: var(--text-faint); background: oklch(92% 0.005 90); padding: 0 4px; font-family: "Segoe UI", sans-serif; }
+
+    .chip { position: absolute; background: white; border: 1px solid var(--border-strong); border-radius: 6px; box-shadow: 0 1px 3px oklch(0% 0 0 / 0.10); overflow: hidden; }
+    .chip .chip-bar { height: 16px; background: var(--bg-panel-alt); border-bottom: 1px solid var(--border); font-size: 8.5px; color: var(--text-faint); display: flex; align-items: center; gap: 4px; padding: 0 6px; }
+    .chip .chip-body { padding: 6px; }
+    .chip .ln { height: 4px; border-radius: 2px; background: oklch(88% 0.006 90); margin-bottom: 4px; }
+
+    /* ---- Application root - the one node every Frame Map has, unconditionally;
+       distinguished (accent border/header) from Window/Dialog chips since it's
+       structurally different: there's exactly one, it's never opened/closed by
+       a command the way the others are, and it's what owns/creates the Frame(s). ---- */
+    .chip.app-root { border: 1.5px solid var(--accent-line); box-shadow: 0 2px 10px -2px oklch(55% 0.16 255 / 0.28); }
+    .chip.app-root .chip-bar { background: var(--accent-bg); color: var(--accent); font-size: 9.5px; font-weight: 600; }
+    .chip.app-root .chip-body { padding: 8px 10px; }
+    .chip.app-root .exe { font-family: "Cascadia Code", Consolas, monospace; font-size: 10px; color: var(--text-dim); }
+    .chip.app-root .role { font-size: 9.5px; color: var(--text-faint); margin-top: 5px; line-height: 1.4; }
+
+    /* ---- Frame nodes - every Window/Dialog on the map is backed by its own
+       newui::Frame, same as Main Window (the .focus-frame below is just this
+       same concept, expanded). Window-chrome dots + the leftpane's own
+       main/dialog/window/tool badge make that legible at a glance without
+       repeating the word "Frame" on every chip. ---- */
+    .frame-node .chip-bar { gap: 5px; }
+    .frame-node .win-dots { display: flex; gap: 3px; flex-shrink: 0; }
+    .frame-node .win-dots span { width: 5px; height: 5px; border-radius: 50%; background: var(--border-strong); display: block; }
+    .frame-node .frame-title { color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .frame-node .chip-bar .badge { font-size: 7px; padding: 1px 4px; letter-spacing: 0; flex-shrink: 0; }
+    .frame-node .frame-type { font-family: "Cascadia Code", Consolas, monospace; font-size: 9px; color: var(--text-faint); padding: 0 6px 5px; margin-top: -2px; }
+
+    .focus-frame { position: absolute; background: white; border: 2px solid var(--accent-line); border-radius: 6px; box-shadow: 0 8px 28px -6px oklch(0% 0 0 / 0.28); display: flex; flex-direction: column; }
+    .focus-bar { height: 26px; background: var(--bg-panel-alt); border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 10px; padding: 0 10px; font-size: 11px; color: var(--text-dim); flex-shrink: 0; }
+    .focus-bar b { color: var(--text); font-weight: 600; }
+
+    /* ---- the actual app commands living inside Main Window - this is where
+       "wired to a delegate" belongs (see implnotes): each is its own control,
+       dotted only if it really has a handler. Save has none on purpose, to
+       show the contrast. ---- */
+    .cmd-strip { display: flex; gap: 5px; flex-wrap: wrap; padding: 6px 10px; border-bottom: 1px solid var(--border); background: var(--bg-panel-alt); flex-shrink: 0; }
+    .cmd { position: relative; font-size: 10.5px; padding: 3px 9px; border-radius: 4px; border: 1px solid var(--border-strong); background: white; color: var(--text-dim); }
+    .cmd.wired-dot { color: var(--text); cursor: pointer; }
+
+    .source-node { font-family: "Cascadia Code", Consolas, monospace; font-size: 11.5px; color: var(--text-dim); line-height: 1.6; padding: 12px; flex: 3; }
+    .source-node .ln2 { color: var(--text-faint); display: inline-block; width: 18px; }
+    .outline-node { background: var(--bg-panel-alt); border-top: 1px solid var(--border); padding: 8px 12px; font-family: "Cascadia Code", Consolas, monospace; font-size: 11px; color: var(--text-faint); flex: 1; }
+
+    .float-panel { position: absolute; background: white; border: 1px solid var(--border-strong); border-radius: 7px; box-shadow: 0 6px 20px -6px oklch(0% 0 0 / 0.25); }
+    .float-panel .fp-head { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; color: var(--text-faint); padding: 7px 10px 4px; }
+    .fp-props .prop-row { display: flex; align-items: center; gap: 8px; padding: 4px 10px; font-size: 11.5px; }
+    .fp-props .k { color: var(--text-faint); width: 76px; flex-shrink: 0; }
+    .fp-props .v { color: var(--text); display: flex; align-items: center; gap: 5px; }
+    .swatch { width: 11px; height: 11px; border-radius: 2px; border: 1px solid var(--border-strong); flex-shrink: 0; }
+
+    .statusbar { height: 24px; flex-shrink: 0; background: var(--accent); color: white; display: flex; align-items: center; gap: 16px; padding: 0 12px; font-size: 11px; }
+
+    .implnotes { width: 1620px; background: var(--bg-panel); border-top: 1px solid var(--border); padding: 8px 14px 10px; display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--text-dim); min-height: 66px; }
+    .implnotes b { color: var(--text); font-weight: 600; }
+    .in-legend { display: flex; align-items: center; gap: 3px; }
+    .in-list-title { font-size: 11.5px; font-weight: 600; color: var(--text); }
+    .in-empty { color: var(--text-faint); font-style: italic; }
+    .deleg-row { display: flex; align-items: center; gap: 8px; padding: 3px 6px; border-radius: 4px; cursor: pointer; }
+    .deleg-row:hover { background: var(--bg-panel-alt); }
+    .deleg-name { font-family: "Cascadia Code", Consolas, monospace; font-size: 10.5px; color: var(--text-dim); min-width: 130px; }
+    .deleg-arrow { color: var(--text-faint); }
+    .deleg-bound { font-family: "Cascadia Code", Consolas, monospace; font-size: 10.5px; color: var(--text); }
+    .deleg-loc { margin-left: auto; font-family: "Cascadia Code", Consolas, monospace; font-size: 10px; color: var(--accent); }
+    .jump-note { font-size: 10.5px; color: var(--accent); font-style: italic; padding-left: 2px; }
+
+    /* ---- "wired to a real delegate" indicator - see cmd-strip above. Only
+       controls that live inside an actual Frame/Dialog (like these commands)
+       get one; Frame Map's own chrome (rail, toolbar, chips, panels) never
+       does, since none of that is part of the app being designed. ---- */
+    .wired-dot::after { content: ""; position: absolute; top: -3px; right: -3px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px white; z-index: 5; }
+    .legend-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px white, 0 0 0 3px var(--border-strong); vertical-align: middle; margin: 0 1px; }
+  </style>
+</helmet>
+
+<div class="app">
+  <div class="toolbar">
+    <div class="app-title">
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2" width="5" height="5" rx="0.5"/><rect x="9" y="2" width="5" height="5" rx="0.5"/><rect x="2" y="9" width="5" height="5" rx="0.5"/><rect x="9" y="9" width="5" height="5" rx="0.5"/></svg>
+      codetools++ · Frame Map
+    </div>
+    <div class="jumpfield"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>Jump to window or dialog…</div>
+    <div class="tb-btn2"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 3v10M3 8h10"/></svg>New window</div>
+    <div class="tb-spacer"></div>
+    <div class="tb-zoom">
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+      62%
+    </div>
+  </div>
+
+  <div class="workarea">
+    <div class="leftpane">
+      <div class="panel-head">Windows &amp; Dialogs</div>
+      <div class="win-row focused">
+        <div class="name"><span class="badge main">Main</span>Main Window</div>
+      </div>
+      <div class="win-row">
+        <div class="name"><span class="badge dialog">Dialog</span>Open File</div>
+        <div class="from">opened from Main Window → File → Open…</div>
+      </div>
+      <div class="win-row">
+        <div class="name"><span class="badge dialog">Dialog</span>Find &amp; Replace</div>
+        <div class="from">opened from Main Window → Edit → Find</div>
+      </div>
+      <div class="win-row">
+        <div class="name"><span class="badge window">Window</span>Preferences</div>
+        <div class="from">opened from Main Window → Edit → Preferences…</div>
+      </div>
+      <div class="win-row">
+        <div class="name"><span class="badge dialog">Dialog</span>About codetools++</div>
+        <div class="from">opened from Main Window → Help → About</div>
+      </div>
+      <div class="win-row">
+        <div class="name"><span class="badge tool">Tool win.</span>Symbol Outline</div>
+        <div class="from">not yet wired to a command</div>
+      </div>
+      <div class="win-row add-row" title="onClick → SceneMap::createWindow() - drag this onto a menu item or button to wire its trigger too">
+        <div class="name"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 3v10M3 8h10"/></svg>Add window or dialog…</div>
+      </div>
+    </div>
+
+    <div class="canvas-wrap">
+      <!-- connecting arrows -->
+      <svg width="1420" height="656" style="position:absolute; top:0; left:0;">
+        <defs>
+          <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0,0 L8,4 L0,8 z" fill="oklch(58% 0.01 90)"/>
+          </marker>
+        </defs>
+        <path d="M 170 298 C 185 298, 185 280, 200 280" fill="none" stroke="oklch(60% 0.15 255)" stroke-width="1.6" marker-end="url(#arrow)"/>
+        <path d="M 630 210 C 720 210, 720 90, 820 90" fill="none" stroke="oklch(58% 0.01 90)" stroke-width="1.4" marker-end="url(#arrow)"/>
+        <path d="M 630 260 C 720 260, 720 300, 820 300" fill="none" stroke="oklch(58% 0.01 90)" stroke-width="1.4" marker-end="url(#arrow)"/>
+        <path d="M 630 380 C 720 380, 720 470, 820 470" fill="none" stroke="oklch(58% 0.01 90)" stroke-width="1.4" marker-end="url(#arrow)"/>
+        <path d="M 1100 90 C 1140 90, 1140 40, 1180 40" fill="none" stroke="oklch(58% 0.01 90)" stroke-width="1.4" marker-end="url(#arrow)"/>
+      </svg>
+
+      <!-- the one node every Frame Map has, unconditionally - see this file's
+           own .app-root comment. Leftmost because it's where things start:
+           the process entry point, before any Window/Dialog exists. -->
+      <div class="chip app-root" style="left: 20px; top: 250px; width: 148px; height: 96px;">
+        <div class="chip-bar">
+          <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="3" width="12" height="8" rx="1"/><path d="M6 13h4M8 11v2"/></svg>
+          Application
+        </div>
+        <div class="chip-body">
+          <div class="exe">codetools++.exe</div>
+          <div class="role">one per process — creates &amp; owns the Frame(s)</div>
+        </div>
+      </div>
+      <div class="arrow-label" style="top: 268px; left: 176px;">owns</div>
+
+      <div class="arrow-label" style="top: 92px; left: 710px;">File → Open…</div>
+      <div class="arrow-label" style="top: 242px; left: 710px;">Edit → Find</div>
+      <div class="arrow-label" style="top: 362px; left: 700px;">Edit → Preferences</div>
+      <div class="arrow-label" style="top: 22px; left: 1102px;">Help → About</div>
+
+      <!-- focused window - the cmd-strip below is Main Window's own command
+           bar, the actual controls a real delegate is (or isn't) wired to -->
+      <div class="focus-frame" style="left: 200px; top: 130px; width: 430px; height: 300px;">
+        <div class="focus-bar"><b>Main Window</b> — cppEditorRoot.newui</div>
+        <div class="cmd-strip">
+          <div class="cmd wired-dot" title="2 delegates wired - click for the list" onClick="{{ pickOpen }}">Open…</div>
+          <div class="cmd wired-dot" title="1 delegate wired - click for the list" onClick="{{ pickFind }}">Find</div>
+          <div class="cmd wired-dot" title="1 delegate wired - click for the list" onClick="{{ pickPrefs }}">Preferences…</div>
+          <div class="cmd wired-dot" title="1 delegate wired - click for the list" onClick="{{ pickAbout }}">About</div>
+          <div class="cmd">Save</div>
+        </div>
+        <div class="source-node"><span class="ln2">1</span>#include &lt;cpptools/parser.h&gt;<br><span class="ln2">2</span><br><span class="ln2">3</span>int main() {<br><span class="ln2">4</span>&nbsp;&nbsp;return 0;<br><span class="ln2">5</span>}</div>
+        <div class="outline-node">Function main @ 3:5</div>
+      </div>
+
+      <div class="float-panel fp-props" style="left: 640px; top: 150px; width: 190px;">
+        <div class="fp-head">Selected — TextControl</div>
+        <div class="prop-row"><div class="k">Weight</div><div class="v">3.0</div></div>
+        <div class="prop-row"><div class="k">Background</div><div class="v"><span class="swatch" style="background:white;"></span>WindowBackground</div></div>
+        <div style="height:6px;"></div>
+      </div>
+
+      <!-- window chips - each its own newui::Frame, same as Main Window
+           (its .focus-frame is this same concept, just expanded) -->
+      <div class="chip frame-node" style="left: 820px; top: 60px; width: 220px; height: 130px;">
+        <div class="chip-bar">
+          <span class="win-dots"><span></span><span></span><span></span></span>
+          <span class="frame-title">Open File</span>
+          <span class="tb-spacer"></span>
+          <span class="badge dialog">Dialog</span>
+        </div>
+        <div class="frame-type">newui::Frame</div>
+        <div class="chip-body">
+          <div class="ln" style="width:70%;"></div><div class="ln" style="width:90%;"></div><div class="ln" style="width:55%;"></div>
+          <div class="ln" style="width:100%;margin-top:8px;height:20px;background:var(--accent-bg);border:1px solid var(--accent-line);"></div>
+        </div>
+      </div>
+
+      <div class="chip frame-node" style="left: 820px; top: 250px; width: 220px; height: 100px;">
+        <div class="chip-bar">
+          <span class="win-dots"><span></span><span></span><span></span></span>
+          <span class="frame-title">Find &amp; Replace</span>
+          <span class="tb-spacer"></span>
+          <span class="badge dialog">Dialog</span>
+        </div>
+        <div class="frame-type">newui::Frame</div>
+        <div class="chip-body">
+          <div class="ln" style="width:85%;"></div><div class="ln" style="width:85%;"></div><div class="ln" style="width:40%;"></div>
+        </div>
+      </div>
+
+      <div class="chip frame-node" style="left: 820px; top: 420px; width: 220px; height: 130px;">
+        <div class="chip-bar">
+          <span class="win-dots"><span></span><span></span><span></span></span>
+          <span class="frame-title">Preferences</span>
+          <span class="tb-spacer"></span>
+          <span class="badge window">Window</span>
+        </div>
+        <div class="frame-type">newui::Frame</div>
+        <div class="chip-body">
+          <div class="ln" style="width:60%;"></div><div class="ln" style="width:60%;"></div><div class="ln" style="width:60%;"></div><div class="ln" style="width:60%;"></div>
+        </div>
+      </div>
+
+      <div class="chip frame-node" style="left: 1180px; top: 10px; width: 150px; height: 80px;">
+        <div class="chip-bar">
+          <span class="win-dots"><span></span><span></span><span></span></span>
+          <span class="frame-title">About</span>
+          <span class="tb-spacer"></span>
+          <span class="badge dialog">Dialog</span>
+        </div>
+        <div class="frame-type">newui::Frame</div>
+        <div class="chip-body">
+          <div class="ln" style="width:70%;"></div><div class="ln" style="width:50%;"></div>
+        </div>
+      </div>
+
+      <!-- exists, but no arrow in - unwired to any command yet, same "Symbol
+           Outline" row as the leftpane's own not-yet-wired one. Dashed +
+           dimmed reads as "present, not reachable" rather than "planned". -->
+      <div class="chip frame-node" style="left: 820px; top: 560px; width: 220px; height: 92px; border: 1.5px dashed var(--border-strong); opacity: 0.72;">
+        <div class="chip-bar">
+          <span class="win-dots"><span></span><span></span><span></span></span>
+          <span class="frame-title">Symbol Outline</span>
+          <span class="tb-spacer"></span>
+          <span class="badge tool">Tool win.</span>
+        </div>
+        <div class="frame-type">newui::Frame</div>
+        <div class="chip-body">
+          <div class="ln" style="width:65%;"></div><div class="ln" style="width:45%;"></div>
+          <div style="font-size: 9.5px; color: var(--text-faint); font-style: italic; margin-top: 4px;">not yet wired to a command</div>
+        </div>
+      </div>
+
+      <!-- drag-connect in progress: dragging the "+ Add window" row out to create + wire a new one -->
+      <svg width="1620" height="836" style="position:absolute; top:0; left:0; pointer-events:none;">
+        <path d="M 295 329 C 380 329, 380 470, 460 500" fill="none" stroke="oklch(60% 0.15 255)" stroke-width="1.6" stroke-dasharray="4 3"/>
+        <circle cx="460" cy="500" r="4" fill="none" stroke="oklch(60% 0.15 255)" stroke-width="1.6"/>
+      </svg>
+      <div class="ghost-chip" style="left: 470px; top: 480px; width: 190px; height: 64px;">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="oklch(60% 0.15 255)" stroke-width="1.6"><path d="M8 3v10M3 8h10"/></svg>
+        <span>New Window</span>
+      </div>
+      <div class="ghost-caption" style="left: 470px; top: 548px; width: 230px;">Drop here to create — or drop on a menu item/button to wire its trigger.</div>
+    </div>
+  </div>
+
+  <div class="statusbar">
+    <span>Main Window focused</span><span style="opacity:.5;">|</span><span>6 windows/dialogs in project</span><span style="opacity:.5;">|</span><span>codetools++.newui-project</span>
+  </div>
+</div>
+
+<div class="implnotes">
+  <div class="in-legend"><span class="legend-dot"></span> click a wired command above for its delegates - click a delegate to jump to where it's wired in code</div>
+  <sc-if value="{{noSelection}}" hint-placeholder-val="{{true}}">
+    <div class="in-empty">nothing selected yet</div>
+  </sc-if>
+  <sc-if value="{{hasSelection}}" hint-placeholder-val="{{false}}">
+    <div class="in-list-title">{{listTitle}}</div>
+    <sc-for list="{{rows}}" as="row" hint-placeholder-count="2">
+      <div class="deleg-row" onClick="{{row.jump}}">
+        <span class="deleg-name">{{row.name}}</span>
+        <span class="deleg-arrow">→</span>
+        <span class="deleg-bound">{{row.bound}}</span>
+        <span class="deleg-loc">{{row.loc}}</span>
+      </div>
+    </sc-for>
+    <sc-if value="{{jumpNote}}" hint-placeholder-val="{{false}}">
+      <div class="jump-note">↳ {{jumpNote}}</div>
+    </sc-if>
+  </sc-if>
+</div>
+
+<script data-dc-script>
+class Component extends DCLogic {
+  select(cmdId) {
+    return () => {
+      this.setState({ selectedCmd: cmdId, jumpNote: '' });
+    };
+  }
+
+  jumpTo(loc) {
+    return () => {
+      this.setState({ jumpNote: 'opens ' + loc + ' in the code editor' });
+    };
+  }
+
+  renderVals() {
+    const commands = {
+      open: {
+        label: 'Open…', delegates: [
+          { name: 'onActionPerformed', bound: 'MainWindowCommands::openFile()', loc: 'MainWindowCommands.cpp:42' },
+          { name: 'onActionUpdated', bound: 'MainWindowCommands::canOpenFile()', loc: 'MainWindowCommands.cpp:38' },
+        ]
+      },
+      find: {
+        label: 'Find', delegates: [
+          { name: 'onClick', bound: 'MainWindowCommands::findAndReplace()', loc: 'MainWindowCommands.cpp:57' },
+        ]
+      },
+      prefs: {
+        label: 'Preferences…', delegates: [
+          { name: 'onClick', bound: 'MainWindowCommands::showPreferences()', loc: 'MainWindowCommands.cpp:64' },
+        ]
+      },
+      about: {
+        label: 'About', delegates: [
+          { name: 'onClick', bound: 'MainWindowCommands::showAbout()', loc: 'MainWindowCommands.cpp:71' },
+        ]
+      },
+    };
+
+    const sel = this.state.selectedCmd;
+    const cmd = sel ? commands[sel] : null;
+    const rows = cmd ? cmd.delegates.map((d) => ({
+      name: d.name,
+      bound: d.bound,
+      loc: d.loc,
+      jump: this.jumpTo(d.loc),
+    })) : [];
+
+    return {
+      noSelection: !cmd,
+      hasSelection: !!cmd,
+      listTitle: cmd ? cmd.label : '',
+      rows,
+      jumpNote: this.state.jumpNote || '',
+      pickOpen: this.select('open'),
+      pickFind: this.select('find'),
+      pickPrefs: this.select('prefs'),
+      pickAbout: this.select('about'),
+    };
+  }
+}
+</script>
+</x-dc>
+</body>
+</html>

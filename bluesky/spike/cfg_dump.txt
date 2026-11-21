@@ -1,0 +1,71 @@
+﻿clang++.exe : int branchyLoop(int n)
+At line:4 char:1
++ & clang++.exe @args *> cfg_dump3.txt
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (int branchyLoop(int n):String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+ [B8 (ENTRY)]
+   Succs (1): B7
+
+ [B1]
+   1: total
+   2: [B1.1] (ImplicitCastExpr, LValueToRValue, int)
+   3: return [B1.2];
+   Preds (1): B6
+   Succs (1): B0
+
+ [B2]
+   1: i
+   2: ++[B2.1]
+   Preds (2): B3 B4
+   Succs (1): B6
+
+ [B3]
+   1: total
+   2: i
+   3: [B3.2] (ImplicitCastExpr, LValueToRValue, int)
+   4: [B3.1] -= [B3.3]
+   Preds (1): B5
+   Succs (1): B2
+
+ [B4]
+   1: total
+   2: i
+   3: [B4.2] (ImplicitCastExpr, LValueToRValue, int)
+   4: [B4.1] += [B4.3]
+   Preds (1): B5
+   Succs (1): B2
+
+ [B5]
+   1: i
+   2: [B5.1] (ImplicitCastExpr, LValueToRValue, int)
+   3: 2
+   4: [B5.2] % [B5.3]
+   5: 0
+   6: [B5.4] == [B5.5]
+   T: if [B5.6]
+   Preds (1): B6
+   Succs (2): B4 B3
+
+ [B6]
+   1: i
+   2: [B6.1] (ImplicitCastExpr, LValueToRValue, int)
+   3: n
+   4: [B6.3] (ImplicitCastExpr, LValueToRValue, int)
+   5: [B6.2] < [B6.4]
+   T: for (...; [B6.5]; ...)
+   Preds (2): B2 B7
+   Succs (2): B5 B1
+
+ [B7]
+   1: 0
+   2: int total = 0;
+   3: 0
+   4: int i = 0;
+   Preds (1): B8
+   Succs (1): B6
+
+ [B0 (EXIT)]
+   Preds (1): B1
+

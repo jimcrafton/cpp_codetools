@@ -1,0 +1,117 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    :root{
+      --bg-app: oklch(98.4% 0.002 90);
+      --bg-panel: oklch(97.2% 0.003 90);
+      --bg-panel-alt: oklch(95.3% 0.004 90);
+      --bg-canvas-well: oklch(90.5% 0.005 90);
+      --border: oklch(85% 0.006 90);
+      --border-strong: oklch(76% 0.008 90);
+      --text: oklch(24% 0.006 90);
+      --text-dim: oklch(48% 0.008 90);
+      --text-faint: oklch(62% 0.008 90);
+      --accent: oklch(55% 0.16 255);
+      --accent-bg: oklch(94% 0.03 255);
+      --accent-line: oklch(60% 0.15 255);
+      font-family: "Segoe UI", "Segoe UI Variable", system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--text); background: var(--bg-app); }
+    a { color: var(--accent); }
+    .app { position: relative; width: 1440px; height: 900px; background: var(--bg-app); overflow: hidden; display: flex; flex-direction: column; }
+
+    .toolbar { display: flex; align-items: center; height: 30px; padding: 0 12px; background: var(--bg-panel); border-bottom: 1px solid var(--border); flex-shrink: 0; font-size: 12px; color: var(--text-dim); }
+    .toolbar .fname { font-family: "Cascadia Code", Consolas, monospace; }
+    .toolbar .tb-spacer { flex: 1; }
+    .kbd { font-family: "Cascadia Code", Consolas, monospace; font-size: 10.5px; color: var(--text-faint); border: 1px solid var(--border-strong); border-radius: 4px; padding: 1px 6px; }
+
+    .canvas-wrap { flex: 1; min-height: 0; background: var(--bg-canvas-well); display: flex; align-items: center; justify-content: center; position: relative; }
+    .artboard { width: 980px; height: 700px; background: white; border: 1px solid var(--border-strong); box-shadow: 0 1px 3px oklch(0% 0 0 / 0.12); display: flex; flex-direction: column; position: relative; }
+    .ab-menubar { height: 24px; background: var(--bg-panel-alt); border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 14px; padding: 0 10px; font-size: 11px; color: var(--text-dim); flex-shrink: 0; }
+    .node-wrap { position: relative; }
+    .node-wrap.selected { outline: 2px solid var(--accent-line); outline-offset: -1px; z-index: 2; }
+    .source-node { flex: 3; font-family: "Cascadia Code", Consolas, monospace; font-size: 13px; color: var(--text-dim); line-height: 1.7; padding: 16px; }
+    .source-node .ln { color: var(--text-faint); display: inline-block; width: 20px; }
+    .outline-node { flex: 1; background: var(--bg-panel-alt); border-top: 1px solid var(--border); padding: 10px 16px; font-family: "Cascadia Code", Consolas, monospace; font-size: 11.5px; color: var(--text-faint); }
+
+    /* floating contextual toolbar near selection */
+    .ctx-toolbar { position: absolute; display: flex; align-items: center; gap: 2px; background: oklch(22% 0.01 258); border-radius: 7px; padding: 4px; box-shadow: 0 6px 18px -4px oklch(0% 0 0 / 0.35); }
+    .ctx-toolbar .ci { width: 26px; height: 26px; border-radius: 5px; display: flex; align-items: center; justify-content: center; color: oklch(85% 0.01 258); }
+    .ctx-toolbar .ci.on { background: var(--accent); color: white; }
+    .ctx-toolbar .csep { width: 1px; height: 16px; background: oklch(38% 0.01 258); margin: 0 3px; }
+
+    /* edge hint for hidden windows rail */
+    .edge-hint { position: absolute; left: 0; top: 50%; transform: translateY(-50%); writing-mode: vertical-rl; font-size: 10.5px; color: var(--text-faint); background: var(--bg-panel); border: 1px solid var(--border); border-left: none; border-radius: 0 6px 6px 0; padding: 10px 4px; letter-spacing: .04em; }
+
+    /* command palette overlay */
+    .palette-scrim { position: absolute; inset: 0; background: oklch(15% 0.01 258 / 0.38); display: flex; align-items: flex-start; justify-content: center; padding-top: 150px; }
+    .palette { width: 560px; background: white; border-radius: 12px; box-shadow: 0 24px 60px -12px oklch(0% 0 0 / 0.4); overflow: hidden; border: 1px solid var(--border); }
+    .palette-input { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
+    .palette-input svg { color: var(--text-faint); flex-shrink: 0; }
+    .palette-input input-text { font-size: 15px; color: var(--text); }
+    .palette-sec { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--text-faint); padding: 10px 16px 4px; }
+    .palette-row { display: flex; align-items: center; gap: 11px; padding: 8px 16px; font-size: 13.5px; color: var(--text); }
+    .palette-row.hi { background: var(--accent-bg); color: var(--accent); }
+    .palette-row svg { color: var(--text-dim); flex-shrink: 0; }
+    .palette-row.hi svg { color: var(--accent); }
+    .palette-row .hint { margin-left: auto; font-size: 11px; color: var(--text-faint); }
+  </style>
+</helmet>
+
+<div class="app">
+  <div class="toolbar">
+    <span class="fname">Main Window — cppEditorRoot.newui</span>
+    <div class="tb-spacer"></div>
+    <span class="kbd">⌘K</span>&nbsp;&nbsp;command palette
+  </div>
+
+  <div class="canvas-wrap">
+    <div class="edge-hint">WINDOWS ›</div>
+
+    <div class="artboard">
+      <div class="ab-menubar">File&nbsp;&nbsp;Edit&nbsp;&nbsp;View&nbsp;&nbsp;Insert</div>
+      <div class="node-wrap selected" style="flex: 3; display: flex; flex-direction: column;">
+        <div class="source-node" style="flex:1;"><span class="ln">1</span>#include &lt;cpptools/parser.h&gt;<br><span class="ln">2</span><br><span class="ln">3</span>int main() {<br><span class="ln">4</span>&nbsp;&nbsp;return 0;<br><span class="ln">5</span>}</div>
+      </div>
+      <div class="node-wrap" style="flex: 1;">
+        <div class="outline-node">Function main @ 3:5</div>
+      </div>
+
+      <div class="ctx-toolbar" style="left: 700px; top: 30px;">
+        <div class="ci on"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="3" width="12" height="10" rx="0.5"/></svg></div>
+        <div class="csep"></div>
+        <div class="ci"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="3" width="10" height="10" rx="5"/></svg></div>
+        <div class="ci"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 2v12M2 8h12"/></svg></div>
+        <div class="csep"></div>
+        <div class="ci"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 8a5 5 0 1 1 2 4"/><path d="M3 12v-3h3"/></svg></div>
+      </div>
+    </div>
+
+    <div class="palette-scrim">
+      <div class="palette">
+        <div class="palette-input">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+          <span style="font-size:15px;color:var(--text-faint);">pref</span><span style="width:1.5px;height:18px;background:var(--accent);display:inline-block;"></span>
+        </div>
+        <div class="palette-sec">Jump to window</div>
+        <div class="palette-row hi"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2" width="12" height="12" rx="2"/></svg>Preferences<span class="hint">Window</span></div>
+        <div class="palette-sec">Insert</div>
+        <div class="palette-row"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="3" width="12" height="10" rx="0.5"/></svg>TextControl<span class="hint">T</span></div>
+        <div class="palette-row"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="5" width="12" height="6" rx="3"/></svg>Toggle<span class="hint">G</span></div>
+        <div class="palette-sec">Set property</div>
+        <div class="palette-row"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2" width="12" height="12" rx="2"/></svg>Background → ControlBackground</div>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+</body>
+</html>

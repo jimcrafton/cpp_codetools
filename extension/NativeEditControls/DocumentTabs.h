@@ -52,6 +52,8 @@ namespace CodeToolsVsix
         std::optional<DocumentType> activeType() const;
         const std::wstring& activePath() const;
         NativeEditor* editorAt(std::size_t index) const;
+        // The file path tab `index` was opened with; empty when out of range.
+        std::wstring pathAt(std::size_t index) const;
 
         // Closes a tab (its editor is destroyed, the neighbour is selected). False if out of range.
         bool close(std::size_t index);

@@ -7,7 +7,10 @@ target_include_directories(guitest_driver PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
 add_executable(guitest_tests guitest_tests.cpp)
 target_link_libraries(guitest_tests PRIVATE guitest_driver GTest::gtest_main)
-add_dependencies(guitest_tests testharness)
+add_dependencies(guitest_tests testharness cppdebug_fixture)
 target_compile_definitions(guitest_tests PRIVATE TESTHARNESS_EXE="$<TARGET_FILE:testharness>"
+    # the debugger test launches this fixture from the testharness and sets breakpoints in its source
+    DEBUG_FIXTURE_EXE="$<TARGET_FILE:cppdebug_fixture>"
+    DEBUG_FIXTURE_SOURCE="${CMAKE_SOURCE_DIR}/unittests/fixtures/debug_target/target.cpp"
     # the code-size test configures and builds a small real project with the same CMake and generator
     CMAKE_EXE_PATH="${CMAKE_COMMAND}" CMAKE_GENERATOR_NAME="${CMAKE_GENERATOR}")

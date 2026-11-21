@@ -1,0 +1,198 @@
+{
+  "artboards": [
+    {
+      "file": "Main.dc.html",
+      "x": 0,
+      "y": 0,
+      "w": 1440,
+      "h": 934,
+      "page": "page-1",
+      "title": "View Designer"
+    },
+    {
+      "file": "OptionD.dc.html",
+      "x": 1560,
+      "y": 0,
+      "w": 1620,
+      "h": 1060,
+      "page": "page-1",
+      "title": "Frame Map"
+    },
+    {
+      "file": "ResourceEditor.dc.html",
+      "x": 3300,
+      "y": 0,
+      "w": 1440,
+      "h": 934,
+      "page": "page-1",
+      "title": "Resource Editor"
+    },
+    {
+      "file": "FontsWindow.dc.html",
+      "x": 4860,
+      "y": 0,
+      "w": 1440,
+      "h": 934,
+      "page": "page-1",
+      "title": "Fonts"
+    },
+    {
+      "file": "AnimationsWindow.dc.html",
+      "x": 6420,
+      "y": 0,
+      "w": 1440,
+      "h": 934,
+      "page": "page-1",
+      "title": "Animations"
+    },
+    {
+      "file": "TemplatesWindow.dc.html",
+      "x": 7980,
+      "y": 0,
+      "w": 1440,
+      "h": 934,
+      "page": "page-1",
+      "title": "Templates"
+    },
+    {
+      "file": "DependenciesWindow.dc.html",
+      "x": 9540,
+      "y": 0,
+      "w": 1560,
+      "h": 934,
+      "page": "page-1",
+      "title": "Dependencies"
+    },
+    {
+      "file": "DataFlowWindow.dc.html",
+      "x": 11220,
+      "y": 0,
+      "w": 1500,
+      "h": 934,
+      "page": "page-1",
+      "title": "Data Flow"
+    },
+    {
+      "file": "LayoutDemoWindow.dc.html",
+      "x": 12820,
+      "y": 0,
+      "w": 1440,
+      "h": 934,
+      "page": "page-1",
+      "title": "Layout Demo"
+    },
+    {
+      "file": "PropertyEditorsWindow.dc.html",
+      "x": 14380,
+      "y": 0,
+      "w": 1560,
+      "h": 934,
+      "page": "page-1",
+      "title": "Property Editors"
+    },
+    {
+      "file": "OptionB.dc.html",
+      "x": 0,
+      "y": 0,
+      "w": 1440,
+      "h": 934,
+      "page": "page-2"
+    },
+    {
+      "file": "OptionC.dc.html",
+      "x": 1560,
+      "y": 0,
+      "w": 1440,
+      "h": 934,
+      "page": "page-2"
+    },
+    {
+      "file": "OptionE.dc.html",
+      "x": 3120,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "page": "page-2"
+    },
+    {
+      "file": "OptionF.dc.html",
+      "x": 4680,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "page": "page-2"
+    }
+  ],
+  "annotations": [
+    {
+      "id": "resource-editor-note",
+      "x": 3300,
+      "y": -110,
+      "w": 320,
+      "text": "Sketch only — not yet wired into View Designer or Frame Map. Tree now mirrors newui::Bundle's real Resources/ layout (Fonts/, Images/, one *.newui per Frame) instead of an invented category scheme."
+    },
+    {
+      "id": "fonts-window-note",
+      "x": 4860,
+      "y": -140,
+      "w": 340,
+      "text": "Sketch only. Bundle has no font API — this models the real FontManager (system fonts + Resources\\Fonts\\ as a manual file-path fallback, plus the separate live getSystemFont() snapshot). Right panel flags a real gap: bundled fonts aren't auto-loaded/registered today."
+    },
+    {
+      "id": "animations-window-note",
+      "x": 6420,
+      "y": -140,
+      "w": 340,
+      "text": "Sketch only. Timeline/keys/curve math (Linear, EaseIn t², EaseOut t(2−t), EaseInOut) are real, from animation.h/property.h. View Designer now has a matching keyframe button on Background plus a bottom preview dock scrubbing the same keys against the live canvas — this window stays where the actual curve editing happens. Custom-curve editor here is a drawn idea — not built, but backed by a real extension point (setInterpolationFunction())."
+    },
+    {
+      "id": "templates-window-note",
+      "x": 7980,
+      "y": -140,
+      "w": 340,
+      "text": "Sketch only. A template is just a Bundle::loadView()/writeView() fragment under Resources\\Templates\\ — same mechanism as Fonts\\/Images\\, not a new file format. View Designer's Toolbox now has a Templates category (drag to insert) and Resource Editor lists the folder too."
+    },
+    {
+      "id": "dependencies-window-note",
+      "x": 9540,
+      "y": -140,
+      "w": 360,
+      "text": "Sketch only. Researched prior art first: Unreal's Reference Viewer (root-and-expand + depth control, borrowed for the layout here), MATLAB Dependency Analyzer (per-node properties + click-to-highlight reverse deps), .NET's DependencyVisualizer (plain node-color staleness, no separate panel). None of them support in-place editing from the graph — that's a real gap this fills, not a copy. Bundle itself deliberately has no dependency-tracking concept (by design, not a gap) — this graph would need its own analysis layer on top: a static *.newui scan or instrumented Bundle load calls, noted directly in the inspector."
+    },
+    {
+      "id": "dataflow-window-note",
+      "x": 11220,
+      "y": -160,
+      "w": 360,
+      "text": "Sketch only. Model/Controller/View (models.h/controllers.h) already exist and already handle non-POD data — Model::onChanged/onKeyValueChanged take std::any, addView()/updateAllViews() already push a Model's changes to one or more Views. Every wire drawn here calls something real; nothing new needed in the framework. View Designer's segmented toggle now has a matching Data Flow mode (the same real artboard, wiring drawn on top, scoped to what's on screen) — this full window is for the whole app's wiring, the toggle is the in-context slice, same split as the Animations dock/window. Every node here jumps to its own code, and textControl_ jumps straight back to View Designer's Data Flow mode on that control. What's still missing: a tool to draw a *new* wire, and somewhere to save one — Bundle only saves the View tree as data, so this would most likely mean generating C++ (addView()/setModel()/delegate.add() calls), not writing a .newui resource like every other window here."
+    },
+    {
+      "id": "layoutdemo-window-note",
+      "x": 12820,
+      "y": -140,
+      "w": 340,
+      "text": "Sketch only. A second View Designer artboard (preferencesWindow.newui, a plain form) specifically to show layout editing, since cppEditorRoot's own 2-control layout never exercised anything but a plain FlexLayout stack. Anchor picker + FlexLayoutParams weight bar are both real, from layout.h (Anchor/AnchorLayoutParams/FlexLayoutParams) — click buttonRow, fontSizeField, themeField, or contentPanel to see each real case: corner-pinned, weight 0, weight 1, and stretch-to-fill."
+    },
+    {
+      "id": "propertyeditors-window-note",
+      "x": 14380,
+      "y": -160,
+      "w": 380,
+      "text": "Sketch only. Researched Borland Delphi's TPropertyEditor/TComponentEditor (GetAttributes' paValueList/paSubProperties/paDialog flags, RegisterPropertyEditor keyed by type+class+name) plus the user's own earlier notes exploring the same architecture. The center panel is literally View Designer's real Properties panel for textControl_, annotated to show which PropertyEditor already backs each row today, even unnamed. These classes belong in newui itself (they operate on reflection::Property/Class, which already lives there) — app-specific ones register from cpptools/the extension, same split Delphi's own VCL vs. app code had. Design-time flag and undo/redo are captured as open ideas, not built."
+    }
+  ],
+  "launch": {
+    "view": "canvas",
+    "page": "page-1"
+  },
+  "pages": [
+    {
+      "id": "page-1",
+      "name": "Designer windows"
+    },
+    {
+      "id": "page-2",
+      "name": "Earlier explorations"
+    }
+  ]
+}

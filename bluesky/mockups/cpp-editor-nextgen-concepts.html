@@ -1,0 +1,905 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>C++ Editor — Next-Gen UI Concepts (New Ideas Only)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #1e1e1e;
+    --bg-panel: #252526;
+    --bg-rail: #181818;
+    --bg-elevated: #2d2d30;
+    --border: #3c3c3c;
+    --text: #d4d4d4;
+    --text-dim: #858585;
+    --text-bright: #f0f0f0;
+    --gutter: #6e6e6e;
+    --kw: #569cd6;
+    --type: #4ec9b0;
+    --str: #ce9178;
+    --com: #6a9955;
+    --num: #b5cea8;
+    --fn: #dcdcaa;
+    --accent: #d97757;
+    --accent-blue: #6a9bcc;
+    --accent-purple: #a97ff0;
+    --accent-amber: #d7a13e;
+    --accent-red: #d16969;
+    --accent-green: #7aab5e;
+    --mono: "Cascadia Code", "Consolas", "SF Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--bg-rail);
+    color: var(--text);
+    font-family: "Segoe UI", system-ui, sans-serif;
+    height: 100%;
+  }
+  body { display: flex; min-height: 100vh; }
+
+  /* ---- Nav rail ---- */
+  #rail {
+    width: 260px;
+    flex: 0 0 260px;
+    background: var(--bg-rail);
+    border-right: 1px solid var(--border);
+    padding: 18px 0 18px 0;
+    overflow-y: auto;
+    height: 100vh;
+    position: sticky;
+    top: 0;
+  }
+  #rail h1 {
+    font-size: 13px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-dim);
+    padding: 0 18px 10px 18px;
+    margin: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  #rail .scope-note {
+    font-size: 11.5px;
+    color: var(--text-dim);
+    padding: 10px 18px 14px 18px;
+    line-height: 1.5;
+    border-bottom: 1px solid var(--border);
+  }
+  #rail .scope-note b { color: var(--accent); }
+  .navgroup-label {
+    font-size: 11px;
+    color: var(--text-dim);
+    padding: 14px 18px 4px 18px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .navbtn {
+    display: block;
+    width: 100%;
+    text-align: left;
+    background: none;
+    border: none;
+    color: var(--text);
+    padding: 8px 18px;
+    font-size: 13px;
+    cursor: pointer;
+    border-left: 3px solid transparent;
+  }
+  .navbtn:hover { background: var(--bg-elevated); }
+  .navbtn.active {
+    background: var(--bg-elevated);
+    border-left-color: var(--accent);
+    color: var(--text-bright);
+    font-weight: 600;
+  }
+  .navbtn .idx { color: var(--text-dim); font-family: var(--mono); margin-right: 6px; }
+
+  /* ---- Main content ---- */
+  #main { flex: 1; padding: 32px 40px 80px 40px; max-width: 1040px; }
+  .concept { display: none; }
+  .concept.active { display: block; }
+
+  .concept-head { margin-bottom: 18px; }
+  .concept-head .kicker {
+    font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.06em;
+    color: var(--accent); font-weight: 600; margin-bottom: 6px;
+  }
+  .concept-head h2 { margin: 0 0 8px 0; font-size: 24px; color: var(--text-bright); }
+  .concept-head .tagline { color: var(--text-dim); font-size: 14.5px; line-height: 1.5; max-width: 720px; }
+
+  .mockup-frame {
+    margin: 22px 0 22px 0;
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 8px 28px rgba(0,0,0,0.45);
+    border: 1px solid var(--border);
+  }
+  .titlebar {
+    background: var(--bg-elevated);
+    padding: 7px 14px;
+    font-size: 12px;
+    color: var(--text-dim);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .titlebar .dots { display: flex; gap: 5px; margin-right: 6px; }
+  .titlebar .dot { width: 9px; height: 9px; border-radius: 50%; background: #4a4a4a; }
+  .editor-body {
+    background: var(--bg);
+    font-family: var(--mono);
+    font-size: 13px;
+    line-height: 1.65;
+    position: relative;
+  }
+  .line { display: flex; white-space: pre; }
+  .ln { width: 34px; text-align: right; color: var(--gutter); padding-right: 12px; flex: none; user-select: none; }
+  .code { flex: 1; padding-right: 16px; }
+  .kw { color: var(--kw); } .ty { color: var(--type); } .st { color: var(--str); }
+  .cm { color: var(--com); } .nm { color: var(--num); } .fnn { color: var(--fn); }
+
+  .callouts { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 18px; }
+  .callout {
+    background: var(--bg-panel); border: 1px solid var(--border); border-radius: 6px;
+    padding: 12px 14px; font-size: 13px; line-height: 1.55;
+  }
+  .callout .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-dim); margin-bottom: 4px; }
+  .callout.wide { grid-column: 1 / -1; }
+  .footnote { font-size: 12px; color: var(--text-dim); margin-top: 16px; line-height: 1.6; }
+  .footnote b { color: var(--text); }
+
+  /* Ghost-text AST canvas (concept 01) */
+  .ghost-block {
+    position: relative; display: inline-block; white-space: normal;
+    padding: 4px 10px 3px 6px; margin-left: -6px;
+    background: rgba(169,127,240,0.09); border: 1px dashed rgba(169,127,240,0.5); border-radius: 6px;
+  }
+  .ghost-code { opacity: 0.6; }
+  .ast-tag {
+    position: absolute; top: -7px; font-size: 9.5px; line-height: 1.3;
+    background: var(--accent-purple); color: #1e1e1e; opacity: 1;
+    padding: 1px 5px; border-radius: 3px; font-family: var(--mono);
+  }
+  .ast-tag.blue { background: var(--accent-blue); }
+  .tag-inline { position: relative; display: inline-block; padding-top: 13px; }
+  .tag-inline .ast-tag { top: 0; left: 0; }
+
+  /* Template expansion micro-tree (concept 02) — primary hover trigger */
+  .hover-var {
+    text-decoration: underline dotted var(--accent-amber);
+    cursor: help;
+    border-radius: 5px;
+    padding: 1px 4px;
+    margin: -1px -4px;
+    transition: background-color 0.12s ease, box-shadow 0.12s ease, text-decoration-color 0.12s ease;
+  }
+  .hover-var:hover {
+    background: rgba(215,161,62,0.18);
+    box-shadow: 0 0 0 1px rgba(215,161,62,0.5);
+    text-decoration-color: transparent;
+  }
+
+  /* Pipeline chips (concept 03) — blinking caret for the "editing" state */
+  @keyframes blink { 50% { opacity: 0; } }
+  .caret { display: inline-block; width: 2px; background: var(--text-bright); animation: blink 1s steps(1) infinite; }
+  .state-label {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.05em;
+    color: var(--text-dim); margin: 22px 0 8px 0;
+  }
+  .state-label .n { background: var(--bg-elevated); color: var(--text); border-radius: 50%; width: 18px; height: 18px; display:flex; align-items:center; justify-content:center; font-family: var(--mono); font-size: 11px; }
+  .chip { border-radius: 16px; padding: 7px 14px; font-family: var(--mono); font-size: 12px; }
+  .chip .ty-line { color: var(--text-dim); font-size: 10.5px; }
+  .chip .count { color: var(--text-bright); font-size: 10.5px; font-weight: 600; }
+  .chip-arrow { color: var(--text-dim); padding: 0 6px; }
+  .bigo { display:inline-block; margin-top:5px; font-size:9.5px; font-family: var(--mono); padding:1px 6px; border-radius: 8px; }
+  .bigo.o1 { background: rgba(122,171,94,0.16); color: var(--accent-green); border: 1px solid rgba(122,171,94,0.4); }
+  .bigo.on { background: rgba(214,90,90,0.16); color: var(--accent-red); border: 1px solid rgba(214,90,90,0.4); }
+  .bigo.olog { background: rgba(215,161,62,0.16); color: var(--accent-amber); border: 1px solid rgba(215,161,62,0.4); }
+  .bigo.lane { margin: 0; white-space: nowrap; }
+
+  /* concept 12 — code column sized to its widest line (CSS table), badge column right after it */
+  .cpx-table { display: table; border-collapse: collapse; }
+  .cpx-row { display: table-row; }
+  .cpx-ln { display: table-cell; width: 34px; text-align: right; padding-right: 12px; color: var(--gutter); user-select: none; vertical-align: middle; }
+  .cpx-code { display: table-cell; white-space: pre; vertical-align: middle; }
+  .cpx-badge-cell { display: table-cell; padding-left: 18px; vertical-align: middle; }
+
+  /* concept 04 — heatmap bar sits between the gutter and the code, not as a thin edge border */
+  .heatmap-bar { width: 6px; flex: none; align-self: stretch; position: relative; cursor: help; transition: width 0.1s ease; }
+  .heatmap-bar:hover { width: 9px; margin-right: -3px; }
+  .heatmap-tip {
+    position: absolute; left: 14px; top: 50%; transform: translateY(-50%);
+    background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 6px;
+    padding: 6px 11px; font-size: 11px; line-height: 1.4; white-space: nowrap; color: var(--text-bright);
+    box-shadow: 0 8px 22px rgba(0,0,0,0.5);
+    opacity: 0; pointer-events: none; transition: opacity 0.12s ease;
+    z-index: 5;
+  }
+  .heatmap-tip .sub { color: var(--text-dim); font-size: 10.5px; }
+  .heatmap-bar:hover .heatmap-tip { opacity: 1; }
+  .heatmap-bar.dim { background: rgba(255,255,255,0.05) !important; cursor: pointer; }
+  .heatmap-bar.dim .heatmap-tip { color: var(--text-dim); }
+
+  /* concept 04 — scope toggle in the title bar */
+  .segctl { display: flex; background: var(--bg); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .seg { padding: 2px 9px; color: var(--text-dim); cursor: pointer; }
+  .seg.active { background: var(--accent); color: #1e1e1e; font-weight: 600; }
+  .titlebar-toggle { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-dim); }
+</style>
+</head>
+<body>
+
+<nav id="rail">
+  <h1>Next-Gen C++ Editor UI</h1>
+  <div class="scope-note">
+    From <b>nextgen-UI-design-C++-editor.docx</b> (2026-09-27 brainstorm). This deck covers only
+    the <b>genuinely new</b> ideas — struct-layout inspector, CFG gutter ribbon, leak/UAF tracing
+    and the minimap-rail pattern are already tracked separately
+    (<b>bluesky/nextgen-editor-plan.md</b>) and are not repeated here.
+  </div>
+
+  <div class="navgroup-label">In-editor sculpting</div>
+  <button class="navbtn active" data-c="ast-canvas"><span class="idx">01</span>Ghost-Text AST Canvas</button>
+  <button class="navbtn" data-c="template-tree"><span class="idx">02</span>Template Expansion Micro-Tree</button>
+  <button class="navbtn" data-c="pipeline-chips"><span class="idx">03</span>Ranges Pipeline Chips</button>
+
+  <div class="navgroup-label">Build &amp; diagnostics</div>
+  <button class="navbtn" data-c="build-heatmap"><span class="idx">04</span>Build-Impact Heatmap Gutter</button>
+  <button class="navbtn" data-c="macro-xray"><span class="idx">05</span>Macro X-Ray / Ghosted Slate</button>
+  <button class="navbtn" data-c="stack-prism"><span class="idx">06</span>Stack Trace Prism</button>
+  <button class="navbtn" data-c="manifest-portal"><span class="idx">07</span>CMake Manifest Portal</button>
+
+  <div class="navgroup-label">Multi-file navigation</div>
+  <button class="navbtn" data-c="unified-leaf"><span class="idx">08</span>Unified Leaf (h/cpp)</button>
+  <button class="navbtn" data-c="portal-beds"><span class="idx">09</span>Portal Beds</button>
+  <button class="navbtn" data-c="cluster-carpet"><span class="idx">10</span>Cluster Carpet</button>
+  <button class="navbtn" data-c="dual-lens"><span class="idx">11</span>Dual-Lens Split (Modules)</button>
+
+  <div class="navgroup-label">Performance &amp; complexity</div>
+  <button class="navbtn" data-c="stl-complexity"><span class="idx">12</span>STL Complexity Gutter Badges</button>
+</nav>
+
+<main id="main">
+
+  <!-- 01 Ghost-Text AST Canvas -->
+  <section class="concept active" id="c-ast-canvas">
+    <div class="concept-head">
+      <div class="kicker">In-editor sculpting</div>
+      <h2>01 · Ghost-Text AST Canvas</h2>
+      <div class="tagline">AI completions stop being a flat gray string. A multi-line suggestion renders as a real,
+        syntax-highlighted block with its own AST node tags in the margin — tab-accept the whole block, or click a
+        single node tag to swap just that subtree.</div>
+    </div>
+    <div class="mockup-frame">
+      <div class="titlebar"><div class="dots"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>Renderer.cpp</div>
+      <div class="editor-body" style="padding:14px 0;">
+        <div class="line"><span class="ln">41</span><span class="code"><span class="kw">bool</span> <span class="fnn">tryReserve</span>(<span class="ty">std::size_t</span> n) {</span></div>
+        <div class="line"><span class="ln">42</span><span class="code">    <span class="cm">// cursor is here — user just typed "if (n"</span></span></div>
+        <div class="line" style="position:relative; margin: 2px 0;">
+          <span class="ln">·</span>
+          <span class="ghost-block"><span class="ast-tag" style="left:-2px;">IfStmt</span><span class="ghost-code"><span class="kw">if</span> (n &gt; capacity_) {<br>&nbsp;&nbsp;&nbsp;&nbsp;<span class="tag-inline"><span class="ast-tag blue">CallExpr</span><span class="fnn">grow</span>(<span class="fnn">nextPow2</span>(n));</span><br>}</span></span>
+        </div>
+        <div class="line"><span class="ln">45</span><span class="code">    <span class="kw">return</span> <span class="kw">true</span>;</span></div>
+        <div class="line"><span class="ln">46</span><span class="code">}</span></div>
+        <div class="line" style="padding:8px 0 4px 46px;">
+          <span style="font-size:11px; color:var(--text-dim); font-family:var(--mono);">⇥ Tab to accept block &nbsp;·&nbsp; click a node tag to regenerate just that subtree &nbsp;·&nbsp; Esc to dismiss</span>
+        </div>
+      </div>
+    </div>
+    <div class="callouts">
+      <div class="callout"><div class="lbl">Why AST, not text</div>Each ghost node knows its own cursor-kind, so accepting/rejecting is structural — swap the <code>CallExpr</code> without Claude having to re-diff the surrounding <code>IfStmt</code> text.</div>
+      <div class="callout"><div class="lbl">Feeds from</div>Same libclang cursor walk <code>cpptools::Parser</code> already does for the symbol outline — the ghost overlay is a second, throwaway parse of suggestion text laid over live coordinates.</div>
+      <div class="callout wide"><div class="lbl">Division of labor: LLM vs. libclang</div>The LLM (Claude Code or similar) is the only source of the <i>suggestion</i> — libclang never invents code. libclang's job is purely structural: parse the proposed snippet (a throwaway <code>parseBuffer</code> call, same entry point used today) into an AST so the UI can render real syntax highlighting and tag each node (<code>IfStmt</code>, <code>CallExpr</code>) for accept/reject-by-subtree. Suggestion text in, AST-tagged rendering out.</div>
+      <div class="callout wide"><div class="lbl">✓ On the priority list</div>User-confirmed 2026-09-27 (the LLM-vs-libclang division of labor above is what settled it). Fixed a real bug along the way: the ghost block inherited <code>white-space: pre</code> from <code>.line</code>, so HTML-source indentation/newlines rendered as literal blank space — the fix was <code>white-space: normal</code> on <code>.ghost-block</code>, not a padding tweak. Also settled: <code>.ghost-code</code> at 60% opacity for the "ghostly" look while the <code>IfStmt</code>/<code>CallExpr</code> tags stay fully opaque.</div>
+    </div>
+  </section>
+
+  <!-- 02 Template Expansion Micro-Tree -->
+  <section class="concept" id="c-template-tree">
+    <div class="concept-head">
+      <div class="kicker">In-editor sculpting</div>
+      <h2>02 · Template Expansion Micro-Tree</h2>
+      <div class="tagline">Hovering a heavy template instantiation opens a small node graph instead of a wall-of-text
+        tooltip — each node is one instantiation level, foldable, with the concrete substituted types shown inline.</div>
+    </div>
+    <div class="mockup-frame">
+      <div class="titlebar"><div class="dots"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>Cache.h</div>
+      <div class="editor-body" style="padding:14px 0 90px 0; position:relative;">
+        <div class="line"><span class="ln">18</span><span class="code"><span class="ty">std::unordered_map</span>&lt;<span class="ty">Key</span>, <span style="text-decoration: underline dotted rgba(215,161,62,0.4); cursor:help;" title="secondary trigger — declaration site only"><span class="ty">std::vector</span>&lt;<span class="ty">std::pair</span>&lt;<span class="ty">int</span>,<span class="ty">std::string</span>&gt;&gt;</span>&gt; <span class="hover-var" title="primary trigger — works anywhere index_ is referenced">index_</span>;</span></div>
+        <div class="line"><span class="ln">19</span><span class="code"></span></div>
+        <div style="position:absolute; left:90px; top:34px; width:520px; background:var(--bg-panel); border:1px solid var(--border); border-radius:8px; padding:14px; box-shadow:0 10px 30px rgba(0,0,0,0.5);">
+          <div style="font-size:11px; color:var(--text-dim); margin-bottom:10px;">TEMPLATE EXPANSION — 3 levels</div>
+          <div style="display:flex; align-items:center; gap:10px; font-family:var(--mono); font-size:12px;">
+            <div style="background:var(--bg-elevated); border:1px solid var(--accent-amber); border-radius:5px; padding:6px 10px;">unordered_map&lt;Key,V&gt;</div>
+            <div style="color:var(--text-dim);">─▶</div>
+            <div style="background:var(--bg-elevated); border:1px solid var(--accent-blue); border-radius:5px; padding:6px 10px;">vector&lt;pair&lt;int,string&gt;&gt;</div>
+            <div style="color:var(--text-dim);">─▶</div>
+            <div style="background:var(--bg-elevated); border:1px solid var(--accent-green); border-radius:5px; padding:6px 10px;">pair&lt;int,string&gt;</div>
+          </div>
+          <div style="margin-top:10px; font-size:11.5px; color:var(--text-dim);">click <b style="color:var(--text);">pair&lt;int,string&gt;</b> to expand its own layout (offsetof, padding) inline &nbsp;·&nbsp; click empty space to collapse back to the one-line tooltip</div>
+        </div>
+      </div>
+    </div>
+    <div class="callouts">
+      <div class="callout wide"><div class="lbl">Trigger — two tiers</div><b style="color:var(--text);">Primary:</b> hover the identifier (<code>index_</code> above — bright underline), same spot as a normal inferred-type tooltip. Works anywhere the symbol is referenced, not just at its declaration; if the resolved type is "heavy" (nesting depth/argument count over a threshold), the tree replaces the usual flat-text tooltip. <b style="color:var(--text);">Secondary:</b> at a declaration, where the full type text is actually visible, hovering a specific inner argument directly (faint underline) opens the tree pre-centered/expanded on that branch. Both use the same hover-dwell convention already decided for CV-02's struct-layout panel.</div>
+      <div class="callout"><div class="lbl">Data source</div><code>clang_getSpecializedCursorTemplate</code> / <code>clang_Type_getTemplateArgumentAsType</code> walked recursively, capped at a depth the UI can still lay out sanely (~4-5).</div>
+    </div>
+
+    <div style="margin-top:30px; padding-top:20px; border-top:1px solid var(--border);">
+      <div style="font-size:11.5px; text-transform:uppercase; letter-spacing:0.05em; color:var(--accent); margin-bottom:6px;">Second example — a branching instantiation</div>
+      <div style="font-size:13.5px; color:var(--text-dim); margin-bottom:16px; max-width:680px;">The first example is really a chain — each level has exactly one child, so it reads left-to-right. A <code>std::variant</code> shows the "tree" part of the name for real: one node fans out into several distinct children.</div>
+      <div class="mockup-frame">
+        <div class="titlebar"><div class="dots"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>EventQueue.h</div>
+        <div class="editor-body" style="padding:14px 0 4px 0;">
+          <div class="line"><span class="ln">54</span><span class="code"><span class="ty">std::variant</span>&lt;<span style="text-decoration: underline dotted rgba(215,161,62,0.4); cursor:help;" title="secondary trigger — declaration site only"><span class="ty">std::monostate</span>, <span class="ty">std::unique_ptr</span>&lt;<span class="ty">Widget</span>&gt;, <span class="ty">std::function</span>&lt;<span class="kw">void</span>(<span class="ty">int</span>)&gt;</span>&gt; <span class="hover-var" title="primary trigger — works anywhere handler_ is referenced">handler_</span>;</span></div>
+          <div style="position:relative; padding:22px 20px 22px 20px;">
+            <div style="font-size:11px; color:var(--text-dim); margin-bottom:14px;">TEMPLATE EXPANSION — 1 node, 3 alternatives</div>
+            <div style="display:flex; flex-direction:column; align-items:center;">
+              <div style="background:var(--bg-elevated); border:1px solid var(--accent-amber); border-radius:5px; padding:6px 12px; font-family:var(--mono); font-size:12px;">variant&lt;...&gt;</div>
+              <svg width="460" height="42" style="display:block;">
+                <line x1="230" y1="0" x2="75" y2="42" stroke="#4a4a4a" stroke-width="1.5"/>
+                <line x1="230" y1="0" x2="230" y2="42" stroke="#4a4a4a" stroke-width="1.5"/>
+                <line x1="230" y1="0" x2="385" y2="42" stroke="#4a4a4a" stroke-width="1.5"/>
+              </svg>
+              <div style="display:flex; gap:18px;">
+                <div style="background:var(--bg-elevated); border:1px solid var(--text-dim); border-radius:5px; padding:6px 10px; font-family:var(--mono); font-size:11.5px; color:var(--text-dim);">monostate</div>
+                <div style="background:var(--bg-elevated); border:1px solid var(--accent-blue); border-radius:5px; padding:6px 10px; font-family:var(--mono); font-size:11.5px;">unique_ptr&lt;Widget&gt;</div>
+                <div style="background:var(--bg-elevated); border:1px solid var(--accent-purple); border-radius:5px; padding:6px 10px; font-family:var(--mono); font-size:11.5px;">function&lt;void(int)&gt;</div>
+              </div>
+            </div>
+            <div style="margin-top:16px; font-size:11.5px; color:var(--text-dim); text-align:center;">each branch expands independently — clicking <b style="color:var(--text);">unique_ptr&lt;Widget&gt;</b> opens its own chain (Widget's own fields) while the other two stay collapsed</div>
+          </div>
+        </div>
+      </div>
+      <div class="callouts">
+        <div class="callout wide"><div class="lbl">Layout implication</div>A chain lays out fine as a straight left-to-right row (example 1). A branching node needs an actual tree layout — parent centered above N children, spacing that grows with alternative count — so the popover sizing logic can't assume a single row; it needs to reflow for <code>variant</code>/<code>tuple</code>-shaped instantiations specifically.</div>
+        <div class="callout wide"><div class="lbl">✓ On the priority list</div>User-confirmed 2026-09-27 — worth carrying forward alongside Dual-Lens Split. Settled so far: two-tier hover trigger (identifier = primary, works everywhere; inner argument text at the declaration = secondary drill-in), rounded-rect "bubble" hover highlight on the identifier (real <code>:hover</code> in this mockup, see <code>.hover-var</code>), and tree vs. chain layout (linear for single-child chains like <code>vector&lt;pair&lt;...&gt;&gt;</code>, branching fan-out for <code>variant</code>/<code>tuple</code>-shaped instantiations).</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 03 Pipeline Chips -->
+  <section class="concept" id="c-pipeline-chips">
+    <div class="concept-head">
+      <div class="kicker">In-editor sculpting</div>
+      <h2>03 · Ranges Pipeline Chips</h2>
+      <div class="tagline">A <code>views::filter | views::transform | views::take</code> chain collapses from a
+        nested, hard-to-scan text line into a horizontal flow diagram. The trigger is <b>cursor-based, automatic</b> —
+        no manual toggle needed in the common case. Three states below show exactly when it switches.</div>
+    </div>
+
+    <div class="state-label"><span class="n">1</span>Editing — caret is on the statement, so it stays plain text</div>
+    <div class="mockup-frame">
+      <div class="titlebar"><div class="dots"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>Query.cpp — cursor on line 30</div>
+      <div class="editor-body" style="padding:14px 0;">
+        <div class="line"><span class="ln">27</span><span class="code"><span class="kw">auto</span> hot = orders</span></div>
+        <div class="line" style="background:rgba(255,255,255,0.035);"><span class="ln">28</span><span class="code">&nbsp;&nbsp;&nbsp;&nbsp;| std::views::filter(isRush)</span></div>
+        <div class="line" style="background:rgba(255,255,255,0.035);"><span class="ln">29</span><span class="code">&nbsp;&nbsp;&nbsp;&nbsp;| std::views::transform(total)</span></div>
+        <div class="line" style="background:rgba(255,255,255,0.035);"><span class="ln">30</span><span class="code">&nbsp;&nbsp;&nbsp;&nbsp;| std::views::take(5<span class="caret">&nbsp;</span>);</span></div>
+      </div>
+    </div>
+    <div class="footnote" style="margin-top:8px;">No diagram yet — you're still composing the expression, so re-flowing it into chips under your cursor would fight your typing.</div>
+
+    <div class="state-label"><span class="n">2</span>Rendered — caret has moved off the statement, parse succeeded, ≥2 pipe stages</div>
+    <div class="mockup-frame">
+      <div class="titlebar"><div class="dots"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>Query.cpp — cursor now on line 34</div>
+      <div class="editor-body" style="padding:16px 14px;">
+        <div class="line" style="margin-bottom:10px;"><span class="ln">27</span><span class="code"><span class="kw">auto</span> hot = orders <span style="float:right; font-size:10.5px; color:var(--text-dim); cursor:pointer;">⇄ show as text</span></span></div>
+        <div style="display:flex; align-items:center; gap:0; padding-left:36px; flex-wrap:wrap;">
+          <div class="chip" style="background:var(--bg-elevated); border:1px solid var(--border);">orders<br><span class="ty-line">vector&lt;Order&gt;</span><br><span class="bigo o1">wrap: O(1)</span></div>
+          <div class="chip-arrow">→</div>
+          <div class="chip" style="background:rgba(217,161,62,0.12); border:1px solid var(--accent-amber);">filter(isRush)<br><span class="ty-line">view&lt;Order&amp;&gt;</span><br><span class="bigo o1">O(1)/elem test</span></div>
+          <div class="chip-arrow">→</div>
+          <div class="chip" style="background:rgba(106,155,204,0.14); border:1px solid var(--accent-blue);">transform(total)<br><span class="ty-line">view&lt;double&gt;</span><br><span class="bigo o1">O(1)/elem</span></div>
+          <div class="chip-arrow">→</div>
+          <div class="chip" style="background:rgba(122,171,94,0.14); border:1px solid var(--accent-green);">take(5)<br><span class="ty-line">view&lt;double&gt;</span><br><span class="bigo o1">O(1) bound</span></div>
+        </div>
+        <div class="line" style="margin-top:10px;"><span class="ln">31</span><span class="code">;</span></div>
+        <div style="margin-top:12px; padding-left:36px; padding-right:14px;">
+          <div style="background: var(--bg-panel); border:1px solid var(--border); border-radius:6px; padding:10px 12px; font-size:11.5px; color:var(--text-dim); line-height:1.6;">
+            <b style="color:var(--text-bright);">Pipeline complexity:</b> each element pulled through costs O(1) — one filter test + one transform call. But <code>filter_view</code> isn't sized, so <code>take(5)</code> can't know in advance how many source elements it will need to pull to find 5 matches.
+            <b style="color:var(--text);">Overall: O(k) best case, O(N) worst case</b> (k = source elements visited before 5 pass the filter; worst case is "fewer than 5 ever match," visiting all N).
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="footnote" style="margin-top:8px;">Clicking back into the statement (or the "⇄ show as text" affordance) flips it back to state 1 for editing. The "⇄" is the manual override for when the auto-guess is wrong.</div>
+
+    <div class="state-label"><span class="n">3</span>Live/debug — paused at a breakpoint, or an instrumented sampling run</div>
+    <div class="mockup-frame">
+      <div class="titlebar"><div class="dots"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>Query.cpp — ⏸ paused at line 34, hit count 1</div>
+      <div class="editor-body" style="padding:16px 14px;">
+        <div class="line" style="margin-bottom:10px;"><span class="ln">27</span><span class="code"><span class="kw">auto</span> hot = orders</span></div>
+        <div style="display:flex; align-items:center; gap:0; padding-left:36px; flex-wrap:wrap;">
+          <div class="chip" style="background:var(--bg-elevated); border:1px solid var(--border);">orders<br><span class="count">1,204 items</span></div>
+          <div class="chip-arrow">→</div>
+          <div class="chip" style="background:rgba(217,161,62,0.12); border:1px solid var(--accent-amber);">filter(isRush)<br><span class="count">87 items</span></div>
+          <div class="chip-arrow">→</div>
+          <div class="chip" style="background:rgba(106,155,204,0.14); border:1px solid var(--accent-blue);">transform(total)<br><span class="count">87 items</span></div>
+          <div class="chip-arrow">→</div>
+          <div class="chip" style="background:rgba(122,171,94,0.14); border:2px solid var(--accent-red);">take(5)<br><span class="count" style="color:var(--accent-red);">0 items ⚠</span></div>
+        </div>
+        <div class="line" style="margin-top:10px;"><span class="ln">31</span><span class="code">;</span></div>
+        <div style="margin-top:6px; padding-left:36px; font-size:11.5px; color:var(--accent-red);">⚠ take(5) produced nothing — upstream range was already consumed (a real, common ranges footgun)</div>
+      </div>
+    </div>
+
+    <div class="callouts">
+      <div class="callout"><div class="lbl">Toggle, not replace</div>The underlying text is never rewritten by rendering — states 1/2 are purely a view mode, same spirit as semantic folding. Editing always happens against real text.</div>
+      <div class="callout"><div class="lbl">Click a chip (state 2)</div>Shows the deduced <code>view&lt;T&gt;</code> at that pipeline stage, sourced the same way as regular hover-type tooltips today.</div>
+      <div class="callout wide"><div class="lbl">Where the Big-O badges (above, state 2) come from</div>Not general static analysis — true complexity inference for arbitrary code is undecidable in general, so this can't be "understand any function and derive its complexity." It works here because the <i>vocabulary is finite and standardized</i>: a small lookup table keyed by qualified name (<code>std::ranges::views::filter</code>, <code>::transform</code>, <code>::sort</code>, <code>std::vector::insert</code>, <code>std::map::find</code>, …) holding the same per-operation complexity already documented in the standard/cppreference. The pipeline-level summary (O(k)/O(N) above) composes those per-stage costs using a fixed, small set of rules based on adaptor shape — sized vs. unsized, single-pass vs. multi-pass — which only works because range adaptors are a closed, well-known set. <b style="color:var(--text);">Scope limit:</b> this only ever covers STL/ranges call sites in the lookup table; it can't say anything about the complexity of your own hand-written functions.</div>
+      <div class="callout wide">
+        <div class="lbl">Other ways to make this more powerful</div>
+        <ul style="margin:4px 0 0 18px; padding:0; line-height:1.7;">
+          <li><b style="color:var(--text);">Live/debug item counts</b> (state 3, above) — per-chip counts from the debugger when paused near the pipeline, or from an instrumented sampling run when not debugging. Turns the diagram into a tiny profiler: an unexpectedly-0 stage jumps out immediately.</li>
+          <li><b style="color:var(--text);">Dangling-view warnings</b> — flag a chip red when the source range is a temporary about to dangle (e.g. <code>auto v = makeVec() | views::filter(f);</code> — <code>makeVec()</code>'s temporary is destroyed, <code>v</code> now dangles). This is a real, very common Ranges footgun, and a specialization of the lifetime-tracking work already tracked under leak/UAF tracing — reuse that engine rather than building a second one.</li>
+          <li><b style="color:var(--text);">Insert-stage "+"</b> between two chips — opens a small dropdown of adaptors (<code>filter</code>/<code>transform</code>/<code>take</code>/<code>drop</code>/<code>reverse</code>/<code>zip</code>/…) and inserts the piped call with a stub lambda, so you don't have to remember exact adaptor names/signatures.</li>
+          <li><b style="color:var(--text);">Drag-to-reorder</b> — adaptor order changes both semantics and cost (filtering before vs. after a transform), so dragging a chip to a new slot rewrites the underlying <code>|</code> chain text. Turns the diagram from read-only into an actual editing surface.</li>
+          <li><b style="color:var(--text);">"Materialize here"</b> — one click inserts <code>| std::ranges::to&lt;std::vector&gt;()</code> (C++23) or the pre-23 constructor equivalent at a given stage, since a lazy view chain eventually has to become a real container somewhere.</li>
+        </ul>
+      </div>
+      <div class="callout wide"><div class="lbl">✓ On the priority list</div>User-confirmed 2026-09-27 — joins Template Expansion Micro-Tree and Dual-Lens Split. Settled: the 3-state cursor-driven trigger (editing/rendered/live), per-chip Big-O badges plus the pipeline-level O(k)/O(N) synthesis, and the five logged-but-not-yet-mocked extension ideas above.</div>
+    </div>
+  </section>
+
+  <!-- 04 Build-Impact Heatmap Gutter -->
+  <section class="concept" id="c-build-heatmap">
+    <div class="concept-head">
+      <div class="kicker">Build &amp; diagnostics</div>
+      <h2>04 · Build-Impact Heatmap Gutter</h2>
+      <div class="tagline">As you type, the gutter color-codes each line by how much it will force the compiler to
+        re-evaluate — a <code>.cpp</code>-local edit stays green; touching a widely-included header glows red
+        <i>before</i> you ever hit build.</div>
+    </div>
+    <div class="mockup-frame">
+      <div class="titlebar"><div class="dots"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>Vector3.h — included by 214 translation units
+        <span class="titlebar-toggle">🔥 heatmap: <span class="segctl"><span class="seg">off</span><span class="seg">scope</span><span class="seg active">file</span></span></span>
+      </div>
+      <div class="editor-body" style="padding:14px 0;">
+        <div class="line"><span class="ln">12</span><span class="heatmap-bar" style="background:var(--accent-red);"><span class="heatmap-tip"><b>214 TUs affected</b><br><span class="sub">struct layout/ABI change</span></span></span><span class="code" style="background:rgba(214,90,90,0.06);"><span class="kw">struct</span> <span class="ty">Vector3</span> {</span></div>
+        <div class="line"><span class="ln">13</span><span class="heatmap-bar" style="background:var(--accent-red);"><span class="heatmap-tip"><b>214 TUs affected</b><br><span class="sub">member layout change (x, y, z)</span></span></span><span class="code" style="background:rgba(214,90,90,0.06);">    <span class="ty">float</span> x, y, z;</span></div>
+        <div class="line"><span class="ln">14</span><span class="heatmap-bar" style="background:var(--accent-amber);"><span class="heatmap-tip"><b>214 TUs re-lex</b><br><span class="sub">inline body edit — no ABI change</span></span></span><span class="code" style="background:rgba(215,161,62,0.05);">    <span class="kw">inline</span> <span class="ty">float</span> <span class="fnn">length</span>() <span class="kw">const</span> { <span class="kw">return</span> std::sqrt(x*x+y*y+z*z); }</span></div>
+        <div class="line"><span class="ln">15</span><span class="heatmap-bar" style="background:var(--accent-green);"><span class="heatmap-tip"><b>This TU only</b><br><span class="sub">comment — no dependents affected</span></span></span><span class="code">    <span class="cm">// local comment edit — no ABI/signature impact</span></span></div>
+        <div class="line"><span class="ln">16</span><span class="heatmap-bar" style="background:var(--accent-green);"><span class="heatmap-tip"><b>This TU only</b><br><span class="sub">no dependents affected</span></span></span><span class="code">};</span></div>
+      </div>
+      <div style="background:var(--bg-elevated); padding:8px 14px; font-size:11.5px; color:var(--text-dim); display:flex; gap:18px; border-top:1px solid var(--border);">
+        <span><span style="display:inline-block;width:9px;height:9px;background:var(--accent-green);border-radius:2px;margin-right:5px;"></span>instant — this TU only</span>
+        <span><span style="display:inline-block;width:9px;height:9px;background:var(--accent-amber);border-radius:2px;margin-right:5px;"></span>moderate — inline/template, re-lex dependents</span>
+        <span><span style="display:inline-block;width:9px;height:9px;background:var(--accent-red);border-radius:2px;margin-right:5px;"></span>heavy — layout/ABI change, 214 TUs affected</span>
+      </div>
+    </div>
+    <div class="callouts">
+      <div class="callout"><div class="lbl">Signal source</div>A static estimate — which TUs <code>#include</code> this header (from <code>compile_commands.json</code>, already flagged as future work) plus whether the edited line changes layout/signature vs. only a body/comment.</div>
+      <div class="callout"><div class="lbl">Honesty caveat</div>This is a heuristic, not a real dependency-graph rebuild simulation — worth labeling as "estimated" in the UI so it doesn't read as a guarantee.</div>
+      <div class="callout wide"><div class="lbl">Fixed — the indicator was too easy to miss</div>Originally a 3px border on the far-left edge of the line-number column, which sat at the outer edge of the whole editor and barely registered against the dark background. Moved to its own 6px bar sandwiched between the line number and the code (<code>.heatmap-bar</code>), i.e. right where your eye already is when reading a line, not out at the frame's edge — and doubled in width.</div>
+      <div class="callout wide"><div class="lbl">Hover for the TU count — try it live</div>Hovering the bar itself (real <code>:hover</code> in this mockup) now pops a small bubble to the right with the exact count and the reason — <b style="color:var(--text);">"214 TUs affected — struct layout/ABI change"</b> for line 12, vs. <b style="color:var(--text);">"214 TUs re-lex — inline body edit, no ABI change"</b> for line 14. Same 214 dependents either way; the bubble is what tells you whether that number means a real rebuild or just a re-lex.</div>
+    </div>
+
+    <div style="margin-top:30px; padding-top:20px; border-top:1px solid var(--border);">
+      <div style="font-size:11.5px; text-transform:uppercase; letter-spacing:0.05em; color:var(--accent); margin-bottom:6px;">A toggle, not always-on</div>
+      <div style="font-size:13.5px; color:var(--text-dim); margin-bottom:16px; max-width:700px;">Painting a bar on every line of every file is either useless (a leaf <code>.cpp</code> is all green, forever) or noisy (a big header with a dozen unrelated types all lit up at once). The title-bar control above has three states — <b style="color:var(--text);">off</b> / <b style="color:var(--text);">scope</b> / <b style="color:var(--text);">file</b> — and "scope" is the answer to "per struct/class": only the declaration your <b>cursor is currently inside</b> gets bars; everything else in the file goes quiet until you click into it.</div>
+      <div class="mockup-frame">
+        <div class="titlebar"><div class="dots"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>Math.h — cursor inside Vector3
+          <span class="titlebar-toggle">🔥 heatmap: <span class="segctl"><span class="seg">off</span><span class="seg active">scope</span><span class="seg">file</span></span></span>
+        </div>
+        <div class="editor-body" style="padding:14px 0;">
+          <div class="line"><span class="ln">12</span><span class="heatmap-bar" style="background:var(--accent-red);"><span class="heatmap-tip"><b>214 TUs affected</b><br><span class="sub">struct layout/ABI change</span></span></span><span class="code" style="background:rgba(214,90,90,0.06);"><span class="kw">struct</span> <span class="ty">Vector3</span> { <span class="cm">// ← cursor here</span></span></div>
+          <div class="line"><span class="ln">13</span><span class="heatmap-bar" style="background:var(--accent-red);"><span class="heatmap-tip"><b>214 TUs affected</b><br><span class="sub">member layout change</span></span></span><span class="code" style="background:rgba(214,90,90,0.06);">    <span class="ty">float</span> x, y, z;</span></div>
+          <div class="line"><span class="ln">14</span><span class="heatmap-bar" style="background:var(--accent-green);"><span class="heatmap-tip"><b>This TU only</b></span></span><span class="code">};</span></div>
+          <div class="line"><span class="ln">15</span><span class="heatmap-bar"></span><span class="code"></span></div>
+          <div class="line"><span class="ln">16</span><span class="heatmap-bar dim"><span class="heatmap-tip">Click into Quaternion to see its heatmap</span></span><span class="code" style="color:var(--text-dim);"><span class="kw" style="color:var(--text-dim);">struct</span> Quaternion {</span></div>
+          <div class="line"><span class="ln">17</span><span class="heatmap-bar dim"><span class="heatmap-tip">Click into Quaternion to see its heatmap</span></span><span class="code" style="color:var(--text-dim);">    <span style="color:var(--text-dim);">float</span> w, x, y, z;</span></div>
+          <div class="line"><span class="ln">18</span><span class="heatmap-bar dim"><span class="heatmap-tip">Click into Quaternion to see its heatmap</span></span><span class="code" style="color:var(--text-dim);">    <span style="color:var(--text-dim);">inline void</span> normalize();</span></div>
+          <div class="line"><span class="ln">19</span><span class="heatmap-bar dim"></span><span class="code" style="color:var(--text-dim);">};</span></div>
+        </div>
+      </div>
+      <div class="callouts">
+        <div class="callout"><div class="lbl">Default heuristic</div>New file opens at <b>"scope"</b> if the file has any meaningfully-included declaration (fan-out above a small threshold), <b>"off"</b> if it's a leaf <code>.cpp</code> nobody else includes — so most files need zero manual toggling to begin with.</div>
+        <div class="callout"><div class="lbl">Reuses existing infra</div>"Which declaration is the cursor inside" is the same cursor-to-enclosing-symbol lookup the struct-layout hover panel (concept CV-02) already needs — not a new piece of plumbing, just a second consumer of it.</div>
+        <div class="callout wide"><div class="lbl">Quaternion isn't hidden, just quiet</div>Dimmed lines (16-18, hover shows "click into Quaternion to see its heatmap") aren't a claim that Quaternion is cheap — its own bars would be identical to Vector3's if you were focused there. The dimming is purely about not fighting your attention with information about a type you aren't currently touching.</div>
+        <div class="callout wide"><div class="lbl">✓ On the priority list</div>User-confirmed 2026-09-28 — joins Dual-Lens Split, Template Expansion Micro-Tree, Ranges Pipeline Chips, and STL Complexity Gutter Badges. Settled: the bar moved from a 3px far-left border to a 6px bar between the gutter and code, real hover shows the TU count and reason, and a three-state title-bar toggle (off/scope/file) makes it opt-in per file with per-declaration scoping instead of always painting the whole file.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 05 Macro X-Ray -->
+  <section class="concept" id="c-macro-xray">
+    <div class="concept-head">
+      <div class="kicker">Build &amp; diagnostics</div>
+      <h2>05 · Macro X-Ray / Ghosted Slate</h2>
+      <div class="tagline"><code>#ifdef</code>-inactive code collapses into a condensed pill instead of just going
+        gray; hovering any macro shows the fully preprocessed result in a floating overlay.</div>
+    </div>
+    <div class="mockup-frame">
+      <div class="titlebar"><div class="dots"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>Logger.cpp — active config: RELEASE</div>
+      <div class="editor-body" style="padding:14px 0; position:relative;">
+        <div class="line"><span class="ln">8</span><span class="code"><span class="kw">void</span> <span class="fnn">log</span>(<span class="ty">const</span> <span class="ty">char</span>* msg) {</span></div>
+        <div class="line" style="position:relative;">
+          <span class="ln">·</span>
+          <span class="code" style="display:inline-flex; align-items:center; gap:6px; background:var(--bg-elevated); border:1px solid var(--border); border-radius:12px; padding:3px 10px; color:var(--text-dim); font-size:12px; cursor:pointer;">
+            ▸ <span class="kw">#ifdef</span> DEBUG_MODE <span style="color:var(--text-dim);">(11 lines hidden, inactive for RELEASE)</span>
+          </span>
+        </div>
+        <div class="line"><span class="ln">21</span><span class="code"><span class="kw">#endif</span></span></div>
+        <div class="line"><span class="ln">22</span><span class="code">    write(msg);</span></div>
+        <div class="line"><span class="ln">23</span><span class="code">}</span></div>
+        <div style="position:absolute; left:120px; top:26px; width:460px; background:var(--bg-panel); border:1px solid var(--accent-blue); border-radius:8px; padding:12px; box-shadow:0 10px 30px rgba(0,0,0,0.5);">
+          <div style="font-size:11px; color:var(--accent-blue); margin-bottom:6px;">X-RAY — EXPANDED PREVIEW (read-only)</div>
+          <div style="font-family:var(--mono); font-size:12px; color:var(--text-dim); line-height:1.6;">
+            <span class="kw">if</span> (verbosity_ &gt;= <span class="nm">2</span>) {<br>
+            &nbsp;&nbsp;fprintf(stderr, <span class="st">"[%s] %s\n"</span>, timestamp(), msg);<br>
+            &nbsp;&nbsp;flushIfNeeded();<br>
+            }
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="callouts">
+      <div class="callout"><div class="lbl">Pill, not gray-out</div>Keeps the line count honest ("11 lines hidden") instead of the illusion that dead code doesn't exist — clicking expands in place.</div>
+      <div class="callout"><div class="lbl">Data source</div><code>clang_getDiagnostic</code>'s preprocessor callbacks / <code>CXSourceRange</code> for skipped ranges — libclang already knows exactly which ranges a given <code>-D</code> set disables.</div>
+    </div>
+  </section>
+
+  <!-- 06 Stack Trace Prism -->
+  <section class="concept" id="c-stack-prism">
+    <div class="concept-head">
+      <div class="kicker">Build &amp; diagnostics</div>
+      <h2>06 · Stack Trace Prism</h2>
+      <div class="tagline">A 500-line template error dump collapses into a nested, de-duplicated tree that filters
+        out STL-internal noise and surfaces the one line that actually matters: the type mismatch in your own code.</div>
+    </div>
+    <div class="mockup-frame">
+      <div class="titlebar"><div class="dots"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>Build Output — 1 error</div>
+      <div class="editor-body" style="padding:16px 14px; font-size:12.5px;">
+        <div style="border:1px solid var(--accent-red); border-radius:6px; overflow:hidden;">
+          <div style="background:rgba(214,90,90,0.14); padding:10px 12px; display:flex; justify-content:space-between; align-items:center;">
+            <span><span style="color:var(--accent-red); font-weight:600;">error</span> — Concept constraint <code>std::equality_comparable</code> not satisfied</span>
+            <span style="color:var(--text-dim); font-size:11px;">Repository.h:44</span>
+          </div>
+          <div style="padding:10px 12px; font-family:var(--mono);">
+            <div style="color:var(--text);">Expected: <span class="ty">T</span> &nbsp;&nbsp;Received: <span class="ty">OrderId</span> &nbsp;<span style="color:var(--text-dim);">(missing operator==)</span></div>
+            <div style="margin-top:10px; color:var(--text-dim);">
+              <div>▾ find&lt;OrderId&gt;(Repository&lt;OrderId&gt;&amp;, OrderId) <span style="color:var(--text-dim); font-size:11px;">— your code, Repository.h:44</span></div>
+              <div style="margin-left:16px; opacity:0.55;">▸ <span style="text-decoration: line-through; opacity:0.7;">216 nested std:: frames collapsed</span> <span style="background:var(--bg-elevated); border-radius:10px; padding:1px 7px; font-size:10.5px;">show anyway</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="callouts">
+      <div class="callout"><div class="lbl">Grouping rule</div>Identical instantiations of the same template collapse to one node; anything whose file is under a system/STL include path is dimmed and folded by default, never deleted.</div>
+      <div class="callout"><div class="lbl">Data source</div>Same diagnostic text libclang/the real compiler already emits — this is a parser+layout over stderr, not a new analysis.</div>
+    </div>
+  </section>
+
+  <!-- 07 CMake Manifest Portal -->
+  <section class="concept" id="c-manifest-portal">
+    <div class="concept-head">
+      <div class="kicker">Build &amp; diagnostics</div>
+      <h2>07 · CMake Manifest Portal</h2>
+      <div class="tagline">Type an <code>#include</code> for a library that isn't linked yet, and a margin prompt
+        opens a small graphical panel that edits <code>CMakeLists.txt</code> for you — no manual
+        <code>target_link_libraries</code> hunting.</div>
+    </div>
+    <div class="mockup-frame">
+      <div class="titlebar"><div class="dots"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>Formatter.cpp</div>
+      <div class="editor-body" style="padding:14px 0; position:relative;">
+        <div class="line"><span class="ln">1</span><span class="code"><span class="kw">#include</span> <span class="st">&lt;fmt/format.h&gt;</span> <span style="background:var(--accent-amber); color:#1e1e1e; font-size:10px; border-radius:8px; padding:1px 7px; margin-left:8px; cursor:pointer;">⚡ not linked — fix</span></span></div>
+        <div class="line"><span class="ln">2</span><span class="code"></span></div>
+        <div style="position:absolute; left:36px; top:32px; width:480px; background:var(--bg-panel); border:1px solid var(--accent-amber); border-radius:8px; padding:14px; box-shadow:0 10px 30px rgba(0,0,0,0.5);">
+          <div style="font-size:12px; color:var(--text-bright); margin-bottom:8px; font-weight:600;">Link {fmt} — found via vcpkg manifest</div>
+          <div style="font-family:var(--mono); font-size:11.5px; background:var(--bg); border:1px solid var(--border); border-radius:5px; padding:8px 10px; color:var(--text-dim); margin-bottom:10px;">
+            find_package(fmt CONFIG REQUIRED)<br>
+            target_link_libraries(cpptools PRIVATE <span style="color:var(--text);">fmt::fmt</span>)
+          </div>
+          <div style="display:flex; gap:8px;">
+            <span style="background:var(--accent); color:#1e1e1e; padding:5px 12px; border-radius:5px; font-size:12px; cursor:pointer;">Inject into CMakeLists.txt</span>
+            <span style="border:1px solid var(--border); padding:5px 12px; border-radius:5px; font-size:12px; color:var(--text-dim); cursor:pointer;">Show diff first</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="callouts">
+      <div class="callout wide"><div class="lbl">Scope reality check</div>This one is the riskiest of the set — it means writing to a build file on the user's behalf. "Show diff first" should probably be the <i>default</i> action, not the escape hatch, and it only really works once <code>compile_commands.json</code>/package-manifest ingestion (already noted as future work in <code>parser.h</code>) exists.</div>
+    </div>
+  </section>
+
+  <!-- 08 Unified Leaf -->
+  <section class="concept" id="c-unified-leaf">
+    <div class="concept-head">
+      <div class="kicker">Multi-file navigation</div>
+      <h2>08 · Unified Leaf</h2>
+      <div class="tagline">A header and its source file share <b>one tab</b>, not two — a synced ribbon threads
+        across the gutter split connecting a declaration to its definition, and scrolling one side keeps the
+        matching function aligned on the other.</div>
+    </div>
+    <div class="mockup-frame">
+      <div class="titlebar"><div class="dots"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>Player.h + Player.cpp <span style="color:var(--accent-blue); margin-left:8px;">● unified leaf</span></div>
+      <div class="editor-body" style="display:flex; padding:14px 0;">
+        <div style="flex:1; border-right:1px solid var(--border); padding-right:10px;">
+          <div style="font-size:10.5px; color:var(--text-dim); padding:0 0 8px 46px; text-transform:uppercase; letter-spacing:0.04em;">Player.h</div>
+          <div class="line"><span class="ln">5</span><span class="code"><span class="kw">class</span> <span class="ty">Player</span> {</span></div>
+          <div class="line"><span class="ln">6</span><span class="code"><span class="kw">public</span>:</span></div>
+          <div class="line" style="background:rgba(106,155,204,0.10);"><span class="ln">7</span><span class="code">    <span class="kw">void</span> <span class="fnn">move</span>(<span class="ty">vec3</span> v); <span style="color:var(--accent-blue);">──▶</span></span></div>
+          <div class="line"><span class="ln">8</span><span class="code">    <span class="kw">void</span> <span class="fnn">jump</span>();</span></div>
+          <div class="line"><span class="ln">9</span><span class="code">};</span></div>
+        </div>
+        <div style="flex:1; padding-left:10px;">
+          <div style="font-size:10.5px; color:var(--text-dim); padding:0 0 8px 46px; text-transform:uppercase; letter-spacing:0.04em;">Player.cpp</div>
+          <div class="line"><span class="ln">14</span><span class="code"></span></div>
+          <div class="line" style="background:rgba(106,155,204,0.10);"><span class="ln">15</span><span class="code"><span class="kw">void</span> <span class="ty">Player</span>::<span class="fnn">move</span>(<span class="ty">vec3</span> v) {</span></div>
+          <div class="line" style="background:rgba(106,155,204,0.10);"><span class="ln">16</span><span class="code">    position_ += v;</span></div>
+          <div class="line" style="background:rgba(106,155,204,0.10);"><span class="ln">17</span><span class="code">}</span></div>
+          <div class="line"><span class="ln">18</span><span class="code"></span></div>
+        </div>
+      </div>
+    </div>
+    <div class="callouts">
+      <div class="callout"><div class="lbl">Sync mechanism</div>The AST link (declaration ↔ definition, same as go-to-definition today) drives scroll-position mirroring — no text-diffing heuristics needed.</div>
+      <div class="callout"><div class="lbl">Fits existing infra</div><code>cpptools::Symbol</code> tree already has both cursor locations; this is a <code>newui</code> split-view layout problem more than a parsing problem.</div>
+    </div>
+  </section>
+
+  <!-- 09 Portal Beds -->
+  <section class="concept" id="c-portal-beds">
+    <div class="concept-head">
+      <div class="kicker">Multi-file navigation</div>
+      <h2>09 · Portal Beds</h2>
+      <div class="tagline">Drill into a call without leaving your file — a hotkey slices a temporary card open
+        between two lines. Drilling again from inside that card stacks another card next to it, tracing a call
+        chain across several files as a horizontal breadcrumb of peeks, not a stack of tabs.</div>
+    </div>
+    <div class="mockup-frame">
+      <div class="titlebar"><div class="dots"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>OrderService.cpp <span style="color:var(--text-dim); margin-left:8px; font-size:11px;">▸ Repository.h ▸ Cache.h (3 deep)</span></div>
+      <div class="editor-body" style="padding:14px 0;">
+        <div class="line"><span class="ln">30</span><span class="code"><span class="kw">auto</span> order = repo_.<span class="fnn">find</span>(id);</span></div>
+        <div style="margin:6px 20px 6px 46px; display:flex; gap:0;">
+          <div style="background:var(--bg-panel); border:1px solid var(--accent-blue); border-radius:8px 0 0 8px; padding:10px 14px; font-family:var(--mono); font-size:12px; flex:1; box-shadow:2px 0 8px rgba(0,0,0,0.3);">
+            <div style="color:var(--text-dim); font-size:10.5px; margin-bottom:6px;">Repository.h:44</div>
+            <span class="ty">T</span> <span class="fnn">find</span>(<span class="ty">Id</span> id) {<br>
+            &nbsp;&nbsp;<span class="kw">return</span> cache_.<span style="text-decoration:underline; text-decoration-color:var(--accent-blue); cursor:pointer;">get</span>(id);<br>
+            }
+          </div>
+          <div style="background:var(--bg-elevated); border:1px solid var(--accent-purple); border-left:none; border-radius:0 8px 8px 0; padding:10px 14px; font-family:var(--mono); font-size:12px; flex:1; opacity:0.96; box-shadow:4px 0 12px rgba(0,0,0,0.35);">
+            <div style="color:var(--text-dim); font-size:10.5px; margin-bottom:6px;">Cache.h:18 — drilled from Repository.h</div>
+            <span class="ty">T</span> <span class="fnn">get</span>(<span class="ty">Id</span> id) {<br>
+            &nbsp;&nbsp;<span class="kw">return</span> index_.at(id);<br>
+            }
+          </div>
+        </div>
+        <div class="line"><span class="ln">31</span><span class="code">    <span class="kw">if</span> (!order) <span class="kw">return</span> std::nullopt;</span></div>
+      </div>
+    </div>
+    <div class="callouts">
+      <div class="callout"><div class="lbl">Why not just Peek</div>Standard "peek definition" is one level and modal-ish; the point here is that it <i>chains</i> — each card is independently drillable, and the breadcrumb at the top lets you collapse back to any depth.</div>
+      <div class="callout"><div class="lbl">Original-cursor guarantee</div>The whole point is your caret in <code>OrderService.cpp</code> never moves — closing every card returns you exactly where you were, unlike a tab jump.</div>
+    </div>
+  </section>
+
+  <!-- 10 Cluster Carpet -->
+  <section class="concept" id="c-cluster-carpet">
+    <div class="concept-head">
+      <div class="kicker">Multi-file navigation</div>
+      <h2>10 · Cluster Carpet</h2>
+      <div class="tagline">The file-tree sidebar becomes a spatial map — files that reference each other heavily
+        (or are edited together in the same commits) cluster into visual islands, and opening a file pulls its
+        closest neighbors into a "Quick-Dock" strip.</div>
+    </div>
+    <div class="mockup-frame">
+      <div class="titlebar"><div class="dots"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>Cluster Carpet — physics.cpp active</div>
+      <div class="editor-body" style="padding:20px 16px; height:220px; position:relative;">
+        <svg width="100%" height="180" style="position:absolute; left:0; top:16px;">
+          <line x1="90" y1="50" x2="180" y2="40" stroke="#4a4a4a" stroke-width="1.5"/>
+          <line x1="90" y1="50" x2="150" y2="110" stroke="#4a4a4a" stroke-width="1.5"/>
+          <line x1="180" y1="40" x2="150" y2="110" stroke="#4a4a4a" stroke-width="1.5"/>
+          <line x1="380" y1="60" x2="440" y2="100" stroke="#4a4a4a" stroke-width="1.5"/>
+          <line x1="380" y1="60" x2="420" y2="30" stroke="#4a4a4a" stroke-width="1.5"/>
+        </svg>
+        <div style="position:absolute; left:60px; top:20px; background:rgba(122,171,94,0.16); border:1px solid var(--accent-green); border-radius:50%; width:70px; height:70px; display:flex; align-items:center; justify-content:center; font-size:10.5px; text-align:center; font-family:var(--mono);">physics<br>.cpp</div>
+        <div style="position:absolute; left:150px; top:8px; background:var(--bg-elevated); border:1px solid var(--border); border-radius:50%; width:56px; height:56px; display:flex; align-items:center; justify-content:center; font-size:10px; text-align:center; font-family:var(--mono); color:var(--text-dim);">rigid<br>body.h</div>
+        <div style="position:absolute; left:120px; top:90px; background:var(--bg-elevated); border:1px solid var(--border); border-radius:50%; width:56px; height:56px; display:flex; align-items:center; justify-content:center; font-size:10px; text-align:center; font-family:var(--mono); color:var(--text-dim);">collider<br>.h</div>
+        <div style="position:absolute; left:350px; top:36px; background:rgba(106,155,204,0.14); border:1px solid var(--accent-blue); border-radius:50%; width:60px; height:60px; display:flex; align-items:center; justify-content:center; font-size:10px; text-align:center; font-family:var(--mono);">render<br>er.cpp</div>
+        <div style="position:absolute; left:410px; top:6px; background:var(--bg-elevated); border:1px solid var(--border); border-radius:50%; width:50px; height:50px; display:flex; align-items:center; justify-content:center; font-size:9.5px; text-align:center; font-family:var(--mono); color:var(--text-dim);">mesh.h</div>
+        <div style="position:absolute; left:430px; top:82px; background:var(--bg-elevated); border:1px solid var(--border); border-radius:50%; width:50px; height:50px; display:flex; align-items:center; justify-content:center; font-size:9.5px; text-align:center; font-family:var(--mono); color:var(--text-dim);">shader.h</div>
+        <div style="position:absolute; right:16px; top:16px; background:var(--bg-panel); border:1px solid var(--border); border-radius:6px; padding:8px 10px; font-size:10.5px; color:var(--text-dim); width:150px;">
+          <b style="color:var(--text);">Quick-Dock</b><br>rigidbody.h<br>collider.h<br><span style="opacity:0.6;">(auto-pulled — same commits, 3 shared refs)</span>
+        </div>
+      </div>
+    </div>
+    <div class="callouts">
+      <div class="callout"><div class="lbl">Data source</div>Include-graph edges are free (already parsed); the "edited together" weighting needs git log co-change history — a real, separate signal to plumb in.</div>
+      <div class="callout"><div class="lbl">Fallback</div>Needs a plain-tree escape hatch for anyone who just wants the familiar file list — this is an alternate view, not a replacement.</div>
+    </div>
+  </section>
+
+  <!-- 11 Dual-Lens Split -->
+  <section class="concept" id="c-dual-lens">
+    <div class="concept-head">
+      <div class="kicker">Multi-file navigation</div>
+      <h2>11 · Dual-Lens Split (C++20 Modules)</h2>
+      <div class="tagline">One <code>.cppm</code> file, two synchronized AST-filtered views: the exported public
+        contract on the left, the private implementation on the right — a "Focus Bridge" ribbon threads across the
+        divider to show exactly where an interface line's body actually lives.</div>
+    </div>
+    <div class="mockup-frame">
+      <div class="titlebar"><div class="dots"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>Player.cppm — module engine.player <span style="color:var(--accent-green); margin-left:8px; font-size:11px;">● AST synced</span></div>
+      <div class="editor-body" style="display:flex; padding:14px 0; position:relative;">
+        <div style="flex:1; border-right:1px solid var(--border); padding-right:8px;">
+          <div style="font-size:10.5px; color:var(--text-dim); padding:0 0 8px 46px; text-transform:uppercase; letter-spacing:0.04em;">Interface Lens — public</div>
+          <div class="line"><span class="ln">1</span><span class="code"><span class="kw">export</span> <span class="kw">module</span> engine.player;</span></div>
+          <div class="line"><span class="ln">2</span><span class="code"></span></div>
+          <div class="line" style="background:rgba(122,171,94,0.08);"><span class="ln">3</span><span class="code"><span class="kw">export</span> <span class="kw">class</span> <span class="ty">Player</span> {</span></div>
+          <div class="line" style="background:rgba(122,171,94,0.08);"><span class="ln">4</span><span class="code"><span class="kw">public</span>:</span></div>
+          <div class="line" style="background:rgba(106,155,204,0.14);"><span class="ln">5</span><span class="code">    <span class="kw">void</span> <span class="fnn">move</span>(vec3 v); <span style="color:var(--accent-blue);">──▶</span></span></div>
+          <div class="line" style="background:rgba(122,171,94,0.08);"><span class="ln">6</span><span class="code">    <span class="kw">void</span> <span class="fnn">jump</span>();</span></div>
+          <div class="line" style="background:rgba(122,171,94,0.08);"><span class="ln">7</span><span class="code">};</span></div>
+        </div>
+        <div style="flex:1; padding-left:8px;">
+          <div style="font-size:10.5px; color:var(--text-dim); padding:0 0 8px 46px; text-transform:uppercase; letter-spacing:0.04em;">Implementation Lens — internal</div>
+          <div class="line"><span class="ln">14</span><span class="code"><span class="cm">// module-internal, not exported</span></span></div>
+          <div class="line"><span class="ln">15</span><span class="code"></span></div>
+          <div class="line" style="background:rgba(106,155,204,0.14);"><span class="ln">16</span><span class="code"><span class="kw">void</span> <span class="ty">Player</span>::<span class="fnn">move</span>(vec3 v) {</span></div>
+          <div class="line" style="background:rgba(106,155,204,0.14);"><span class="ln">17</span><span class="code">    position_ += v;</span></div>
+          <div class="line" style="background:rgba(106,155,204,0.14);"><span class="ln">18</span><span class="code">}</span></div>
+          <div class="line"><span class="ln">19</span><span class="code"><span class="kw">void</span> <span class="ty">Player</span>::<span class="fnn">jump</span>() { velocity_.y += <span class="nm">10.0f</span>; }</span></div>
+        </div>
+      </div>
+      <div style="background:var(--bg-elevated); padding:7px 14px; font-size:11px; color:var(--text-dim); border-top:1px solid var(--border); display:flex; gap:20px;">
+        <span>Line 05 : Col 09</span><span>UTF-8</span><span>C++26</span><span>Build Impact: 12ms (low)</span>
+      </div>
+    </div>
+    <div class="callouts">
+      <div class="callout"><div class="lbl">Not a real split file</div>Both lenses render the same physical <code>.cppm</code> — the divide is a live AST filter (export-tagged declarations left, everything else right), so editing either side edits the one real file.</div>
+      <div class="callout"><div class="lbl">Typing model</div>Typing a bare declaration on the left and hitting a "generate stub" hotkey creates the matching definition on the right at the synced line — the reverse of today's .h/.cpp workflow, but the same underlying move.</div>
+      <div class="callout wide"><div class="lbl">Why this is the strongest one to prototype first</div>It's fully spec'd already (the docx has exact filtering rules), it's the one true "new file format, new problem" idea here — nothing in <code>cpptools</code> today distinguishes exported vs. internal module declarations — and it composes cleanly with the Export Halo idea (the green tint above) for free.</div>
+    </div>
+  </section>
+
+  <!-- 12 STL Complexity Gutter Badges -->
+  <section class="concept" id="c-stl-complexity">
+    <div class="concept-head">
+      <div class="kicker">Performance &amp; complexity</div>
+      <h2>12 · STL Complexity Gutter Badges</h2>
+      <div class="tagline">The same Big-O idea from Pipeline Chips (concept 03), generalized to <b>any</b> call to
+        a known STL algorithm or container method — not just ranges pipelines. A small color-coded badge sits at
+        the end of the line; hovering explains the reasoning, including position-dependent footguns.</div>
+    </div>
+    <div class="mockup-frame">
+      <div class="titlebar"><div class="dots"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>OrderService.cpp</div>
+      <div class="editor-body" style="padding:14px 0;">
+        <div class="cpx-table">
+          <div class="cpx-row">
+            <div class="cpx-ln">10</div>
+            <div class="cpx-code"><span class="kw">void</span> <span class="fnn">processOrders</span>(<span class="ty">std::vector</span>&lt;<span class="ty">Order</span>&gt;&amp; orders, <span class="ty">std::map</span>&lt;<span class="ty">OrderId</span>,<span class="ty">Order</span>&gt;&amp; cache, <span class="ty">OrderId</span> id, <span class="ty">Order</span> next) {</div>
+            <div class="cpx-badge-cell"></div>
+          </div>
+          <div class="cpx-row">
+            <div class="cpx-ln">11</div>
+            <div class="cpx-code">std::sort(orders.begin(), orders.end(), byPriority);</div>
+            <div class="cpx-badge-cell"><span class="bigo on lane" title="std::sort — average and worst case O(n log n)">O(n log n)</span></div>
+          </div>
+          <div class="cpx-row">
+            <div class="cpx-ln">12</div>
+            <div class="cpx-code"><span class="kw">auto</span> it = cache.find(id);</div>
+            <div class="cpx-badge-cell"><span class="bigo olog lane" title="std::map::find — balanced tree lookup, O(log n)">O(log n)</span></div>
+          </div>
+          <div class="cpx-row" style="background:rgba(214,90,90,0.06);">
+            <div class="cpx-ln">13</div>
+            <div class="cpx-code">orders.insert(orders.begin(), next);</div>
+            <div class="cpx-badge-cell"><span class="bigo on lane" title="vector::insert at begin() — shifts all n following elements. Position matters: the same call at end() would be O(1) amortized. Consider std::deque if front-insertion is common.">O(n) ⚠ position</span></div>
+          </div>
+          <div class="cpx-row">
+            <div class="cpx-ln">14</div>
+            <div class="cpx-code">orders.push_back(next);</div>
+            <div class="cpx-badge-cell"><span class="bigo o1 lane" title="vector::push_back — O(1) amortized (occasional O(n) reallocation, averaged out)">O(1) amortized</span></div>
+          </div>
+          <div class="cpx-row">
+            <div class="cpx-ln">15</div>
+            <div class="cpx-code"><span class="kw">auto</span> found = std::find(orders.begin(), orders.end(), next);</div>
+            <div class="cpx-badge-cell"><span class="bigo on lane" title="std::find over an unsorted range — linear scan, O(n). cache.find(id) above is O(log n) because map is sorted/indexed; this one isn't.">O(n)</span></div>
+          </div>
+          <div class="cpx-row">
+            <div class="cpx-ln">16</div>
+            <div class="cpx-code">}</div>
+            <div class="cpx-badge-cell"></div>
+          </div>
+        </div>
+      </div>
+      <div style="background:var(--bg-elevated); padding:8px 14px; font-size:11.5px; color:var(--text-dim); display:flex; gap:18px; border-top:1px solid var(--border);">
+        <span><span class="bigo o1" style="margin:0;">O(1)</span> constant / amortized constant</span>
+        <span><span class="bigo olog" style="margin:0;">O(log n)</span> logarithmic — expected for sorted associative containers</span>
+        <span><span class="bigo on" style="margin:0;">O(n)+</span> linear or worse — worth a second look, especially inside a loop</span>
+      </div>
+    </div>
+    <div class="callouts">
+      <div class="callout"><div class="lbl">Same engine as concept 03</div>Powered by the same finite lookup table of STL/ranges qualified names — no new analysis, just triggered at every call site instead of only inside pipe chains.</div>
+      <div class="callout wide"><div class="lbl">Right side, but column-aligned — settled here</div>Went back to end-of-line (closer to the actual call, reads as "about this line" rather than an unrelated gutter feature) — but not stretched to the far right edge of the editor like the first pass (that's what made the column ragged and hard to scan). The code column is now sized to the <i>widest line in the visible block</i> (a CSS table does this for free), so every badge still lands at one consistent x-position — just hugging the code instead of living in the gutter or pinned to the window edge. <b style="color:var(--text);">Trade-off to flag:</b> "widest line" has to mean widest-in-some-bounded-window (current function, or current viewport), recomputed as you scroll — sizing it off the whole file would let one long line anywhere drag every badge in every function way out to the right.</div>
+      <div class="callout"><div class="lbl">Position matters</div>Line 13's badge differs from line 14's only because of <i>where</i> the insertion happens — the table has to key on more than just the function name when a container method's cost depends on a statically-visible argument (a literal <code>.begin()</code>/<code>.end()</code>, vs. an arbitrary iterator it can't reason about).</div>
+      <div class="callout wide"><div class="lbl">Where it has to give up</div>When the position argument isn't statically obvious (an iterator from earlier control flow, a runtime-computed index), the badge can't claim a precise class — it should fall back to a "depends" badge (a neutral gray <code>O(?)</code> with the reason in the tooltip) rather than silently guessing best-case or worst-case. Same scope limit as concept 03: this only ever covers the finite, standardized STL vocabulary — it says nothing about your own functions' complexity.</div>
+      <div class="callout wide"><div class="lbl">The real payoff — inside a loop</div>The most useful moment for this isn't a single call like above, it's spotting an <code>O(n)</code> badge on a line that's itself inside another loop — e.g. <code>std::find</code> inside a <code>for</code> over the same container turns an innocent-looking O(n) line into an O(n²) algorithm. A follow-on worth considering: when a badged call sits inside a loop, multiply its badge by the enclosing loop's iteration shape (this needs loop-depth tracking the outline/CFG work already gives you for free) and show the compounded complexity, not just the single-line one.</div>
+    </div>
+
+    <div style="margin-top:30px; padding-top:20px; border-top:1px solid var(--border);">
+      <div style="font-size:11.5px; text-transform:uppercase; letter-spacing:0.05em; color:var(--accent); margin-bottom:6px;">Second example — compounded inside a loop</div>
+      <div style="font-size:13.5px; color:var(--text-dim); margin-bottom:16px; max-width:700px;">The classic "accidental O(n²)" — deduplicating into a <code>vector</code> by scanning it with <code>std::find</code> on every insert. Each call is individually a modest O(n); the badge for a call inside a loop now shows the <i>compounded</i> cost, not just the per-call cost, and the loop itself gets marked with its own iteration badge.</div>
+      <div class="mockup-frame">
+        <div class="titlebar"><div class="dots"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>Dedup.cpp</div>
+        <div class="editor-body" style="padding:14px 0;">
+          <div class="cpx-table">
+            <div class="cpx-row">
+              <div class="cpx-ln">20</div>
+              <div class="cpx-code"><span class="kw">void</span> <span class="fnn">deduplicate</span>(<span class="ty">std::vector</span>&lt;<span class="ty">Order</span>&gt;&amp; orders) {</div>
+              <div class="cpx-badge-cell"></div>
+            </div>
+            <div class="cpx-row">
+              <div class="cpx-ln">21</div>
+              <div class="cpx-code">    <span class="ty">std::vector</span>&lt;<span class="ty">Order</span>&gt; unique;</div>
+              <div class="cpx-badge-cell"></div>
+            </div>
+            <div class="cpx-row" style="background:rgba(106,155,204,0.06);">
+              <div class="cpx-ln">22</div>
+              <div class="cpx-code">    <span class="kw">for</span> (<span class="kw">auto</span>&amp; o : orders) {</div>
+              <div class="cpx-badge-cell"><span class="bigo lane" style="background:rgba(106,155,204,0.16); color:var(--accent-blue); border:1px solid rgba(106,155,204,0.45);" title="Loop over `orders` — n iterations, one per element. Any cost paid once per iteration compounds by this factor.">↻ ×n iterations</span></div>
+            </div>
+            <div class="cpx-row" style="background:rgba(214,90,90,0.08);">
+              <div class="cpx-ln">23</div>
+              <div class="cpx-code">        <span class="kw">if</span> (std::find(unique.begin(), unique.end(), o) == unique.end()) {</div>
+              <div class="cpx-badge-cell">
+                <div class="bigo on lane" style="margin-bottom:3px;" title="std::find over `unique` — linear scan, O(n) for this call alone.">O(n) call</div>
+                <div style="font-size:9.5px; color:var(--accent-red); font-weight:700; white-space:nowrap;">× loop (line 22) → O(n²) total</div>
+              </div>
+            </div>
+            <div class="cpx-row">
+              <div class="cpx-ln">24</div>
+              <div class="cpx-code">            unique.push_back(o);</div>
+              <div class="cpx-badge-cell">
+                <div class="bigo o1 lane" style="margin-bottom:3px;" title="vector::push_back — O(1) amortized for this call alone.">O(1) call</div>
+                <div style="font-size:9.5px; color:var(--text-dim); white-space:nowrap;">× loop (line 22) → O(n) total (expected)</div>
+              </div>
+            </div>
+            <div class="cpx-row">
+              <div class="cpx-ln">25</div>
+              <div class="cpx-code">        }</div>
+              <div class="cpx-badge-cell"></div>
+            </div>
+            <div class="cpx-row">
+              <div class="cpx-ln">26</div>
+              <div class="cpx-code">    }</div>
+              <div class="cpx-badge-cell"></div>
+            </div>
+            <div class="cpx-row">
+              <div class="cpx-ln">27</div>
+              <div class="cpx-code">}</div>
+              <div class="cpx-badge-cell"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="callouts">
+        <div class="callout"><div class="lbl">Two compoundings, two readings</div>Line 23's find and line 24's push_back are both "inside the loop," but the compounded badges land in different tiers on purpose — O(n²) (red, a real problem: use <code>std::unordered_set</code> for O(1) lookups instead) vs. O(n) (dim, this is just what visiting n items once always costs). Compounding shouldn't turn every loop body red — only the calls whose <i>per-call</i> cost already depends on the container size.</div>
+        <div class="callout"><div class="lbl">Data source</div>The loop-shape badge on line 22 and the "compounds with line 22" link both come from the same structural walk the CFG-ribbon work already needs (loop nesting depth, which container a range-for iterates) — this isn't a new parser pass, just a new consumer of it.</div>
+        <div class="callout wide"><div class="lbl">Honesty caveat — this is relative growth, not a literal count</div>The multiplication is a growth-class composition (O(n) call × O(n) loop = O(n²) shape), not a claim about the true iteration count — an early <code>break</code>/<code>continue</code>, a loop bound that isn't actually <code>orders.size()</code>, or a call whose real cost is hidden inside a library function all limit how precise this can be. Same scope rule as the rest of this concept: safe for the finite, standardized STL vocabulary it recognizes: it says "this shape looks quadratic," not "this will execute exactly n² times."</div>
+        <div class="callout wide"><div class="lbl">✓ On the priority list</div>User-confirmed 2026-09-28 — joins Dual-Lens Split, Template Expansion Micro-Tree, and Ranges Pipeline Chips. Settled: right-side badges column-aligned to the widest line (not gutter, not stretched to the edge), position-dependent lookup with an honest "O(?)" fallback, and compounded-in-a-loop badges that only flag calls whose per-call cost actually scales with the container.</div>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<script>
+  document.querySelectorAll('.navbtn').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      document.querySelectorAll('.navbtn').forEach(function (b) { b.classList.remove('active'); });
+      document.querySelectorAll('.concept').forEach(function (c) { c.classList.remove('active'); });
+      btn.classList.add('active');
+      document.getElementById('c-' + btn.dataset.c).classList.add('active');
+    });
+  });
+</script>
+
+</body>
+</html>

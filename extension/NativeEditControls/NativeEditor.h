@@ -85,6 +85,9 @@ namespace CodeToolsVsix
         // if the editor doesn't track one.
         virtual std::wstring currentPath() const { return std::wstring(); }
 
+        // Called with the 1-based line when the gutter's mark column is clicked (an editor without one never calls it).
+        virtual void setMarginClickedHandler(std::function<void(std::size_t)> handler) { (void)handler; }
+
         // Called when what a tab label shows (path, dirty state) may have changed.
         void setStateChangedHandler(std::function<void()> handler) { stateChanged_ = std::move(handler); }
 

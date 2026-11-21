@@ -1,0 +1,193 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    :root{
+      --bg-app: oklch(98.4% 0.002 90);
+      --bg-panel: oklch(97.2% 0.003 90);
+      --bg-panel-alt: oklch(95.3% 0.004 90);
+      --bg-canvas-well: oklch(90.5% 0.005 90);
+      --border: oklch(85% 0.006 90);
+      --border-strong: oklch(76% 0.008 90);
+      --text: oklch(24% 0.006 90);
+      --text-dim: oklch(48% 0.008 90);
+      --text-faint: oklch(62% 0.008 90);
+      --accent: oklch(55% 0.16 255);
+      --accent-bg: oklch(94% 0.03 255);
+      --accent-line: oklch(60% 0.15 255);
+      font-family: "Segoe UI", "Segoe UI Variable", system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--text); background: var(--bg-app); }
+    a { color: var(--accent); } a:hover { color: var(--accent-line); }
+    .app { display: flex; flex-direction: column; width: 1440px; height: 900px; background: var(--bg-app); overflow: hidden; }
+
+    .menubar { display: flex; align-items: center; gap: 18px; height: 28px; padding: 0 12px; background: var(--bg-panel); border-bottom: 1px solid var(--border); font-size: 12.5px; color: var(--text-dim); flex-shrink: 0; }
+    .menubar .active { color: var(--text); }
+
+    /* ---- ribbon ---- */
+    .ribbon { display: flex; align-items: flex-start; height: 64px; padding: 6px 10px; background: var(--bg-panel); border-bottom: 1px solid var(--border); flex-shrink: 0; gap: 4px; }
+    .rgroup { display: flex; flex-direction: column; align-items: center; height: 100%; }
+    .rgroup-items { display: flex; gap: 2px; flex: 1; align-items: center; }
+    .rgroup-label { font-size: 10px; color: var(--text-faint); margin-top: 2px; }
+    .ritem { width: 44px; height: 40px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; border-radius: 4px; color: var(--text-dim); }
+    .ritem span { font-size: 9px; text-align: center; line-height: 1; }
+    .ritem.hover { background: var(--hover, oklch(94.5% 0.004 90)); }
+    .rsep { width: 1px; align-self: stretch; margin: 2px 8px; background: var(--border-strong); }
+    .ribbon .tb-spacer { flex: 1; }
+    .rtail { display: flex; flex-direction: column; align-items: flex-end; justify-content: center; height: 100%; gap: 6px; padding-right: 4px; }
+    .tb-zoom { font-size: 12px; color: var(--text-dim); display: flex; align-items: center; gap: 4px; }
+    .segmented { display: flex; border: 1px solid var(--border-strong); border-radius: 5px; overflow: hidden; }
+    .segmented div { padding: 3px 10px; font-size: 11.5px; color: var(--text-dim); }
+    .segmented div.on { background: var(--accent); color: white; }
+    .segmented div + div { border-left: 1px solid var(--border-strong); }
+
+    .workarea { display: flex; flex: 1; min-height: 0; }
+
+    /* ---- left tree pane ---- */
+    .leftpane { width: 260px; flex-shrink: 0; background: var(--bg-panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+    .panel-head { height: 28px; display: flex; align-items: center; padding: 0 10px; font-size: 11px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--text-faint); background: var(--bg-panel-alt); border-bottom: 1px solid var(--border); flex-shrink: 0; }
+    .tree-scroll { flex: 1; overflow-y: auto; }
+    .tree-row { display: flex; align-items: center; gap: 5px; padding: 4px 10px; font-size: 12.5px; color: var(--text); white-space: nowrap; }
+    .tree-row.selected { background: var(--accent-bg); color: var(--accent); }
+    .tree-row svg.chev { color: var(--text-faint); flex-shrink: 0; }
+    .tree-row svg.icon { color: var(--text-dim); flex-shrink: 0; }
+    .tree-row.selected svg.icon { color: var(--accent); }
+    .tree-row .type { color: var(--text-faint); font-size: 10.5px; margin-left: 4px; }
+
+    /* ---- center area ---- */
+    .centerarea { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+    .canvas-wrap { flex: 1; min-height: 0; background: var(--bg-canvas-well); display: flex; align-items: center; justify-content: center; padding: 20px; overflow: auto; }
+    .artboard { width: 640px; height: 420px; background: white; border: 1px solid var(--border-strong); box-shadow: 0 1px 3px oklch(0% 0 0 / 0.12); display: flex; flex-direction: column; position: relative; }
+    .ab-label { position: absolute; top: -18px; left: -1px; background: var(--accent); color: white; font-size: 10px; padding: 1px 6px; border-radius: 2px 2px 0 0; font-weight: 600; }
+    .ab-menubar { height: 24px; background: var(--bg-panel-alt); border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 14px; padding: 0 10px; font-size: 11px; color: var(--text-dim); flex-shrink: 0; }
+    .node-wrap { position: relative; }
+    .node-wrap.selected { outline: 2px solid var(--accent-line); outline-offset: -1px; z-index: 2; }
+    .handle { position: absolute; width: 7px; height: 7px; background: white; border: 1.5px solid var(--accent-line); border-radius: 1px; }
+    .h-tl { top: -4px; left: -4px; } .h-tr { top: -4px; right: -4px; } .h-bl { bottom: -4px; left: -4px; } .h-br { bottom: -4px; right: -4px; }
+    .source-node { font-family: "Cascadia Code", Consolas, monospace; font-size: 11.5px; color: var(--text-dim); line-height: 1.6; padding: 12px; }
+    .source-node .ln { color: var(--text-faint); display: inline-block; width: 18px; }
+    .outline-node { background: var(--bg-panel-alt); border-top: 1px solid var(--border); padding: 8px 12px; font-family: "Cascadia Code", Consolas, monospace; font-size: 11px; color: var(--text-faint); }
+
+    /* ---- bottom-docked properties strip ---- */
+    .propstrip { flex-shrink: 0; background: var(--bg-panel); border-top: 1px solid var(--border); padding: 8px 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 16px 22px; min-height: 78px; }
+    .propstrip .strip-title { font-size: 11px; font-weight: 600; color: var(--text-faint); width: 100%; text-transform: uppercase; letter-spacing: .03em; }
+    .field { display: flex; flex-direction: column; gap: 3px; }
+    .field .k { font-size: 10.5px; color: var(--text-faint); }
+    .field .v { font-size: 12px; color: var(--text); display: flex; align-items: center; gap: 6px; }
+    .field .v select, .field .v input[type=text] { border: 1px solid var(--border-strong); border-radius: 3px; background: white; font-size: 12px; color: var(--text); padding: 3px 6px; font-family: inherit; }
+    .swatch { width: 12px; height: 12px; border-radius: 2px; border: 1px solid var(--border-strong); flex-shrink: 0; }
+    .checkbox { width: 13px; height: 13px; border: 1.5px solid var(--border-strong); border-radius: 2px; display: flex; align-items: center; justify-content: center; }
+    .checkbox.checked { background: var(--accent); border-color: var(--accent); }
+
+    .statusbar { height: 24px; flex-shrink: 0; background: var(--accent); color: white; display: flex; align-items: center; gap: 16px; padding: 0 12px; font-size: 11px; }
+    .statusbar .sep { opacity: 0.5; }
+
+    .opt-tag { position: absolute; top: -34px; left: 0; font-size: 13px; font-weight: 700; color: var(--text); }
+    .opt-sub { position: absolute; top: -34px; left: 210px; font-size: 12px; color: var(--text-faint); }
+  </style>
+</helmet>
+
+<div style="position: relative; width: 1440px; height: 934px; padding-top: 34px;">
+  <div class="opt-tag">Option C — Outline-First</div>
+  <div class="opt-sub">Tree pinned left like Solution Explorer, ribbon toolbox, properties docked along the bottom</div>
+
+<div class="app">
+  <div class="menubar">
+    <span class="active">File</span><span>Edit</span><span>View</span><span>Insert</span><span>Help</span>
+  </div>
+
+  <div class="ribbon">
+    <div class="rgroup">
+      <div class="rgroup-items">
+        <div class="ritem"><svg width="19" height="19" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="2" width="12" height="4.5" rx="0.5"/><rect x="2" y="9.5" width="12" height="4.5" rx="0.5"/></svg><span>V-Flex</span></div>
+        <div class="ritem"><svg width="19" height="19" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="2" width="4.5" height="12" rx="0.5"/><rect x="9.5" y="2" width="4.5" height="12" rx="0.5"/></svg><span>H-Flex</span></div>
+        <div class="ritem"><svg width="19" height="19" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="2" width="12" height="12" rx="1"/></svg><span>Panel</span></div>
+      </div>
+      <div class="rgroup-label">Containers</div>
+    </div>
+    <div class="rsep"></div>
+    <div class="rgroup">
+      <div class="rgroup-items">
+        <div class="ritem"><svg width="19" height="19" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="3" width="12" height="10" rx="0.5"/><path d="M4 6h8M4 8.5h8M4 11h5"/></svg><span>TextCtl</span></div>
+        <div class="ritem"><svg width="19" height="19" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 12L7 4h2l3 8M5 9h6"/></svg><span>Label</span></div>
+        <div class="ritem"><svg width="19" height="19" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="5" width="12" height="6" rx="3"/><circle cx="10.5" cy="8" r="2.1" fill="currentColor" stroke="none"/></svg><span>Toggle</span></div>
+        <div class="ritem hover"><svg width="19" height="19" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="3" width="12" height="3" rx="0.5"/><path d="M4 4.5h1.4M6.6 4.5h1.4M9.2 4.5h1.4"/></svg><span>MenuBar</span></div>
+      </div>
+      <div class="rgroup-label">Controls</div>
+    </div>
+    <div class="rsep"></div>
+    <div class="rgroup">
+      <div class="rgroup-items">
+        <div class="ritem"><svg width="19" height="19" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 3v10M6 5h6M6 8h4M6 11h6"/></svg><span>Left</span></div>
+        <div class="ritem"><svg width="19" height="19" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 3v10M4.5 5h7M5.5 8h5M4.5 11h7"/></svg><span>Center</span></div>
+        <div class="ritem"><svg width="19" height="19" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M13 3v10M7 5h6M9 8h4M7 11h6"/></svg><span>Right</span></div>
+      </div>
+      <div class="rgroup-label">Arrange</div>
+    </div>
+    <div class="tb-spacer"></div>
+    <div class="rtail">
+      <div class="segmented"><div class="on">Design</div><div>Source</div></div>
+      <div class="tb-zoom">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+        100%
+      </div>
+    </div>
+  </div>
+
+  <div class="workarea">
+    <div class="leftpane">
+      <div class="panel-head">Document Outline</div>
+      <div class="tree-scroll">
+        <div class="tree-row"><svg class="chev" width="10" height="10" viewBox="0 0 10 10" fill="currentColor"><path d="M3 1l4 4-4 4z"/></svg><svg class="icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2" width="12" height="12" rx="1"/></svg>cppEditorRoot<span class="type">RootView</span></div>
+        <div class="tree-row" style="padding-left: 26px;"><svg class="icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="3" width="12" height="3" rx="0.5"/></svg>fileMenu<span class="type">MenuBar</span></div>
+        <div class="tree-row selected" style="padding-left: 26px;"><svg class="icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="3" width="12" height="10" rx="0.5"/></svg>textControl_<span class="type">TextControl</span></div>
+        <div class="tree-row" style="padding-left: 26px;"><svg class="icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="3" width="12" height="10" rx="0.5"/></svg>outlineControl_<span class="type">TextControl</span></div>
+      </div>
+    </div>
+
+    <div class="centerarea">
+      <div class="canvas-wrap">
+        <div class="artboard">
+          <div class="ab-label">cppEditorRoot</div>
+          <div class="ab-menubar">File&nbsp;&nbsp;Edit&nbsp;&nbsp;View</div>
+          <div class="node-wrap selected" style="flex: 3; display: flex; flex-direction: column;">
+            <div class="handle h-tl"></div><div class="handle h-tr"></div><div class="handle h-bl"></div><div class="handle h-br"></div>
+            <div class="source-node" style="flex:1;"><span class="ln">1</span>#include &lt;cpptools/parser.h&gt;<br><span class="ln">2</span><br><span class="ln">3</span>int main() {<br><span class="ln">4</span>&nbsp;&nbsp;return 0;<br><span class="ln">5</span>}</div>
+          </div>
+          <div class="node-wrap" style="flex: 1;">
+            <div class="outline-node" style="height:100%;">Function main @ 3:5</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="propstrip">
+        <div class="strip-title">Properties — TextControl "textControl_"</div>
+        <div class="field"><div class="k">Name</div><div class="v"><input type="text" value="textControl_" style="width:110px;"></div></div>
+        <div class="field"><div class="k">Visible</div><div class="v"><div class="checkbox checked"></div></div></div>
+        <div class="field"><div class="k">ReadOnly</div><div class="v"><div class="checkbox"></div></div></div>
+        <div class="field"><div class="k">Layout weight</div><div class="v">3.0</div></div>
+        <div class="field"><div class="k">Background</div><div class="v"><span class="swatch" style="background: white;"></span><select><option>WindowBackground</option></select></div></div>
+        <div class="field"><div class="k">Text color</div><div class="v"><span class="swatch" style="background: oklch(24% 0.006 90);"></span>WindowText</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="statusbar">
+    <span>TextControl "textControl_" selected</span>
+    <span class="sep">|</span>
+    <span>96, 24 · 616 × 340</span>
+    <span class="sep">|</span>
+    <span>cppEditorRoot.newui</span>
+  </div>
+</div>
+</div>
+</x-dc>
+</body>
+</html>

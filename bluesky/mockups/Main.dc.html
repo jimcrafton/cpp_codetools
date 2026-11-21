@@ -1,0 +1,182 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  a { color: #3B82F6; }
+  a:hover { color: #60a5fa; }
+  .code-line { white-space: pre; height: 24px; line-height: 24px; }
+  .kw { color: #a78bfa; }
+  .ty { color: #67e8f9; }
+  .num { color: #f59e0b; }
+  .pn { color: #7d8697; }
+  .fld { color: #e6e9ef; }
+</style>
+</helmet>
+
+<div style="width:1440px;height:900px;background:#0b0f14;font-family:'IBM Plex Sans',sans-serif;position:relative;overflow:hidden;display:flex;flex-direction:column;">
+
+  <!-- top bar -->
+  <div style="display:flex;align-items:center;gap:10px;padding:0 20px;height:44px;background:#11161d;border-bottom:1px solid #1f2733;flex-shrink:0;">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6b7685" stroke-width="1.8">
+      <path d="M6 2h9l5 5v15a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/>
+      <path d="M15 2v5h5"/>
+    </svg>
+    <div style="color:#e6e9ef;font-size:13px;font-weight:500;">CppEditorControl.cpp</div>
+    <div style="width:1px;height:14px;background:#232b37;"></div>
+    <div style="color:#5b6472;font-size:12px;">codetools++ &middot; struct &amp; control-flow overlay</div>
+    <div style="margin-left:auto;display:flex;align-items:center;gap:18px;">
+      <div style="display:flex;align-items:center;gap:6px;color:#5b6472;font-size:11px;">
+        <span style="width:6px;height:6px;border-radius:50%;background:#10B981;display:inline-block;"></span>
+        parsed in 42ms
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;color:#5b6472;font-size:11px;">
+        <span style="width:6px;height:6px;border-radius:50%;background:#3B82F6;display:inline-block;"></span>
+        CFG: 8 blocks
+      </div>
+    </div>
+  </div>
+
+  <!-- body -->
+  <div style="flex:1;position:relative;display:flex;">
+
+    <!-- line numbers -->
+    <div style="width:48px;flex-shrink:0;padding-top:24px;font-family:'JetBrains Mono',monospace;font-size:13px;color:#3d4552;text-align:right;">
+      <div class="code-line" style="padding-right:14px;">1</div>
+      <div class="code-line" style="padding-right:14px;">2</div>
+      <div class="code-line" style="padding-right:14px;">3</div>
+      <div class="code-line" style="padding-right:14px;">4</div>
+      <div class="code-line" style="padding-right:14px;">5</div>
+      <div class="code-line" style="padding-right:14px;">6</div>
+      <div class="code-line" style="padding-right:14px;">7</div>
+      <div class="code-line" style="padding-right:14px;">8</div>
+      <div class="code-line" style="padding-right:14px;">9</div>
+      <div class="code-line" style="padding-right:14px;">10</div>
+      <div class="code-line" style="padding-right:14px;">11</div>
+      <div class="code-line" style="padding-right:14px;">12</div>
+      <div class="code-line" style="padding-right:14px;">13</div>
+      <div class="code-line" style="padding-right:14px;">14</div>
+      <div class="code-line" style="padding-right:14px;">15</div>
+      <div class="code-line" style="padding-right:14px;">16</div>
+      <div class="code-line" style="padding-right:14px;">17</div>
+      <div class="code-line" style="padding-right:14px;">18</div>
+    </div>
+
+    <!-- CFG ribbon gutter -->
+    <div style="width:64px;flex-shrink:0;position:relative;border-right:1px solid #1a2029;">
+      <svg width="64" height="460" viewBox="0 0 64 460" style="position:absolute;top:24px;left:0;">
+        <defs>
+          <marker id="arrGray" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#475569"/>
+          </marker>
+          <marker id="arrBlue" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#3B82F6"/>
+          </marker>
+          <marker id="arrRed" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#EF4444"/>
+          </marker>
+        </defs>
+
+        <!-- entry -->
+        <circle cx="16" cy="196" r="3.5" fill="#0b0f14" stroke="#5b6472" stroke-width="1.5"/>
+        <path d="M16,199 L16,224" stroke="#475569" stroke-width="1.6" fill="none" marker-end="url(#arrGray)"/>
+
+        <!-- loop condition (decision diamond) -->
+        <rect x="11" y="223" width="10" height="10" transform="rotate(45 16 228)" fill="#0b0f14" stroke="#3B82F6" stroke-width="1.6"/>
+
+        <!-- into if -->
+        <path d="M16,234 L16,248" stroke="#475569" stroke-width="1.6" fill="none" marker-end="url(#arrGray)"/>
+        <rect x="11" y="247" width="10" height="10" transform="rotate(45 16 252)" fill="#0b0f14" stroke="#3B82F6" stroke-width="1.6"/>
+
+        <!-- true branch -->
+        <path d="M16,258 C34,262 27,268 10,276 L10,344 L16,344" stroke="#3B82F6" stroke-width="1.8" fill="none" marker-end="url(#arrBlue)"/>
+        <!-- false branch -->
+        <path d="M16,258 C46,266 42,296 22,324 L22,344 L16,344" stroke="#3B82F6" stroke-width="1.8" fill="none" marker-end="url(#arrBlue)"/>
+
+        <!-- merge -->
+        <circle cx="16" cy="348" r="3" fill="#0b0f14" stroke="#5b6472" stroke-width="1.5"/>
+        <path d="M16,351 L16,368" stroke="#475569" stroke-width="1.6" fill="none" marker-end="url(#arrGray)"/>
+
+        <!-- loop-back (crimson, wide outer sweep) -->
+        <path d="M16,372 C60,358 60,242 22,229" stroke="#EF4444" stroke-width="2" fill="none" marker-end="url(#arrRed)"/>
+
+        <!-- loop-exit (blue, inner-left sweep, condition false) -->
+        <path d="M11,225 C1,270 1,352 12,392" stroke="#3B82F6" stroke-width="1.8" fill="none" marker-end="url(#arrBlue)"/>
+
+        <!-- return -->
+        <path d="M16,400 L16,414" stroke="#475569" stroke-width="1.6" fill="none"/>
+        <circle cx="16" cy="418" r="3.5" fill="#0b0f14" stroke="#5b6472" stroke-width="1.5"/>
+      </svg>
+    </div>
+
+    <!-- code -->
+    <div style="flex:1;padding:24px 0 24px 20px;font-family:'JetBrains Mono',monospace;font-size:13px;position:relative;">
+      <div style="position:absolute;left:0;top:0;width:100%;height:144px;background:linear-gradient(90deg,rgba(103,232,249,0.07),rgba(103,232,249,0.02) 60%);border-left:2px solid #22d3ee;"></div>
+
+      <div class="code-line"><span class="kw">struct</span> <span class="ty">PaddedThing</span> <span class="pn">{</span></div>
+      <div class="code-line">    <span class="kw">char</span>   <span class="fld">a</span><span class="pn">;</span></div>
+      <div class="code-line">    <span class="kw">int</span>    <span class="fld">b</span><span class="pn">;</span></div>
+      <div class="code-line">    <span class="kw">char</span>   <span class="fld">c</span><span class="pn">;</span></div>
+      <div class="code-line">    <span class="kw">double</span> <span class="fld">d</span><span class="pn">;</span></div>
+      <div class="code-line"><span class="pn">};</span></div>
+      <div class="code-line">&nbsp;</div>
+      <div class="code-line"><span class="kw">int</span> branchyLoop<span class="pn">(</span><span class="kw">int</span> n<span class="pn">) {</span></div>
+      <div class="code-line">    <span class="kw">int</span> total <span class="pn">=</span> <span class="num">0</span><span class="pn">;</span></div>
+      <div class="code-line">    <span class="kw">for</span> <span class="pn">(</span><span class="kw">int</span> i <span class="pn">=</span> <span class="num">0</span><span class="pn">; i &lt; n; ++i) {</span></div>
+      <div class="code-line">        <span class="kw">if</span> <span class="pn">(i % </span><span class="num">2</span> <span class="pn">== </span><span class="num">0</span><span class="pn">) {</span></div>
+      <div class="code-line">            total <span class="pn">+=</span> i<span class="pn">;</span></div>
+      <div class="code-line">        <span class="pn">} </span><span class="kw">else</span> <span class="pn">{</span></div>
+      <div class="code-line">            total <span class="pn">-=</span> i<span class="pn">;</span></div>
+      <div class="code-line">        <span class="pn">}</span></div>
+      <div class="code-line">    <span class="pn">}</span></div>
+      <div class="code-line">    <span class="kw">return</span> total<span class="pn">;</span></div>
+      <div class="code-line"><span class="pn">}</span></div>
+
+      <!-- struct layout popover -->
+      <div style="position:absolute;top:6px;left:520px;width:360px;background:#141a22;border:1px solid #263041;border-radius:8px;box-shadow:0 12px 32px rgba(0,0,0,0.45);padding:16px 18px 14px;">
+        <div style="position:absolute;left:-7px;top:26px;width:12px;height:12px;background:#141a22;border-left:1px solid #263041;border-bottom:1px solid #263041;transform:rotate(45deg);"></div>
+
+        <div style="display:flex;align-items:baseline;justify-content:space-between;">
+          <div style="font-family:'JetBrains Mono',monospace;font-size:14px;color:#67e8f9;font-weight:600;">PaddedThing</div>
+          <div style="font-size:11px;color:#5b6472;">sizeof 24 &middot; align 8</div>
+        </div>
+
+        <div style="margin-top:14px;display:flex;height:30px;border-radius:5px;overflow:hidden;border:1px solid #1f2733;">
+          <div style="width:12.5%;background:#10B981;display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:11px;color:#06281d;font-weight:600;">a</div>
+          <div style="width:37.5%;background:repeating-linear-gradient(135deg,#3a2e12,#3a2e12 4px,#4a3a17 4px,#4a3a17 8px);display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:10px;color:#f5b04b;">+3</div>
+          <div style="width:16.7%;background:#10B981;display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:11px;color:#06281d;font-weight:600;">b</div>
+          <div style="width:4.2%;background:#10B981;display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:10px;color:#06281d;font-weight:600;">c</div>
+          <div style="width:29.2%;background:repeating-linear-gradient(135deg,#3a2e12,#3a2e12 4px,#4a3a17 4px,#4a3a17 8px);display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:10px;color:#f5b04b;">+7</div>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;margin-top:5px;font-family:'JetBrains Mono',monospace;font-size:10px;color:#4b5563;">
+          <span>0</span><span>8</span><span>16</span><span>24</span>
+        </div>
+
+        <div style="margin-top:14px;display:flex;align-items:center;justify-content:space-between;">
+          <div style="font-size:11.5px;color:#e6a23c;">10 of 24 bytes are padding &middot; 42%</div>
+          <div style="font-size:11.5px;color:#3B82F6;display:flex;align-items:center;gap:4px;cursor:default;">
+            reorder fields
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#3B82F6" stroke-width="2.5"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+</x-dc>
+<script data-dc-script>
+class Component extends DCLogic {}
+</script>
+</body>
+</html>

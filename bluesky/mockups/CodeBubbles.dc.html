@@ -1,0 +1,147 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  .card { position:absolute; background:#141a22; border:1px solid #263041; border-radius:10px; box-shadow:0 10px 28px rgba(0,0,0,0.4); padding:14px 16px; font-family:'IBM Plex Sans',sans-serif; }
+  .card .name { font-family:'JetBrains Mono',monospace; font-size:13.5px; color:#67e8f9; font-weight:600; }
+  .card .file { font-size:10.5px; color:#4b5563; margin-top:2px; }
+  .card .prev { margin-top:10px; font-family:'JetBrains Mono',monospace; font-size:11px; line-height:17px; color:#5b6472; white-space:pre; }
+  .card .foot { margin-top:10px; font-size:10px; color:#3d4552; border-top:1px solid #1f2733; padding-top:8px; }
+  .pill { position:absolute; font-family:'IBM Plex Sans',sans-serif; font-size:10px; padding:2px 8px; border-radius:10px; }
+</style>
+</helmet>
+
+<div style="width:1440px;height:900px;background:#0b0f14;position:relative;overflow:hidden;font-family:'IBM Plex Sans',sans-serif;">
+
+  <!-- dot grid background -->
+  <svg width="1440" height="900" style="position:absolute;top:0;left:0;">
+    <defs>
+      <pattern id="dots" width="28" height="28" patternUnits="userSpaceOnUse">
+        <circle cx="1.5" cy="1.5" r="1.5" fill="#161d27"/>
+      </pattern>
+      <marker id="a1" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0,0 L8,4 L0,8 z" fill="#3B82F6"/>
+      </marker>
+      <marker id="a2" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0,0 L8,4 L0,8 z" fill="#F59E0B"/>
+      </marker>
+    </defs>
+    <rect width="1440" height="900" fill="url(#dots)"/>
+
+    <!-- connectors -->
+    <path d="M700,340 C560,300 470,260 410,200" stroke="#3B82F6" stroke-width="1.8" fill="none" marker-end="url(#a1)" opacity="0.85"/>
+    <path d="M840,435 C900,380 930,280 960,200" stroke="#3B82F6" stroke-width="1.8" fill="none" marker-end="url(#a1)" opacity="0.85"/>
+    <path d="M295,280 C300,380 310,480 325,560" stroke="#3B82F6" stroke-width="1.8" fill="none" marker-end="url(#a1)" opacity="0.85"/>
+    <path d="M325,720 C260,735 200,745 155,760" stroke="#F59E0B" stroke-width="1.8" fill="none" stroke-dasharray="2 4" marker-end="url(#a2)" opacity="0.9"/>
+    <path d="M1080,280 C1100,380 1160,480 1190,560" stroke="#3B82F6" stroke-width="1.8" fill="none" marker-end="url(#a1)" opacity="0.85"/>
+  </svg>
+
+  <!-- edge labels -->
+  <div class="pill" style="left:520px;top:262px;background:#0f2540;color:#7db4ff;">uses</div>
+  <div class="pill" style="left:872px;top:312px;background:#0f2540;color:#7db4ff;">uses</div>
+  <div class="pill" style="left:272px;top:412px;background:#0f2540;color:#7db4ff;">uses</div>
+  <div class="pill" style="left:206px;top:733px;background:#3a2e12;color:#f5b04b;">inherits</div>
+  <div class="pill" style="left:1107px;top:412px;background:#0f2540;color:#7db4ff;">uses</div>
+
+  <!-- top toolbar -->
+  <div style="position:absolute;top:20px;left:24px;right:24px;display:flex;align-items:center;gap:14px;">
+    <div style="color:#e6e9ef;font-size:14px;font-weight:600;">Architecture Map</div>
+    <div style="color:#4b5563;font-size:11px;">cpp_codetools &middot; extension/NativeEditControls</div>
+    <div style="margin-left:auto;display:flex;align-items:center;gap:8px;background:#141a22;border:1px solid #263041;border-radius:7px;padding:7px 12px;width:220px;">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#4b5563" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+      <span style="color:#4b5563;font-size:11.5px;">Filter symbols&hellip;</span>
+    </div>
+  </div>
+
+  <!-- cards -->
+  <div class="card" style="left:180px;top:120px;width:230px;height:160px;">
+    <div class="name">newui::RootView</div>
+    <div class="file">rootview.h</div>
+    <div class="prev">class RootView {
+  TextControl* child_;
+  ...</div>
+    <div class="foot">812 ln</div>
+  </div>
+
+  <div class="card" style="left:960px;top:120px;width:240px;height:160px;">
+    <div class="name">EditThreadHost</div>
+    <div class="file">editthreadhost.h</div>
+    <div class="prev">class EditThreadHost {
+  RunLoop loop_;
+  ...</div>
+    <div class="foot">410 ln</div>
+  </div>
+
+  <div class="card" style="left:560px;top:340px;width:280px;height:190px;border-color:#3a4a63;box-shadow:0 0 0 1px #2c6fd6, 0 14px 34px rgba(0,0,0,0.5);">
+    <div class="name" style="color:#93c5fd;">CppEditorControl</div>
+    <div class="file">CppEditorControl.cpp</div>
+    <div class="prev">class CppEditorControl {
+  RootView root_;
+  EditThreadHost host_;
+  ...</div>
+    <div class="foot">340 ln &middot; open in editor</div>
+  </div>
+
+  <div class="card" style="left:210px;top:560px;width:230px;height:160px;">
+    <div class="name">newui::TextControl</div>
+    <div class="file">textcontrol.h</div>
+    <div class="prev">class TextControl
+  : public EditorControlBase {
+  ...</div>
+    <div class="foot">1204 ln</div>
+  </div>
+
+  <div class="card" style="left:1080px;top:560px;width:220px;height:150px;">
+    <div class="name">newui::RunLoop</div>
+    <div class="file">runloop.h</div>
+    <div class="prev">class RunLoop {
+  void run();
+  ...</div>
+    <div class="foot">268 ln</div>
+  </div>
+
+  <div class="card" style="left:40px;top:760px;width:230px;height:120px;border-style:dashed;">
+    <div class="name" style="color:#9ca8ba;">EditorControlBase</div>
+    <div class="file">editorcontrolbase.h</div>
+    <div class="foot" style="border-top:none;padding-top:6px;margin-top:6px;">abstract &middot; 96 ln</div>
+  </div>
+
+  <!-- zoom control -->
+  <div style="position:absolute;left:24px;bottom:24px;display:flex;align-items:center;gap:0;background:#141a22;border:1px solid #263041;border-radius:8px;overflow:hidden;">
+    <div style="width:34px;height:34px;display:flex;align-items:center;justify-content:center;border-right:1px solid #263041;">
+      <svg width="12" height="12" viewBox="0 0 24 24" stroke="#8a93a3" stroke-width="2.4"><path d="M5 12h14"/></svg>
+    </div>
+    <div style="padding:0 12px;font-size:11px;color:#8a93a3;font-family:'JetBrains Mono',monospace;">100%</div>
+    <div style="width:34px;height:34px;display:flex;align-items:center;justify-content:center;border-left:1px solid #263041;">
+      <svg width="12" height="12" viewBox="0 0 24 24" stroke="#8a93a3" stroke-width="2.4"><path d="M12 5v14M5 12h14"/></svg>
+    </div>
+  </div>
+
+  <!-- minimap -->
+  <div style="position:absolute;right:24px;bottom:24px;width:180px;height:112px;background:#0f141b;border:1px solid #263041;border-radius:8px;overflow:hidden;">
+    <div style="position:absolute;left:23px;top:15px;width:29px;height:20px;background:#2a3646;border-radius:2px;"></div>
+    <div style="position:absolute;left:120px;top:15px;width:30px;height:20px;background:#2a3646;border-radius:2px;"></div>
+    <div style="position:absolute;left:70px;top:43px;width:35px;height:24px;background:#3a4a63;border-radius:2px;"></div>
+    <div style="position:absolute;left:26px;top:70px;width:29px;height:20px;background:#2a3646;border-radius:2px;"></div>
+    <div style="position:absolute;left:135px;top:70px;width:28px;height:19px;background:#2a3646;border-radius:2px;"></div>
+    <div style="position:absolute;left:5px;top:95px;width:29px;height:15px;background:#232d3b;border-radius:2px;"></div>
+    <div style="position:absolute;left:56px;top:8px;width:100px;height:70px;border:1.5px solid #3B82F6;border-radius:3px;"></div>
+  </div>
+
+</div>
+
+</x-dc>
+<script data-dc-script>
+class Component extends DCLogic {}
+</script>
+</body>
+</html>

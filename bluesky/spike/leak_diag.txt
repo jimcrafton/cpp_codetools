@@ -1,0 +1,40 @@
+﻿clang++.exe : leak_probe.cpp:15:1: warning: Potential leak of memory pointed to by 'w' [cplusplus.NewDeleteLeaks]
+At line:4 char:1
++ & clang++.exe @args *> leak_diag.txt
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (leak_probe.cpp:...NewDeleteLeaks]:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+   15 | }
+      | ^
+leak_probe.cpp:10:17: note: Calling 'makeWidget'
+   10 |     Widget* w = makeWidget();
+      |                 ^~~~~~~~~~~~
+leak_probe.cpp:6:12: note: Memory is allocated
+    6 |     return new Widget();
+      |            ^~~~~~~~~~~~
+leak_probe.cpp:10:17: note: Returned allocated memory
+   10 |     Widget* w = makeWidget();
+      |                 ^~~~~~~~~~~~
+leak_probe.cpp:12:9: note: Assuming 'ready' is false
+   12 |     if (ready) {
+      |         ^~~~~
+leak_probe.cpp:12:5: note: Taking false branch
+   12 |     if (ready) {
+      |     ^
+leak_probe.cpp:15:1: note: Potential leak of memory pointed to by 'w'
+   15 | }
+      | ^
+leak_probe.cpp:20:5: warning: Attempt to free released memory [cplusplus.NewDelete]
+   20 |     delete w;
+      |     ^~~~~~~~
+leak_probe.cpp:18:17: note: Memory is allocated
+   18 |     Widget* w = new Widget();
+      |                 ^~~~~~~~~~~~
+leak_probe.cpp:19:5: note: Memory is released
+   19 |     delete w;
+      |     ^~~~~~~~
+leak_probe.cpp:20:5: note: Attempt to free released memory
+   20 |     delete w;
+      |     ^~~~~~~~
+2 warnings generated.

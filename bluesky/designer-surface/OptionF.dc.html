@@ -1,0 +1,154 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    :root{
+      --bg-app: oklch(98.4% 0.002 90);
+      --bg-panel: oklch(97.2% 0.003 90);
+      --bg-panel-alt: oklch(95.3% 0.004 90);
+      --bg-canvas-well: oklch(88% 0.006 90);
+      --border: oklch(85% 0.006 90);
+      --border-strong: oklch(76% 0.008 90);
+      --text: oklch(24% 0.006 90);
+      --text-dim: oklch(48% 0.008 90);
+      --text-faint: oklch(62% 0.008 90);
+      --accent: oklch(55% 0.16 255);
+      --accent-bg: oklch(94% 0.03 255);
+      --accent-line: oklch(60% 0.15 255);
+      font-family: "Segoe UI", "Segoe UI Variable", system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--text); background: var(--bg-app); }
+    a { color: var(--accent); }
+    .app { display: flex; flex-direction: column; width: 1440px; height: 900px; background: var(--bg-app); overflow: hidden; }
+
+    .menubar { display: flex; align-items: center; gap: 18px; height: 28px; padding: 0 12px; background: var(--bg-panel); border-bottom: 1px solid var(--border); font-size: 12.5px; color: var(--text-dim); flex-shrink: 0; }
+    .menubar .active { color: var(--text); }
+
+    .toolbar { display: flex; align-items: center; gap: 2px; height: 38px; padding: 0 10px; background: var(--bg-panel); border-bottom: 1px solid var(--border); flex-shrink: 0; }
+    .tb-zoom { font-size: 12px; color: var(--text-dim); margin-left: auto; padding-right: 6px; }
+    .layerpill { display: flex; gap: 3px; background: var(--bg-panel-alt); border: 1px solid var(--border-strong); border-radius: 6px; padding: 3px; margin-left: 12px; }
+    .layerpill span { font-size: 11px; padding: 3px 9px; border-radius: 4px; color: var(--text-dim); }
+    .layerpill span.on { background: var(--accent); color: white; }
+
+    .workarea { display: flex; flex: 1; min-height: 0; }
+
+    .leftpane { width: 250px; flex-shrink: 0; background: var(--bg-panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; }
+    .panel-head { height: 28px; display: flex; align-items: center; padding: 0 10px; font-size: 11px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--text-faint); background: var(--bg-panel-alt); border-bottom: 1px solid var(--border); flex-shrink: 0; }
+    .win-row { padding: 8px 10px; border-bottom: 1px solid oklch(93% 0.004 90); }
+    .win-row .name { font-size: 12.5px; color: var(--text); display: flex; align-items: center; gap: 6px; }
+    .win-row.active .name { color: var(--accent); font-weight: 600; }
+    .win-row .badge { font-size: 9px; text-transform: uppercase; letter-spacing: .03em; padding: 1px 6px; border-radius: 3px; }
+    .badge.main { background: oklch(93% 0.02 255); color: oklch(45% 0.14 255); }
+    .badge.modal { background: oklch(94% 0.03 30); color: oklch(48% 0.15 40); }
+    .badge.popup { background: oklch(93% 0.03 150); color: oklch(42% 0.11 150); }
+    .win-row .from { font-size: 10.5px; color: var(--text-faint); margin-top: 3px; padding-left: 2px; }
+
+    /* runtime stack canvas */
+    .canvas-wrap { flex: 1; min-width: 0; background: var(--bg-canvas-well); position: relative; overflow: hidden; }
+
+    .layer-main { position: absolute; left: 60px; top: 40px; width: 760px; height: 620px; background: white; border: 1px solid var(--border-strong); box-shadow: 0 1px 3px oklch(0% 0 0 / 0.1); display: flex; flex-direction: column; filter: saturate(0.55) brightness(0.94); }
+    .ab-menubar { height: 24px; background: var(--bg-panel-alt); border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 14px; padding: 0 10px; font-size: 11px; color: var(--text-dim); flex-shrink: 0; }
+    .source-node { flex: 3; font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; color: var(--text-dim); line-height: 1.6; padding: 14px; }
+    .source-node .ln { color: var(--text-faint); display: inline-block; width: 18px; }
+    .outline-node { flex: 1; background: var(--bg-panel-alt); border-top: 1px solid var(--border); padding: 8px 14px; font-family: "Cascadia Code", Consolas, monospace; font-size: 11px; color: var(--text-faint); }
+
+    .scrim { position: absolute; inset: 0; background: oklch(10% 0.005 258 / 0.30); }
+
+    .layer-modal { position: absolute; left: 460px; top: 190px; width: 420px; background: white; border-radius: 8px; box-shadow: 0 20px 48px -10px oklch(0% 0 0 / 0.4); overflow: hidden; z-index: 3; outline: 2px solid var(--accent-line); outline-offset: -1px; }
+    .modal-title { height: 32px; background: var(--bg-panel-alt); border-bottom: 1px solid var(--border); display: flex; align-items: center; padding: 0 12px; font-size: 12.5px; font-weight: 600; color: var(--text); }
+    .modal-body { padding: 16px; }
+    .modal-row { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; font-size: 12px; color: var(--text-dim); }
+    .modal-row .field { flex: 1; height: 26px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--bg-panel-alt); }
+    .modal-row .chk { width: 15px; height: 15px; border: 1.5px solid var(--border-strong); border-radius: 3px; background: var(--accent); }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+    .modal-actions .btn { font-size: 12px; padding: 5px 14px; border-radius: 5px; border: 1px solid var(--border-strong); color: var(--text-dim); }
+    .modal-actions .btn.primary { background: var(--accent); color: white; border-color: var(--accent); }
+
+    .layer-popup { position: absolute; left: 560px; top: 150px; width: 190px; background: oklch(20% 0.01 258); color: white; border-radius: 6px; padding: 8px 10px; font-size: 11px; box-shadow: 0 8px 20px -6px oklch(0% 0 0 / 0.4); z-index: 4; }
+    .layer-popup:after { content: ""; position: absolute; bottom: -5px; left: 24px; width: 10px; height: 10px; background: oklch(20% 0.01 258); transform: rotate(45deg); }
+
+    .rightpane { width: 300px; flex-shrink: 0; background: var(--bg-panel); border-left: 1px solid var(--border); display: flex; flex-direction: column; }
+    .editing-label { padding: 10px 12px; font-size: 12px; color: var(--text-dim); border-bottom: 1px solid var(--border); }
+    .editing-label b { color: var(--accent); }
+    .prop-cat { padding: 5px 12px; font-size: 10.5px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--text-faint); background: var(--bg-panel-alt); }
+    .prop-row { display: flex; align-items: center; border-bottom: 1px solid var(--border); min-height: 27px; }
+    .prop-row .k { width: 44%; flex-shrink: 0; padding: 0 11px; font-size: 12px; color: var(--text-dim); }
+    .prop-row .v { flex: 1; padding: 0 10px; font-size: 12px; color: var(--text); }
+
+    .statusbar { height: 24px; flex-shrink: 0; background: var(--accent); color: white; display: flex; align-items: center; gap: 16px; padding: 0 12px; font-size: 11px; }
+  </style>
+</helmet>
+
+<div class="app">
+  <div class="menubar"><span class="active">File</span><span>Edit</span><span>View</span><span>Insert</span><span>Help</span></div>
+  <div class="toolbar">
+    <span style="font-size:12.5px;color:var(--text-dim);">Runtime composition preview</span>
+    <div class="layerpill"><span>Design</span><span class="on">Runtime stack</span></div>
+    <div class="tb-zoom">72%</div>
+  </div>
+
+  <div class="workarea">
+    <div class="leftpane">
+      <div class="panel-head">Windows &amp; Dialogs</div>
+      <div class="win-row"><div class="name"><span class="badge main">Main</span>Main Window</div></div>
+      <div class="win-row active">
+        <div class="name"><span class="badge modal">Modal</span>Preferences</div>
+        <div class="from">opened from Main Window → Edit → Preferences…</div>
+      </div>
+      <div class="win-row">
+        <div class="name"><span class="badge popup">Popup</span>Theme tooltip</div>
+        <div class="from">opened from Preferences → Theme swatch (hover)</div>
+      </div>
+      <div class="win-row"><div class="name"><span class="badge modal">Modal</span>Open File</div><div class="from">opened from Main Window → File → Open…</div></div>
+      <div class="win-row"><div class="name"><span class="badge modal">Modal</span>About codetools++</div><div class="from">opened from Main Window → Help → About</div></div>
+    </div>
+
+    <div class="canvas-wrap">
+      <div class="layer-main">
+        <div class="ab-menubar">File&nbsp;&nbsp;Edit&nbsp;&nbsp;View</div>
+        <div class="source-node"><span class="ln">1</span>#include &lt;cpptools/parser.h&gt;<br><span class="ln">2</span><br><span class="ln">3</span>int main() {<br><span class="ln">4</span>&nbsp;&nbsp;return 0;<br><span class="ln">5</span>}</div>
+        <div class="outline-node">Function main @ 3:5</div>
+      </div>
+      <div class="scrim"></div>
+
+      <div class="layer-modal">
+        <div class="modal-title">Preferences</div>
+        <div class="modal-body">
+          <div class="modal-row"><span style="width:110px;">Theme</span><div class="field"></div></div>
+          <div class="modal-row"><span style="width:110px;">Font</span><div class="field"></div></div>
+          <div class="modal-row"><span style="width:110px;">Auto-save</span><div class="chk"></div></div>
+          <div class="modal-actions"><div class="btn">Cancel</div><div class="btn primary">OK</div></div>
+        </div>
+      </div>
+
+      <div class="layer-popup">Theme applies on next open</div>
+    </div>
+
+    <div class="rightpane">
+      <div class="editing-label">Editing: <b>Preferences</b> (Modal)</div>
+      <div class="prop-cat">Identity</div>
+      <div class="prop-row"><div class="k">Name</div><div class="v">prefsDialog</div></div>
+      <div class="prop-row"><div class="k">Modal to</div><div class="v">Main Window</div></div>
+      <div class="prop-cat">Layout</div>
+      <div class="prop-row"><div class="k">Size</div><div class="v">420 × 220 (fixed)</div></div>
+      <div class="prop-row"><div class="k">Centered on</div><div class="v">owner</div></div>
+      <div class="prop-cat">Behavior</div>
+      <div class="prop-row"><div class="k">Dim owner</div><div class="v">true</div></div>
+      <div class="prop-row"><div class="k">Closes on</div><div class="v">Esc, OK, Cancel</div></div>
+    </div>
+  </div>
+
+  <div class="statusbar">
+    <span>Preferences (Modal) selected</span><span style="opacity:.5;">|</span><span>5 windows/dialogs · 3 z-layers</span><span style="opacity:.5;">|</span><span>codetools++.newui-project</span>
+  </div>
+</div>
+</x-dc>
+</body>
+</html>

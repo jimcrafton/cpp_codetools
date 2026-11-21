@@ -338,6 +338,56 @@ if(MSVC)
     target_compile_options(lex PRIVATE /utf-8)
 endif()
 
+# cppdebug - native debugger on Microsoft's debugger engine (dbgeng). Public headers are std-only;
+# <windows.h>/<dbgeng.h> stay in the .cpp. See debugger-plan.md.
+set(CPPDEBUG_DBGENG_DIR "$ENV{ProgramFiles\(x86\)}/Windows Kits/10/Debuggers/x64" CACHE PATH
+    "Debugging Tools for Windows x64 folder (dbgeng.dll and friends, copied next to debugger executables)")
+add_library(cppdebug STATIC
+    src/dbg/session.cpp
+    src/dbg/service.cpp
+    src/dbg/mcp_server.cpp
+    include/dbg/types.h
+    include/dbg/session.h
+    include/dbg/service.h
+    include/dbg/mcp_server.h)
+# JSON is newui's vendored json5 (header-only); service.h exposes its types, hence PUBLIC.
+target_include_directories(cppdebug PUBLIC include "${newui_SOURCE_DIR}/3rdparty/json5/include")
+target_link_libraries(cppdebug PUBLIC dbgeng.lib)
+if(MSVC)
+    target_compile_options(cppdebug PRIVATE /utf-8)
+endif()
+
+# cppdebug_mcp - stdio MCP server (headless session); registered in .mcp.json.
+add_executable(cppdebug_mcp src/dbg/mcp_main.cpp)
+target_link_libraries(cppdebug_mcp PRIVATE cppdebug)
+if(MSVC)
+    target_compile_options(cppdebug_mcp PRIVATE /utf-8)
+endif()
+
+# Every executable that hosts cppdebug needs the Kits copy of the engine next to it (System32's
+# dbgeng.dll is older and lacks the modern data model).
+function(cppdebug_copy_dbgeng target)
+    foreach(dll dbgeng.dll dbghelp.dll dbgcore.dll dbgmodel.dll symsrv.dll)
+        if(EXISTS "${CPPDEBUG_DBGENG_DIR}/${dll}")
+            add_custom_command(TARGET ${target} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${CPPDEBUG_DBGENG_DIR}/${dll}" "$<TARGET_FILE_DIR:${target}>"
+                COMMENT "Copying ${dll} for ${target}")
+        else()
+            message(WARNING "cppdebug: ${CPPDEBUG_DBGENG_DIR}/${dll} not found")
+        endif()
+    endforeach()
+    # NatVis (std::string/vector rendering in dx): the engine looks in Visualizers\ next to the exe.
+    if(EXISTS "${CPPDEBUG_DBGENG_DIR}/Visualizers")
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${CPPDEBUG_DBGENG_DIR}/Visualizers" "$<TARGET_FILE_DIR:${target}>/Visualizers"
+            COMMENT "Copying NatVis visualizers for ${target}")
+    endif()
+endfunction()
+
+cppdebug_copy_dbgeng(cppdebug_mcp)
+
 # cmakemodel - the project as CMake's File API describes it (targets, sources, link edges, and the
 # CMakeLists line behind each). No CMake or Clang dependency: lex's JSON parser only. See
 # solution-explorer-plan.md, Phase 1.
@@ -424,6 +474,8 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/ProblemList.cpp
     extension/NativeEditControls/EditorStatusBar.cpp
     extension/NativeEditControls/DocumentTabs.cpp
+    extension/NativeEditControls/DebugController.cpp
+    extension/NativeEditControls/DebugDialogs.cpp
     extension/NativeEditControls/PropertiesPanel.cpp
     extension/NativeEditControls/DocumentOutline.cpp
     extension/NativeEditControls/SelectionOverlay.cpp
@@ -450,7 +502,7 @@ target_compile_definitions(nativeeditcontrols_core PUBLIC
 
 set(VSEXT_INCLUDES "C:/Program Files/Microsoft Visual Studio/18/Community/VSSDK/VisualStudioIntegration/Common/Inc")
 target_include_directories(nativeeditcontrols_core PUBLIC include ${VSEXT_INCLUDES})
-target_link_libraries(nativeeditcontrols_core PUBLIC cpptools cpptools_codegen cpptools_analysis cmakemodel newui lex user32.lib gdi32.lib comdlg32.lib)
+target_link_libraries(nativeeditcontrols_core PUBLIC cpptools cpptools_codegen cpptools_analysis cmakemodel newui lex cppdebug user32.lib gdi32.lib comdlg32.lib)
 add_dependencies(nativeeditcontrols_core cpptools_version)
 
 add_library(NativeEditControls SHARED
@@ -495,6 +547,7 @@ endif()
 
 cpptools_copy_libclang_dll(NativeEditControls)
 cpptools_copy_libclang_dll(testharness)
+cppdebug_copy_dbgeng(testharness)
 
 # Icon/image resources (extension/NativeEditControls/Resources/Images/...) - pulled from the
 # bluesky/ mockups, resolved at runtime via newui::Bundle::loadImage()/resourcesDir(). Copied via

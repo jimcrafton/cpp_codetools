@@ -101,6 +101,7 @@ enum class EditorCommand : uint32_t
     GotoLine = 7,
     HighlightLines = 8,   // text1 "first:last" (1-based lines, inclusive): tint them until the next edit
     HighlightSpan = 9,    // text1 "line:column:endLine:endColumn" (1-based, end just past the last character): tint that text
+    SetGutterMarks = 10,  // text1 "b:12,20;d:5;c:30" (1-based lines; b breakpoint, d disabled breakpoint, c current line): shows the mark column and sets its marks; empty text1 clears them
 };
 
 // A deliberately generic, fixed-shape payload - the closest a P/Invoke-crossable C ABI gets to

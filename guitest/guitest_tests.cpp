@@ -871,6 +871,133 @@ TEST(GuiTest, TheWindowSurvivesADpiRoundTripBetweenTwoMonitors) {
     EXPECT_NEAR(scroll1.h, scroll0.h, 2);
 }
 
+namespace {
+
+std::uint32_t fixtureLine(const std::string& marker) {
+    std::ifstream in(DEBUG_FIXTURE_SOURCE);
+    std::string text;
+    std::uint32_t n = 0;
+    while (std::getline(in, text)) {
+        ++n;
+        if (text.find(marker) != std::string::npos) {
+            return n;
+        }
+    }
+    return 0;
+}
+
+// Arguments for a harness with the debug fixture's folder open; F5 then launches the fixture.
+std::vector<std::string> debugFixtureArgs() {
+    return { std::filesystem::path(DEBUG_FIXTURE_SOURCE).parent_path().string(), "--debug-exe", DEBUG_FIXTURE_EXE };
+}
+
+// Opens target.cpp in a tab and waits for it to load.
+void openFixtureSource(guitest::App& app) {
+    app.clickSegment("explorerModes", 0);   // Files
+    bool listed = false;
+    for (int i = 0; i < 100 && !listed; ++i) {
+        expandAll(app, "explorerTree");
+        listed = hasRow(app.tree("explorerTree", 50).rows(), "target.cpp");
+        if (!listed) {
+            ::Sleep(100);
+        }
+    }
+    if (!listed) {
+        throw std::runtime_error("target.cpp never appeared in the explorer");
+    }
+    app.doubleClickRow("explorerTree", "target.cpp");
+    for (int i = 0; i < 100; ++i) {
+        try {
+            if (app.textOf("cppEditorText").find("MARK_SUM") != std::string::npos) {
+                return;
+            }
+        } catch (const std::exception&) {
+        }
+        ::Sleep(100);
+    }
+    throw std::runtime_error("target.cpp never loaded in the editor");
+}
+
+// Polls the debug panel until it contains `needle`.
+bool debugPanelShows(guitest::App& app, const std::string& needle) {
+    for (int i = 0; i < 200; ++i) {
+        try {
+            if (app.textOf("testharnessDebugText").find(needle) != std::string::npos) {
+                return true;
+            }
+        } catch (const std::exception&) {
+        }
+        ::Sleep(100);
+    }
+    return false;
+}
+
+std::string at(std::uint32_t line) {
+    return "target.cpp:" + std::to_string(line);
+}
+
+}
+
+TEST(GuiTest, F9SetsABreakpointAndF5F10StepThroughTheFixture) {
+    const std::uint32_t sumLine = fixtureLine("MARK_SUM");
+    const std::uint32_t afterLine = fixtureLine("MARK_AFTER");
+    ASSERT_NE(sumLine, 0u);
+    guitest::App app(TESTHARNESS_EXE, debugFixtureArgs());
+    openFixtureSource(app);
+
+    // Caret to the MARK_SUM line, then F9 toggles the breakpoint there.
+    app.click("cppEditorText");
+    app.key(VK_HOME, true);
+    for (std::uint32_t i = 1; i < sumLine; ++i) {
+        app.key(VK_DOWN);
+    }
+    ASSERT_EQ(static_cast<int>(sumLine), static_cast<int>(app.caret("cppEditorText").number("line")));
+    app.key(VK_F9);
+
+    // F9 itself lists the breakpoint in the panel ("target.cpp:14"), so wait for the pause before looking for the line.
+    app.key(VK_F5);   // not debugging: launches, runs past the loader stop, stops at the breakpoint
+    ASSERT_TRUE(debugPanelShows(app, "Paused")) << app.textOf("testharnessDebugText");
+    EXPECT_NE(app.textOf("testharnessDebugText").find("=> cppdebug_fixture!compute  " + at(sumLine)), std::string::npos)
+        << app.textOf("testharnessDebugText");
+
+    app.key(VK_F10);   // step over: the next line
+    EXPECT_TRUE(debugPanelShows(app, "=> cppdebug_fixture!compute  " + at(afterLine))) << app.textOf("testharnessDebugText");
+
+    app.key(VK_F5);    // continue: the fixture runs to its end
+    EXPECT_TRUE(debugPanelShows(app, "Exited")) << app.textOf("testharnessDebugText");
+}
+
+TEST(GuiTest, ClickingTheGutterSetsABreakpointThatStopsTheLaunch) {
+    const std::uint32_t sumLine = fixtureLine("MARK_SUM");
+    ASSERT_NE(sumLine, 0u);
+    guitest::App app(TESTHARNESS_EXE, debugFixtureArgs());
+    openFixtureSource(app);
+
+    // Find the screen y of the MARK_SUM line: click down the text until the caret reports it (the line number only
+    // grows with y, so bisect).
+    guitest::ScreenRect editor = app.find("cppEditorText");
+    const LONG textX = static_cast<LONG>(editor.x + editor.w / 2);
+    LONG lo = static_cast<LONG>(editor.y);
+    LONG hi = static_cast<LONG>(editor.y + editor.h - 1);
+    while (hi - lo > 1) {
+        const LONG mid = (lo + hi) / 2;
+        app.clickAt(POINT{ textX, mid });
+        if (static_cast<std::uint32_t>(app.caret("cppEditorText").number("line")) < sumLine) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    app.clickAt(POINT{ textX, hi });
+    ASSERT_EQ(static_cast<int>(sumLine), static_cast<int>(app.caret("cppEditorText").number("line"))) << "could not locate the line on screen";
+
+    app.clickAt(POINT{ static_cast<LONG>(editor.x + 8), hi });   // the mark column, left of the line numbers
+    app.key(VK_F5);   // launches; only a breakpoint stops it before the fixture exits
+    ASSERT_TRUE(debugPanelShows(app, "Paused")) << "the gutter click set no breakpoint: " << app.textOf("testharnessDebugText");
+    EXPECT_NE(app.textOf("testharnessDebugText").find("=> cppdebug_fixture!compute  " + at(sumLine)), std::string::npos)
+        << app.textOf("testharnessDebugText");
+}
+
 // Visual Studio hosting the real extension. Needs a NativeEditControls.dll built with CPPTOOLS_VS_AUTOMATION
 // deployed to the Experimental instance (F5 once), and runs only with --vs-folder=<folder to open>.
 TEST(GuiTestVs, TheExplorerInsideVisualStudioAnswersAndTakesTyping) {

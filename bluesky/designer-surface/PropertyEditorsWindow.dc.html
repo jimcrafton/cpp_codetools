@@ -1,0 +1,177 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    :root{
+      --bg-app: oklch(98.4% 0.002 90);
+      --bg-panel: oklch(97.2% 0.003 90);
+      --bg-panel-alt: oklch(95.3% 0.004 90);
+      --border: oklch(85% 0.006 90);
+      --border-strong: oklch(76% 0.008 90);
+      --text: oklch(24% 0.006 90);
+      --text-dim: oklch(48% 0.008 90);
+      --text-faint: oklch(62% 0.008 90);
+      --accent: oklch(55% 0.16 255);
+      --accent-bg: oklch(94% 0.03 255);
+      --accent-line: oklch(60% 0.15 255);
+      --comp: oklch(55% 0.14 30);
+      --comp-bg: oklch(94% 0.03 30);
+      font-family: "Segoe UI", "Segoe UI Variable", system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--text); background: var(--bg-app); }
+    a { color: var(--accent); } a:hover { color: var(--accent-line); }
+    .app { display: flex; flex-direction: column; width: 1560px; height: 900px; background: var(--bg-app); overflow: hidden; }
+
+    .toolbar { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; background: var(--bg-panel); border-bottom: 1px solid var(--border); flex-shrink: 0; }
+    .app-title { font-size: 12.5px; font-weight: 600; color: var(--text-dim); display: flex; align-items: center; gap: 7px; margin-right: 4px; }
+    .app-title svg { color: var(--accent); }
+    .jumpfield { width: 220px; height: 26px; border: 1px solid var(--border-strong); border-radius: 5px; background: white; display: flex; align-items: center; gap: 6px; padding: 0 8px; font-size: 12px; color: var(--text-faint); }
+    .tb-spacer { flex: 1; }
+    .tb-count { font-size: 12px; color: var(--text-faint); }
+
+    .workarea { display: flex; flex: 1; min-height: 0; }
+    .panel-head { height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 10px; font-size: 11px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--text-faint); background: var(--bg-panel-alt); border-bottom: 1px solid var(--border); flex-shrink: 0; }
+
+    /* ---- registry browser ---- */
+    .leftpane { width: 280px; flex-shrink: 0; background: var(--bg-panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; overflow-y: auto; }
+    .reg-head { padding: 8px 10px 3px; font-size: 10.5px; font-weight: 600; color: var(--text-faint); }
+    .reg-row { display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: 11.5px; color: var(--text-dim); border-bottom: 1px solid oklch(93% 0.004 90); cursor: pointer; }
+    .reg-row.selected { background: var(--accent-bg); }
+    .reg-row .rtype { font-family: "Cascadia Code", Consolas, monospace; color: var(--text); }
+    .reg-row .rstyle { margin-left: auto; font-size: 8.5px; text-transform: uppercase; letter-spacing: .03em; padding: 1px 5px; border-radius: 3px; background: var(--bg-panel-alt); color: var(--text-faint); flex-shrink: 0; }
+    .reg-row .rstyle.dialog { background: var(--accent-bg); color: var(--accent); }
+    .reg-row .rstyle.dropdown { background: oklch(93% 0.03 150); color: oklch(42% 0.11 150); }
+    .reg-row .rstyle.sub { background: oklch(93% 0.03 300); color: oklch(45% 0.14 300); }
+    .reg-note { padding: 10px 12px; font-size: 10.5px; color: var(--text-faint); line-height: 1.5; border-top: 1px dashed var(--border-strong); }
+
+    /* ---- center: the real View Designer Properties panel, annotated ---- */
+    .centerpane { flex: 1; min-width: 0; display: flex; flex-direction: column; background: white; overflow-y: auto; }
+    .demo-note { padding: 10px 14px; font-size: 11px; color: var(--text-dim); background: var(--accent-bg); border-bottom: 1px solid var(--accent-line); line-height: 1.5; }
+    .prop-cat { padding: 5px 10px; font-size: 10.5px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--text-faint); background: var(--bg-panel-alt); }
+    .prop-row { display: flex; align-items: center; border-bottom: 1px solid var(--border); min-height: 30px; }
+    .prop-row .k { width: 34%; flex-shrink: 0; padding: 0 10px; font-size: 12px; color: var(--text-dim); }
+    .prop-row .v { flex: 1; padding: 0 10px; font-size: 12px; color: var(--text); display: flex; align-items: center; gap: 6px; }
+    .prop-row .v select, .prop-row .v input[type=text] { border: 1px solid transparent; background: transparent; font-size: 12px; color: var(--text); padding: 3px 4px; font-family: inherit; }
+    .swatch { width: 12px; height: 12px; border-radius: 2px; border: 1px solid var(--border-strong); flex-shrink: 0; }
+    .checkbox { width: 13px; height: 13px; border: 1.5px solid var(--border-strong); border-radius: 2px; }
+    .checkbox.checked { background: var(--accent); border-color: var(--accent); }
+    .editor-tag { margin-left: auto; font-size: 9px; color: var(--accent); font-family: "Cascadia Code", Consolas, monospace; white-space: nowrap; }
+    .dlg-btn { width: 18px; height: 18px; border: 1px solid var(--border-strong); border-radius: 3px; display: flex; align-items: center; justify-content: center; font-size: 10px; color: var(--text-dim); flex-shrink: 0; }
+    .prop-group-head { display: flex; align-items: center; gap: 6px; padding: 5px 10px; font-size: 10.5px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--text-faint); background: var(--bg-panel-alt); }
+    .prop-group-head .editor-tag { margin-left: auto; }
+
+    /* ---- inspector ---- */
+    .rightpane { width: 340px; flex-shrink: 0; background: var(--bg-panel); border-left: 1px solid var(--border); display: flex; flex-direction: column; }
+    .code-block { margin: 10px 14px; padding: 10px 11px; background: var(--bg-panel-alt); border-radius: 6px; font-family: "Cascadia Code", Consolas, monospace; font-size: 10.5px; color: var(--text-dim); line-height: 1.6; white-space: pre-wrap; }
+    .code-block .kw { color: oklch(50% 0.13 300); }
+    .code-block .tp { color: oklch(48% 0.12 190); }
+    .insp-note { margin: 4px 14px 12px; padding: 10px 11px; background: var(--bg-panel-alt); border-radius: 6px; font-size: 10.5px; color: var(--text-dim); line-height: 1.55; }
+    .insp-note code { font-family: "Cascadia Code", Consolas, monospace; font-size: 10px; }
+    .insp-note.idea { background: var(--accent-bg); border: 1px dashed var(--accent-line); }
+    .insp-note.idea b { color: var(--accent); }
+    .home-badge { display: inline-block; font-size: 9px; text-transform: uppercase; letter-spacing: .03em; padding: 1px 6px; border-radius: 3px; margin-left: 6px; }
+    .home-badge.newui { background: oklch(93% 0.03 190); color: oklch(42% 0.11 190); }
+    .home-badge.codetools { background: oklch(93% 0.03 60); color: oklch(48% 0.13 60); }
+
+    .comp-editor { margin: 10px 14px; border: 1px solid var(--comp); border-radius: 6px; overflow: hidden; }
+    .comp-editor-head { background: var(--comp-bg); color: var(--comp); font-size: 10.5px; font-weight: 600; padding: 6px 10px; }
+    .verb-row { display: flex; align-items: center; gap: 6px; padding: 6px 10px; font-size: 11.5px; color: var(--text-dim); border-top: 1px solid var(--border); }
+    .verb-row.default { color: var(--text); font-weight: 600; }
+    .verb-row .vtag { margin-left: auto; font-size: 8.5px; color: var(--text-faint); font-family: "Cascadia Code", Consolas, monospace; }
+
+    .statusbar { height: 24px; flex-shrink: 0; background: var(--accent); color: white; display: flex; align-items: center; gap: 16px; padding: 0 12px; font-size: 11px; }
+  </style>
+</helmet>
+
+<div class="app">
+  <div class="toolbar">
+    <div class="app-title">
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2" width="12" height="4" rx="1"/><rect x="2" y="7" width="8" height="4" rx="1"/><rect x="2" y="12" width="10" height="2" rx="1"/></svg>
+      codetools++ · Property &amp; Component Editors
+    </div>
+    <div class="jumpfield"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>Filter registry…</div>
+    <div class="tb-spacer"></div>
+    <div class="tb-count">6 property editors · 1 component editor</div>
+  </div>
+
+  <div class="workarea">
+    <div class="leftpane">
+      <div class="panel-head">PropertyEditor registry</div>
+      <div class="reg-head">by property type (wide match)</div>
+      <div class="reg-row"><span class="rtype">bool</span><span class="rstyle">none</span></div>
+      <div class="reg-row"><span class="rtype">int / float</span><span class="rstyle">none</span></div>
+      <div class="reg-row selected"><span class="rtype">Color</span><span class="rstyle dialog">dialog</span></div>
+      <div class="reg-row"><span class="rtype">CrossAxisAlignment</span><span class="rstyle dropdown">dropdown</span></div>
+      <div class="reg-head">by (class, property) — narrow override</div>
+      <div class="reg-row"><span class="rtype">View::style()</span><span class="rstyle sub">subprops</span></div>
+      <div class="reg-row"><span class="rtype">Font (per-Font sub-props)</span><span class="rstyle sub">subprops</span></div>
+
+      <div class="panel-head">ComponentEditor registry</div>
+      <div class="reg-row"><span class="rtype">TextControl</span><span class="rstyle">1 verb</span></div>
+
+      <div class="reg-note">Matched the same way <code style="font-family:'Cascadia Code',Consolas,monospace;">RegisterPropertyEditor</code> does in Delphi's VCL: (property type, owning class, property name), narrowest match wins, nullptr/empty name = wildcard.</div>
+    </div>
+
+    <div class="centerpane">
+      <div class="demo-note">This is the <b>same Properties panel</b> View Designer already shows for <code>textControl_</code> — every row here is really a <code>PropertyEditor</code> instance already, whether or not anything names it. The tags on the right make that explicit.</div>
+
+      <div class="prop-cat">Identity</div>
+      <div class="prop-row"><div class="k">Name</div><div class="v"><input type="text" value="textControl_" readonly><span class="editor-tag">StringPropertyEditor · none</span></div></div>
+      <div class="prop-row"><div class="k">Visible</div><div class="v"><div class="checkbox checked"></div><span class="editor-tag">BoolPropertyEditor · none</span></div></div>
+
+      <div class="prop-cat">Layout</div>
+      <div class="prop-row"><div class="k">Layout weight</div><div class="v">3.0<span class="editor-tag">FloatPropertyEditor · none</span></div></div>
+
+      <div class="prop-group-head">Style (ViewStyle)<span class="editor-tag">SubPropertiesEditor · subprops</span></div>
+      <div class="prop-row">
+        <div class="k">Background</div>
+        <div class="v"><span class="swatch" style="background:white;"></span><select><option>WindowBackground</option></select><div class="dlg-btn">…</div><span class="editor-tag">ColorPropertyEditor · dialog</span></div>
+      </div>
+
+      <div class="prop-group-head">Input Traits<span class="editor-tag">SubPropertiesEditor · subprops</span></div>
+      <div class="prop-row"><div class="k">ReadOnly</div><div class="v"><div class="checkbox"></div><span class="editor-tag">BoolPropertyEditor · none</span></div></div>
+
+      <div class="prop-cat">(from Layout Demo — same idea, different property)</div>
+      <div class="prop-row"><div class="k">crossAxisAlignment</div><div class="v"><select><option>Stretch</option><option>Start</option><option>Center</option><option>End</option></select><span class="editor-tag">EnumPropertyEditor · dropdown</span></div></div>
+    </div>
+
+    <div class="rightpane">
+      <div class="panel-head">Selected — ColorPropertyEditor</div>
+      <div class="code-block"><span class="kw">class</span> ColorPropertyEditor : <span class="kw">public</span> PropertyEditor {
+  EditStyle editStyle() <span class="kw">const</span> <span class="kw">override</span> {
+    <span class="kw">return</span> EditStyle::Dialog;
+  }
+  <span class="tp">std::string</span> valueAsString() <span class="kw">const</span> <span class="kw">override</span>;
+  <span class="kw">void</span> setValueFromString(<span class="kw">const</span> <span class="tp">std::string</span>&amp;) <span class="kw">override</span>;
+  <span class="kw">void</span> edit(View* owner) <span class="kw">override</span>; <span style="color:var(--text-faint);">// "…" button</span>
+};</div>
+      <div class="insp-note">Backs any <code>reflection::Property</code> whose <code>type()</code> resolves to a color-shaped value — <code>get()</code>/<code>set()</code> already work today via <code>std::any</code>; this just adds the text round-trip and dialog hook Delphi's own <code>GetValue</code>/<code>SetValue</code>/<code>Edit</code> have.<span class="home-badge newui">newui</span></div>
+
+      <div class="comp-editor">
+        <div class="comp-editor-head">ComponentEditor — TextControl</div>
+        <div class="verb-row default">Edit Delegates… <span class="vtag">double-click default</span></div>
+        <div class="verb-row">Reveal in Document Outline</div>
+      </div>
+      <div class="insp-note">This <b>is</b> the "click a delegate row to jump to code" behavior Frame Map and View Designer already have — not a new interaction, just the name for the mechanism behind it: <code>ComponentEditor::edit()</code> is exactly what a double-click already does today, this just formalizes it as a registered, per-class override instead of hand-wired per window.<span class="home-badge codetools">cpptools / extension</span></div>
+
+      <div class="insp-note idea"><b>Design-time flag, not built yet:</b> a single bool, not a Delphi-style state bitset — <code>View::isDesignTime()</code>, resolved by walking up to the owning RootView's own flag (set once by whichever View Designer/DesignerEditor root hosts the design surface). Researched this deliberately: WinForms replaced <code>csDesigning</code>'s whole <code>TComponentState</code> set with exactly one bool (<code>Component.DesignMode</code>) because in practice code only ever asks the one binary question — the other VCL bits (loading/updating) are streaming concerns <code>ObjectReader</code>/<code>ObjectWriter</code> already handle their own way.</div>
+
+      <div class="insp-note idea"><b>Undo/redo, also not built:</b> a plain Command pattern — <code>PropertyChangeCommand</code> capturing (View*, the <code>reflection::Property*</code>, old/new <code>std::any</code>) is enough for every property row here, generically, no per-type code needed since <code>Property::set()</code> is already type-erased.</div>
+    </div>
+  </div>
+
+  <div class="statusbar">
+    <span>ColorPropertyEditor selected</span><span style="opacity:.5;">|</span><span>backs Background on textControl_</span><span style="opacity:.5;">|</span><span>textControl_@style.backgroundFill</span>
+  </div>
+</div>
+
+</x-dc>
+</body>
+</html>

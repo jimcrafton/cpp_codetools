@@ -1,0 +1,2196 @@
+<title>Bluesky Editor Mockups</title>
+<style>
+  :root {
+    --bg: #08090c;
+    --surface: #10141b;
+    --frame: #161c26;
+    --border: #232b37;
+    --text: #e6e9ef;
+    --text-dim: #7d8697;
+    --text-faint: #4b5563;
+    --accent: #3B82F6;
+    --green: #10B981;
+    --amber: #F59E0B;
+    --red: #EF4444;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'IBM Plex Sans', sans-serif;
+  }
+  .page { max-width: 1120px; margin: 0 auto; padding: 56px 32px 80px; }
+  .eyebrow {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11.5px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+  }
+  h1 {
+    margin: 10px 0 12px;
+    font-size: 32px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+  }
+  .intro {
+    max-width: 640px;
+    color: var(--text-dim);
+    font-size: 15px;
+    line-height: 1.6;
+  }
+  .legend {
+    margin-top: 32px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 22px;
+    padding: 14px 18px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  .legend-item { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-dim); }
+  .swatch { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
+
+  .cfg-gutter { width:64px; flex-shrink:0; position:relative; border-right:1px solid #1a2029; cursor: zoom-in; transition: background 0.15s ease; }
+  .cfg-gutter:hover { background: rgba(59,130,246,0.06); }
+
+  .cfg-overlay {
+    display: none; position: fixed; inset: 0; z-index: 40;
+    background: rgba(4,6,9,0.72);
+    align-items: center; justify-content: center;
+  }
+  .cfg-overlay.open { display: flex; }
+  .cfg-overlay-panel {
+    width: 920px; max-width: calc(100vw - 48px);
+    background: #10141b; border: 1px solid #263041; border-radius: 12px;
+    box-shadow: 0 30px 80px rgba(0,0,0,0.6);
+    padding: 20px 24px 24px;
+  }
+  .cfg-overlay-head { display:flex; align-items:center; justify-content:space-between; margin-bottom: 6px; }
+  .cfg-overlay-title { font-size: 14px; font-weight: 600; color: var(--text); }
+  .cfg-overlay-hint { font-size: 11.5px; color: var(--text-faint); }
+  .cfg-close-btn {
+    appearance: none; border: 1px solid var(--border); background: #161c26; color: var(--text-dim);
+    width: 28px; height: 28px; border-radius: 7px; cursor: pointer; font-size: 15px; line-height: 1;
+  }
+  .cfg-close-btn:hover { color: var(--text); border-color: #3a4a63; }
+  .cfg-node { cursor: grab; }
+  .cfg-node:active { cursor: grabbing; }
+  .cfg-node text { font-family: 'JetBrains Mono', monospace; font-size: 12px; fill: #e6e9ef; paint-order: stroke; stroke: #10141b; stroke-width: 5px; }
+  .cfg-edge-label { font-family: 'IBM Plex Sans', sans-serif; font-size: 10.5px; paint-order: stroke; stroke: #10141b; stroke-width: 5px; }
+
+  .tabs { margin-top: 40px; display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid var(--border); }
+  .section-break { margin-top: 52px; padding-top: 28px; border-top: 1px solid var(--border); }
+  .section-break .eyebrow { margin-bottom: 8px; }
+  .tab-btn {
+    appearance: none; border: none; background: none; cursor: pointer;
+    font-family: 'IBM Plex Sans', sans-serif; font-size: 13.5px; font-weight: 500;
+    color: var(--text-faint); padding: 10px 4px 12px; margin-right: 22px;
+    border-bottom: 2px solid transparent; transition: color 0.15s ease, border-color 0.15s ease;
+  }
+  .tab-btn:hover { color: var(--text-dim); }
+  .tab-btn.active { color: var(--text); border-bottom-color: var(--accent); }
+  .tab-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+  .panel { display: none; margin-top: 28px; }
+  .panel.active { display: block; }
+
+  .frame-scroll { overflow-x: auto; }
+  .frame-outer {
+    width: 1040px; height: 650px;
+    border-radius: 12px; overflow: hidden;
+    border: 1px solid var(--border);
+    box-shadow: 0 24px 60px rgba(0,0,0,0.55);
+    background: var(--frame);
+  }
+  .frame-inner {
+    width: 1440px; height: 900px;
+    transform: scale(0.72222);
+    transform-origin: top left;
+  }
+
+  .caption { margin-top: 22px; max-width: 720px; }
+  .caption p { margin: 0 0 10px; font-size: 13.5px; line-height: 1.6; color: var(--text-dim); }
+  .caption p:last-child { margin-bottom: 0; }
+  .caption b { color: var(--text); font-weight: 500; }
+  .caption code { font-family: 'JetBrains Mono', monospace; font-size: 12.5px; color: #93c5fd; }
+
+  .foot-note {
+    margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--border);
+    font-size: 12px; color: var(--text-faint); line-height: 1.6;
+  }
+  .foot-note code { font-family: 'JetBrains Mono', monospace; color: var(--text-dim); }
+
+  .concept-intro { margin-top: 8px; max-width: 640px; font-size: 13.5px; line-height: 1.6; color: var(--text-dim); }
+  .concept-intro code { font-family: 'JetBrains Mono', monospace; color: #93c5fd; }
+  .variant-picker { margin-top: 22px; display: flex; gap: 8px; }
+  .variant-btn {
+    appearance: none; border: 1px solid var(--border); background: var(--surface); color: var(--text-dim);
+    font-family: 'JetBrains Mono', monospace; font-size: 11.5px; padding: 7px 13px; border-radius: 7px;
+    cursor: pointer; transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+  }
+  .variant-btn:hover { color: var(--text); border-color: #3a4a63; }
+  .variant-btn.active { color: #f4f7ff; background: var(--accent); border-color: var(--accent); }
+  .variant-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .variant-section { display: none; margin-top: 20px; }
+  .variant-section.active { display: block; }
+</style>
+
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+
+<div class="page">
+  <div class="eyebrow">bluesky &middot; cpp_codetools</div>
+  <h1>Three views of the same editor</h1>
+  <p class="intro">
+    Mockups for the planning work in <code style="font-family:'JetBrains Mono',monospace;color:#93c5fd;">bluesky.md</code> &mdash;
+    not implemented, just a visual sketch of how struct-layout and control-flow data might sit inside a
+    <code style="font-family:'JetBrains Mono',monospace;color:#93c5fd;">codetools++</code> editor pane, how the spatial
+    &ldquo;code bubbles&rdquo; architecture view might look, and how a TTD-backed time-travel HUD might work.
+    Real class names and the exact struct/function from the
+    <code style="font-family:'JetBrains Mono',monospace;color:#93c5fd;">bluesky/spike</code> probe, not placeholders.
+  </p>
+
+  <div class="legend">
+    <div class="legend-item"><span class="swatch" style="background:var(--green);"></span>valid data / payload</div>
+    <div class="legend-item"><span class="swatch" style="background:var(--amber);"></span>padding / wasted bytes</div>
+    <div class="legend-item"><span class="swatch" style="background:var(--accent);"></span>forward flow / uses</div>
+    <div class="legend-item"><span class="swatch" style="background:var(--red);"></span>loop back-edge</div>
+  </div>
+
+  <div class="tabs" role="tablist" data-group="core">
+    <button class="tab-btn active" role="tab" aria-selected="true" data-target="panel-main">Editor view</button>
+    <button class="tab-btn" role="tab" aria-selected="false" data-target="panel-bubbles">Architecture canvas</button>
+    <button class="tab-btn" role="tab" aria-selected="false" data-target="panel-memhud">Memory HUD (concept)</button>
+  </div>
+
+  <div class="panel active" id="panel-main" data-group="core" role="tabpanel">
+    <div class="frame-scroll">
+      <div class="frame-outer"><div class="frame-inner">
+
+<style>
+  .mock-main .code-line { white-space: pre; height: 24px; line-height: 24px; }
+  .mock-main .kw { color: #a78bfa; }
+  .mock-main .ty { color: #67e8f9; }
+  .mock-main .num { color: #f59e0b; }
+  .mock-main .pn { color: #7d8697; }
+  .mock-main .fld { color: #e6e9ef; }
+</style>
+<div class="mock-main" style="width:1440px;height:900px;background:#0b0f14;font-family:'IBM Plex Sans',sans-serif;position:relative;overflow:hidden;display:flex;flex-direction:column;">
+
+  <div style="display:flex;align-items:center;gap:10px;padding:0 20px;height:44px;background:#11161d;border-bottom:1px solid #1f2733;flex-shrink:0;">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6b7685" stroke-width="1.8">
+      <path d="M6 2h9l5 5v15a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/>
+      <path d="M15 2v5h5"/>
+    </svg>
+    <div style="color:#e6e9ef;font-size:13px;font-weight:500;">CppEditorControl.cpp</div>
+    <div style="width:1px;height:14px;background:#232b37;"></div>
+    <div style="color:#5b6472;font-size:12px;">codetools++ &middot; struct &amp; control-flow overlay</div>
+    <div style="margin-left:auto;display:flex;align-items:center;gap:18px;">
+      <div style="display:flex;align-items:center;gap:6px;color:#5b6472;font-size:11px;">
+        <span style="width:6px;height:6px;border-radius:50%;background:#10B981;display:inline-block;"></span>
+        parsed in 42ms
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;color:#5b6472;font-size:11px;">
+        <span style="width:6px;height:6px;border-radius:50%;background:#3B82F6;display:inline-block;"></span>
+        CFG: 8 blocks
+      </div>
+    </div>
+  </div>
+
+  <div style="flex:1;position:relative;display:flex;">
+
+    <div style="width:48px;flex-shrink:0;padding-top:24px;font-family:'JetBrains Mono',monospace;font-size:13px;color:#3d4552;text-align:right;">
+      <div class="code-line" style="padding-right:14px;">1</div>
+      <div class="code-line" style="padding-right:14px;">2</div>
+      <div class="code-line" style="padding-right:14px;">3</div>
+      <div class="code-line" style="padding-right:14px;">4</div>
+      <div class="code-line" style="padding-right:14px;">5</div>
+      <div class="code-line" style="padding-right:14px;">6</div>
+      <div class="code-line" style="padding-right:14px;">7</div>
+      <div class="code-line" style="padding-right:14px;">8</div>
+      <div class="code-line" style="padding-right:14px;">9</div>
+      <div class="code-line" style="padding-right:14px;">10</div>
+      <div class="code-line" style="padding-right:14px;">11</div>
+      <div class="code-line" style="padding-right:14px;">12</div>
+      <div class="code-line" style="padding-right:14px;">13</div>
+      <div class="code-line" style="padding-right:14px;">14</div>
+      <div class="code-line" style="padding-right:14px;">15</div>
+      <div class="code-line" style="padding-right:14px;">16</div>
+      <div class="code-line" style="padding-right:14px;">17</div>
+      <div class="code-line" style="padding-right:14px;">18</div>
+    </div>
+
+    <div id="cfgGutter" class="cfg-gutter" title="Double-click to expand">
+      <svg width="64" height="460" viewBox="0 0 64 460" style="position:absolute;top:24px;left:0;">
+        <defs>
+          <marker id="arrGray" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#475569"/>
+          </marker>
+          <marker id="arrBlue" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#3B82F6"/>
+          </marker>
+          <marker id="arrRed" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#EF4444"/>
+          </marker>
+        </defs>
+
+        <circle cx="16" cy="196" r="3.5" fill="#0b0f14" stroke="#5b6472" stroke-width="1.5"/>
+        <path d="M16,199 L16,224" stroke="#475569" stroke-width="1.6" fill="none" marker-end="url(#arrGray)"/>
+
+        <rect x="11" y="223" width="10" height="10" transform="rotate(45 16 228)" fill="#0b0f14" stroke="#3B82F6" stroke-width="1.6"/>
+
+        <path d="M16,234 L16,248" stroke="#475569" stroke-width="1.6" fill="none" marker-end="url(#arrGray)"/>
+        <rect x="11" y="247" width="10" height="10" transform="rotate(45 16 252)" fill="#0b0f14" stroke="#3B82F6" stroke-width="1.6"/>
+
+        <path d="M16,258 C34,262 27,268 10,276 L10,344 L16,344" stroke="#3B82F6" stroke-width="1.8" fill="none" marker-end="url(#arrBlue)"/>
+        <path d="M16,258 C46,266 42,296 22,324 L22,344 L16,344" stroke="#3B82F6" stroke-width="1.8" fill="none" marker-end="url(#arrBlue)"/>
+
+        <circle cx="16" cy="348" r="3" fill="#0b0f14" stroke="#5b6472" stroke-width="1.5"/>
+        <path d="M16,351 L16,368" stroke="#475569" stroke-width="1.6" fill="none" marker-end="url(#arrGray)"/>
+
+        <path d="M16,372 C60,358 60,242 22,229" stroke="#EF4444" stroke-width="2" fill="none" marker-end="url(#arrRed)"/>
+
+        <path d="M11,225 C1,270 1,352 12,392" stroke="#3B82F6" stroke-width="1.8" fill="none" marker-end="url(#arrBlue)"/>
+
+        <path d="M16,400 L16,414" stroke="#475569" stroke-width="1.6" fill="none"/>
+        <circle cx="16" cy="418" r="3.5" fill="#0b0f14" stroke="#5b6472" stroke-width="1.5"/>
+      </svg>
+    </div>
+
+    <div style="flex:1;padding:24px 0 24px 20px;font-family:'JetBrains Mono',monospace;font-size:13px;position:relative;">
+      <div style="position:absolute;left:0;top:0;width:100%;height:144px;background:linear-gradient(90deg,rgba(103,232,249,0.07),rgba(103,232,249,0.02) 60%);border-left:2px solid #22d3ee;"></div>
+
+      <div class="code-line"><span class="kw">struct</span> <span class="ty">PaddedThing</span> <span class="pn">{</span></div>
+      <div class="code-line">    <span class="kw">char</span>&nbsp;&nbsp;&nbsp;<span class="fld">a</span><span class="pn">;</span></div>
+      <div class="code-line">    <span class="kw">int</span>&nbsp;&nbsp;&nbsp;&nbsp;<span class="fld">b</span><span class="pn">;</span></div>
+      <div class="code-line">    <span class="kw">char</span>&nbsp;&nbsp;&nbsp;<span class="fld">c</span><span class="pn">;</span></div>
+      <div class="code-line">    <span class="kw">double</span> <span class="fld">d</span><span class="pn">;</span></div>
+      <div class="code-line"><span class="pn">};</span></div>
+      <div class="code-line">&nbsp;</div>
+      <div class="code-line"><span class="kw">int</span> branchyLoop<span class="pn">(</span><span class="kw">int</span> n<span class="pn">) {</span></div>
+      <div class="code-line">    <span class="kw">int</span> total <span class="pn">=</span> <span class="num">0</span><span class="pn">;</span></div>
+      <div class="code-line">    <span class="kw">for</span> <span class="pn">(</span><span class="kw">int</span> i <span class="pn">=</span> <span class="num">0</span><span class="pn">; i &lt; n; ++i) {</span></div>
+      <div class="code-line">        <span class="kw">if</span> <span class="pn">(i % </span><span class="num">2</span> <span class="pn">== </span><span class="num">0</span><span class="pn">) {</span></div>
+      <div class="code-line">            total <span class="pn">+=</span> i<span class="pn">;</span></div>
+      <div class="code-line">        <span class="pn">} </span><span class="kw">else</span> <span class="pn">{</span></div>
+      <div class="code-line">            total <span class="pn">-=</span> i<span class="pn">;</span></div>
+      <div class="code-line">        <span class="pn">}</span></div>
+      <div class="code-line">    <span class="pn">}</span></div>
+      <div class="code-line">    <span class="kw">return</span> total<span class="pn">;</span></div>
+      <div class="code-line"><span class="pn">}</span></div>
+
+      <div style="position:absolute;top:6px;left:520px;width:360px;background:#141a22;border:1px solid #263041;border-radius:8px;box-shadow:0 12px 32px rgba(0,0,0,0.45);padding:16px 18px 14px;">
+        <div style="position:absolute;left:-7px;top:26px;width:12px;height:12px;background:#141a22;border-left:1px solid #263041;border-bottom:1px solid #263041;transform:rotate(45deg);"></div>
+
+        <div style="display:flex;align-items:baseline;justify-content:space-between;">
+          <div style="font-family:'JetBrains Mono',monospace;font-size:14px;color:#67e8f9;font-weight:600;">PaddedThing</div>
+          <div style="font-size:11px;color:#5b6472;">sizeof 24 &middot; align 8</div>
+        </div>
+
+        <div style="margin-top:14px;display:flex;height:30px;border-radius:5px;overflow:hidden;border:1px solid #1f2733;">
+          <div style="width:12.5%;background:#10B981;display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:11px;color:#06281d;font-weight:600;">a</div>
+          <div style="width:37.5%;background:repeating-linear-gradient(135deg,#3a2e12,#3a2e12 4px,#4a3a17 4px,#4a3a17 8px);display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:10px;color:#f5b04b;">+3</div>
+          <div style="width:16.7%;background:#10B981;display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:11px;color:#06281d;font-weight:600;">b</div>
+          <div style="width:4.2%;background:#10B981;display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:10px;color:#06281d;font-weight:600;">c</div>
+          <div style="width:29.2%;background:repeating-linear-gradient(135deg,#3a2e12,#3a2e12 4px,#4a3a17 4px,#4a3a17 8px);display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:10px;color:#f5b04b;">+7</div>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;margin-top:5px;font-family:'JetBrains Mono',monospace;font-size:10px;color:#4b5563;">
+          <span>0</span><span>8</span><span>16</span><span>24</span>
+        </div>
+
+        <div style="margin-top:14px;display:flex;align-items:center;justify-content:space-between;">
+          <div style="font-size:11.5px;color:#e6a23c;">10 of 24 bytes are padding &middot; 42%</div>
+          <div style="font-size:11.5px;color:#3B82F6;display:flex;align-items:center;gap:4px;">
+            reorder fields
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#3B82F6" stroke-width="2.5"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+      </div></div>
+    </div>
+    <div class="caption">
+      <p><b>Left gutter:</b> the control-flow ribbon for <code>branchyLoop</code> &mdash; blue for the <code>if</code>&rsquo;s two branches and the loop&rsquo;s exit edge, crimson for the back-edge that repeats the loop. Diamonds mark decision points. <b>Double-click it</b> to expand into the full block diagram &mdash; nodes are draggable, so a tangled real-world function could be untangled by hand rather than fighting an auto-layout.</p>
+      <p><b>Floating panel:</b> hovering <code>PaddedThing</code> shows its real layout &mdash; 3 bytes of padding after <code>a</code>, 7 after <code>c</code>, exactly what the <code>-fdump-record-layouts-complete</code> spike verified.</p>
+    </div>
+  </div>
+
+  <div class="panel" id="panel-bubbles" data-group="core" role="tabpanel">
+    <div class="frame-scroll">
+      <div class="frame-outer"><div class="frame-inner">
+
+<style>
+  .mock-bubbles .card { position:absolute; background:#141a22; border:1px solid #263041; border-radius:10px; box-shadow:0 10px 28px rgba(0,0,0,0.4); padding:14px 16px; font-family:'IBM Plex Sans',sans-serif; }
+  .mock-bubbles .card .name { font-family:'JetBrains Mono',monospace; font-size:13.5px; color:#67e8f9; font-weight:600; }
+  .mock-bubbles .card .file { font-size:10.5px; color:#4b5563; margin-top:2px; }
+  .mock-bubbles .card .prev { margin-top:10px; font-family:'JetBrains Mono',monospace; font-size:11px; line-height:17px; color:#5b6472; white-space:pre; }
+  .mock-bubbles .card .foot { margin-top:10px; font-size:10px; color:#3d4552; border-top:1px solid #1f2733; padding-top:8px; }
+  .mock-bubbles .bpill { position:absolute; font-family:'IBM Plex Sans',sans-serif; font-size:10px; padding:2px 8px; border-radius:10px; }
+</style>
+<div class="mock-bubbles" style="width:1440px;height:900px;background:#0b0f14;position:relative;overflow:hidden;font-family:'IBM Plex Sans',sans-serif;">
+
+  <svg width="1440" height="900" style="position:absolute;top:0;left:0;">
+    <defs>
+      <pattern id="dots" width="28" height="28" patternUnits="userSpaceOnUse">
+        <circle cx="1.5" cy="1.5" r="1.5" fill="#161d27"/>
+      </pattern>
+      <marker id="a1" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0,0 L8,4 L0,8 z" fill="#3B82F6"/>
+      </marker>
+      <marker id="a2" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0,0 L8,4 L0,8 z" fill="#F59E0B"/>
+      </marker>
+    </defs>
+    <rect width="1440" height="900" fill="url(#dots)"/>
+
+    <path d="M700,340 C560,300 470,260 410,200" stroke="#3B82F6" stroke-width="1.8" fill="none" marker-end="url(#a1)" opacity="0.85"/>
+    <path d="M840,435 C900,380 930,280 960,200" stroke="#3B82F6" stroke-width="1.8" fill="none" marker-end="url(#a1)" opacity="0.85"/>
+    <path d="M295,280 C300,380 310,480 325,560" stroke="#3B82F6" stroke-width="1.8" fill="none" marker-end="url(#a1)" opacity="0.85"/>
+    <path d="M325,720 C260,735 200,745 155,760" stroke="#F59E0B" stroke-width="1.8" fill="none" stroke-dasharray="2 4" marker-end="url(#a2)" opacity="0.9"/>
+    <path d="M1080,280 C1100,380 1160,480 1190,560" stroke="#3B82F6" stroke-width="1.8" fill="none" marker-end="url(#a1)" opacity="0.85"/>
+  </svg>
+
+  <div class="bpill" style="left:520px;top:262px;background:#0f2540;color:#7db4ff;">uses</div>
+  <div class="bpill" style="left:872px;top:312px;background:#0f2540;color:#7db4ff;">uses</div>
+  <div class="bpill" style="left:272px;top:412px;background:#0f2540;color:#7db4ff;">uses</div>
+  <div class="bpill" style="left:206px;top:733px;background:#3a2e12;color:#f5b04b;">inherits</div>
+  <div class="bpill" style="left:1107px;top:412px;background:#0f2540;color:#7db4ff;">uses</div>
+
+  <div style="position:absolute;top:20px;left:24px;right:24px;display:flex;align-items:center;gap:14px;">
+    <div style="color:#e6e9ef;font-size:14px;font-weight:600;">Architecture Map</div>
+    <div style="color:#4b5563;font-size:11px;">cpp_codetools &middot; extension/NativeEditControls</div>
+    <div style="margin-left:auto;display:flex;align-items:center;gap:8px;background:#141a22;border:1px solid #263041;border-radius:7px;padding:7px 12px;width:220px;">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#4b5563" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+      <span style="color:#4b5563;font-size:11.5px;">Filter symbols&hellip;</span>
+    </div>
+  </div>
+
+  <div class="card" style="left:180px;top:120px;width:230px;height:160px;">
+    <div class="name">newui::RootView</div>
+    <div class="file">rootview.h</div>
+    <div class="prev">class RootView {
+  TextControl* child_;
+  ...</div>
+    <div class="foot">812 ln</div>
+  </div>
+
+  <div class="card" style="left:960px;top:120px;width:240px;height:160px;">
+    <div class="name">EditThreadHost</div>
+    <div class="file">editthreadhost.h</div>
+    <div class="prev">class EditThreadHost {
+  RunLoop loop_;
+  ...</div>
+    <div class="foot">410 ln</div>
+  </div>
+
+  <div class="card" style="left:560px;top:340px;width:280px;height:190px;border-color:#3a4a63;box-shadow:0 0 0 1px #2c6fd6, 0 14px 34px rgba(0,0,0,0.5);">
+    <div class="name" style="color:#93c5fd;">CppEditorControl</div>
+    <div class="file">CppEditorControl.cpp</div>
+    <div class="prev">class CppEditorControl {
+  RootView root_;
+  EditThreadHost host_;
+  ...</div>
+    <div class="foot">340 ln &middot; open in editor</div>
+  </div>
+
+  <div class="card" style="left:210px;top:560px;width:230px;height:160px;">
+    <div class="name">newui::TextControl</div>
+    <div class="file">textcontrol.h</div>
+    <div class="prev">class TextControl
+  : public EditorControlBase {
+  ...</div>
+    <div class="foot">1204 ln</div>
+  </div>
+
+  <div class="card" style="left:1080px;top:560px;width:220px;height:150px;">
+    <div class="name">newui::RunLoop</div>
+    <div class="file">runloop.h</div>
+    <div class="prev">class RunLoop {
+  void run();
+  ...</div>
+    <div class="foot">268 ln</div>
+  </div>
+
+  <div class="card" style="left:40px;top:760px;width:230px;height:120px;border-style:dashed;">
+    <div class="name" style="color:#9ca8ba;">EditorControlBase</div>
+    <div class="file">editorcontrolbase.h</div>
+    <div class="foot" style="border-top:none;padding-top:6px;margin-top:6px;">abstract &middot; 96 ln</div>
+  </div>
+
+  <div style="position:absolute;left:24px;bottom:24px;display:flex;align-items:center;gap:0;background:#141a22;border:1px solid #263041;border-radius:8px;overflow:hidden;">
+    <div style="width:34px;height:34px;display:flex;align-items:center;justify-content:center;border-right:1px solid #263041;">
+      <svg width="12" height="12" viewBox="0 0 24 24" stroke="#8a93a3" stroke-width="2.4"><path d="M5 12h14"/></svg>
+    </div>
+    <div style="padding:0 12px;font-size:11px;color:#8a93a3;font-family:'JetBrains Mono',monospace;">100%</div>
+    <div style="width:34px;height:34px;display:flex;align-items:center;justify-content:center;border-left:1px solid #263041;">
+      <svg width="12" height="12" viewBox="0 0 24 24" stroke="#8a93a3" stroke-width="2.4"><path d="M12 5v14M5 12h14"/></svg>
+    </div>
+  </div>
+
+  <div style="position:absolute;right:24px;bottom:24px;width:180px;height:112px;background:#0f141b;border:1px solid #263041;border-radius:8px;overflow:hidden;">
+    <div style="position:absolute;left:23px;top:15px;width:29px;height:20px;background:#2a3646;border-radius:2px;"></div>
+    <div style="position:absolute;left:120px;top:15px;width:30px;height:20px;background:#2a3646;border-radius:2px;"></div>
+    <div style="position:absolute;left:70px;top:43px;width:35px;height:24px;background:#3a4a63;border-radius:2px;"></div>
+    <div style="position:absolute;left:26px;top:70px;width:29px;height:20px;background:#2a3646;border-radius:2px;"></div>
+    <div style="position:absolute;left:135px;top:70px;width:28px;height:19px;background:#2a3646;border-radius:2px;"></div>
+    <div style="position:absolute;left:5px;top:95px;width:29px;height:15px;background:#232d3b;border-radius:2px;"></div>
+    <div style="position:absolute;left:56px;top:8px;width:100px;height:70px;border:1.5px solid #3B82F6;border-radius:3px;"></div>
+  </div>
+
+</div>
+
+      </div></div>
+    </div>
+    <div class="caption">
+      <p><b>Code Bubbles style:</b> real classes from this project&rsquo;s own architecture &mdash; <code>CppEditorControl</code> at center, its actual dependencies (<code>RootView</code>, <code>EditThreadHost</code>) around it, blue for <code>uses</code>, dashed amber for <code>inherits</code>.</p>
+      <p>Bottom-left is a zoom control, bottom-right a minimap &mdash; both stand-ins for the &ldquo;infinitely zoomable canvas&rdquo; idea in <code>bluesky.md</code> &sect;1's vision doc.</p>
+    </div>
+  </div>
+
+  <div class="panel" id="panel-memhud" data-group="core" role="tabpanel">
+    <div class="frame-scroll">
+      <div class="frame-outer"><div class="frame-inner">
+
+<style>
+  .mock-memhud .code-line { white-space: pre; height: 24px; line-height: 24px; }
+  .mock-memhud .kw { color: #a78bfa; }
+  .mock-memhud .ty { color: #67e8f9; }
+  .mock-memhud .num { color: #f59e0b; }
+  .mock-memhud .pn { color: #7d8697; }
+  .mock-memhud .fld { color: #e6e9ef; }
+</style>
+<div class="mock-memhud" style="width:1440px;height:900px;background:#0b0f14;font-family:'IBM Plex Sans',sans-serif;position:relative;overflow:hidden;display:flex;flex-direction:column;">
+
+  <div style="display:flex;align-items:center;gap:10px;padding:0 20px;height:44px;background:#11161d;border-bottom:1px solid #1f2733;flex-shrink:0;">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6b7685" stroke-width="1.8">
+      <path d="M6 2h9l5 5v15a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/>
+      <path d="M15 2v5h5"/>
+    </svg>
+    <div style="color:#e6e9ef;font-size:13px;font-weight:500;">CppEditorControl.cpp</div>
+    <div style="width:1px;height:14px;background:#232b37;"></div>
+    <div style="display:flex;align-items:center;gap:6px;background:#3a2e12;border:1px solid #5a4620;border-radius:5px;padding:2px 9px;">
+      <span style="width:5px;height:5px;border-radius:50%;background:#f59e0b;display:inline-block;"></span>
+      <span style="color:#f5b04b;font-size:11px;font-family:'JetBrains Mono',monospace;">TTD replay &middot; concept</span>
+    </div>
+    <div style="margin-left:auto;color:#5b6472;font-size:11px;">recorded trace &middot; 9 iterations</div>
+  </div>
+
+  <div style="flex:1;position:relative;display:flex;min-height:0;">
+
+    <div style="width:48px;flex-shrink:0;padding-top:24px;font-family:'JetBrains Mono',monospace;font-size:13px;color:#3d4552;text-align:right;">
+      <div class="code-line" style="padding-right:14px;">1</div>
+      <div class="code-line" style="padding-right:14px;">2</div>
+      <div class="code-line" style="padding-right:14px;">3</div>
+      <div class="code-line" style="padding-right:14px;">4</div>
+      <div class="code-line" style="padding-right:14px;">5</div>
+      <div class="code-line" style="padding-right:14px;">6</div>
+      <div class="code-line" style="padding-right:14px;">7</div>
+      <div class="code-line" style="padding-right:14px;">8</div>
+      <div class="code-line" style="padding-right:14px;">9</div>
+      <div class="code-line" style="padding-right:14px;">10</div>
+      <div class="code-line" style="padding-right:14px;">11</div>
+      <div class="code-line" style="padding-right:14px;color:#0b0f14;background:#f59e0b;">12</div>
+      <div class="code-line" style="padding-right:14px;">13</div>
+      <div class="code-line" style="padding-right:14px;">14</div>
+      <div class="code-line" style="padding-right:14px;">15</div>
+      <div class="code-line" style="padding-right:14px;">16</div>
+      <div class="code-line" style="padding-right:14px;">17</div>
+      <div class="code-line" style="padding-right:14px;">18</div>
+    </div>
+
+    <div style="width:20px;flex-shrink:0;border-right:1px solid #1a2029;"></div>
+
+    <div style="flex:1;padding:24px 0 24px 20px;font-family:'JetBrains Mono',monospace;font-size:13px;position:relative;">
+      <div style="position:absolute;left:0;top:288px;width:100%;height:24px;background:rgba(245,158,11,0.1);border-left:2px solid #f59e0b;"></div>
+
+      <div class="code-line"><span class="kw">struct</span> <span class="ty">PaddedThing</span> <span class="pn">{</span></div>
+      <div class="code-line">    <span class="kw">char</span>&nbsp;&nbsp;&nbsp;<span class="fld">a</span><span class="pn">;</span></div>
+      <div class="code-line">    <span class="kw">int</span>&nbsp;&nbsp;&nbsp;&nbsp;<span class="fld">b</span><span class="pn">;</span></div>
+      <div class="code-line">    <span class="kw">char</span>&nbsp;&nbsp;&nbsp;<span class="fld">c</span><span class="pn">;</span></div>
+      <div class="code-line">    <span class="kw">double</span> <span class="fld">d</span><span class="pn">;</span></div>
+      <div class="code-line"><span class="pn">};</span></div>
+      <div class="code-line">&nbsp;</div>
+      <div class="code-line"><span class="kw">int</span> branchyLoop<span class="pn">(</span><span class="kw">int</span> n<span class="pn">) {</span></div>
+      <div class="code-line">    <span class="kw">int</span> total <span class="pn">=</span> <span class="num">0</span><span class="pn">;</span></div>
+      <div class="code-line">    <span class="kw">for</span> <span class="pn">(</span><span class="kw">int</span> i <span class="pn">=</span> <span class="num">0</span><span class="pn">; i &lt; n; ++i) {</span></div>
+      <div class="code-line">        <span class="kw">if</span> <span class="pn">(i % </span><span class="num">2</span> <span class="pn">== </span><span class="num">0</span><span class="pn">) {</span></div>
+      <div class="code-line">            total <span class="pn">+=</span> i<span class="pn">;</span></div>
+      <div class="code-line">        <span class="pn">} </span><span class="kw">else</span> <span class="pn">{</span></div>
+      <div class="code-line">            total <span class="pn">-=</span> i<span class="pn">;</span></div>
+      <div class="code-line">        <span class="pn">}</span></div>
+      <div class="code-line">    <span class="pn">}</span></div>
+      <div class="code-line">    <span class="kw">return</span> total<span class="pn">;</span></div>
+      <div class="code-line"><span class="pn">}</span></div>
+
+      <div style="position:absolute;top:6px;left:520px;width:300px;background:#141a22;border:1px solid #263041;border-radius:8px;box-shadow:0 12px 32px rgba(0,0,0,0.45);padding:16px 18px 14px;">
+        <div style="position:absolute;left:-7px;top:26px;width:12px;height:12px;background:#141a22;border-left:1px solid #263041;border-bottom:1px solid #263041;transform:rotate(45deg);"></div>
+
+        <div style="display:flex;align-items:baseline;justify-content:space-between;">
+          <div style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#67e8f9;font-weight:600;">Stack &middot; branchyLoop</div>
+          <div style="font-size:11px;color:#5b6472;">iter 4 / 9</div>
+        </div>
+
+        <div style="margin-top:13px;display:flex;flex-direction:column;gap:7px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;background:#0f141b;border:1px solid #1f2733;border-radius:6px;padding:7px 10px;">
+            <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#e6e9ef;">n <span style="color:#4b5563;">int</span></div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#10B981;">9</div>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;background:#0f141b;border:1px solid #1f2733;border-radius:6px;padding:7px 10px;">
+            <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#e6e9ef;">total <span style="color:#4b5563;">int</span></div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#10B981;">6</div>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;background:#182213;border:1px solid #2b4020;border-radius:6px;padding:7px 10px;">
+            <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#e6e9ef;">i <span style="color:#4b5563;">int</span></div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#6ee7b7;">4 &middot; changed</div>
+          </div>
+        </div>
+
+        <div style="margin-top:12px;font-size:10.5px;color:#4b5563;line-height:1.5;">
+          values reconstructed from the TTD trace at this point &mdash; not a live process.
+          layout-risk coloring n/a: all locals fit in one cache line.
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <div style="height:50px;flex-shrink:0;display:flex;align-items:center;gap:14px;padding:0 20px;background:#11161d;border-top:1px solid #1f2733;">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="#8a93a3"><path d="M8 5v14l11-7z"/></svg>
+    <div style="display:flex;align-items:center;gap:2px;flex:1;position:relative;height:20px;">
+      <div style="position:absolute;left:0;right:0;top:9px;height:2px;background:#232b37;border-radius:1px;"></div>
+      <div style="position:absolute;left:0;width:44%;top:9px;height:2px;background:#f59e0b;border-radius:1px;"></div>
+      <div style="position:absolute;left:0;right:0;top:2px;display:flex;justify-content:space-between;">
+        <span style="width:6px;height:6px;border-radius:50%;background:#3d4552;"></span>
+        <span style="width:6px;height:6px;border-radius:50%;background:#3d4552;"></span>
+        <span style="width:6px;height:6px;border-radius:50%;background:#3d4552;"></span>
+        <span style="width:6px;height:6px;border-radius:50%;background:#3d4552;"></span>
+        <span style="width:14px;height:14px;border-radius:50%;background:#f59e0b;border:2px solid #0b0f14;margin-top:-4px;"></span>
+        <span style="width:6px;height:6px;border-radius:50%;background:#3d4552;"></span>
+        <span style="width:6px;height:6px;border-radius:50%;background:#3d4552;"></span>
+        <span style="width:6px;height:6px;border-radius:50%;background:#3d4552;"></span>
+        <span style="width:6px;height:6px;border-radius:50%;background:#3d4552;"></span>
+      </div>
+    </div>
+    <div style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#8a93a3;white-space:nowrap;">i = 4 &middot; total = 6</div>
+  </div>
+</div>
+
+      </div></div>
+    </div>
+    <div class="caption">
+      <p><b>Bottom scrubber:</b> drag through the loop&rsquo;s 9 recorded iterations; the highlighted line and the stack panel&rsquo;s values update to match &mdash; the &ldquo;time-travel debugging&rdquo; idea from <code>bluesky.md</code> &sect;9, backed by a recorded trace rather than a live process.</p>
+      <p><b>Honesty check:</b> per &sect;9.3, this deliberately does <i>not</i> claim real cache-miss data &mdash; the panel says so explicitly rather than showing a number nobody measured.</p>
+    </div>
+  </div>
+
+  <div class="section-break">
+    <div class="eyebrow">bluesky &middot; &sect;10 feasibility pass</div>
+    <h1 style="font-size:26px;">Further explorations</h1>
+    <p class="intro">
+      From the feasible items in &sect;2 that aren&rsquo;t built above: three deliberately different
+      treatments, not the obvious &ldquo;tooltip with a type dump&rdquo; version of each idea.
+    </p>
+  </div>
+
+  <div class="tabs" role="tablist" data-group="explore" style="margin-top:24px;">
+    <button class="tab-btn active" role="tab" aria-selected="true" data-target="panel-xray">X-ray lens</button>
+    <button class="tab-btn" role="tab" aria-selected="false" data-target="panel-constraints">Constraints panel</button>
+    <button class="tab-btn" role="tab" aria-selected="false" data-target="panel-includes">Include weight</button>
+    <button class="tab-btn" role="tab" aria-selected="false" data-target="panel-memtrace">Memory trace</button>
+    <button class="tab-btn" role="tab" aria-selected="false" data-target="panel-crosstu">Cross-file trace</button>
+    <button class="tab-btn" role="tab" aria-selected="false" data-target="panel-uml">Ownership flow</button>
+  </div>
+
+  <div class="panel active" id="panel-xray" data-group="explore" role="tabpanel">
+    <div class="frame-scroll">
+      <div class="frame-outer"><div class="frame-inner">
+
+<style>
+  .mock-xray .code-line { white-space: pre; height: 24px; line-height: 24px; }
+  .mock-xray .kw { color: #a78bfa; }
+  .mock-xray .ty { color: #67e8f9; }
+  .mock-xray .num { color: #f59e0b; }
+  .mock-xray .pn { color: #7d8697; }
+  .mock-xray .fld { color: #e6e9ef; }
+  .mock-xray .str { color: #86efac; }
+</style>
+<div class="mock-xray" style="width:1440px;height:900px;background:#0b0f14;font-family:'IBM Plex Sans',sans-serif;position:relative;overflow:hidden;display:flex;flex-direction:column;">
+
+  <div style="display:flex;align-items:center;gap:10px;padding:0 20px;height:44px;background:#11161d;border-bottom:1px solid #1f2733;flex-shrink:0;">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6b7685" stroke-width="1.8">
+      <path d="M6 2h9l5 5v15a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/><path d="M15 2v5h5"/>
+    </svg>
+    <div style="color:#e6e9ef;font-size:13px;font-weight:500;">pipeline.cpp</div>
+    <div style="width:1px;height:14px;background:#232b37;"></div>
+    <div style="color:#5b6472;font-size:12px;">X-ray lens &middot; not a tooltip, a decomposed pipeline</div>
+  </div>
+
+  <div style="flex:1;position:relative;padding:24px 0 24px 68px;font-family:'JetBrains Mono',monospace;font-size:13px;">
+    <div class="code-line"><span class="ty">std::vector</span><span class="pn">&lt;</span><span class="kw">int</span><span class="pn">&gt;</span> numbers <span class="pn">= {</span><span class="num">1,2,3,4,5,6,7,8,9,10</span><span class="pn">};</span></div>
+    <div class="code-line">&nbsp;</div>
+    <div class="code-line" style="position:relative;"><span style="position:absolute;left:-3px;top:0;bottom:0;width:2px;background:#22d3ee;"></span><span class="kw">auto</span> evens <span class="pn">= numbers</span></div>
+    <div class="code-line" style="position:relative;"><span style="position:absolute;left:-3px;top:0;bottom:0;width:2px;background:#22d3ee;"></span>&nbsp;&nbsp;&nbsp;<span class="pn">| std::views::</span><span class="fld">filter</span><span class="pn">([](</span><span class="kw">int</span> n<span class="pn">) { </span><span class="kw">return</span> n % <span class="num">2</span> <span class="pn">== </span><span class="num">0</span><span class="pn">; });</span></div>
+    <div class="code-line" style="position:relative;"><span style="position:absolute;left:-3px;top:0;bottom:0;width:2px;background:#22d3ee;"></span>&nbsp;&nbsp;&nbsp;<span class="pn">| std::views::</span><span class="fld">transform</span><span class="pn">([](</span><span class="kw">int</span> n<span class="pn">) { </span><span class="kw">return</span> n <span class="pn">* n; });</span></div>
+
+    <div style="margin-top:26px;margin-left:2px;display:flex;align-items:stretch;gap:0;">
+      <div style="width:2px;background:repeating-linear-gradient(0deg,#22d3ee,#22d3ee 4px,transparent 4px,transparent 8px);margin-right:22px;"></div>
+
+      <div style="display:flex;align-items:center;gap:0;font-family:'IBM Plex Sans',sans-serif;">
+
+        <div style="width:170px;background:#141a22;border:1px dashed #2c6f7a;border-radius:8px;padding:12px 14px;">
+          <div style="font-family:'JetBrains Mono',monospace;font-size:12.5px;color:#67e8f9;font-weight:600;">numbers</div>
+          <div style="font-size:11px;color:#7d8697;margin-top:4px;">vector&lt;int&gt; &middot; 10 elements</div>
+        </div>
+
+        <svg width="46" height="20" style="flex-shrink:0;"><path d="M4,10 H40" stroke="#22d3ee" stroke-width="1.6" marker-end="url(#xarr)"/><defs><marker id="xarr" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#22d3ee"/></marker></defs></svg>
+
+        <div style="width:210px;background:#141a22;border:1px dashed #2c6f7a;border-radius:8px;padding:12px 14px;">
+          <div style="font-family:'JetBrains Mono',monospace;font-size:12.5px;color:#67e8f9;font-weight:600;">filter_view</div>
+          <div style="font-size:11px;color:#7d8697;margin-top:4px;">keeps n where n % 2 == 0</div>
+          <div style="font-size:9.5px;color:#3d4552;margin-top:8px;font-family:'JetBrains Mono',monospace;">ranges::filter_view&lt;ref_view&hellip;&gt;</div>
+        </div>
+
+        <svg width="46" height="20" style="flex-shrink:0;"><path d="M4,10 H40" stroke="#22d3ee" stroke-width="1.6" marker-end="url(#xarr2)"/><defs><marker id="xarr2" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#22d3ee"/></marker></defs></svg>
+
+        <div style="width:210px;background:#141a22;border:1px dashed #2c6f7a;border-radius:8px;padding:12px 14px;">
+          <div style="font-family:'JetBrains Mono',monospace;font-size:12.5px;color:#67e8f9;font-weight:600;">transform_view</div>
+          <div style="font-size:11px;color:#7d8697;margin-top:4px;">maps n &rarr; n * n</div>
+          <div style="font-size:9.5px;color:#3d4552;margin-top:8px;font-family:'JetBrains Mono',monospace;">ranges::transform_view&lt;filter_view&hellip;&gt;</div>
+        </div>
+
+        <svg width="46" height="20" style="flex-shrink:0;"><path d="M4,10 H40" stroke="#475569" stroke-width="1.6" marker-end="url(#xarr3)"/><defs><marker id="xarr3" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#475569"/></marker></defs></svg>
+
+        <div style="width:150px;padding:12px 14px;">
+          <div style="font-family:'JetBrains Mono',monospace;font-size:12.5px;color:#e6e9ef;">evens</div>
+          <div style="font-size:11px;color:#7d8697;margin-top:4px;">lazy &middot; not evaluated yet</div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+</div>
+
+      </div></div>
+    </div>
+    <div class="caption">
+      <p><b>Not a tooltip:</b> the resolved type of a <code>std::ranges</code> pipeline is usually an unreadable wall of nested template names. Instead of dumping it, decompose the pipeline into its actual stages &mdash; each box is one adaptor, in the order data flows through it.</p>
+      <p>The real type doesn&rsquo;t disappear &mdash; it&rsquo;s still there, small and dim, for whoever actually needs it.</p>
+    </div>
+  </div>
+
+  <div class="panel" id="panel-constraints" data-group="explore" role="tabpanel">
+    <div class="frame-scroll">
+      <div class="frame-outer"><div class="frame-inner">
+
+<style>
+  .mock-constraints .code-line { white-space: pre; height: 24px; line-height: 24px; }
+  .mock-constraints .kw { color: #a78bfa; }
+  .mock-constraints .ty { color: #67e8f9; }
+  .mock-constraints .num { color: #f59e0b; }
+  .mock-constraints .pn { color: #7d8697; }
+  .mock-constraints .fld { color: #e6e9ef; }
+</style>
+<div class="mock-constraints" style="width:1440px;height:900px;background:#0b0f14;font-family:'IBM Plex Sans',sans-serif;position:relative;overflow:hidden;display:flex;flex-direction:column;">
+
+  <div style="display:flex;align-items:center;gap:10px;padding:0 20px;height:44px;background:#11161d;border-bottom:1px solid #1f2733;flex-shrink:0;">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6b7685" stroke-width="1.8">
+      <path d="M6 2h9l5 5v15a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/><path d="M15 2v5h5"/>
+    </svg>
+    <div style="color:#e6e9ef;font-size:13px;font-weight:500;">algo.cpp</div>
+    <div style="width:1px;height:14px;background:#232b37;"></div>
+    <div style="display:flex;align-items:center;gap:6px;background:#3a1414;border:1px solid #5a2020;border-radius:5px;padding:2px 9px;">
+      <span style="width:5px;height:5px;border-radius:50%;background:#ef4444;"></span>
+      <span style="color:#fca5a5;font-size:11px;font-family:'JetBrains Mono',monospace;">constraint not satisfied</span>
+    </div>
+  </div>
+
+  <div style="flex:1;display:flex;">
+    <div style="flex:1;padding:24px 0 24px 20px;font-family:'JetBrains Mono',monospace;font-size:13px;">
+      <div class="code-line"><span class="kw">template</span> <span class="pn">&lt;</span><span class="kw">typename</span> T<span class="pn">&gt;</span></div>
+      <div class="code-line"><span class="kw">requires</span> <span class="ty">std::input_iterator</span><span class="pn">&lt;T&gt; &amp;&amp; </span><span class="ty">std::equality_comparable</span><span class="pn">&lt;T&gt;</span></div>
+      <div class="code-line"><span class="kw">bool</span> allEqual<span class="pn">(T first, T last) {</span></div>
+      <div class="code-line">    <span class="kw">return</span> <span class="ty">std::all_of</span><span class="pn">(first, last,</span></div>
+      <div class="code-line">        <span class="pn">[&amp;](</span><span class="kw">auto</span><span class="pn">&amp; v) { </span><span class="kw">return</span> v <span class="pn">== *first; });</span></div>
+      <div class="code-line"><span class="pn">}</span></div>
+      <div class="code-line">&nbsp;</div>
+      <div class="code-line" style="background:rgba(239,68,68,0.08);border-left:2px solid #ef4444;">allEqual<span class="pn">(widgets.begin(), widgets.end());</span> <span style="color:#7d8697;">// &larr;</span></div>
+
+      <div style="margin-top:28px;font-size:11px;color:#4b5563;">
+        template argument deduction: <span style="color:#93c5fd;font-family:'JetBrains Mono',monospace;">T = std::vector&lt;Widget&gt;::iterator</span>
+      </div>
+    </div>
+
+    <div style="width:340px;flex-shrink:0;border-left:1px solid #1f2733;padding:24px 22px;background:#0e131a;">
+      <div style="font-size:13px;font-weight:600;color:#e6e9ef;">allEqual&lt;iterator&gt;</div>
+      <div style="font-size:11px;color:#4b5563;margin-top:2px;">constraint panel</div>
+
+      <div style="margin-top:18px;display:flex;align-items:center;justify-content:space-between;padding:10px 4px;border-bottom:1px solid #1a2029;">
+        <div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#e6e9ef;">std::input_iterator&lt;T&gt;</div>
+        <div style="width:32px;height:18px;border-radius:9px;background:#10B981;position:relative;flex-shrink:0;margin-left:10px;">
+          <div style="position:absolute;right:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#06281d;"></div>
+        </div>
+      </div>
+
+      <div style="padding:10px 4px;border-bottom:1px solid #1a2029;">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#e6e9ef;">std::equality_comparable&lt;T&gt;</div>
+          <div style="width:32px;height:18px;border-radius:9px;background:#EF4444;position:relative;flex-shrink:0;margin-left:10px;">
+            <div style="position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#3a0d0d;"></div>
+          </div>
+        </div>
+        <div style="margin-top:9px;background:#1a1113;border:1px solid #3a1a1a;border-radius:6px;padding:9px 11px;">
+          <div style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#c4c9d2;">requires { <span style="color:#fca5a5;border-bottom:1.5px solid #ef4444;">t == t</span> } &rarr; bool</div>
+          <div style="font-size:10.5px;color:#8a7070;margin-top:6px;">Widget has no operator== &mdash; the comparison itself is what fails, not the whole trait.</div>
+        </div>
+      </div>
+
+      <div style="margin-top:14px;font-size:10.5px;color:#4b5563;line-height:1.5;">
+        both requirements come straight from Sema&rsquo;s own concept-checking diagnostics &mdash; this panel is a rendering of data Clang already computes, not a new analysis.
+      </div>
+    </div>
+  </div>
+</div>
+
+      </div></div>
+    </div>
+    <div class="caption">
+      <p><b>Breaker panel, not a wall of red squiggles:</b> each constraint is a switch, on or off. The failed one expands in place to show <i>which sub-expression</i> failed, underlined at the exact spot &mdash; not just &ldquo;constraints not satisfied&rdquo; fifty lines into a real compiler error.</p>
+    </div>
+  </div>
+
+  <div class="panel" id="panel-includes" data-group="explore" role="tabpanel">
+    <div class="frame-scroll">
+      <div class="frame-outer"><div class="frame-inner">
+
+<style>
+  .mock-includes .code-line { white-space: pre; height: 24px; line-height: 24px; }
+  .mock-includes .kw { color: #a78bfa; }
+  .mock-includes .str { color: #86efac; }
+  .mock-includes .pn { color: #7d8697; }
+</style>
+<div class="mock-includes" style="width:1440px;height:900px;background:#0b0f14;font-family:'IBM Plex Sans',sans-serif;position:relative;overflow:hidden;display:flex;flex-direction:column;">
+
+  <div style="display:flex;align-items:center;gap:10px;padding:0 20px;height:44px;background:#11161d;border-bottom:1px solid #1f2733;flex-shrink:0;">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6b7685" stroke-width="1.8">
+      <path d="M6 2h9l5 5v15a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/><path d="M15 2v5h5"/>
+    </svg>
+    <div style="color:#e6e9ef;font-size:13px;font-weight:500;">widget_view.cpp</div>
+    <div style="width:1px;height:14px;background:#232b37;"></div>
+    <div style="color:#5b6472;font-size:12px;">include weight &middot; ambient cost, not a separate report</div>
+  </div>
+
+  <div style="flex:1;display:flex;">
+    <div style="width:96px;flex-shrink:0;padding:24px 14px;border-right:1px solid #1a2029;">
+      <div class="code-line" style="display:flex;align-items:center;"><div style="width:14px;height:5px;border-radius:2px;background:#10B981;"></div></div>
+      <div class="code-line" style="display:flex;align-items:center;"><div style="width:20px;height:5px;border-radius:2px;background:#10B981;"></div></div>
+      <div class="code-line" style="display:flex;align-items:center;"><div style="width:64px;height:5px;border-radius:2px;background:#EF4444;"></div></div>
+      <div class="code-line" style="display:flex;align-items:center;"><div style="width:12px;height:5px;border-radius:2px;background:#10B981;"></div></div>
+      <div class="code-line" style="display:flex;align-items:center;"><div style="width:64px;height:5px;border-radius:2px;border:1px dashed #3d4552;"></div></div>
+      <div class="code-line" style="display:flex;align-items:center;"><div style="width:16px;height:5px;border-radius:2px;background:#10B981;"></div></div>
+    </div>
+
+    <div style="flex:1;padding:24px 0 24px 20px;font-family:'JetBrains Mono',monospace;font-size:13px;">
+      <div class="code-line"><span class="kw">#include</span> <span class="pn">&lt;</span><span class="str">vector</span><span class="pn">&gt;</span></div>
+      <div class="code-line"><span class="kw">#include</span> <span class="pn">&lt;</span><span class="str">string</span><span class="pn">&gt;</span></div>
+      <div class="code-line"><span class="kw">#include</span> <span class="pn">"</span><span class="str">big_header.h</span><span class="pn">"</span> <span style="color:#f59e0b;">&larr; 6,800 lines</span></div>
+      <div class="code-line"><span class="kw">#include</span> <span class="pn">&lt;</span><span class="str">memory</span><span class="pn">&gt;</span></div>
+      <div class="code-line" style="opacity:0.4;"><span class="kw">#include</span> <span class="pn">"</span><span class="str">unused_util.h</span><span class="pn">"</span> <span style="color:#6b7685;">&larr; unused, safe to remove</span></div>
+      <div class="code-line"><span class="kw">#include</span> <span class="pn">&lt;</span><span class="str">chrono</span><span class="pn">&gt;</span></div>
+
+      <div style="margin-top:30px;width:640px;background:#141a22;border:1px solid #263041;border-radius:8px;padding:16px 18px;">
+        <div style="font-size:12.5px;color:#e6e9ef;font-weight:600;">big_header.h is the expensive one here</div>
+        <div style="font-size:11.5px;color:#8a93a3;margin-top:8px;line-height:1.6;">
+          Only <span style="color:#93c5fd;">Widget*</span> is actually used from it in this file &mdash; a forward declaration would
+          cover it. Swapping the include would drop roughly <span style="color:#f5b04b;">6,800 lines</span> from this
+          translation unit's preprocessed size.
+        </div>
+        <div style="margin-top:10px;font-size:10.5px;color:#4b5563;">
+          same analysis <code style="font-family:'JetBrains Mono',monospace;">clang-include-cleaner</code> already does &mdash; this is that data, in the gutter instead of a separate report.
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+      </div></div>
+    </div>
+    <div class="caption">
+      <p><b>Bars, not a report:</b> each <code>#include</code> gets a weight bar in the gutter &mdash; the same ambient-signal idea as the CFG ribbon, just for a completely different question. Unused includes fade out; heavy ones get long, bright bars and an explanation.</p>
+    </div>
+  </div>
+
+  <div class="panel" id="panel-memtrace" data-group="explore" role="tabpanel">
+    <div class="frame-scroll">
+      <div class="frame-outer"><div class="frame-inner">
+
+<style>
+  .mock-memtrace .code-line { white-space: pre; height: 24px; line-height: 24px; }
+  .mock-memtrace .kw { color: #a78bfa; }
+  .mock-memtrace .ty { color: #67e8f9; }
+  .mock-memtrace .num { color: #f59e0b; }
+  .mock-memtrace .pn { color: #7d8697; }
+  .mock-memtrace .fld { color: #e6e9ef; }
+  .mock-memtrace .mk { position:absolute; left:6px; }
+</style>
+<div class="mock-memtrace" style="width:1440px;height:900px;background:#0b0f14;font-family:'IBM Plex Sans',sans-serif;position:relative;overflow:hidden;display:flex;flex-direction:column;">
+
+  <div style="display:flex;align-items:center;gap:10px;padding:0 20px;height:44px;background:#11161d;border-bottom:1px solid #1f2733;flex-shrink:0;">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6b7685" stroke-width="1.8">
+      <path d="M6 2h9l5 5v15a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/><path d="M15 2v5h5"/>
+    </svg>
+    <div style="color:#e6e9ef;font-size:13px;font-weight:500;">leak_probe.cpp</div>
+    <div style="width:1px;height:14px;background:#232b37;"></div>
+    <div style="display:flex;align-items:center;gap:6px;background:#3a1414;border:1px solid #5a2020;border-radius:5px;padding:2px 9px;">
+      <span style="width:5px;height:5px;border-radius:50%;background:#ef4444;"></span>
+      <span style="color:#fca5a5;font-size:11px;font-family:'JetBrains Mono',monospace;">1 leak &middot; 1 double-free</span>
+    </div>
+    <div style="margin-left:auto;color:#5b6472;font-size:11px;">static path analysis &middot; no execution needed</div>
+  </div>
+
+  <div style="flex:1;display:flex;">
+
+    <div style="width:48px;flex-shrink:0;padding-top:24px;font-family:'JetBrains Mono',monospace;font-size:13px;color:#3d4552;text-align:right;">
+      <div class="code-line" style="padding-right:14px;">1</div>
+      <div class="code-line" style="padding-right:14px;">2</div>
+      <div class="code-line" style="padding-right:14px;">3</div>
+      <div class="code-line" style="padding-right:14px;">4</div>
+      <div class="code-line" style="padding-right:14px;">5</div>
+      <div class="code-line" style="padding-right:14px;">6</div>
+      <div class="code-line" style="padding-right:14px;">7</div>
+      <div class="code-line" style="padding-right:14px;">8</div>
+      <div class="code-line" style="padding-right:14px;">9</div>
+      <div class="code-line" style="padding-right:14px;">10</div>
+      <div class="code-line" style="padding-right:14px;">11</div>
+      <div class="code-line" style="padding-right:14px;">12</div>
+      <div class="code-line" style="padding-right:14px;">13</div>
+      <div class="code-line" style="padding-right:14px;">14</div>
+      <div class="code-line" style="padding-right:14px;">15</div>
+      <div class="code-line" style="padding-right:14px;">16</div>
+      <div class="code-line" style="padding-right:14px;">17</div>
+      <div class="code-line" style="padding-right:14px;">18</div>
+      <div class="code-line" style="padding-right:14px;">19</div>
+      <div class="code-line" style="padding-right:14px;">20</div>
+      <div class="code-line" style="padding-right:14px;">21</div>
+    </div>
+
+    <div style="width:26px;flex-shrink:0;position:relative;border-right:1px solid #1a2029;">
+      <div style="position:absolute;top:150px;left:8px;width:9px;height:9px;border-radius:50%;background:#10B981;" title="allocated"></div>
+      <div style="position:absolute;top:246px;left:8px;width:9px;height:9px;border-radius:50%;border:2px solid #67e8f9;background:#0b0f14;" title="returned"></div>
+      <div style="position:absolute;top:294px;left:6px;width:11px;height:11px;transform:rotate(45deg);background:#0b0f14;border:1.6px solid #f59e0b;" title="branch"></div>
+      <div style="position:absolute;top:342px;left:7px;width:10px;height:10px;border-radius:50%;background:#EF4444;" title="leak"></div>
+      <div style="position:absolute;top:438px;left:8px;width:9px;height:9px;border-radius:50%;background:#10B981;" title="allocated"></div>
+      <div style="position:absolute;top:462px;left:8px;width:9px;height:9px;border-radius:50%;background:#10B981;" title="released"></div>
+      <div style="position:absolute;top:486px;left:7px;width:10px;height:10px;border-radius:50%;background:#EF4444;" title="double-free"></div>
+    </div>
+
+    <div style="flex:1;padding:24px 0 24px 20px;font-family:'JetBrains Mono',monospace;font-size:13px;position:relative;">
+      <div style="position:absolute;left:0;top:360px;width:100%;height:24px;background:rgba(239,68,68,0.09);"></div>
+      <div style="position:absolute;left:0;top:480px;width:100%;height:24px;background:rgba(239,68,68,0.09);"></div>
+
+      <div class="code-line"><span class="kw">struct</span> <span class="ty">Widget</span> <span class="pn">{</span></div>
+      <div class="code-line">    <span class="kw">int</span> <span class="fld">value</span><span class="pn">;</span></div>
+      <div class="code-line"><span class="pn">};</span></div>
+      <div class="code-line">&nbsp;</div>
+      <div class="code-line"><span class="ty">Widget</span><span class="pn">* </span>makeWidget<span class="pn">() {</span></div>
+      <div class="code-line">    <span class="kw">return</span> <span class="kw">new</span> <span class="ty">Widget</span><span class="pn">();</span></div>
+      <div class="code-line"><span class="pn">}</span></div>
+      <div class="code-line">&nbsp;</div>
+      <div class="code-line"><span class="kw">void</span> processConditional<span class="pn">(</span><span class="kw">bool</span> ready<span class="pn">) {</span></div>
+      <div class="code-line">    <span class="ty">Widget</span><span class="pn">* w = makeWidget();</span></div>
+      <div class="code-line">    w<span class="pn">-&gt;</span>value <span class="pn">= </span><span class="num">42</span><span class="pn">;</span></div>
+      <div class="code-line">    <span class="kw">if</span> <span class="pn">(ready) {</span></div>
+      <div class="code-line">        <span class="kw">delete</span> w<span class="pn">;</span></div>
+      <div class="code-line">    <span class="pn">}</span></div>
+      <div class="code-line"><span class="pn">}</span></div>
+      <div class="code-line">&nbsp;</div>
+      <div class="code-line"><span class="kw">void</span> doubleFreeExample<span class="pn">() {</span></div>
+      <div class="code-line">    <span class="ty">Widget</span><span class="pn">* w = </span><span class="kw">new</span> <span class="ty">Widget</span><span class="pn">();</span></div>
+      <div class="code-line">    <span class="kw">delete</span> w<span class="pn">;</span></div>
+      <div class="code-line">    <span class="kw">delete</span> w<span class="pn">;</span> <span style="color:#f87171;">// already freed above</span></div>
+      <div class="code-line"><span class="pn">}</span></div>
+    </div>
+
+    <div style="width:330px;flex-shrink:0;border-left:1px solid #1f2733;padding:22px 20px;background:#0e131a;overflow-y:auto;">
+      <div style="font-size:13px;font-weight:600;color:#e6e9ef;">Memory trace &middot; w</div>
+      <div style="font-size:11px;color:#4b5563;margin-top:2px;">processConditional(ready = false)</div>
+
+      <div style="margin-top:18px;position:relative;padding-left:22px;">
+        <div style="position:absolute;left:5px;top:4px;bottom:20px;width:2px;background:#232b37;"></div>
+
+        <div style="position:relative;margin-bottom:20px;">
+          <div style="position:absolute;left:-22px;top:1px;width:10px;height:10px;border-radius:50%;background:#10B981;"></div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#e6e9ef;">allocated <span style="color:#4b5563;">line 6</span></div>
+          <div style="font-size:11px;color:#7d8697;margin-top:2px;">new Widget() inside makeWidget()</div>
+        </div>
+
+        <div style="position:relative;margin-bottom:20px;">
+          <div style="position:absolute;left:-22px;top:1px;width:10px;height:10px;border-radius:50%;border:2px solid #67e8f9;background:#0e131a;"></div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#e6e9ef;">returned to caller <span style="color:#4b5563;">line 10</span></div>
+          <div style="font-size:11px;color:#7d8697;margin-top:2px;">makeWidget() &rarr; w in processConditional</div>
+        </div>
+
+        <div style="position:relative;margin-bottom:20px;">
+          <div style="position:absolute;left:-23px;top:0px;width:11px;height:11px;transform:rotate(45deg);background:#0e131a;border:1.6px solid #f59e0b;"></div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#e6e9ef;">branch: ready == false <span style="color:#4b5563;">line 12</span></div>
+          <div style="font-size:11px;color:#7d8697;margin-top:2px;">taking the false path &mdash; delete w never runs</div>
+        </div>
+
+        <div style="position:relative;">
+          <div style="position:absolute;left:-22px;top:1px;width:10px;height:10px;border-radius:50%;background:#EF4444;"></div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#fca5a5;">leaked <span style="color:#4b5563;">line 15</span></div>
+          <div style="font-size:11px;color:#7d8697;margin-top:2px;">w goes out of scope here, never freed on this path</div>
+        </div>
+      </div>
+
+      <div style="margin-top:22px;padding-top:16px;border-top:1px solid #1a2029;">
+        <div style="font-size:11.5px;color:#e6e9ef;font-weight:500;">Also flagged: doubleFreeExample</div>
+        <div style="font-size:11px;color:#7d8697;margin-top:5px;line-height:1.6;">
+          line 19 releases <span style="font-family:'JetBrains Mono',monospace;color:#93c5fd;">w</span>; line 20 tries to
+          <span style="font-family:'JetBrains Mono',monospace;color:#fca5a5;">delete</span> it again.
+        </div>
+      </div>
+
+      <div style="margin-top:20px;font-size:10.5px;color:#4b5563;line-height:1.6;">
+        every note above is real output from Clang&rsquo;s own <code style="font-family:'JetBrains Mono',monospace;">cplusplus.NewDelete</code> /
+        <code style="font-family:'JetBrains Mono',monospace;">NewDeleteLeaks</code> checkers, run against this exact file &mdash; not
+        invented for the mockup. Proves &ldquo;a path exists that leaks this,&rdquo; not that this run did &mdash; a strong hint, not a guarantee.
+      </div>
+    </div>
+  </div>
+</div>
+
+      </div></div>
+    </div>
+    <div class="caption">
+      <p><b>Not a new analysis &mdash; a rendering of one that already exists:</b> Clang's static analyzer already produces this exact step-by-step story (allocated &rarr; passed &rarr; branch taken &rarr; leaked) as plain diagnostic text. The gutter dots and the trace panel are the same data, connected to source instead of printed as a warning.</p>
+    </div>
+  </div>
+
+  <div class="panel" id="panel-crosstu" data-group="explore" role="tabpanel">
+    <div class="frame-scroll">
+      <div class="frame-outer"><div class="frame-inner">
+
+<style>
+  .mock-crosstu .code-line { white-space: pre; height: 24px; line-height: 24px; }
+  .mock-crosstu .kw { color: #a78bfa; }
+  .mock-crosstu .ty { color: #67e8f9; }
+  .mock-crosstu .num { color: #f59e0b; }
+  .mock-crosstu .pn { color: #7d8697; }
+  .mock-crosstu .fld { color: #e6e9ef; }
+  .mock-crosstu .str { color: #86efac; }
+</style>
+<div class="mock-crosstu" style="width:1440px;height:900px;background:#0b0f14;font-family:'IBM Plex Sans',sans-serif;position:relative;overflow:hidden;display:flex;flex-direction:column;">
+
+  <div style="display:flex;align-items:center;gap:10px;padding:0 20px;height:44px;background:#11161d;border-bottom:1px solid #1f2733;flex-shrink:0;">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6b7685" stroke-width="1.8">
+      <path d="M6 2h9l5 5v15a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/><path d="M15 2v5h5"/>
+    </svg>
+    <div style="color:#e6e9ef;font-size:13px;font-weight:500;">consumer.cpp</div>
+    <div style="display:flex;align-items:center;gap:4px;color:#4b5563;font-size:11px;">
+      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#4b5563" stroke-width="2.5"><path d="M10 6H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4M14 4h6v6M10 14L20 4"/></svg>
+      + allocator.cpp
+    </div>
+    <div style="width:1px;height:14px;background:#232b37;"></div>
+    <div style="display:flex;align-items:center;gap:6px;background:#3a1414;border:1px solid #5a2020;border-radius:5px;padding:2px 9px;">
+      <span style="width:5px;height:5px;border-radius:50%;background:#ef4444;"></span>
+      <span style="color:#fca5a5;font-size:11px;font-family:'JetBrains Mono',monospace;">cross-TU leak</span>
+    </div>
+    <div style="margin-left:auto;color:#5b6472;font-size:11px;">clang-extdef-mapping + CTU analysis</div>
+  </div>
+
+  <div style="flex:1;display:flex;">
+
+    <div style="width:48px;flex-shrink:0;padding-top:24px;font-family:'JetBrains Mono',monospace;font-size:13px;color:#3d4552;text-align:right;">
+      <div class="code-line" style="padding-right:14px;">1</div>
+      <div class="code-line" style="padding-right:14px;">2</div>
+      <div class="code-line" style="padding-right:14px;">3</div>
+      <div class="code-line" style="padding-right:14px;">4</div>
+      <div class="code-line" style="padding-right:14px;">5</div>
+      <div class="code-line" style="padding-right:14px;">6</div>
+      <div class="code-line" style="padding-right:14px;">7</div>
+      <div class="code-line" style="padding-right:14px;">8</div>
+      <div class="code-line" style="padding-right:14px;">9</div>
+    </div>
+
+    <div style="width:26px;flex-shrink:0;position:relative;border-right:1px solid #1a2029;">
+      <div style="position:absolute;top:102px;left:5px;width:12px;height:12px;border-radius:3px;border:1.6px dashed #67e8f9;" title="crosses to allocator.cpp"></div>
+      <div style="position:absolute;top:174px;left:5px;width:12px;height:12px;border-radius:3px;border:1.6px dashed #3d4552;opacity:0.6;" title="not reached on this path"></div>
+      <div style="position:absolute;top:222px;left:7px;width:10px;height:10px;border-radius:50%;background:#EF4444;" title="leak"></div>
+    </div>
+
+    <div style="flex:1;padding:24px 0 24px 20px;font-family:'JetBrains Mono',monospace;font-size:13px;position:relative;">
+      <div style="position:absolute;left:0;top:216px;width:100%;height:24px;background:rgba(239,68,68,0.09);"></div>
+
+      <div class="code-line"><span class="kw">#include</span> <span class="pn">"</span><span class="str">widget.h</span><span class="pn">"</span></div>
+      <div class="code-line">&nbsp;</div>
+      <div class="code-line"><span class="kw">void</span> processConditional<span class="pn">(</span><span class="kw">bool</span> ready<span class="pn">) {</span></div>
+      <div class="code-line" style="position:relative;">    <span class="ty">Widget</span><span class="pn">* w = </span><span style="border-bottom:1.5px dashed #67e8f9;">makeWidget</span><span class="pn">();</span></div>
+      <div class="code-line">    w<span class="pn">-&gt;</span>value <span class="pn">= </span><span class="num">42</span><span class="pn">;</span></div>
+      <div class="code-line">    <span class="kw">if</span> <span class="pn">(ready) {</span></div>
+      <div class="code-line" style="opacity:0.65;">        <span style="border-bottom:1.5px dashed #3d4552;">release</span><span class="pn">(w);</span></div>
+      <div class="code-line">    <span class="pn">}</span></div>
+      <div class="code-line"><span class="pn">}</span></div>
+
+      <div style="position:absolute;top:96px;left:400px;width:290px;background:#141a22;border:1.5px dashed #2c6f7a;border-radius:8px;padding:12px 14px;">
+        <div style="position:absolute;left:-24px;top:14px;width:24px;height:1.5px;background:repeating-linear-gradient(90deg,#22d3ee,#22d3ee 4px,transparent 4px,transparent 8px);"></div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#67e8f9" stroke-width="2.5"><path d="M10 6H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4M14 4h6v6M10 14L20 4"/></svg>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#67e8f9;font-weight:600;">allocator.cpp</div>
+        </div>
+        <div style="margin-top:9px;font-family:'JetBrains Mono',monospace;font-size:11.5px;line-height:1.6;">
+          <div><span class="ty">Widget</span><span class="pn">* </span>makeWidget<span class="pn">() {</span></div>
+          <div>&nbsp;&nbsp;<span class="kw">return</span> <span class="kw">new</span> <span class="ty">Widget</span><span class="pn">();</span></div>
+          <div><span class="pn">}</span></div>
+        </div>
+        <div style="margin-top:7px;font-size:10px;color:#7d8697;">allocation happens here &mdash; not in this file</div>
+      </div>
+    </div>
+
+    <div style="width:340px;flex-shrink:0;border-left:1px solid #1f2733;padding:22px 20px;background:#0e131a;overflow-y:auto;">
+      <div style="font-size:13px;font-weight:600;color:#e6e9ef;">Memory trace &middot; w</div>
+      <div style="font-size:11px;color:#4b5563;margin-top:2px;">crosses 1 file boundary</div>
+
+      <div style="margin-top:18px;position:relative;padding-left:22px;">
+        <div style="position:absolute;left:5px;top:4px;bottom:76px;width:2px;background:#232b37;"></div>
+
+        <div style="position:relative;margin-bottom:14px;">
+          <div style="position:absolute;left:-22px;top:1px;width:10px;height:10px;border-radius:50%;background:#3d4552;"></div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#e6e9ef;">calling makeWidget</div>
+          <div style="font-size:10.5px;color:#4b5563;margin-top:2px;">consumer.cpp:4</div>
+        </div>
+
+        <div style="margin:2px 0 14px 0;padding:6px 10px;background:#0f2540;border:1px dashed #2c6f7a;border-radius:6px;font-size:10.5px;color:#93c5fd;">
+          &#8627; jumps into allocator.cpp
+        </div>
+
+        <div style="position:relative;margin-bottom:14px;">
+          <div style="position:absolute;left:-22px;top:1px;width:10px;height:10px;border-radius:50%;background:#10B981;"></div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#e6e9ef;">allocated</div>
+          <div style="font-size:10.5px;color:#67e8f9;margin-top:2px;">allocator.cpp:4</div>
+        </div>
+
+        <div style="margin:2px 0 14px 0;padding:6px 10px;background:#141a22;border:1px dashed #263041;border-radius:6px;font-size:10.5px;color:#8a93a3;">
+          &#8627; back in consumer.cpp
+        </div>
+
+        <div style="position:relative;margin-bottom:14px;">
+          <div style="position:absolute;left:-22px;top:1px;width:10px;height:10px;border-radius:50%;border:2px solid #67e8f9;background:#0e131a;"></div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#e6e9ef;">returned to caller</div>
+          <div style="font-size:10.5px;color:#4b5563;margin-top:2px;">consumer.cpp:4</div>
+        </div>
+
+        <div style="position:relative;margin-bottom:14px;">
+          <div style="position:absolute;left:-23px;top:0px;width:11px;height:11px;transform:rotate(45deg);background:#0e131a;border:1.6px solid #f59e0b;"></div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#e6e9ef;">branch: ready == false</div>
+          <div style="font-size:10.5px;color:#4b5563;margin-top:2px;">consumer.cpp:6</div>
+        </div>
+
+        <div style="position:relative;">
+          <div style="position:absolute;left:-22px;top:1px;width:10px;height:10px;border-radius:50%;background:#EF4444;"></div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#fca5a5;">leaked</div>
+          <div style="font-size:10.5px;color:#4b5563;margin-top:2px;">consumer.cpp:9</div>
+        </div>
+      </div>
+
+      <div style="margin-top:20px;font-size:10.5px;color:#4b5563;line-height:1.6;">
+        real cross-TU output, verified at <code style="font-family:'JetBrains Mono',monospace;">bluesky/spike/ctu/</code> &mdash;
+        <code style="font-family:'JetBrains Mono',monospace;">clang-extdef-mapping</code> builds the index,
+        <code style="font-family:'JetBrains Mono',monospace;">-analyzer-config ctu-dir=&hellip;</code> loads
+        <code style="font-family:'JetBrains Mono',monospace;">allocator.cpp</code> on demand when the trace needs it.
+        Still labeled experimental by Clang itself.
+      </div>
+    </div>
+  </div>
+</div>
+
+      </div></div>
+    </div>
+    <div class="caption">
+      <p><b>The file boundary is the whole point:</b> neither file alone has enough information &mdash; <code>consumer.cpp</code> only sees a call to an external <code>makeWidget()</code>, <code>allocator.cpp</code> never sees the conditional that drops it. Clang's cross-translation-unit analysis loads the other file's definition on demand and the leak only becomes visible once both are considered together.</p>
+    </div>
+  </div>
+
+  <div class="panel" id="panel-uml" data-group="explore" role="tabpanel">
+    <div class="frame-scroll">
+      <div class="frame-outer"><div class="frame-inner">
+
+<div style="width:1440px;height:900px;background:#0b0f14;font-family:'IBM Plex Sans',sans-serif;position:relative;overflow:hidden;display:flex;flex-direction:column;">
+
+  <div style="display:flex;align-items:center;gap:10px;padding:0 20px;height:44px;background:#11161d;border-bottom:1px solid #1f2733;flex-shrink:0;">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6b7685" stroke-width="1.8">
+      <path d="M6 2h9l5 5v15a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/><path d="M15 2v5h5"/>
+    </svg>
+    <div style="color:#e6e9ef;font-size:13px;font-weight:500;">Widget ownership flow</div>
+    <div style="width:1px;height:14px;background:#232b37;"></div>
+    <div style="display:flex;align-items:center;gap:6px;background:#3a1414;border:1px solid #5a2020;border-radius:5px;padding:2px 9px;">
+      <span style="width:5px;height:5px;border-radius:50%;background:#ef4444;"></span>
+      <span style="color:#fca5a5;font-size:11px;font-family:'JetBrains Mono',monospace;">mixed ownership risk</span>
+    </div>
+    <div style="margin-left:auto;color:#5b6472;font-size:11px;">UML-style flow &middot; new checker work on the same engine, see &sect;13</div>
+  </div>
+
+  <div style="flex:1;position:relative;">
+    <svg width="1440" height="856" style="position:absolute;top:0;left:0;">
+      <defs>
+        <marker id="umlArr" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#3B82F6"/></marker>
+        <marker id="umlArrGray" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#5b6472"/></marker>
+      </defs>
+
+      <line x1="200" y1="100" x2="200" y2="800" stroke="#1f2733" stroke-width="1.5" stroke-dasharray="3 5"/>
+      <line x1="560" y1="100" x2="560" y2="800" stroke="#1f2733" stroke-width="1.5" stroke-dasharray="3 5"/>
+      <line x1="940" y1="100" x2="940" y2="800" stroke="#1f2733" stroke-width="1.5" stroke-dasharray="3 5"/>
+      <line x1="1280" y1="100" x2="1280" y2="800" stroke="#1f2733" stroke-width="1.5" stroke-dasharray="3 5"/>
+
+      <rect x="152" y="148" width="16" height="34" rx="3" fill="#141a22" stroke="#10B981" stroke-width="1.6"/>
+      <rect x="544" y="180" width="16" height="150" rx="3" fill="#141a22" stroke="#67e8f9" stroke-width="1.6"/>
+      <rect x="924" y="312" width="16" height="410" rx="3" fill="#0f141b" stroke="#8a93a3" stroke-width="1.6" stroke-dasharray="4 3"/>
+      <rect x="1264" y="352" width="16" height="370" rx="3" fill="#10233a" stroke="#3B82F6" stroke-width="1.6"/>
+
+      <path d="M208,165 H552" stroke="#5b6472" stroke-width="1.6" fill="none" marker-end="url(#umlArrGray)"/>
+      <path d="M568,312 H932" stroke="#8a93a3" stroke-width="1.6" fill="none" marker-end="url(#umlArrGray)"/>
+      <path d="M568,352 H1272" stroke="#3B82F6" stroke-width="1.6" fill="none" marker-end="url(#umlArr)"/>
+
+      <circle cx="552" cy="290" r="4" fill="#0b0f14" stroke="#f59e0b" stroke-width="2"/>
+
+      <path d="M940,700 C1040,760 1180,760 1280,700" stroke="#EF4444" stroke-width="1.8" fill="none" stroke-dasharray="2 5"/>
+    </svg>
+
+    <div style="position:absolute;left:105px;top:60px;width:190px;text-align:center;background:#141a22;border:1px solid #263041;border-radius:7px;padding:9px 6px;">
+      <div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#67e8f9;font-weight:600;">WidgetFactory</div>
+    </div>
+    <div style="position:absolute;left:465px;top:60px;width:190px;text-align:center;background:#141a22;border:1px solid #263041;border-radius:7px;padding:9px 6px;">
+      <div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#67e8f9;font-weight:600;">Application::setup</div>
+    </div>
+    <div style="position:absolute;left:845px;top:60px;width:190px;text-align:center;background:#141a22;border:1px solid #263041;border-radius:7px;padding:9px 6px;">
+      <div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#e6e9ef;font-weight:600;">Registry</div>
+    </div>
+    <div style="position:absolute;left:1185px;top:60px;width:190px;text-align:center;background:#10233a;border:1px solid #2c6fd6;border-radius:7px;padding:9px 6px;">
+      <div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#93c5fd;font-weight:600;">Cache</div>
+    </div>
+
+    <div style="position:absolute;left:100px;top:126px;font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#7d8697;">
+      <span style="width:6px;height:6px;border-radius:50%;background:#10B981;display:inline-block;margin-right:5px;"></span>new Widget()
+    </div>
+
+    <div style="position:absolute;left:230px;top:143px;width:300px;font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#7d8697;">return w &nbsp;&rarr;&nbsp; Widget*</div>
+    <div style="position:absolute;left:220px;top:260px;width:260px;font-size:10px;color:#f5b04b;">&#9671; branches &mdash; 2 references now exist</div>
+
+    <div style="position:absolute;left:600px;top:290px;width:330px;font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#8a93a3;">registry.add(w); &nbsp;<span style="color:#5b6472;">// raw Widget*</span></div>
+    <div style="position:absolute;left:600px;top:330px;width:400px;font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#93c5fd;">cache.insert(42, std::shared_ptr&lt;Widget&gt;(w));</div>
+
+    <div style="position:absolute;left:846px;top:322px;width:188px;background:#0f141b;border:1px dashed #3d4552;border-radius:6px;padding:8px 10px;text-align:center;">
+      <div style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#c4c9d2;">raw Widget*</div>
+      <div style="font-size:10px;color:#5b6472;margin-top:2px;">items_[3] &middot; non-owning</div>
+    </div>
+
+    <div style="position:absolute;left:1186px;top:362px;width:188px;background:#10233a;border:1px solid #2c6fd6;border-radius:6px;padding:8px 10px;text-align:center;">
+      <div style="display:flex;align-items:center;justify-content:center;gap:5px;">
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#93c5fd" stroke-width="2.5"><path d="M8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0M12 2v4M12 18v4"/></svg>
+        <div style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#93c5fd;">shared_ptr&lt;Widget&gt;</div>
+      </div>
+      <div style="font-size:10px;color:#7db4ff;margin-top:2px;">cache_[42] &middot; refcount 1 &middot; owning</div>
+    </div>
+
+    <div style="position:absolute;left:960px;top:735px;width:280px;">
+      <div style="display:flex;align-items:center;gap:6px;">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="2.5"><path d="M12 9v4M12 17h.01M10.3 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.7 3.86a2 2 0 0 0-3.4 0z"/></svg>
+        <div style="font-size:11px;color:#fca5a5;font-weight:500;">not tracked against each other</div>
+      </div>
+      <div style="font-size:10.5px;color:#8a93a3;margin-top:6px;line-height:1.6;">
+        Registry's raw pointer isn't covered by Cache's refcount. If Cache ever
+        releases its last <code style="font-family:'JetBrains Mono',monospace;color:#c4c9d2;">shared_ptr</code>,
+        <code style="font-family:'JetBrains Mono',monospace;color:#c4c9d2;">Registry::items_[3]</code> dangles silently &mdash; Registry is never told.
+      </div>
+    </div>
+  </div>
+</div>
+
+      </div></div>
+    </div>
+    <div class="caption">
+      <p><b>Sequence-diagram-style, not a linear trace:</b> lifelines per class/method, the object's flow drawn as arrows between them, an explicit fork where two independent references appear, and each holder tagged with its actual ownership kind &mdash; outline bars for non-owning raw pointers, filled for refcounted ownership.</p>
+      <p>Per &sect;13: the class/method flow and the ownership-kind tags read data the pipeline already has. The fork detection and the mismatch warning are real, buildable checker work on the same already-linked engine &mdash; not yet a shipped Clang checker to just render, unlike the leak trace.</p>
+    </div>
+  </div>
+
+  <div class="section-break">
+    <div class="eyebrow">bluesky &middot; &sect;2.5 / &sect;2.4, not sketched until now</div>
+    <h1 style="font-size:26px;">VTable tree &amp; ghost layer</h1>
+    <p class="intro">
+      Two ideas from the feasibility pass that never got a mockup &mdash; each sketched three different
+      ways rather than committed to one. Real hierarchy throughout:
+      <code style="font-family:'JetBrains Mono',monospace;color:#93c5fd;">View &rarr; SubView &rarr; Control &rarr; TextControl</code>
+      and the real <code style="font-family:'JetBrains Mono',monospace;color:#93c5fd;">TypedPropertyCollection</code>
+      template from <code style="font-family:'JetBrains Mono',monospace;color:#93c5fd;">newui</code>, not placeholders.
+    </p>
+  </div>
+
+  <div class="tabs" role="tablist" data-group="newconcepts" style="margin-top:24px;">
+    <button class="tab-btn active" role="tab" aria-selected="true" data-target="panel-vtable">VTable tree</button>
+    <button class="tab-btn" role="tab" aria-selected="false" data-target="panel-ghost">Ghost layer</button>
+  </div>
+
+  <div class="panel active" id="panel-vtable" data-group="newconcepts" role="tabpanel">
+    <p class="concept-intro">
+      MSVC vtable dispatch for <code>View &rarr; SubView &rarr; Control &rarr; TextControl</code> (all real
+      classes, <code>newui/include/newui/{view,subview,controls}.h</code>), via <code>clang::MicrosoftVTableContext</code>
+      &mdash; already linked for struct layout, no new dependency. Three treatments of &ldquo;which class does this
+      call actually land on.&rdquo;
+    </p>
+
+    <div class="variant-picker" data-variant-group="vtable">
+      <button class="variant-btn active" data-variant-group="vtable" data-variant="a">A &middot; Ladder tree</button>
+      <button class="variant-btn" data-variant-group="vtable" data-variant="b">B &middot; Slot table</button>
+      <button class="variant-btn" data-variant-group="vtable" data-variant="c">C &middot; Inline layout</button>
+    </div>
+
+    <div class="variant-section active" data-variant-group="vtable" data-variant="a">
+      <div class="frame-scroll">
+        <div class="frame-outer"><div class="frame-inner">
+
+<div class="mock-vtable-a" style="width:1440px;height:900px;background:#0b0f14;font-family:'IBM Plex Sans',sans-serif;position:relative;overflow:hidden;">
+
+  <div style="display:flex;align-items:center;gap:10px;padding:0 20px;height:44px;background:#11161d;border-bottom:1px solid #1f2733;">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6b7685" stroke-width="1.8"><path d="M6 2h9l5 5v15a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/><path d="M15 2v5h5"/></svg>
+    <div style="color:#e6e9ef;font-size:13px;font-weight:500;">controls.h</div>
+    <div style="width:1px;height:14px;background:#232b37;"></div>
+    <div style="color:#5b6472;font-size:12px;">vtable tree &middot; variant A &mdash; ladder</div>
+  </div>
+
+  <div style="position:absolute;left:350px;top:56px;width:140px;text-align:center;font-family:'JetBrains Mono',monospace;font-size:10px;color:#7d8697;">computeDesiredSize()</div>
+  <div style="position:absolute;left:510px;top:56px;width:140px;text-align:center;font-family:'JetBrains Mono',monospace;font-size:10px;color:#7d8697;">addChild()</div>
+  <div style="position:absolute;left:670px;top:56px;width:140px;text-align:center;font-family:'JetBrains Mono',monospace;font-size:10px;color:#7d8697;">performCommand()</div>
+  <div style="position:absolute;left:830px;top:56px;width:140px;text-align:center;font-family:'JetBrains Mono',monospace;font-size:10px;color:#7d8697;">setBounds()</div>
+  <div style="position:absolute;left:990px;top:56px;width:140px;text-align:center;font-family:'JetBrains Mono',monospace;font-size:10px;color:#7d8697;">setVisible()</div>
+  <div style="position:absolute;left:1150px;top:56px;width:140px;text-align:center;font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#a7f3d0;font-weight:600;">paint()</div>
+
+  <div style="position:absolute;left:184px;top:162px;width:2px;height:506px;background:#2a3341;"></div>
+
+  <div style="position:absolute;left:70px;top:98px;width:230px;height:64px;background:#141a22;border:1px solid #263041;border-radius:8px;padding:10px 14px;box-sizing:border-box;">
+    <div style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#67e8f9;font-weight:600;">View</div>
+    <div style="font-size:10.5px;color:#7d8697;margin-top:4px;">declares the virtual surface</div>
+  </div>
+  <div style="position:absolute;left:70px;top:288px;width:230px;height:64px;background:#141a22;border:1px solid #263041;border-radius:8px;padding:10px 14px;box-sizing:border-box;">
+    <div style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#67e8f9;font-weight:600;">SubView</div>
+    <div style="font-size:10.5px;color:#7d8697;margin-top:4px;">overrides setBounds, setVisible</div>
+  </div>
+  <div style="position:absolute;left:70px;top:478px;width:230px;height:64px;background:#141a22;border:1px solid #263041;border-radius:8px;padding:10px 14px;box-sizing:border-box;">
+    <div style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#67e8f9;font-weight:600;">Control</div>
+    <div style="font-size:10.5px;color:#7d8697;margin-top:4px;">no new overrides here</div>
+  </div>
+  <div style="position:absolute;left:70px;top:668px;width:230px;height:64px;background:#132019;border:1px solid #1e5c42;border-radius:8px;padding:10px 14px;box-sizing:border-box;">
+    <div style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#6ee7b7;font-weight:600;">TextControl</div>
+    <div style="font-size:10.5px;color:#7d8697;margin-top:4px;">overrides paint()</div>
+  </div>
+
+  <div style="position:absolute;left:415px;top:125px;width:10px;height:10px;border-radius:50%;background:#475569;"></div>
+  <div style="position:absolute;left:350px;top:142px;width:140px;text-align:center;font-family:'JetBrains Mono',monospace;font-size:10px;color:#5b6472;">View</div>
+  <div style="position:absolute;left:575px;top:125px;width:10px;height:10px;border-radius:50%;background:#475569;"></div>
+  <div style="position:absolute;left:510px;top:142px;width:140px;text-align:center;font-family:'JetBrains Mono',monospace;font-size:10px;color:#5b6472;">View</div>
+  <div style="position:absolute;left:735px;top:125px;width:10px;height:10px;border-radius:50%;background:#475569;"></div>
+  <div style="position:absolute;left:670px;top:142px;width:140px;text-align:center;font-family:'JetBrains Mono',monospace;font-size:10px;color:#5b6472;">View</div>
+
+  <div style="position:absolute;left:899px;top:130px;width:2px;height:190px;background:#3B82F6;"></div>
+  <div style="position:absolute;left:896px;top:126px;width:8px;height:8px;border-radius:50%;background:#0b0f14;border:1.5px solid #3B82F6;"></div>
+  <div style="position:absolute;left:895px;top:316px;width:10px;height:10px;border-radius:50%;background:#3B82F6;"></div>
+  <div style="position:absolute;left:830px;top:332px;width:140px;text-align:center;font-family:'JetBrains Mono',monospace;font-size:10px;color:#93c5fd;font-weight:600;">SubView</div>
+
+  <div style="position:absolute;left:1059px;top:130px;width:2px;height:190px;background:#3B82F6;"></div>
+  <div style="position:absolute;left:1056px;top:126px;width:8px;height:8px;border-radius:50%;background:#0b0f14;border:1.5px solid #3B82F6;"></div>
+  <div style="position:absolute;left:1055px;top:316px;width:10px;height:10px;border-radius:50%;background:#3B82F6;"></div>
+  <div style="position:absolute;left:990px;top:332px;width:140px;text-align:center;font-family:'JetBrains Mono',monospace;font-size:10px;color:#93c5fd;font-weight:600;">SubView</div>
+
+  <div style="position:absolute;left:1219px;top:130px;width:2px;height:570px;background:#10B981;"></div>
+  <div style="position:absolute;left:1216px;top:126px;width:8px;height:8px;border-radius:50%;background:#0b0f14;border:1.5px solid #10B981;"></div>
+  <div style="position:absolute;left:1216px;top:316px;width:8px;height:8px;border-radius:50%;background:#0b0f14;border:1.5px solid #10B981;"></div>
+  <div style="position:absolute;left:1216px;top:506px;width:8px;height:8px;border-radius:50%;background:#0b0f14;border:1.5px solid #10B981;"></div>
+  <div style="position:absolute;left:1214px;top:694px;width:12px;height:12px;border-radius:50%;background:#10B981;"></div>
+  <div style="position:absolute;left:1150px;top:714px;width:140px;text-align:center;font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#6ee7b7;font-weight:700;">TextControl</div>
+
+  <div style="position:absolute;left:70px;top:788px;display:flex;gap:22px;font-size:11px;color:#7d8697;">
+    <div style="display:flex;align-items:center;gap:6px;"><span style="width:9px;height:9px;border-radius:50%;background:#475569;display:inline-block;"></span>resolves at View</div>
+    <div style="display:flex;align-items:center;gap:6px;"><span style="width:9px;height:9px;border-radius:50%;background:#3B82F6;display:inline-block;"></span>resolves at SubView</div>
+    <div style="display:flex;align-items:center;gap:6px;"><span style="width:9px;height:9px;border-radius:50%;background:#10B981;display:inline-block;"></span>resolves at TextControl</div>
+  </div>
+  <div style="position:absolute;left:70px;top:822px;right:70px;background:#101820;border:1px solid #1f2733;border-radius:8px;padding:12px 16px;font-size:12px;color:#c4c9d2;line-height:1.5;">
+    A concrete <span style="color:#6ee7b7;font-family:'JetBrains Mono',monospace;">TextControl</span> object&rsquo;s vtable really calls <span style="font-family:'JetBrains Mono',monospace;color:#6ee7b7;">TextControl::paint()</span> &mdash; but its <span style="font-family:'JetBrains Mono',monospace;color:#e6e9ef;">computeDesiredSize()</span>/<span style="font-family:'JetBrains Mono',monospace;color:#e6e9ef;">addChild()</span>/<span style="font-family:'JetBrains Mono',monospace;color:#e6e9ef;">performCommand()</span> still run whatever <span style="color:#93c5fd;font-family:'JetBrains Mono',monospace;">View</span> defined, three inheritance levels up.
+  </div>
+</div>
+
+        </div></div>
+      </div>
+      <div class="caption">
+        <p><b>A ladder, not a table:</b> each slot&rsquo;s rail runs from where <code>View</code> declares it down through every class that doesn&rsquo;t touch it, stopping (filled dot) at whichever class actually overrides it. Most of <code>View</code>&rsquo;s surface never moves &mdash; only <code>paint()</code> makes it all the way to <code>TextControl</code>.</p>
+      </div>
+    </div>
+
+    <div class="variant-section" data-variant-group="vtable" data-variant="b">
+      <div class="frame-scroll">
+        <div class="frame-outer"><div class="frame-inner">
+
+<div class="mock-vtable-b" style="width:1440px;height:900px;background:#0b0f14;font-family:'IBM Plex Sans',sans-serif;position:relative;overflow:hidden;">
+
+  <div style="display:flex;align-items:center;gap:10px;padding:0 20px;height:44px;background:#11161d;border-bottom:1px solid #1f2733;">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6b7685" stroke-width="1.8"><path d="M6 2h9l5 5v15a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/><path d="M15 2v5h5"/></svg>
+    <div style="color:#e6e9ef;font-size:13px;font-weight:500;">controls.h</div>
+    <div style="width:1px;height:14px;background:#232b37;"></div>
+    <div style="color:#5b6472;font-size:12px;">vtable tree &middot; variant B &mdash; slot table</div>
+  </div>
+
+  <div style="position:absolute;left:70px;top:78px;right:70px;">
+    <div style="font-size:11.5px;color:#5b6472;margin-bottom:10px;">effective vtable for a concrete <span style="color:#6ee7b7;font-family:'JetBrains Mono',monospace;">TextControl</span> instance &mdash; that column highlighted</div>
+
+    <div style="display:grid;grid-template-columns:230px repeat(4,1fr);border:1px solid #1f2733;border-radius:10px;overflow:hidden;font-family:'JetBrains Mono',monospace;font-size:12px;">
+
+      <div style="padding:10px 14px;background:#11161d;color:#5b6472;font-size:10.5px;">slot</div>
+      <div style="padding:10px 14px;background:#11161d;color:#67e8f9;font-weight:600;border-left:1px solid #1f2733;">View</div>
+      <div style="padding:10px 14px;background:#11161d;color:#67e8f9;font-weight:600;border-left:1px solid #1f2733;">SubView</div>
+      <div style="padding:10px 14px;background:#11161d;color:#67e8f9;font-weight:600;border-left:1px solid #1f2733;">Control</div>
+      <div style="padding:10px 14px;background:rgba(16,185,129,0.10);color:#6ee7b7;font-weight:700;border-left:1px solid #1f2733;">TextControl</div>
+
+      <div style="padding:9px 14px;color:#e6e9ef;border-top:1px solid #1a2029;">computeDesiredSize()</div>
+      <div style="padding:9px 14px;color:#c4c9d2;border-top:1px solid #1a2029;border-left:1px solid #1a2029;">&#9679; impl</div>
+      <div style="padding:9px 14px;color:#3d4552;border-top:1px solid #1a2029;border-left:1px solid #1a2029;">&darr; inherits</div>
+      <div style="padding:9px 14px;color:#3d4552;border-top:1px solid #1a2029;border-left:1px solid #1a2029;">&darr; inherits</div>
+      <div style="padding:9px 14px;color:#3d4552;background:rgba(16,185,129,0.06);border-top:1px solid #1a2029;border-left:1px solid #1a2029;">&darr; inherits</div>
+
+      <div style="padding:9px 14px;color:#e6e9ef;border-top:1px solid #1a2029;">addChild()</div>
+      <div style="padding:9px 14px;color:#c4c9d2;border-top:1px solid #1a2029;border-left:1px solid #1a2029;">&#9679; impl</div>
+      <div style="padding:9px 14px;color:#3d4552;border-top:1px solid #1a2029;border-left:1px solid #1a2029;">&darr; inherits</div>
+      <div style="padding:9px 14px;color:#3d4552;border-top:1px solid #1a2029;border-left:1px solid #1a2029;">&darr; inherits</div>
+      <div style="padding:9px 14px;color:#3d4552;background:rgba(16,185,129,0.06);border-top:1px solid #1a2029;border-left:1px solid #1a2029;">&darr; inherits</div>
+
+      <div style="padding:9px 14px;color:#e6e9ef;border-top:1px solid #1a2029;">performCommand()</div>
+      <div style="padding:9px 14px;color:#c4c9d2;border-top:1px solid #1a2029;border-left:1px solid #1a2029;">&#9679; impl</div>
+      <div style="padding:9px 14px;color:#3d4552;border-top:1px solid #1a2029;border-left:1px solid #1a2029;">&darr; inherits</div>
+      <div style="padding:9px 14px;color:#3d4552;border-top:1px solid #1a2029;border-left:1px solid #1a2029;">&darr; inherits</div>
+      <div style="padding:9px 14px;color:#3d4552;background:rgba(16,185,129,0.06);border-top:1px solid #1a2029;border-left:1px solid #1a2029;">&darr; inherits</div>
+
+      <div style="padding:9px 14px;color:#e6e9ef;border-top:1px solid #1a2029;">setBounds()</div>
+      <div style="padding:9px 14px;color:#c4c9d2;border-top:1px solid #1a2029;border-left:1px solid #1a2029;">&#9679; impl</div>
+      <div style="padding:9px 14px;color:#93c5fd;font-weight:700;border-top:1px solid #1a2029;border-left:1px solid #1a2029;">&#9679; override</div>
+      <div style="padding:9px 14px;color:#3d4552;border-top:1px solid #1a2029;border-left:1px solid #1a2029;">&darr; inherits</div>
+      <div style="padding:9px 14px;color:#3d4552;background:rgba(16,185,129,0.06);border-top:1px solid #1a2029;border-left:1px solid #1a2029;">&darr; inherits</div>
+
+      <div style="padding:9px 14px;color:#e6e9ef;border-top:1px solid #1a2029;">setVisible()</div>
+      <div style="padding:9px 14px;color:#c4c9d2;border-top:1px solid #1a2029;border-left:1px solid #1a2029;">&#9679; impl</div>
+      <div style="padding:9px 14px;color:#93c5fd;font-weight:700;border-top:1px solid #1a2029;border-left:1px solid #1a2029;">&#9679; override</div>
+      <div style="padding:9px 14px;color:#3d4552;border-top:1px solid #1a2029;border-left:1px solid #1a2029;">&darr; inherits</div>
+      <div style="padding:9px 14px;color:#3d4552;background:rgba(16,185,129,0.06);border-top:1px solid #1a2029;border-left:1px solid #1a2029;">&darr; inherits</div>
+
+      <div style="padding:9px 14px;color:#e6e9ef;border-top:1px solid #1a2029;">paint()</div>
+      <div style="padding:9px 14px;color:#3d4552;border-top:1px solid #1a2029;border-left:1px solid #1a2029;">&#9679; impl (empty)</div>
+      <div style="padding:9px 14px;color:#3d4552;border-top:1px solid #1a2029;border-left:1px solid #1a2029;">&darr; inherits</div>
+      <div style="padding:9px 14px;color:#3d4552;border-top:1px solid #1a2029;border-left:1px solid #1a2029;">&darr; inherits</div>
+      <div style="padding:9px 14px;color:#6ee7b7;font-weight:700;background:rgba(16,185,129,0.14);border-top:1px solid #1a2029;border-left:1px solid #1a2029;">&#9679; override</div>
+    </div>
+
+    <div style="margin-top:16px;font-size:11px;color:#4b5563;line-height:1.6;max-width:760px;">
+      Same six slots as the ladder, read as a matrix instead of a tree &mdash; better for comparing two sibling
+      classes&rsquo; effective vtables side by side than for seeing how far a lookup has to travel.
+    </div>
+  </div>
+</div>
+
+        </div></div>
+      </div>
+      <div class="caption">
+        <p><b>Spreadsheet, not a diagram:</b> one row per slot, one column per class. &ldquo;impl&rdquo; marks where a slot is first declared or freshly overridden; a dim arrow means the cell to its left already answers the question. Swap which column is highlighted to inspect a different concrete class&rsquo; vtable.</p>
+      </div>
+    </div>
+
+    <div class="variant-section" data-variant-group="vtable" data-variant="c">
+      <div class="frame-scroll">
+        <div class="frame-outer"><div class="frame-inner">
+
+<div class="mock-vtable-c" style="width:1440px;height:900px;background:#0b0f14;font-family:'IBM Plex Sans',sans-serif;position:relative;overflow:hidden;display:flex;flex-direction:column;">
+
+  <div style="display:flex;align-items:center;gap:10px;padding:0 20px;height:44px;background:#11161d;border-bottom:1px solid #1f2733;flex-shrink:0;">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6b7685" stroke-width="1.8"><path d="M6 2h9l5 5v15a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/><path d="M15 2v5h5"/></svg>
+    <div style="color:#e6e9ef;font-size:13px;font-weight:500;">controls.h</div>
+    <div style="width:1px;height:14px;background:#232b37;"></div>
+    <div style="color:#5b6472;font-size:12px;">vtable tree &middot; variant C &mdash; grown out of the struct-layout hover</div>
+  </div>
+
+  <div style="flex:1;position:relative;padding:60px;">
+    <div style="font-size:12px;color:#5b6472;margin-bottom:18px;">Same hover panel as the Editor view tab &mdash; a polymorphic object just gets one extra field at offset 0.</div>
+
+    <div style="width:420px;background:#141a22;border:1px solid #263041;border-radius:8px;box-shadow:0 12px 32px rgba(0,0,0,0.45);padding:16px 18px 14px;">
+      <div style="display:flex;align-items:baseline;justify-content:space-between;">
+        <div style="font-family:'JetBrains Mono',monospace;font-size:14px;color:#67e8f9;font-weight:600;">TextControl</div>
+        <div style="font-size:11px;color:#5b6472;">sizeof 96 &middot; align 8 &middot; illustrative</div>
+      </div>
+
+      <div style="margin-top:14px;display:flex;height:30px;border-radius:5px;overflow:hidden;border:1px solid #1f2733;">
+        <div style="width:8.3%;background:#a78bfa;display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:9.5px;color:#180d33;font-weight:700;cursor:pointer;">vptr</div>
+        <div style="width:16.7%;background:#10B981;display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:10px;color:#06281d;font-weight:600;">bounds_</div>
+        <div style="width:33.3%;background:#10B981;display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:10px;color:#06281d;font-weight:600;">name_</div>
+        <div style="width:25%;background:repeating-linear-gradient(135deg,#1c2430,#1c2430 4px,#232c39 4px,#232c39 8px);display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:9.5px;color:#5b6472;">&hellip; other View / Control fields</div>
+        <div style="width:8.3%;background:#10B981;display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:9px;color:#06281d;font-weight:600;">layout&shy;Params_</div>
+        <div style="width:8.3%;background:#10B981;display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:9px;color:#06281d;font-weight:600;">controller_</div>
+      </div>
+      <div style="display:flex;justify-content:space-between;margin-top:5px;font-family:'JetBrains Mono',monospace;font-size:10px;color:#4b5563;">
+        <span>0</span><span>8</span><span>24</span><span>56</span><span>80</span><span>88</span><span>96</span>
+      </div>
+
+      <div style="margin-top:16px;padding-top:14px;border-top:1px dashed #263041;">
+        <div style="font-size:10.5px;color:#c084fc;margin-bottom:8px;">vptr &middot; 6 slots &middot; click any offset above to open this</div>
+        <div style="display:flex;flex-direction:column;gap:5px;font-family:'JetBrains Mono',monospace;font-size:11px;">
+          <div style="display:flex;justify-content:space-between;"><span style="color:#8a93a3;">paint()</span><span style="color:#6ee7b7;">&rarr; TextControl</span></div>
+          <div style="display:flex;justify-content:space-between;"><span style="color:#8a93a3;">setBounds()</span><span style="color:#93c5fd;">&rarr; SubView</span></div>
+          <div style="display:flex;justify-content:space-between;"><span style="color:#8a93a3;">setVisible()</span><span style="color:#93c5fd;">&rarr; SubView</span></div>
+          <div style="display:flex;justify-content:space-between;"><span style="color:#8a93a3;">computeDesiredSize()</span><span style="color:#8a93a3;">&rarr; View</span></div>
+          <div style="display:flex;justify-content:space-between;"><span style="color:#8a93a3;">addChild()</span><span style="color:#8a93a3;">&rarr; View</span></div>
+          <div style="display:flex;justify-content:space-between;"><span style="color:#8a93a3;">performCommand()</span><span style="color:#8a93a3;">&rarr; View</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+        </div></div>
+      </div>
+      <div class="caption">
+        <p><b>Not a new panel &mdash; the existing one, grown by one field:</b> a polymorphic object&rsquo;s vptr sits at offset 0 in the same byte-bar the <code>PaddedThing</code> hover already draws, just tagged with its own color. Clicking it opens the vtable slot list inline, so &ldquo;what does this object&rsquo;s memory look like&rdquo; stays one hover, whether or not the type has virtual functions.</p>
+        <p>Real member names throughout (<code>bounds_</code>, <code>name_</code>, <code>layoutParams_</code>, <code>controller_</code> all exist in <code>newui</code>) &mdash; the byte offsets themselves are illustrative, unlike <code>PaddedThing</code>&rsquo;s in the Editor view tab, which came straight out of the <code>-fdump-record-layouts-complete</code> spike.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel" id="panel-ghost" data-group="newconcepts" role="tabpanel">
+    <p class="concept-intro">
+      &sect;2.4&rsquo;s &ldquo;ghost layer&rdquo; &mdash; showing what the compiler actually keeps after macro expansion and
+      <code>if constexpr</code> branch resolution &mdash; against a real template, <code>TypedPropertyCollection&lt;SourceT,ContainerT&gt;::elementAddress()</code>
+      (<code>newui/include/newui/reflection.h</code>), instantiated two real ways:
+      <code>TypedPropertyCollection&lt;View, std::vector&lt;SubView*&gt;&gt;</code> (a real property, <code>View::childViews()</code>)
+      and <code>TypedPropertyCollection&lt;Gradient, std::vector&lt;GradientStop&gt;&gt;</code> (<code>Gradient::stops()</code>).
+    </p>
+
+    <div class="variant-picker" data-variant-group="ghost">
+      <button class="variant-btn active" data-variant-group="ghost" data-variant="a">A &middot; Inline toggle</button>
+      <button class="variant-btn" data-variant-group="ghost" data-variant="b">B &middot; Resolved diff</button>
+      <button class="variant-btn" data-variant-group="ghost" data-variant="c">C &middot; Hover popover</button>
+    </div>
+
+    <div class="variant-section active" data-variant-group="ghost" data-variant="a">
+      <div class="frame-scroll">
+        <div class="frame-outer"><div class="frame-inner">
+
+<style>
+  .mock-ghost-a .code-line { white-space: pre; height: 24px; line-height: 24px; }
+  .mock-ghost-a .kw { color: #a78bfa; }
+  .mock-ghost-a .ty { color: #67e8f9; }
+  .mock-ghost-a .pn { color: #7d8697; }
+  .mock-ghost-a .fld { color: #e6e9ef; }
+</style>
+<div class="mock-ghost-a" style="width:1440px;height:900px;background:#0b0f14;font-family:'IBM Plex Sans',sans-serif;position:relative;overflow:hidden;display:flex;flex-direction:column;">
+
+  <div style="display:flex;align-items:center;gap:10px;padding:0 20px;height:44px;background:#11161d;border-bottom:1px solid #1f2733;flex-shrink:0;">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6b7685" stroke-width="1.8"><path d="M6 2h9l5 5v15a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/><path d="M15 2v5h5"/></svg>
+    <div style="color:#e6e9ef;font-size:13px;font-weight:500;">reflection.h</div>
+    <div style="width:1px;height:14px;background:#232b37;"></div>
+    <div style="color:#5b6472;font-size:12px;">ghost layer &middot; variant A &mdash; inline toggle</div>
+    <div style="margin-left:auto;display:flex;align-items:center;gap:6px;background:#161c26;border:1px solid #263041;border-radius:6px;padding:5px 11px;">
+      <span style="width:6px;height:6px;border-radius:50%;background:#10B981;display:inline-block;"></span>
+      <span style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#c4c9d2;">resolve for: ElementT = SubView*</span>
+      <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="#5b6472" stroke-width="3"><path d="M6 9l6 6 6-6"/></svg>
+    </div>
+  </div>
+
+  <div style="flex:1;padding:28px 0 24px 68px;font-family:'JetBrains Mono',monospace;font-size:13px;">
+    <div class="code-line"><span class="kw">void</span><span class="pn">* </span>elementAddress<span class="pn">(</span><span class="ty">std::any</span><span class="pn">&amp; boxedInstance, </span><span class="ty">std::size_t</span> index<span class="pn">) </span><span class="kw">const override</span> <span class="pn">{</span></div>
+    <div class="code-line" style="position:relative;"><span style="position:absolute;left:-3px;top:0;bottom:0;width:2px;background:#10B981;"></span>&nbsp;&nbsp;&nbsp;<span class="kw">if constexpr</span> <span class="pn">(</span><span class="ty">std::is_pointer_v</span><span class="pn">&lt;ElementT&gt;) {</span></div>
+    <div class="code-line" style="position:relative;"><span style="position:absolute;left:-3px;top:0;bottom:0;width:2px;background:#10B981;"></span>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">return</span> <span class="kw">static_cast</span><span class="pn">&lt;</span><span class="kw">void</span><span class="pn">*&gt;(Traits::getByIndex(unbox(boxedInstance), index));</span></div>
+    <div class="code-line" style="opacity:0.5;">&nbsp;&nbsp;&nbsp;<span class="pn">} </span><span class="kw">else</span> <span class="pn">{</span></div>
+    <div class="code-line"><div style="display:inline-flex;align-items:center;gap:8px;margin-left:52px;padding:2px 10px;border:1px dashed #4a2020;border-radius:5px;background:rgba(239,68,68,0.06);"><span style="color:#8a7070;font-size:12px;font-style:italic;">&hellip; eliminated for ElementT = SubView* &mdash; <span style="text-decoration:line-through;">return nullptr;</span></span></div></div>
+    <div class="code-line" style="opacity:0.5;">&nbsp;&nbsp;&nbsp;<span class="pn">}</span></div>
+    <div class="code-line"><span class="pn">}</span></div>
+
+    <div style="margin-top:36px;display:flex;align-items:center;gap:20px;font-size:11px;color:#7d8697;">
+      <div style="display:flex;align-items:center;gap:6px;"><span style="width:14px;height:2px;background:#10B981;display:inline-block;"></span>full brightness &mdash; compiles for this ElementT</div>
+      <div style="display:flex;align-items:center;gap:6px;"><span style="width:9px;height:9px;border:1px dashed #4a2020;display:inline-block;border-radius:2px;"></span>collapsed &mdash; eliminated at compile time, never generates code</div>
+    </div>
+  </div>
+</div>
+
+        </div></div>
+      </div>
+      <div class="caption">
+        <p><b>Toggle in the gutter, not a second file:</b> the taken branch of <code>if constexpr</code> gets a bright left-edge bar; the dead one collapses to a single dim line rather than disappearing entirely &mdash; still there to expand, just out of the way. A dropdown picks which instantiation to resolve against.</p>
+      </div>
+    </div>
+
+    <div class="variant-section" data-variant-group="ghost" data-variant="b">
+      <div class="frame-scroll">
+        <div class="frame-outer"><div class="frame-inner">
+
+<style>
+  .mock-ghost-b .code-line { white-space: pre; height: 24px; line-height: 24px; }
+  .mock-ghost-b .kw { color: #a78bfa; }
+  .mock-ghost-b .ty { color: #67e8f9; }
+  .mock-ghost-b .pn { color: #7d8697; }
+</style>
+<div class="mock-ghost-b" style="width:1440px;height:900px;background:#0b0f14;font-family:'IBM Plex Sans',sans-serif;position:relative;overflow:hidden;display:flex;flex-direction:column;">
+
+  <div style="display:flex;align-items:center;gap:10px;padding:0 20px;height:44px;background:#11161d;border-bottom:1px solid #1f2733;flex-shrink:0;">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6b7685" stroke-width="1.8"><path d="M6 2h9l5 5v15a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/><path d="M15 2v5h5"/></svg>
+    <div style="color:#e6e9ef;font-size:13px;font-weight:500;">reflection.h</div>
+    <div style="width:1px;height:14px;background:#232b37;"></div>
+    <div style="color:#5b6472;font-size:12px;">ghost layer &middot; variant B &mdash; resolved diff</div>
+  </div>
+
+  <div style="flex:1;display:flex;">
+    <div style="flex:1;padding:20px 0 20px 24px;border-right:1px solid #1a2029;">
+      <div style="font-size:10.5px;color:#5b6472;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:10px;">template source</div>
+      <div style="font-family:'JetBrains Mono',monospace;font-size:12.5px;">
+        <div class="code-line"><span class="kw">void</span><span class="pn">* </span>elementAddress<span class="pn">(...) </span><span class="kw">const override</span> <span class="pn">{</span></div>
+        <div class="code-line">&nbsp;&nbsp;&nbsp;<span class="kw">if constexpr</span> <span class="pn">(</span><span class="ty">std::is_pointer_v</span><span class="pn">&lt;ElementT&gt;) {</span></div>
+        <div class="code-line">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">return</span> <span class="kw">static_cast</span><span class="pn">&lt;</span><span class="kw">void</span><span class="pn">*&gt;(&hellip;);</span></div>
+        <div class="code-line">&nbsp;&nbsp;&nbsp;<span class="pn">} </span><span class="kw">else</span> <span class="pn">{</span></div>
+        <div class="code-line">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">return</span> <span class="kw">nullptr</span><span class="pn">;</span></div>
+        <div class="code-line">&nbsp;&nbsp;&nbsp;<span class="pn">}</span></div>
+        <div class="code-line"><span class="pn">}</span></div>
+      </div>
+    </div>
+
+    <div style="flex:1;padding:20px 24px 20px 24px;background:#0e131a;">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+        <div style="font-size:10.5px;color:#5b6472;text-transform:uppercase;letter-spacing:0.06em;">resolved for</div>
+        <div style="display:flex;align-items:center;gap:6px;background:#161c26;border:1px solid #263041;border-radius:6px;padding:4px 10px;">
+          <span style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#c4c9d2;">ElementT = GradientStop</span>
+          <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="#5b6472" stroke-width="3"><path d="M6 9l6 6 6-6"/></svg>
+        </div>
+      </div>
+      <div style="font-family:'JetBrains Mono',monospace;font-size:12.5px;">
+        <div class="code-line"><span class="kw">void</span><span class="pn">* </span>elementAddress<span class="pn">(...) </span><span class="kw">const override</span> <span class="pn">{</span></div>
+        <div class="code-line" style="position:relative;"><div style="position:absolute;left:-24px;right:-24px;top:2px;border-top:1px dashed #4a3a17;"></div><div style="position:absolute;left:0;top:-14px;font-size:9.5px;color:#f5b04b;">&#9651; constexpr-eliminated &mdash; std::is_pointer_v&lt;GradientStop&gt; == false</div></div>
+        <div class="code-line">&nbsp;&nbsp;&nbsp;<span class="kw">return</span> <span class="kw">nullptr</span><span class="pn">;</span></div>
+        <div class="code-line"><span class="pn">}</span></div>
+      </div>
+      <div style="margin-top:18px;font-size:11px;color:#4b5563;">4 of 7 source lines never make it into this instantiation.</div>
+    </div>
+  </div>
+</div>
+
+        </div></div>
+      </div>
+      <div class="caption">
+        <p><b>What actually compiles, not an annotated copy:</b> the right pane isn&rsquo;t the left pane with strikethrough &mdash; the dead branch is genuinely gone, the way the compiler treats it. The amber marker sits exactly where it used to be, so the two panes still line up.</p>
+      </div>
+    </div>
+
+    <div class="variant-section" data-variant-group="ghost" data-variant="c">
+      <div class="frame-scroll">
+        <div class="frame-outer"><div class="frame-inner">
+
+<style>
+  .mock-ghost-c .code-line { white-space: pre; height: 24px; line-height: 24px; }
+  .mock-ghost-c .kw { color: #a78bfa; }
+  .mock-ghost-c .ty { color: #67e8f9; }
+  .mock-ghost-c .pn { color: #7d8697; }
+  .mock-ghost-c .fld { color: #e6e9ef; }
+</style>
+<div class="mock-ghost-c" style="width:1440px;height:900px;background:#0b0f14;font-family:'IBM Plex Sans',sans-serif;position:relative;overflow:hidden;display:flex;flex-direction:column;">
+
+  <div style="display:flex;align-items:center;gap:10px;padding:0 20px;height:44px;background:#11161d;border-bottom:1px solid #1f2733;flex-shrink:0;">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6b7685" stroke-width="1.8"><path d="M6 2h9l5 5v15a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/><path d="M15 2v5h5"/></svg>
+    <div style="color:#e6e9ef;font-size:13px;font-weight:500;">controls.h</div>
+    <div style="width:1px;height:14px;background:#232b37;"></div>
+    <div style="color:#5b6472;font-size:12px;">ghost layer &middot; variant C &mdash; hover popover, no mode to toggle</div>
+  </div>
+
+  <div style="flex:1;position:relative;padding:28px 0 0 68px;font-family:'JetBrains Mono',monospace;font-size:13px;">
+    <div class="code-line"><span class="kw">class</span> <span class="ty">TextControl</span> <span class="pn">: </span><span class="kw">public</span> <span class="ty">Control</span> <span class="pn">{</span></div>
+    <div class="code-line"><span class="kw">public</span><span class="pn">:</span></div>
+    <div class="code-line">&nbsp;&nbsp;&nbsp;TextControl<span class="pn">();</span></div>
+    <div class="code-line">&nbsp;&nbsp;&nbsp;<span class="kw">virtual</span> ~TextControl<span class="pn">() {}</span></div>
+    <div class="code-line">&nbsp;</div>
+    <div class="code-line" style="position:relative;"><span style="position:absolute;left:-3px;top:0;bottom:0;width:2px;background:#c084fc;"></span>&nbsp;&nbsp;&nbsp;<span class="fld" style="border-bottom:1.5px dotted #c084fc;cursor:help;">NEWUI_REFLECT_PRIVATE</span><span class="pn">();</span></div>
+    <div class="code-line">&nbsp;</div>
+    <div class="code-line">&nbsp;&nbsp;&nbsp;<span class="kw">void</span> paint<span class="pn">(</span><span class="ty">BLContext</span><span class="pn">&amp; ctx) </span><span class="kw">override</span><span class="pn">;</span></div>
+
+    <div style="position:absolute;left:340px;top:150px;width:400px;background:#141a22;border:1px solid #3a2c63;border-radius:8px;box-shadow:0 12px 32px rgba(0,0,0,0.5);padding:14px 16px;">
+      <div style="position:absolute;left:-7px;top:24px;width:12px;height:12px;background:#141a22;border-left:1px solid #3a2c63;border-bottom:1px solid #3a2c63;transform:rotate(45deg);"></div>
+      <div style="display:flex;align-items:baseline;justify-content:space-between;">
+        <div style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#c084fc;font-weight:600;">NEWUI_REFLECT_PRIVATE</div>
+        <div style="font-size:10px;color:#5b6472;">macro &middot; reflection.h:318</div>
+      </div>
+      <div style="margin-top:10px;font-size:10px;color:#5b6472;">expands to</div>
+      <div style="margin-top:4px;background:#0e131a;border-radius:5px;padding:9px 11px;font-family:'JetBrains Mono',monospace;font-size:11px;color:#c4c9d2;line-height:1.5;">
+        <span class="kw" style="color:#a78bfa;">template</span>&lt;<span class="kw" style="color:#a78bfa;">typename</span> NewuiReflectT_&gt;<br>
+        <span class="kw" style="color:#a78bfa;">friend struct</span> newui::reflection::detail::ClassAccess;
+      </div>
+      <div style="margin-top:9px;font-size:10.5px;color:#8a93a3;line-height:1.5;">Befriends every <code style="color:#c4c9d2;">ClassAccess&lt;T&gt;</code> specialization &mdash; lets generated reflection code reach <code style="color:#c4c9d2;">controller_</code> without loosening its real access level.</div>
+    </div>
+  </div>
+
+  <div style="margin:32px 68px 0;padding-top:20px;border-top:1px solid #1a2029;">
+    <div style="font-size:10.5px;color:#5b6472;margin-bottom:10px;">same interaction, for a constexpr branch instead of a macro:</div>
+    <div style="display:inline-flex;align-items:center;gap:10px;position:relative;">
+      <span style="font-family:'JetBrains Mono',monospace;font-size:13px;"><span class="kw">if constexpr</span> <span class="pn">(</span><span class="ty">std::is_pointer_v</span><span class="pn">&lt;</span><span style="border-bottom:1.5px dotted #67e8f9;cursor:help;">ElementT</span><span class="pn">&gt;)</span></span>
+      <div style="position:absolute;left:0;top:34px;width:400px;background:#141a22;border:1px solid #1e3a4a;border-radius:8px;box-shadow:0 12px 32px rgba(0,0,0,0.5);padding:12px 15px;font-size:11px;color:#c4c9d2;line-height:1.6;">
+        <span style="color:#67e8f9;font-family:'JetBrains Mono',monospace;">ElementT = SubView*</span> in this instantiation &rarr; condition is <span style="color:#6ee7b7;">true</span> &rarr; the <span class="pn">else</span> branch (<span style="font-family:'JetBrains Mono',monospace;">return nullptr;</span>) is dead code here, live in others.
+      </div>
+    </div>
+  </div>
+</div>
+
+        </div></div>
+      </div>
+      <div class="caption">
+        <p><b>Lightest-weight of the three:</b> the same hover pattern the Editor view tab already uses for <code>PaddedThing</code>, pointed at a macro invocation and a constexpr condition instead of a struct field &mdash; no mode to turn on, no dropdown, nothing persists. Momentary, on demand, works the same way for both ghost-layer sub-features.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="section-break">
+    <div class="eyebrow">bluesky &middot; user-suggested, not yet in the source docs</div>
+    <h1 style="font-size:26px;">What-if tracer &amp; loop scrubber</h1>
+    <p class="intro">
+      Static, no-execution alternatives to a debugger: pin a variable to a value and trace the
+      ripple, or step through a loop's iterations symbolically. Both real capabilities of the
+      already-linked Clang Static Analyzer &mdash; verified against real probes below, not assumed.
+      Same on-canvas language as the Memory HUD tab, deliberately, to make the feasibility gap
+      between them obvious: no debugger, no recorded run, no runtime dependency at all.
+    </p>
+  </div>
+
+  <div class="tabs" role="tablist" data-group="moreconcepts" style="margin-top:24px;">
+    <button class="tab-btn active" role="tab" aria-selected="true" data-target="panel-whatif">What-if tracer</button>
+    <button class="tab-btn" role="tab" aria-selected="false" data-target="panel-loopscrub">Loop scrubber</button>
+  </div>
+
+  <div class="panel active" id="panel-whatif" data-group="moreconcepts" role="tabpanel">
+    <p class="concept-intro">
+      Pin <code>ready</code> to a value and trace the consequences &mdash; on the same <code>processConditional()</code>
+      the Memory trace tab already covers. The analyzer already explores both branches automatically to hunt for bugs
+      (that&rsquo;s how the leak on the <code>false</code> path got found); this view is the same
+      <code>ConstraintManager</code>/<code>ProgramState</code> machinery, just pointed at the assumption <i>you</i> pick, not
+      the one the checker happened to explore. Real, new consumer code on top of the already-linked engine &mdash; not a
+      rendering pass over existing output, unlike the Memory trace tab.
+    </p>
+
+    <div class="variant-picker" data-variant-group="whatif">
+      <button class="variant-btn" data-variant-group="whatif" data-variant="false">ready = false</button>
+      <button class="variant-btn active" data-variant-group="whatif" data-variant="true">ready = true</button>
+    </div>
+
+    <div class="variant-section" data-variant-group="whatif" data-variant="false">
+      <div class="frame-scroll">
+        <div class="frame-outer"><div class="frame-inner">
+
+<style>
+  .mock-whatif-f .code-line { white-space: pre; height: 24px; line-height: 24px; }
+  .mock-whatif-f .kw { color: #a78bfa; }
+  .mock-whatif-f .ty { color: #67e8f9; }
+  .mock-whatif-f .num { color: #f59e0b; }
+  .mock-whatif-f .pn { color: #7d8697; }
+  .mock-whatif-f .fld { color: #e6e9ef; }
+</style>
+<div class="mock-whatif-f" style="width:1440px;height:900px;background:#0b0f14;font-family:'IBM Plex Sans',sans-serif;position:relative;overflow:hidden;display:flex;flex-direction:column;">
+
+  <div style="display:flex;align-items:center;gap:10px;padding:0 20px;height:44px;background:#11161d;border-bottom:1px solid #1f2733;flex-shrink:0;">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6b7685" stroke-width="1.8"><path d="M6 2h9l5 5v15a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/><path d="M15 2v5h5"/></svg>
+    <div style="color:#e6e9ef;font-size:13px;font-weight:500;">leak_probe.cpp</div>
+    <div style="width:1px;height:14px;background:#232b37;"></div>
+    <div style="color:#5b6472;font-size:12px;">what-if tracer &middot; pinned: ready = false</div>
+    <div style="margin-left:auto;display:flex;align-items:center;gap:6px;background:#3a1414;border:1px solid #5a2020;border-radius:5px;padding:2px 9px;">
+      <span style="width:5px;height:5px;border-radius:50%;background:#ef4444;"></span>
+      <span style="color:#fca5a5;font-size:11px;font-family:'JetBrains Mono',monospace;">leaks on this path</span>
+    </div>
+  </div>
+
+  <div style="flex:1;display:flex;">
+    <div style="width:48px;flex-shrink:0;padding-top:24px;font-family:'JetBrains Mono',monospace;font-size:13px;color:#3d4552;text-align:right;">
+      <div class="code-line" style="padding-right:14px;">1</div>
+      <div class="code-line" style="padding-right:14px;">2</div>
+      <div class="code-line" style="padding-right:14px;">3</div>
+      <div class="code-line" style="padding-right:14px;">4</div>
+      <div class="code-line" style="padding-right:14px;">5</div>
+      <div class="code-line" style="padding-right:14px;">6</div>
+      <div class="code-line" style="padding-right:14px;">7</div>
+      <div class="code-line" style="padding-right:14px;">8</div>
+      <div class="code-line" style="padding-right:14px;">9</div>
+      <div class="code-line" style="padding-right:14px;">10</div>
+      <div class="code-line" style="padding-right:14px;">11</div>
+      <div class="code-line" style="padding-right:14px;">12</div>
+      <div class="code-line" style="padding-right:14px;">13</div>
+      <div class="code-line" style="padding-right:14px;">14</div>
+      <div class="code-line" style="padding-right:14px;">15</div>
+    </div>
+
+    <div style="flex:1;padding:24px 0 24px 20px;font-family:'JetBrains Mono',monospace;font-size:13px;position:relative;">
+      <div style="position:absolute;left:0;top:288px;width:100%;height:24px;background:rgba(59,130,246,0.08);border-left:2px solid #3B82F6;"></div>
+      <div style="position:absolute;left:0;top:312px;width:100%;height:24px;background:rgba(59,130,246,0.03);"></div>
+      <div style="position:absolute;left:0;top:360px;width:100%;height:24px;background:rgba(239,68,68,0.09);"></div>
+
+      <div class="code-line"><span class="kw">struct</span> <span class="ty">Widget</span> <span class="pn">{</span></div>
+      <div class="code-line">    <span class="kw">int</span> <span class="fld">value</span><span class="pn">;</span></div>
+      <div class="code-line"><span class="pn">};</span></div>
+      <div class="code-line">&nbsp;</div>
+      <div class="code-line"><span class="ty">Widget</span><span class="pn">* </span>makeWidget<span class="pn">() {</span></div>
+      <div class="code-line">    <span class="kw">return</span> <span class="kw">new</span> <span class="ty">Widget</span><span class="pn">();</span></div>
+      <div class="code-line"><span class="pn">}</span></div>
+      <div class="code-line">&nbsp;</div>
+      <div class="code-line"><span class="kw">void</span> processConditional<span class="pn">(</span><span class="kw">bool</span> ready<span class="pn">) {</span></div>
+      <div class="code-line">    <span class="ty">Widget</span><span class="pn">* w = makeWidget();</span></div>
+      <div class="code-line">    w<span class="pn">-&gt;</span>value <span class="pn">= </span><span class="num">42</span><span class="pn">;</span></div>
+      <div class="code-line"><span class="kw">if</span> <span class="pn">(ready) { </span><span style="color:#93c5fd;">&larr; assumed <b>false</b>, pinned by you</span></div>
+      <div class="code-line" style="opacity:0.4;">    <span class="kw">delete</span> w<span class="pn">;</span> <span style="color:#6b7685;">// unreachable on this path</span></div>
+      <div class="code-line">    <span class="pn">}</span></div>
+      <div class="code-line"><span class="pn">}</span> <span style="color:#f87171;">&larr; w leaked here</span></div>
+
+      <div style="position:absolute;top:6px;left:660px;width:300px;background:#141a22;border:1px solid #263041;border-radius:8px;padding:14px 16px;">
+        <div style="font-size:13px;font-weight:600;color:#e6e9ef;">Ripple &middot; ready = false</div>
+        <div style="margin-top:12px;display:flex;flex-direction:column;gap:8px;font-family:'JetBrains Mono',monospace;font-size:11.5px;">
+          <div style="color:#8a93a3;">allocated <span style="color:#4b5563;">line 6</span></div>
+          <div style="color:#8a93a3;">returned to caller <span style="color:#4b5563;">line 10</span></div>
+          <div style="color:#93c5fd;">branch: ready == <b>false</b> <span style="color:#4b5563;">line 12</span></div>
+          <div style="color:#4b5563;text-decoration:line-through;">delete w &mdash; skipped <span style="color:#3d4552;">line 13</span></div>
+          <div style="color:#fca5a5;">leaked <span style="color:#4b5563;">line 15</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+        </div></div>
+      </div>
+    </div>
+
+    <div class="variant-section active" data-variant-group="whatif" data-variant="true">
+      <div class="frame-scroll">
+        <div class="frame-outer"><div class="frame-inner">
+
+<style>
+  .mock-whatif-t .code-line { white-space: pre; height: 24px; line-height: 24px; }
+  .mock-whatif-t .kw { color: #a78bfa; }
+  .mock-whatif-t .ty { color: #67e8f9; }
+  .mock-whatif-t .num { color: #f59e0b; }
+  .mock-whatif-t .pn { color: #7d8697; }
+  .mock-whatif-t .fld { color: #e6e9ef; }
+</style>
+<div class="mock-whatif-t" style="width:1440px;height:900px;background:#0b0f14;font-family:'IBM Plex Sans',sans-serif;position:relative;overflow:hidden;display:flex;flex-direction:column;">
+
+  <div style="display:flex;align-items:center;gap:10px;padding:0 20px;height:44px;background:#11161d;border-bottom:1px solid #1f2733;flex-shrink:0;">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6b7685" stroke-width="1.8"><path d="M6 2h9l5 5v15a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/><path d="M15 2v5h5"/></svg>
+    <div style="color:#e6e9ef;font-size:13px;font-weight:500;">leak_probe.cpp</div>
+    <div style="width:1px;height:14px;background:#232b37;"></div>
+    <div style="color:#5b6472;font-size:12px;">what-if tracer &middot; pinned: ready = true</div>
+    <div style="margin-left:auto;display:flex;align-items:center;gap:6px;background:#0f2a1c;border:1px solid #1e5c3f;border-radius:5px;padding:2px 9px;">
+      <span style="width:5px;height:5px;border-radius:50%;background:#10B981;"></span>
+      <span style="color:#6ee7b7;font-size:11px;font-family:'JetBrains Mono',monospace;">no leak on this path</span>
+    </div>
+  </div>
+
+  <div style="flex:1;display:flex;">
+    <div style="width:48px;flex-shrink:0;padding-top:24px;font-family:'JetBrains Mono',monospace;font-size:13px;color:#3d4552;text-align:right;">
+      <div class="code-line" style="padding-right:14px;">1</div>
+      <div class="code-line" style="padding-right:14px;">2</div>
+      <div class="code-line" style="padding-right:14px;">3</div>
+      <div class="code-line" style="padding-right:14px;">4</div>
+      <div class="code-line" style="padding-right:14px;">5</div>
+      <div class="code-line" style="padding-right:14px;">6</div>
+      <div class="code-line" style="padding-right:14px;">7</div>
+      <div class="code-line" style="padding-right:14px;">8</div>
+      <div class="code-line" style="padding-right:14px;">9</div>
+      <div class="code-line" style="padding-right:14px;">10</div>
+      <div class="code-line" style="padding-right:14px;">11</div>
+      <div class="code-line" style="padding-right:14px;">12</div>
+      <div class="code-line" style="padding-right:14px;">13</div>
+      <div class="code-line" style="padding-right:14px;">14</div>
+      <div class="code-line" style="padding-right:14px;">15</div>
+    </div>
+
+    <div style="flex:1;padding:24px 0 24px 20px;font-family:'JetBrains Mono',monospace;font-size:13px;position:relative;">
+      <div style="position:absolute;left:0;top:288px;width:100%;height:48px;background:rgba(16,185,129,0.08);border-left:2px solid #10B981;"></div>
+
+      <div class="code-line"><span class="kw">struct</span> <span class="ty">Widget</span> <span class="pn">{</span></div>
+      <div class="code-line">    <span class="kw">int</span> <span class="fld">value</span><span class="pn">;</span></div>
+      <div class="code-line"><span class="pn">};</span></div>
+      <div class="code-line">&nbsp;</div>
+      <div class="code-line"><span class="ty">Widget</span><span class="pn">* </span>makeWidget<span class="pn">() {</span></div>
+      <div class="code-line">    <span class="kw">return</span> <span class="kw">new</span> <span class="ty">Widget</span><span class="pn">();</span></div>
+      <div class="code-line"><span class="pn">}</span></div>
+      <div class="code-line">&nbsp;</div>
+      <div class="code-line"><span class="kw">void</span> processConditional<span class="pn">(</span><span class="kw">bool</span> ready<span class="pn">) {</span></div>
+      <div class="code-line">    <span class="ty">Widget</span><span class="pn">* w = makeWidget();</span></div>
+      <div class="code-line">    w<span class="pn">-&gt;</span>value <span class="pn">= </span><span class="num">42</span><span class="pn">;</span></div>
+      <div class="code-line"><span class="kw">if</span> <span class="pn">(ready) { </span><span style="color:#6ee7b7;">&larr; assumed <b>true</b>, pinned by you</span></div>
+      <div class="code-line">    <span class="kw">delete</span> w<span class="pn">;</span> <span style="color:#6ee7b7;">&larr; now reached &mdash; releases w</span></div>
+      <div class="code-line">    <span class="pn">}</span></div>
+      <div class="code-line"><span class="pn">}</span></div>
+
+      <div style="position:absolute;top:6px;left:660px;width:300px;background:#141a22;border:1px solid #263041;border-radius:8px;padding:14px 16px;">
+        <div style="font-size:13px;font-weight:600;color:#e6e9ef;">Ripple &middot; ready = true</div>
+        <div style="margin-top:12px;display:flex;flex-direction:column;gap:8px;font-family:'JetBrains Mono',monospace;font-size:11.5px;">
+          <div style="color:#8a93a3;">allocated <span style="color:#4b5563;">line 6</span></div>
+          <div style="color:#8a93a3;">returned to caller <span style="color:#4b5563;">line 10</span></div>
+          <div style="color:#6ee7b7;">branch: ready == <b>true</b> <span style="color:#4b5563;">line 12</span></div>
+          <div style="color:#6ee7b7;">delete w executes <span style="color:#4b5563;">line 13</span></div>
+        </div>
+        <div style="margin-top:12px;padding-top:10px;border-top:1px solid #1a2029;font-size:10.5px;color:#4b5563;line-height:1.5;">
+          A hypothesis, not a claim about your last run &mdash; nothing executed. Flip the toggle above to see the branch the analyzer auto-found instead.
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+        </div></div>
+      </div>
+    </div>
+
+    <div class="caption">
+      <p><b>Same engine, aimed by you instead of the checker:</b> the Memory trace tab shows the path Clang&rsquo;s analyzer found on its own (<code>ready = false</code>, the leak). This tab is the same symbolic-execution machinery, but you choose which assumption to explore &mdash; useful even when nothing is actually wrong, just to understand what a value would do.</p>
+    </div>
+  </div>
+
+  <div class="panel" id="panel-loopscrub" data-group="moreconcepts" role="tabpanel">
+    <p class="concept-intro">
+      Step through <code>branchyLoop</code>&rsquo;s 9 iterations without running anything &mdash; verified against
+      <code>-analyzer-config unroll-loops=true</code> (confirmed real, off by default) with a real probe: it genuinely
+      walks each concrete iteration of a bounded loop, one &ldquo;Entering loop body&rdquo; path note per pass. What
+      Clang doesn&rsquo;t print by default is the per-iteration <i>value</i> &mdash; that would mean new consumer code
+      reading <code>ProgramState</code> at each unrolled iteration, same category as the what-if tracer above.
+    </p>
+
+    <div class="frame-scroll">
+      <div class="frame-outer"><div class="frame-inner">
+
+<style>
+  .mock-loopscrub .code-line { white-space: pre; height: 24px; line-height: 24px; }
+  .mock-loopscrub .kw { color: #a78bfa; }
+  .mock-loopscrub .ty { color: #67e8f9; }
+  .mock-loopscrub .num { color: #f59e0b; }
+  .mock-loopscrub .pn { color: #7d8697; }
+</style>
+<div class="mock-loopscrub" style="width:1440px;height:900px;background:#0b0f14;font-family:'IBM Plex Sans',sans-serif;position:relative;overflow:hidden;display:flex;flex-direction:column;">
+
+  <div style="display:flex;align-items:center;gap:10px;padding:0 20px;height:44px;background:#11161d;border-bottom:1px solid #1f2733;flex-shrink:0;">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6b7685" stroke-width="1.8"><path d="M6 2h9l5 5v15a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/><path d="M15 2v5h5"/></svg>
+    <div style="color:#e6e9ef;font-size:13px;font-weight:500;">probe.cpp</div>
+    <div style="width:1px;height:14px;background:#232b37;"></div>
+    <div style="display:flex;align-items:center;gap:6px;background:#0f2a1c;border:1px solid #1e5c3f;border-radius:5px;padding:2px 9px;">
+      <span style="width:5px;height:5px;border-radius:50%;background:#10B981;"></span>
+      <span style="color:#6ee7b7;font-size:11px;font-family:'JetBrains Mono',monospace;">static analyzer &middot; no run needed</span>
+    </div>
+    <div style="margin-left:auto;color:#5b6472;font-size:11px;">branchyLoop(9) &middot; symbolic unroll</div>
+  </div>
+
+  <div style="flex:1;position:relative;display:flex;min-height:0;">
+    <div style="width:48px;flex-shrink:0;padding-top:24px;font-family:'JetBrains Mono',monospace;font-size:13px;color:#3d4552;text-align:right;">
+      <div class="code-line" style="padding-right:14px;">1</div>
+      <div class="code-line" style="padding-right:14px;">2</div>
+      <div class="code-line" style="padding-right:14px;">3</div>
+      <div class="code-line" style="padding-right:14px;">4</div>
+      <div class="code-line" style="padding-right:14px;">5</div>
+      <div class="code-line" style="padding-right:14px;">6</div>
+      <div class="code-line" style="padding-right:14px;">7</div>
+      <div class="code-line" style="padding-right:14px;">8</div>
+      <div class="code-line" style="padding-right:14px;">9</div>
+      <div class="code-line" style="padding-right:14px;">10</div>
+      <div class="code-line" style="padding-right:14px;">11</div>
+    </div>
+
+    <div style="width:20px;flex-shrink:0;border-right:1px solid #1a2029;"></div>
+
+    <div style="flex:1;padding:24px 0 24px 20px;font-family:'JetBrains Mono',monospace;font-size:13px;position:relative;">
+      <div style="position:absolute;left:0;top:168px;width:100%;height:24px;background:rgba(245,158,11,0.1);border-left:2px solid #f59e0b;"></div>
+
+      <div class="code-line"><span class="kw">int</span> branchyLoop<span class="pn">(</span><span class="kw">int</span> n<span class="pn">) {</span></div>
+      <div class="code-line">    <span class="kw">int</span> total <span class="pn">=</span> <span class="num">0</span><span class="pn">;</span></div>
+      <div class="code-line">    <span class="kw">for</span> <span class="pn">(</span><span class="kw">int</span> i <span class="pn">=</span> <span class="num">0</span><span class="pn">; i &lt; n; ++i) {</span></div>
+      <div class="code-line">        <span class="kw">if</span> <span class="pn">(i % </span><span class="num">2</span> <span class="pn">== </span><span class="num">0</span><span class="pn">) {</span></div>
+      <div class="code-line">            total <span class="pn">+=</span> i<span class="pn">;</span></div>
+      <div class="code-line">        <span class="pn">} </span><span class="kw">else</span> <span class="pn">{</span></div>
+      <div class="code-line">            total <span class="pn">-=</span> i<span class="pn">;</span> <span style="color:#f5b04b;">&larr; iteration 6 lands here</span></div>
+      <div class="code-line">        <span class="pn">}</span></div>
+      <div class="code-line">    <span class="pn">}</span></div>
+      <div class="code-line">    <span class="kw">return</span> total<span class="pn">;</span></div>
+      <div class="code-line"><span class="pn">}</span></div>
+
+      <div style="position:absolute;top:6px;left:560px;width:300px;background:#141a22;border:1px solid #263041;border-radius:8px;padding:14px 16px;">
+        <div style="display:flex;align-items:baseline;justify-content:space-between;">
+          <div style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#67e8f9;font-weight:600;">iteration 6 of 9</div>
+          <div style="font-size:11px;color:#5b6472;">i = 5</div>
+        </div>
+        <div style="margin-top:13px;display:flex;flex-direction:column;gap:7px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;background:#0f141b;border:1px solid #1f2733;border-radius:6px;padding:7px 10px;">
+            <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#e6e9ef;">i % 2 == 0</div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#f5b04b;">false &middot; odd</div>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;background:#0f141b;border:1px solid #1f2733;border-radius:6px;padding:7px 10px;">
+            <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#e6e9ef;">total, before</div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#8a93a3;">2</div>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;background:#1e1508;border:1px solid #4a3a17;border-radius:6px;padding:7px 10px;">
+            <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#e6e9ef;">total, after</div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#f5b04b;">&minus;3 &middot; changed</div>
+          </div>
+        </div>
+        <div style="margin-top:12px;font-size:10.5px;color:#4b5563;line-height:1.5;">
+          every later iteration&rsquo;s total carries this ripple forward &mdash; scrub back to i&nbsp;=&nbsp;0 to watch it accumulate.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div style="height:50px;flex-shrink:0;display:flex;align-items:center;gap:14px;padding:0 20px;background:#11161d;border-top:1px solid #1f2733;">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="#8a93a3"><path d="M8 5v14l11-7z"/></svg>
+    <div style="display:flex;align-items:center;gap:2px;flex:1;position:relative;height:20px;">
+      <div style="position:absolute;left:0;right:0;top:9px;height:2px;background:#232b37;border-radius:1px;"></div>
+      <div style="position:absolute;left:0;width:56%;top:9px;height:2px;background:#f59e0b;border-radius:1px;"></div>
+      <div style="position:absolute;left:0;right:0;top:2px;display:flex;justify-content:space-between;">
+        <span style="width:6px;height:6px;border-radius:50%;background:#3d4552;"></span>
+        <span style="width:6px;height:6px;border-radius:50%;background:#3d4552;"></span>
+        <span style="width:6px;height:6px;border-radius:50%;background:#3d4552;"></span>
+        <span style="width:6px;height:6px;border-radius:50%;background:#3d4552;"></span>
+        <span style="width:6px;height:6px;border-radius:50%;background:#3d4552;"></span>
+        <span style="width:14px;height:14px;border-radius:50%;background:#f59e0b;border:2px solid #0b0f14;margin-top:-4px;"></span>
+        <span style="width:6px;height:6px;border-radius:50%;background:#3d4552;"></span>
+        <span style="width:6px;height:6px;border-radius:50%;background:#3d4552;"></span>
+        <span style="width:6px;height:6px;border-radius:50%;background:#3d4552;"></span>
+      </div>
+    </div>
+    <div style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#8a93a3;white-space:nowrap;">i = 5 &middot; total = &minus;3</div>
+  </div>
+</div>
+
+      </div></div>
+    </div>
+    <div class="caption">
+      <p><b>Looks like the Memory HUD tab &mdash; isn&rsquo;t built on the same thing:</b> that scrubber needs a recorded TTD trace of a real process; this one needs nothing running at all, ever. <code>unroll-loops=true</code> already walks each concrete iteration internally (verified: 6 distinct &ldquo;Entering loop body&rdquo; notes for a 6-iteration probe) &mdash; surfacing <code>total</code>&rsquo;s value at each pass is new, small consumer code on top of that, not a new analysis technique.</p>
+    </div>
+  </div>
+
+  <div class="foot-note">
+    Static mockups, not a working prototype &mdash; layout and interaction details (hover states, zoom/pan) are illustrative,
+    except the CFG ribbon in the editor view (double-click it &mdash; the expanded diagram's nodes are actually draggable),
+    the A/B/C variant pickers on the VTable tree / Ghost layer tabs, and the ready = false/true toggle on the What-if
+    tracer tab, all of which really do swap content. The loop scrubber's slider is a frozen illustration, not draggable.
+    See <code>bluesky.md</code> for the underlying plan.
+  </div>
+</div>
+
+<div class="cfg-overlay" id="cfgOverlay">
+  <div class="cfg-overlay-panel">
+    <div class="cfg-overlay-head">
+      <div>
+        <div class="cfg-overlay-title">branchyLoop &mdash; control-flow graph</div>
+        <div class="cfg-overlay-hint">drag nodes to rearrange &middot; Esc or &times; to close</div>
+      </div>
+      <button class="cfg-close-btn" id="cfgCloseBtn" aria-label="Close">&times;</button>
+    </div>
+    <svg id="cfgSvg" viewBox="0 0 880 640" width="880" height="640" style="display:block;margin:0 auto;">
+      <defs>
+        <marker id="cfgArrGray" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#475569"/></marker>
+        <marker id="cfgArrBlue" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#3B82F6"/></marker>
+        <marker id="cfgArrRed" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#EF4444"/></marker>
+      </defs>
+      <g id="cfgEdges"></g>
+      <g id="cfgNodes"></g>
+    </svg>
+  </div>
+</div>
+
+<script>
+  document.querySelectorAll('.tab-btn').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var group = btn.closest('.tabs').dataset.group;
+      document.querySelectorAll('.tabs[data-group="' + group + '"] .tab-btn').forEach(function (b) { b.classList.remove('active'); b.setAttribute('aria-selected', 'false'); });
+      document.querySelectorAll('.panel[data-group="' + group + '"]').forEach(function (p) { p.classList.remove('active'); });
+      btn.classList.add('active');
+      btn.setAttribute('aria-selected', 'true');
+      document.getElementById(btn.dataset.target).classList.add('active');
+    });
+  });
+
+  (function () {
+    var overlay = document.getElementById('cfgOverlay');
+    var gutter = document.getElementById('cfgGutter');
+    var svg = document.getElementById('cfgSvg');
+    var edgeLayer = document.getElementById('cfgEdges');
+    var nodeLayer = document.getElementById('cfgNodes');
+    var SVG_NS = 'http://www.w3.org/2000/svg';
+
+    var nodes = {
+      entry:    { x: 440, y: 30,  shape: 'dot',     label: '' },
+      loopcond: { x: 440, y: 130, shape: 'diamond', label: 'for (i < n)' },
+      ifcond:   { x: 440, y: 250, shape: 'diamond', label: 'if (i % 2 == 0)' },
+      trueb:    { x: 230, y: 370, shape: 'rect',    label: 'total += i' },
+      falseb:   { x: 650, y: 370, shape: 'rect',    label: 'total -= i' },
+      incr:     { x: 440, y: 470, shape: 'rect',    label: '++i' },
+      ret:      { x: 440, y: 570, shape: 'rect',    label: 'return total' },
+      exit:     { x: 440, y: 620, shape: 'dot',     label: '' }
+    };
+
+    var edges = [
+      { from: 'entry',    to: 'loopcond', color: '#475569' },
+      { from: 'loopcond', to: 'ifcond',   color: '#3B82F6', label: 'loop body' },
+      { from: 'loopcond', to: 'ret',      color: '#3B82F6', label: 'i ≥ n', bow: 300 },
+      { from: 'ifcond',   to: 'trueb',    color: '#3B82F6', label: 'true' },
+      { from: 'ifcond',   to: 'falseb',   color: '#3B82F6', label: 'false' },
+      { from: 'trueb',    to: 'incr',     color: '#475569' },
+      { from: 'falseb',   to: 'incr',     color: '#475569' },
+      { from: 'incr',     to: 'loopcond', color: '#EF4444', label: 'repeat', bow: -300 },
+      { from: 'ret',      to: 'exit',     color: '#475569' }
+    ];
+
+    function markerFor(color) {
+      if (color === '#3B82F6') return 'url(#cfgArrBlue)';
+      if (color === '#EF4444') return 'url(#cfgArrRed)';
+      return 'url(#cfgArrGray)';
+    }
+
+    function makeShape(id) {
+      var n = nodes[id];
+      var g = document.createElementNS(SVG_NS, 'g');
+      g.setAttribute('class', 'cfg-node');
+      g.dataset.id = id;
+
+      if (n.shape === 'dot') {
+        var c = document.createElementNS(SVG_NS, 'circle');
+        c.setAttribute('r', 8);
+        c.setAttribute('fill', '#0b0f14');
+        c.setAttribute('stroke', '#5b6472');
+        c.setAttribute('stroke-width', 2);
+        g.appendChild(c);
+      } else if (n.shape === 'diamond') {
+        var p = document.createElementNS(SVG_NS, 'polygon');
+        p.setAttribute('points', '-95,0 0,-38 95,0 0,38');
+        p.setAttribute('fill', '#141a22');
+        p.setAttribute('stroke', '#3B82F6');
+        p.setAttribute('stroke-width', 1.6);
+        g.appendChild(p);
+        var t = document.createElementNS(SVG_NS, 'text');
+        t.setAttribute('text-anchor', 'middle');
+        t.setAttribute('dy', 4);
+        t.textContent = n.label;
+        g.appendChild(t);
+      } else {
+        var r = document.createElementNS(SVG_NS, 'rect');
+        r.setAttribute('x', -85); r.setAttribute('y', -22);
+        r.setAttribute('width', 170); r.setAttribute('height', 44);
+        r.setAttribute('rx', 7);
+        r.setAttribute('fill', '#141a22');
+        r.setAttribute('stroke', '#263041');
+        r.setAttribute('stroke-width', 1.6);
+        g.appendChild(r);
+        var t2 = document.createElementNS(SVG_NS, 'text');
+        t2.setAttribute('text-anchor', 'middle');
+        t2.setAttribute('dy', 4);
+        t2.textContent = n.label;
+        g.appendChild(t2);
+      }
+      return g;
+    }
+
+    var nodeEls = {};
+    Object.keys(nodes).forEach(function (id) {
+      var el = makeShape(id);
+      nodeLayer.appendChild(el);
+      nodeEls[id] = el;
+    });
+
+    var edgeEls = [];
+    var edgeLabelEls = [];
+    edges.forEach(function (e) {
+      var p = document.createElementNS(SVG_NS, 'path');
+      p.setAttribute('stroke', e.color);
+      p.setAttribute('stroke-width', e.color === '#475569' ? 1.6 : 2);
+      p.setAttribute('fill', 'none');
+      p.setAttribute('marker-end', markerFor(e.color));
+      edgeLayer.appendChild(p);
+      edgeEls.push(p);
+
+      var lbl = null;
+      if (e.label) {
+        lbl = document.createElementNS(SVG_NS, 'text');
+        lbl.setAttribute('class', 'cfg-edge-label');
+        lbl.setAttribute('text-anchor', 'middle');
+        lbl.setAttribute('fill', e.color === '#EF4444' ? '#fca5a5' : (e.color === '#3B82F6' ? '#93c5fd' : '#8a93a3'));
+        lbl.textContent = e.label;
+        edgeLayer.appendChild(lbl);
+      }
+      edgeLabelEls.push(lbl);
+    });
+
+    function render() {
+      edges.forEach(function (e, i) {
+        var a = nodes[e.from], b = nodes[e.to];
+        var mx = (a.x + b.x) / 2 + (e.bow || 0);
+        var my = (a.y + b.y) / 2;
+        edgeEls[i].setAttribute('d', 'M' + a.x + ',' + a.y + ' Q' + mx + ',' + my + ' ' + b.x + ',' + b.y);
+        if (edgeLabelEls[i]) {
+          var lx = e.bow ? mx : mx;
+          var ly = e.bow ? my : my - 6;
+          edgeLabelEls[i].setAttribute('x', lx);
+          edgeLabelEls[i].setAttribute('y', ly);
+        }
+      });
+      Object.keys(nodes).forEach(function (id) {
+        nodeEls[id].setAttribute('transform', 'translate(' + nodes[id].x + ',' + nodes[id].y + ')');
+      });
+    }
+    render();
+
+    function svgPoint(ev) {
+      var rect = svg.getBoundingClientRect();
+      var vb = svg.viewBox.baseVal;
+      return {
+        x: (ev.clientX - rect.left) / rect.width * vb.width + vb.x,
+        y: (ev.clientY - rect.top) / rect.height * vb.height + vb.y
+      };
+    }
+
+    Object.keys(nodes).forEach(function (id) {
+      var g = nodeEls[id];
+      var dragging = false, offX = 0, offY = 0;
+      g.addEventListener('pointerdown', function (ev) {
+        dragging = true;
+        g.setPointerCapture(ev.pointerId);
+        var pt = svgPoint(ev);
+        offX = pt.x - nodes[id].x;
+        offY = pt.y - nodes[id].y;
+      });
+      g.addEventListener('pointermove', function (ev) {
+        if (!dragging) return;
+        var pt = svgPoint(ev);
+        nodes[id].x = pt.x - offX;
+        nodes[id].y = pt.y - offY;
+        render();
+      });
+      g.addEventListener('pointerup', function () { dragging = false; });
+    });
+
+    function openOverlay() { overlay.classList.add('open'); }
+    function closeOverlay() { overlay.classList.remove('open'); }
+    gutter.addEventListener('dblclick', openOverlay);
+    document.getElementById('cfgCloseBtn').addEventListener('click', closeOverlay);
+    overlay.addEventListener('click', function (ev) { if (ev.target === overlay) closeOverlay(); });
+    document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') closeOverlay(); });
+  })();
+</script>
+
+<script>
+  document.querySelectorAll('.variant-btn').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var group = btn.dataset.variantGroup;
+      var variant = btn.dataset.variant;
+      document.querySelectorAll('.variant-btn[data-variant-group="' + group + '"]').forEach(function (b) { b.classList.remove('active'); });
+      btn.classList.add('active');
+      document.querySelectorAll('.variant-section[data-variant-group="' + group + '"]').forEach(function (s) {
+        s.classList.toggle('active', s.dataset.variant === variant);
+      });
+    });
+  });
+</script>

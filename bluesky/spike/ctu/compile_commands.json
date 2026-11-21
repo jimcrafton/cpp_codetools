@@ -1,0 +1,12 @@
+[
+  {
+    "directory": "D:/code/cpp_codetools/bluesky/spike/ctu",
+    "command": "clang++.exe -std=c++17 -c allocator.cpp -o allocator.o",
+    "file": "D:/code/cpp_codetools/bluesky/spike/ctu/allocator.cpp"
+  },
+  {
+    "directory": "D:/code/cpp_codetools/bluesky/spike/ctu",
+    "command": "clang++.exe -std=c++17 -c consumer.cpp -o consumer.o",
+    "file": "D:/code/cpp_codetools/bluesky/spike/ctu/consumer.cpp"
+  }
+]

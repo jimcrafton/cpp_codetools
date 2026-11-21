@@ -24,6 +24,8 @@
 #include "newui/utils.h"
 
 #include "../CppEditor.h"
+#include "../DebugController.h"
+#include "../DebugDialogs.h"
 #include "../DesignerEditor.h"
 #include "../DocumentTabs.h"
 #include "../NativeEditor.h"
@@ -35,6 +37,7 @@
 #endif
 #include "../TextEncoding.h"
 
+#include <algorithm>
 #include <commdlg.h>
 #include <cstdio>
 #include <memory>
@@ -59,6 +62,7 @@ namespace
     // Starting width of the project explorer's pane; the divider is a real, user-draggable newui::Splitter.
     constexpr float kExplorerPaneWidth = 340.0f;
     constexpr float kDividerThickness = 4.0f;
+    constexpr float kDebugPanelHeight = 220.0f;
 
     // Returns an empty string if the user cancels.
     std::wstring showFileDialog(HWND hwndOwner, bool forSave)
@@ -113,6 +117,20 @@ namespace
         std::wstring wide(static_cast<std::size_t>(len), L'\0');
         MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), static_cast<int>(utf8.size()), wide.data(), len);
         return wide;
+    }
+
+    // Which 1-based line the caret of a C++ editor is on; 0 if it is not one.
+    std::uint32_t caretLineOf(NativeEditor* editor)
+    {
+        auto* cpp = dynamic_cast<CppEditor*>(editor);
+        if (cpp == nullptr || cpp->textControl() == nullptr)
+        {
+            return 0;
+        }
+        const newui::text::TextPosition position = cpp->textControl()->caret().position();
+        const std::wstring& text = cpp->textControl()->text();
+        const std::size_t offset = position.isValid() ? std::min(position.offset(), text.size()) : 0;
+        return static_cast<std::uint32_t>(std::count(text.begin(), text.begin() + static_cast<std::ptrdiff_t>(offset), L'\n')) + 1;
     }
 }
 
@@ -193,6 +211,114 @@ int main(int argc, char** argv)
                                              newui::MessageBoxButtons::YesNo, newui::MessageBoxIcon::Warning) == newui::DialogResult::Yes;
     });
     tabs->style().setBackgroundColor(newui::UIColorManager::colorFor(newui::UIColorRole::WindowBackground));
+
+    // Debug panel under the editors: state, call stack and locals as plain text, fed by the DebugController.
+    auto* debugHost = new newui::SubView();
+    debugHost->setName("testharnessDebugHost");
+    debugHost->setVisible(false);
+    debugHost->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(0.0f));
+    debugHost->setBounds(newui::Rect(0, 0, 100, kDebugPanelHeight));
+    auto debugLayout = std::make_unique<newui::FlexLayout>(newui::Orientation::Vertical);
+    debugLayout->setSpacing(0.0f);
+    debugLayout->setPadding(0.0f);
+    debugHost->setLayout(std::move(debugLayout));
+    auto* debugScroll = new newui::ScrollView();
+    debugScroll->setName("testharnessDebugScroll");
+    debugScroll->vBar()->useFluentStyle(true);
+    debugScroll->hBar()->useFluentStyle(true);
+    debugScroll->setVisible(true);
+    debugScroll->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
+    debugHost->addChild(debugScroll);
+    auto* debugText = new newui::TextControl();
+    debugText->setName("testharnessDebugText");
+    debugText->setVisible(true);
+    debugText->inputTraits().setReadOnly(true);
+    debugText->style().setBackgroundColor(newui::UIColorManager::colorFor(newui::UIColorRole::ControlBackground));
+    debugScroll->addChild(debugText);
+
+    DebugController debug;
+    auto showDebugText = [debugText](const std::string& text) {
+        debugText->inputTraits().setReadOnly(false);
+        debugText->setText(toWide(text));
+        debugText->inputTraits().setReadOnly(true);
+    };
+
+    // The gutter's mark column: every open tab shows its file's breakpoints and, when paused, the current-line arrow.
+    // Clicking the column toggles a breakpoint. Marks are re-sent on a change, and when the set of tabs changes.
+    struct MarkState
+    {
+        dbg::SourceLocation current;
+        std::size_t tabCount = static_cast<std::size_t>(-1);
+        std::function<void()> refresh;
+    };
+    auto marks = std::make_shared<MarkState>();
+    marks->refresh = [&tabs, &debug, marks]() {
+        for (std::size_t i = 0; i < tabs->count(); ++i)
+        {
+            NativeEditor* editor = tabs->editorAt(i);
+            if (editor == nullptr)
+            {
+                continue;
+            }
+            const std::filesystem::path path = tabs->pathAt(i);   // CppEditor has no currentPath()
+            if (path.empty() || path.extension() == L".newui")
+            {
+                continue;   // only C++ sources have the column
+            }
+            editor->setMarginClickedHandler([&debug, marks, path](std::size_t line) {
+                debug.toggleBreakpoint(path, static_cast<std::uint32_t>(line));
+                marks->refresh();
+            });
+            std::string spec;
+            for (std::uint32_t line : debug.breakpointLines(path))
+            {
+                spec += (spec.empty() ? "b:" : ",") + std::to_string(line);
+            }
+            std::error_code ec;
+            if (marks->current.line > 0 && std::filesystem::equivalent(marks->current.file, path, ec) && !ec)
+            {
+                spec += (spec.empty() ? "" : ";") + std::string("c:") + std::to_string(marks->current.line);
+            }
+            const std::wstring wideSpec = toWide(spec);
+            EditorCommandArgs args{};
+            args.text1 = wideSpec.c_str();
+            args.text1Length = wideSpec.size();
+            editor->execCommand(EditorCommand::SetGutterMarks, 0, &args);
+        }
+        marks->tabCount = tabs->count();
+    };
+
+    // A pause shows the line it stopped on: that file in a tab, the line tinted.
+    debug.setChangedHandler([&tabs, debugHost, showDebugText, marks](const DebugController::Report& report) {
+        debugHost->setVisible(report.state != dbg::SessionState::Idle);
+        showDebugText(report.text);
+        marks->current = report.current;
+        if (report.current.line > 0 && !report.current.file.empty())
+        {
+            NativeEditor* editor = tabs->openAt(report.current.file.wstring(), DocumentType::CppSource, report.current.line, 1);
+            if (editor != nullptr)
+            {
+                const std::wstring span = std::to_wstring(report.current.line) + L":" + std::to_wstring(report.current.line);
+                EditorCommandArgs args{};
+                args.text1 = span.c_str();
+                args.text1Length = span.size();
+                editor->execCommand(EditorCommand::HighlightLines, 0, &args);
+            }
+        }
+        marks->refresh();
+    });
+    // postDelayed needs the loop running, so the timer is posted from an idle task.
+    app.runLoop().postIdle([&debug, &tabs, marks]() {
+        newui::RunLoop::current().postDelayed(std::chrono::milliseconds(50), [&debug, &tabs, marks]() {
+            debug.poll();
+            if (tabs->count() != marks->tabCount)
+            {
+                marks->refresh();   // a tab was opened or closed
+            }
+            return false;   // repeats
+        });
+        return true;
+    });
 
     auto* mainRow = new newui::Splitter(newui::Orientation::Horizontal);
     mainRow->setName("testharnessMainRow");
@@ -320,12 +446,128 @@ int main(int argc, char** argv)
         });
     menuItems.push_back(std::move(fileMenu));
 
+    auto debugMenu = std::make_unique<newui::MenuItem>("Debug");
+    // Remembered between uses (in memory for now).
+    auto launchChoice = std::make_shared<DebugLaunchChoice>();
+    auto attachSymbols = std::make_shared<std::string>();
+    auto startLaunch = [&debug, launchChoice]() {
+        dbg::LaunchOptions options;
+        options.exe = launchChoice->exe;
+        options.args = launchChoice->args;
+        options.cwd = launchChoice->cwd;
+        options.symbolPath = launchChoice->symbolPath;
+        const dbg::Result result = debug.start(options);
+        if (!result.ok)
+        {
+            printf("testharness: debug start failed: %s\n", result.error.c_str());
+        }
+    };
+    debugMenu->addChild(std::make_unique<newui::MenuItem>("Start Debugging..."))->onClick.add(
+        [&frame, launchChoice, startLaunch](newui::MenuItem&) {
+            DebugLaunchDialog dialog;
+            dialog.setContext(*launchChoice);
+            dialog.setBrowseHandler([&frame]() { return std::filesystem::path(showFileDialog(frame.frameHandle(), false)); });
+            if (dialog.showModal(&frame) == newui::DialogResult::Ok && dialog.choice())
+            {
+                *launchChoice = *dialog.choice();
+                startLaunch();
+            }
+            return newui::SyncReturn::Handled;
+        });
+    debugMenu->addChild(std::make_unique<newui::MenuItem>("Attach to Process..."))->onClick.add(
+        [&frame, &debug, attachSymbols](newui::MenuItem&) {
+            DebugAttachDialog dialog;
+            dialog.setContext(*attachSymbols);
+            if (dialog.showModal(&frame) == newui::DialogResult::Ok && dialog.choice())
+            {
+                *attachSymbols = dialog.choice()->symbolPath;
+                const dbg::Result result = debug.attach(dialog.choice()->pid, *attachSymbols);
+                if (!result.ok)
+                {
+                    printf("testharness: debug attach failed: %s\n", result.error.c_str());
+                }
+            }
+            return newui::SyncReturn::Handled;
+        });
+    debugMenu->addChild(std::make_unique<newui::MenuItem>("Open Crash Dump..."))->onClick.add(
+        [&frame, &debug, attachSymbols](newui::MenuItem&) {
+            const std::wstring dump = showFileDialog(frame.frameHandle(), false);
+            if (!dump.empty())
+            {
+                const dbg::Result result = debug.openDump(dump, *attachSymbols);
+                if (!result.ok)
+                {
+                    printf("testharness: open dump failed: %s\n", result.error.c_str());
+                }
+            }
+            return newui::SyncReturn::Handled;
+        });
+    // Hotkey actions are non-owning in MenuItem, so they live here (the run loop outlives main's scope use).
+    auto hotkeyActions = std::make_shared<std::vector<std::unique_ptr<newui::Action>>>();
+    auto addRun = [&debugMenu, hotkeyActions](const char* label, std::function<void()> action,
+                                              newui::VirtualKeyCode key = newui::vkUndefined,
+                                              std::uint32_t mask = newui::kmUndefined,
+                                              const char* keyText = "") {
+        auto* item = debugMenu->addChild(std::make_unique<newui::MenuItem>(label));
+        item->onClick.add([action](newui::MenuItem&) {
+            action();
+            return newui::SyncReturn::Handled;
+        });
+        if (key != newui::vkUndefined)
+        {
+            auto act = std::make_unique<newui::Action>(label);
+            act->setHotkey(key, mask);
+            act->onActionPerformed.add([action](newui::Action&) {
+                action();
+                return newui::SyncReturn::Handled;
+            });
+            item->setShortcutText(keyText);
+            item->setAction(act.get());
+            hotkeyActions->push_back(std::move(act));
+        }
+    };
+    // Not debugging: F5 starts the last launch (the dialog's, or --debug-exe); otherwise it continues.
+    addRun("Continue", [&debug, launchChoice, startLaunch]() {
+        const dbg::SessionState state = debug.state();
+        if ((state == dbg::SessionState::Idle || state == dbg::SessionState::Exited) && !launchChoice->exe.empty())
+        {
+            startLaunch();
+        }
+        else
+        {
+            debug.resume();
+        }
+    }, newui::vkF5, newui::kmUndefined, "F5");
+    addRun("Step Over", [&debug]() { debug.stepOver(); }, newui::vkF10, newui::kmUndefined, "F10");
+    addRun("Step Into", [&debug]() { debug.stepInto(); }, newui::vkF11, newui::kmUndefined, "F11");
+    addRun("Step Out", [&debug]() { debug.stepOut(); }, newui::vkF11, newui::kmShift, "Shift+F11");
+    addRun("Break", [&debug]() { debug.pause(); });
+    addRun("Detach", [&debug]() { debug.detach(); });
+    addRun("Stop Debugging", [&debug]() { debug.stop(); }, newui::vkF5, newui::kmShift, "Shift+F5");
+    // Also toggled by clicking the gutter's mark column; the panel lists them too.
+    addRun("Toggle Breakpoint (caret line)", [&tabs, &debug, showDebugText, marks]() {
+        const std::uint32_t line = caretLineOf(tabs->activeEditor());
+        if (line > 0)
+        {
+            debug.toggleBreakpoint(std::filesystem::path(tabs->activePath()), line);
+            std::string text = "Breakpoints\n";
+            for (const dbg::BreakpointInfo& bp : debug.session().snapshot().breakpoints)
+            {
+                text += "   " + bp.requested.file.filename().string() + ":" + std::to_string(bp.requested.line) + "\n";
+            }
+            showDebugText(text);
+            marks->refresh();
+        }
+    }, newui::vkF9, newui::kmUndefined, "F9");
+    menuItems.push_back(std::move(debugMenu));
+
     auto* menuBar = new newui::MenuBar();
     menuBar->setName("testharnessMenuBar");
     menuBar->setMenuItems(std::move(menuItems));
     menuBar->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(0.0f));
     root.addChild(menuBar);
     root.addChild(mainRow);
+    root.addChild(debugHost);
 
     // A watchdog on the UI thread: it ticks every 50 ms, and a tick that comes much later means something held the
     // thread (whatever it was) for about that long. Says so in the log.
@@ -342,7 +584,7 @@ int main(int argc, char** argv)
         return true;
     });
 
-    // Arguments: [folder] [--automation <pipe>]
+    // Arguments: [folder] [--automation <pipe>] [--debug-exe <exe>]  (the exe F5 launches when not debugging)
     std::string folder;
     std::string automationPipe;
     for (int i = 1; i < argc; ++i)
@@ -351,6 +593,10 @@ int main(int argc, char** argv)
         if (arg == "--automation" && i + 1 < argc)
         {
             automationPipe = argv[++i];
+        }
+        else if (arg == "--debug-exe" && i + 1 < argc)
+        {
+            launchChoice->exe = argv[++i];
         }
         else if (folder.empty())
         {

@@ -1,0 +1,11 @@
+{
+  "artboards": [
+    { "file": "Main.dc.html", "x": 0, "y": 0, "w": 1440, "h": 900, "title": "Editor: struct + CFG overlay" },
+    { "file": "CodeBubbles.dc.html", "x": 1560, "y": 0, "w": 1440, "h": 900, "title": "Spatial architecture canvas" }
+  ],
+  "annotations": [
+    { "id": "note-main", "x": 0, "y": -70, "w": 420, "text": "Text editor view: CFG ribbons in the gutter, struct-layout hover panel" },
+    { "id": "note-bubbles", "x": 1560, "y": -70, "w": 420, "text": "Code-bubbles view: functions/classes as spatial cards, uses/inherits edges" }
+  ],
+  "launch": { "view": "canvas" }
+}

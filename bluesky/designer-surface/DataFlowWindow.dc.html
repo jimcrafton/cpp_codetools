@@ -1,0 +1,196 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    :root{
+      --bg-app: oklch(98.4% 0.002 90);
+      --bg-panel: oklch(97.2% 0.003 90);
+      --bg-panel-alt: oklch(95.3% 0.004 90);
+      --bg-canvas-well: oklch(94% 0.004 90);
+      --border: oklch(85% 0.006 90);
+      --border-strong: oklch(76% 0.008 90);
+      --text: oklch(24% 0.006 90);
+      --text-dim: oklch(48% 0.008 90);
+      --text-faint: oklch(62% 0.008 90);
+      --accent: oklch(55% 0.16 255);
+      --accent-bg: oklch(94% 0.03 255);
+      --accent-line: oklch(60% 0.15 255);
+      --model: oklch(50% 0.11 190);
+      --model-bg: oklch(93% 0.03 190);
+      --controller: oklch(58% 0.14 60);
+      --controller-bg: oklch(93% 0.03 60);
+      font-family: "Segoe UI", "Segoe UI Variable", system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--text); background: var(--bg-app); }
+    a { color: var(--accent); } a:hover { color: var(--accent-line); }
+    .app { display: flex; flex-direction: column; width: 1500px; height: 900px; background: var(--bg-app); overflow: hidden; }
+
+    .toolbar { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; background: var(--bg-panel); border-bottom: 1px solid var(--border); flex-shrink: 0; }
+    .app-title { font-size: 12.5px; font-weight: 600; color: var(--text-dim); display: flex; align-items: center; gap: 7px; margin-right: 4px; }
+    .app-title svg { color: var(--accent); }
+    .jumpfield { width: 220px; height: 26px; border: 1px solid var(--border-strong); border-radius: 5px; background: white; display: flex; align-items: center; gap: 6px; padding: 0 8px; font-size: 12px; color: var(--text-faint); }
+    .tb-btn2 { display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border-radius: 5px; border: 1px solid var(--border-strong); font-size: 12px; color: var(--text-dim); }
+    .tb-spacer { flex: 1; }
+    .tb-count { font-size: 12px; color: var(--text-faint); }
+
+    .workarea { display: flex; flex: 1; min-height: 0; }
+    .panel-head { height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 10px; font-size: 11px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--text-faint); background: var(--bg-panel-alt); border-bottom: 1px solid var(--border); flex-shrink: 0; }
+
+    /* ---- node palette - the real M/C/V, not an invented event system ---- */
+    .leftpane { width: 190px; flex-shrink: 0; background: var(--bg-panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; }
+    .palette-item { display: flex; align-items: center; gap: 8px; padding: 8px 10px; font-size: 12px; color: var(--text-dim); cursor: grab; border-bottom: 1px solid oklch(93% 0.004 90); }
+    .palette-item .swatch { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
+    .palette-item.model .swatch { background: var(--model); }
+    .palette-item.controller .swatch { background: var(--controller); }
+    .palette-item.view .swatch { background: var(--accent-line); }
+    .palette-note { padding: 10px 12px; font-size: 10.5px; color: var(--text-faint); line-height: 1.5; border-top: 1px dashed var(--border-strong); margin-top: auto; }
+
+    /* ---- node graph canvas ---- */
+    .graph-wrap { flex: 1; min-width: 0; position: relative; overflow: hidden; background:
+        linear-gradient(var(--bg-canvas-well) 1px, transparent 1px) 0 0/24px 24px,
+        linear-gradient(90deg, var(--bg-canvas-well) 1px, transparent 1px) 0 0/24px 24px,
+        oklch(96.5% 0.003 90);
+    }
+    .edges { position: absolute; top: 0; left: 0; pointer-events: none; }
+
+    .flow-node { position: absolute; width: 190px; border-radius: 8px; background: white; border: 1px solid var(--border-strong); box-shadow: 0 2px 6px -2px oklch(0% 0 0 / 0.14); overflow: hidden; }
+    .flow-node.selected { box-shadow: 0 0 0 3px var(--model-bg), 0 2px 8px -2px oklch(0% 0 0 / 0.3); }
+    .flow-head { height: 24px; display: flex; align-items: center; gap: 6px; padding: 0 8px; font-size: 11px; font-weight: 600; color: white; }
+    .flow-head .fh-type { margin-left: auto; font-weight: 400; font-size: 9px; opacity: 0.85; }
+    .flow-node.model .flow-head { background: var(--model); }
+    .flow-node.controller .flow-head { background: var(--controller); }
+    .flow-node.view .flow-head { background: var(--accent-line); }
+    .flow-value { padding: 4px 8px 2px; font-size: 10.5px; color: var(--text-dim); font-family: "Cascadia Code", Consolas, monospace; }
+    .pin-row { display: flex; align-items: center; gap: 6px; padding: 5px 8px; font-size: 10px; color: var(--text-dim); font-family: "Cascadia Code", Consolas, monospace; }
+    .pin-row.out { justify-content: flex-end; text-align: right; }
+    .pin { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--border-strong); background: white; flex-shrink: 0; }
+    .pin.connected { background: var(--accent); border-color: var(--accent-line); }
+    .flow-jump { padding: 4px 8px 6px; font-size: 9.5px; color: var(--accent); border-top: 1px solid oklch(93% 0.004 90); cursor: pointer; }
+    .flow-jump.view-link { color: var(--model); }
+
+    /* ---- inspector ---- */
+    .rightpane { width: 320px; flex-shrink: 0; background: var(--bg-panel); border-left: 1px solid var(--border); display: flex; flex-direction: column; }
+    .prop-row { display: flex; align-items: flex-start; gap: 8px; padding: 6px 14px; font-size: 11.5px; border-bottom: 1px solid oklch(93% 0.004 90); }
+    .prop-row .k { color: var(--text-faint); width: 62px; flex-shrink: 0; padding-top: 1px; }
+    .prop-row .v { color: var(--text); font-family: "Cascadia Code", Consolas, monospace; font-size: 11px; line-height: 1.5; }
+    .prop-row .v.yes { color: var(--model); font-family: "Segoe UI", sans-serif; font-weight: 600; }
+    .insp-note { margin: 10px 14px; padding: 10px 11px; background: var(--model-bg); border-radius: 6px; font-size: 10.5px; color: var(--text); line-height: 1.55; }
+    .insp-note b { color: var(--model); }
+    .insp-note code { font-family: "Cascadia Code", Consolas, monospace; font-size: 10px; }
+    .insp-note.idea { background: var(--accent-bg); border: 1px dashed var(--accent-line); }
+    .insp-note.idea b { color: var(--accent); }
+    .insp-list { padding: 6px 14px 12px; }
+    .insp-list-row { display: flex; align-items: flex-start; gap: 6px; padding: 3px 0; font-size: 10.5px; color: var(--text-dim); line-height: 1.5; }
+    .insp-list-row b { color: var(--text); font-weight: 600; }
+
+    .statusbar { height: 24px; flex-shrink: 0; background: var(--accent); color: white; display: flex; align-items: center; gap: 16px; padding: 0 12px; font-size: 11px; }
+  </style>
+</helmet>
+
+<div class="app">
+  <div class="toolbar">
+    <div class="app-title">
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="4" width="4" height="4" rx="1"/><rect x="10.5" y="1.5" width="4" height="4" rx="1"/><rect x="10.5" y="10.5" width="4" height="4" rx="1"/><path d="M5.5 6L10.5 3.5M5.5 6L10.5 12.5"/></svg>
+      codetools++ · Data Flow
+    </div>
+    <div class="jumpfield"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>Jump to node…</div>
+    <div class="tb-btn2"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 3v10M3 8h10"/></svg>Add Node…</div>
+    <div class="tb-spacer"></div>
+    <div class="tb-count">5 nodes · 4 wires — all real, none saved yet</div>
+  </div>
+
+  <div class="workarea">
+    <div class="leftpane">
+      <div class="panel-head">Node Types</div>
+      <div class="palette-item model"><span class="swatch"></span>Model</div>
+      <div class="palette-item controller"><span class="swatch"></span>Controller</div>
+      <div class="palette-item view"><span class="swatch"></span>View</div>
+      <div class="palette-note">The real M/C/V from models.h/controllers.h — <code style="font-family:'Cascadia Code',Consolas,monospace;">Model</code>'s <code style="font-family:'Cascadia Code',Consolas,monospace;">onChanged</code>/<code style="font-family:'Cascadia Code',Consolas,monospace;">onKeyValueChanged</code> already take <code style="font-family:'Cascadia Code',Consolas,monospace;">std::any</code>, so non-POD data (strings, vectors, whole objects) was never the problem — this graph doesn't need a new binding layer, just a visual way to wire what already exists.</div>
+    </div>
+
+    <div class="graph-wrap">
+      <svg class="edges" width="1100" height="400">
+        <defs>
+          <marker id="df-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+            <path d="M0,0 L8,4 L0,8 z" fill="oklch(58% 0.01 90)"/>
+          </marker>
+        </defs>
+        <!-- cppSourceDoc.onChanged -> textControl_ : addView() -->
+        <path d="M230,119 C270,119 290,99 320,99" fill="none" stroke="var(--model)" stroke-width="2" marker-end="url(#df-arrow)"/>
+        <!-- cppSourceDoc.onModifiedChanged -> tabLabel (dirty dot) -->
+        <path d="M230,145 C270,145 290,242 320,242" fill="none" stroke="var(--model)" stroke-width="2" marker-end="url(#df-arrow)"/>
+        <!-- cppSourceDoc (the whole Model) -> DocumentController.setModel(Document*) -->
+        <path d="M230,178 C320,178 340,309 560,309" fill="none" stroke="var(--model)" stroke-width="2" marker-end="url(#df-arrow)"/>
+        <!-- DocumentController.onActiveDocumentChanged -> statusBar -->
+        <path d="M750,335 C780,335 800,242 840,242" fill="none" stroke="oklch(58% 0.01 90)" stroke-width="1.6" marker-end="url(#df-arrow)"/>
+      </svg>
+
+      <div class="flow-node model selected" style="left: 40px; top: 62px;">
+        <div class="flow-head">cppSourceDoc<span class="fh-type">Document</span></div>
+        <div class="flow-value">main.cpp · modified</div>
+        <div class="pin-row out">onChanged<span class="pin connected"></span></div>
+        <div class="pin-row out">onModifiedChanged<span class="pin connected"></span></div>
+        <div class="flow-jump" title="CppEditor.cpp:80">↳ jump to code</div>
+      </div>
+
+      <div class="flow-node view" style="left: 320px; top: 62px;">
+        <div class="flow-head">textControl_<span class="fh-type">TextControl</span></div>
+        <div class="pin-row"><span class="pin connected"></span>addView() → updateAllViews()</div>
+        <div class="flow-jump" title="CppEditor.cpp:80">↳ jump to code</div>
+        <div class="flow-jump view-link" title="Opens View Designer, Data Flow mode, this control selected">↳ select in View Designer</div>
+      </div>
+
+      <div class="flow-node view" style="left: 320px; top: 205px;">
+        <div class="flow-head">tabLabel<span class="fh-type">Label</span></div>
+        <div class="pin-row"><span class="pin connected"></span>"● main.cpp"</div>
+        <div class="flow-jump" title="TabStrip.cpp:44">↳ jump to code</div>
+      </div>
+
+      <div class="flow-node controller" style="left: 560px; top: 272px;">
+        <div class="flow-head">DocumentController<span class="fh-type">Controller</span></div>
+        <div class="pin-row"><span class="pin connected"></span>setModel(Document*)</div>
+        <div class="pin-row out">onActiveDocumentChanged<span class="pin connected"></span></div>
+        <div class="flow-jump" title="CodeToolsPackage.cpp:112">↳ jump to code</div>
+      </div>
+
+      <div class="flow-node view" style="left: 840px; top: 205px;">
+        <div class="flow-head">statusBar<span class="fh-type">Label</span></div>
+        <div class="pin-row"><span class="pin connected"></span>"main.cpp — active"</div>
+        <div class="flow-jump" title="StatusBar.cpp:29">↳ jump to code</div>
+      </div>
+    </div>
+
+    <div class="rightpane">
+      <div class="panel-head">Selected — cppSourceDoc</div>
+      <div class="prop-row"><div class="k">Class</div><div class="v">Document : Model</div></div>
+      <div class="prop-row"><div class="k">Fires</div><div class="v">onChanged, onCleared,<br>onKeyValueChanged,<br>onModifiedChanged</div></div>
+      <div class="prop-row"><div class="k">Value type</div><div class="v yes">std::any — any type</div></div>
+      <div class="prop-row"><div class="k">Views</div><div class="v">2 registered (addView())</div></div>
+
+      <div class="insp-note"><b>Nothing new needed at the framework level.</b> Every wire drawn here is a real, already-working call — <code>model.addView(&amp;textControl_)</code>, <code>controller.setModel(&amp;doc)</code>, <code>delegate.add(descriptor, instance, &amp;Class::method)</code>. Model was built exactly for this (models.h's own header comment: "arbitrary application data... whose content is driven by real data rather than just its own visual state") — no POD restriction, no new binding class to invent.</div>
+
+      <div class="panel-head">What's actually missing</div>
+      <div class="insp-list">
+        <div class="insp-list-row"><b>1.</b> A visual tool to <em>draw</em> these wires — today they're hand-written in a Frame's setup code. Every node here already jumps to that code (and, for textControl_, straight back into View Designer's own Data Flow mode on the real control) — navigation both ways works; authoring a new wire from scratch doesn't yet.</div>
+        <div class="insp-list-row"><b>2.</b> Nowhere to save a newly-drawn wire. Bundle::writeFrame() saves the View tree + delegates + animations as data — but Model/Controller objects are ordinary C++ objects an app constructs in code, not resources. "Editing" this graph most likely means <b>generating C++</b> (the addView()/setModel()/delegate.add() calls) into a real .cpp file, not writing a .newui — a different shape of "save" than every other window here.</div>
+      </div>
+
+      <div class="insp-note idea"><b>Open idea, not built:</b> a code-generating "wire it up" step is a genuinely new tool, even though every primitive it would emit calls into already exists and works today.</div>
+    </div>
+  </div>
+
+  <div class="statusbar">
+    <span>cppSourceDoc selected</span><span style="opacity:.5;">|</span><span>2 views registered</span><span style="opacity:.5;">|</span><span>wiring lives in code, not a resource file</span>
+  </div>
+</div>
+
+</x-dc>
+</body>
+</html>

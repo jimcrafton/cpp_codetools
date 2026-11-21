@@ -1,0 +1,58 @@
+// Debuggee for cppdebug_tests. Tests find lines by the MARK_ comments, so edit freely.
+// Modes (argv[1]): none = compute() and exit 0; spin; loop; crash; throw; dll.
+#include <windows.h>
+
+#include <string>
+#include <vector>
+
+struct Player {
+    int hp;
+    std::string name;
+};
+
+int compute(int a, int b) {
+    int sum = a + b; // MARK_SUM
+    int doubled = sum * 2; // MARK_AFTER
+    Player p{42, "hero"};
+    std::vector<int> v{1, 2, 3};
+    std::string s = "hello";
+    return doubled + (int)(p.name.size() + v.size() + s.size()) - 12; // MARK_LOCALS
+}
+
+int main(int argc, char** argv) {
+    std::string mode = argc > 1 ? argv[1] : "";
+    if (mode == "spin") {
+        for (;;) {
+            ::Sleep(10); // MARK_SPIN
+        }
+    }
+    if (mode == "loop") {
+        int total = 0;
+        for (int i = 0; i < 10; ++i) {
+            total += i; // MARK_LOOP
+        }
+        return total == 45 ? 0 : 1;
+    }
+    if (mode == "crash") {
+        volatile int* p = nullptr;
+        *p = 1; // MARK_CRASH
+    }
+    if (mode == "throw") {
+        try {
+            throw 7; // MARK_THROW
+        } catch (int) {
+        }
+        return 0;
+    }
+    if (mode == "dll") {
+        char path[MAX_PATH] = {};
+        ::GetModuleFileNameA(nullptr, path, MAX_PATH);
+        std::string dir(path);
+        dir.erase(dir.find_last_of('\\') + 1);
+        HMODULE lib = ::LoadLibraryA((dir + "cppdebug_fixture_dll.dll").c_str());
+        auto work = lib ? (int (*)(int))::GetProcAddress(lib, "dll_work") : nullptr;
+        return work && work(3) == 6 ? 0 : 1;
+    }
+    int r = compute(3, 4); // MARK_CALL
+    return r == 14 ? 0 : 1; // MARK_END
+}

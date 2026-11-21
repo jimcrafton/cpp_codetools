@@ -107,6 +107,7 @@ namespace CodeToolsVsix
             case EditorCommand::GotoLine: return L"GotoLine";
             case EditorCommand::HighlightLines: return L"HighlightLines";
             case EditorCommand::HighlightSpan: return L"HighlightSpan";
+            case EditorCommand::SetGutterMarks: return L"SetGutterMarks";
             default: return L"Unknown";
             }
         }
@@ -345,6 +346,13 @@ namespace CodeToolsVsix
         
         scrollView_ = scrollView;
         textControl_ = textControl;
+        textControl->foldingController()->onMarginClicked.add([this](newui::TextFoldingController&, std::size_t line) {
+            if (marginClicked_)
+            {
+                marginClicked_(line + 1);
+            }
+            return newui::SyncReturn::Handled;
+        });
         outlineScroll_ = outlineScroll;
         outlineControl_ = outlineControl;
 
@@ -871,6 +879,57 @@ namespace CodeToolsVsix
         return true;
     }
 
+    bool CppEditor::setGutterMarks(const EditorCommandArgs* args)
+    {
+        if (textControl_ == nullptr)
+        {
+            return false;
+        }
+        std::vector<newui::GutterMark> marks;
+        const std::wstring spec = args != nullptr && args->text1 != nullptr ? std::wstring(args->text1, args->text1Length) : std::wstring();
+        // "b:12,20;d:5;c:30" - groups split on ';', a kind letter, then comma-separated 1-based lines.
+        std::size_t pos = 0;
+        while (pos < spec.size())
+        {
+            std::size_t end = spec.find(L';', pos);
+            if (end == std::wstring::npos)
+            {
+                end = spec.size();
+            }
+            if (end > pos + 1 && spec[pos + 1] == L':')
+            {
+                newui::GutterMarkKind kind = newui::GutterMarkKind::Breakpoint;
+                bool known = true;
+                switch (spec[pos])
+                {
+                case L'b': kind = newui::GutterMarkKind::Breakpoint; break;
+                case L'd': kind = newui::GutterMarkKind::BreakpointDisabled; break;
+                case L'c': kind = newui::GutterMarkKind::CurrentLine; break;
+                default: known = false; break;
+                }
+                for (std::size_t i = pos + 2; known && i < end;)
+                {
+                    wchar_t* next = nullptr;
+                    const long line = std::wcstol(spec.c_str() + i, &next, 10);
+                    const std::size_t consumed = static_cast<std::size_t>(next - spec.c_str());
+                    if (consumed <= i)
+                    {
+                        break;
+                    }
+                    if (line >= 1)
+                    {
+                        marks.push_back({ static_cast<std::size_t>(line - 1), kind });
+                    }
+                    i = consumed < end && spec[consumed] == L',' ? consumed + 1 : end;
+                }
+            }
+            pos = end + 1;
+        }
+        textControl_->setMarkColumnVisible(true);
+        textControl_->setGutterMarks(std::move(marks));
+        return true;
+    }
+
     bool CppEditor::highlightLines(const EditorCommandArgs* args)
     {
         if (highlight_ == nullptr || textControl_ == nullptr || args == nullptr || args->text1 == nullptr)
@@ -938,6 +997,7 @@ namespace CodeToolsVsix
             case EditorCommand::Paste: return textControl_->paste();
             case EditorCommand::HighlightLines: return highlightLines(args);
             case EditorCommand::HighlightSpan: return highlightSpan(args);
+            case EditorCommand::SetGutterMarks: return setGutterMarks(args);
             default: break;
             }
         }

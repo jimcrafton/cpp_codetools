@@ -1,0 +1,165 @@
+<title>Debugger Mockup</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Layout: IDE shell. Toolbar on top; source editor left-center; stack/threads right; locals/watch/console/Claude log below. */
+:root {
+  --bg:#f3f4f6; --panel:#ffffff; --panel2:#eceef2; --line:#d5d9e0; --fg:#1d2330; --mut:#5d667a;
+  --accent:#2f6fdb; --bp:#d6322e; --cur:#fff2b8; --curbar:#e0a800; --ok:#1f8a4c; --warn:#b36b00; --claude:#8a4fd6;
+  --code:#fbfbfd; --str:#a3452a; --kw:#2f6fdb; --cm:#6b7a63; --num:#1c7c7c;
+  --sans:Inter,"Segoe UI",system-ui,sans-serif; --mono:"Cascadia Mono","Fira Code",Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#14171d; --panel:#1b1f27; --panel2:#232833; --line:#303644; --fg:#dde2ec; --mut:#8c95a8;
+  --accent:#6aa1ff; --bp:#ff5d57; --cur:#3d3612; --curbar:#e8b923; --ok:#52c17f; --warn:#e0a040; --claude:#b88cf2;
+  --code:#171a21; --str:#e0916f; --kw:#6aa1ff; --cm:#7d8f74; --num:#58c4c4; color-scheme:dark;}}
+:root[data-theme="dark"]{
+  --bg:#14171d; --panel:#1b1f27; --panel2:#232833; --line:#303644; --fg:#dde2ec; --mut:#8c95a8;
+  --accent:#6aa1ff; --bp:#ff5d57; --cur:#3d3612; --curbar:#e8b923; --ok:#52c17f; --warn:#e0a040; --claude:#b88cf2;
+  --code:#171a21; --str:#e0916f; --kw:#6aa1ff; --cm:#7d8f74; --num:#58c4c4; color-scheme:dark;}
+body{background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:13px;
+  padding-block:12px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+h1{font-size:15px;margin:0 0 2px;font-weight:600}
+.note{color:var(--mut);margin:0 0 10px;max-width:90ch}
+.shell{display:grid;gap:8px;grid-template-columns:minmax(0,1.9fr) minmax(0,1fr);grid-template-areas:"tb tb" "src side" "low low"}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;min-width:0;overflow:hidden}
+.ph{background:var(--panel2);padding:5px 10px;font-weight:600;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);display:flex;justify-content:space-between;gap:8px}
+.tb{grid-area:tb;display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px}
+.btn{font:inherit;color:var(--fg);background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:4px 9px;cursor:default;display:inline-flex;gap:6px;align-items:center}
+.btn kbd{font:11px var(--mono);color:var(--mut)}
+.btn.go{border-color:var(--ok)} .btn.stop{border-color:var(--bp)}
+.state{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.pill{border-radius:10px;padding:2px 9px;font-size:11px;border:1px solid var(--line)}
+.pill.paused{color:var(--warn);border-color:var(--warn)} .pill.claude{color:var(--claude);border-color:var(--claude)}
+.src{grid-area:src}
+.tabs{display:flex;gap:2px;background:var(--panel2);padding:4px 6px 0}
+.tab{padding:4px 12px;border-radius:5px 5px 0 0;font-size:12px;color:var(--mut)} .tab.on{background:var(--code);color:var(--fg)}
+.code{background:var(--code);font:12.5px/1.55 var(--mono);overflow-x:auto}
+.ln{display:grid;grid-template-columns:22px 40px 18px 1fr;min-width:max-content;white-space:pre}
+.ln.cur{background:var(--cur)}
+.ln .g{display:flex;align-items:center;justify-content:center}
+.ln .n{color:var(--mut);text-align:right;padding-right:8px}
+.ln .a{color:var(--curbar);font-size:11px}
+.bp{width:10px;height:10px;border-radius:50%;background:var(--bp);display:block}
+.bp.hollow{background:none;border:2px solid var(--bp);box-sizing:border-box}
+.bp.cond{background:var(--bp);outline:2px solid var(--warn);outline-offset:1px}
+.k{color:var(--kw)} .s{color:var(--str)} .c{color:var(--cm)} .d{color:var(--num)}
+.tip{position:relative;display:inline-block}
+.tip .pop{position:absolute;left:0;top:1.7em;z-index:3;background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px 9px;font:12px var(--mono);box-shadow:0 4px 14px #0003;white-space:normal;min-width:190px}
+.tip .pop b{color:var(--mut);font-weight:400}
+.side{grid-area:side;display:grid;gap:8px;align-content:start}
+.list{font-size:12px}
+.row{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:6px;padding:3px 10px;align-items:center}
+.row.sel{background:color-mix(in srgb,var(--accent) 16%,transparent)}
+.row .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .row .l{color:var(--mut);font:11px var(--mono)}
+.row.dim{color:var(--mut)}
+.low{grid-area:low;display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+table{border-collapse:collapse;width:100%;font:12px var(--mono)}
+td,th{padding:3px 10px;text-align:left;white-space:nowrap} th{color:var(--mut);font-weight:400;font-family:var(--sans)}
+td.ty{color:var(--mut)} td.chg{color:var(--warn)}
+.tw{overflow-x:auto}
+.ex{display:inline-block;width:12px;color:var(--mut)}
+.con{font:12px/1.5 var(--mono);padding:6px 10px;color:var(--mut);white-space:pre-wrap}
+.con .in{color:var(--fg)} .con .er{color:var(--bp)}
+.cin{border-top:1px solid var(--line);padding:5px 10px;font:12px var(--mono);color:var(--mut)}
+.log{font-size:12px}
+.log .e{padding:5px 10px;border-top:1px solid var(--line);display:grid;gap:2px}
+.log code{font:11.5px var(--mono);color:var(--claude)} .log .r{color:var(--mut);font-size:11.5px}
+.drv{background:color-mix(in srgb,var(--claude) 14%,transparent);color:var(--claude);padding:5px 10px;display:flex;justify-content:space-between;gap:8px;align-items:center;font-weight:600}
+.sw{font-weight:400;color:var(--fg);border:1px solid var(--claude);border-radius:10px;padding:1px 8px;font-size:11px}
+.leg{margin-top:10px;color:var(--mut);font-size:12px;display:flex;gap:16px;flex-wrap:wrap}
+@media (max-width:760px){.shell{grid-template-columns:minmax(0,1fr);grid-template-areas:"tb" "src" "side" "low"}}
+</style>
+
+<h1>Debugger concept: fixture target, stopped at a breakpoint</h1>
+<p class="note">Concept mockup, not a build. Sample session: <code>target.exe</code> from the feasibility spike, paused at <code>target.cpp:9</code> after Claude called <code>debug_step_over</code>. Values shown match what the engine returned in that spike.</p>
+
+<div class="shell">
+  <div class="panel tb">
+    <span class="btn go">Continue <kbd>F5</kbd></span>
+    <span class="btn">Step over <kbd>F10</kbd></span>
+    <span class="btn">Step into <kbd>F11</kbd></span>
+    <span class="btn">Step out <kbd>Shift+F11</kbd></span>
+    <span class="btn">Break <kbd>Ctrl+Alt+Break</kbd></span>
+    <span class="btn stop">Stop <kbd>Shift+F5</kbd></span>
+    <span class="state"><span class="pill paused">Paused: breakpoint #1</span><span class="pill">Thread 0 · main</span><span class="pill claude">Claude: connected (standard)</span></span>
+  </div>
+
+  <div class="panel src">
+    <div class="tabs"><span class="tab on">target.cpp</span><span class="tab">player.h</span></div>
+    <div class="code">
+<div class="ln"><span class="g"></span><span class="n">1</span><span></span><span><span class="k">#include</span> <span class="s">&lt;cstdio&gt;</span></span></div>
+<div class="ln"><span class="g"></span><span class="n">2</span><span></span><span><span class="k">#include</span> <span class="s">&lt;string&gt;</span></span></div>
+<div class="ln"><span class="g"></span><span class="n">3</span><span></span><span><span class="k">#include</span> <span class="s">&lt;vector&gt;</span></span></div>
+<div class="ln"><span class="g"></span><span class="n">4</span><span></span><span><span class="k">struct</span> Player { <span class="k">int</span> health; std::string name; Player* next; };</span></div>
+<div class="ln"><span class="g"></span><span class="n">5</span><span></span><span><span class="k">int</span> compute(<span class="k">int</span> a, <span class="k">int</span> b) {</span></div>
+<div class="ln"><span class="g"><i class="bp hollow" title="Pending: not yet bound"></i></span><span class="n">6</span><span></span><span>    <span class="k">int</span> sum = a + b;</span></div>
+<div class="ln"><span class="g"></span><span class="n">7</span><span></span><span>    Player p{sum, <span class="s">"hero"</span>, <span class="k">nullptr</span>};</span></div>
+<div class="ln"><span class="g"></span><span class="n">8</span><span></span><span>    std::vector&lt;<span class="k">int</span>&gt; v{<span class="d">1</span>,<span class="d">2</span>,<span class="d">3</span>};</span></div>
+<div class="ln cur"><span class="g"><i class="bp"></i></span><span class="n">9</span><span class="a">▶</span><span>    <span class="k">int</span> r = <span class="tip">p.health<span class="pop"><b>Player::health</b> int<br>= 7<br><b>Evaluated in frame #0 · C++ syntax</b></span></span> * <span class="d">2</span> + (<span class="k">int</span>)v.size();</span></div>
+<div class="ln"><span class="g"></span><span class="n">10</span><span></span><span>    <span class="k">return</span> r;</span></div>
+<div class="ln"><span class="g"></span><span class="n">11</span><span></span><span>}</span></div>
+<div class="ln"><span class="g"><i class="bp cond" title="Condition: a == 3"></i></span><span class="n">12</span><span></span><span><span class="k">int</span> main() {</span></div>
+<div class="ln"><span class="g"></span><span class="n">13</span><span></span><span>    <span class="k">int</span> x = compute(<span class="d">3</span>, <span class="d">4</span>);</span></div>
+<div class="ln"><span class="g"></span><span class="n">14</span><span></span><span>    std::printf(<span class="s">"%d\n"</span>, x);</span></div>
+<div class="ln"><span class="g"></span><span class="n">15</span><span></span><span>}</span></div>
+    </div>
+  </div>
+
+  <div class="side">
+    <div class="panel"><div class="ph"><span>Call stack</span><span>thread 0</span></div>
+      <div class="list">
+        <div class="row sel"><span>▶</span><span class="t">target!compute</span><span class="l">target.cpp:9</span></div>
+        <div class="row"><span></span><span class="t">target!main</span><span class="l">target.cpp:13</span></div>
+        <div class="row dim"><span></span><span class="t">target!__scrt_common_main_seh</span><span class="l">exe_common.inl:288</span></div>
+        <div class="row dim"><span></span><span class="t">KERNEL32!BaseThreadInitThunk</span><span class="l">no source</span></div>
+        <div class="row dim"><span></span><span class="t">ntdll!RtlUserThreadStart</span><span class="l">no source</span></div>
+      </div></div>
+    <div class="panel"><div class="ph"><span>Breakpoints</span><span>3</span></div>
+      <div class="list">
+        <div class="row"><i class="bp"></i><span class="t">target.cpp:9</span><span class="l">hit 1</span></div>
+        <div class="row"><i class="bp cond"></i><span class="t">target.cpp:12  if a == 3</span><span class="l">hit 0</span></div>
+        <div class="row dim"><i class="bp hollow"></i><span class="t">target.cpp:6 → pending</span><span class="l">no module</span></div>
+      </div></div>
+    <div class="panel"><div class="ph"><span>Threads</span><span>1</span></div>
+      <div class="list"><div class="row sel"><span>▶</span><span class="t">0  main  compute</span><span class="l">tid 0x1f4c</span></div></div></div>
+  </div>
+
+  <div class="low">
+    <div class="panel"><div class="ph"><span>Locals</span><span>frame #0 compute</span></div>
+      <div class="tw"><table><tr><th>Name</th><th>Value</th><th>Type</th></tr>
+        <tr><td>a</td><td>3</td><td class="ty">int</td></tr>
+        <tr><td>b</td><td>4</td><td class="ty">int</td></tr>
+        <tr><td>sum</td><td>7</td><td class="ty">int</td></tr>
+        <tr><td><span class="ex">▾</span>p</td><td>{health=7, name="hero", next=nullptr}</td><td class="ty">Player</td></tr>
+        <tr><td>&nbsp;&nbsp;&nbsp;health</td><td>7</td><td class="ty">int</td></tr>
+        <tr><td>&nbsp;&nbsp;&nbsp;name</td><td>"hero"</td><td class="ty">std::string</td></tr>
+        <tr><td>&nbsp;&nbsp;&nbsp;next</td><td>nullptr</td><td class="ty">Player*</td></tr>
+        <tr><td><span class="ex">▸</span>v</td><td>size=3 {1, 2, 3}</td><td class="ty">std::vector&lt;int&gt;</td></tr>
+        <tr><td>r</td><td class="chg">0</td><td class="ty">int</td></tr>
+      </table></div></div>
+    <div class="panel"><div class="ph"><span>Watch</span><span>C++ expressions</span></div>
+      <div class="tw"><table><tr><th>Expression</th><th>Value</th></tr>
+        <tr><td>sum * 2</td><td>14</td></tr>
+        <tr><td>v.size()</td><td>3</td></tr>
+        <tr><td>p.name.size()</td><td class="ty">error: function calls are disabled (policy)</td></tr>
+        <tr><td class="ty">add expression…</td><td></td></tr>
+      </table></div></div>
+    <div class="panel"><div class="ph"><span>Console</span><span>output + cdb commands</span></div>
+      <div class="con">ModLoad: 00007ff7`ce300000  target.exe
+ModLoad: 00007ffa`37580000  KERNELBASE.dll
+<span class="in">Breakpoint 1 hit</span>
+<span class="in">&gt; dx p</span>
+p                 : {health=7, name="hero", next=nullptr}
+<span class="er">Symbols: no PDB for ucrtbase.dll (deferred)</span></div>
+      <div class="cin">&gt; type a cdb command, e.g. k, dt, dx, !analyze</div></div>
+    <div class="panel"><div class="drv"><span>Claude is driving</span><span class="sw">Pause agent</span></div>
+      <div class="log">
+        <div class="e"><code>debug_set_breakpoint file=target.cpp line=9</code><span class="r">→ id 1, bound target.cpp:9</span></div>
+        <div class="e"><code>debug_launch exe=build\target.exe</code><span class="r">→ paused at initial break, version 4</span></div>
+        <div class="e"><code>debug_continue</code><span class="r">→ breakpoint #1, target.cpp:9, version 7</span></div>
+        <div class="e"><code>debug_locals depth=1</code><span class="r">→ 6 variables, 0 truncated</span></div>
+        <div class="e"><code>debug_evaluate expression="sum*2"</code><span class="r">→ 14 (int)</span></div>
+      </div></div>
+  </div>
+</div>
+<div class="leg"><span>● bound breakpoint</span><span>○ pending (module not loaded)</span><span>◉ conditional</span><span>▶ current line, tinted</span><span>Orange value: changed since last stop</span></div>

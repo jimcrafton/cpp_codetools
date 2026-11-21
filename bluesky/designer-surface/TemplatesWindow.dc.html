@@ -1,0 +1,192 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    :root{
+      --bg-app: oklch(98.4% 0.002 90);
+      --bg-panel: oklch(97.2% 0.003 90);
+      --bg-panel-alt: oklch(95.3% 0.004 90);
+      --bg-canvas-well: oklch(90.5% 0.005 90);
+      --border: oklch(85% 0.006 90);
+      --border-strong: oklch(76% 0.008 90);
+      --text: oklch(24% 0.006 90);
+      --text-dim: oklch(48% 0.008 90);
+      --text-faint: oklch(62% 0.008 90);
+      --accent: oklch(55% 0.16 255);
+      --accent-bg: oklch(94% 0.03 255);
+      --accent-line: oklch(60% 0.15 255);
+      font-family: "Segoe UI", "Segoe UI Variable", system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--text); background: var(--bg-app); }
+    a { color: var(--accent); } a:hover { color: var(--accent-line); }
+    .app { display: flex; flex-direction: column; width: 1440px; height: 900px; background: var(--bg-app); overflow: hidden; }
+
+    .toolbar { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; background: var(--bg-panel); border-bottom: 1px solid var(--border); flex-shrink: 0; }
+    .app-title { font-size: 12.5px; font-weight: 600; color: var(--text-dim); display: flex; align-items: center; gap: 7px; margin-right: 8px; }
+    .app-title svg { color: var(--accent); }
+    .jumpfield { width: 240px; height: 26px; border: 1px solid var(--border-strong); border-radius: 5px; background: white; display: flex; align-items: center; gap: 6px; padding: 0 8px; font-size: 12px; color: var(--text-faint); }
+    .tb-btn2 { display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border-radius: 5px; border: 1px solid var(--border-strong); font-size: 12px; color: var(--text-dim); }
+    .tb-btn2.primary { background: var(--accent); color: white; border-color: var(--accent); }
+    .tb-spacer { flex: 1; }
+    .tb-count { font-size: 12px; color: var(--text-faint); }
+
+    .workarea { display: flex; flex: 1; min-height: 0; }
+    .panel-head { height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 10px; font-size: 11px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--text-faint); background: var(--bg-panel-alt); border-bottom: 1px solid var(--border); flex-shrink: 0; }
+    .panel-head .sub { font-weight: 400; text-transform: none; letter-spacing: 0; font-size: 10.5px; color: var(--text-faint); font-family: "Cascadia Code", Consolas, monospace; }
+
+    /* ---- tag filter ---- */
+    .leftpane { width: 200px; flex-shrink: 0; background: var(--bg-panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; }
+    .tag-row { display: flex; align-items: center; gap: 8px; padding: 7px 10px; font-size: 12.5px; color: var(--text-dim); cursor: pointer; }
+    .tag-row .count { margin-left: auto; font-size: 10px; color: var(--text-faint); background: var(--bg-panel-alt); border-radius: 8px; padding: 1px 7px; }
+    .tag-row.selected { background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+    .tag-row.selected .count { background: white; color: var(--accent); }
+    .leftnote { padding: 10px 12px; font-size: 10.5px; color: var(--text-faint); line-height: 1.5; border-top: 1px dashed var(--border-strong); margin-top: auto; }
+
+    /* ---- gallery ---- */
+    .gallery-wrap { flex: 1; min-width: 0; overflow-y: auto; padding: 16px; }
+    .gallery-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    .tpl-card { border: 1px solid var(--border-strong); border-radius: 8px; background: white; overflow: hidden; cursor: pointer; }
+    .tpl-card.selected { border: 1.5px solid var(--accent-line); box-shadow: 0 0 0 3px var(--accent-bg); }
+    .tpl-preview { height: 110px; background: var(--bg-canvas-well); display: flex; align-items: center; justify-content: center; padding: 10px; }
+    .tpl-info { padding: 8px 10px 9px; display: flex; align-items: center; gap: 8px; }
+    .tpl-name { font-size: 12px; font-weight: 600; color: var(--text); flex: 1; }
+    .tpl-insert { font-size: 10.5px; color: var(--accent); border: 1px solid var(--accent-line); border-radius: 4px; padding: 2px 7px; background: var(--accent-bg); }
+    .tpl-meta { padding: 0 10px 8px; font-size: 9.5px; color: var(--text-faint); font-family: "Cascadia Code", Consolas, monospace; }
+
+    /* preview mini-mockups drawn as real composed layouts, not icons */
+    .mini-btn { height: 22px; padding: 0 10px; border-radius: 4px; border: 1px solid var(--border-strong); background: white; font-size: 10px; color: var(--text-dim); display: flex; align-items: center; }
+    .mini-btn.primary { background: var(--accent); color: white; border-color: var(--accent); }
+    .mini-tb { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 5px; background: white; }
+    .mini-tb-btn { width: 16px; height: 16px; border-radius: 3px; background: var(--bg-panel-alt); border: 1px solid var(--border); }
+    .mini-tb-sep { width: 1px; height: 14px; background: var(--border-strong); }
+    .mini-menu { display: flex; gap: 14px; height: 22px; align-items: center; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 5px; background: white; font-size: 10px; color: var(--text-dim); }
+
+    /* ---- inspector ---- */
+    .rightpane { width: 300px; flex-shrink: 0; background: var(--bg-panel); border-left: 1px solid var(--border); display: flex; flex-direction: column; }
+    .prop-row { display: flex; align-items: flex-start; gap: 8px; padding: 6px 14px; font-size: 11.5px; border-bottom: 1px solid oklch(93% 0.004 90); }
+    .prop-row .k { color: var(--text-faint); width: 78px; flex-shrink: 0; padding-top: 1px; }
+    .prop-row .v { color: var(--text); font-family: "Cascadia Code", Consolas, monospace; font-size: 11px; line-height: 1.5; }
+    .contains-list { padding: 8px 14px; }
+    .contains-row { display: flex; align-items: center; gap: 6px; padding: 3px 0; font-size: 11px; color: var(--text-dim); }
+    .contains-row .type { margin-left: auto; font-size: 9.5px; color: var(--text-faint); font-family: "Cascadia Code", Consolas, monospace; }
+    .insp-actions { display: flex; gap: 6px; padding: 12px 14px; }
+    .insp-actions .tb-btn2 { flex: 1; justify-content: center; }
+    .insp-note { margin: 4px 14px 12px; padding: 10px 11px; background: var(--bg-panel-alt); border-radius: 6px; font-size: 10.5px; color: var(--text-dim); line-height: 1.5; }
+    .insp-note code { font-family: "Cascadia Code", Consolas, monospace; font-size: 10px; }
+
+    /* ---- "editing a template" idea strip along the bottom ---- */
+    .edit-strip { flex-shrink: 0; border-top: 1px dashed var(--accent-line); background: var(--accent-bg); padding: 12px 20px; display: flex; gap: 18px; align-items: center; }
+    .edit-strip-canvas { flex-shrink: 0; width: 260px; height: 96px; background: white; border: 1px solid var(--border-strong); border-radius: 6px; display: flex; }
+    .es-toolbox { width: 46px; border-right: 1px solid var(--border); background: var(--bg-panel); display: flex; flex-direction: column; align-items: center; padding-top: 6px; gap: 5px; }
+    .es-toolbox .es-item { width: 26px; height: 16px; border-radius: 3px; background: var(--bg-panel-alt); border: 1px solid var(--border-strong); }
+    .es-artboard { flex: 1; display: flex; align-items: center; justify-content: center; background: var(--bg-canvas-well); }
+    .es-frag { background: white; border: 1.5px dashed var(--accent-line); border-radius: 4px; padding: 8px 10px; display: flex; gap: 6px; }
+    .cp-text { flex: 1; font-size: 11px; color: var(--text); line-height: 1.6; }
+    .cp-text b { color: var(--accent); }
+    .cp-text code { font-family: "Cascadia Code", Consolas, monospace; font-size: 10.5px; }
+
+    .statusbar { height: 24px; flex-shrink: 0; background: var(--accent); color: white; display: flex; align-items: center; gap: 16px; padding: 0 12px; font-size: 11px; }
+  </style>
+</helmet>
+
+<div class="app">
+  <div class="toolbar">
+    <div class="app-title">
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2" width="5" height="5" rx="0.5"/><rect x="9" y="2" width="5" height="5" rx="0.5"/><rect x="2" y="9" width="12" height="5" rx="0.5"/></svg>
+      codetools++ · Templates
+    </div>
+    <div class="jumpfield"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>Filter templates…</div>
+    <div class="tb-btn2 primary"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="white" stroke-width="1.6"><path d="M8 3v10M3 8h10"/></svg>New Template…</div>
+    <div class="tb-spacer"></div>
+    <div class="tb-count">3 templates</div>
+  </div>
+
+  <div class="workarea">
+    <div class="leftpane">
+      <div class="panel-head">Tags</div>
+      <div class="tag-row selected">All<span class="count">3</span></div>
+      <div class="tag-row">Dialogs<span class="count">1</span></div>
+      <div class="tag-row">Toolbars<span class="count">1</span></div>
+      <div class="tag-row">Menus<span class="count">1</span></div>
+      <div class="leftnote">Tags are just how this window filters — Bundle itself has no tag concept, only the file's name and folder.</div>
+    </div>
+
+    <div class="gallery-wrap">
+      <div class="gallery-grid">
+        <div class="tpl-card selected">
+          <div class="tpl-preview">
+            <div style="display:flex; gap:8px;"><div class="mini-btn">Cancel</div><div class="mini-btn primary">OK</div></div>
+          </div>
+          <div class="tpl-info"><div class="tpl-name">Dialog Buttons</div><div class="tpl-insert">Insert</div></div>
+          <div class="tpl-meta">Templates\dialogButtons.newui</div>
+        </div>
+
+        <div class="tpl-card">
+          <div class="tpl-preview">
+            <div class="mini-tb">
+              <div class="mini-tb-btn"></div><div class="mini-tb-btn"></div><div class="mini-tb-sep"></div>
+              <div class="mini-tb-btn"></div><div class="mini-tb-btn"></div>
+            </div>
+          </div>
+          <div class="tpl-info"><div class="tpl-name">Toolbar Row</div><div class="tpl-insert">Insert</div></div>
+          <div class="tpl-meta">Templates\toolbarRow.newui</div>
+        </div>
+
+        <div class="tpl-card">
+          <div class="tpl-preview">
+            <div class="mini-menu"><span>File</span><span>Edit</span><span>View</span><span>Help</span></div>
+          </div>
+          <div class="tpl-info"><div class="tpl-name">Standard Menu Bar</div><div class="tpl-insert">Insert</div></div>
+          <div class="tpl-meta">Templates\menuBarStandard.newui</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="rightpane">
+      <div class="panel-head">Properties — Dialog Buttons</div>
+      <div class="prop-row"><div class="k">File</div><div class="v">Resources\Templates\dialogButtons.newui</div></div>
+      <div class="prop-row"><div class="k">Root type</div><div class="v">FlexLayout (Horizontal)</div></div>
+      <div class="prop-row"><div class="k">Loaded via</div><div class="v">Bundle::loadView("Templates\\dialogButtons")</div></div>
+
+      <div class="panel-head">Contains</div>
+      <div class="contains-list">
+        <div class="contains-row">Cancel<span class="type">Button</span></div>
+        <div class="contains-row">OK<span class="type">Button</span></div>
+      </div>
+
+      <div class="insp-actions">
+        <div class="tb-btn2 primary">Insert into selection</div>
+        <div class="tb-btn2">Edit…</div>
+      </div>
+
+      <div class="insp-note"><b>Templates\ is a convention, not a Bundle concept</b> — same mechanism as Resources\Fonts\/Images\ (bundle.h's own layout comment only shows those two), extended here since <code>loadView()</code>/<code>writeView()</code> already resolve any relative name, subfolder included. Nothing distinguishes a template file from a Frame's own saved layout except which folder it sits in and that its root isn't meant to be opened as a Frame.</div>
+    </div>
+  </div>
+
+  <div class="edit-strip">
+    <div class="edit-strip-canvas">
+      <div class="es-toolbox"><div class="es-item"></div><div class="es-item"></div><div class="es-item"></div></div>
+      <div class="es-artboard">
+        <div class="es-frag"><div class="mini-btn">Cancel</div><div class="mini-btn primary">OK</div></div>
+      </div>
+    </div>
+    <div class="cp-text">
+      <b>Editing a template is the same View Designer canvas</b> — no Frame, no menubar/statusbar, just the Toolbox and the fragment's own root (dashed outline = detached, no owning Frame). <b>Save</b> there calls <code>Bundle::writeView(fragmentRoot, "Templates\\dialogButtons")</code> instead of <code>writeFrame()</code> — the only real difference is which method runs, not a separate editor.
+    </div>
+  </div>
+
+  <div class="statusbar">
+    <span>Dialog Buttons selected</span><span style="opacity:.5;">|</span><span>3 templates · Resources\Templates</span><span style="opacity:.5;">|</span><span>codetools++.exe\Resources</span>
+  </div>
+</div>
+
+</x-dc>
+</body>
+</html>

@@ -1,0 +1,18 @@
+﻿
+*** Dumping AST Record Layout
+         0 | struct __NSConstantString_tag
+         0 |   const int * isa
+         8 |   int flags
+        16 |   const char * str
+        24 |   long length
+           | [sizeof=32, align=8,
+           |  nvsize=32, nvalign=8]
+
+*** Dumping AST Record Layout
+         0 | struct PaddedThing
+         0 |   char a
+         4 |   int b
+         8 |   char c
+        16 |   double d
+           | [sizeof=24, align=8,
+           |  nvsize=24, nvalign=8]

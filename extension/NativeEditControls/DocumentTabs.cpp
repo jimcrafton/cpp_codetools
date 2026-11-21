@@ -290,6 +290,11 @@ namespace CodeToolsVsix
         return index < tabs_.size() ? tabs_[index].editor.get() : nullptr;
     }
 
+    std::wstring DocumentTabs::pathAt(std::size_t index) const
+    {
+        return index < tabs_.size() ? tabs_[index].path : std::wstring();
+    }
+
     std::optional<DocumentType> DocumentTabs::activeType() const
     {
         const std::size_t index = tabControl_->selectedIndex();

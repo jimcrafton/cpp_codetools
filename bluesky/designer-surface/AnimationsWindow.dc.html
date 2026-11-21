@@ -1,0 +1,252 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    :root{
+      --bg-app: oklch(98.4% 0.002 90);
+      --bg-panel: oklch(97.2% 0.003 90);
+      --bg-panel-alt: oklch(95.3% 0.004 90);
+      --border: oklch(85% 0.006 90);
+      --border-strong: oklch(76% 0.008 90);
+      --text: oklch(24% 0.006 90);
+      --text-dim: oklch(48% 0.008 90);
+      --text-faint: oklch(62% 0.008 90);
+      --accent: oklch(55% 0.16 255);
+      --accent-bg: oklch(94% 0.03 255);
+      --accent-line: oklch(60% 0.15 255);
+      font-family: "Segoe UI", "Segoe UI Variable", system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--text); background: var(--bg-app); }
+    a { color: var(--accent); } a:hover { color: var(--accent-line); }
+    .app { display: flex; flex-direction: column; width: 1440px; height: 900px; background: var(--bg-app); overflow: hidden; }
+
+    .toolbar { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; background: var(--bg-panel); border-bottom: 1px solid var(--border); flex-shrink: 0; }
+    .app-title { font-size: 12.5px; font-weight: 600; color: var(--text-dim); display: flex; align-items: center; gap: 7px; margin-right: 4px; }
+    .app-title svg { color: var(--accent); }
+    .anim-badge { height: 24px; display: flex; align-items: center; padding: 0 9px; border-radius: 5px; border: 1px solid var(--border-strong); background: white; font-size: 12px; color: var(--text); font-family: "Cascadia Code", Consolas, monospace; }
+    .tb-btn2 { display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border-radius: 5px; border: 1px solid var(--border-strong); font-size: 12px; color: var(--text-dim); }
+    .tb-spacer { flex: 1; }
+    .tb-frame { font-size: 12px; color: var(--text-dim); font-family: "Cascadia Code", Consolas, monospace; }
+    .tb-icon { width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; border-radius: 5px; border: 1px solid var(--border-strong); color: var(--text-dim); }
+    .tb-icon.on { background: var(--accent-bg); color: var(--accent); border-color: var(--accent-line); }
+
+    .workarea { display: flex; flex: 1; min-height: 0; }
+    .panel-head { height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 10px; font-size: 11px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--text-faint); background: var(--bg-panel-alt); border-bottom: 1px solid var(--border); flex-shrink: 0; }
+    .panel-head .sub { font-weight: 400; text-transform: none; letter-spacing: 0; font-size: 10.5px; color: var(--text-faint); font-family: "Cascadia Code", Consolas, monospace; }
+
+    /* ---- animation list - AnimationManager::animations() ---- */
+    .leftpane { width: 240px; flex-shrink: 0; background: var(--bg-panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; }
+    .anim-row { padding: 8px 10px; border-bottom: 1px solid oklch(93% 0.004 90); cursor: pointer; }
+    .anim-row .name { font-size: 12.5px; color: var(--text); font-family: "Cascadia Code", Consolas, monospace; display: flex; align-items: center; gap: 6px; }
+    .anim-row .meta { font-size: 10px; color: var(--text-faint); margin-top: 2px; padding-left: 1px; }
+    .anim-row.selected { background: var(--accent-bg); }
+    .anim-row.selected .name { color: var(--accent); font-weight: 600; }
+    .anim-row .loop-badge { font-size: 8px; text-transform: uppercase; letter-spacing: .03em; padding: 1px 5px; border-radius: 3px; background: oklch(93% 0.03 150); color: oklch(42% 0.11 150); }
+    .anim-row.add-row { border-top: 1px dashed var(--border-strong); border-bottom: none; margin-top: auto; color: var(--text-faint); font-style: italic; font-size: 12px; }
+    .anim-note { padding: 10px 12px; font-size: 10.5px; color: var(--text-faint); line-height: 1.5; border-top: 1px dashed var(--border-strong); }
+
+    /* ---- center: timeline + curve editor ---- */
+    .centerpane { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg-app); overflow: hidden; }
+
+    .timeline-wrap { flex-shrink: 0; border-bottom: 1px solid var(--border); background: white; }
+    .ruler { position: relative; height: 22px; border-bottom: 1px solid var(--border); background: var(--bg-panel-alt); }
+    .tick { position: absolute; top: 0; bottom: 0; display: flex; align-items: flex-end; font-size: 9px; color: var(--text-faint); font-family: "Cascadia Code", Consolas, monospace; border-left: 1px solid var(--border-strong); padding-left: 3px; padding-bottom: 2px; }
+    .playhead { position: absolute; top: 0; bottom: -96px; width: 1px; background: var(--accent-line); z-index: 2; }
+    .playhead::before { content: ""; position: absolute; top: -1px; left: -4px; width: 9px; height: 9px; background: var(--accent-line); clip-path: polygon(0 0, 100% 0, 50% 100%); }
+
+    .track-row { display: flex; align-items: center; height: 40px; border-bottom: 1px solid oklch(93% 0.004 90); }
+    .track-label { width: 260px; flex-shrink: 0; padding: 0 10px; font-size: 10.5px; color: var(--text-dim); font-family: "Cascadia Code", Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .track-lane { position: relative; flex: 1; height: 100%; }
+    .track-lane::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: oklch(90% 0.005 90); }
+    .key-diamond { position: absolute; top: 50%; width: 9px; height: 9px; background: white; border: 1.5px solid var(--border-strong); transform: translate(-50%, -50%) rotate(45deg); cursor: pointer; }
+    .key-diamond.selected { background: var(--accent); border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-bg); }
+    .key-diamond.step { border-radius: 1px; }
+
+    .curve-wrap { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 20px; }
+    .kind-pills { display: flex; gap: 8px; margin-bottom: 16px; }
+    .kind-pill { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 7px 10px 6px; border-radius: 7px; border: 1px solid var(--border-strong); background: white; cursor: pointer; }
+    .kind-pill.selected { border: 1.5px solid var(--accent-line); background: var(--accent-bg); }
+    .kind-pill svg { color: var(--text-dim); }
+    .kind-pill.selected svg { color: var(--accent); }
+    .kind-pill .pn { font-size: 10px; color: var(--text-dim); }
+    .kind-pill.selected .pn { color: var(--accent); font-weight: 600; }
+
+    .graph-big { display: flex; gap: 16px; align-items: flex-start; }
+    .graph-big .axis-label-y { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 10px; color: var(--text-faint); padding: 4px 0; }
+    .graph-col { display: flex; flex-direction: column; align-items: center; }
+    .graph-col .axis-label-x { font-size: 10px; color: var(--text-faint); margin-top: 4px; }
+    .graph-detail { font-size: 11px; color: var(--text-dim); line-height: 1.7; padding-top: 6px; }
+    .graph-detail b { color: var(--text); }
+    .graph-detail code { font-family: "Cascadia Code", Consolas, monospace; font-size: 10.5px; background: var(--bg-panel-alt); padding: 1px 4px; border-radius: 3px; }
+
+    .custom-preview { margin-top: 22px; padding: 14px 16px; border-radius: 8px; background: var(--accent-bg); border: 1px dashed var(--accent-line); display: flex; gap: 18px; align-items: flex-start; }
+    .cp-text { flex: 1; font-size: 11px; color: var(--text); line-height: 1.6; }
+    .cp-text b { color: var(--accent); }
+    .cp-text code { font-family: "Cascadia Code", Consolas, monospace; font-size: 10.5px; }
+
+    /* ---- inspector ---- */
+    .rightpane { width: 300px; flex-shrink: 0; background: var(--bg-panel); border-left: 1px solid var(--border); display: flex; flex-direction: column; }
+    .prop-row { display: flex; align-items: flex-start; gap: 8px; padding: 7px 14px; font-size: 11.5px; border-bottom: 1px solid oklch(93% 0.004 90); }
+    .prop-row .k { color: var(--text-faint); width: 80px; flex-shrink: 0; padding-top: 1px; }
+    .prop-row .v { color: var(--text); font-family: "Cascadia Code", Consolas, monospace; font-size: 11px; line-height: 1.5; }
+    .insp-note { margin: 12px 14px; padding: 10px 11px; background: var(--bg-panel-alt); border-radius: 6px; font-size: 10.5px; color: var(--text-dim); line-height: 1.5; }
+    .insp-note b { color: var(--text); }
+    .insp-note code { font-family: "Cascadia Code", Consolas, monospace; font-size: 10px; }
+
+    .statusbar { height: 24px; flex-shrink: 0; background: var(--accent); color: white; display: flex; align-items: center; gap: 16px; padding: 0 12px; font-size: 11px; }
+  </style>
+</helmet>
+
+<div class="app">
+  <div class="toolbar">
+    <div class="app-title">
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="4" cy="12" r="1.6"/><circle cx="8" cy="4" r="1.6"/><circle cx="13" cy="9" r="1.6"/><path d="M4 12L8 4M8 4l5 5"/></svg>
+      codetools++ · Animations
+    </div>
+    <div class="anim-badge">editorFadeIn</div>
+    <div class="tb-spacer"></div>
+    <div class="tb-frame">frame 30 / 90 · 30 fps</div>
+    <div class="tb-icon"><svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M4 3l9 5-9 5z"/></svg></div>
+    <div class="tb-icon" title="looping"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 4h6a3 3 0 013 3v1M12 12H6a3 3 0 01-3-3V8"/><path d="M2 6l2-2 2 2M14 10l-2 2-2-2"/></svg></div>
+  </div>
+
+  <div class="workarea">
+    <div class="leftpane">
+      <div class="panel-head">Animations <span class="sub">AnimationManager::animations()</span></div>
+      <div class="anim-row selected">
+        <div class="name">editorFadeIn</div>
+        <div class="meta">start 0 · duration 90</div>
+      </div>
+      <div class="anim-row">
+        <div class="name">paneSlideIn <span class="loop-badge">loop</span></div>
+        <div class="meta">start 30 · duration 60</div>
+      </div>
+      <div class="anim-row">
+        <div class="name">statusPulse <span class="loop-badge">loop</span></div>
+        <div class="meta">start 0 · duration 45</div>
+      </div>
+      <div class="anim-row add-row">+ Add Animation…</div>
+      <div class="anim-note">Adding a keyframe from a Properties panel row (View Designer) creates the Animation here if none is selected yet, then calls <code style="font-family:'Cascadia Code',Consolas,monospace;">addKey()</code> + <code style="font-family:'Cascadia Code',Consolas,monospace;">Key::setValue()</code> on it at the current frame.</div>
+    </div>
+
+    <div class="centerpane">
+      <div class="timeline-wrap">
+        <div class="panel-head">Keys <span class="sub">0 – 90 · 30 fps</span></div>
+        <div class="ruler">
+          <div class="tick" style="left:0%">0</div>
+          <div class="tick" style="left:16.66%">15</div>
+          <div class="tick" style="left:33.33%">30</div>
+          <div class="tick" style="left:50%">45</div>
+          <div class="tick" style="left:66.66%">60</div>
+          <div class="tick" style="left:83.33%">75</div>
+          <div class="tick" style="left:99.6%">90</div>
+          <div class="playhead" style="left:33.33%"></div>
+        </div>
+        <div class="track-row">
+          <div class="track-label">cppEditorRoot@style.opacity</div>
+          <div class="track-lane">
+            <div class="key-diamond" style="left:0%" title="frame 0 — value 0.0"></div>
+            <div class="key-diamond selected" style="left:33.33%" title="frame 30 — value 1.0, EaseOut"></div>
+          </div>
+        </div>
+        <div class="track-row">
+          <div class="track-label">cppEditorRoot@style.backgroundFill</div>
+          <div class="track-lane">
+            <div class="key-diamond step" style="left:0%" title="frame 0 — WindowBackground"></div>
+            <div class="key-diamond step" style="left:33.33%" title="frame 30 — SurfaceBackground (steps, no blend)"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="curve-wrap">
+        <div class="kind-pills">
+          <div class="kind-pill">
+            <svg width="40" height="40" viewBox="0 0 40 40"><polyline points="4,36 36,4" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+            <span class="pn">Linear</span>
+          </div>
+          <div class="kind-pill">
+            <svg width="40" height="40" viewBox="0 0 40 40"><polyline points="4,36 12,34 20,28 28,18 36,4" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+            <span class="pn">Ease In</span>
+          </div>
+          <div class="kind-pill selected">
+            <svg width="40" height="40" viewBox="0 0 40 40"><polyline points="4,36 12,22 20,12 28,6 36,4" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+            <span class="pn">Ease Out</span>
+          </div>
+          <div class="kind-pill">
+            <svg width="40" height="40" viewBox="0 0 40 40"><polyline points="4,36 12,32 20,20 28,8 36,4" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+            <span class="pn">Ease In Out</span>
+          </div>
+          <div class="kind-pill">
+            <svg width="40" height="40" viewBox="0 0 40 40"><line x1="4" y1="36" x2="36" y2="4" stroke="currentColor" stroke-width="1.2" stroke-dasharray="2 2"/><circle cx="14" cy="30" r="2.5" fill="currentColor"/><circle cx="26" cy="10" r="2.5" fill="currentColor"/></svg>
+            <span class="pn">Custom…</span>
+          </div>
+        </div>
+
+        <div class="graph-big">
+          <div class="axis-label-y">value</div>
+          <div class="graph-col">
+            <svg width="260" height="260" viewBox="0 0 260 260">
+              <line x1="24" y1="24" x2="24" y2="236" stroke="var(--border-strong)"/>
+              <line x1="24" y1="236" x2="236" y2="236" stroke="var(--border-strong)"/>
+              <line x1="24" y1="236" x2="236" y2="24" stroke="var(--border)" stroke-dasharray="3 3"/>
+              <polyline points="24,236 45.2,195.7 66.4,159.7 87.6,127.9 108.8,100.3 130,77 151.2,57.9 172.4,43.1 193.6,32.5 214.8,26.1 236,24" fill="none" stroke="var(--accent)" stroke-width="2.5"/>
+              <circle cx="24" cy="236" r="4" fill="white" stroke="var(--accent-line)" stroke-width="1.6"/>
+              <circle cx="236" cy="24" r="4" fill="var(--accent)" stroke="var(--accent-line)" stroke-width="1.6"/>
+            </svg>
+            <div class="axis-label-x">t (frame 0 → 30)</div>
+          </div>
+          <div class="graph-detail">
+            <div><b>editorFadeIn</b> → key at frame 30</div>
+            <div>target <code>cppEditorRoot@style.opacity</code></div>
+            <div>0.0 → 1.0, <b>EaseOut</b></div>
+            <div>property.h: <code>t·(2−t)</code></div>
+            <div style="color: var(--text-faint); margin-top: 6px;">dashed line = Linear, for reference</div>
+          </div>
+        </div>
+
+        <div class="custom-preview">
+          <svg width="220" height="150" viewBox="0 0 220 150" style="flex-shrink:0;">
+            <line x1="20" y1="135" x2="200" y2="15" stroke="var(--accent-line)" stroke-dasharray="2 2" opacity="0.5"/>
+            <line x1="20" y1="135" x2="56" y2="27" stroke="var(--text-faint)" stroke-dasharray="2 2"/>
+            <line x1="200" y1="15" x2="146" y2="129" stroke="var(--text-faint)" stroke-dasharray="2 2"/>
+            <path d="M20,135 C56,27 146,129 200,15" fill="none" stroke="var(--accent)" stroke-width="2.5"/>
+            <circle cx="20" cy="135" r="3.5" fill="white" stroke="var(--accent-line)" stroke-width="1.5"/>
+            <circle cx="200" cy="15" r="3.5" fill="var(--accent)" stroke="var(--accent-line)" stroke-width="1.5"/>
+            <circle cx="56" cy="27" r="5" fill="white" stroke="var(--accent)" stroke-width="2"/>
+            <circle cx="146" cy="129" r="5" fill="white" stroke="var(--accent)" stroke-width="2"/>
+          </svg>
+          <div class="cp-text">
+            <b>Open idea, not built:</b> picking Custom would swap the graph above for these two draggable handles instead of a fixed shape. Not a built-in <code>InterpolationKind</code> — it would sit on <code>TypedKeyValue&lt;SourceT,ValueT&gt;::setInterpolationFunction()</code>, which already exists and already accepts any callable. It's also the only way to smoothly blend <code>backgroundFill</code> below (a <code>BLVar</code>) at all — right now that row just steps, since a struct type with no custom function has no generic way to interpolate.
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="rightpane">
+      <div class="panel-head">Selected key</div>
+      <div class="prop-row"><div class="k">Animation</div><div class="v">editorFadeIn</div></div>
+      <div class="prop-row"><div class="k">Key</div><div class="v">frame 30</div></div>
+      <div class="prop-row"><div class="k">Target</div><div class="v">cppEditorRoot@style.opacity</div></div>
+      <div class="prop-row"><div class="k">Value</div><div class="v">1.0</div></div>
+      <div class="prop-row"><div class="k">From</div><div class="v">frame 0 — 0.0</div></div>
+      <div class="prop-row"><div class="k">Interpolation</div><div class="v">EaseOut</div></div>
+
+      <div class="insp-note"><b>Saved with the Frame.</b> Bundle::writeFrame() persists this under an <code>"animations"</code> block in <code>cppEditorRoot.newui</code> — see the Frame Map / Resource Editor windows — via <code>computeAnimationTargetDescriptor()</code>, which only reaches a property owned directly by a View or its style(); a LayoutParams-owned value (e.g. flex weight) can still be keyframed live but won't round-trip through save/load this way.</div>
+    </div>
+  </div>
+
+  <div class="statusbar">
+    <span>editorFadeIn selected</span><span style="opacity:.5;">|</span><span>2 tracks · 4 keys</span><span style="opacity:.5;">|</span><span>AnimationManager::currentFrame() = 30</span>
+  </div>
+</div>
+
+</x-dc>
+</body>
+</html>
