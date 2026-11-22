@@ -922,7 +922,7 @@ void openFixtureSource(guitest::App& app) {
 bool debugPanelShows(guitest::App& app, const std::string& needle) {
     for (int i = 0; i < 200; ++i) {
         try {
-            if (app.textOf("testharnessDebugText").find(needle) != std::string::npos) {
+            if (app.textOf("debugStatus").find(needle) != std::string::npos) {
                 return true;
             }
         } catch (const std::exception&) {
@@ -956,15 +956,15 @@ TEST(GuiTest, F9SetsABreakpointAndF5F10StepThroughTheFixture) {
 
     // F9 itself lists the breakpoint in the panel ("target.cpp:14"), so wait for the pause before looking for the line.
     app.key(VK_F5);   // not debugging: launches, runs past the loader stop, stops at the breakpoint
-    ASSERT_TRUE(debugPanelShows(app, "Paused")) << app.textOf("testharnessDebugText");
-    EXPECT_NE(app.textOf("testharnessDebugText").find("=> cppdebug_fixture!compute  " + at(sumLine)), std::string::npos)
-        << app.textOf("testharnessDebugText");
+    ASSERT_TRUE(debugPanelShows(app, "Paused")) << app.textOf("debugStatus");
+    EXPECT_NE(app.textOf("debugStatus").find("=> cppdebug_fixture!compute  " + at(sumLine)), std::string::npos)
+        << app.textOf("debugStatus");
 
     app.key(VK_F10);   // step over: the next line
-    EXPECT_TRUE(debugPanelShows(app, "=> cppdebug_fixture!compute  " + at(afterLine))) << app.textOf("testharnessDebugText");
+    EXPECT_TRUE(debugPanelShows(app, "=> cppdebug_fixture!compute  " + at(afterLine))) << app.textOf("debugStatus");
 
     app.key(VK_F5);    // continue: the fixture runs to its end
-    EXPECT_TRUE(debugPanelShows(app, "Exited")) << app.textOf("testharnessDebugText");
+    EXPECT_TRUE(debugPanelShows(app, "Exited")) << app.textOf("debugStatus");
 }
 
 TEST(GuiTest, ClickingTheGutterSetsABreakpointThatStopsTheLaunch) {
@@ -993,9 +993,9 @@ TEST(GuiTest, ClickingTheGutterSetsABreakpointThatStopsTheLaunch) {
 
     app.clickAt(POINT{ static_cast<LONG>(editor.x + 8), hi });   // the mark column, left of the line numbers
     app.key(VK_F5);   // launches; only a breakpoint stops it before the fixture exits
-    ASSERT_TRUE(debugPanelShows(app, "Paused")) << "the gutter click set no breakpoint: " << app.textOf("testharnessDebugText");
-    EXPECT_NE(app.textOf("testharnessDebugText").find("=> cppdebug_fixture!compute  " + at(sumLine)), std::string::npos)
-        << app.textOf("testharnessDebugText");
+    ASSERT_TRUE(debugPanelShows(app, "Paused")) << "the gutter click set no breakpoint: " << app.textOf("debugStatus");
+    EXPECT_NE(app.textOf("debugStatus").find("=> cppdebug_fixture!compute  " + at(sumLine)), std::string::npos)
+        << app.textOf("debugStatus");
 }
 
 // Visual Studio hosting the real extension. Needs a NativeEditControls.dll built with CPPTOOLS_VS_AUTOMATION

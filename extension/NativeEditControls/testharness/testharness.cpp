@@ -26,6 +26,7 @@
 #include "../CppEditor.h"
 #include "../DebugController.h"
 #include "../DebugDialogs.h"
+#include "../DebugPanels.h"
 #include "../DesignerEditor.h"
 #include "../DocumentTabs.h"
 #include "../NativeEditor.h"
@@ -212,7 +213,7 @@ int main(int argc, char** argv)
     });
     tabs->style().setBackgroundColor(newui::UIColorManager::colorFor(newui::UIColorRole::WindowBackground));
 
-    // Debug panel under the editors: state, call stack and locals as plain text, fed by the DebugController.
+    // Debug dock under the editors (DebugPanels), fed by the DebugController.
     auto* debugHost = new newui::SubView();
     debugHost->setName("testharnessDebugHost");
     debugHost->setVisible(false);
@@ -222,26 +223,12 @@ int main(int argc, char** argv)
     debugLayout->setSpacing(0.0f);
     debugLayout->setPadding(0.0f);
     debugHost->setLayout(std::move(debugLayout));
-    auto* debugScroll = new newui::ScrollView();
-    debugScroll->setName("testharnessDebugScroll");
-    debugScroll->vBar()->useFluentStyle(true);
-    debugScroll->hBar()->useFluentStyle(true);
-    debugScroll->setVisible(true);
-    debugScroll->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
-    debugHost->addChild(debugScroll);
-    auto* debugText = new newui::TextControl();
-    debugText->setName("testharnessDebugText");
-    debugText->setVisible(true);
-    debugText->inputTraits().setReadOnly(true);
-    debugText->style().setBackgroundColor(newui::UIColorManager::colorFor(newui::UIColorRole::ControlBackground));
-    debugScroll->addChild(debugText);
 
     DebugController debug;
-    auto showDebugText = [debugText](const std::string& text) {
-        debugText->inputTraits().setReadOnly(false);
-        debugText->setText(toWide(text));
-        debugText->inputTraits().setReadOnly(true);
-    };
+    // Call Stack / Locals / Watch / Breakpoints / Console, fed by the controller.
+    auto panels = std::make_shared<DebugPanels>(debug);
+    panels->view()->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
+    debugHost->addChild(panels->view());
 
     // The gutter's mark column: every open tab shows its file's breakpoints and, when paused, the current-line arrow.
     // Clicking the column toggles a breakpoint. Marks are re-sent on a change, and when the set of tabs changes.
@@ -288,23 +275,31 @@ int main(int argc, char** argv)
         marks->tabCount = tabs->count();
     };
 
-    // A pause shows the line it stopped on: that file in a tab, the line tinted.
-    debug.setChangedHandler([&tabs, debugHost, showDebugText, marks](const DebugController::Report& report) {
-        debugHost->setVisible(report.state != dbg::SessionState::Idle);
-        showDebugText(report.text);
-        marks->current = report.current;
-        if (report.current.line > 0 && !report.current.file.empty())
+    // Opens a source location in a tab with its line tinted.
+    auto showLocation = [&tabs](const dbg::SourceLocation& where) {
+        if (where.line == 0 || where.file.empty())
         {
-            NativeEditor* editor = tabs->openAt(report.current.file.wstring(), DocumentType::CppSource, report.current.line, 1);
-            if (editor != nullptr)
-            {
-                const std::wstring span = std::to_wstring(report.current.line) + L":" + std::to_wstring(report.current.line);
-                EditorCommandArgs args{};
-                args.text1 = span.c_str();
-                args.text1Length = span.size();
-                editor->execCommand(EditorCommand::HighlightLines, 0, &args);
-            }
+            return;
         }
+        NativeEditor* editor = tabs->openAt(where.file.wstring(), DocumentType::CppSource, where.line, 1);
+        if (editor != nullptr)
+        {
+            const std::wstring span = std::to_wstring(where.line) + L":" + std::to_wstring(where.line);
+            EditorCommandArgs args{};
+            args.text1 = span.c_str();
+            args.text1Length = span.size();
+            editor->execCommand(EditorCommand::HighlightLines, 0, &args);
+        }
+    };
+    panels->onShowSource = showLocation;
+
+    // A pause shows the selected frame's line (the stopped frame unless the user picked another).
+    debug.setChangedHandler([&debug, debugHost, panels, marks, showLocation](const DebugController::Report& report) {
+        debugHost->setVisible(report.state != dbg::SessionState::Idle);
+        panels->update(report);
+        panels->setConsole(debug.session().console());
+        marks->current = report.current;
+        showLocation(report.selected.line > 0 ? report.selected : report.current);
         marks->refresh();
     });
     // postDelayed needs the loop running, so the timer is posted from an idle task.
@@ -545,17 +540,11 @@ int main(int argc, char** argv)
     addRun("Detach", [&debug]() { debug.detach(); });
     addRun("Stop Debugging", [&debug]() { debug.stop(); }, newui::vkF5, newui::kmShift, "Shift+F5");
     // Also toggled by clicking the gutter's mark column; the panel lists them too.
-    addRun("Toggle Breakpoint (caret line)", [&tabs, &debug, showDebugText, marks]() {
+    addRun("Toggle Breakpoint (caret line)", [&tabs, &debug, marks]() {
         const std::uint32_t line = caretLineOf(tabs->activeEditor());
         if (line > 0)
         {
             debug.toggleBreakpoint(std::filesystem::path(tabs->activePath()), line);
-            std::string text = "Breakpoints\n";
-            for (const dbg::BreakpointInfo& bp : debug.session().snapshot().breakpoints)
-            {
-                text += "   " + bp.requested.file.filename().string() + ":" + std::to_string(bp.requested.line) + "\n";
-            }
-            showDebugText(text);
             marks->refresh();
         }
     }, newui::vkF9, newui::kmUndefined, "F9");

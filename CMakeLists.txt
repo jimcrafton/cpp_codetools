@@ -475,6 +475,7 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/EditorStatusBar.cpp
     extension/NativeEditControls/DocumentTabs.cpp
     extension/NativeEditControls/DebugController.cpp
+    extension/NativeEditControls/DebugPanels.cpp
     extension/NativeEditControls/DebugDialogs.cpp
     extension/NativeEditControls/PropertiesPanel.cpp
     extension/NativeEditControls/DocumentOutline.cpp

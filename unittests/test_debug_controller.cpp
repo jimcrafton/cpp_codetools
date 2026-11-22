@@ -119,3 +119,126 @@ TEST(DebugController, LaunchRunsToBreakpointThenStepOverAdvancesLine) {
     EXPECT_TRUE(pollUntilLine(afterLine));
     c.stop();
 }
+
+namespace {
+
+// Polls until the controller reports a pause on `line`; true on success.
+bool pollToLine(DebugController& c, std::vector<DebugController::Report>& reports, std::uint32_t line) {
+    for (int i = 0; i < 300 && (reports.empty() || reports.back().current.line != line); ++i) {
+        c.poll();
+        ::Sleep(25);
+    }
+    return !reports.empty() && reports.back().current.line == line;
+}
+
+const DebugController::VarNode* findRoot(const std::vector<DebugController::VarNode>& nodes, const std::string& name, std::size_t* index = nullptr) {
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        if (nodes[i].var.name == name) {
+            if (index != nullptr) {
+                *index = i;
+            }
+            return &nodes[i];
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
+TEST(DebugController, ExpandLoadsChildrenAndStaysOpenAcrossAStep) {
+    DebugController c;
+    const std::filesystem::path source = DEBUG_FIXTURE_SOURCE;
+    ASSERT_TRUE(c.toggleBreakpoint(source, lineOf("MARK_AFTER")).ok);
+    std::vector<DebugController::Report> reports;
+    c.setChangedHandler([&](const DebugController::Report& r) { reports.push_back(r); });
+    ASSERT_TRUE(c.start(DEBUG_FIXTURE_EXE).ok);
+    ASSERT_TRUE(pollToLine(c, reports, lineOf("MARK_AFTER")));
+
+    EXPECT_FALSE(c.locals().empty());
+    EXPECT_FALSE(reports.back().stack.empty());
+    EXPECT_EQ(reports.back().selectedFrame, 0u);
+
+    // The step to MARK_LOCALS-ish lines declares p; expand it once it exists.
+    ASSERT_TRUE(c.stepOver().ok);
+    ASSERT_TRUE(pollToLine(c, reports, lineOf("MARK_AFTER") + 1));
+    ASSERT_TRUE(c.stepOver().ok);
+    ASSERT_TRUE(pollToLine(c, reports, lineOf("MARK_AFTER") + 2));
+
+    std::size_t pIndex = 0;
+    const DebugController::VarNode* p = findRoot(c.locals(), "p", &pIndex);
+    ASSERT_NE(p, nullptr);
+    ASSERT_TRUE(p->var.hasChildren);
+    EXPECT_FALSE(p->loaded);
+    ASSERT_TRUE(c.expand(false, {pIndex}));
+    p = findRoot(c.locals(), "p");
+    EXPECT_TRUE(p->loaded);
+    EXPECT_FALSE(p->children.empty());
+
+    ASSERT_TRUE(c.stepOver().ok);
+    ASSERT_TRUE(pollToLine(c, reports, lineOf("MARK_AFTER") + 3));
+    p = findRoot(c.locals(), "p");
+    ASSERT_NE(p, nullptr);
+    EXPECT_TRUE(p->loaded) << "an open node stays open after a step";
+
+    c.collapse(false, {pIndex});
+    c.stop();
+}
+
+TEST(DebugController, StepMarksChangedValuesAndSelectFrameRereadsLocals) {
+    DebugController c;
+    const std::filesystem::path source = DEBUG_FIXTURE_SOURCE;
+    ASSERT_TRUE(c.toggleBreakpoint(source, lineOf("MARK_SUM")).ok);
+    std::vector<DebugController::Report> reports;
+    c.setChangedHandler([&](const DebugController::Report& r) { reports.push_back(r); });
+    ASSERT_TRUE(c.start(DEBUG_FIXTURE_EXE).ok);
+    ASSERT_TRUE(pollToLine(c, reports, lineOf("MARK_SUM")));
+    const std::string before = findRoot(c.locals(), "sum")->var.value;
+
+    ASSERT_TRUE(c.stepOver().ok);
+    ASSERT_TRUE(pollToLine(c, reports, lineOf("MARK_AFTER")));
+    const DebugController::VarNode* sum = findRoot(c.locals(), "sum");
+    ASSERT_NE(sum, nullptr);
+    if (sum->var.value != before) {
+        EXPECT_TRUE(sum->changed);
+    }
+    const DebugController::VarNode* a = findRoot(c.locals(), "a");
+    ASSERT_NE(a, nullptr);
+    EXPECT_FALSE(a->changed);
+
+    // Frame 1 is main: different locals, and the report names the selected frame's source.
+    ASSERT_GE(reports.back().stack.size(), 2u);
+    ASSERT_TRUE(c.selectFrame(1).ok);
+    EXPECT_EQ(c.selectedFrame(), 1u);
+    EXPECT_EQ(reports.back().selectedFrame, 1u);
+    EXPECT_EQ(findRoot(c.locals(), "sum"), nullptr);
+    ASSERT_TRUE(c.selectFrame(0).ok);
+    EXPECT_NE(findRoot(c.locals(), "sum"), nullptr);
+    c.stop();
+}
+
+TEST(DebugController, WatchesEvaluateInTheSelectedFrameAndReportErrors) {
+    DebugController c;
+    const std::filesystem::path source = DEBUG_FIXTURE_SOURCE;
+    ASSERT_TRUE(c.toggleBreakpoint(source, lineOf("MARK_AFTER")).ok);
+    std::vector<DebugController::Report> reports;
+    c.setChangedHandler([&](const DebugController::Report& r) { reports.push_back(r); });
+    c.addWatch("sum * 2");            // added while idle: kept, no value yet
+    c.addWatch("no_such_symbol + 1");
+    ASSERT_EQ(c.watchNodes().size(), 2u);
+    EXPECT_TRUE(c.watchNodes()[0].var.value.empty());
+
+    ASSERT_TRUE(c.start(DEBUG_FIXTURE_EXE).ok);
+    ASSERT_TRUE(pollToLine(c, reports, lineOf("MARK_AFTER")));
+    ASSERT_EQ(c.watchNodes().size(), 2u);
+    EXPECT_FALSE(c.watchNodes()[0].var.value.empty());
+    EXPECT_TRUE(c.watchNodes()[0].error.empty());
+    EXPECT_FALSE(c.watchNodes()[1].error.empty());
+
+    c.setWatch(1, "a + b");
+    EXPECT_TRUE(c.watchNodes()[1].error.empty());
+    EXPECT_EQ(c.watchNodes()[1].var.value, "7");
+    c.removeWatch(0);
+    ASSERT_EQ(c.watchExpressions().size(), 1u);
+    EXPECT_EQ(c.watchExpressions()[0], "a + b");
+    c.stop();
+}

@@ -1,0 +1,234 @@
+<title>Debugger Panels</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Layout: testharness window. Editor on top with a data tip, tabbed debug dock below, then a state-by-state strip of each panel. */
+:root {
+  --bg:#f3f4f6; --panel:#ffffff; --panel2:#eceef2; --line:#d5d9e0; --fg:#1d2330; --mut:#5d667a;
+  --accent:#2f6fdb; --bp:#d6322e; --cur:#fff2b8; --curbar:#e0a800; --ok:#1f8a4c; --warn:#b36b00; --claude:#8a4fd6;
+  --code:#fbfbfd; --str:#a3452a; --kw:#2f6fdb; --num:#1c7c7c; --chg:#fde9c4;
+  --sans:Inter,"Segoe UI",system-ui,sans-serif; --mono:"Cascadia Mono","Fira Code",Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#14171d; --panel:#1b1f27; --panel2:#232833; --line:#303644; --fg:#dde2ec; --mut:#8c95a8;
+  --accent:#6aa1ff; --bp:#ff5d57; --cur:#3d3612; --curbar:#e8b923; --ok:#52c17f; --warn:#e0a040; --claude:#b88cf2;
+  --code:#171a21; --str:#e0916f; --kw:#6aa1ff; --num:#58c4c4; --chg:#4a3a14; color-scheme:dark;}}
+:root[data-theme="dark"]{
+  --bg:#14171d; --panel:#1b1f27; --panel2:#232833; --line:#303644; --fg:#dde2ec; --mut:#8c95a8;
+  --accent:#6aa1ff; --bp:#ff5d57; --cur:#3d3612; --curbar:#e8b923; --ok:#52c17f; --warn:#e0a040; --claude:#b88cf2;
+  --code:#171a21; --str:#e0916f; --kw:#6aa1ff; --num:#58c4c4; --chg:#4a3a14; color-scheme:dark;}
+body{background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:13px;
+  padding-block:12px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+h1{font-size:16px;margin:0 0 2px;font-weight:600}
+h2{font-size:12px;margin:18px 0 6px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--mut)}
+.note{color:var(--mut);margin:0 0 10px;max-width:90ch;line-height:1.5}
+code{font:12px var(--mono)}
+.win{background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.menu{display:flex;gap:14px;padding:5px 10px;background:var(--panel2);border-bottom:1px solid var(--line);font-size:12px;flex-wrap:wrap}
+.menu b{font-weight:600;color:var(--accent)}
+.tabs{display:flex;gap:2px;background:var(--panel2);padding:4px 6px 0;overflow-x:auto}
+.tab{padding:4px 12px;border-radius:5px 5px 0 0;font-size:12px;color:var(--mut);white-space:nowrap;border:0;background:none;font-family:inherit;cursor:pointer}
+.tab.on{background:var(--code);color:var(--fg)}
+.tab .cnt{font:10.5px var(--mono);color:var(--mut);margin-left:4px}
+.tab:focus-visible,.btn:focus-visible,.tw button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.code{background:var(--code);font:12.5px/1.55 var(--mono);overflow-x:auto}
+.ln{display:grid;grid-template-columns:22px 36px 18px 1fr;min-width:max-content;white-space:pre}
+.ln.cur{background:var(--cur)}
+.ln .g{display:flex;align-items:center;justify-content:center}
+.ln .n{color:var(--mut);text-align:right;padding-right:8px}
+.ln .a{color:var(--curbar);font-size:11px}
+.bp{width:10px;height:10px;border-radius:50%;background:var(--bp);display:block}
+.bp.hollow{background:none;border:2px solid var(--bp);box-sizing:border-box}
+.bp.cond{background:var(--bp);outline:2px solid var(--warn);outline-offset:1px}
+.bp.off{background:none;border:2px solid var(--mut);box-sizing:border-box}
+.k{color:var(--kw)} .s{color:var(--str)} .d{color:var(--num)}
+.tip{position:relative;display:inline-block;border-bottom:1px dotted var(--mut)}
+.tip .pop{display:none;position:absolute;left:0;top:1.8em;z-index:5;background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font:12px/1.5 var(--mono);box-shadow:0 4px 14px #0003;white-space:pre;min-width:230px}
+.tip:hover .pop,.tip:focus .pop,.tip.open .pop{display:block}
+.pop .h{color:var(--mut);font-family:var(--sans);font-size:11px}
+.pop .x{color:var(--mut)}
+.dock{border-top:1px solid var(--line)}
+.dockbar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:5px 8px;background:var(--panel2);border-bottom:1px solid var(--line)}
+.btn{font:inherit;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:3px 8px;cursor:pointer;display:inline-flex;gap:6px;align-items:center;font-size:12px}
+.btn kbd{font:10.5px var(--mono);color:var(--mut)}
+.pill{border-radius:10px;padding:2px 9px;font-size:11px;border:1px solid var(--warn);color:var(--warn);margin-left:auto}
+.pane{display:none;height:210px;overflow:auto;background:var(--panel)} .pane.on{display:block}
+table{border-collapse:collapse;width:100%;font:12px var(--mono)}
+td,th{padding:3px 10px;text-align:left;white-space:nowrap;border-bottom:1px solid color-mix(in srgb,var(--line) 50%,transparent)}
+th{color:var(--mut);font-weight:400;font-family:var(--sans);position:sticky;top:0;background:var(--panel2);border-bottom:1px solid var(--line)}
+td.ty{color:var(--mut)} td.v.chg{background:var(--chg)} td.err{color:var(--bp);font-family:var(--sans)}
+tr.sel td{background:color-mix(in srgb,var(--accent) 16%,transparent)}
+tr.dim td{color:var(--mut)}
+tr.add td{color:var(--mut);font-family:var(--sans)}
+.ex{display:inline-block;width:14px;color:var(--mut);cursor:pointer;user-select:none}
+.ind{display:inline-block}
+.row-actions{color:var(--mut);font-family:var(--sans);font-size:11px}
+.con{font:12px/1.5 var(--mono);padding:6px 10px;color:var(--mut);white-space:pre-wrap}
+.con .in{color:var(--fg)} .con .er{color:var(--bp)}
+.cin{border-top:1px solid var(--line);padding:5px 10px;font:12px var(--mono);color:var(--mut)}
+.status{display:flex;gap:14px;padding:3px 10px;background:var(--panel2);border-top:1px solid var(--line);font-size:11.5px;color:var(--mut);flex-wrap:wrap}
+.grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr))}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:6px;min-width:0;overflow:hidden}
+.card .ph{background:var(--panel2);padding:5px 10px;font-weight:600;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut)}
+.card .body{overflow-x:auto}
+.card p{margin:0;padding:8px 10px;color:var(--mut);line-height:1.5;font-size:12px;border-top:1px solid var(--line)}
+.ctx{font-size:12px;padding:4px 0;min-width:190px;display:inline-block;background:var(--panel);border:1px solid var(--line);border-radius:6px;margin:8px 10px;box-shadow:0 3px 10px #0002}
+.ctx div{padding:3px 14px;display:flex;justify-content:space-between;gap:20px} .ctx kbd{font:10.5px var(--mono);color:var(--mut)}
+.ctx hr{border:0;border-top:1px solid var(--line);margin:3px 0}
+.leg{margin-top:12px;color:var(--mut);font-size:12px;display:flex;gap:16px;flex-wrap:wrap}
+ul.dec{margin:0;padding-left:18px;line-height:1.6;max-width:100ch}
+</style>
+
+<h1>Debugger panels and data tips</h1>
+<p class="note">Mockup for the Phase 4 remainder (plan section 11). It is the testharness window, paused in <code>compute()</code> of the fixture. The plain-text panel becomes a tabbed dock. Tabs switch, tree rows expand and the data tip shows on hover, but nothing here is wired. Values match the fixture.</p>
+
+<div class="win">
+  <div class="menu"><span>File</span><span>Edit</span><span><b>Debug</b></span><span>View</span></div>
+  <div class="tabs"><button class="tab on" type="button">target.cpp</button><button class="tab" type="button">player.h</button></div>
+  <div class="code">
+<div class="ln"><span class="g"></span><span class="n">5</span><span></span><span><span class="k">int</span> compute(<span class="k">int</span> a, <span class="k">int</span> b) {</span></div>
+<div class="ln"><span class="g"><i class="bp off" title="Disabled"></i></span><span class="n">6</span><span></span><span>    <span class="k">int</span> sum = a + b;</span></div>
+<div class="ln"><span class="g"></span><span class="n">7</span><span></span><span>    Player p{sum, <span class="s">"hero"</span>, <span class="k">nullptr</span>};</span></div>
+<div class="ln"><span class="g"></span><span class="n">8</span><span></span><span>    std::vector&lt;<span class="k">int</span>&gt; v{<span class="d">1</span>,<span class="d">2</span>,<span class="d">3</span>};</span></div>
+<div class="ln cur"><span class="g"><i class="bp"></i></span><span class="n">9</span><span class="a">▶</span><span>    <span class="k">int</span> r = p.health * <span class="d">2</span> + (<span class="k">int</span>)<span class="tip tipv" tabindex="0">v<span class="pop"><span class="h">std::vector&lt;int&gt;  ·  frame #0</span>
+size=3  {1, 2, 3}
+<span class="x">▸ [0]  1
+▸ [1]  2
+▸ [2]  3</span>
+<span class="h">Click to pin  ·  Esc to dismiss</span></span></span>.size();</span></div>
+<div class="ln"><span class="g"></span><span class="n">10</span><span></span><span>    <span class="k">return</span> r;</span></div>
+  </div>
+
+  <div class="dock">
+    <div class="dockbar">
+      <button class="btn" type="button">Continue <kbd>F5</kbd></button>
+      <button class="btn" type="button">Over <kbd>F10</kbd></button>
+      <button class="btn" type="button">Into <kbd>F11</kbd></button>
+      <button class="btn" type="button">Out <kbd>Shift+F11</kbd></button>
+      <button class="btn" type="button">Stop <kbd>Shift+F5</kbd></button>
+      <span class="pill">Paused: breakpoint #1</span>
+    </div>
+    <div class="tabs" id="dtabs" role="tablist">
+      <button class="tab on" role="tab" data-p="stack" type="button">Call Stack<span class="cnt">5</span></button>
+      <button class="tab" role="tab" data-p="locals" type="button">Locals<span class="cnt">6</span></button>
+      <button class="tab" role="tab" data-p="watch" type="button">Watch<span class="cnt">3</span></button>
+      <button class="tab" role="tab" data-p="bps" type="button">Breakpoints<span class="cnt">3</span></button>
+      <button class="tab" role="tab" data-p="con" type="button">Console</button>
+    </div>
+
+    <div class="pane on" id="p-stack"><table>
+      <tr><th></th><th>Function</th><th>Location</th><th>Module</th></tr>
+      <tr class="sel"><td>▶</td><td>compute</td><td>target.cpp:9</td><td class="ty">target.exe</td></tr>
+      <tr><td></td><td>main</td><td>target.cpp:13</td><td class="ty">target.exe</td></tr>
+      <tr class="dim"><td></td><td>__scrt_common_main_seh</td><td>exe_common.inl:288</td><td class="ty">target.exe</td></tr>
+      <tr class="dim"><td></td><td>BaseThreadInitThunk</td><td>no source</td><td class="ty">KERNEL32.DLL</td></tr>
+      <tr class="dim"><td></td><td>RtlUserThreadStart</td><td>no source</td><td class="ty">ntdll.dll</td></tr>
+    </table></div>
+
+    <div class="pane" id="p-locals"><table id="tree">
+      <tr><th>Name</th><th>Value</th><th>Type</th></tr>
+      <tr data-id="a"><td><span class="ex"></span>a</td><td class="v">3</td><td class="ty">int</td></tr>
+      <tr data-id="b"><td><span class="ex"></span>b</td><td class="v">4</td><td class="ty">int</td></tr>
+      <tr data-id="sum"><td><span class="ex"></span>sum</td><td class="v chg">7</td><td class="ty">int</td></tr>
+      <tr data-id="p"><td><span class="ex" data-t="p">▾</span>p</td><td class="v">{health=7, name="hero", next=nullptr}</td><td class="ty">Player</td></tr>
+      <tr data-p="p"><td><span class="ind" style="width:14px"></span><span class="ex"></span>health</td><td class="v">7</td><td class="ty">int</td></tr>
+      <tr data-p="p"><td><span class="ind" style="width:14px"></span><span class="ex"></span>name</td><td class="v">"hero"</td><td class="ty">std::string</td></tr>
+      <tr data-p="p"><td><span class="ind" style="width:14px"></span><span class="ex"></span>next</td><td class="v">nullptr</td><td class="ty">Player*</td></tr>
+      <tr data-id="v"><td><span class="ex" data-t="v">▸</span>v</td><td class="v">size=3 {1, 2, 3}</td><td class="ty">std::vector&lt;int&gt;</td></tr>
+      <tr data-p="v" hidden><td><span class="ind" style="width:14px"></span><span class="ex"></span>[0]</td><td class="v">1</td><td class="ty">int</td></tr>
+      <tr data-p="v" hidden><td><span class="ind" style="width:14px"></span><span class="ex"></span>[1]</td><td class="v">2</td><td class="ty">int</td></tr>
+      <tr data-p="v" hidden><td><span class="ind" style="width:14px"></span><span class="ex"></span>[2]</td><td class="v">3</td><td class="ty">int</td></tr>
+      <tr data-id="r"><td><span class="ex"></span>r</td><td class="v chg">0</td><td class="ty">int</td></tr>
+    </table></div>
+
+    <div class="pane" id="p-watch"><table>
+      <tr><th>Expression</th><th>Value</th><th>Type</th></tr>
+      <tr><td>sum * 2</td><td>14</td><td class="ty">int</td></tr>
+      <tr><td>v.size()</td><td>3</td><td class="ty">unsigned __int64</td></tr>
+      <tr><td>p.name.size()</td><td class="err">function calls are not evaluated</td><td></td></tr>
+      <tr class="add"><td>Add expression…</td><td></td><td></td></tr>
+    </table></div>
+
+    <div class="pane" id="p-bps"><table>
+      <tr><th></th><th>Location</th><th>Condition</th><th>Hits</th><th>Bound to</th></tr>
+      <tr><td><i class="bp"></i></td><td>target.cpp:9</td><td class="ty">none</td><td>1</td><td class="ty">target.cpp:9</td></tr>
+      <tr><td><i class="bp cond"></i></td><td>target.cpp:12</td><td>a == 3</td><td>0</td><td class="ty">target.cpp:12</td></tr>
+      <tr class="dim"><td><i class="bp hollow"></i></td><td>mylib.cpp:40</td><td class="ty">none</td><td>0</td><td>pending: module not loaded</td></tr>
+      <tr class="dim"><td><i class="bp off"></i></td><td>target.cpp:6</td><td class="ty">none</td><td>0</td><td>disabled</td></tr>
+    </table></div>
+
+    <div class="pane" id="p-con"><div class="con">ModLoad: 00007ff7`ce300000  target.exe
+ModLoad: 00007ffa`37580000  KERNELBASE.dll
+<span class="in">Breakpoint 1 hit</span>
+<span class="in">&gt; dx p</span>
+p                 : {health=7, name="hero", next=nullptr}
+<span class="er">Symbols: no PDB for ucrtbase.dll (deferred)</span></div>
+      <div class="cin">&gt; type a cdb command, for example k, dt, dx</div></div>
+
+    <div class="status"><span>Paused</span><span>Thread 0 · main</span><span>Frame #0 compute</span><span>Snapshot 7</span></div>
+  </div>
+</div>
+
+<h2>Panels in each state</h2>
+<div class="grid">
+  <div class="card"><div class="ph">Call Stack: frame selected</div><div class="body"><table>
+    <tr><td>▶</td><td>compute</td><td>target.cpp:9</td></tr>
+    <tr class="sel"><td>◦</td><td>main</td><td>target.cpp:13</td></tr></table></div>
+    <p>Single click selects a frame and switches Locals and Watch to it. The editor opens the file and moves a hollow arrow to that line. The yellow arrow stays on the frame that is actually stopped. Frames without source are dimmed and do nothing on click.</p></div>
+
+  <div class="card"><div class="ph">Locals: after a step</div><div class="body"><table>
+    <tr><td>sum</td><td class="v chg">7</td><td class="ty">int</td></tr>
+    <tr><td>r</td><td class="v chg">0</td><td class="ty">int</td></tr>
+    <tr><td>a</td><td>3</td><td class="ty">int</td></tr></table></div>
+    <p>Values that changed since the last stop get the orange tint and sort no differently. Children load when a row is expanded (<code>debug_children</code>), and an expansion survives a step while the path still exists.</p></div>
+
+  <div class="card"><div class="ph">Watch: editing and errors</div><div class="body"><table>
+    <tr><td>sum * 2</td><td>14</td><td class="ty">int</td></tr>
+    <tr><td>q + 1</td><td class="err">no symbol "q" in current scope</td><td></td></tr>
+    <tr><td><span style="border-bottom:1px solid var(--accent)">p.hea</span>▌</td><td></td><td></td></tr></table></div>
+    <p>Double-click a name to edit it, Enter commits, Delete removes the row. A watch that fails stays in the list and re-evaluates at the next stop, so it can come good in another frame. Watches are saved with the launch options.</p></div>
+
+  <div class="card"><div class="ph">Breakpoints: right-click</div><div class="body">
+    <div class="ctx"><div>Go to source</div><div>Disable <kbd>Ctrl+F9</kbd></div><div>Edit condition…</div><div>Hit count…</div><hr><div>Delete <kbd>Del</kbd></div><div>Delete all</div></div></div>
+    <p>The checkbox column toggles. A pending breakpoint shows why it has not bound. Double-click jumps to the line.</p></div>
+</div>
+
+<h2>Data tip</h2>
+<div class="grid">
+  <div class="card"><div class="ph">Hover</div><div class="body" style="padding:8px 10px;font:12px/1.5 var(--mono)">
+<b>p</b>  Player  {health=7, name="hero", next=nullptr}<br>
+<span style="color:var(--mut)">▾ health  7</span><br>
+<span style="color:var(--mut)">▾ name  "hero"</span><br>
+<span style="color:var(--mut)">▾ next  nullptr</span></div>
+    <p>Appears after about 400 ms on an identifier or a selection while paused. It evaluates in the selected frame using <code>debug_evaluate</code> and shows one level of children, expandable with a click. Moving the mouse off or pressing Esc closes it. Nothing shows while running.</p></div>
+</div>
+
+<h2>Proposed decisions</h2>
+<ul class="dec">
+  <li>The dock sits under the editors and replaces the current text panel. Tabs keep it narrow, and each tab shows a count.</li>
+  <li>Locals and Watch share one lazy tree model. Call Stack and Breakpoints are flat list models.</li>
+  <li>Watch needs session support first (plan item DBG-06), so the Watch tab can ship after the other three.</li>
+  <li>Data tips reuse the Watch evaluator and honour the same policy for function calls.</li>
+  <li>Changed-value tint compares against the previous snapshot by path, and clears when the target resumes.</li>
+</ul>
+<div class="leg"><span>● bound</span><span>○ pending</span><span>◉ conditional</span><span style="color:var(--mut)">◌ disabled</span><span>▶ stopped frame</span></div>
+
+<script>
+document.getElementById('dtabs').addEventListener('click',function(e){
+  var b=e.target.closest('.tab'); if(!b){return;}
+  document.querySelectorAll('#dtabs .tab').forEach(function(t){t.classList.toggle('on',t===b);});
+  document.querySelectorAll('.pane').forEach(function(p){p.classList.toggle('on',p.id==='p-'+b.dataset.p);});
+});
+document.getElementById('tree').addEventListener('click',function(e){
+  var x=e.target.closest('.ex[data-t]'); if(!x){return;}
+  var open=x.textContent==='▸'; x.textContent=open?'▾':'▸';
+  document.querySelectorAll('#tree tr[data-p="'+x.dataset.t+'"]').forEach(function(r){r.hidden=!open;});
+});
+document.querySelectorAll('.pane tr').forEach(function(r){
+  r.addEventListener('click',function(){
+    if(r.closest('#tree')||r.querySelector('th')||r.classList.contains('add')){return;}
+    r.parentNode.querySelectorAll('tr.sel').forEach(function(s){s.classList.remove('sel');});
+    r.classList.add('sel');
+  });
+});
+document.querySelector('.tipv').addEventListener('click',function(){this.classList.toggle('open');});
+</script>

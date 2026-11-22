@@ -152,6 +152,7 @@ add_executable(nativeeditcontrols_tests
     test_controller_wiring_action.cpp
     test_new_controller_dialog.cpp
     test_debug_dialogs.cpp
+    test_debug_panels.cpp
     test_include_manager.cpp
     test_include_planner.cpp
     test_delegate_rows.cpp
@@ -179,6 +180,12 @@ target_link_libraries(nativeeditcontrols_tests PRIVATE nativeeditcontrols_core G
 target_compile_definitions(nativeeditcontrols_tests PRIVATE EXPLORER_TEST_FIXTURES="${CMAKE_SOURCE_DIR}/unittests/fixtures/cmake_fileapi")
 
 cpptools_copy_libclang_dll(nativeeditcontrols_tests)
+# test_debug_panels.cpp runs the cppdebug fixture to a breakpoint.
+add_dependencies(nativeeditcontrols_tests cppdebug_fixture)
+target_compile_definitions(nativeeditcontrols_tests PRIVATE
+    DEBUG_FIXTURE_EXE="$<TARGET_FILE:cppdebug_fixture>"
+    DEBUG_FIXTURE_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/debug_target/target.cpp")
+cppdebug_copy_dbgeng(nativeeditcontrols_tests)
 
 # Same Resources/Images/icons/... this binary's own tests resolve real
 # icon paths against (ToolboxRegistry/ToolboxController tests, e.g.) -
