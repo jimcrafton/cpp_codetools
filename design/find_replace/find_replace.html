@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Find / Replace / Go to line - codetools++</title>
+<style>
+/* Tokens: design/reference/color_editor_dialog_tokens.css (dark chrome family) */
+:root{
+  --dlg-surface:#1C1D1F; --dlg-surface-2:#232427; --dlg-surface-3:#2B2C2F; --dlg-border:#333437;
+  --text-hi:#EDEDEE; --text-lo:#8F9094; --focus-ring:rgba(255,255,255,.4);
+  --radius-sm:5px; --radius-md:7px; --radius-lg:10px;
+  --font-ui:'Segoe UI','Inter',system-ui,sans-serif;
+  --font-mono:'Cascadia Mono','JetBrains Mono',Consolas,monospace;
+  --elev-shadow:0 0 0 rgba(0,0,0,0);  /* set by setElevation() below - mirrors newui ViewStyle::elevation */
+  --shadow-dialog:0 24px 60px rgba(0,0,0,.35),0 4px 14px rgba(0,0,0,.25);
+  /* editor content colors (code pane + minimap only, not chrome) */
+  --code-bg:#161719; --code-fg:#D4D4D4; --code-gutter:#5A5B5F; --code-line:#1F2023;
+  --match-all:rgba(255,255,255,.14); --match-cur:rgba(255,255,255,.34);
+  --k-code:#C9CCD1; --k-comment:#6FA05C; --k-string:#D9A87E;   /* match-kind colors, same hues as syntax */
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#0f1011;color:var(--text-hi);font-family:var(--font-ui);font-size:13px}
+.page{max-width:1000px;margin:0 auto;padding:20px}
+h1{font-size:14px;font-weight:600;margin:0 0 4px}
+.sub{color:var(--text-lo);font-size:12px;margin:0 0 16px}
+.hint{color:var(--text-lo);font-size:11.5px;margin-top:12px;line-height:1.65}
+.hint b{color:var(--text-hi);font-weight:600}
+kbd{font-family:var(--font-mono);font-size:11px;background:var(--dlg-surface-3);border:1px solid var(--dlg-border);border-radius:4px;padding:1px 5px;color:var(--text-hi)}
+code{font-family:var(--font-mono);font-size:11.5px}
+
+/* ---------- editor mock ---------- */
+.editor{position:relative;height:520px;background:var(--code-bg);border:1px solid var(--dlg-border);border-radius:8px;overflow:hidden;font-family:var(--font-mono);font-size:13px}
+#lines{position:absolute;left:0;top:0;right:56px;bottom:0}
+.line{display:flex;height:20px;line-height:20px;white-space:pre}
+.line.cur{background:var(--code-line)}
+.gutter{width:46px;text-align:right;padding-right:12px;color:var(--code-gutter);flex-shrink:0;user-select:none}
+.code{color:var(--code-fg)}
+mark{background:var(--match-all);color:inherit;border-radius:2px}
+mark.cur{background:var(--match-cur);outline:1px solid rgba(255,255,255,.55)}
+mark del{text-decoration:line-through;text-decoration-color:rgba(214,138,128,.9);opacity:.6}
+mark ins{text-decoration:none;border-bottom:1px solid var(--text-hi);background:rgba(255,255,255,.10);margin-left:3px;padding:0 2px;border-radius:2px}
+.cm{color:#6B7F5C}
+
+/* ---------- minimap (right gutter strip) ---------- */
+.minimap{position:absolute;top:0;right:0;bottom:0;width:56px;background:#131416;border-left:1px solid var(--dlg-border);cursor:pointer}
+.mm-tick{position:absolute;left:8px;right:8px;height:3px;border-radius:1px;opacity:.9}
+.mm-tick.cur{left:3px;right:3px;height:5px;outline:1px solid #fff}
+.mm-caret{position:absolute;left:0;width:3px;height:6px;background:var(--text-hi);border-radius:0 2px 2px 0}
+.mm-fn{position:absolute;left:0;right:0;border-top:1px dashed rgba(255,255,255,.08)}
+.mm-fnlabel{position:absolute;right:3px;font-size:9.5px;color:var(--text-lo);font-family:var(--font-ui);opacity:.75}
+
+/* ---------- find widget ---------- */
+.findbar{position:absolute;top:8px;left:8px;width:452px;background:var(--dlg-surface);border:1px solid var(--dlg-border);border-radius:var(--radius-lg);box-shadow:var(--elev-shadow);padding:8px;display:none;flex-direction:column;gap:6px;font-family:var(--font-ui)}
+.findbar.open{display:flex}
+.frow{display:flex;align-items:center;gap:4px;height:28px}
+.chev{width:20px;height:28px;border:none;background:transparent;color:var(--text-lo);border-radius:var(--radius-sm);cursor:pointer;font-size:11px;padding:0}
+.chev:hover{background:var(--dlg-surface-3);color:var(--text-hi)}
+.spacer20{width:20px;flex-shrink:0}
+.field{flex:1;height:28px;background:var(--dlg-surface-2);border:1px solid var(--dlg-border);border-radius:var(--radius-md);color:var(--text-hi);font-family:var(--font-mono);font-size:12.5px;padding:0 8px;min-width:0}
+.field:focus{outline:none;border-color:rgba(255,255,255,.35)}
+.field.bad{border-color:#C0645A}
+.field::placeholder{color:var(--text-lo);font-family:var(--font-ui)}
+.tbtn{width:28px;height:28px;border:1px solid transparent;background:transparent;color:var(--text-lo);border-radius:var(--radius-sm);cursor:pointer;font-family:var(--font-ui);font-size:12px;padding:0;flex-shrink:0}
+.tbtn:hover{background:var(--dlg-surface-3);color:var(--text-hi)}
+.tbtn.on{background:var(--dlg-surface-3);color:var(--text-hi);border-color:var(--dlg-border)}
+.tbtn:disabled{opacity:.35;cursor:default}
+.count{width:64px;text-align:center;color:var(--text-lo);font-size:11.5px;flex-shrink:0;font-variant-numeric:tabular-nums}
+.count.none{color:#D68A80}
+.btn{font-family:inherit;font-size:12px;font-weight:500;height:28px;padding:0 12px;border-radius:var(--radius-md);cursor:pointer;border:1px solid var(--dlg-border);background:transparent;color:var(--text-hi);flex-shrink:0}
+.btn:hover{background:var(--dlg-surface-3)}
+.btn:disabled{opacity:.35;cursor:default}
+.btn.solid{background:var(--text-hi);color:#1C1D1F;border-color:transparent}
+.btn.solid:hover{background:#fff}
+.btn.solid:disabled{background:var(--text-hi)}
+.btn.small{height:28px;padding:0 10px}
+
+/* scope row: kind chips + region chips + per-function breakdown */
+.srow{display:flex;align-items:center;gap:8px;height:24px;padding-left:20px}
+.seg{display:flex;background:var(--dlg-surface-2);border-radius:var(--radius-md);padding:2px;gap:2px}
+.chip{border:none;background:transparent;color:var(--text-lo);font-family:inherit;font-size:11.5px;padding:3px 8px;border-radius:var(--radius-sm);cursor:pointer;display:flex;align-items:center;gap:5px}
+.chip:hover{color:var(--text-hi)}
+.chip.active{background:var(--dlg-surface-3);color:var(--text-hi)}
+.dot{width:7px;height:7px;border-radius:50%;display:inline-block}
+.breakdown{color:var(--text-lo);font-size:11px;padding-left:20px;min-height:14px;line-height:14px}
+.breakdown b{color:var(--text-hi);font-weight:500}
+
+/* ---------- go to line ---------- */
+.grip{align-self:center;width:36px;height:4px;border-radius:2px;background:var(--dlg-border);cursor:move;margin:-3px 0 0;flex-shrink:0}
+.grip:hover{background:var(--text-lo)}
+.caretbar{position:absolute;width:2px;height:17px;background:var(--text-hi);pointer-events:none;animation:blink 1.1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.seg.place{display:inline-flex;vertical-align:middle;margin-left:8px}
+.goto{position:absolute;top:8px;left:8px;width:300px;background:var(--dlg-surface);border:1px solid var(--dlg-border);border-radius:var(--radius-lg);box-shadow:var(--elev-shadow);padding:10px;display:none;flex-direction:column;gap:6px;font-family:var(--font-ui)}
+.goto.open{display:flex}
+.goto .frow{gap:8px}
+.goto label{color:var(--text-lo);font-size:12px;flex-shrink:0}
+.goto .field{font-size:13px}
+.gmsg{font-size:11.5px;color:var(--text-lo)}
+.gmsg.err{color:#D68A80}
+
+/* raised widgets: one surface step lighter than tool chrome so elevation reads on a dark editor.
+   Local overrides re-map the field/chip/hover steps up one level inside the widget only. */
+.findbar,.goto{background:#232427;--dlg-surface-2:#2B2C2F;--dlg-surface-3:#34353A}
+
+.controls{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Find / Replace / Go to line</h1>
+  <p class="sub">Overlay widgets inside the C++ editor (non-modal, dark chrome), with ghosted replace preview, semantic scope chips, a match minimap and rename-aware replace.</p>
+
+  <div class="controls">
+    <button class="btn" onclick="FR.open(false)">Find <kbd>Ctrl+F</kbd></button>
+    <button class="btn" onclick="FR.open(true)">Replace <kbd>Ctrl+H</kbd></button>
+    <button class="btn" onclick="GT.open()">Go to line <kbd>Ctrl+G</kbd></button>
+    <span style="color:var(--text-lo);font-size:12px;align-self:center;margin-left:8px">Placement</span>
+    <div class="seg place" id="placeSeg">
+      <button class="chip active" data-place="caret">Near caret</button>
+      <button class="chip" data-place="corner">Top-right</button>
+    </div>
+    <span style="color:var(--text-lo);font-size:12px;align-self:center;margin-left:8px">Elevation</span>
+    <div class="seg place" id="elevSeg">
+      <button class="chip" data-elev="0">0</button>
+      <button class="chip" data-elev="8">Card 8</button>
+      <button class="chip" data-elev="16">Tooltip 16</button>
+      <button class="chip active" data-elev="32">Flyout 32</button>
+      <button class="chip" data-elev="128">Dialog 128</button>
+    </div>
+    <span style="color:var(--text-lo);font-size:12px;align-self:center">click a line in the editor to move the caret</span>
+  </div>
+
+  <div class="editor" id="editor" tabindex="0">
+    <div id="lines"></div>
+    <div class="minimap" id="minimap" title="Click to jump"></div>
+
+    <!-- FIND / REPLACE -->
+    <div class="caretbar" id="caretbar"></div>
+    <div class="findbar" id="findbar" name="findbar">
+      <div class="grip" id="grip" title="Drag to move; the spot is remembered"></div>
+      <div class="frow" id="findRow">
+        <button class="chev" id="expandBtn" title="Toggle replace">&#9656;</button>
+        <input class="field" id="findInput" placeholder="Find" spellcheck="false" autocomplete="off">
+        <button class="tbtn" id="caseBtn" title="Match case (Alt+C)">Aa</button>
+        <button class="tbtn" id="wordBtn" title="Whole word (Alt+W)"><u>ab</u></button>
+        <span class="count" id="count"></span>
+        <button class="tbtn" id="prevBtn" title="Previous (Shift+Enter)">&#9650;</button>
+        <button class="tbtn" id="nextBtn" title="Next (Enter)">&#9660;</button>
+        <button class="tbtn" id="closeBtn" title="Close (Esc)">&#10005;</button>
+      </div>
+      <div class="frow" id="replaceRow" style="display:none">
+        <span class="spacer20"></span>
+        <input class="field" id="replaceInput" placeholder="Replace" spellcheck="false" autocomplete="off">
+        <button class="btn" id="replaceBtn">Replace</button>
+        <button class="btn" id="renameBtn" title="Rename the symbol: code references only, comments and strings untouched">Rename</button>
+        <button class="btn solid" id="replaceAllBtn">Replace all</button>
+      </div>
+      <div class="srow" id="scopeRow">
+        <div class="seg" id="kindSeg">
+          <button class="chip active" data-kind="all">All</button>
+          <button class="chip" data-kind="code"><span class="dot" style="background:var(--k-code)"></span>Code</button>
+          <button class="chip" data-kind="comment"><span class="dot" style="background:var(--k-comment)"></span>Comments</button>
+          <button class="chip" data-kind="string"><span class="dot" style="background:var(--k-string)"></span>Strings</button>
+        </div>
+        <div class="seg" id="regionSeg">
+          <button class="chip active" data-region="file">File</button>
+          <button class="chip" data-region="fn" id="fnChip">Function</button>
+        </div>
+      </div>
+      <div class="breakdown" id="breakdown"></div>
+    </div>
+
+    <!-- GO TO LINE -->
+    <div class="goto" id="gotobox">
+      <div class="frow">
+        <label for="gotoInput">Go to line</label>
+        <input class="field" id="gotoInput" placeholder="line or line:column" spellcheck="false" autocomplete="off">
+      </div>
+      <div class="gmsg" id="gotoMsg"></div>
+    </div>
+  </div>
+
+  <div class="hint">
+    <b>Basics</b><br>
+    &bull; <kbd>Ctrl+F</kbd> opens Find, seeded from the selection; <kbd>Ctrl+H</kbd> opens with Replace showing. Matches highlight live; <kbd>Enter</kbd>/<kbd>Shift+Enter</kbd> = next/previous, wrapping. <kbd>Esc</kbd> closes. Toggles, scope and last text persist.<br>
+    &bull; Go to line: <kbd>Ctrl+G</kbd>, accepts <code>128</code> or <code>128:15</code>, <kbd>Enter</kbd> jumps, out-of-range shows the valid range and stays open.<br>
+    <b>Placement</b> &ndash; opens <em>just below the caret line</em> (above if there's no room), aligned to the caret column, never covering the caret line. It then <em>holds still</em> while you step through matches, and only re-anchors (to the other side of that match) if it would hide the current match. Drag the grip to put it somewhere else, which is remembered for the session. Toggle "Top-right" above to compare with the VS-style corner. Go to line uses the same rule.<br>
+    <b>Token awareness</b> &ndash; with nothing selected, Ctrl+F / Ctrl+H use the identifier the caret is in (or right after) as the find text, and turn on whole-word so <code>path</code> doesn't match <code>filePath</code>. With Replace, the Replace field is pre-filled with the same token, selected and focused, so you just type the new name and the ghost preview shows immediately. Typing in Find drops the auto whole-word; clicking the lit <u>ab</u> turns it off. Click another spot in the editor and press Ctrl+F again to re-seed. If the token is a local variable or parameter of the current function, the region chip switches to <em>Function</em> automatically (anything else: <em>File</em>); you can still flip it. If the caret isn't on a token, the last search text is kept.<br>
+    <b>Elevation</b> &ndash; the widgets use newui's own <code>ViewStyle::elevation</code> drop shadow (soft, offset diagonally down-right, 35% black) instead of a hand-drawn CSS shadow; the Elevation switcher shows the named levels. Flyout (32) is the proposed level for Find/Replace/Go to line. Because a black shadow is faint on a dark editor, the widgets also sit one surface step lighter (<code>#232427</code>, fields <code>#2B2C2F</code>) than normal chrome.<br>
+    <b>1. Ghosted replace preview</b> &ndash; type in Replace and every match in the code shows the old text struck through with the new text next to it, in place. Nothing changes until you commit.<br>
+    <b>2. Semantic scope chips</b> &ndash; restrict matches to Code / Comments / Strings (classified from the lexer today, libclang tokens later) and to File or the current Function. Try <code>path</code> with Code, then Function.<br>
+    <b>3. Match minimap</b> &ndash; ticks for every match, colored by kind, current match outlined; per-function counts show under the chips. Click the strip to jump. (Same strip can be mirrored on the left for other visualizations.)<br>
+    <b>4. Rename-aware replace</b> &ndash; when the query is a plain identifier that occurs in code, <em>Rename</em> appears active: it replaces code references only (comments and strings untouched), within the chosen region. <em>Replace all</em> stays purely textual. Try <code>parseBuffer</code> with a new name and compare the two.
+  </div>
+</div>
+
+<script>
+let SRC = `#include <vector>
+#include <string>
+
+// Parses a source file and returns its outline.
+namespace cpptools {
+
+class Parser {
+public:
+    Parser();
+    ParseResult parseFile(const std::string& path);
+    ParseResult parseBuffer(const std::string& path,
+                            const std::string& content);
+private:
+    ClangIndex index_;
+    std::vector<Symbol> symbols_;
+};
+
+// parseFile reads the file, then calls parseBuffer.
+ParseResult Parser::parseFile(const std::string& path) {
+    std::string content = readAll(path);
+    log("parseFile: path=" + path);
+    return parseBuffer(path, content);
+}
+
+ParseResult Parser::parseBuffer(const std::string& path,
+                                const std::string& content) {
+    ParseResult result;
+    // walk the translation unit; path is only used for diagnostics
+    for (auto& s : symbols_) result.symbols.push_back(s);
+    return result;
+}
+
+} // namespace cpptools`.split('\n');
+
+const esc = s => s.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const $ = id => document.getElementById(id);
+const isIdent = s => /^[A-Za-z_]\w*$/.test(s);
+
+/* ---- tiny lexer: per-character kind ('k' code, 'c' comment, 's' string) ---- */
+function kinds(text){
+  const k = new Array(text.length).fill('k');
+  let inStr = false;
+  for(let i = 0; i < text.length; i++){
+    if(!inStr && text[i] === '/' && text[i+1] === '/'){ for(let j = i; j < text.length; j++) k[j] = 'c'; break; }
+    if(text[i] === '"'){ if(!inStr){ inStr = true; k[i] = 's'; } else { k[i] = 's'; inStr = false; } continue; }
+    if(inStr) k[i] = 's';
+  }
+  return k;
+}
+const KIND_NAME = {k:'code', c:'comment', s:'string'};
+const KIND_COLOR = {k:'var(--k-code)', c:'var(--k-comment)', s:'var(--k-string)'};
+
+/* ---- regions: functions (and the class) as [start,end] line ranges ---- */
+function regions(){
+  const out = [];
+  for(let i = 0; i < SRC.length; i++){
+    const m = /^ParseResult Parser::(\w+)/.exec(SRC[i]);
+    if(m){ let e = i; while(e < SRC.length && SRC[e] !== '}') e++; out.push({name:m[1], start:i, end:e}); i = e; }
+  }
+  return out;
+}
+const fnAt = ln => regions().find(r => ln >= r.start && ln <= r.end);
+// Stand-in for libclang: names declared inside the function (parameters, locals, range-for vars).
+function localsOf(fn){
+  const names = new Set();
+  for(let i = fn.start; i <= fn.end; i++){
+    const t = SRC[i]; let m;
+    const params = /(?:&|\*|\s)(\w+)\s*[,)]/g;
+    if(i <= fn.start + 1) while((m = params.exec(t))) names.add(m[1]);           // header (may wrap to 2 lines)
+    if((m = /^\s+[\w:<>]+(?:<[^>]*>)?[&*]?\s+(\w+)\s*(=|;)/.exec(t))) names.add(m[1]);
+    if((m = /for\s*\(\s*auto&?\s+(\w+)\s*:/.exec(t))) names.add(m[1]);
+  }
+  return names;
+}
+function setRegion(r){
+  FR.region = r;
+  document.querySelectorAll('#regionSeg .chip').forEach(x => x.classList.toggle('active', x.dataset.region === r));
+}
+
+/* ---- placement: anchored near the caret when opened, then holds still ---- */
+const CH = 7.8, LH = 20, GUTTER = 46;
+let PLACE = 'caret';
+const caretX = () => GUTTER + FR.caretCol * CH;
+
+function place(el, anchorLine){
+  const ed = $('editor'), W = ed.clientWidth - 56, H = ed.clientHeight;
+  const w = el.offsetWidth, h = el.offsetHeight;
+  let left, top;
+  if(el === $('findbar') && FR.dragged){ left = FR.dragged.left; top = FR.dragged.top; }
+  else if(PLACE === 'corner'){ left = W - w - 10; top = 8; }
+  else {
+    left = Math.min(Math.max(caretX() - 24, 6), W - w - 6);
+    top = (anchorLine + 1) * LH + 6;                 // prefer below the anchor line
+    if(top + h > H - 6) top = anchorLine * LH - h - 6; // else above it
+    if(top < 6) top = 6;
+  }
+  el.style.left = left + 'px'; el.style.top = top + 'px';
+}
+function coversMatch(el, m){
+  const t = el.offsetTop, h = el.offsetHeight, l = el.offsetLeft, w = el.offsetWidth;
+  const y = m.line * LH, x = GUTTER + m.col * CH, x2 = x + m.len * CH;
+  return y < t + h && y + LH > t && x < l + w && x2 > l;
+}
+
+/* ---- painting ---- */
+function paint(){
+  const cb = $('caretbar');
+  cb.style.top = (FR.caretLine * LH + 1.5) + 'px'; cb.style.left = caretX() + 'px';
+  const showGhost = FR.showReplace && $('replaceInput').value !== '' && FR.matches.length;
+  const byLine = {};
+  FR.matches.forEach((m, i) => (byLine[m.line] = byLine[m.line] || []).push({...m, i}));
+  const out = [];
+  SRC.forEach((text, ln) => {
+    let html = '', pos = 0;
+    (byLine[ln] || []).forEach(m => {
+      html += esc(text.slice(pos, m.col));
+      const old = esc(text.slice(m.col, m.col + m.len));
+      const inner = showGhost ? `<del>${old}</del><ins>${esc($('replaceInput').value)}</ins>` : old;
+      html += `<mark${m.i === FR.cur ? ' class="cur"' : ''}>${inner}</mark>`;
+      pos = m.col + m.len;
+    });
+    html += esc(text.slice(pos));
+    out.push(`<div class="line${ln === FR.caretLine ? ' cur' : ''}"><span class="gutter">${ln + 1}</span><span class="code">${html}</span></div>`);
+  });
+  $('lines').innerHTML = out.join('');
+  paintMinimap();
+}
+
+function paintMinimap(){
+  const mm = $('minimap'), H = mm.clientHeight || 518, n = SRC.length;
+  const y = ln => (ln + 0.5) / n * H;
+  let h = '';
+  regions().forEach(r => {
+    h += `<div class="mm-fn" style="top:${r.start / n * H}px"></div>`;
+  });
+  FR.matches.forEach((m, i) => {
+    h += `<div class="mm-tick${i === FR.cur ? ' cur' : ''}" style="top:${y(m.line) - 1.5}px;background:${KIND_COLOR[m.kind]}"></div>`;
+  });
+  h += `<div class="mm-caret" style="top:${y(FR.caretLine) - 3}px"></div>`;
+  mm.innerHTML = h;
+}
+$('minimap').addEventListener('click', e => {
+  const r = e.currentTarget.getBoundingClientRect();
+  const ln = Math.min(SRC.length - 1, Math.max(0, Math.floor((e.clientY - r.top) / r.height * SRC.length)));
+  if(FR.matches.length){                       // jump to the nearest match
+    let best = 0;
+    FR.matches.forEach((m, i) => { if(Math.abs(m.line - ln) < Math.abs(FR.matches[best].line - ln)) best = i; });
+    FR.cur = best; FR.update();
+  } else { FR.caretLine = ln; paint(); }
+});
+
+/* ---------------- Find / Replace ---------------- */
+const FR = {
+  matchCase:false, wholeWord:false, kind:'all', region:'file',
+  matches:[], cur:-1, showReplace:false, caretLine:19, caretCol:19, dragged:null,
+  autoWord:false, userCaret:true,
+  tokenAtCaret(){                       // identifier containing the caret, or ending exactly at it
+    const t = SRC[FR.caretLine], re = /[A-Za-z_]\w*/g; let m;
+    while((m = re.exec(t))) if(FR.caretCol >= m.index && FR.caretCol <= m.index + m[0].length) return m[0];
+    return null;
+  },
+  open(replace){
+    const wasOpen = $('findbar').classList.contains('open');
+    $('findbar').classList.add('open'); GT.close();
+    FR.setReplace(replace);
+    if(!wasOpen) place($('findbar'), FR.caretLine);   // anchor once, at the caret, before search moves it
+    // token awareness: seed from the token under the caret when opening, or when the caret was moved by the user
+    const tok = (!wasOpen || FR.userCaret) ? FR.tokenAtCaret() : null;
+    FR.userCaret = false;
+    if(tok){
+      $('findInput').value = tok;
+      FR.autoWord = true;                                      // match the whole token, not substrings
+      const f = fnAt(FR.caretLine);
+      setRegion(f && localsOf(f).has(tok) ? 'fn' : 'file');    // locals/params: scope to the function
+      if(replace) $('replaceInput').value = tok;               // rename starts from the current name
+    }
+    const target = (tok && replace) ? $('replaceInput') : $('findInput');
+    target.focus(); target.select();
+    FR.search(false);
+  },
+  wordOn(){ return FR.wholeWord || FR.autoWord; },
+  close(){ $('findbar').classList.remove('open'); FR.matches = []; FR.cur = -1; paint(); $('editor').focus(); },
+  setReplace(on){
+    FR.showReplace = on;
+    $('replaceRow').style.display = on ? 'flex' : 'none';
+    $('expandBtn').innerHTML = on ? '&#9662;' : '&#9656;';
+    if($('findbar').classList.contains('open') && PLACE === 'caret' && !FR.dragged) place($('findbar'), FR.caretLine);
+    paint();
+  },
+  scopeRange(){
+    if(FR.region === 'fn'){ const f = fnAt(FR.caretLine); if(f) return [f.start, f.end]; }
+    return [0, SRC.length - 1];
+  },
+  search(keepCurrent){
+    const q = $('findInput').value;
+    FR.matches = [];
+    const [lo, hi] = FR.scopeRange();
+    if(q){
+      const w = FR.wordOn() ? '\\b' : '';
+      const re = new RegExp(w + reEsc(q) + w, FR.matchCase ? 'g' : 'gi');
+      for(let line = lo; line <= hi; line++){
+        const text = SRC[line], k = kinds(text);
+        let m; re.lastIndex = 0;
+        while((m = re.exec(text))){
+          const kind = k[m.index];
+          if(FR.kind === 'all' || KIND_NAME[kind] === FR.kind) FR.matches.push({line, col:m.index, len:m[0].length, kind});
+          if(!m[0].length) re.lastIndex++;
+        }
+      }
+    }
+    if(!FR.matches.length) FR.cur = -1;
+    else if(!(keepCurrent && FR.cur >= 0 && FR.cur < FR.matches.length)){
+      // first match at or after the caret (so a token seeded from the caret starts on that very token)
+      const i = FR.matches.findIndex(m => m.line > FR.caretLine || (m.line === FR.caretLine && m.col + m.len >= FR.caretCol));
+      FR.cur = i < 0 ? 0 : i;
+    }
+    FR.update();
+  },
+  step(dir){ const n = FR.matches.length; if(!n) return; FR.cur = (FR.cur + dir + n) % n; FR.update(); },
+  update(){
+    const n = FR.matches.length, q = $('findInput').value;
+    const c = $('count');
+    c.className = 'count' + (q && !n ? ' none' : '');
+    c.textContent = !q ? '' : n ? `${FR.cur + 1} of ${n}` : 'No results';
+    $('findInput').classList.toggle('bad', !!q && !n);
+    ['prevBtn','nextBtn','replaceBtn','replaceAllBtn'].forEach(id => $(id).disabled = !n);
+    const codeRefs = FR.matches.filter(m => m.kind === 'k').length;
+    $('renameBtn').disabled = !(isIdent(q) && codeRefs);
+    const f = fnAt(FR.caretLine);
+    $('fnChip').textContent = f ? `Function (${f.name})` : 'Function';
+    $('fnChip').disabled = !f;
+    $('wordBtn').classList.toggle('on', FR.wordOn());
+    $('wordBtn').title = FR.autoWord ? 'Whole word (on: matching the whole token; click to turn off)' : 'Whole word (Alt+W)';
+    // per-function breakdown
+    const per = {};
+    FR.matches.forEach(m => { const r = fnAt(m.line); const key = r ? r.name : 'declarations'; per[key] = (per[key] || 0) + 1; });
+    $('breakdown').innerHTML = n ? Object.keys(per).map(k => `<b>${per[k]}</b> in ${k}`).join(' &middot; ') : '';
+    if(FR.cur >= 0){
+      const m = FR.matches[FR.cur];
+      FR.caretLine = m.line; FR.caretCol = m.col;
+      // hold still, unless the widget would hide the current match: then re-anchor to that match
+      if(PLACE === 'caret' && !FR.dragged && $('findbar').classList.contains('open') && coversMatch($('findbar'), m)) place($('findbar'), m.line);
+    }
+    paint();
+  },
+  applyEdits(list, r){   // list: matches to rewrite, right-to-left per line
+    [...list].sort((a, b) => b.line - a.line || b.col - a.col).forEach(m => {
+      SRC[m.line] = SRC[m.line].slice(0, m.col) + r + SRC[m.line].slice(m.col + m.len);
+    });
+  },
+  replaceOne(){
+    if(FR.cur < 0) return;
+    const keep = FR.cur; FR.applyEdits([FR.matches[FR.cur]], $('replaceInput').value);
+    FR.search(true); FR.cur = FR.matches.length ? keep % FR.matches.length : -1; FR.update();
+  },
+  replaceAll(){ FR.applyEdits(FR.matches, $('replaceInput').value); FR.search(false); },
+  rename(){
+    // semantic stand-in: code references only, honoring the region, ignoring the kind filter
+    const q = $('findInput').value, [lo, hi] = FR.scopeRange();
+    const re = new RegExp('\\b' + reEsc(q) + '\\b', 'g'), edits = [];
+    for(let line = lo; line <= hi; line++){
+      const text = SRC[line], k = kinds(text); let m; re.lastIndex = 0;
+      while((m = re.exec(text))) if(k[m.index] === 'k') edits.push({line, col:m.index, len:m[0].length});
+    }
+    FR.applyEdits(edits, $('replaceInput').value); FR.search(false);
+  }
+};
+
+$('findInput').addEventListener('input', () => { FR.autoWord = false; FR.search(false); });
+$('findInput').addEventListener('keydown', e => { if(e.key === 'Enter'){ e.preventDefault(); FR.step(e.shiftKey ? -1 : 1); } });
+$('replaceInput').addEventListener('input', () => paint());
+$('replaceInput').addEventListener('keydown', e => { if(e.key === 'Enter'){ e.preventDefault(); FR.replaceOne(); } });
+$('nextBtn').onclick = () => FR.step(1);
+$('prevBtn').onclick = () => FR.step(-1);
+$('closeBtn').onclick = () => FR.close();
+$('expandBtn').onclick = () => FR.setReplace(!FR.showReplace);
+$('replaceBtn').onclick = () => FR.replaceOne();
+$('replaceAllBtn').onclick = () => FR.replaceAll();
+$('renameBtn').onclick = () => FR.rename();
+$('caseBtn').onclick = () => { FR.matchCase = !FR.matchCase; $('caseBtn').classList.toggle('on', FR.matchCase); FR.search(false); };
+$('wordBtn').onclick = () => {
+  if(FR.autoWord){ FR.autoWord = false; FR.wholeWord = false; }   // clicking the auto-on toggle turns it off
+  else FR.wholeWord = !FR.wholeWord;
+  FR.search(false);
+};
+document.querySelectorAll('#kindSeg .chip').forEach(b => b.onclick = () => {
+  document.querySelectorAll('#kindSeg .chip').forEach(x => x.classList.remove('active')); b.classList.add('active');
+  FR.kind = b.dataset.kind; FR.search(false);
+});
+document.querySelectorAll('#regionSeg .chip').forEach(b => b.onclick = () => {
+  document.querySelectorAll('#regionSeg .chip').forEach(x => x.classList.remove('active')); b.classList.add('active');
+  FR.region = b.dataset.region; FR.search(false);
+});
+
+/* elevation: same formulas as newui ViewStyle (viewstyle.cpp): blur = 2 + 3*log2(e+1), offset = 1 + 1.5*log2(e+1) on BOTH axes, amount 0.35 */
+function setElevation(e){
+  const l = Math.log2(e + 1), blur = e <= 0 ? 0 : 2 + 3 * l, off = e <= 0 ? 0 : 1 + 1.5 * l;
+  document.documentElement.style.setProperty('--elev-shadow', e <= 0 ? 'none' : `${off.toFixed(1)}px ${off.toFixed(1)}px ${blur.toFixed(1)}px rgba(0,0,0,.35)`);
+}
+document.querySelectorAll('#elevSeg .chip').forEach(b => b.onclick = () => {
+  document.querySelectorAll('#elevSeg .chip').forEach(x => x.classList.remove('active')); b.classList.add('active');
+  setElevation(+b.dataset.elev);
+});
+setElevation(32);
+
+/* placement toggle, drag, click-to-move-caret */
+document.querySelectorAll('#placeSeg .chip').forEach(b => b.onclick = () => {
+  document.querySelectorAll('#placeSeg .chip').forEach(x => x.classList.remove('active')); b.classList.add('active');
+  PLACE = b.dataset.place; FR.dragged = null;
+  if($('findbar').classList.contains('open')) place($('findbar'), FR.caretLine);
+});
+$('grip').addEventListener('mousedown', e => {
+  e.preventDefault();
+  const fb = $('findbar'), r = $('editor').getBoundingClientRect();
+  const dx = e.clientX - r.left - fb.offsetLeft, dy = e.clientY - r.top - fb.offsetTop;
+  const move = ev => {
+    FR.dragged = { left: Math.max(0, Math.min(ev.clientX - r.left - dx, r.width - 56 - fb.offsetWidth)),
+                   top:  Math.max(0, Math.min(ev.clientY - r.top - dy, r.height - fb.offsetHeight)) };
+    fb.style.left = FR.dragged.left + 'px'; fb.style.top = FR.dragged.top + 'px';
+  };
+  const up = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); };
+  document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
+});
+$('lines').addEventListener('click', e => {      // moving the caret does NOT move an open widget
+  const r = $('lines').getBoundingClientRect();
+  FR.caretLine = Math.min(SRC.length - 1, Math.max(0, Math.floor((e.clientY - r.top) / LH)));
+  FR.caretCol = Math.max(0, Math.round((e.clientX - r.left - GUTTER) / CH));
+  FR.userCaret = true;                             // next Ctrl+F/H re-seeds from the token here
+  paint();
+});
+
+/* ---------------- Go to line ---------------- */
+const GT = {
+  hint(){ $('gotoMsg').className='gmsg'; $('gotoMsg').textContent = `Current line ${FR.caretLine + 1}. Valid: 1–${SRC.length}`; },
+  open(){ FR.close(); $('gotobox').classList.add('open'); GT.hint(); place($('gotobox'), FR.caretLine); $('gotoInput').value=''; $('gotoInput').focus(); },
+  close(){ $('gotobox').classList.remove('open'); },
+  commit(){
+    const m = /^\s*(\d+)\s*(?::\s*(\d+))?\s*$/.exec($('gotoInput').value), msg = $('gotoMsg');
+    if(!m){ msg.className='gmsg err'; msg.textContent = 'Enter a line number, or line:column'; return; }
+    const ln = +m[1];
+    if(ln < 1 || ln > SRC.length){ msg.className='gmsg err'; msg.textContent = `Line out of range. Valid: 1–${SRC.length}`; return; }
+    FR.caretLine = ln - 1; FR.matches = []; FR.cur = -1; paint(); GT.close(); $('editor').focus();
+  }
+};
+$('gotoInput').addEventListener('keydown', e => {
+  if(e.key === 'Enter'){ e.preventDefault(); GT.commit(); }
+  if(e.key === 'Escape'){ GT.close(); $('editor').focus(); }
+});
+$('gotoInput').addEventListener('input', GT.hint);
+
+/* ---------------- keys ---------------- */
+document.addEventListener('keydown', e => {
+  if(e.ctrlKey && e.key.toLowerCase() === 'f'){ e.preventDefault(); FR.open(false); }
+  else if(e.ctrlKey && e.key.toLowerCase() === 'h'){ e.preventDefault(); FR.open(true); }
+  else if(e.ctrlKey && e.key.toLowerCase() === 'g'){ e.preventDefault(); GT.open(); }
+  else if(e.key === 'Escape' && $('findbar').classList.contains('open')) FR.close();
+  else if(e.altKey && e.key.toLowerCase() === 'c'){ $('caseBtn').click(); }
+  else if(e.altKey && e.key.toLowerCase() === 'w'){ $('wordBtn').click(); }
+});
+
+paint();
+FR.open(true);      // caret sits inside 'content' on line 20: it becomes the find text, Replace is focused
+paint();
+</script>
+</body>
+</html>

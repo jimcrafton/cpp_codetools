@@ -1,0 +1,747 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Gradient editor — Visual Form Editor</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
+
+:root{
+  /* ---- shared chrome tokens (see tokens.css) ---- */
+  --canvas-bg: #F2F1ED;
+  --canvas-card: #FFFFFF;
+  --canvas-border: #DDDAD3;
+  --canvas-ph: #CBC7BE;
+
+  --dlg-surface: #1C1D1F;
+  --dlg-surface-2: #232427;
+  --dlg-surface-3: #2B2C2F;
+  --dlg-border: #333437;
+  --text-hi: #EDEDEE;
+  --text-lo: #8F9094;
+  --focus-ring: rgba(255,255,255,.4);
+
+  --checker-a: #5b5c60;
+  --checker-b: #3a3b3e;
+}
+
+*{ box-sizing: border-box; }
+html,body{ margin:0; height:100%; font-family:'Inter', system-ui, -apple-system, sans-serif; background: var(--canvas-bg); color: var(--text-hi); }
+
+.canvas-wrap{ position:relative; min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px; overflow:hidden; }
+
+.mock-canvas{ position:absolute; inset:0; padding:48px 64px; filter:saturate(.9); }
+.mock-form{ max-width:420px; margin:0 auto; background:var(--canvas-card); border:1px solid var(--canvas-border); border-radius:6px; padding:28px; }
+.mock-line{ height:9px; border-radius:3px; background:var(--canvas-ph); margin-bottom:10px; }
+.mock-card{ height:120px; border-radius:8px; margin-top:16px; position:relative; outline:2px dashed #B9AF97; outline-offset:3px; }
+.mock-card-label{ position:absolute; top:-22px; left:0; font-size:11px; color:#9A937E; }
+
+.scrim{ position:absolute; inset:0; background:rgba(20,20,18,.28); }
+
+.dialog{ position:relative; width:400px; background:var(--dlg-surface); border:1px solid var(--dlg-border); border-radius:10px; box-shadow:0 24px 60px rgba(0,0,0,.35), 0 4px 14px rgba(0,0,0,.25); overflow:hidden; }
+
+.dialog-header{ display:flex; align-items:flex-start; justify-content:space-between; padding:16px 16px 12px 18px; }
+.dialog-title{ font-size:14px; font-weight:600; margin:0; }
+.dialog-subtitle{ font-size:12px; color:var(--text-lo); margin:3px 0 0; }
+.icon-btn{ width:26px; height:26px; border-radius:6px; border:none; background:transparent; color:var(--text-lo); display:flex; align-items:center; justify-content:center; cursor:pointer; flex-shrink:0; }
+.icon-btn:hover{ background:var(--dlg-surface-3); color:var(--text-hi); }
+.icon-btn:disabled{ opacity:.3; cursor:not-allowed; }
+.icon-btn:disabled:hover{ background:transparent; color:var(--text-lo); }
+.icon-btn:focus-visible{ outline:2px solid var(--focus-ring); outline-offset:1px; }
+
+.dialog-body{ padding:0 18px 18px; }
+
+/* type + angle row */
+.type-row{ display:flex; align-items:center; gap:10px; margin-bottom:14px; flex-wrap:wrap; }
+.tabs{ display:flex; background:var(--dlg-surface-2); border-radius:7px; padding:2px; gap:2px; }
+.tab{ border:none; background:transparent; color:var(--text-lo); font-size:12px; font-family:inherit; padding:5px 10px; border-radius:5px; cursor:pointer; }
+.tab.active{ background:var(--dlg-surface-3); color:var(--text-hi); }
+.tab:focus-visible{ outline:2px solid var(--focus-ring); outline-offset:1px; }
+
+.angle-control{ display:flex; align-items:center; gap:8px; margin-left:auto; }
+.angle-dial{ position:relative; width:30px; height:30px; border-radius:50%; background:var(--dlg-surface-2); border:1px solid var(--dlg-border); cursor:pointer; touch-action:none; }
+.angle-needle{ position:absolute; left:50%; top:50%; width:2px; height:11px; background:var(--text-hi); transform-origin:top center; margin-left:-1px; border-radius:1px; }
+.angle-input{ width:48px; background:var(--dlg-surface-2); border:1px solid var(--dlg-border); border-radius:6px; color:var(--text-hi); font-family:'JetBrains Mono', monospace; font-size:12px; text-align:center; padding:5px 2px; }
+.angle-input:focus{ outline:none; border-color:rgba(255,255,255,.35); }
+.angle-deg{ font-size:11px; color:var(--text-lo); margin-left:-4px; }
+
+.shape-tabs{ margin-left:auto; }
+
+.repeat-row{ display:flex; align-items:center; justify-content:space-between; margin:-4px 0 14px; }
+.repeat-label{ font-size:12px; color:var(--text-hi); }
+.repeat-hint{ font-size:10.5px; color:var(--text-lo); display:none; margin-top:1px; }
+.repeat-hint.visible{ display:block; }
+.toggle{ position:relative; width:34px; height:20px; border-radius:10px; border:1px solid var(--dlg-border); background:var(--dlg-surface-2); cursor:pointer; flex-shrink:0; padding:0; }
+.toggle-thumb{ position:absolute; top:1px; left:1px; width:16px; height:16px; border-radius:50%; background:var(--text-lo); transition:transform .12s ease, background .12s ease; }
+.toggle[aria-pressed="true"]{ background:var(--text-hi); border-color:var(--text-hi); }
+.toggle[aria-pressed="true"] .toggle-thumb{ transform:translateX(14px); background:var(--dlg-surface); }
+.toggle:focus-visible{ outline:2px solid var(--focus-ring); outline-offset:2px; }
+
+.point-hint{ font-size:10.5px; color:var(--text-lo); margin:-4px 0 8px; display:none; }
+
+/* preview + stop track */
+.preview-wrap{ position:relative; margin-bottom:6px; }
+.preview{
+  height:150px;
+  border-radius:8px;
+  border:1px solid var(--dlg-border);
+  background-image: repeating-conic-gradient(var(--checker-a) 0% 25%, var(--checker-b) 0% 50%);
+  background-size:10px 10px;
+  position:relative;
+  overflow:hidden;
+  cursor:default;
+}
+.preview.point-mode{ cursor:copy; }
+.preview-fill{ position:absolute; inset:0; }
+.point-overlay{ position:absolute; inset:0; pointer-events:none; }
+
+.track{
+  position:relative;
+  height:28px;
+  margin: 0 7px 18px;
+  cursor: copy;
+}
+.track-line{
+  position:absolute;
+  left:0; right:0; top:50%;
+  height:4px;
+  margin-top:-2px;
+  border-radius:2px;
+  background-image: repeating-conic-gradient(var(--checker-a) 0% 25%, var(--checker-b) 0% 50%);
+  background-size:8px 8px;
+}
+.track-line-fill{ position:absolute; inset:0; border-radius:2px; }
+.stop-handle{
+  position:absolute;
+  top:50%;
+  width:14px; height:14px;
+  margin-left:-7px; margin-top:-7px;
+  border-radius:50%;
+  border:2px solid #fff;
+  box-shadow:0 0 0 1px rgba(0,0,0,.5), 0 1px 3px rgba(0,0,0,.4);
+  cursor:grab;
+  touch-action:none;
+}
+.stop-handle.selected{ box-shadow:0 0 0 1px rgba(0,0,0,.5), 0 0 0 3px var(--focus-ring); }
+.stop-handle:active{ cursor:grabbing; }
+
+.point-handle{
+  position:absolute;
+  width:16px; height:16px;
+  margin-left:-8px; margin-top:-8px;
+  border-radius:50%;
+  border:2px solid #fff;
+  box-shadow:0 0 0 1px rgba(0,0,0,.5), 0 1px 3px rgba(0,0,0,.4);
+  cursor:grab;
+  touch-action:none;
+  pointer-events:auto;
+}
+.point-handle.selected{ box-shadow:0 0 0 1px rgba(0,0,0,.5), 0 0 0 3px var(--focus-ring); }
+.point-handle:active{ cursor:grabbing; }
+
+/* selected-stop editor: mirrors color-editor.html's picker */
+.stop-editor{ border-top:1px solid var(--dlg-border); padding-top:14px; margin-bottom:14px; }
+.stop-editor-head{ display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; }
+.stop-editor-title{ font-size:11px; color:var(--text-lo); }
+
+.picker-row{ display:flex; gap:10px; margin-bottom:12px; }
+.sv-square{ position:relative; width:238px; height:120px; border-radius:6px; cursor:crosshair; touch-action:none; background-image:linear-gradient(to top, #000, rgba(0,0,0,0)), linear-gradient(to right, #fff, rgba(255,255,255,0)); background-color:red; }
+.sv-thumb{ position:absolute; width:12px; height:12px; margin-left:-6px; margin-top:-6px; border-radius:50%; border:2px solid #fff; box-shadow:0 0 0 1px rgba(0,0,0,.5); pointer-events:none; }
+.rail-group{ display:flex; flex-direction:column; gap:8px; width:16px; }
+.rail{ position:relative; flex:1; border-radius:8px; touch-action:none; cursor:pointer; }
+.hue-rail{ background:linear-gradient(to bottom, #ff0000,#ffff00,#00ff00,#00ffff,#0000ff,#ff00ff,#ff0000); }
+.alpha-rail{ background-image: linear-gradient(to bottom, var(--alpha-top-color,#000), var(--alpha-bottom-color,transparent)), repeating-conic-gradient(var(--checker-a) 0% 25%, var(--checker-b) 0% 50%); background-size:100% 100%, 8px 8px; }
+.rail-thumb{ position:absolute; left:50%; width:16px; height:7px; margin-left:-8px; margin-top:-3.5px; border-radius:3px; background:#fff; border:1px solid rgba(0,0,0,.4); pointer-events:none; }
+
+.stop-fields{ display:flex; gap:8px; align-items:flex-end; }
+.hex-field{ flex:1; display:flex; align-items:center; background:var(--dlg-surface-2); border:1px solid var(--dlg-border); border-radius:7px; padding:0 10px; height:32px; }
+.hex-field span{ color:var(--text-lo); font-family:'JetBrains Mono', monospace; font-size:13px; }
+.hex-field input{ border:none; background:transparent; color:var(--text-hi); font-family:'JetBrains Mono', monospace; font-size:13px; width:100%; padding-left:2px; }
+.hex-field input:focus{ outline:none; }
+.hex-field:focus-within{ border-color:rgba(255,255,255,.35); }
+
+.pos-field{ width:64px; }
+.pos-field label{ display:block; font-size:10.5px; color:var(--text-lo); margin-bottom:4px; }
+.pos-field .pos-wrap{ display:flex; align-items:center; background:var(--dlg-surface-2); border:1px solid var(--dlg-border); border-radius:7px; height:32px; padding:0 8px; }
+.pos-field input{ border:none; background:transparent; color:var(--text-hi); font-family:'JetBrains Mono', monospace; font-size:13px; width:100%; text-align:right; }
+.pos-field input:focus{ outline:none; }
+.pos-field span{ color:var(--text-lo); font-size:12px; margin-left:2px; }
+
+.delete-stop-btn{ width:32px; height:32px; border-radius:7px; border:1px solid var(--dlg-border); background:var(--dlg-surface-2); color:var(--text-lo); display:flex; align-items:center; justify-content:center; cursor:pointer; flex-shrink:0; }
+.delete-stop-btn:hover:not(:disabled){ background:var(--dlg-surface-3); color:var(--text-hi); }
+.delete-stop-btn:disabled{ opacity:.3; cursor:not-allowed; }
+.delete-stop-btn:focus-visible{ outline:2px solid var(--focus-ring); outline-offset:1px; }
+
+/* presets */
+.presets-label{ font-size:11px; color:var(--text-lo); margin:0 0 8px; }
+.presets{ display:grid; grid-template-columns:repeat(6,1fr); gap:7px; margin-bottom:4px; }
+.preset{ aspect-ratio:1; border-radius:6px; border:1px solid rgba(255,255,255,.08); cursor:pointer; padding:0; }
+.preset:focus-visible{ outline:2px solid var(--focus-ring); outline-offset:1px; }
+
+.dialog-footer{ display:flex; justify-content:flex-end; gap:8px; padding:14px 18px; border-top:1px solid var(--dlg-border); background:var(--dlg-surface-2); }
+.btn{ font-family:inherit; font-size:13px; font-weight:500; padding:8px 16px; border-radius:7px; cursor:pointer; border:1px solid transparent; }
+.btn:focus-visible{ outline:2px solid var(--focus-ring); outline-offset:2px; }
+.btn-ghost{ background:transparent; border-color:var(--dlg-border); color:var(--text-hi); }
+.btn-ghost:hover{ background:var(--dlg-surface-3); }
+.btn-solid{ background:var(--text-hi); color:#1C1D1F; }
+.btn-solid:hover{ background:#fff; }
+
+@media (max-width:440px){
+  .dialog{ width:100%; max-width:370px; }
+  .sv-square{ width:100%; }
+  .picker-row{ flex-wrap:wrap; }
+}
+</style>
+</head>
+<body>
+
+<div class="canvas-wrap">
+  <div class="mock-canvas" aria-hidden="true">
+    <div class="mock-form">
+      <div class="mock-line" style="width:38%;height:13px;margin-bottom:18px;"></div>
+      <div class="mock-line" style="width:60%;"></div>
+      <div class="mock-line" style="width:44%;"></div>
+      <div class="mock-card-label">Editing: card background</div>
+      <div class="mock-card" id="mockCard"></div>
+    </div>
+  </div>
+  <div class="scrim" aria-hidden="true"></div>
+
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
+    <div class="dialog-header">
+      <div>
+        <p class="dialog-title" id="dlgTitle">Edit gradient</p>
+        <p class="dialog-subtitle">Card background</p>
+      </div>
+      <button class="icon-btn" id="closeBtn" aria-label="Close">
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M1 1L13 13M13 1L1 13" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+
+    <div class="dialog-body">
+      <div class="type-row">
+        <div class="tabs" role="tablist" aria-label="Gradient type">
+          <button class="tab active" data-type="linear" role="tab" aria-selected="true">Linear</button>
+          <button class="tab" data-type="radial" role="tab" aria-selected="false">Radial</button>
+          <button class="tab" data-type="conic" role="tab" aria-selected="false">Conic</button>
+          <button class="tab" data-type="point" role="tab" aria-selected="false">Point</button>
+        </div>
+
+        <div class="angle-control" id="angleControl">
+          <div class="angle-dial" id="angleDial" title="Drag to set angle">
+            <div class="angle-needle" id="angleNeedle"></div>
+          </div>
+          <input class="angle-input" id="angleInput" type="number" min="0" max="360">
+          <span class="angle-deg">°</span>
+        </div>
+
+        <div class="tabs shape-tabs" id="shapeTabs" role="tablist" aria-label="Radial shape" style="display:none;">
+          <button class="tab active" data-shape="circle" role="tab" aria-selected="true">Circle</button>
+          <button class="tab" data-shape="ellipse" role="tab" aria-selected="false">Ellipse</button>
+        </div>
+      </div>
+
+      <div class="repeat-row" id="repeatRow">
+        <span class="repeat-label">Repeat pattern<span class="repeat-hint" id="repeatHint">Move the last stop below 100% to see it repeat</span></span>
+        <button class="toggle" id="repeatToggle" role="switch" aria-pressed="false" aria-label="Repeat pattern">
+          <div class="toggle-thumb"></div>
+        </button>
+      </div>
+
+      <p class="point-hint" id="pointHint">Click anywhere in the preview to add a point · drag points to reposition</p>
+
+      <div class="preview-wrap">
+        <div class="preview" id="previewBox"><div class="preview-fill" id="previewFill"></div></div>
+        <div class="point-overlay" id="pointOverlay"></div>
+      </div>
+
+      <div class="track" id="track">
+        <div class="track-line"><div class="track-line-fill" id="trackLineFill"></div></div>
+        <!-- stop handles injected by JS -->
+      </div>
+
+      <div class="stop-editor">
+        <div class="stop-editor-head">
+          <span class="stop-editor-title" id="stopEditorTitle">Selected stop</span>
+        </div>
+
+        <div class="picker-row">
+          <div class="sv-square" id="svSquare"><div class="sv-thumb" id="svThumb"></div></div>
+          <div class="rail-group"><div class="rail hue-rail" id="hueRail"><div class="rail-thumb" id="hueThumb"></div></div></div>
+          <div class="rail-group"><div class="rail alpha-rail" id="alphaRail"><div class="rail-thumb" id="alphaThumb"></div></div></div>
+        </div>
+
+        <div class="stop-fields">
+          <div class="hex-field">
+            <span>#</span>
+            <input id="hexInput" maxlength="6" spellcheck="false" autocomplete="off">
+          </div>
+          <div class="pos-field" id="posField">
+            <label for="posInput">Position</label>
+            <div class="pos-wrap">
+              <input id="posInput" type="number" min="0" max="100">
+              <span>%</span>
+            </div>
+          </div>
+          <div class="pos-field" id="spreadField" style="display:none;">
+            <label for="spreadInput">Spread</label>
+            <div class="pos-wrap">
+              <input id="spreadInput" type="number" min="5" max="100">
+              <span>%</span>
+            </div>
+          </div>
+          <button class="delete-stop-btn" id="deleteStopBtn" aria-label="Delete stop" title="Delete stop">
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M2 4h10M5.5 4V2.5h3V4M3.5 4l.5 8h6l.5-8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div id="presetsSection">
+        <p class="presets-label">Presets</p>
+        <div class="presets" id="presets"></div>
+      </div>
+    </div>
+
+    <div class="dialog-footer">
+      <button class="btn btn-ghost" id="cancelBtn">Cancel</button>
+      <button class="btn btn-solid" id="applyBtn">Apply</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  // ---------- color math (shared with color-editor.html) ----------
+  function hsvToRgb(h,s,v){ s/=100; v/=100; const c=v*s,x=c*(1-Math.abs((h/60)%2-1)),m=v-c; let r,g,b;
+    if(h<60){r=c;g=x;b=0} else if(h<120){r=x;g=c;b=0} else if(h<180){r=0;g=c;b=x}
+    else if(h<240){r=0;g=x;b=c} else if(h<300){r=x;g=0;b=c} else {r=c;g=0;b=x}
+    return [Math.round((r+m)*255), Math.round((g+m)*255), Math.round((b+m)*255)]; }
+  function rgbToHsv(r,g,b){ r/=255;g/=255;b/=255; const max=Math.max(r,g,b),min=Math.min(r,g,b),d=max-min; let h=0;
+    if(d!==0){ if(max===r) h=60*(((g-b)/d)%6); else if(max===g) h=60*((b-r)/d+2); else h=60*((r-g)/d+4); }
+    if(h<0) h+=360; const s=max===0?0:d/max; return [h, s*100, max*100]; }
+  function rgbToHex(r,g,b){ return [r,g,b].map(x=>x.toString(16).padStart(2,'0')).join(''); }
+  function hexToRgb(hex){ hex=hex.replace('#',''); if(hex.length===3) hex=hex.split('').map(c=>c+c).join('');
+    if(hex.length!==6) return null; const num=parseInt(hex,16); if(isNaN(num)) return null;
+    return [(num>>16)&255,(num>>8)&255,num&255]; }
+  const clamp=(n,a,b)=>Math.min(b,Math.max(a,n));
+  const lerp=(a,b,t)=>a+(b-a)*t;
+
+  // ---------- state ----------
+  let nextId = 201;
+  const state = {
+    type: 'linear',
+    angle: 135,
+    shape: 'circle',
+    repeating: false,
+    stops: [
+      { id:1, pos:0,   h:230, s:61, v:91, a:100 }, // #5A7CE9-ish
+      { id:2, pos:100, h:262, s:60, v:88, a:100 }, // #8A5CE0-ish
+    ],
+    selectedStopId: 1,
+    points: [
+      { id:101, x:32, y:38, h:230, s:61, v:91, a:100, radius:55 },
+      { id:102, x:74, y:68, h:340, s:70, v:90, a:90,  radius:50 },
+    ],
+    selectedPointId: 101,
+  };
+
+  const presets = [
+    { angle:135, stops:[[0,'#5A7CE9',100],[100,'#8A5CE0',100]] },
+    { angle:135, stops:[[0,'#F45B8D',100],[100,'#F2B705',100]] },
+    { angle:90,  stops:[[0,'#2FBF71',100],[100,'#22C1D6',100]] },
+    { angle:45,  stops:[[0,'#1C1D1F',100],[100,'#4B4E52',100]] },
+    { angle:135, stops:[[0,'#E9705A',100],[50,'#F2B705',100],[100,'#2FBF71',100]] },
+    { angle:180, stops:[[0,'#5A7CE9',0],[100,'#5A7CE9',100]] },
+  ];
+
+  // ---------- elements ----------
+  const track = document.getElementById('track');
+  const trackLineFill = document.getElementById('trackLineFill');
+  const previewBox = document.getElementById('previewBox');
+  const previewFill = document.getElementById('previewFill');
+  const pointOverlay = document.getElementById('pointOverlay');
+  const svSquare = document.getElementById('svSquare');
+  const svThumb = document.getElementById('svThumb');
+  const hueRail = document.getElementById('hueRail');
+  const hueThumb = document.getElementById('hueThumb');
+  const alphaRail = document.getElementById('alphaRail');
+  const alphaThumb = document.getElementById('alphaThumb');
+  const hexInput = document.getElementById('hexInput');
+  const posInput = document.getElementById('posInput');
+  const spreadInput = document.getElementById('spreadInput');
+  const posField = document.getElementById('posField');
+  const spreadField = document.getElementById('spreadField');
+  const deleteStopBtn = document.getElementById('deleteStopBtn');
+  const angleInput = document.getElementById('angleInput');
+  const angleNeedle = document.getElementById('angleNeedle');
+  const angleControl = document.getElementById('angleControl');
+  const shapeTabs = document.getElementById('shapeTabs');
+  const repeatRow = document.getElementById('repeatRow');
+  const pointHint = document.getElementById('pointHint');
+  const presetsSection = document.getElementById('presetsSection');
+  const stopEditorTitle = document.getElementById('stopEditorTitle');
+  const presetsEl = document.getElementById('presets');
+  const mockCard = document.getElementById('mockCard');
+
+  // ---------- generalized selection across stops (1D) / points (2D) ----------
+  function activeList(){ return state.type === 'point' ? state.points : state.stops; }
+  function activeSelectedId(){ return state.type === 'point' ? state.selectedPointId : state.selectedStopId; }
+  function setActiveSelectedId(id){ if(state.type === 'point') state.selectedPointId = id; else state.selectedStopId = id; }
+  function selectedItem(){ return activeList().find(i=>i.id===activeSelectedId()); }
+
+  function sortedStops(){ return [...state.stops].sort((a,b)=>a.pos-b.pos); }
+  function stopCss(stop){
+    const rgb = hsvToRgb(stop.h, stop.s, stop.v);
+    return `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${stop.a/100})`;
+  }
+  function gradientStopString(){
+    return sortedStops().map(s=>`${stopCss(s)} ${s.pos}%`).join(', ');
+  }
+  function cssGradient(){
+    const prefix = state.repeating ? 'repeating-' : '';
+    if(state.type === 'linear'){
+      return `${prefix}linear-gradient(${state.angle}deg, ${gradientStopString()})`;
+    }
+    if(state.type === 'conic'){
+      return `${prefix}conic-gradient(from ${state.angle}deg at center, ${gradientStopString()})`;
+    }
+    if(state.type === 'point'){
+      const layers = [...state.points].reverse().map(p=>{
+        const rgb = hsvToRgb(p.h, p.s, p.v);
+        const solid = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${p.a/100})`;
+        const clear = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0)`;
+        return `radial-gradient(circle at ${p.x}% ${p.y}%, ${solid} 0%, ${clear} ${p.radius}%)`;
+      });
+      return layers.join(', ');
+    }
+    return `${prefix}radial-gradient(${state.shape} at center, ${gradientStopString()})`;
+  }
+
+  function updateTypeUI(){
+    document.querySelectorAll('.tab[data-type]').forEach(t=>{
+      const active = t.dataset.type === state.type;
+      t.classList.toggle('active', active);
+      t.setAttribute('aria-selected', active);
+    });
+    const isPoint = state.type === 'point';
+    angleControl.style.display = (state.type === 'linear' || state.type === 'conic') ? '' : 'none';
+    shapeTabs.style.display = state.type === 'radial' ? '' : 'none';
+    repeatRow.style.display = isPoint ? 'none' : '';
+    track.style.display = isPoint ? 'none' : '';
+    pointHint.style.display = isPoint ? '' : 'none';
+    presetsSection.style.display = isPoint ? 'none' : '';
+    posField.style.display = isPoint ? 'none' : '';
+    spreadField.style.display = isPoint ? '' : 'none';
+    previewBox.classList.toggle('point-mode', isPoint);
+    stopEditorTitle.textContent = isPoint ? 'Selected point' : 'Selected stop';
+    deleteStopBtn.title = isPoint ? 'Delete point' : 'Delete stop';
+    deleteStopBtn.setAttribute('aria-label', isPoint ? 'Delete point' : 'Delete stop');
+  }
+
+  function buildPresets(){
+    presetsEl.innerHTML = '';
+    presets.forEach(p=>{
+      const b = document.createElement('button');
+      b.className = 'preset';
+      const stopStr = p.stops.map(([pos,hex,a])=>{
+        const rgb = hexToRgb(hex);
+        return `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a/100}) ${pos}%`;
+      }).join(', ');
+      b.style.background = `linear-gradient(${p.angle}deg, ${stopStr})`;
+      b.setAttribute('aria-label', 'Apply preset gradient');
+      b.addEventListener('click', ()=>{
+        state.type = 'linear';
+        state.angle = p.angle;
+        state.repeating = false;
+        state.stops = p.stops.map(([pos,hex,a])=>{
+          const rgb = hexToRgb(hex);
+          const [h,s,v] = rgbToHsv(...rgb);
+          return { id: nextId++, pos, h, s, v, a };
+        });
+        state.selectedStopId = state.stops[0].id;
+        updateTypeUI();
+        repeatToggle.setAttribute('aria-pressed', 'false');
+        repeatHint.classList.remove('visible');
+        render();
+      });
+      presetsEl.appendChild(b);
+    });
+  }
+
+  function buildHandles(){
+    track.querySelectorAll('.stop-handle').forEach(h=>h.remove());
+    state.stops.forEach(stop=>{
+      const handle = document.createElement('button');
+      handle.className = 'stop-handle' + (stop.id === state.selectedStopId ? ' selected' : '');
+      handle.style.left = stop.pos + '%';
+      handle.style.background = stopCss(stop);
+      handle.setAttribute('aria-label', 'Gradient stop at ' + Math.round(stop.pos) + '%');
+      handle.addEventListener('pointerdown', (e)=>{
+        e.stopPropagation();
+        state.selectedStopId = stop.id;
+        handle.setPointerCapture(e.pointerId);
+        render();
+        const move = (ev)=>{
+          const rect = track.getBoundingClientRect();
+          const pct = clamp((ev.clientX - rect.left) / rect.width * 100, 0, 100);
+          stop.pos = pct;
+          render();
+        };
+        const up = ()=>{
+          track.removeEventListener('pointermove', move);
+          track.removeEventListener('pointerup', up);
+        };
+        track.addEventListener('pointermove', move);
+        track.addEventListener('pointerup', up);
+      });
+      track.appendChild(handle);
+    });
+  }
+
+  function buildPointHandles(){
+    pointOverlay.querySelectorAll('.point-handle').forEach(h=>h.remove());
+    state.points.forEach(pt=>{
+      const rgb = hsvToRgb(pt.h, pt.s, pt.v);
+      const handle = document.createElement('button');
+      handle.className = 'point-handle' + (pt.id === state.selectedPointId ? ' selected' : '');
+      handle.style.left = pt.x + '%';
+      handle.style.top = pt.y + '%';
+      handle.style.background = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${pt.a/100})`;
+      handle.setAttribute('aria-label', 'Gradient point');
+      handle.addEventListener('pointerdown', (e)=>{
+        e.stopPropagation();
+        state.selectedPointId = pt.id;
+        handle.setPointerCapture(e.pointerId);
+        render();
+        const move = (ev)=>{
+          const rect = previewBox.getBoundingClientRect();
+          pt.x = clamp((ev.clientX - rect.left) / rect.width * 100, 0, 100);
+          pt.y = clamp((ev.clientY - rect.top) / rect.height * 100, 0, 100);
+          render();
+        };
+        const up = ()=>{
+          pointOverlay.removeEventListener('pointermove', move);
+          pointOverlay.removeEventListener('pointerup', up);
+        };
+        pointOverlay.addEventListener('pointermove', move);
+        pointOverlay.addEventListener('pointerup', up);
+      });
+      pointOverlay.appendChild(handle);
+    });
+  }
+
+  track.addEventListener('pointerdown', (e)=>{
+    if(e.target.closest('.stop-handle')) return;
+    const rect = track.getBoundingClientRect();
+    const pct = clamp((e.clientX - rect.left) / rect.width * 100, 0, 100);
+    const sorted = sortedStops();
+    let left = sorted[0], right = sorted[sorted.length-1];
+    for(let i=0;i<sorted.length-1;i++){
+      if(sorted[i].pos <= pct && sorted[i+1].pos >= pct){ left = sorted[i]; right = sorted[i+1]; break; }
+    }
+    const span = right.pos - left.pos;
+    const t = span === 0 ? 0 : (pct - left.pos) / span;
+    const newStop = {
+      id: nextId++,
+      pos: pct,
+      h: lerp(left.h, right.h, t),
+      s: lerp(left.s, right.s, t),
+      v: lerp(left.v, right.v, t),
+      a: lerp(left.a, right.a, t),
+    };
+    state.stops.push(newStop);
+    state.selectedStopId = newStop.id;
+    render();
+  });
+
+  previewBox.addEventListener('pointerdown', (e)=>{
+    if(state.type !== 'point') return;
+    if(e.target.closest('.point-handle')) return;
+    const rect = previewBox.getBoundingClientRect();
+    const x = clamp((e.clientX - rect.left) / rect.width * 100, 0, 100);
+    const y = clamp((e.clientY - rect.top) / rect.height * 100, 0, 100);
+    // seed new point's color from the nearest existing point
+    let nearest = state.points[0], bestDist = Infinity;
+    state.points.forEach(p=>{
+      const d = Math.hypot(p.x - x, p.y - y);
+      if(d < bestDist){ bestDist = d; nearest = p; }
+    });
+    const newPoint = { id: nextId++, x, y, h: nearest.h, s: nearest.s, v: nearest.v, a: nearest.a, radius: 45 };
+    state.points.push(newPoint);
+    state.selectedPointId = newPoint.id;
+    render();
+  });
+
+  function render(){
+    const gradientCss = cssGradient();
+    previewFill.style.background = gradientCss;
+    mockCard.style.background = gradientCss;
+
+    if(state.type !== 'point'){
+      trackLineFill.style.background = `linear-gradient(90deg, ${gradientStopString()})`;
+      buildHandles();
+    } else {
+      buildPointHandles();
+    }
+
+    const item = selectedItem();
+    const rgb = hsvToRgb(item.h, item.s, item.v);
+    const hex = rgbToHex(...rgb);
+
+    svSquare.style.backgroundColor = `hsl(${item.h}, 100%, 50%)`;
+    svThumb.style.left = item.s + '%';
+    svThumb.style.top = (100 - item.v) + '%';
+    hueThumb.style.top = (item.h/360*100) + '%';
+    alphaRail.style.setProperty('--alpha-top-color', `rgba(${rgb[0]},${rgb[1]},${rgb[2]},1)`);
+    alphaRail.style.setProperty('--alpha-bottom-color', `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0)`);
+    alphaThumb.style.top = (100 - item.a) + '%';
+
+    if(document.activeElement !== hexInput) hexInput.value = hex;
+
+    if(state.type === 'point'){
+      if(document.activeElement !== spreadInput) spreadInput.value = Math.round(item.radius);
+      deleteStopBtn.disabled = state.points.length <= 1;
+    } else {
+      if(document.activeElement !== posInput) posInput.value = Math.round(item.pos);
+      deleteStopBtn.disabled = state.stops.length <= 2;
+    }
+
+    if(document.activeElement !== angleInput) angleInput.value = Math.round(state.angle);
+    angleNeedle.style.transform = `rotate(${state.angle}deg)`;
+  }
+
+  // ---------- SV / hue / alpha drag (mutate selected item) ----------
+  function dragOnElement(el, onMove){
+    function toPointer(e){
+      const rect = el.getBoundingClientRect();
+      const x = clamp((e.clientX - rect.left) / rect.width, 0, 1);
+      const y = clamp((e.clientY - rect.top) / rect.height, 0, 1);
+      onMove(x,y);
+    }
+    el.addEventListener('pointerdown', (e)=>{
+      el.setPointerCapture(e.pointerId);
+      toPointer(e);
+      const move=(ev)=>toPointer(ev);
+      const up=()=>{ el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); };
+      el.addEventListener('pointermove', move);
+      el.addEventListener('pointerup', up);
+    });
+  }
+  dragOnElement(svSquare, (x,y)=>{ const s=selectedItem(); s.s=x*100; s.v=(1-y)*100; render(); });
+  dragOnElement(hueRail, (x,y)=>{ const s=selectedItem(); s.h=y*360; render(); });
+  dragOnElement(alphaRail, (x,y)=>{ const s=selectedItem(); s.a=(1-y)*100; render(); });
+
+  // ---------- hex / position / spread inputs ----------
+  hexInput.addEventListener('input', ()=>{ hexInput.value = hexInput.value.replace(/[^0-9a-fA-F]/g,'').slice(0,6); });
+  hexInput.addEventListener('change', ()=>{
+    const rgb = hexToRgb(hexInput.value);
+    if(rgb){ const s=selectedItem(); const [h,sat,v]=rgbToHsv(...rgb); s.h=h; s.s=sat; s.v=v; }
+    render();
+  });
+  posInput.addEventListener('change', ()=>{
+    let val = parseFloat(posInput.value); if(isNaN(val)) val=0;
+    selectedItem().pos = clamp(val,0,100);
+    render();
+  });
+  spreadInput.addEventListener('change', ()=>{
+    let val = parseFloat(spreadInput.value); if(isNaN(val)) val=45;
+    selectedItem().radius = clamp(val,5,100);
+    render();
+  });
+  deleteStopBtn.addEventListener('click', ()=>{
+    if(state.type === 'point'){
+      if(state.points.length <= 1) return;
+      state.points = state.points.filter(p=>p.id !== state.selectedPointId);
+      state.selectedPointId = state.points[0].id;
+    } else {
+      if(state.stops.length <= 2) return;
+      state.stops = state.stops.filter(s=>s.id !== state.selectedStopId);
+      state.selectedStopId = state.stops[0].id;
+    }
+    render();
+  });
+
+  // ---------- type tabs ----------
+  document.querySelectorAll('.tab[data-type]').forEach(tab=>{
+    tab.addEventListener('click', ()=>{
+      state.type = tab.dataset.type;
+      updateTypeUI();
+      render();
+    });
+  });
+  document.querySelectorAll('.tab[data-shape]').forEach(tab=>{
+    tab.addEventListener('click', ()=>{
+      document.querySelectorAll('.tab[data-shape]').forEach(t=>{ t.classList.remove('active'); t.setAttribute('aria-selected','false'); });
+      tab.classList.add('active'); tab.setAttribute('aria-selected','true');
+      state.shape = tab.dataset.shape;
+      render();
+    });
+  });
+
+  const repeatToggle = document.getElementById('repeatToggle');
+  const repeatHint = document.getElementById('repeatHint');
+  repeatToggle.addEventListener('click', ()=>{
+    state.repeating = !state.repeating;
+    repeatToggle.setAttribute('aria-pressed', state.repeating);
+    repeatHint.classList.toggle('visible', state.repeating);
+    render();
+  });
+
+  // ---------- angle dial ----------
+  const angleDial = document.getElementById('angleDial');
+  function setAngleFromPointer(e){
+    const rect = angleDial.getBoundingClientRect();
+    const cx = rect.left + rect.width/2, cy = rect.top + rect.height/2;
+    const dx = e.clientX - cx, dy = e.clientY - cy;
+    let deg = Math.atan2(dx, -dy) * 180/Math.PI;
+    if(deg < 0) deg += 360;
+    state.angle = deg;
+    render();
+  }
+  angleDial.addEventListener('pointerdown', (e)=>{
+    angleDial.setPointerCapture(e.pointerId);
+    setAngleFromPointer(e);
+    const move=(ev)=>setAngleFromPointer(ev);
+    const up=()=>{ angleDial.removeEventListener('pointermove', move); angleDial.removeEventListener('pointerup', up); };
+    angleDial.addEventListener('pointermove', move);
+    angleDial.addEventListener('pointerup', up);
+  });
+  angleInput.addEventListener('change', ()=>{
+    let val = parseFloat(angleInput.value); if(isNaN(val)) val=0;
+    state.angle = ((val % 360) + 360) % 360;
+    render();
+  });
+
+  // ---------- footer ----------
+  const original = JSON.parse(JSON.stringify(state));
+  function restore(){
+    state.type = original.type; state.angle = original.angle; state.shape = original.shape;
+    state.repeating = original.repeating;
+    state.stops = JSON.parse(JSON.stringify(original.stops));
+    state.selectedStopId = original.selectedStopId;
+    state.points = JSON.parse(JSON.stringify(original.points));
+    state.selectedPointId = original.selectedPointId;
+    updateTypeUI();
+    repeatToggle.setAttribute('aria-pressed', state.repeating);
+    repeatHint.classList.toggle('visible', state.repeating);
+    render();
+  }
+  document.getElementById('cancelBtn').addEventListener('click', restore);
+  document.getElementById('closeBtn').addEventListener('click', restore);
+  document.getElementById('applyBtn').addEventListener('click', ()=>{
+    original.type = state.type; original.angle = state.angle; original.shape = state.shape;
+    original.repeating = state.repeating;
+    original.stops = JSON.parse(JSON.stringify(state.stops));
+    original.selectedStopId = state.selectedStopId;
+    original.points = JSON.parse(JSON.stringify(state.points));
+    original.selectedPointId = state.selectedPointId;
+  });
+
+  // ---------- init ----------
+  buildPresets();
+  updateTypeUI();
+  render();
+})();
+</script>
+</body>
+</html>

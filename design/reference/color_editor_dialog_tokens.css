@@ -1,0 +1,61 @@
+/*
+  Visual Form Editor — design tokens
+  Source of truth: design/reference/color-editor.html
+  Two token sets: --canvas-* (the content being designed, light)
+  and --dlg-* (tool chrome — dialogs, panels, inspectors, dark).
+  Do not introduce a third surface family without updating this file.
+*/
+
+:root{
+  /* ---- canvas: the form/content being designed ---- */
+  --canvas-bg: #F2F1ED;
+  --canvas-card: #FFFFFF;
+  --canvas-border: #DDDAD3;
+  --canvas-placeholder: #CBC7BE;
+
+  /* ---- tool chrome: dialogs, panels, inspectors, toolbars ---- */
+  --dlg-surface: #1C1D1F;    /* dialog/panel background */
+  --dlg-surface-2: #232427;  /* input backgrounds, tab bar, footer */
+  --dlg-surface-3: #2B2C2F;  /* hover/active state on surface-2 */
+  --dlg-border: #333437;
+  --text-hi: #EDEDEE;        /* primary text on dark chrome */
+  --text-lo: #8F9094;        /* secondary/muted text on dark chrome */
+
+  /* ---- focus ---- */
+  --focus-ring: rgba(255,255,255,.4);
+  --focus-ring-offset: 2px;
+
+  /* ---- radii ---- */
+  --radius-sm: 5px;   /* inputs, small buttons */
+  --radius-md: 7px;   /* fields, tabs, footer buttons */
+  --radius-lg: 10px;  /* dialog/panel container */
+
+  /* ---- spacing scale (4px base) ---- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  /* ---- type ---- */
+  --font-ui: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace; /* numeric/data values only */
+
+  --text-xs: 10.5px;   /* field micro-labels */
+  --text-sm: 11px;     /* helper text, subtitles */
+  --text-base: 13px;   /* body, inputs, buttons */
+  --text-md: 14px;     /* dialog titles */
+
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+
+  /* ---- elevation ---- */
+  --shadow-dialog: 0 24px 60px rgba(0,0,0,.35), 0 4px 14px rgba(0,0,0,.25);
+
+  /* ---- checkerboard (alpha/transparency indicator) ---- */
+  --checker-a: #5b5c60;
+  --checker-b: #3a3b3e;
+  --checker-size: 8px;
+}

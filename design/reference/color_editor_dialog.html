@@ -1,0 +1,798 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Color editor — Visual Form Editor</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
+
+:root{
+  --canvas-bg: #F2F1ED;
+  --canvas-card: #FFFFFF;
+  --canvas-border: #DDDAD3;
+  --canvas-ph: #CBC7BE;
+
+  --dlg-surface: #1C1D1F;
+  --dlg-surface-2: #232427;
+  --dlg-surface-3: #2B2C2F;
+  --dlg-border: #333437;
+  --text-hi: #EDEDEE;
+  --text-lo: #8F9094;
+  --focus-ring: rgba(255,255,255,.4);
+}
+
+*{ box-sizing: border-box; }
+
+html,body{
+  margin:0;
+  height:100%;
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  background: var(--canvas-bg);
+  color: var(--text-hi);
+}
+
+/* ---------- backdrop: a sliver of the Visual Form Editor canvas ---------- */
+.canvas-wrap{
+  position:relative;
+  min-height:100vh;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  padding: 24px;
+  overflow:hidden;
+}
+
+.mock-canvas{
+  position:absolute;
+  inset:0;
+  padding: 48px 64px;
+  filter: saturate(.9);
+}
+.mock-form{
+  max-width: 420px;
+  margin: 0 auto;
+  background: var(--canvas-card);
+  border: 1px solid var(--canvas-border);
+  border-radius: 6px;
+  padding: 28px;
+}
+.mock-line{
+  height: 9px;
+  border-radius: 3px;
+  background: var(--canvas-ph);
+  margin-bottom: 10px;
+}
+.mock-field{
+  height: 34px;
+  border-radius: 5px;
+  border: 1px solid var(--canvas-border);
+  margin-bottom: 16px;
+  background: #FAFAF8;
+}
+.mock-button{
+  height: 38px;
+  width: 132px;
+  border-radius: 5px;
+  margin-top: 6px;
+  position: relative;
+  outline: 2px dashed #B9AF97;
+  outline-offset: 3px;
+  transition: background .15s ease;
+}
+.mock-button-label{
+  position:absolute;
+  top: -22px;
+  left: 0;
+  font-size: 11px;
+  color:#9A937E;
+  letter-spacing: .01em;
+}
+
+.scrim{
+  position:absolute;
+  inset:0;
+  background: rgba(20,20,18,.28);
+}
+
+/* ---------- dialog ---------- */
+.dialog{
+  position:relative;
+  width: 380px;
+  background: var(--dlg-surface);
+  border: 1px solid var(--dlg-border);
+  border-radius: 10px;
+  box-shadow: 0 24px 60px rgba(0,0,0,.35), 0 4px 14px rgba(0,0,0,.25);
+  overflow:hidden;
+}
+
+.dialog-header{
+  display:flex;
+  align-items:flex-start;
+  justify-content:space-between;
+  padding: 16px 16px 12px 18px;
+}
+.dialog-title{
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-hi);
+  margin:0;
+}
+.dialog-subtitle{
+  font-size: 12px;
+  color: var(--text-lo);
+  margin: 3px 0 0;
+}
+.icon-btn{
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-lo);
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  cursor:pointer;
+  flex-shrink:0;
+}
+.icon-btn:hover{ background: var(--dlg-surface-3); color: var(--text-hi); }
+.icon-btn:focus-visible{ outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+
+.dialog-body{ padding: 0 18px 18px; }
+
+/* SV square + hue/alpha rail */
+.picker-row{
+  display:flex;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.sv-square{
+  position:relative;
+  width: 268px;
+  height: 168px;
+  border-radius: 6px;
+  cursor: crosshair;
+  touch-action:none;
+  background-image:
+    linear-gradient(to top, #000, rgba(0,0,0,0)),
+    linear-gradient(to right, #fff, rgba(255,255,255,0));
+  background-color: red; /* set by JS to pure hue */
+}
+.sv-thumb{
+  position:absolute;
+  width: 14px; height: 14px;
+  margin-left:-7px; margin-top:-7px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px rgba(0,0,0,.5), 0 1px 3px rgba(0,0,0,.4);
+  pointer-events:none;
+}
+
+.rail-group{
+  display:flex;
+  flex-direction:column;
+  gap: 10px;
+  width: 18px;
+}
+.rail{
+  position:relative;
+  flex:1;
+  border-radius: 9px;
+  touch-action:none;
+  cursor: pointer;
+}
+.hue-rail{
+  background: linear-gradient(to bottom,
+    #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000);
+}
+.alpha-rail{
+  background-image:
+    linear-gradient(to bottom, var(--alpha-top-color, #000), var(--alpha-bottom-color, transparent)),
+    repeating-conic-gradient(#5b5c60 0% 25%, #3a3b3e 0% 50%);
+  background-size: 100% 100%, 8px 8px;
+}
+.rail-thumb{
+  position:absolute;
+  left:50%;
+  width: 18px; height: 8px;
+  margin-left:-9px; margin-top:-4px;
+  border-radius: 3px;
+  background:#fff;
+  border: 1px solid rgba(0,0,0,.4);
+  box-shadow: 0 1px 2px rgba(0,0,0,.4);
+  pointer-events:none;
+}
+
+/* compare swatch + eyedropper */
+.compare-row{
+  display:flex;
+  align-items:center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.compare-swatch{
+  width: 40px; height: 40px;
+  border-radius: 8px;
+  overflow:hidden;
+  display:flex;
+  border: 1px solid var(--dlg-border);
+  flex-shrink:0;
+  background-image: repeating-conic-gradient(#5b5c60 0% 25%, #3a3b3e 0% 50%);
+  background-size: 8px 8px;
+}
+.compare-half{
+  width:50%; height:100%;
+  border:none;
+  padding:0;
+  cursor:pointer;
+}
+.compare-half.old{ border-radius: 8px 0 0 8px; }
+.compare-half.new{ border-radius: 0 8px 8px 0; cursor:default; }
+.compare-label{
+  font-size: 11px;
+  color: var(--text-lo);
+  line-height:1.5;
+}
+.compare-label b{ color: var(--text-hi); font-weight:500; display:block; }
+
+.eyedropper-btn{
+  margin-left:auto;
+  width: 34px; height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--dlg-border);
+  background: var(--dlg-surface-2);
+  color: var(--text-hi);
+  display:flex; align-items:center; justify-content:center;
+  cursor:pointer;
+  flex-shrink:0;
+}
+.eyedropper-btn:hover{ background: var(--dlg-surface-3); }
+.eyedropper-btn:disabled{ opacity:.35; cursor:not-allowed; }
+.eyedropper-btn:focus-visible{ outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+
+/* format tabs + fields */
+.format-row{
+  display:flex;
+  align-items:center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.tabs{
+  display:flex;
+  background: var(--dlg-surface-2);
+  border-radius: 7px;
+  padding: 2px;
+  gap: 2px;
+}
+.tab{
+  border:none;
+  background:transparent;
+  color: var(--text-lo);
+  font-size: 12px;
+  font-family: inherit;
+  padding: 5px 10px;
+  border-radius: 5px;
+  cursor:pointer;
+}
+.tab.active{ background: var(--dlg-surface-3); color: var(--text-hi); }
+.tab:focus-visible{ outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+
+.hex-field{
+  flex:1;
+  display:flex;
+  align-items:center;
+  background: var(--dlg-surface-2);
+  border: 1px solid var(--dlg-border);
+  border-radius: 7px;
+  padding: 0 10px;
+  height: 32px;
+}
+.hex-field span{ color: var(--text-lo); font-family:'JetBrains Mono', monospace; font-size:13px; }
+.hex-field input{
+  border:none; background:transparent; color: var(--text-hi);
+  font-family:'JetBrains Mono', monospace;
+  font-size:13px;
+  width:100%;
+  padding-left: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.hex-field input:focus{ outline:none; }
+.hex-field:focus-within{ border-color: rgba(255,255,255,.35); }
+
+.value-grid{
+  display:grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.value-field label{
+  display:block;
+  font-size: 10.5px;
+  color: var(--text-lo);
+  margin-bottom: 4px;
+}
+.value-field input{
+  width:100%;
+  background: var(--dlg-surface-2);
+  border: 1px solid var(--dlg-border);
+  border-radius: 6px;
+  color: var(--text-hi);
+  font-family:'JetBrains Mono', monospace;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  padding: 6px 6px;
+  text-align:center;
+}
+.value-field input:focus{ outline:none; border-color: rgba(255,255,255,.35); }
+.value-field input::-webkit-outer-spin-button,
+.value-field input::-webkit-inner-spin-button{ -webkit-appearance:none; margin:0; }
+
+/* swatches */
+.swatches-label{
+  font-size: 11px;
+  color: var(--text-lo);
+  margin: 0 0 8px;
+}
+.swatches{
+  display:grid;
+  grid-template-columns: repeat(9, 1fr);
+  gap: 7px;
+  margin-bottom: 18px;
+}
+.swatch, .swatch-add{
+  aspect-ratio: 1;
+  border-radius: 6px;
+  border: 1px solid rgba(255,255,255,.08);
+  cursor:pointer;
+  padding:0;
+}
+.swatch:focus-visible, .swatch-add:focus-visible{ outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.swatch-add{
+  background: var(--dlg-surface-2);
+  color: var(--text-lo);
+  font-size: 15px;
+  display:flex; align-items:center; justify-content:center;
+  border-style:dashed;
+}
+.swatch-add:hover{ color: var(--text-hi); border-color: var(--text-lo); }
+
+/* footer */
+.dialog-footer{
+  display:flex;
+  justify-content:flex-end;
+  gap: 8px;
+  padding: 14px 18px;
+  border-top: 1px solid var(--dlg-border);
+  background: var(--dlg-surface-2);
+}
+.btn{
+  font-family:inherit;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 8px 16px;
+  border-radius: 7px;
+  cursor:pointer;
+  border: 1px solid transparent;
+}
+.btn:focus-visible{ outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.btn-ghost{
+  background: transparent;
+  border-color: var(--dlg-border);
+  color: var(--text-hi);
+}
+.btn-ghost:hover{ background: var(--dlg-surface-3); }
+.btn-solid{
+  background: var(--text-hi);
+  color: #1C1D1F;
+}
+.btn-solid:hover{ background: #fff; }
+
+@media (max-width: 420px){
+  .dialog{ width: 100%; max-width: 360px; }
+  .sv-square{ width: 100%; }
+  .picker-row{ flex-wrap:wrap; }
+}
+</style>
+</head>
+<body>
+
+<div class="canvas-wrap">
+  <div class="mock-canvas" aria-hidden="true">
+    <div class="mock-form">
+      <div class="mock-line" style="width:38%;height:13px;margin-bottom:18px;"></div>
+      <div class="mock-line" style="width:22%;"></div>
+      <div class="mock-field"></div>
+      <div class="mock-line" style="width:28%;"></div>
+      <div class="mock-field"></div>
+      <div class="mock-button-label">Editing: button background</div>
+      <div class="mock-button" id="mockButton"></div>
+    </div>
+  </div>
+  <div class="scrim" aria-hidden="true"></div>
+
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
+    <div class="dialog-header">
+      <div>
+        <p class="dialog-title" id="dlgTitle">Edit color</p>
+        <p class="dialog-subtitle">Button background</p>
+      </div>
+      <button class="icon-btn" id="closeBtn" aria-label="Close">
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M1 1L13 13M13 1L1 13" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+
+    <div class="dialog-body">
+      <div class="picker-row">
+        <div class="sv-square" id="svSquare">
+          <div class="sv-thumb" id="svThumb"></div>
+        </div>
+        <div class="rail-group">
+          <div class="rail hue-rail" id="hueRail">
+            <div class="rail-thumb" id="hueThumb"></div>
+          </div>
+        </div>
+        <div class="rail-group">
+          <div class="rail alpha-rail" id="alphaRail">
+            <div class="rail-thumb" id="alphaThumb"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="compare-row">
+        <div class="compare-swatch">
+          <button class="compare-half old" id="oldSwatch" title="Revert to previous color" aria-label="Previous color, click to revert"></button>
+          <div class="compare-half new" id="newSwatch" aria-label="New color"></div>
+        </div>
+        <div class="compare-label">Previous → new<br><b id="compareHex">#000000</b></div>
+        <button class="eyedropper-btn" id="eyedropperBtn" title="Pick color from screen" aria-label="Pick color from screen">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+            <path d="M11.3 1.7a2 2 0 0 1 2.8 2.8l-1.3 1.3-2.8-2.8 1.3-1.3Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
+            <path d="M10.1 3.7 3.5 10.3l-1 3 3-1 6.6-6.6-2.8-2.8Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="format-row">
+        <div class="hex-field">
+          <span>#</span>
+          <input id="hexInput" maxlength="6" spellcheck="false" autocomplete="off">
+        </div>
+        <div class="tabs" role="tablist" aria-label="Color format">
+          <button class="tab active" data-format="rgb" role="tab" aria-selected="true">RGB</button>
+          <button class="tab" data-format="hsl" role="tab" aria-selected="false">HSL</button>
+        </div>
+      </div>
+
+      <div class="value-grid" id="valueGrid"><!-- filled by JS --></div>
+
+      <p class="swatches-label">Swatches</p>
+      <div class="swatches" id="swatches"></div>
+    </div>
+
+    <div class="dialog-footer">
+      <button class="btn btn-ghost" id="cancelBtn">Cancel</button>
+      <button class="btn btn-solid" id="applyBtn">Apply</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  // ---------- color math ----------
+  function hsvToRgb(h,s,v){
+    s/=100; v/=100;
+    const c=v*s, x=c*(1-Math.abs((h/60)%2-1)), m=v-c;
+    let r,g,b;
+    if(h<60){r=c;g=x;b=0} else if(h<120){r=x;g=c;b=0}
+    else if(h<180){r=0;g=c;b=x} else if(h<240){r=0;g=x;b=c}
+    else if(h<300){r=x;g=0;b=c} else {r=c;g=0;b=x}
+    return [Math.round((r+m)*255), Math.round((g+m)*255), Math.round((b+m)*255)];
+  }
+  function rgbToHsv(r,g,b){
+    r/=255; g/=255; b/=255;
+    const max=Math.max(r,g,b), min=Math.min(r,g,b), d=max-min;
+    let h=0;
+    if(d!==0){
+      if(max===r) h=60*(((g-b)/d)%6);
+      else if(max===g) h=60*((b-r)/d+2);
+      else h=60*((r-g)/d+4);
+    }
+    if(h<0) h+=360;
+    const s = max===0?0:d/max;
+    return [h, s*100, max*100];
+  }
+  function rgbToHex(r,g,b){ return [r,g,b].map(x=>x.toString(16).padStart(2,'0')).join(''); }
+  function hexToRgb(hex){
+    hex=hex.replace('#','');
+    if(hex.length===3) hex=hex.split('').map(c=>c+c).join('');
+    if(hex.length!==6) return null;
+    const num=parseInt(hex,16);
+    if(isNaN(num)) return null;
+    return [(num>>16)&255, (num>>8)&255, num&255];
+  }
+  function rgbToHsl(r,g,b){
+    r/=255; g/=255; b/=255;
+    const max=Math.max(r,g,b), min=Math.min(r,g,b);
+    let h=0,s=0; const l=(max+min)/2;
+    const d=max-min;
+    if(d!==0){
+      s = l>0.5 ? d/(2-max-min) : d/(max+min);
+      if(max===r) h=60*(((g-b)/d)%6);
+      else if(max===g) h=60*((b-r)/d+2);
+      else h=60*((r-g)/d+4);
+      if(h<0) h+=360;
+    }
+    return [h, s*100, l*100];
+  }
+  function hslToRgb(h,s,l){
+    s/=100; l/=100;
+    const c=(1-Math.abs(2*l-1))*s, x=c*(1-Math.abs((h/60)%2-1)), m=l-c/2;
+    let r,g,b;
+    if(h<60){r=c;g=x;b=0} else if(h<120){r=x;g=c;b=0}
+    else if(h<180){r=0;g=c;b=x} else if(h<240){r=0;g=x;b=c}
+    else if(h<300){r=x;g=0;b=c} else {r=c;g=0;b=x}
+    return [Math.round((r+m)*255), Math.round((g+m)*255), Math.round((b+m)*255)];
+  }
+  const clamp=(n,a,b)=>Math.min(b,Math.max(a,n));
+
+  // ---------- state ----------
+  const initialRgb = [90, 124, 233]; // starting "button background" color
+  const [ih, is, iv] = rgbToHsv(...initialRgb);
+  const state = { h: ih, s: is, v: iv, a: 100 };
+  const original = { ...state };
+  let activeTab = 'rgb';
+
+  const swatchColors = ['#5A7CE9','#E9705A','#2FBF71','#F2B705','#8A5CE0','#22C1D6','#F45B8D','#4B4E52'];
+
+  // ---------- elements ----------
+  const svSquare = document.getElementById('svSquare');
+  const svThumb = document.getElementById('svThumb');
+  const hueRail = document.getElementById('hueRail');
+  const hueThumb = document.getElementById('hueThumb');
+  const alphaRail = document.getElementById('alphaRail');
+  const alphaThumb = document.getElementById('alphaThumb');
+  const hexInput = document.getElementById('hexInput');
+  const valueGrid = document.getElementById('valueGrid');
+  const oldSwatch = document.getElementById('oldSwatch');
+  const newSwatch = document.getElementById('newSwatch');
+  const compareHex = document.getElementById('compareHex');
+  const swatchesEl = document.getElementById('swatches');
+  const mockButton = document.getElementById('mockButton');
+
+  function currentRgb(){ return hsvToRgb(state.h, state.s, state.v); }
+
+  function buildValueGrid(){
+    valueGrid.innerHTML = '';
+    const defs = activeTab === 'rgb'
+      ? [['R','r',0,255], ['G','g',0,255], ['B','b',0,255], ['A','a',0,100]]
+      : [['H','h',0,360], ['S','s',0,100], ['L','l',0,100], ['A','a',0,100]];
+    defs.forEach(([label, key]) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'value-field';
+      const l = document.createElement('label');
+      l.textContent = label;
+      l.htmlFor = 'val-' + key;
+      const inp = document.createElement('input');
+      inp.type = 'number';
+      inp.id = 'val-' + key;
+      inp.dataset.key = key;
+      wrap.appendChild(l);
+      wrap.appendChild(inp);
+      valueGrid.appendChild(wrap);
+    });
+    wireValueInputs();
+  }
+
+  function wireValueInputs(){
+    valueGrid.querySelectorAll('input').forEach(inp=>{
+      inp.addEventListener('change', () => {
+        const key = inp.dataset.key;
+        let val = parseFloat(inp.value);
+        if(isNaN(val)) val = 0;
+        if(activeTab === 'rgb'){
+          const rgb = currentRgb();
+          const map = {r:0,g:1,b:2};
+          if(key === 'a'){ state.a = clamp(val,0,100); }
+          else {
+            rgb[map[key]] = clamp(val,0,255);
+            const [h,s,v] = rgbToHsv(...rgb);
+            state.h = h; state.s = s; state.v = v;
+          }
+        } else {
+          const [,, l0] = rgbToHsl(...currentRgb());
+          const hsl = { h: state.h, s: rgbToHsl(...currentRgb())[1], l: l0 };
+          if(key==='a'){ state.a = clamp(val,0,100); }
+          else {
+            hsl[key] = key==='h' ? clamp(val,0,360) : clamp(val,0,100);
+            const rgb = hslToRgb(hsl.h, hsl.s, hsl.l);
+            const [h,s,v] = rgbToHsv(...rgb);
+            state.h = h; state.s = s; state.v = v;
+          }
+        }
+        render();
+      });
+    });
+  }
+
+  function render(){
+    const rgb = currentRgb();
+    const hex = rgbToHex(...rgb);
+    const [, hslS, hslL] = rgbToHsl(...rgb);
+
+    // sv square
+    svSquare.style.backgroundColor = `hsl(${state.h}, 100%, 50%)`;
+    svThumb.style.left = (state.s) + '%';
+    svThumb.style.top = (100 - state.v) + '%';
+
+    // hue rail
+    hueThumb.style.top = (state.h/360*100) + '%';
+
+    // alpha rail gradient + thumb
+    alphaRail.style.setProperty('--alpha-top-color', `rgba(${rgb[0]},${rgb[1]},${rgb[2]},1)`);
+    alphaRail.style.setProperty('--alpha-bottom-color', `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0)`);
+    alphaThumb.style.top = (100 - state.a) + '%';
+
+    // hex field
+    if(document.activeElement !== hexInput){
+      hexInput.value = hex;
+    }
+
+    // value grid
+    valueGrid.querySelectorAll('input').forEach(inp=>{
+      const key = inp.dataset.key;
+      if(document.activeElement === inp) return;
+      if(activeTab === 'rgb'){
+        const map = {r:0,g:1,b:2};
+        inp.value = key === 'a' ? Math.round(state.a) : rgb[map[key]];
+      } else {
+        if(key==='h') inp.value = Math.round(state.h);
+        else if(key==='s') inp.value = Math.round(hslS);
+        else if(key==='l') inp.value = Math.round(hslL);
+        else inp.value = Math.round(state.a);
+      }
+    });
+
+    // compare + preview
+    const alphaCss = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${state.a/100})`;
+    newSwatch.style.background = alphaCss;
+    compareHex.textContent = '#' + hex.toUpperCase() + (state.a<100 ? ' · ' + Math.round(state.a) + '%' : '');
+    mockButton.style.background = alphaCss;
+
+    const oldRgb = hsvToRgb(original.h, original.s, original.v);
+    oldSwatch.style.background = `rgba(${oldRgb[0]},${oldRgb[1]},${oldRgb[2]},${original.a/100})`;
+  }
+
+  // ---------- drag helpers ----------
+  function dragOnElement(el, onMove){
+    function toPointer(e){
+      const rect = el.getBoundingClientRect();
+      const x = clamp((e.clientX - rect.left) / rect.width, 0, 1);
+      const y = clamp((e.clientY - rect.top) / rect.height, 0, 1);
+      onMove(x, y);
+    }
+    el.addEventListener('pointerdown', (e)=>{
+      el.setPointerCapture(e.pointerId);
+      toPointer(e);
+      const move = (ev)=>toPointer(ev);
+      const up = ()=>{
+        el.removeEventListener('pointermove', move);
+        el.removeEventListener('pointerup', up);
+      };
+      el.addEventListener('pointermove', move);
+      el.addEventListener('pointerup', up);
+    });
+  }
+
+  dragOnElement(svSquare, (x,y)=>{
+    state.s = x*100;
+    state.v = (1-y)*100;
+    render();
+  });
+  dragOnElement(hueRail, (x,y)=>{
+    state.h = y*360;
+    render();
+  });
+  dragOnElement(alphaRail, (x,y)=>{
+    state.a = (1-y)*100;
+    render();
+  });
+
+  // ---------- hex input ----------
+  hexInput.addEventListener('input', ()=>{
+    hexInput.value = hexInput.value.replace(/[^0-9a-fA-F]/g,'').slice(0,6);
+  });
+  hexInput.addEventListener('change', ()=>{
+    const rgb = hexToRgb(hexInput.value);
+    if(rgb){
+      const [h,s,v] = rgbToHsv(...rgb);
+      state.h=h; state.s=s; state.v=v;
+    }
+    render();
+  });
+
+  // ---------- tabs ----------
+  document.querySelectorAll('.tab').forEach(tab=>{
+    tab.addEventListener('click', ()=>{
+      document.querySelectorAll('.tab').forEach(t=>{ t.classList.remove('active'); t.setAttribute('aria-selected','false'); });
+      tab.classList.add('active');
+      tab.setAttribute('aria-selected','true');
+      activeTab = tab.dataset.format;
+      buildValueGrid();
+      render();
+    });
+  });
+
+  // ---------- swatches ----------
+  function buildSwatches(){
+    swatchesEl.innerHTML = '';
+    swatchColors.forEach(hex=>{
+      const b = document.createElement('button');
+      b.className = 'swatch';
+      b.style.background = hex;
+      b.setAttribute('aria-label', 'Set color ' + hex);
+      b.addEventListener('click', ()=>{
+        const rgb = hexToRgb(hex);
+        const [h,s,v] = rgbToHsv(...rgb);
+        state.h=h; state.s=s; state.v=v; state.a=100;
+        render();
+      });
+      swatchesEl.appendChild(b);
+    });
+    const add = document.createElement('button');
+    add.className = 'swatch-add';
+    add.textContent = '+';
+    add.setAttribute('aria-label','Save current color as swatch');
+    add.addEventListener('click', ()=>{
+      const hex = '#' + rgbToHex(...currentRgb());
+      swatchColors.push(hex);
+      buildSwatches();
+    });
+    swatchesEl.appendChild(add);
+  }
+
+  // ---------- compare revert ----------
+  oldSwatch.addEventListener('click', ()=>{
+    state.h = original.h; state.s = original.s; state.v = original.v; state.a = original.a;
+    render();
+  });
+
+  // ---------- eyedropper ----------
+  const eyedropperBtn = document.getElementById('eyedropperBtn');
+  if(typeof window.EyeDropper === 'function'){
+    eyedropperBtn.addEventListener('click', async ()=>{
+      try{
+        const dropper = new window.EyeDropper();
+        const result = await dropper.open();
+        const rgb = hexToRgb(result.sRGBHex);
+        const [h,s,v] = rgbToHsv(...rgb);
+        state.h=h; state.s=s; state.v=v;
+        render();
+      }catch(err){ /* user cancelled */ }
+    });
+  } else {
+    eyedropperBtn.disabled = true;
+    eyedropperBtn.title = 'Eyedropper not supported in this browser';
+  }
+
+  // ---------- footer ----------
+  document.getElementById('cancelBtn').addEventListener('click', ()=>{
+    state.h = original.h; state.s = original.s; state.v = original.v; state.a = original.a;
+    render();
+  });
+  document.getElementById('applyBtn').addEventListener('click', ()=>{
+    original.h = state.h; original.s = state.s; original.v = state.v; original.a = state.a;
+    render();
+  });
+  document.getElementById('closeBtn').addEventListener('click', ()=>{
+    state.h = original.h; state.s = original.s; state.v = original.v; state.a = original.a;
+    render();
+  });
+
+  // ---------- init ----------
+  buildValueGrid();
+  buildSwatches();
+  render();
+})();
+</script>
+</body>
+</html>
