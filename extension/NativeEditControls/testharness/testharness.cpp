@@ -40,6 +40,7 @@
 
 #include <algorithm>
 #include <commdlg.h>
+#include <filesystem>
 #include <cstdio>
 #include <memory>
 #include <optional>
@@ -277,7 +278,8 @@ int main(int argc, char** argv)
 
     // Opens a source location in a tab with its line tinted.
     auto showLocation = [&tabs](const dbg::SourceLocation& where) {
-        if (where.line == 0 || where.file.empty())
+        // No local source (CRT/system frames from a PDB): leave the current tab alone.
+        if (where.line == 0 || where.file.empty() || !std::filesystem::exists(where.file))
         {
             return;
         }
