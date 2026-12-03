@@ -110,10 +110,9 @@ TEST(EditorFileKinds, ACMakeFileLoadsWithoutBeingParsedAsCpp) {
     EXPECT_EQ(editor.fileKind(), CppEditor::FileKind::CMake);
     ASSERT_NE(editor.statusBar(), nullptr);
     EXPECT_TRUE(editor.statusBar()->problems().empty()) << "libclang must not have judged it";
-    EXPECT_NE(editor.outlineControl()->text().find(L"No outline for CMake files"), std::wstring::npos);
 }
 
-TEST(EditorFileKinds, APlainTextFileHasNoProblemsAndNoOutline) {
+TEST(EditorFileKinds, APlainTextFileHasNoProblems) {
     TempFile file("notes.txt", "int = ; this is not code\n");
     auto* root = new newui::RootView(nullptr, newui::Rect(0, 0, 900, 700), "plainKindRoot");
     CppEditor editor(root);

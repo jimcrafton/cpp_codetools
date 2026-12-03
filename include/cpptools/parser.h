@@ -33,6 +33,13 @@ struct Occurrence {
     std::size_t length = 0;
 };
 
+// A function definition's whole extent, byte range [start, end) in the file a Session is holding.
+struct FunctionExtent {
+    std::string name;   // "Widget::paint" for a member
+    std::size_t start = 0;
+    std::size_t end = 0;
+};
+
 // Move-only RAII wrapper around a libclang CXIndex. CXIndex is itself a `void*` alias (see
 // clang-c/Index.h), so it doesn't fit std::unique_ptr's pointer-to-object model cleanly - a
 // small hand-rolled wrapper is simpler here, same reasoning newui's own ClipboardScope uses for
@@ -103,13 +110,23 @@ public:
     // been called yet. May be called from any thread; serialized with update() like it.
     std::vector<Occurrence> findOccurrences(std::size_t offset) const;
 
-    // Why renaming the symbol at byte `offset` to `newName` would go wrong: not a valid identifier, or the
-    // scope the symbol is declared in already has something else by that name (functions may share a name).
-    // Empty when the rename is fine, or the offset isn't on a renamable symbol. Locals and parameters are
-    // not checked against their function's other names.
+    // Why renaming the symbol at byte `offset` to `newName` would go wrong: not a valid identifier, a keyword,
+    // the class's own name, or the scope already has something by that name (functions may overload, but not
+    // with the same parameters). For a local or parameter: a name in the same block, a nested declaration
+    // that would hide it, or an outer name used in its scope that it would hide. Empty when the rename is fine
+    // or the offset isn't on a renamable symbol.
     std::string renameConflict(std::size_t offset, const std::string& newName) const;
 
+    // Every function, method, constructor and destructor defined (with a body) in the file itself, in
+    // file order; nested lambdas and local classes are part of their function. Empty before update().
+    std::vector<FunctionExtent> functionDefinitions() const;
+
+    // Whether the symbol at byte `offset` is a local variable or parameter of a function.
+    bool isLocalAt(std::size_t offset) const;
+
 private:
+    static bool isReservedWord(const std::string& name);
+
     mutable std::mutex mutex_;
     ClangIndex index_;
     std::unique_ptr<CXTranslationUnitImpl, TranslationUnitDeleter> unit_;

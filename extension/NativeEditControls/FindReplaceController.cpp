@@ -8,6 +8,7 @@
 #include <newui/rootview.h>
 #include <newui/texthistory.h>
 #include <newui/uicolormanager.h>
+#include <newui/utils.h>
 
 #include <lex/highlight.h>
 
@@ -50,6 +51,11 @@ namespace CodeToolsVsix
         bool shiftHeld()
         {
             return (::GetKeyState(VK_SHIFT) & 0x8000) != 0;
+        }
+
+        bool altHeld()
+        {
+            return (::GetKeyState(VK_MENU) & 0x8000) != 0;
         }
 
         template <typename T>
@@ -206,13 +212,46 @@ namespace CodeToolsVsix
         goToInput_ = named<newui::TextField>(*goToBar_, "gotoInput");
         goToMessage_ = named<newui::Label>(*goToBar_, "gotoMsg");
 
-        // Not built yet: hidden rather than shown doing nothing. renameBtn_ is shown once a
-        // RenameProvider is set (setRenameProvider), so it's covered separately here.
-        for (const char* name : { "regionSeg", "breakdownRow" }) {
-            if (newui::View* view = bar.findView(name)) {
+        // The region chips and the per-function row show once the file's functions are known.
+        regionSeg_ = named<newui::SubView>(bar, "regionSeg");
+        regionFileChip_ = named<newui::ToolbarButton>(bar, "regionFile");
+        regionFnChip_ = named<newui::ToolbarButton>(bar, "regionFn");
+        breakdownRow_ = named<newui::SubView>(bar, "breakdownRow");
+        breakdown_ = named<newui::Label>(bar, "breakdown");
+        for (newui::SubView* view : { regionSeg_, breakdownRow_ }) {
+            if (view != nullptr) {
                 view->setVisible(false);
             }
         }
+        if (regionFileChip_ != nullptr && regionFnChip_ != nullptr) {
+            regionFileChip_->setChecked(true);
+            regionFileChip_->onCheckedChanged.add([this, alive](newui::ToolbarButton&) {
+                if (*alive && suppress_ == 0) {
+                    onRegionChip(false);
+                }
+                return newui::SyncReturn::Handled;
+            });
+            regionFnChip_->onCheckedChanged.add([this, alive](newui::ToolbarButton&) {
+                if (*alive && suppress_ == 0) {
+                    onRegionChip(true);
+                }
+                return newui::SyncReturn::Handled;
+            });
+        }
+        // Every edit moves the known functions (and the pinned one) with the text, before the re-search below.
+        text_->model().onAfterChar.add([this, alive](newui::text::TextModel&, std::size_t offset, wchar_t, newui::text::CharChangeKind kind) {
+            if (*alive) {
+                const bool inserted = kind == newui::text::CharChangeKind::Inserted;
+                shiftRegions(offset, inserted ? 0 : 1, inserted ? 1 : 0);
+            }
+            return newui::SyncReturn::Ignored;
+        });
+        text_->model().onAfterRangeChanged.add([this, alive](newui::text::TextModel&, const newui::text::TextRange& range, const std::wstring& replacement) {
+            if (*alive) {
+                shiftRegions(range.start(), range.length(), replacement.size());
+            }
+            return newui::SyncReturn::Ignored;
+        });
         if (renameBtn_ != nullptr) {
             renameBtn_->setVisible(false);
             // Rename does more than its plain siblings (every real reference to the symbol, found
@@ -239,11 +278,20 @@ namespace CodeToolsVsix
         });
         findInput_->onReturnPressed.add([this, alive](newui::TextField&) {
             if (*alive) {
-                if (shiftHeld()) {   // Shift+Enter: the other direction
+                if (altHeld()) {   // Alt+Enter: a cursor on every match
+                    cursorsOnAllMatches();
+                } else if (shiftHeld()) {   // Shift+Enter: the other direction
                     previous();
                 } else {
                     next();
                 }
+            }
+            return newui::SyncReturn::Handled;
+        });
+        // Typing in Replace updates the preview.
+        replaceInput_->model().onChanged.add([this, alive](newui::Model&) {
+            if (*alive && suppress_ == 0 && isFindOpen()) {
+                publish(false);
             }
             return newui::SyncReturn::Handled;
         });
@@ -466,6 +514,18 @@ namespace CodeToolsVsix
             seed = tokenAt(document, caretOffset());
             fromToken = !seed.empty();
         }
+
+        // The region is the function the caret is in now; a local's name defaults to it.
+        const std::size_t at = functionAt(functions_, caretOffset());
+        if (at != kNoMatch) {
+            region_ = functions_[at];
+        }
+        if (at == kNoMatch) {
+            functionRegion_ = false;
+        } else if (fromToken && localTest_) {
+            functionRegion_ = localTest_(document, caretOffset());
+        }
+        syncRegionChips();
         if (!seed.empty()) {
             query_ = seed;
             autoWord_ = fromToken;
@@ -522,6 +582,7 @@ namespace CodeToolsVsix
         findBar_->setVisible(false);
         matches_.clear();
         current_ = kNoMatch;
+        text_->setInlays({});   // the replace preview
         if (highlight_ != nullptr) {
             highlight_->setExtraRanges({});
         }
@@ -654,6 +715,7 @@ namespace CodeToolsVsix
         expandBtn_->setIcon(showReplace_ ? "Images/icons/find/chevron-down.svg" : "Images/icons/find/chevron-right.svg");
         if (isFindOpen()) {
             fit(*findBar_);
+            publish(false);   // the replace preview comes and goes with the row
         }
     }
 
@@ -670,6 +732,9 @@ namespace CodeToolsVsix
     void FindReplaceController::setReplacement(const std::wstring& replacement)
     {
         setFieldText(replaceInput_, replacement);
+        if (isFindOpen()) {
+            publish(false);   // the preview
+        }
     }
 
     void FindReplaceController::setMatchCase(bool value)
@@ -720,9 +785,118 @@ namespace CodeToolsVsix
         --suppress_;
     }
 
+    void FindReplaceController::onRegionChip(bool function)
+    {
+        if (!setFunctionRegion(function)) {
+            syncRegionChips();   // no function at the caret, or the active chip clicked again: put the chips back
+        }
+    }
+
+    bool FindReplaceController::setFunctionRegion(bool on)
+    {
+        if (on) {
+            const std::size_t at = functionAt(functions_, caretOffset());
+            if (at == kNoMatch) {
+                return false;
+            }
+            if (!functionRegion_) {
+                region_ = functions_[at];
+            }
+        }
+        if (functionRegion_ == on) {
+            return false;
+        }
+        functionRegion_ = on;
+        syncRegionChips();
+        search(caretOffset());
+        return true;
+    }
+
+    void FindReplaceController::setFunctionRanges(std::vector<FunctionRange> functions)
+    {
+        functions_ = std::move(functions);
+        if (functionRegion_) {
+            // The pinned function, as the new parse sees it: same name, nearest start.
+            std::size_t best = kNoMatch;
+            std::size_t bestDistance = 0;
+            for (std::size_t i = 0; i < functions_.size(); ++i) {
+                if (functions_[i].name != region_.name) {
+                    continue;
+                }
+                const std::size_t distance = functions_[i].start > region_.start ? functions_[i].start - region_.start : region_.start - functions_[i].start;
+                if (best == kNoMatch || distance < bestDistance) {
+                    best = i;
+                    bestDistance = distance;
+                }
+            }
+            if (best != kNoMatch) {
+                region_ = functions_[best];
+            }
+        }
+        syncRegionChips();
+        if (isFindOpen()) {
+            if (functionRegion_) {
+                search(caretOffset());
+            } else {
+                publish(false);   // the per-function counts
+            }
+        }
+    }
+
+    void FindReplaceController::setLocalSymbolTest(LocalSymbolTest test)
+    {
+        localTest_ = std::move(test);
+    }
+
+    void FindReplaceController::shiftRegions(std::size_t offset, std::size_t removed, std::size_t inserted)
+    {
+        for (FunctionRange& function : functions_) {
+            shiftThroughEdit(function, offset, removed, inserted);
+        }
+        if (functionRegion_) {
+            shiftThroughEdit(region_, offset, removed, inserted);
+        }
+    }
+
+    void FindReplaceController::syncRegionChips()
+    {
+        if (regionSeg_ == nullptr || regionFileChip_ == nullptr || regionFnChip_ == nullptr) {
+            return;
+        }
+        const bool any = !functions_.empty();
+        const bool wasShown = regionSeg_->isVisible();
+        regionSeg_->setVisible(any);
+
+        const std::size_t at = functionAt(functions_, caretOffset());
+        const std::wstring name = functionRegion_ ? region_.name : at != kNoMatch ? functions_[at].name : std::wstring();
+        static constexpr std::size_t kMaxName = 24;
+        constexpr wchar_t kEllipsis = 0x2026;
+        std::wstring shown = name.size() > kMaxName ? name.substr(0, kMaxName - 1) + kEllipsis : name;
+        const std::string label = shown.empty() ? std::string("Function") : "Function: " + newui::wideToUtf8(shown);
+        regionFnChip_->setText(label);
+        const newui::TextMetrics metrics = regionFnChip_->style().font().measureText(label);
+        if (metrics.width > 0.0f) {
+            regionFnChip_->setDesiredSize(newui::Size(metrics.width + 20.0f, regionFnChip_->desiredSize().height));
+        }
+        regionFnChip_->setEnabled(functionRegion_ || at != kNoMatch);
+
+        ++suppress_;
+        regionFileChip_->setChecked(!functionRegion_);
+        regionFnChip_->setChecked(functionRegion_);
+        --suppress_;
+        if (regionSeg_->parent() != nullptr) {
+            regionSeg_->parent()->updateLayout();
+        }
+        if (wasShown != any && isFindOpen()) {
+            fit(*findBar_);
+        }
+    }
+
     void FindReplaceController::search(std::size_t fromOffset)
     {
         options_.wholeWord = wordOn();
+        options_.rangeStart = functionRegion_ ? region_.start : 0;
+        options_.rangeEnd = functionRegion_ ? region_.end : static_cast<std::size_t>(-1);
         matches_ = findAll(text_->text(), query_, options_);
         current_ = firstMatchAtOrAfter(matches_, fromOffset);
         syncToggles();
@@ -733,13 +907,33 @@ namespace CodeToolsVsix
     // selected in the editor.
     void FindReplaceController::publish(bool select)
     {
-        if (highlight_ != nullptr) {
-            std::vector<newui::text::TextStyleRange> ranges;
-            ranges.reserve(matches_.size());
-            for (std::size_t i = 0; i < matches_.size(); ++i) {
-                ranges.push_back({ matches_[i].start, matches_[i].length,
-                    i == current_ ? kCurrentMatchStyleName : kMatchStyleName });
+        // While Replace has text: each match previews the replacement - the old text struck through, the
+        // new text laid out beside it (an inlay, not an edit). A match already equal to it shows no preview.
+        const std::wstring replacement = showReplace_ && replaceInput_ != nullptr ? replaceInput_->text() : std::wstring();
+        const std::wstring& document = text_->text();
+        const bool dark = newui::UIColorManager::isDarkMode();
+        std::vector<newui::text::TextInlay> inlays;
+        std::vector<newui::text::TextStyleRange> ranges;
+        ranges.reserve(matches_.size());
+        for (std::size_t i = 0; i < matches_.size(); ++i) {
+            const FindMatch& match = matches_[i];
+            const bool current = i == current_;
+            const bool preview = !replacement.empty() && match.start + match.length <= document.size()
+                && document.compare(match.start, match.length, replacement) != 0;
+            if (preview) {
+                newui::text::TextInlay inlay;
+                inlay.offset = match.start + match.length;
+                inlay.text = replacement;
+                const float alpha = current ? (dark ? 0.30f : 0.22f) : (dark ? 0.14f : 0.10f);
+                inlay.background = dark ? newui::Color(1.0f, 1.0f, 1.0f, alpha) : newui::Color(0.0f, 0.0f, 0.0f, alpha);
+                inlays.push_back(std::move(inlay));
             }
+            const char* style = preview ? (current ? kCurrentReplacedMatchStyleName : kReplacedMatchStyleName)
+                                        : (current ? kCurrentMatchStyleName : kMatchStyleName);
+            ranges.push_back({ match.start, match.length, style });
+        }
+        text_->setInlays(std::move(inlays));
+        if (highlight_ != nullptr) {
             highlight_->setExtraRanges(std::move(ranges));
         }
 
@@ -749,6 +943,18 @@ namespace CodeToolsVsix
                 : std::to_string(current_ + 1) + " of " + std::to_string(matches_.size());
         }
         count_->setText(label);
+
+        if (breakdownRow_ != nullptr && breakdown_ != nullptr) {
+            const std::wstring perFunction = functionRegion_ ? std::wstring() : matchBreakdown(matches_, functions_);
+            breakdown_->setText(newui::wideToUtf8(perFunction));
+            const bool show = !perFunction.empty();
+            if (breakdownRow_->isVisible() != show) {
+                breakdownRow_->setVisible(show);
+                if (isFindOpen()) {
+                    fit(*findBar_);
+                }
+            }
+        }
 
         const bool any = !matches_.empty();
         prevBtn_->setEnabled(any);
@@ -838,6 +1044,25 @@ namespace CodeToolsVsix
         minimap_->setCaretLine(lineOfOffset(document, caretOffset()) - 1);
     }
 
+    bool FindReplaceController::cursorsOnAllMatches()
+    {
+        if (matches_.empty()) {
+            return false;
+        }
+        const std::size_t primary = current_ < matches_.size() ? current_ : 0;
+        std::vector<newui::text::TextCursor> cursors;
+        cursors.reserve(matches_.size());
+        cursors.push_back({ matches_[primary].start, matches_[primary].start + matches_[primary].length });
+        for (std::size_t i = 0; i < matches_.size(); ++i) {
+            if (i != primary) {
+                cursors.push_back({ matches_[i].start, matches_[i].start + matches_[i].length });
+            }
+        }
+        close();   // back to the editor, which now edits at every match
+        text_->controller().setCursors(cursors);
+        return true;
+    }
+
     void FindReplaceController::setProblemMarks(std::vector<MinimapStrip::Mark> marks)
     {
         problemMarks_ = std::move(marks);
@@ -884,6 +1109,8 @@ namespace CodeToolsVsix
         // Carry on from just after what was put in (which may itself match the query).
         const std::size_t resume = match.start + replacement.size();
         options_.wholeWord = wordOn();
+        options_.rangeStart = functionRegion_ ? region_.start : 0;   // the region moved with the edit
+        options_.rangeEnd = functionRegion_ ? region_.end : static_cast<std::size_t>(-1);
         matches_ = findAll(text_->text(), query_, options_);
         current_ = matches_.empty() ? kNoMatch : 0;
         for (std::size_t i = 0; i < matches_.size(); ++i) {

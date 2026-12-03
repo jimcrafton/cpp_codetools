@@ -369,11 +369,43 @@ bool isFunctionLike(CXCursorKind kind) {
            kind == CXCursor_Constructor || kind == CXCursor_Destructor;
 }
 
+// Two functions whose parameter types (and method const-ness) match: an overload with the same
+// signature is a redefinition, not an overload. Templates are left alone (their parameters can differ).
+bool sameSignature(CXCursor a, CXCursor b) {
+    if (clang_getCursorKind(a) == CXCursor_FunctionTemplate || clang_getCursorKind(b) == CXCursor_FunctionTemplate) {
+        return false;
+    }
+    const CXType typeA = clang_getCursorType(a);
+    const CXType typeB = clang_getCursorType(b);
+    const int count = clang_getNumArgTypes(typeA);
+    if (count < 0 || count != clang_getNumArgTypes(typeB)) {
+        return false;
+    }
+    if (clang_CXXMethod_isConst(a) != clang_CXXMethod_isConst(b) ||
+        clang_Type_getCXXRefQualifier(typeA) != clang_Type_getCXXRefQualifier(typeB)) {
+        return false;
+    }
+    for (int i = 0; i < count; ++i) {
+        const CXType argA = clang_getCanonicalType(clang_getArgType(typeA, static_cast<unsigned>(i)));
+        const CXType argB = clang_getCanonicalType(clang_getArgType(typeB, static_cast<unsigned>(i)));
+        if (!clang_equalTypes(argA, argB)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool isClassLike(CXCursorKind kind) {
+    return kind == CXCursor_StructDecl || kind == CXCursor_ClassDecl || kind == CXCursor_UnionDecl ||
+           kind == CXCursor_ClassTemplate || kind == CXCursor_ClassTemplatePartialSpecialization;
+}
+
 struct ConflictContext {
     CXCursor target;   // canonical
     std::string name;
     bool targetIsFunction;
     bool found;
+    bool sameSignature;
 };
 
 CXChildVisitResult visitForConflict(CXCursor cursor, CXCursor /*parent*/, CXClientData clientData) {
@@ -384,15 +416,252 @@ CXChildVisitResult visitForConflict(CXCursor cursor, CXCursor /*parent*/, CXClie
     if (clang_equalCursors(clang_getCanonicalCursor(cursor), context->target)) {
         return CXChildVisit_Continue;
     }
-    // Functions may share a name (overloads); anything else with the name is a clash.
+    // Functions may share a name (overloads) unless the parameters match too; anything else with the name is a clash.
     if (context->targetIsFunction && isFunctionLike(clang_getCursorKind(cursor))) {
-        return CXChildVisit_Continue;
+        if (!sameSignature(cursor, context->target)) {
+            return CXChildVisit_Continue;
+        }
+        context->sameSignature = true;
     }
     context->found = true;
     return CXChildVisit_Break;
 }
 
+// ---- locals and parameters: a scan of the main file's block scopes ----
+
+bool opensScope(CXCursorKind kind) {
+    return isFunctionLike(kind) || kind == CXCursor_ConversionFunction || kind == CXCursor_LambdaExpr ||
+           kind == CXCursor_CompoundStmt || kind == CXCursor_ForStmt || kind == CXCursor_CXXForRangeStmt ||
+           kind == CXCursor_IfStmt || kind == CXCursor_WhileStmt || kind == CXCursor_SwitchStmt ||
+           kind == CXCursor_CXXCatchStmt;
+}
+
+bool isReferenceKind(CXCursorKind kind) {
+    return kind == CXCursor_DeclRefExpr || kind == CXCursor_MemberRefExpr || kind == CXCursor_TypeRef ||
+           kind == CXCursor_TemplateRef || kind == CXCursor_NamespaceRef || kind == CXCursor_OverloadedDeclRef ||
+           kind == CXCursor_MemberRef || kind == CXCursor_VariableRef;
+}
+
+struct BlockScope {
+    int parent;
+    unsigned end;
+    bool attached;   // a function's or for/if/while's own block: same scope as its parent's parameters / init
+};
+
+struct ScopedName {
+    std::string name;
+    CXCursor canonical;
+    unsigned offset;
+    unsigned line;
+    int scope;
+    bool isDeclaration;
+    bool qualified;   // written after ".", "->" or "::", so a local of the same name can't capture it
+};
+
+struct ScopeScan {
+    std::vector<BlockScope> scopes;
+    std::vector<ScopedName> names;
+    const char* text = nullptr;
+    std::size_t size = 0;
+
+    bool isWithin(int scope, int ancestor) const {
+        while (scope >= 0) {
+            if (scope == ancestor) {
+                return true;
+            }
+            scope = scopes[static_cast<std::size_t>(scope)].parent;
+        }
+        return false;
+    }
+
+    // Two declarations here can't share a name: the same block, or a function's parameters and its body.
+    bool sameScope(int a, int b) const {
+        if (a == b) {
+            return true;
+        }
+        auto attachedTo = [this](int child, int parent) {
+            return child >= 0 && scopes[static_cast<std::size_t>(child)].attached &&
+                   scopes[static_cast<std::size_t>(child)].parent == parent;
+        };
+        return attachedTo(a, b) || attachedTo(b, a);
+    }
+
+    // Where a name declared in `scope` stops being visible: the end of its block, or of the
+    // function / for / if it is attached to.
+    unsigned scopeEnd(int scope) const {
+        const BlockScope& block = scopes[static_cast<std::size_t>(scope)];
+        if (block.attached && block.parent >= 0) {
+            return scopes[static_cast<std::size_t>(block.parent)].end;
+        }
+        return block.end;
+    }
+
+    bool qualifiedAt(unsigned offset) const {
+        std::size_t i = std::min<std::size_t>(offset, size);
+        while (i > 0 && std::isspace(static_cast<unsigned char>(text[i - 1]))) {
+            --i;
+        }
+        if (i == 0) {
+            return false;
+        }
+        const char previous = text[i - 1];
+        if (previous == '.') {
+            return true;
+        }
+        if (i >= 2 && ((previous == '>' && text[i - 2] == '-') || (previous == ':' && text[i - 2] == ':'))) {
+            return true;
+        }
+        return false;
+    }
+};
+
+struct ScanFrame {
+    ScopeScan* scan;
+    int scope;
+    bool blockOwner;   // the cursor being visited opens a non-block scope (function, for, if, ...)
+};
+
+unsigned nameOffset(CXCursor cursor, unsigned* line) {
+    CXSourceRange name = clang_Cursor_getSpellingNameRange(cursor, 0, 0);
+    unsigned offset = 0;
+    clang_getSpellingLocation(clang_getRangeStart(name), nullptr, line, nullptr, &offset);
+    return offset;
+}
+
+CXChildVisitResult visitScopes(CXCursor cursor, CXCursor /*parent*/, CXClientData clientData) {
+    auto* frame = static_cast<ScanFrame*>(clientData);
+    ScopeScan& scan = *frame->scan;
+    if (!clang_Location_isFromMainFile(clang_getCursorLocation(cursor))) {
+        return CXChildVisit_Continue;
+    }
+    const CXCursorKind kind = clang_getCursorKind(cursor);
+
+    if (clang_isDeclaration(kind) || isReferenceKind(kind)) {
+        ScopedName entry;
+        entry.isDeclaration = clang_isDeclaration(kind) != 0;
+        CXCursor referenced = entry.isDeclaration ? cursor : clang_getCursorReferenced(cursor);
+        const bool hasTarget = !clang_Cursor_isNull(referenced) && !clang_isInvalid(clang_getCursorKind(referenced));
+        entry.name = toStdString(clang_getCursorSpelling(hasTarget ? referenced : cursor));
+        entry.canonical = hasTarget ? clang_getCanonicalCursor(referenced) : clang_getNullCursor();
+        entry.line = 0;
+        entry.offset = nameOffset(cursor, &entry.line);
+        entry.scope = frame->scope;
+        entry.qualified = !entry.isDeclaration && scan.qualifiedAt(entry.offset);
+        if (!entry.name.empty()) {
+            scan.names.push_back(std::move(entry));
+        }
+    }
+
+    ScanFrame child{ &scan, frame->scope, false };
+    if (opensScope(kind)) {
+        unsigned end = 0;
+        clang_getSpellingLocation(clang_getRangeEnd(clang_getCursorExtent(cursor)), nullptr, nullptr, nullptr, &end);
+        const bool attached = kind == CXCursor_CompoundStmt && frame->blockOwner;
+        scan.scopes.push_back(BlockScope{ frame->scope, end, attached });
+        child.scope = static_cast<int>(scan.scopes.size()) - 1;
+        child.blockOwner = kind != CXCursor_CompoundStmt;
+    }
+    clang_visitChildren(cursor, &visitScopes, &child);
+    return CXChildVisit_Continue;
+}
+
+std::string quoted(const std::string& name) {
+    return "\"" + name + "\"";
+}
+
+// A rename of a local or parameter onto `newName` that would not compile or would quietly change
+// which variable a use refers to.
+std::string localRenameConflict(CXTranslationUnit unit, const std::string& path, CXCursor target, const std::string& newName) {
+    ScopeScan scan;
+    CXFile file = clang_getFile(unit, path.c_str());
+    if (file == nullptr) {
+        return std::string();
+    }
+    scan.text = clang_getFileContents(unit, file, &scan.size);
+    if (scan.text == nullptr) {
+        return std::string();
+    }
+    ScanFrame root{ &scan, -1, false };
+    clang_visitChildren(clang_getTranslationUnitCursor(unit), &visitScopes, &root);
+
+    const CXCursor canonicalTarget = clang_getCanonicalCursor(target);
+    const ScopedName* declaration = nullptr;
+    for (const ScopedName& entry : scan.names) {
+        if (entry.isDeclaration && clang_equalCursors(entry.canonical, canonicalTarget)) {
+            declaration = &entry;
+            break;
+        }
+    }
+    if (declaration == nullptr || declaration->scope < 0) {
+        return std::string();
+    }
+    const int scope = declaration->scope;
+    const unsigned regionStart = declaration->offset;
+    const unsigned regionEnd = scan.scopeEnd(scope);
+    auto inRegion = [&](unsigned offset) { return offset > regionStart && offset <= regionEnd; };
+
+    for (const ScopedName& other : scan.names) {
+        if (other.name != newName || clang_equalCursors(other.canonical, canonicalTarget)) {
+            continue;
+        }
+        if (other.isDeclaration && other.scope >= 0) {
+            if (scan.sameScope(other.scope, scope)) {
+                return quoted(newName) + " is already declared in this scope (line " + std::to_string(other.line) + ")";
+            }
+            // Declared in a nested block: a use of the renamed variable after it, inside that block, would bind to it instead.
+            if (scan.isWithin(other.scope, scope) && inRegion(other.offset)) {
+                const unsigned hiddenEnd = scan.scopeEnd(other.scope);
+                for (const ScopedName& use : scan.names) {
+                    if (!use.isDeclaration && clang_equalCursors(use.canonical, canonicalTarget) && use.offset > other.offset &&
+                        use.offset <= hiddenEnd) {
+                        return "the " + quoted(newName) + " declared at line " + std::to_string(other.line) +
+                               " would hide this variable at line " + std::to_string(use.line);
+                    }
+                }
+            }
+            continue;
+        }
+        if (other.isDeclaration || other.qualified || !inRegion(other.offset)) {
+            continue;
+        }
+        // A use of some other `newName` inside the renamed variable's scope - unless that one is itself
+        // declared inside the scope (then the use still finds it, handled above).
+        bool declaredInside = false;
+        for (const ScopedName& entry : scan.names) {
+            if (entry.isDeclaration && clang_equalCursors(entry.canonical, other.canonical) && entry.scope >= 0 &&
+                scan.isWithin(entry.scope, scope) && entry.offset >= regionStart) {
+                declaredInside = true;
+                break;
+            }
+        }
+        if (!declaredInside) {
+            return quoted(newName) + " is used at line " + std::to_string(other.line) + " and would be hidden by the rename";
+        }
+    }
+    return std::string();
+}
+
 } // namespace
+
+bool Session::isReservedWord(const std::string& name) {
+    static constexpr const char* words[] = {
+        "alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor", "bool", "break", "case", "catch",
+        "char", "char8_t", "char16_t", "char32_t", "class", "co_await", "co_return", "co_yield", "compl", "concept",
+        "const", "const_cast", "consteval", "constexpr", "constinit", "continue", "decltype", "default", "delete",
+        "do", "double", "dynamic_cast", "else", "enum", "explicit", "export", "extern", "false", "float", "for",
+        "friend", "goto", "if", "inline", "int", "long", "mutable", "namespace", "new", "noexcept", "not", "not_eq",
+        "nullptr", "operator", "or", "or_eq", "private", "protected", "public", "register", "reinterpret_cast",
+        "requires", "return", "short", "signed", "sizeof", "static", "static_assert", "static_cast", "struct",
+        "switch", "template", "this", "thread_local", "throw", "true", "try", "typedef", "typeid", "typename",
+        "union", "unsigned", "using", "virtual", "void", "volatile", "wchar_t", "while", "xor", "xor_eq",
+    };
+    for (const char* word : words) {
+        if (name == word) {
+            return true;
+        }
+    }
+    return false;
+}
 
 std::string Session::renameConflict(std::size_t offset, const std::string& newName) const {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -406,29 +675,38 @@ std::string Session::renameConflict(std::size_t offset, const std::string& newNa
     if (!validName) {
         return "\"" + newName + "\" is not a valid name";
     }
+    if (isReservedWord(newName)) {
+        return "\"" + newName + "\" is a C++ keyword";
+    }
     const CXCursor target = renamableTargetAt(unit_.get(), path_, offset);
     if (clang_Cursor_isNull(target)) {
         return std::string();
     }
-    const CXCursorKind kind = clang_getCursorKind(target);
-    // Names in the scope the symbol is declared in. A local or a parameter lives in a function body whose
-    // nested scopes can't be told apart here, so those are not checked.
-    if (kind == CXCursor_VarDecl || kind == CXCursor_ParmDecl) {
-        CXCursor parent = clang_getCursorSemanticParent(target);
-        const CXCursorKind parentKind = clang_getCursorKind(parent);
-        if (isFunctionLike(parentKind)) {
-            return std::string();
-        }
+    if (toStdString(clang_getCursorSpelling(target)) == newName) {
+        return std::string();
     }
+    const CXCursorKind kind = clang_getCursorKind(target);
     const CXCursor scope = clang_getCursorSemanticParent(target);
     if (clang_Cursor_isNull(scope) || clang_isInvalid(clang_getCursorKind(scope))) {
         return std::string();
     }
-    ConflictContext context{ clang_getCanonicalCursor(target), newName, isFunctionLike(kind), false };
+    const CXCursorKind scopeKind = clang_getCursorKind(scope);
+    // A local or a parameter: its function's block scopes decide.
+    if ((kind == CXCursor_VarDecl || kind == CXCursor_ParmDecl) && (isFunctionLike(scopeKind) || scopeKind == CXCursor_ConversionFunction)) {
+        return localRenameConflict(unit_.get(), path_, target, newName);
+    }
+    const std::string scopeName = toStdString(clang_getCursorSpelling(scope));
+    if (isClassLike(scopeKind) && scopeName == newName) {
+        return "\"" + newName + "\" is the name of the class";
+    }
+    ConflictContext context{ clang_getCanonicalCursor(target), newName, isFunctionLike(kind), false, false };
     clang_visitChildren(scope, &visitForConflict, &context);
     if (context.found) {
-        const std::string scopeName = toStdString(clang_getCursorSpelling(scope));
-        return "\"" + newName + "\" already exists" + (scopeName.empty() ? std::string() : " in " + scopeName);
+        const std::string where = scopeName.empty() ? std::string() : " in " + scopeName;
+        if (context.sameSignature) {
+            return "\"" + newName + "\" with the same parameters already exists" + where;
+        }
+        return "\"" + newName + "\" already exists" + where;
     }
     return std::string();
 }
@@ -454,6 +732,69 @@ std::vector<Occurrence> Session::findOccurrences(std::size_t offset) const {
                              [](const Occurrence& a, const Occurrence& b) { return a.offset == b.offset; }),
                  result.end());
     return result;
+}
+
+namespace {
+
+CXChildVisitResult visitForFunctions(CXCursor cursor, CXCursor /*parent*/, CXClientData clientData) {
+    auto* out = static_cast<std::vector<FunctionExtent>*>(clientData);
+    if (!clang_Location_isFromMainFile(clang_getCursorLocation(cursor))) {
+        return CXChildVisit_Continue;
+    }
+    const CXCursorKind kind = clang_getCursorKind(cursor);
+    if ((isFunctionLike(kind) || kind == CXCursor_ConversionFunction) && clang_isCursorDefinition(cursor)) {
+        FunctionExtent extent;
+        extent.name = toStdString(clang_getCursorSpelling(cursor));
+        const CXCursor owner = clang_getCursorSemanticParent(cursor);
+        if (isClassLike(clang_getCursorKind(owner))) {
+            extent.name = toStdString(clang_getCursorSpelling(owner)) + "::" + extent.name;
+        }
+        unsigned start = 0;
+        unsigned end = 0;
+        const CXSourceRange range = clang_getCursorExtent(cursor);
+        clang_getSpellingLocation(clang_getRangeStart(range), nullptr, nullptr, nullptr, &start);
+        clang_getSpellingLocation(clang_getRangeEnd(range), nullptr, nullptr, nullptr, &end);
+        if (end > start) {
+            extent.start = start;
+            extent.end = end;
+            out->push_back(std::move(extent));
+        }
+        return CXChildVisit_Continue;   // what's inside belongs to this function
+    }
+    if (kind == CXCursor_Namespace || kind == CXCursor_LinkageSpec || kind == CXCursor_UnexposedDecl || isClassLike(kind)) {
+        return CXChildVisit_Recurse;
+    }
+    return CXChildVisit_Continue;
+}
+
+} // namespace
+
+std::vector<FunctionExtent> Session::functionDefinitions() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<FunctionExtent> result;
+    if (!unit_) {
+        return result;
+    }
+    clang_visitChildren(clang_getTranslationUnitCursor(unit_.get()), &visitForFunctions, &result);
+    std::sort(result.begin(), result.end(), [](const FunctionExtent& a, const FunctionExtent& b) { return a.start < b.start; });
+    return result;
+}
+
+bool Session::isLocalAt(std::size_t offset) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!unit_) {
+        return false;
+    }
+    const CXCursor target = renamableTargetAt(unit_.get(), path_, offset);
+    if (clang_Cursor_isNull(target)) {
+        return false;
+    }
+    const CXCursorKind kind = clang_getCursorKind(target);
+    if (kind != CXCursor_VarDecl && kind != CXCursor_ParmDecl) {
+        return false;
+    }
+    const CXCursorKind parentKind = clang_getCursorKind(clang_getCursorSemanticParent(target));
+    return isFunctionLike(parentKind) || parentKind == CXCursor_ConversionFunction;
 }
 
 ParseResult Parser::parseFile(const std::string& filePath,

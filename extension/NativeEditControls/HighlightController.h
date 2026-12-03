@@ -29,6 +29,9 @@ namespace CodeToolsVsix
     // background tint that reads on the theme's background.
     constexpr const char* kMatchStyleName = "match";
     constexpr const char* kCurrentMatchStyleName = "matchCurrent";
+    // The same while Replace previews: the old text struck through and faded (the new text is an inlay beside it).
+    constexpr const char* kReplacedMatchStyleName = "matchReplaced";
+    constexpr const char* kCurrentReplacedMatchStyleName = "matchCurrentReplaced";
 
     // Every other real reference to the symbol under the caret (semantic, via
     // cpptools::Session::findOccurrences - not a lookalike-named symbol), as a distinct tint from
@@ -94,7 +97,7 @@ namespace CodeToolsVsix
     using HighlightAnalyzer = std::function<HighlightResult(const std::wstring& text)>;
 
     // What the slower second pass produces: styled ranges (squiggles from a real parse) that are
-    // shown on top of the first pass's, and whatever else the owner wants (an outline, ...).
+    // shown on top of the first pass's, and whatever else the owner wants.
     struct HighlightOverlay
     {
         std::vector<newui::text::TextStyleRange> ranges;

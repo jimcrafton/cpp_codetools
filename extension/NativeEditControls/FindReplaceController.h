@@ -53,6 +53,8 @@ namespace CodeToolsVsix
     // Asked just before a rename replaces anything, with the new name: a message (shown in the bar, and nothing is
     // renamed) when it would clash or isn't a name; empty when fine. Runs right after the provider, on the same text.
     using RenameChecker = std::function<std::string(const std::wstring& text, std::size_t offset, const std::wstring& newName)>;
+    // Whether the symbol at offset is a local variable or parameter (Find then defaults to the Function region).
+    using LocalSymbolTest = std::function<bool(const std::wstring& text, std::size_t offset)>;
 
     // Find / Replace and Go to line for a code editor: two overlay views (Resources/findbar.newui and
     // gotoline.newui) added to host, over the editor. See design/find_replace/design-notes.md for the
@@ -62,9 +64,12 @@ namespace CodeToolsVsix
     //   - highlights every match (HighlightController's "match" layer, the current one stronger) and
     //     selects the current one in the editor; next / previous wrap around;
     //   - Aa (match case), ab (whole word) and the All / Code / Comments / Strings chips narrow matches;
-    //   - Replace and Replace all (one undo step), Go to line (line or line:column).
-    // The controls for what isn't built yet (Rename, the Function region, the per-function counts) are
-    // hidden. Esc closes and returns focus to the editor. UI thread only.
+    //   - File / Function region chips (once the file's functions are known): Function limits matches to
+    //     the function the caret was in when Find opened; a local's name defaults to it. With File, a row
+    //     under the chips counts the matches per function;
+    //   - Replace and Replace all (one undo step), Go to line (line or line:column);
+    //   - Alt+Enter in Find: a cursor on every match (newui multi-cursor).
+    // Esc closes and returns focus to the editor. UI thread only.
     //
     // The overlays are added to host as layout-ignored children (View::setLayoutIgnored), so the host's
     // own layout never moves them - they are placed by explicit bounds and painted last, on top. text is
@@ -124,6 +129,9 @@ namespace CodeToolsVsix
         bool replaceCurrent();
         // Replaces every match as one undo step; how many.
         std::size_t replaceAll();
+        // Alt+Enter: a cursor on every match, each selecting it (the current one is the primary); closes
+        // the bar so typing edits them all. False with no matches.
+        bool cursorsOnAllMatches();
         // "128" or "128:15" (1-based). False, with the message shown in the bar, for anything else or a
         // line that doesn't exist; true closes the bar and puts the caret there.
         bool goToLine(const std::wstring& input);
@@ -137,6 +145,15 @@ namespace CodeToolsVsix
         // text: every occurrence the provider finds, as one undo step. 0 (and a message in the bar)
         // when there is no provider or no renamable symbol there.
         std::size_t renameCurrent();
+
+        // The file's function definitions, from the latest parse (offsets into the text as it was then).
+        // No functions: the region chips are hidden and the search covers the file.
+        void setFunctionRanges(std::vector<FunctionRange> functions);
+        void setLocalSymbolTest(LocalSymbolTest test);
+        // Limits the search to the function at the caret (true) or the whole file. False with no function there.
+        bool setFunctionRegion(bool on);
+        bool functionRegion() const { return functionRegion_; }
+        const FunctionRange& region() const { return region_; }   // while functionRegion()
 
     private:
         void openFind(bool replace);
@@ -168,6 +185,10 @@ namespace CodeToolsVsix
         void setGoToMessage(const std::string& message);
         void showCurrentLineHint();
         void onKindChip(std::size_t index);
+        void onRegionChip(bool function);
+        // Chip label ("Function: paint") and enabled state for the function at the caret; region row visibility.
+        void syncRegionChips();
+        void shiftRegions(std::size_t offset, std::size_t removed, std::size_t inserted);
         // Repositions minimap_ (right of the editor's own scrollbar) and refreshes its marks/caret
         // from the current matches_/current_/caret. No-op if construction gave up on it.
         void updateMinimap();
@@ -189,6 +210,11 @@ namespace CodeToolsVsix
         newui::ToolbarButton* prevBtn_ = nullptr;
         newui::ToolbarButton* nextBtn_ = nullptr;
         newui::ToolbarButton* kindChips_[4] = {};   // All, Code, Comments, Strings
+        newui::SubView* regionSeg_ = nullptr;
+        newui::ToolbarButton* regionFileChip_ = nullptr;
+        newui::ToolbarButton* regionFnChip_ = nullptr;
+        newui::SubView* breakdownRow_ = nullptr;
+        newui::Label* breakdown_ = nullptr;
         newui::Button* replaceBtn_ = nullptr;
         newui::Button* replaceAllBtn_ = nullptr;
         newui::Button* renameBtn_ = nullptr;
@@ -208,6 +234,10 @@ namespace CodeToolsVsix
         bool moving_ = false;   // moveClearOfCurrentMatch() is running (a move can cause a scroll event)
         RenameProvider renameProvider_;
         RenameChecker renameChecker_;
+        LocalSymbolTest localTest_;
+        std::vector<FunctionRange> functions_;   // shifted through edits until the next parse replaces them
+        bool functionRegion_ = false;
+        FunctionRange region_;                   // the pinned function, while functionRegion_
         std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
     };
 }

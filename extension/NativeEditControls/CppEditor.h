@@ -20,19 +20,16 @@
 namespace CodeToolsVsix
 {
     // Hosts a real newui::RootView (standalone - no Application/Frame, see newui's HANDOFF.md
-    // Part 91) with two scrolled text panes stacked vertically, as a child of hwndParent:
-    // the editable source buffer (textControl_, most of the space - syntax highlighted, foldable,
-    // with undo) and a read-only outline pane
-    // below it (outlineControl_) - kept as two separate controls, not one buffer with the outline
-    // text appended, specifically so save() only ever writes real source text (see load()'s own
-    // comment). Replaces StandInEditControl's hand-rolled Win32 window - see "win32 loop in
+    // Part 91) with the scrolled, editable source (textControl_: syntax highlighted, foldable, with
+    // undo) above a status row, as a child of hwndParent. The symbol outline lives in the Solution
+    // Explorer's Symbols view, not here. Replaces StandInEditControl's hand-rolled Win32 window - see "win32 loop in
     // VSIX.docx" (D:\code\newui) for the hosting architecture this follows: this control's
     // RootView lives entirely on the edit thread (NativeEditManager's dedicated RunLoop thread), never on the
     // caller's (VS's UI) thread.
     //
     // The VS-communication contract itself (windowHandle()/isDirty()/RootView storage/teardown)
     // lives in EditorControlBase - shared with whatever a future visual designer editor type
-    // ends up being; this class only adds the C++-source-specific content (the two TextControls)
+    // ends up being; this class only adds the C++-source-specific content (the source TextControl)
     // and the load/save/execCommand behavior that goes with them.
     //
     // Every public method here (aside from the constructor, which is only ever called from
@@ -51,26 +48,22 @@ namespace CodeToolsVsix
         CppEditor(HWND hwndParent, int x, int y, int width, int height);
 
         // contentHost: see NativeEditManager::createEditor()'s own comment - nullptr (default)
-        // means the two TextControls below are added directly to rootView, matching every
+        // means the editor's views are added directly to rootView, matching every
         // pre-existing caller.
         CppEditor(newui::RootView* rootView, newui::SubView* contentHost = nullptr);
         ~CppEditor() override;
 
         // What a file is, which decides how its text is analyzed: C++ is colored, folded and parsed by libclang
-        // for problems and an outline; CMake is colored and folded; anything else is plain text.
+        // for problems; CMake is colored and folded; anything else is plain text.
         enum class FileKind { Cpp, CMake, Plain };
         static FileKind fileKindFor(const std::wstring& path);
         FileKind fileKind() const { return fileKind_; }
 
-        // Reads filePath (UTF-8), sets it as the editable TextControl's text, and separately
-        // populates the read-only outline pane with a cpptools outline if parsing finds any
-        // symbols - same file-I/O/outline logic StandInEditControl.cpp had, just writing into
-        // two real newui::TextControls instead of one raw Win32 edit control with the outline
-        // appended as trailing text. Returns false only on I/O failure.
+        // Reads filePath (UTF-8) into the source TextControl; the parse for problems follows in the
+        // background. Returns false only on I/O failure.
         bool load(const wchar_t* filePath, std::size_t filePathLength) override;
 
-        // Writes the editable TextControl's current text to filePath (UTF-8) - never the outline
-        // pane, which is a separate, read-only control. Returns false on I/O failure.
+        // Writes the source TextControl's current text to filePath (UTF-8). Returns false on I/O failure.
         bool save(const wchar_t* filePath, std::size_t filePathLength) override;
 
         // Editing commands act on the source pane (false when there is nothing to undo / redo / copy /
@@ -88,11 +81,10 @@ namespace CodeToolsVsix
         DocumentSnapshot snapshot() const override;
         EditStatus applyEdits(std::uint64_t expectedVersion, const std::vector<TextEdit>& edits) override;
 
-        // The editable source's control (a TextFoldingControl: line numbers, folding, colors), the
-        // ScrollView that scrolls it, and the read-only outline's control - for tests.
+        // The editable source's control (a TextFoldingControl: line numbers, folding, colors) and the
+        // ScrollView that scrolls it - for tests.
         newui::TextFoldingControl* textControl() const { return textControl_; }
         newui::ScrollView* scrollView() const { return scrollView_; }
-        newui::TextControl* outlineControl() const { return outlineControl_; }
         // Find / Replace / Go to line (null if construction failed) - for tests.
         FindReplaceController* findReplace() const { return find_.get(); }
         EditorStatusBar* statusBar() const { return status_.get(); }
@@ -104,12 +96,9 @@ namespace CodeToolsVsix
         // takes it back once it is saved, reloaded or closed.
         void publishUnsavedText();
 
-        // Each pane is a text control hosted by a ScrollView, which scrolls it (a TextControl has no
-        // scrollbar of its own). All owned by the base's RootView child tree.
+        // The source and the ScrollView that scrolls it, owned by the base's RootView child tree.
         newui::ScrollView* scrollView_ = nullptr;
         newui::TextFoldingControl* textControl_ = nullptr;   // editable source; keeps its edits for undo
-        newui::ScrollView* outlineScroll_ = nullptr;
-        newui::TextControl* outlineControl_ = nullptr;       // read-only outline
         // Colors, folds and syntax-error squiggles for textControl_, computed off the UI thread.
         std::unique_ptr<HighlightController> highlight_;
         // EditorCommand::HighlightLines: args->text1 "first:last", 1-based and inclusive.
@@ -158,9 +147,6 @@ namespace CodeToolsVsix
         // The row under the panes: the caret's position and `< 1 of N problems >`. Declared after find_
         // (its arrows and ticks go through it) so it is destroyed first.
         std::unique_ptr<EditorStatusBar> status_;
-
-        // Shows a new outline in the read-only pane (unchanged: left alone).
-        void setOutlineText(const std::wstring& outline);
 
         // Ctrl+F / Ctrl+H / Ctrl+G, for a host that doesn't route those commands to execCommand() itself
         // (VS does, through the managed Exec; a plain newui window such as testharness does not). Subscribed

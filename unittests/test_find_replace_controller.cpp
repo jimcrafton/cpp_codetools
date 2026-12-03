@@ -655,3 +655,244 @@ TEST(FindReplaceController, ClickingTheMinimapJumpsToTheNearestMatchOrMovesTheCa
     f.find->minimap()->onLineClicked(*f.find->minimap(), 1);   // no matches: just moves the caret there
     EXPECT_EQ(f.text->caret().position().offset(), 2u);   // start of line 2 ("b\n...")
 }
+
+// ---- Function region (CCE-22) ----------------------------------------------------------------------
+
+namespace
+{
+    const std::wstring kTwoFunctions = L"int f() { int x = 1; return x; }\nint g() { int x = 2; return x; }\n";
+
+    std::vector<CodeToolsVsix::FunctionRange> twoFunctions(const std::wstring& text)
+    {
+        const std::size_t g = text.find(L"int g");
+        return { { L"f", 0, text.find(L'\n') }, { L"g", g, text.rfind(L'}') + 1 } };
+    }
+}
+
+TEST(FindReplaceController, TheRegionChipsShowOnlyOnceTheFunctionsAreKnown)
+{
+    Fixture f(kTwoFunctions);
+    f.find->showFind();
+    auto* regionSeg = f.control<newui::SubView>(f.find->findBar(), "regionSeg");
+    ASSERT_NE(regionSeg, nullptr);
+    EXPECT_FALSE(regionSeg->isVisible());
+    f.find->setFunctionRanges(twoFunctions(kTwoFunctions));
+    EXPECT_TRUE(regionSeg->isVisible());
+    f.find->setFunctionRanges({});
+    EXPECT_FALSE(regionSeg->isVisible());
+}
+
+TEST(FindReplaceController, TheFunctionRegionLimitsMatchesToTheFunctionAtTheCaret)
+{
+    Fixture f(kTwoFunctions);
+    f.find->setFunctionRanges(twoFunctions(kTwoFunctions));
+    f.caretAt(kTwoFunctions.find(L"int g") + 5);
+    f.find->showFind();
+    f.find->setQuery(L"x");
+    EXPECT_EQ(f.find->matches().size(), 4u);
+
+    ASSERT_TRUE(f.find->setFunctionRegion(true));
+    ASSERT_EQ(f.find->matches().size(), 2u);
+    for (const auto& match : f.find->matches()) {
+        EXPECT_GT(match.start, kTwoFunctions.find(L"int g"));
+    }
+    auto* chip = f.control<newui::ToolbarButton>(f.find->findBar(), "regionFn");
+    EXPECT_EQ(chip->text(), "Function: g");
+    EXPECT_TRUE(chip->isChecked());
+
+    ASSERT_TRUE(f.find->setFunctionRegion(false));
+    EXPECT_EQ(f.find->matches().size(), 4u);
+}
+
+TEST(FindReplaceController, NoFunctionRegionOutsideAFunction)
+{
+    const std::wstring text = L"int top = 0;\n" + kTwoFunctions;
+    Fixture f(text);
+    std::vector<CodeToolsVsix::FunctionRange> functions = { { L"f", text.find(L"int f"), text.find(L"int g") - 1 } };
+    f.find->setFunctionRanges(functions);
+    f.caretAt(2);
+    f.find->showFind();
+    EXPECT_FALSE(f.find->setFunctionRegion(true));
+    EXPECT_FALSE(f.find->functionRegion());
+    EXPECT_FALSE(f.control<newui::ToolbarButton>(f.find->findBar(), "regionFn")->isEnabled());
+}
+
+TEST(FindReplaceController, ThePinnedFunctionMovesWithEditsMadeBeforeAndInsideIt)
+{
+    Fixture f(kTwoFunctions);
+    f.find->setFunctionRanges(twoFunctions(kTwoFunctions));
+    f.caretAt(kTwoFunctions.find(L"int g") + 5);
+    f.find->showFind();
+    f.find->setQuery(L"x");
+    ASSERT_TRUE(f.find->setFunctionRegion(true));
+    const auto before = f.find->region();
+
+    f.text->model().insert(0, L"// a comment\n");    // before it
+    EXPECT_EQ(f.find->region().start, before.start + 13);
+    EXPECT_EQ(f.find->region().end, before.end + 13);
+    ASSERT_EQ(f.find->matches().size(), 2u) << "still only g's";
+
+    const std::size_t inside = f.text->text().find(L"return x; }", f.find->region().start);
+    f.text->model().insert(inside, L"x = x + 1; ");     // inside it: two more matches, still in the region
+    EXPECT_EQ(f.find->region().end, before.end + 13 + 11);
+    EXPECT_EQ(f.find->matches().size(), 4u);
+    for (const auto& match : f.find->matches()) {
+        EXPECT_GE(match.start, f.find->region().start);
+        EXPECT_LE(match.start + match.length, f.find->region().end);
+    }
+}
+
+TEST(FindReplaceController, ReplaceAllInTheFunctionRegionLeavesTheOtherFunctionAlone)
+{
+    Fixture f(kTwoFunctions);
+    f.find->setFunctionRanges(twoFunctions(kTwoFunctions));
+    f.caretAt(kTwoFunctions.find(L"int f") + 5);
+    f.find->showReplace();
+    f.find->setQuery(L"x");
+    ASSERT_TRUE(f.find->setFunctionRegion(true));
+    f.find->setReplacement(L"value");
+    EXPECT_EQ(f.find->replaceAll(), 2u);
+    EXPECT_EQ(f.text->text(), L"int f() { int value = 1; return value; }\nint g() { int x = 2; return x; }\n");
+}
+
+TEST(FindReplaceController, ALocalUnderTheCaretOpensFindInItsFunction)
+{
+    Fixture f(kTwoFunctions);
+    f.find->setFunctionRanges(twoFunctions(kTwoFunctions));
+    f.find->setLocalSymbolTest([](const std::wstring&, std::size_t) { return true; });
+    f.caretAt(kTwoFunctions.find(L"x = 2") + 1);
+    f.find->showFind();
+    EXPECT_TRUE(f.find->functionRegion());
+    EXPECT_EQ(f.find->matches().size(), 2u);
+
+    f.find->close();
+    f.find->setLocalSymbolTest([](const std::wstring&, std::size_t) { return false; });
+    f.caretAt(kTwoFunctions.find(L"x = 2") + 1);   // close() leaves the match selected; seed from the token again
+    f.find->showFind();
+    EXPECT_FALSE(f.find->functionRegion()) << "not a local: the whole file";
+}
+
+TEST(FindReplaceController, TheBreakdownRowCountsMatchesPerFunctionInTheFileRegion)
+{
+    const std::wstring text = L"int f() { return 1; }\nint g() { int y = 0; y++; return y; }\n";
+    Fixture f(text);
+    f.find->setFunctionRanges({ { L"f", 0, text.find(L'\n') }, { L"g", text.find(L"int g"), text.rfind(L'}') + 1 } });
+    f.find->showFind();
+    f.find->setQuery(L"return");
+    auto* row = f.control<newui::SubView>(f.find->findBar(), "breakdownRow");
+    auto* label = f.control<newui::Label>(f.find->findBar(), "breakdown");
+    ASSERT_NE(row, nullptr);
+    ASSERT_NE(label, nullptr);
+    EXPECT_TRUE(row->isVisible());
+    EXPECT_EQ(label->text(), "f 1 \xC2\xB7 g 1");
+
+    f.find->setQuery(L"nothing-here");
+    EXPECT_FALSE(row->isVisible());
+}
+
+// ---- Ghosted replace preview (CCE-21) --------------------------------------------------------------
+
+TEST(FindReplaceController, TypingAReplacementPreviewsItBesideEveryMatchWithoutEditing)
+{
+    const std::wstring text = L"int count = 0;\ncount++;\n";
+    Fixture f(text);
+    f.caretAt(text.find(L"count") + 2);
+    f.find->showReplace();   // both fields seeded with "count": nothing to preview yet
+    ASSERT_EQ(f.find->matches().size(), 2u);
+    EXPECT_TRUE(f.text->inlays().empty()) << "the replacement is still the same text";
+
+    f.find->setReplacement(L"total");
+    const auto& inlays = f.text->inlays();
+    ASSERT_EQ(inlays.size(), 2u);
+    EXPECT_EQ(inlays[0].offset, text.find(L"count") + 5);
+    EXPECT_EQ(inlays[0].text, L"total");
+    EXPECT_EQ(inlays[1].offset, text.rfind(L"count") + 5);
+    EXPECT_EQ(f.text->text(), text) << "a preview, not an edit";
+    EXPECT_EQ(f.styledCount(CodeToolsVsix::kReplacedMatchStyleName) + f.styledCount(CodeToolsVsix::kCurrentReplacedMatchStyleName), 2u);
+    EXPECT_EQ(f.styledCount(CodeToolsVsix::kMatchStyleName) + f.styledCount(CodeToolsVsix::kCurrentMatchStyleName), 0u);
+}
+
+TEST(FindReplaceController, NoPreviewWhenTheReplacementIsTheSameTextOrTheRowIsHidden)
+{
+    const std::wstring text = L"a b a";
+    Fixture f(text);
+    f.find->showReplace();
+    f.find->setQuery(L"a");
+    f.find->setReplacement(L"a");
+    EXPECT_TRUE(f.text->inlays().empty()) << "replacing a with a changes nothing";
+
+    f.find->setReplacement(L"z");
+    EXPECT_EQ(f.text->inlays().size(), 2u);
+    f.find->close();
+    f.find->showFind();   // Find only: the replace row is hidden, though its field still says "z"
+    ASSERT_FALSE(f.find->isReplaceShown());
+    EXPECT_FALSE(f.find->matches().empty());
+    EXPECT_TRUE(f.text->inlays().empty());
+}
+
+TEST(FindReplaceController, ClosingOrCommittingDropsThePreview)
+{
+    const std::wstring text = L"x x x";
+    Fixture f(text);
+    f.find->showReplace();
+    f.find->setQuery(L"x");
+    f.find->setReplacement(L"y");
+    ASSERT_EQ(f.text->inlays().size(), 3u);
+
+    EXPECT_EQ(f.find->replaceAll(), 3u);
+    EXPECT_EQ(f.text->text(), L"y y y");
+    EXPECT_TRUE(f.text->inlays().empty()) << "nothing left to preview";
+
+    f.text->setText(L"x x");
+    f.find->setQuery(L"x");
+    ASSERT_EQ(f.text->inlays().size(), 2u);
+    f.find->close();
+    EXPECT_TRUE(f.text->inlays().empty());
+}
+
+TEST(FindReplaceController, ReplacingOneMovesThePreviewOfTheRest)
+{
+    const std::wstring text = L"ab ab";
+    Fixture f(text);
+    f.find->showReplace();
+    f.find->setQuery(L"ab");
+    f.find->setReplacement(L"longer");
+    f.caretAt(0);
+    ASSERT_TRUE(f.find->replaceCurrent());
+    EXPECT_EQ(f.text->text(), L"longer ab");
+    ASSERT_EQ(f.text->inlays().size(), 1u);
+    EXPECT_EQ(f.text->inlays()[0].offset, f.text->text().size()) << "after the remaining ab";
+}
+
+// ---- Cursor on every match (CCE-25) ----------------------------------------------------------------
+
+TEST(FindReplaceController, CursorsOnAllMatchesSelectsEveryMatchWithTheCurrentOneAsPrimaryAndCloses)
+{
+    const std::wstring text = L"int a = 1;\nint b = a + a;\n";
+    Fixture f(text);
+    f.find->showFind();
+    f.find->setQuery(L"a");
+    f.find->setWholeWord(true);
+    ASSERT_EQ(f.find->matches().size(), 3u);
+    f.find->next();   // the second one is current
+    const std::size_t currentStart = f.find->matches()[f.find->currentIndex()].start;
+
+    ASSERT_TRUE(f.find->cursorsOnAllMatches());
+    EXPECT_FALSE(f.find->isFindOpen());
+    const auto cursors = f.text->controller().cursors();
+    ASSERT_EQ(cursors.size(), 3u);
+    EXPECT_EQ(cursors[0].start(), currentStart) << "the current match is the primary cursor";
+    for (const auto& cursor : cursors) {
+        EXPECT_EQ(f.text->text().substr(cursor.start(), cursor.end() - cursor.start()), L"a");
+    }
+}
+
+TEST(FindReplaceController, CursorsOnAllMatchesDoesNothingWithoutMatches)
+{
+    Fixture f(L"nothing here");
+    f.find->showFind();
+    f.find->setQuery(L"zzz");
+    EXPECT_FALSE(f.find->cursorsOnAllMatches());
+    EXPECT_TRUE(f.find->isFindOpen());
+    EXPECT_FALSE(f.text->controller().hasExtraCursors());
+}

@@ -162,6 +162,7 @@ public:
     // a modal loop that idle cannot answer in.
     void clickAt(POINT screen, bool toFront = true, bool settle = true);
     void doubleClickAt(POINT screen);                          // both clicks in one batch, so they are a real double-click
+    void modifiedClickAt(POINT screen, bool ctrl, bool shift, bool alt);   // a click with the modifiers held, in one batch
     void type(const std::wstring& text);
     void key(WORD virtualKey, bool ctrl = false, bool shift = false, bool alt = false);
     // Holds the key down for `repeats` key-down events (the first is the press, the rest auto-repeats), then

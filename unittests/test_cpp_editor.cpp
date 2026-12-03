@@ -240,16 +240,15 @@ namespace
         "}\n";
 }
 
-TEST(CppEditor, HostsTheSourceInAScrollViewAndTheOutlineInAnother)
+TEST(CppEditor, HostsTheSourceInAScrollViewWithNoOutlinePane)
 {
     auto* root = new newui::RootView(nullptr, newui::Rect(0, 0, 900, 700), "cppTestRoot");
     CodeToolsVsix::CppEditor editor(root);
     ASSERT_NE(editor.textControl(), nullptr);
     ASSERT_NE(editor.scrollView(), nullptr);
-    ASSERT_NE(editor.outlineControl(), nullptr);
+    EXPECT_EQ(root->findView("cppEditorOutline"), nullptr) << "the outline is the Solution Explorer's Symbols view";
 
-    // The text control sits inside a ScrollView (which may hold it in an inner viewport view), and
-    // so does the outline - each in its own.
+    // The text control sits inside a ScrollView (which may hold it in an inner viewport view).
     auto scrolledBy = [](newui::View* view) {
         for (newui::View* up = view != nullptr ? view->parent() : nullptr; up != nullptr; up = up->parent()) {
             if (auto* scroll = dynamic_cast<newui::ScrollView*>(up)) {
@@ -259,9 +258,6 @@ TEST(CppEditor, HostsTheSourceInAScrollViewAndTheOutlineInAnother)
         return static_cast<newui::ScrollView*>(nullptr);
     };
     EXPECT_EQ(scrolledBy(editor.textControl()), editor.scrollView());
-    EXPECT_NE(scrolledBy(editor.outlineControl()), nullptr);
-    EXPECT_NE(scrolledBy(editor.outlineControl()), editor.scrollView());
-    EXPECT_TRUE(editor.outlineControl()->inputTraits().isReadOnly());
     // Edits are remembered.
     editor.textControl()->setText(L"x");
     editor.textControl()->model().insert(1, L"y");
@@ -415,7 +411,7 @@ TEST(CppEditor, TheSourceDoesNotWrapAndAVeryLongLineMakesItScrollSideways)
     EXPECT_FLOAT_EQ(editor.textControl()->contentSize().height, oneRow) << "wrapping would have made it taller";
 }
 
-TEST(CppEditor, LoadingAFileShowsItHighlightedAndFoldableWithAnOutline)
+TEST(CppEditor, LoadingAFileShowsItHighlightedAndFoldable)
 {
     CppFile file(kSample);
     auto* root = new newui::RootView(nullptr, newui::Rect(0, 0, 900, 700), "cppTestRoot");
@@ -439,7 +435,6 @@ TEST(CppEditor, LoadingAFileShowsItHighlightedAndFoldableWithAnOutline)
 
     // The function body and the two-line comment.
     EXPECT_EQ(editor.textControl()->folds().size(), 2u);
-    EXPECT_NE(editor.outlineControl()->text().find(L"main"), std::wstring::npos);
 }
 
 TEST(CppEditor, EditsMarkItDirtyUndoAndRedoWorkAndSaveWritesTheText)
@@ -709,7 +704,21 @@ TEST(CppDiagnostics, OnlySyntaxLevelErrorsInTheMainFileAreShownByDefault)
     EXPECT_EQ(diagnosticRanges(text, utf8, all, everything).size(), 4u) << "and the warning";
 }
 
-TEST(CppDiagnostics, ARealParseSquigglesTheSyntaxErrorAndReportsTheOutline)
+TEST(CppDiagnostics, ARealParseReportsTheFunctionsInUtf16Offsets)
+{
+    auto document = std::make_shared<CodeToolsVsix::CppDocument>();
+    // A non-ASCII character first (2 UTF-8 bytes, 1 UTF-16 unit): the extents must still land on the text.
+    const std::wstring text = L"// " + std::wstring(1, wchar_t(0x00E9)) + L"\nint twice(int a) { return a * 2; }\nstruct S { void run() {} };\n";
+    const CodeToolsVsix::HighlightOverlay overlay = CodeToolsVsix::analyzeCppDiagnostics(text, document);
+    const auto* functions = std::any_cast<std::vector<CodeToolsVsix::FunctionRange>>(&overlay.extra);
+    ASSERT_NE(functions, nullptr);
+    ASSERT_EQ(functions->size(), 2u);
+    EXPECT_EQ((*functions)[0].name, L"twice");
+    EXPECT_EQ(text.substr((*functions)[0].start, (*functions)[0].end - (*functions)[0].start), L"int twice(int a) { return a * 2; }");
+    EXPECT_EQ((*functions)[1].name, L"S::run");
+}
+
+TEST(CppDiagnostics, ARealParseSquigglesTheSyntaxError)
 {
     auto document = std::make_shared<CodeToolsVsix::CppDocument>();
     const std::wstring text = L"int main() {\n  int x = ;\n  return 0;\n}\n";
@@ -719,9 +728,6 @@ TEST(CppDiagnostics, ARealParseSquigglesTheSyntaxErrorAndReportsTheOutline)
     EXPECT_EQ(overlay.ranges[0].style, CodeToolsVsix::kProblemStyleName);
     EXPECT_EQ(overlay.ranges[0].start, text.find(L';'));
     EXPECT_EQ(overlay.ranges[0].length, 1u);
-    const auto* outline = std::any_cast<std::wstring>(&overlay.extra);
-    ASSERT_NE(outline, nullptr);
-    EXPECT_NE(outline->find(L"main"), std::wstring::npos);
 
     EXPECT_TRUE(CodeToolsVsix::analyzeCppDiagnostics(L"int main() { return 0; }\n", document).ranges.empty());
 }
@@ -990,10 +996,6 @@ TEST(CppProjectFlags, WithAProjectDatabaseSemanticErrorsAndMissingIncludesAreSho
     EXPECT_FALSE(squiggleAt(overlay.ranges, text.find(L"foo.h"), 5)) << "found through -I../inc";
     EXPECT_FALSE(squiggleAt(overlay.ranges, text.find(L"Foo f"), 3)) << "Foo is declared in foo.h";
     EXPECT_FALSE(squiggleAt(overlay.ranges, text.find(L"f.x"), 3));
-
-    const auto* outline = std::any_cast<std::wstring>(&overlay.extra);
-    ASSERT_NE(outline, nullptr);
-    EXPECT_NE(outline->find(L"compile_commands.json"), std::wstring::npos) << "the outline says which flags were used";
 }
 
 TEST(CppProjectFlags, WithoutOneTheSameTextShowsOnlySyntaxErrors)
@@ -1002,9 +1004,6 @@ TEST(CppProjectFlags, WithoutOneTheSameTextShowsOnlySyntaxErrors)
     const std::wstring text = L"#include \"foo.h\"\n#include \"missing.h\"\nint main() { undeclared_name(); Foo f; return f.x; }\n";
     const CodeToolsVsix::HighlightOverlay overlay = CodeToolsVsix::analyzeCppDiagnostics(text, document);
     EXPECT_TRUE(overlay.ranges.empty()) << "the missing includes and the cascade after them are all filtered";
-    const auto* outline = std::any_cast<std::wstring>(&overlay.extra);
-    ASSERT_NE(outline, nullptr);
-    EXPECT_NE(outline->find(L"defaults"), std::wstring::npos);
 
     // ...unless asked not to follow project flags and to see everything.
     CodeToolsVsix::DiagnosticFilter everything;
@@ -1031,16 +1030,6 @@ TEST(CppProjectFlags, ABorrowedHeaderGetsTheNearestSourcesFlags)
     document->setPath((project.root / "proj" / "src" / "b.h").string());
     const std::wstring text = L"#include \"foo.h\"\ninline Foo make() { return Foo{ 1 }; }\n";
     EXPECT_TRUE(CodeToolsVsix::analyzeCppDiagnostics(text, document).ranges.empty());
-}
-
-TEST(CppEditor, LoadingAProjectFileShowsWhichCompileFlagsItUsed)
-{
-    Project project;
-    auto* root = new newui::RootView(nullptr, newui::Rect(0, 0, 900, 700), "cppTestRoot");
-    CodeToolsVsix::CppEditor editor(root);
-    const std::wstring path = std::filesystem::path(project.source()).wstring();
-    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
-    EXPECT_NE(editor.outlineControl()->text().find(L"compile_commands.json"), std::wstring::npos);
 }
 
 TEST(CppProjectFlags, AHeaderWithPragmaOnceGetsNoSquiggleWithOrWithoutAProject)
@@ -1483,7 +1472,11 @@ TEST(CppEditor, TheFontsShippedWithTheEditorGiveItsAnnotationAnItalicFace) {
     EXPECT_TRUE(newui::FontManager::createFont("Cascadia Mono Bold Italic", 14.0f, boldItalic));
     newui::Font family("Cascadia Mono", 14.0f);
     family.setItalic(true);
-    EXPECT_NE(family.blFont(), nullptr) << "what the editor's annotation asks for";
+    ASSERT_NE(family.blFont(), nullptr) << "what the editor's annotation asks for";
+    EXPECT_EQ(family.blFont()->face().style(), BL_FONT_STYLE_ITALIC) << "a real italic face, not the upright one";
+    newui::Font upright("Cascadia Mono", 14.0f);
+    ASSERT_NE(upright.blFont(), nullptr);
+    EXPECT_NE(upright.blFont()->face().style(), BL_FONT_STYLE_ITALIC);
 }
 
 TEST(CppEditor, TheEditorsDirectWriteTextCanUseTheFontsShippedWithIt) {
@@ -1512,12 +1505,10 @@ TEST(CppEditor, AnOpenEditorFollowsAThemeChange)
 {
     auto* root = new newui::RootView(nullptr, newui::Rect(0, 0, 900, 700), "cppThemeRoot");
     CodeToolsVsix::CppEditor editor(root);
-    ASSERT_NE(editor.outlineControl(), nullptr);
 
     const auto rgb = [](newui::View& view) { return view.style().backgroundFill().color().toBLRgba32().value & 0xFFFFFFu; };
     auto* statusRow = root->findView("cppEditorStatusRow");
     ASSERT_NE(statusRow, nullptr);
-    const std::uint32_t outlineBefore = rgb(*editor.outlineControl());
 
     newui::UIColorManager::setColorOverride(newui::UIColorRole::WindowBackground, newui::Color(0x112233u, false));
     newui::UIColorManager::setColorOverride(newui::UIColorRole::ControlBackground, newui::Color(0x445566u, false));
@@ -1525,11 +1516,135 @@ TEST(CppEditor, AnOpenEditorFollowsAThemeChange)
     CodeToolsVsix::ThemeEvents::instance().onChanged(CodeToolsVsix::ThemeEvents::instance());
 
     EXPECT_EQ(rgb(*root), 0x112233u);
-    EXPECT_EQ(rgb(*editor.outlineControl()), 0x445566u);
-    EXPECT_NE(rgb(*editor.outlineControl()), outlineBefore);
     EXPECT_EQ(rgb(*statusRow), 0x778899u);
 
     for (auto role : { newui::UIColorRole::WindowBackground, newui::UIColorRole::ControlBackground, newui::UIColorRole::HighlightBackground }) {
         newui::UIColorManager::setColorOverride(role, std::nullopt);
     }
+}
+
+// CCE-10: a real multi-MB header through the whole editor. Run with --gtest_also_run_disabled_tests to see the
+// numbers. With no run loop both highlight passes run inline, so the analyzers are also timed alone to split
+// worker cost from UI-thread cost.
+TEST(CppEditor, DISABLED_TimingsOnALargeRealHeader)
+{
+    const std::filesystem::path header = L"C:/Program Files (x86)/Windows Kits/10/Include/10.0.22621.0/um/MsHTML.h";
+    if (!std::filesystem::exists(header)) {
+        GTEST_SKIP() << "no " << header.string();
+    }
+    using clock = std::chrono::steady_clock;
+    auto ms = [](clock::time_point a, clock::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+    auto* root = new newui::RootView(nullptr, newui::Rect(0, 0, 900, 700), "cppTimingRoot");
+    CodeToolsVsix::CppEditor editor(root);
+    newui::TextFoldingControl& control = *editor.textControl();
+
+    auto t0 = clock::now();
+    ASSERT_TRUE(editor.load(header.wstring().c_str(), header.wstring().size()));
+    auto t1 = clock::now();
+    const std::wstring text = control.text();
+    std::printf("%zu chars, %zu lines, %zu color runs, %zu folds\n", text.size(),
+        static_cast<std::size_t>(std::count(text.begin(), text.end(), L'\n')), control.styledRanges().size(), control.folds().size());
+    std::printf("load (read + both passes inline): %.0f ms\n", ms(t0, t1));
+
+    t0 = clock::now();
+    HighlightResult colors = analyzeCpp(text);
+    t1 = clock::now();
+    std::printf("worker: analyzeCpp %.0f ms (%zu ranges)\n", ms(t0, t1), colors.ranges.size());
+    auto document = std::make_shared<CodeToolsVsix::CppDocument>();
+    t0 = clock::now();
+    CodeToolsVsix::HighlightOverlay overlay = CodeToolsVsix::analyzeCppDiagnostics(text, document);
+    t1 = clock::now();
+    std::printf("worker: analyzeCppDiagnostics %.0f ms (%zu ranges)\n", ms(t0, t1), overlay.ranges.size());
+
+    auto paint = [&root] {
+        BLImage image(900, 700, BL_FORMAT_PRGB32);
+        BLContext ctx(image);
+        ctx.clear_all();
+        root->paintChildren(ctx);
+        ctx.end();
+    };
+    root->updateLayout();
+    t0 = clock::now();
+    paint();
+    t1 = clock::now();
+    std::printf("paint at the top: %.1f ms\n", ms(t0, t1));
+    {
+        // Paint split into its steps.
+        BLImage image(900, 700, BL_FORMAT_PRGB32);
+        BLContext ctx(image);
+        newui::TextController& tc = control.controller();
+        auto step = [&](const char* name, auto&& fn) {
+            auto a = clock::now();
+            fn();
+            std::printf("  %-26s %8.1f ms\n", name, ms(a, clock::now()));
+        };
+        step("ensureLayoutUpToDate", [&] { tc.ensureLayoutUpToDate(); });
+        step("caretDocumentRect", [&] { (void)tc.caretDocumentRect(); });
+        step("drawCurrentLineHighlight", [&] { tc.drawCurrentLineHighlight(ctx); });
+        step("drawLineBackgrounds", [&] { tc.drawLineBackgrounds(ctx, 800, 650); });
+        step("drawDecorations bg", [&] { tc.drawDecorations(ctx, true); });
+        step("drawInlayBackgrounds", [&] { tc.drawInlayBackgrounds(ctx, 650); });
+        step("drawSelection", [&] { tc.drawSelection(ctx); });
+        step("render", [&] { newui::text::TextRenderer r; r.render(ctx, 800, 650, tc.layoutEngine(), tc.textColor(), tc.scrollOffsetY(), tc.colorRuns()); });
+        step("drawDecorations fg", [&] { tc.drawDecorations(ctx, false); });
+        step("drawLineAnnotations", [&] { tc.drawLineAnnotations(ctx, 800, 650); });
+        step("drawWhitespace", [&] { tc.drawWhitespace(ctx, 650); });
+        step("drawCaret", [&] { tc.drawCaret(ctx); });
+        step("TextControl::paint (all)", [&] { control.paint(ctx); });
+        step("root paintChildren", [&] { root->paintChildren(ctx); });
+        ctx.end();
+    }
+
+    newui::ScrollBar* bar = editor.scrollView()->vBar();
+    t0 = clock::now();
+    bar->setValue(editor.textControl()->contentSize().height / 2);
+    paint();
+    t1 = clock::now();
+    std::printf("scroll to the middle + paint: %.1f ms\n", ms(t0, t1));
+    t0 = clock::now();
+    bar->setValue(bar->value() + 20.0f);
+    paint();
+    t1 = clock::now();
+    std::printf("scroll one line + paint: %.1f ms\n", ms(t0, t1));
+
+    const std::size_t middle = text.find(L"\n", text.size() / 2) + 1;
+    t0 = clock::now();
+    control.selection().clear();
+    control.caret().setPosition(newui::text::TextPosition(middle));
+    t1 = clock::now();
+    std::printf("caret move (occurrences + republish): %.1f ms\n", ms(t0, t1));
+    {
+        auto step = [&](const char* name, auto&& fn) {
+            auto a = clock::now();
+            fn();
+            std::printf("  %-26s %8.1f ms\n", name, ms(a, clock::now()));
+        };
+        std::wstring copy;
+        std::string utf8;
+        step("text()", [&] { copy = control.text(); });
+        step("wideToUtf8(text)", [&] { utf8 = CodeToolsVsix::wideToUtf8(copy); });
+        step("wideToUtf8(prefix)", [&] { (void)CodeToolsVsix::wideToUtf8(copy.substr(0, middle)); });
+        const std::size_t byteOffset = CodeToolsVsix::wideToUtf8(copy.substr(0, middle)).size();
+        std::size_t found = 0;
+        step("findOccurrences", [&] { found = document->session().findOccurrences(byteOffset).size(); });
+        std::printf("  (%zu occurrences)\n", found);
+        std::vector<newui::text::TextStyleRange> ranges = control.styledRanges();
+        step("setStyledRanges (same)", [&] { control.setStyledRanges(ranges); });
+        newui::text::ExpandedTextStyles expanded;
+        step("  expandTextStyles", [&] { expanded = newui::text::expandTextStyles(*control.styleSheet(), ranges, control.controller().textColor()); });
+        std::printf("    (%zu color, %zu font, %zu decorations, %zu annotations)\n", expanded.colorRuns.size(),
+            expanded.fontRuns.size(), expanded.decorations.size(), expanded.annotations.size());
+        step("  setColorRuns", [&] { control.setColorRuns(expanded.colorRuns); });
+        step("  setFontRuns", [&] { control.setFontRuns(expanded.fontRuns); });
+        step("  setDecorations", [&] { control.setDecorations(expanded.decorations); });
+        step("  setLineAnnotations", [&] { control.setLineAnnotations(expanded.annotations); });
+        step("  ensureLayoutUpToDate", [&] { control.controller().ensureLayoutUpToDate(); });
+    }
+
+    t0 = clock::now();
+    control.model().insert(middle, L"x");
+    t1 = clock::now();
+    paint();
+    auto t2 = clock::now();
+    std::printf("keystroke incl. both passes inline: %.0f ms, then paint %.1f ms\n", ms(t0, t1), ms(t1, t2));
 }

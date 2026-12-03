@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -806,6 +807,140 @@ bool waitForWindowDpi(guitest::App& app, unsigned dpi) {
     return false;
 }
 
+}
+
+// CCE-25: Ctrl+F, Alt+Enter puts a cursor on every match, typing edits them all; Esc is back to one cursor.
+TEST(GuiTest, AltEnterInFindPutsACursorOnEveryMatchAndTypingEditsThemAll) {
+    TemplateProject project;
+    guitest::App app(TESTHARNESS_EXE, { project.path() });
+
+    app.clickSegment("explorerModes", 0);
+    ASSERT_TRUE([&] {
+        for (int i = 0; i < 100; ++i) {
+            expandAll(app, "explorerTree");
+            if (hasRow(app.tree("explorerTree", 50).rows(), "a.cpp")) return true;
+            ::Sleep(100);
+        }
+        return false;
+    }());
+    app.doubleClickRow("explorerTree", "a.cpp");
+    for (int i = 0; i < 100; ++i) {
+        try { if (app.textOf("cppEditorText").find("Box<int> a;") != std::string::npos) break; } catch (const std::exception&) {}
+        ::Sleep(100);
+    }
+    ASSERT_EQ(app.textOf("cppEditorText"), "#include \"box.h\"\nBox<int> a;\nBox<bool> flagged;\n");
+
+    app.click("cppEditorText");
+    app.key('F', true);        // Ctrl+F: the Find field is focused, its seed selected
+    app.type(L"Box");          // replaces the seed; matches "box" in the include too (case-insensitive)
+    ASSERT_EQ(app.textOf("findInput"), "Box");
+    ASSERT_EQ(app.property("findbar", "visible"), "true");
+    app.key(VK_RETURN, false, false, true);   // Alt+Enter
+    ASSERT_EQ(app.property("findbar", "visible"), "false") << "Alt+Enter should close the bar";
+    app.type(L"Crate");
+    EXPECT_EQ(app.textOf("cppEditorText"), "#include \"Crate.h\"\nCrate<int> a;\nCrate<bool> flagged;\n")
+        << "every match should have been replaced by what was typed";
+
+    app.key(VK_ESCAPE);        // back to one cursor
+    app.type(L"Q");
+    const std::string after = app.textOf("cppEditorText");
+    EXPECT_EQ(std::count(after.begin(), after.end(), 'Q'), 1) << "after Esc only one cursor should type: " << after;
+}
+
+namespace {
+    // Opens the template project's a.cpp in the editor and waits for its text.
+    void openACpp(guitest::App& app) {
+        app.clickSegment("explorerModes", 0);
+        ASSERT_TRUE([&] {
+            for (int i = 0; i < 100; ++i) {
+                expandAll(app, "explorerTree");
+                if (hasRow(app.tree("explorerTree", 50).rows(), "a.cpp")) return true;
+                ::Sleep(100);
+            }
+            return false;
+        }());
+        app.doubleClickRow("explorerTree", "a.cpp");
+        for (int i = 0; i < 100; ++i) {
+            try { if (app.textOf("cppEditorText").find("Box<int> a;") != std::string::npos) break; } catch (const std::exception&) {}
+            ::Sleep(100);
+        }
+        ASSERT_EQ(app.textOf("cppEditorText"), "#include \"box.h\"\nBox<int> a;\nBox<bool> flagged;\n");
+    }
+
+    // The screen y of a (1-based) editor line, found by clicking down the text (line only grows with y).
+    LONG lineY(guitest::App& app, int line) {
+        const guitest::ScreenRect editor = app.find("cppEditorText");
+        const LONG x = static_cast<LONG>(editor.x + editor.w / 2);
+        LONG lo = static_cast<LONG>(editor.y);
+        LONG hi = static_cast<LONG>(editor.y + editor.h - 1);
+        while (hi - lo > 1) {
+            const LONG mid = (lo + hi) / 2;
+            app.clickAt(POINT{ x, mid });
+            if (static_cast<int>(app.caret("cppEditorText").number("line")) < line) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        return hi;
+    }
+
+    bool putOnClipboard(const std::wstring& text) {
+        if (!::OpenClipboard(nullptr)) return false;
+        ::EmptyClipboard();
+        HGLOBAL memory = ::GlobalAlloc(GMEM_MOVEABLE, (text.size() + 1) * sizeof(wchar_t));
+        bool ok = false;
+        if (memory != nullptr) {
+            std::memcpy(::GlobalLock(memory), text.c_str(), (text.size() + 1) * sizeof(wchar_t));
+            ::GlobalUnlock(memory);
+            ok = ::SetClipboardData(CF_UNICODETEXT, memory) != nullptr;
+        }
+        ::CloseClipboard();
+        return ok;
+    }
+}
+
+// Ctrl+D selects the word, then adds the next one (case and whole word: "box.h" is left alone); typing edits both.
+TEST(GuiTest, CtrlDAddsTheNextOccurrenceAndTypingEditsBoth) {
+    TemplateProject project;
+    guitest::App app(TESTHARNESS_EXE, { project.path() });
+    openACpp(app);
+
+    app.click("cppEditorText");
+    app.key(VK_HOME, true);
+    app.key(VK_DOWN);   // line 2, at the start of "Box<int>"
+    ASSERT_EQ(2, static_cast<int>(app.caret("cppEditorText").number("line")));
+    app.key('D', true);
+    app.key('D', true);
+    app.type(L"Crate");
+    EXPECT_EQ(app.textOf("cppEditorText"), "#include \"box.h\"\nCrate<int> a;\nCrate<bool> flagged;\n");
+    app.key(VK_ESCAPE);
+}
+
+// Alt+click and Ctrl+Alt+click add cursors (at the ends of the lines clicked); typing and a paste with one line per
+// cursor then go to each line.
+TEST(GuiTest, AltClickAndCtrlAltClickAddCursorsAndAPasteGivesEachItsLine) {
+    TemplateProject project;
+    guitest::App app(TESTHARNESS_EXE, { project.path() });
+    openACpp(app);
+
+    const LONG y1 = lineY(app, 1);
+    const LONG y2 = lineY(app, 2);
+    const LONG y3 = lineY(app, 3);
+    const guitest::ScreenRect editor = app.find("cppEditorText");
+    const LONG x = static_cast<LONG>(editor.x + editor.w / 2);   // past every line's end: the caret lands at the end
+
+    app.clickAt(POINT{ x, y2 });
+    app.modifiedClickAt(POINT{ x, y3 }, false, false, true);   // Alt+click
+    app.modifiedClickAt(POINT{ x, y1 }, true, false, true);    // Ctrl+Alt+click
+    app.type(L";");
+    EXPECT_EQ(app.textOf("cppEditorText"), "#include \"box.h\";\nBox<int> a;;\nBox<bool> flagged;;\n")
+        << "every cursor should have typed (and Alt must not have left the menu bar holding the keys)";
+
+    ASSERT_TRUE(putOnClipboard(L"A\r\nB\r\nC"));
+    app.key('V', true);
+    EXPECT_EQ(app.textOf("cppEditorText"), "#include \"box.h\";A\nBox<int> a;;B\nBox<bool> flagged;;C\n");
+    app.key(VK_ESCAPE);
 }
 
 // Changes the real display scaling of a second monitor (restored afterwards), so it needs two monitors.

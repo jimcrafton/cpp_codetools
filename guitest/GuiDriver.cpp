@@ -783,6 +783,35 @@ void App::click(const std::string& name) {
     clickAt(find(name).center());
 }
 
+void App::modifiedClickAt(POINT screen, bool ctrl, bool shift, bool alt) {
+    bringToFront();
+    requireVisibleAt(screen);
+    moveTo(screen);
+    std::vector<WORD> modifiers;
+    if (ctrl) modifiers.push_back(VK_CONTROL);
+    if (shift) modifiers.push_back(VK_SHIFT);
+    if (alt) modifiers.push_back(VK_MENU);
+    auto makeKey = [](WORD key, bool up) {
+        INPUT input = {};
+        input.type = INPUT_KEYBOARD;
+        input.ki.wVk = key;
+        input.ki.wScan = static_cast<WORD>(::MapVirtualKeyW(key, MAPVK_VK_TO_VSC));
+        input.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
+        return input;
+    };
+    std::vector<INPUT> inputs;
+    for (WORD m : modifiers) inputs.push_back(makeKey(m, false));
+    INPUT mouse = {};
+    mouse.type = INPUT_MOUSE;
+    mouse.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+    inputs.push_back(mouse);
+    mouse.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+    inputs.push_back(mouse);
+    for (auto m = modifiers.rbegin(); m != modifiers.rend(); ++m) inputs.push_back(makeKey(*m, true));
+    send(inputs.data(), static_cast<UINT>(inputs.size()));
+    waitIdle();
+}
+
 void App::doubleClickAt(POINT screen) {
     bringToFront();
     requireVisibleAt(screen);

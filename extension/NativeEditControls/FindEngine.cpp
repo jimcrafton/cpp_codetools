@@ -3,6 +3,7 @@
 #include <lex/cpp_language.h>
 #include <lex/highlight.h>
 
+#include <algorithm>
 #include <cwctype>
 
 namespace CodeToolsVsix
@@ -129,6 +130,80 @@ namespace CodeToolsVsix
             }
         }
         return 0;
+    }
+
+    std::size_t functionAt(const std::vector<FunctionRange>& functions, std::size_t offset)
+    {
+        std::size_t best = kNoMatch;
+        for (std::size_t i = 0; i < functions.size(); ++i) {
+            const FunctionRange& function = functions[i];
+            if (offset < function.start || offset >= function.end) {
+                continue;
+            }
+            if (best == kNoMatch || function.end - function.start < functions[best].end - functions[best].start) {
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    std::wstring matchBreakdown(const std::vector<FindMatch>& matches, const std::vector<FunctionRange>& functions)
+    {
+        if (matches.empty() || functions.empty()) {
+            return std::wstring();
+        }
+        static constexpr std::size_t kShown = 4;
+        std::vector<std::size_t> counts(functions.size(), 0);
+        std::size_t outside = 0;
+        for (const FindMatch& match : matches) {
+            const std::size_t at = functionAt(functions, match.start);
+            if (at == kNoMatch) {
+                ++outside;
+            } else {
+                ++counts[at];
+            }
+        }
+        std::vector<std::size_t> order;
+        for (std::size_t i = 0; i < counts.size(); ++i) {
+            if (counts[i] != 0) {
+                order.push_back(i);
+            }
+        }
+        std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return counts[a] > counts[b]; });
+        std::wstring text;
+        constexpr wchar_t kMiddleDot = 0x00B7;
+        const std::wstring separator = std::wstring(L" ") + kMiddleDot + L" ";
+        auto append = [&text, &separator](const std::wstring& part) {
+            text += text.empty() ? part : separator + part;
+        };
+        for (std::size_t i = 0; i < order.size() && i < kShown; ++i) {
+            append(functions[order[i]].name + L" " + std::to_wstring(counts[order[i]]));
+        }
+        if (order.size() > kShown) {
+            append(std::to_wstring(order.size() - kShown) + L" more");
+        }
+        if (outside != 0) {
+            append(std::to_wstring(outside) + L" outside");
+        }
+        return text;
+    }
+
+    void shiftThroughEdit(FunctionRange& range, std::size_t offset, std::size_t removed, std::size_t inserted)
+    {
+        if (offset >= range.end) {
+            return;
+        }
+        const std::size_t editEnd = offset + removed;
+        if (editEnd <= range.start) {
+            range.start = range.start - removed + inserted;
+            range.end = range.end - removed + inserted;
+            return;
+        }
+        // Overlaps: the part of the range the edit took is replaced by what it put in.
+        if (offset < range.start) {
+            range.start = offset;
+        }
+        range.end = range.end > editEnd ? range.end - removed + inserted : offset + inserted;
     }
 
     namespace

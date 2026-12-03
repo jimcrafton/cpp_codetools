@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <map>
 #include <thread>
+#include <utility>
 
 namespace CodeToolsVsix
 {
@@ -86,6 +87,17 @@ namespace CodeToolsVsix
         auto* current = new newui::TextStyle(kCurrentMatchStyleName);
         current->setBackgroundColor(dark ? newui::Color(1.0f, 1.0f, 1.0f, 0.38f) : newui::Color(0.0f, 0.0f, 0.0f, 0.30f));
         sheet->addStyle(current);
+        // Replace's preview: the same tints, the old text struck through and faded toward the background.
+        newui::Color replacedWash = colorFromArgb(theme.background);
+        replacedWash.a = 0.45f;
+        for (const auto& [name, tint] : { std::make_pair(kReplacedMatchStyleName, match->backgroundColor()),
+                                          std::make_pair(kCurrentReplacedMatchStyleName, current->backgroundColor()) }) {
+            auto* replaced = new newui::TextStyle(name);
+            replaced->setBackgroundColor(tint);
+            replaced->setStrikethrough(true);
+            replaced->setOverlayColor(replacedWash);
+            sheet->addStyle(replaced);
+        }
 
         // The theme's own accent role (HighlightBackground - the closest thing to an "accent" this
         // framework has; the Rename button, FindReplaceController.cpp, borrows the same role)

@@ -46,6 +46,27 @@ namespace CodeToolsVsix
     constexpr std::size_t kNoMatch = static_cast<std::size_t>(-1);
     std::size_t firstMatchAtOrAfter(const std::vector<FindMatch>& matches, std::size_t offset);
 
+    // ---- function regions (Find's Function chip, per-function counts) --------------------------------
+
+    // A function definition's whole extent [start, end) in the editor's text (UTF-16 offsets).
+    struct FunctionRange
+    {
+        std::wstring name;
+        std::size_t start = 0;
+        std::size_t end = 0;
+    };
+
+    // The innermost function whose extent holds offset (index into functions), kNoMatch if none.
+    std::size_t functionAt(const std::vector<FunctionRange>& functions, std::size_t offset);
+
+    // "paint 3 · main 2 · 1 outside": how many matches fall in each function, most first, the top few
+    // only. Empty when there are no matches or no functions.
+    std::wstring matchBreakdown(const std::vector<FindMatch>& matches, const std::vector<FunctionRange>& functions);
+
+    // Moves range through an edit at offset that removed `removed` characters and inserted `inserted`:
+    // after it shifts, inside it grows or shrinks, before it stays.
+    void shiftThroughEdit(FunctionRange& range, std::size_t offset, std::size_t removed, std::size_t inserted);
+
     // ---- lines (Go to line) --------------------------------------------------------------------------
     // A line ends at \n, \r\n or a lone \r - the one rule used everywhere in the editor.
 

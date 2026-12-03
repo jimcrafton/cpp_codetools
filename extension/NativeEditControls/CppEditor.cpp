@@ -260,9 +260,7 @@ namespace CodeToolsVsix
 
     bool CppEditor::setupUI(newui::RootView* root, newui::SubView* contentHost)
     {
-        // Was previously only reached via the (now-removed, see load()'s own comment) eager
-        // outline parse - relocated here so cpptools log messages (parse errors, ...) still reach
-        // this DLL's own log() from the first real parse onward, whichever pass runs it first.
+        // So cpptools log messages (parse errors, ...) reach this DLL's log() from the first parse on.
         registerCppToolsLogSink();
 
         root->style().setBackgroundColor(newui::UIColorManager::colorFor(newui::UIColorRole::WindowBackground));
@@ -281,8 +279,7 @@ namespace CodeToolsVsix
         rootLayout->setPadding(0.0f);
         host->setLayout(std::move(rootLayout));
 
-        // Each pane is a text control hosted by a ScrollView, which scrolls it (a TextControl has no
-        // scrollbar of its own). The scroll views share the vertical space: most of it to the source.
+        // The source is hosted by a ScrollView, which scrolls it (a TextControl has no scrollbar of its own).
         auto* scrollView = new newui::ScrollView();
         scrollView->setName("cppEditorScroll");
         scrollView->vBar()->useFluentStyle(true);
@@ -301,30 +298,13 @@ namespace CodeToolsVsix
         textControl->setWordWrap(Settings::instance().getBool(Settings::kWordWrap));   // off: one row per line, scrolling sideways
         scrollView->addChild(textControl);
 
-        auto* outlineScroll = new newui::ScrollView();
-        outlineScroll->setName("cppEditorOutlineScroll");
-        outlineScroll->vBar()->useFluentStyle(true);
-        outlineScroll->hBar()->useFluentStyle(true);
-        outlineScroll->setVisible(true);
-        outlineScroll->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
-        host->addChild(outlineScroll);
-
-        auto* outlineControl = new newui::TextControl();
-        outlineControl->setName("cppEditorOutline");
-        outlineControl->setVisible(true);
-        outlineControl->inputTraits().setReadOnly(true);
-        // Visually distinct from the editable pane above it, so it doesn't read as "more of the
-        // same editable buffer" - same UIColorManager pattern the root's own background uses.
-        outlineControl->style().setBackgroundColor(newui::UIColorManager::colorFor(newui::UIColorRole::ControlBackground));
-        outlineScroll->addChild(outlineControl);
-
         // The status row: before the progress bar and the Find overlays, which must stay the last
         // children (see TheOverlaysAreLayoutIgnoredChildrenPaintedOnTopOfThePanes).
         status_ = std::make_unique<EditorStatusBar>(*host, *textControl);
         if (!this->rootViewOwned_) {
             if (!root->initialize())
             {
-                // Leave the base's RootView/textControl_/outlineControl_ null - windowHandle()
+                // Leave the base's RootView/textControl_ null - windowHandle()
                 // reports failure the same way StandInEditControl::Create() used to (a null HWND),
                 // and load/save/execCommand all already guard on textControl_ being null before
                 // touching it.
@@ -334,9 +314,6 @@ namespace CodeToolsVsix
         }
         
 
-        // Only the editable pane's changes count as "dirty" - outlineControl_'s own setText()
-        // calls (load(), below) fire this same delegate too, but nothing should ever mark the
-        // document dirty just because the outline was refreshed.
         textControl->model().onChanged.add([this](newui::Model&) {
             ++editVersion_;
             markDirty();
@@ -353,8 +330,6 @@ namespace CodeToolsVsix
             }
             return newui::SyncReturn::Handled;
         });
-        outlineScroll_ = outlineScroll;
-        outlineControl_ = outlineControl;
 
         // A thin, indeterminate progress bar across the very top of the editor - see its own
         // member comment (CppEditor.h). layoutIgnored, and added BEFORE Find/Replace's own
@@ -369,13 +344,13 @@ namespace CodeToolsVsix
         loadingProgress_ = loadingProgress;
 
         // Colors and folds follow the text, off the UI thread; a slower pass parses it with libclang
-        // for syntax-error squiggles, and keeps the outline current.
+        // for syntax-error squiggles.
         highlight_ = std::make_unique<HighlightController>(*textControl, &analyzeCpp);
         document_ = std::make_shared<CppDocument>();
         applyFileKind(FileKind::Cpp);
         highlight_->setOnOverlayApplied([this](HighlightOverlay& overlay) {
-            if (const auto* outline = std::any_cast<std::wstring>(&overlay.extra)) {
-                setOutlineText(*outline);
+            if (const auto* functions = std::any_cast<std::vector<FunctionRange>>(&overlay.extra); functions != nullptr && find_ != nullptr) {
+                find_->setFunctionRanges(*functions);
             }
             stopLoadingAnimation();
             if (status_ != nullptr) {
@@ -399,6 +374,9 @@ namespace CodeToolsVsix
         });
         find_->setRenameChecker([document = document_](const std::wstring& text, std::size_t offset, const std::wstring& newName) {
             return document->session().renameConflict(wideToUtf8(text.substr(0, offset)).size(), wideToUtf8(newName));
+        });
+        find_->setLocalSymbolTest([document = document_](const std::wstring& text, std::size_t offset) {
+            return document->session().isLocalAt(wideToUtf8(text.substr(0, offset)).size());
         });
         keyConnection_ = root->onKeyDown.add(this, &CppEditor::handleKeyDown);
 
@@ -427,9 +405,6 @@ namespace CodeToolsVsix
     {
         if (newui::RootView* root = getRootView()) {
             root->style().setBackgroundColor(newui::UIColorManager::colorFor(newui::UIColorRole::WindowBackground));
-        }
-        if (outlineControl_ != nullptr) {
-            outlineControl_->style().setBackgroundColor(newui::UIColorManager::colorFor(newui::UIColorRole::ControlBackground));
         }
         if (status_ != nullptr) status_->applyTheme();
         if (find_ != nullptr) find_->applyTheme();
@@ -474,6 +449,9 @@ namespace CodeToolsVsix
     void CppEditor::applyFileKind(FileKind kind)
     {
         fileKind_ = kind;
+        if (find_ != nullptr) {
+            find_->setFunctionRanges({});   // the next C++ parse brings this file's own
+        }
         if (highlight_ == nullptr) {
             return;
         }
@@ -670,24 +648,10 @@ namespace CodeToolsVsix
         document_->setPath(wideToUtf8(path.c_str(), path.size()));
         registerForEdits(path);
 
-        // A placeholder, not the real thing - a full first parse of a file with heavy includes can
-        // take well over a second (CCE-17's own measurements), and this used to run it
-        // synchronously right here (buildOutline(), since removed), freezing this editor's own
-        // window: it lives on its own dedicated thread (this class's own comment), but that same
-        // thread also pumps its own message loop/repaints, so blocking it for a second-plus reads
-        // as the whole editor having hung. The real outline (and diagnostics squiggles) now only
-        // ever come from the existing async overlay pass (HighlightController::setOverlayAnalyzer,
-        // wired in setupUI() - analyzeCppDiagnostics) - already fully async; this eager call was
-        // the one place still routing around it instead of just waiting the same short while
-        // everything else already does. setText() below replaces this placeholder synchronously in
-        // a no-RunLoop environment (unit tests - HighlightController::handleTextChanged() falls
-        // back to refresh() when there's nothing to schedule onto), so only a real, message-pumped
-        // run (testharness, VS) actually shows it, however briefly.
+        // The first parse runs on the overlay pass (can take over a second); the bar says "working" until it lands.
         if (kind == FileKind::Cpp) {
-            setOutlineText(L"--- Outline (cpptools): parsing... ---");
-            startLoadingAnimation();   // stops when the first parse lands, which only C++ has
+            startLoadingAnimation();
         } else {
-            setOutlineText(kind == FileKind::CMake ? L"--- No outline for CMake files ---" : L"--- No outline for this file type ---");
             stopLoadingAnimation();
         }
 
@@ -698,22 +662,6 @@ namespace CodeToolsVsix
         }
 
         return true;
-    }
-
-    void CppEditor::setOutlineText(const std::wstring& outline)
-    {
-        if (!outlineControl_ || outlineControl_->text() == outline)
-        {
-            return;
-        }
-        // TextController::handleModelBeforeRangeChanged() (controls.cpp) vetoes *any* model
-        // change - including a programmatic setText(), not just user keystrokes - while
-        // isReadOnly() is true. Lift it only for this call, then restore it immediately, so
-        // the pane can still be refreshed while staying non-editable to the user the rest of the
-        // time.
-        outlineControl_->inputTraits().setReadOnly(false);
-        outlineControl_->setText(outline);
-        outlineControl_->inputTraits().setReadOnly(true);
     }
 
     bool CppEditor::save(const wchar_t* filePath, std::size_t filePathLength)

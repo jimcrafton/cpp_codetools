@@ -36,44 +36,6 @@ namespace CodeToolsVsix
             return diagnostic.category == "Parse Issue" || diagnostic.category == "Lexical or Preprocessor Issue";
         }
 
-        // Fixed strings for cpptools::SymbolKind - deliberately not libclang's own kind spelling
-        // (cpptools::Symbol doesn't retain that), just a readable label for the outline display.
-        const wchar_t* kindSpelling(cpptools::SymbolKind kind)
-        {
-            switch (kind)
-            {
-            case cpptools::SymbolKind::Namespace: return L"Namespace";
-            case cpptools::SymbolKind::Class: return L"Class";
-            case cpptools::SymbolKind::Struct: return L"Struct";
-            case cpptools::SymbolKind::Union: return L"Union";
-            case cpptools::SymbolKind::Enum: return L"Enum";
-            case cpptools::SymbolKind::ClassTemplate: return L"ClassTemplate";
-            case cpptools::SymbolKind::Function: return L"Function";
-            case cpptools::SymbolKind::Method: return L"Method";
-            case cpptools::SymbolKind::Constructor: return L"Constructor";
-            case cpptools::SymbolKind::Destructor: return L"Destructor";
-            case cpptools::SymbolKind::Field: return L"Field";
-            case cpptools::SymbolKind::Variable: return L"Variable";
-            case cpptools::SymbolKind::Typedef: return L"Typedef";
-            default: return L"Other";
-            }
-        }
-
-        void appendSymbols(const std::vector<cpptools::Symbol>& symbols, unsigned depth, std::wstring& out)
-        {
-            for (const cpptools::Symbol& symbol : symbols)
-            {
-                out += L"\r\n";
-                out.append(static_cast<std::size_t>(depth) * 2, L' ');
-                out += kindSpelling(symbol.kind);
-                out += L' ';
-                out += utf8ToWide(symbol.name);
-                out += L" @ " + std::to_wstring(symbol.location.line) + L':' + std::to_wstring(symbol.location.column);
-
-                appendSymbols(symbol.children, depth + 1, out);
-            }
-        }
-
         bool skippable(const lex::Token& token)
         {
             return lex::isTrivia(token.cls) || token.cls == lex::TokenClass::Comment;
@@ -183,13 +145,22 @@ namespace CodeToolsVsix
         return ranges;
     }
 
-    std::wstring formatOutline(const cpptools::ParseResult& result, const std::string& flagsOrigin)
+    std::vector<FunctionRange> functionRanges(const std::wstring& wide, const std::string& utf8,
+        const std::vector<cpptools::FunctionExtent>& extents)
     {
-        std::wstring outline = result.symbols.empty() ? L"--- Outline (cpptools): no symbols found ---" : L"--- Outline (cpptools) ---";
-        outline += L"\r\nCompile flags: ";
-        outline += flagsOrigin.empty() ? std::wstring(L"defaults (no compile_commands.json or compile_flags.txt found)") : utf8ToWide(flagsOrigin);
-        appendSymbols(result.symbols, 0, outline);
-        return outline;
+        std::vector<std::size_t> byteOffsets;
+        byteOffsets.reserve(extents.size() * 2);
+        for (const cpptools::FunctionExtent& extent : extents) {
+            byteOffsets.push_back(extent.start);
+            byteOffsets.push_back(extent.end);
+        }
+        const std::vector<std::size_t> offsets = utf8ToWideOffsets(utf8, wide, byteOffsets);
+        std::vector<FunctionRange> ranges;
+        ranges.reserve(extents.size());
+        for (std::size_t i = 0; i < extents.size(); ++i) {
+            ranges.push_back(FunctionRange{ utf8ToWide(extents[i].name), offsets[2 * i], offsets[2 * i + 1] });
+        }
+        return ranges;
     }
 
     void CppDocument::setPath(std::string path)
@@ -296,9 +267,9 @@ namespace CodeToolsVsix
             const std::vector<newui::text::TextStyleRange> skipped = inactiveRanges(text, document->path(), utf8, flags.args,
                 Settings::instance().getBool(Settings::kInactiveNotes));
             overlay.ranges.insert(overlay.ranges.end(), skipped.begin(), skipped.end());
-            overlay.extra = formatOutline(result, flags.origin);
+            overlay.extra = functionRanges(text, utf8, document->session().functionDefinitions());
         } catch (...) {
-            // A failed parse: no squiggles and no outline this time.
+            // A failed parse: no squiggles this time.
         }
         return overlay;
     }

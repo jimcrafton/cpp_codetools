@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FindEngine.h"
 #include "HighlightController.h"
 
 #include <cpptools/compileflags.h>
@@ -44,9 +45,9 @@ namespace CodeToolsVsix
     std::vector<newui::text::TextStyleRange> inactiveRanges(const std::wstring& text, const std::string& path, const std::string& utf8,
         const std::vector<std::string>& args, bool notes = true);
 
-    // The symbol outline as text, "--- Outline (cpptools) ---", a line saying which compile flags
-    // the parse used (flagsOrigin: cpptools::CompileFlags::origin), and an indented line per symbol.
-    std::wstring formatOutline(const cpptools::ParseResult& result, const std::string& flagsOrigin = std::string());
+    // libclang's function extents (bytes into utf8) as UTF-16 ranges into wide, the same text.
+    std::vector<FunctionRange> functionRanges(const std::wstring& wide, const std::string& utf8,
+        const std::vector<cpptools::FunctionExtent>& extents);
 
     // The file the parse pretends the text belongs to (the real one, so its own directory is
     // searched for quoted includes), shared with the worker.
@@ -86,8 +87,8 @@ namespace CodeToolsVsix
     };
 
     // What HighlightController's second pass runs: parses the text with libclang and returns
-    // squiggles for its syntax errors, with the outline (a std::wstring from formatOutline()) as
-    // the overlay's extra. Thread-safe.
+    // squiggles for its syntax errors and tints for skipped #if regions, with the file's function
+    // definitions (std::vector<FunctionRange>) as the overlay's extra. Thread-safe.
     HighlightOverlay analyzeCppDiagnostics(const std::wstring& text, const std::shared_ptr<CppDocument>& document,
         const DiagnosticFilter& filter = {});
 }

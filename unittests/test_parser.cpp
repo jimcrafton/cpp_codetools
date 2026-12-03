@@ -448,11 +448,118 @@ TEST(SessionRenameConflictTest, ANameThatIsNotAnIdentifierIsRefused) {
     EXPECT_EQ(session.renameConflict(code.find("count"), "_ok9"), "");
 }
 
+TEST(SessionRenameConflictTest, KeywordsAreRefused) {
+    cpptools::Session session;
+    const std::string code = "int count = 0;\n";
+    session.update("rc.cpp", code);
+    EXPECT_NE(session.renameConflict(code.find("count"), "class").find("keyword"), std::string::npos);
+    EXPECT_NE(session.renameConflict(code.find("count"), "and"), "") << "alternative tokens are keywords too";
+    EXPECT_EQ(session.renameConflict(code.find("count"), "override"), "") << "contextual keywords are fine";
+}
+
+TEST(SessionRenameConflictTest, AnOverloadWithTheSameParametersIsAClash) {
+    cpptools::Session session;
+    const std::string code = "struct C { void a(int); void b(int); void c(double); void d(int) const; };\n";
+    session.update("rc.cpp", code);
+    EXPECT_NE(session.renameConflict(code.find("b(int)"), "a").find("same parameters"), std::string::npos);
+    EXPECT_EQ(session.renameConflict(code.find("c(double)"), "a"), "");
+    EXPECT_EQ(session.renameConflict(code.find("d(int)"), "a"), "") << "const differs";
+}
+
+TEST(SessionRenameConflictTest, AMemberCantTakeTheClassName) {
+    cpptools::Session session;
+    const std::string code = "struct Widget { int size; };\n";
+    session.update("rc.cpp", code);
+    EXPECT_NE(session.renameConflict(code.find("size"), "Widget"), "");
+}
+
+TEST(SessionRenameConflictTest, ALocalClashesWithAnotherLocalInTheSameBlock) {
+    cpptools::Session session;
+    const std::string code = "int f() { int a = 1; int b = 2; return a + b; }\n";
+    session.update("rc.cpp", code);
+    EXPECT_NE(session.renameConflict(code.find("b ="), "a").find("already declared"), std::string::npos);
+    EXPECT_EQ(session.renameConflict(code.find("b ="), "c"), "");
+}
+
+TEST(SessionRenameConflictTest, ALocalInTheFunctionBodyClashesWithAParameter) {
+    cpptools::Session session;
+    const std::string code = "int f(int n) { int k = n; return k; }\n";
+    session.update("rc.cpp", code);
+    EXPECT_NE(session.renameConflict(code.find("k ="), "n"), "");
+    EXPECT_NE(session.renameConflict(code.find("n)"), "k"), "");
+}
+
+TEST(SessionRenameConflictTest, LocalsInSiblingBlocksMayShareAName) {
+    cpptools::Session session;
+    const std::string code = "void f(bool c) { if (c) { int a = 1; (void)a; } else { int b = 2; (void)b; } }\n";
+    session.update("rc.cpp", code);
+    EXPECT_EQ(session.renameConflict(code.find("b ="), "a"), "");
+}
+
+TEST(SessionRenameConflictTest, ARenameThatWouldHideAnOuterNameItsScopeUsesIsAClash) {
+    cpptools::Session session;
+    const std::string code = "int total = 0;\nint f() { int x = 1; return x + total; }\n";
+    session.update("rc.cpp", code);
+    EXPECT_NE(session.renameConflict(code.find("x ="), "total").find("hidden"), std::string::npos);
+}
+
+TEST(SessionRenameConflictTest, AQualifiedUseIsNotHidden) {
+    cpptools::Session session;
+    const std::string code = "struct P { int total; };\nint f(P p) { int x = 1; return x + p.total; }\n";
+    session.update("rc.cpp", code);
+    EXPECT_EQ(session.renameConflict(code.find("x ="), "total"), "");
+}
+
+TEST(SessionRenameConflictTest, ANestedDeclarationThatWouldHideTheRenamedLocalIsAClash) {
+    cpptools::Session session;
+    const std::string code = "int f() { int x = 1; { int y = 2; x += y; } return x; }\n";
+    session.update("rc.cpp", code);
+    EXPECT_NE(session.renameConflict(code.find("x ="), "y").find("would hide"), std::string::npos);
+}
+
+TEST(SessionRenameConflictTest, AnUnusedOuterNameMayBeShadowed) {
+    cpptools::Session session;
+    const std::string code = "int f() { int y = 0; { int x = 1; return x; } }\n";
+    session.update("rc.cpp", code);
+    EXPECT_EQ(session.renameConflict(code.find("x ="), "y"), "");
+}
+
 TEST(SessionRenameConflictTest, NothingToSayWhenTheOffsetIsNotOnASymbol) {
     cpptools::Session session;
     const std::string code = "int count = 0;\n";
     session.update("rc.cpp", code);
     EXPECT_EQ(session.renameConflict(code.find('='), "count2"), "");
+}
+
+// ---- Session::functionDefinitions / isLocalAt -------------------------------------------------
+
+TEST(SessionFunctionsTest, DefinitionsComeWithTheirWholeExtentInFileOrder) {
+    cpptools::Session session;
+    const std::string code =
+        "int helper(int a);\n"
+        "namespace ns { struct W { void paint() { int x = 0; (void)x; } void decl(); }; }\n"
+        "void ns::W::decl() { auto f = [] { return 1; }; f(); }\n"
+        "int helper(int a) { return a * 2; }\n";
+    session.update("fn.cpp", code);
+    const auto functions = session.functionDefinitions();
+    ASSERT_EQ(functions.size(), 3u) << "a declaration without a body and the lambda are not separate entries";
+    EXPECT_EQ(functions[0].name, "W::paint");
+    EXPECT_EQ(functions[1].name, "W::decl");
+    EXPECT_EQ(functions[2].name, "helper");
+    EXPECT_EQ(code.substr(functions[2].start, functions[2].end - functions[2].start), "int helper(int a) { return a * 2; }");
+    EXPECT_EQ(code[functions[0].end - 1], '}');
+}
+
+TEST(SessionFunctionsTest, LocalsAndParametersAreLocalAndOthersAreNot) {
+    cpptools::Session session;
+    const std::string code = "int g = 0;\nstruct S { int m; };\nint f(int p) { int k = p + g; return k; }\n";
+    session.update("loc.cpp", code);
+    EXPECT_TRUE(session.isLocalAt(code.find("k =")));
+    EXPECT_TRUE(session.isLocalAt(code.find("p)")));
+    EXPECT_TRUE(session.isLocalAt(code.rfind("k;"))) << "a use of a local, not only its declaration";
+    EXPECT_FALSE(session.isLocalAt(code.find("g = 0")));
+    EXPECT_FALSE(session.isLocalAt(code.find("m;")));
+    EXPECT_FALSE(session.isLocalAt(code.find("f(")));
 }
 
 TEST(SessionOccurrencesTest, EmptyBeforeAnyUpdate) {

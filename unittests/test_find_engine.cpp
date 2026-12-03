@@ -152,3 +152,55 @@ TEST(FindEngine, LineOfOffsetIsTheInverse)
     EXPECT_EQ(lineOfOffset(text, 15), 4u);
     EXPECT_EQ(lineOfOffset(text, 999), 4u);
 }
+
+TEST(FindEngine, FunctionAtPicksTheInnermostFunctionHoldingTheOffset)
+{
+    const std::vector<FunctionRange> functions = { { L"outer", 0, 100 }, { L"inner", 20, 40 }, { L"other", 120, 150 } };
+    EXPECT_EQ(functionAt(functions, 5), 0u);
+    EXPECT_EQ(functionAt(functions, 25), 1u);
+    EXPECT_EQ(functionAt(functions, 100), kNoMatch) << "end is exclusive";
+    EXPECT_EQ(functionAt(functions, 130), 2u);
+    EXPECT_EQ(functionAt({}, 0), kNoMatch);
+}
+
+TEST(FindEngine, TheBreakdownCountsMatchesPerFunctionMostFirst)
+{
+    const std::vector<FunctionRange> functions = { { L"paint", 0, 50 }, { L"main", 60, 100 } };
+    const std::vector<FindMatch> matches = { { 5, 1 }, { 70, 1 }, { 80, 1 }, { 90, 1 }, { 55, 1 } };
+    const std::wstring dot = L" " + std::wstring(1, wchar_t(0x00B7)) + L" ";
+    EXPECT_EQ(matchBreakdown(matches, functions), L"main 3" + dot + L"paint 1" + dot + L"1 outside");
+    EXPECT_EQ(matchBreakdown({}, functions), L"");
+    EXPECT_EQ(matchBreakdown(matches, {}), L"");
+}
+
+TEST(FindEngine, TheBreakdownShowsTheTopFourAndHowManyMore)
+{
+    std::vector<FunctionRange> functions;
+    std::vector<FindMatch> matches;
+    for (std::size_t i = 0; i < 6; ++i) {
+        functions.push_back({ L"f" + std::to_wstring(i), i * 10, i * 10 + 10 });
+        matches.push_back({ i * 10, 1 });
+    }
+    const std::wstring dot = L" " + std::wstring(1, wchar_t(0x00B7)) + L" ";
+    EXPECT_EQ(matchBreakdown(matches, functions), L"f0 1" + dot + L"f1 1" + dot + L"f2 1" + dot + L"f3 1" + dot + L"2 more");
+}
+
+TEST(FindEngine, ARangeMovesWithEditsBeforeItAndStretchesWithEditsInsideIt)
+{
+    FunctionRange range{ L"f", 10, 20 };
+    shiftThroughEdit(range, 25, 0, 5);   // after: nothing
+    EXPECT_EQ(range.start, 10u);
+    EXPECT_EQ(range.end, 20u);
+    shiftThroughEdit(range, 2, 0, 3);    // before: both move
+    EXPECT_EQ(range.start, 13u);
+    EXPECT_EQ(range.end, 23u);
+    shiftThroughEdit(range, 15, 2, 6);   // inside: the end moves
+    EXPECT_EQ(range.start, 13u);
+    EXPECT_EQ(range.end, 27u);
+    shiftThroughEdit(range, 13, 0, 1);   // at its start: before it
+    EXPECT_EQ(range.start, 14u);
+    EXPECT_EQ(range.end, 28u);
+    shiftThroughEdit(range, 10, 6, 0);   // a deletion over its start
+    EXPECT_EQ(range.start, 10u);
+    EXPECT_EQ(range.end, 22u);
+}
