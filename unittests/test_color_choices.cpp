@@ -87,7 +87,7 @@ TEST(ColorChoices, SwatchRowPaintsTheNamedColorAsRealPixels)
     NameRowsModel& model = *modelOwner;
     model.rows = { "red" };
     CodeToolsVsix::ColorListController controller;
-    controller.setModel(std::move(modelOwner));
+    controller.setModel(modelOwner.release());
 
     BLImage image(200, 22, BL_FORMAT_PRGB32);
     {

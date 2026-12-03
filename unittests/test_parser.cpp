@@ -562,6 +562,47 @@ TEST(SessionFunctionsTest, LocalsAndParametersAreLocalAndOthersAreNot) {
     EXPECT_FALSE(session.isLocalAt(code.find("f(")));
 }
 
+TEST(SessionOccurrencesTest, FindsUsesInsideHeaderMacrosAndSkipsTheHeadersOwn) {
+    const fs::path dir = fs::temp_directory_path() / "cpptools_occ_header";
+    fs::create_directories(dir);
+    {
+        std::ofstream header(dir / "occ_header.h");
+        header << "#define BUMP(v) ((v) += 1)\n#define READ_COUNT (count + 0)\n"
+               << "struct Box { int count; };\ninline int twice(int count) { return count * 2; }\n";
+    }
+    const std::string code =
+        "#include \"occ_header.h\"\nint count = 0;\nvoid f(Box& b) { BUMP(count); b.count = count; int r = READ_COUNT; }\n";
+    const fs::path file = dir / "occ_main.cpp";
+    cpptools::Session session;
+    session.update(file.string(), code, { "-I" + dir.string() });
+
+    const std::size_t decl = code.find("int count") + 4;
+    const auto occurrences = session.findOccurrences(decl);
+    std::vector<std::size_t> offsets;
+    for (const auto& occurrence : occurrences) {
+        offsets.push_back(occurrence.offset);
+    }
+    const std::size_t inMacro = code.find("BUMP(count)") + 5;
+    const std::size_t assigned = code.rfind("count;");
+    EXPECT_EQ(offsets, (std::vector<std::size_t>{ decl, inMacro, assigned }))
+        << "the global's own three: not Box::count, twice()'s parameter, or READ_COUNT's body (it's in the header)";
+    std::error_code ignored;
+    fs::remove_all(dir, ignored);
+}
+
+TEST(SessionOccurrencesTest, FindsAUseInAMacroBodyWrittenInTheSameFile) {
+    cpptools::Session session;
+    const std::string code = "int count = 0;\n#define USE (count + 1)\n#define USE2 \\\r\n    (count * 2)\n"
+                             "int f() { return USE + USE + USE2; }\n";
+    session.update("occ_macro.cpp", code);
+    std::vector<std::size_t> offsets;
+    for (const auto& occurrence : session.findOccurrences(code.find("count"))) {
+        offsets.push_back(occurrence.offset);
+    }
+    EXPECT_EQ(offsets, (std::vector<std::size_t>{ code.find("count"), code.find("(count") + 1, code.rfind("(count") + 1 }))
+        << "each body once, however often it's expanded; a continued directive too";
+}
+
 TEST(SessionOccurrencesTest, EmptyBeforeAnyUpdate) {
     cpptools::Session session;
     EXPECT_TRUE(session.findOccurrences(0).empty());

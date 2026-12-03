@@ -59,7 +59,7 @@ protected:
         auto model = std::make_unique<PropertiesModel>();
         model_ = model.get();
         model_->setSelection(&button_);
-        controller_.setModel(std::move(model));   // the controller owns it
+        controller_.setModel(model.release());   // the controller owns it
 
         ASSERT_EQ(surface_.create(200, 24, BL_FORMAT_PRGB32), BL_SUCCESS);
     }

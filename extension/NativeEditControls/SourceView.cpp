@@ -160,7 +160,7 @@ namespace CodeToolsVsix
         textControl_ = new newui::TextFoldingControl();
         textControl_->setName("designSourceText");
         // Before anything subscribes to the model: this one remembers edits for undo.
-        textControl_->setModel(std::make_unique<newui::text::HistoryTextModel>());
+        textControl_->setModel(new newui::text::HistoryTextModel());
         scrollView_->addChild(textControl_);
 
         // The status row: the status text, then the show-whitespace toggle at the right.

@@ -179,7 +179,7 @@ namespace CodeToolsVsix
 
         if (processList_ != nullptr)
         {
-            processList_->setModel(std::make_unique<newui::StringListModel>());
+            processList_->setModel(new newui::StringListModel());
             processList_->onSelectionChanged.add([this](newui::ListView&)
             {
                 refreshHint();

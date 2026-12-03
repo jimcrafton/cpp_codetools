@@ -1026,7 +1026,7 @@ namespace CodeToolsVsix
         newui::MenuItem menu;
         auto add = [&menu, &post](const std::string& text, const std::string& shortcut, bool enabled,
                        std::function<void()> command) {
-            newui::MenuItem* entry = menu.addChild(std::make_unique<newui::MenuItem>(text));
+            newui::MenuItem* entry = menu.addChild(new newui::MenuItem(text));
             entry->setShortcutText(shortcut);
             entry->state().setEnabled(enabled);
             entry->onClick.add([post, command](newui::MenuItem&) {

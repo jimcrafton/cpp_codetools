@@ -390,7 +390,7 @@ int main(int argc, char** argv)
     std::vector<std::unique_ptr<newui::MenuItem>> menuItems;
 
     auto fileMenu = std::make_unique<newui::MenuItem>("File");
-    fileMenu->addChild(std::make_unique<newui::MenuItem>("Open Folder..."))->onClick.add(
+    fileMenu->addChild(new newui::MenuItem("Open Folder..."))->onClick.add(
         [&frame, &explorer](newui::MenuItem&) {
             newui::FileDialogOptions options;
             options.title = "Select a project folder";
@@ -405,23 +405,23 @@ int main(int argc, char** argv)
             }
             return newui::SyncReturn::Handled;
         });
-    fileMenu->addChild(std::make_unique<newui::MenuItem>("Open C++"))->onClick.add(
+    fileMenu->addChild(new newui::MenuItem("Open C++"))->onClick.add(
         [openAs](newui::MenuItem&) {
             openAs(DocumentType::CppSource);
             return newui::SyncReturn::Handled;
         });
-    fileMenu->addChild(std::make_unique<newui::MenuItem>("Open Designer"))->onClick.add(
+    fileMenu->addChild(new newui::MenuItem("Open Designer"))->onClick.add(
         [openAs](newui::MenuItem&) {
             openAs(DocumentType::Designer);
             return newui::SyncReturn::Handled;
         });
-    fileMenu->addChild(std::make_unique<newui::MenuItem>("Save"))->onClick.add(
+    fileMenu->addChild(new newui::MenuItem("Save"))->onClick.add(
         [saveActive](newui::MenuItem&) {
             saveActive();
             return newui::SyncReturn::Handled;
         });
     // Stands in for the host's live theme switch: overrides a few roles (or clears them) and fires the same event.
-    fileMenu->addChild(std::make_unique<newui::MenuItem>("Toggle Test Theme"))->onClick.add(
+    fileMenu->addChild(new newui::MenuItem("Toggle Test Theme"))->onClick.add(
         [](newui::MenuItem&) {
             static bool on = false;
             on = !on;
@@ -436,7 +436,7 @@ int main(int argc, char** argv)
             CodeToolsVsix::ThemeEvents::instance().onChanged(CodeToolsVsix::ThemeEvents::instance());
             return newui::SyncReturn::Handled;
         });
-    fileMenu->addChild(std::make_unique<newui::MenuItem>("Close Tab"))->onClick.add(
+    fileMenu->addChild(new newui::MenuItem("Close Tab"))->onClick.add(
         [&tabs](newui::MenuItem&) {
             tabs->closeActive();
             return newui::SyncReturn::Handled;
@@ -459,7 +459,7 @@ int main(int argc, char** argv)
             printf("testharness: debug start failed: %s\n", result.error.c_str());
         }
     };
-    debugMenu->addChild(std::make_unique<newui::MenuItem>("Start Debugging..."))->onClick.add(
+    debugMenu->addChild(new newui::MenuItem("Start Debugging..."))->onClick.add(
         [&frame, launchChoice, startLaunch](newui::MenuItem&) {
             DebugLaunchDialog dialog;
             dialog.setContext(*launchChoice);
@@ -471,7 +471,7 @@ int main(int argc, char** argv)
             }
             return newui::SyncReturn::Handled;
         });
-    debugMenu->addChild(std::make_unique<newui::MenuItem>("Attach to Process..."))->onClick.add(
+    debugMenu->addChild(new newui::MenuItem("Attach to Process..."))->onClick.add(
         [&frame, &debug, attachSymbols](newui::MenuItem&) {
             DebugAttachDialog dialog;
             dialog.setContext(*attachSymbols);
@@ -486,7 +486,7 @@ int main(int argc, char** argv)
             }
             return newui::SyncReturn::Handled;
         });
-    debugMenu->addChild(std::make_unique<newui::MenuItem>("Open Crash Dump..."))->onClick.add(
+    debugMenu->addChild(new newui::MenuItem("Open Crash Dump..."))->onClick.add(
         [&frame, &debug, attachSymbols](newui::MenuItem&) {
             const std::wstring dump = showFileDialog(frame.frameHandle(), false);
             if (!dump.empty())
@@ -505,7 +505,7 @@ int main(int argc, char** argv)
                                               newui::VirtualKeyCode key = newui::vkUndefined,
                                               std::uint32_t mask = newui::kmUndefined,
                                               const char* keyText = "") {
-        auto* item = debugMenu->addChild(std::make_unique<newui::MenuItem>(label));
+        auto* item = debugMenu->addChild(new newui::MenuItem(label));
         item->onClick.add([action](newui::MenuItem&) {
             action();
             return newui::SyncReturn::Handled;
@@ -554,7 +554,9 @@ int main(int argc, char** argv)
 
     auto* menuBar = new newui::MenuBar();
     menuBar->setName("testharnessMenuBar");
-    menuBar->setMenuItems(std::move(menuItems));
+    std::vector<newui::MenuItem*> topLevel;   // unowned: the menu bar adopts them
+    for (std::unique_ptr<newui::MenuItem>& item : menuItems) topLevel.push_back(item.release());
+    menuBar->setMenuItems(topLevel);
     menuBar->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(0.0f));
     root.addChild(menuBar);
     root.addChild(mainRow);

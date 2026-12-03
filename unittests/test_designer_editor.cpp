@@ -3669,11 +3669,11 @@ namespace
             bar = new newui::MenuBar();
             bar->setBounds(newui::Rect(10, 10, 400, 28));
             file = new newui::MenuItem("&File");
-            open = file->addChild(std::make_unique<newui::MenuItem>("Open"));
-            recent = file->addChild(std::make_unique<newui::MenuItem>("Recent"));
-            recent->addChild(std::make_unique<newui::MenuItem>("a.txt"));
+            open = file->addChild(new newui::MenuItem("Open"));
+            recent = file->addChild(new newui::MenuItem("Recent"));
+            recent->addChild(new newui::MenuItem("a.txt"));
             file->addChild(newui::MenuItem::Separator());
-            file->addChild(std::make_unique<newui::MenuItem>("Exit"));
+            file->addChild(new newui::MenuItem("Exit"));
             bar->addMenu(file);
             edit = new newui::MenuItem("Edit");
             bar->addMenu(edit);
@@ -4160,7 +4160,7 @@ TEST(MenuDesigner, TheEditorCanBeDestroyedWhileItsRootViewLivesOn)
     auto* bar = new newui::MenuBar();
     bar->setBounds(newui::Rect(10, 10, 400, 28));
     auto* file = new newui::MenuItem("File");
-    file->addChild(std::make_unique<newui::MenuItem>("Open"));
+    file->addChild(new newui::MenuItem("Open"));
     bar->addMenu(file);
     editor->workspace()->rootViewProxy()->addChild(bar);
     editor->viewDesignerController().selectExclusive(bar);

@@ -10,6 +10,7 @@
 #include <memory>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 
 namespace cpptools {
 
@@ -107,24 +108,79 @@ CXCursor resolveReferenced(CXCursor cursor) {
 struct OccurrenceContext {
     CXCursor target;   // canonical
     std::vector<Occurrence>* result;
+    CXFile mainFile;
+    std::string_view mainText;   // the main file's buffer
 };
+
+// Whether mainText has name at [start, start + name.size()) inside a #define directive.
+bool isInMacroDefinition(std::string_view mainText, std::size_t start, std::string_view name) {
+    if (start + name.size() > mainText.size() || mainText.substr(start, name.size()) != name) {
+        return false;
+    }
+    // Back to the directive's first line: a line break escaped by '\' continues it.
+    std::size_t lineStart = start;
+    while (lineStart > 0) {
+        const std::size_t newline = mainText.rfind('\n', lineStart - 1);
+        if (newline == std::string_view::npos) {
+            lineStart = 0;
+            break;
+        }
+        std::size_t before = newline;
+        if (before > 0 && mainText[before - 1] == '\r') {
+            --before;
+        }
+        if (before == 0 || mainText[before - 1] != '\\') {
+            lineStart = newline + 1;
+            break;
+        }
+        lineStart = before - 1;
+    }
+    auto skipBlanks = [&](std::size_t at) {
+        while (at < start && (mainText[at] == ' ' || mainText[at] == '\t')) {
+            ++at;
+        }
+        return at;
+    };
+    std::size_t at = skipBlanks(lineStart);
+    if (at >= start || mainText[at] != '#') {
+        return false;
+    }
+    at = skipBlanks(at + 1);
+    return mainText.substr(at, 6) == "define";
+}
 
 CXChildVisitResult visitForOccurrences(CXCursor cursor, CXCursor /*parent*/, CXClientData clientData) {
     auto* context = static_cast<OccurrenceContext*>(clientData);
+    // Only the main file's occurrences count, and nothing expanded in a header contains any (a
+    // header macro expanded here is expanded here, so its arguments are still visited).
+    CXFile expandedIn = nullptr;
+    clang_getExpansionLocation(clang_getCursorLocation(cursor), &expandedIn, nullptr, nullptr, nullptr);
+    if (expandedIn != nullptr && context->mainFile != nullptr && clang_File_isEqual(expandedIn, context->mainFile) == 0) {
+        return CXChildVisit_Continue;
+    }
     CXCursor referenced = resolveReferenced(cursor);
     if (!clang_Cursor_isNull(referenced) && clang_equalCursors(clang_getCanonicalCursor(referenced), context->target)) {
-        CXSourceLocation location = clang_getCursorLocation(cursor);
-        if (clang_Location_isFromMainFile(location) != 0) {
-            // Just the name, not (say) a VarDecl's whole "int x = 1" extent.
-            CXSourceRange nameRange = clang_Cursor_getSpellingNameRange(cursor, 0, 0);
-            CXFile file = nullptr;
-            unsigned start = 0;
-            unsigned end = 0;
-            clang_getSpellingLocation(clang_getRangeStart(nameRange), &file, nullptr, nullptr, &start);
-            clang_getSpellingLocation(clang_getRangeEnd(nameRange), &file, nullptr, nullptr, &end);
-            if (file != nullptr && end > start) {
-                context->result->push_back(Occurrence{ start, end - start });
-            }
+        // Just the name, not (say) a VarDecl's whole "int x = 1" extent.
+        CXSourceRange nameRange = clang_Cursor_getSpellingNameRange(cursor, 0, 0);
+        unsigned start = 0;
+        unsigned end = 0;
+        clang_getSpellingLocation(clang_getRangeStart(nameRange), nullptr, nullptr, nullptr, &start);
+        clang_getSpellingLocation(clang_getRangeEnd(nameRange), nullptr, nullptr, nullptr, &end);
+        // Written in this file. A macro argument's file location is its spelling. A token in a macro
+        // body is filed under the expansion, and libclang names this file with the body's own start
+        // offset (and the expansion's end) even when the body is in a header - so it counts only if
+        // this file has the name there, in a #define.
+        CXFile file = nullptr;
+        unsigned fileOffset = 0;
+        clang_getFileLocation(clang_getRangeStart(nameRange), &file, nullptr, nullptr, &fileOffset);
+        bool written = file != nullptr && clang_File_isEqual(file, context->mainFile) != 0 && end > start;
+        if (written && fileOffset != start) {
+            const std::string name = toStdString(clang_getCursorSpelling(cursor));
+            written = !name.empty() && isInMacroDefinition(context->mainText, start, name);
+            end = start + static_cast<unsigned>(name.size());
+        }
+        if (written) {
+            context->result->push_back(Occurrence{ start, end - start });
         }
     }
     // Always recurse: a match can be nested inside another (e.g. a call's callee reference).
@@ -722,7 +778,11 @@ std::vector<Occurrence> Session::findOccurrences(std::size_t offset) const {
         return result;
     }
 
-    OccurrenceContext context{ clang_getCanonicalCursor(referenced), &result };
+    CXFile mainFile = clang_getFile(unit_.get(), path_.c_str());
+    std::size_t mainSize = 0;
+    const char* mainText = mainFile != nullptr ? clang_getFileContents(unit_.get(), mainFile, &mainSize) : nullptr;
+    OccurrenceContext context{ clang_getCanonicalCursor(referenced), &result, mainFile,
+                               mainText != nullptr ? std::string_view(mainText, mainSize) : std::string_view() };
     CXCursor rootCursor = clang_getTranslationUnitCursor(unit_.get());
     clang_visitChildren(rootCursor, &visitForOccurrences, &context);
 

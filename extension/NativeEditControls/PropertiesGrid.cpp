@@ -41,10 +41,10 @@ namespace CodeToolsVsix
         treeView_ = new newui::TreeView();
         treeView_->setName("propertiesTreeView");
         treeView_->setVisible(true);
-        treeView_->setController(std::make_unique<PropertiesTreeController>());
+        treeView_->setController(new PropertiesTreeController());
         auto model = std::make_unique<PropertiesModel>();
         model_ = model.get();
-        treeView_->setModel(std::move(model));
+        treeView_->setModel(model.release());
         treeView_->onSelectionChanged.add(this, &PropertiesGrid::handleSelectionChanged);
         treeView_->onMouseDown.add(this, &PropertiesGrid::handleTreeMouseDown);
         treeView_->onMouseMove.add(this, &PropertiesGrid::handleTreeMouseMove);
@@ -431,7 +431,7 @@ namespace CodeToolsVsix
             }
             auto dropdownModel = std::make_unique<newui::StringListModel>();
             dropdownModel->items() = dropdownRows;
-            dropdown->setModel(std::move(dropdownModel));
+            dropdown->setModel(dropdownModel.release());
 
             for (std::size_t i = 0; i < dropdownRows.size(); ++i) {
                 if (dropdownRows[i] == initialText) {
@@ -784,7 +784,7 @@ namespace CodeToolsVsix
 
         auto* dropdown = new newui::DropDownList();
         dropdown->setVisible(true);
-        dropdown->setModel(std::move(parentRows));
+        dropdown->setModel(parentRows.release());
 
         newui::View* currentParent = view->parent();
         for (std::size_t i = 0; i < parentPickerCandidates_.size(); ++i) {

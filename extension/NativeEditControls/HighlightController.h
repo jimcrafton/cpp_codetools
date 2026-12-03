@@ -57,7 +57,7 @@ namespace CodeToolsVsix
     // (squiggles) and "match" / "matchCurrent" (Find).
     // `fadeStrength` (percent) is how far kInactiveFadedStyleName moves the text's colors toward the theme's background.
     constexpr int kDefaultFadeStrength = 70;
-    std::shared_ptr<const newui::TextStyleSheet> highlightStyleSheet(const lex::Theme& theme, int fadeStrength = kDefaultFadeStrength);
+    std::unique_ptr<newui::TextStyleSheet> highlightStyleSheet(const lex::Theme& theme, int fadeStrength = kDefaultFadeStrength);
 
     // A squiggle (kProblemStyleName, or kWarningStyleName) over [start, start + length) of a text
     // textSize long - at least one character, so a zero-length problem (say "unexpected end of
@@ -165,8 +165,16 @@ namespace CodeToolsVsix
 
         // A fourth, independent set: the symbol-occurrence highlight (every other real reference to
         // whatever's under the caret). Kept apart from setExtraRanges() so Find's matches and this
-        // can both be shown together - one doesn't overwrite the other. UI thread.
+        // can both be shown together - one doesn't overwrite the other. Drops any request below
+        // still running. UI thread.
         void setOccurrenceRanges(std::vector<newui::text::TextStyleRange> ranges);
+
+        // Computes occurrence ranges for a text; runs on a worker thread.
+        using OccurrenceQuery = std::function<std::vector<newui::text::TextStyleRange>(const std::wstring& text)>;
+        // Runs query on a worker and shows its ranges, unless the text changed or a newer request
+        // came meanwhile. One worker at a time; requests made while it runs collapse into the
+        // latest. With no run loop running (tests) it runs now. UI thread.
+        void requestOccurrenceRanges(OccurrenceQuery query);
 
         // The jump-target tint (kTargetStyleName). Kept until the text is next edited, or replaced by
         // the next call. UI thread.
@@ -198,9 +206,12 @@ namespace CodeToolsVsix
             bool alive = true;
             std::size_t generation = 0;   // bumped on every text change
             PassState passes[kPasses];
+            bool occurrenceRunning = false;
+            std::size_t occurrenceRequest = 0;   // bumped on every occurrence request or set
         };
 
         void handleTextChanged();
+        void startOccurrenceQuery(newui::RunLoop& loop);
         void schedule(int pass, newui::RunLoop& loop);
         void startPass(int pass, newui::RunLoop& loop);
         // `expanded` was built from the ranges with `expandedWith` (nullptr: not built).
@@ -213,6 +224,7 @@ namespace CodeToolsVsix
         newui::TextFoldingControl& control_;
         HighlightAnalyzer analyzer_;
         OverlayAnalyzer overlayAnalyzer_;
+        OccurrenceQuery pendingOccurrence_;   // the latest request not yet started
         std::function<void(HighlightResult&)> onApplied_;
         std::function<void(HighlightOverlay&)> onOverlayApplied_;
         std::chrono::milliseconds delays_[kPasses] = { std::chrono::milliseconds(50), std::chrono::milliseconds(600) };
@@ -222,6 +234,6 @@ namespace CodeToolsVsix
 
         bool fadeInactive_ = true;
         int fadeStrength_ = kDefaultFadeStrength;
-        std::shared_ptr<const newui::TextStyleSheet> currentSheet() const;
+        newui::TextStyleSheet* currentSheet() const;
     };
 }

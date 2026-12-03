@@ -522,12 +522,13 @@ TEST_F(PropertiesGridTest, EditingDesiredSizeReArrangesTheParentLayoutImmediatel
 {
     newui::SubView container;
     container.setName("container");
-    container.setLayout(std::make_unique<newui::FlexLayout>(newui::Orientation::Vertical));
+    container.setLayout(std::make_unique<newui::FlexLayout>(newui::Orientation::Horizontal));
     container.setBounds(newui::Rect(0.0f, 0.0f, 300.0f, 400.0f));
     container.addChild(&button_);
     button_.setDesiredSize(newui::Size(100.0f, 30.0f));
     container.updateLayout();
-    ASSERT_FLOAT_EQ(button_.bounds().height(), 30.0f);
+    // A button's height is its font's (Button::desiredSize()), so this edits the width.
+    ASSERT_FLOAT_EQ(button_.bounds().width(), 100.0f);
 
     newui::UndoStack undoStack;
     grid_->setUndoStack(&undoStack);
@@ -544,19 +545,19 @@ TEST_F(PropertiesGridTest, EditingDesiredSizeReArrangesTheParentLayoutImmediatel
     desiredIndex += 1;  // same offset the bounds tests above use for this model's leading row
 
     grid_->treeView()->controller().setExpanded(std::vector<std::size_t>{desiredIndex}, true);
-    selectAndClickValueColumn(std::vector<std::size_t>{desiredIndex, 1});  // "height"
+    selectAndClickValueColumn(std::vector<std::size_t>{desiredIndex, 0});  // "width"
     auto* textField = dynamic_cast<newui::TextField*>(grid_->treeView()->childViews()[0]);
     ASSERT_NE(textField, nullptr);
-    textField->setText(L"60");
+    textField->setText(L"160");
     textField->onLostFocus(*textField);  // same public commit path the neighbouring bounds test uses
 
-    EXPECT_FLOAT_EQ(button_.desiredSize().height, 60.0f);
-    EXPECT_FLOAT_EQ(button_.bounds().height(), 60.0f) << "the parent's layout must have re-run on commit";
+    EXPECT_FLOAT_EQ(button_.desiredSize().width, 160.0f);
+    EXPECT_FLOAT_EQ(button_.bounds().width(), 160.0f) << "the parent's layout must have re-run on commit";
 
     ASSERT_TRUE(undoStack.canUndo());
     undoStack.undo();
-    EXPECT_FLOAT_EQ(button_.desiredSize().height, 30.0f);
-    EXPECT_FLOAT_EQ(button_.bounds().height(), 30.0f) << "and again on undo";
+    EXPECT_FLOAT_EQ(button_.desiredSize().width, 100.0f);
+    EXPECT_FLOAT_EQ(button_.bounds().width(), 100.0f) << "and again on undo";
 
     container.removeChild(&button_);
 }
@@ -706,7 +707,7 @@ TEST_F(PropertiesGridTest, EditPropertyExpandsGroupsOnTheWayToANestedRow)
     auto* list = new newui::ListView();
     auto model = std::make_unique<newui::StringListModel>();
     model->items() = { "a", "b" };
-    list->setModel(std::move(model));
+    list->setModel(model.release());
     grid_->setSelection(list);
 
     EXPECT_TRUE(grid_->editProperty({ "model", "items" }));

@@ -1,5 +1,8 @@
 #include "TextEncoding.h"
 
+#include <algorithm>
+#include <numeric>
+
 namespace CodeToolsVsix
 {
     std::wstring utf8ToWide(const std::string& utf8)
@@ -78,5 +81,59 @@ namespace CodeToolsVsix
         }
         utf16Offset = units;
         return true;
+    }
+
+    namespace
+    {
+        // How many UTF-8 bytes wide[i] adds: a surrogate pair is 4 (all on its high half), a lone
+        // surrogate 3 (WideCharToMultiByte writes U+FFFD for it).
+        std::size_t utf8BytesAt(const std::wstring& wide, std::size_t i)
+        {
+            const wchar_t c = wide[i];
+            if (c < 0x80) return 1;
+            if (c < 0x800) return 2;
+            if (c >= 0xD800 && c <= 0xDBFF)
+            {
+                return i + 1 < wide.size() && wide[i + 1] >= 0xDC00 && wide[i + 1] <= 0xDFFF ? 4 : 3;
+            }
+            if (c >= 0xDC00 && c <= 0xDFFF)
+            {
+                return i > 0 && wide[i - 1] >= 0xD800 && wide[i - 1] <= 0xDBFF ? 0 : 3;
+            }
+            return 3;
+        }
+    }
+
+    std::size_t utf8LengthOf(const std::wstring& wide, std::size_t end)
+    {
+        end = end < wide.size() ? end : wide.size();
+        std::size_t bytes = 0;
+        for (std::size_t i = 0; i < end; ++i)
+        {
+            bytes += utf8BytesAt(wide, i);
+        }
+        return bytes;
+    }
+
+    std::vector<std::size_t> utf16OffsetsOf(const std::wstring& wide, const std::vector<std::size_t>& byteOffsets)
+    {
+        std::vector<std::size_t> order(byteOffsets.size());
+        std::iota(order.begin(), order.end(), std::size_t(0));
+        std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return byteOffsets[a] < byteOffsets[b]; });
+
+        std::vector<std::size_t> result(byteOffsets.size(), wide.size());
+        std::size_t bytes = 0;   // UTF-8 bytes before unit i
+        std::size_t next = 0;
+        for (std::size_t i = 0; i < wide.size() && next < order.size(); ++i)
+        {
+            const std::size_t width = utf8BytesAt(wide, i);
+            // A pair's low half (0 bytes) isn't a character boundary.
+            while (width != 0 && next < order.size() && byteOffsets[order[next]] <= bytes)
+            {
+                result[order[next++]] = i;
+            }
+            bytes += width;
+        }
+        return result;
     }
 }

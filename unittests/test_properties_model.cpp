@@ -558,7 +558,7 @@ TEST_F(PropertiesModelTest, AListViewsStringListModelIsAGroupWithAnEditableItems
     newui::ListView list;
     auto model = std::make_unique<newui::StringListModel>();
     model->items() = { "a", "b" };
-    list.setModel(std::move(model));
+    list.setModel(model.release());
     PropertiesModel listModel;
     listModel.setSelection(&list);
 
@@ -595,7 +595,7 @@ TEST_F(PropertiesModelTest, ATreeViewsStringTreeModelIsAGroupWithAnEditableRowsR
     newui::TreeView tree;
     auto model = std::make_unique<newui::StringTreeModel>();
     model->rows() = { { 0, "a" }, { 1, "b" } };
-    tree.setModel(std::move(model));
+    tree.setModel(model.release());
     PropertiesModel treeModel;
     treeModel.setSelection(&tree);
 

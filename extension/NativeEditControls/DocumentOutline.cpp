@@ -295,10 +295,10 @@ namespace CodeToolsVsix
         treeView_->setVisible(true);
         auto controller = std::make_unique<DocumentOutlineController>();
         outlineController_ = controller.get();
-        treeView_->setController(std::move(controller));
+        treeView_->setController(controller.release());
         auto model = std::make_unique<DocumentOutlineModel>();
         model_ = model.get();
-        treeView_->setModel(std::move(model));
+        treeView_->setModel(model.release());
         treeView_->onSelectionChanged.add(this, &DocumentOutline::handleTreeSelectionChanged);
 
         // A second, independent set of listeners alongside TreeView's own private mouse

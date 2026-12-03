@@ -162,7 +162,7 @@ TEST(CppAnalyze, ColorsSquigglesAndFoldsInOnePass)
 TEST(HighlightController, ColorsAndFoldsAppearAndCollapsedFoldsSurviveAnEdit)
 {
     newui::TextFoldingControl control;
-    control.setModel(std::make_unique<newui::text::HistoryTextModel>());
+    control.setModel(new newui::text::HistoryTextModel());
     HighlightController highlight(control, &analyzeCpp);
     int passes = 0;
     highlight.setOnApplied([&passes](HighlightResult&) { ++passes; });
@@ -190,7 +190,7 @@ TEST(HighlightController, ColorsAndFoldsAppearAndCollapsedFoldsSurviveAnEdit)
 TEST(HighlightController, ATextThatCantBeAnalyzedKeepsTheFoldsItHas)
 {
     newui::TextFoldingControl control;
-    control.setModel(std::make_unique<newui::text::HistoryTextModel>());
+    control.setModel(new newui::text::HistoryTextModel());
     bool valid = true;
     HighlightController highlight(control, [&valid](const std::wstring& text) {
         HighlightResult result = analyzeCpp(text);
@@ -616,6 +616,32 @@ TEST(CppDiagnostics, ByteOffsetsMapToUtf16Offsets)
     EXPECT_EQ(utf8ToWideOffsets(utf8, wide, { 7, 2, 7, 0 }), (std::vector<std::size_t>{ 4, 1, 4, 0 }));
 }
 
+TEST(TextEncoding, Utf8LengthsAndOffsetsAgreeWithAConversion)
+{
+    using CodeToolsVsix::utf16OffsetsOf;
+    using CodeToolsVsix::utf8LengthOf;
+    // ASCII, 2 bytes, 3 bytes, a surrogate pair, a lone high and a lone low surrogate (3 bytes each, U+FFFD).
+    std::wstring wide = L"a\u00e9\u20ac\U0001F600b";
+    wide += static_cast<wchar_t>(0xD800);
+    wide += L"c";
+    wide += static_cast<wchar_t>(0xDC00);
+    const std::string utf8 = CodeToolsVsix::wideToUtf8(wide);
+    EXPECT_EQ(utf8LengthOf(wide, wide.size()), utf8.size());
+    EXPECT_EQ(utf8LengthOf(wide, 999), utf8.size());
+    for (std::size_t i = 0; i <= wide.size(); ++i) {
+        if (i == 4) {
+            continue;   // between the pair's halves: not a character boundary
+        }
+        EXPECT_EQ(utf8LengthOf(wide, i), CodeToolsVsix::wideToUtf8(wide.substr(0, i)).size()) << "at " << i;
+    }
+
+    // a=0 e-acute=1 euro=3 pair=6 b=10 lone-high=11 c=14 lone-low=15 end=18
+    EXPECT_EQ(utf16OffsetsOf(wide, { 0, 1, 3, 6, 10, 11, 14, 15, 18, 99 }),
+        (std::vector<std::size_t>{ 0, 1, 2, 3, 5, 6, 7, 8, 9, 9 }));
+    EXPECT_EQ(utf16OffsetsOf(wide, { 10, 1, 10, 0 }), (std::vector<std::size_t>{ 5, 1, 5, 0 }));
+    EXPECT_TRUE(utf16OffsetsOf(wide, {}).empty());
+}
+
 TEST(CppDiagnostics, ASquigglePointsAtTheTokenOrTheTokenBeforeAGap)
 {
     using CodeToolsVsix::diagnosticRanges;
@@ -878,7 +904,7 @@ TEST(HighlightController, ASlowOverlayIsKeptAndMovedAlongWhileTheFastPassRunsAga
     std::atomic<int> colorPasses{ 0 };
     onLoop(loop, [&]() {
         control = std::make_unique<newui::TextFoldingControl>();
-        control->setModel(std::make_unique<newui::text::HistoryTextModel>());
+        control->setModel(new newui::text::HistoryTextModel());
         highlight = std::make_unique<HighlightController>(*control, &analyzeCpp);
         highlight->setDelay(std::chrono::milliseconds(5));
         // The "slow" pass: squiggles wherever the text says BAD, after a pause and a slow analysis.
@@ -935,6 +961,83 @@ TEST(HighlightController, ASlowOverlayIsKeptAndMovedAlongWhileTheFastPassRunsAga
     std::this_thread::sleep_for(std::chrono::milliseconds(400));
     EXPECT_EQ(squiggleStart(), 4u + 8u);
     EXPECT_GE(overlayRuns.load(), 2);
+
+    onLoop(loop, [&]() { highlight.reset(); control.reset(); });
+    loop.quit();
+    loopThread.thread.join();
+}
+
+TEST(HighlightController, OccurrenceRequestsRunOffTheLoopAndOnlyTheLatestIsShown)
+{
+    newui::RunLoop::RunLoopThread loopThread = newui::RunLoop::runThreaded();
+    newui::RunLoop& loop = *loopThread.loop;
+    loop.waitForStart();
+
+    std::unique_ptr<newui::TextFoldingControl> control;
+    std::unique_ptr<HighlightController> highlight;
+    std::atomic<int> runs{ 0 };
+    std::atomic<bool> release{ false };
+    // A query that marks [start, start + 1) once release is set.
+    auto query = [&](std::size_t start) {
+        return [&, start](const std::wstring&) {
+            ++runs;
+            while (!release) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            return std::vector<newui::text::TextStyleRange>{ { start, 1, CodeToolsVsix::kOccurrenceStyleName } };
+        };
+    };
+    auto shownStart = [&]() {
+        std::size_t start = static_cast<std::size_t>(-1);
+        onLoop(loop, [&]() {
+            const auto& layer = control->styleLayer(HighlightController::kOccurrenceLayer);
+            if (!layer.empty()) {
+                start = layer[0].start;
+            }
+        });
+        return start;
+    };
+    auto settle = [&]() {
+        for (int i = 0; i < 50; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            onLoop(loop, []() {});
+        }
+    };
+
+    onLoop(loop, [&]() {
+        control = std::make_unique<newui::TextFoldingControl>();
+        control->setModel(new newui::text::HistoryTextModel());
+        highlight = std::make_unique<HighlightController>(*control, &CodeToolsVsix::analyzePlainText);
+        control->setText(L"abcdefgh\n");
+        // The first runs (blocked); the next two arrive meanwhile and collapse into the last.
+        highlight->requestOccurrenceRanges(query(1));
+        highlight->requestOccurrenceRanges(query(2));
+        highlight->requestOccurrenceRanges(query(3));
+    });
+    release = true;
+    settle();
+    EXPECT_EQ(shownStart(), 3u) << "the first request's result is stale, the second never ran";
+    EXPECT_EQ(runs.load(), 2);
+
+    // An edit while a query runs drops its result.
+    release = false;
+    onLoop(loop, [&]() {
+        highlight->requestOccurrenceRanges(query(5));
+        control->model().insert(8, L"x");
+    });
+    release = true;
+    settle();
+    EXPECT_EQ(shownStart(), 3u) << "unchanged: the edit made the result stale";
+
+    // So does setting the ranges directly.
+    release = false;
+    onLoop(loop, [&]() {
+        highlight->requestOccurrenceRanges(query(6));
+        highlight->setOccurrenceRanges({});
+    });
+    release = true;
+    settle();
+    EXPECT_EQ(shownStart(), static_cast<std::size_t>(-1));
 
     onLoop(loop, [&]() { highlight.reset(); control.reset(); });
     loop.quit();
@@ -1636,7 +1739,7 @@ TEST(CppEditor, DISABLED_TimingsOnALargeRealHeader)
         newui::text::ExpandedStyleLayer prepared;
         step("  worker: expandStyleLayer", [&] { prepared = newui::text::expandStyleLayer(*control.styleSheet(), colorRanges); });
         step("colors layer (prepared)", [&] {
-            control.setStyleLayer(HC::kColorsLayer, std::move(colorRanges), std::move(prepared), control.styleSheet().get());
+            control.setStyleLayer(HC::kColorsLayer, std::move(colorRanges), std::move(prepared), control.styleSheet());
         });
         const std::vector<newui::text::TextStyleRange> overlayRanges = control.styleLayer(HC::kOverlayLayer);
         step("overlay layer (unprepared)", [&] { control.setStyleLayer(HC::kOverlayLayer, overlayRanges); });

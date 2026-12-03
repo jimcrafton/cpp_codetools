@@ -600,7 +600,7 @@ namespace CodeToolsVsix
             if (!info.available) {
                 text += "   (coming)";
             }
-            newui::MenuItem* item = menu.addChild(std::make_unique<newui::MenuItem>(text));
+            newui::MenuItem* item = menu.addChild(new newui::MenuItem(text));
             item->state().setEnabled(info.available);
             item->setChecked(info.id == surface_);
             const DesignerSurface id = info.id;

@@ -164,7 +164,7 @@ namespace CodeToolsVsix
     newui::Color EditorStatusBar::markColor(bool isError) const
     {
         // The squiggle's own color in the active theme; a plain red / green until a sheet is applied.
-        const std::shared_ptr<const newui::TextStyleSheet>& sheet = text_.styleSheet();
+        const newui::TextStyleSheet* sheet = text_.styleSheet();
         const newui::TextStyle* style = sheet != nullptr ? sheet->style(isError ? kProblemStyleName : kWarningStyleName) : nullptr;
         if (style != nullptr && !style->decorationColor().isNull()) {
             return style->decorationColor();

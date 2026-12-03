@@ -168,8 +168,8 @@ namespace CodeToolsVsix
         treeView_ = new newui::TreeView();
         treeView_->setName("toolboxTreeView");
         treeView_->setVisible(true);
-        treeView_->setController(std::make_unique<ToolboxController>());
-        treeView_->setModel(std::make_unique<ToolboxModel>());   // owned by the view's controller
+        treeView_->setController(new ToolboxController());
+        treeView_->setModel(new ToolboxModel());   // owned by the view's controller
 
         // Every category always expanded on build - the mockup shows
         // them that way, and nothing here needs the collapsed state

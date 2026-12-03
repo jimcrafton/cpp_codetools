@@ -44,9 +44,9 @@ namespace CodeToolsVsix
             auto model = std::make_unique<newui::StringListModel>();
             model->items() = { "Item 1", "Item 2", "Item 3" };
             if (auto* list = dynamic_cast<newui::ListView*>(view)) {
-                list->setModel(std::move(model));
+                list->setModel(model.release());
             } else if (auto* dropDown = dynamic_cast<newui::DropDownList*>(view)) {
-                dropDown->setModel(std::move(model));
+                dropDown->setModel(model.release());
             }
         }
 
@@ -59,7 +59,7 @@ namespace CodeToolsVsix
                 model->rows() = {
                     newui::TreeRow{ 0, "Item 1" }, newui::TreeRow{ 0, "Item 2" }, newui::TreeRow{ 0, "Item 3" },
                 };
-                tree->setModel(std::move(model));
+                tree->setModel(model.release());
             }
         }
 

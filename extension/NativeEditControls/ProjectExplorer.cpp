@@ -431,10 +431,10 @@ namespace CodeToolsVsix
         tree_ = new newui::TreeView();
         tree_->setName("explorerTree");
         tree_->setVisible(true);
-        tree_->setController(std::make_unique<ExplorerController>());   // makes the rows and names their icons
+        tree_->setController(new ExplorerController());   // makes the rows and names their icons
         auto model = std::make_unique<ExplorerTreeModel>();
         model_ = model.get();
-        tree_->setModel(std::move(model));
+        tree_->setModel(model.release());
         scroll->addChild(tree_);
 
         modeConnection_ = modeControl_->onSelectionChanged.add(this, &ProjectExplorer::handleModeChanged);
@@ -1033,7 +1033,7 @@ namespace CodeToolsVsix
     void ProjectExplorer::showCardSpans(const ExplorerCard& card)
     {
         const bool dark = newui::UIColorManager::isDarkMode();
-        auto sheet = std::make_shared<newui::TextStyleSheet>();
+        auto* sheet = new newui::TextStyleSheet();   // unowned: cardText_ adopts it and frees the one it replaces
         std::wstring text;
         std::vector<newui::text::TextStyleRange> ranges;
         for (const ExplorerCard::Span& span : card.spans) {

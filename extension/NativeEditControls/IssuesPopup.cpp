@@ -257,7 +257,7 @@ namespace CodeToolsVsix
         }
         state->list = new newui::ListView();
         state->list->setVisible(true);
-        state->list->setModel(std::move(model));
+        state->list->setModel(model.release());
         state->list->setRowHeight(kRowHeight);
         auto* scroll = new newui::ScrollView();
         scroll->vBar()->useFluentStyle(true);

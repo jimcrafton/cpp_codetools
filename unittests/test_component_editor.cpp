@@ -605,7 +605,7 @@ TEST(ListModelEditorTest, ItemsAreNumberedRemovedFromTheEndAndBothAreUndoable)
     auto model = std::make_unique<newui::StringListModel>();
     model->items() = { "a", "b" };
     newui::StringListModel* raw = model.get();
-    f.list->setModel(std::move(model));
+    f.list->setModel(model.release());
 
     auto editor = listEditorFor(f.list, typeid(newui::ListView));
     editor->setUndoStack(&undo);
@@ -629,7 +629,7 @@ TEST(ListModelEditorTest, ItemsAreNumberedRemovedFromTheEndAndBothAreUndoable)
 TEST(ListModelEditorTest, AViewShowingSomeOtherKindOfModelGetsNoVerbs)
 {
     ListFixture f;
-    f.list->setModel(std::make_unique<OtherListModel>());
+    f.list->setModel(new OtherListModel());
 
     auto editor = listEditorFor(f.list, typeid(newui::ListView));
     EXPECT_EQ(editor->verbCount(), 0u);
@@ -726,7 +726,7 @@ TEST(TreeModelEditorTest, ItemsAreNumberedRemovedFromTheEndPreservingDepthAndBot
     auto model = std::make_unique<newui::StringTreeModel>();
     model->rows() = { { 0, "a" }, { 1, "b" } };   // "b" nests under "a"
     newui::StringTreeModel* raw = model.get();
-    f.tree->setModel(std::move(model));
+    f.tree->setModel(model.release());
 
     auto editor = listEditorFor(f.tree, typeid(newui::TreeView));
     editor->setUndoStack(&undo);
@@ -759,7 +759,7 @@ TEST(TreeModelEditorTest, ItemsAreNumberedRemovedFromTheEndPreservingDepthAndBot
 TEST(TreeModelEditorTest, AViewShowingSomeOtherKindOfModelGetsNoVerbs)
 {
     TreeFixture f;
-    f.tree->setModel(std::make_unique<OtherTreeModel>());
+    f.tree->setModel(new OtherTreeModel());
 
     auto editor = listEditorFor(f.tree, typeid(newui::TreeView));
     EXPECT_EQ(editor->verbCount(), 0u);

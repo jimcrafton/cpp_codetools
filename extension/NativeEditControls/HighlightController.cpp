@@ -37,9 +37,9 @@ namespace CodeToolsVsix
         }
     }
 
-    std::shared_ptr<const newui::TextStyleSheet> highlightStyleSheet(const lex::Theme& theme, int fadeStrength)
+    std::unique_ptr<newui::TextStyleSheet> highlightStyleSheet(const lex::Theme& theme, int fadeStrength)
     {
-        auto sheet = std::make_shared<newui::TextStyleSheet>();
+        auto sheet = std::make_unique<newui::TextStyleSheet>();
         for (std::size_t i = 0; i < lex::kStyleCount; ++i) {
             const lex::StyleId id = static_cast<lex::StyleId>(i);
             const char* name = highlightStyleName(id);
@@ -329,7 +329,7 @@ namespace CodeToolsVsix
         };
 
         // The worker expands its layer too, with the sheet as of now (the control expands again if it changes).
-        const std::shared_ptr<const newui::TextStyleSheet> sheet = currentSheet();
+        const newui::TextStyleSheet* sheet = currentSheet();   // never freed (see currentSheet())
         if (pass == kColorPass) {
             std::thread([this, finish, postIfAlive, analyzer = analyzer_, snapshot, sheet]() {
                 struct Done { HighlightResult result; newui::text::ExpandedStyleLayer expanded; };
@@ -337,7 +337,7 @@ namespace CodeToolsVsix
                 done->result = analyzer(snapshot.str());
                 done->expanded = newui::text::expandStyleLayer(*sheet, done->result.ranges);
                 postIfAlive([this, finish, done, sheet]() {
-                    finish([&]() { applyColors(std::move(done->result), std::move(done->expanded), sheet.get()); });
+                    finish([&]() { applyColors(std::move(done->result), std::move(done->expanded), sheet); });
                 });
             }).detach();
         } else {
@@ -349,7 +349,7 @@ namespace CodeToolsVsix
                 done->expanded = newui::text::expandStyleLayer(*sheet, done->ranges);
                 postIfAlive([this, finish, done, sheet, fade]() {
                     finish([&]() {
-                        applyOverlay(std::move(done->overlay), std::move(done->ranges), std::move(done->expanded), sheet.get(), fade);
+                        applyOverlay(std::move(done->overlay), std::move(done->ranges), std::move(done->expanded), sheet, fade);
                     });
                 });
             }).detach();
@@ -359,7 +359,7 @@ namespace CodeToolsVsix
     void HighlightController::applyColors(HighlightResult&& result, newui::text::ExpandedStyleLayer&& expanded,
         const newui::TextStyleSheet* expandedWith)
     {
-        const std::shared_ptr<const newui::TextStyleSheet> sheet = currentSheet();
+        newui::TextStyleSheet* sheet = currentSheet();
 
         if (control_.styleSheet() != sheet) {
             control_.setStyleSheet(sheet);
@@ -415,14 +415,18 @@ namespace CodeToolsVsix
     }
 
     // lex's light and dark themes as style sheets, one of each per fade strength in use; which follows the system.
-    std::shared_ptr<const newui::TextStyleSheet> HighlightController::currentSheet() const
+    // Shared by every editor, so owned by a holder that is never freed: a control only uses a sheet owned
+    // elsewhere (it would adopt an unowned one and free it when it moved on to another).
+    newui::TextStyleSheet* HighlightController::currentSheet() const
     {
-        static std::map<std::pair<bool, int>, std::shared_ptr<const newui::TextStyleSheet>> sheets;   // UI thread only
+        static newui::Component* const holder = new newui::Component();
+        static std::map<std::pair<bool, int>, newui::TextStyleSheet*> sheets;   // UI thread only
         const bool dark = newui::UIColorManager::isDarkMode();
         auto found = sheets.find({ dark, fadeStrength_ });
         if (found == sheets.end()) {
-            found = sheets.emplace(std::make_pair(dark, fadeStrength_),
-                                   highlightStyleSheet(dark ? lex::Theme::dark() : lex::Theme::light(), fadeStrength_)).first;
+            newui::TextStyleSheet* sheet = highlightStyleSheet(dark ? lex::Theme::dark() : lex::Theme::light(), fadeStrength_).release();
+            holder->addComponent(sheet);
+            found = sheets.emplace(std::make_pair(dark, fadeStrength_), sheet).first;
         }
         return found->second;
     }
@@ -456,7 +460,52 @@ namespace CodeToolsVsix
 
     void HighlightController::setOccurrenceRanges(std::vector<newui::text::TextStyleRange> ranges)
     {
+        ++state_->occurrenceRequest;
+        pendingOccurrence_ = nullptr;
         control_.setStyleLayer(kOccurrenceLayer, std::move(ranges));
+    }
+
+    void HighlightController::requestOccurrenceRanges(OccurrenceQuery query)
+    {
+        newui::RunLoop& loop = newui::RunLoop::current();
+        if (!loop) {
+            setOccurrenceRanges(query(control_.text()));
+            return;
+        }
+        ++state_->occurrenceRequest;
+        pendingOccurrence_ = std::move(query);
+        if (!state_->occurrenceRunning) {
+            startOccurrenceQuery(loop);
+        }
+    }
+
+    void HighlightController::startOccurrenceQuery(newui::RunLoop& loop)
+    {
+        if (!pendingOccurrence_) {
+            return;
+        }
+        state_->occurrenceRunning = true;
+        const std::size_t request = state_->occurrenceRequest;
+        const std::size_t generation = state_->generation;
+        std::thread([this, state = state_, loop = &loop, query = std::move(pendingOccurrence_),
+                     snapshot = control_.model().snapshot(), request, generation]() {
+            auto ranges = std::make_shared<std::vector<newui::text::TextStyleRange>>(query(snapshot.str()));
+            std::lock_guard<std::mutex> lock(state->mutex);   // see postIfAlive() in startPass()
+            if (!state->alive) {
+                return;
+            }
+            loop->post([this, state, loop, ranges, request, generation]() {
+                state->occurrenceRunning = false;
+                if (!state->alive) {
+                    return;
+                }
+                if (request == state->occurrenceRequest && generation == state->generation) {
+                    control_.setStyleLayer(kOccurrenceLayer, std::move(*ranges));
+                }
+                startOccurrenceQuery(*loop);
+            });
+        }).detach();
+        pendingOccurrence_ = nullptr;
     }
 
     void HighlightController::setTargetRanges(std::vector<newui::text::TextStyleRange> ranges)

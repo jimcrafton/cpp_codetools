@@ -330,7 +330,7 @@ namespace CodeToolsVsix
             table->setVisible(true);
             table->controller().setRowHeaderWidth(0.0f);
             table->controller().setColumnWidth(0, 200.0f);
-            table->setModel(std::move(model));
+            table->setModel(model.release());
             return table;
         };
 
@@ -365,10 +365,10 @@ namespace CodeToolsVsix
             auto* tree = new newui::TreeView();
             tree->setName(name);
             tree->setVisible(true);
-            tree->setController(std::make_unique<VariableTreeController>());
+            tree->setController(new VariableTreeController());
             auto model = std::make_unique<VariableTreeModel>(debug_, watch);
             modelOut = model.get();
-            tree->setModel(std::move(model));
+            tree->setModel(model.release());
             tree->controller().onDataChanged.add([this, tree, watch, &modelOut](newui::TreeController&)
             {
                 syncExpansion(*tree, watch, *modelOut);

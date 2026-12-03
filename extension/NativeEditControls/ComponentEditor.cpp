@@ -343,9 +343,9 @@ namespace CodeToolsVsix
         void setModelOf(newui::View* view, std::unique_ptr<newui::ListModel> model)
         {
             if (auto* list = dynamic_cast<newui::ListView*>(view)) {
-                list->setModel(std::move(model));
+                list->setModel(model.release());
             } else if (auto* dropDown = dynamic_cast<newui::DropDownList*>(view)) {
-                dropDown->setModel(std::move(model));
+                dropDown->setModel(model.release());
             }
         }
     }
@@ -461,7 +461,7 @@ namespace CodeToolsVsix
         void setTreeModelOf(newui::View* view, std::unique_ptr<newui::TreeModel> model)
         {
             if (auto* tree = dynamic_cast<newui::TreeView*>(view)) {
-                tree->setModel(std::move(model));
+                tree->setModel(model.release());
             }
         }
     }

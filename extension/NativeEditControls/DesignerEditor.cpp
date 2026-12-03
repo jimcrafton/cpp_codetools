@@ -388,7 +388,7 @@ namespace CodeToolsVsix
         auto viewDesignerModel = std::make_unique<ViewDesignerModel>();
         viewDesignerModel_ = viewDesignerModel.get();
         viewDesignerModel_->setRoot(workspace_->rootViewProxy());
-        viewDesignerController_.setModel(std::move(viewDesignerModel));   // the controller owns it
+        viewDesignerController_.setModel(viewDesignerModel.release());   // the controller owns it
         workspace_->documentOutlinePane()->setViewDesignerModel(viewDesignerModel_);
         workspace_->documentOutlinePane()->onSelectionActivated.add(this, &DesignerEditor::handleOutlineSelectionActivated);
         workspace_->documentOutlinePane()->onDropRequested.add(this, &DesignerEditor::handleOutlineDropRequested);
@@ -646,7 +646,7 @@ namespace CodeToolsVsix
         // it returns), so editor, this local menu and the captured `this` are all still alive.
         auto add = [](newui::MenuItem& parent, const std::string& text, std::function<void()> action,
                        bool enabled = true, const std::string& shortcut = std::string()) {
-            newui::MenuItem* item = parent.addChild(std::make_unique<newui::MenuItem>(text));
+            newui::MenuItem* item = parent.addChild(new newui::MenuItem(text));
             item->state().setEnabled(enabled);
             item->setShortcutText(shortcut);
             item->onClick.add([action](newui::MenuItem&) {

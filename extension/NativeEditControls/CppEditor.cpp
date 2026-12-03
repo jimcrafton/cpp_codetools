@@ -124,7 +124,7 @@ namespace CodeToolsVsix
             try
             {
                 const std::string utf8 = wideToUtf8(text);
-                const std::size_t byteOffset = wideToUtf8(text.substr(0, offset)).size();
+                const std::size_t byteOffset = utf8LengthOf(text, offset);
                 const cpptools::CompileFlags flags = document->flags();
                 document->session().update(document->path(), utf8, flags.args);
                 const std::vector<cpptools::Occurrence> occurrences = document->session().findOccurrences(byteOffset);
@@ -140,7 +140,7 @@ namespace CodeToolsVsix
                     byteOffsets.push_back(occurrence.offset);
                     byteOffsets.push_back(occurrence.offset + occurrence.length);
                 }
-                const std::vector<std::size_t> wideOffsets = utf8ToWideOffsets(utf8, text, byteOffsets);
+                const std::vector<std::size_t> wideOffsets = utf16OffsetsOf(text, byteOffsets);
                 result.reserve(occurrences.size());
                 for (std::size_t i = 0; i < occurrences.size(); ++i)
                 {
@@ -161,22 +161,19 @@ namespace CodeToolsVsix
 
         // Every other real reference to the symbol at offset (a UTF-16 index), semantic via
         // cpptools::Session::findOccurrences - only real references, never a lookalike-named
-        // symbol. Deliberately does NOT reparse (unlike renameOccurrencesAt above): this runs on
-        // every caret move, and a full reparse per call (tens of ms, see CCE-17's own measurements)
-        // would be far too slow for that. Instead it reads whatever the session's own translation
-        // unit currently is - kept reasonably fresh by the existing diagnostics overlay pass
-        // (analyzeCppDiagnostics, ~600ms behind typing) - so a highlight can briefly lag a very
-        // recent edit, the same staleness the squiggle overlay already accepts. Empty when offset
-        // isn't on a renamable symbol, or nothing has been parsed yet.
+        // symbol. Deliberately does NOT reparse (unlike renameOccurrencesAt above): it reads the
+        // session's current translation unit, kept fresh by the diagnostics overlay pass, so a
+        // highlight can briefly lag a very recent edit. Runs on a worker per caret move (see
+        // HighlightController::requestOccurrenceRanges). Empty when offset isn't on a renamable
+        // symbol, or nothing has been parsed yet.
         std::vector<newui::text::TextStyleRange> symbolOccurrencesAt(const std::wstring& text, std::size_t offset,
             const std::shared_ptr<CppDocument>& document)
         {
             std::vector<newui::text::TextStyleRange> result;
             try
             {
-                const std::string utf8 = wideToUtf8(text);
-                const std::size_t byteOffset = wideToUtf8(text.substr(0, offset)).size();
-                const std::vector<cpptools::Occurrence> occurrences = document->session().findOccurrences(byteOffset);
+                const std::vector<cpptools::Occurrence> occurrences =
+                    document->session().findOccurrences(utf8LengthOf(text, offset));
                 if (occurrences.empty())
                 {
                     return result;
@@ -189,7 +186,7 @@ namespace CodeToolsVsix
                     byteOffsets.push_back(occurrence.offset);
                     byteOffsets.push_back(occurrence.offset + occurrence.length);
                 }
-                const std::vector<std::size_t> wideOffsets = utf8ToWideOffsets(utf8, text, byteOffsets);
+                const std::vector<std::size_t> wideOffsets = utf16OffsetsOf(text, byteOffsets);
                 result.reserve(occurrences.size());
                 for (std::size_t i = 0; i < occurrences.size(); ++i)
                 {
@@ -293,7 +290,7 @@ namespace CodeToolsVsix
         auto* textControl = new newui::TextFoldingControl();
         textControl->setName("cppEditorText");
         textControl->setVisible(true);
-        textControl->setModel(std::make_unique<newui::text::HistoryTextModel>());
+        textControl->setModel(new newui::text::HistoryTextModel());
         textControl->setHighlightsCurrentLine(true);
         textControl->setWordWrap(Settings::instance().getBool(Settings::kWordWrap));   // off: one row per line, scrolling sideways
         scrollView->addChild(textControl);
@@ -597,7 +594,9 @@ namespace CodeToolsVsix
             }
             offset = position.offset();
         }
-        highlight_->setOccurrenceRanges(symbolOccurrencesAt(textControl_->text(), offset, document_));
+        highlight_->requestOccurrenceRanges([offset, document = document_](const std::wstring& text) {
+            return symbolOccurrencesAt(text, offset, document);
+        });
         return newui::SyncReturn::Ignored;
     }
 

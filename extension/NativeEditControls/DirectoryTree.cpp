@@ -152,7 +152,7 @@ namespace CodeToolsVsix
         treeView_ = new newui::TreeView();
         treeView_->setName("directoryTreeView");
         treeView_->setVisible(true);
-        treeView_->setController(std::make_unique<newui::TreeController>());
+        treeView_->setController(new newui::TreeController());
         // Plain TreeController's own default createItem() instantiates defaultItemClassName()
         // via reflection (ItemController::instantiateItem()) - left unset, that's "" and throws
         // std::runtime_error on the very first paint (an uncaught exception unwinding through a
@@ -164,7 +164,7 @@ namespace CodeToolsVsix
         treeView_->controller().setDefaultItemClassName("TreeItem");
         auto model = std::make_unique<DirectoryTreeModel>();
         model_ = model.get();
-        treeView_->setModel(std::move(model));
+        treeView_->setModel(model.release());
         treeView_->onMouseDblClick.add(this, &DirectoryTree::handleTreeDblClick);
 
         // ScrollView::addChild() redirects into its own viewport - not a second, separate

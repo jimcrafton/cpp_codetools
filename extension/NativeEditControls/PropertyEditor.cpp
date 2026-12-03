@@ -652,7 +652,7 @@ namespace CodeToolsVsix
 
     void ColorPropertyEditor::customizeDropdown(newui::DropDownList& dropdown) const
     {
-        dropdown.setController(std::make_shared<ColorListController>());
+        dropdown.setController(new ColorListController());
     }
 
     void ColorPropertyEditor::edit(newui::View* owner)

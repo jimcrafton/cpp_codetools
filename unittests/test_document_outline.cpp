@@ -239,7 +239,7 @@ TEST(DocumentOutlineController, IconForARealChildMatchesTheRegistrysOwnIconResou
     model.setSource(&source);
 
     DocumentOutlineController controller;
-    controller.setModel(std::move(modelOwner));
+    controller.setModel(modelOwner.release());
 
     auto icon = controller.iconFor(std::vector<std::size_t>{0, 0});
     ASSERT_TRUE(icon.has_value());
@@ -256,7 +256,7 @@ TEST(DocumentOutlineController, IconForAnOutOfRangePathIsNullopt)
     model.setSource(&source);
 
     DocumentOutlineController controller;
-    controller.setModel(std::move(modelOwner));
+    controller.setModel(modelOwner.release());
 
     EXPECT_FALSE(controller.iconFor(std::vector<std::size_t>{99}).has_value());
 }
@@ -280,7 +280,7 @@ TEST(DocumentOutlineItem, PaintARealIconBearingRowDoesNotCrash)
     model.setSource(&source);
 
     DocumentOutlineController controller;
-    controller.setModel(std::move(modelOwner));
+    controller.setModel(modelOwner.release());
     auto* item = static_cast<DocumentOutlineItem*>(controller.createItem({0, 0}));
     ASSERT_NE(item, nullptr);
 

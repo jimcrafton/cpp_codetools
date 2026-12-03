@@ -41,7 +41,7 @@ namespace
             root.addChild(host);
             host->setVisible(true);
             host->setBounds(newui::Rect(0, 0, 900, 600));
-            text->setModel(std::make_unique<newui::text::HistoryTextModel>());
+            text->setModel(new newui::text::HistoryTextModel());
             text->setVisible(true);
             text->setBounds(newui::Rect(0, 0, 900, 600));
             host->addChild(text);
