@@ -1392,7 +1392,8 @@ TEST(CppEditorFind, MovingTheCaretOffARenamableSymbolClearsTheOccurrenceHighligh
 
     editor.textControl()->caret().setPosition(newui::text::TextPosition(text.find(L"count")));
     const auto hasOccurrence = [&]() {
-        return std::any_of(editor.textControl()->styledRanges().begin(), editor.textControl()->styledRanges().end(),
+        const std::vector<newui::text::TextStyleRange> ranges = editor.textControl()->styledRanges();
+        return std::any_of(ranges.begin(), ranges.end(),
             [](const newui::text::TextStyleRange& r) { return r.style == CodeToolsVsix::kOccurrenceStyleName; });
     };
     ASSERT_TRUE(hasOccurrence());
@@ -1628,16 +1629,17 @@ TEST(CppEditor, DISABLED_TimingsOnALargeRealHeader)
         std::size_t found = 0;
         step("findOccurrences", [&] { found = document->session().findOccurrences(byteOffset).size(); });
         std::printf("  (%zu occurrences)\n", found);
-        std::vector<newui::text::TextStyleRange> ranges = control.styledRanges();
-        step("setStyledRanges (same)", [&] { control.setStyledRanges(ranges); });
-        newui::text::ExpandedTextStyles expanded;
-        step("  expandTextStyles", [&] { expanded = newui::text::expandTextStyles(*control.styleSheet(), ranges, control.controller().textColor()); });
-        std::printf("    (%zu color, %zu font, %zu decorations, %zu annotations)\n", expanded.colorRuns.size(),
-            expanded.fontRuns.size(), expanded.decorations.size(), expanded.annotations.size());
-        step("  setColorRuns", [&] { control.setColorRuns(expanded.colorRuns); });
-        step("  setFontRuns", [&] { control.setFontRuns(expanded.fontRuns); });
-        step("  setDecorations", [&] { control.setDecorations(expanded.decorations); });
-        step("  setLineAnnotations", [&] { control.setLineAnnotations(expanded.annotations); });
+        using HC = CodeToolsVsix::HighlightController;
+        const std::vector<newui::text::TextStyleRange> occurrences = control.styleLayer(HC::kOccurrenceLayer);
+        step("occurrence layer (same)", [&] { control.setStyleLayer(HC::kOccurrenceLayer, occurrences); });
+        std::vector<newui::text::TextStyleRange> colorRanges = colors.ranges;
+        newui::text::ExpandedStyleLayer prepared;
+        step("  worker: expandStyleLayer", [&] { prepared = newui::text::expandStyleLayer(*control.styleSheet(), colorRanges); });
+        step("colors layer (prepared)", [&] {
+            control.setStyleLayer(HC::kColorsLayer, std::move(colorRanges), std::move(prepared), control.styleSheet().get());
+        });
+        const std::vector<newui::text::TextStyleRange> overlayRanges = control.styleLayer(HC::kOverlayLayer);
+        step("overlay layer (unprepared)", [&] { control.setStyleLayer(HC::kOverlayLayer, overlayRanges); });
         step("  ensureLayoutUpToDate", [&] { control.controller().ensureLayoutUpToDate(); });
     }
 

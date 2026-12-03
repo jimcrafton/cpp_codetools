@@ -29,11 +29,18 @@ namespace CodeToolsVsix
     std::vector<Problem> collectProblems(const std::vector<newui::text::TextStyleRange>& ranges,
                                          const std::wstring& text)
     {
+        return collectLayerProblems({ &ranges }, text);
+    }
+
+    std::vector<Problem> collectLayerProblems(const std::vector<const std::vector<newui::text::TextStyleRange>*>& layers,
+                                              const std::wstring& text)
+    {
         const std::vector<std::size_t> starts = lineStarts(text);
 
         // One problem per line; the map keeps them in line order.
         std::map<std::size_t, Problem> byLine;
-        for (const newui::text::TextStyleRange& range : ranges) {
+        for (const std::vector<newui::text::TextStyleRange>* layer : layers)
+        for (const newui::text::TextStyleRange& range : *layer) {
             const bool error = range.style == kProblemStyleName;
             if (!error && range.style != kWarningStyleName) {
                 continue;

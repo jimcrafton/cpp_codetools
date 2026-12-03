@@ -160,11 +160,11 @@ namespace CodeToolsVsix
                 return newui::SyncReturn::Ignored;
             }
             if (!matches_.empty()) {
-                const std::wstring& document = text_->text();
+                const newui::text::TextStorage& document = text_->model().storage();
                 std::size_t best = 0;
                 std::size_t bestDiff = std::numeric_limits<std::size_t>::max();
                 for (std::size_t i = 0; i < matches_.size(); ++i) {
-                    const std::size_t matchLine = lineOfOffset(document, matches_[i].start) - 1;
+                    const std::size_t matchLine = document.lineOfOffset(std::min(matches_[i].start, document.length()));
                     const std::size_t diff = matchLine > line ? matchLine - line : line - matchLine;
                     if (diff < bestDiff) {
                         bestDiff = diff;
@@ -1029,19 +1029,21 @@ namespace CodeToolsVsix
         minimap_->setBounds(newui::Rect(viewport.right() - scrollBarWidth - minimapWidth, viewport.top(),
             minimapWidth, viewport.height()));
 
-        const std::wstring& document = text_->text();
-        minimap_->setLineCount(lineCount(document));
+        // The model's line index: a large file isn't scanned on every caret move.
+        const newui::text::TextStorage& document = text_->model().storage();
+        auto lineOf = [&](std::size_t offset) { return document.lineOfOffset(std::min(offset, document.length())); };
+        minimap_->setLineCount(document.lineCount());
         std::vector<MinimapStrip::Mark> marks = problemMarks_;   // under Find's matches, which come after
         marks.reserve(marks.size() + matches_.size());
         for (std::size_t i = 0; i < matches_.size(); ++i) {
             MinimapStrip::Mark mark;
-            mark.line = lineOfOffset(document, matches_[i].start) - 1;   // 1-based -> 0-based
+            mark.line = lineOf(matches_[i].start);
             mark.color = minimapColorFor(matches_[i].kind);
             mark.current = (i == current_);
             marks.push_back(mark);
         }
         minimap_->setMarks(std::move(marks));
-        minimap_->setCaretLine(lineOfOffset(document, caretOffset()) - 1);
+        minimap_->setCaretLine(lineOf(caretOffset()));
     }
 
     bool FindReplaceController::cursorsOnAllMatches()

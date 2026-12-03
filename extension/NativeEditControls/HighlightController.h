@@ -112,9 +112,10 @@ namespace CodeToolsVsix
     // running (tests) it analyzes and applies right away instead.
     //
     // An optional second pass (setOverlayAnalyzer) does the same on its own, longer pause, for what
-    // costs more than lexing. Its ranges are kept apart from the first pass's, so neither pass
-    // overwrites the other: the overlay is moved along through edits made since it was computed
-    // (see shiftRangesThroughEdit()), and the first pass re-publishes it with each new set of colors.
+    // costs more than lexing. Each set of ranges is its own style layer of the control (kColorsLayer
+    // ...), so neither pass overwrites the other, the control moves each along with edits, and a
+    // small change (the occurrence highlight) doesn't re-expand the colors. The passes expand their
+    // layers on the worker too.
     //
     // Watches control.model() as it is when this is constructed - install the model you want
     // (HistoryTextModel) first. UI thread only. Safe to destroy at any time: a worker still running
@@ -171,6 +172,13 @@ namespace CodeToolsVsix
         // the next call. UI thread.
         void setTargetRanges(std::vector<newui::text::TextStyleRange> ranges);
 
+        // The control's style layers, drawn in this order.
+        static constexpr std::size_t kColorsLayer = 0;
+        static constexpr std::size_t kOverlayLayer = 1;
+        static constexpr std::size_t kExtraLayer = 2;
+        static constexpr std::size_t kOccurrenceLayer = 3;
+        static constexpr std::size_t kTargetLayer = 4;
+
     private:
         static constexpr int kColorPass = 0;
         static constexpr int kOverlayPass = 1;
@@ -195,10 +203,12 @@ namespace CodeToolsVsix
         void handleTextChanged();
         void schedule(int pass, newui::RunLoop& loop);
         void startPass(int pass, newui::RunLoop& loop);
-        void applyColors(HighlightResult&& result, const newui::text::PieceTree& text, std::size_t generation);
-        void applyOverlay(HighlightOverlay&& overlay, const newui::text::PieceTree& text, std::size_t generation);
-        // The first pass's ranges and the overlay's together.
-        void publishRanges();
+        // `expanded` was built from the ranges with `expandedWith` (nullptr: not built).
+        void applyColors(HighlightResult&& result, newui::text::ExpandedStyleLayer&& expanded,
+            const newui::TextStyleSheet* expandedWith);
+        // The same for the overlay; `ranges` already have the inactive look `faded` asked for.
+        void applyOverlay(HighlightOverlay&& overlay, std::vector<newui::text::TextStyleRange>&& ranges,
+            newui::text::ExpandedStyleLayer&& expanded, const newui::TextStyleSheet* expandedWith, bool faded);
 
         newui::TextFoldingControl& control_;
         HighlightAnalyzer analyzer_;
@@ -210,13 +220,6 @@ namespace CodeToolsVsix
         newui::RunLoop* loop_ = nullptr;
         newui::RunLoop::TimerHandle timers_[kPasses] = { newui::RunLoop::kInvalidTimerHandle, newui::RunLoop::kInvalidTimerHandle };
 
-        std::vector<newui::text::TextStyleRange> colors_;    // the first pass's, for the text as of colorsGeneration_
-        std::size_t colorsGeneration_ = static_cast<std::size_t>(-1);
-        std::vector<newui::text::TextStyleRange> overlay_;   // the second pass's, for overlayText_
-        std::vector<newui::text::TextStyleRange> extra_;     // Find's matches (setExtraRanges)
-        std::vector<newui::text::TextStyleRange> occurrences_;   // symbol-occurrence highlight (setOccurrenceRanges)
-        std::vector<newui::text::TextStyleRange> target_;    // the jump target (setTargetRanges)
-        newui::text::PieceTree overlayText_;
         bool fadeInactive_ = true;
         int fadeStrength_ = kDefaultFadeStrength;
         std::shared_ptr<const newui::TextStyleSheet> currentSheet() const;

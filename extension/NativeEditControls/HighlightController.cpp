@@ -233,23 +233,17 @@ namespace CodeToolsVsix
     void HighlightController::clearOverlayAnalyzer()
     {
         overlayAnalyzer_ = nullptr;
-        if (!overlay_.empty()) {
-            overlay_.clear();
-            publishRanges();
+        if (!control_.styleLayer(kOverlayLayer).empty()) {
+            control_.setStyleLayer(kOverlayLayer, {});
         }
     }
 
     void HighlightController::handleTextChanged()
     {
         ++state_->generation;
-        if (!target_.empty()) {
+        if (!control_.styleLayer(kTargetLayer).empty()) {
             // An edit moves the lines and the control would shift the tint badly: drop it now, not at the next pass.
-            target_.clear();
-            std::vector<newui::text::TextStyleRange> kept = control_.styledRanges();
-            kept.erase(std::remove_if(kept.begin(), kept.end(), [](const newui::text::TextStyleRange& range) {
-                return range.style == kTargetStyleName || range.style == kTargetSpanStyleName;
-            }), kept.end());
-            control_.setStyledRanges(std::move(kept));
+            control_.setStyleLayer(kTargetLayer, {});
         }
         newui::RunLoop& loop = newui::RunLoop::current();
         if (!loop) {
@@ -287,11 +281,12 @@ namespace CodeToolsVsix
 
     void HighlightController::refresh()
     {
-        const newui::text::PieceTree text = control_.model().snapshot();
-        const std::size_t generation = state_->generation;
-        applyColors(analyzer_(text.str()), text, generation);
+        const std::wstring text = control_.model().snapshot().str();
+        applyColors(analyzer_(text), {}, nullptr);
         if (overlayAnalyzer_) {
-            applyOverlay(overlayAnalyzer_(text.str()), text, generation);
+            HighlightOverlay overlay = overlayAnalyzer_(text);
+            std::vector<newui::text::TextStyleRange> ranges = withInactiveLook(overlay.ranges, fadeInactive_);
+            applyOverlay(std::move(overlay), std::move(ranges), {}, nullptr, fadeInactive_);
         }
     }
 
@@ -333,24 +328,36 @@ namespace CodeToolsVsix
             }
         };
 
+        // The worker expands its layer too, with the sheet as of now (the control expands again if it changes).
+        const std::shared_ptr<const newui::TextStyleSheet> sheet = currentSheet();
         if (pass == kColorPass) {
-            std::thread([this, finish, postIfAlive, analyzer = analyzer_, snapshot, generation]() {
-                auto result = std::make_shared<HighlightResult>(analyzer(snapshot.str()));
-                postIfAlive([this, finish, result, snapshot, generation]() {
-                    finish([&]() { applyColors(std::move(*result), snapshot, generation); });
+            std::thread([this, finish, postIfAlive, analyzer = analyzer_, snapshot, sheet]() {
+                struct Done { HighlightResult result; newui::text::ExpandedStyleLayer expanded; };
+                auto done = std::make_shared<Done>();
+                done->result = analyzer(snapshot.str());
+                done->expanded = newui::text::expandStyleLayer(*sheet, done->result.ranges);
+                postIfAlive([this, finish, done, sheet]() {
+                    finish([&]() { applyColors(std::move(done->result), std::move(done->expanded), sheet.get()); });
                 });
             }).detach();
         } else {
-            std::thread([this, finish, postIfAlive, analyzer = overlayAnalyzer_, snapshot, generation]() {
-                auto result = std::make_shared<HighlightOverlay>(analyzer(snapshot.str()));
-                postIfAlive([this, finish, result, snapshot, generation]() {
-                    finish([&]() { applyOverlay(std::move(*result), snapshot, generation); });
+            std::thread([this, finish, postIfAlive, analyzer = overlayAnalyzer_, snapshot, sheet, fade = fadeInactive_]() {
+                struct Done { HighlightOverlay overlay; std::vector<newui::text::TextStyleRange> ranges; newui::text::ExpandedStyleLayer expanded; };
+                auto done = std::make_shared<Done>();
+                done->overlay = analyzer(snapshot.str());
+                done->ranges = withInactiveLook(done->overlay.ranges, fade);
+                done->expanded = newui::text::expandStyleLayer(*sheet, done->ranges);
+                postIfAlive([this, finish, done, sheet, fade]() {
+                    finish([&]() {
+                        applyOverlay(std::move(done->overlay), std::move(done->ranges), std::move(done->expanded), sheet.get(), fade);
+                    });
                 });
             }).detach();
         }
     }
 
-    void HighlightController::applyColors(HighlightResult&& result, const newui::text::PieceTree& text, std::size_t generation)
+    void HighlightController::applyColors(HighlightResult&& result, newui::text::ExpandedStyleLayer&& expanded,
+        const newui::TextStyleSheet* expandedWith)
     {
         const std::shared_ptr<const newui::TextStyleSheet> sheet = currentSheet();
 
@@ -358,12 +365,8 @@ namespace CodeToolsVsix
             control_.setStyleSheet(sheet);
         }
 
-        // The overlay was computed for an older text: bring it up to this one, and show both.
-        overlay_ = shiftRangesThroughEdit(overlay_, overlayText_, text);
-        overlayText_ = text;
-        colors_ = std::move(result.ranges);
-        colorsGeneration_ = generation;
-        publishRanges();
+        // The overlay layer is for an older text, maybe, but the control has moved it along with the edits.
+        control_.setStyleLayer(kColorsLayer, std::move(result.ranges), std::move(expanded), expandedWith);
 
         if (result.foldsValid) {
             std::vector<newui::text::TextFold> folds = std::move(result.folds);
@@ -386,14 +389,14 @@ namespace CodeToolsVsix
         }
     }
 
-    void HighlightController::applyOverlay(HighlightOverlay&& overlay, const newui::text::PieceTree& text, std::size_t generation)
+    void HighlightController::applyOverlay(HighlightOverlay&& overlay, std::vector<newui::text::TextStyleRange>&& ranges,
+        newui::text::ExpandedStyleLayer&& expanded, const newui::TextStyleSheet* expandedWith, bool faded)
     {
-        overlay_ = std::move(overlay.ranges);
-        overlayText_ = text;
-        // Show it now if the colors on screen are for this very text; otherwise the next first pass
-        // (already on its way) publishes it.
-        if (colorsGeneration_ == generation) {
-            publishRanges();
+        // It is for the text as it is (an older result is dropped before this), so it can show now.
+        if (faded != fadeInactive_) {
+            control_.setStyleLayer(kOverlayLayer, withInactiveLook(overlay.ranges, fadeInactive_));
+        } else {
+            control_.setStyleLayer(kOverlayLayer, std::move(ranges), std::move(expanded), expandedWith);
         }
         if (onOverlayApplied_) {
             onOverlayApplied_(overlay);
@@ -441,35 +444,28 @@ namespace CodeToolsVsix
     {
         if (fade == fadeInactive_) return;
         fadeInactive_ = fade;
-        publishRanges();
-    }
-
-    void HighlightController::publishRanges()
-    {
-        std::vector<newui::text::TextStyleRange> ranges = colors_;
-        const std::vector<newui::text::TextStyleRange> overlay = withInactiveLook(overlay_, fadeInactive_);
-        ranges.insert(ranges.end(), overlay.begin(), overlay.end());
-        ranges.insert(ranges.end(), extra_.begin(), extra_.end());
-        ranges.insert(ranges.end(), occurrences_.begin(), occurrences_.end());
-        ranges.insert(ranges.end(), target_.begin(), target_.end());
-        control_.setStyledRanges(std::move(ranges));
+        // The layer as the control has moved it, switched between the two looks.
+        std::vector<newui::text::TextStyleRange> ranges = control_.styleLayer(kOverlayLayer);
+        for (newui::text::TextStyleRange& range : ranges) {
+            if (range.style == kInactiveStyleName || range.style == kInactiveFadedStyleName) {
+                range.style = fade ? kInactiveFadedStyleName : kInactiveStyleName;
+            }
+        }
+        control_.setStyleLayer(kOverlayLayer, std::move(ranges));
     }
 
     void HighlightController::setOccurrenceRanges(std::vector<newui::text::TextStyleRange> ranges)
     {
-        occurrences_ = std::move(ranges);
-        publishRanges();
+        control_.setStyleLayer(kOccurrenceLayer, std::move(ranges));
     }
 
     void HighlightController::setTargetRanges(std::vector<newui::text::TextStyleRange> ranges)
     {
-        target_ = std::move(ranges);
-        publishRanges();
+        control_.setStyleLayer(kTargetLayer, std::move(ranges));
     }
 
     void HighlightController::setExtraRanges(std::vector<newui::text::TextStyleRange> ranges)
     {
-        extra_ = std::move(ranges);
-        publishRanges();
+        control_.setStyleLayer(kExtraLayer, std::move(ranges));
     }
 }

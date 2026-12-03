@@ -74,10 +74,10 @@ namespace CodeToolsVsix
         if (index >= annotations.size() || !goTo_) {
             return newui::SyncReturn::Ignored;
         }
-        const std::wstring text = text_.text();
-        const std::size_t offset = annotations[index].offset < text.size() ? annotations[index].offset : text.size();
-        const std::size_t line = lineOfOffset(text, offset);
-        goTo_(line, offset - offsetOfLine(text, line, 1) + 1);
+        const newui::text::TextStorage& text = text_.model().storage();
+        const std::size_t offset = annotations[index].offset < text.length() ? annotations[index].offset : text.length();
+        const std::size_t line = text.lineOfOffset(offset);
+        goTo_(line + 1, offset - text.lineStart(line) + 1);
         return newui::SyncReturn::Handled;
     }
 
@@ -111,11 +111,12 @@ namespace CodeToolsVsix
         return arrow;
     }
 
-    std::string EditorStatusBar::positionFor(const std::wstring& text, std::size_t offset)
+    std::string EditorStatusBar::positionFor(const newui::text::TextStorage& text, std::size_t offset)
     {
-        const std::size_t line = lineOfOffset(text, offset);
-        const std::size_t column = offset - offsetOfLine(text, line, 1) + 1;
-        return "  Ln " + std::to_string(line) + ", Col " + std::to_string(column);
+        offset = offset < text.length() ? offset : text.length();
+        const std::size_t line = text.lineOfOffset(offset);
+        const std::size_t column = offset - text.lineStart(line) + 1;
+        return "  Ln " + std::to_string(line + 1) + ", Col " + std::to_string(column);
     }
 
     std::size_t EditorStatusBar::caretOffset() const
@@ -124,23 +125,34 @@ namespace CodeToolsVsix
         return position.isValid() ? position.offset() : 0;
     }
 
+    std::size_t EditorStatusBar::caretLine() const
+    {
+        const newui::text::TextStorage& text = text_.model().storage();
+        const std::size_t offset = caretOffset();
+        return text.lineOfOffset(offset < text.length() ? offset : text.length());
+    }
+
     void EditorStatusBar::refresh()
     {
-        problems_ = collectProblems(text_.styledRanges(), text_.text());
+        std::vector<const std::vector<newui::text::TextStyleRange>*> layers;
+        for (std::size_t layer = 0; layer < text_.styleLayerCount(); ++layer) {
+            layers.push_back(&text_.styleLayer(layer));
+        }
+        problems_ = collectLayerProblems(layers, text_.text());
         updateNavigator();
         publishMarks();
     }
 
     void EditorStatusBar::caretMoved()
     {
-        position_->setText(positionFor(text_.text(), caretOffset()));
+        position_->setText(positionFor(text_.model().storage(), caretOffset()));
         updateNavigator();
         publishMarks();   // which tick is the current one
     }
 
     void EditorStatusBar::updateNavigator()
     {
-        const std::optional<std::size_t> current = problemOnLine(problems_, lineOfOffset(text_.text(), caretOffset()) - 1);
+        const std::optional<std::size_t> current = problemOnLine(problems_, caretLine());
         summary_->setText(problemSummary(problems_.size(), current));
         const bool any = !problems_.empty();
         previous_->setVisible(any);
@@ -166,7 +178,7 @@ namespace CodeToolsVsix
         if (!marksSink_) {
             return;
         }
-        const std::optional<std::size_t> current = problemOnLine(problems_, lineOfOffset(text_.text(), caretOffset()) - 1);
+        const std::optional<std::size_t> current = problemOnLine(problems_, caretLine());
         std::vector<MinimapStrip::Mark> marks;
         marks.reserve(problems_.size());
         for (std::size_t i = 0; i < problems_.size(); ++i) {
@@ -181,7 +193,7 @@ namespace CodeToolsVsix
 
     void EditorStatusBar::goToNextProblem()
     {
-        const std::optional<std::size_t> target = nextProblem(problems_, lineOfOffset(text_.text(), caretOffset()) - 1);
+        const std::optional<std::size_t> target = nextProblem(problems_, caretLine());
         if (target.has_value() && goTo_) {
             goTo_(problems_[*target].line + 1, problems_[*target].column + 1);
         }
@@ -189,7 +201,7 @@ namespace CodeToolsVsix
 
     void EditorStatusBar::goToPreviousProblem()
     {
-        const std::optional<std::size_t> target = previousProblem(problems_, lineOfOffset(text_.text(), caretOffset()) - 1);
+        const std::optional<std::size_t> target = previousProblem(problems_, caretLine());
         if (target.has_value() && goTo_) {
             goTo_(problems_[*target].line + 1, problems_[*target].column + 1);
         }

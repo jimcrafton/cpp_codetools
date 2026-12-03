@@ -58,7 +58,7 @@ namespace CodeToolsVsix
         bool navigatorVisible() const { return summary_->isVisible(); }
 
         // "Ln 6, Col 10" for a caret at offset in text (1-based, like the editors it sits beside).
-        static std::string positionFor(const std::wstring& text, std::size_t offset);
+        static std::string positionFor(const newui::text::TextStorage& text, std::size_t offset);
 
     private:
         // The inline message under the pointer is shown in full in place of the position; a click on
@@ -66,6 +66,8 @@ namespace CodeToolsVsix
         newui::SyncReturn annotationHovered(newui::TextController& sender, std::size_t index);
         newui::SyncReturn annotationClicked(newui::TextController& sender, std::size_t index);
         std::size_t caretOffset() const;
+        // The caret's line, 0-based (the model's line index: no scan of the text).
+        std::size_t caretLine() const;
         newui::Label* makeArrow(const std::string& glyph, bool forward);
         void updateNavigator();
         void publishMarks();

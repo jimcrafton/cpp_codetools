@@ -25,6 +25,9 @@ namespace CodeToolsVsix
     // line with both an error and a warning is an error. Ranges of any other style are ignored.
     std::vector<Problem> collectProblems(const std::vector<newui::text::TextStyleRange>& ranges,
                                          const std::wstring& text);
+    // The same over several lists, as if one after another (a control's style layers), without copying them.
+    std::vector<Problem> collectLayerProblems(const std::vector<const std::vector<newui::text::TextStyleRange>*>& layers,
+                                              const std::wstring& text);
 
     // The problem whose line is caretLine (0-based), if the caret is on one.
     std::optional<std::size_t> problemOnLine(const std::vector<Problem>& problems, std::size_t caretLine);
