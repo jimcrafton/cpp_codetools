@@ -1,0 +1,134 @@
+// Policy levels (docs/ide-mcp-security.md §3): the shared names and the IDE's tool table (ide/McpPolicy).
+#include "../ide/McpPolicy.h"
+
+#include <mcp/policy.h>
+
+#include <gtest/gtest.h>
+
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+
+using codetools::McpPolicy;
+using mcp::PolicyLevel;
+
+TEST(McpPolicy, NamesRoundTripAndAnythingElseIsRefused) {
+    for (PolicyLevel level : {PolicyLevel::ReadOnly, PolicyLevel::Standard, PolicyLevel::Full}) {
+        PolicyLevel parsed = PolicyLevel::Full;
+        ASSERT_TRUE(mcp::parsePolicy(mcp::policyName(level), parsed));
+        EXPECT_EQ(parsed, level);
+    }
+    PolicyLevel parsed = PolicyLevel::Standard;
+    EXPECT_TRUE(mcp::parsePolicy("ReadOnly", parsed));
+    EXPECT_EQ(parsed, PolicyLevel::ReadOnly);
+    EXPECT_FALSE(mcp::parsePolicy("", parsed));
+    EXPECT_FALSE(mcp::parsePolicy("admin", parsed));
+    EXPECT_EQ(parsed, PolicyLevel::ReadOnly) << "unchanged by a failed parse";
+}
+
+TEST(McpPolicy, ReadOnlyOnlyReads) {
+    for (const char* tool : {"ide_status", "list_documents", "read_document", "list_commands", "read_output", "build_presets",
+                             "build_status", "build_output", "list_problems", "cmake_target", "debug_stack", "debug_locals"}) {
+        EXPECT_EQ(McpPolicy::levelOf(tool), PolicyLevel::ReadOnly) << tool;
+    }
+    for (const char* tool : {"open_folder", "open_document", "edit_document", "save_document", "close_document", "run_command",
+                             "build_select", "build_configure", "build_run", "build_cancel", "cmake_add_source", "cmake_remove_source",
+                             "cmake_add_link", "cmake_remove_link"}) {
+        EXPECT_EQ(McpPolicy::levelOf(tool), PolicyLevel::Standard) << tool;
+        EXPECT_FALSE(McpPolicy::allows(tool, PolicyLevel::ReadOnly)) << tool;
+        EXPECT_TRUE(McpPolicy::allows(tool, PolicyLevel::Standard)) << tool;
+    }
+}
+
+// cppdebug calls launching and stepping read-only (no memory writes); in the IDE they need standard.
+TEST(McpPolicy, DebuggerRunControlNeedsStandard) {
+    for (const char* tool : {"debug_launch", "debug_attach", "debug_open_dump", "debug_continue", "debug_step_over", "debug_step_into",
+                             "debug_step_out", "debug_run_to", "debug_break", "debug_stop", "debug_set_breakpoint",
+                             "debug_set_data_breakpoint", "debug_remove_breakpoint"}) {
+        EXPECT_EQ(McpPolicy::levelOf(tool), PolicyLevel::Standard) << tool;
+    }
+}
+
+TEST(McpPolicy, AnUnknownToolNeedsFull) {
+    EXPECT_EQ(McpPolicy::levelOf("delete_everything"), PolicyLevel::Full);
+    EXPECT_FALSE(McpPolicy::allows("delete_everything", PolicyLevel::Standard));
+    const std::string why = McpPolicy::refusal("edit_document", PolicyLevel::ReadOnly);
+    EXPECT_NE(why.find("needs the standard"), std::string::npos) << why;
+    EXPECT_NE(why.find("now read-only"), std::string::npos) << why;
+    EXPECT_NE(why.find("settings.json5: { mcp: { policy:"), std::string::npos) << why;
+}
+
+TEST(McpPolicy, CommandsAndAskingTheUser) {
+    EXPECT_FALSE(McpPolicy::allowsCommand(true, PolicyLevel::ReadOnly));
+    EXPECT_TRUE(McpPolicy::allowsCommand(true, PolicyLevel::Standard));
+    EXPECT_FALSE(McpPolicy::allowsCommand(false, PolicyLevel::Standard));
+    EXPECT_TRUE(McpPolicy::allowsCommand(false, PolicyLevel::Full));
+    EXPECT_TRUE(McpPolicy::asksUser(PolicyLevel::Standard));
+    EXPECT_FALSE(McpPolicy::asksUser(PolicyLevel::Full));
+    for (const char* tool : {"open_folder", "edit_document", "save_document", "cmake_add_source", "cmake_remove_link"}) {
+        EXPECT_TRUE(McpPolicy::changesFiles(tool)) << tool;
+    }
+    for (const char* tool : {"read_document", "open_document", "close_document", "build_run", "cmake_target"}) {
+        EXPECT_FALSE(McpPolicy::changesFiles(tool)) << tool;
+    }
+}
+
+TEST(McpPolicy, UnderTheOpenFolderIsLexicalAndIgnoresCaseAndSeparators) {
+    EXPECT_TRUE(McpPolicy::isUnder("D:/work/proj/src/a.cpp", "D:\\work\\proj"));
+    EXPECT_TRUE(McpPolicy::isUnder("d:\\WORK\\Proj\\CMakeLists.txt", "D:/work/proj/"));
+    EXPECT_TRUE(McpPolicy::isUnder("D:/work/proj", "D:/work/proj"));
+    EXPECT_TRUE(McpPolicy::isUnder("D:/x/y.cpp", "D:/"));
+    EXPECT_FALSE(McpPolicy::isUnder("D:/work/project2/a.cpp", "D:/work/proj")) << "a sibling sharing the prefix";
+    EXPECT_FALSE(McpPolicy::isUnder("D:/work/proj/../other/a.cpp", "D:/work/proj"));
+    EXPECT_FALSE(McpPolicy::isUnder("C:/work/proj/a.cpp", "D:/work/proj"));
+    EXPECT_FALSE(McpPolicy::isUnder("proj/a.cpp", "D:/work/proj")) << "relative";
+    EXPECT_FALSE(McpPolicy::isUnder("D:/work/proj/a.cpp", "")) << "no folder open";
+}
+
+namespace {
+    // A temp folder with "open" (the open folder) and "elsewhere" beside it; removed afterwards.
+    struct LinkFolders {
+        std::filesystem::path root = std::filesystem::temp_directory_path() / ("mcp_links_" + std::to_string(::testing::UnitTest::GetInstance()->random_seed()));
+        std::filesystem::path open = root / "open";
+        std::filesystem::path elsewhere = root / "elsewhere";
+        LinkFolders() {
+            std::filesystem::remove_all(root);
+            std::filesystem::create_directories(open / "src");
+            std::filesystem::create_directories(elsewhere);
+            std::ofstream(elsewhere / "secret.txt") << "x";
+        }
+        ~LinkFolders() {
+            std::error_code ec;
+            std::filesystem::remove(open / "out", ec);   // the junction itself, not its target
+            std::filesystem::remove(open / "link.txt", ec);
+            std::filesystem::remove_all(root, ec);
+        }
+    };
+}
+
+TEST(McpPolicy, ALinkUnderTheOpenFolderThatPointsOutsideIsOutside) {
+    LinkFolders f;
+    const std::string folder = f.open.u8string();
+    EXPECT_TRUE(McpPolicy::resolvesUnder((f.open / "src" / "new.cpp").u8string(), folder)) << "a file not created yet";
+    EXPECT_FALSE(McpPolicy::resolvesUnder((f.elsewhere / "secret.txt").u8string(), folder));
+    EXPECT_FALSE(McpPolicy::resolvesUnder((f.open / ".." / "elsewhere" / "secret.txt").u8string(), folder));
+
+    // A junction (no special rights needed).
+    const std::string mklink = "mklink /J \"" + (f.open / "out").string() + "\" \"" + f.elsewhere.string() + "\" >nul";
+    ASSERT_EQ(std::system(mklink.c_str()), 0);
+    const std::string throughJunction = (f.open / "out" / "secret.txt").u8string();
+    EXPECT_TRUE(McpPolicy::isUnder(throughJunction, folder)) << "lexically it is inside";
+    EXPECT_FALSE(McpPolicy::resolvesUnder(throughJunction, folder));
+    EXPECT_FALSE(McpPolicy::resolvesUnder((f.open / "out" / "new.txt").u8string(), folder)) << "a new file through the junction";
+
+    // The open folder reached through a junction is still the open folder.
+    EXPECT_TRUE(McpPolicy::resolvesUnder((f.elsewhere / "secret.txt").u8string(), (f.open / "out").u8string()));
+
+    // A file symlink needs Developer Mode or elevation.
+    std::error_code ec;
+    std::filesystem::create_symlink(f.elsewhere / "secret.txt", f.open / "link.txt", ec);
+    if (ec) {
+        GTEST_SKIP() << "no rights to create a file symlink: " << ec.message();
+    }
+    EXPECT_FALSE(McpPolicy::resolvesUnder((f.open / "link.txt").u8string(), folder));
+}

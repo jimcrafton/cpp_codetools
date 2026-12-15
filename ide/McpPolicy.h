@@ -1,0 +1,31 @@
+#pragma once
+
+#include <mcp/policy.h>
+
+#include <string>
+
+namespace codetools
+{
+    // Which of the IDE's MCP tools each policy level allows (docs/ide-mcp-security.md §3). Std-only, so it is unit-tested.
+    struct McpPolicy
+    {
+        // The lowest level that may call `tool`. debug_* tools: launching, run control and breakpoints need standard here even
+        // where cppdebug's own table says read-only (it means "no memory writes"); cppdebug's levels apply on top. Unknown: full.
+        static mcp::PolicyLevel levelOf(const std::string& tool);
+        static bool allows(const std::string& tool, mcp::PolicyLevel current) { return levelOf(tool) <= current; }
+        // Why a call is refused, and where the user changes the level.
+        static std::string refusal(const std::string& tool, mcp::PolicyLevel current);
+
+        // run_command: standard runs only commands marked safe for MCP; full runs any.
+        static bool allowsCommand(bool safeForMcp, mcp::PolicyLevel current);
+
+        // Tools that open a folder or change a file (§2): below full, the user is asked first unless the folder is open or
+        // approved, or the file is under the open folder or approved.
+        static bool changesFiles(const std::string& tool);
+        static bool asksUser(mcp::PolicyLevel current) { return current < mcp::PolicyLevel::Full; }
+        // `path` is `folder` or inside it. Lexical: ".." is resolved, case and separators ignored, links are not followed.
+        static bool isUnder(const std::string& path, const std::string& folder);
+        // isUnder after following symlinks and junctions in both (the existing part of `path`). False if either can't be read.
+        static bool resolvesUnder(const std::string& path, const std::string& folder);
+    };
+}
