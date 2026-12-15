@@ -1,0 +1,144 @@
+// The GridLayout rows / columns editor: the tracks as a list, the selected one's kind and size beside it.
+// Loaded by GridTracksEditorDialog (Bundle::loadDialog); the C++ only finds these named nodes and wires them.
+{
+  meta: { author: "", date: "2026-12-03", copyright: "", version: "0.1.0.900" },
+  type: "Frame",
+  title: "Rows",
+  name: "gridtrackseditor",
+  bounds: { type: "Rect", pos: { type: "Point", x: 200, y: 200 }, size: { type: "Size", width: 480, height: 400 } },
+  rootView: {
+    type: "RootView",
+    bounds: { type: "Rect", pos: { type: "Point", x: 0, y: 0 }, size: { type: "Size", width: 480, height: 362 } },
+    visible: true,
+    name: "rootview",
+    layout: { type: "FlexLayout", orientation: "Vertical", spacing: 6, padding: 16, crossAxisAlignment: "Stretch" },
+    childViews: [
+      {
+        type: "Label",
+        name: "tracksLabel",
+        text: "Rows",
+        style: { type: "LabelStyle", text: "Rows", textColor: "WindowText" },
+        desiredSize: { type: "Size", width: 0, height: 20 },
+        desiredSizeOverride: true
+      },
+      {
+        type: "SubView",
+        visible: true,
+        name: "body",
+        layout: { type: "FlexLayout", orientation: "Horizontal", spacing: 12, crossAxisAlignment: "Stretch" },
+        layoutParams: { type: "FlexLayoutParams", weight: 1 },
+        childViews: [
+          {
+            type: "ListView",
+            name: "tracksList",
+            layoutParams: { type: "FlexLayoutParams", weight: 1 }
+          },
+          {
+            type: "SubView",
+            visible: true,
+            name: "detail",
+            layout: { type: "FlexLayout", orientation: "Vertical", spacing: 6, crossAxisAlignment: "Stretch" },
+            desiredSize: { type: "Size", width: 170, height: 0 },
+            desiredSizeOverride: true,
+            childViews: [
+              {
+                type: "Label",
+                name: "kindLabel",
+                text: "Kind",
+                style: { type: "LabelStyle", text: "Kind", textColor: "WindowText" },
+                desiredSize: { type: "Size", width: 0, height: 20 },
+                desiredSizeOverride: true
+              },
+              {
+                type: "DropDownList",
+                name: "kindDropDown",
+                desiredSize: { type: "Size", width: 0, height: 26 },
+                desiredSizeOverride: true
+              },
+              {
+                type: "Label",
+                name: "valueLabel",
+                text: "Size",
+                style: { type: "LabelStyle", text: "Size", textColor: "WindowText" },
+                desiredSize: { type: "Size", width: 0, height: 20 },
+                desiredSizeOverride: true
+              },
+              {
+                type: "TextField",
+                name: "valueInput",
+                desiredSize: { type: "Size", width: 0, height: 26 },
+                desiredSizeOverride: true
+              },
+              {
+                type: "SubView",
+                visible: true,
+                name: "detailSpacer",
+                layoutParams: { type: "FlexLayoutParams", weight: 1 }
+              },
+              {
+                type: "Button",
+                name: "addButton",
+                text: "Add",
+                desiredSize: { type: "Size", width: 0, height: 26 },
+                desiredSizeOverride: true
+              },
+              {
+                type: "Button",
+                name: "removeButton",
+                text: "Remove",
+                desiredSize: { type: "Size", width: 0, height: 26 },
+                desiredSizeOverride: true
+              },
+              {
+                type: "Button",
+                name: "upButton",
+                text: "Move Up",
+                desiredSize: { type: "Size", width: 0, height: 26 },
+                desiredSizeOverride: true
+              },
+              {
+                type: "Button",
+                name: "downButton",
+                text: "Move Down",
+                desiredSize: { type: "Size", width: 0, height: 26 },
+                desiredSizeOverride: true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        type: "Label",
+        name: "hintLabel",
+        text: "",
+        style: { type: "LabelStyle", text: "", wordWrap: true, textColor: "DisabledText" },
+        desiredSize: { type: "Size", width: 0, height: 34 },
+        desiredSizeOverride: true
+      },
+      {
+        type: "SubView",
+        visible: true,
+        name: "footer",
+        layout: { type: "FlexLayout", orientation: "Horizontal", mainAxisAlignment: "End", crossAxisAlignment: "Center", spacing: 8, padding: 4 },
+        desiredSize: { type: "Size", width: 0, height: 40 },
+        desiredSizeOverride: true,
+        childViews: [
+          {
+            type: "Button",
+            name: "cancelButton",
+            text: "Cancel",
+            desiredSize: { type: "Size", width: 80, height: 26 },
+            desiredSizeOverride: true
+          },
+          {
+            type: "Button",
+            name: "okButton",
+            text: "OK",
+            desiredSize: { type: "Size", width: 80, height: 26 },
+            desiredSizeOverride: true
+          }
+        ]
+      }
+    ]
+  }
+}

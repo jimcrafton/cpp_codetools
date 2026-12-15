@@ -224,8 +224,13 @@ namespace CodeToolsVsix
     class GridTracksPropertyEditor : public PropertyEditor
     {
     public:
+        static constexpr unsigned long kMaxTrackCount = 100;   // a typed count above this is a typo
         using PropertyEditor::PropertyEditor;
+        // A list: the cell shows a summary ("2 rows: Auto, *"), "..." edits it (GridTracksEditorDialog).
+        EditStyle editStyle() const override { return EditStyle::Dialog; }
+        void edit(newui::View* owner) override;
         std::string valueAsString() const override;
+        static std::string summary(const std::vector<newui::GridTrack>& tracks, bool rows);
         std::optional<std::any> parseValue(const std::string& text) const override;
 
         // A GridLayout's rows / columns are collections, written through their live container.

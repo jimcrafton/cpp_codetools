@@ -1,0 +1,44 @@
+#pragma once
+
+#include "IdeContext.h"
+
+#include <newui/controllers.h>
+#include <newui/delegate.h>
+
+#include <memory>
+#include <string>
+
+namespace CodeToolsVsix
+{
+    class ProjectExplorer;
+}
+
+namespace codetools
+{
+    // The project explorer, as the "explorer" panel of the left dock. Opens what its rows name in the documents.
+    class ExplorerController : public newui::Controller
+    {
+    public:
+        ExplorerController();
+        ~ExplorerController() override;
+
+        // Adds the panel and file.openFolder.
+        void bind(IdeContext& context);
+
+        const std::string& folder() const { return folder_; }
+        // Shows a folder (call once the run loop is pumping: the explorer works in the background).
+        void openFolder(const std::string& folder);
+        // Stops the explorer before its views go.
+        void shutdown();
+
+        newui::Delegate<ExplorerController, const std::string&> onFolderChanged;
+
+    protected:
+        void beforeDestruction() override;
+
+    private:
+        IdeContext* context_ = nullptr;
+        std::unique_ptr<CodeToolsVsix::ProjectExplorer> explorer_;
+        std::string folder_;
+    };
+}

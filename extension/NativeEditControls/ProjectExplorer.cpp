@@ -464,6 +464,7 @@ namespace CodeToolsVsix
     ProjectExplorer::~ProjectExplorer()
     {
         alive_->alive.store(false);
+        if (loop_ != nullptr) loop_->cancelPosts(this);
         if (view_ != nullptr) WorkspaceInfo::instance().onUnsavedChanged.remove(unsavedConnection_);
         watcher_.reset();   // stops its workers before anything they post can go stale
         stopWork();
@@ -1020,12 +1021,12 @@ namespace CodeToolsVsix
         // Posted, never inline: this runs inside the button's mouse dispatch, and the mouse-down tail would take
         // focus straight back from a popup created now.
         auto show = [this, alive = alive_, anchor, file]() {
-            if (!alive->alive.load() || cardGraph_ == nullptr) return;
+            if (cardGraph_ == nullptr) return;
             IncludeGraphPopup::show(*cardGraph_, anchor, includeGraph_, file, [this, alive](const std::string& path) {
                 if (alive->alive.load() && open_) open_(path, 0, 0, 0, 0);
             });
         };
-        if (loop_ != nullptr) loop_->post(std::move(show));
+        if (loop_ != nullptr) loop_->post(this, std::move(show));
         else show();
     }
 

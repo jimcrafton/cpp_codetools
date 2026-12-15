@@ -88,6 +88,9 @@ namespace CodeToolsVsix
         // nothing in newui measures itself, so a fixed default is the honest v1 answer.
         // The width is an option (120 by default).
         static float newControlDefaultWidth();
+        // Gives view the new-control default as its desired size; returns the size it takes from that
+        // (a Button keeps its own height).
+        static newui::Size newControlSize(newui::SubView* view);
         static constexpr float kNewControlDefaultHeight = 32.0f;
 
         // Thinner than newui::Splitter's own generic 6px default - a

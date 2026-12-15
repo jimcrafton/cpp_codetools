@@ -220,3 +220,24 @@ TEST(DebugMcp, ProtocolOverStdioStreams) {
     EXPECT_EQ(replies[5]["error"]["code"].get<int>(), -32601);
     EXPECT_EQ(replies[6]["error"]["code"].get<int>(), -32700);
 }
+
+TEST(DebugService, DrivesASessionItDoesNotOwn) {
+    DebugSession session;
+    {
+        DebugService svc(session);
+        svc.setLaunchRoots({std::filesystem::path(DEBUG_FIXTURE_EXE).parent_path()});
+        JsonReply r = svc.callText("debug_set_breakpoint", R"({"file":"C:/src/a.cpp","line":12})");
+        ASSERT_TRUE(r["ok"].get_bool()) << toJsonText(r);
+        EXPECT_EQ(&svc.session(), &session);
+        // The owner sees what the service did.
+        ASSERT_EQ(session.snapshot().breakpoints.size(), 1u);
+        EXPECT_EQ(session.snapshot().breakpoints[0].requested.line, 12u);
+
+        svc.setLaunchRoots({"C:/nowhere"});
+        r = svc.callText("debug_launch", std::string(R"({"exe":")") + DEBUG_FIXTURE_EXE + R"("})");
+        EXPECT_FALSE(r["ok"].get_bool());
+        EXPECT_NE(std::string(r["error"].get_c_str()).find("outside"), std::string::npos) << toJsonText(r);
+    }
+    // The service is gone; the session and its breakpoint stay.
+    EXPECT_EQ(session.snapshot().breakpoints.size(), 1u);
+}

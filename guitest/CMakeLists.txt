@@ -14,3 +14,9 @@ target_compile_definitions(guitest_tests PRIVATE TESTHARNESS_EXE="$<TARGET_FILE:
     DEBUG_FIXTURE_SOURCE="${CMAKE_SOURCE_DIR}/unittests/fixtures/debug_target/target.cpp"
     # the code-size test configures and builds a small real project with the same CMake and generator
     CMAKE_EXE_PATH="${CMAKE_COMMAND}" CMAKE_GENERATOR_NAME="${CMAKE_GENERATOR}")
+
+# The codetools IDE (ide/): same driver, its own exe so the testharness tests stay as they are.
+add_executable(codetools_guitests codetools_tests.cpp)
+target_link_libraries(codetools_guitests PRIVATE guitest_driver GTest::gtest_main)
+add_dependencies(codetools_guitests codetools)
+target_compile_definitions(codetools_guitests PRIVATE CODETOOLS_EXE="$<TARGET_FILE:codetools>")

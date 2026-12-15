@@ -18,6 +18,7 @@
 namespace fs = std::filesystem;
 using cpptools::CompileFlags;
 using cpptools::compileFlagsFor;
+using cpptools::setProjectCompileDatabase;
 using cpptools::cleanCommandLine;
 
 namespace {
@@ -257,6 +258,38 @@ TEST(CompileFlagsFor, TheNewestBuildDirectoryWinsAndACloserDatabaseBeatsAFarther
     // A database in a nearer directory (src/) is found before the one at proj/.
     tree.write("proj/src/compile_commands.json", entry("NEAR"));
     EXPECT_TRUE(contains(compileFlagsFor(source.string()).args, "-DNEAR"));
+}
+
+TEST(CompileFlagsFor, TheProjectsChosenDatabaseWinsForItsFilesAndFallsBackWhenItHasNoEntry) {
+    Tree tree;
+    const fs::path source = tree.write("proj/src/a.cpp", "int a;\n");
+    const fs::path other = tree.write("proj/src/b.cpp", "int b;\n");
+    const fs::path outside = tree.write("elsewhere/c.cpp", "int c;\n");
+    auto entry = [&](const fs::path& file, const std::string& define) {
+        return "{\"directory\": " + json(tree.root / "proj") + ", \"file\": " + json(file) +
+               ", \"arguments\": [\"clang++\", \"-D" + define + "\", " + json(file) + "]}";
+    };
+    // Found by looking: proj/build (newer). Chosen: an older one outside the project, with entries for a.cpp and for
+    // c.cpp, which is not under the project root.
+    const fs::path chosen = tree.root / "builds" / "preset";
+    tree.write("builds/preset/compile_commands.json", "[" + entry(source, "CHOSEN") + "," + entry(outside, "CHOSEN") + "]\n");
+    tree.write("proj/build/compile_commands.json", "[" + entry(source, "FOUND") + "," + entry(other, "FOUND") + "]\n");
+    fs::last_write_time(chosen / "compile_commands.json", fs::last_write_time(tree.root / "proj" / "build" / "compile_commands.json") - std::chrono::hours(1));
+
+    EXPECT_TRUE(contains(compileFlagsFor(source.string()).args, "-DFOUND"));
+    setProjectCompileDatabase((tree.root / "proj").string(), chosen.string());
+    const CompileFlags flags = compileFlagsFor(source.string());
+    EXPECT_TRUE(contains(flags.args, "-DCHOSEN"));
+    EXPECT_EQ(fs::path(flags.origin), chosen / "compile_commands.json");
+    // b.cpp borrows the closest entry in the chosen database (a.cpp's): a file it covers by borrowing still uses it.
+    EXPECT_TRUE(contains(compileFlagsFor(other.string()).args, "-DCHOSEN"));
+    // Outside the project root the chosen database is not asked.
+    EXPECT_FALSE(contains(compileFlagsFor(outside.string()).args, "-DCHOSEN"));
+    // A chosen folder without a database falls back to looking.
+    setProjectCompileDatabase((tree.root / "proj").string(), (tree.root / "builds" / "none").string());
+    EXPECT_TRUE(contains(compileFlagsFor(source.string()).args, "-DFOUND"));
+    setProjectCompileDatabase("", "");
+    EXPECT_TRUE(contains(compileFlagsFor(source.string()).args, "-DFOUND"));
 }
 
 TEST(CompileFlagsFor, ADatabaseKeptFromTheLastLookupIsReadAgainWhenItsFileChanges) {

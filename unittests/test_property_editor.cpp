@@ -940,15 +940,35 @@ TEST(GridTracksText, FormatsEachTrackKindAndParsesItBack)
         { newui::GridTrackKind::Star, 0.5f },
         { newui::GridTrackKind::Auto, 0.0f },
     };
-    EXPECT_EQ(GridTracksPropertyEditor::format(tracks), "40, *, 2*, 0.5*, Auto");
+    EXPECT_EQ(GridTracksPropertyEditor::format(tracks), "40px, *, 2*, 0.5*, Auto");
 
-    auto parsed = GridTracksPropertyEditor::parse("40, *, 2*, 0.5*, Auto");
+    auto parsed = GridTracksPropertyEditor::parse(GridTracksPropertyEditor::format(tracks));
     ASSERT_TRUE(parsed.has_value());
     ASSERT_EQ(parsed->size(), tracks.size());
     for (std::size_t i = 0; i < tracks.size(); ++i) {
         EXPECT_EQ((*parsed)[i].kind, tracks[i].kind) << i;
         EXPECT_FLOAT_EQ((*parsed)[i].value, tracks[i].value) << i;
     }
+}
+
+// "2" in a rows field means two rows (the user typed 2 x 2 and got two 2-pixel tracks); pixels need "px".
+TEST(GridTracksText, ALoneWholeNumberIsATrackCount)
+{
+    using CodeToolsVsix::GridTracksPropertyEditor;
+    auto two = GridTracksPropertyEditor::parse(" 2 ");
+    ASSERT_TRUE(two.has_value());
+    ASSERT_EQ(two->size(), 2u);
+    EXPECT_EQ((*two)[0].kind, newui::GridTrackKind::Star);
+    EXPECT_EQ((*two)[1].kind, newui::GridTrackKind::Star);
+    EXPECT_TRUE(GridTracksPropertyEditor::parse("0")->empty());
+
+    auto pixels = GridTracksPropertyEditor::parse("40px");
+    ASSERT_TRUE(pixels.has_value());
+    ASSERT_EQ(pixels->size(), 1u);
+    EXPECT_EQ((*pixels)[0].kind, newui::GridTrackKind::Fixed);
+    EXPECT_FLOAT_EQ((*pixels)[0].value, 40.0f);
+
+    EXPECT_FALSE(GridTracksPropertyEditor::parse("5000").has_value());
 }
 
 TEST(GridTracksText, ParsingIsForgivingAboutCaseSpacesAndPixelUnitsButRejectsNonsenseWhole)
@@ -984,7 +1004,8 @@ TEST(GridTracksText, TheEditorReadsAndWritesARealGridLayoutsTracksUndoably)
     newui::UndoStack undo;
     editor->setUndoStack(&undo);
 
-    EXPECT_EQ(editor->valueAsString(), "40");
+    EXPECT_EQ(editor->editStyle(), CodeToolsVsix::PropertyEditor::EditStyle::Dialog);   // a list: edited in a dialog
+    EXPECT_EQ(editor->valueAsString(), "1 row: 40px");
     editor->setValueFromString("Auto, *, 2*");
     ASSERT_EQ(layout.rows().size(), 3u);
     EXPECT_EQ(layout.rows()[0].kind, newui::GridTrackKind::Auto);
@@ -996,6 +1017,14 @@ TEST(GridTracksText, TheEditorReadsAndWritesARealGridLayoutsTracksUndoably)
     undo.undo();
     ASSERT_EQ(layout.rows().size(), 1u);
     EXPECT_FLOAT_EQ(layout.rows()[0].value, 40.0f);
+}
+
+TEST(GridTracksText, TheSummarySaysHowManyAndWhichKind)
+{
+    using CodeToolsVsix::GridTracksPropertyEditor;
+    EXPECT_EQ(GridTracksPropertyEditor::summary({}, true), "no rows (one cell)");
+    EXPECT_EQ(GridTracksPropertyEditor::summary({ {}, {} }, false), "2 columns: *, *");
+    EXPECT_EQ(GridTracksPropertyEditor::summary({ { newui::GridTrackKind::Auto, 0.0f } }, true), "1 row: Auto");
 }
 
 TEST(StringListText, FormatsWithSemicolonsAndParsesTrimmingAndDroppingBlanks)

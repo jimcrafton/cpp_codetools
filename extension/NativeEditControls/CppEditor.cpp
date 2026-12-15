@@ -663,6 +663,33 @@ namespace CodeToolsVsix
         return true;
     }
 
+    bool CppEditor::documentText(std::wstring& out) const
+    {
+        if (textControl_ == nullptr)
+        {
+            return false;
+        }
+        out = textControl_->text();
+        return true;
+    }
+
+    bool CppEditor::replaceDocumentText(std::size_t offset, std::size_t length, const std::wstring& text)
+    {
+        if (textControl_ == nullptr || textControl_->inputTraits().isReadOnly())
+        {
+            return false;
+        }
+        newui::text::TextModel& model = textControl_->model();
+        if (offset > model.text().size() || length > model.text().size() - offset)
+        {
+            return false;
+        }
+        model.beginGroup();
+        model.replace(newui::text::TextRange(offset, length), text);
+        model.endGroup();
+        return true;
+    }
+
     bool CppEditor::save(const wchar_t* filePath, std::size_t filePathLength)
     {
         if (!textControl_)

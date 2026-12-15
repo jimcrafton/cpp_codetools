@@ -2,11 +2,12 @@ find_package(Threads REQUIRED)
 
 # cmakemodel_tests - the File API reader, against a small hand-written reply and (when it has one) this
 # repo's own build tree. A separate executable: it needs neither libclang nor newui.
-add_executable(cmakemodel_tests test_cmakemodel.cpp)
+add_executable(cmakemodel_tests test_cmakemodel.cpp test_cmake_editor.cpp)
 target_link_libraries(cmakemodel_tests PRIVATE cmakemodel GTest::gtest_main)
 target_compile_definitions(cmakemodel_tests PRIVATE
     CMAKEMODEL_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cmake_fileapi"
-    CMAKEMODEL_REPO_BUILD_DIR="${CMAKE_BINARY_DIR}")
+    CMAKEMODEL_REPO_BUILD_DIR="${CMAKE_BINARY_DIR}"
+    CMAKE_EDITOR_REPO_ROOT="${CMAKE_SOURCE_DIR}")
 
 add_executable(cpptools_tests
     test_parser.cpp
@@ -82,6 +83,14 @@ if(MSVC)
     target_compile_options(lex_tests PRIVATE /utf-8)
 endif()
 
+# cppbuild_tests - presets, problem parsing, the process runner, and a real Ninja build of a tiny project (skipped
+# when no Visual Studio with the C++ tools is installed).
+add_executable(cppbuild_tests test_build.cpp)
+target_link_libraries(cppbuild_tests PRIVATE cppbuild GTest::gtest_main)
+if(MSVC)
+    target_compile_options(cppbuild_tests PRIVATE /utf-8)
+endif()
+
 # cppdebug_tests - the debugger session against a small real debuggee (fixtures/debug_target).
 add_executable(cppdebug_fixture fixtures/debug_target/target.cpp)
 set_target_properties(cppdebug_fixture PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded")
@@ -97,7 +106,7 @@ if(MSVC)
     target_link_options(cppdebug_fixture_dll PRIVATE /DEBUG)
 endif()
 
-add_executable(cppdebug_tests test_debug_session.cpp test_debug_service.cpp test_debug_controller.cpp
+add_executable(cppdebug_tests test_debug_session.cpp test_debug_service.cpp test_debug_controller.cpp test_mcp.cpp
     ../extension/NativeEditControls/DebugController.cpp)
 add_dependencies(cppdebug_tests cppdebug_fixture cppdebug_fixture_dll)
 target_link_libraries(cppdebug_tests PRIVATE cppdebug GTest::gtest_main Threads::Threads)
@@ -151,6 +160,7 @@ add_executable(nativeeditcontrols_tests
     test_controller_bindings.cpp
     test_controller_wiring_action.cpp
     test_new_controller_dialog.cpp
+    test_grid_tracks_editor_dialog.cpp
     test_debug_dialogs.cpp
     test_debug_panels.cpp
     test_include_manager.cpp
@@ -187,8 +197,5 @@ target_compile_definitions(nativeeditcontrols_tests PRIVATE
     DEBUG_FIXTURE_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/debug_target/target.cpp")
 cppdebug_copy_dbgeng(nativeeditcontrols_tests)
 
-# Same Resources/Images/icons/... this binary's own tests resolve real
-# icon paths against (ToolboxRegistry/ToolboxController tests, e.g.) -
-# see the root CMakeLists.txt's own newui_add_resources() calls for
-# NativeEditControls/testharness for the fuller comment.
-newui_add_resources(nativeeditcontrols_tests "${CMAKE_SOURCE_DIR}/extension/NativeEditControls/Resources")
+# The real Resources/ the tests resolve icon paths against (ToolboxRegistry/ToolboxController tests, e.g.).
+cpptools_copy_resources(nativeeditcontrols_tests editor "${CMAKE_SOURCE_DIR}/extension/NativeEditControls/Resources")

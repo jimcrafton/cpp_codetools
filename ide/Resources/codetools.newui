@@ -1,0 +1,199 @@
+{
+  meta: {
+    author: "",
+    date: "2026-12-14",
+    copyright: "",
+    version: "0.1.0"
+  },
+  type: "Frame",
+  title: "codetools",
+  name: "codetools",
+  bounds: {
+    type: "Rect",
+    pos: { type: "Point", x: 80, y: 60 },
+    size: { type: "Size", width: 1400, height: 900 }
+  },
+  rootView: {
+    type: "RootView",
+    bounds: {
+      type: "Rect",
+      pos: { type: "Point", x: 0, y: 0 },
+      size: { type: "Size", width: 1400, height: 900 }
+    },
+    visible: true,
+    name: "rootview",
+    layout: { type: "FlexLayout", orientation: "Vertical" },
+    style: { type: "ViewStyle", backgroundRole: "WindowBackground" },
+    childViews: [
+      {
+        type: "MenuBar",
+        name: "menuBar",
+        desiredSize: { type: "Size", width: 0, height: 24 },
+        desiredSizeOverride: true,
+        menus: [
+          {
+            type: "MenuItem",
+            text: "File",
+            children: [
+              { type: "MenuItem", text: "Open Folder...", shortcutText: "Ctrl+Shift+O" },
+              { type: "MenuItem", text: "Open File...", shortcutText: "Ctrl+O" },
+              { type: "MenuItem", text: "", separator: true },
+              { type: "MenuItem", text: "Save", shortcutText: "Ctrl+S" },
+              { type: "MenuItem", text: "Close Tab", shortcutText: "Ctrl+W" },
+              { type: "MenuItem", text: "", separator: true },
+              { type: "MenuItem", text: "Exit", shortcutText: "Alt+F4" }
+            ]
+          },
+          {
+            type: "MenuItem",
+            text: "View",
+            children: [
+              { type: "MenuItem", text: "Explorer" },
+              { type: "MenuItem", text: "Output" },
+              { type: "MenuItem", text: "Debug" },
+              { type: "MenuItem", text: "Build" },
+              { type: "MenuItem", text: "Problems" },
+              { type: "MenuItem", text: "", separator: true },
+              { type: "MenuItem", text: "Left Area", shortcutText: "Ctrl+B" },
+              { type: "MenuItem", text: "Bottom Area", shortcutText: "Ctrl+J" },
+              { type: "MenuItem", text: "", separator: true },
+              { type: "MenuItem", text: "Reset Layout" }
+            ]
+          },
+          {
+            type: "MenuItem",
+            text: "Build",
+            children: [
+              { type: "MenuItem", text: "Configure" },
+              { type: "MenuItem", text: "Build", shortcutText: "Ctrl+Shift+B" },
+              { type: "MenuItem", text: "Rebuild" },
+              { type: "MenuItem", text: "Clean" },
+              { type: "MenuItem", text: "", separator: true },
+              { type: "MenuItem", text: "Cancel Build" }
+            ]
+          },
+          {
+            type: "MenuItem",
+            text: "Debug",
+            children: [
+              { type: "MenuItem", text: "Start Debugging...", shortcutText: "Ctrl+F5" },
+              { type: "MenuItem", text: "Attach to Process..." },
+              { type: "MenuItem", text: "Open Crash Dump..." },
+              { type: "MenuItem", text: "", separator: true },
+              { type: "MenuItem", text: "Continue", shortcutText: "F5" },
+              { type: "MenuItem", text: "Step Over", shortcutText: "F10" },
+              { type: "MenuItem", text: "Step Into", shortcutText: "F11" },
+              { type: "MenuItem", text: "Step Out", shortcutText: "Shift+F11" },
+              { type: "MenuItem", text: "Break" },
+              { type: "MenuItem", text: "Detach" },
+              { type: "MenuItem", text: "Stop Debugging", shortcutText: "Shift+F5" },
+              { type: "MenuItem", text: "", separator: true },
+              { type: "MenuItem", text: "Toggle Breakpoint", shortcutText: "F9" }
+            ]
+          }
+        ]
+      },
+      {
+        type: "Splitter",
+        orientation: "Vertical",
+        splitPosition: 220,
+        dividerThickness: 4,
+        minPaneSize: 0,
+        fixedPane: "Second",
+        bounds: { type: "Rect", pos: { type: "Point", x: 0, y: 24 }, size: { type: "Size", width: 1400, height: 854 } },
+        visible: true,
+        name: "bottomSplitter",
+        layoutParams: { type: "FlexLayoutParams", weight: 1 },
+        childViews: [
+          {
+            type: "Splitter",
+            orientation: "Horizontal",
+            splitPosition: 300,
+            dividerThickness: 4,
+            minPaneSize: 0,
+            fixedPane: "First",
+            bounds: { type: "Rect", pos: { type: "Point", x: 0, y: 0 }, size: { type: "Size", width: 1400, height: 630 } },
+            visible: true,
+            name: "leftSplitter",
+            childViews: [
+              {
+                type: "SubView",
+                bounds: { type: "Rect", pos: { type: "Point", x: 0, y: 0 }, size: { type: "Size", width: 300, height: 630 } },
+                visible: true,
+                name: "leftArea",
+                layout: { type: "FlexLayout", orientation: "Vertical" },
+                style: { type: "ViewStyle", backgroundRole: "ControlBackground" },
+                childViews: [
+                  {
+                    type: "SubView",
+                    bounds: { type: "Rect", pos: { type: "Point", x: 0, y: 0 }, size: { type: "Size", width: 300, height: 630 } },
+                    visible: true,
+                    name: "leftAreaBody",
+                    layout: { type: "FlexLayout", orientation: "Vertical" },
+                    layoutParams: { type: "FlexLayoutParams", weight: 1 }
+                  }
+                ]
+              },
+              {
+                type: "SubView",
+                bounds: { type: "Rect", pos: { type: "Point", x: 304, y: 0 }, size: { type: "Size", width: 1096, height: 630 } },
+                visible: true,
+                name: "documentArea",
+                layout: { type: "FlexLayout", orientation: "Vertical" },
+                style: { type: "ViewStyle", backgroundRole: "WindowBackground" }
+              }
+            ]
+          },
+          {
+            type: "SubView",
+            bounds: { type: "Rect", pos: { type: "Point", x: 0, y: 634 }, size: { type: "Size", width: 1400, height: 220 } },
+            visible: true,
+            name: "bottomArea",
+            layout: { type: "FlexLayout", orientation: "Vertical" },
+            style: { type: "ViewStyle", backgroundRole: "ControlBackground" },
+            childViews: [
+              {
+                type: "SubView",
+                bounds: { type: "Rect", pos: { type: "Point", x: 0, y: 0 }, size: { type: "Size", width: 1400, height: 220 } },
+                visible: true,
+                name: "bottomAreaBody",
+                layout: { type: "FlexLayout", orientation: "Vertical" },
+                layoutParams: { type: "FlexLayoutParams", weight: 1 }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        type: "StatusBar",
+        name: "statusBar",
+        desiredSize: { type: "Size", width: 0, height: 22 },
+        desiredSizeOverride: true,
+        childViews: [
+          {
+            type: "StatusPane",
+            name: "statusMessage",
+            text: "Ready",
+            layoutParams: { type: "FlexLayoutParams", weight: 1 }
+          },
+          {
+            type: "StatusPane",
+            name: "statusDebug",
+            desiredSize: { type: "Size", width: 140, height: 0 },
+            desiredSizeOverride: true,
+            text: "",
+            layoutParams: { type: "FlexLayoutParams", weight: 0 }
+          },
+          {
+            type: "StatusPane",
+            name: "statusFolder",
+            desiredSize: { type: "Size", width: 360, height: 0 },
+            desiredSizeOverride: true,
+            text: "",
+            layoutParams: { type: "FlexLayoutParams", weight: 0 }
+          }
+        ]
+      }
+    ]
+  }
+}

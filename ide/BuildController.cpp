@@ -1,0 +1,516 @@
+#include "BuildController.h"
+
+#include "CommandsController.h"
+#include "DocumentsController.h"
+#include "OutputController.h"
+
+#include <cpptools/compileflags.h>
+
+#include <newui/bundle.h>
+#include <newui/controls.h>
+#include <newui/dockcontroller.h>
+#include <newui/fontmanager.h>
+#include <newui/layout.h>
+#include <newui/runloop.h>
+#include <newui/utils.h>
+
+#include <algorithm>
+
+namespace codetools
+{
+    namespace
+    {
+        std::filesystem::path devEnvCachePath()
+        {
+            const std::string folder = newui::SpecialFolders::localAppData();
+            return folder.empty() ? std::filesystem::path() : std::filesystem::u8path(folder) / "codetools" / "devenv.txt";
+        }
+
+        // A panel whose body is a view loaded from a .newui fragment; null when the fragment is missing.
+        newui::SubView* loadPanelBody(const char* name)
+        {
+            newui::View* loaded = newui::Bundle::instance().loadView(name);
+            auto* sub = dynamic_cast<newui::SubView*>(loaded);
+            if (sub == nullptr && loaded != nullptr)
+            {
+                loaded->destroy();
+                delete loaded;
+            }
+            if (sub != nullptr)
+            {
+                sub->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
+            }
+            return sub;
+        }
+
+        void addPanel(IdeContext& context, const char* id, const char* title, newui::SubView* body)
+        {
+            auto* panel = new newui::Panel(id, title, newui::PanelBody::Fill);
+            if (body != nullptr)
+            {
+                panel->body().addChild(body);
+            }
+            newui::PanelSpec spec;
+            spec.id = id;
+            spec.title = title;
+            spec.side = newui::DockSide::Bottom;
+            spec.panel = panel;
+            context.docks->add(spec);
+        }
+    }
+
+    // ---- ProblemsTableModel ----
+
+    void ProblemsTableModel::set(const std::vector<build::Diagnostic>& all)
+    {
+        rows_.clear();
+        for (const build::Diagnostic& d : all)
+        {
+            if (d.severity != build::Severity::Note)
+            {
+                rows_.push_back(d);
+            }
+        }
+        onChanged(*this);
+    }
+
+    std::string ProblemsTableModel::columnTitle(std::size_t column) const
+    {
+        static const char* const titles[] = {"Type", "Code", "Description", "File", "Line"};
+        return column < 5 ? titles[column] : "";
+    }
+
+    std::any ProblemsTableModel::value(const std::any& key)
+    {
+        const auto* cell = std::any_cast<std::pair<std::size_t, std::size_t>>(&key);
+        if (cell == nullptr || cell->first >= rows_.size())
+        {
+            return std::any();
+        }
+        const build::Diagnostic& d = rows_[cell->first];
+        switch (cell->second)
+        {
+        case 0: return std::string(build::severityName(d.severity));
+        case 1: return d.code;
+        case 2: return d.message;
+        case 3: return d.file.empty() ? std::string() : newui::wideToUtf8(d.file.filename().wstring());
+        case 4: return d.line > 0 ? std::to_string(d.line) : std::string();
+        }
+        return std::any();
+    }
+
+    // ---- BuildController ----
+
+    BuildController::BuildController() : session_(devEnvCachePath())
+    {
+    }
+
+    BuildController::~BuildController() = default;
+
+    void BuildController::bind(IdeContext& context)
+    {
+        context_ = &context;
+
+        newui::SubView* buildBody = loadPanelBody("buildpanel");
+        newui::SubView* problemsBody = loadPanelBody("problemspanel");
+        if (buildBody == nullptr || problemsBody == nullptr)
+        {
+            OutputController::append("build: could not load buildpanel.newui / problemspanel.newui");
+        }
+        if (buildBody != nullptr)
+        {
+            presetList_ = buildBody->findView<newui::DropDownList>("buildPreset");
+            targetList_ = buildBody->findView<newui::DropDownList>("buildTarget");
+            statusLabel_ = buildBody->findView<newui::Label>("buildStatus");
+            output_ = buildBody->findView<newui::TextControl>("buildOutput");
+            if (auto* scroll = buildBody->findView<newui::ScrollView>("buildOutputScroll"))
+            {
+                scroll->vBar()->useFluentStyle(true);
+                scroll->hBar()->useFluentStyle(true);
+            }
+            const std::pair<const char*, const char*> buttons[] = {
+                {"buildConfigureButton", "build.configure"}, {"buildBuildButton", "build.build"}, {"buildRebuildButton", "build.rebuild"},
+                {"buildCleanButton", "build.clean"}, {"buildCancelButton", "build.cancel"}};
+            for (const auto& [name, command] : buttons)
+            {
+                if (auto* button = buildBody->findView<newui::Button>(name))
+                {
+                    buttons_.push_back({button, command});
+                    button->onClick.add([this, id = std::string(command)](newui::Control&) {
+                        context_->commands->run(id);
+                        return newui::SyncReturn::Handled;
+                    });
+                }
+            }
+        }
+        if (presetList_ != nullptr)
+        {
+            presetModel_ = new newui::StringListModel();
+            presetList_->setModel(presetModel_);
+            presetList_->onSelectionChanged.add([this](newui::DropDownList& list) {
+                if (updating_ || !list.selectedIndex() || *list.selectedIndex() >= choiceIds_.size())
+                {
+                    return newui::SyncReturn::Ignored;
+                }
+                preferred_ = choiceIds_[*list.selectedIndex()];
+                session_.select(preferred_);
+                return newui::SyncReturn::Handled;
+            });
+        }
+        if (targetList_ != nullptr)
+        {
+            targetModel_ = new newui::StringListModel();
+            targetList_->setModel(targetModel_);
+            targetList_->onSelectionChanged.add([this](newui::DropDownList& list) {
+                if (updating_ || !list.selectedIndex() || *list.selectedIndex() >= targetNames_.size())
+                {
+                    return newui::SyncReturn::Ignored;
+                }
+                selectTarget(targetNames_[*list.selectedIndex()]);
+                return newui::SyncReturn::Handled;
+            });
+        }
+        if (output_ != nullptr)
+        {
+            output_->setFont(newui::FontManager::monospaceFont(12.0f));
+            output_->inputTraits().setReadOnly(true);
+        }
+        if (problemsBody != nullptr)
+        {
+            problemsSummary_ = problemsBody->findView<newui::Label>("problemsSummary");
+            problemsView_ = problemsBody->findView<newui::TableView>("problemsTable");
+        }
+        if (problemsView_ != nullptr)
+        {
+            problemsModel_ = new ProblemsTableModel();
+            problemsView_->setModel(problemsModel_);
+            problemsView_->controller().setRowHeaderWidth(0.0f);
+            problemsView_->controller().setColumnWidth(0, 64.0f);
+            problemsView_->controller().setColumnWidth(1, 70.0f);
+            problemsView_->controller().setColumnWidth(2, 560.0f);
+            problemsView_->controller().setColumnWidth(3, 180.0f);
+            problemsView_->controller().setColumnWidth(4, 50.0f);
+            problemsView_->onSelectionChanged.add([this](newui::TableView& view) {
+                if (updating_ || !view.hasActiveCell())
+                {
+                    return newui::SyncReturn::Ignored;
+                }
+                openProblem(view.activeRow());
+                return newui::SyncReturn::Handled;
+            });
+        }
+        addPanel(context, "build", "Build", buildBody);
+        addPanel(context, "problems", "Problems", problemsBody);
+
+        CommandsController& commands = *context.commands;
+        const auto idle = [this]() { return !session_.status().running; };
+        const auto start = [this](build::Action action) {
+            return [this, action]() {
+                std::string error;
+                if (!run(action, "", error))
+                {
+                    context_->status(error);
+                }
+            };
+        };
+        commands.add({"build.configure", start(build::Action::Configure), idle});
+        commands.add({"build.build", start(build::Action::Build), idle, newui::vkLetterB, newui::kmCtrl | newui::kmShift});
+        commands.add({"build.rebuild", start(build::Action::Rebuild), idle});
+        commands.add({"build.clean", start(build::Action::Clean), idle});
+        commands.add({"build.cancel", [this]() { session_.cancel(); }, [this]() { return session_.status().running; }});
+        commands.add({"view.build", [this]() { context_->docks->showPanel("build"); }});
+        commands.add({"view.problems", [this]() { context_->docks->showPanel("problems"); }});
+        updateButtons(false);
+    }
+
+    void BuildController::start()
+    {
+        newui::RunLoop::current().postDelayed(this, std::chrono::milliseconds(kPollMs), [this]() {
+            poll();
+            return false;   // repeats
+        });
+    }
+
+    void BuildController::shutdown()
+    {
+        if (newui::RunLoop::current())
+        {
+            newui::RunLoop::current().cancelPosts(this);
+        }
+        session_.cancel();
+        session_.waitIdle(std::chrono::seconds(10));
+        cpptools::setProjectCompileDatabase("", "");
+        presetList_ = nullptr;
+        presetModel_ = nullptr;
+        targetList_ = nullptr;
+        targetModel_ = nullptr;
+        statusLabel_ = nullptr;
+        output_ = nullptr;
+        problemsSummary_ = nullptr;
+        problemsView_ = nullptr;
+        problemsModel_ = nullptr;
+        buttons_.clear();
+    }
+
+    void BuildController::beforeDestruction()
+    {
+        shutdown();
+        newui::Controller::beforeDestruction();
+    }
+
+    void BuildController::setFolder(const std::string& folder)
+    {
+        session_.setFolder(folder.empty() ? std::filesystem::path() : std::filesystem::u8path(folder));
+        if (!preferred_.empty())
+        {
+            session_.select(preferred_);
+        }
+        poll();
+    }
+
+    bool BuildController::select(const std::string& id)
+    {
+        if (!session_.select(id))
+        {
+            return false;
+        }
+        preferred_ = id;
+        poll();
+        return true;
+    }
+
+    bool BuildController::selectTarget(const std::string& name)
+    {
+        if (!session_.selectTarget(name))
+        {
+            return false;
+        }
+        preferredTarget_ = name == "all" ? "" : name;
+        poll();
+        return true;
+    }
+
+    bool BuildController::run(build::Action action, const std::string& target, std::string& error)
+    {
+        if (session_.status().running)
+        {
+            error = "a build is already running";
+            return false;
+        }
+        context_->documents->saveAll();
+        session_.setFolder(session_.folder());   // CMakePresets.json may have changed
+        if (!preferred_.empty())
+        {
+            session_.select(preferred_);
+        }
+        if (!session_.start(action, target, error))
+        {
+            return false;
+        }
+        context_->docks->showPanel("build");
+        poll();
+        return true;
+    }
+
+    void BuildController::poll()
+    {
+        const std::uint64_t version = session_.version();
+        if (version == seenVersion_)
+        {
+            return;
+        }
+        seenVersion_ = version;
+        syncPresets();
+        syncTargets();
+        // The editors parse with the selected preset's compile_commands.json.
+        const std::filesystem::path database = session_.binaryDir();
+        const std::filesystem::path root = session_.folder();
+        if (database != compileDatabase_ || root != compileRoot_)
+        {
+            compileDatabase_ = database;
+            compileRoot_ = root;
+            cpptools::setProjectCompileDatabase(root.string(), database.string());
+        }
+
+        const build::Status status = session_.status();
+        if (status.firstLine != shownRun_)
+        {
+            // A new run: its output and problems replace the last one's.
+            shownRun_ = status.firstLine;
+            nextLine_ = status.firstLine;
+            seenProblems_ = static_cast<std::size_t>(-1);
+            if (output_ != nullptr)
+            {
+                output_->inputTraits().setReadOnly(false);
+                output_->model().remove(newui::text::TextRange(0, output_->model().length()));
+                output_->inputTraits().setReadOnly(true);
+            }
+        }
+        std::size_t next = nextLine_;
+        const std::vector<std::string> lines = session_.output(nextLine_, next);
+        nextLine_ = next;
+        appendOutput(lines);
+
+        if (statusLabel_ != nullptr)
+        {
+            statusLabel_->setText(status.summary);
+        }
+        updateButtons(status.running);
+
+        const std::vector<build::Diagnostic> problems = session_.diagnostics();
+        if (problems.size() != seenProblems_ && problemsModel_ != nullptr)
+        {
+            seenProblems_ = problems.size();
+            updating_ = true;
+            problemsModel_->set(problems);
+            updating_ = false;
+            if (problemsSummary_ != nullptr)
+            {
+                const auto plural = [](std::size_t n, const char* word) { return std::to_string(n) + " " + word + (n == 1 ? "" : "s"); };
+                problemsSummary_->setText(problemsModel_->rowCount() == 0 ? "No problems"
+                                                                          : plural(status.errors, "error") + ", " + plural(status.warnings, "warning"));
+            }
+        }
+        if (wasRunning_ && !status.running)
+        {
+            context_->status(status.summary);
+            OutputController::append("build: " + status.summary);
+            if (status.errors > 0)
+            {
+                context_->docks->showPanel("problems");
+            }
+        }
+        wasRunning_ = status.running;
+    }
+
+    void BuildController::syncPresets()
+    {
+        if (presetList_ == nullptr || presetModel_ == nullptr)
+        {
+            return;
+        }
+        const std::vector<build::BuildChoice> choices = session_.choices();
+        std::vector<std::string> ids;
+        for (const build::BuildChoice& c : choices)
+        {
+            ids.push_back(c.id);
+        }
+        updating_ = true;
+        if (ids != choiceIds_)
+        {
+            choiceIds_ = ids;
+            presetModel_->clear();
+            for (const build::BuildChoice& c : choices)
+            {
+                presetModel_->addItem(c.displayName);
+            }
+        }
+        const std::string selected = session_.selected();
+        std::optional<std::size_t> index;
+        for (std::size_t i = 0; i < choiceIds_.size(); ++i)
+        {
+            if (choiceIds_[i] == selected)
+            {
+                index = i;
+            }
+        }
+        presetList_->setSelectedIndex(index);
+        updating_ = false;
+    }
+
+    void BuildController::syncTargets()
+    {
+        const std::vector<build::TargetInfo> targets = session_.targets();
+        // The user's pick comes back once a configure lists it again.
+        if (!preferredTarget_.empty() && session_.selectedTarget() != preferredTarget_ &&
+            std::any_of(targets.begin(), targets.end(), [this](const build::TargetInfo& t) { return t.name == preferredTarget_; }))
+        {
+            session_.selectTarget(preferredTarget_);
+        }
+        if (targetList_ == nullptr || targetModel_ == nullptr)
+        {
+            return;
+        }
+        std::vector<std::string> names{""};
+        for (const build::TargetInfo& t : targets)
+        {
+            names.push_back(t.name);
+        }
+        updating_ = true;
+        if (names != targetNames_)
+        {
+            targetNames_ = names;
+            targetModel_->clear();
+            targetModel_->addItem(targets.empty() ? "All targets (configure to list them)" : "All targets");
+            for (const build::TargetInfo& t : targets)
+            {
+                targetModel_->addItem(t.name + "  (" + t.kind + ")");
+            }
+        }
+        const std::string selected = session_.selectedTarget();
+        const auto it = std::find(targetNames_.begin(), targetNames_.end(), selected);
+        targetList_->setSelectedIndex(it == targetNames_.end() ? std::optional<std::size_t>(0) : std::optional<std::size_t>(it - targetNames_.begin()));
+        updating_ = false;
+    }
+
+    void BuildController::appendOutput(const std::vector<std::string>& lines)
+    {
+        if (lines.empty() || output_ == nullptr)
+        {
+            return;
+        }
+        std::wstring added;
+        for (const std::string& line : lines)
+        {
+            added += newui::utf8ToWide(line);
+            added += L'\n';
+        }
+        newui::text::TextModel& model = output_->model();
+        output_->inputTraits().setReadOnly(false);
+        model.insert(model.length(), added);
+        if (model.length() > kMaxOutputChars)
+        {
+            model.remove(newui::text::TextRange(0, model.length() - kMaxOutputChars));
+        }
+        output_->inputTraits().setReadOnly(true);
+        output_->caret().setPosition(newui::text::TextPosition(model.length()));
+    }
+
+    void BuildController::updateButtons(bool running)
+    {
+        for (const auto& [button, command] : buttons_)
+        {
+            button->setEnabled(command == "build.cancel" ? running : !running);
+        }
+        if (presetList_ != nullptr)
+        {
+            presetList_->setEnabled(!running);
+        }
+        if (targetList_ != nullptr)
+        {
+            targetList_->setEnabled(!running);
+        }
+    }
+
+    void BuildController::openProblem(std::size_t row)
+    {
+        if (problemsModel_ == nullptr || row >= problemsModel_->rows().size())
+        {
+            return;
+        }
+        const build::Diagnostic d = problemsModel_->rows()[row];
+        context_->status(std::string(build::severityName(d.severity)) + (d.code.empty() ? "" : " " + d.code) + ": " + d.message);
+        std::error_code ec;
+        if (d.file.empty() || !std::filesystem::exists(d.file, ec))
+        {
+            return;
+        }
+        if (CodeToolsVsix::NativeEditor* editor = context_->documents->openAt(d.file.wstring(), d.line, d.column))
+        {
+            if (d.line > 0)
+            {
+                DocumentsController::highlight(*editor, d.line, d.line);
+            }
+        }
+    }
+}

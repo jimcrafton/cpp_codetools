@@ -426,6 +426,38 @@ std::vector<std::string> cleanCommandLine(const std::vector<std::string>& comman
     return args;
 }
 
+namespace {
+
+struct ProjectDatabase {
+    std::mutex mutex;
+    fs::path sourceRoot;
+    fs::path databaseDir;
+};
+
+ProjectDatabase& projectDatabase() {
+    static ProjectDatabase project;
+    return project;
+}
+
+// Whether `file` is inside `root` (both absolute and normalized; case ignored, as Windows does).
+bool isUnder(const fs::path& file, const fs::path& root) {
+    std::string f = lower(file.lexically_normal().make_preferred().string());
+    std::string r = lower(root.lexically_normal().make_preferred().string());
+    while (!r.empty() && (r.back() == '\\' || r.back() == '/')) {
+        r.pop_back();
+    }
+    return !r.empty() && f.size() > r.size() && f.compare(0, r.size(), r) == 0 && (f[r.size()] == '\\' || f[r.size()] == '/');
+}
+
+} // namespace
+
+void setProjectCompileDatabase(const std::string& sourceRoot, const std::string& databaseDir) {
+    ProjectDatabase& project = projectDatabase();
+    std::lock_guard<std::mutex> lock(project.mutex);
+    project.sourceRoot = databaseDir.empty() ? fs::path() : fs::path(sourceRoot).lexically_normal();
+    project.databaseDir = databaseDir.empty() ? fs::path() : fs::path(databaseDir).lexically_normal();
+}
+
 CompileFlags compileFlagsFor(const std::string& filePath) {
     CompileFlags flags;
     flags.args = defaultCompileArgs();
@@ -434,28 +466,47 @@ CompileFlags compileFlagsFor(const std::string& filePath) {
         const fs::path file = fs::absolute(fs::path(filePath), ignored).lexically_normal();
         const bool cppSource = isCppSource(file);
 
+        // The file's flags from one database; false when it has no entry the file can use.
+        const auto fromDatabase = [&](const fs::path& databaseDir) {
+            Command command;
+            bool borrowed = false;
+            if (!findCommand(databaseDir, file, command, borrowed)) {
+                return false;
+            }
+            bool clMode = false;
+            std::vector<std::string> args = cleanCommandLineImpl(command.args, command.directory,
+                absolutize(command.file, command.directory), &clMode);
+            addEditorArgs(args);
+            // A header (or anything not a C++ source) is still parsed as C++.
+            if (!cppSource) {
+                args.push_back(clMode ? "/TP" : "-xc++");
+            }
+            flags.args = std::move(args);
+            // libclang loads a compile_flags.txt in the same directory in preference to the JSON
+            // database (and offers no way to choose): say which one it really was.
+            const fs::path flagsFile = databaseDir / "compile_flags.txt";
+            flags.origin = (fs::is_regular_file(flagsFile, ignored) ? flagsFile : databaseDir / "compile_commands.json").string();
+            return true;
+        };
+
+        fs::path projectDir;
+        {
+            ProjectDatabase& project = projectDatabase();
+            std::lock_guard<std::mutex> lock(project.mutex);
+            if (!project.databaseDir.empty() && isUnder(file, project.sourceRoot)) {
+                projectDir = project.databaseDir;
+            }
+        }
+        if (!projectDir.empty() && fs::is_regular_file(projectDir / "compile_commands.json", ignored) && fromDatabase(projectDir)) {
+            return flags;
+        }
+
         fs::path dir = file.parent_path();
         for (int level = 0; level < 16 && !dir.empty(); ++level) {
             for (const fs::path& databaseDir : databasesBeside(dir)) {
-                Command command;
-                bool borrowed = false;
-                if (!findCommand(databaseDir, file, command, borrowed)) {
-                    continue;
+                if (fromDatabase(databaseDir)) {
+                    return flags;
                 }
-                bool clMode = false;
-                std::vector<std::string> args = cleanCommandLineImpl(command.args, command.directory,
-                    absolutize(command.file, command.directory), &clMode);
-                addEditorArgs(args);
-                // A header (or anything not a C++ source) is still parsed as C++.
-                if (!cppSource) {
-                    args.push_back(clMode ? "/TP" : "-xc++");
-                }
-                flags.args = std::move(args);
-                // libclang loads a compile_flags.txt in the same directory in preference to the JSON
-                // database (and offers no way to choose): say which one it really was.
-                const fs::path flagsFile = databaseDir / "compile_flags.txt";
-                flags.origin = (fs::is_regular_file(flagsFile, ignored) ? flagsFile : databaseDir / "compile_commands.json").string();
-                return flags;
             }
 
             const fs::path flagsFile = dir / "compile_flags.txt";

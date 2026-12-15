@@ -408,10 +408,8 @@ namespace CodeToolsVsix
         newui::PopupTool* openTypePicker_ = nullptr;
         newui::Connection openTypePickerDismissConnection_;
 
-        // Set false in the destructor, checked by openDialogEditorFor()'s own posted task before
-        // it touches this PropertiesGrid - same reasoning, same pattern as newui::PopupTool's own
-        // aliveFlag_ (popuptool.h): that posted task can still be sitting in RunLoop's queue after
-        // this PropertiesGrid itself is destroyed (the document/tab closing) in the meantime.
+        // Expires with the grid; guards the delegate picker's row callbacks, which the popup runs
+        // (posts use post(this) + cancelPosts).
         std::shared_ptr<bool> aliveFlag_ = std::make_shared<bool>(true);
     };
 }

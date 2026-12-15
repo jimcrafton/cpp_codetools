@@ -5,25 +5,66 @@
     "minor": 24,
     "patch": 0
   },
-  
+
   "configurePresets": [
     {
-      "name": "build-dir-debug",
-      "displayName": "Debug (build/)",
+      "name": "x64-base",
+      "hidden": true,
       "generator": "Visual Studio 18 2026",
-      "binaryDir": "${sourceDir}/build"      
+      "binaryDir": "${sourceDir}/build"
+    },
+    {
+      "name": "x64-Debug",
+      "displayName": "x64-Debug",
+      "inherits": "x64-base"
+    },
+    {
+      "name": "x64-Release",
+      "displayName": "x64-Release",
+      "inherits": "x64-base"
+    },
+    {
+      "name": "ninja-base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/out/ninja/${presetName}",
+      "architecture": { "value": "x64", "strategy": "external" }
+    },
+    {
+      "name": "ninja-debug",
+      "displayName": "Ninja Debug",
+      "inherits": "ninja-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
+      "name": "ninja-release",
+      "displayName": "Ninja Release",
+      "inherits": "ninja-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
     }
   ],
   "buildPresets": [
     {
-      "name": "build-dir-debug",
-      "configurePreset": "build-dir-debug",
+      "name": "x64-Debug",
+      "displayName": "x64-Debug",
+      "configurePreset": "x64-Debug",
       "configuration": "Debug"
     },
     {
-      "name": "build-dir-release",
-      "configurePreset": "build-dir-debug",
+      "name": "x64-Release",
+      "displayName": "x64-Release",
+      "configurePreset": "x64-Release",
       "configuration": "Release"
+    },
+    {
+      "name": "ninja-debug",
+      "displayName": "Ninja Debug",
+      "configurePreset": "ninja-debug"
+    },
+    {
+      "name": "ninja-release",
+      "displayName": "Ninja Release",
+      "configurePreset": "ninja-release"
     }
   ]
 }

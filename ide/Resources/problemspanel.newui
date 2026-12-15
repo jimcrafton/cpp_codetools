@@ -1,0 +1,28 @@
+{
+  meta: {
+    author: "",
+    date: "2026-12-14",
+    copyright: "",
+    version: "0.1.0"
+  },
+  type: "SubView",
+  visible: true,
+  name: "problemsPanel",
+  layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
+  childViews: [
+    {
+      type: "Label",
+      name: "problemsSummary",
+      text: "No problems",
+      style: { type: "LabelStyle", text: "No problems", textColor: "WindowText" },
+      desiredSize: { type: "Size", width: 0, height: 22 },
+      desiredSizeOverride: true
+    },
+    {
+      type: "TableView",
+      visible: true,
+      name: "problemsTable",
+      layoutParams: { type: "FlexLayoutParams", weight: 1 }
+    }
+  ]
+}

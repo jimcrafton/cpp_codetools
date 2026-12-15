@@ -1,0 +1,193 @@
+#include "DocumentsController.h"
+
+#include "CommandsController.h"
+
+#include <CppEditor.h>
+#include <DesignerEditor.h>
+
+#ifdef CPPTOOLS_GUI_AUTOMATION
+#include <newui/automation.h>
+#endif
+#include <newui/dialogs.h>
+#include <newui/frame.h>
+#include <newui/layout.h>
+#include <newui/utils.h>
+
+#include <commdlg.h>
+
+using namespace CodeToolsVsix;
+
+namespace codetools
+{
+    namespace
+    {
+        // A new editor in a child window of `parent`, built on the UI thread; its tab page sizes it once laid out.
+        std::unique_ptr<NativeEditor> makeEditor(DocumentType type, HWND parent)
+        {
+            constexpr int kInitialSize = 100;
+            std::unique_ptr<NativeEditor> editor;
+            if (type == DocumentType::Designer)
+            {
+                auto designer = std::make_unique<DesignerEditor>(parent, 0, 0, kInitialSize, kInitialSize);
+                designer->installDialogPrompts();
+                editor = std::move(designer);
+            }
+            else
+            {
+                editor = std::make_unique<CppEditor>(parent, 0, 0, kInitialSize, kInitialSize);
+            }
+            return editor->windowHandle() != nullptr ? std::move(editor) : nullptr;
+        }
+
+        std::wstring showOpenDialog(HWND owner)
+        {
+            wchar_t path[MAX_PATH] = L"";
+            OPENFILENAMEW ofn{};
+            ofn.lStructSize = sizeof(ofn);
+            ofn.hwndOwner = owner;
+            ofn.lpstrFilter = L"All Files\0*.*\0";
+            ofn.lpstrFile = path;
+            ofn.nMaxFile = static_cast<DWORD>(std::size(path));
+            ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+            return GetOpenFileNameW(&ofn) ? std::wstring(path) : std::wstring();
+        }
+    }
+
+    DocumentsController::DocumentsController(newui::SubView& area)
+    {
+        tabs_ = new DocumentTabs([this](DocumentType type, HWND parent) {
+            std::unique_ptr<NativeEditor> editor = makeEditor(type, parent);
+#ifdef CPPTOOLS_GUI_AUTOMATION
+            // Each tab's editor has a RootView of its own; a driver finds its views only if it is exposed too.
+            if (editor && editor->automationRootView() != nullptr)
+            {
+                newui::Automation::expose(*editor->automationRootView());
+            }
+#endif
+            // A problem in the Designer's controller header opens that header at the line.
+            if (auto* designer = dynamic_cast<DesignerEditor*>(editor.get()))
+            {
+                designer->setOpenLocationHandler([this](const std::wstring& path, std::size_t line, std::size_t column) {
+                    return openAt(path, line, column) != nullptr;
+                });
+            }
+            return editor;
+        });
+        tabs_->setName("documentTabs");
+        tabs_->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
+        tabs_->style().setBackgroundRole("WindowBackground");
+        area.addChild(tabs_);
+        tabs_->setActiveSourceHandler([this](const std::wstring& path) {
+            onActiveSourceChanged(*this, path);
+        });
+    }
+
+    void DocumentsController::bind(IdeContext& context)
+    {
+        context_ = &context;
+        tabs_->setChangedOnDiskHandler([this](const std::wstring& path) {
+            const std::string text = newui::wideToUtf8(path) + "\n\nThis file was changed outside the editor and you have unsaved edits.\n"
+                                     "Reload it and lose your edits?";
+            return newui::Dialog::showMessageBox(context_->frame->frameHandle(), text, "codetools",
+                                                 newui::MessageBoxButtons::YesNo, newui::MessageBoxIcon::Warning) == newui::DialogResult::Yes;
+        });
+
+        CommandsController& commands = *context.commands;
+        commands.add({"file.openFile", [this]() {
+            const std::wstring path = showOpenDialog(context_->frame->frameHandle());
+            if (!path.empty())
+            {
+                open(path);
+            }
+        }, {}, newui::vkLetterO, newui::kmCtrl});
+        commands.add({"file.save", [this]() { saveActive(); }, [this]() { return tabs_->activeEditor() != nullptr; }, newui::vkLetterS, newui::kmCtrl});
+        commands.add({"file.closeTab", [this]() { tabs_->closeActive(); }, [this]() { return tabs_->count() > 0; }, newui::vkLetterW, newui::kmCtrl});
+    }
+
+    DocumentType DocumentsController::typeFor(const std::wstring& path)
+    {
+        const std::size_t dot = path.rfind(L'.');
+        const bool design = dot != std::wstring::npos && newui::toLowerCase(newui::wideToUtf8(path.substr(dot))) == ".newui";
+        return design ? DocumentType::Designer : DocumentType::CppSource;
+    }
+
+    NativeEditor* DocumentsController::open(const std::wstring& path)
+    {
+        return openAt(path, 0, 0);
+    }
+
+    NativeEditor* DocumentsController::openAt(const std::wstring& path, std::size_t line, std::size_t column)
+    {
+        if (path.empty())
+        {
+            return nullptr;
+        }
+        NativeEditor* editor = line > 0 ? tabs_->openAt(path, typeFor(path), line, column > 0 ? column : 1) : tabs_->open(path, typeFor(path));
+        if (editor == nullptr && context_ != nullptr && context_->status)
+        {
+            context_->status("Couldn't open " + newui::wideToUtf8(path));
+        }
+        return editor;
+    }
+
+    void DocumentsController::highlight(NativeEditor& editor, std::size_t line, std::size_t endLine, std::size_t column, std::size_t endColumn)
+    {
+        const bool exact = column > 0 && endColumn > 0;
+        const std::wstring span = exact
+            ? std::to_wstring(line) + L":" + std::to_wstring(column) + L":" + std::to_wstring(endLine) + L":" + std::to_wstring(endColumn)
+            : std::to_wstring(line) + L":" + std::to_wstring(endLine);
+        EditorCommandArgs args{};
+        args.text1 = span.c_str();
+        args.text1Length = span.size();
+        editor.execCommand(exact ? EditorCommand::HighlightSpan : EditorCommand::HighlightLines, 0, &args);
+    }
+
+    bool DocumentsController::saveAll()
+    {
+        bool ok = true;
+        for (std::size_t i = 0; i < tabs_->count(); ++i)
+        {
+            NativeEditor* editor = tabs_->editorAt(i);
+            const std::wstring path = tabs_->pathAt(i);
+            if (editor == nullptr || !editor->isDirty() || path.empty())
+            {
+                continue;
+            }
+            if (editor->save(path.c_str(), path.size()))
+            {
+                tabs_->editorSaved(editor);
+            }
+            else
+            {
+                ok = false;
+                if (context_ != nullptr && context_->status)
+                {
+                    context_->status("Couldn't save " + newui::wideToUtf8(path));
+                }
+            }
+        }
+        return ok;
+    }
+
+    bool DocumentsController::saveActive()
+    {
+        NativeEditor* editor = tabs_->activeEditor();
+        if (editor == nullptr)
+        {
+            return false;
+        }
+        const std::wstring& path = tabs_->activePath();
+        const bool saved = editor->save(path.c_str(), path.size());
+        tabs_->editorSaved(editor);
+        if (context_ != nullptr && context_->status)
+        {
+            context_->status((saved ? "Saved " : "Couldn't save ") + newui::wideToUtf8(path));
+        }
+        return saved;
+    }
+
+    void DocumentsController::closeAll()
+    {
+        tabs_->closeAll();
+    }
+}

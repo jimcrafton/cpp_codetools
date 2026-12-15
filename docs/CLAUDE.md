@@ -30,6 +30,9 @@
   `cmake --build build/_deps/newui-build --config Debug --target newui`
   (from `build/` it fails with MSB1009).
 - `CMakePresets.json` pins VS Open Folder to `build/`. If `out/build/` reappears, delete it.
+  `ninja-debug`/`ninja-release` (for the codetools IDE) build into `out/ninja/<preset>/`: keep those.
+- An existing `3rdparty/newui` checkout is always used as is (CMakeLists.txt sets `FETCHCONTENT_SOURCE_DIR_NEWUI`
+  to it), so a new build folder never stashes/pops it; without one, configure fetches it.
 
 ## newui dependency gotchas
 - newui's `cmake/ReflectGen.cmake` requires `tools/reflectgen/.venv`. Our root CMakeLists bootstraps it on

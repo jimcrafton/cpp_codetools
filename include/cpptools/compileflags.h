@@ -30,6 +30,11 @@ struct CompileFlags {
 // A header is parsed as C++ whatever the language of the entry it borrowed flags from. Never throws.
 CompileFlags compileFlagsFor(const std::string& filePath);
 
+// The build folder whose compile_commands.json compileFlagsFor() uses first for files under sourceRoot (the IDE's
+// selected preset), before any it finds by looking. A file it has no entry for, or a missing database, falls back to
+// looking. An empty databaseDir clears it. Any thread.
+void setProjectCompileDatabase(const std::string& sourceRoot, const std::string& databaseDir);
+
 // Whether compileFlagsFor() keeps each compile_commands.json opened between calls (valid while the file's modification
 // time is unchanged) instead of opening it again for every file. On by default; the tests turn it off to compare the two. Any thread.
 void setCompileDatabaseCacheEnabled(bool enabled);

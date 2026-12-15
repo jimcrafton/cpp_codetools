@@ -1,0 +1,63 @@
+#pragma once
+
+#include <newui/action.h>
+#include <newui/controllers.h>
+#include <newui/keyboard_constants.h>
+
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace newui
+{
+    class MenuBar;
+    class View;
+}
+
+namespace codetools
+{
+    // One thing the user can ask the IDE to do, under a stable id ("file.save", "debug.stepOver").
+    struct Command
+    {
+        std::string id;
+        std::function<void()> run;
+        std::function<bool()> enabled;   // empty: always
+        newui::VirtualKeyCode key = newui::vkUndefined;
+        std::uint32_t keyMask = newui::kmUndefined;
+    };
+
+    // Every command of the IDE. Menu items and keys only name a command id; what a command does is written once, here.
+    class CommandsController : public newui::Controller
+    {
+    public:
+        // Keys are matched only for keys sent to scope's window (and the windows it owns).
+        explicit CommandsController(newui::View& scope);
+
+        // Throws std::logic_error for an id already added.
+        void add(Command command);
+        bool has(const std::string& id) const { return commands_.count(id) != 0; }
+        bool enabled(const std::string& id) const;
+        // False when there is no such command or it is not enabled now.
+        bool run(const std::string& id);
+        std::vector<std::string> ids() const;
+
+        // Binds menu items, named by path ("File/Save"), to command ids. Returns what could not be bound (an unknown item or command).
+        std::vector<std::string> bindMenus(newui::MenuBar& bar, const std::vector<std::pair<std::string, std::string>>& table);
+
+    protected:
+        void beforeDestruction() override;
+
+    private:
+        struct Entry
+        {
+            Command command;
+            std::unique_ptr<newui::Action> action;   // the key, when there is one; registered with UIInputManager
+        };
+
+        newui::View& scope_;
+        std::map<std::string, Entry> commands_;
+    };
+}

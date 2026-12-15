@@ -255,7 +255,10 @@ TEST(CMakeModel, ReadsThisRepositorysOwnBuildTree) {
         EXPECT_TRUE(hasDebug);
     }
 
-    EXPECT_FALSE(loadFileApi(build, "NoSuchConfig").ok());
+    // A single-config reply (Ninja) is read whatever configuration is asked for.
+    if (model.multiConfig) {
+        EXPECT_FALSE(loadFileApi(build, "NoSuchConfig").ok());
+    }
 }
 
 TEST(CMakeModel, ABorrowedHeaderBuildsWithTheSettingsOfTheFileItWasBorrowedFrom) {

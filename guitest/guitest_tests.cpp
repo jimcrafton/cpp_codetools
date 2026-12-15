@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <vector>
 
 namespace {
@@ -608,6 +609,95 @@ TEST(GuiTest, AnOpenDesignerFollowsALiveThemeSwitch) {
     }
     std::error_code ignored;
     std::filesystem::remove_all(folder, ignored);
+}
+
+namespace {
+
+// Opens `fileName` (written into a fresh temp folder) in the designer; returns the folder.
+std::filesystem::path openDesignerOn(guitest::App*& out, const std::string& fileName, const std::string& text) {
+    std::filesystem::path folder = std::filesystem::temp_directory_path() / ("guitest_drop_" + std::to_string(::GetTickCount64()));
+    std::filesystem::create_directories(folder);
+    std::ofstream(folder / fileName) << text;
+    out = new guitest::App(TESTHARNESS_EXE, { folder.string() });
+    guitest::App& app = *out;
+    app.clickSegment("explorerModes", 0);
+    for (int i = 0; i < 100; ++i) {
+        expandAll(app, "explorerTree");
+        if (hasRow(app.tree("explorerTree", 50).rows(), fileName)) break;
+        ::Sleep(100);
+    }
+    app.doubleClickRow("explorerTree", fileName);
+    for (int i = 0; i < 100; ++i) {
+        try { if (app.find("toolboxTreeView").visible) break; } catch (const std::exception&) {}
+        ::Sleep(100);
+    }
+    app.waitIdle();
+    return folder;
+}
+
+// Drags the Toolbox's Button entry onto the middle of the named canvas view; returns the new button's
+// screen rect (it is the only Button there, named button1 by the designer).
+guitest::ScreenRect dropAButtonOn(guitest::App& app, const std::string& target) {
+    guitest::TreeRowInfo row;
+    std::string toolbox;
+    for (const guitest::TreeRowInfo& r : app.tree("toolboxTreeView", 200).rows()) {
+        toolbox += r.text + " ";
+        if (r.text == "Button" && row.text.empty()) {
+            row = r;
+        }
+    }
+    if (row.text.empty()) {
+        throw std::runtime_error("no Button row in the Toolbox: " + toolbox);
+    }
+    const POINT from{ static_cast<LONG>(row.x + row.w / 2), static_cast<LONG>(row.y + row.h / 2) };
+    const guitest::ScreenRect canvas = app.find(target);
+    const POINT to{ static_cast<LONG>(canvas.x + 40), static_cast<LONG>(canvas.y + 40) };
+    app.dragAndDrop(from, to);
+    for (int i = 0; i < 50; ++i) {
+        try { return app.find("button1"); } catch (const std::exception&) {}
+        ::Sleep(100);
+    }
+    std::string outline;
+    for (const guitest::TreeRowInfo& r : app.tree("documentOutlineTreeView", 50).rows()) {
+        outline += std::string(r.depth * 2, ' ') + r.text + "\n";
+    }
+    throw std::runtime_error("no button1 after the drop from (" + std::to_string(from.x) + "," + std::to_string(from.y) + ") to (" + std::to_string(to.x) + "," + std::to_string(to.y) + "); outline:\n" + outline);
+}
+
+}
+
+// A Button dragged from the Toolbox lands at the default width (120 dips) and its own height, and stays
+// that size once laid out - in a free-position fragment and a flex one (which may stretch the width).
+TEST(GuiTest, AControlDroppedFromTheToolboxKeepsTheNewControlSize) {
+    struct Case { const char* layout; bool exactWidth; };
+    for (const Case& c : { Case{ "", true }, Case{ "layout: { type: \"FlexLayout\" }, ", false } }) {
+        SCOPED_TRACE(c.layout[0] == 0 ? "no layout" : c.layout);
+        guitest::App* appPtr = nullptr;
+        const std::filesystem::path folder = openDesignerOn(appPtr, "drop.newui",
+            std::string("{ type: \"SubView\", visible: true, name: \"dropRoot\", ") + c.layout +
+            "desiredSize: { type: \"Size\", width: 400, height: 300 }, desiredSizeOverride: true, childViews: [] }\n");
+        {
+            std::unique_ptr<guitest::App> app(appPtr);
+            const double scale = app->windowDpi() / 96.0;
+            const guitest::ScreenRect button = dropAButtonOn(*app, "dropRoot");
+            ASSERT_TRUE(button.visible);
+            if (c.exactWidth) {
+                EXPECT_NEAR(button.w, 120 * scale, 2) << "width";
+            } else {
+                EXPECT_GE(button.w, 120 * scale - 2) << "width";
+            }
+            const std::string desired = app->property("button1", "desiredSize");
+            const std::size_t at = desired.find("\"height\"");
+            ASSERT_NE(at, std::string::npos) << desired;
+            const double ownHeight = std::atof(desired.c_str() + desired.find(':', at) + 1);
+            EXPECT_GT(ownHeight, 0.0);
+            EXPECT_NEAR(button.h, ownHeight * scale, 2) << "height";
+            app->waitIdle();
+            EXPECT_NEAR(app->find("button1").h, button.h, 1) << "the button changed size after the drop";
+        }
+        std::error_code ignored;
+        std::filesystem::remove_all(folder, ignored);
+    }
 }
 
 TEST(GuiTest, TheDesignerProblemsPopupTakesKeyboardFocusAndGivesItBackOnEscape) {

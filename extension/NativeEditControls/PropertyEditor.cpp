@@ -3,6 +3,7 @@
 #include "ColorChoices.h"
 #include "ColorEditorDialog.h"
 #include "GradientEditorDialog.h"
+#include "GridTracksEditorDialog.h"
 #include "PaintUtils.h"
 #include "ViewStyleRegistry.h"
 
@@ -227,8 +228,12 @@ namespace CodeToolsVsix
         // real installed face). Only name/size/bold/italic feed into that lookup at all -
         // underlined/strikeThrough are plain storage Font::blFont() never consults (see Font's own
         // class comment, font.h), so those two are never gated by this.
+        // An automatic font (no name) has no face of its own: check the UI font it resolves to.
         bool fontResolves(const newui::Font& font)
         {
+            if (font.isAutomatic()) {
+                return newui::FontManager::resolveAutomatic(font, newui::ControlSize::Regular).blFont() != nullptr;
+            }
             return font.blFont() != nullptr;
         }
 
@@ -350,7 +355,7 @@ namespace CodeToolsVsix
             case newui::GridTrackKind::Star:
                 text += track.value == 1.0f ? std::string("*") : formatFloat(track.value) + "*";
                 break;
-            case newui::GridTrackKind::Fixed: text += formatFloat(track.value); break;
+            case newui::GridTrackKind::Fixed: text += formatFloat(track.value) + "px"; break;   // a bare number is a count
             }
         }
         return text;
@@ -366,6 +371,18 @@ namespace CodeToolsVsix
             }
         }
         if (blank) {
+            return tracks;
+        }
+
+        // A lone whole number is a track count ("2" = two equal rows), not a size.
+        const std::size_t firstDigit = text.find_first_not_of(" \t");
+        const std::size_t lastDigit = text.find_last_not_of(" \t");
+        const std::string whole = text.substr(firstDigit, lastDigit - firstDigit + 1);
+        if (whole.find_first_not_of("0123456789") == std::string::npos) {
+            if (whole.size() > 3 || std::stoul(whole) > kMaxTrackCount) {
+                return std::nullopt;
+            }
+            tracks.assign(std::stoul(whole), newui::GridTrack{ newui::GridTrackKind::Star, 1.0f });
             return tracks;
         }
 
@@ -425,7 +442,25 @@ namespace CodeToolsVsix
 
     std::string GridTracksPropertyEditor::valueAsString() const
     {
-        return format(std::any_cast<std::vector<newui::GridTrack>>(rawValue()));
+        return summary(std::any_cast<std::vector<newui::GridTrack>>(rawValue()), property_->name() != "columns");
+    }
+
+    std::string GridTracksPropertyEditor::summary(const std::vector<newui::GridTrack>& tracks, bool rows)
+    {
+        const std::string noun = rows ? "row" : "column";
+        if (tracks.empty()) {
+            return "no " + noun + "s (one cell)";
+        }
+        return std::to_string(tracks.size()) + " " + noun + (tracks.size() == 1 ? "" : "s") + ": " + format(tracks);
+    }
+
+    void GridTracksPropertyEditor::edit(newui::View* owner)
+    {
+        GridTracksEditorDialog dialog;
+        dialog.setTracks(std::any_cast<std::vector<newui::GridTrack>>(rawValue()), property_->name() != "columns");
+        if (dialog.showModal(owner) == newui::DialogResult::Ok) {
+            commitValue(std::any(dialog.tracks()));
+        }
     }
 
     std::optional<std::any> GridTracksPropertyEditor::parseValue(const std::string& text) const

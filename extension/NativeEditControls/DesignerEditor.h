@@ -488,7 +488,8 @@ namespace CodeToolsVsix
             GeometryEditResult result;
             const LayoutEditingPolicy* policy = nullptr;
         };
-        std::optional<ToolboxPlacement> toolboxPlacementAt(const newui::Point& rootLocalPt, newui::SubView* ghost) const;
+        std::optional<ToolboxPlacement> toolboxPlacementAt(const newui::Point& rootLocalPt, newui::SubView* ghost,
+            const newui::Size& size) const;
 
         // Live state while a Toolbox drag hovers the surface (see hoverToolboxEntryAt()).
         struct ToolboxHover
@@ -499,6 +500,8 @@ namespace CodeToolsVsix
         };
         ToolboxHover toolboxHover_;
         std::unique_ptr<newui::SubView> hoverGhost_;  // stands in for the not-yet-created control
+        std::wstring hoverPayload_;                   // the payload hoverSize_ was measured for
+        newui::Size hoverSize_;                        // the size the dragged control will be created at
 
         // Empties the design surface back to a blank document: selection, every child of
         // rootViewProxy() (deleted), frameProxy() title, Outline, undo history, dirty flag. Shared
@@ -656,7 +659,7 @@ namespace CodeToolsVsix
         ViewDesignerController viewDesignerController_;
         ViewDesignerModel* viewDesignerModel_ = nullptr;   // owned by viewDesignerController_
         newui::UndoStack undoStack_;
-        // Cleared in the destructor; guards editComponent()'s posted task.
+        // Cleared in the destructor; guards the issues popup's click callback (posts use post(this) + cancelPosts).
         std::shared_ptr<bool> aliveFlag_ = std::make_shared<bool>(true);
         std::unique_ptr<MenuDesigner> menuDesigner_;
 

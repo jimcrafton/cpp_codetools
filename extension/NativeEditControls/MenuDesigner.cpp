@@ -277,7 +277,9 @@ namespace CodeToolsVsix
 
     MenuDesigner::~MenuDesigner()
     {
-        *alive_ = false;
+        if (newui::RunLoop::current()) {
+            newui::RunLoop::current().cancelPosts(this);
+        }
         // Not close(): that commits an open edit, which would call back into the editor.
         dragItem_ = nullptr;
         editParent_ = nullptr;
@@ -961,17 +963,11 @@ namespace CodeToolsVsix
         // A command that opens the edit field runs after this key event: RootView hands the same
         // key on to whatever is focused once this returns - that would be the new field, and the
         // key (Right arrow, Enter) would collapse its selection or commit it at once.
-        std::shared_ptr<bool> alive = alive_;
-        auto afterKey = [alive](std::function<void()> command) {
-            auto guarded = [alive, command] {
-                if (*alive) {
-                    command();
-                }
-            };
+        auto afterKey = [this](std::function<void()> command) {
             if (newui::RunLoop::current()) {
-                newui::RunLoop::current().post(std::move(guarded));
+                newui::RunLoop::current().post(this, std::move(command));
             } else {
-                guarded();
+                command();
             }
         };
         switch (vkCode) {
@@ -1009,17 +1005,11 @@ namespace CodeToolsVsix
 
         // Each command is posted: this can run inside a root-level mouse handler, and RootView
         // resets focus after that - a rename started right here would end at once.
-        std::shared_ptr<bool> alive = alive_;
-        auto post = [alive](std::function<void()> command) {
-            auto guarded = [alive, command] {
-                if (*alive) {
-                    command();
-                }
-            };
+        auto post = [this](std::function<void()> command) {
             if (newui::RunLoop::current()) {
-                newui::RunLoop::current().post(std::move(guarded));
+                newui::RunLoop::current().post(this, std::move(command));
             } else {
-                guarded();
+                command();
             }
         };
 

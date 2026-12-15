@@ -71,6 +71,9 @@ namespace CodeToolsVsix
     PropertiesGrid::~PropertiesGrid()
     {
         *aliveFlag_ = false;
+        if (newui::RunLoop::current()) {
+            newui::RunLoop::current().cancelPosts(this);
+        }
 
         if (openTypePicker_ != nullptr) {
             // Removes our own onDismissed listener *before* dismiss() - dismiss() defers its real
@@ -524,14 +527,11 @@ namespace CodeToolsVsix
         const newui::Rect anchor = treeView_->localToScreen(PropertyItem::ellipsisButtonRectFor(*valueRect));
         // Posted, never inline: this runs inside the row's mouse-down dispatch, and RootView's mouse-down
         // tail would steal focus straight back from a popup created now (see openDialogEditorFor()).
-        std::weak_ptr<bool> alive = aliveFlag_;
-        auto show = [this, alive, anchor]() {
-            if (!alive.expired()) {
-                showDelegatePickerPopup(anchor);
-            }
+        auto show = [this, anchor]() {
+            showDelegatePickerPopup(anchor);
         };
         if (newui::RunLoop::current()) {
-            newui::RunLoop::current().post(std::move(show));
+            newui::RunLoop::current().post(this, std::move(show));
         } else {
             show();
         }
@@ -574,14 +574,15 @@ namespace CodeToolsVsix
                     std::weak_ptr<bool> aliveCopy = alive;
                     const std::size_t index = i;
                     popup->dismiss();
+                    if (aliveCopy.expired()) {
+                        return;
+                    }
                     // After the popup is gone: this runs inside the popup's own click dispatch.
-                    auto choose = [self, aliveCopy, index]() {
-                        if (!aliveCopy.expired()) {
-                            self->chooseDelegatePickerRow(index);
-                        }
+                    auto choose = [self, index]() {
+                        self->chooseDelegatePickerRow(index);
                     };
                     if (newui::RunLoop::current()) {
-                        newui::RunLoop::current().post(std::move(choose));
+                        newui::RunLoop::current().post(self, std::move(choose));
                     } else {
                         choose();
                     }
@@ -963,15 +964,8 @@ namespace CodeToolsVsix
         auto* ownerView = dynamic_cast<newui::View*>(model_->selected());
         newui::View* owner = ownerView != nullptr ? ownerView : static_cast<newui::View*>(treeView_);
         std::shared_ptr<PropertyEditor> sharedEditor = std::move(editor);
-        std::shared_ptr<bool> alive = aliveFlag_;
-        auto openNow = [this, alive, sharedEditor, owner, anchorScreenRect] {
-            // this PropertiesGrid could have been destroyed between the click that requested
-            // this and the posted task actually running (e.g. the document/tab closing in the
-            // same input burst) - same aliveFlag_ guard PopupTool's own postCreate() already uses
-            // for its own posted first-repaint task, for the identical reason.
-            if (!*alive) {
-                return;
-            }
+        // Posted under this: the destructor's cancelPosts() drops it if the grid goes first.
+        auto openNow = [this, sharedEditor, owner, anchorScreenRect] {
             newui::PopupTool* popup = sharedEditor->editAsync(owner, anchorScreenRect);
             if (popup != nullptr) {
                 // Tracked for lifetime only - the popup commits through its own captured
@@ -984,7 +978,7 @@ namespace CodeToolsVsix
             treeView_->style().markDirty();
         };
         if (newui::RunLoop::current()) {
-            newui::RunLoop::current().post(std::move(openNow));
+            newui::RunLoop::current().post(this, std::move(openNow));
         } else {
             openNow();
         }

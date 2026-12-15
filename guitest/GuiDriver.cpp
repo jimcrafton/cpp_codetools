@@ -462,6 +462,24 @@ Reply App::tree(const std::string& name, int limit) {
     return reply;
 }
 
+Reply App::table(const std::string& name, int limit) {
+    Reply reply = ask("{\"cmd\":\"table\",\"name\":" + quoteJson(name) + ",\"limit\":" + std::to_string(limit) + "}");
+    if (!reply.ok()) {
+        throw std::runtime_error(reply.error());
+    }
+    return reply;
+}
+
+void App::clickTableRow(const std::string& name, const std::string& text) {
+    for (const Reply& row : table(name, 500).objects("rows")) {
+        if (row.text("text").find(text) != std::string::npos) {
+            clickAt(POINT{ static_cast<LONG>(row.number("x") + row.number("w") / 2), static_cast<LONG>(row.number("y") + row.number("h") / 2) });
+            return;
+        }
+    }
+    throw std::runtime_error("no row containing '" + text + "' in " + name);
+}
+
 void App::clickSegment(const std::string& name, int index) {
     Reply reply = segment(name, index);
     clickAt(POINT{ static_cast<LONG>(reply.number("x") + reply.number("w") / 2),
@@ -937,6 +955,36 @@ void App::drag(POINT from, POINT to) {
     up.type = INPUT_MOUSE;
     up.mi.dwFlags = MOUSEEVENTF_LEFTUP;
     send(&up, 1);
+    waitIdle();
+}
+
+void App::dragAndDrop(POINT from, POINT to) {
+    bringToFront();
+    requireVisibleAt(from);
+    moveTo(from);
+    INPUT down = {};
+    down.type = INPUT_MOUSE;
+    down.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+    send(&down, 1);
+    const int steps = 20;
+    try {
+        for (int i = 1; i <= steps; ++i) {
+            moveTo(POINT{ from.x + (to.x - from.x) * i / steps, from.y + (to.y - from.y) * i / steps });
+            ::Sleep(40);
+        }
+        ::Sleep(150);   // let the target see the hover before the drop
+    } catch (...) {
+        INPUT release = {};
+        release.type = INPUT_MOUSE;
+        release.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+        ::SendInput(1, &release, sizeof(INPUT));
+        throw;
+    }
+    INPUT up = {};
+    up.type = INPUT_MOUSE;
+    up.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+    send(&up, 1);
+    ::Sleep(200);
     waitIdle();
 }
 

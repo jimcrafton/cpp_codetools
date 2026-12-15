@@ -1,27 +1,40 @@
-﻿// McpServer: Model Context Protocol (JSON-RPC 2.0) front end over a DebugService.
-// Transport is newline-delimited JSON, as MCP's stdio transport specifies.
+// McpServer: the debugger's MCP front end - DebugService's commands as mcp::Server tools.
 #pragma once
 
 #include "dbg/service.h"
+#include "mcp/server.h"
 
 #include <iosfwd>
 #include <optional>
 
 namespace dbg {
 
-class McpServer {
+// DebugService as an MCP tool provider (tools by policy; the snapshot and console as resources).
+class DebugToolProvider : public mcp::ToolProvider {
 public:
-    explicit McpServer(DebugService& service) : service_(service) {}
+    explicit DebugToolProvider(DebugService& service) : service_(service) {}
 
-    // One JSON-RPC message in, the response out (nullopt for notifications).
-    std::optional<JsonReply> handle(const json5::value& request);
+    std::vector<mcp::ToolInfo> tools() override;
+    JsonReply call(const std::string& name, const json5::value& args) override;
+    std::vector<mcp::ResourceInfo> resources() override;
+    std::optional<std::string> readResource(const std::string& uri) override;
 
-    // Reads messages from `in` until EOF, writing one response line per request to `out`.
-    // (JSON-RPC batches are not supported: MCP dropped them in 2025-06-18.)
-    void run(std::istream& in, std::ostream& out);
+    static mcp::ServerInfo serverInfo();
 
 private:
     DebugService& service_;
+};
+
+class McpServer {
+public:
+    explicit McpServer(DebugService& service) : provider_(service), server_(DebugToolProvider::serverInfo(), provider_) {}
+
+    std::optional<JsonReply> handle(const json5::value& request) { return server_.handle(request); }
+    void run(std::istream& in, std::ostream& out) { server_.run(in, out); }
+
+private:
+    DebugToolProvider provider_;
+    mcp::Server server_;
 };
 
 } // namespace dbg

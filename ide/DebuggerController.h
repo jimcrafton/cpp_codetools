@@ -1,0 +1,61 @@
+#pragma once
+
+#include "IdeContext.h"
+
+#include <DebugController.h>
+#include <DebugDialogs.h>
+
+#include <newui/controllers.h>
+
+#include <memory>
+#include <string>
+
+namespace CodeToolsVsix
+{
+    class DebugPanels;
+}
+
+namespace codetools
+{
+    // The debugger: the "debug" panel (call stack, locals, watch, breakpoints, console), the gutter's breakpoint and current-line
+    // marks in every open C++ tab, and the debug.* commands.
+    class DebuggerController : public newui::Controller
+    {
+    public:
+        static constexpr int kPollMs = 50;
+
+        DebuggerController();
+        ~DebuggerController() override;
+
+        void bind(IdeContext& context);
+        // Starts polling the session (needs the run loop).
+        void start();
+
+        // What F5 launches when nothing is being debugged; remembered between sessions by the caller.
+        CodeToolsVsix::DebugLaunchChoice& launchChoice() { return launch_; }
+        // Ends the session and lets go of the panel's views, while they still exist (the window is closing).
+        void shutdown();
+        // A short state for the status bar ("" when idle).
+        std::string stateText() const;
+        // The session the panels show (thread-safe; MCP's debug_* tools drive it).
+        dbg::DebugSession& session() { return debug_.session(); }
+
+    protected:
+        void beforeDestruction() override;
+
+    private:
+        void startLaunch();
+        void refreshMarks();
+        void showLocation(const dbg::SourceLocation& where);
+        std::uint32_t caretLine() const;
+
+        IdeContext* context_ = nullptr;
+        CodeToolsVsix::DebugController debug_;
+        std::unique_ptr<CodeToolsVsix::DebugPanels> panels_;
+        CodeToolsVsix::DebugLaunchChoice launch_;
+        std::string attachSymbols_;
+        dbg::SourceLocation current_;
+        std::size_t markedTabs_ = static_cast<std::size_t>(-1);
+        bool wasIdle_ = true;
+    };
+}

@@ -1,4 +1,4 @@
-﻿#include "dbg/service.h"
+#include "dbg/service.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -806,60 +806,19 @@ JsonReply failureDoc(const std::string& message) {
 
 } // namespace
 
-std::string sanitizeUtf8(std::string_view s) {
-    std::string out;
-    out.reserve(s.size());
-    for (size_t i = 0; i < s.size();) {
-        unsigned char c = static_cast<unsigned char>(s[i]);
-        size_t n = 0;
-        if (c < 0x80) {
-            if (c >= 0x20 || c == '\n' || c == '\r' || c == '\t') {
-                out += static_cast<char>(c);
-            } else {
-                out += "\xEF\xBF\xBD";
-            }
-            ++i;
-            continue;
-        }
-        if (c >= 0xC2 && c <= 0xDF) {
-            n = 2;
-        } else if (c >= 0xE0 && c <= 0xEF) {
-            n = 3;
-        } else if (c >= 0xF0 && c <= 0xF4) {
-            n = 4;
-        }
-        bool valid = n != 0 && i + n <= s.size();
-        for (size_t k = 1; valid && k < n; ++k) {
-            valid = (static_cast<unsigned char>(s[i + k]) & 0xC0) == 0x80;
-        }
-        if (valid) {
-            out.append(s.substr(i, n));
-            i += n;
-        } else {
-            out += "\xEF\xBF\xBD";
-            ++i;
-        }
-    }
-    return out;
+DebugService::DebugService(PolicyLevel policy)
+    : owned_(std::make_unique<DebugSession>()), session_(*owned_), policy_(policy) {}
+DebugService::DebugService(DebugSession& session, PolicyLevel policy) : session_(session), policy_(policy) {}
+
+void DebugService::setLaunchRoots(std::vector<std::filesystem::path> roots) {
+    std::lock_guard<std::mutex> lock(rootsMutex_);
+    launchRoots_ = std::move(roots);
 }
 
-json5::value jget(const json5::value& obj, std::string_view key) {
-    if (!obj.is_object()) {
-        return json5::value(nullptr);
-    }
-    json5::object_view ov(obj);
-    auto it = ov.find(key);
-    return it == ov.end() ? json5::value(nullptr) : (*it).second;
+std::vector<std::filesystem::path> DebugService::launchRoots() const {
+    std::lock_guard<std::mutex> lock(rootsMutex_);
+    return launchRoots_;
 }
-
-std::string toJsonText(const json5::document& doc) {
-    json5::writer_params wp;
-    wp.compact = true;
-    wp.json_compatible = true;
-    return json5::to_string(doc, wp);
-}
-
-DebugService::DebugService(PolicyLevel policy) : policy_(policy) {}
 DebugService::~DebugService() = default;
 
 std::vector<CommandInfo> DebugService::commands() const {
@@ -916,7 +875,8 @@ JsonReply DebugService::call(const std::string& name, const json5::value& args) 
         JsonReply reply;
         json5::builder b(reply.doc());
         b.push_object();
-        Ctx ctx{session_, b, args, launchRoots_};
+        const std::vector<std::filesystem::path> roots = launchRoots();
+        Ctx ctx{session_, b, args, roots};
         if (entry->versioned && ctx.has("ifVersion")) {
             Snapshot cur = session_.snapshot();
             if (static_cast<uint64_t>(ctx.integer("ifVersion", 0)) != cur.version) {

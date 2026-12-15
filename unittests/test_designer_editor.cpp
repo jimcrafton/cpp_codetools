@@ -2838,7 +2838,7 @@ TEST(DesignerEditorToolboxDrop, DroppingOntoAContainerNestsItThereAtTheDropPoint
     EXPECT_FLOAT_EQ(created->bounds().left(), 40.0f);   // container-local, top-left at the drop point
     EXPECT_FLOAT_EQ(created->bounds().top(), 25.0f);
     EXPECT_FLOAT_EQ(created->bounds().width(), CodeToolsVsix::Workspace::newControlDefaultWidth());
-    EXPECT_FLOAT_EQ(created->bounds().height(), CodeToolsVsix::Workspace::kNewControlDefaultHeight);
+    EXPECT_FLOAT_EQ(created->bounds().height(), created->desiredSize().height);   // a Button's own height
     EXPECT_TRUE(editor.isDirty());
     EXPECT_EQ(editor.viewDesignerModel().childCount({0, 0}), 1u);  // Outline refreshed
 
@@ -4973,4 +4973,36 @@ TEST(SourceViewWhitespace, TheToggleShowsWhitespace)
     EXPECT_TRUE(view.textControl()->showsWhitespace());
     view.whitespaceToggle()->setChecked(false);
     EXPECT_FALSE(view.textControl()->showsWhitespace());
+}
+
+// A dropped control is created at the size layouts give it, so it doesn't snap smaller on the next
+// layout pass: the default width, and a Button's own height (it fixes its height to its font's).
+TEST(DesignerEditorToolboxDrop, ADroppedButtonIsCreatedAtTheSizeLayoutsGiveIt)
+{
+    for (bool flex : { false, true }) {
+        SCOPED_TRACE(flex ? "flex" : "anchor");
+        newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+        CodeToolsVsix::DesignerEditor editor(&root);
+        root.setBounds(newui::Rect(0, 0, 1400, 700));
+        auto* container = new newui::SubView();
+        container->setVisible(true);
+        container->setBounds(newui::Rect(10, 10, 300, 200));
+        if (flex) {
+            container->setLayout(std::make_unique<newui::FlexLayout>(newui::Orientation::Vertical));
+        } else {
+            container->setLayout(std::make_unique<newui::AnchorLayout>());
+        }
+        editor.workspace()->rootViewProxy()->addChild(container);
+
+        newui::Rect r = CodeToolsVsix::SelectionOverlay::boundsInRootView(container);
+        ASSERT_TRUE(editor.dropToolboxEntryAt(toolboxPayload("Button"), newui::Point(r.left() + 40.0f, r.top() + 25.0f)));
+        newui::SubView* created = container->childViews().back();
+        const newui::Size dropped = created->bounds().size();
+        container->updateLayout();
+        EXPECT_FLOAT_EQ(dropped.height, static_cast<newui::Button*>(created)->style().resolvedFont().controlHeight());
+        EXPECT_FLOAT_EQ(created->bounds().height(), dropped.height);
+        if (!flex) {
+            EXPECT_FLOAT_EQ(created->bounds().width(), CodeToolsVsix::Workspace::newControlDefaultWidth());
+        }
+    }
 }

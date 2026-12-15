@@ -234,6 +234,9 @@ namespace CodeToolsVsix
             verifyState_->alive = false;   // a worker still running drops its result
         }
         *aliveFlag_ = false;
+        if (newui::RunLoop::current()) {
+            newui::RunLoop::current().cancelPosts(this);
+        }
         ThemeEvents::instance().onChanged.remove(themeConnection_);
         if (workspace_ != nullptr && workspace_->canvasWell() != nullptr) {
             workspace_->canvasWell()->onSizeChanged.remove(canvasWellSizeConnection_);
@@ -605,10 +608,9 @@ namespace CodeToolsVsix
                 continue;
             }
             editor->setEditPropertyHandler([this](newui::View* target, const std::vector<std::string>& path) {
-                std::shared_ptr<bool> alive = aliveFlag_;
                 auto* targetView = dynamic_cast<newui::SubView*>(target);
-                auto open = [this, alive, targetView, path] {
-                    if (!*alive || workspace_ == nullptr || targetView == nullptr) {
+                auto open = [this, targetView, path] {
+                    if (workspace_ == nullptr || targetView == nullptr) {
                         return;
                     }
                     if (workspace_->propertiesPane()->selected() != targetView) {
@@ -618,7 +620,7 @@ namespace CodeToolsVsix
                     workspace_->propertiesPane()->editProperty(path);
                 };
                 if (newui::RunLoop::current()) {
-                    newui::RunLoop::current().post(std::move(open));
+                    newui::RunLoop::current().post(this, std::move(open));
                 } else {
                     open();
                 }
@@ -783,14 +785,13 @@ namespace CodeToolsVsix
         if (menu != nullptr) {
             const auto& menus = bar->menus();
             const std::size_t index = static_cast<std::size_t>(std::find(menus.begin(), menus.end(), menu) - menus.begin());
-            std::shared_ptr<bool> alive = aliveFlag_;
-            auto rename = [this, alive, bar, index] {
-                if (*alive && menuDesigner_->menuBar() == bar) {
+            auto rename = [this, bar, index] {
+                if (menuDesigner_->menuBar() == bar) {
                     menuDesigner_->beginEdit(&bar->root(), index);
                 }
             };
             if (newui::RunLoop::current()) {
-                newui::RunLoop::current().post(std::move(rename));
+                newui::RunLoop::current().post(this, std::move(rename));
             } else {
                 rename();
             }
@@ -2080,9 +2081,6 @@ namespace CodeToolsVsix
         // PropertiesGrid::openDelegatePicker()).
         std::weak_ptr<bool> alive = aliveFlag_;
         auto show = [this, alive, label, anchor, title, peeks = std::move(peeks)]() mutable {
-            if (alive.expired()) {
-                return;
-            }
             IssuesPopup::show(*label, anchor, title, std::move(peeks), [this, alive](std::size_t index) {
                 if (!alive.expired()) {
                     openIssue(index);
@@ -2090,7 +2088,7 @@ namespace CodeToolsVsix
             });
         };
         if (newui::RunLoop::current()) {
-            newui::RunLoop::current().post(std::move(show));
+            newui::RunLoop::current().post(this, std::move(show));
         } else {
             show();
         }
@@ -2385,19 +2383,19 @@ namespace CodeToolsVsix
     }
 
     std::optional<DesignerEditor::ToolboxPlacement> DesignerEditor::toolboxPlacementAt(
-        const newui::Point& rootLocalPt, newui::SubView* ghost) const
+        const newui::Point& rootLocalPt, newui::SubView* ghost, const newui::Size& size) const
     {
         newui::SubView* target = findReparentTargetAt(rootLocalPt, nullptr);
         if (target == nullptr) {
             return std::nullopt;  // off the design surface
         }
 
-        // Top-left at the point, in the target's own local space, at the default new-control size.
+        // Top-left at the point, in the target's own local space, at the size the control is created at.
         newui::Point targetOrigin = SelectionOverlay::boundsInRootView(target).pos();
         ToolboxPlacement placement;
         placement.target = target;
         placement.dropBounds = newui::Rect(rootLocalPt.x - targetOrigin.x, rootLocalPt.y - targetOrigin.y,
-            Workspace::newControlDefaultWidth(), Workspace::kNewControlDefaultHeight);
+            size.width, size.height);
 
         // What the target's own layout policy would do with it - the same zero-delta resolve()
         // buildReparentAction() uses for a canvas drag into a container.
@@ -2420,7 +2418,17 @@ namespace CodeToolsVsix
         if (!hoverGhost_) {
             hoverGhost_ = std::make_unique<newui::SubView>();
         }
-        std::optional<ToolboxPlacement> placement = toolboxPlacementAt(rootLocalPt, hoverGhost_.get());
+        if (hoverPayload_ != payload) {
+            // Measured on a throwaway instance, so the ghost matches what the drop creates.
+            hoverPayload_ = payload;
+            hoverSize_ = newui::Size(Workspace::newControlDefaultWidth(), Workspace::kNewControlDefaultHeight);
+            if (newui::SubView* sample = Toolbox::createFromDragPayload(payload)) {
+                hoverSize_ = Workspace::newControlSize(sample);
+                sample->destroy();
+                delete sample;
+            }
+        }
+        std::optional<ToolboxPlacement> placement = toolboxPlacementAt(rootLocalPt, hoverGhost_.get(), hoverSize_);
         if (!placement.has_value()) {
             endToolboxHover();
             return false;
@@ -2488,7 +2496,7 @@ namespace CodeToolsVsix
         }
         // Resolved against the real (still unattached) control - the same zero-delta
         // resolve()/commit() pair buildReparentAction() uses for a canvas drag into a container.
-        std::optional<ToolboxPlacement> placement = toolboxPlacementAt(rootLocalPt, created);
+        std::optional<ToolboxPlacement> placement = toolboxPlacementAt(rootLocalPt, created, Workspace::newControlSize(created));
         if (!placement.has_value()) {
             created->destroy();  // off the design surface
             delete created;

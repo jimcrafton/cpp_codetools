@@ -243,7 +243,5 @@ namespace CodeToolsVsix
         MenuMarkView* dropMark_ = nullptr;
         MenuMarkView* barHighlight_ = nullptr;
 
-        // Cleared in the destructor; guards showContextMenu()'s posted commands.
-        std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
     };
 }

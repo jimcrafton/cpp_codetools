@@ -154,6 +154,12 @@ public:
     // Opens or closes the row by clicking its toggle triangle, at the row's depth indent.
     void toggleRow(const std::string& tree, const std::string& text);
 
+    // A TableView's rows: rowCount, columnCount, activeRow (-1: none) and rows, the first `limit`, each with its
+    // cells' text (tab-joined in "text") and screen rect.
+    Reply table(const std::string& name, int limit = 50);
+    // Clicks the middle of the first row whose text contains `text` (throws if none).
+    void clickTableRow(const std::string& table, const std::string& text);
+
     // Input. Each brings the app's window to the front first and throws if something else covers the
     // target point; each ends with waitIdle().
     void click(const std::string& name);
@@ -172,6 +178,8 @@ public:
     void wheel(const std::string& name, int notches);          // positive = up
     void drag(POINT from, POINT to);
     void drag(const std::string& name, int dx, int dy);        // from the view's center
+    // A drag that starts an OLE drag-and-drop (its own modal loop, which `idle` can't answer in): paced with sleeps.
+    void dragAndDrop(POINT from, POINT to);
 
     bool running() const;
 

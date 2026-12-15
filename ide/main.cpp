@@ -1,0 +1,98 @@
+// codetools: the IDE shell. The window comes from Resources/codetools.newui; IdeWindowController builds the rest.
+
+#include "IdeWindowController.h"
+
+#include <NativeEditor.h>
+
+#ifdef CPPTOOLS_GUI_AUTOMATION
+#include <newui/automation.h>
+#endif
+#include <newui/application.h>
+#include <newui/bundle.h>
+#include <newui/frame.h>
+#include <newui/rootview.h>
+
+#include <cstdio>
+#include <filesystem>
+#include <string>
+
+// Defined in the reflectgen-generated .cpp (newui target).
+extern void registerReflectionData();
+
+int main(int argc, char** argv)
+{
+    registerReflectionData();
+    // The editors build their root views with this module handle (the DLL's, in VS); here it is the exe.
+    CodeToolsVsix::NativeEditManager::setModuleHandle(::GetModuleHandleW(nullptr));
+
+    // Arguments: [folder] [--debug-exe <exe>] [--automation <pipe>] [--no-mcp] [--session <file>]
+    codetools::IdeOptions options;
+    std::string automationPipe;
+    std::filesystem::path sessionPath = codetools::Session::defaultPath();
+    for (int i = 1; i < argc; ++i)
+    {
+        const std::string arg = argv[i];
+        if (arg == "--automation" && i + 1 < argc)
+        {
+            automationPipe = argv[++i];
+        }
+        else if (arg == "--session" && i + 1 < argc)
+        {
+            sessionPath = std::filesystem::u8path(argv[++i]);   // tests keep theirs apart from the user's
+        }
+        else if (arg == "--no-mcp")
+        {
+            options.mcp = false;
+        }
+        else if (arg == "--debug-exe" && i + 1 < argc)
+        {
+            options.debugExe = argv[++i];
+        }
+        else if (options.folder.empty())
+        {
+            options.folder = arg;
+        }
+    }
+
+    newui::Application& app = newui::Application::instance();
+    app.setName("codetools");
+    newui::Frame* frame = app.createFrame<newui::Frame>();
+    app.setFrame(frame);
+    frame->setName("codetools");
+    if (!newui::Bundle::instance().loadFrame(*frame))
+    {
+        std::printf("codetools: could not load Resources/codetools.newui\n");
+        app.freeFrames();
+        return 1;
+    }
+    auto* window = new codetools::IdeWindowController(*frame, options, sessionPath);
+    frame->addComponent(window);
+    window->applySavedBounds();
+    // The controller is freed before app.run() returns, so a load error is read as it goes.
+    std::string loadError;
+    window->onFreeing() += [&loadError, window](newui::Component&) {
+        loadError = window->loadError();
+        return newui::SyncReturn::Handled;
+    };
+
+#ifdef CPPTOOLS_GUI_AUTOMATION
+    if (!automationPipe.empty())
+    {
+        newui::Automation::expose(frame->rootView());
+        if (!newui::Automation::start(automationPipe, app.runLoop()))
+        {
+            std::printf("codetools: could not start automation on pipe '%s'\n", automationPipe.c_str());
+        }
+    }
+#endif
+    app.run();
+#ifdef CPPTOOLS_GUI_AUTOMATION
+    newui::Automation::stop();
+#endif
+    if (!loadError.empty())
+    {
+        std::printf("codetools: %s\n", loadError.c_str());
+        return 1;
+    }
+    return 0;
+}

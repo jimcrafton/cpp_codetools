@@ -90,14 +90,53 @@ set_target_properties(libclang::libclang PROPERTIES
     IMPORTED_IMPLIB "${CPPCODETOOLS_LIBCLANG_IMPLIB}"
     IMPORTED_LOCATION "${CPPCODETOOLS_LIBCLANG_DLL}")
 
-# Every executable that links libclang::libclang needs its own copy of libclang.dll next to it
-# at runtime (a plain IMPORTED SHARED target doesn't do this automatically on Windows) - call
-# this once per such target.
+# Runtime files (DLLs, Visualizers, Resources) are copied by one custom target per output directory
+# and item, which every binary there depends on - not by each binary's POST_BUILD: Ninja links
+# binaries sharing a directory in parallel, and their copies into one Resources/ collided
+# ("Permission denied").
+get_property(CPPTOOLS_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.26)
+    set(CPPTOOLS_COPY_DIRECTORY copy_directory_if_different)
+else()
+    set(CPPTOOLS_COPY_DIRECTORY copy_directory)
+endif()
+
+# Copies a file (DIRECTORY empty) or a folder's contents (into DIRECTORY) next to target.
+function(cpptools_runtime_copy target key source directory)
+    get_target_property(binaryDir ${target} BINARY_DIR)
+    set(dest "${binaryDir}")
+    if(CPPTOOLS_MULTI_CONFIG)
+        string(APPEND dest "/$<CONFIG>")
+    endif()
+    string(MD5 hash "${binaryDir}")
+    string(SUBSTRING "${hash}" 0 8 hash)
+    set(copyTarget "runtime_${key}_${hash}")
+    if(NOT TARGET ${copyTarget})
+        if(directory)
+            set(copy ${CMAKE_COMMAND} -E ${CPPTOOLS_COPY_DIRECTORY} "${source}" "${dest}/${directory}")
+        else()
+            get_filename_component(name "${source}" NAME)
+            set(copy ${CMAKE_COMMAND} -E copy_if_different "${source}" "${dest}/${name}")
+        endif()
+        add_custom_target(${copyTarget}
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${dest}"
+            COMMAND ${copy}
+            COMMENT "Copying ${key}"
+            VERBATIM)
+        set_target_properties(${copyTarget} PROPERTIES FOLDER runtime)
+    endif()
+    add_dependencies(${target} ${copyTarget})
+endfunction()
+
+# A folder's contents into Resources/ next to target (Bundle::resourcesDir() is <exe dir>/Resources).
+function(cpptools_copy_resources target key sourceDir)
+    cpptools_runtime_copy(${target} resources_${key} "${sourceDir}" Resources)
+endfunction()
+
+# Every executable that links libclang::libclang needs libclang.dll next to it at runtime
+# (a plain IMPORTED SHARED target doesn't do this automatically on Windows).
 function(cpptools_copy_libclang_dll target)
-    add_custom_command(TARGET ${target} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CPPCODETOOLS_LIBCLANG_DLL}" "$<TARGET_FILE_DIR:${target}>"
-        COMMENT "Copying libclang.dll for ${target}")
+    cpptools_runtime_copy(${target} libclang "${CPPCODETOOLS_LIBCLANG_DLL}" "")
 endfunction()
 
 # Clang LibTooling - Dependency (cpptools_codegen)
@@ -168,6 +207,12 @@ endif()
 # this only adds the dependency, it doesn't change what actually gets built by default.
 
 include(FetchContent)
+
+# An existing checkout is used as it is. Otherwise a fresh build folder lets FetchContent's git step stash and pop it,
+# which loses local work (an in-progress merge's MERGE_HEAD, for one). A clone without it is fetched as usual.
+if(NOT FETCHCONTENT_SOURCE_DIR_NEWUI AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/3rdparty/newui/CMakeLists.txt")
+    set(FETCHCONTENT_SOURCE_DIR_NEWUI "${CMAKE_CURRENT_SOURCE_DIR}/3rdparty/newui")
+endif()
 
 FetchContent_Declare(newui
     GIT_REPOSITORY https://github.com/jimcrafton/newui.git
@@ -338,6 +383,23 @@ if(MSVC)
     target_compile_options(lex PRIVATE /utf-8)
 endif()
 
+# mcp - Model Context Protocol server core (JSON-RPC over a ToolProvider) plus a named-pipe transport. Shared by
+# cppdebug_mcp and the codetools IDE; codetools_mcp is the stdio bridge MCP clients start.
+add_library(mcp STATIC
+    src/mcp/json.cpp
+    src/mcp/server.cpp
+    src/mcp/pipe.cpp
+    include/mcp/json.h
+    include/mcp/server.h
+    include/mcp/pipe.h)
+target_include_directories(mcp PUBLIC include "${newui_SOURCE_DIR}/3rdparty/json5/include")
+if(MSVC)
+    target_compile_options(mcp PRIVATE /utf-8)
+endif()
+
+add_executable(codetools_mcp src/mcp/bridge_main.cpp)
+target_link_libraries(codetools_mcp PRIVATE mcp)
+
 # cppdebug - native debugger on Microsoft's debugger engine (dbgeng). Public headers are std-only;
 # <windows.h>/<dbgeng.h> stay in the .cpp. See debugger-plan.md.
 set(CPPDEBUG_DBGENG_DIR "$ENV{ProgramFiles\(x86\)}/Windows Kits/10/Debuggers/x64" CACHE PATH
@@ -352,7 +414,7 @@ add_library(cppdebug STATIC
     include/dbg/mcp_server.h)
 # JSON is newui's vendored json5 (header-only); service.h exposes its types, hence PUBLIC.
 target_include_directories(cppdebug PUBLIC include "${newui_SOURCE_DIR}/3rdparty/json5/include")
-target_link_libraries(cppdebug PUBLIC dbgeng.lib)
+target_link_libraries(cppdebug PUBLIC dbgeng.lib mcp)
 if(MSVC)
     target_compile_options(cppdebug PRIVATE /utf-8)
 endif()
@@ -369,24 +431,40 @@ endif()
 function(cppdebug_copy_dbgeng target)
     foreach(dll dbgeng.dll dbghelp.dll dbgcore.dll dbgmodel.dll symsrv.dll)
         if(EXISTS "${CPPDEBUG_DBGENG_DIR}/${dll}")
-            add_custom_command(TARGET ${target} POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    "${CPPDEBUG_DBGENG_DIR}/${dll}" "$<TARGET_FILE_DIR:${target}>"
-                COMMENT "Copying ${dll} for ${target}")
+            cpptools_runtime_copy(${target} ${dll} "${CPPDEBUG_DBGENG_DIR}/${dll}" "")
         else()
             message(WARNING "cppdebug: ${CPPDEBUG_DBGENG_DIR}/${dll} not found")
         endif()
     endforeach()
     # NatVis (std::string/vector rendering in dx): the engine looks in Visualizers\ next to the exe.
     if(EXISTS "${CPPDEBUG_DBGENG_DIR}/Visualizers")
-        add_custom_command(TARGET ${target} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_directory
-                "${CPPDEBUG_DBGENG_DIR}/Visualizers" "$<TARGET_FILE_DIR:${target}>/Visualizers"
-            COMMENT "Copying NatVis visualizers for ${target}")
+        cpptools_runtime_copy(${target} visualizers "${CPPDEBUG_DBGENG_DIR}/Visualizers" Visualizers)
     endif()
 endfunction()
 
 cppdebug_copy_dbgeng(cppdebug_mcp)
+
+# cppbuild - the IDE's builds: CMake presets, the VS build environment, child processes in a job object, and the
+# problems parsed from their output. std + Win32 + json5 only. See docs/ide-plan.md, I-3/I-4.
+add_library(cppbuild STATIC
+    src/build/text.cpp
+    src/build/text.h
+    src/build/presets.cpp
+    src/build/diagnostics.cpp
+    src/build/process.cpp
+    src/build/devenv.cpp
+    src/build/session.cpp
+    include/build/presets.h
+    include/build/diagnostics.h
+    include/build/process.h
+    include/build/devenv.h
+    include/build/session.h)
+target_include_directories(cppbuild PUBLIC include PRIVATE "${newui_SOURCE_DIR}/3rdparty/json5/include")
+# cmakemodel reads the File API reply: the targets the build panel offers.
+target_link_libraries(cppbuild PRIVATE cmakemodel)
+if(MSVC)
+    target_compile_options(cppbuild PRIVATE /utf-8)
+endif()
 
 # cmakemodel - the project as CMake's File API describes it (targets, sources, link edges, and the
 # CMakeLists line behind each). No CMake or Clang dependency: lex's JSON parser only. See
@@ -395,6 +473,8 @@ add_library(cmakemodel STATIC
     src/cmakemodel/model.cpp
     src/cmakemodel/fileapi.cpp
     src/cmakemodel/objectfiles.cpp
+    src/cmakemodel/editor.cpp
+    include/cmakemodel/editor.h
     include/cmakemodel/model.h
     include/cmakemodel/objectfiles.h
     include/cmakemodel/fileapi.h)
@@ -438,6 +518,7 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/IncludeManager.cpp
     extension/NativeEditControls/IncludePlanner.cpp
     extension/NativeEditControls/NewControllerDialog.cpp
+    extension/NativeEditControls/GridTracksEditorDialog.cpp
     extension/NativeEditControls/ControllerWiringAction.cpp
     extension/NativeEditControls/ControllerBindings.cpp
     extension/NativeEditControls/ControllerRef.cpp
@@ -551,12 +632,36 @@ cpptools_copy_libclang_dll(testharness)
 cppdebug_copy_dbgeng(testharness)
 
 # Icon/image resources (extension/NativeEditControls/Resources/Images/...) - pulled from the
-# bluesky/ mockups, resolved at runtime via newui::Bundle::loadImage()/resourcesDir(). Copied via
-# newui's own newui_add_resources() helper (3rdparty/newui/CMakeLists.txt) for both the real DLL
-# and testharness, since Bundle::resourcesDir() is always <exe dir>/Resources - not shared between
-# targets, so both need their own copy next to their own .exe/.dll.
-newui_add_resources(NativeEditControls "${CMAKE_CURRENT_SOURCE_DIR}/extension/NativeEditControls/Resources")
-newui_add_resources(testharness "${CMAKE_CURRENT_SOURCE_DIR}/extension/NativeEditControls/Resources")
+# bluesky/ mockups, resolved at runtime via newui::Bundle::loadImage()/resourcesDir()
+# (<exe dir>/Resources).
+cpptools_copy_resources(NativeEditControls editor "${CMAKE_CURRENT_SOURCE_DIR}/extension/NativeEditControls/Resources")
+cpptools_copy_resources(testharness editor "${CMAKE_CURRENT_SOURCE_DIR}/extension/NativeEditControls/Resources")
+
+# codetools - the IDE shell (docs/ide-plan.md). Its window is ide/Resources/codetools.newui; the editors,
+# explorer and debugger come from nativeeditcontrols_core.
+add_executable(codetools
+    ide/main.cpp
+    ide/BuildController.cpp
+    ide/CommandsController.cpp
+    ide/DebuggerController.cpp
+    ide/DocumentsController.cpp
+    ide/ExplorerController.cpp
+    ide/IdeWindowController.cpp
+    ide/McpController.cpp
+    ide/OutputController.cpp
+    ide/Session.cpp)
+target_include_directories(codetools PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/extension/NativeEditControls")
+target_link_libraries(codetools PRIVATE nativeeditcontrols_core mcp cppbuild)
+# The bridge MCP clients start lives next to the IDE it launches.
+add_dependencies(codetools codetools_mcp)
+if(CPPTOOLS_GUI_AUTOMATION)
+    target_link_libraries(codetools PRIVATE newui_automation)
+    target_compile_definitions(codetools PRIVATE CPPTOOLS_GUI_AUTOMATION)
+endif()
+cpptools_copy_libclang_dll(codetools)
+cppdebug_copy_dbgeng(codetools)
+cpptools_copy_resources(codetools editor "${CMAKE_CURRENT_SOURCE_DIR}/extension/NativeEditControls/Resources")
+cpptools_copy_resources(codetools ide "${CMAKE_CURRENT_SOURCE_DIR}/ide/Resources")
 
 # GoogleTest - Testing Framework
 # ==============================

@@ -1,0 +1,115 @@
+#pragma once
+
+#include "IdeContext.h"
+
+#include <build/session.h>
+
+#include <newui/controllers.h>
+#include <newui/models.h>
+
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace newui
+{
+    class Button;
+    class DropDownList;
+    class Label;
+    class StringListModel;
+    class TableView;
+    class TextControl;
+}
+
+namespace codetools
+{
+    // Problems rows: severity, code, description, file, line. Errors and warnings only.
+    class ProblemsTableModel : public newui::TableModel
+    {
+    public:
+        void set(const std::vector<build::Diagnostic>& all);
+        const std::vector<build::Diagnostic>& rows() const { return rows_; }
+
+        std::size_t rowCount() const override { return rows_.size(); }
+        std::size_t columnCount() const override { return 5; }
+        std::string columnTitle(std::size_t column) const override;
+        std::any value(const std::any& key = std::any()) override;
+
+    private:
+        std::vector<build::Diagnostic> rows_;
+    };
+
+    // The build (docs/ide-plan.md, I-3/I-4): the "build" panel (preset picker, Configure/Build/Rebuild/Clean/Cancel, the
+    // output), the "problems" panel, and the build.* commands. The work runs in a build::BuildSession, which MCP drives too;
+    // this polls it.
+    class BuildController : public newui::Controller
+    {
+    public:
+        static constexpr int kPollMs = 100;
+        static constexpr std::size_t kMaxOutputChars = 2u << 20;   // older text is dropped past this
+
+        BuildController();
+        ~BuildController() override;
+
+        void bind(IdeContext& context);
+        // Starts polling the session (needs the run loop).
+        void start();
+        // Cancels a run and lets go of the views (the window is closing).
+        void shutdown();
+
+        // The open folder changed: its presets are read.
+        void setFolder(const std::string& folder);
+        // The preset to select when a folder offers it (the session's, or what the user picked last).
+        void setPreferredPreset(const std::string& id) { preferred_ = id; }
+        std::string selectedPreset() const { return session_.selected(); }
+        bool select(const std::string& id);
+        // The target to build ("" = all): what the user picked last, applied whenever the preset's targets have it.
+        void setPreferredTarget(const std::string& name) { preferredTarget_ = name; }
+        const std::string& preferredTarget() const { return preferredTarget_; }
+        bool selectTarget(const std::string& name);
+
+        // Saves the open documents, re-reads the presets and starts the action; false (and why) when it cannot start.
+        bool run(build::Action action, const std::string& target, std::string& error);
+        build::BuildSession& session() { return session_; }
+
+    protected:
+        void beforeDestruction() override;
+
+    private:
+        void poll();
+        void syncPresets();
+        void syncTargets();
+        void appendOutput(const std::vector<std::string>& lines);
+        void openProblem(std::size_t row);
+        void updateButtons(bool running);
+
+        IdeContext* context_ = nullptr;
+        build::BuildSession session_;
+        std::string preferred_;
+        std::string preferredTarget_;
+        std::filesystem::path compileDatabase_;   // what cpptools::setProjectCompileDatabase was last told
+        std::filesystem::path compileRoot_;
+        std::vector<std::string> targetNames_;   // the target list's rows; "" = all
+        std::uint64_t seenVersion_ = 0;
+        std::size_t nextLine_ = 0;
+        std::size_t shownRun_ = 0;   // Status::firstLine of the run the output shows
+        std::size_t seenProblems_ = static_cast<std::size_t>(-1);
+        std::vector<std::string> choiceIds_;
+        bool wasRunning_ = false;
+        bool updating_ = false;
+
+        // Owned by the panels' view trees.
+        newui::DropDownList* presetList_ = nullptr;
+        newui::StringListModel* presetModel_ = nullptr;
+        newui::DropDownList* targetList_ = nullptr;
+        newui::StringListModel* targetModel_ = nullptr;
+        newui::Label* statusLabel_ = nullptr;
+        newui::TextControl* output_ = nullptr;
+        newui::Label* problemsSummary_ = nullptr;
+        newui::TableView* problemsView_ = nullptr;
+        ProblemsTableModel* problemsModel_ = nullptr;
+        std::vector<std::pair<newui::Button*, std::string>> buttons_;   // button, command id
+    };
+}

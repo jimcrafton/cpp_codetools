@@ -46,6 +46,19 @@ namespace CodeToolsVsix
         return static_cast<float>(Settings::instance().getInt(Settings::kNewControlWidth, 20, 1000));
     }
 
+    newui::Size Workspace::newControlSize(newui::SubView* view)
+    {
+        view->setDesiredSize(newui::Size(newControlDefaultWidth(), kNewControlDefaultHeight));
+        newui::Size size = view->desiredSize();
+        if (size.width <= 0.0f) {
+            size.width = newControlDefaultWidth();
+        }
+        if (size.height <= 0.0f) {
+            size.height = kNewControlDefaultHeight;
+        }
+        return size;
+    }
+
     namespace
     {
         void styleAsPane(newui::ViewBuilder<newui::SubView>& builder, newui::UIColorRole role)
@@ -75,13 +88,14 @@ namespace CodeToolsVsix
         void applyDefaultDesignTimeGeometry(newui::SubView* view)
         {
             view->setVisible(true);
+            const newui::Size size = Workspace::newControlSize(view);
             view->setBounds(newui::Rect(Workspace::kNewControlDefaultMargin, Workspace::kNewControlDefaultMargin,
-                Workspace::newControlDefaultWidth(), Workspace::kNewControlDefaultHeight));
+                size.width, size.height));
             auto params = std::make_unique<newui::AnchorLayoutParams>(newui::Anchor::Left | newui::Anchor::Top);
             params->setLeftMargin(Workspace::kNewControlDefaultMargin);
             params->setTopMargin(Workspace::kNewControlDefaultMargin);
-            params->setWidth(Workspace::newControlDefaultWidth());
-            params->setHeight(Workspace::kNewControlDefaultHeight);
+            params->setWidth(size.width);
+            params->setHeight(size.height);
             view->setLayoutParams(std::move(params));
         }
 

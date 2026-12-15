@@ -65,6 +65,8 @@ namespace CodeToolsVsix
 
         // Writes the source TextControl's current text to filePath (UTF-8). Returns false on I/O failure.
         bool save(const wchar_t* filePath, std::size_t filePathLength) override;
+        bool documentText(std::wstring& out) const override;
+        bool replaceDocumentText(std::size_t offset, std::size_t length, const std::wstring& text) override;
 
         // Editing commands act on the source pane (false when there is nothing to undo / redo / copy /
         // paste). Find / Replace / GotoLine open the Find and Go to line overlays (a GotoLine that names a

@@ -85,6 +85,18 @@ namespace CodeToolsVsix
         // if the editor doesn't track one.
         virtual std::wstring currentPath() const { return std::wstring(); }
 
+        // The document's text including unsaved edits; false for an editor that is not plain text.
+        virtual bool documentText(std::wstring& out) const { (void)out; return false; }
+        // Replaces `length` characters at `offset` as one undoable edit, as typing would. False when the editor is not plain
+        // text, is read-only, or the range is out of bounds.
+        virtual bool replaceDocumentText(std::size_t offset, std::size_t length, const std::wstring& text)
+        {
+            (void)offset;
+            (void)length;
+            (void)text;
+            return false;
+        }
+
         // Called with the 1-based line when the gutter's mark column is clicked (an editor without one never calls it).
         virtual void setMarginClickedHandler(std::function<void(std::size_t)> handler) { (void)handler; }
 
