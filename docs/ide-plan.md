@@ -212,8 +212,18 @@ keyword section of a same-level call (conditional calls don't count), keep a pla
 alone on it, drops an emptied keyword section, and removes an emptied `target_sources`/`target_link_libraries`.
 `declaredAt` (the File API line) picks one of several declarations. Tests: `cmakemodel_tests` (CMakeEditor.*, 33,
 including add-then-remove round trips over every declaration in this repo's CMakeLists.txt).
-Next: an IDE service that applies a plan through the document edit path and reconfigures; MCP tools; explorer
-"Add to target"; then add target, definitions/include dirs, rename.
+Later 2026-12-15: the IDE side. `BuildSession::model()` keeps the File API model the targets came from (null before a
+configure or after the preset changes). `CMakeEditService` (extension/NativeEditControls) plans against the live text
+through `documentEditService()` and applies there: an open CMake file gets one undoable edit (unsaved changes kept,
+disk untouched), a closed one is rewritten with its BOM and line endings; a file that changed between read and write is
+left alone. MCP (`ide/McpCMakeTools.cpp`): `cmake_target` (declaration, sources, links, each with its file and line),
+`cmake_add_source` / `cmake_remove_source` / `cmake_add_link` / `cmake_remove_link` (`dryRun`; `configure`, default
+true, saves open documents and configures the selected preset), each answering status, file, line, reason and a preview
+of removed/added lines. Tests: nativeeditcontrols_tests CMakeEditService.* (5), cppbuild_tests (model). Checked live
+over MCP on a scratch project: dry run, add source (disk), duplicate add (unchanged), add link + configure + build,
+removals into an open unsaved editor.
+Next: explorer "Add to target" / "Remove from target" (and new files from the Designer/codegen) on the same service;
+then add target, definitions/include dirs, rename.
 
 - Built from what exists: `lex::cmake::parse` (every command and argument with its exact source range,
   tolerant of half-edited files) finds where to edit; `cmakemodel` (File API) says which file/line/command
