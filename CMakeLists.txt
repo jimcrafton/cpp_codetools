@@ -461,7 +461,7 @@ add_library(cppbuild STATIC
     include/build/session.h)
 target_include_directories(cppbuild PUBLIC include PRIVATE "${newui_SOURCE_DIR}/3rdparty/json5/include")
 # cmakemodel reads the File API reply: the targets the build panel offers.
-target_link_libraries(cppbuild PRIVATE cmakemodel)
+target_link_libraries(cppbuild PUBLIC cmakemodel)
 if(MSVC)
     target_compile_options(cppbuild PRIVATE /utf-8)
 endif()
@@ -528,6 +528,7 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/HostEditorBridge.cpp
     extension/NativeEditControls/HostLocationOpener.cpp
     extension/NativeEditControls/DocumentEditService.cpp
+    extension/NativeEditControls/CMakeEditService.cpp
     extension/NativeEditControls/FindEngine.cpp
     extension/NativeEditControls/FindReplaceController.cpp
     extension/NativeEditControls/MinimapStrip.cpp
@@ -648,6 +649,7 @@ add_executable(codetools
     ide/ExplorerController.cpp
     ide/IdeWindowController.cpp
     ide/McpController.cpp
+    ide/McpCMakeTools.cpp
     ide/OutputController.cpp
     ide/Session.cpp)
 target_include_directories(codetools PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/extension/NativeEditControls")

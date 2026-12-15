@@ -5,6 +5,7 @@
 #include "DebuggerController.h"
 #include "DocumentsController.h"
 #include "ExplorerController.h"
+#include "McpArgs.h"
 #include "OutputController.h"
 
 #include <DocumentTabs.h>
@@ -24,24 +25,6 @@ namespace codetools
 {
     namespace
     {
-        std::string argString(const json5::value& args, const char* key)
-        {
-            const json5::value v = mcp::jget(args, key);
-            return v.is_string() ? v.get_c_str() : "";
-        }
-
-        long long argInt(const json5::value& args, const char* key, long long fallback)
-        {
-            const json5::value v = mcp::jget(args, key);
-            return v.is_number() ? static_cast<long long>(v.get<double>()) : fallback;
-        }
-
-        bool argBool(const json5::value& args, const char* key, bool fallback)
-        {
-            const json5::value v = mcp::jget(args, key);
-            return v.is_boolean() ? v.get_bool() : fallback;
-        }
-
         // Two paths name the same file (case, separators, "." and ".." ignored).
         bool samePath(const std::wstring& a, const std::wstring& b)
         {
@@ -287,6 +270,10 @@ namespace codetools
             tool("list_problems", "The errors and warnings of the last configure/build: file, line, column, code, message.",
                  {{"maxResults", "integer", "At most this many (default 200)."}, {"includeNotes", "boolean", "Also the compiler's notes."}}),
         };
+        for (mcp::ToolInfo& t : cmakeTools())
+        {
+            result.push_back(std::move(t));
+        }
         if (debugTools_ != nullptr)
         {
             for (const dbg::CommandInfo& c : debugTools_->commands())
@@ -426,6 +413,14 @@ namespace codetools
             if (name == "build_select")
             {
                 return selectPreset(args);
+            }
+            if (name == "cmake_target")
+            {
+                return cmakeTarget(args);
+            }
+            if (name == "cmake_add_source" || name == "cmake_remove_source" || name == "cmake_add_link" || name == "cmake_remove_link")
+            {
+                return cmakeEdit(name, args);
             }
             return mcp::errorResult("unknown tool " + name);
         }

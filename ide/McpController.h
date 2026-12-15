@@ -87,6 +87,10 @@ namespace codetools
         mcp::JsonReply readOutput(const json5::value& args);
         mcp::JsonReply startBuild(const std::string& name, const json5::value& args);
         mcp::JsonReply selectPreset(const json5::value& args);
+        // cmake_* (McpCMakeTools.cpp): the selected preset's File API model, and edits through CMakeEditService.
+        static std::vector<mcp::ToolInfo> cmakeTools();
+        mcp::JsonReply cmakeTarget(const json5::value& args);
+        mcp::JsonReply cmakeEdit(const std::string& name, const json5::value& args);
 
         // The open tab showing `path` (an absolute path, any separators), or opens it. Null when it cannot be opened.
         CodeToolsVsix::NativeEditor* editorFor(const std::string& path, std::string& error);

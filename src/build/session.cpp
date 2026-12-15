@@ -111,6 +111,7 @@ void BuildSession::refreshTargets() {
     } else {
         std::lock_guard<std::mutex> lock(mutex_);
         targets_.clear();
+        model_.reset();
         bump();
     }
 }
@@ -134,8 +135,12 @@ void BuildSession::loadTargets(const BuildChoice& choice) {
         }
     }
     std::vector<TargetInfo> targets;
+    std::shared_ptr<const cmakemodel::Model> model;
     if (!buildDir.empty()) {
         const cmakemodel::LoadResult loaded = cmakemodel::loadFileApi(buildDir.u8string(), configuration.empty() ? "Debug" : configuration);
+        if (loaded.ok()) {
+            model = std::make_shared<const cmakemodel::Model>(loaded.model);
+        }
         for (const cmakemodel::Target& t : loaded.model.targets) {
             if (t.kind == cmakemodel::ProductKind::Generated || t.type == cmakemodel::TargetType::InterfaceLibrary) {
                 continue;
@@ -161,6 +166,7 @@ void BuildSession::loadTargets(const BuildChoice& choice) {
         return;   // the selection moved on, or a later read already stored its result
     }
     targetsFrom_ = read;
+    model_ = std::move(model);
     if (targets != targets_) {
         targets_ = std::move(targets);
         bump();
@@ -170,6 +176,11 @@ void BuildSession::loadTargets(const BuildChoice& choice) {
 std::vector<TargetInfo> BuildSession::targets() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return targets_;
+}
+
+std::shared_ptr<const cmakemodel::Model> BuildSession::model() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return model_;
 }
 
 std::string BuildSession::selectedTarget() const {
@@ -224,6 +235,7 @@ bool BuildSession::select(const std::string& id) {
         }
         selected_ = id;
         targets_.clear();
+        model_.reset();
         bump();
     }
     loadTargetsLater(*choice);

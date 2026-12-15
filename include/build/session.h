@@ -7,12 +7,15 @@
 #include "build/presets.h"
 #include "build/process.h"
 
+#include <cmakemodel/model.h>
+
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -76,6 +79,8 @@ public:
     // The target builds use when start() is given none ("" = all). Kept by name across presets and configures;
     // select fails for a name the current targets do not have (unless there are none yet).
     std::string selectedTarget() const;
+    // The File API model the targets came from (null before a configure); replaced, never changed, by later reads.
+    std::shared_ptr<const cmakemodel::Model> model() const;
     bool selectTarget(const std::string& name);
     // Reads the File API reply again (after a configure that ran outside the IDE, say). In the background: targets()
     // and version() change when it is done.
@@ -127,6 +132,7 @@ private:
     std::size_t firstLine_ = 0;   // absolute index of output_.front()
     std::vector<Diagnostic> diagnostics_;
     std::vector<TargetInfo> targets_;
+    std::shared_ptr<const cmakemodel::Model> model_;
     std::uint64_t targetReads_ = 0;    // reads started; a read stores its result only if none started later has stored
     std::uint64_t targetsFrom_ = 0;    // the read targets_ came from
     std::string selectedTarget_;

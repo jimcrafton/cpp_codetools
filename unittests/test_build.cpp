@@ -520,6 +520,10 @@ TEST(BuildSessionTest, AFolderWithoutPresetsBuildsWithTheDefaultAndListsItsTarge
     }
     EXPECT_EQ(names, (std::vector<std::string>{"one", "other", "lib"}));   // applications first
     EXPECT_EQ(targets[0].kind, "application");
+    const std::shared_ptr<const cmakemodel::Model> model = session.model();
+    ASSERT_NE(model, nullptr);
+    ASSERT_NE(model->find("lib"), nullptr);
+    EXPECT_EQ(model->find("lib")->defined.line, 5);   // where CMakeEditService edits it
     EXPECT_EQ(fs::path(targets[0].artifact), (dir.path() / "out" / "build" / "default-debug" / "one.exe").lexically_normal());
     EXPECT_FALSE(session.selectTarget("nope"));
 
@@ -539,6 +543,7 @@ TEST(BuildSessionTest, AFolderWithoutPresetsBuildsWithTheDefaultAndListsItsTarge
     // Another preset has its own (here: none yet) targets.
     ASSERT_TRUE(session.select("default-release"));
     EXPECT_TRUE(session.targets().empty());
+    EXPECT_EQ(session.model(), nullptr);
 }
 
 TEST(BuildSessionTest, APresetThatTurnsCompileCommandsOffIsLeftAlone) {

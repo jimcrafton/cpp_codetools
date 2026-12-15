@@ -153,6 +153,7 @@ add_executable(nativeeditcontrols_tests
     test_cpp_editor.cpp
     test_find_engine.cpp
     test_document_edit_service.cpp
+    test_cmake_edit_service.cpp
     test_host_editor_bridge.cpp
     test_codegen_edit_adapter.cpp
     test_wiring_request_builder.cpp
