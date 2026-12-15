@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <sddl.h>
+#include <tlhelp32.h>
 
 #include <algorithm>
 #include <cwctype>
@@ -96,6 +97,66 @@ bool sameText(const std::wstring& a, const std::wstring& b) {
            });
 }
 
+// A process's image file name and creation time (100 ns units); false when it can't be opened.
+bool processFacts(DWORD pid, std::wstring& image, ULONGLONG& created) {
+    HANDLE process = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (process == nullptr) {
+        return false;
+    }
+    wchar_t path[MAX_PATH * 2] = L"";
+    DWORD size = static_cast<DWORD>(std::size(path));
+    image = ::QueryFullProcessImageNameW(process, 0, path, &size) ? fileNameOf(std::wstring(path, size)) : std::wstring();
+    FILETIME creation{}, exitTime{}, kernel{}, user{};
+    created = ::GetProcessTimes(process, &creation, &exitTime, &kernel, &user)
+                  ? (static_cast<ULONGLONG>(creation.dwHighDateTime) << 32) | creation.dwLowDateTime
+                  : 0;
+    ::CloseHandle(process);
+    return true;
+}
+
+DWORD parentPidOf(DWORD pid) {
+    HANDLE snapshot = ::CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) {
+        return 0;
+    }
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    DWORD parent = 0;
+    for (BOOL more = ::Process32FirstW(snapshot, &entry); more; more = ::Process32NextW(snapshot, &entry)) {
+        if (entry.th32ProcessID == pid) {
+            parent = entry.th32ParentProcessID;
+            break;
+        }
+    }
+    ::CloseHandle(snapshot);
+    return parent;
+}
+
+ClientProcess describeClient(HANDLE pipe, int id) {
+    ClientProcess client;
+    client.id = id;
+    ULONG pid = 0;
+    if (!::GetNamedPipeClientProcessId(pipe, &pid)) {
+        return client;
+    }
+    client.pid = pid;
+    ULONGLONG created = 0;
+    if (!processFacts(pid, client.image, created)) {
+        return client;
+    }
+    const DWORD parent = parentPidOf(pid);
+    std::wstring parentImage;
+    ULONGLONG parentCreated = 0;
+    // A parent created after the client is a reused pid, not its parent.
+    if (parent != 0 && processFacts(parent, parentImage, parentCreated) && created != 0 && parentCreated != 0 && parentCreated <= created) {
+        client.parentPid = parent;
+        client.parentImage = parentImage;
+    }
+    return client;
+}
+
+thread_local const ClientProcess* tCallingClient = nullptr;
+
 // Empty when the server at the other end of `pipe` passes; else why not.
 std::string checkServer(HANDLE pipe, const PipeClient::ConnectOptions& options) {
     ULONG pid = 0;
@@ -123,6 +184,27 @@ std::string checkServer(HANDLE pipe, const PipeClient::ConnectOptions& options) 
 }
 
 } // namespace
+
+std::string ClientProcess::describe() const {
+    const auto one = [](const std::wstring& image, unsigned long pid) {
+        return (image.empty() ? std::string("unknown process") : narrow(image)) + " (pid " + std::to_string(pid) + ")";
+    };
+    if (pid == 0) {
+        return "unknown process";
+    }
+    return parentPid != 0 ? one(parentImage, parentPid) + " via " + one(image, pid) : one(image, pid);
+}
+
+std::string ClientProcess::shortName() const {
+    if (parentPid != 0 && !parentImage.empty()) {
+        return narrow(parentImage);
+    }
+    return image.empty() ? std::string("an unknown process") : narrow(image);
+}
+
+const ClientProcess* PipeServer::callingClient() {
+    return tCallingClient;
+}
 
 std::wstring userPipeName(const std::wstring& base) {
     wchar_t user[256] = L"";
@@ -269,6 +351,11 @@ void PipeServer::serveClient(void* handle) {
     HANDLE pipe = static_cast<HANDLE>(handle);
     HANDLE stop = static_cast<HANDLE>(stopEvent_);
     ++clients_;
+    const ClientProcess client = describeClient(pipe, nextClientId_++);
+    tCallingClient = &client;
+    if (connectionHandler_) {
+        connectionHandler_(client, true);
+    }
     std::string pending;
     char buffer[8192];
     for (;;) {
@@ -300,6 +387,10 @@ void PipeServer::serveClient(void* handle) {
     ::DisconnectNamedPipe(pipe);
     ::CloseHandle(pipe);
     --clients_;
+    if (connectionHandler_) {
+        connectionHandler_(client, false);
+    }
+    tCallingClient = nullptr;
 }
 
 PipeClient::~PipeClient() {

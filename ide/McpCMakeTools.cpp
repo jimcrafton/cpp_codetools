@@ -267,7 +267,7 @@ namespace codetools
             {
                 context_->documents->tabs().refreshTitles();
             }
-            context_->status("MCP: " + name + " " + request.target + " " + request.item);
+            showStatus("" + name + " " + request.target + " " + request.item);
             if (argBool(args, "configure", true))
             {
                 std::string error;

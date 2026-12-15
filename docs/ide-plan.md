@@ -127,7 +127,9 @@ happen and can undo it.
 - **Language-neutral:** tools speak paths, text ranges and command ids, not C++ specifics, so Python
   and bob editors get them for free.
 - **Visible:** the status bar shows when a client is connected and what it last did; Output logs
-  every call.
+  every call. Built 2026-12-15 ([ide-mcp-security.md](ide-mcp-security.md) §5): the client is named from the OS, the
+  driving process and its bridge with pids (`claude.exe (pid 12) via codetools_mcp.exe (pid 34)`), in Output, the
+  status bar, the request bar and `ide_status`.
 
 ### I-1 Settings
 

@@ -21,11 +21,33 @@ std::wstring userPipeName(const std::wstring& base);
 // The current user's SID as text ("S-1-5-21-..."); empty on failure.
 std::wstring currentUserSid();
 
+// The process at the other end of a pipe, and the process that started it (for a stdio bridge, what drives it).
+// From the OS, not from anything the client says (docs/ide-mcp-security.md §5).
+struct ClientProcess {
+    int id = 0;   // the server's own connection number, from 1
+    unsigned long pid = 0;
+    std::wstring image;   // file name only; empty when unknown
+    unsigned long parentPid = 0;   // 0 when unknown or exited (a reused pid is not reported)
+    std::wstring parentImage;
+
+    // "claude.exe (pid 12) via codetools_mcp.exe (pid 34)", or just the client when there is no parent. UTF-8.
+    std::string describe() const;
+    // The name to show first: the parent's image when known, else the client's.
+    std::string shortName() const;
+};
+
 // Serves lines on a named pipe, a thread per client. Only local clients, and only the current user: the pipe's DACL
 // has a single entry, for this user's SID (docs/ide-mcp-security.md §1).
 class PipeServer {
 public:
     using LineHandler = std::function<std::optional<std::string>(std::string line)>;
+    // On the client's thread: once when it connects, once when it goes.
+    using ConnectionHandler = std::function<void(const ClientProcess& client, bool connected)>;
+
+    // The client whose line the LineHandler is handling on this thread; null on any other thread.
+    static const ClientProcess* callingClient();
+    // Set before start().
+    void setConnectionHandler(ConnectionHandler handler) { connectionHandler_ = std::move(handler); }
 
     // A client line longer than this (no newline yet) gets a parse error and is disconnected.
     static constexpr std::size_t kMaxLineBytes = 16u << 20;
@@ -55,6 +77,8 @@ private:
 
     std::wstring name_;
     LineHandler handler_;
+    ConnectionHandler connectionHandler_;
+    std::atomic<int> nextClientId_{1};
     void* stopEvent_ = nullptr;
     void* security_ = nullptr;   // the pipe's security descriptor (LocalAlloc'd)
     std::thread acceptThread_;

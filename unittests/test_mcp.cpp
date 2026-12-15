@@ -9,9 +9,11 @@
 
 #include <aclapi.h>
 #include <sddl.h>
+#include <tlhelp32.h>
 
 #include <filesystem>
 #include <sstream>
+#include <mutex>
 #include <thread>
 
 namespace {
@@ -264,4 +266,73 @@ TEST(McpPipe, AnOverlongLineGetsAParseErrorAndIsDropped) {
     EXPECT_EQ(handled, 0);
     waitForNoClients(pipe);
     EXPECT_EQ(pipe.clientCount(), 0);
+}
+
+TEST(McpPipe, TheServerKnowsTheClientProcessAndItsParent) {
+    const std::wstring name = testPipeName(L"who");
+    std::mutex mutex;
+    std::vector<std::pair<mcp::ClientProcess, bool>> events;
+    mcp::ClientProcess calling;
+    mcp::PipeServer pipe(name, [&](std::string) {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (const mcp::ClientProcess* c = mcp::PipeServer::callingClient()) {
+            calling = *c;
+        }
+        return std::optional<std::string>("ok");
+    });
+    pipe.setConnectionHandler([&](const mcp::ClientProcess& c, bool connected) {
+        std::lock_guard<std::mutex> lock(mutex);
+        events.emplace_back(c, connected);
+    });
+    ASSERT_TRUE(pipe.start());
+    EXPECT_EQ(mcp::PipeServer::callingClient(), nullptr) << "not on a client thread";
+
+    mcp::PipeClient client;
+    ASSERT_TRUE(client.connect(name, 2000));
+    ASSERT_TRUE(client.write("x\n", 2));
+    char buffer[16];
+    std::size_t got = 0;
+    ASSERT_TRUE(client.read(buffer, sizeof(buffer), got));
+    client.close();
+    waitForNoClients(pipe);
+    for (int i = 0; i < 200; ++i) {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (events.size() >= 2) {
+                break;
+            }
+        }
+        ::Sleep(10);
+    }
+
+    // This process is the client; its parent is whatever started the test.
+    wchar_t own[MAX_PATH] = L"";
+    ::GetModuleFileNameW(nullptr, own, MAX_PATH);
+    DWORD parent = 0;
+    HANDLE snapshot = ::CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    for (BOOL more = ::Process32FirstW(snapshot, &entry); more; more = ::Process32NextW(snapshot, &entry)) {
+        if (entry.th32ProcessID == ::GetCurrentProcessId()) {
+            parent = entry.th32ParentProcessID;
+        }
+    }
+    ::CloseHandle(snapshot);
+
+    std::lock_guard<std::mutex> lock(mutex);
+    ASSERT_EQ(events.size(), 2u);
+    EXPECT_TRUE(events[0].second);
+    EXPECT_FALSE(events[1].second);
+    EXPECT_EQ(events[0].first.id, events[1].first.id);
+    const mcp::ClientProcess& c = events[0].first;
+    EXPECT_EQ(c.pid, ::GetCurrentProcessId());
+    EXPECT_EQ(_wcsicmp(c.image.c_str(), std::filesystem::path(own).filename().c_str()), 0) << std::filesystem::path(c.image).u8string();
+    EXPECT_EQ(c.parentPid, parent);
+    EXPECT_FALSE(c.parentImage.empty());
+    EXPECT_EQ(calling.id, c.id) << "the line handler sees the same client";
+    EXPECT_EQ(calling.pid, c.pid);
+    const std::string text = c.describe();
+    EXPECT_NE(text.find(" via "), std::string::npos) << text;
+    EXPECT_NE(text.find("(pid " + std::to_string(::GetCurrentProcessId()) + ")"), std::string::npos) << text;
+    EXPECT_EQ(c.shortName(), std::filesystem::path(c.parentImage).u8string());
 }

@@ -110,16 +110,24 @@ namespace codetools
             std::string path;
             std::string tool;
             std::string argsText;
+            std::string caller;   // callerName() of the asking client
             std::shared_ptr<std::promise<std::string>> reply;   // the tool's reply as JSON text
         };
         mcp::JsonReply callGuarded(const std::string& name, const json5::value& args);
-        void guard(const std::string& name, const std::string& argsText, std::shared_ptr<std::promise<std::string>> reply);
+        void guard(const std::string& name, const std::string& argsText, const std::string& who,
+                   std::shared_ptr<std::promise<std::string>> reply);
         void answer(Answer answer);
         // Runs the tool once it may (a folder: opened here, with how it was approved).
         std::string runPermitted(const PermissionRequest& request, const char* approval);
         // The file `name` would change; empty when there is none to check (the tool then reports its own error).
         std::string fileToChange(const std::string& name, const json5::value& args);
         bool folderApproved(const std::string& path) const;
+
+        // Who is calling (docs/ide-mcp-security.md §5). callerName: on a pipe thread, the calling client's short name.
+        // Each posted call sets currentCaller_ before it runs; showStatus puts it in the status bar. UI thread.
+        static std::string callerName();
+        void showStatus(const std::string& text);
+        void clientChanged(const mcp::ClientProcess& client, bool connected);
         bool fileApproved(const std::string& path) const;
 
         // The tools themselves, on the UI thread.
@@ -162,6 +170,8 @@ namespace codetools
         std::unique_ptr<mcp::PipeServer> pipe_;
         std::atomic<bool> closing_{false};
         std::atomic<mcp::PolicyLevel> policy_{mcp::PolicyLevel::Standard};
+        std::vector<mcp::ClientProcess> clients_;   // connected now
+        std::string currentCaller_;
         std::vector<std::string> approvedFolders_;
         std::vector<std::string> approvedFiles_;   // "Always allow"
         std::vector<std::string> allowedFiles_;    // "Allow": until codetools closes

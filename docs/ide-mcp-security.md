@@ -1,6 +1,6 @@
 # codetools++ IDE: MCP pipe and tool safety fixes
 
-Status (2026-12-15): review notes on `62ec5bb` ("ide initial code"). §1–§4 are built (see their status notes); §5 is not. Small, self-contained fixes;
+Status (2026-12-15): review notes on `62ec5bb` ("ide initial code"). §1–§5 are built (see their status notes). Small, self-contained fixes;
 do them before the Claude panel (`ide-claude-panel-plan.md`), which sends everything through this pipe.
 
 ## 1. The pipe is not "only this user"
@@ -146,6 +146,20 @@ the user name can't be read, and `start()`, the IDE and the bridge all refuse an
 `ide-plan.md` I-M says the status bar shows a connected client and its last call, and Output logs every call. Add to
 that: the connecting process's image name and PID (from `GetNamedPipeClientProcessId` on the server side), so the user
 can see *what* is driving the IDE.
+
+**Status (2026-12-15): built.** `PipeServer` reads each client's process from the OS (`GetNamedPipeClientProcessId`, image
+file name) and its parent (Toolhelp; a parent created after the client is a reused pid and is dropped), since the
+client is normally the `codetools_mcp` bridge and the parent is what drives it: `mcp::ClientProcess`, reported through
+`setConnectionHandler` and to tool calls by `PipeServer::callingClient()`. The IDE shows it in:
+- Output: `mcp: connected #1 claude.exe (pid 12) via codetools_mcp.exe (pid 34)`, `disconnected ...`, and every call as
+  `mcp #1: edit_document D:\...` (refusals too).
+- The status bar: `MCP: claude.exe connected`, then `MCP (claude.exe): edited foo.cpp` for each call.
+- The request bar (§2): "An MCP client, claude.exe (pid 12) via codetools_mcp.exe (pid 34), wants to ...".
+- `ide_status`: `mcpClients` (id, process, pid, parent, parentPid).
+Nothing the client reports about itself (MCP `clientInfo`) is used. Tests: `cppdebug_tests`
+`McpPipe.TheServerKnowsTheClientProcessAndItsParent`; `codetools_guitests`
+`CodetoolsMcpGui.ChangingAFileOutsideTheOpenFolderAsksTheUserFirst` checks the bar text, `mcpClients` and the Output
+lines. Checked live through `codetools_mcp.exe` (python as the driver).
 
 ## 6. Order
 

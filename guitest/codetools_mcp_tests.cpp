@@ -282,6 +282,9 @@ TEST(CodetoolsMcpGui, ChangingAFileOutsideTheOpenFolderAsksTheUserFirst) {
     mcp::JsonReply denied = callAnswering(app, [&edit, outside]() { return edit(outside); }, "mcpDenyButton", &question);
     EXPECT_NE(question.find("outside.txt"), std::string::npos) << question;
     EXPECT_NE(question.find("outside the open folder"), std::string::npos) << question;
+    // Who is asking, from the OS: this test process is the client.
+    const std::string self = "codetools_guitests.exe (pid " + std::to_string(::GetCurrentProcessId()) + ")";
+    EXPECT_NE(question.find(self), std::string::npos) << question;
     EXPECT_FALSE(denied["ok"].get_bool(true));
     EXPECT_NE(std::string(denied["error"].get_c_str()).find("declined"), std::string::npos) << denied["error"].get_c_str();
 
@@ -293,4 +296,20 @@ TEST(CodetoolsMcpGui, ChangingAFileOutsideTheOpenFolderAsksTheUserFirst) {
     EXPECT_TRUE(saved["ok"].get_bool(false)) << saved["error"].get_c_str();
     EXPECT_FALSE(barShown(app));
     EXPECT_EQ(readFile(outside), "bye\n");
+
+    // ide_status lists the connected clients, and Output logged the connection.
+    mcp::JsonReply status = client.call("ide_status");
+    const json5::value clients = status["mcpClients"];
+    bool sawSelf = false;
+    for (std::size_t i = 0; i < json5::array_view(clients).size(); ++i) {
+        if (clients[i]["pid"].get<unsigned long>() == ::GetCurrentProcessId()) {
+            sawSelf = true;
+            EXPECT_STREQ(clients[i]["process"].get_c_str(), "codetools_guitests.exe");
+            EXPECT_GT(clients[i]["parentPid"].get<double>(), 0.0);
+        }
+    }
+    EXPECT_TRUE(sawSelf);
+    const std::string output = client.call("read_output")["text"].get_c_str();
+    EXPECT_NE(output.find("mcp: connected #"), std::string::npos);
+    EXPECT_NE(output.find("via " + self), std::string::npos) << "the connection line names the parent too";
 }
