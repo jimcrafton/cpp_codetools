@@ -46,6 +46,9 @@ namespace CodeToolsVsix
         // GUI test automation. Only a DLL built with CPPTOOLS_VS_AUTOMATION acts on it; empty = off.
         static constexpr Def kAutomationPipe{ "CodeTools.automation.pipe", "" };
 
+        // The codetools IDE's MCP server: read-only, standard or full (docs/ide-mcp-security.md §3).
+        static constexpr Def kMcpPolicy{ "CodeTools.mcp.policy", "standard" };
+
         static Settings& instance();
 
         // Fires with the key that changed, only when its value did.
@@ -56,6 +59,8 @@ namespace CodeToolsVsix
 
         // Any thread.
         void set(const std::string& key, const std::wstring& value);
+        // Back to the default (onChanged fires when the key had a value). Any thread.
+        void reset(const std::string& key);
 
         std::wstring getString(const Def& def) const;
         // Clamped to [minValue, maxValue]; an unparsable value reads as the default.
@@ -64,6 +69,7 @@ namespace CodeToolsVsix
 
     private:
         std::wstring valueOrDefault(const Def& def) const;
+        void notify(newui::RunLoop* loop, const std::string& key);
 
         mutable std::mutex mutex_;
         std::map<std::string, std::wstring> values_;

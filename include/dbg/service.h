@@ -6,8 +6,10 @@
 #include "dbg/session.h"
 
 #include "mcp/json.h"
+#include "mcp/policy.h"
 #include "mcp/server.h"
 
+#include <atomic>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -17,8 +19,7 @@
 
 namespace dbg {
 
-// Cumulative: Standard includes ReadOnly, Full includes Standard.
-enum class PolicyLevel { ReadOnly, Standard, Full };
+using mcp::PolicyLevel;
 
 using mcp::ParamInfo;
 
@@ -39,8 +40,9 @@ public:
     explicit DebugService(DebugSession& session, PolicyLevel policy = PolicyLevel::Standard);
     ~DebugService();
 
+    // Any thread.
     void setPolicy(PolicyLevel policy) { policy_ = policy; }
-    PolicyLevel policy() const { return policy_; }
+    PolicyLevel policy() const { return policy_.load(); }
     // debug_launch only starts executables under one of these folders; empty = no restriction. Any thread.
     void setLaunchRoots(std::vector<std::filesystem::path> roots);
     std::vector<std::filesystem::path> launchRoots() const;
@@ -64,7 +66,7 @@ public:
 private:
     std::unique_ptr<DebugSession> owned_;   // null over someone else's session
     DebugSession& session_;
-    PolicyLevel policy_;
+    std::atomic<PolicyLevel> policy_;
     mutable std::mutex rootsMutex_;
     std::vector<std::filesystem::path> launchRoots_;
 };

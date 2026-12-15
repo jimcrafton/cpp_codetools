@@ -100,7 +100,7 @@ namespace codetools
                 open(path);
             }
         }, {}, newui::vkLetterO, newui::kmCtrl});
-        commands.add({"file.save", [this]() { saveActive(); }, [this]() { return tabs_->activeEditor() != nullptr; }, newui::vkLetterS, newui::kmCtrl});
+        commands.add(mcpSafe({"file.save", [this]() { saveActive(); }, [this]() { return tabs_->activeEditor() != nullptr; }, newui::vkLetterS, newui::kmCtrl}));
         commands.add({"file.closeTab", [this]() { tabs_->closeActive(); }, [this]() { return tabs_->count() > 0; }, newui::vkLetterW, newui::kmCtrl});
     }
 

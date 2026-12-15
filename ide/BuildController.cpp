@@ -213,13 +213,13 @@ namespace codetools
                 }
             };
         };
-        commands.add({"build.configure", start(build::Action::Configure), idle});
-        commands.add({"build.build", start(build::Action::Build), idle, newui::vkLetterB, newui::kmCtrl | newui::kmShift});
-        commands.add({"build.rebuild", start(build::Action::Rebuild), idle});
-        commands.add({"build.clean", start(build::Action::Clean), idle});
-        commands.add({"build.cancel", [this]() { session_.cancel(); }, [this]() { return session_.status().running; }});
-        commands.add({"view.build", [this]() { context_->docks->showPanel("build"); }});
-        commands.add({"view.problems", [this]() { context_->docks->showPanel("problems"); }});
+        commands.add(mcpSafe({"build.configure", start(build::Action::Configure), idle}));
+        commands.add(mcpSafe({"build.build", start(build::Action::Build), idle, newui::vkLetterB, newui::kmCtrl | newui::kmShift}));
+        commands.add(mcpSafe({"build.rebuild", start(build::Action::Rebuild), idle}));
+        commands.add(mcpSafe({"build.clean", start(build::Action::Clean), idle}));
+        commands.add(mcpSafe({"build.cancel", [this]() { session_.cancel(); }, [this]() { return session_.status().running; }}));
+        commands.add(mcpSafe({"view.build", [this]() { context_->docks->showPanel("build"); }}));
+        commands.add(mcpSafe({"view.problems", [this]() { context_->docks->showPanel("problems"); }}));
         updateButtons(false);
     }
 

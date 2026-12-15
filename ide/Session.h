@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 
 namespace codetools
 {
@@ -32,6 +33,8 @@ namespace codetools
         std::string debugSymbols;
         std::string buildPreset;
         std::string buildTarget;   // "" = all
+        std::vector<std::string> mcpApprovedFolders;   // open_folder's "Always allow" answers
+        std::vector<std::string> mcpApprovedFiles;     // files outside the open folder the MCP tools may change
 
         // %LOCALAPPDATA%\codetools\session.json5; empty when there is no such folder.
         static std::filesystem::path defaultPath();

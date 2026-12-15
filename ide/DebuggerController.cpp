@@ -125,20 +125,20 @@ namespace codetools
             }
             debug_.resume();
         }, {}, newui::vkF5});
-        commands.add({"debug.stepOver", [this]() { debug_.stepOver(); }, debugging, newui::vkF10});
-        commands.add({"debug.stepInto", [this]() { debug_.stepInto(); }, debugging, newui::vkF11});
-        commands.add({"debug.stepOut", [this]() { debug_.stepOut(); }, debugging, newui::vkF11, newui::kmShift});
-        commands.add({"debug.break", [this]() { debug_.pause(); }, debugging});
-        commands.add({"debug.detach", [this]() { report("Detach", debug_.detach()); }, debugging});
-        commands.add({"debug.stop", [this]() { debug_.stop(); }, debugging, newui::vkF5, newui::kmShift});
-        commands.add({"debug.toggleBreakpoint", [this]() {
+        commands.add(mcpSafe({"debug.stepOver", [this]() { debug_.stepOver(); }, debugging, newui::vkF10}));
+        commands.add(mcpSafe({"debug.stepInto", [this]() { debug_.stepInto(); }, debugging, newui::vkF11}));
+        commands.add(mcpSafe({"debug.stepOut", [this]() { debug_.stepOut(); }, debugging, newui::vkF11, newui::kmShift}));
+        commands.add(mcpSafe({"debug.break", [this]() { debug_.pause(); }, debugging}));
+        commands.add(mcpSafe({"debug.detach", [this]() { report("Detach", debug_.detach()); }, debugging}));
+        commands.add(mcpSafe({"debug.stop", [this]() { debug_.stop(); }, debugging, newui::vkF5, newui::kmShift}));
+        commands.add(mcpSafe({"debug.toggleBreakpoint", [this]() {
             const std::uint32_t line = caretLine();
             if (line > 0)
             {
                 debug_.toggleBreakpoint(std::filesystem::path(context_->documents->tabs().activePath()), line);
                 refreshMarks();
             }
-        }, {}, newui::vkF9});
+        }, {}, newui::vkF9}));
     }
 
     void DebuggerController::start()

@@ -13,7 +13,7 @@ The hard part of an agent-in-the-IDE is the tool layer, and that is built:
 - **The IDE's MCP server** (`ide/McpController`, I-M): documents, edits through the undo stack, commands, Output,
   build, problems, and the `debug_*` set on the IDE's own debugger session.
 - **`codetools_mcp.exe`**, the stdio bridge to that server.
-- **`cppbuild::Process`**: job-object child processes (kill ends the tree), which the sidecar can run under.
+- **`build::Process`** (in `cppbuild`): job-object child processes (kill ends the tree), which the sidecar can run under.
 - **Settings** (I-1) and **session restore** (I-2), planned, which the panel's state joins.
 
 So the panel is mostly: a sidecar that runs the Agent SDK, a channel between IDE and sidecar, and the panel UI.
@@ -149,7 +149,7 @@ conventions file if one exists (the repo's `CLAUDE.md`, read once per conversati
 The panel's agent shares the MCP tools with outside clients, so savings help both (`agent-sdk-optimization.md` §1):
 - `edit_document` answers with the changed range and the new version only, not the text.
 - `build_run` already answers with the first problems; keep that, and leave the full log to `build_output`.
-- `read_document` gains optional `line`/`lines` arguments, so Claude can read part of a large file.
+- `read_document` already takes `startLine`/`endLine`, so Claude can read part of a large file.
 - Debugger results stay compact unless `verbose` (already planned in `debugger-plan.md` §8).
 
 ## 8. Phases

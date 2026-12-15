@@ -32,6 +32,24 @@ namespace CodeToolsVsix
             values_[key] = value;
             loop = loop_;
         }
+        notify(loop, key);
+    }
+
+    void Settings::reset(const std::string& key)
+    {
+        newui::RunLoop* loop = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (values_.erase(key) == 0) {
+                return;
+            }
+            loop = loop_;
+        }
+        notify(loop, key);
+    }
+
+    void Settings::notify(newui::RunLoop* loop, const std::string& key)
+    {
         // The listeners are read when the task runs, on the loop's thread (where they are also added and
         // removed), so one disconnected since this call is not called.
         if (loop != nullptr) {

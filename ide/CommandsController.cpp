@@ -61,6 +61,12 @@ namespace codetools
         return !command.enabled || command.enabled();
     }
 
+    bool CommandsController::safeForMcp(const std::string& id) const
+    {
+        const auto found = commands_.find(id);
+        return found != commands_.end() && found->second.command.safeForMcp;
+    }
+
     bool CommandsController::run(const std::string& id)
     {
         if (!enabled(id))

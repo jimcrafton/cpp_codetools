@@ -226,6 +226,8 @@ state and report what is wrong, using the same session the user sees.
   - *Shared* (`--pipe <name>`): connects to the debugger UI's named pipe and forwards to its `DebugService`, so the
     user watches every step Claude takes and can intervene. Same pattern as the existing `vs-mcp-shim.ps1` and
     newui automation pipe. The UI side adds an opt-in pipe server (`CPPDEBUG_PIPE` as a **setting**, not an env var).
+    *(2026-12-15: the codetools IDE's own MCP server, `ide-plan.md` I-M, now covers this: its `debug_*` tools drive
+    the debugger the user sees. Shared mode is not needed for that.)*
 - Classes: `McpServer` (protocol loop, schema registry), `ToolRegistry` (maps tool name to a `DebugService` command and a
   JSON schema), `PipeTransport` (client + server halves), `McpPolicy` (below).
 

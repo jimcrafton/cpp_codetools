@@ -4,12 +4,15 @@
 #include "../extension/NativeEditControls/CppEditor.h"
 #include "../extension/NativeEditControls/SelectionOverlay.h"
 #include "../extension/NativeEditControls/Settings.h"
+#include "../extension/NativeEditControls/SettingsFile.h"
 #include "../extension/NativeEditControls/Workspace.h"
 
 #include <newui/rootview.h>
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -152,4 +155,79 @@ TEST(CppEditorSettings, AnEditorOpenedAfterTheSettingIsPushedStartsWithIt) {
         EXPECT_TRUE(editor.textControl()->wordWrap());
     }
     shared.set(Settings::kWordWrap.key, L"false");
+}
+
+// The settings file (docs/ide-plan.md I-1) feeding a Settings.
+namespace {
+
+class SettingsFileTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        path_ = std::filesystem::temp_directory_path() / ("codetools_settings_" + std::to_string(::GetTickCount64()) + ".json5");
+    }
+    void TearDown() override {
+        std::error_code ignored;
+        std::filesystem::remove(path_, ignored);
+    }
+    void write(const std::string& text) { std::ofstream(path_, std::ios::binary) << text; }
+
+    std::filesystem::path path_;
+    Settings settings_;
+};
+
+}
+
+TEST_F(SettingsFileTest, ItsKeysAreSetAndAKeyItDropsGoesBackToItsDefault) {
+    CodeToolsVsix::SettingsFile file(settings_, path_);
+    write("\xEF\xBB\xBF// a comment\n{ mcp: { policy: \"read-only\" }, editor: { highlightDelayMs: 80,\n"
+          "  wordWrap: true } }\n");
+    EXPECT_TRUE(file.load().empty());
+    EXPECT_EQ(settings_.getString(Settings::kMcpPolicy), L"read-only");
+    EXPECT_EQ(settings_.getInt(Settings::kHighlightDelayMs, 0, 5000), 80);
+    EXPECT_TRUE(settings_.getBool(Settings::kWordWrap));
+
+    write("{ editor: { wordWrap: false } }");
+    EXPECT_TRUE(file.load().empty());
+    EXPECT_EQ(settings_.getString(Settings::kMcpPolicy), L"standard") << "dropped from the file: the default again";
+    EXPECT_EQ(settings_.getInt(Settings::kHighlightDelayMs, 0, 5000), 50);
+    EXPECT_FALSE(settings_.getBool(Settings::kWordWrap));
+}
+
+TEST_F(SettingsFileTest, AFileThatDoesNotParseChangesNothing) {
+    CodeToolsVsix::SettingsFile file(settings_, path_);
+    write("{ mcp: { policy: \"full\" } }");
+    ASSERT_TRUE(file.load().empty());
+    write("{ mcp: { policy: ");
+    const std::vector<std::string> problems = file.load();
+    ASSERT_EQ(problems.size(), 1u);
+    EXPECT_NE(problems[0].find("settings unchanged"), std::string::npos) << problems[0];
+    EXPECT_EQ(settings_.getString(Settings::kMcpPolicy), L"full");
+}
+
+TEST_F(SettingsFileTest, AMissingOrEmptyFileIsNoSettingsAndANestedValueIsAProblem) {
+    CodeToolsVsix::SettingsFile file(settings_, path_);
+    EXPECT_TRUE(file.load().empty());
+    EXPECT_EQ(settings_.getString(Settings::kMcpPolicy), L"standard");
+    write("  \n");
+    EXPECT_TRUE(file.load().empty());
+    write("{ mcp: { policy: [\"full\"] }, editor: { peekTabWidth: 8 } }");
+    const std::vector<std::string> problems = file.load();
+    ASSERT_EQ(problems.size(), 1u);
+    EXPECT_NE(problems[0].find("mcp.policy:"), std::string::npos) << problems[0];
+    EXPECT_EQ(settings_.getString(Settings::kMcpPolicy), L"standard");
+    EXPECT_EQ(settings_.getString(Settings::kPeekTabWidth), L"8");
+}
+
+TEST(Settings, ResetGoesBackToTheDefaultAndSaysSo) {
+    Settings settings;
+    std::vector<std::string> heard;
+    settings.onChanged.add([&heard](Settings&, const std::string& key) {
+        heard.push_back(key);
+        return newui::SyncReturn::Handled;
+    });
+    settings.reset(Settings::kWordWrap.key);   // never set: nothing to say
+    settings.set(Settings::kWordWrap.key, L"true");
+    settings.reset(Settings::kWordWrap.key);
+    EXPECT_FALSE(settings.getBool(Settings::kWordWrap));
+    EXPECT_EQ(heard, (std::vector<std::string>{Settings::kWordWrap.key, Settings::kWordWrap.key}));
 }

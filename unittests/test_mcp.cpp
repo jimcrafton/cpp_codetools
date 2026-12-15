@@ -7,7 +7,12 @@
 
 #include <windows.h>
 
+#include <aclapi.h>
+#include <sddl.h>
+
+#include <filesystem>
 #include <sstream>
+#include <thread>
 
 namespace {
 
@@ -127,4 +132,136 @@ TEST(McpPipe, RoundTripAndSecondServerRefused) {
     pipe.stop();
     mcp::PipeClient late;
     EXPECT_FALSE(late.connect(name, 200));
+}
+
+namespace {
+
+std::wstring testPipeName(const wchar_t* what) {
+    return L"\\\\.\\pipe\\codetools-mcp-test-" + std::wstring(what) + L"-" + std::to_wstring(::GetCurrentProcessId());
+}
+
+std::wstring ownImageName() {
+    wchar_t path[MAX_PATH] = L"";
+    ::GetModuleFileNameW(nullptr, path, MAX_PATH);
+    const std::wstring full(path);
+    return full.substr(full.find_last_of(L"\\/") + 1);
+}
+
+// Waits (briefly) for the server to see its clients go.
+void waitForNoClients(const mcp::PipeServer& server) {
+    for (int i = 0; i < 200 && server.clientCount() > 0; ++i) {
+        ::Sleep(10);
+    }
+}
+
+} // namespace
+
+TEST(McpPipe, TheNameAndSidComeFromTheCurrentUser) {
+    const std::wstring name = mcp::userPipeName(L"codetools-mcp");
+    EXPECT_EQ(name.rfind(L"\\\\.\\pipe\\codetools-mcp-", 0), 0u);
+    EXPECT_GT(name.size(), std::wstring(L"\\\\.\\pipe\\codetools-mcp-").size());
+    EXPECT_EQ(mcp::currentUserSid().rfind(L"S-1-", 0), 0u);
+    mcp::PipeServer unnamed(L"", [](std::string) { return std::optional<std::string>(); });
+    EXPECT_FALSE(unnamed.start()) << "an empty name (unreadable user name) must not be served";
+}
+
+// docs/ide-mcp-security.md §1: a protected DACL with one entry, for this user.
+TEST(McpPipe, TheDaclGrantsOnlyTheCurrentUser) {
+    const std::wstring name = testPipeName(L"dacl");
+    mcp::PipeServer pipe(name, [](std::string) { return std::optional<std::string>(); });
+    ASSERT_TRUE(pipe.start());
+    HANDLE handle = ::CreateFileW(name.c_str(), READ_CONTROL, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    ASSERT_NE(handle, INVALID_HANDLE_VALUE) << ::GetLastError();
+    PACL dacl = nullptr;
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    ASSERT_EQ(::GetSecurityInfo(handle, SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl, nullptr, &descriptor),
+              static_cast<DWORD>(ERROR_SUCCESS));
+    ASSERT_NE(dacl, nullptr);
+    EXPECT_EQ(dacl->AceCount, 1);
+    void* ace = nullptr;
+    ASSERT_TRUE(::GetAce(dacl, 0, &ace));
+    EXPECT_EQ(static_cast<ACE_HEADER*>(ace)->AceType, ACCESS_ALLOWED_ACE_TYPE);
+    PSID user = nullptr;
+    ASSERT_TRUE(::ConvertStringSidToSidW(mcp::currentUserSid().c_str(), &user));
+    EXPECT_TRUE(::EqualSid(&static_cast<ACCESS_ALLOWED_ACE*>(ace)->SidStart, user));
+    SECURITY_DESCRIPTOR_CONTROL control = 0;
+    DWORD revision = 0;
+    ASSERT_TRUE(::GetSecurityDescriptorControl(descriptor, &control, &revision));
+    EXPECT_TRUE((control & SE_DACL_PROTECTED) != 0) << "inherited entries would widen it";
+    ::LocalFree(user);
+    ::LocalFree(descriptor);
+    ::CloseHandle(handle);
+}
+
+TEST(McpPipe, AClientRefusesAServerWithAnotherImageName) {
+    const std::wstring name = testPipeName(L"image");
+    mcp::PipeServer pipe(name, [](std::string) { return std::optional<std::string>(); });
+    ASSERT_TRUE(pipe.start());
+
+    mcp::PipeClient::ConnectOptions expectIde;
+    expectIde.serverImageName = L"codetools.exe";
+    mcp::PipeClient refused;
+    const auto started = ::GetTickCount64();
+    EXPECT_FALSE(refused.connect(name, 5000, expectIde));
+    EXPECT_LT(::GetTickCount64() - started, 2000u) << "a refusal must not wait out the timeout";
+    EXPECT_TRUE(refused.refused());
+    const std::wstring own = ownImageName();
+    EXPECT_NE(refused.error().find(std::filesystem::path(own).u8string()), std::string::npos) << refused.error();
+
+    mcp::PipeClient::ConnectOptions expectSelf;
+    expectSelf.serverImageName = own;
+    mcp::PipeClient accepted;
+    EXPECT_TRUE(accepted.connect(name, 2000, expectSelf)) << accepted.error();
+    EXPECT_FALSE(accepted.refused());
+}
+
+// docs/ide-mcp-security.md §4.
+TEST(McpPipe, FinishedClientThreadsAreJoined) {
+    const std::wstring name = testPipeName(L"reap");
+    mcp::PipeServer pipe(name, [](std::string) { return std::optional<std::string>(); });
+    ASSERT_TRUE(pipe.start());
+    for (int i = 0; i < 10; ++i) {
+        mcp::PipeClient client;
+        ASSERT_TRUE(client.connect(name, 2000));
+        client.close();
+        waitForNoClients(pipe);
+        ::Sleep(20);   // the thread marks itself done just after the count drops
+    }
+    mcp::PipeClient last;
+    ASSERT_TRUE(last.connect(name, 2000));
+    for (int i = 0; i < 200 && pipe.clientCount() == 0; ++i) {
+        ::Sleep(10);
+    }
+    EXPECT_EQ(pipe.clientThreadCount(), 1u) << "only the connected client's thread is kept";
+}
+
+TEST(McpPipe, AnOverlongLineGetsAParseErrorAndIsDropped) {
+    const std::wstring name = testPipeName(L"cap");
+    int handled = 0;
+    mcp::PipeServer pipe(name, [&handled](std::string) {
+        ++handled;
+        return std::optional<std::string>();
+    });
+    ASSERT_TRUE(pipe.start());
+    mcp::PipeClient client;
+    ASSERT_TRUE(client.connect(name, 2000));
+    const std::string chunk(1 << 20, 'x');
+    std::thread writer([&client, &chunk]() {
+        for (std::size_t sent = 0; sent <= mcp::PipeServer::kMaxLineBytes; sent += chunk.size()) {
+            if (!client.write(chunk.data(), chunk.size())) {
+                break;
+            }
+        }
+    });
+    std::string got;
+    char buffer[4096];
+    std::size_t n = 0;
+    while (client.read(buffer, sizeof(buffer), n)) {
+        got.append(buffer, n);
+    }
+    writer.join();
+    EXPECT_NE(got.find("-32700"), std::string::npos) << got;
+    EXPECT_EQ(handled, 0);
+    waitForNoClients(pipe);
+    EXPECT_EQ(pipe.clientCount(), 0);
 }

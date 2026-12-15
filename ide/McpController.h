@@ -4,22 +4,28 @@
 
 #include <dbg/service.h>
 #include <mcp/pipe.h>
+#include <mcp/policy.h>
 #include <mcp/server.h>
 
 #include <newui/controllers.h>
 
 #include <atomic>
+#include <future>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace newui
 {
+    class Label;
     class RunLoop;
+    class View;
 }
 
 namespace CodeToolsVsix
 {
     class NativeEditor;
+    struct CMakeEditRequest;
 }
 
 namespace codetools
@@ -41,18 +47,30 @@ namespace codetools
         static constexpr std::size_t kDefaultOutputChars = 20000;
 
         static constexpr int kDefaultBuildWaitSeconds = 600;
+        // How long a tool waits for the user's answer on the request bar before it counts as Deny.
+        static constexpr int kConfirmSeconds = 60;
 
         McpController(ExplorerController& explorer, OutputController& output, DebuggerController& debugger, BuildController& build);
         ~McpController() override;
 
+        // Finds the request bar (codetools.newui "mcpRequestBar") and wires its buttons.
         void bind(IdeContext& context);
-        // Starts serving (on the UI thread). False, with a note in Output, when another codetools already serves this user.
-        bool start();
+        // Starts serving (on the UI thread) on `pipeName`, or this user's default name when empty. False, with a note in Output,
+        // when another codetools already serves it. The policy level follows Settings::kMcpPolicy from here on.
+        bool start(const std::wstring& pipeName = {});
         // Stops serving; pending calls are answered with an error. Before the views go.
         void shutdown();
 
         const std::wstring& pipeName() const { return pipeName_; }
         int clientCount() const { return pipe_ ? pipe_->clientCount() : 0; }
+        mcp::PolicyLevel policy() const { return policy_.load(); }
+
+        // Folders open_folder may open, and files outside the open folder the tools may change, without asking ("Always
+        // allow"); kept in the session. UI thread.
+        const std::vector<std::string>& approvedFolders() const { return approvedFolders_; }
+        void setApprovedFolders(std::vector<std::string> folders) { approvedFolders_ = std::move(folders); }
+        const std::vector<std::string>& approvedFiles() const { return approvedFiles_; }
+        void setApprovedFiles(std::vector<std::string> files) { approvedFiles_ = std::move(files); }
 
     protected:
         void beforeDestruction() override;
@@ -71,6 +89,38 @@ namespace codetools
         mcp::JsonReply runOnUi(const std::string& name, const json5::value& args);
         // debug_launch may start programs under the open folder only.
         void updateLaunchRoots();
+        // Settings::kMcpPolicy -> policy_ (and the debugger tools'). An unknown value means read-only.
+        void applyPolicy();
+
+        // Tools that open a folder or change a file (docs/ide-mcp-security.md §2, McpPolicy::changesFiles). Below the full
+        // policy, a folder that is not open or approved, or a file outside the open folder that is not approved, waits for the
+        // user's Allow / Always allow / Deny on the request bar. callGuarded waits on the pipe thread; the rest is on the UI
+        // thread.
+        enum class Answer
+        {
+            Allow,
+            AlwaysAllow,
+            Deny,
+            TimedOut,
+            Closing
+        };
+        struct PermissionRequest
+        {
+            bool folder = false;   // open_folder; otherwise a file the tool would change
+            std::string path;
+            std::string tool;
+            std::string argsText;
+            std::shared_ptr<std::promise<std::string>> reply;   // the tool's reply as JSON text
+        };
+        mcp::JsonReply callGuarded(const std::string& name, const json5::value& args);
+        void guard(const std::string& name, const std::string& argsText, std::shared_ptr<std::promise<std::string>> reply);
+        void answer(Answer answer);
+        // Runs the tool once it may (a folder: opened here, with how it was approved).
+        std::string runPermitted(const PermissionRequest& request, const char* approval);
+        // The file `name` would change; empty when there is none to check (the tool then reports its own error).
+        std::string fileToChange(const std::string& name, const json5::value& args);
+        bool folderApproved(const std::string& path) const;
+        bool fileApproved(const std::string& path) const;
 
         // The tools themselves, on the UI thread.
         mcp::JsonReply run(const std::string& name, const json5::value& args);
@@ -91,6 +141,10 @@ namespace codetools
         static std::vector<mcp::ToolInfo> cmakeTools();
         mcp::JsonReply cmakeTarget(const json5::value& args);
         mcp::JsonReply cmakeEdit(const std::string& name, const json5::value& args);
+        // The CMake file a cmake_* edit would change (planned, not applied); empty when it would change none.
+        std::string cmakeEditFile(const std::string& name, const json5::value& args);
+        static bool cmakeRequest(const std::string& name, const json5::value& args, CodeToolsVsix::CMakeEditRequest& request,
+                                 std::string& error);
 
         // The open tab showing `path` (an absolute path, any separators), or opens it. Null when it cannot be opened.
         CodeToolsVsix::NativeEditor* editorFor(const std::string& path, std::string& error);
@@ -107,5 +161,12 @@ namespace codetools
         std::unique_ptr<mcp::Server> server_;
         std::unique_ptr<mcp::PipeServer> pipe_;
         std::atomic<bool> closing_{false};
+        std::atomic<mcp::PolicyLevel> policy_{mcp::PolicyLevel::Standard};
+        std::vector<std::string> approvedFolders_;
+        std::vector<std::string> approvedFiles_;   // "Always allow"
+        std::vector<std::string> allowedFiles_;    // "Allow": until codetools closes
+        std::unique_ptr<PermissionRequest> pending_;   // the one request on the bar, if any
+        newui::View* requestBar_ = nullptr;
+        newui::Label* requestText_ = nullptr;
     };
 }

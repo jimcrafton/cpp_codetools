@@ -389,10 +389,14 @@ add_library(mcp STATIC
     src/mcp/json.cpp
     src/mcp/server.cpp
     src/mcp/pipe.cpp
+    src/mcp/policy.cpp
     include/mcp/json.h
     include/mcp/server.h
-    include/mcp/pipe.h)
+    include/mcp/pipe.h
+    include/mcp/policy.h)
 target_include_directories(mcp PUBLIC include "${newui_SOURCE_DIR}/3rdparty/json5/include")
+# The pipe's DACL and the server check (SIDs, tokens, SDDL).
+target_link_libraries(mcp PUBLIC advapi32)
 if(MSVC)
     target_compile_options(mcp PRIVATE /utf-8)
 endif()
@@ -566,6 +570,7 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/DirectoryTree.cpp
     extension/NativeEditControls/TextEncoding.cpp
     extension/NativeEditControls/Settings.cpp
+    extension/NativeEditControls/SettingsFile.cpp
     extension/NativeEditControls/ExplorerModel.cpp
     extension/NativeEditControls/HeaderFlags.cpp
     extension/NativeEditControls/ExplorerItem.cpp
@@ -650,6 +655,7 @@ add_executable(codetools
     ide/IdeWindowController.cpp
     ide/McpController.cpp
     ide/McpCMakeTools.cpp
+    ide/McpPolicy.cpp
     ide/OutputController.cpp
     ide/Session.cpp)
 target_include_directories(codetools PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/extension/NativeEditControls")

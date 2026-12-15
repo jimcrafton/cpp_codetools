@@ -173,14 +173,21 @@ namespace codetools
         return b.finish();
     }
 
-    mcp::JsonReply McpController::cmakeEdit(const std::string& name, const json5::value& args)
+    std::string McpController::cmakeEditFile(const std::string& name, const json5::value& args)
     {
         const std::shared_ptr<const cmakemodel::Model> model = build_.session().model();
-        if (model == nullptr)
-        {
-            return mcp::errorResult("no CMake model yet for " + build_.selectedPreset() + ": build_configure first");
-        }
         CMakeEditRequest request;
+        std::string error;
+        if (model == nullptr || !cmakeRequest(name, args, request, error))
+        {
+            return {};
+        }
+        const CMakeEditOutcome outcome = CMakeEditService(documentEditService()).plan(*model, request);
+        return outcome.status == cmakemodel::EditStatus::Changed ? outcome.file.u8string() : std::string();
+    }
+
+    bool McpController::cmakeRequest(const std::string& name, const json5::value& args, CMakeEditRequest& request, std::string& error)
+    {
         request.target = argString(args, "target");
         if (name == "cmake_add_source" || name == "cmake_remove_source")
         {
@@ -202,14 +209,32 @@ namespace codetools
             }
             else if (!scope.empty() && scope != "private")
             {
-                return mcp::errorResult("scope must be private, public or interface");
+                error = "scope must be private, public or interface";
+                return false;
             }
         }
         if (request.target.empty() || request.item.empty())
         {
-            return mcp::errorResult(request.kind == CMakeEditRequest::Kind::AddSource || request.kind == CMakeEditRequest::Kind::RemoveSource
-                                        ? "target and path are required"
-                                        : "target and item are required");
+            error = request.kind == CMakeEditRequest::Kind::AddSource || request.kind == CMakeEditRequest::Kind::RemoveSource
+                        ? "target and path are required"
+                        : "target and item are required";
+            return false;
+        }
+        return true;
+    }
+
+    mcp::JsonReply McpController::cmakeEdit(const std::string& name, const json5::value& args)
+    {
+        const std::shared_ptr<const cmakemodel::Model> model = build_.session().model();
+        if (model == nullptr)
+        {
+            return mcp::errorResult("no CMake model yet for " + build_.selectedPreset() + ": build_configure first");
+        }
+        CMakeEditRequest request;
+        std::string error;
+        if (!cmakeRequest(name, args, request, error))
+        {
+            return mcp::errorResult(error);
         }
 
         CMakeEditService service(documentEditService());

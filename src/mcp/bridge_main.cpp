@@ -67,10 +67,19 @@ int main(int argc, char** argv) {
         }
     }
 
+    if (name.empty()) {
+        std::fprintf(stderr, "codetools_mcp: cannot read the user name for the pipe name\n");
+        return 1;
+    }
+    // Only an IDE running as this user, from a codetools.exe (docs/ide-mcp-security.md §1).
+    mcp::PipeClient::ConnectOptions options;
+    options.serverImageName = L"codetools.exe";
     mcp::PipeClient pipe;
-    if (!pipe.connect(name, kConnectMs)) {
-        if (!launch || !launchIde() || !pipe.connect(name, kStartupMs)) {
-            std::fprintf(stderr, "codetools_mcp: codetools is not running and could not be started\n");
+    if (!pipe.connect(name, kConnectMs, options)) {
+        // A refused server still owns the name: launching another IDE would not help.
+        if (pipe.refused() || !launch || !launchIde() || !pipe.connect(name, kStartupMs, options)) {
+            const std::string why = pipe.refused() ? pipe.error() : "codetools is not running and could not be started";
+            std::fprintf(stderr, "codetools_mcp: %s\n", why.c_str());
             return 1;
         }
     }

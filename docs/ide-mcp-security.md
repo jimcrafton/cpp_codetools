@@ -1,6 +1,6 @@
 # codetools++ IDE: MCP pipe and tool safety fixes
 
-Status (2026-12-15): review notes on `62ec5bb` ("ide initial code"). Nothing here is built. Small, self-contained fixes;
+Status (2026-12-15): review notes on `62ec5bb` ("ide initial code"). §1–§4 are built (see their status notes); §5 is not. Small, self-contained fixes;
 do them before the Claude panel (`ide-claude-panel-plan.md`), which sends everything through this pipe.
 
 ## 1. The pipe is not "only this user"
@@ -45,14 +45,21 @@ After `CreateFileW` succeeds and before relaying anything:
 4. On refusal: write a clear error to stderr and exit non-zero. Never fall back to launching a second IDE, because
    the squatter still owns the name.
 
-Put 1–3 in `mcp::PipeClient::connect` behind an option (`verifyServer = true` by default), so `cppdebug_mcp`'s shared
-mode gets it too.
+Put 1–3 in `mcp::PipeClient::connect` behind an option (`verifyServer = true` by default), so any later pipe client
+(for example a shared mode for `cppdebug_mcp`, `debugger-plan.md` Phase 5, if it's ever built) gets it too.
 
 ### Tests (`test_mcp.cpp`)
 - A pipe created by the server has a DACL with exactly one ACE, for the current user (read it back with
   `GetSecurityInfo`).
 - A client refuses a server whose image path is not the expected one: start a `PipeServer` in the test process and
   connect with the expected image set to another path.
+
+**Status (2026-12-15): built.** Server: protected DACL `D:P(A;;GA;;;<user SID>)` on every instance; `start()` fails on an
+empty name or SID. Client: `PipeClient::connect` checks the user SID by default, and an optional image *file name*
+(`ConnectOptions::serverImageName`). Step 3 checks the file name `codetools.exe` only, not `<bridge folder>\codetools.exe`,
+because a bridge in `build/Debug` and an IDE in `out/ninja/ninja-debug` must still meet (decision 2026-12-15). A refusal
+exits non-zero and does not launch. Tests: `McpPipe.TheDaclGrantsOnlyTheCurrentUser`,
+`McpPipe.AClientRefusesAServerWithAnotherImageName`, `McpPipe.TheNameAndSidComeFromTheCurrentUser`.
 
 ## 2. The debug-launch limit follows the open folder
 
@@ -68,6 +75,25 @@ Options (pick one):
 
 Either way, the same rule should cover `build_run`/`build_configure` (a build runs arbitrary CMake and compiler code),
 since they act on the open folder too.
+
+**Status (2026-12-15): built, option 1.** Below the full policy, `open_folder` from MCP opens at once only the folder
+already open or one the user chose "Always allow" for (kept in the session, `mcpApprovedFolders`). Otherwise a bar under
+the menu (`mcpRequestBar` in `codetools.newui`) says "An MCP client wants to open the folder ..." with Allow / Always
+allow / Deny; the call waits on the pipe thread, and no answer within 60 s counts as Deny. One request at a time; closing
+the IDE answers Deny. There is no recent-folders list yet, so nothing else is pre-approved. Builds and `debug_launch`
+act on the open folder, which is now always one the user opened or approved, so they need no rule of their own. Full
+skips the question. Tests: `codetools_guitests` `CodetoolsMcpGui.OpenFolderFromMcpWaitsForTheUsersAnswer` (Deny,
+Always allow, Allow and the remembered folder, clicked with real input).
+Files too (2026-12-15, later): `edit_document`, `save_document` and applied `cmake_*` edits change a file under the open
+folder without asking; outside it, the same bar names the file and the tool ("wants to change X, outside the open
+folder"). Allow lasts until codetools closes; Always allow is kept in the session (`mcpApprovedFiles`). The check
+(`McpPolicy::resolvesUnder`) follows symlinks and junctions in both the file and the open folder (`weakly_canonical`,
+so a file not created yet is resolved through its existing folders), then compares ignoring case and separators; a
+path that can't be resolved counts as outside. For `cmake_*` the file checked is the one the edit is planned against;
+a dry run is not checked. Remaining gap: the check and the write are separate steps, so a link swapped in between is not
+caught. Tests: `McpPolicy.UnderTheOpenFolderIsLexicalAndIgnoresCaseAndSeparators`,
+`McpPolicy.ALinkUnderTheOpenFolderThatPointsOutsideIsOutside` (junction; its file-symlink part skips without
+Developer Mode or elevation), `CodetoolsMcpGui.ChangingAFileOutsideTheOpenFolderAsksTheUserFirst`.
 
 ## 3. Tool policy levels for the IDE's tools
 
@@ -85,6 +111,20 @@ default for anything that deletes, closes without saving, or changes settings).
 
 The Claude panel uses the same levels for its own approval prompts (see `ide-claude-panel-plan.md` §5).
 
+**Status (2026-12-15): built.** The levels are `mcp::PolicyLevel` (`include/mcp/policy.h`; `dbg::PolicyLevel` is now the
+same type), and the IDE's table is `ide/McpPolicy.cpp`, as above plus: `cmake_target` read-only; `cmake_add/remove_*`,
+`open_folder` (with §2's question) and `run_command` standard; an unknown tool full. cppdebug's own table calls
+launching and stepping read-only (it means "no memory writes"), so the IDE raises `debug_launch`/`attach`/`open_dump`,
+run control, `debug_stop` and the breakpoint tools to standard; cppdebug's levels still apply on top (`debug_execute`
+full). A tool the level forbids is left out of `tools/list` and refused in `McpController::call` with the level it
+needs. The level comes from the settings file, which the IDE now reads and watches (`docs/ide-plan.md` I-1):
+`%APPDATA%\codetools++\settings.json5`, `{ mcp: { policy: "read-only" | "standard" | "full" } }`, default standard, an
+unknown value read-only; a change applies without a restart. Commands: `Command::safeForMcp` (`mcpSafe(...)` where
+added): build, view, step/break/stop/detach, toggle breakpoint, save. Not safe: exit, close tab, the open dialogs,
+debug start/attach/dump, and debug continue (with nothing running it launches the last program). `list_commands`
+reports `allowed` per command. Tests: `cppdebug_tests` `McpPolicy.*` (5), `codetools_guitests`
+`CodetoolsMcpGui.ThePolicyLevelHidesAndRefusesToolsAndFollowsTheSettingsFile`.
+
 ## 4. Smaller items in `PipeServer`
 
 - **Finished client threads are never joined until `stop()`.** `acceptLoop` appends a `std::thread` per connection to
@@ -95,6 +135,11 @@ The Claude panel uses the same levels for its own approval prompts (see `ide-cla
   connection.
 - **`userPipeName` truncates silently** if `GetUserNameW` fails (empty user part, so every user's IDE gets the same
   name). Fail `start()` instead, or use the user SID string in the name.
+
+**Status (2026-12-15): built.** Client threads set a done flag and `acceptLoop` joins finished ones before the next
+client; `PipeServer::kMaxLineBytes` (16 MB) answers `-32700` and drops the client; `userPipeName` returns empty when
+the user name can't be read, and `start()`, the IDE and the bridge all refuse an empty name. Tests:
+`McpPipe.FinishedClientThreadsAreJoined`, `McpPipe.AnOverlongLineGetsAParseErrorAndIsDropped`.
 
 ## 5. Visibility (already planned, worth doing with the fixes)
 

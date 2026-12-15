@@ -6,11 +6,18 @@
 #include <newui/controllers.h>
 
 #include <filesystem>
+#include <memory>
 #include <string>
 
 namespace newui
 {
+    class FileWatcher;
     class StatusPane;
+}
+
+namespace CodeToolsVsix
+{
+    class SettingsFile;
 }
 
 namespace codetools
@@ -29,6 +36,8 @@ namespace codetools
         std::string folder;
         std::string debugExe;
         bool mcp = true;   // serve MCP (--no-mcp turns it off)
+        std::wstring mcpPipe;   // --mcp-pipe: serve on this name instead of this user's default
+        std::filesystem::path settingsPath;   // --settings: instead of %APPDATA%\codetools++\settings.json5
     };
 
     // The composition root: loads nothing itself (codetools.newui is loaded into the frame first), builds the feature controllers
@@ -37,6 +46,7 @@ namespace codetools
     {
     public:
         IdeWindowController(newui::Frame& frame, IdeOptions options, std::filesystem::path sessionPath);
+        ~IdeWindowController() override;
 
         // Applies the saved window position (before the window is made).
         void applySavedBounds();
@@ -51,8 +61,14 @@ namespace codetools
         void setStatus(const std::string& text);
         void setFolderText(const std::string& folder);
         void saveSession();
+        // Reads the settings file into Settings and reports its problems in Output.
+        void loadSettings();
+        // Reloads the settings file whenever it changes (needs the run loop going).
+        void watchSettings();
 
         IdeOptions options_;
+        std::unique_ptr<CodeToolsVsix::SettingsFile> settingsFile_;
+        std::unique_ptr<newui::FileWatcher> settingsWatcher_;
         std::filesystem::path sessionPath_;
         Session session_;
         IdeContext context_;

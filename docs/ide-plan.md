@@ -3,6 +3,9 @@
 Status (2026-12-15): the `codetools` app, docking, the MCP server, configure and build (I-3/I-4 first slices) are
 built; the rest of milestone 1 is still planned. Each section below has its own status.
 
+Related plans: [MCP pipe and tool safety](ide-mcp-security.md) (§1 and §4 built 2026-12-15),
+[the Claude panel](ide-claude-panel-plan.md), [bob support](ide-bob-plan.md).
+
 ## Why
 
 The Visual Studio extension route has cost more than it returns. VS's CMake support is weak, its
@@ -19,6 +22,15 @@ cohesive app around them. First wrap them, then improve them.
 | App target | **A new IDE executable**, built from the testharness code. `testharness` stays as the small host that `guitest` drives. |
 | Build backend | **CMake presets + Ninja.** One build folder per preset, plain compiler output, and `compile_commands.json` for libclang. VS ships `ninja.exe` with its bundled CMake. |
 | Milestone 1 | **The edit-build-run loop:** open folder, pick a preset, configure, build with an Output pane and clickable problems, run and debug the target, a settings file, session restore. |
+
+## Decisions (2026-12-15)
+
+| Question | Decision |
+|---|---|
+| Platforms | **Windows first, ports later.** Win32, dbgeng and MSVC are fine for now; keep OS calls behind small seams (as `mcp`, `cppbuild` and `cppdebug` already do) so a port is a job, not a rewrite. |
+| C++ language features | **Our own libclang/LibTooling code, not clangd.** `cpptools` (parser, `projectindex`, compile flags) and `cpptools_analysis` already do this; see "C++ language features beyond clangd" below. |
+| Build systems | **CMake first, bob next, `.sln` lower priority.** bob comes in through a `build::Backend` interface ([ide-bob-plan.md](ide-bob-plan.md)); `.sln` is under "Later". |
+| Claude in the IDE | **A first-class Claude chat panel on the Agent SDK** ([ide-claude-panel-plan.md](ide-claude-panel-plan.md)): a Python sidecar using the IDE's own MCP tools, approvals and per-turn undo in the panel. Do the [pipe security fixes](ide-mcp-security.md) first. |
 
 ## What already exists (reused, not rewritten)
 
@@ -93,10 +105,16 @@ documents, save, run any command, read Output and Problems, and debug, in the wi
 looking at. Every edit goes through the same editor and undo stack as typing, so the user sees it
 happen and can undo it.
 
-- **Transport:** the running IDE listens on a per-user named pipe (`\\.\pipe\codetools-mcp`,
-  default security: only this user). A small stdio bridge, `codetools_mcp.exe`, is what `.mcp.json`
-  launches; it relays newline-delimited JSON-RPC between stdio and the pipe, and starts `codetools`
-  if none is running. Pipes need no port and no token, and keep other users out.
+- **Transport:** the running IDE listens on a per-user named pipe (`\\.\pipe\codetools-mcp-<user>`). Until
+  2026-12-15 it used default security (a null descriptor), which is *not* "only this user": see
+  [ide-mcp-security.md](ide-mcp-security.md) §1. Now its DACL has one entry, for the current user's SID, and the
+  bridge refuses a server that isn't this user's `codetools.exe`. A small stdio bridge, `codetools_mcp.exe`, is
+  what `.mcp.json` launches; it relays newline-delimited JSON-RPC between stdio and the pipe, and starts
+  `codetools` if none is running (never after refusing a server). Pipes need no port and no token.
+- **Tool safety (built 2026-12-15, [ide-mcp-security.md](ide-mcp-security.md) §2–§3):** read-only / standard / full
+  policy levels for every tool (settings file, `mcp.policy`, default standard); `open_folder` from MCP asks the user on
+  a bar (Allow / Always allow / Deny, 60 s) unless the folder is open or approved; `run_command` at standard runs only
+  commands marked safe for MCP.
 - **One protocol core:** the JSON-RPC/MCP handling in `src/dbg/mcp_server.cpp` becomes a shared
   `mcp` library with a tool-provider interface. `cppdebug_mcp` keeps working on it unchanged.
 - **Threads:** requests arrive on the pipe thread and run on the UI thread (posted and awaited), one
@@ -112,6 +130,15 @@ happen and can undo it.
   every call.
 
 ### I-1 Settings
+
+**Status 2026-12-15: the file feeder is built** (for the MCP policy, its first user). `SettingsFile`
+(extension/NativeEditControls) reads `%APPDATA%\codetools++\settings.json5` (`--settings <file>` for tests) into
+`Settings`; the IDE loads it at start and reloads it on change (`FileWatcher`); a key dropped from the file goes back to
+its default, and a file that doesn't parse changes nothing (the problem goes to Output). Format: nested objects name a
+key without its `CodeTools.` prefix, `{ mcp: { policy: "read-only" }, editor: { wordWrap: true } }`, because newui's
+json5 reads only identifier keys (a quoted `"CodeTools.mcp.policy"` doesn't parse). Tests: nativeeditcontrols_tests
+`SettingsFileTest.*` (3). Not yet: the Options dialog. The editors read the same `Settings` keys, but editor keys
+set from the file have not been checked in the IDE.
 
 - Our own settings file per user (`%APPDATA%\codetools++\settings.json5`), read with newui's json5
   and watched with `FileWatcher`.
@@ -253,10 +280,55 @@ rewrite:
 - Curvy's runtime choices to reuse: pybind11 embed, an isolated bundled CPython (`PyConfig` isolated, no
   host Python), GIL released on the main thread, a console/REPL panel.
 
+## Milestone 2: the Claude panel
+
+A Claude chat panel in the right dock, on the Agent SDK. Plan: [ide-claude-panel-plan.md](ide-claude-panel-plan.md).
+Before it: [ide-mcp-security.md](ide-mcp-security.md) §1/§4 (done 2026-12-15) and §2/§3 (not started), since the panel
+sends everything through the same tools.
+
+- C-0 spike (Agent SDK script against `codetools_mcp.exe`), C-1 sidecar and channel (bundled CPython, job object),
+  C-2 panel, C-3 permissions and per-turn undo, C-4 context (`@file`, "Fix with Claude"), C-5 sessions and usage,
+  C-6 Designer tools.
+- Status: not started.
+
+## Milestone 3: bob support
+
+The bob language as a second project type. Plan: [ide-bob-plan.md](ide-bob-plan.md).
+
+- B-0 `build::Backend` interface (CMake moved behind it, no behaviour change), B-1 editing (bob lexer in `lex`),
+  B-2 build and run (`BobBackend`, bobc diagnostics in Problems), B-3 `bobc --serve` (diagnostics while typing,
+  definition, hover), B-4 navigation and refactoring, B-5 bob views, B-6 debugging.
+- B-0 to B-2 need nothing new from bobc beyond its diagnostics format; B-3 onwards needs bobc work.
+- Status: not started.
+
+## C++ language features beyond clangd
+
+Decided 2026-12-15: these come from our own libclang/LibTooling code, not clangd. What clangd gives (completion,
+go to definition, references) is part of the "code navigation" item under Later; the list below is what clangd
+doesn't give.
+
+| Feature | Code | Status | Milestone |
+|---|---|---|---|
+| Project symbol index (Symbols view, headers, orphaned members) | `cpptools/projectindex.h` | Built | 1 (explorer) |
+| Macro analysis (Macros tree, inactive-code fade, macro bodies) | `cpptools_analysis/macroanalysis.h` | Built | 1 (explorer Analysis view) |
+| Template analysis and code size (instantiations, COFF/COMDAT per `.obj`) | `cpptools_analysis/templateanalysis.h`, `coffobj.h` | Built (card text and config selector still open) | 1 |
+| Include analysis (include graph, unused includes) | `cpptools/includeanalysis.h` | Built | 1 |
+| Delegate-binding checks for the Designer | `cpptools/delegatebindings.h` | Built | 1 |
+| Struct layout and padding, CFG gutter ribbon | [nextgen-editor-plan.md](nextgen-editor-plan.md) Phases 1–2 | Planned | 4 |
+| Memory ownership tracing in one file: where an allocation goes, whether it's freed | `bluesky/bluesky.md` §11; nextgen Phase 3 | Planned | 4 |
+| Cross-file ownership tracing | `bluesky/bluesky.md` §12 | Planned | 4, after §11 |
+| UML-style ownership flow (class → method → branch, raw vs. refcounted) | `bluesky/bluesky.md` §13 | Planned | 4, after §11 |
+| What-if value tracing, symbolic loop stepping | `bluesky/bluesky.md` §14 | Idea (a spike exists for loop stepping) | Later |
+
+Milestone 4, "C++ analysis views", is a proposal (2026-12-15), not yet decided: after milestone 1, alongside or
+after the Claude panel. Its order follows nextgen-editor-plan.md (struct layout → CFG ribbon → ownership tracing).
+
 ## Later (after milestone 1)
 
 Docking and floating panes, find in files, a terminal pane, git status, debugger data tips, code
 navigation (go to definition, find references), deeper Designer integration, deleting the VS glue.
+Visual Studio solutions (`.sln`/`.vcxproj`) as a project type: lower priority than CMake and bob, through the same
+`build::Backend` (decided 2026-12-15). Ports to other platforms (decided 2026-12-15: Windows first).
 
 ## Open questions
 

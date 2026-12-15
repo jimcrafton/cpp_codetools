@@ -27,7 +27,17 @@ namespace codetools
         std::function<bool()> enabled;   // empty: always
         newui::VirtualKeyCode key = newui::vkUndefined;
         std::uint32_t keyMask = newui::kmUndefined;
+        // MCP's run_command may run it at the standard policy: nothing that deletes, closes without saving, changes settings or
+        // opens a dialog (docs/ide-mcp-security.md §3). Set it with mcpSafe().
+        bool safeForMcp = false;
     };
+
+    // `command`, marked safe for MCP's run_command.
+    inline Command mcpSafe(Command command)
+    {
+        command.safeForMcp = true;
+        return command;
+    }
 
     // Every command of the IDE. Menu items and keys only name a command id; what a command does is written once, here.
     class CommandsController : public newui::Controller
@@ -40,6 +50,7 @@ namespace codetools
         void add(Command command);
         bool has(const std::string& id) const { return commands_.count(id) != 0; }
         bool enabled(const std::string& id) const;
+        bool safeForMcp(const std::string& id) const;
         // False when there is no such command or it is not enabled now.
         bool run(const std::string& id);
         std::vector<std::string> ids() const;

@@ -83,7 +83,7 @@ Project template) writes one.
 | Diagnostics while typing | From bobc's front end (below). | B-3 |
 | Go to definition, find references, rename, hover types, completion after a send | From bobc's front end (below). | B-3/B-4 |
 
-**bobc as a language server, out of process.** cpp_codetools links LLVM 19's libclang and LibTooling. bobc links
+**bobc as a language server, out of process.** cpp_codetools links LLVM 23's libclang and LibTooling (`D:/code/LLVM-23.1.2`). bobc links
 its own LLVM. **[check bobc]** its LLVM version. Linking both into one process risks two LLVM versions in one
 address space, so run bobc's front end as a child process instead: `bobc --serve`, newline-delimited JSON (the same
 shape as the MCP server and the Claude sidecar), with requests:
@@ -105,7 +105,7 @@ Things a plain editor can't show, and that bob's design makes cheap. Each is a b
 - **Effects.** Mark messages proven `@[noalloc]`, and on a failed check show the call path that allocates (the
   analyzer already produces it).
 - **Ownership.** Show `@[weak]`/`@[unowned]` fields and reference cycles between classes, from the same analysis as
-  `cppowners.py` but on bob code.
+  the C++ ownership flow in `bluesky/bluesky.md` §13, but on bob code.
 - **Layout.** For records and classes, field offsets, sizes and padding (the C++ struct-layout view, CV-02, for bob).
 - **Interface changes.** When a module's interface fingerprint changes, list the importers that will rebuild.
 

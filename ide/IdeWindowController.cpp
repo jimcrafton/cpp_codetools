@@ -8,12 +8,17 @@
 #include "McpController.h"
 #include "OutputController.h"
 
+#include <Settings.h>
+#include <SettingsFile.h>
+
 #include <newui/controls.h>
 #include <newui/dockcontroller.h>
+#include <newui/filewatcher.h>
 #include <newui/frame.h>
 #include <newui/menus.h>
 #include <newui/rootview.h>
 #include <newui/runloop.h>
+#include <newui/utils.h>
 
 #include <stdexcept>
 
@@ -71,6 +76,8 @@ namespace codetools
     {
     }
 
+    IdeWindowController::~IdeWindowController() = default;
+
     void IdeWindowController::applySavedBounds()
     {
         frame().setBounds(newui::Rect(float(session_.left), float(session_.top), float(session_.width), float(session_.height)));
@@ -83,6 +90,8 @@ namespace codetools
         statusMessage_ = need<newui::StatusPane>(window, "statusMessage");
         statusDebug_ = need<newui::StatusPane>(window, "statusDebug");
         statusFolder_ = need<newui::StatusPane>(window, "statusFolder");
+        CodeToolsVsix::Settings::instance().setRunLoop(&newui::RunLoop::current());
+        loadSettings();
 
         context_.frame = &window;
         context_.status = [this](const std::string& text) { setStatus(text); };
@@ -126,6 +135,8 @@ namespace codetools
         launch.symbolPath = session_.debugSymbols;
         build_->setPreferredPreset(session_.buildPreset);
         build_->setPreferredTarget(session_.buildTarget);
+        mcp_->setApprovedFolders(session_.mcpApprovedFolders);
+        mcp_->setApprovedFiles(session_.mcpApprovedFiles);
 
         // Timers and the explorer's background work need the loop running: started from its first task.
         const std::string folder = options_.folder.empty() ? session_.folder : options_.folder;
@@ -134,9 +145,10 @@ namespace codetools
             output_->start();
             build_->start();
             debugger_->start();
+            watchSettings();
             if (options_.mcp)
             {
-                mcp_->start();
+                mcp_->start(options_.mcpPipe);
             }
             newui::RunLoop::current().postDelayed(this, std::chrono::milliseconds(250), [this]() {
                 statusDebug_->setText(debugger_->stateText());
@@ -156,12 +168,12 @@ namespace codetools
         CommandsController& commands = *context_.commands;
         newui::DockController& docks = *context_.docks;
         commands.add({"file.exit", [this]() { ::PostMessage(frame().frameHandle(), WM_CLOSE, 0, 0); }});
-        commands.add({"view.explorer", [&docks]() { docks.showPanel("explorer"); }});
-        commands.add({"view.output", [&docks]() { docks.showPanel("output"); }});
-        commands.add({"view.debug", [&docks]() { docks.showPanel("debug"); }});
-        commands.add({"view.leftArea", [&docks]() { docks.toggle(newui::DockSide::Left); }, {}, newui::vkLetterB, newui::kmCtrl});
-        commands.add({"view.bottomArea", [&docks]() { docks.toggle(newui::DockSide::Bottom); }, {}, newui::vkLetterJ, newui::kmCtrl});
-        commands.add({"view.resetLayout", [&docks]() { docks.resetLayout(); }});
+        commands.add(mcpSafe({"view.explorer", [&docks]() { docks.showPanel("explorer"); }}));
+        commands.add(mcpSafe({"view.output", [&docks]() { docks.showPanel("output"); }}));
+        commands.add(mcpSafe({"view.debug", [&docks]() { docks.showPanel("debug"); }}));
+        commands.add(mcpSafe({"view.leftArea", [&docks]() { docks.toggle(newui::DockSide::Left); }, {}, newui::vkLetterB, newui::kmCtrl}));
+        commands.add(mcpSafe({"view.bottomArea", [&docks]() { docks.toggle(newui::DockSide::Bottom); }, {}, newui::vkLetterJ, newui::kmCtrl}));
+        commands.add(mcpSafe({"view.resetLayout", [&docks]() { docks.resetLayout(); }}));
     }
 
     void IdeWindowController::bindMenus()
@@ -213,12 +225,50 @@ namespace codetools
             session_.buildPreset = preset;
         }
         session_.buildTarget = build_->preferredTarget();
+        session_.mcpApprovedFolders = mcp_->approvedFolders();
+        session_.mcpApprovedFiles = mcp_->approvedFiles();
         session_.save(sessionPath_);
+    }
+
+    void IdeWindowController::loadSettings()
+    {
+        if (settingsFile_ == nullptr)
+        {
+            const std::filesystem::path path = options_.settingsPath.empty() ? CodeToolsVsix::SettingsFile::defaultPath() : options_.settingsPath;
+            settingsFile_ = std::make_unique<CodeToolsVsix::SettingsFile>(CodeToolsVsix::Settings::instance(), path);
+        }
+        for (const std::string& problem : settingsFile_->load())
+        {
+            OutputController::append("settings: " + problem);
+        }
+    }
+
+    void IdeWindowController::watchSettings()
+    {
+        const std::filesystem::path& path = settingsFile_->path();
+        if (path.empty())
+        {
+            return;
+        }
+        std::error_code ec;
+        std::filesystem::create_directories(path.parent_path(), ec);   // a folder that does not exist cannot be watched
+        settingsWatcher_ = std::make_unique<newui::FileWatcher>(newui::RunLoop::current());
+        if (settingsWatcher_->watchFile(newui::normalizePath(path.u8string())) == newui::FileWatcher::kInvalidWatch)
+        {
+            OutputController::append("settings: cannot watch " + path.u8string() + "; changes need a restart");
+            return;
+        }
+        settingsWatcher_->onChanged.add([this](newui::FileWatcher&, const newui::FileWatcher::Changes&) {
+            loadSettings();
+            return newui::SyncReturn::Handled;
+        });
     }
 
     void IdeWindowController::frameWillClose()
     {
         saveSession();
+        settingsWatcher_.reset();
+        CodeToolsVsix::Settings::instance().setRunLoop(nullptr);   // the singleton outlives this loop
         newui::RunLoop::current().cancelPosts(this);
         // Views go with the window: what holds on to them lets go first.
         // The debugger first: ending the session wakes debug_* calls waiting for a stop, so the pipe's threads can be joined.

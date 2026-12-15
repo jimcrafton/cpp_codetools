@@ -766,10 +766,6 @@ const std::vector<Entry>& table() {
     return t;
 }
 
-const char* policyName(PolicyLevel p) {
-    return p == PolicyLevel::ReadOnly ? "read-only" : p == PolicyLevel::Standard ? "standard" : "full";
-}
-
 // Checks required arguments and the declared types; returns an error message or empty.
 std::string validate(const CommandInfo& info, const json5::value& args) {
     for (const std::string& name : info.required) {

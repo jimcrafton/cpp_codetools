@@ -11,6 +11,7 @@
 #include <newui/bundle.h>
 #include <newui/frame.h>
 #include <newui/rootview.h>
+#include <newui/utils.h>
 
 #include <cstdio>
 #include <filesystem>
@@ -25,7 +26,7 @@ int main(int argc, char** argv)
     // The editors build their root views with this module handle (the DLL's, in VS); here it is the exe.
     CodeToolsVsix::NativeEditManager::setModuleHandle(::GetModuleHandleW(nullptr));
 
-    // Arguments: [folder] [--debug-exe <exe>] [--automation <pipe>] [--no-mcp] [--session <file>]
+    // Arguments: [folder] [--debug-exe <exe>] [--automation <pipe>] [--no-mcp] [--session <file>] [--settings <file>] [--mcp-pipe <name>]
     codetools::IdeOptions options;
     std::string automationPipe;
     std::filesystem::path sessionPath = codetools::Session::defaultPath();
@@ -39,6 +40,14 @@ int main(int argc, char** argv)
         else if (arg == "--session" && i + 1 < argc)
         {
             sessionPath = std::filesystem::u8path(argv[++i]);   // tests keep theirs apart from the user's
+        }
+        else if (arg == "--settings" && i + 1 < argc)
+        {
+            options.settingsPath = std::filesystem::u8path(argv[++i]);   // tests again
+        }
+        else if (arg == "--mcp-pipe" && i + 1 < argc)
+        {
+            options.mcpPipe = newui::utf8ToWide(argv[++i]);   // a test's own pipe name
         }
         else if (arg == "--no-mcp")
         {
