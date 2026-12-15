@@ -1,6 +1,10 @@
 /build/
 /.vs/
 
+# Other local build trees (a hand-made Ninja tree, the VS-automation test build).
+/build-ninja/
+/build-vsauto/
+
 # VS's own Open-Folder CMake integration build tree (CMakeSettings.json/CMakePresets.json-driven,
 # separate from the manually-created /build/ this repo's own documented workflow uses).
 /out/
