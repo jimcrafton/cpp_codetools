@@ -888,6 +888,15 @@ JsonReply DebugService::call(const std::string& name, const json5::value& args) 
     if (std::string bad = validate(entry->info, args); !bad.empty()) {
         return failureDoc(bad);
     }
+    if ((name == "debug_launch" || name == "debug_attach" || name == "debug_open_dump") && policy_ < PolicyLevel::Full &&
+        !hostChecksSymbolPaths_) {
+        const json5::value symbols = jget(args, "symbolPath");
+        if (symbols.is_string() && !mcp::localSymbolPath(symbols.get_c_str())) {
+            return failureDoc(std::string("symbolPath '") + symbols.get_c_str() +
+                              "' is not local: only drive-letter folders and the Microsoft symbol server "
+                              "(srv*<cache>*https://msdl.microsoft.com/download/symbols) are allowed below the full policy");
+        }
+    }
     try {
         JsonReply reply;
         json5::builder b(reply.doc());

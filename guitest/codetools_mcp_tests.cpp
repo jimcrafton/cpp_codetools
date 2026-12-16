@@ -195,6 +195,14 @@ public:
         }
     }
     unsigned long pid() const { return info_.dwProcessId; }
+    void kill() {
+        if (info_.hProcess != nullptr) {
+            ::TerminateProcess(info_.hProcess, 0);
+            ::WaitForSingleObject(info_.hProcess, 5000);
+            ::CloseHandle(info_.hProcess);   // the last handle: the pid is free
+            info_.hProcess = nullptr;
+        }
+    }
 
 private:
     PROCESS_INFORMATION info_{};
@@ -377,6 +385,17 @@ TEST(CodetoolsMcpGui, AttachingTheDebuggerAsksEveryTimeAndNamesTheTarget) {
     mcp::JsonReply again = callAnswering(app, attach, "mcpDenyButton");
     EXPECT_FALSE(again["ok"].get_bool(true));
 
+    // The process exits while the user is being asked: Allow then attaches nothing.
+    const std::string before = client.call("ide_status")["debugger"].get_c_str();
+    std::future<mcp::JsonReply> late = std::async(std::launch::async, attach);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&app]() { return barShown(app); }));
+    target.kill();
+    app.click("mcpAllowButton");
+    mcp::JsonReply exited = late.get();
+    EXPECT_FALSE(exited["ok"].get_bool(true));
+    EXPECT_NE(std::string(exited["error"].get_c_str()).find("the process exited"), std::string::npos) << exited["error"].get_c_str();
+    EXPECT_EQ(client.call("ide_status")["debugger"].get_c_str(), before) << "the debugger did not try";
+
     // No such process: refused without asking.
     mcp::JsonReply missing = client.call("debug_attach", R"({"pid":4294967291})");
     EXPECT_FALSE(missing["ok"].get_bool(true));
@@ -414,6 +433,57 @@ TEST(CodetoolsMcpGui, ADumpOutsideTheOpenFolderAsksFirst) {
     mcp::JsonReply allowed = callAnswering(app, [&open, outside]() { return open(outside); }, "mcpAllowButton");
     EXPECT_FALSE(declined(allowed)) << "allowed: the debugger had it (and refused the fake dump)";
     client.call("debug_stop");
+
+    // Allowed to open is not allowed to change: editing that dump still asks.
+    mcp::JsonReply edit = callAnswering(
+        app, [&client, outside]() { return client.call("edit_document", R"({"line":1,"column":1,"newText":"x","path":)" + quoted(outside.string()) + "}"); },
+        "mcpDenyButton");
+    EXPECT_TRUE(declined(edit)) << edit["error"].get_c_str();
+
+    // A relative path would open from the IDE's working directory: refused, without asking.
+    mcp::JsonReply relative = client.call("debug_open_dump", R"({"path":"crash.dmp"})");
+    EXPECT_FALSE(relative["ok"].get_bool(true));
+    EXPECT_NE(std::string(relative["error"].get_c_str()).find("must be absolute"), std::string::npos) << relative["error"].get_c_str();
+    EXPECT_FALSE(barShown(app));
+}
+
+TEST(CodetoolsMcpGui, ASymbolPathThatIsNotLocalAsksFirst) {
+    McpFolders folders;
+    const fs::path dump = folders.first() / "crash.dmp";
+    std::ofstream(dump, std::ios::binary) << "not a dump";
+    const std::string pipe = pipeName();
+    guitest::App app = launchServing(folders, pipe);
+    McpClient client(pipe);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&client, &folders]() { return openFolder(client) == canonical(folders.first().string()); }));
+    const std::string exe = (folders.first() / "missing.exe").string();
+    const auto launch = [&client, &exe](const std::string& symbols) {
+        return client.call("debug_launch", R"({"timeoutMs":5000,"exe":)" + quoted(exe) + R"(,"symbolPath":)" + quoted(symbols) + "}");
+    };
+    const auto declined = [](const mcp::JsonReply& r) { return std::string(r["error"].get_c_str()).find("declined") != std::string::npos; };
+
+    // A local cache and the Microsoft server: no question (the launch itself fails: there is no such exe).
+    mcp::JsonReply local = launch("srv*C:\\symcache*https://msdl.microsoft.com/download/symbols");
+    EXPECT_FALSE(barShown(app));
+    EXPECT_FALSE(declined(local)) << local["error"].get_c_str();
+
+    // A UNC path: asked, naming it; nothing to remember.
+    std::string question;
+    bool always = true;
+    mcp::JsonReply unc = callAnswering(app, [&launch]() { return launch("\\\\symhost\\syms"); }, "mcpDenyButton", &question, &always);
+    EXPECT_NE(question.find("symhost"), std::string::npos) << question;   // the automation reply escapes backslashes
+    EXPECT_FALSE(always);
+    EXPECT_TRUE(declined(unc)) << unc["error"].get_c_str();
+
+    // Another server, on a dump that needs no question of its own.
+    mcp::JsonReply server = callAnswering(
+        app,
+        [&client, &dump]() {
+            return client.call("debug_open_dump", R"({"timeoutMs":5000,"symbolPath":"srv*C:\\symcache*https://symbols.example.com","path":)" +
+                                                      quoted(dump.string()) + "}");
+        },
+        "mcpDenyButton", &question);
+    EXPECT_NE(question.find("symbols.example.com"), std::string::npos) << question;
+    EXPECT_TRUE(declined(server)) << server["error"].get_c_str();
 }
 
 TEST(CodetoolsMcpGui, DiscardingEditsThatDidNotComeFromMcpAsksFirst) {

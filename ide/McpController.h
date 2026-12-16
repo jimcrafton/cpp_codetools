@@ -72,6 +72,9 @@ namespace codetools
         void setApprovedFolders(std::vector<std::string> folders) { approvedFolders_ = std::move(folders); }
         const std::vector<std::string>& approvedFiles() const { return approvedFiles_; }
         void setApprovedFiles(std::vector<std::string> files) { approvedFiles_ = std::move(files); }
+        // Dumps outside the launch roots debug_open_dump may open; kept apart from the files, so opening is not changing.
+        const std::vector<std::string>& approvedDumps() const { return approvedDumps_; }
+        void setApprovedDumps(std::vector<std::string> dumps) { approvedDumps_ = std::move(dumps); }
 
     protected:
         void beforeDestruction() override;
@@ -110,6 +113,7 @@ namespace codetools
             File,      // a file change outside the open folder
             Attach,    // debug_attach: every time
             Dump,      // debug_open_dump outside the launch roots
+            Launch,    // debug_launch with a symbol path that is not local (see PermissionRequest::symbols)
             Discard    // close_document dropping edits that did not come from MCP
         };
         enum class Verdict
@@ -118,24 +122,34 @@ namespace codetools
             AskUser,
             Refuse
         };
+        // What the UI thread decided: the tool's reply as JSON text, or (runHere) allowed, a debug_* tool the pipe thread
+        // runs itself because it blocks until the debugger stops.
+        struct Permit
+        {
+            std::string json;
+            bool runHere = false;
+            unsigned long long created = 0;   // debug_attach: the allowed process's creation time
+        };
+        using PermitPromise = std::shared_ptr<std::promise<Permit>>;
         struct PermissionRequest
         {
             Ask kind = Ask::File;
-            std::string path;   // the folder, file or dump; for Attach the target, "image (pid N)"
+            std::string path;   // the folder, file, dump or exe; for Attach the target, "image (pid N)"
             std::string tool;
             std::string argsText;
             std::string caller;   // callerName() of the asking client
-            // The tool's reply as JSON text; empty: allowed, a debug_* tool the pipe thread runs itself (it blocks).
-            std::shared_ptr<std::promise<std::string>> reply;
+            PermitPromise reply;
+            std::string symbols;   // a debug tool's symbolPath when it is not local (McpPolicy::localSymbolPath)
+            unsigned long long created = 0;   // Attach: the target's creation time, checked again just before attaching
+            bool outside = false;   // Dump: outside the launch roots (and not yet approved)
         };
         mcp::JsonReply callGuarded(const std::string& name, const json5::value& args);
-        void guard(const std::string& name, const std::string& argsText, const std::string& who,
-                   std::shared_ptr<std::promise<std::string>> reply);
+        void guard(const std::string& name, const std::string& argsText, const std::string& who, PermitPromise reply);
         // Fills request.kind and path; Refuse puts the reason in `error`.
         Verdict check(PermissionRequest& request, const json5::value& args, std::string& error);
         void answer(Answer answer);
         // Runs the tool once it may (a folder: opened here, with how it was approved; a debug_* tool: "", see reply).
-        std::string runPermitted(const PermissionRequest& request, const char* approval);
+        Permit runPermitted(const PermissionRequest& request, const char* approval);
         // The document's unsaved edits all came from edit_document (its text is what the last MCP edit left, and that
         // edit started from a saved or MCP-only state).
         bool editedOnlyByMcp(const std::string& path, const std::wstring& text) const;
@@ -202,6 +216,8 @@ namespace codetools
         std::vector<std::string> approvedFolders_;
         std::vector<std::string> approvedFiles_;   // "Always allow"
         std::vector<std::string> allowedFiles_;    // "Allow": until codetools closes
+        std::vector<std::string> approvedDumps_;
+        std::vector<std::string> allowedDumps_;
         std::unique_ptr<PermissionRequest> pending_;   // the one request on the bar, if any
         newui::View* requestBar_ = nullptr;
         newui::Label* requestText_ = nullptr;

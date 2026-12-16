@@ -122,6 +122,35 @@ Tests:
   on top.
 - `cppdebug_tests` `DebugService.DrivesASessionItDoesNotOwn` (refuse-all).
 
+Second review (2026-12-15, after `10d579e`):
+- **A relative dump path is refused** ("the dump path must be absolute"), without asking. Before, it went straight to
+  `DebugSession::openDump`, which opened it from the IDE's working directory, past the launch-root check.
+- **Symbol paths.** `symbolPath` on `debug_launch`, `debug_open_dump` and `debug_attach` needs no question only when
+  `McpPolicy::localSymbolPath` accepts it. That means `;`-separated drive-letter folders, and `srv*`/`cache*`
+  elements made of drive-letter folders, empty parts (the default cache) and `https://msdl.microsoft.com/download/symbols`.
+  Anything else asks on the bar and names the path: a `\\server` path (dbgeng would send the user's NTLM credentials to
+  it), another server, `symsrv*dll*...`, `\\?\` or a relative path. `debug_launch` is now guarded for this alone.
+  A symbol path is allowed per call: "Always allow" is hidden and nothing is remembered. The full policy skips the
+  question. `cppdebug_mcp` on its own has no bar, so `DebugService` refuses a non-local `symbolPath` on
+  launch/attach/open_dump below the full policy. The rule is `mcp::localSymbolPath`, shared with the IDE. The IDE asks
+  instead, and turns that refusal off with `setHostChecksSymbolPaths(true)`. Test:
+  `DebugService.ASymbolPathThatIsNotLocalNeedsTheFullPolicy`.
+- **Dump approvals are their own list** (`mcpApprovedDumps` in the session, plus the until-close list). Allowing a dump
+  to open no longer lets `edit_document`/`save_document` change that file without asking.
+- **`debug_attach` checks it is still the same process.** `check()` records the target's creation time
+  (`mcp::processImage(pid, image, &created)`). Right before attaching, on the pipe thread, it looks again: if that pid
+  is no process, has exited, or was created at another time (a reused pid), the call fails with "the process exited".
+  `processImage` now also treats a process that has exited as gone, even while a handle keeps its pid taken. A small
+  gap remains between that last look and dbgeng's own attach.
+Tests:
+- `McpPolicy.ASymbolPathIsLocalOnlyForLocalFoldersAndTheMicrosoftServer`.
+- `McpPipe.AProcessIsKnownByItsImageAndCreationTime`.
+- `CodetoolsMcpGui.ASymbolPathThatIsNotLocalAsksFirst`: a local cache plus the Microsoft server with no question; a UNC
+  path asked and denied; another server on a dump inside the folder asked.
+- `ADumpOutsideTheOpenFolderAsksFirst` adds the relative path, and an edit of an allowed dump that still asks.
+- `AttachingTheDebuggerAsksEveryTimeAndNamesTheTarget` adds a target killed while the bar is up: Allow, then "the
+  process exited".
+
 ## 3. Tool policy levels for the IDE's tools
 
 `cppdebug` already has read-only / standard / full levels (`McpPolicy`). The IDE's own tools have none. Add the same

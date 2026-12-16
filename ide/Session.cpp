@@ -10,7 +10,7 @@ JSON5_CLASS(newui::DockState::Area, size, collapsed)
 JSON5_CLASS(newui::DockState::PanelState, id, collapsed, userHidden, floating, floatX, floatY, bodyHeight)
 JSON5_CLASS(newui::DockState, areas, panels, selected)
 JSON5_CLASS(codetools::Session, left, top, width, height, maximized, folder, docks, debugExe, debugArgs, debugCwd, debugSymbols, buildPreset, buildTarget,
-             mcpApprovedFolders, mcpApprovedFiles)
+             mcpApprovedFolders, mcpApprovedFiles, mcpApprovedDumps)
 
 namespace codetools
 {

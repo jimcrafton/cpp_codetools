@@ -137,6 +137,7 @@ namespace codetools
         build_->setPreferredTarget(session_.buildTarget);
         mcp_->setApprovedFolders(session_.mcpApprovedFolders);
         mcp_->setApprovedFiles(session_.mcpApprovedFiles);
+        mcp_->setApprovedDumps(session_.mcpApprovedDumps);
 
         // Timers and the explorer's background work need the loop running: started from its first task.
         const std::string folder = options_.folder.empty() ? session_.folder : options_.folder;
@@ -227,6 +228,7 @@ namespace codetools
         session_.buildTarget = build_->preferredTarget();
         session_.mcpApprovedFolders = mcp_->approvedFolders();
         session_.mcpApprovedFiles = mcp_->approvedFiles();
+        session_.mcpApprovedDumps = mcp_->approvedDumps();
         session_.save(sessionPath_);
     }
 

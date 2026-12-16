@@ -173,6 +173,36 @@ TEST(DebugService, PolicyLaunchRootsAndArgumentValidation) {
     EXPECT_FALSE(svc.callText("debug_stack", "")["ok"].get_bool()); // not paused
 }
 
+TEST(DebugService, ASymbolPathThatIsNotLocalNeedsTheFullPolicy) {
+    DebugService svc(PolicyLevel::Standard);
+    const std::filesystem::path root = std::filesystem::path(DEBUG_FIXTURE_EXE).parent_path();
+    svc.setLaunchRoots({root});
+    // A missing exe and pid: nothing runs, so only the reason for refusing matters.
+    const std::string exe = "\"" + (root / "no_such_program.exe").generic_u8string() + "\"";
+    const auto call = [&svc, &exe](const std::string& name, const std::string& symbols) {
+        const std::string sym = R"("symbolPath":")" + symbols + R"(")";
+        const std::string args = name == "debug_launch" ? R"({"exe":)" + exe + "," + sym + "}"
+                                 : name == "debug_attach" ? R"({"pid":4294967291,)" + sym + "}"
+                                                          : R"({"path":"C:/no_such.dmp",)" + sym + "}";
+        return std::string(svc.callText(name, args)["error"].get_c_str());
+    };
+    const std::string unc = R"(\\\\symhost.invalid\\syms)";
+    const std::string other = R"(srv*C:\\symcache*https://symbols.invalid)";
+    const std::string microsoft = R"(srv*C:\\symcache*https://msdl.microsoft.com/download/symbols)";
+    for (const char* name : {"debug_launch", "debug_attach", "debug_open_dump"}) {
+        EXPECT_NE(call(name, unc).find("is not local"), std::string::npos) << name;
+        EXPECT_NE(call(name, other).find("is not local"), std::string::npos) << name;
+        EXPECT_EQ(call(name, microsoft).find("is not local"), std::string::npos) << name << ": " << call(name, microsoft);
+    }
+
+    // A host that asks the user itself (the IDE), or the full policy: not refused for that.
+    svc.setHostChecksSymbolPaths(true);
+    EXPECT_EQ(call("debug_launch", unc).find("is not local"), std::string::npos);
+    svc.setHostChecksSymbolPaths(false);
+    svc.setPolicy(PolicyLevel::Full);
+    EXPECT_EQ(call("debug_launch", unc).find("is not local"), std::string::npos);
+}
+
 TEST(DebugMcp, ProtocolOverStdioStreams) {
     DebugService svc;
     McpServer server(svc);

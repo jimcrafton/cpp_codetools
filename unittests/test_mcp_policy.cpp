@@ -66,10 +66,10 @@ TEST(McpPolicy, CommandsAndAskingTheUser) {
     EXPECT_TRUE(McpPolicy::asksUser(PolicyLevel::Standard));
     EXPECT_FALSE(McpPolicy::asksUser(PolicyLevel::Full));
     for (const char* tool : {"open_folder", "edit_document", "save_document", "cmake_add_source", "cmake_remove_link", "close_document",
-                             "debug_attach", "debug_open_dump"}) {
+                             "debug_attach", "debug_open_dump", "debug_launch"}) {
         EXPECT_TRUE(McpPolicy::asksFirst(tool)) << tool;
     }
-    for (const char* tool : {"read_document", "open_document", "build_run", "cmake_target", "debug_launch", "debug_stop"}) {
+    for (const char* tool : {"read_document", "open_document", "build_run", "cmake_target", "debug_stop"}) {
         EXPECT_FALSE(McpPolicy::asksFirst(tool)) << tool;
     }
 }
@@ -132,4 +132,19 @@ TEST(McpPolicy, ALinkUnderTheOpenFolderThatPointsOutsideIsOutside) {
         GTEST_SKIP() << "no rights to create a file symlink: " << ec.message();
     }
     EXPECT_FALSE(McpPolicy::resolvesUnder((f.open / "link.txt").u8string(), folder));
+}
+
+TEST(McpPolicy, ASymbolPathIsLocalOnlyForLocalFoldersAndTheMicrosoftServer) {
+    for (const char* path : {"", "C:\\symbols", "c:/syms;D:\\more", "srv*C:\\symcache*https://msdl.microsoft.com/download/symbols",
+                             "SRV*c:\\cache*HTTPS://msdl.microsoft.com/download/symbols/", "srv**https://msdl.microsoft.com/download/symbols",
+                             "cache*C:\\cache;srv*https://msdl.microsoft.com/download/symbols", " C:\\a ; ;D:\\b "}) {
+        EXPECT_TRUE(mcp::localSymbolPath(path)) << path;
+    }
+    for (const char* path : {"\\\\symhost\\syms", "C:\\syms;\\\\symhost\\syms", "srv*C:\\cache*\\\\symhost\\syms",
+                             "srv*C:\\cache*https://symbols.example.com/", "srv*C:\\cache*http://msdl.microsoft.com/download/symbols",
+                             "srv*C:\\cache*https://msdl.microsoft.com.example.com/download/symbols",
+                             "symsrv*symsrv.dll*C:\\cache*https://msdl.microsoft.com/download/symbols", "syms", "parent\\syms",
+                             "\\\\?\\C:\\syms", "//symhost/syms", "C:", "https://msdl.microsoft.com/download/symbols"}) {
+        EXPECT_FALSE(mcp::localSymbolPath(path)) << path;
+    }
 }

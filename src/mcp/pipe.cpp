@@ -98,8 +98,9 @@ bool sameText(const std::wstring& a, const std::wstring& b) {
            });
 }
 
-// A process's image file name and creation time (100 ns units); false when it can't be opened.
-bool processFacts(DWORD pid, std::wstring& image, ULONGLONG& created) {
+// A process's image file name and creation time (100 ns units); false when it can't be opened. `exited`: it has ended
+// but someone still holds a handle, so it can still be opened.
+bool processFacts(DWORD pid, std::wstring& image, ULONGLONG& created, bool* exited = nullptr) {
     HANDLE process = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (process == nullptr) {
         return false;
@@ -108,9 +109,11 @@ bool processFacts(DWORD pid, std::wstring& image, ULONGLONG& created) {
     DWORD size = static_cast<DWORD>(std::size(path));
     image = ::QueryFullProcessImageNameW(process, 0, path, &size) ? fileNameOf(std::wstring(path, size)) : std::wstring();
     FILETIME creation{}, exitTime{}, kernel{}, user{};
-    created = ::GetProcessTimes(process, &creation, &exitTime, &kernel, &user)
-                  ? (static_cast<ULONGLONG>(creation.dwHighDateTime) << 32) | creation.dwLowDateTime
-                  : 0;
+    const bool times = ::GetProcessTimes(process, &creation, &exitTime, &kernel, &user) != FALSE;
+    created = times ? (static_cast<ULONGLONG>(creation.dwHighDateTime) << 32) | creation.dwLowDateTime : 0;
+    if (exited != nullptr) {
+        *exited = times && (exitTime.dwHighDateTime != 0 || exitTime.dwLowDateTime != 0);
+    }
     ::CloseHandle(process);
     return true;
 }
@@ -203,10 +206,18 @@ std::string ClientProcess::shortName() const {
     return image.empty() ? std::string("an unknown process") : narrow(image);
 }
 
-bool processImage(unsigned long pid, std::wstring& image) {
+bool processImage(unsigned long pid, std::wstring& image, unsigned long long* created) {
     image.clear();
-    ULONGLONG created = 0;
-    if (pid != 0 && processFacts(pid, image, created)) {
+    ULONGLONG when = 0;
+    bool exited = false;
+    if (pid != 0 && processFacts(pid, image, when, &exited)) {
+        if (exited) {
+            image.clear();
+            return false;   // gone, though a handle keeps its object (and pid) alive
+        }
+        if (created != nullptr) {
+            *created = when;
+        }
         return true;
     }
     return pid != 0 && ::GetLastError() != ERROR_INVALID_PARAMETER;   // the error OpenProcess gives for no such pid

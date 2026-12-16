@@ -362,3 +362,29 @@ TEST(McpPipe, TheServerKnowsTheClientProcessAndItsParent) {
     EXPECT_NE(text.find("(pid " + std::to_string(::GetCurrentProcessId()) + ")"), std::string::npos) << text;
     EXPECT_EQ(c.shortName(), std::filesystem::path(c.parentImage).u8string());
 }
+
+TEST(McpPipe, AProcessIsKnownByItsImageAndCreationTime) {
+    std::wstring image;
+    unsigned long long created = 0;
+    ASSERT_TRUE(mcp::processImage(::GetCurrentProcessId(), image, &created));
+    EXPECT_EQ(_wcsicmp(image.c_str(), ownImageName().c_str()), 0);
+    EXPECT_NE(created, 0u);
+    unsigned long long again = 0;
+    ASSERT_TRUE(mcp::processImage(::GetCurrentProcessId(), image, &again));
+    EXPECT_EQ(again, created) << "the same process, the same time";
+
+    // A child has its own creation time, and once it has exited (last handle closed) its pid is no process.
+    STARTUPINFOW si{sizeof(si)};
+    PROCESS_INFORMATION pi{};
+    std::wstring command = L"cmd.exe /c exit 0";
+    ASSERT_TRUE(::CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &si, &pi));
+    unsigned long long child = 0;
+    EXPECT_TRUE(mcp::processImage(pi.dwProcessId, image, &child));
+    EXPECT_NE(child, created);
+    ::ResumeThread(pi.hThread);
+    ::WaitForSingleObject(pi.hProcess, 10000);
+    ::CloseHandle(pi.hThread);
+    ::CloseHandle(pi.hProcess);
+    EXPECT_FALSE(mcp::processImage(pi.dwProcessId, image, &child));
+    EXPECT_FALSE(mcp::processImage(0, image));
+}

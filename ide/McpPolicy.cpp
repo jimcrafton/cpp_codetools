@@ -1,9 +1,11 @@
 #include "McpPolicy.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cwctype>
 #include <filesystem>
 #include <set>
+#include <vector>
 
 namespace codetools
 {
@@ -72,7 +74,7 @@ namespace codetools
     {
         static const std::set<std::string> tools{"open_folder",      "edit_document",       "save_document", "cmake_add_source",
                                                  "cmake_remove_source", "cmake_add_link", "cmake_remove_link", "close_document",
-                                                 "debug_attach", "debug_open_dump"};
+                                                 "debug_attach", "debug_open_dump", "debug_launch"};
         return tools.count(tool) != 0;
     }
 

@@ -156,6 +156,7 @@ namespace codetools
     {
         loop_ = &newui::RunLoop::current();
         debugTools_ = std::make_unique<dbg::DebugService>(debugger_.session(), mcp::PolicyLevel::Standard);
+        debugTools_->setHostChecksSymbolPaths(true);   // check() asks the user about them
         applyPolicy();
         connect(Settings::instance().onChanged, [this](Settings&, const std::string& key) {
             if (key == Settings::kMcpPolicy.key)
@@ -328,6 +329,20 @@ namespace codetools
             }
             return folderApproved(request.path) ? Verdict::Run : Verdict::AskUser;
         }
+        if (name.rfind("debug_", 0) == 0)
+        {
+            const std::string symbols = argString(args, "symbolPath");
+            if (!symbols.empty() && !mcp::localSymbolPath(symbols))
+            {
+                request.symbols = symbols;   // dbgeng would contact that host (a \\server path with the user's credentials)
+            }
+        }
+        if (name == "debug_launch")
+        {
+            request.kind = Ask::Launch;
+            request.path = argString(args, "exe");
+            return request.symbols.empty() ? Verdict::Run : Verdict::AskUser;
+        }
         if (name == "debug_attach")
         {
             request.kind = Ask::Attach;
@@ -337,7 +352,7 @@ namespace codetools
                 return Verdict::Run;   // the debugger reports the bad pid
             }
             std::wstring image;
-            if (!mcp::processImage(static_cast<unsigned long>(pid), image))
+            if (!mcp::processImage(static_cast<unsigned long>(pid), image, &request.created))
             {
                 error = "no process has pid " + std::to_string(pid);
                 return Verdict::Refuse;
@@ -351,7 +366,9 @@ namespace codetools
             request.path = argString(args, "path");
             if (request.path.empty() || !std::filesystem::path(newui::utf8ToWide(request.path)).is_absolute())
             {
-                return Verdict::Run;   // the debugger reports it
+                // A relative path would be opened from the IDE's working directory, past the check below.
+                error = "the dump path must be absolute: " + request.path;
+                return Verdict::Refuse;
             }
             const std::vector<std::filesystem::path> roots = debugTools_ != nullptr ? debugTools_->launchRoots() : std::vector<std::filesystem::path>();
             const bool underRoot = std::any_of(roots.begin(), roots.end(), [&request](const std::filesystem::path& root) {
@@ -359,9 +376,10 @@ namespace codetools
             });
             const std::wstring wide = newui::utf8ToWide(request.path);
             const auto same = [&wide](const std::string& approved) { return samePath(newui::utf8ToWide(approved), wide); };
-            const bool approved = std::any_of(approvedFiles_.begin(), approvedFiles_.end(), same) ||
-                                  std::any_of(allowedFiles_.begin(), allowedFiles_.end(), same);
-            return underRoot || approved ? Verdict::Run : Verdict::AskUser;
+            const bool approved = std::any_of(approvedDumps_.begin(), approvedDumps_.end(), same) ||
+                                  std::any_of(allowedDumps_.begin(), allowedDumps_.end(), same);
+            request.outside = !underRoot && !approved;
+            return !request.outside && request.symbols.empty() ? Verdict::Run : Verdict::AskUser;
         }
         if (name == "close_document")
         {
@@ -398,8 +416,8 @@ namespace codetools
         {
             return debugTool ? callDebug(name, args) : runOnUi(name, args);
         }
-        auto reply = std::make_shared<std::promise<std::string>>();
-        std::future<std::string> result = reply->get_future();
+        auto reply = std::make_shared<std::promise<Permit>>();
+        std::future<Permit> result = reply->get_future();
         const mcp::ClientProcess* client = mcp::PipeServer::callingClient();
         loop_->post(this, [this, name, argsText = mcp::valueText(args), reply, caller = callerName(),
                            who = client != nullptr ? client->describe() : std::string("an unknown process")]() {
@@ -411,26 +429,36 @@ namespace codetools
         {
             return mcp::errorResult("the IDE did not answer in time");
         }
-        std::string text;
+        Permit permit;
         try
         {
-            text = result.get();
+            permit = result.get();
         }
         catch (const std::future_error&)
         {
             return mcp::errorResult("codetools is closing");
         }
-        if (text.empty())
+        if (permit.runHere)
         {
+            if (name == "debug_attach" && permit.created != 0)
+            {
+                // The user allowed one process; its pid may have gone to another since.
+                const long long pid = argInt(args, "pid", 0);
+                std::wstring image;
+                unsigned long long created = 0;
+                if (!mcp::processImage(static_cast<unsigned long>(pid), image, &created) || created != permit.created)
+                {
+                    return mcp::errorResult("the process exited (pid " + std::to_string(pid) + " is not the process the user allowed)");
+                }
+            }
             return callDebug(name, args);
         }
         mcp::JsonReply answer;
-        json5::from_string(text, answer.doc());
+        json5::from_string(permit.json, answer.doc());
         return answer;
     }
 
-    void McpController::guard(const std::string& name, const std::string& argsText, const std::string& who,
-                              std::shared_ptr<std::promise<std::string>> reply)
+    void McpController::guard(const std::string& name, const std::string& argsText, const std::string& who, PermitPromise reply)
     {
         try
         {
@@ -441,7 +469,7 @@ namespace codetools
             const Verdict verdict = check(request, args, error);
             if (verdict == Verdict::Refuse)
             {
-                request.reply->set_value(mcp::toJsonText(mcp::errorResult(error)));
+                request.reply->set_value(Permit{mcp::toJsonText(mcp::errorResult(error))});
                 return;
             }
             if (verdict == Verdict::Run)
@@ -451,8 +479,8 @@ namespace codetools
             }
             if (pending_ != nullptr || requestBar_ == nullptr || requestText_ == nullptr)
             {
-                request.reply->set_value(mcp::toJsonText(mcp::errorResult(
-                    pending_ != nullptr ? "the user is already being asked about " + pending_->path + "; try again after that" : "the IDE cannot ask the user")));
+                request.reply->set_value(Permit{mcp::toJsonText(mcp::errorResult(
+                    pending_ != nullptr ? "the user is already being asked about " + pending_->path + "; try again after that" : "the IDE cannot ask the user"))});
                 return;
             }
             const std::string client = "An MCP client, " + who + ",";
@@ -471,17 +499,28 @@ namespace codetools
                            ", which lets it read and change that program's memory. Asked every time.";
                 break;
             case Ask::Dump:
-                question = client + " wants to open the crash dump " + request.path + ", outside the open folder. Allow lasts until codetools closes.";
+                question = client + " wants to open the crash dump " + request.path +
+                           (request.outside ? ", outside the open folder. Allow lasts until codetools closes." : ".");
+                break;
+            case Ask::Launch:
+                question = client + " wants to debug " + request.path + ".";
                 break;
             case Ask::Discard:
                 question = client + " wants to close " + request.path + " and throw away unsaved edits that did not come from MCP.";
                 break;
             }
+            if (!request.symbols.empty())
+            {
+                question += " It asks for symbols from " + request.symbols +
+                            ": the debugger will contact that host, and a \\\\server path sends it your Windows sign-in.";
+            }
             requestText_->setText(question + " Deny in " + std::to_string(kConfirmSeconds) + " s if no answer.");
             if (alwaysAllowButton_ != nullptr)
             {
-                // Nothing to remember for these: attach is asked every time, and a discard is about this one state.
-                alwaysAllowButton_->setVisible(request.kind != Ask::Attach && request.kind != Ask::Discard);
+                // Nothing to remember for the rest: attach is asked every time, a discard is about this one state, and a
+                // symbol path is allowed per call.
+                alwaysAllowButton_->setVisible((request.kind == Ask::Folder || request.kind == Ask::File || request.kind == Ask::Dump) &&
+                                               request.symbols.empty());
             }
             pending_ = std::make_unique<PermissionRequest>(std::move(request));
             requestBar_->setVisible(true);
@@ -500,7 +539,7 @@ namespace codetools
         {
             try
             {
-                reply->set_value(mcp::toJsonText(mcp::errorResult(name + " failed: " + e.what())));
+                reply->set_value(Permit{mcp::toJsonText(mcp::errorResult(name + " failed: " + e.what()))});
             }
             catch (const std::future_error&)
             {
@@ -508,21 +547,21 @@ namespace codetools
         }
     }
 
-    std::string McpController::runPermitted(const PermissionRequest& request, const char* approval)
+    McpController::Permit McpController::runPermitted(const PermissionRequest& request, const char* approval)
     {
         if (request.kind == Ask::Folder)
         {
             explorer_.openFolder(request.path);
             showStatus("opened folder " + request.path);
-            return mcp::toJsonText(mcp::ResultBuilder().str("folder", request.path).str("approval", approval).finish());
+            return Permit{mcp::toJsonText(mcp::ResultBuilder().str("folder", request.path).str("approval", approval).finish())};
         }
-        if (request.kind == Ask::Attach || request.kind == Ask::Dump)
+        if (request.kind == Ask::Attach || request.kind == Ask::Dump || request.kind == Ask::Launch)
         {
-            return {};
+            return Permit{{}, true, request.created};
         }
         json5::document args;
         json5::from_string(request.argsText, args);
-        return mcp::toJsonText(run(request.tool, args));
+        return Permit{mcp::toJsonText(run(request.tool, args))};
     }
 
     void McpController::answer(Answer answer)
@@ -558,14 +597,23 @@ namespace codetools
             what = "opening the dump " + request->path;
             notDone = request->path + " was not opened";
             break;
+        case Ask::Launch:
+            what = "debugging " + request->path;
+            notDone = request->path + " was not launched";
+            break;
         case Ask::Discard:
             what = "discarding the unsaved edits in " + request->path;
             notDone = request->path + " was not closed";
             break;
         }
+        if (!request->symbols.empty())
+        {
+            what += " with symbols from " + request->symbols;
+        }
         if (answer == Answer::Allow || answer == Answer::AlwaysAllow)
         {
-            const bool always = answer == Answer::AlwaysAllow && request->kind != Ask::Attach && request->kind != Ask::Discard;
+            const bool always = answer == Answer::AlwaysAllow && request->symbols.empty() &&
+                                (request->kind == Ask::Folder || request->kind == Ask::File || request->kind == Ask::Dump);
             if (request->kind == Ask::Folder)
             {
                 if (always && !folderApproved(request->path))
@@ -573,9 +621,13 @@ namespace codetools
                     approvedFolders_.push_back(request->path);
                 }
             }
-            else if (request->kind == Ask::File || request->kind == Ask::Dump)
+            else if (request->kind == Ask::File)
             {
                 (always ? approvedFiles_ : allowedFiles_).push_back(request->path);
+            }
+            else if (request->kind == Ask::Dump && request->outside)
+            {
+                (always ? approvedDumps_ : allowedDumps_).push_back(request->path);   // not a licence to change the file
             }
             OutputController::append(std::string("mcp: the user ") + (always ? "always allowed " : "allowed ") + what);
             request->reply->set_value(runPermitted(*request, always ? "always allowed by the user" : "allowed by the user"));
@@ -585,7 +637,7 @@ namespace codetools
                                 : answer == Answer::TimedOut ? "the user did not answer within " + std::to_string(kConfirmSeconds) + " s, so " + notDone
                                                              : std::string("codetools is closing");
         OutputController::append("mcp: " + why);
-        request->reply->set_value(mcp::toJsonText(mcp::errorResult(why)));
+        request->reply->set_value(Permit{mcp::toJsonText(mcp::errorResult(why))});
     }
 
     std::vector<mcp::ResourceInfo> McpController::resources()

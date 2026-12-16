@@ -35,6 +35,7 @@ namespace codetools
         std::string buildTarget;   // "" = all
         std::vector<std::string> mcpApprovedFolders;   // open_folder's "Always allow" answers
         std::vector<std::string> mcpApprovedFiles;     // files outside the open folder the MCP tools may change
+        std::vector<std::string> mcpApprovedDumps;     // dumps outside the open folder debug_open_dump may open
 
         // %LOCALAPPDATA%\codetools\session.json5; empty when there is no such folder.
         static std::filesystem::path defaultPath();

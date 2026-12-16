@@ -37,8 +37,9 @@ struct ClientProcess {
 };
 
 // Process `pid`'s image file name (no folder) in `image`, empty when it can't be read (another user's or a protected
-// process). False when there is no such process.
-bool processImage(unsigned long pid, std::wstring& image);
+// process), and its creation time (FILETIME units, 0 when unknown), which tells it from a later process given the same
+// pid. False when there is no such process, or it has exited (even while a handle keeps its pid taken).
+bool processImage(unsigned long pid, std::wstring& image, unsigned long long* created = nullptr);
 
 // Serves lines on a named pipe, a thread per client. Only local clients, and only the current user: the pipe's DACL
 // has a single entry, for this user's SID (docs/ide-mcp-security.md §1).
