@@ -89,40 +89,6 @@ namespace codetools
         }
     }
 
-    std::vector<mcp::ToolInfo> McpController::cmakeTools()
-    {
-        const mcp::ParamInfo kTarget{"target", "string", "Target name (see build_presets or cmake_target)."};
-        const mcp::ParamInfo kDryRun{"dryRun", "boolean", "Only show what would change (default false)."};
-        const mcp::ParamInfo kConfigure{"configure", "boolean",
-                                        "After the edit, configure the selected preset, which saves open documents first (default true)."};
-        const mcp::ParamInfo path{"path", "string", "The source file: absolute, or relative to the project's source folder."};
-        const mcp::ParamInfo item{"item", "string", "What target_link_libraries takes: a target or library name."};
-        return {
-            {"cmake_target",
-             "A target as CMake reports it for the selected preset (after a configure): where it is declared, its sources and "
-             "links, each with the CMake file and line that lists it.",
-             {kTarget},
-             {"target"}},
-            {"cmake_add_source",
-             "Adds a source file to a target's CMake file: next to its other sources, in their layout (or the PRIVATE section "
-             "of target_sources, or the set() of the variable it uses). Refuses what it can't edit safely (file(GLOB), targets "
-             "made in a foreach or function) and says why. An open CMake file gets one undoable edit.",
-             {kTarget, path, kDryRun, kConfigure},
-             {"target", "path"}},
-            {"cmake_remove_source", "Removes a source file from a target's CMake file (wherever it is listed literally).",
-             {kTarget, path, kDryRun, kConfigure},
-             {"target", "path"}},
-            {"cmake_add_link",
-             "Adds a library to a target's target_link_libraries (the matching scope section, or a new call after the "
-             "target's other target_* commands).",
-             {kTarget, item, {"scope", "string", "private (default), public or interface."}, kDryRun, kConfigure},
-             {"target", "item"}},
-            {"cmake_remove_link", "Removes a library from a target's target_link_libraries calls.",
-             {kTarget, item, kDryRun, kConfigure},
-             {"target", "item"}},
-        };
-    }
-
     mcp::JsonReply McpController::cmakeTarget(const json5::value& args)
     {
         const std::shared_ptr<const cmakemodel::Model> model = build_.session().model();

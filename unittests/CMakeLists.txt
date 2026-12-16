@@ -111,7 +111,8 @@ if(MSVC)
 endif()
 
 add_executable(cppdebug_tests test_debug_session.cpp test_debug_service.cpp test_debug_controller.cpp test_mcp.cpp
-    test_mcp_policy.cpp ../extension/NativeEditControls/DebugController.cpp ../ide/McpPolicy.cpp)
+    test_mcp_policy.cpp test_mcp_path_arguments.cpp ../extension/NativeEditControls/DebugController.cpp ../ide/McpPolicy.cpp
+    ../ide/McpTools.cpp)
 add_dependencies(cppdebug_tests cppdebug_fixture cppdebug_fixture_dll)
 target_link_libraries(cppdebug_tests PRIVATE cppdebug GTest::gtest_main Threads::Threads)
 target_compile_definitions(cppdebug_tests PRIVATE

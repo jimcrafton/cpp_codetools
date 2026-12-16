@@ -223,8 +223,9 @@ TEST(DebugService, AMappedDriveOrShareIsNotLocal) {
         return std::string(svc.callText(name, args)["error"].get_c_str());
     };
     EXPECT_NE(error("debug_attach", R"({"pid":4294967291,"symbolPath":"Q:\\syms"})").find("is not local"), std::string::npos);
-    EXPECT_NE(error("debug_open_dump", R"({"path":"Q:\\dumps\\a.dmp"})").find("not on a local drive"), std::string::npos);
-    EXPECT_NE(error("debug_open_dump", R"({"path":"\\\\host.invalid\\share\\a.dmp"})").find("not on a local drive"), std::string::npos);
+    // The path gate refuses these before anything else (mcp::refusePathArguments).
+    EXPECT_NE(error("debug_open_dump", R"({"path":"Q:\\dumps\\a.dmp"})").find("is on a network drive"), std::string::npos);
+    EXPECT_NE(error("debug_open_dump", R"({"path":"\\\\host.invalid\\share\\a.dmp"})").find("is on a network share"), std::string::npos);
     EXPECT_EQ(error("debug_open_dump", R"({"path":"C:\\no_such.dmp"})").find("not on a local drive"), std::string::npos);
     paths::setDriveTypeFunction(previous);
 }

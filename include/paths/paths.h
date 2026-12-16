@@ -45,7 +45,8 @@ private:
     PathKind kind_;
 };
 
-// A path known to be on a local drive; only from() makes one.
+// A path known to be on a local drive; only from() makes one. It holds where the path led when it was checked
+// (CheckedPath::target()), not the text given, so a link changed after the check can't redirect it.
 class LocalPath {
 public:
     static std::optional<LocalPath> from(const CheckedPath& path);
@@ -83,5 +84,9 @@ private:
 // previous function; null restores the real one.
 using DriveTypeFunction = unsigned (*)(wchar_t letter);
 DriveTypeFunction setDriveTypeFunction(DriveTypeFunction function);
+
+// Tests: called with each path check() asks the filesystem about (attributes, link targets). Returns the previous one.
+using TouchObserver = void (*)(const std::wstring& path);
+TouchObserver setTouchObserver(TouchObserver observer);
 
 } // namespace paths

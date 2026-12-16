@@ -210,6 +210,43 @@ Symbol-path follow-up (2026-12-15): **one path classifier, mapped drives, and PD
     - A dump opened with a symbol path that has no PDB still finds its lines.
     - A device, URL or empty dump path is refused.
 
+Path-argument follow-up (2026-12-15, after 4316c30/6144cef): **classify every path argument before anything touches it.**
+Several tools touched a path before checking where it led, and so sent the user's NTLM sign-in to a `\\server` host:
+`open_folder` (`is_directory` before the question), `open_document`/`read_document` (no check at all), `samePath`/`pathKey`
+(`weakly_canonical` when the approval lists weren't empty), `DebugService`'s `underAny` (`weakly_canonical` before
+refusing), and `debug_launch`'s `cwd` (never checked).
+- **One gate per server.** `mcp::refusePathArguments` (`include/mcp/path_arguments.h`) runs first in
+  `McpController::call` (right after the policy check) and in `DebugService::call` (after argument validation). It runs
+  `CheckedPath::check` on every path argument of the tool. Below the full policy, `Unc`, `RemoteDrive`, `Device` and
+  `Url` are refused, naming the kind ("is on a network share: opening it would send your Windows sign-in to that host").
+  `Relative` and `Empty` pass: `cmake_*` take paths relative to the source folder, and the tools refuse what they can't use.
+  - Dumps keep their question: in the IDE (and any host that calls `setHostChecksSymbolPaths(true)`), a
+    `debug_open_dump` path is let through to `check()`, which asks. Standalone `cppdebug_mcp` refuses it.
+  - **The table:** `mcp::pathArguments()` lists the path arguments by tool: `path` (`open_folder`, `open_document`,
+    `read_document`, `edit_document`, `save_document`, `close_document`, `cmake_add_source`, `cmake_remove_source`,
+    `debug_open_dump`), `exe` and `cwd` (`debug_launch`), and `file` (`debug_source`, `debug_set_breakpoint`,
+    `debug_run_to`). It lives in the `mcp` lib, not in `ide/McpPolicy`, because `cppdebug_mcp` needs it too; `mcp` now
+    links `paths`. The IDE's tool definitions moved to std-only `ide/McpTools.cpp` (`codetools::ideTools()`), so a unit
+    test can see them.
+- **The helpers are safe on their own.** `pathKey`/`samePath` and `underAny` compare `CheckedPath::target()`, which
+  reads link targets and never opens a share. `open_folder` calls `is_directory` before the question only for a
+  `LocalDrive` path.
+- **`LocalPath` holds `CheckedPath::target()`**, where the path led when it was checked, not the text as given. A link
+  changed after the check can't redirect it.
+- Tests:
+  - `McpPathArguments.EveryToolParameterThatNamesAPathIsInTheTable`: every `ToolInfo` parameter named
+    path/exe/cwd/file/folder (IDE tools and all debug commands) is in the table, and every row names a real parameter.
+  - `McpPathArguments.AShareIsRefusedForEveryPathArgumentBelowFull`, `EachKindIsNamedAndLocalOrRelativePathsPass`.
+  - `McpPathArguments.TheDebuggerRefusesSharesBeforeTouchingThem`: launch exe, launch `cwd`, dump, source, breakpoint
+    and run-to with `\\127.0.0.1\x`: each is refused, the session stays idle with no breakpoints, and `paths`'
+    touch hook (`setTouchObserver`) saw no `\\` path. `TheLaunchRootCheckDoesNotTouchAShare` does the same at full,
+    past the gate.
+  - `Paths.ALocalPathHoldsWhereItsLinkLedWhenChecked`.
+  - `CodetoolsMcpGui.APathOnAShareIsRefusedBeforeAnythingTouchesIt`: each IDE and debug tool with `\\127.0.0.1\x` gets
+    the gate's own message, with no question, nothing opened and the debugger idle; a dump on the share is still asked.
+  - Limit: the touch hook sees only the `paths` library's own filesystem calls, not `std::filesystem`. Elsewhere, the
+    proof is that the refusal comes from the gate, which runs before any tool code.
+
 ## 3. Tool policy levels for the IDE's tools
 
 `cppdebug` already has read-only / standard / full levels (`McpPolicy`). The IDE's own tools have none. Add the same

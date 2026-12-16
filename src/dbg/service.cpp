@@ -1,7 +1,10 @@
 #include "dbg/service.h"
 
+#include "mcp/path_arguments.h"
+
 #include <algorithm>
 #include <cstdio>
+#include <cwctype>
 #include <fstream>
 #include <functional>
 #include <limits>
@@ -245,18 +248,29 @@ void runControl(Ctx& c, Result (DebugSession::*op)()) {
     waitReply(c);
 }
 
+// Where `path` leads (paths::CheckedPath: links read, never opened through, a share never touched), lower case; empty
+// for a relative path, a device or a URL.
+std::wstring whereItLeads(const std::filesystem::path& path) {
+    const paths::CheckedPath checked = paths::CheckedPath::check(path.wstring());
+    if (checked.kind() == paths::PathKind::Device) {
+        return {};
+    }
+    std::wstring text = checked.target();
+    std::transform(text.begin(), text.end(), text.begin(), [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
+    return text;
+}
+
 bool underAny(const std::filesystem::path& file, const std::vector<std::filesystem::path>& roots) {
-    std::error_code ec;
-    auto f = std::filesystem::weakly_canonical(file, ec);
-    if (ec) {
+    const std::wstring f = whereItLeads(file);
+    if (f.empty()) {
         return false;
     }
     for (const auto& root : roots) {
-        auto r = std::filesystem::weakly_canonical(root, ec);
-        if (ec) {
+        const std::wstring r = whereItLeads(root);
+        if (r.empty()) {
             continue;
         }
-        auto rel = f.lexically_relative(r);
+        auto rel = std::filesystem::path(f).lexically_relative(r);
         if (!rel.empty() && *rel.begin() != "..") {
             return true;
         }
@@ -888,6 +902,11 @@ JsonReply DebugService::call(const std::string& name, const json5::value& args) 
     }
     if (std::string bad = validate(entry->info, args); !bad.empty()) {
         return failureDoc(bad);
+    }
+    // Before anything touches a path argument: one on a share would get the user's sign-in (docs/ide-mcp-security.md §2).
+    // A host that asks the user about dumps gets those through.
+    if (std::string refused = mcp::refusePathArguments(name, args, policy_, hostChecksSymbolPaths_); !refused.empty()) {
+        return failureDoc(refused);
     }
     if ((name == "debug_launch" || name == "debug_attach" || name == "debug_open_dump") && policy_ < PolicyLevel::Full &&
         !hostChecksSymbolPaths_) {

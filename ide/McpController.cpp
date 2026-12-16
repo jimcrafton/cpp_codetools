@@ -7,6 +7,7 @@
 #include "ExplorerController.h"
 #include "McpArgs.h"
 #include "McpPolicy.h"
+#include "McpTools.h"
 #include "OutputController.h"
 
 #include <DocumentTabs.h>
@@ -19,6 +20,9 @@
 #include <newui/runloop.h>
 #include <newui/utils.h>
 
+#include <mcp/path_arguments.h>
+#include <paths/paths.h>
+
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -30,12 +34,12 @@ namespace codetools
 {
     namespace
     {
-        // One key per file (case, separators, "." and ".." ignored).
+        // One key per file (case, separators, "." and ".." ignored, links on local drives resolved). CheckedPath reads link
+        // targets without opening anything through them, and never touches a share.
         std::string pathKey(const std::wstring& p)
         {
-            std::error_code ec;
-            const std::filesystem::path full = std::filesystem::weakly_canonical(std::filesystem::path(p), ec);
-            return newui::toLowerCase(newui::normalizePath(newui::wideToUtf8(ec ? p : full.wstring())));
+            const paths::CheckedPath checked = paths::CheckedPath::check(p);
+            return newui::toLowerCase(newui::normalizePath(newui::wideToUtf8(checked.target().empty() ? p : checked.target())));
         }
 
         bool samePath(const std::wstring& a, const std::wstring& b)
@@ -116,11 +120,6 @@ namespace codetools
         std::string fileName(const std::wstring& path)
         {
             return newui::wideToUtf8(std::filesystem::path(path).filename().wstring());
-        }
-
-        mcp::ToolInfo tool(std::string name, std::string description, std::vector<mcp::ParamInfo> params = {}, std::vector<std::string> required = {})
-        {
-            return {std::move(name), std::move(description), std::move(params), std::move(required)};
         }
     }
 
@@ -320,8 +319,14 @@ namespace codetools
         {
             request.kind = Ask::Folder;
             request.path = argString(args, "path");
+            if (request.path.empty() || !std::filesystem::path(newui::utf8ToWide(request.path)).is_absolute())
+            {
+                error = "not a folder: " + request.path;
+                return Verdict::Refuse;
+            }
+            // Only a local folder is looked at before the question (call() refused the rest below full).
             std::error_code ec;
-            if (request.path.empty() || !std::filesystem::path(newui::utf8ToWide(request.path)).is_absolute() ||
+            if (paths::CheckedPath::check(newui::utf8ToWide(request.path)).isLocal() &&
                 !std::filesystem::is_directory(std::filesystem::u8path(request.path), ec))
             {
                 error = "not a folder: " + request.path;
@@ -692,58 +697,7 @@ namespace codetools
 
     std::vector<mcp::ToolInfo> McpController::tools()
     {
-        const mcp::ParamInfo path{"path", "string", "Absolute file path."};
-        std::vector<mcp::ToolInfo> result{
-            tool("ide_status", "The open folder, the open documents (the active one first), the debugger state, the connected MCP clients."),
-            tool("open_folder", "Opens a folder in the explorer. Unless the folder is already open or approved, the user is asked first "
-                                "and this waits up to a minute for the answer.",
-                 {{"path", "string", "Absolute folder path."}}, {"path"}),
-            tool("list_documents", "The open documents: path, whether active, whether they have unsaved edits."),
-            tool("open_document", "Opens a file in a tab (or selects its tab), optionally at a line.",
-                 {path, {"line", "integer", "1-based line to show."}, {"column", "integer", "1-based column."}}, {"path"}),
-            tool("read_document", "A document's text as the editor holds it, unsaved edits included; opens it if needed.",
-                 {path, {"startLine", "integer", "First line (default 1)."}, {"endLine", "integer", "Last line (default: the end)."},
-                  {"numbered", "boolean", "Prefix each line with its number and a tab."}},
-                 {"path"}),
-            tool("edit_document",
-                 "Changes a document in its editor as one undoable edit (not saved). Either oldText (must occur exactly once, unless "
-                 "replaceAll) or a range line/column..endLine/endColumn (end exclusive; equal start and end inserts).",
-                 {path, {"newText", "string", "The replacement text."}, {"oldText", "string", "Exact text to replace."},
-                  {"replaceAll", "boolean", "Replace every occurrence of oldText."}, {"line", "integer", "Range start line."},
-                  {"column", "integer", "Range start column."}, {"endLine", "integer", "Range end line."}, {"endColumn", "integer", "Range end column."}},
-                 {"path", "newText"}),
-            tool("save_document", "Saves a document (default: the active one).", {{"path", "string", "Absolute file path (optional)."}}),
-            tool("close_document", "Closes a document's tab.",
-                 {path, {"discard", "boolean", "Close even with unsaved edits (they are lost)."}}, {"path"}),
-            tool("list_commands", "Every IDE command id (what the menus and keys run), whether it is enabled now and whether this "
-                                  "client's policy allows running it."),
-            tool("run_command", "Runs an IDE command by id (list_commands). Commands that open a dialog wait for the user.",
-                 {{"id", "string", "Command id, e.g. view.output."}}, {"id"}),
-            tool("read_output", "The end of the Output panel.", {{"maxChars", "integer", "How much (default 20000)."}}),
-            tool("build_presets", "The open folder's CMake presets the IDE can build (CMakePresets.json / CMakeUserPresets.json, or "
-                                  "built-in Ninja Debug/Release when it has none), the selected one, and its targets (listed after a configure)."),
-            tool("build_select", "Selects the preset and/or the target builds use (from build_presets).",
-                 {{"preset", "string", "Preset id."}, {"target", "string", "Target name, or \"all\"."}}),
-            tool("build_configure", "Runs CMake configure for the selected preset (saves open documents first).",
-                 {{"preset", "string", "Select this preset first."}, {"wait", "boolean", "Wait for the end (default true)."},
-                  {"timeoutSeconds", "integer", "How long to wait (default 600)."}}),
-            tool("build_run", "Builds the selected preset (configures first when needed; saves open documents first). Returns the result "
-                              "and the first problems when it waits.",
-                 {{"preset", "string", "Select this preset first."}, {"target", "string", "One target, or \"all\" (default: the selected target)."},
-                  {"action", "string", "build (default), rebuild or clean."}, {"wait", "boolean", "Wait for the end (default true)."},
-                  {"timeoutSeconds", "integer", "How long to wait (default 600)."}}),
-            tool("build_cancel", "Cancels the running configure or build (kills its whole process tree)."),
-            tool("build_status", "Whether a build is running, and the last result.",
-                 {{"waitSeconds", "integer", "Wait up to this long for a running build to end (default 0)."}}),
-            tool("build_output", "Lines of the current (or last) configure/build output.",
-                 {{"maxLines", "integer", "At most this many lines, from the end (default 200)."}}),
-            tool("list_problems", "The errors and warnings of the last configure/build: file, line, column, code, message.",
-                 {{"maxResults", "integer", "At most this many (default 200)."}, {"includeNotes", "boolean", "Also the compiler's notes."}}),
-        };
-        for (mcp::ToolInfo& t : cmakeTools())
-        {
-            result.push_back(std::move(t));
-        }
+        std::vector<mcp::ToolInfo> result = ideTools();
         // Only what the policy allows (cppdebug's commands() already leaves out what its own level forbids).
         const mcp::PolicyLevel level = policy_.load();
         result.erase(std::remove_if(result.begin(), result.end(), [level](const mcp::ToolInfo& t) { return !McpPolicy::allows(t.name, level); }),
@@ -799,6 +753,13 @@ namespace codetools
         {
             OutputController::append(who + "refused " + name + " (policy " + mcp::policyName(level) + ")");
             return mcp::errorResult(McpPolicy::refusal(name, level));
+        }
+        // Before anything else looks at the arguments: a path on a share must not be touched (docs/ide-mcp-security.md §2).
+        // Dumps are asked about instead (check()).
+        if (const std::string refused = mcp::refusePathArguments(name, args, level, true); !refused.empty())
+        {
+            OutputController::append(who + "refused " + name + ": " + refused);
+            return mcp::errorResult(refused);
         }
         OutputController::append(who + name + (subject.empty() ? "" : " " + subject));
         if (McpPolicy::asksFirst(name))

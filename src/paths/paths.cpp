@@ -13,6 +13,13 @@ namespace paths {
 namespace {
 
 DriveTypeFunction gDriveType = nullptr;
+TouchObserver gTouch = nullptr;
+
+void touched(const std::wstring& path) {
+    if (gTouch != nullptr) {
+        gTouch(path);
+    }
+}
 
 unsigned realDriveType(wchar_t letter) {
     const wchar_t root[] = {letter, L':', L'\\', L'\0'};
@@ -93,6 +100,7 @@ enum class Link { None, Target, Unreadable };
 
 // What the reparse point at `path` (whose parent is `parent`) leads to, read without following it.
 Link readLink(const std::wstring& path, const std::wstring& parent, std::wstring& target) {
+    touched(path);
     HANDLE handle = ::CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                                   OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
     if (handle == INVALID_HANDLE_VALUE) {
@@ -147,6 +155,7 @@ PathKind resolve(const std::wstring& path, std::wstring& target, int links) {
     std::wstring current = path.substr(0, 3);
     for (std::size_t i = 0; i < parts.size(); ++i) {
         const std::wstring next = (current.back() == L'\\' ? current : current + L"\\") + parts[i];
+        touched(next);
         const DWORD attributes = ::GetFileAttributesW(next.c_str());
         if (attributes == INVALID_FILE_ATTRIBUTES) {
             break;   // the rest doesn't exist: nothing more to follow
@@ -256,7 +265,7 @@ std::optional<LocalPath> LocalPath::from(const CheckedPath& path) {
     if (!path.isLocal()) {
         return std::nullopt;
     }
-    return LocalPath(path.str());
+    return LocalPath(path.target());
 }
 
 SymbolPath SymbolPath::parse(const std::string& text) {
@@ -287,6 +296,12 @@ SymbolPath SymbolPath::parse(const std::string& text) {
         }
     }
     return out;
+}
+
+TouchObserver setTouchObserver(TouchObserver observer) {
+    const TouchObserver previous = gTouch;
+    gTouch = observer;
+    return previous;
 }
 
 DriveTypeFunction setDriveTypeFunction(DriveTypeFunction function) {

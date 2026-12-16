@@ -122,6 +122,18 @@ TEST(Paths, AJunctionIsClassifiedByItsTarget) {
     EXPECT_EQ(_wcsicmp(through.target().c_str(), (t.root / "real" / "sub" / "x.pdb").lexically_normal().c_str()), 0) << through.target();
 }
 
+// A LocalPath holds where the path led when checked, so repointing the link afterwards can't redirect it.
+TEST(Paths, ALocalPathHoldsWhereItsLinkLedWhenChecked) {
+    TempFolder t;
+    const std::filesystem::path link = t.root / "junction";
+    const std::string mklink = "mklink /J \"" + link.string() + "\" \"" + (t.root / "real").string() + "\" >nul";
+    ASSERT_EQ(std::system(mklink.c_str()), 0);
+    t.links.push_back(link);
+    const std::optional<LocalPath> local = LocalPath::from(CheckedPath::check((link / "sub").wstring()));
+    ASSERT_TRUE(local.has_value());
+    EXPECT_EQ(_wcsicmp(local->str().c_str(), (t.root / "real" / "sub").lexically_normal().c_str()), 0) << local->str();
+}
+
 TEST(Paths, ASymlinkToAShareIsUnc) {
     TempFolder t;
     const std::filesystem::path link = t.root / "syms";

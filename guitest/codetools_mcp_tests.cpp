@@ -526,3 +526,50 @@ TEST(CodetoolsMcpGui, DiscardingEditsThatDidNotComeFromMcpAsksFirst) {
     EXPECT_TRUE(allowed["ok"].get_bool(false)) << allowed["error"].get_c_str();
     EXPECT_EQ(readFile(file), "int main() { return 0; }\n") << "discarded, not saved";
 }
+
+// docs/ide-mcp-security.md §2: a path on a share is refused at the top of the IDE's call(), before any tool, question or
+// helper touches it (opening it would send the user's sign-in to that host). Dumps keep their question.
+TEST(CodetoolsMcpGui, APathOnAShareIsRefusedBeforeAnythingTouchesIt) {
+    McpFolders folders;
+    const std::string pipe = pipeName();
+    guitest::App app = launchServing(folders, pipe);
+    McpClient client(pipe);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&client, &folders]() { return openFolder(client) == canonical(folders.first().string()); }));
+    const std::string share = "\\\\127.0.0.1\\x";
+    const std::string file = quoted(share + "\\a.cpp");
+    const std::string exe = quoted((folders.first() / "missing.exe").string());
+    const std::pair<const char*, std::string> calls[] = {
+        {"open_folder", "{\"path\":" + quoted(share) + "}"},
+        {"open_document", "{\"path\":" + file + "}"},
+        {"read_document", "{\"path\":" + file + "}"},
+        {"edit_document", "{\"path\":" + file + ",\"line\":1,\"column\":1,\"newText\":\"x\"}"},
+        {"save_document", "{\"path\":" + file + "}"},
+        {"close_document", "{\"path\":" + file + ",\"discard\":true}"},
+        {"cmake_add_source", "{\"target\":\"t\",\"path\":" + file + "}"},
+        {"cmake_remove_source", "{\"target\":\"t\",\"path\":" + file + "}"},
+        {"debug_launch", "{\"timeoutMs\":5000,\"exe\":" + quoted(share + "\\a.exe") + "}"},
+        {"debug_launch", "{\"timeoutMs\":5000,\"exe\":" + exe + ",\"cwd\":" + quoted(share) + "}"},
+        {"debug_source", "{\"file\":" + file + "}"},
+        {"debug_set_breakpoint", "{\"file\":" + file + ",\"line\":3}"},
+        {"debug_run_to", "{\"timeoutMs\":5000,\"file\":" + file + ",\"line\":3}"},
+    };
+    for (const auto& [tool, args] : calls) {
+        const mcp::JsonReply r = client.call(tool, args);
+        const std::string error = r["error"].is_string() ? r["error"].get_c_str() : "";
+        EXPECT_FALSE(r["ok"].get_bool(true)) << tool << " " << args;
+        // Only the gate says this: the tool itself never ran.
+        EXPECT_NE(error.find("is on a network share"), std::string::npos) << tool << ": " << error;
+        EXPECT_FALSE(barShown(app)) << tool;
+    }
+    EXPECT_EQ(openFolder(client), canonical(folders.first().string()));
+    EXPECT_EQ(json5::array_view(client.call("list_documents")["documents"]).size(), 0u) << "nothing was opened";
+    EXPECT_EQ(std::string(client.call("debug_status")["state"].get_c_str()), "idle");
+
+    // A dump on a share is still the user's call: asked, naming the share.
+    std::string question;
+    const mcp::JsonReply dump = callAnswering(
+        app, [&client, &share]() { return client.call("debug_open_dump", R"({"timeoutMs":5000,"path":)" + quoted(share + "\\crash.dmp") + "}"); },
+        "mcpDenyButton", &question);
+    EXPECT_NE(question.find("network share"), std::string::npos) << question;
+    EXPECT_NE(std::string(dump["error"].get_c_str()).find("declined"), std::string::npos) << dump["error"].get_c_str();
+}

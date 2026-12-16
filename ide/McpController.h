@@ -180,7 +180,6 @@ namespace codetools
         mcp::JsonReply startBuild(const std::string& name, const json5::value& args);
         mcp::JsonReply selectPreset(const json5::value& args);
         // cmake_* (McpCMakeTools.cpp): the selected preset's File API model, and edits through CMakeEditService.
-        static std::vector<mcp::ToolInfo> cmakeTools();
         mcp::JsonReply cmakeTarget(const json5::value& args);
         mcp::JsonReply cmakeEdit(const std::string& name, const json5::value& args);
         // The CMake file a cmake_* edit would change (planned, not applied); empty when it would change none.

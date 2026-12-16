@@ -400,13 +400,15 @@ add_library(mcp STATIC
     src/mcp/server.cpp
     src/mcp/pipe.cpp
     src/mcp/policy.cpp
+    src/mcp/path_arguments.cpp
     include/mcp/json.h
     include/mcp/server.h
     include/mcp/pipe.h
-    include/mcp/policy.h)
+    include/mcp/policy.h
+    include/mcp/path_arguments.h)
 target_include_directories(mcp PUBLIC include "${newui_SOURCE_DIR}/3rdparty/json5/include")
-# The pipe's DACL and the server check (SIDs, tokens, SDDL).
-target_link_libraries(mcp PUBLIC advapi32)
+# The pipe's DACL and the server check (SIDs, tokens, SDDL); paths for the path-argument gate.
+target_link_libraries(mcp PUBLIC advapi32 paths)
 if(MSVC)
     target_compile_options(mcp PRIVATE /utf-8)
 endif()
@@ -668,6 +670,7 @@ add_executable(codetools
     ide/McpController.cpp
     ide/McpCMakeTools.cpp
     ide/McpPolicy.cpp
+    ide/McpTools.cpp
     ide/OutputController.cpp
     ide/Session.cpp)
 target_include_directories(codetools PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/extension/NativeEditControls")
