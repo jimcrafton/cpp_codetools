@@ -68,10 +68,11 @@ namespace codetools
         return current == PolicyLevel::Full || (current == PolicyLevel::Standard && safeForMcp);
     }
 
-    bool McpPolicy::changesFiles(const std::string& tool)
+    bool McpPolicy::asksFirst(const std::string& tool)
     {
         static const std::set<std::string> tools{"open_folder",      "edit_document",       "save_document", "cmake_add_source",
-                                                 "cmake_remove_source", "cmake_add_link", "cmake_remove_link"};
+                                                 "cmake_remove_source", "cmake_add_link", "cmake_remove_link", "close_document",
+                                                 "debug_attach", "debug_open_dump"};
         return tools.count(tool) != 0;
     }
 

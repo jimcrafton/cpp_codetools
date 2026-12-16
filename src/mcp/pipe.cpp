@@ -15,8 +15,9 @@ namespace {
 
 constexpr DWORD kBufferSize = 64 * 1024;
 
-// One overlapped read or write that gives up when `stop` is set (null: never). Returns false on failure, a closed pipe or stop.
-bool transfer(HANDLE pipe, bool reading, void* data, DWORD size, DWORD& done, HANDLE stop) {
+// One overlapped read or write that gives up when `stop` is set (null: never) or after timeoutMs. Returns false on failure,
+// a closed pipe, stop or timeout.
+bool transfer(HANDLE pipe, bool reading, void* data, DWORD size, DWORD& done, HANDLE stop, DWORD timeoutMs = INFINITE) {
     OVERLAPPED ov{};
     ov.hEvent = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (ov.hEvent == nullptr) {
@@ -27,7 +28,7 @@ bool transfer(HANDLE pipe, bool reading, void* data, DWORD size, DWORD& done, HA
     bool result = false;
     if (ok || ::GetLastError() == ERROR_IO_PENDING) {
         HANDLE waits[2] = {ov.hEvent, stop};
-        const DWORD which = ::WaitForMultipleObjects(stop != nullptr ? 2 : 1, waits, FALSE, INFINITE);
+        const DWORD which = ::WaitForMultipleObjects(stop != nullptr ? 2 : 1, waits, FALSE, timeoutMs);
         if (which == WAIT_OBJECT_0) {
             result = ::GetOverlappedResult(pipe, &ov, &done, FALSE) != FALSE;
         } else {
@@ -39,10 +40,10 @@ bool transfer(HANDLE pipe, bool reading, void* data, DWORD size, DWORD& done, HA
     return result;
 }
 
-bool writeAll(HANDLE pipe, const char* data, std::size_t size, HANDLE stop) {
+bool writeAll(HANDLE pipe, const char* data, std::size_t size, HANDLE stop, DWORD timeoutMs = INFINITE) {
     while (size > 0) {
         DWORD done = 0;
-        if (!transfer(pipe, false, const_cast<char*>(data), static_cast<DWORD>(size), done, stop) || done == 0) {
+        if (!transfer(pipe, false, const_cast<char*>(data), static_cast<DWORD>(size), done, stop, timeoutMs) || done == 0) {
             return false;
         }
         data += done;
@@ -200,6 +201,15 @@ std::string ClientProcess::shortName() const {
         return narrow(parentImage);
     }
     return image.empty() ? std::string("an unknown process") : narrow(image);
+}
+
+bool processImage(unsigned long pid, std::wstring& image) {
+    image.clear();
+    ULONGLONG created = 0;
+    if (pid != 0 && processFacts(pid, image, created)) {
+        return true;
+    }
+    return pid != 0 && ::GetLastError() != ERROR_INVALID_PARAMETER;   // the error OpenProcess gives for no such pid
 }
 
 const ClientProcess* PipeServer::callingClient() {
@@ -376,8 +386,17 @@ void PipeServer::serveClient(void* handle) {
         }
         if (ok && pending.size() > kMaxLineBytes) {
             const std::string error = "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"line too long\"}}\n";
-            writeAll(pipe, error.data(), error.size(), stop);
-            ::FlushFileBuffers(pipe);
+            // No FlushFileBuffers: it waits for the client to read, so a client that never reads would hold this thread
+            // and stop() forever. Instead, read and drop until the client closes, stop() or kOverlongGraceMs.
+            const ULONGLONG deadline = ::GetTickCount64() + kOverlongGraceMs;
+            if (writeAll(pipe, error.data(), error.size(), stop, kOverlongGraceMs)) {
+                for (ULONGLONG now = ::GetTickCount64(); now < deadline; now = ::GetTickCount64()) {
+                    DWORD dropped = 0;
+                    if (!transfer(pipe, true, buffer, sizeof(buffer), dropped, stop, static_cast<DWORD>(deadline - now))) {
+                        break;
+                    }
+                }
+            }
             ok = false;
         }
         if (!ok) {

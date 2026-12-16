@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <future>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -92,10 +93,9 @@ namespace codetools
         // Settings::kMcpPolicy -> policy_ (and the debugger tools'). An unknown value means read-only.
         void applyPolicy();
 
-        // Tools that open a folder or change a file (docs/ide-mcp-security.md §2, McpPolicy::changesFiles). Below the full
-        // policy, a folder that is not open or approved, or a file outside the open folder that is not approved, waits for the
-        // user's Allow / Always allow / Deny on the request bar. callGuarded waits on the pipe thread; the rest is on the UI
-        // thread.
+        // Tools that may need the user's answer (docs/ide-mcp-security.md §2, McpPolicy::asksFirst). Below the full policy
+        // they wait for Allow / Always allow / Deny on the request bar when check() says so. callGuarded waits on the pipe
+        // thread; the rest is on the UI thread.
         enum class Answer
         {
             Allow,
@@ -104,21 +104,41 @@ namespace codetools
             TimedOut,
             Closing
         };
+        enum class Ask
+        {
+            Folder,    // open_folder
+            File,      // a file change outside the open folder
+            Attach,    // debug_attach: every time
+            Dump,      // debug_open_dump outside the launch roots
+            Discard    // close_document dropping edits that did not come from MCP
+        };
+        enum class Verdict
+        {
+            Run,
+            AskUser,
+            Refuse
+        };
         struct PermissionRequest
         {
-            bool folder = false;   // open_folder; otherwise a file the tool would change
-            std::string path;
+            Ask kind = Ask::File;
+            std::string path;   // the folder, file or dump; for Attach the target, "image (pid N)"
             std::string tool;
             std::string argsText;
             std::string caller;   // callerName() of the asking client
-            std::shared_ptr<std::promise<std::string>> reply;   // the tool's reply as JSON text
+            // The tool's reply as JSON text; empty: allowed, a debug_* tool the pipe thread runs itself (it blocks).
+            std::shared_ptr<std::promise<std::string>> reply;
         };
         mcp::JsonReply callGuarded(const std::string& name, const json5::value& args);
         void guard(const std::string& name, const std::string& argsText, const std::string& who,
                    std::shared_ptr<std::promise<std::string>> reply);
+        // Fills request.kind and path; Refuse puts the reason in `error`.
+        Verdict check(PermissionRequest& request, const json5::value& args, std::string& error);
         void answer(Answer answer);
-        // Runs the tool once it may (a folder: opened here, with how it was approved).
+        // Runs the tool once it may (a folder: opened here, with how it was approved; a debug_* tool: "", see reply).
         std::string runPermitted(const PermissionRequest& request, const char* approval);
+        // The document's unsaved edits all came from edit_document (its text is what the last MCP edit left, and that
+        // edit started from a saved or MCP-only state).
+        bool editedOnlyByMcp(const std::string& path, const std::wstring& text) const;
         // The file `name` would change; empty when there is none to check (the tool then reports its own error).
         std::string fileToChange(const std::string& name, const json5::value& args);
         bool folderApproved(const std::string& path) const;
@@ -171,6 +191,13 @@ namespace codetools
         std::atomic<bool> closing_{false};
         std::atomic<mcp::PolicyLevel> policy_{mcp::PolicyLevel::Standard};
         std::vector<mcp::ClientProcess> clients_;   // connected now
+        struct McpEdit
+        {
+            std::size_t textHash = 0;   // the document's text after the last MCP edit
+            bool onlyMcp = false;
+        };
+        std::map<std::string, McpEdit> mcpEdits_;   // by pathKey
+        newui::View* alwaysAllowButton_ = nullptr;
         std::string currentCaller_;
         std::vector<std::string> approvedFolders_;
         std::vector<std::string> approvedFiles_;   // "Always allow"

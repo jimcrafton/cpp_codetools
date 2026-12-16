@@ -36,6 +36,10 @@ struct ClientProcess {
     std::string shortName() const;
 };
 
+// Process `pid`'s image file name (no folder) in `image`, empty when it can't be read (another user's or a protected
+// process). False when there is no such process.
+bool processImage(unsigned long pid, std::wstring& image);
+
 // Serves lines on a named pipe, a thread per client. Only local clients, and only the current user: the pipe's DACL
 // has a single entry, for this user's SID (docs/ide-mcp-security.md §1).
 class PipeServer {
@@ -51,6 +55,8 @@ public:
 
     // A client line longer than this (no newline yet) gets a parse error and is disconnected.
     static constexpr std::size_t kMaxLineBytes = 16u << 20;
+    // How long a dropped client has to read that error; it is disconnected then (or at stop()) whether it read or not.
+    static constexpr unsigned long kOverlongGraceMs = 1000;
 
     PipeServer(std::wstring name, LineHandler handler);
     ~PipeServer();

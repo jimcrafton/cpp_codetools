@@ -95,6 +95,33 @@ caught. Tests: `McpPolicy.UnderTheOpenFolderIsLexicalAndIgnoresCaseAndSeparators
 `McpPolicy.ALinkUnderTheOpenFolderThatPointsOutsideIsOutside` (junction; its file-symlink part skips without
 Developer Mode or elevation), `CodetoolsMcpGui.ChangingAFileOutsideTheOpenFolderAsksTheUserFirst`.
 
+Review follow-ups (2026-12-15, after `7c5490b`, `244806b`), all on the same bar (`McpPolicy::asksFirst`,
+`McpController::check`):
+- **`debug_attach` asks every time.** The question names the target from the OS, "attach the debugger to ping.exe
+  (pid 1234)" (`mcp::processImage`); a pid with no process is refused without asking. "Always allow" is hidden and
+  nothing is remembered. Once allowed, the attach runs on the pipe thread like the other debug tools (it blocks until the
+  attach break).
+- **`debug_open_dump`** opens a dump under the launch roots (the open folder) without asking; anything else asks
+  ("open the crash dump X, outside the open folder"). Allow lasts until codetools closes; Always allow joins
+  `mcpApprovedFiles`.
+- **`close_document` with `discard:true`** asks when the document has unsaved edits that did not come from MCP. After
+  each `edit_document` the IDE keeps a hash of the document's text and whether the edit started from a saved or MCP-only
+  state; a discard closes without asking only when the text still matches that hash and every edit since the save was
+  MCP's. A user edit, or an MCP edit made on top of a user edit, asks. Saving or closing drops the record. "Always
+  allow" is hidden.
+- **No folder open refuses every launch** explicitly: `DebugService::refuseAllLaunches()` (`launchesRefused()`), which
+  `setLaunchRoots` clears. It replaces the old `L"\\?\nowhere"` root, whose `\n` was a newline. An empty root list still
+  means "no limit" (`cppdebug_mcp` without `--root`). `debug_launch` then says "no folder is open, so nothing may be
+  launched", and `debug_source` reads only files on the stack.
+At the full policy none of these ask.
+Tests:
+- `codetools_guitests` `CodetoolsMcpGui.AttachingTheDebuggerAsksEveryTimeAndNamesTheTarget`: Deny, Allow (a real
+  attach to a ping.exe the test starts, then detach), asked again, and an unknown pid.
+- `CodetoolsMcpGui.ADumpOutsideTheOpenFolderAsksFirst`.
+- `CodetoolsMcpGui.DiscardingEditsThatDidNotComeFromMcpAsksFirst`: MCP-only edits, then typed input, then an MCP edit
+  on top.
+- `cppdebug_tests` `DebugService.DrivesASessionItDoesNotOwn` (refuse-all).
+
 ## 3. Tool policy levels for the IDE's tools
 
 `cppdebug` already has read-only / standard / full levels (`McpPolicy`). The IDE's own tools have none. Add the same
@@ -140,6 +167,12 @@ reports `allowed` per command. Tests: `cppdebug_tests` `McpPolicy.*` (5), `codet
 client; `PipeServer::kMaxLineBytes` (16 MB) answers `-32700` and drops the client; `userPipeName` returns empty when
 the user name can't be read, and `start()`, the IDE and the bridge all refuse an empty name. Tests:
 `McpPipe.FinishedClientThreadsAreJoined`, `McpPipe.AnOverlongLineGetsAParseErrorAndIsDropped`.
+Review follow-up (2026-12-15): the overlong-line path no longer calls `FlushFileBuffers`, which waits for the client to
+read; a client that never read held its thread, and so `stop()`, forever. Now the error write is bounded, then the
+server reads and drops input until the client closes, `stop()`, or `kOverlongGraceMs` (1 s), and disconnects. A
+client that reads gets the error in that time. `AnOverlongLineGetsAParseErrorAndIsDropped` adds a client that sends an
+overlong line and then never reads or closes: it is dropped within the grace time, and `stop()` during the grace
+returns at once.
 
 ## 5. Visibility (already planned, worth doing with the fixes)
 

@@ -43,9 +43,13 @@ public:
     // Any thread.
     void setPolicy(PolicyLevel policy) { policy_ = policy; }
     PolicyLevel policy() const { return policy_.load(); }
-    // debug_launch only starts executables under one of these folders; empty = no restriction. Any thread.
+    // debug_launch only starts executables under one of these folders (debug_source reads files outside them only from
+    // the stack); empty = no restriction. Clears refuseAllLaunches. Any thread.
     void setLaunchRoots(std::vector<std::filesystem::path> roots);
     std::vector<std::filesystem::path> launchRoots() const;
+    // No folder to launch from: debug_launch refuses everything (unlike an empty root list). Any thread.
+    void refuseAllLaunches();
+    bool launchesRefused() const;
 
     // Commands the current policy allows.
     std::vector<CommandInfo> commands() const;
@@ -69,6 +73,7 @@ private:
     std::atomic<PolicyLevel> policy_;
     mutable std::mutex rootsMutex_;
     std::vector<std::filesystem::path> launchRoots_;
+    bool refuseAllLaunches_ = false;
 };
 
 using mcp::jget;

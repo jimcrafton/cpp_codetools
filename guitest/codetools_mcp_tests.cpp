@@ -153,8 +153,9 @@ std::string openFolder(McpClient& client) {
 }
 
 // A call on a worker thread (it waits for the user), answered with `button` on the bar; `question` gets the bar's text.
+// `alwaysShown` gets whether the bar offered "Always allow".
 mcp::JsonReply callAnswering(guitest::App& app, const std::function<mcp::JsonReply()>& call, const std::string& button,
-                             std::string* question = nullptr) {
+                             std::string* question = nullptr, bool* alwaysShown = nullptr) {
     std::future<mcp::JsonReply> reply = std::async(std::launch::async, call);
     if (!waitFor(std::chrono::seconds(10), [&app]() { return barShown(app); })) {
         ADD_FAILURE() << "the request bar did not show";
@@ -162,10 +163,42 @@ mcp::JsonReply callAnswering(guitest::App& app, const std::function<mcp::JsonRep
         if (question != nullptr) {
             *question = app.property("mcpRequestText", "text");
         }
+        if (alwaysShown != nullptr) {
+            *alwaysShown = app.property("mcpAlwaysAllowButton", "visible") == "true";
+        }
         app.click(button);
     }
     return reply.get();
 }
+
+std::string lower(std::string text) {
+    for (char& c : text) {
+        c = static_cast<char>(::tolower(static_cast<unsigned char>(c)));
+    }
+    return text;
+}
+
+// A process to attach to, killed at the end.
+class Target {
+public:
+    Target() {
+        STARTUPINFOW si{sizeof(si)};
+        std::wstring command = L"ping.exe -n 120 127.0.0.1";
+        if (::CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &info_)) {
+            ::CloseHandle(info_.hThread);
+        }
+    }
+    ~Target() {
+        if (info_.hProcess != nullptr) {
+            ::TerminateProcess(info_.hProcess, 0);
+            ::CloseHandle(info_.hProcess);
+        }
+    }
+    unsigned long pid() const { return info_.dwProcessId; }
+
+private:
+    PROCESS_INFORMATION info_{};
+};
 
 mcp::JsonReply openAnswering(guitest::App& app, McpClient& client, const fs::path& folder, const std::string& button) {
     return callAnswering(
@@ -312,4 +345,114 @@ TEST(CodetoolsMcpGui, ChangingAFileOutsideTheOpenFolderAsksTheUserFirst) {
     const std::string output = client.call("read_output")["text"].get_c_str();
     EXPECT_NE(output.find("mcp: connected #"), std::string::npos);
     EXPECT_NE(output.find("via " + self), std::string::npos) << "the connection line names the parent too";
+}
+
+TEST(CodetoolsMcpGui, AttachingTheDebuggerAsksEveryTimeAndNamesTheTarget) {
+    McpFolders folders;
+    Target target;
+    ASSERT_NE(target.pid(), 0u);
+    const std::string pipe = pipeName();
+    guitest::App app = launchServing(folders, pipe);
+    McpClient client(pipe);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&client, &folders]() { return openFolder(client) == canonical(folders.first().string()); }));
+    const auto attach = [&client, &target]() {
+        return client.call("debug_attach", R"({"pid":)" + std::to_string(target.pid()) + "}");
+    };
+
+    std::string question;
+    bool always = true;
+    mcp::JsonReply denied = callAnswering(app, attach, "mcpDenyButton", &question, &always);
+    EXPECT_NE(lower(question).find("ping.exe (pid " + std::to_string(target.pid()) + ")"), std::string::npos) << question;
+    EXPECT_FALSE(always) << "nothing to remember: attach is asked every time";
+    EXPECT_FALSE(denied["ok"].get_bool(true));
+    EXPECT_NE(std::string(denied["error"].get_c_str()).find("declined"), std::string::npos) << denied["error"].get_c_str();
+    EXPECT_STREQ(client.call("ide_status")["debugger"].get_c_str(), "idle");
+
+    mcp::JsonReply allowed = callAnswering(app, attach, "mcpAllowButton");
+    EXPECT_TRUE(allowed["ok"].get_bool(false)) << allowed["error"].get_c_str();
+    EXPECT_STRNE(client.call("ide_status")["debugger"].get_c_str(), "idle");
+    client.call("debug_stop", R"({"detach":true})");
+
+    // Asked again: the earlier Allow is not remembered.
+    mcp::JsonReply again = callAnswering(app, attach, "mcpDenyButton");
+    EXPECT_FALSE(again["ok"].get_bool(true));
+
+    // No such process: refused without asking.
+    mcp::JsonReply missing = client.call("debug_attach", R"({"pid":4294967291})");
+    EXPECT_FALSE(missing["ok"].get_bool(true));
+    EXPECT_NE(std::string(missing["error"].get_c_str()).find("no process"), std::string::npos) << missing["error"].get_c_str();
+    EXPECT_FALSE(barShown(app));
+}
+
+TEST(CodetoolsMcpGui, ADumpOutsideTheOpenFolderAsksFirst) {
+    McpFolders folders;
+    const fs::path inside = folders.first() / "crash.dmp";
+    const fs::path outside = folders.second() / "crash.dmp";
+    std::ofstream(inside, std::ios::binary) << "not a dump";
+    std::ofstream(outside, std::ios::binary) << "not a dump";
+    const std::string pipe = pipeName();
+    guitest::App app = launchServing(folders, pipe);
+    McpClient client(pipe);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&client, &folders]() { return openFolder(client) == canonical(folders.first().string()); }));
+    const auto open = [&client](const fs::path& dump) {
+        return client.call("debug_open_dump", R"({"timeoutMs":5000,"path":)" + quoted(dump.string()) + "}");
+    };
+    const auto declined = [](const mcp::JsonReply& r) { return std::string(r["error"].get_c_str()).find("declined") != std::string::npos; };
+
+    // Under the open folder: straight to the debugger (which refuses the fake dump).
+    mcp::JsonReply inFolder = open(inside);
+    EXPECT_FALSE(barShown(app));
+    EXPECT_FALSE(declined(inFolder)) << inFolder["error"].get_c_str();
+
+    std::string question;
+    bool always = false;
+    mcp::JsonReply denied = callAnswering(app, [&open, outside]() { return open(outside); }, "mcpDenyButton", &question, &always);
+    EXPECT_NE(question.find("crash dump"), std::string::npos) << question;
+    EXPECT_TRUE(always);
+    EXPECT_TRUE(declined(denied)) << denied["error"].get_c_str();
+
+    mcp::JsonReply allowed = callAnswering(app, [&open, outside]() { return open(outside); }, "mcpAllowButton");
+    EXPECT_FALSE(declined(allowed)) << "allowed: the debugger had it (and refused the fake dump)";
+    client.call("debug_stop");
+}
+
+TEST(CodetoolsMcpGui, DiscardingEditsThatDidNotComeFromMcpAsksFirst) {
+    McpFolders folders;
+    const fs::path file = folders.first() / "a.cpp";
+    std::ofstream(file, std::ios::binary) << "int main() { return 0; }\n";
+    const std::string pipe = pipeName();
+    guitest::App app = launchServing(folders, pipe);
+    McpClient client(pipe);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&client, &folders]() { return openFolder(client) == canonical(folders.first().string()); }));
+    const std::string path = R"({"path":)" + quoted(file.string());
+    const auto close = [&client, &path]() { return client.call("close_document", path + R"(,"discard":true})"); };
+    const auto mcpEdit = [&client, &path](const std::string& from, const std::string& to) {
+        return client.call("edit_document", path + R"(,"oldText":)" + quoted(from) + R"(,"newText":)" + quoted(to) + "}");
+    };
+
+    // Only MCP's own edits: discarded without asking.
+    ASSERT_TRUE(mcpEdit("return 0", "return 1")["ok"].get_bool(false));
+    ASSERT_TRUE(mcpEdit("return 1", "return 2")["ok"].get_bool(false));
+    mcp::JsonReply quiet = close();
+    EXPECT_TRUE(quiet["ok"].get_bool(false)) << quiet["error"].get_c_str();
+    EXPECT_FALSE(barShown(app));
+
+    // The user types: asked.
+    ASSERT_TRUE(client.call("open_document", path + "}")["ok"].get_bool(false));
+    app.click("cppEditorText");
+    app.type(L"// mine\n");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&client, &path]() { return client.call("open_document", path + "}")["dirty"].get_bool(false); }));
+    std::string question;
+    bool always = true;
+    mcp::JsonReply denied = callAnswering(app, close, "mcpDenyButton", &question, &always);
+    EXPECT_NE(question.find("did not come from MCP"), std::string::npos) << question;
+    EXPECT_FALSE(always);
+    EXPECT_NE(std::string(denied["error"].get_c_str()).find("declined"), std::string::npos) << denied["error"].get_c_str();
+    EXPECT_TRUE(client.call("open_document", path + "}")["dirty"].get_bool(false)) << "still open with the edits";
+
+    // An MCP edit on top of the user's doesn't make them MCP's: still asked.
+    ASSERT_TRUE(mcpEdit("return 0", "return 3")["ok"].get_bool(false));
+    mcp::JsonReply allowed = callAnswering(app, close, "mcpAllowButton");
+    EXPECT_TRUE(allowed["ok"].get_bool(false)) << allowed["error"].get_c_str();
+    EXPECT_EQ(readFile(file), "int main() { return 0; }\n") << "discarded, not saved";
 }

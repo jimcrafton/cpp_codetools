@@ -160,11 +160,17 @@ void snapshotMembers(B& b, const Snapshot& snap) {
 
 // ---- command table ----
 
+bool underAny(const std::filesystem::path& file, const std::vector<std::filesystem::path>& roots);
+
 struct Ctx {
     DebugSession& s;
     B& b; // the open root object of the reply
     const json5::value& args;
     const std::vector<std::filesystem::path>& launchRoots;
+    bool refuseAllLaunches;
+
+    // `file` may be launched or read: under a root, or anywhere when there are none (and launches aren't refused).
+    bool allowed(const std::filesystem::path& file) const { return !refuseAllLaunches && (launchRoots.empty() || underAny(file, launchRoots)); }
 
     bool has(const char* k) const { return !jget(args, k).is_null(); }
     std::string str(const char* k, const std::string& def = {}) const {
@@ -369,7 +375,10 @@ std::vector<Entry> buildTable() {
             o.args = c.str("args");
             o.cwd = pathFromUtf8(c.str("cwd"));
             o.symbolPath = c.str("symbolPath");
-            if (!c.launchRoots.empty() && !underAny(o.exe, c.launchRoots)) {
+            if (c.refuseAllLaunches) {
+                return fail(c, "no folder is open, so nothing may be launched");
+            }
+            if (!c.allowed(o.exe)) {
                 return fail(c, "exe is outside the allowed launch folders");
             }
             Result r = c.s.launch(o);
@@ -605,7 +614,7 @@ std::vector<Entry> buildTable() {
             if (file.empty()) {
                 return fail(c, "no file given and no current location");
             }
-            if (!c.launchRoots.empty() && !underAny(file, c.launchRoots)) {
+            if (!c.allowed(file)) {
                 bool inStack = false;
                 for (const auto& f : snap.stack) {
                     inStack = inStack || f.where.file == file;
@@ -809,6 +818,18 @@ DebugService::DebugService(DebugSession& session, PolicyLevel policy) : session_
 void DebugService::setLaunchRoots(std::vector<std::filesystem::path> roots) {
     std::lock_guard<std::mutex> lock(rootsMutex_);
     launchRoots_ = std::move(roots);
+    refuseAllLaunches_ = false;
+}
+
+void DebugService::refuseAllLaunches() {
+    std::lock_guard<std::mutex> lock(rootsMutex_);
+    launchRoots_.clear();
+    refuseAllLaunches_ = true;
+}
+
+bool DebugService::launchesRefused() const {
+    std::lock_guard<std::mutex> lock(rootsMutex_);
+    return refuseAllLaunches_;
 }
 
 std::vector<std::filesystem::path> DebugService::launchRoots() const {
@@ -871,8 +892,14 @@ JsonReply DebugService::call(const std::string& name, const json5::value& args) 
         JsonReply reply;
         json5::builder b(reply.doc());
         b.push_object();
-        const std::vector<std::filesystem::path> roots = launchRoots();
-        Ctx ctx{session_, b, args, roots};
+        std::vector<std::filesystem::path> roots;
+        bool refuseAll = false;
+        {
+            std::lock_guard<std::mutex> lock(rootsMutex_);
+            roots = launchRoots_;
+            refuseAll = refuseAllLaunches_;
+        }
+        Ctx ctx{session_, b, args, roots, refuseAll};
         if (entry->versioned && ctx.has("ifVersion")) {
             Snapshot cur = session_.snapshot();
             if (static_cast<uint64_t>(ctx.integer("ifVersion", 0)) != cur.version) {

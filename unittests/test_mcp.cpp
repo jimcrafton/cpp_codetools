@@ -11,6 +11,7 @@
 #include <sddl.h>
 #include <tlhelp32.h>
 
+#include <chrono>
 #include <filesystem>
 #include <sstream>
 #include <mutex>
@@ -266,6 +267,31 @@ TEST(McpPipe, AnOverlongLineGetsAParseErrorAndIsDropped) {
     EXPECT_EQ(handled, 0);
     waitForNoClients(pipe);
     EXPECT_EQ(pipe.clientCount(), 0);
+
+    // A client that sends an overlong line and then never reads (nor closes) can't hold the server: it is dropped after
+    // the grace time, and stop() returns at once even while it is being dropped.
+    for (const bool stopEarly : {false, true}) {
+        HANDLE raw = ::CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        ASSERT_NE(raw, INVALID_HANDLE_VALUE) << ::GetLastError();
+        for (std::size_t sent = 0; sent <= mcp::PipeServer::kMaxLineBytes; sent += chunk.size()) {
+            DWORD wrote = 0;
+            if (!::WriteFile(raw, chunk.data(), static_cast<DWORD>(chunk.size()), &wrote, nullptr)) {
+                break;
+            }
+        }
+        const auto start = std::chrono::steady_clock::now();
+        if (stopEarly) {
+            pipe.stop();
+        } else {
+            for (int i = 0; i < 500 && pipe.clientCount() > 0; ++i) {
+                ::Sleep(10);
+            }
+        }
+        const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+        EXPECT_EQ(pipe.clientCount(), 0) << (stopEarly ? "after stop()" : "after the grace time");
+        EXPECT_LT(took, stopEarly ? 500 : static_cast<long long>(mcp::PipeServer::kOverlongGraceMs) + 1500) << (stopEarly ? "stop()" : "dropping");
+        ::CloseHandle(raw);
+    }
 }
 
 TEST(McpPipe, TheServerKnowsTheClientProcessAndItsParent) {

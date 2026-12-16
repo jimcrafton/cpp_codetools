@@ -30,15 +30,17 @@ namespace codetools
 {
     namespace
     {
-        // Two paths name the same file (case, separators, "." and ".." ignored).
+        // One key per file (case, separators, "." and ".." ignored).
+        std::string pathKey(const std::wstring& p)
+        {
+            std::error_code ec;
+            const std::filesystem::path full = std::filesystem::weakly_canonical(std::filesystem::path(p), ec);
+            return newui::toLowerCase(newui::normalizePath(newui::wideToUtf8(ec ? p : full.wstring())));
+        }
+
         bool samePath(const std::wstring& a, const std::wstring& b)
         {
-            const auto canonical = [](const std::wstring& p) {
-                std::error_code ec;
-                const std::filesystem::path full = std::filesystem::weakly_canonical(std::filesystem::path(p), ec);
-                return newui::toLowerCase(newui::normalizePath(newui::wideToUtf8(ec ? p : full.wstring())));
-            };
-            return canonical(a) == canonical(b);
+            return pathKey(a) == pathKey(b);
         }
 
         // Where each line starts in `text` (line 1 at index 0).
@@ -135,6 +137,7 @@ namespace codetools
         newui::RootView& root = context.frame->rootView();
         requestBar_ = root.findView("mcpRequestBar");
         requestText_ = root.findView<newui::Label>("mcpRequestText");
+        alwaysAllowButton_ = root.findView("mcpAlwaysAllowButton");
         const std::pair<const char*, Answer> buttons[] = {
             {"mcpAllowButton", Answer::Allow}, {"mcpAlwaysAllowButton", Answer::AlwaysAllow}, {"mcpDenyButton", Answer::Deny}};
         for (const auto& [name, answer] : buttons)
@@ -229,8 +232,14 @@ namespace codetools
             return;
         }
         const std::string folder = explorer_.folder();
-        // No folder: nothing may be launched (an empty list would mean anywhere).
-        debugTools_->setLaunchRoots({folder.empty() ? std::filesystem::path(L"\\?\nowhere") : std::filesystem::u8path(folder)});
+        if (folder.empty())
+        {
+            debugTools_->refuseAllLaunches();   // an empty root list would mean anywhere
+        }
+        else
+        {
+            debugTools_->setLaunchRoots({std::filesystem::u8path(folder)});
+        }
     }
 
     void McpController::applyPolicy()
@@ -275,6 +284,12 @@ namespace codetools
         return std::any_of(approvedFiles_.begin(), approvedFiles_.end(), same) || std::any_of(allowedFiles_.begin(), allowedFiles_.end(), same);
     }
 
+    bool McpController::editedOnlyByMcp(const std::string& path, const std::wstring& text) const
+    {
+        const auto found = mcpEdits_.find(pathKey(newui::utf8ToWide(path)));
+        return found != mcpEdits_.end() && found->second.onlyMcp && found->second.textHash == std::hash<std::wstring>()(text);
+    }
+
     std::string McpController::fileToChange(const std::string& name, const json5::value& args)
     {
         std::string path;
@@ -297,12 +312,91 @@ namespace codetools
         return !path.empty() && std::filesystem::path(newui::utf8ToWide(path)).is_absolute() ? path : std::string();
     }
 
-    // Pipe thread: the check, the question and the tool run on the UI thread; this waits for the result.
+    McpController::Verdict McpController::check(PermissionRequest& request, const json5::value& args, std::string& error)
+    {
+        const std::string& name = request.tool;
+        if (name == "open_folder")
+        {
+            request.kind = Ask::Folder;
+            request.path = argString(args, "path");
+            std::error_code ec;
+            if (request.path.empty() || !std::filesystem::path(newui::utf8ToWide(request.path)).is_absolute() ||
+                !std::filesystem::is_directory(std::filesystem::u8path(request.path), ec))
+            {
+                error = "not a folder: " + request.path;
+                return Verdict::Refuse;
+            }
+            return folderApproved(request.path) ? Verdict::Run : Verdict::AskUser;
+        }
+        if (name == "debug_attach")
+        {
+            request.kind = Ask::Attach;
+            const long long pid = argInt(args, "pid", 0);
+            if (pid <= 0 || pid > 0xFFFFFFFFll)
+            {
+                return Verdict::Run;   // the debugger reports the bad pid
+            }
+            std::wstring image;
+            if (!mcp::processImage(static_cast<unsigned long>(pid), image))
+            {
+                error = "no process has pid " + std::to_string(pid);
+                return Verdict::Refuse;
+            }
+            request.path = (image.empty() ? std::string("an unknown program") : newui::wideToUtf8(image)) + " (pid " + std::to_string(pid) + ")";
+            return Verdict::AskUser;   // every time: attaching can read and change any of the user's processes
+        }
+        if (name == "debug_open_dump")
+        {
+            request.kind = Ask::Dump;
+            request.path = argString(args, "path");
+            if (request.path.empty() || !std::filesystem::path(newui::utf8ToWide(request.path)).is_absolute())
+            {
+                return Verdict::Run;   // the debugger reports it
+            }
+            const std::vector<std::filesystem::path> roots = debugTools_ != nullptr ? debugTools_->launchRoots() : std::vector<std::filesystem::path>();
+            const bool underRoot = std::any_of(roots.begin(), roots.end(), [&request](const std::filesystem::path& root) {
+                return McpPolicy::resolvesUnder(request.path, root.u8string());
+            });
+            const std::wstring wide = newui::utf8ToWide(request.path);
+            const auto same = [&wide](const std::string& approved) { return samePath(newui::utf8ToWide(approved), wide); };
+            const bool approved = std::any_of(approvedFiles_.begin(), approvedFiles_.end(), same) ||
+                                  std::any_of(allowedFiles_.begin(), allowedFiles_.end(), same);
+            return underRoot || approved ? Verdict::Run : Verdict::AskUser;
+        }
+        if (name == "close_document")
+        {
+            request.kind = Ask::Discard;
+            request.path = argString(args, "path");
+            const std::size_t index = tabIndexOf(request.path);
+            if (!argBool(args, "discard", false) || index == static_cast<std::size_t>(-1))
+            {
+                return Verdict::Run;   // nothing to discard, or the tool reports it
+            }
+            NativeEditor* editor = context_->documents->tabs().editorAt(index);
+            std::wstring text;
+            if (editor == nullptr || !editor->isDirty() || !editor->documentText(text) || editedOnlyByMcp(request.path, text))
+            {
+                return Verdict::Run;
+            }
+            return Verdict::AskUser;
+        }
+        request.kind = Ask::File;
+        request.path = fileToChange(name, args);
+        return request.path.empty() || fileApproved(request.path) ? Verdict::Run : Verdict::AskUser;
+    }
+
+    // Pipe thread: the check and the question are on the UI thread, and the tool too unless it is a debug_* tool (those
+    // block until the debugger stops, so they run here once allowed). This waits for the answer.
     mcp::JsonReply McpController::callGuarded(const std::string& name, const json5::value& args)
     {
+        const bool debugTool = name.rfind("debug_", 0) == 0;
+        if (debugTool && debugTools_ == nullptr)
+        {
+            return mcp::errorResult("the debugger is not available");
+        }
         if (!McpPolicy::asksUser(policy_.load()))
         {
-            return runOnUi(name, args);
+            return debugTool ? callDebug(name, args) : runOnUi(name, args);
         }
         auto reply = std::make_shared<std::promise<std::string>>();
         std::future<std::string> result = reply->get_future();
@@ -317,16 +411,22 @@ namespace codetools
         {
             return mcp::errorResult("the IDE did not answer in time");
         }
+        std::string text;
         try
         {
-            mcp::JsonReply answer;
-            json5::from_string(result.get(), answer.doc());
-            return answer;
+            text = result.get();
         }
         catch (const std::future_error&)
         {
             return mcp::errorResult("codetools is closing");
         }
+        if (text.empty())
+        {
+            return callDebug(name, args);
+        }
+        mcp::JsonReply answer;
+        json5::from_string(text, answer.doc());
+        return answer;
     }
 
     void McpController::guard(const std::string& name, const std::string& argsText, const std::string& who,
@@ -336,23 +436,15 @@ namespace codetools
         {
             json5::document args;
             json5::from_string(argsText, args);
-            PermissionRequest request{name == "open_folder", "", name, argsText, currentCaller_, reply};
-            if (request.folder)
+            PermissionRequest request{Ask::File, "", name, argsText, currentCaller_, reply};
+            std::string error;
+            const Verdict verdict = check(request, args, error);
+            if (verdict == Verdict::Refuse)
             {
-                request.path = argString(args, "path");
-                std::error_code ec;
-                if (request.path.empty() || !std::filesystem::path(newui::utf8ToWide(request.path)).is_absolute() ||
-                    !std::filesystem::is_directory(std::filesystem::u8path(request.path), ec))
-                {
-                    request.reply->set_value(mcp::toJsonText(mcp::errorResult("not a folder: " + request.path)));
-                    return;
-                }
+                request.reply->set_value(mcp::toJsonText(mcp::errorResult(error)));
+                return;
             }
-            else
-            {
-                request.path = fileToChange(name, args);
-            }
-            if (request.folder ? folderApproved(request.path) : request.path.empty() || fileApproved(request.path))
+            if (verdict == Verdict::Run)
             {
                 request.reply->set_value(runPermitted(request, "already approved"));
                 return;
@@ -364,10 +456,33 @@ namespace codetools
                 return;
             }
             const std::string client = "An MCP client, " + who + ",";
-            const std::string question = request.folder ? client + " wants to open the folder " + request.path + "."
-                                                        : client + " wants to change " + request.path +
-                                                              ", outside the open folder (" + name + "). Allow lasts until codetools closes.";
+            std::string question;
+            switch (request.kind)
+            {
+            case Ask::Folder:
+                question = client + " wants to open the folder " + request.path + ".";
+                break;
+            case Ask::File:
+                question = client + " wants to change " + request.path + ", outside the open folder (" + name +
+                           "). Allow lasts until codetools closes.";
+                break;
+            case Ask::Attach:
+                question = client + " wants to attach the debugger to " + request.path +
+                           ", which lets it read and change that program's memory. Asked every time.";
+                break;
+            case Ask::Dump:
+                question = client + " wants to open the crash dump " + request.path + ", outside the open folder. Allow lasts until codetools closes.";
+                break;
+            case Ask::Discard:
+                question = client + " wants to close " + request.path + " and throw away unsaved edits that did not come from MCP.";
+                break;
+            }
             requestText_->setText(question + " Deny in " + std::to_string(kConfirmSeconds) + " s if no answer.");
+            if (alwaysAllowButton_ != nullptr)
+            {
+                // Nothing to remember for these: attach is asked every time, and a discard is about this one state.
+                alwaysAllowButton_->setVisible(request.kind != Ask::Attach && request.kind != Ask::Discard);
+            }
             pending_ = std::make_unique<PermissionRequest>(std::move(request));
             requestBar_->setVisible(true);
             context_->frame->rootView().updateLayout();
@@ -395,11 +510,15 @@ namespace codetools
 
     std::string McpController::runPermitted(const PermissionRequest& request, const char* approval)
     {
-        if (request.folder)
+        if (request.kind == Ask::Folder)
         {
             explorer_.openFolder(request.path);
             showStatus("opened folder " + request.path);
             return mcp::toJsonText(mcp::ResultBuilder().str("folder", request.path).str("approval", approval).finish());
+        }
+        if (request.kind == Ask::Attach || request.kind == Ask::Dump)
+        {
+            return {};
         }
         json5::document args;
         json5::from_string(request.argsText, args);
@@ -419,27 +538,51 @@ namespace codetools
             requestBar_->setVisible(false);
             context_->frame->rootView().updateLayout();
         }
-        const std::string what = request->folder ? "opening " + request->path : request->tool + " on " + request->path;
+        std::string what;
+        std::string notDone;
+        switch (request->kind)
+        {
+        case Ask::Folder:
+            what = "opening " + request->path;
+            notDone = request->path + " was not opened";
+            break;
+        case Ask::File:
+            what = request->tool + " on " + request->path;
+            notDone = request->path + " was not changed";
+            break;
+        case Ask::Attach:
+            what = "attaching the debugger to " + request->path;
+            notDone = "the debugger was not attached";
+            break;
+        case Ask::Dump:
+            what = "opening the dump " + request->path;
+            notDone = request->path + " was not opened";
+            break;
+        case Ask::Discard:
+            what = "discarding the unsaved edits in " + request->path;
+            notDone = request->path + " was not closed";
+            break;
+        }
         if (answer == Answer::Allow || answer == Answer::AlwaysAllow)
         {
-            if (request->folder)
+            const bool always = answer == Answer::AlwaysAllow && request->kind != Ask::Attach && request->kind != Ask::Discard;
+            if (request->kind == Ask::Folder)
             {
-                if (answer == Answer::AlwaysAllow && !folderApproved(request->path))
+                if (always && !folderApproved(request->path))
                 {
                     approvedFolders_.push_back(request->path);
                 }
             }
-            else
+            else if (request->kind == Ask::File || request->kind == Ask::Dump)
             {
-                (answer == Answer::AlwaysAllow ? approvedFiles_ : allowedFiles_).push_back(request->path);
+                (always ? approvedFiles_ : allowedFiles_).push_back(request->path);
             }
-            OutputController::append(std::string("mcp: the user ") + (answer == Answer::AlwaysAllow ? "always allowed " : "allowed ") + what);
-            request->reply->set_value(runPermitted(*request, answer == Answer::AlwaysAllow ? "always allowed by the user" : "allowed by the user"));
+            OutputController::append(std::string("mcp: the user ") + (always ? "always allowed " : "allowed ") + what);
+            request->reply->set_value(runPermitted(*request, always ? "always allowed by the user" : "allowed by the user"));
             return;
         }
         const std::string why = answer == Answer::Deny       ? "the user declined " + what
-                                : answer == Answer::TimedOut ? "the user did not answer within " + std::to_string(kConfirmSeconds) + " s, so " +
-                                                                   (request->folder ? request->path + " was not opened" : request->path + " was not changed")
+                                : answer == Answer::TimedOut ? "the user did not answer within " + std::to_string(kConfirmSeconds) + " s, so " + notDone
                                                              : std::string("codetools is closing");
         OutputController::append("mcp: " + why);
         request->reply->set_value(mcp::toJsonText(mcp::errorResult(why)));
@@ -592,7 +735,7 @@ namespace codetools
             return mcp::errorResult(McpPolicy::refusal(name, level));
         }
         OutputController::append(who + name + (subject.empty() ? "" : " " + subject));
-        if (McpPolicy::changesFiles(name))
+        if (McpPolicy::asksFirst(name))
         {
             return callGuarded(name, args);
         }
@@ -907,6 +1050,7 @@ namespace codetools
         }
         const bool crlf = text.find(L"\r\n") != std::wstring::npos;
         const std::wstring newText = matchLineEnds(newui::utf8ToWide(argString(args, "newText")), crlf);
+        const bool onlyMcpBefore = !editor->isDirty() || editedOnlyByMcp(path, text);
 
         // What to replace, last first so earlier offsets stay right.
         std::vector<std::pair<std::size_t, std::size_t>> ranges;
@@ -955,6 +1099,7 @@ namespace codetools
         // Show the (first) change: select its tab, move there and tint the new text.
         std::wstring after;
         editor->documentText(after);
+        mcpEdits_[pathKey(newui::utf8ToWide(path))] = McpEdit{std::hash<std::wstring>()(after), onlyMcpBefore};
         const std::vector<std::size_t> starts = lineStarts(after);
         const std::size_t firstLine = lineOf(starts, ranges.front().first);
         const std::size_t lastLine = lineOf(starts, ranges.front().first + (newText.empty() ? 0 : newText.size() - 1));
@@ -993,6 +1138,7 @@ namespace codetools
         {
             return mcp::errorResult("could not save " + saved);
         }
+        mcpEdits_.erase(pathKey(tabs.activePath()));
         return mcp::ResultBuilder().str("path", saved).finish();
     }
 
@@ -1011,6 +1157,7 @@ namespace codetools
             return mcp::errorResult(path + " has unsaved edits: save_document first, or pass discard:true");
         }
         tabs.close(index);
+        mcpEdits_.erase(pathKey(newui::utf8ToWide(path)));
         showStatus("closed " + fileName(newui::utf8ToWide(path)));
         return mcp::ResultBuilder().str("path", path).finish();
     }

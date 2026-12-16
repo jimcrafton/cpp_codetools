@@ -237,6 +237,18 @@ TEST(DebugService, DrivesASessionItDoesNotOwn) {
         r = svc.callText("debug_launch", std::string(R"({"exe":")") + DEBUG_FIXTURE_EXE + R"("})");
         EXPECT_FALSE(r["ok"].get_bool());
         EXPECT_NE(std::string(r["error"].get_c_str()).find("outside"), std::string::npos) << toJsonText(r);
+
+        // No folder: every launch is refused, the fixture's own folder too; roots lift it again.
+        svc.refuseAllLaunches();
+        EXPECT_TRUE(svc.launchesRefused());
+        EXPECT_TRUE(svc.launchRoots().empty());
+        r = svc.callText("debug_launch", std::string(R"({"exe":")") + DEBUG_FIXTURE_EXE + R"("})");
+        EXPECT_FALSE(r["ok"].get_bool());
+        EXPECT_NE(std::string(r["error"].get_c_str()).find("no folder is open"), std::string::npos) << toJsonText(r);
+        r = svc.callText("debug_source", std::string(R"({"file":")") + DEBUG_FIXTURE_EXE + R"("})");
+        EXPECT_FALSE(r["ok"].get_bool()) << "nor are files outside the stack read";
+        svc.setLaunchRoots({std::filesystem::path(DEBUG_FIXTURE_EXE).parent_path()});
+        EXPECT_FALSE(svc.launchesRefused());
     }
     // The service is gone; the session and its breakpoint stay.
     EXPECT_EQ(session.snapshot().breakpoints.size(), 1u);
