@@ -1,0 +1,177 @@
+// The Claude panel (docs/ide-claude-panel-plan.md §3). ClaudePanel finds these names; the limit scheme (§5a) swaps the
+// role names of claudeHeader, claudeConversationArea and claudeInputArea to the Error roles.
+{
+  meta: { author: "", date: "2026-12-15", copyright: "", version: "0.1.0" },
+  type: "SubView",
+  visible: true,
+  name: "claudePanel",
+  layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
+  childViews: [
+    {
+      type: "SubView",
+      visible: true,
+      name: "claudeHeader",
+      layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6, padding: 4 },
+      style: { type: "ViewStyle", backgroundRole: "TitleBackground" },
+      desiredSize: { type: "Size", width: 0, height: 32 },
+      desiredSizeOverride: true,
+      childViews: [
+        {
+          type: "Label",
+          name: "claudeAccount",
+          text: "Not started",
+          style: { type: "LabelStyle", text: "Not started", textRole: "MutedText" },
+          layoutParams: { type: "FlexLayoutParams", weight: 1 },
+          desiredSize: { type: "Size", width: 0, height: 20 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "claudeUsageButton",
+          text: "Usage",
+          desiredSize: { type: "Size", width: 64, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "claudeNewButton",
+          text: "New conversation",
+          desiredSize: { type: "Size", width: 120, height: 24 },
+          desiredSizeOverride: true
+        }
+      ]
+    },
+    {
+      type: "SubView",
+      visible: false,
+      name: "claudeBanner",
+      layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch", spacing: 4, padding: 10 },
+      style: { type: "ViewStyle", backgroundRole: "ErrorBackground", borderRole: "ErrorText", borderWidth: 2 },
+      desiredSize: { type: "Size", width: 0, height: 168 },
+      desiredSizeOverride: true,
+      childViews: [
+        {
+          type: "Label",
+          name: "claudeBannerTitle",
+          text: "",
+          style: { type: "LabelStyle", text: "", wordWrap: true, textRole: "ErrorText", font: { type: "Font", name: "Segoe UI", size: 15, bold: true } },
+          desiredSize: { type: "Size", width: 0, height: 44 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Label",
+          name: "claudeBannerDetail",
+          text: "",
+          style: { type: "LabelStyle", text: "", wordWrap: true, textRole: "ErrorText" },
+          layoutParams: { type: "FlexLayoutParams", weight: 1 }
+        },
+        {
+          type: "Button",
+          visible: false,
+          name: "claudeTryAgainButton",
+          text: "Try again",
+          desiredSize: { type: "Size", width: 90, height: 24 },
+          desiredSizeOverride: true
+        }
+      ]
+    },
+    {
+      type: "Label",
+      visible: false,
+      name: "claudeWarningLine",
+      text: "",
+      style: { type: "LabelStyle", text: "", wordWrap: true, textRole: "WarningText", backgroundRole: "WarningBackground" },
+      desiredSize: { type: "Size", width: 0, height: 22 },
+      desiredSizeOverride: true
+    },
+    {
+      type: "Label",
+      visible: false,
+      name: "claudeOverageLine",
+      text: "",
+      style: { type: "LabelStyle", text: "", wordWrap: true, textRole: "ErrorText", backgroundRole: "ErrorBackground" },
+      desiredSize: { type: "Size", width: 0, height: 40 },
+      desiredSizeOverride: true
+    },
+    {
+      type: "SubView",
+      visible: true,
+      name: "claudeConversationArea",
+      layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch", padding: 2 },
+      style: { type: "ViewStyle", backgroundRole: "ControlBackground" },
+      layoutParams: { type: "FlexLayoutParams", weight: 1 },
+      childViews: [
+        {
+          type: "ScrollView",
+          visible: true,
+          name: "claudeConversationScroll",
+          layoutParams: { type: "FlexLayoutParams", weight: 1 },
+          childViews: [
+            {
+              type: "TextControl",
+              visible: true,
+              name: "claudeConversation"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      type: "SubView",
+      visible: true,
+      name: "claudeInputArea",
+      layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch", spacing: 4, padding: 4 },
+      style: { type: "ViewStyle", backgroundRole: "TitleBackground" },
+      desiredSize: { type: "Size", width: 0, height: 128 },
+      desiredSizeOverride: true,
+      childViews: [
+        {
+          type: "ScrollView",
+          visible: true,
+          name: "claudeInputScroll",
+          layoutParams: { type: "FlexLayoutParams", weight: 1 },
+          childViews: [
+            {
+              type: "TextControl",
+              visible: true,
+              name: "claudeInput"
+            }
+          ]
+        },
+        {
+          type: "SubView",
+          visible: true,
+          name: "claudeInputButtons",
+          layout: { type: "FlexLayout", orientation: "Horizontal", mainAxisAlignment: "End", crossAxisAlignment: "Center", spacing: 6 },
+          desiredSize: { type: "Size", width: 0, height: 28 },
+          desiredSizeOverride: true,
+          childViews: [
+            {
+              type: "Label",
+              name: "claudeInputHint",
+              text: "Enter sends, Shift+Enter adds a line",
+              style: { type: "LabelStyle", text: "Enter sends, Shift+Enter adds a line", textRole: "MutedText" },
+              layoutParams: { type: "FlexLayoutParams", weight: 1 },
+              desiredSize: { type: "Size", width: 0, height: 20 },
+              desiredSizeOverride: true
+            },
+            {
+              type: "Button",
+              name: "claudeStopButton",
+              text: "Stop",
+              desiredSize: { type: "Size", width: 64, height: 24 },
+              desiredSizeOverride: true
+            },
+            {
+              type: "Button",
+              name: "claudeSendButton",
+              text: "Send",
+              desiredSize: { type: "Size", width: 64, height: 24 },
+              desiredSizeOverride: true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
