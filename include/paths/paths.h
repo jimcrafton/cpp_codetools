@@ -45,6 +45,12 @@ private:
     PathKind kind_;
 };
 
+// `path` is `folder` or inside it. Lexical: ".." is resolved, case and separators ignored, links are not followed. False
+// unless both are absolute.
+bool isUnder(const std::wstring& path, const std::wstring& folder);
+// isUnder on where both really lead (their target()). False unless both are on disk (LocalDrive, RemoteDrive, Unc).
+bool isUnder(const CheckedPath& path, const CheckedPath& folder);
+
 // A path known to be on a local drive; only from() makes one. It holds where the path led when it was checked
 // (CheckedPath::target()), not the text given, so a link changed after the check can't redirect it.
 class LocalPath {

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <ctime>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -46,9 +47,14 @@ struct AccountFetch {
 // Claude Code's credentials file: CLAUDE_CONFIG_DIR, else %USERPROFILE%\.claude, then .credentials.json.
 std::filesystem::path credentialsPath();
 
+// One GET of the usage endpoint with these request headers: fills status and body, or returns false with a Win32 error
+// when nothing came back. The default is WinHTTP to api.anthropic.com; tests pass their own.
+using UsageTransport = std::function<bool(const std::wstring& headers, int& status, std::string& body, unsigned long& error)>;
+
 // Blocking (seconds at most): reads the login token from credentialsPath() and makes the request. Never refreshes or
-// writes the token; an expired one is reported (Claude Code refreshes it the next time it runs).
-AccountFetch fetchAccountUsage();
+// writes the token; an expired one is reported (Claude Code refreshes it the next time it runs). No error text ever
+// holds the token or the reply body.
+AccountFetch fetchAccountUsage(const UsageTransport& transport = {});
 
 // Tests: the reply read from a file instead (its first line "HTTP <code>" may precede the JSON).
 AccountFetch accountUsageFromFile(const std::filesystem::path& file);

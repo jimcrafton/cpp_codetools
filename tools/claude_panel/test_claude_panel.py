@@ -250,6 +250,11 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(tool, o.disallowed_tools)
         self.assertFalse(cp.credential_variables(o.env or {}))
         self.assertIsNotNone(o.can_use_tool)
+        # Built-ins: only the path-gated three, and none of them pre-approved (that would skip can_use_tool).
+        self.assertEqual(o.tools, ["Read", "Grep", "Glob"])
+        for tool in ("Read", "Grep", "Glob"):
+            self.assertNotIn(tool, o.allowed_tools)
+        self.assertTrue(all(t.startswith(cp.MCP_PREFIX) for t in o.allowed_tools))
 
     async def test_an_api_key_account_is_reported(self):
         h = Harness([[init(key_source="ANTHROPIC_API_KEY"), result()]])
@@ -581,6 +586,146 @@ class ApprovalTests(unittest.IsolatedAsyncioTestCase):
         await h.sidecar.stop("user", None)
         self.assertIsInstance(await task, sdk.PermissionResultDeny)
 
+
+class PathGateTests(unittest.IsolatedAsyncioTestCase):
+    """Read/Grep/Glob (plan §5b): the IDE classifies every path; nothing is pre-approved."""
+
+    async def call(self, h, name, tool_input):
+        before = len(h.of("checkPath"))
+        task = asyncio.create_task(h.sidecar.can_use_tool(name, tool_input, None))
+        for _ in range(200):
+            await asyncio.sleep(0.005)
+            if len(h.of("checkPath")) > before or task.done():
+                break
+        return task
+
+    async def answer(self, h, entries):
+        request = h.of("checkPath")[-1]
+        await h.line({"type": "pathCheck", "requestId": request["requestId"], "paths": entries})
+
+    def entry(self, path, kind="local drive", under=True):
+        return {"path": path, "kind": kind, "local": kind == "local drive", "underFolder": under}
+
+    async def test_a_read_under_the_open_folder_is_allowed_without_a_question(self):
+        h = Harness()
+        await h.start()
+        task = await self.call(h, "Read", {"file_path": "C:\\proj\\src\\a.cpp"})
+        self.assertEqual(h.of("checkPath")[-1]["paths"], ["C:\\proj\\src\\a.cpp"])
+        await self.answer(h, [self.entry("C:\\proj\\src\\a.cpp")])
+        self.assertIsInstance(await task, sdk.PermissionResultAllow)
+        self.assertFalse(h.of("approve"))
+
+    async def test_a_local_path_outside_the_folder_asks_and_allow_session_covers_only_that_path(self):
+        h = Harness()
+        await h.start()
+        secret = "C:\\Users\\me\\.ssh\\id_rsa"
+        task = await self.call(h, "Read", {"file_path": secret})
+        await self.answer(h, [self.entry(secret, under=False)])
+        for _ in range(100):
+            await asyncio.sleep(0.005)
+            if h.of("approve"):
+                break
+        card = h.of("approve")[-1]
+        self.assertTrue(card["outsideFolder"])
+        self.assertIn("outside the open folder", card["summary"])
+        self.assertIn(secret, card["summary"])
+        await h.line({"type": "approval", "requestId": card["requestId"], "decision": "allowSession"})
+        self.assertIsInstance(await task, sdk.PermissionResultAllow)
+
+        task = await self.call(h, "Read", {"file_path": secret})   # the same path: not asked again
+        await self.answer(h, [self.entry(secret, under=False)])
+        self.assertIsInstance(await task, sdk.PermissionResultAllow)
+        self.assertEqual(len(h.of("approve")), 1)
+
+        task = await self.call(h, "Read", {"file_path": "C:\\Users\\me\\.claude\\.credentials.json"})
+        await self.answer(h, [self.entry("C:\\Users\\me\\.claude\\.credentials.json", under=False)])
+        for _ in range(100):
+            await asyncio.sleep(0.005)
+            if len(h.of("approve")) == 2:
+                break
+        self.assertEqual(len(h.of("approve")), 2)   # another path asks again
+        await h.line({"type": "approval", "requestId": h.of("approve")[-1]["requestId"], "decision": "deny"})
+        self.assertIsInstance(await task, sdk.PermissionResultDeny)
+
+    async def test_a_share_network_drive_device_url_or_relative_path_is_denied_without_asking(self):
+        cases = [("\\\\127.0.0.1\\c$\\x.txt", "network share", "Windows sign-in"),
+                 ("Z:\\x.txt", "network drive", "Windows sign-in"),
+                 ("\\\\.\\PhysicalDrive0", "device", "only read files on this computer"),
+                 ("https://example.com/x", "URL", "only read files on this computer"),
+                 ("x.txt", "relative", "not a full path")]
+        for path, kind, reason in cases:
+            h = Harness()
+            await h.start()
+            task = await self.call(h, "Read", {"file_path": path})
+            await self.answer(h, [self.entry(path, kind=kind, under=False)])
+            decision = await task
+            self.assertIsInstance(decision, sdk.PermissionResultDeny, kind)
+            self.assertIn(reason, decision.message, kind)
+            self.assertFalse(h.of("approve"), kind)
+            self.assertEqual(len(h.of("pathDenied")), 1, kind)
+
+    async def test_one_bad_path_denies_the_whole_call(self):
+        h = Harness()
+        await h.start()
+        task = await self.call(h, "Glob", {"pattern": "//server/share/**", "path": "C:\\proj"})
+        wanted = h.of("checkPath")[-1]["paths"]
+        await self.answer(h, [self.entry(wanted[0]), self.entry(wanted[1], kind="network share", under=False)])
+        self.assertIsInstance(await task, sdk.PermissionResultDeny)
+        self.assertFalse(h.of("approve"))
+
+    async def test_no_answer_or_a_short_answer_denies(self):
+        h = Harness()
+        h.sidecar.path_check_timeout = 0.05
+        await h.start()
+        self.assertIsInstance(await h.sidecar.can_use_tool("Read", {"file_path": "C:\\proj\\a"}, None),
+                              sdk.PermissionResultDeny)
+        h.sidecar.path_check_timeout = 5
+        task = await self.call(h, "Glob", {"pattern": "src/*.cpp"})
+        await self.answer(h, [self.entry("C:\\proj")])   # two paths asked, one answered
+        self.assertIsInstance(await task, sdk.PermissionResultDeny)
+
+    async def test_stopping_the_turn_denies_a_pending_path_check(self):
+        h = Harness()
+        await h.start()
+        task = await self.call(h, "Read", {"file_path": "C:\\proj\\a"})
+        await h.sidecar.stop("user", None)
+        self.assertIsInstance(await task, sdk.PermissionResultDeny)
+
+    async def test_a_path_check_for_an_unknown_request_is_a_protocol_error(self):
+        h = Harness()
+        await h.line({"type": "pathCheck", "requestId": "nope", "paths": []})
+        self.assertEqual(h.sidecar.protocol_errors, 1)
+
+    async def test_unknown_built_ins_and_other_servers_are_denied_without_asking(self):
+        h = Harness()
+        await h.start()
+        for name in ("WebFetch", "WebSearch", "Task", "TodoWrite", "Bash", "SomeNewTool", "mcp__other__read"):
+            decision = await h.sidecar.can_use_tool(name, {"url": "http://x"}, None)
+            self.assertIsInstance(decision, sdk.PermissionResultDeny, name)
+        self.assertFalse(h.of("approve"))
+        self.assertFalse(h.of("checkPath"))
+
+
+class ToolPathTests(unittest.TestCase):
+    def test_read_grep_and_glob_paths_are_made_absolute_against_the_folder(self):
+        self.assertEqual(cp.tool_paths("Read", {"file_path": "C:\\a\\b.cpp"}, "C:\\proj"), ["C:\\a\\b.cpp"])
+        self.assertEqual(cp.tool_paths("Read", {"file_path": "src\\b.cpp"}, "C:\\proj"), ["C:\\proj\\src\\b.cpp"])
+        self.assertEqual(cp.tool_paths("Read", {"file_path": "\\\\srv\\s\\f"}, "C:\\proj"), ["\\\\srv\\s\\f"])
+        self.assertEqual(cp.tool_paths("Grep", {"pattern": "x"}, "C:\\proj"), ["C:\\proj"])
+        self.assertEqual(cp.tool_paths("Grep", {"pattern": "x", "path": "D:\\other"}, "C:\\proj"), ["D:\\other"])
+        self.assertEqual(cp.tool_paths("Read", {}, "C:\\proj"), ["C:\\proj"])
+        self.assertEqual(cp.tool_paths("Read", {"file_path": "a"}, None), ["a"])   # stays relative: denied
+
+    def test_a_glob_patterns_fixed_part_is_checked_too(self):
+        self.assertEqual(cp.tool_paths("Glob", {"pattern": "**/*.cpp"}, "C:\\proj"), ["C:\\proj"])
+        self.assertEqual(cp.tool_paths("Glob", {"pattern": "src/*.cpp"}, "C:\\proj"), ["C:\\proj", "C:\\proj\\src"])
+        self.assertEqual(cp.tool_paths("Glob", {"pattern": "../../secret/*"}, "C:\\proj"),
+                         ["C:\\proj", "C:\\proj\\../../secret"])
+        self.assertEqual(cp.tool_paths("Glob", {"pattern": "C:/Users/*/.ssh/*"}, "C:\\proj"), ["C:\\proj", "C:/Users"])
+        self.assertEqual(cp.tool_paths("Glob", {"pattern": "//server/share/**"}, "C:\\proj"),
+                         ["C:\\proj", "//server/share"])
+        self.assertEqual(cp.tool_paths("Glob", {"pattern": "\\\\server\\share\\*"}, "C:\\proj"),
+                         ["C:\\proj", "//server/share"])
 
 if __name__ == "__main__":
     unittest.main()

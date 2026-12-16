@@ -259,6 +259,37 @@ CheckedPath CheckedPath::check(std::wstring text) {
     return CheckedPath(std::move(text), std::move(target), kind);
 }
 
+bool isUnder(const std::wstring& path, const std::wstring& folder) {
+    const auto key = [](const std::wstring& p) {
+        std::wstring text = std::filesystem::path(p).lexically_normal().generic_wstring();
+        std::transform(text.begin(), text.end(), text.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+        while (text.size() > 1 && text.back() == L'/' && text[text.size() - 2] != L':') {   // keep "c:/"
+            text.pop_back();
+        }
+        return text;
+    };
+    if (path.empty() || folder.empty()) {
+        return false;
+    }
+    const std::wstring inner = key(path);
+    const std::wstring outer = key(folder);
+    if (!std::filesystem::path(inner).is_absolute() || !std::filesystem::path(outer).is_absolute()) {
+        return false;
+    }
+    return inner == outer || (inner.size() > outer.size() && inner.compare(0, outer.size(), outer) == 0 &&
+                              (outer.back() == L'/' || inner[outer.size()] == L'/'));
+}
+
+bool isUnder(const CheckedPath& path, const CheckedPath& folder) {
+    const auto onDisk = [](PathKind kind) {
+        return kind == PathKind::LocalDrive || kind == PathKind::RemoteDrive || kind == PathKind::Unc;
+    };
+    if (!onDisk(path.kind()) || !onDisk(folder.kind())) {
+        return false;
+    }
+    return isUnder(path.target(), folder.target());
+}
+
 LocalPath::LocalPath(std::wstring text) : text_(std::move(text)) {}
 
 std::optional<LocalPath> LocalPath::from(const CheckedPath& path) {

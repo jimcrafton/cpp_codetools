@@ -500,7 +500,7 @@ add_library(claudepanel STATIC
     src/claudepanel/account_usage.cpp
     include/claudepanel/account_usage.h)
 target_include_directories(claudepanel PUBLIC include)
-target_link_libraries(claudepanel PUBLIC cppbuild mcp PRIVATE winhttp)
+target_link_libraries(claudepanel PUBLIC cppbuild mcp PRIVATE paths winhttp)
 if(MSVC)
     target_compile_options(claudepanel PRIVATE /utf-8)
 endif()

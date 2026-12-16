@@ -1,5 +1,7 @@
 #include "claudepanel/sidecar_host.h"
 
+#include <paths/paths.h>
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -9,17 +11,6 @@ namespace claudepanel {
 
 namespace {
 
-// Kept equal to claude_panel.py's CREDENTIAL_VARIABLES / CREDENTIAL_PREFIXES / API_KEY_MARKER.
-constexpr std::array<std::string_view, 5> kCredentialVariables = {
-    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL",
-    "GOOGLE_APPLICATION_CREDENTIALS"};
-constexpr std::array<std::string_view, 6> kCredentialPrefixes = {
-    "CLAUDE_CODE_USE_", "AWS_", "ANTHROPIC_VERTEX_", "ANTHROPIC_AWS_", "ANTHROPIC_BEDROCK_", "ANTHROPIC_FOUNDRY_"};
-constexpr std::string_view kApiKeyMarker = "CODETOOLS_PANEL_API_KEY_CHOSEN";
-// Python's own overrides: the sidecar runs isolated (-I) anyway.
-constexpr std::array<std::string_view, 5> kPythonVariables = {"PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP",
-                                                              "PYTHONUSERBASE", "PYTHONEXECUTABLE"};
-
 std::string upper(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
     return s;
@@ -27,12 +18,12 @@ std::string upper(std::string s) {
 
 bool isCredentialName(const std::string& name) {
     const std::string u = upper(name);
-    for (std::string_view v : kCredentialVariables) {
+    for (std::string_view v : SidecarHost::kCredentialVariables) {
         if (u == v) {
             return true;
         }
     }
-    for (std::string_view p : kCredentialPrefixes) {
+    for (std::string_view p : SidecarHost::kCredentialPrefixes) {
         if (u.compare(0, p.size(), p) == 0) {
             return true;
         }
@@ -53,21 +44,17 @@ std::vector<std::string> credentialVariables(const build::Environment& env) {
 }
 
 build::Environment sidecarEnvironment(const build::Environment& base, const std::string& apiKey) {
-    build::Environment env = base;
-    std::vector<std::string> remove;
-    for (const auto& [name, value] : env) {
-        const std::string u = upper(name);
-        bool python = std::find(kPythonVariables.begin(), kPythonVariables.end(), u) != kPythonVariables.end();
-        if (isCredentialName(name) || u == kApiKeyMarker || python) {
-            remove.push_back(name);
+    // Built from scratch: an allowlist, not the current environment minus a list.
+    build::Environment env;
+    for (std::string_view name : SidecarHost::kInheritedVariables) {
+        const auto found = base.find(std::string(name));   // case ignored, as Windows does
+        if (found != base.end() && !found->second.empty()) {
+            env[std::string(name)] = found->second;
         }
-    }
-    for (const std::string& name : remove) {
-        env.erase(name);
     }
     if (!apiKey.empty()) {
         env["ANTHROPIC_API_KEY"] = apiKey;
-        env[std::string(kApiKeyMarker)] = "1";
+        env[std::string(SidecarHost::kApiKeyMarker)] = "1";
     }
     env["PYTHONUTF8"] = "1";
     env["PYTHONDONTWRITEBYTECODE"] = "1";
@@ -360,6 +347,44 @@ void SidecarHost::onLine(const std::string& line) {
     }
     changed_.notify_all();
     emit({kind, line, message});
+    if (kind == "checkPath") {
+        answerCheckPath(*message);
+    }
+}
+
+void SidecarHost::setOpenFolder(const std::string& folder) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    openFolder_ = folder;
+}
+
+void SidecarHost::answerCheckPath(const mcp::JsonReply& request) {
+    std::string folderText;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        folderText = openFolder_;
+    }
+    const json5::value id = mcp::jget(request.doc(), "requestId");
+    const json5::value list = mcp::jget(request.doc(), "paths");
+    std::string answer = "{\"type\":\"pathCheck\",\"requestId\":" + jsonQuote(id.is_string() ? id.get_c_str() : "") + ",\"paths\":[";
+    if (list.is_array()) {
+        // The folder is checked like the paths: where it really leads, links read and never followed.
+        const paths::CheckedPath folder = paths::CheckedPath::check(std::filesystem::u8path(folderText).wstring());
+        std::size_t count = 0;
+        for (const json5::value& item : json5::array_view(list)) {
+            if (count++ == kMaxCheckedPaths) {
+                break;
+            }
+            const std::string text = item.is_string() ? item.get_c_str() : "";
+            const paths::CheckedPath path = paths::CheckedPath::check(std::filesystem::u8path(text).wstring());
+            answer += std::string(count > 1 ? "," : "") + "{\"path\":" + jsonQuote(text) + ",\"kind\":" +
+                      jsonQuote(paths::kindName(path.kind())) + ",\"local\":" + (path.isLocal() ? "true" : "false") +
+                      ",\"underFolder\":" + (path.isLocal() && !folderText.empty() && paths::isUnder(path, folder) ? "true" : "false") + "}";
+        }
+    }
+    answer += "],\"folder\":" + jsonQuote(folderText) + "}";
+    if (write(answer) == Refusal::None) {
+        emit({"host.sent", answer, nullptr});
+    }
 }
 
 void SidecarHost::onErrorLine(const std::string& line) {

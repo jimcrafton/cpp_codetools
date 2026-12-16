@@ -87,16 +87,8 @@ namespace codetools
             return false;
         }
         // CheckedPath reads link targets without following them, so a link to a share is never opened here.
-        const paths::CheckedPath file = paths::CheckedPath::check(std::filesystem::u8path(path).wstring());
-        const paths::CheckedPath root = paths::CheckedPath::check(std::filesystem::u8path(folder).wstring());
-        const auto onDisk = [](paths::PathKind kind) {
-            return kind == paths::PathKind::LocalDrive || kind == paths::PathKind::RemoteDrive || kind == paths::PathKind::Unc;
-        };
-        if (!onDisk(file.kind()) || !onDisk(root.kind()))
-        {
-            return false;
-        }
-        return isUnder(std::filesystem::path(file.target()).u8string(), std::filesystem::path(root.target()).u8string());
+        return paths::isUnder(paths::CheckedPath::check(std::filesystem::u8path(path).wstring()),
+                              paths::CheckedPath::check(std::filesystem::u8path(folder).wstring()));
     }
 
     bool McpPolicy::dumpNeedsNoQuestion(const std::string& dump, const std::vector<std::string>& launchRoots)
@@ -110,26 +102,6 @@ namespace codetools
 
     bool McpPolicy::isUnder(const std::string& path, const std::string& folder)
     {
-        const auto key = [](const std::string& p) {
-            std::wstring text = std::filesystem::u8path(p).lexically_normal().generic_wstring();
-            std::transform(text.begin(), text.end(), text.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
-            while (text.size() > 1 && text.back() == L'/' && text[text.size() - 2] != L':')   // keep "c:/"
-            {
-                text.pop_back();
-            }
-            return text;
-        };
-        if (path.empty() || folder.empty())
-        {
-            return false;
-        }
-        const std::wstring inner = key(path);
-        const std::wstring outer = key(folder);
-        if (!std::filesystem::path(inner).is_absolute() || !std::filesystem::path(outer).is_absolute())
-        {
-            return false;
-        }
-        return inner == outer || (inner.size() > outer.size() && inner.compare(0, outer.size(), outer) == 0 &&
-                                  (outer.back() == L'/' || inner[outer.size()] == L'/'));
+        return paths::isUnder(std::filesystem::u8path(path).wstring(), std::filesystem::u8path(folder).wstring());
     }
 }

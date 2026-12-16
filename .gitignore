@@ -23,3 +23,7 @@ extension/**/obj/
 extension/**/x64/
 extension/**/*.user
 extension/.vs/
+
+# Python bytecode (tools/claude_panel)
+__pycache__/
+*.pyc

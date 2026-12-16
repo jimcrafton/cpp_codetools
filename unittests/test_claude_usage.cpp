@@ -291,3 +291,79 @@ TEST(ClaudeUsage, MalformedFieldsAreIgnored) {
     EXPECT_FALSE(usage.conversation().hasCost);
     EXPECT_TRUE(has(usage.report(kNow), "5-hour: use not reported")) << usage.report(kNow);
 }
+
+// ---- the login token stays private ----
+
+namespace {
+
+// CLAUDE_CONFIG_DIR at a folder of its own, with a credentials file holding kToken.
+class FakeLogin {
+public:
+    static constexpr const char* kToken = "sk-ant-oat01-FAKE-TOKEN-for-codetools-tests-1234567890";
+
+    explicit FakeLogin(bool expired) {
+        dir_ = std::filesystem::temp_directory_path() / ("claude_login_" + std::to_string(::GetTickCount64()));
+        std::filesystem::create_directories(dir_);
+        const long long expires = (static_cast<long long>(std::time(nullptr)) + (expired ? -3600 : 3600)) * 1000;
+        std::ofstream(dir_ / ".credentials.json", std::ios::binary)
+            << "{\"claudeAiOauth\":{\"accessToken\":\"" << kToken << "\",\"refreshToken\":\"" << kToken
+            << "-refresh\",\"expiresAt\":" << expires << "}}";
+        ::SetEnvironmentVariableW(L"CLAUDE_CONFIG_DIR", dir_.wstring().c_str());
+    }
+    ~FakeLogin() {
+        ::SetEnvironmentVariableW(L"CLAUDE_CONFIG_DIR", nullptr);
+        std::error_code ignored;
+        std::filesystem::remove_all(dir_, ignored);
+    }
+
+private:
+    std::filesystem::path dir_;
+};
+
+bool leaks(const std::string& text) {
+    return text.find("FAKE-TOKEN") != std::string::npos;
+}
+
+} // namespace
+
+TEST(ClaudeAccountUsage, TheTokenIsSentOnlyInItsHeaderAndNoErrorTextHoldsIt) {
+    FakeLogin login(false);
+    struct Answer {
+        int status;
+        bool answered;
+    };
+    for (const Answer answer : {Answer{401, true}, Answer{403, true}, Answer{429, true}, Answer{500, true}, Answer{200, true},
+                                Answer{0, false}}) {
+        std::wstring sentHeaders;
+        // A hostile or broken server that echoes the request back in its body.
+        const claudepanel::AccountFetch result = claudepanel::fetchAccountUsage(
+            [&](const std::wstring& headers, int& status, std::string& body, unsigned long& error) {
+                sentHeaders = headers;
+                status = answer.status;
+                body = "<html>echo: " + std::string(headers.begin(), headers.end()) + "</html>";
+                error = 12029;
+                return answer.answered;
+            });
+        EXPECT_NE(sentHeaders.find(L"Authorization: Bearer sk-ant-oat01-FAKE-TOKEN"), std::wstring::npos);
+        EXPECT_FALSE(result.ok) << answer.status;
+        EXPECT_FALSE(result.error.empty()) << answer.status;
+        EXPECT_FALSE(leaks(result.error)) << answer.status << ": " << result.error;
+
+        claudepanel::UsageTracker usage;
+        usage.setAccountError(result.error, kNow);
+        EXPECT_FALSE(leaks(usage.report(kNow))) << usage.report(kNow);
+    }
+}
+
+TEST(ClaudeAccountUsage, AnExpiredTokenIsNeverSentOrShown) {
+    FakeLogin login(true);
+    bool called = false;
+    const claudepanel::AccountFetch result = claudepanel::fetchAccountUsage(
+        [&](const std::wstring&, int&, std::string&, unsigned long&) {
+            called = true;
+            return false;
+        });
+    EXPECT_FALSE(called) << "an expired token must not be sent";
+    EXPECT_NE(result.error.find("expired"), std::string::npos) << result.error;
+    EXPECT_FALSE(leaks(result.error)) << result.error;
+}

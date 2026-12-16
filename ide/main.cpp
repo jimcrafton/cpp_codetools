@@ -12,13 +12,36 @@
 #include <newui/frame.h>
 #include <newui/rootview.h>
 #include <newui/utils.h>
+#include <paths/paths.h>
 
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <mutex>
 #include <string>
 
 // Defined in the reflectgen-generated .cpp (newui target).
 extern void registerReflectionData();
+
+namespace
+{
+    // Tests (--record-path-touches): every path paths::CheckedPath asks the filesystem about, one UTF-8 line each, so a
+    // GUI test can show a share was never touched.
+    struct PathTouchLog
+    {
+        static std::filesystem::path& file()
+        {
+            static std::filesystem::path path;
+            return path;
+        }
+        static void record(const std::wstring& path)
+        {
+            static std::mutex mutex;
+            std::lock_guard<std::mutex> lock(mutex);
+            std::ofstream(file(), std::ios::app | std::ios::binary) << std::filesystem::path(path).u8string() << "\n";
+        }
+    };
+}
 
 int main(int argc, char** argv)
 {
@@ -27,7 +50,7 @@ int main(int argc, char** argv)
     CodeToolsVsix::NativeEditManager::setModuleHandle(::GetModuleHandleW(nullptr));
 
     // Arguments: [folder] [--debug-exe <exe>] [--automation <pipe>] [--no-mcp] [--session <file>] [--settings <file>] [--mcp-pipe <name>]
-    //            [--claude-sidecar <exe> --claude-scenario <name>] [--claude-account-reply <file>]
+    //            [--claude-sidecar <exe> --claude-scenario <name>] [--claude-account-reply <file>] [--record-path-touches <file>]
     codetools::IdeOptions options;
     std::string automationPipe;
     std::filesystem::path sessionPath = codetools::Session::defaultPath();
@@ -57,6 +80,11 @@ int main(int argc, char** argv)
         else if (arg == "--claude-account-reply" && i + 1 < argc)
         {
             options.claudeAccountReply = std::filesystem::u8path(argv[++i]);   // tests: the account's answer, from a file
+        }
+        else if (arg == "--record-path-touches" && i + 1 < argc)
+        {
+            PathTouchLog::file() = std::filesystem::u8path(argv[++i]);
+            paths::setTouchObserver(&PathTouchLog::record);
         }
         else if (arg == "--claude-scenario" && i + 1 < argc)
         {

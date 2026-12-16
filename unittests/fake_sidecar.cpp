@@ -14,6 +14,9 @@
 //   offer           prompt -> paidOfferRefused, turnFinished (paidOffer)
 //   slowTurn        prompt -> delta, then waits for interrupt -> turnFinished (user)
 //   ignoreShutdown  ready; ignores shutdown and the end of its input
+//   readShare       prompt -> checkPath for a \\127.0.0.1 share file, <cwd>\inside.cpp and C:\Windows\win.ini (as Read
+//                   would); the host's pathCheck is echoed as {"type":"pathCheckSeen","answer":...}, then, as the real
+//                   sidecar does for a path that is not local, pathDenied and the end of the turn
 #include <windows.h>
 
 #include <chrono>
@@ -79,6 +82,22 @@ void normalTurn() {
     turnEnd("completed");
 }
 
+// The JSON-escaped value of "key":"..." in line, as written (escapes kept), or empty.
+std::string rawString(const std::string& line, const std::string& key) {
+    const std::string marker = "\"" + key + "\":\"";
+    const size_t at = line.find(marker);
+    if (at == std::string::npos) {
+        return {};
+    }
+    size_t end = at + marker.size();
+    while (end < line.size() && line[end] != '"') {
+        end += line[end] == '\\' ? 2 : 1;
+    }
+    return line.substr(at + marker.size(), end - at - marker.size());
+}
+
+const char* const kSharePath = R"(\\\\127.0.0.1\\c$\\codetools-guitest-share\\secret.txt)";   // JSON-escaped
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -106,6 +125,7 @@ int main(int argc, char** argv) {
     }
 
     std::string line;
+    std::string cwd;   // JSON-escaped, from start
     while (std::getline(std::cin, line)) {
         const std::string type = typeOf(line);
         if (type == "shutdown") {
@@ -115,7 +135,16 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (type == "start") {
+            cwd = rawString(line, "cwd");
             send(R"({"type":"started","conversationId":"c1"})");
+        } else if (type == "pathCheck" && scenario == "readShare") {
+            send("{\"type\":\"pathCheckSeen\",\"answer\":" + line + "}");
+            if (line.find("\"local\":false") != std::string::npos) {
+                send(std::string("{\"type\":\"pathDenied\",\"conversationId\":\"c1\",\"tool\":\"Read\",\"text\":\"") + kSharePath +
+                     " is on a network share. Claude may only read files on this computer: opening it would send your "
+                     "Windows sign-in to that machine.\"}");
+            }
+            turnEnd("completed");
         } else if (type == "contextRequest") {
             send(R"({"type":"context","conversationId":"c1","usage":{"totalTokens":1234,"maxTokens":200000}})");
         } else if (type == "interrupt" && scenario == "slowTurn") {
@@ -138,6 +167,10 @@ int main(int argc, char** argv) {
             } else if (scenario == "offer") {
                 send(R"({"type":"paidOfferRefused","conversationId":"c1","raw":{"subtype":"notification"}})");
                 turnEnd("paidOffer");
+            } else if (scenario == "readShare") {
+                send(R"({"type":"tool","conversationId":"c1","toolUseId":"t1","name":"Read"})");
+                send(std::string("{\"type\":\"checkPath\",\"conversationId\":\"c1\",\"requestId\":\"r1\",\"paths\":[\"") +
+                     kSharePath + "\",\"" + cwd + "\\\\inside.cpp\",\"C:\\\\Windows\\\\win.ini\"]}");
             } else if (scenario == "slowTurn") {
                 send(R"({"type":"delta","conversationId":"c1","text":"thinking..."})");
             } else {

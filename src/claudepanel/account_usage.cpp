@@ -194,12 +194,62 @@ std::filesystem::path credentialsPath() {
     return {};
 }
 
-AccountFetch fetchAccountUsage() {
+namespace {
+
+bool winHttpGet(const std::wstring& headers, int& status, std::string& body, unsigned long& error) {
+    status = 0;
+    HINTERNET session = ::WinHttpOpen(L"codetools-ide", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
+                                      WINHTTP_NO_PROXY_BYPASS, 0);
+    if (session == nullptr) {
+        error = ::GetLastError();
+        return false;
+    }
+    ::WinHttpSetTimeouts(session, 5000, 5000, 10000, 10000);
+    HINTERNET connect = ::WinHttpConnect(session, L"api.anthropic.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
+    HINTERNET request = connect == nullptr ? nullptr
+                                           : ::WinHttpOpenRequest(connect, L"GET", L"/api/oauth/usage", nullptr,
+                                                                  WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                                                  WINHTTP_FLAG_SECURE);
+    if (request != nullptr &&
+        ::WinHttpSendRequest(request, headers.c_str(), static_cast<DWORD>(-1L), WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+        ::WinHttpReceiveResponse(request, nullptr)) {
+        DWORD code = 0;
+        DWORD size = sizeof(code);
+        ::WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
+                              &code, &size, WINHTTP_NO_HEADER_INDEX);
+        status = static_cast<int>(code);
+        for (;;) {
+            DWORD available = 0;
+            if (!::WinHttpQueryDataAvailable(request, &available) || available == 0 || body.size() > (4u << 20)) {
+                break;
+            }
+            std::string chunk(available, '\0');
+            DWORD read = 0;
+            if (!::WinHttpReadData(request, chunk.data(), available, &read) || read == 0) {
+                break;
+            }
+            body.append(chunk.data(), read);
+        }
+    }
+    error = ::GetLastError();
+    if (request != nullptr) {
+        ::WinHttpCloseHandle(request);
+    }
+    if (connect != nullptr) {
+        ::WinHttpCloseHandle(connect);
+    }
+    ::WinHttpCloseHandle(session);
+    return status != 0;
+}
+
+} // namespace
+
+AccountFetch fetchAccountUsage(const UsageTransport& transport) {
     AccountFetch result;
     const std::filesystem::path path = credentialsPath();
     std::error_code ec;
     if (path.empty() || !std::filesystem::exists(path, ec)) {
-        result.error = "no Claude Code login found (" + path.string() + "). With an API key there is no plan usage to show.";
+        result.error = "no Claude Code login found (" + path.u8string() + "). With an API key there is no plan usage to show.";
         return result;
     }
     json5::document creds;
@@ -219,62 +269,19 @@ AccountFetch fetchAccountUsage() {
                        "or run claude).";
         return result;
     }
-
-    HINTERNET session = ::WinHttpOpen(L"codetools-ide", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
-                                      WINHTTP_NO_PROXY_BYPASS, 0);
-    if (session == nullptr) {
-        result.error = "could not open an HTTPS session.";
-        result.retryLater = true;
-        return result;
-    }
-    ::WinHttpSetTimeouts(session, 5000, 5000, 10000, 10000);
-    HINTERNET connect = ::WinHttpConnect(session, L"api.anthropic.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
-    HINTERNET request = connect == nullptr ? nullptr
-                                           : ::WinHttpOpenRequest(connect, L"GET", L"/api/oauth/usage", nullptr,
-                                                                  WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
-                                                                  WINHTTP_FLAG_SECURE);
+    const std::wstring headers = L"Authorization: Bearer " + widen(token) +
+                                 L"\r\nanthropic-beta: oauth-2025-04-20\r\nAccept: application/json\r\n";
     int status = 0;
     std::string body;
-    if (request != nullptr) {
-        const std::wstring headers = L"Authorization: Bearer " + widen(token) +
-                                     L"\r\nanthropic-beta: oauth-2025-04-20\r\nAccept: application/json\r\n";
-        if (::WinHttpSendRequest(request, headers.c_str(), static_cast<DWORD>(-1L), WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-            ::WinHttpReceiveResponse(request, nullptr)) {
-            DWORD code = 0;
-            DWORD size = sizeof(code);
-            ::WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
-                                  &code, &size, WINHTTP_NO_HEADER_INDEX);
-            status = static_cast<int>(code);
-            for (;;) {
-                DWORD available = 0;
-                if (!::WinHttpQueryDataAvailable(request, &available) || available == 0 || body.size() > (4u << 20)) {
-                    break;
-                }
-                std::string chunk(available, '\0');
-                DWORD read = 0;
-                if (!::WinHttpReadData(request, chunk.data(), available, &read) || read == 0) {
-                    break;
-                }
-                body.append(chunk.data(), read);
-            }
-        }
-    }
-    const DWORD lastError = ::GetLastError();
-    if (request != nullptr) {
-        ::WinHttpCloseHandle(request);
-    }
-    if (connect != nullptr) {
-        ::WinHttpCloseHandle(connect);
-    }
-    ::WinHttpCloseHandle(session);
-    if (status == 0) {
-        result.error = "could not reach api.anthropic.com (error " + std::to_string(lastError) + ").";
+    unsigned long error = 0;
+    const bool answered = transport ? transport(headers, status, body, error) : winHttpGet(headers, status, body, error);
+    if (!answered || status == 0) {
+        result.error = "could not reach api.anthropic.com (error " + std::to_string(error) + ").";
         result.retryLater = true;
         return result;
     }
     return fromReply(status, body);
 }
-
 AccountFetch accountUsageFromFile(const std::filesystem::path& file) {
     std::string text = readFile(file);
     int status = 200;

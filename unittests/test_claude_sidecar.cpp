@@ -1,6 +1,7 @@
 // claudepanel::SidecarHost against the scripted fake sidecar (fake_sidecar.cpp): the line protocol, the billing
 // state kept on the IDE's side (plan §5a), and every host error condition in the plan's table.
 #include <claudepanel/sidecar_host.h>
+#include <paths/paths.h>
 
 #include <gtest/gtest.h>
 
@@ -8,6 +9,7 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <filesystem>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -116,23 +118,34 @@ struct ScopedVariable {
 
 // ---- environment (plan §5a rule 1) ----
 
-TEST(SidecarEnvironment, EveryCredentialVariableIsRemoved) {
+TEST(SidecarEnvironment, ItIsBuiltFromScratchOutOfAnAllowlist) {
     build::Environment base;
-    base["PATH"] = "C:\\x";
+    base["Path"] = "C:\\x";   // case ignored, as Windows does
+    base["SystemRoot"] = "C:\\Windows";
+    base["USERPROFILE"] = "C:\\Users\\me";
+    base["CLAUDE_CONFIG_DIR"] = "C:\\cfg";
+    base["HTTPS_PROXY"] = "http://proxy:8080";
+    base["TEMP"] = "";   // empty: left out
     for (const char* name : {"ANTHROPIC_API_KEY", "anthropic_auth_token", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL",
                              "GOOGLE_APPLICATION_CREDENTIALS", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
                              "CLAUDE_CODE_USE_FOUNDRY", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "ANTHROPIC_VERTEX_PROJECT_ID",
-                             "ANTHROPIC_AWS_WORKSPACE_ID", "CODETOOLS_PANEL_API_KEY_CHOSEN", "PYTHONPATH", "PYTHONHOME"}) {
+                             "ANTHROPIC_AWS_WORKSPACE_ID", "CODETOOLS_PANEL_API_KEY_CHOSEN", "PYTHONPATH", "PYTHONHOME",
+                             "GITHUB_TOKEN", "OPENAI_API_KEY", "NODE_OPTIONS", "SOME_FUTURE_PROVIDER_SWITCH"}) {
         base[name] = "1";
     }
     EXPECT_EQ(credentialVariables(base).size(), 12u);
     const build::Environment env = sidecarEnvironment(base, "");
-    EXPECT_TRUE(credentialVariables(env).empty());
-    EXPECT_EQ(env.count("CODETOOLS_PANEL_API_KEY_CHOSEN"), 0u);
-    EXPECT_EQ(env.count("PYTHONPATH"), 0u);
+    std::vector<std::string> names;
+    for (const auto& [name, value] : env) {
+        names.push_back(name);
+    }
+    const std::vector<std::string> expected{"CLAUDE_CONFIG_DIR", "HTTPS_PROXY", "PATH", "PYTHONDONTWRITEBYTECODE",
+                                            "PYTHONUTF8", "SystemRoot", "USERPROFILE"};
+    EXPECT_EQ(names, expected);
     EXPECT_EQ(env.at("PATH"), "C:\\x");
+    EXPECT_EQ(env.at("PYTHONUTF8"), "1");
+    EXPECT_TRUE(credentialVariables(env).empty());
 }
-
 TEST(SidecarEnvironment, OnlyThePanelsOwnKeyComesBackWithTheMarker) {
     build::Environment base;
     base["ANTHROPIC_API_KEY"] = "stray";
@@ -427,4 +440,119 @@ TEST(SidecarHost, DestroyingTheHostEndsTheSidecar) {
         ASSERT_EQ(host.prompt("c1", "go"), Refusal::None);
     }
     events.waitFor("host.exited");
+}
+
+// ---- checkPath (plan §5b): the IDE classifies the paths of the engine's Read/Grep/Glob ----
+
+namespace {
+
+std::mutex touchedMutex;
+std::vector<std::wstring> touchedPaths;
+
+void recordTouch(const std::wstring& path) {
+    std::lock_guard<std::mutex> lock(touchedMutex);
+    touchedPaths.push_back(path);
+}
+
+struct TouchRecorder {
+    TouchRecorder() {
+        std::lock_guard<std::mutex> lock(touchedMutex);
+        touchedPaths.clear();
+        previous = paths::setTouchObserver(&recordTouch);
+    }
+    ~TouchRecorder() { paths::setTouchObserver(previous); }
+    std::vector<std::wstring> touched() const {
+        std::lock_guard<std::mutex> lock(touchedMutex);
+        return touchedPaths;
+    }
+    paths::TouchObserver previous = nullptr;
+};
+
+json5::value answerFor(const SidecarEvent& seen, std::size_t index) {
+    const json5::value list = mcp::jget(mcp::jget(seen.message->doc(), "answer"), "paths");
+    std::size_t i = 0;
+    for (const json5::value& item : json5::array_view(list)) {
+        if (i++ == index) {
+            return item;
+        }
+    }
+    ADD_FAILURE() << "no answer " << index << " in " << seen.line;
+    return json5::value();
+}
+
+std::string text(const json5::value& object, const char* key) {
+    const json5::value v = mcp::jget(object, key);
+    return v.is_string() ? v.get_c_str() : std::string();
+}
+
+bool flag(const json5::value& object, const char* key) {
+    return mcp::jget(object, key).get_bool();
+}
+
+} // namespace
+
+TEST(SidecarHost, CheckPathClassifiesEachPathAgainstTheOpenFolderAndNeverTouchesAShare) {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / ("claude_checkpath_" + std::to_string(::GetTickCount64()));
+    std::filesystem::create_directories(folder);
+    TouchRecorder recorder;
+    Events events;
+    SidecarHost host(events.handler());
+    host.setOpenFolder(folder.u8string());
+    startReady(host, events, "readShare");
+    ASSERT_EQ(host.send(Message("start").str("conversationId", "c1").str("cwd", folder.u8string())), Refusal::None);
+    events.waitFor("started");
+    ASSERT_EQ(host.prompt("c1", "read the share"), Refusal::None);
+    const SidecarEvent seen = events.waitFor("pathCheckSeen");
+    ASSERT_TRUE(seen.message);
+
+    const json5::value share = answerFor(seen, 0);
+    EXPECT_EQ(text(share, "kind"), "network share");
+    EXPECT_FALSE(flag(share, "local"));
+    EXPECT_FALSE(flag(share, "underFolder"));
+    const json5::value inside = answerFor(seen, 1);
+    EXPECT_EQ(text(inside, "kind"), "local drive");
+    EXPECT_TRUE(flag(inside, "local"));
+    EXPECT_TRUE(flag(inside, "underFolder"));
+    const json5::value outside = answerFor(seen, 2);
+    EXPECT_TRUE(flag(outside, "local"));
+    EXPECT_FALSE(flag(outside, "underFolder"));
+    EXPECT_EQ(text(mcp::jget(seen.message->doc(), "answer"), "requestId"), "r1");
+    events.waitFor("pathDenied");
+    events.waitFor("turnFinished");
+
+    const std::vector<std::wstring> touched = recorder.touched();
+    EXPECT_FALSE(touched.empty()) << "the observer saw nothing, so the check proves nothing";
+    for (const std::wstring& path : touched) {
+        EXPECT_EQ(path.find(L"127.0.0.1"), std::wstring::npos) << "the share was touched: " << std::filesystem::path(path).u8string();
+    }
+    host.shutdown();
+    std::error_code ignored;
+    std::filesystem::remove_all(folder, ignored);
+}
+
+TEST(SidecarHost, WithNoOpenFolderNothingIsUnderIt) {
+    Events events;
+    SidecarHost host(events.handler());
+    startReady(host, events, "readShare");
+    ASSERT_EQ(host.send(Message("start").str("conversationId", "c1").str("cwd", "C:\\Windows")), Refusal::None);
+    events.waitFor("started");
+    ASSERT_EQ(host.prompt("c1", "read"), Refusal::None);
+    const SidecarEvent seen = events.waitFor("pathCheckSeen");
+    ASSERT_TRUE(seen.message);
+    EXPECT_TRUE(flag(answerFor(seen, 1), "local"));
+    EXPECT_FALSE(flag(answerFor(seen, 1), "underFolder"));
+    EXPECT_EQ(text(mcp::jget(seen.message->doc(), "answer"), "folder"), "");
+}
+
+TEST(PathsIsUnder, FolderContainmentIsLexicalAndCaseBlind) {
+    EXPECT_TRUE(paths::isUnder(L"C:\\proj\\a.cpp", L"C:\\proj"));
+    EXPECT_TRUE(paths::isUnder(L"c:/PROJ/src/../a.cpp", L"C:\\proj\\"));
+    EXPECT_TRUE(paths::isUnder(L"C:\\proj", L"C:\\proj"));
+    EXPECT_FALSE(paths::isUnder(L"C:\\project\\a.cpp", L"C:\\proj"));
+    EXPECT_FALSE(paths::isUnder(L"C:\\proj\\..\\other\\a.cpp", L"C:\\proj"));
+    EXPECT_FALSE(paths::isUnder(L"a.cpp", L"C:\\proj"));
+    EXPECT_FALSE(paths::isUnder(L"", L"C:\\proj"));
+    EXPECT_FALSE(paths::isUnder(L"C:\\proj\\a", L""));
+    // A share is never "under" a local folder, even when it is spelled to look like one.
+    EXPECT_FALSE(paths::isUnder(paths::CheckedPath::check(L"\\\\127.0.0.1\\c$\\proj\\a"), paths::CheckedPath::check(L"C:\\proj")));
 }

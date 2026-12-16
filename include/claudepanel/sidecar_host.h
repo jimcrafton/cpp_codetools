@@ -6,6 +6,7 @@
 #include <build/process.h>
 #include <mcp/json.h>
 
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -23,7 +24,8 @@ namespace claudepanel {
 // The credential-choosing variables set (non-empty) in env: the same list as claude_panel.py (plan §5a rule 1).
 std::vector<std::string> credentialVariables(const build::Environment& env);
 
-// The sidecar's environment: base without any credential variable or Python override; with apiKey (the panel's own
+// The sidecar's environment, built from scratch: only the system, user-folder and proxy variables it needs (and
+// CLAUDE_CONFIG_DIR) are taken from base, plus PYTHONUTF8 / PYTHONDONTWRITEBYTECODE; with apiKey (the panel's own
 // setting) it adds ANTHROPIC_API_KEY and the marker that says the IDE chose it.
 build::Environment sidecarEnvironment(const build::Environment& base, const std::string& apiKey);
 
@@ -75,6 +77,19 @@ public:
     static constexpr int kCrashLoopExits = 3;
     static constexpr std::chrono::seconds kCrashLoopWindow{60};
     static constexpr std::size_t kStderrKept = 20;
+    // The sidecar's environment (plan §5a rule 1). The credential names are kept equal to claude_panel.py's
+    // CREDENTIAL_VARIABLES / CREDENTIAL_PREFIXES / API_KEY_MARKER.
+    static constexpr std::array<std::string_view, 5> kCredentialVariables = {
+        "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL",
+        "GOOGLE_APPLICATION_CREDENTIALS"};
+    static constexpr std::array<std::string_view, 6> kCredentialPrefixes = {
+        "CLAUDE_CODE_USE_", "AWS_", "ANTHROPIC_VERTEX_", "ANTHROPIC_AWS_", "ANTHROPIC_BEDROCK_", "ANTHROPIC_FOUNDRY_"};
+    static constexpr std::string_view kApiKeyMarker = "CODETOOLS_PANEL_API_KEY_CHOSEN";
+    // The only variables the sidecar inherits; everything else, credentials included, is left out.
+    static constexpr std::array<std::string_view, 18> kInheritedVariables = {
+        "SystemRoot", "windir", "PATH", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH",
+        "ComSpec", "PATHEXT", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+        "CLAUDE_CONFIG_DIR"};
 
     explicit SidecarHost(EventHandler handler);
     ~SidecarHost();
@@ -94,6 +109,11 @@ public:
     // The user's "Try again" after a limit's reset: clears the limit here and in the sidecar. Never clears paid usage.
     Refusal clearLimit();
 
+    // The folder open in the IDE (UTF-8; empty: none). The sidecar's checkPath requests are answered against it, here,
+    // on the reader thread: each path's paths::CheckedPath kind and whether it leads under this folder.
+    void setOpenFolder(const std::string& folder);
+    static constexpr std::size_t kMaxCheckedPaths = 64;
+
     bool running() const;
     bool ready() const;
     bool turnRunning() const;
@@ -111,6 +131,7 @@ private:
     void onExit(int code);
     void emit(const SidecarEvent& event);
     void hostEvent(const std::string& type, const std::string& jsonFields);
+    void answerCheckPath(const mcp::JsonReply& request);
     Refusal write(const std::string& line);
     void watchReady(std::chrono::milliseconds timeout, unsigned generation);
     bool restartAllowedLocked() const;
@@ -128,6 +149,7 @@ private:
     unsigned generation_ = 0;
     int protocolErrors_ = 0;
     std::chrono::milliseconds grace_{3000};
+    std::string openFolder_;
     std::deque<std::string> stderr_;
     std::deque<std::chrono::steady_clock::time_point> crashes_;
     std::thread watchdog_;

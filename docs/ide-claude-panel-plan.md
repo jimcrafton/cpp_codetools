@@ -117,6 +117,7 @@ One JSON object per line. The IDE sends:
 | `prompt` | `conversationId`, `text`, `attachments[]` (§6) |
 | `interrupt` | `conversationId` |
 | `approval` | `requestId`, `decision` (`allow` / `allowSession` / `deny`), `message?` (why, for a deny) |
+| `pathCheck` | `requestId`, `folder`, `paths[]`: per path `path`, `kind` (`paths::kindName`), `local`, `underFolder` (§5b); answered by `SidecarHost` itself |
 | `shutdown` | — |
 
 The sidecar sends:
@@ -127,7 +128,14 @@ The sidecar sends:
 | `delta` | `conversationId`, `text` (streamed assistant text) |
 | `message` | `conversationId`, the completed assistant message (text blocks and tool-use blocks) |
 | `tool` | `conversationId`, `toolUseId`, `name`, `input`, then a second `tool` with `result` (summarized, §7) |
-| `approve` | `requestId`, `tool`, `input`, `summary` (one line for the card) |
+| `approve` | `requestId`, `tool`, `input`, `summary` (one line for the card), `outsideFolder` (a Read/Grep/Glob path outside the open folder, §5b) |
+| `approvalTimedOut` | `requestId` (no answer within the approval timeout: denied) |
+| `checkPath` | `requestId`, `paths[]` (absolute; §5b) |
+| `pathDenied` | `tool`, `text` (a path that is not local: denied without asking, §5b) |
+| `started` | `conversationId` (the engine is connected) |
+| `turnFinished` | `conversationId`, `stopReason` (`completed`, `user`, `limit`, `paid`, `paidOffer`, `error`, ...): the turn is over |
+| `refused` | `reason`, `text` (a `prompt` or `start` the sidecar would not take) |
+| `paidOfferRefused` | `raw` (§5a rule 5; acts as a limit) |
 | `turnEnd` | `conversationId`, `sessionId`, `usage` (input, output, cache read/write tokens, cost if known), `stopReason` |
 | `error` | `conversationId?`, `text` |
 | `rateLimit` | `status`, `window`, `resetsAt`, `utilization`, `overageStatus`, `raw` (every rate-limit event) |
@@ -149,7 +157,9 @@ they're one place, shared with the MCP policy levels in `ide-mcp-security.md` §
 
 | Kind | Default |
 |---|---|
-| Reading: `read_document`, `list_*`, `ide_status`, `read_output`, `build_status`/`build_output`, `list_problems`, debugger inspection, `Read`/`Grep`/`Glob` | allowed, no card |
+| Reading: `read_document`, `list_*`, `ide_status`, `read_output`, `build_status`/`build_output`, `list_problems`, debugger inspection | allowed, no card (the IDE's MCP gate checks their paths) |
+| Built-in `Read`/`Grep`/`Glob` | by path, §5b: under the open folder allowed; elsewhere on this computer asked; anything else denied unasked |
+| Any other built-in engine tool, or a tool of another MCP server | denied without asking |
 | Editing an open or openable document (`edit_document`) | **allowed, applied live**, one undo step per edit, listed in the turn summary (below). Setting: *ask before each edit* |
 | `save_document` | allowed (the user sees the edits already; saving is what a build needs) |
 | Build, configure, run tests, debug launch, run-control | **ask once per conversation** ("Allow for this conversation") |
@@ -157,6 +167,33 @@ they're one place, shared with the MCP policy levels in `ide-mcp-security.md` §
 | `open_folder`, `close_document` with unsaved changes, `debug_execute`, memory writes | ask every time |
 | Web search / fetch | ask once per conversation |
 | Anything outside the open folder | ask every time |
+
+**Ask once, not twice (C-3).** Some panel tools are also guarded by the IDE's own MCP gate (`ide-mcp-security.md` §2):
+`open_folder`, edits or saves outside the open folder, `close_document` discarding edits, `debug_attach`. A call from
+the panel must not raise both the panel's approval card and the IDE's question bar. **Decided (user, 2026-12-15),
+provisionally until tried in C-3:** the IDE's bar asks for these (it already knows the real target and is shared with
+outside clients); the panel passes them through `can_use_tool` without a card and shows "waiting for your answer in
+the IDE". Revisit after the user has used it; the alternative is the panel's card asking and the IDE skipping its bar
+for panel calls, which would need its own review (a new way past the IDE's check).
+
+## 5b. Built-in file tools: the path gate
+
+The engine's built-in `Read`, `Grep` and `Glob` read files directly, not through the IDE. They are the only built-ins
+the engine gets (the SDK's `tools` option), and none is pre-approved, so each call reaches `can_use_tool`:
+- The sidecar collects every path the call would read: `Read.file_path`, `Grep.path`, `Glob.path` (no path: the
+  open folder), and the fixed part of a `Glob.pattern` before its first wildcard (an absolute, `\\server` or `../`
+  pattern otherwise escapes `path`). Relative paths are made absolute against the open folder.
+- It sends `checkPath`; `SidecarHost` answers `pathCheck` on its reader thread with `paths::CheckedPath` (links read,
+  never followed onto a network) and `paths::isUnder` against the IDE's open folder: one classifier, the C++ one,
+  shared with the MCP gate. No answer within 10 s, or an answer that misses a path: denied.
+- Every path local and under the open folder: allowed, no card.
+- Local but outside the folder: the approval card, marked "outside the open folder". *Allow for this conversation*
+  covers those exact paths, never the tool.
+- A share, network drive, device, URL or relative path: denied without asking, with the reason (`pathDenied`). A
+  `\\host` path would make Windows send the user's NTLM sign-in to that host.
+- Tests: Python (each case with a fake `pathCheck`), host (`checkPath` answers, and `paths::setTouchObserver` shows a
+  `\\127.0.0.1` path is never touched), GUI (the fake sidecar's `readShare` scenario; the IDE's
+  `--record-path-touches` file has no share path).
 
 **Turn summary and undo.** At `turnEnd` the panel shows "Changed 4 files" with a list; each file opens a diff of
 the turn (text before the turn's first edit vs now). **Undo this turn** reverts every edit of the turn in each
@@ -174,12 +211,16 @@ switch to pay-as-you-go with no prompt; an `ANTHROPIC_API_KEY` in the environmen
 account instead of the subscription. The Agent SDK is not named in those articles; it runs the same engine and login.
 
 Rules, all in C-1 (sidecar and `SidecarHost`), each with a test:
-1. **Credentials are chosen by the IDE, never inherited.** The sidecar starts with an environment built from scratch
-   minus every variable that selects credentials or a billed provider: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
-   `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK`/`_VERTEX`/`_FOUNDRY`/`_ANTHROPIC_AWS`,
-   `AWS_*`, `GOOGLE_APPLICATION_CREDENTIALS`, `ANTHROPIC_VERTEX_*`, `ANTHROPIC_AWS_*`, and the same list again
-   inside the engine's `env` option. Only the panel's own API-key setting (empty by default) adds a key back.
-   Default: the user's Claude Code login.
+1. **Credentials are chosen by the IDE, never inherited.** The sidecar's environment is built from scratch out of an
+   allowlist, not the IDE's environment minus a list: `SystemRoot`, `windir`, `PATH`, `TEMP`, `TMP`, `USERPROFILE`,
+   `APPDATA`, `LOCALAPPDATA`, `HOMEDRIVE`, `HOMEPATH`, `ComSpec`, `PATHEXT`, `NUMBER_OF_PROCESSORS`,
+   `PROCESSOR_ARCHITECTURE`, the proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`) and `CLAUDE_CONFIG_DIR`,
+   plus the panel's own (`PYTHONUTF8`, `PYTHONDONTWRITEBYTECODE`). So no variable that selects credentials or a billed
+   provider (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_BASE_URL`,
+   `CLAUDE_CODE_USE_*`, `AWS_*`, `GOOGLE_APPLICATION_CREDENTIALS`, `ANTHROPIC_VERTEX_*`, ...), and none added by a
+   future engine, can reach it. Only the panel's own API-key setting (empty by default) adds a key, with
+   `CODETOOLS_PANEL_API_KEY_CHOSEN=1`. Default: the user's Claude Code login. (Checked 2026-12-15: the engine starts
+   with only these.)
 2. **The sidecar re-checks** its own environment at start and refuses to run (an `error` the panel shows) if any of
    those is set without `CODETOOLS_PANEL_API_KEY_CHOSEN=1` from the IDE.
 3. **A limit ends the turn.** A rate-limit event with `status == "rejected"`, an API error with status 429 or a
@@ -243,6 +284,13 @@ and never a retry that could spend usage.
 | `max_turns` reached | `turnEnd` with that stop reason; panel says so and offers Continue (C-3) | sidecar |
 | MCP bridge cannot connect (IDE pipe gone) | init reports `failed`; the sidecar sends `error` "the IDE's tools are not available" and ends the turn rather than let the model improvise | sidecar |
 | Credential variable set without the IDE marker | sidecar refuses to start | sidecar, host |
+
+**Account usage (personal use only).** The Usage panel's "Refresh from account" calls `GET /api/oauth/usage`, which
+is undocumented and authenticated with Claude Code's own login token (read from `.credentials.json`, never written
+or refreshed). It is for the author's personal use only and must never be in a build shipped to others. The panel
+must work without it: the engine's rate-limit events (rules 3 to 5) stay the main source, and every stop above
+works with the account call absent or failing. The token is sent only in that request's header; no log line, Output
+line, error text or panel text ever holds it (tested).
 
 **How a limit looks** (must be impossible to miss):
 - The whole Claude panel switches to its **limit scheme**: header, conversation background tint and input area in the

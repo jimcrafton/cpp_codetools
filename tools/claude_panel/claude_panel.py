@@ -18,12 +18,14 @@ import uuid
 import warnings
 from typing import Any, Callable
 
-# The read-only tools are pre-approved on purpose, so they skip can_use_tool; every other tool still goes through it.
+# The IDE's read-only MCP tools are pre-approved on purpose (the IDE gates them itself), so they skip can_use_tool;
+# every other tool, built-in Read/Grep/Glob included, goes through it.
 warnings.filterwarnings("ignore", message=r"can_use_tool will not be invoked")
 
 PROTOCOL_VERSION = 1
 MAX_LINE_BYTES = 16 * 1024 * 1024
 APPROVAL_TIMEOUT_SECONDS = 600
+PATH_CHECK_TIMEOUT_SECONDS = 10
 TOOL_RESULT_CHARS = 2000
 SERVER = "codetools"
 
@@ -47,12 +49,19 @@ LIMIT_WORDS = ("rate limit", "rate_limit", "usage limit", "limit reached", "hit 
                "too many requests")
 AUTH_WORDS = ("not logged in", "invalid api key", "authentication", "please run /login", "unauthorized", "oauth")
 
-READ_ONLY_TOOLS = ["Read", "Grep", "Glob"] + [
+# The IDE's MCP tools that only read; the IDE's own gate checks their paths.
+READ_ONLY_TOOLS = [
     f"mcp__{SERVER}__{t}"
     for t in ("ide_status", "list_documents", "read_document", "open_document", "read_output", "build_presets",
               "build_status", "build_output", "list_problems", "cmake_target", "list_commands")
 ]
+# The only built-in tools the engine gets (the SDK's `tools` option), each gated by its paths in can_use_tool: every
+# path is classified by the IDE (checkPath) before the engine may read it. Any other built-in is denied unasked.
+PATH_TOOLS = {"Read": ("file_path",), "Grep": ("path",), "Glob": ("path",)}
+BUILTIN_TOOLS = list(PATH_TOOLS)
 DISALLOWED_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit", "Bash", "BashOutput", "KillShell"]
+MCP_PREFIX = f"mcp__{SERVER}__"
+WILDCARDS = set("*?[{")
 SYSTEM_APPEND = (
     "You are running inside the codetools IDE's Claude panel. Change files only with the codetools edit_document "
     "tool, so edits appear in the open editor and can be undone; save with save_document. If the codetools tools "
@@ -159,6 +168,54 @@ def text_delta(event: dict[str, Any]) -> str | None:
     return None
 
 
+def tool_paths(name: str, tool_input: dict, cwd: str | None) -> list[str]:
+    """Every path a Read/Grep/Glob call would read, made absolute against the open folder (cwd). A missing path is
+    the folder; a Glob pattern adds its fixed part before the first wildcard (an absolute or ../ pattern leaves it)."""
+    base = cwd or ""
+
+    def full(p: str) -> str:
+        return p if os.path.isabs(p) or p.startswith(("\\\\", "//")) else (os.path.join(base, p) if base else p)
+
+    found = []
+    for key in PATH_TOOLS.get(name, ()):
+        value = tool_input.get(key)
+        found.append(full(value) if isinstance(value, str) and value else base)
+    if name == "Glob":
+        pattern = tool_input.get("pattern")
+        if isinstance(pattern, str) and pattern:
+            parts = pattern.replace("\\", "/").split("/")
+            fixed = []
+            for part in parts:
+                if any(c in WILDCARDS for c in part):
+                    break
+                fixed.append(part)
+            prefix = "/".join(fixed)
+            if pattern.startswith(("\\\\", "//")):
+                prefix = "//" + prefix.lstrip("/")
+            if prefix:
+                root = tool_input.get("path")
+                root = full(root) if isinstance(root, str) and root else base
+                found.append(prefix if os.path.isabs(prefix) or prefix.startswith("//")
+                             else (os.path.join(root, prefix) if root else prefix))
+    return found
+
+
+def path_refusal(checked: list[dict]) -> str | None:
+    """Why these checked paths may not be read at all (not on this computer, or not a full path), or None."""
+    for entry in checked:
+        if entry.get("local"):
+            continue
+        kind = entry.get("kind") or "unknown"
+        where = entry.get("path") or "(no path)"
+        if kind in ("network share", "network drive"):
+            return (f"{where} is on a {kind}. Claude may only read files on this computer: opening it would send "
+                    "your Windows sign-in to that machine.")
+        if kind in ("relative", "empty"):
+            return f"{where} is not a full path (open a folder in the IDE first)."
+        return f"{where} is a {kind}. Claude may only read files on this computer."
+    return None
+
+
 def short(value: Any, limit: int = TOOL_RESULT_CHARS) -> str:
     text = value if isinstance(value, str) else json.dumps(to_jsonable(value), ensure_ascii=False)
     return text if len(text) <= limit else text[:limit] + f"... ({len(text)} chars)"
@@ -182,6 +239,9 @@ class Sidecar:
         self.paid: dict | None = None         # set: prompts refused for the rest of this process
         self.stop_turn: str | None = None     # why the running turn is being stopped
         self.approvals: dict[str, asyncio.Future] = {}
+        self.path_checks: dict[str, asyncio.Future] = {}
+        self.path_check_timeout = PATH_CHECK_TIMEOUT_SECONDS
+        self.cwd: str | None = None
         self.allowed_this_conversation: set[str] = set()
         self.protocol_errors = 0
         self.closing = False
@@ -217,6 +277,7 @@ class Sidecar:
             return
         await self.close_client()
         self.conversation_id = msg["conversationId"]
+        self.cwd = msg.get("cwd") or None
         self.allowed_this_conversation.clear()
         options = self.options(msg)
         self.client = self.client_factory(options)
@@ -254,6 +315,13 @@ class Sidecar:
             return
         future.set_result((msg["decision"], msg.get("message") or ""))
 
+    async def on_pathCheck(self, msg: dict) -> None:
+        future = self.path_checks.pop(msg["requestId"], None)
+        if future is None or future.done():
+            self.protocol_error(f"path check for unknown request {msg['requestId']}")
+            return
+        future.set_result(msg.get("paths") if isinstance(msg.get("paths"), list) else [])
+
     async def on_limitCleared(self, msg: dict) -> None:
         self.limit = None   # paid usage is never cleared here
 
@@ -283,6 +351,9 @@ class Sidecar:
             for future in self.approvals.values():
                 if not future.done():
                     future.set_result(("deny", "The turn was stopped."))
+            for future in self.path_checks.values():
+                if not future.done():
+                    future.set_result([])
             if self.client is not None:
                 try:
                     await self.client.interrupt()
@@ -318,6 +389,7 @@ class Sidecar:
             model=start.get("model") or None,
             resume=start.get("resumeSessionId") or None,
             mcp_servers={SERVER: server},
+            tools=list(BUILTIN_TOOLS),
             allowed_tools=list(READ_ONLY_TOOLS),
             disallowed_tools=list(DISALLOWED_TOOLS),
             can_use_tool=self.can_use_tool,
@@ -334,13 +406,58 @@ class Sidecar:
         refusal = self.refusal()
         if refusal is not None or self.stop_turn is not None:
             return sdk.PermissionResultDeny(message="The turn is stopped.", interrupt=True)
-        if name in self.allowed_this_conversation:
+        if name in PATH_TOOLS:
+            return await self.path_tool(name, tool_input)
+        if not name.startswith(MCP_PREFIX):
+            # Not a tool this panel knows (a new engine built-in, or another server's): never one click away.
+            return sdk.PermissionResultDeny(message=f"This IDE does not let Claude use {name}.")
+        return await self.ask_user(name, tool_input, name, f"{name} {short(tool_input, 200)}")
+
+    async def path_tool(self, name: str, tool_input: dict) -> Any:
+        """Read/Grep/Glob: the IDE classifies every path. Under the open folder: allowed. Elsewhere on this computer:
+        the user is asked. A share, network drive, device, URL or relative path: denied without asking."""
+        sdk = self.sdk
+        wanted = tool_paths(name, tool_input, self.cwd)
+        checked = await self.check_paths(wanted)
+        if checked is None:
+            return sdk.PermissionResultDeny(message="The IDE did not check the path in time, so it is not read.")
+        if self.stop_turn is not None or self.refusal() is not None:
+            return sdk.PermissionResultDeny(message="The turn is stopped.", interrupt=True)
+        if len(checked) != len(wanted):
+            return sdk.PermissionResultDeny(message="The IDE's path check did not cover every path, so none is read.")
+        refusal = path_refusal(checked)
+        if refusal is not None:
+            self.send({"type": "pathDenied", "conversationId": self.conversation_id, "tool": name, "text": refusal})
+            return sdk.PermissionResultDeny(message=refusal)
+        outside = [c.get("path") for c in checked if not c.get("underFolder")]
+        if not outside:
+            return sdk.PermissionResultAllow()
+        # "Allow for this conversation" covers these paths only, never the tool.
+        key = name + "\n" + "\n".join(sorted(set(outside)))
+        summary = f"{name} outside the open folder: {', '.join(outside)}"
+        return await self.ask_user(name, tool_input, key, summary, outside_folder=True)
+
+    async def check_paths(self, wanted: list[str]) -> list[dict] | None:
+        request_id = uuid.uuid4().hex
+        future = asyncio.get_running_loop().create_future()
+        self.path_checks[request_id] = future
+        self.send({"type": "checkPath", "conversationId": self.conversation_id, "requestId": request_id,
+                   "paths": wanted})
+        try:
+            return await asyncio.wait_for(future, self.path_check_timeout)
+        except asyncio.TimeoutError:
+            self.path_checks.pop(request_id, None)
+            return None
+
+    async def ask_user(self, name: str, tool_input: dict, key: str, summary: str, outside_folder: bool = False) -> Any:
+        sdk = self.sdk
+        if key in self.allowed_this_conversation:
             return sdk.PermissionResultAllow()
         request_id = uuid.uuid4().hex
         future = asyncio.get_running_loop().create_future()
         self.approvals[request_id] = future
         self.send({"type": "approve", "conversationId": self.conversation_id, "requestId": request_id,
-                   "tool": name, "input": to_jsonable(tool_input), "summary": f"{name} {short(tool_input, 200)}"})
+                   "tool": name, "input": to_jsonable(tool_input), "summary": summary, "outsideFolder": outside_folder})
         try:
             decision, message = await asyncio.wait_for(future, self.approval_timeout)
         except asyncio.TimeoutError:
@@ -348,7 +465,7 @@ class Sidecar:
             self.send({"type": "approvalTimedOut", "conversationId": self.conversation_id, "requestId": request_id})
             return sdk.PermissionResultDeny(message="No answer from the user in time.")
         if decision == "allowSession":
-            self.allowed_this_conversation.add(name)
+            self.allowed_this_conversation.add(key)
             return sdk.PermissionResultAllow()
         if decision == "allow":
             return sdk.PermissionResultAllow()
@@ -573,4 +690,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    code = main()
+    # The stdin reader thread can still be blocked in readline, and interpreter shutdown then dies on the stdin lock
+    # (0xC0000005). Every message is flushed when written, so skip the shutdown.
+    sys.stdout.flush()
+    os._exit(code)

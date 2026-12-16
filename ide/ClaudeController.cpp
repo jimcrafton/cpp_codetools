@@ -232,6 +232,7 @@ namespace codetools
     {
         conversationId_ = newConversationId();
         conversationStarted_ = false;
+        host_->setOpenFolder(explorer_.folder());   // Read/Grep/Glob paths are checked against it
         const std::filesystem::path bridge = exeDir() / "codetools_mcp.exe";
         host_->send(claudepanel::Message("start")
                         .str("conversationId", conversationId_)
@@ -282,6 +283,7 @@ namespace codetools
             pendingPrompt_ = prompt;   // sent on "started"
             return true;
         }
+        host_->setOpenFolder(explorer_.folder());
         const claudepanel::Refusal r = host_->prompt(conversationId_, prompt);
         if (r != claudepanel::Refusal::None)
         {
@@ -549,7 +551,8 @@ namespace codetools
             {
                 const std::string prompt = std::move(pendingPrompt_);
                 pendingPrompt_.clear();
-                const claudepanel::Refusal r = host_->prompt(conversationId_, prompt);
+                host_->setOpenFolder(explorer_.folder());
+        const claudepanel::Refusal r = host_->prompt(conversationId_, prompt);
                 if (r != claudepanel::Refusal::None)
                 {
                     sayRefusal(r);
@@ -580,15 +583,25 @@ namespace codetools
         else if (type == "approve")
         {
             // No approval cards yet (C-3): anything not pre-approved as read-only is denied.
-            say("Claude: [denied] " + field(e, "tool") + " (approvals come later)");
+            const std::string what = field(e, "summary").empty() ? field(e, "tool") : field(e, "summary");
+            say("Claude: [denied] " + what + " (approvals come later)");
             if (panel_)
             {
-                panel_->appendNote("denied " + field(e, "tool") + ": this IDE build can only let Claude read");
+                panel_->appendNote("denied " + what + ": this IDE build cannot ask you yet, so it says no");
             }
             host_->send(claudepanel::Message("approval")
                             .str("requestId", field(e, "requestId"))
                             .str("decision", "deny")
                             .str("message", "This IDE build cannot approve tool use yet; only reading is allowed."));
+        }
+        else if (type == "pathDenied")
+        {
+            // Not local (a share, network drive, device or URL): refused without asking (plan §5b).
+            say("Claude: [denied] " + field(e, "tool") + ": " + field(e, "text"));
+            if (panel_)
+            {
+                panel_->appendNote("denied " + field(e, "tool") + ": " + field(e, "text"));
+            }
         }
         else if (type == "account")
         {
