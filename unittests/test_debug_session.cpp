@@ -53,6 +53,28 @@ TEST(DebugSession, LaunchStopsAtInitialBreakThenRunsToExit) {
     EXPECT_EQ(*snap.exitCode, 0u);
 }
 
+// The fixture links incrementally: the call goes through an ILT jump stub, which has no lines and must not be a stop.
+TEST(DebugSession, StepIntoACallStopsInTheCalleesSource) {
+    DebugSession s;
+    const uint32_t callLine = lineOf("MARK_CALL");
+    uint32_t id = 0;
+    ASSERT_TRUE(s.addBreakpoint(DEBUG_FIXTURE_SOURCE, callLine, &id).ok);
+    ASSERT_TRUE(s.launch(fixtureLaunch()).ok);
+    ASSERT_EQ(s.waitForStop().state, SessionState::Paused);
+    ASSERT_TRUE(s.resume().ok);
+    Snapshot snap = s.waitForStop();
+    ASSERT_EQ(snap.state, SessionState::Paused) << s.console();
+    ASSERT_EQ(snap.current.line, callLine);
+
+    ASSERT_TRUE(s.stepInto().ok);
+    snap = s.waitForStop();
+    ASSERT_EQ(snap.state, SessionState::Paused) << s.console();
+    ASSERT_FALSE(snap.stack.empty());
+    EXPECT_EQ(snap.stack[0].function, "compute") << snap.stack[0].function;
+    EXPECT_NE(snap.current.line, 0u) << "stopped without source";
+    s.terminate();
+}
+
 TEST(DebugSession, SourceBreakpointHitsWithStackThenSteps) {
     DebugSession s;
     uint32_t sumLine = lineOf("MARK_SUM");

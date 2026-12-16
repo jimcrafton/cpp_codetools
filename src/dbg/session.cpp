@@ -399,6 +399,8 @@ struct DebugSession::Impl {
     StopInfo pending;
     StopKind lastStopKind = StopKind::None;
     StopKind defaultStop = StopKind::Break;
+    int stepIntoBudget = 0;   // > 0 while a step into may still move past code without source
+    static constexpr int kStepIntoBudget = 16;
     bool exited = false;
     uint32_t exitCode = 0;
     EventCb events;
@@ -857,6 +859,10 @@ struct DebugSession::Impl {
             stop.kind = defaultStop;
         }
         pending = {};
+        if (stop.kind == StopKind::Step && stepIntoBudget > 0 && stepPastCodeWithoutSource()) {
+            return;   // still stepping
+        }
+        stepIntoBudget = 0;
         lastStopKind = stop.kind;
         if (!eng->initialDone) {
             eng->initialDone = true;
@@ -878,9 +884,36 @@ struct DebugSession::Impl {
         });
     }
 
+    // A step into that stopped where there is no source line goes on: through a jump stub (an incremental-link ILT
+    // entry or an import thunk) into its target, out of any other function. False: stop here.
+    bool stepPastCodeWithoutSource() {
+        --stepIntoBudget;
+        DEBUG_STACK_FRAME frame{};
+        ULONG filled = 0;
+        if (FAILED(eng->control->GetStackTrace(0, 0, 0, &frame, 1, &filled)) || filled == 0) {
+            return false;
+        }
+        ULONG line = 0;
+        if (SUCCEEDED(eng->symbols->GetLineByOffset(frame.InstructionOffset, &line, nullptr, 0, nullptr, nullptr)) && line != 0) {
+            return false;
+        }
+        unsigned char code[2] = {};
+        ULONG got = 0;
+        const bool read = SUCCEEDED(eng->data->ReadVirtual(frame.InstructionOffset, code, sizeof code, &got)) && got == sizeof code;
+        const bool jump = read && (code[0] == 0xE9 || code[0] == 0xEB || (code[0] == 0xFF && code[1] == 0x25));   // jmp rel32/rel8/[rip+x]
+        const HRESULT hr = jump ? eng->control->SetExecutionStatus(DEBUG_STATUS_STEP_INTO)
+                                : eng->control->ExecuteWide(DEBUG_OUTCTL_THIS_CLIENT, L"gu", DEBUG_EXECUTE_NOT_LOGGED);
+        if (FAILED(hr)) {
+            return false;
+        }
+        eng->running = true;
+        return true;
+    }
+
     // Starts the target moving; the caller already set the state to Running.
     void go(StopKind expected, const std::function<HRESULT(Engine&)>& action) {
         defaultStop = expected;
+        stepIntoBudget = 0;
         pending = {};
         HRESULT hr = action(*eng);
         if (FAILED(hr)) {
@@ -1090,8 +1123,11 @@ Result DebugSession::stepOver() {
 }
 
 Result DebugSession::stepInto() {
-    return impl_->runControl(StopKind::Step,
-                             [](Impl::Engine& e) { return e.control->SetExecutionStatus(DEBUG_STATUS_STEP_INTO); });
+    Impl* impl = impl_.get();
+    return impl->runControl(StopKind::Step, [impl](Impl::Engine& e) {
+        impl->stepIntoBudget = Impl::kStepIntoBudget;
+        return e.control->SetExecutionStatus(DEBUG_STATUS_STEP_INTO);
+    });
 }
 
 Result DebugSession::stepOut() {
