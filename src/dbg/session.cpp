@@ -7,13 +7,20 @@
 #include <dbgeng.h>
 #include <wrl/client.h>
 
+#include "dbg/codeview.h"
+
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
+#include <cstring>
+#include <cwctype>
 #include <deque>
+#include <fstream>
 #include <functional>
 #include <future>
+#include <map>
 #include <mutex>
+#include <set>
 #include <thread>
 
 using Microsoft::WRL::ComPtr;
@@ -40,6 +47,60 @@ std::string toUtf8(const std::wstring& w) {
     std::string s((size_t)n, '\0');
     ::WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), s.data(), n, nullptr, nullptr);
     return s;
+}
+
+// A minidump's module list: each module's base and the PDB path in its CodeView record.
+std::map<ULONG64, std::string> dumpPdbPaths(const std::filesystem::path& dump) {
+    constexpr ULONG32 kMaxModules = 4096;
+    constexpr ULONG32 kMaxCv = 4096;
+    constexpr ULONG32 kRsdsHeader = 24;
+    std::map<ULONG64, std::string> out;
+    std::ifstream in(dump, std::ios::binary);
+    const auto readAt = [&in](uint64_t at, void* buf, std::size_t size) {
+        in.clear();
+        in.seekg(static_cast<std::streamoff>(at));
+        in.read(static_cast<char*>(buf), static_cast<std::streamsize>(size));
+        return in.gcount() == static_cast<std::streamsize>(size);
+    };
+    MINIDUMP_HEADER header = {};
+    if (!readAt(0, &header, sizeof header) || header.Signature != MINIDUMP_SIGNATURE) {
+        return out;
+    }
+    for (ULONG32 i = 0; i < header.NumberOfStreams && i < 1024; ++i) {
+        MINIDUMP_DIRECTORY dir = {};
+        if (!readAt(header.StreamDirectoryRva + uint64_t(i) * sizeof dir, &dir, sizeof dir)) {
+            break;
+        }
+        if (dir.StreamType != ModuleListStream) {
+            continue;
+        }
+        ULONG32 count = 0;
+        if (!readAt(dir.Location.Rva, &count, sizeof count)) {
+            break;
+        }
+        for (ULONG32 m = 0; m < count && m < kMaxModules; ++m) {
+            MINIDUMP_MODULE module = {};
+            if (!readAt(dir.Location.Rva + sizeof count + uint64_t(m) * sizeof module, &module, sizeof module)) {
+                break;
+            }
+            const ULONG32 size = (std::min)(module.CvRecord.DataSize, kMaxCv);
+            if (size <= kRsdsHeader) {
+                continue;
+            }
+            std::vector<char> cv(size);
+            if (!readAt(module.CvRecord.Rva, cv.data(), size) || std::memcmp(cv.data(), "RSDS", 4) != 0) {
+                continue;
+            }
+            std::string path(cv.data() + kRsdsHeader, size - kRsdsHeader);
+            const std::size_t end = path.find('\0');
+            if (end != std::string::npos) {
+                path.resize(end);
+                out[module.BaseOfImage] = path;
+            }
+        }
+        break;
+    }
+    return out;
 }
 
 std::string hrText(const char* what, HRESULT hr) {
@@ -163,9 +224,13 @@ struct DebugSession::Impl {
         ComPtr<IDebugClient5> client;
         ComPtr<IDebugControl4> control;
         ComPtr<IDebugSymbols3> symbols;
+        ComPtr<IDebugDataSpaces4> data;
         bool running = false;
         bool initialDone = false;
         bool isDump = false;
+        std::set<ULONG64> pdbChecked;           // module bases whose recorded PDB path was looked at
+        std::set<std::wstring> symbolFolders;   // folders appended to the symbol path (lower case)
+        std::map<ULONG64, std::string> dumpPdbPaths;   // a dump's module list: base -> recorded PDB path
     };
 
     struct BpRec {
@@ -194,7 +259,8 @@ struct DebugSession::Impl {
         STDMETHOD_(ULONG, AddRef)() override { return 1; }
         STDMETHOD_(ULONG, Release)() override { return 1; }
         STDMETHOD(GetInterestMask)(PULONG mask) override {
-            *mask = DEBUG_EVENT_BREAKPOINT | DEBUG_EVENT_EXCEPTION | DEBUG_EVENT_EXIT_PROCESS;
+            *mask = DEBUG_EVENT_BREAKPOINT | DEBUG_EVENT_EXCEPTION | DEBUG_EVENT_EXIT_PROCESS | DEBUG_EVENT_CREATE_PROCESS |
+                    DEBUG_EVENT_LOAD_MODULE;
             return S_OK;
         }
         STDMETHOD(Breakpoint)(PDEBUG_BREAKPOINT2 bp) override {
@@ -238,6 +304,17 @@ struct DebugSession::Impl {
             }
             return DEBUG_STATUS_BREAK;
         }
+        // The module's file, from its handle when there is one (dbgeng may name it after its recorded PDB).
+        static std::wstring imageName(ULONG64 file, PCWSTR image) {
+            if (file != 0) {
+                wchar_t path[MAX_PATH * 2] = {};
+                const DWORD n = ::GetFinalPathNameByHandleW(reinterpret_cast<HANDLE>(file), path, MAX_PATH * 2, FILE_NAME_NORMALIZED);
+                if (n > 0 && n < MAX_PATH * 2) {
+                    return path;
+                }
+            }
+            return image != nullptr ? image : L"";
+        }
         static bool isSerious(DWORD code) {
             return code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_ILLEGAL_INSTRUCTION ||
                    code == EXCEPTION_INT_DIVIDE_BY_ZERO || code == EXCEPTION_STACK_OVERFLOW ||
@@ -245,8 +322,10 @@ struct DebugSession::Impl {
         }
         STDMETHOD(CreateThread)(ULONG64, ULONG64, ULONG64) override { return DEBUG_STATUS_NO_CHANGE; }
         STDMETHOD(ExitThread)(ULONG) override { return DEBUG_STATUS_NO_CHANGE; }
-        STDMETHOD(CreateProcess)(ULONG64, ULONG64, ULONG64, ULONG, PCWSTR, PCWSTR, ULONG, ULONG, ULONG64,
+        // The exe arrives here, every DLL in LoadModule: both before their deferred symbols load.
+        STDMETHOD(CreateProcess)(ULONG64 file, ULONG64, ULONG64 base, ULONG, PCWSTR, PCWSTR image, ULONG, ULONG, ULONG64,
                                  ULONG64, ULONG64) override {
+            owner->followRecordedPdb(base, imageName(file, image));
             return DEBUG_STATUS_NO_CHANGE;
         }
         STDMETHOD(ExitProcess)(ULONG code) override {
@@ -255,7 +334,8 @@ struct DebugSession::Impl {
             owner->pending.kind = StopKind::ProcessExited;
             return DEBUG_STATUS_BREAK;
         }
-        STDMETHOD(LoadModule)(ULONG64, ULONG64, ULONG, PCWSTR, PCWSTR, ULONG, ULONG) override {
+        STDMETHOD(LoadModule)(ULONG64 file, ULONG64 base, ULONG, PCWSTR, PCWSTR image, ULONG, ULONG) override {
+            owner->followRecordedPdb(base, imageName(file, image));
             return DEBUG_STATUS_NO_CHANGE;
         }
         STDMETHOD(UnloadModule)(PCWSTR, ULONG64) override { return DEBUG_STATUS_NO_CHANGE; }
@@ -283,14 +363,18 @@ struct DebugSession::Impl {
                 *owner->capture += toUtf8(text);
                 return S_OK;
             }
-            std::lock_guard<std::mutex> lock(owner->mu);
-            owner->consoleText += toUtf8(text);
-            if (owner->consoleText.size() > kMaxConsole) {
-                owner->consoleText.erase(0, owner->consoleText.size() - kMaxConsole);
-            }
+            owner->appendConsole(toUtf8(text));
             return S_OK;
         }
     };
+
+    void appendConsole(const std::string& text) {
+        std::lock_guard<std::mutex> lock(mu);
+        consoleText += text;
+        if (consoleText.size() > kMaxConsole) {
+            consoleText.erase(0, consoleText.size() - kMaxConsole);
+        }
+    }
 
     // Shared (guarded by mu).
     mutable std::mutex mu;
@@ -499,7 +583,8 @@ struct DebugSession::Impl {
         }
         e->client->QueryInterface(IID_IDebugControl4, (void**)e->control.GetAddressOf());
         e->client->QueryInterface(IID_IDebugSymbols3, (void**)e->symbols.GetAddressOf());
-        if (!e->control || !e->symbols) {
+        e->client->QueryInterface(IID_IDebugDataSpaces4, (void**)e->data.GetAddressOf());
+        if (!e->control || !e->symbols || !e->data) {
             *error = "dbgeng interfaces unavailable";
             return nullptr;
         }
@@ -507,12 +592,98 @@ struct DebugSession::Impl {
         e->client->SetOutputCallbacksWide(&output);
         e->control->AddEngineOptions(DEBUG_ENGOPT_INITIAL_BREAK);
         e->control->SetCodeLevel(DEBUG_LEVEL_SOURCE);
-        e->symbols->SetSymbolOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS |
+        // IGNORE_CVREC: never follow the PDB path a module records (a \\server path would send the user's sign-in
+        // there); followRecordedPdb adds it back when it is local.
+        e->symbols->SetSymbolOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_IGNORE_CVREC |
                                      SYMOPT_FAIL_CRITICAL_ERRORS);
         if (!symbolPath.empty()) {
             e->symbols->SetSymbolPathWide(symbolPath.c_str());
         }
         return e;
+    }
+
+    // Adds a local folder to the symbol path, once.
+    bool appendSymbolFolder(const paths::LocalPath& folder) {
+        std::wstring key = folder.str();
+        std::transform(key.begin(), key.end(), key.begin(), ::towlower);
+        if (!eng->symbolFolders.insert(key).second) {
+            return false;
+        }
+        return SUCCEEDED(eng->symbols->AppendSymbolPathWide(folder.str().c_str()));
+    }
+
+    // The PDB path the module at `base` records: from its headers in the target's (or dump's) memory, else from the
+    // dump's module list.
+    std::string recordedPdb(ULONG64 base) {
+        std::string path = recordedPdbPath([this, base](uint64_t rva, void* out, uint32_t size) {
+            ULONG got = 0;
+            return SUCCEEDED(eng->data->ReadVirtual(base + rva, out, size, &got)) && got == size;
+        });
+        if (path.empty()) {
+            auto it = eng->dumpPdbPaths.find(base);
+            if (it != eng->dumpPdbPaths.end()) {
+                path = it->second;
+            }
+        }
+        return path;
+    }
+
+    // SYMOPT_IGNORE_CVREC's other half: a module's recorded PDB folder joins the symbol path only if it is on a local
+    // drive (links included); anything else gets a console line. Runs before the module's deferred symbols load.
+    void followRecordedPdb(ULONG64 base, const std::wstring& image) {
+        if (!eng || !eng->pdbChecked.insert(base).second) {
+            return;
+        }
+        const std::string recorded = recordedPdb(base);
+        if (recorded.empty()) {
+            return;
+        }
+        const paths::CheckedPath pdb = paths::CheckedPath::check(toWide(recorded));
+        if (pdb.kind() == paths::PathKind::Relative) {
+            return;   // a bare name (Windows' own DLLs): no place to follow, the symbol path is searched for it
+        }
+        std::optional<paths::LocalPath> folder;
+        if (pdb.isLocal()) {
+            folder = paths::LocalPath::from(paths::CheckedPath::check(std::filesystem::path(pdb.target()).parent_path().wstring()));
+        }
+        if (!folder) {
+            const std::wstring file = std::filesystem::path(image).filename().wstring();
+            appendConsole("not loading symbols from the path recorded in " + toUtf8(file.empty() ? image : file) + ": " + recorded +
+                          "; add a local symbol folder to load them\n");
+            return;
+        }
+        if (appendSymbolFolder(*folder)) {
+            rebindPending();
+        }
+    }
+
+    // A source breakpoint waiting for a module was evaluated before its load event reached followRecordedPdb, so it
+    // missed the folder just added: evaluating it again finds the module's (still deferred) symbols there.
+    void rebindPending() {
+        for (auto& r : bps) {
+            ULONG flags = 0;
+            if (r.bp == nullptr || r.kind != BreakpointKind::Source || FAILED(r.bp->GetFlags(&flags)) ||
+                !(flags & DEBUG_BREAKPOINT_DEFERRED)) {
+                continue;
+            }
+            r.bp->SetOffsetExpressionWide(lineExpression(r).c_str());
+        }
+    }
+    // Every loaded module not seen in a load event yet (a dump's, or one loaded before attaching).
+    void followAllRecordedPdbs() {
+        ULONG loaded = 0;
+        ULONG unloaded = 0;
+        if (FAILED(eng->symbols->GetNumberModules(&loaded, &unloaded))) {
+            return;
+        }
+        for (ULONG i = 0; i < loaded; ++i) {
+            ULONG64 base = 0;
+            wchar_t image[1024] = {};
+            if (SUCCEEDED(eng->symbols->GetModuleByIndex(i, &base))) {
+                eng->symbols->GetModuleNameStringWide(DEBUG_MODNAME_IMAGE, i, base, image, 1024, nullptr);
+                followRecordedPdb(base, image);
+            }
+        }
     }
 
     // Takes over a created engine whose target is starting; the first WaitForEvent stop publishes Paused.
@@ -526,7 +697,7 @@ struct DebugSession::Impl {
 
     void doLaunch(const LaunchOptions& opt) {
         // Default symbol path: the exe's own folder (its PDB), no symbol server.
-        std::wstring symPath = opt.symbolPath.empty() ? opt.exe.parent_path().wstring() : toWide(opt.symbolPath);
+        std::wstring symPath = opt.symbolPath.empty() ? opt.exe.parent_path().wstring() : toWide(opt.symbolPath.str());
         std::string error;
         auto e = createEngine(symPath, &error);
         if (!e) {
@@ -547,9 +718,9 @@ struct DebugSession::Impl {
         adopt(std::move(e));
     }
 
-    void doAttach(uint32_t pid, const std::string& symbolPath) {
+    void doAttach(uint32_t pid, const paths::SymbolPath& symbolPath) {
         std::string error;
-        auto e = createEngine(toWide(symbolPath), &error);
+        auto e = createEngine(toWide(symbolPath.str()), &error);
         if (!e) {
             return fail(error);
         }
@@ -560,17 +731,18 @@ struct DebugSession::Impl {
         adopt(std::move(e));
     }
 
-    void doOpenDump(const std::filesystem::path& dump, const std::string& symbolPath) {
+    void doOpenDump(const paths::CheckedPath& dump, const paths::SymbolPath& symbolPath) {
         std::string error;
-        auto e = createEngine(toWide(symbolPath), &error);
+        auto e = createEngine(toWide(symbolPath.str()), &error);
         if (!e) {
             return fail(error);
         }
-        HRESULT hr = e->client->OpenDumpFileWide(dump.c_str(), 0);
+        HRESULT hr = e->client->OpenDumpFileWide(dump.str().c_str(), 0);
         if (FAILED(hr)) {
             return fail(hrText("OpenDumpFile failed", hr));
         }
         e->isDump = true;
+        e->dumpPdbPaths = dumpPdbPaths(dump.str());
         adopt(std::move(e));
     }
 
@@ -611,6 +783,11 @@ struct DebugSession::Impl {
         return _wcsicmp(where.file.filename().c_str(), r.file.filename().c_str()) == 0;
     }
 
+    // Backtick source-line form; a not-yet-loaded module leaves it deferred until the module loads.
+    static std::wstring lineExpression(const BpRec& r) {
+        return L"`" + r.file.filename().wstring() + L":" + std::to_wstring(r.line) + L"`";
+    }
+
     bool insert(BpRec& r) {
         bool data = r.kind == BreakpointKind::Data;
         IDebugBreakpoint2* bp = nullptr;
@@ -628,9 +805,7 @@ struct DebugSession::Impl {
                 return false;
             }
         } else {
-            // Backtick source-line form; a not-yet-loaded module leaves it deferred until the module loads.
-            std::wstring expr = L"`" + r.file.filename().wstring() + L":" + std::to_wstring(r.line) + L"`";
-            bp->SetOffsetExpressionWide(expr.c_str());
+            bp->SetOffsetExpressionWide(lineExpression(r).c_str());
             if (!boundToRealLine(bp, r)) {
                 eng->control->RemoveBreakpoint2(bp);
                 return false;
@@ -686,6 +861,7 @@ struct DebugSession::Impl {
         if (!eng->initialDone) {
             eng->initialDone = true;
             stop.kind = StopKind::InitialBreak;
+            followAllRecordedPdbs();   // before anything loads symbols
             loadNatvis();
             insertAll();
             recordTargetProcess();
@@ -802,7 +978,7 @@ Result DebugSession::launch(const LaunchOptions& options) {
     return {};
 }
 
-Result DebugSession::attach(uint32_t pid, const std::string& symbolPath) {
+Result DebugSession::attach(uint32_t pid, const paths::SymbolPath& symbolPath) {
     Impl* impl = impl_.get();
     {
         std::lock_guard<std::mutex> lock(impl->mu);
@@ -820,15 +996,18 @@ Result DebugSession::attach(uint32_t pid, const std::string& symbolPath) {
     return {};
 }
 
-Result DebugSession::openDump(const std::filesystem::path& dump, const std::string& symbolPath) {
+Result DebugSession::openDump(const paths::CheckedPath& dump, const paths::SymbolPath& symbolPath) {
     Impl* impl = impl_.get();
     {
         std::lock_guard<std::mutex> lock(impl->mu);
         if (impl->snap.state != SessionState::Idle && impl->snap.state != SessionState::Exited) {
             return Result::fail("a target is already being debugged");
         }
-        if (!std::filesystem::exists(dump)) {
-            return Result::fail("dump not found: " + dump.string());
+        if (dump.kind() == paths::PathKind::Empty || dump.kind() == paths::PathKind::Url || dump.kind() == paths::PathKind::Device) {
+            return Result::fail(std::string("not a dump file path (") + paths::kindName(dump.kind()) + ")");
+        }
+        if (!std::filesystem::exists(dump.str())) {
+            return Result::fail("dump not found: " + toUtf8(dump.str()));
         }
         impl->snap.state = SessionState::Launching;
         impl->dumpMode = true;

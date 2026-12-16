@@ -48,7 +48,7 @@ TEST(DebugController, AttachThenDetachLeavesTargetRunning) {
     ASSERT_TRUE(::CreateProcessA(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi));
     {
         DebugController c;
-        ASSERT_TRUE(c.attach(pi.dwProcessId, std::filesystem::path(DEBUG_FIXTURE_EXE).parent_path().string()).ok);
+        ASSERT_TRUE(c.attach(pi.dwProcessId, paths::SymbolPath::parse(std::filesystem::path(DEBUG_FIXTURE_EXE).parent_path().u8string())).ok);
         EXPECT_EQ(c.session().waitForStop().state, dbg::SessionState::Paused);
         EXPECT_TRUE(c.active());
         ASSERT_TRUE(c.detach().ok);

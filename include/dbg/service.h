@@ -50,9 +50,10 @@ public:
     // No folder to launch from: debug_launch refuses everything (unlike an empty root list). Any thread.
     void refuseAllLaunches();
     bool launchesRefused() const;
-    // Below the full policy, debug_launch/attach/open_dump refuse a symbolPath that is not local (mcp::localSymbolPath):
-    // dbgeng would contact that host, and a \\server path sends it the user's NTLM credentials. A host that asks the user
-    // about such paths itself (the IDE) turns this off. Any thread.
+    // Below the full policy, debug_launch/attach/open_dump refuse a symbolPath that is not local (paths::SymbolPath), and
+    // debug_open_dump a dump that is not on a local drive: dbgeng would contact that host, and a \\server path or mapped
+    // drive sends it the user's NTLM credentials. A host that asks the user about such paths itself (the IDE) turns this
+    // off. Any thread.
     void setHostChecksSymbolPaths(bool checks) { hostChecksSymbolPaths_ = checks; }
 
     // Commands the current policy allows.

@@ -383,6 +383,16 @@ if(MSVC)
     target_compile_options(lex PRIVATE /utf-8)
 endif()
 
+# paths - what a path really leads to (local drive, mapped drive, \\server share, device, URL), links followed by
+# reading their targets, before anything opens it; dbgeng symbol paths too. std-only header (docs/ide-mcp-security.md §2).
+add_library(paths STATIC
+    src/paths/paths.cpp
+    include/paths/paths.h)
+target_include_directories(paths PUBLIC include)
+if(MSVC)
+    target_compile_options(paths PRIVATE /utf-8)
+endif()
+
 # mcp - Model Context Protocol server core (JSON-RPC over a ToolProvider) plus a named-pipe transport. Shared by
 # cppdebug_mcp and the codetools IDE; codetools_mcp is the stdio bridge MCP clients start.
 add_library(mcp STATIC
@@ -410,15 +420,17 @@ set(CPPDEBUG_DBGENG_DIR "$ENV{ProgramFiles\(x86\)}/Windows Kits/10/Debuggers/x64
     "Debugging Tools for Windows x64 folder (dbgeng.dll and friends, copied next to debugger executables)")
 add_library(cppdebug STATIC
     src/dbg/session.cpp
+    src/dbg/codeview.cpp
     src/dbg/service.cpp
     src/dbg/mcp_server.cpp
     include/dbg/types.h
+    include/dbg/codeview.h
     include/dbg/session.h
     include/dbg/service.h
     include/dbg/mcp_server.h)
 # JSON is newui's vendored json5 (header-only); service.h exposes its types, hence PUBLIC.
 target_include_directories(cppdebug PUBLIC include "${newui_SOURCE_DIR}/3rdparty/json5/include")
-target_link_libraries(cppdebug PUBLIC dbgeng.lib mcp)
+target_link_libraries(cppdebug PUBLIC dbgeng.lib mcp paths)
 if(MSVC)
     target_compile_options(cppdebug PRIVATE /utf-8)
 endif()

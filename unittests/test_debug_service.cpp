@@ -6,6 +6,8 @@
 #include <fstream>
 #include <sstream>
 
+#include <windows.h>
+
 using namespace dbg;
 
 namespace {
@@ -201,6 +203,30 @@ TEST(DebugService, ASymbolPathThatIsNotLocalNeedsTheFullPolicy) {
     svc.setHostChecksSymbolPaths(false);
     svc.setPolicy(PolicyLevel::Full);
     EXPECT_EQ(call("debug_launch", unc).find("is not local"), std::string::npos);
+}
+
+namespace {
+unsigned mappedQ(wchar_t letter) {
+    if (letter == L'Q') {
+        return DRIVE_REMOTE;
+    }
+    const wchar_t root[] = {letter, L':', L'\\', L'\0'};
+    return ::GetDriveTypeW(root);
+}
+} // namespace
+
+// A mapped drive or a share is refused below full, as a symbol folder and as a dump.
+TEST(DebugService, AMappedDriveOrShareIsNotLocal) {
+    const paths::DriveTypeFunction previous = paths::setDriveTypeFunction(&mappedQ);
+    DebugService svc(PolicyLevel::Standard);
+    const auto error = [&svc](const std::string& name, const std::string& args) {
+        return std::string(svc.callText(name, args)["error"].get_c_str());
+    };
+    EXPECT_NE(error("debug_attach", R"({"pid":4294967291,"symbolPath":"Q:\\syms"})").find("is not local"), std::string::npos);
+    EXPECT_NE(error("debug_open_dump", R"({"path":"Q:\\dumps\\a.dmp"})").find("not on a local drive"), std::string::npos);
+    EXPECT_NE(error("debug_open_dump", R"({"path":"\\\\host.invalid\\share\\a.dmp"})").find("not on a local drive"), std::string::npos);
+    EXPECT_EQ(error("debug_open_dump", R"({"path":"C:\\no_such.dmp"})").find("not on a local drive"), std::string::npos);
+    paths::setDriveTypeFunction(previous);
 }
 
 TEST(DebugMcp, ProtocolOverStdioStreams) {

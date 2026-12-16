@@ -2,6 +2,8 @@
 // See debugger-plan.md.
 #pragma once
 
+#include <paths/paths.h>
+
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -125,7 +127,7 @@ struct LaunchOptions {
     std::filesystem::path exe;
     std::string args;
     std::filesystem::path cwd;
-    std::string symbolPath; // empty: engine default
+    paths::SymbolPath symbolPath; // empty: the exe's folder
 };
 
 } // namespace dbg

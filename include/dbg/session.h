@@ -20,8 +20,10 @@ public:
     // Idle/Exited -> Launching -> Paused at the initial break (or Exited with snapshot().error set).
     Result launch(const LaunchOptions& options);
     // Attach to a running process (stops at the attach break); or open a crash dump (inspect only).
-    Result attach(uint32_t pid, const std::string& symbolPath = {});
-    Result openDump(const std::filesystem::path& dump, const std::string& symbolPath = {});
+    // Every session also adds the folder of each module's recorded PDB path when that is on a local drive; any other
+    // recorded path is never followed and gets one console line instead (docs/ide-mcp-security.md §2).
+    Result attach(uint32_t pid, const paths::SymbolPath& symbolPath = {});
+    Result openDump(const paths::CheckedPath& dump, const paths::SymbolPath& symbolPath = {});
     void terminate(); // kills a launched/attached target
     Result detach(); // lets an attached/launched target live on
 

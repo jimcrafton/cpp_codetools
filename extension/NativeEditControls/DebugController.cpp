@@ -62,12 +62,12 @@ namespace CodeToolsVsix
         return result;
     }
 
-    dbg::Result DebugController::attach(std::uint32_t pid, const std::string& symbolPath)
+    dbg::Result DebugController::attach(std::uint32_t pid, const paths::SymbolPath& symbolPath)
     {
         return session_.attach(pid, symbolPath);
     }
 
-    dbg::Result DebugController::openDump(const std::filesystem::path& dump, const std::string& symbolPath)
+    dbg::Result DebugController::openDump(const paths::CheckedPath& dump, const paths::SymbolPath& symbolPath)
     {
         return session_.openDump(dump, symbolPath);
     }

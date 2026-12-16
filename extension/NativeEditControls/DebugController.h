@@ -41,9 +41,9 @@ namespace CodeToolsVsix
         // Full form: an empty cwd means the exe's folder.
         dbg::Result start(const dbg::LaunchOptions& options);
         // Attach to a running process (symbolPath: folders with its symbols; defaults to nothing extra).
-        dbg::Result attach(std::uint32_t pid, const std::string& symbolPath = {});
+        dbg::Result attach(std::uint32_t pid, const paths::SymbolPath& symbolPath = {});
         // Open a crash dump for inspection only.
-        dbg::Result openDump(const std::filesystem::path& dump, const std::string& symbolPath = {});
+        dbg::Result openDump(const paths::CheckedPath& dump, const paths::SymbolPath& symbolPath = {});
         // Lets an attached/launched target keep running.
         dbg::Result detach();
         void stop();

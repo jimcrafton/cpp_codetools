@@ -1,10 +1,12 @@
 // cppdebug Phase 0: launch the fixture under dbgeng, break, read the stack, step, run to exit.
 #include "dbg/session.h"
+#include "dbg/codeview.h"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 #include <thread>
@@ -546,7 +548,7 @@ TEST(DebugAttach, AttachInspectDetachLeavesTargetRunning) {
     ASSERT_NE(pi.hProcess, nullptr);
     {
         DebugSession s;
-        ASSERT_TRUE(s.attach(pi.dwProcessId, exeDir()).ok);
+        ASSERT_TRUE(s.attach(pi.dwProcessId, paths::SymbolPath::parse(exeDir())).ok);
         Snapshot snap = s.waitForStop();
         ASSERT_EQ(snap.state, SessionState::Paused) << snap.error << s.console();
         EXPECT_EQ(snap.stop.kind, StopKind::InitialBreak);
@@ -568,7 +570,7 @@ TEST(DebugAttach, TerminateKillsAttachedTarget) {
     ASSERT_NE(pi.hProcess, nullptr);
     {
         DebugSession s;
-        ASSERT_TRUE(s.attach(pi.dwProcessId, exeDir()).ok);
+        ASSERT_TRUE(s.attach(pi.dwProcessId, paths::SymbolPath::parse(exeDir())).ok);
         ASSERT_EQ(s.waitForStop().state, SessionState::Paused);
         s.terminate();
     }
@@ -593,7 +595,7 @@ TEST(DebugDump, OpenInspectButCannotRun) {
     ASSERT_TRUE(std::filesystem::exists(dump));
 
     DebugSession s;
-    ASSERT_TRUE(s.openDump(dump, exeDir()).ok);
+    ASSERT_TRUE(s.openDump(paths::CheckedPath::check(dump.wstring()), paths::SymbolPath::parse(exeDir())).ok);
     Snapshot snap = s.waitForStop();
     ASSERT_EQ(snap.state, SessionState::Paused) << snap.error << s.console();
     ASSERT_FALSE(snap.stack.empty());
@@ -609,4 +611,241 @@ TEST(DebugDump, OpenInspectButCannotRun) {
     EXPECT_FALSE(s.stepOver().ok);
     s.terminate();
     std::filesystem::remove(dump);
+}
+
+// ---- PDB paths recorded in binaries (docs/ide-mcp-security.md §2): SYMOPT_IGNORE_CVREC, local folders added back.
+
+namespace {
+
+// The fixture mapped as an image (sections at their RVAs), as the reader sees a module in memory.
+struct MappedImage {
+    HMODULE module = nullptr;
+    const unsigned char* base = nullptr;
+    size_t size = 0;
+    explicit MappedImage(const std::filesystem::path& file) {
+        module = ::LoadLibraryExW(file.c_str(), nullptr, LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+        if (module != nullptr) {
+            base = reinterpret_cast<const unsigned char*>(reinterpret_cast<uintptr_t>(module) & ~uintptr_t(3));
+            auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+            size = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew)->OptionalHeader.SizeOfImage;
+        }
+    }
+    ~MappedImage() {
+        if (module != nullptr) {
+            ::FreeLibrary(module);
+        }
+    }
+    std::string pdbPath() const {
+        return recordedPdbPath([this](uint64_t rva, void* out, uint32_t n) {
+            if (rva + n > size) {
+                return false;
+            }
+            std::memcpy(out, base + rva, n);
+            return true;
+        });
+    }
+};
+
+// A temp folder with copies of the fixture exe and DLL and none of their PDBs.
+struct FixtureCopy {
+    std::filesystem::path dir;
+    std::filesystem::path exe;
+    explicit FixtureCopy(const char* name) {
+        dir = std::filesystem::temp_directory_path() / (std::string(name) + "_" + std::to_string(::GetCurrentProcessId()));
+        std::filesystem::remove_all(dir);
+        std::filesystem::create_directories(dir);
+        const std::filesystem::path from = std::filesystem::path(DEBUG_FIXTURE_EXE).parent_path();
+        exe = dir / "cppdebug_fixture.exe";
+        std::filesystem::copy_file(DEBUG_FIXTURE_EXE, exe);
+        std::filesystem::copy_file(from / "cppdebug_fixture_dll.dll", dir / "cppdebug_fixture_dll.dll");
+    }
+    ~FixtureCopy() {
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+    // Replaces the PDB path a copy records (same length or shorter, padded with NULs).
+    static bool patchRecordedPath(const std::filesystem::path& file, const std::string& recorded, const std::string& replacement) {
+        std::string bytes;
+        {
+            std::ifstream in(file, std::ios::binary);
+            bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
+        const size_t at = bytes.find(recorded + '\0');
+        if (at == std::string::npos || replacement.size() > recorded.size()) {
+            return false;
+        }
+        std::string padded = replacement;
+        padded.resize(recorded.size(), '\0');
+        bytes.replace(at, padded.size(), padded);
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        return static_cast<bool>(out);
+    }
+};
+
+size_t countOf(const std::string& text, const std::string& what) {
+    size_t n = 0;
+    for (size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + 1)) {
+        ++n;
+    }
+    return n;
+}
+
+} // namespace
+
+TEST(DebugPdbPaths, TheRsdsReaderFindsTheFixturesPdb) {
+    MappedImage image(DEBUG_FIXTURE_EXE);
+    ASSERT_NE(image.module, nullptr) << ::GetLastError();
+    const std::string pdb = image.pdbPath();
+    ASSERT_FALSE(pdb.empty());
+    const std::filesystem::path expected = std::filesystem::path(DEBUG_FIXTURE_EXE).replace_extension(".pdb");
+    EXPECT_TRUE(std::filesystem::path(pdb).is_absolute()) << pdb;
+    EXPECT_TRUE(std::filesystem::equivalent(std::filesystem::u8path(pdb), expected)) << pdb;
+
+    EXPECT_TRUE(recordedPdbPath([](uint64_t, void*, uint32_t) { return false; }).empty()) << "nothing readable";
+    const char junk[64] = "not a PE file";
+    EXPECT_TRUE(recordedPdbPath([&junk](uint64_t rva, void* out, uint32_t n) {
+                    if (rva + n > sizeof junk) {
+                        return false;
+                    }
+                    std::memcpy(out, junk + rva, n);
+                    return true;
+                }).empty());
+}
+
+TEST(DebugPdbPaths, APdbNextToTheExeHasLineNumbers) {
+    DebugSession s;
+    uint32_t id = 0;
+    ASSERT_TRUE(s.addBreakpoint(DEBUG_FIXTURE_SOURCE, lineOf("MARK_SUM"), &id).ok);
+    ASSERT_TRUE(s.launch(fixtureLaunch()).ok);
+    ASSERT_EQ(s.waitForStop().state, SessionState::Paused);
+    ASSERT_TRUE(s.resume().ok);
+    Snapshot snap = s.waitForStop();
+    ASSERT_EQ(snap.state, SessionState::Paused) << s.console();
+    EXPECT_EQ(snap.stop.breakpointId, id);
+    EXPECT_EQ(snap.current.line, lineOf("MARK_SUM"));
+    EXPECT_EQ(s.console().find("not loading symbols"), std::string::npos) << s.console();
+    s.terminate();
+}
+
+// The copies' PDBs are only at the absolute paths they record: the exe's in the build folder, the DLL's in a folder of
+// its own, which joins the symbol path while the target runs (the DLL loads after the initial break, with a breakpoint
+// already waiting for it: its symbols must not have been looked for yet).
+TEST(DebugPdbPaths, APdbOnlyAtItsRecordedLocalPathHasLineNumbers) {
+    FixtureCopy copy("cppdebug_pdb_recorded");
+    ASSERT_FALSE(std::filesystem::exists(copy.dir / "cppdebug_fixture.pdb"));
+    // Each PDB moves to a short folder of its own and the copy records that path (the build folder holds both).
+    std::vector<std::filesystem::path> pdbDirs;
+    struct Cleanup {
+        std::vector<std::filesystem::path>& dirs;
+        ~Cleanup() {
+            for (const auto& dir : dirs) {
+                std::error_code ec;
+                std::filesystem::remove_all(dir, ec);
+            }
+        }
+    } cleanup{pdbDirs};
+    for (const char* name : {"cppdebug_fixture.exe", "cppdebug_fixture_dll.dll"}) {
+        const std::filesystem::path image = copy.dir / name;
+        const std::string recorded = MappedImage(image).pdbPath();
+        ASSERT_FALSE(recorded.empty()) << name;
+        const std::filesystem::path dir = std::filesystem::temp_directory_path() / ("cpdb" + std::to_string(::GetCurrentProcessId()) + "_" + std::to_string(pdbDirs.size()));
+        const std::filesystem::path pdb = dir / std::filesystem::u8path(recorded).filename();
+        if (pdb.u8string().size() > recorded.size()) {
+            GTEST_SKIP() << "the temp folder's path is longer than the build's: " << pdb.u8string();
+        }
+        std::filesystem::remove_all(dir);
+        std::filesystem::create_directories(dir);
+        pdbDirs.push_back(dir);
+        std::filesystem::copy_file(std::filesystem::u8path(recorded), pdb);
+        ASSERT_TRUE(FixtureCopy::patchRecordedPath(image, recorded, pdb.u8string())) << name;
+    }
+    DebugSession s;
+    uint32_t dllBp = 0;
+    ASSERT_TRUE(s.addBreakpoint(DEBUG_FIXTURE_DLL_SOURCE, lineOfIn(DEBUG_FIXTURE_DLL_SOURCE, "MARK_DLL"), &dllBp).ok);
+    LaunchOptions o;
+    o.exe = copy.exe;
+    o.args = "dll";
+    ASSERT_TRUE(s.launch(o).ok);   // symbol path: the copy's folder, which has no PDB
+    Snapshot snap = s.waitForStop();
+    ASSERT_EQ(snap.state, SessionState::Paused) << snap.error;
+    ASSERT_TRUE(s.resume().ok);
+    snap = s.waitForStop();
+    ASSERT_EQ(snap.state, SessionState::Paused) << s.console();
+    EXPECT_EQ(snap.stop.breakpointId, dllBp) << s.console();
+    EXPECT_EQ(snap.current.line, lineOfIn(DEBUG_FIXTURE_DLL_SOURCE, "MARK_DLL"));
+    ASSERT_GE(snap.stack.size(), 2u);
+    EXPECT_EQ(snap.stack[0].function, "dll_work");
+    EXPECT_EQ(snap.stack[1].function, "main") << "the exe's lines too";
+    EXPECT_NE(snap.stack[1].where.line, 0u);
+    std::vector<ModuleInfo> mods;
+    ASSERT_TRUE(s.modules(mods).ok);
+    for (const ModuleInfo& m : mods) {
+        if (m.name == "cppdebug_fixture" || m.name == "cppdebug_fixture_dll") {
+            EXPECT_EQ(m.symbols, "pdb") << m.name;
+        }
+    }
+    EXPECT_EQ(s.console().find("not loading symbols"), std::string::npos) << s.console();
+    s.terminate();
+}
+
+TEST(DebugPdbPaths, ARecordedShareIsNeverContacted) {
+    std::string recorded = MappedImage(DEBUG_FIXTURE_EXE).pdbPath();
+    ASSERT_FALSE(recorded.empty());
+    FixtureCopy copy("cppdebug_pdb_share");
+    const std::string share = "\\\\127.0.0.1\\x\\y.pdb";
+    ASSERT_TRUE(FixtureCopy::patchRecordedPath(copy.exe, recorded, share));
+    ASSERT_EQ(MappedImage(copy.exe).pdbPath(), share);
+
+    DebugSession s;
+    LaunchOptions o;
+    o.exe = copy.exe;
+    ASSERT_TRUE(s.launch(o).ok);
+    Snapshot snap = s.waitForStop();
+    ASSERT_EQ(snap.state, SessionState::Paused) << snap.error;
+    const std::string line = "not loading symbols from the path recorded in cppdebug_fixture.exe: " + share +
+                             "; add a local symbol folder to load them";
+    EXPECT_EQ(countOf(s.console(), line), 1u) << s.console();
+
+    // Load its symbols now, with dbghelp reporting every place it looks: never the share.
+    std::string noisy = s.execute("!sym noisy");
+    noisy += s.execute(".reload /f");
+    noisy += s.execute("lm m cppdebug_fixture");
+    std::vector<ModuleInfo> mods;
+    ASSERT_TRUE(s.modules(mods).ok);
+    const auto it = std::find_if(mods.begin(), mods.end(), [](const ModuleInfo& m) { return m.base != 0 && m.image.filename() != L"ntdll.dll" && m.image.extension() == L".exe"; });
+    ASSERT_NE(it, mods.end());
+    EXPECT_NE(it->symbols, "pdb");
+    const std::string all = s.console() + noisy;
+    EXPECT_EQ(countOf(all, "127.0.0.1"), 1u) << all;   // only the line above
+    s.terminate();
+}
+
+// A dump of the fixture opened with a symbol path that has no PDB: the dump's recorded local path finds it.
+TEST(DebugPdbPaths, ADumpFindsItsPdbAtTheRecordedLocalPath) {
+    std::filesystem::path dump = std::filesystem::temp_directory_path() / "cppdebug_fixture_pdbpath.dmp";
+    std::filesystem::remove(dump);
+    {
+        AtLocals t;
+        ASSERT_TRUE(t.ok);
+        t.s.execute(".dump /ma \"" + dump.string() + "\"");
+    }
+    ASSERT_TRUE(std::filesystem::exists(dump));
+    FixtureCopy empty("cppdebug_pdb_dump");   // a folder without the PDB, as the symbol path
+    DebugSession s;
+    ASSERT_TRUE(s.openDump(paths::CheckedPath::check(dump.wstring()), paths::SymbolPath::parse(empty.dir.u8string())).ok);
+    Snapshot snap = s.waitForStop();
+    ASSERT_EQ(snap.state, SessionState::Paused) << snap.error << s.console();
+    const auto compute = std::find_if(snap.stack.begin(), snap.stack.end(), [](const StackFrame& f) { return f.function == "compute"; });
+    ASSERT_NE(compute, snap.stack.end()) << s.console();
+    EXPECT_NE(compute->where.line, 0u);
+    s.terminate();
+    std::filesystem::remove(dump);
+}
+
+TEST(DebugPdbPaths, ADumpPathMustBeAFile) {
+    DebugSession s;
+    EXPECT_FALSE(s.openDump(paths::CheckedPath::check(L"\\\\.\\pipe\\x")).ok);
+    EXPECT_FALSE(s.openDump(paths::CheckedPath::check(L"https://example.invalid/a.dmp")).ok);
+    EXPECT_FALSE(s.openDump(paths::CheckedPath::check(L"")).ok);
 }

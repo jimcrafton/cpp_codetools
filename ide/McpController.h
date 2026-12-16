@@ -139,7 +139,7 @@ namespace codetools
             std::string argsText;
             std::string caller;   // callerName() of the asking client
             PermitPromise reply;
-            std::string symbols;   // a debug tool's symbolPath when it is not local (McpPolicy::localSymbolPath)
+            std::string symbols;   // the parts of a debug tool's symbolPath that are not local (paths::SymbolPath::remoteParts)
             unsigned long long created = 0;   // Attach: the target's creation time, checked again just before attaching
             bool outside = false;   // Dump: outside the launch roots (and not yet approved)
         };

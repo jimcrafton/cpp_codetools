@@ -2,12 +2,15 @@
 #include "../ide/McpPolicy.h"
 
 #include <mcp/policy.h>
+#include <paths/paths.h>
 
 #include <gtest/gtest.h>
 
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+
+#include <windows.h>
 
 using codetools::McpPolicy;
 using mcp::PolicyLevel;
@@ -134,17 +137,27 @@ TEST(McpPolicy, ALinkUnderTheOpenFolderThatPointsOutsideIsOutside) {
     EXPECT_FALSE(McpPolicy::resolvesUnder((f.open / "link.txt").u8string(), folder));
 }
 
-TEST(McpPolicy, ASymbolPathIsLocalOnlyForLocalFoldersAndTheMicrosoftServer) {
-    for (const char* path : {"", "C:\\symbols", "c:/syms;D:\\more", "srv*C:\\symcache*https://msdl.microsoft.com/download/symbols",
-                             "SRV*c:\\cache*HTTPS://msdl.microsoft.com/download/symbols/", "srv**https://msdl.microsoft.com/download/symbols",
-                             "cache*C:\\cache;srv*https://msdl.microsoft.com/download/symbols", " C:\\a ; ;D:\\b "}) {
-        EXPECT_TRUE(mcp::localSymbolPath(path)) << path;
+namespace {
+    // M: is a mapped network drive (paths::setDriveTypeFunction); the rest are asked of Windows.
+    unsigned mappedM(wchar_t letter) {
+        if (letter == L'M') {
+            return DRIVE_REMOTE;
+        }
+        const wchar_t root[] = {letter, L':', L'\\', L'\0'};
+        return ::GetDriveTypeW(root);
     }
-    for (const char* path : {"\\\\symhost\\syms", "C:\\syms;\\\\symhost\\syms", "srv*C:\\cache*\\\\symhost\\syms",
-                             "srv*C:\\cache*https://symbols.example.com/", "srv*C:\\cache*http://msdl.microsoft.com/download/symbols",
-                             "srv*C:\\cache*https://msdl.microsoft.com.example.com/download/symbols",
-                             "symsrv*symsrv.dll*C:\\cache*https://msdl.microsoft.com/download/symbols", "syms", "parent\\syms",
-                             "\\\\?\\C:\\syms", "//symhost/syms", "C:", "https://msdl.microsoft.com/download/symbols"}) {
-        EXPECT_FALSE(mcp::localSymbolPath(path)) << path;
-    }
+}
+
+// Part 2 of the symbol-path work: a mapped drive is never local, for dumps and symbol paths alike.
+TEST(McpPolicy, AMappedDriveIsNotLocalForDumpsOrSymbols) {
+    const paths::DriveTypeFunction previous = paths::setDriveTypeFunction(&mappedM);
+    EXPECT_TRUE(McpPolicy::dumpNeedsNoQuestion("C:\\dumps\\a.dmp", {"C:\\dumps"}));
+    EXPECT_FALSE(McpPolicy::dumpNeedsNoQuestion("C:\\other\\a.dmp", {"C:\\dumps"})) << "outside the folder";
+    EXPECT_FALSE(McpPolicy::dumpNeedsNoQuestion("M:\\dumps\\a.dmp", {"M:\\dumps"})) << "under the folder, but on a mapped drive";
+    EXPECT_FALSE(McpPolicy::dumpNeedsNoQuestion("\\\\host\\share\\a.dmp", {"\\\\host\\share"}));
+    EXPECT_FALSE(McpPolicy::dumpNeedsNoQuestion("relative.dmp", {"C:\\dumps"}));
+    EXPECT_FALSE(paths::SymbolPath::parse("M:\\syms").isLocal());
+    EXPECT_FALSE(paths::SymbolPath::parse("srv*M:\\cache*https://msdl.microsoft.com/download/symbols").isLocal());
+    EXPECT_TRUE(paths::SymbolPath::parse("srv*C:\\cache*https://msdl.microsoft.com/download/symbols").isLocal());
+    paths::setDriveTypeFunction(previous);
 }

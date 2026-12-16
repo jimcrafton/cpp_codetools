@@ -99,14 +99,14 @@ namespace codetools
             if (dialog.showModal(context_->frame) == newui::DialogResult::Ok && dialog.choice())
             {
                 attachSymbols_ = dialog.choice()->symbolPath;
-                report("Attach", debug_.attach(dialog.choice()->pid, attachSymbols_));
+                report("Attach", debug_.attach(dialog.choice()->pid, paths::SymbolPath::parse(attachSymbols_)));
             }
         }, notDebugging});
         commands.add({"debug.openDump", [this]() {
             const std::filesystem::path dump = showOpenDialog(context_->frame->frameHandle());
             if (!dump.empty())
             {
-                report("Open dump", debug_.openDump(dump, attachSymbols_));
+                report("Open dump", debug_.openDump(paths::CheckedPath::check(dump.wstring()), paths::SymbolPath::parse(attachSymbols_)));
             }
         }, notDebugging});
         // Not debugging: F5 starts the last launch; otherwise it continues.
@@ -184,7 +184,7 @@ namespace codetools
         options.exe = launch_.exe;
         options.args = launch_.args;
         options.cwd = launch_.cwd;
-        options.symbolPath = launch_.symbolPath;
+        options.symbolPath = paths::SymbolPath::parse(launch_.symbolPath);
         report("Debug start", debug_.start(options));
     }
 

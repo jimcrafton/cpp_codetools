@@ -331,10 +331,11 @@ namespace codetools
         }
         if (name.rfind("debug_", 0) == 0)
         {
-            const std::string symbols = argString(args, "symbolPath");
-            if (!symbols.empty() && !mcp::localSymbolPath(symbols))
+            const paths::SymbolPath symbols = paths::SymbolPath::parse(argString(args, "symbolPath"));
+            for (const std::string& part : symbols.remoteParts())
             {
-                request.symbols = symbols;   // dbgeng would contact that host (a \\server path with the user's credentials)
+                // dbgeng would contact that host (a \\server path or mapped drive with the user's credentials)
+                request.symbols += (request.symbols.empty() ? "" : ", ") + part;
             }
         }
         if (name == "debug_launch")
@@ -370,10 +371,15 @@ namespace codetools
                 error = "the dump path must be absolute: " + request.path;
                 return Verdict::Refuse;
             }
-            const std::vector<std::filesystem::path> roots = debugTools_ != nullptr ? debugTools_->launchRoots() : std::vector<std::filesystem::path>();
-            const bool underRoot = std::any_of(roots.begin(), roots.end(), [&request](const std::filesystem::path& root) {
-                return McpPolicy::resolvesUnder(request.path, root.u8string());
-            });
+            std::vector<std::string> roots;
+            if (debugTools_ != nullptr)
+            {
+                for (const std::filesystem::path& root : debugTools_->launchRoots())
+                {
+                    roots.push_back(root.u8string());
+                }
+            }
+            const bool underRoot = McpPolicy::dumpNeedsNoQuestion(request.path, roots);
             const std::wstring wide = newui::utf8ToWide(request.path);
             const auto same = [&wide](const std::string& approved) { return samePath(newui::utf8ToWide(approved), wide); };
             const bool approved = std::any_of(approvedDumps_.begin(), approvedDumps_.end(), same) ||
@@ -499,9 +505,17 @@ namespace codetools
                            ", which lets it read and change that program's memory. Asked every time.";
                 break;
             case Ask::Dump:
+            {
+                const paths::PathKind where = paths::CheckedPath::check(newui::utf8ToWide(request.path)).kind();
                 question = client + " wants to open the crash dump " + request.path +
-                           (request.outside ? ", outside the open folder. Allow lasts until codetools closes." : ".");
+                           (where != paths::PathKind::LocalDrive ? std::string(", which is on a ") + paths::kindName(where) +
+                                                                       ": opening it sends your Windows sign-in to that host."
+                                                                 : std::string()) +
+                           (request.outside ? (where == paths::PathKind::LocalDrive ? ", outside the open folder." : "") +
+                                                  std::string(" Allow lasts until codetools closes.")
+                                            : ".");
                 break;
+            }
             case Ask::Launch:
                 question = client + " wants to debug " + request.path + ".";
                 break;

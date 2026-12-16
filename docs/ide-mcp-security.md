@@ -151,6 +151,65 @@ Tests:
 - `AttachingTheDebuggerAsksEveryTimeAndNamesTheTarget` adds a target killed while the bar is up: Allow, then "the
   process exited".
 
+Symbol-path follow-up (2026-12-15): **one path classifier, mapped drives, and PDB paths recorded in binaries.**
+- **`paths` library** (`include/paths`, `src/paths`, `paths_tests`). `CheckedPath::check()` is the only way to make one.
+  Its kind is fixed when it is built: `LocalDrive`, `RemoteDrive` (a drive letter mapped to a share, from
+  `GetDriveTypeW`), `Unc` (`\\server\share`, `\\?\UNC\`, `\??\UNC\`), `Device` (`\\.\`, other `\\?\`/`\??\` forms),
+  `Url`, `Relative` or `Empty`. `\\?\X:\` counts as a drive path. For the part that exists, each reparse point's target
+  is read with `FSCTL_GET_REPARSE_POINT` on a handle opened with `FILE_FLAG_OPEN_REPARSE_POINT`, never followed. The path
+  is classified by where it leads, so `C:\syms` -> `\\server\share` is `Unc`. A link whose target can't be read is
+  `Device`.
+  - `LocalPath::from(CheckedPath)` is the only way to get a `LocalPath`. `SymbolPath::parse` replaces
+    `mcp::localSymbolPath`, which is removed: each folder and each `srv*`/`cache*` part is a `CheckedPath`, and
+    `remoteParts()` names the ones that are not local.
+  - The drive-type lookup can be replaced (`setDriveTypeFunction`), so the mapped-drive case is tested without a real
+    mapped drive.
+  - `McpPolicy::resolvesUnder` compares the link-resolved targets from `CheckedPath`; before, it used `weakly_canonical`,
+    which opened through links.
+- **Mapped drives (part 2).** All three checks go through `paths`:
+  - The IDE's symbolPath question uses `SymbolPath::remoteParts`, and the question names those parts.
+  - `cppdebug_mcp`'s refusal uses `SymbolPath`. It now also refuses a `debug_open_dump` path that is not on a local
+    drive, below the full policy.
+  - The IDE's dump check is now `McpPolicy::dumpNeedsNoQuestion`. A dump on a mapped drive or a share always asks, even
+    under the open folder, and the question says opening it sends the user's sign-in to that host.
+  - `DebugSession::attach`/`openDump`, `LaunchOptions::symbolPath` and `DebugController` take `paths::SymbolPath` and
+    `paths::CheckedPath`. `openDump` refuses a device, URL or empty path.
+- **PDB paths recorded in binaries (part 3).** Each exe and DLL records a PDB path in its CodeView (RSDS) entry, and
+  dbgeng used to try that path. If it is a `\\server` path, dbgeng contacts that host and sends NTLM credentials, with
+  no `symbolPath` argument needed: an exe built from a hostile repo, or any DLL it loads, is enough.
+  - Every session (IDE, `cppdebug_mcp`, testharness) now sets `SYMOPT_IGNORE_CVREC`.
+  - On `CreateProcess`/`LoadModule`, and for all modules at the first stop (dumps, modules that were loaded before
+    attaching), `followRecordedPdb` reads the record itself with `dbg::recordedPdbPath`: PE headers -> debug directory
+    -> CODEVIEW -> path, from target memory. For a dump it falls back to the module list's `CvRecord`.
+  - If the PDB path and its folder are `LocalDrive`, the folder is added through `appendSymbolFolder(const LocalPath&)`,
+    once per folder.
+  - A bare name (`ntdll.pdb`, as Windows' own DLLs record) is skipped silently: there is nothing to follow.
+  - Anything else gets one console line: "not loading symbols from the path recorded in X.dll: \\server\...; add a
+    local symbol folder to load them". The module's file name comes from the image handle, because dbgeng names a
+    module after its recorded PDB.
+  - **Appending mid-session (3c), measured:** when the folder is appended, the module's symbols are still deferred
+    (`DEBUG_SYMTYPE_DEFERRED`), for the exe, for a DLL that loads while the target runs, and for a dump. Later lookups
+    find the PDB in the new folder, so no reload is needed.
+  - The one thing that did miss it: a source breakpoint waiting for that DLL had already been evaluated before the load
+    event reached us, so it stayed pending and never hit. After appending, `rebindPending()` sets each pending source
+    breakpoint's expression again, and it binds. Without that, the test fails.
+  - `Reload("/f <module>")` from inside the load event fails with 0x80070012, and wasn't needed.
+- Tests:
+  - `paths_tests`: every kind, including `\\?\UNC\`, `\??\UNC\`, `\\.\pipe\x`, a URL, a relative path, a faked mapped
+    drive, junctions (one written directly with `FSCTL_SET_REPARSE_POINT` to `\??\UNC\127.0.0.1\share`), and a symlink
+    to `\\127.0.0.1\share`, skipped without Developer Mode or elevation.
+  - `McpPolicy.AMappedDriveIsNotLocalForDumpsOrSymbols`.
+  - `DebugService.AMappedDriveOrShareIsNotLocal`.
+  - `DebugPdbPaths.*`:
+    - The RSDS reader on the fixture exe, mapped as an image.
+    - Line numbers with the PDB next to the exe.
+    - Line numbers when each PDB, exe and DLL, is only at its recorded path in a folder of its own; the DLL loads after
+      a breakpoint is set in it.
+    - A copy patched to record `\\127.0.0.1\x\y.pdb`: one console line, and with `!sym noisy` and `.reload /f`,
+      `127.0.0.1` appears nowhere else and the module has no PDB symbols.
+    - A dump opened with a symbol path that has no PDB still finds its lines.
+    - A device, URL or empty dump path is refused.
+
 ## 3. Tool policy levels for the IDE's tools
 
 `cppdebug` already has read-only / standard / full levels (`McpPolicy`). The IDE's own tools have none. Add the same

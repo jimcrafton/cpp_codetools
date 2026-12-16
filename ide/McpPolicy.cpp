@@ -1,5 +1,7 @@
 #include "McpPolicy.h"
 
+#include <paths/paths.h>
+
 #include <algorithm>
 #include <cctype>
 #include <cwctype>
@@ -84,18 +86,26 @@ namespace codetools
         {
             return false;
         }
-        std::error_code ec;
-        const std::filesystem::path resolvedPath = std::filesystem::weakly_canonical(std::filesystem::u8path(path), ec);
-        if (ec)
+        // CheckedPath reads link targets without following them, so a link to a share is never opened here.
+        const paths::CheckedPath file = paths::CheckedPath::check(std::filesystem::u8path(path).wstring());
+        const paths::CheckedPath root = paths::CheckedPath::check(std::filesystem::u8path(folder).wstring());
+        const auto onDisk = [](paths::PathKind kind) {
+            return kind == paths::PathKind::LocalDrive || kind == paths::PathKind::RemoteDrive || kind == paths::PathKind::Unc;
+        };
+        if (!onDisk(file.kind()) || !onDisk(root.kind()))
         {
             return false;
         }
-        const std::filesystem::path resolvedFolder = std::filesystem::weakly_canonical(std::filesystem::u8path(folder), ec);
-        if (ec)
+        return isUnder(std::filesystem::path(file.target()).u8string(), std::filesystem::path(root.target()).u8string());
+    }
+
+    bool McpPolicy::dumpNeedsNoQuestion(const std::string& dump, const std::vector<std::string>& launchRoots)
+    {
+        if (!paths::CheckedPath::check(std::filesystem::u8path(dump).wstring()).isLocal())
         {
-            return false;
+            return false;   // a mapped drive or a share, wherever the folder is: opening it reaches that host
         }
-        return isUnder(resolvedPath.u8string(), resolvedFolder.u8string());
+        return std::any_of(launchRoots.begin(), launchRoots.end(), [&dump](const std::string& root) { return resolvesUnder(dump, root); });
     }
 
     bool McpPolicy::isUnder(const std::string& path, const std::string& folder)

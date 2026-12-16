@@ -374,7 +374,7 @@ std::vector<Entry> buildTable() {
             o.exe = pathFromUtf8(c.str("exe"));
             o.args = c.str("args");
             o.cwd = pathFromUtf8(c.str("cwd"));
-            o.symbolPath = c.str("symbolPath");
+            o.symbolPath = paths::SymbolPath::parse(c.str("symbolPath"));
             if (c.refuseAllLaunches) {
                 return fail(c, "no folder is open, so nothing may be launched");
             }
@@ -393,13 +393,14 @@ std::vector<Entry> buildTable() {
             if (pid <= 0) {
                 return fail(c, "'pid' must be positive");
             }
-            Result r = c.s.attach(static_cast<uint32_t>(pid), c.str("symbolPath"));
+            Result r = c.s.attach(static_cast<uint32_t>(pid), paths::SymbolPath::parse(c.str("symbolPath")));
             return r.ok ? waitReply(c) : fail(c, r.error);
         });
     add("debug_open_dump", "Open a crash dump for inspection (cannot run).",
         {{"path", "string", "Path to a .dmp file"}, {"symbolPath", "string", "Symbol path"}, kTimeout}, {"path"}, STD, false,
         [](Ctx& c) {
-            Result r = c.s.openDump(pathFromUtf8(c.str("path")), c.str("symbolPath"));
+            Result r = c.s.openDump(paths::CheckedPath::check(pathFromUtf8(c.str("path")).wstring()),
+                                     paths::SymbolPath::parse(c.str("symbolPath")));
             return r.ok ? waitReply(c) : fail(c, r.error);
         });
     add("debug_stop", "End the session: kill the target, or detach and let it live on.",
@@ -891,10 +892,26 @@ JsonReply DebugService::call(const std::string& name, const json5::value& args) 
     if ((name == "debug_launch" || name == "debug_attach" || name == "debug_open_dump") && policy_ < PolicyLevel::Full &&
         !hostChecksSymbolPaths_) {
         const json5::value symbols = jget(args, "symbolPath");
-        if (symbols.is_string() && !mcp::localSymbolPath(symbols.get_c_str())) {
-            return failureDoc(std::string("symbolPath '") + symbols.get_c_str() +
-                              "' is not local: only drive-letter folders and the Microsoft symbol server "
-                              "(srv*<cache>*https://msdl.microsoft.com/download/symbols) are allowed below the full policy");
+        if (symbols.is_string()) {
+            const paths::SymbolPath parsed = paths::SymbolPath::parse(symbols.get_c_str());
+            if (!parsed.isLocal()) {
+                std::string remote;
+                for (const std::string& part : parsed.remoteParts()) {
+                    remote += (remote.empty() ? "" : ", ") + part;
+                }
+                return failureDoc(std::string("symbolPath '") + symbols.get_c_str() + "' is not local (" + remote +
+                                  "): only folders on local drives and the Microsoft symbol server "
+                                  "(srv*<cache>*https://msdl.microsoft.com/download/symbols) are allowed below the full policy");
+            }
+        }
+        const json5::value dump = jget(args, "path");
+        if (name == "debug_open_dump" && dump.is_string()) {
+            const paths::CheckedPath where = paths::CheckedPath::check(pathFromUtf8(dump.get_c_str()).wstring());
+            if (!where.isLocal()) {
+                // a share or mapped drive would get the user's sign-in
+                return failureDoc(std::string("dump '") + dump.get_c_str() + "' is not on a local drive (" + paths::kindName(where.kind()) +
+                                  "): only local dumps are allowed below the full policy");
+            }
         }
     }
     try {

@@ -3,6 +3,7 @@
 #include <mcp/policy.h>
 
 #include <string>
+#include <vector>
 
 namespace codetools
 {
@@ -26,7 +27,10 @@ namespace codetools
         static bool asksUser(mcp::PolicyLevel current) { return current < mcp::PolicyLevel::Full; }
         // `path` is `folder` or inside it. Lexical: ".." is resolved, case and separators ignored, links are not followed.
         static bool isUnder(const std::string& path, const std::string& folder);
-        // isUnder after following symlinks and junctions in both (the existing part of `path`). False if either can't be read.
+        // isUnder on where both really lead (paths::CheckedPath: links read, never followed onto a network). False when
+        // either is not a filesystem path (a device, URL or relative path) or a link can't be read.
         static bool resolvesUnder(const std::string& path, const std::string& folder);
+        // debug_open_dump opens `dump` without asking: it is on a local drive and under a launch root.
+        static bool dumpNeedsNoQuestion(const std::string& dump, const std::vector<std::string>& launchRoots);
     };
 }

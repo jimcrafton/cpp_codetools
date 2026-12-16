@@ -91,6 +91,10 @@ if(MSVC)
     target_compile_options(cppbuild_tests PRIVATE /utf-8)
 endif()
 
+# paths_tests - path classification (src/paths).
+add_executable(paths_tests test_paths.cpp)
+target_link_libraries(paths_tests PRIVATE paths GTest::gtest_main)
+
 # cppdebug_tests - the debugger session against a small real debuggee (fixtures/debug_target).
 add_executable(cppdebug_fixture fixtures/debug_target/target.cpp)
 set_target_properties(cppdebug_fixture PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded")

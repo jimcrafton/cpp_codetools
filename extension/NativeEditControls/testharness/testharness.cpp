@@ -452,7 +452,7 @@ int main(int argc, char** argv)
         options.exe = launchChoice->exe;
         options.args = launchChoice->args;
         options.cwd = launchChoice->cwd;
-        options.symbolPath = launchChoice->symbolPath;
+        options.symbolPath = paths::SymbolPath::parse(launchChoice->symbolPath);
         const dbg::Result result = debug.start(options);
         if (!result.ok)
         {
@@ -478,7 +478,7 @@ int main(int argc, char** argv)
             if (dialog.showModal(&frame) == newui::DialogResult::Ok && dialog.choice())
             {
                 *attachSymbols = dialog.choice()->symbolPath;
-                const dbg::Result result = debug.attach(dialog.choice()->pid, *attachSymbols);
+                const dbg::Result result = debug.attach(dialog.choice()->pid, paths::SymbolPath::parse(*attachSymbols));
                 if (!result.ok)
                 {
                     printf("testharness: debug attach failed: %s\n", result.error.c_str());
@@ -491,7 +491,7 @@ int main(int argc, char** argv)
             const std::wstring dump = showFileDialog(frame.frameHandle(), false);
             if (!dump.empty())
             {
-                const dbg::Result result = debug.openDump(dump, *attachSymbols);
+                const dbg::Result result = debug.openDump(paths::CheckedPath::check(dump), paths::SymbolPath::parse(*attachSymbols));
                 if (!result.ok)
                 {
                     printf("testharness: open dump failed: %s\n", result.error.c_str());
