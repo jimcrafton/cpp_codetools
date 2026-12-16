@@ -1,6 +1,7 @@
 #include "IdeWindowController.h"
 
 #include "BuildController.h"
+#include "ClaudeController.h"
 #include "CommandsController.h"
 #include "DebuggerController.h"
 #include "DocumentsController.h"
@@ -68,6 +69,12 @@ namespace codetools
             {"Debug/Detach", "debug.detach"},
             {"Debug/Stop Debugging", "debug.stop"},
             {"Debug/Toggle Breakpoint", "debug.toggleBreakpoint"},
+            {"View/Claude", "view.claude"},
+            {"View/Claude Usage", "view.claudeUsage"},
+            {"Claude/Open Panel", "claude.ask"},
+            {"Claude/Ask About Active Document", "claude.askAboutActiveDocument"},
+            {"Claude/New Conversation", "claude.newConversation"},
+            {"Claude/Stop", "claude.stop"},
         };
     }
 
@@ -99,12 +106,22 @@ namespace codetools
         context_.docks = root.createOwned<newui::DockController>(window);
         context_.docks->setDockStyle(newui::DockSide::Left, newui::DockStyle::Tabbed);
         context_.docks->setDockStyle(newui::DockSide::Bottom, newui::DockStyle::Tabbed);
+        context_.docks->setDockStyle(newui::DockSide::Right, newui::DockStyle::Tabbed);
         context_.documents = root.createOwned<DocumentsController>(*need<newui::SubView>(window, "documentArea"));
         explorer_ = root.createOwned<ExplorerController>();
         output_ = root.createOwned<OutputController>();
         debugger_ = root.createOwned<DebuggerController>();
         build_ = root.createOwned<BuildController>();
         mcp_ = root.createOwned<McpController>(*explorer_, *output_, *debugger_, *build_);
+        claude_ = root.createOwned<ClaudeController>(*mcp_, *explorer_);
+        if (!options_.claudeSidecar.empty())
+        {
+            claude_->setSidecarOverride(options_.claudeSidecar, {options_.claudeScenario});
+        }
+        if (!options_.claudeAccountReply.empty())
+        {
+            claude_->setAccountReplyOverride(options_.claudeAccountReply);
+        }
 
         // Panels go into the docks in this order; then the docks are built and the saved layout applied.
         context_.documents->bind(context_);
@@ -113,6 +130,7 @@ namespace codetools
         build_->bind(context_);
         debugger_->bind(context_);
         mcp_->bind(context_);
+        claude_->bind(context_);
         addViewCommands();
         context_.docks->build();
         context_.docks->restore(session_.docks);

@@ -104,6 +104,44 @@ TEST(McpServer, ProtocolOverAProvider) {
     EXPECT_FALSE(replies[4]["error"].is_null());
 }
 
+// Claude Code 2.1.348 sends _meta keys like "claudecode/toolUseId": quoted keys were parsed as identifiers, the
+// line failed, and the error reply carried "id":0, so the client waited forever (Claude panel C-0 spike).
+TEST(McpJson, QuotedKeysMayHoldAnyCharacterAndADefaultValueIsNull) {
+    mcp::JsonReply r = parse(R"({"a.b":1,"x/y":2,"":3,"1st":4,"q\"t":5,'single.q':6,bare_ok:7})");
+    EXPECT_EQ(r["a.b"].get<double>(), 1);
+    EXPECT_EQ(r["x/y"].get<double>(), 2);
+    double emptyKey = 0;   // operator[] never finds "" (json5's lookup skips an empty key), so walk the members
+    for (auto member : json5::object_view(r.doc())) {
+        if (member.first[0] == '\0') {
+            emptyKey = member.second.get<double>();
+        }
+    }
+    EXPECT_EQ(emptyKey, 3);
+    EXPECT_EQ(r["1st"].get<double>(), 4);
+    EXPECT_EQ(r["q\"t"].get<double>(), 5);
+    EXPECT_EQ(r["single.q"].get<double>(), 6);
+    EXPECT_EQ(r["bare_ok"].get<double>(), 7);
+    EXPECT_TRUE(json5::value().is_null());
+}
+
+TEST(McpServer, AToolCallWithMetaKeysIsAnsweredAndAParseErrorHasANullId) {
+    EchoProvider provider;
+    mcp::Server server({"echo", "1", ""}, provider);
+    std::optional<std::string> called = server.handleLine(
+        R"({"method":"tools/call","params":{"name":"echo","arguments":{"text":"hi"},)"
+        R"("_meta":{"claudecode/toolUseId":"toolu_1","io.modelcontextprotocol/protocolVersion":"2026-07-28"}},"jsonrpc":"2.0","id":3})");
+    ASSERT_TRUE(called.has_value());
+    mcp::JsonReply reply = parse(*called);
+    EXPECT_EQ(reply["id"].get<double>(), 3);
+    EXPECT_TRUE(reply["error"].is_null()) << *called;
+
+    std::optional<std::string> bad = server.handleLine("{\"id\":4,");
+    ASSERT_TRUE(bad.has_value());
+    mcp::JsonReply error = parse(*bad);
+    EXPECT_TRUE(error["id"].is_null()) << *bad;
+    EXPECT_EQ(error["error"]["code"].get<double>(), -32700);
+}
+
 TEST(McpPipe, RoundTripAndSecondServerRefused) {
     const std::wstring name = L"\\\\.\\pipe\\codetools-mcp-test-" + std::to_wstring(::GetCurrentProcessId());
     EchoProvider provider;

@@ -625,6 +625,21 @@ void App::bringToFront() {
     if (::IsIconic(window)) {
         ::ShowWindow(window, SW_RESTORE);
     }
+    // A modal dialog disables its owner: the dialog (the enabled visible window it owns) is the one to bring forward.
+    if (!::IsWindowEnabled(window)) {
+        struct Owned { HWND owner; HWND found; } owned = { window, nullptr };
+        ::EnumWindows([](HWND candidate, LPARAM param) -> BOOL {
+            auto* o = reinterpret_cast<Owned*>(param);
+            if (::GetWindow(candidate, GW_OWNER) == o->owner && ::IsWindowVisible(candidate) && ::IsWindowEnabled(candidate)) {
+                o->found = candidate;
+                return FALSE;
+            }
+            return TRUE;
+        }, reinterpret_cast<LPARAM>(&owned));
+        if (owned.found != nullptr) {
+            window = owned.found;
+        }
+    }
     // Windows only lets the foreground thread hand over the foreground; attach to it for the call.
     HWND current = ::GetForegroundWindow();
     DWORD currentThread = current != nullptr ? ::GetWindowThreadProcessId(current, nullptr) : 0;
@@ -742,9 +757,15 @@ std::vector<MenuEntry> App::openMenu(const std::string& bar, const std::string& 
             continue;
         }
         // The dropdown runs a modal loop, so there is no waitIdle after opening it: poll for the popup.
-        clickAt(POINT{ static_cast<LONG>(button.number("x") + button.number("w") / 2),
-                       static_cast<LONG>(button.number("y") + button.number("h") / 2) }, true, false);
+        const POINT centre{ static_cast<LONG>(button.number("x") + button.number("w") / 2),
+                            static_cast<LONG>(button.number("y") + button.number("h") / 2) };
+        clickAt(centre, true, false);
         for (int i = 0; i < 100; ++i) {
+            // A click can be lost while the window is still activating (seen in long runs): one more, only if no
+            // popup has come up after half the wait.
+            if (i == 50 && !ask("{\"cmd\":\"popupMenu\"}").ok()) {
+                clickAt(centre, true, false);
+            }
             Reply popup = ask("{\"cmd\":\"popupMenu\"}");
             if (popup.ok()) {
                 std::vector<MenuEntry> entries;

@@ -27,6 +27,7 @@ int main(int argc, char** argv)
     CodeToolsVsix::NativeEditManager::setModuleHandle(::GetModuleHandleW(nullptr));
 
     // Arguments: [folder] [--debug-exe <exe>] [--automation <pipe>] [--no-mcp] [--session <file>] [--settings <file>] [--mcp-pipe <name>]
+    //            [--claude-sidecar <exe> --claude-scenario <name>] [--claude-account-reply <file>]
     codetools::IdeOptions options;
     std::string automationPipe;
     std::filesystem::path sessionPath = codetools::Session::defaultPath();
@@ -48,6 +49,18 @@ int main(int argc, char** argv)
         else if (arg == "--mcp-pipe" && i + 1 < argc)
         {
             options.mcpPipe = newui::utf8ToWide(argv[++i]);   // a test's own pipe name
+        }
+        else if (arg == "--claude-sidecar" && i + 1 < argc)
+        {
+            options.claudeSidecar = std::filesystem::u8path(argv[++i]);   // tests: the fake sidecar
+        }
+        else if (arg == "--claude-account-reply" && i + 1 < argc)
+        {
+            options.claudeAccountReply = std::filesystem::u8path(argv[++i]);   // tests: the account's answer, from a file
+        }
+        else if (arg == "--claude-scenario" && i + 1 < argc)
+        {
+            options.claudeScenario = argv[++i];
         }
         else if (arg == "--no-mcp")
         {

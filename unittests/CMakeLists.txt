@@ -91,6 +91,16 @@ if(MSVC)
     target_compile_options(cppbuild_tests PRIVATE /utf-8)
 endif()
 
+# claudepanel_tests - SidecarHost against a scripted fake sidecar (also used by the GUI tests).
+add_executable(fake_sidecar fake_sidecar.cpp)
+add_executable(claudepanel_tests test_claude_sidecar.cpp test_claude_usage.cpp)
+add_dependencies(claudepanel_tests fake_sidecar)
+target_link_libraries(claudepanel_tests PRIVATE claudepanel GTest::gtest_main)
+target_compile_definitions(claudepanel_tests PRIVATE FAKE_SIDECAR_EXE="$<TARGET_FILE:fake_sidecar>")
+if(MSVC)
+    target_compile_options(claudepanel_tests PRIVATE /utf-8)
+endif()
+
 # paths_tests - path classification (src/paths).
 add_executable(paths_tests test_paths.cpp)
 target_link_libraries(paths_tests PRIVATE paths GTest::gtest_main)

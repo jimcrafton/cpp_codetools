@@ -101,7 +101,8 @@ else()
     set(CPPTOOLS_COPY_DIRECTORY copy_directory)
 endif()
 
-# Copies a file (DIRECTORY empty) or a folder's contents (into DIRECTORY) next to target.
+# Copies a file (DIRECTORY empty) or a folder's contents (into DIRECTORY) next to target; with a fifth argument
+# FILE, the one file `source` into DIRECTORY.
 function(cpptools_runtime_copy target key source directory)
     get_target_property(binaryDir ${target} BINARY_DIR)
     set(dest "${binaryDir}")
@@ -112,7 +113,12 @@ function(cpptools_runtime_copy target key source directory)
     string(SUBSTRING "${hash}" 0 8 hash)
     set(copyTarget "runtime_${key}_${hash}")
     if(NOT TARGET ${copyTarget})
-        if(directory)
+        if(ARGC GREATER 4 AND ARGV4 STREQUAL "FILE")
+            # One file into DIRECTORY next to target.
+            get_filename_component(name "${source}" NAME)
+            set(dest "${dest}/${directory}")
+            set(copy ${CMAKE_COMMAND} -E copy_if_different "${source}" "${dest}/${name}")
+        elseif(directory)
             set(copy ${CMAKE_COMMAND} -E ${CPPTOOLS_COPY_DIRECTORY} "${source}" "${dest}/${directory}")
         else()
             get_filename_component(name "${source}" NAME)
@@ -484,6 +490,21 @@ if(MSVC)
     target_compile_options(cppbuild PRIVATE /utf-8)
 endif()
 
+# claudepanel - the IDE's side of the Claude panel's sidecar: launch under a job object, the line protocol, and the
+# billing state kept on the IDE's side. std + Win32 + json5. See docs/ide-claude-panel-plan.md.
+add_library(claudepanel STATIC
+    src/claudepanel/sidecar_host.cpp
+    include/claudepanel/sidecar_host.h
+    src/claudepanel/usage.cpp
+    include/claudepanel/usage.h
+    src/claudepanel/account_usage.cpp
+    include/claudepanel/account_usage.h)
+target_include_directories(claudepanel PUBLIC include)
+target_link_libraries(claudepanel PUBLIC cppbuild mcp PRIVATE winhttp)
+if(MSVC)
+    target_compile_options(claudepanel PRIVATE /utf-8)
+endif()
+
 # cmakemodel - the project as CMake's File API describes it (targets, sources, link edges, and the
 # CMakeLists line behind each). No CMake or Clang dependency: lex's JSON parser only. See
 # solution-explorer-plan.md, Phase 1.
@@ -662,6 +683,8 @@ cpptools_copy_resources(testharness editor "${CMAKE_CURRENT_SOURCE_DIR}/extensio
 add_executable(codetools
     ide/main.cpp
     ide/BuildController.cpp
+    ide/ClaudeController.cpp
+    ide/ClaudePanel.cpp
     ide/CommandsController.cpp
     ide/DebuggerController.cpp
     ide/DocumentsController.cpp
@@ -674,7 +697,7 @@ add_executable(codetools
     ide/OutputController.cpp
     ide/Session.cpp)
 target_include_directories(codetools PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/extension/NativeEditControls")
-target_link_libraries(codetools PRIVATE nativeeditcontrols_core mcp cppbuild)
+target_link_libraries(codetools PRIVATE nativeeditcontrols_core mcp cppbuild claudepanel)
 # The bridge MCP clients start lives next to the IDE it launches.
 add_dependencies(codetools codetools_mcp)
 if(CPPTOOLS_GUI_AUTOMATION)
@@ -685,6 +708,35 @@ cpptools_copy_libclang_dll(codetools)
 cppdebug_copy_dbgeng(codetools)
 cpptools_copy_resources(codetools editor "${CMAKE_CURRENT_SOURCE_DIR}/extension/NativeEditControls/Resources")
 cpptools_copy_resources(codetools ide "${CMAKE_CURRENT_SOURCE_DIR}/ide/Resources")
+# newui's own dialogs (Resources/*.newui there).
+cpptools_runtime_copy(codetools newui_textinputdialog "${newui_SOURCE_DIR}/Resources/textinputdialog.newui" Resources FILE)
+
+# The Claude panel's sidecar (docs/ide-claude-panel-plan.md): claude/python (a pinned, checksummed CPython with the
+# hash-locked Agent SDK wheels) and claude/claude_panel.py next to codetools.exe. Downloads once per build tree.
+option(CPPTOOLS_CLAUDE_PANEL "Bundle the Claude panel's Python sidecar with codetools" ON)
+if(CPPTOOLS_CLAUDE_PANEL)
+    set(CPPTOOLS_CLAUDE_PYTHON_URL
+        "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz")
+    set(CPPTOOLS_CLAUDE_PYTHON_SHA256 "8eeb270d51cc9cd544cb6c314719f170b251859b61016ec7915494d016ef5932")
+    set(claudeRuntime "${CMAKE_BINARY_DIR}/claude_runtime")
+    set(claudeLock "${CMAKE_CURRENT_SOURCE_DIR}/tools/claude_panel/requirements.lock")
+    add_custom_command(
+        OUTPUT "${claudeRuntime}/stamp.txt"
+        COMMAND ${CMAKE_COMMAND} -DURL=${CPPTOOLS_CLAUDE_PYTHON_URL} -DSHA256=${CPPTOOLS_CLAUDE_PYTHON_SHA256}
+                -DLOCK=${claudeLock} -DDEST=${claudeRuntime} -DSTAMP=${claudeRuntime}/stamp.txt
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ClaudeSidecarRuntime.cmake"
+        DEPENDS "${claudeLock}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ClaudeSidecarRuntime.cmake"
+        COMMENT "Claude panel: Python runtime"
+        VERBATIM)
+    add_custom_target(claude_runtime DEPENDS "${claudeRuntime}/stamp.txt")
+    set_target_properties(claude_runtime PROPERTIES FOLDER runtime)
+    cpptools_runtime_copy(codetools claude_python "${claudeRuntime}/python" claude/python)
+    cpptools_runtime_copy(codetools claude_panel_py "${CMAKE_CURRENT_SOURCE_DIR}/tools/claude_panel/claude_panel.py" claude FILE)
+    get_target_property(binaryDir codetools BINARY_DIR)
+    string(MD5 claudeHash "${binaryDir}")
+    string(SUBSTRING "${claudeHash}" 0 8 claudeHash)
+    add_dependencies(runtime_claude_python_${claudeHash} claude_runtime)
+endif()
 
 # GoogleTest - Testing Framework
 # ==============================

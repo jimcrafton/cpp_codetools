@@ -377,6 +377,115 @@ TEST(BuildProcess, AHelperLeftRunningDoesNotKeepTheRunGoing) {
     EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(5));
 }
 
+TEST(BuildProcess, InputReachesTheChildAndClosingItEndsTheChild) {
+    Process process;
+    std::mutex m;
+    std::vector<std::string> lines;
+    std::atomic<bool> exited{false};
+    ProcessOptions options;
+    options.rawCommandLine = "findstr \"^\"";   // copies stdin to stdout until EOF
+    options.input = true;
+    std::string error;
+    ASSERT_TRUE(process.start(options, [&](const std::string& l) {
+        std::lock_guard<std::mutex> lock(m);
+        lines.push_back(l);
+    }, [&](int) { exited = true; }, error)) << error;
+    EXPECT_TRUE(process.write("alpha\nbeta\n"));
+    process.closeInput();
+    process.wait();
+    EXPECT_TRUE(exited);
+    ASSERT_EQ(lines.size(), 2u);
+    EXPECT_EQ(lines[0], "alpha");
+    EXPECT_EQ(lines[1], "beta");
+    EXPECT_FALSE(process.write("late\n"));   // the child and its input are gone
+}
+
+TEST(BuildProcess, ErrorLinesCanArriveApart) {
+    std::vector<std::string> out;
+    std::vector<std::string> err;
+    std::mutex m;
+    ProcessOptions options;
+    options.rawCommandLine = "cmd.exe /d /c \"echo out& echo err 1>&2\"";
+    options.errorLines = [&](const std::string& l) {
+        std::lock_guard<std::mutex> lock(m);
+        err.push_back(l);
+    };
+    Process process;
+    std::string error;
+    ASSERT_TRUE(process.start(options, [&](const std::string& l) {
+        std::lock_guard<std::mutex> lock(m);
+        out.push_back(l);
+    }, nullptr, error)) << error;
+    process.wait();
+    ASSERT_EQ(out.size(), 1u);
+    EXPECT_EQ(out[0], "out");
+    ASSERT_EQ(err.size(), 1u);
+    EXPECT_EQ(err[0], "err ");
+}
+
+TEST(BuildProcess, ALineOverTheLimitIsDroppedAndTheNextOneArrives) {
+    // findstr echoes what we write: a 3000-byte line, then a short one, then an over-long last line without a newline.
+    Process process;
+    std::mutex m;
+    std::vector<std::string> lines;
+    std::vector<size_t> dropped;
+    ProcessOptions options;
+    options.rawCommandLine = "findstr \"^\"";
+    options.input = true;
+    options.maxLineBytes = 1000;
+    options.oversizeLine = [&](size_t n) {
+        std::lock_guard<std::mutex> lock(m);
+        dropped.push_back(n);
+    };
+    std::string error;
+    ASSERT_TRUE(process.start(options, [&](const std::string& l) {
+        std::lock_guard<std::mutex> lock(m);
+        lines.push_back(l);
+    }, nullptr, error)) << error;
+    EXPECT_TRUE(process.write(std::string(3000, 'x') + "\nshort\n" + std::string(1500, 'y')));
+    process.closeInput();
+    process.wait();
+    ASSERT_EQ(lines.size(), 1u);
+    EXPECT_EQ(lines[0], "short");
+    ASSERT_EQ(dropped.size(), 2u);
+    EXPECT_GE(dropped[0], 3000u);
+    EXPECT_GE(dropped[1], 1500u);
+}
+
+TEST(BuildProcess, WriteWithoutInputFails) {
+    Process process;
+    ProcessOptions options;
+    options.rawCommandLine = "cmd.exe /d /c \"ping -n 3 127.0.0.1 >nul\"";
+    std::string error;
+    ASSERT_TRUE(process.start(options, nullptr, nullptr, error)) << error;
+    EXPECT_FALSE(process.write("x\n"));
+    process.kill();
+}
+
+TEST(BuildProcess, KillReleasesAWriteBlockedOnAFullPipe) {
+    // The child never reads stdin; 4 MB overfills the 1 MB pipe, so write() blocks until kill().
+    Process process;
+    ProcessOptions options;
+    options.rawCommandLine = "cmd.exe /d /c \"ping -n 30 127.0.0.1 >nul\"";
+    options.input = true;
+    std::string error;
+    ASSERT_TRUE(process.start(options, nullptr, nullptr, error)) << error;
+    std::atomic<bool> writeDone{false};
+    std::atomic<bool> writeOk{true};
+    std::thread writer([&]() {
+        writeOk = process.write(std::string(4u << 20, 'x'));
+        writeDone = true;
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    EXPECT_FALSE(writeDone);
+    const auto t0 = std::chrono::steady_clock::now();
+    process.kill();
+    writer.join();
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(5));
+    EXPECT_FALSE(writeOk);
+    process.wait();
+}
+
 // ---- a real build ----
 
 namespace {

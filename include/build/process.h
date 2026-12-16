@@ -1,4 +1,5 @@
-// A child process whose output (stdout and stderr together) arrives line by line on a worker thread. The child and
+// A child process whose output (stdout and stderr together, or apart) arrives line by line on a worker thread; its
+// stdin is NUL or a pipe the owner writes to. The child and
 // everything it starts share one job object: kill() ends the whole tree, and so does destroying the Process. Low
 // priority by default, which the tree inherits, so a build does not starve the UI.
 #pragma once
@@ -30,12 +31,18 @@ std::string commandLine(const std::vector<std::string>& args);
 // The first `exe` (with .exe added when it has no extension) in env's PATH; empty when none.
 std::filesystem::path findOnPath(const std::string& exe, const Environment& env);
 
+using LineHandler = std::function<void(const std::string& line)>;   // UTF-8, no line end; worker thread
+
 struct ProcessOptions {
     std::vector<std::string> args;   // args[0] is the program (a full path, or found on PATH by CreateProcess)
     std::string rawCommandLine;      // used as is instead of args when set (cmd.exe's own quoting)
     std::filesystem::path cwd;       // empty: this process's
     std::optional<Environment> env;  // empty: this process's
     bool lowPriority = true;
+    bool input = false;              // stdin is a pipe fed by Process::write (else NUL)
+    LineHandler errorLines;          // set: stderr gets its own pipe and lines (else it joins stdout)
+    std::size_t maxLineBytes = 0;    // > 0: a longer line is dropped, not buffered, and reported to oversizeLine
+    std::function<void(std::size_t bytes)> oversizeLine;   // worker thread
 };
 
 class Process;
@@ -45,7 +52,7 @@ int runAndCapture(const ProcessOptions& options, std::vector<std::string>& lines
 
 class Process {
 public:
-    using LineHandler = std::function<void(const std::string& line)>;   // UTF-8, no line end; worker thread
+    using LineHandler = build::LineHandler;
     using ExitHandler = std::function<void(int exitCode)>;              // after the last line; worker thread
 
     Process() = default;
@@ -60,16 +67,27 @@ public:
     // Blocks until the worker has delivered the exit.
     void wait();
     bool running() const;
+    // With ProcessOptions::input: sends bytes to the child's stdin. Blocks while the pipe is full (kill() breaks
+    // that); false once the child or the input is gone.
+    bool write(const std::string& data);
+    // Ends the child's stdin (EOF).
+    void closeInput();
 
     static constexpr int kKilledExitCode = -1073741510;   // STATUS_CONTROL_C_EXIT, what a killed build reports
 
 private:
-    void pump(LineHandler onLine, ExitHandler onExit);
+    static constexpr unsigned long kInputPipeBytes = 1u << 20;   // stdin pipe buffer: a large prompt fits
 
+    void pump(LineHandler onLine, LineHandler onErrorLine, ExitHandler onExit);
+
+    ProcessOptions options_;   // this run's; the worker reads the line limits from it
     mutable std::mutex mutex_;
     void* job_ = nullptr;
     void* process_ = nullptr;
     void* readPipe_ = nullptr;
+    void* errorPipe_ = nullptr;
+    std::mutex inputMutex_;   // its own lock: a blocked write must not stop kill()
+    void* inputPipe_ = nullptr;
     bool killed_ = false;
     bool running_ = false;
     std::thread worker_;

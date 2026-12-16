@@ -155,6 +155,36 @@ bool Process::start(const ProcessOptions& options, LineHandler onLine, ExitHandl
     ::SetHandleInformation(readRaw, HANDLE_FLAG_INHERIT, 0);
     Handle nul(::CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit, OPEN_EXISTING, 0, nullptr));
 
+    // Optional stderr pipe (its own lines) and stdin pipe (Process::write). Our ends are not inherited.
+    Handle errorRead;
+    Handle errorWrite;
+    if (options.errorLines) {
+        HANDLE r = nullptr;
+        HANDLE w = nullptr;
+        if (!::CreatePipe(&r, &w, &inherit, 0)) {
+            error = lastError("CreatePipe");
+            return false;
+        }
+        errorRead.reset(r);
+        errorWrite.reset(w);
+        ::SetHandleInformation(r, HANDLE_FLAG_INHERIT, 0);
+    }
+    Handle inputRead;
+    Handle inputWrite;
+    if (options.input) {
+        HANDLE r = nullptr;
+        HANDLE w = nullptr;
+        if (!::CreatePipe(&r, &w, &inherit, kInputPipeBytes)) {
+            error = lastError("CreatePipe");
+            return false;
+        }
+        inputRead.reset(r);
+        inputWrite.reset(w);
+        ::SetHandleInformation(w, HANDLE_FLAG_INHERIT, 0);
+    }
+    HANDLE childInput = options.input ? inputRead.get() : nul.get();
+    HANDLE childError = options.errorLines ? errorWrite.get() : writeRaw;
+
     Handle job(::CreateJobObjectW(nullptr, nullptr));
     if (!job) {
         error = lastError("CreateJobObject");
@@ -168,23 +198,29 @@ bool Process::start(const ProcessOptions& options, LineHandler onLine, ExitHandl
     }
     ::SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits));
 
-    // Only the pipe and NUL are inherited, not every inheritable handle the IDE holds.
-    HANDLE inherited[2] = {writeRaw, nul.get()};
+    // Only the child's pipe ends and NUL are inherited, not every inheritable handle the IDE holds.
+    std::vector<HANDLE> inherited{writeRaw};
+    for (HANDLE h : {nul.get(), errorWrite.get(), inputRead.get()}) {
+        if (h != nullptr && h != INVALID_HANDLE_VALUE) {
+            inherited.push_back(h);
+        }
+    }
     SIZE_T attrSize = 0;
     ::InitializeProcThreadAttributeList(nullptr, 1, 0, &attrSize);
     std::vector<unsigned char> attrBuffer(attrSize);
     auto* attrs = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attrBuffer.data());
     if (!::InitializeProcThreadAttributeList(attrs, 1, 0, &attrSize) ||
-        !::UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, nul ? sizeof(inherited) : sizeof(HANDLE), nullptr, nullptr)) {
+        !::UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited.data(), inherited.size() * sizeof(HANDLE), nullptr,
+                                     nullptr)) {
         error = lastError("process attributes");
         return false;
     }
     STARTUPINFOEXW si{};
     si.StartupInfo.cb = sizeof(si);
     si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    si.StartupInfo.hStdInput = nul.get();
+    si.StartupInfo.hStdInput = childInput;
     si.StartupInfo.hStdOutput = writeRaw;
-    si.StartupInfo.hStdError = writeRaw;
+    si.StartupInfo.hStdError = childError;
     si.lpAttributeList = attrs;
 
     std::wstring cmd = text::widen(options.rawCommandLine.empty() ? commandLine(options.args) : options.rawCommandLine);
@@ -213,83 +249,174 @@ bool Process::start(const ProcessOptions& options, LineHandler onLine, ExitHandl
         return false;
     }
     ::ResumeThread(pi.hThread);
-    write.reset();   // the child holds the only write end now: EOF when the tree is done with it
+    write.reset();        // the child holds the only write end now: EOF when the tree is done with it
+    errorWrite.reset();
+    inputRead.reset();
 
     {
         std::lock_guard<std::mutex> lock(mutex_);
         job_ = job.release();
         process_ = pi.hProcess;
         readPipe_ = read.release();
+        errorPipe_ = errorRead.release();
         killed_ = false;
         running_ = true;
     }
-    worker_ = std::thread(&Process::pump, this, std::move(onLine), std::move(onExit));
+    {
+        std::lock_guard<std::mutex> lock(inputMutex_);
+        inputPipe_ = inputWrite.release();
+    }
+    options_ = options;   // the previous worker is done (wait() above)
+    worker_ = std::thread(&Process::pump, this, std::move(onLine), options.errorLines, std::move(onExit));
     return true;
 }
 
-void Process::pump(LineHandler onLine, ExitHandler onExit) {
-    HANDLE pipe = readPipe_;
-    HANDLE process = process_;
+namespace {
+
+// One output pipe and its partial line.
+struct Stream {
+    HANDLE pipe = nullptr;
+    LineHandler* handler = nullptr;
+    const ProcessOptions* options = nullptr;
     std::string pending;
-    const auto deliver = [&](bool all) {
+    bool done = false;
+    bool skipping = false;    // inside a line over options->maxLineBytes
+    size_t dropped = 0;
+
+    void oversize() {
+        if (options->oversizeLine) {
+            options->oversizeLine(dropped);
+        }
+        skipping = false;
+        dropped = 0;
+    }
+
+    void deliver(bool all) {
         size_t start = 0;
         for (size_t nl = pending.find('\n'); nl != std::string::npos; nl = pending.find('\n', start)) {
-            std::string line = pending.substr(start, nl - start);
-            if (!line.empty() && line.back() == '\r') {
-                line.pop_back();
-            }
-            if (onLine) {
-                onLine(text::toUtf8(line));
+            if (skipping) {
+                dropped += nl - start;
+                oversize();
+            } else if (options->maxLineBytes > 0 && nl - start > options->maxLineBytes) {
+                dropped = nl - start;
+                oversize();
+            } else {
+                std::string line = pending.substr(start, nl - start);
+                if (!line.empty() && line.back() == '\r') {
+                    line.pop_back();
+                }
+                if (*handler) {
+                    (*handler)(text::toUtf8(line));
+                }
             }
             start = nl + 1;
         }
         pending.erase(0, start);
-        if (all && !pending.empty()) {
-            if (onLine) {
-                onLine(text::toUtf8(pending));
+        if (options->maxLineBytes > 0 && pending.size() > options->maxLineBytes) {
+            skipping = true;   // don't buffer the rest of it
+            dropped += pending.size();
+            pending.clear();
+        }
+        if (all) {
+            if (skipping) {
+                dropped += pending.size();
+                oversize();
+            } else if (!pending.empty() && *handler) {
+                (*handler)(text::toUtf8(pending));
             }
             pending.clear();
         }
-    };
-    // Peek instead of a blocking read: a helper the build leaves running (mspdbsrv) can hold the pipe open after the
-    // program itself has exited, and its output must not keep the build "running".
-    char buffer[8192];
-    bool exited = false;
-    for (;;) {
+    }
+
+    // Reads what is there; true when something was read.
+    bool poll() {
+        if (done) {
+            return false;
+        }
         DWORD available = 0;
         if (!::PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr)) {
-            break;   // every writer is gone
+            done = true;   // every writer is gone
+            return false;
         }
-        if (available > 0) {
-            DWORD got = 0;
-            if (!::ReadFile(pipe, buffer, (std::min)(available, static_cast<DWORD>(sizeof(buffer))), &got, nullptr) || got == 0) {
-                break;
-            }
-            pending.append(buffer, got);
-            deliver(false);
+        if (available == 0) {
+            return false;
+        }
+        char buffer[8192];
+        DWORD got = 0;
+        if (!::ReadFile(pipe, buffer, (std::min)(available, static_cast<DWORD>(sizeof(buffer))), &got, nullptr) || got == 0) {
+            done = true;
+            return false;
+        }
+        pending.append(buffer, got);
+        deliver(false);
+        return true;
+    }
+};
+
+} // namespace
+
+void Process::pump(LineHandler onLine, LineHandler onErrorLine, ExitHandler onExit) {
+    HANDLE process = process_;
+    Stream out{readPipe_, &onLine, &options_};
+    Stream err{errorPipe_, &onErrorLine, &options_};
+    err.done = errorPipe_ == nullptr;
+    // Peek instead of a blocking read: a helper the build leaves running (mspdbsrv) can hold the pipe open after the
+    // program itself has exited, and its output must not keep the build "running".
+    bool exited = false;
+    for (;;) {
+        const bool readOut = out.poll();
+        const bool readErr = err.poll();
+        if (readOut || readErr) {
             continue;
         }
-        if (exited) {
-            break;   // exited and drained
+        if (exited || (out.done && err.done)) {
+            break;   // exited and drained, or every writer gone
         }
         exited = ::WaitForSingleObject(process, 15) == WAIT_OBJECT_0;
     }
-    deliver(true);
+    out.deliver(true);
+    err.deliver(true);
     ::WaitForSingleObject(process, INFINITE);
     DWORD code = 0;
     ::GetExitCodeProcess(process, &code);
+    closeInput();
     bool killed = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         killed = killed_;
         ::CloseHandle(readPipe_);
+        if (errorPipe_ != nullptr) {
+            ::CloseHandle(errorPipe_);
+        }
         ::CloseHandle(process_);
         ::CloseHandle(job_);   // KILL_ON_JOB_CLOSE: whatever the build left behind goes too
-        readPipe_ = process_ = job_ = nullptr;
+        readPipe_ = errorPipe_ = process_ = job_ = nullptr;
         running_ = false;
     }
     if (onExit) {
         onExit(killed ? kKilledExitCode : static_cast<int>(code));
+    }
+}
+
+bool Process::write(const std::string& data) {
+    std::lock_guard<std::mutex> lock(inputMutex_);
+    size_t sent = 0;
+    while (inputPipe_ != nullptr && sent < data.size()) {
+        DWORD wrote = 0;
+        const DWORD chunk = static_cast<DWORD>((std::min)(data.size() - sent, static_cast<size_t>(1) << 20));
+        if (!::WriteFile(inputPipe_, data.data() + sent, chunk, &wrote, nullptr)) {
+            return false;
+        }
+        sent += wrote;
+    }
+    return inputPipe_ != nullptr && sent == data.size();
+}
+
+void Process::closeInput() {
+    std::lock_guard<std::mutex> lock(inputMutex_);
+    if (inputPipe_ != nullptr) {
+        ::CloseHandle(inputPipe_);
+        inputPipe_ = nullptr;
     }
 }
 

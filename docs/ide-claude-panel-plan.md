@@ -1,6 +1,6 @@
 # codetools++ IDE: the Claude panel
 
-Status (2026-12-15): planning only. Replaces the VSIX-specific parts of `integrate-claude-plan.md` (its .NET layer,
+Status (2026-12-15): C-0 spike done (§2, "Verified"); C-1 next. Replaces the VSIX-specific parts of `integrate-claude-plan.md` (its .NET layer,
 VS tool window and VS interop). Its auth notes (§7) and `agent-sdk-optimization.md` still apply.
 
 Goal (user, 2026-12-15): Claude inside the IDE is **first class**, as useful and easy to use as possible. Not a
@@ -46,9 +46,23 @@ Decisions proposed:
    built-ins (`Read`, `Grep`, `Glob`) stay allowed, because they are fast for exploring files that aren't open.
    `WebSearch`/`WebFetch`: allowed, behind the approval rules in §5.
 
-**[Verify against the current Agent SDK docs before building]:** the option names (`mcp_servers`, `allowed_tools`,
-`disallowed_tools`, `can_use_tool`, `include_partial_messages`, `resume`, `max_turns`), whether the Python package
-bundles the Claude Code engine or needs it on PATH, and how auth is picked up.
+**Verified by the C-0 spike (2026-12-15, `claude-agent-sdk` 0.2.195, `tools/claude_panel/spike.py`):**
+- The option names above are right (`ClaudeAgentOptions`). The wheel bundles the engine
+  (`_bundled/claude.exe`, ~300 MB), so nothing is needed on PATH. Python 3.10+.
+- `can_use_tool(name, input, context)` returns `PermissionResultAllow()` / `PermissionResultDeny(message=...)`. It is
+  never consulted for tools in `allowed_tools` (the SDK warns about this), which is how reading skips the card.
+- Isolation: `setting_sources=[]` keeps out the user's settings, hooks and CLAUDE.md files, but **not** their claude.ai
+  connectors; `extra_args={"strict-mcp-config": None}` is needed too.
+- MCP tools are deferred: the model uses ToolSearch first, and once called a tool with `{}` before loading its schema
+  (the IDE's argument check answered, and it retried). `edit_document` / `save_document` / `build_run` all worked.
+- Streaming text: `StreamEvent.event` with `type == "content_block_delta"` and `delta.type == "text_delta"`.
+- Turn end: `ResultMessage` (`session_id`, `num_turns`, `total_cost_usd`, `usage` with cache read/create tokens).
+- Auth: with no `ANTHROPIC_API_KEY` the engine used the local Claude Code login. The SDK docs say third-party products
+  may not offer claude.ai login without Anthropic's approval: API key for anything shipped (open question 4).
+- Found and fixed on the way: Claude Code 2.1.348 sends `_meta` keys like `"claudecode/toolUseId"`. The vendored json5
+  parsed quoted keys as identifiers, so every such call failed, and the parse-error reply said `"id":0`
+  (`json5::value()` was zero bits, not null), so the client waited forever. Both fixed in
+  `3rdparty/newui/3rdparty/json5`; tests in `unittests/test_mcp.cpp`.
 
 ## 3. The panel (UI)
 
@@ -66,7 +80,23 @@ A panel in the right dock (newui `DockController`, I-0), so it sits beside the e
   `@` to mention a file or a symbol (completion from `projectindex`), and attachment chips (§6).
 - **Header:** model picker, a new-conversation button, the conversation list for this workspace, and a usage line
   (tokens and, with an API key, cost for this conversation; see `agent-sdk-optimization.md` §6).
-- **Status bar:** "Claude: working…" with the current tool, visible even when the panel is hidden.
+- **Status bar:** "Claude: working…" with the current tool, visible even when the panel is hidden. Next to it, always
+  shown once the sidecar has started: the account in use ("subscription" or "API key") and the current limit use
+  ("5-hour limit 62%"). Clicking either opens the Usage panel.
+- **Usage panel** (its own dock panel, `view.claudeUsage`, reachable from the status bar, the View menu and the Claude
+  panel header): which login is in use; each rate-limit window the engine reports (five-hour, seven-day, per model),
+  how much is used, when it resets; the pay-as-you-go state the engine reports (§5a); this conversation's and this
+  IDE session's tokens (input, output, cache read, cache write) and turns; the engine's cost estimate, labelled as an
+  estimate at API prices, not a bill.
+- **Message log** (`view.claudeLog`): everything that crosses a boundary the IDE can see, newest last, filterable:
+  every line between IDE and sidecar (both ways), every SDK message the sidecar receives (system/init, assistant text
+  and tool-use blocks, tool results, rate-limit events, the result with usage), every MCP call the IDE serves to the
+  agent (tool, arguments, answer), and the sidecar's stderr. What it cannot show, and says so at the top: the raw HTTP
+  between the engine and Anthropic (the SDK does not expose it). Saved per conversation with the transcript.
+- **Context view** (a tab in the Usage panel, refreshed after each turn and on request): `get_context_usage()`, the
+  same breakdown as Claude Code's `/context`: total tokens of the window, by category (system prompt, tools, MCP
+  tools each with their tokens and whether loaded, memory files, messages), the auto-compact threshold; plus the
+  exact text the IDE added to the system prompt and the attachments of each prompt (§6).
 
 Entry points elsewhere in the IDE, each starting or continuing a conversation with the context attached:
 - Editor context menu on a selection: **Ask Claude**, **Explain**, **Fix**.
@@ -100,6 +130,14 @@ The sidecar sends:
 | `approve` | `requestId`, `tool`, `input`, `summary` (one line for the card) |
 | `turnEnd` | `conversationId`, `sessionId`, `usage` (input, output, cache read/write tokens, cost if known), `stopReason` |
 | `error` | `conversationId?`, `text` |
+| `rateLimit` | `status`, `window`, `resetsAt`, `utilization`, `overageStatus`, `raw` (every rate-limit event) |
+| `limitReached` | `window`, `resetsAt`, `raw` (§5a rule 3; prompts refused until `limitCleared`) |
+| `paidUsageDetected` | `raw` (§5a rule 4; prompts refused until the sidecar restarts) |
+| `context` | `get_context_usage()` as is (after each turn, and on `contextRequest`) |
+| `log` | `direction`, `kind`, `data`: every SDK message as JSON, for the message log |
+| `account` | `auth` (`login` or `apiKey`), what the engine's init reports about it |
+
+The IDE also sends `limitCleared` and `contextRequest`.
 
 `SidecarHost` (in the IDE) reads lines on its own thread and posts each event to the UI run loop, as `DebugController`
 does with snapshots. The UI never blocks on the sidecar.
@@ -127,6 +165,99 @@ model), and `DocumentEditService` recording the pre-turn text per document. Save
 
 **Loop limit.** `max_turns` per prompt (default 40) and a soft limit on tool calls; when hit, the panel says so and
 offers Continue.
+
+## 5a. Billing and limits (user, 2026-12-15: a hard requirement)
+
+The user has pay-as-you-go ("usage credits") turned off and must **never** be billed by accident. When a usage limit is
+hit, the panel stops. Facts (Help Center, 2026-12-15): with usage credits off, a limit blocks; with them on, requests
+switch to pay-as-you-go with no prompt; an `ANTHROPIC_API_KEY` in the environment makes Claude Code bill that API
+account instead of the subscription. The Agent SDK is not named in those articles; it runs the same engine and login.
+
+Rules, all in C-1 (sidecar and `SidecarHost`), each with a test:
+1. **Credentials are chosen by the IDE, never inherited.** The sidecar starts with an environment built from scratch
+   minus every variable that selects credentials or a billed provider: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
+   `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK`/`_VERTEX`/`_FOUNDRY`/`_ANTHROPIC_AWS`,
+   `AWS_*`, `GOOGLE_APPLICATION_CREDENTIALS`, `ANTHROPIC_VERTEX_*`, `ANTHROPIC_AWS_*`, and the same list again
+   inside the engine's `env` option. Only the panel's own API-key setting (empty by default) adds a key back.
+   Default: the user's Claude Code login.
+2. **The sidecar re-checks** its own environment at start and refuses to run (an `error` the panel shows) if any of
+   those is set without `CODETOOLS_PANEL_API_KEY_CHOSEN=1` from the IDE.
+3. **A limit ends the turn.** A rate-limit event with `status == "rejected"`, an API error with status 429 or a
+   rate-limit / billing error text, or a result whose error says so: the sidecar interrupts the turn, sends
+   `limitReached` (window, reset time, the raw event) and refuses `prompt` until the IDE sends `limitCleared`
+   (after the reset time, or the user's "Try again"). No automatic retry, ever.
+4. **Any sign of paid usage stops everything at once.** A rate-limit event with `rate_limit_type == "overage"`, or an
+   `overage_status` of `allowed`/`allowed_warning` while the main window is `rejected`, or anything else the engine
+   reports as using credits: the sidecar interrupts the turn immediately and sends `paidUsageDetected` with the raw
+   event. The panel then refuses all prompts for the rest of the IDE session (restart to clear) and says why.
+   This is a backstop: it can only react after the engine reports, so the request that triggered it may already be
+   billed. The real guarantee is the account setting, and the panel says that too.
+5. **Nothing in the panel accepts paid usage.** No button, setting or default continues past a limit onto credits or
+   API billing. Any engine prompt offering that (Claude Code's "continue with API credits") is answered "no" and
+   reported. If a pay-as-you-go option is ever added it is a separate project with its own review: off by default,
+   per occurrence, a modal in the warning colours stating that money will be charged and at what rates, no default
+   button, and never remembered.
+
+**Tests that simulate every billing case** (user, 2026-12-15: limits and the pay-as-you-go question must be testable
+without a real account hitting them):
+- *Sidecar (Python unittest, fake SDK client):* the fake client yields scripted messages. Cases: `allowed_warning`;
+  `rejected` five-hour and weekly (turn interrupted, `limitReached`, next `prompt` refused, `limitCleared` lets it
+  through); an API 429 / rate-limit result with no rate-limit event; `rate_limit_type == "overage"` and
+  `overage_status: allowed` while `rejected` (interrupt, `paidUsageDetected`, every later prompt refused); overage
+  merely available (`overage_status: allowed`, window `allowed`: reported, not stopped); an engine prompt or
+  elicitation offering to continue on paid usage (answered no, reported); a credential variable in the environment
+  without the IDE's marker (refuses to start).
+- *Host (C++ gtest, fake sidecar exe):* a scripted fake sidecar emits the same messages over the real line protocol;
+  `SidecarHost` decodes them, keeps the refused/stopped state, and refuses to send `prompt` itself while stopped
+  (both sides enforce it). The environment it builds for the sidecar has none of the credential variables (test sets
+  them in its own environment first).
+- *GUI (codetools_guitests):* codetools started with `--claude-sidecar <fake sidecar> --claude-script <scenario>`.
+  Scenarios: limit reached (the panel switches to the limit scheme, input disabled, banner text and reset time,
+  status bar item), paid usage detected (stopped banner stays, prompts refused until restart), pay-as-you-go
+  available (red line), the engine's paid-usage offer (refused, logged; no button appears anywhere). The pixel
+  check compares the panel's header colour against the theme's error role.
+
+**Every error condition is tested** (user, 2026-12-15: "really solidly tested for every possible error
+condition"). Each row is a named test; a failure always ends the turn with a visible message, never a silent hang,
+and never a retry that could spend usage.
+
+| Condition | Expected | Test level |
+|---|---|---|
+| Python or `claude_panel.py` missing | `SidecarHost` start fails with the path in the message; panel shows "Claude is not installed in this build" | host |
+| Sidecar exits before `ready` / never sends `ready` (timeout) | start fails, process killed, reason shown | host |
+| Sidecar crashes mid-turn | turn ends with "Claude stopped unexpectedly (exit code N)", last stderr lines in the log; restarted on the next prompt only | host |
+| Crash loop (3 exits within 60 s) | no more restarts until the user asks; says so | host |
+| Malformed line, non-object JSON, unknown `type`, missing fields, invalid UTF-8 | logged, ignored, counted; the session continues | host, sidecar |
+| Line over 16 MB | dropped with a log entry (same cap as MCP) | host |
+| Writing to the sidecar fails (pipe closed) | treated as a crash | host |
+| `prompt` while a turn is running | refused by the host (one turn at a time) | host |
+| `prompt` while limit-stopped or paid-usage-stopped | refused by both host and sidecar | host, sidecar |
+| `interrupt` with no turn / twice | harmless | sidecar |
+| Approval never answered | the sidecar's request times out (default 10 min) as a deny; the turn goes on | sidecar |
+| Approval answered for an unknown `requestId` | ignored, logged | sidecar |
+| IDE closes during a turn | `shutdown`, then the job object kills the tree after 3 s | host |
+| SDK raises (CLI not found, process error, JSON decode error) | `error` with the exception text; the turn ends | sidecar |
+| Not logged in / invalid API key / 401 | `error` "not signed in", with how to sign in; no retry | sidecar |
+| Network error / 5xx / overloaded (529) | `error` with the status; the turn ends; no automatic retry beyond the engine's own | sidecar |
+| Rate limit, overage, paid-usage offer | §5a rules | sidecar, host, GUI |
+| `max_turns` reached | `turnEnd` with that stop reason; panel says so and offers Continue (C-3) | sidecar |
+| MCP bridge cannot connect (IDE pipe gone) | init reports `failed`; the sidecar sends `error` "the IDE's tools are not available" and ends the turn rather than let the model improvise | sidecar |
+| Credential variable set without the IDE marker | sidecar refuses to start | sidecar, host |
+
+**How a limit looks** (must be impossible to miss):
+- The whole Claude panel switches to its **limit scheme**: header, conversation background tint and input area in the
+  theme's error colours (`UIColorRole` names, no hex), the input disabled.
+- A banner across the top, large text: "Claude usage limit reached. Nothing more is being sent." Below it: which limit
+  (five-hour / weekly / model), when it resets (local time and "in 2 h 10 min"), "This panel never continues on paid
+  usage." and a "Show details" link to the raw event in the message log.
+- The status bar item turns the same colour and reads "Claude: limit reached, resets 15:40".
+- For `paidUsageDetected` the scheme is the same but the banner reads "STOPPED: the engine reported pay-as-you-go
+  usage. Check Settings > Usage on claude.ai (usage credits should be off)." and stays until the IDE restarts.
+- Approaching a limit (`allowed_warning`): an amber line under the header, "Claude: 85% of the 5-hour limit used".
+- If any event reports `overage_status` `allowed`/`allowed_warning` (pay-as-you-go is available on the account) while
+  nothing is billed yet: a red line under the header that stays, "Your account reports pay-as-you-go is ON: a limit
+  would not stop Claude Code outside this panel. This panel still stops." Whether the engine reports this for an
+  account with credits off is unknown; the message log keeps the raw events so we can see.
 
 ## 6. Context
 
@@ -157,8 +288,8 @@ The panel's agent shares the MCP tools with outside clients, so savings help bot
 | Phase | Deliverable | Exit test |
 |---|---|---|
 | C-0 Spike | A Python script using the Agent SDK with `codetools_mcp.exe` as its MCP server, run from a console against a running IDE: open a file, edit it, build. Confirms option names and auth (§2 verify list). | The edit appears in the IDE's editor and Ctrl+Z undoes it. |
-| C-1 Sidecar and channel | Bundled CPython + SDK in the build output; `claude_panel.py`; `SidecarHost` (process under a job object, line protocol, restart on crash). | Unit tests on the protocol with a fake sidecar; a live round trip prints streamed text in Output. |
-| C-2 Panel | Right-dock panel: streaming conversation, markdown and code blocks, tool rows, Stop, new conversation. | GUI test: send a prompt, see streamed text, stop a turn. |
+| C-1 Sidecar and channel | Bundled CPython + SDK in the build output; `claude_panel.py`; `SidecarHost` (process under a job object, line protocol, restart on crash); **all of §5a's rules** (environment scrub, limit and paid-usage stops) with the `rateLimit`/`limitReached`/`paidUsageDetected`/`context`/`log` messages. | Unit tests on the protocol with a fake sidecar, including a fake `rejected` and a fake overage event; Python tests of the sidecar's guards; a live round trip prints streamed text in Output. |
+| C-2 Panel | Right-dock panel: streaming conversation, markdown and code blocks, tool rows, Stop, new conversation; the limit scheme and banners (§5a); the status-bar items; the Usage panel with the context view; the message log. | GUI test: send a prompt, see streamed text, stop a turn; a fake limit turns the panel to the limit scheme and disables input. |
 | C-3 Permissions and turn undo | `can_use_tool` → approval cards; the rules in §5; turn ids on edits; turn summary with diffs; Undo this turn. | GUI test: a build asks once; Undo this turn restores two edited files. |
 | C-4 Context | Automatic chips, `@file`/`@symbol`, and the entry points in §3 (selection, problem, debugger stop, build failure). | "Fix with Claude" on a compile error produces an edit at that line. |
 | C-5 Sessions and usage | Conversations listed per workspace, resumed by SDK session id; usage line; model picker. | Close and reopen the IDE; the conversation resumes. |

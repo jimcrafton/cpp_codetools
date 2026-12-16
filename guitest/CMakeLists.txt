@@ -16,11 +16,13 @@ target_compile_definitions(guitest_tests PRIVATE TESTHARNESS_EXE="$<TARGET_FILE:
     CMAKE_EXE_PATH="${CMAKE_COMMAND}" CMAKE_GENERATOR_NAME="${CMAKE_GENERATOR}")
 
 # The codetools IDE (ide/): same driver, its own exe so the testharness tests stay as they are.
-add_executable(codetools_guitests codetools_tests.cpp codetools_mcp_tests.cpp codetools_debug_tests.cpp)
+add_executable(codetools_guitests codetools_tests.cpp codetools_mcp_tests.cpp codetools_debug_tests.cpp codetools_claude_tests.cpp)
 # mcp: the MCP tests talk to the IDE over its pipe as a client would.
 target_link_libraries(codetools_guitests PRIVATE guitest_driver GTest::gtest_main mcp)
-add_dependencies(codetools_guitests codetools cppdebug_fixture cppdebug_fixture_dll)
+add_dependencies(codetools_guitests codetools cppdebug_fixture cppdebug_fixture_dll fake_sidecar)
 target_compile_definitions(codetools_guitests PRIVATE CODETOOLS_EXE="$<TARGET_FILE:codetools>"
+    # the Claude tests run the IDE against the scripted sidecar: nothing reaches an account
+    FAKE_SIDECAR_EXE="$<TARGET_FILE:fake_sidecar>"
     # the debugger tests launch the fixture (its "dll" mode loads the DLL) and set breakpoints in both sources
     DEBUG_FIXTURE_EXE="$<TARGET_FILE:cppdebug_fixture>"
     DEBUG_FIXTURE_SOURCE="${CMAKE_SOURCE_DIR}/unittests/fixtures/debug_target/target.cpp"

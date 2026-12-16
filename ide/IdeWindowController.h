@@ -23,6 +23,7 @@ namespace CodeToolsVsix
 namespace codetools
 {
     class BuildController;
+    class ClaudeController;
     class CommandsController;
     class DebuggerController;
     class DocumentsController;
@@ -38,6 +39,9 @@ namespace codetools
         bool mcp = true;   // serve MCP (--no-mcp turns it off)
         std::wstring mcpPipe;   // --mcp-pipe: serve on this name instead of this user's default
         std::filesystem::path settingsPath;   // --settings: instead of %APPDATA%\codetools++\settings.json5
+        std::filesystem::path claudeSidecar;  // --claude-sidecar: tests run this (the fake sidecar) instead of the bundled Python
+        std::string claudeScenario;           // --claude-scenario: the fake sidecar's scenario
+        std::filesystem::path claudeAccountReply;  // --claude-account-reply: tests read the account's usage from this file
     };
 
     // The composition root: loads nothing itself (codetools.newui is loaded into the frame first), builds the feature controllers
@@ -77,6 +81,7 @@ namespace codetools
         DebuggerController* debugger_ = nullptr;
         BuildController* build_ = nullptr;
         McpController* mcp_ = nullptr;
+        ClaudeController* claude_ = nullptr;
         newui::StatusPane* statusMessage_ = nullptr;
         newui::StatusPane* statusDebug_ = nullptr;
         newui::StatusPane* statusFolder_ = nullptr;
