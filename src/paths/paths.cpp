@@ -93,8 +93,9 @@ struct ReparseData {
     USHORT printOffset;
     USHORT printLength;
     // Symlinks have a ULONG of flags here; junctions start the names.
+
+    static constexpr ULONG kSymlinkRelative = 1;   // SYMLINK_FLAG_RELATIVE
 };
-constexpr ULONG kSymlinkRelative = 1;   // SYMLINK_FLAG_RELATIVE
 
 enum class Link { None, Target, Unreadable };
 
@@ -132,13 +133,11 @@ Link readLink(const std::wstring& path, const std::wstring& parent, std::wstring
         return Link::Unreadable;
     }
     target.assign(reinterpret_cast<const wchar_t*>(buffer.data() + names + data->substituteOffset), data->substituteLength / sizeof(wchar_t));
-    if ((flags & kSymlinkRelative) != 0) {
+    if ((flags & ReparseData::kSymlinkRelative) != 0) {
         target = parent + L"\\" + target;
     }
     return Link::Target;
 }
-
-constexpr int kMaxLinks = 32;
 
 // A LocalDrive path: walks its existing parts from the root and follows each link's target, without opening anything
 // through a link. `target` gets where it leads.
@@ -163,7 +162,7 @@ PathKind resolve(const std::wstring& path, std::wstring& target, int links) {
         if ((attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
             std::wstring linked;
             const Link link = readLink(next, current, linked);
-            if (link == Link::Unreadable || links >= kMaxLinks) {
+            if (link == Link::Unreadable || links >= CheckedPath::kMaxLinks) {
                 target = next;
                 return PathKind::Device;
             }

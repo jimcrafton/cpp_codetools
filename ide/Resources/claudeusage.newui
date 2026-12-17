@@ -1,56 +1,133 @@
-// The Claude Usage panel (docs/ide-claude-panel-plan.md §3): UsageTracker::report() in a read-only text view.
+// The Claude Usage panel (docs/ide-claude-panel-plan.md §3): Usage (UsageTracker::report()) and Context
+// (ContextTracker::report()) tabs, each a read-only text view.
 {
-  meta: { author: "", date: "2026-12-15", copyright: "", version: "0.1.0" },
+  meta: { author: "", date: "2026-12-16", copyright: "", version: "0.2.0" },
   type: "SubView",
   visible: true,
   name: "claudeUsage",
   layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
   childViews: [
     {
-      type: "SubView",
+      // The strip and the pages area are the TabControl's own (built by its constructor, filled by position).
+      type: "TabControl",
       visible: true,
-      name: "claudeUsageHeader",
-      layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6, padding: 4 },
-      style: { type: "ViewStyle", backgroundRole: "TitleBackground" },
-      desiredSize: { type: "Size", width: 0, height: 32 },
-      desiredSizeOverride: true,
-      childViews: [
-        {
-          type: "Label",
-          name: "claudeUsageNote",
-          text: "What Claude reported to this IDE",
-          style: { type: "LabelStyle", text: "What Claude reported to this IDE", textRole: "MutedText" },
-          layoutParams: { type: "FlexLayoutParams", weight: 1 },
-          desiredSize: { type: "Size", width: 0, height: 20 },
-          desiredSizeOverride: true
-        },
-        {
-          type: "Button",
-          name: "claudeUsageRefreshButton",
-          text: "Refresh from account",
-          desiredSize: { type: "Size", width: 140, height: 24 },
-          desiredSizeOverride: true
-        }
-      ]
-    },
-    {
-      type: "SubView",
-      visible: true,
-      name: "claudeUsageArea",
-      layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch", padding: 2 },
-      style: { type: "ViewStyle", backgroundRole: "ControlBackground" },
+      name: "claudeUsageTabs",
       layoutParams: { type: "FlexLayoutParams", weight: 1 },
       childViews: [
+        { type: "SubView", name: "TabControlStrip" },
         {
-          type: "ScrollView",
-          visible: true,
-          name: "claudeUsageScroll",
-          layoutParams: { type: "FlexLayoutParams", weight: 1 },
+          type: "TabPageContainer",
+          name: "TabControlPages",
           childViews: [
             {
-              type: "TextControl",
+              type: "TabPage",
               visible: true,
-              name: "claudeUsageText"
+              name: "claudeUsagePage",
+              title: "Usage",
+              layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
+              childViews: [
+                {
+                  type: "SubView",
+                  visible: true,
+                  name: "claudeUsageHeader",
+                  layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6, padding: 4 },
+                  style: { type: "ViewStyle", backgroundRole: "TitleBackground" },
+                  desiredSize: { type: "Size", width: 0, height: 32 },
+                  desiredSizeOverride: true,
+                  childViews: [
+                    {
+                      type: "Label",
+                      name: "claudeUsageNote",
+                      text: "What Claude reported to this IDE",
+                      style: { type: "LabelStyle", text: "What Claude reported to this IDE", textRole: "MutedText" },
+                      layoutParams: { type: "FlexLayoutParams", weight: 1 },
+                      desiredSize: { type: "Size", width: 0, height: 20 },
+                      desiredSizeOverride: true
+                    },
+                    {
+                      type: "Button",
+                      name: "claudeUsageRefreshButton",
+                      text: "Refresh from account",
+                      desiredSize: { type: "Size", width: 140, height: 24 },
+                      desiredSizeOverride: true
+                    }
+                  ]
+                },
+                {
+                  type: "SubView",
+                  visible: true,
+                  name: "claudeUsageArea",
+                  layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch", padding: 2 },
+                  style: { type: "ViewStyle", backgroundRole: "ControlBackground" },
+                  layoutParams: { type: "FlexLayoutParams", weight: 1 },
+                  childViews: [
+                    {
+                      type: "ScrollView",
+                      visible: true,
+                      name: "claudeUsageScroll",
+                      layoutParams: { type: "FlexLayoutParams", weight: 1 },
+                      childViews: [
+                        { type: "TextControl", visible: true, name: "claudeUsageText" }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              type: "TabPage",
+              visible: true,
+              name: "claudeContextPage",
+              title: "Context",
+              layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
+              childViews: [
+                {
+                  type: "SubView",
+                  visible: true,
+                  name: "claudeContextHeader",
+                  layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6, padding: 4 },
+                  style: { type: "ViewStyle", backgroundRole: "TitleBackground" },
+                  desiredSize: { type: "Size", width: 0, height: 32 },
+                  desiredSizeOverride: true,
+                  childViews: [
+                    {
+                      type: "Label",
+                      name: "claudeContextNote",
+                      text: "The context window, as the engine reports it",
+                      style: { type: "LabelStyle", text: "The context window, as the engine reports it", textRole: "MutedText" },
+                      layoutParams: { type: "FlexLayoutParams", weight: 1 },
+                      desiredSize: { type: "Size", width: 0, height: 20 },
+                      desiredSizeOverride: true
+                    },
+                    {
+                      type: "Button",
+                      name: "claudeContextRefreshButton",
+                      text: "Refresh",
+                      desiredSize: { type: "Size", width: 80, height: 24 },
+                      desiredSizeOverride: true
+                    }
+                  ]
+                },
+                {
+                  type: "SubView",
+                  visible: true,
+                  name: "claudeContextArea",
+                  layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch", padding: 2 },
+                  style: { type: "ViewStyle", backgroundRole: "ControlBackground" },
+                  layoutParams: { type: "FlexLayoutParams", weight: 1 },
+                  childViews: [
+                    {
+                      type: "ScrollView",
+                      visible: true,
+                      name: "claudeContextScroll",
+                      layoutParams: { type: "FlexLayoutParams", weight: 1 },
+                      childViews: [
+                        { type: "TextControl", visible: true, name: "claudeContextText" }
+                      ]
+                    }
+                  ]
+                }
+              ]
             }
           ]
         }

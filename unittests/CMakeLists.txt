@@ -71,6 +71,7 @@ add_executable(lex_tests
     lex/json5_lexer_tests.cpp
     lex/cpp_lexer_tests.cpp
     lex/json5_parser_tests.cpp
+    lex/json5_edit_tests.cpp
     lex/json5_diff_tests.cpp
     lex/json5_presentation_tests.cpp
     lex/highlight_tests.cpp
@@ -93,9 +94,10 @@ endif()
 
 # claudepanel_tests - SidecarHost against a scripted fake sidecar (also used by the GUI tests).
 add_executable(fake_sidecar fake_sidecar.cpp)
-add_executable(claudepanel_tests test_claude_sidecar.cpp test_claude_usage.cpp)
+target_link_libraries(fake_sidecar PRIVATE mcp)
+add_executable(claudepanel_tests test_claude_sidecar.cpp test_claude_usage.cpp test_claude_context.cpp test_claude_log.cpp test_claude_conversation.cpp test_claude_approvals.cpp test_claude_tool_log.cpp)
 add_dependencies(claudepanel_tests fake_sidecar)
-target_link_libraries(claudepanel_tests PRIVATE claudepanel paths GTest::gtest_main)
+target_link_libraries(claudepanel_tests PRIVATE claudepanel claudeview paths GTest::gtest_main)
 target_compile_definitions(claudepanel_tests PRIVATE FAKE_SIDECAR_EXE="$<TARGET_FILE:fake_sidecar>")
 if(MSVC)
     target_compile_options(claudepanel_tests PRIVATE /utf-8)

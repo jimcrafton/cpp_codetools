@@ -116,6 +116,8 @@ public:
 
     bool running() const;
     bool ready() const;
+    // Process `pid` is the sidecar or one it started (the engine, the engine's codetools_mcp bridge).
+    bool owns(unsigned long pid) const { return process_.contains(pid); }
     bool turnRunning() const;
     bool limitReached() const;
     // Once set, stays set for this host's life (restarting the sidecar does not clear it).

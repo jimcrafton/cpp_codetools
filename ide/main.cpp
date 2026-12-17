@@ -86,6 +86,10 @@ int main(int argc, char** argv)
             PathTouchLog::file() = std::filesystem::u8path(argv[++i]);
             paths::setTouchObserver(&PathTouchLog::record);
         }
+        else if (arg == "--claude-tool-log" && i + 1 < argc)
+        {
+            options.claudeToolLog = std::filesystem::u8path(argv[++i]);   // instead of %LOCALAPPDATA%\codetools\claude-tool-log
+        }
         else if (arg == "--claude-scenario" && i + 1 < argc)
         {
             options.claudeScenario = argv[++i];

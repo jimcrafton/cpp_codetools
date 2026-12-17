@@ -179,6 +179,11 @@ namespace codetools
         {
             problemsSummary_ = problemsBody->findView<newui::Label>("problemsSummary");
             problemsView_ = problemsBody->findView<newui::TableView>("problemsTable");
+            if (auto* scroll = problemsBody->findView<newui::ScrollView>("problemsTableScroll"))
+            {
+                scroll->vBar()->useFluentStyle(true);
+                scroll->hBar()->useFluentStyle(true);
+            }
         }
         if (problemsView_ != nullptr)
         {

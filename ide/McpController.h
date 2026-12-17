@@ -10,9 +10,11 @@
 #include <newui/controllers.h>
 
 #include <atomic>
+#include <functional>
 #include <future>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -66,6 +68,17 @@ namespace codetools
         int clientCount() const { return pipe_ ? pipe_->clientCount() : 0; }
         mcp::PolicyLevel policy() const { return policy_.load(); }
 
+        // Told every finished tool call, on the pipe thread that served it: who called, the tool, its arguments and the
+        // reply (compact JSON), and whether the reply is an error. Must not block.
+        using CallObserver = std::function<void(const mcp::ClientProcess& caller, const std::string& tool,
+                                                const std::string& argsJson, const std::string& replyJson, bool failed)>;
+        void setCallObserver(CallObserver observer);
+
+        // Told when the question bar asks about a call (`question`) and when it goes (empty), with the asking client's
+        // pid (0 when unknown). UI thread.
+        using AskObserver = std::function<void(unsigned long pid, const std::string& question)>;
+        void setAskObserver(AskObserver observer) { askObserver_ = std::move(observer); }
+
         // Folders open_folder may open, and files outside the open folder the tools may change, without asking ("Always
         // allow"); kept in the session. UI thread.
         const std::vector<std::string>& approvedFolders() const { return approvedFolders_; }
@@ -75,6 +88,16 @@ namespace codetools
         // Dumps outside the launch roots debug_open_dump may open; kept apart from the files, so opening is not changing.
         const std::vector<std::string>& approvedDumps() const { return approvedDumps_; }
         void setApprovedDumps(std::vector<std::string> dumps) { approvedDumps_ = std::move(dumps); }
+        const std::vector<std::string>& approvedReads() const { return approvedReads_; }
+        void setApprovedReads(std::vector<std::string> files) { approvedReads_ = std::move(files); }
+        // Clients whose file reads were already asked about by their own host (the Claude panel's sidecar): the bar
+        // does not ask them again. UI thread.
+        void setAskedElsewhere(std::function<bool(unsigned long pid)> asked) { askedElsewhere_ = std::move(asked); }
+        // A client's tool changed a file's text (edit_document, cmake_* edits): pid, path, text before, text after.
+        // UI thread. Empty clears.
+        using EditObserver = std::function<void(unsigned long pid, const std::wstring& path, const std::wstring& before,
+                                                const std::wstring& after)>;
+        void setEditObserver(EditObserver observer) { editObserver_ = std::move(observer); }
 
     protected:
         void beforeDestruction() override;
@@ -83,6 +106,7 @@ namespace codetools
         // mcp::ToolProvider, called on a pipe thread.
         std::vector<mcp::ToolInfo> tools() override;
         mcp::JsonReply call(const std::string& name, const json5::value& args) override;
+        mcp::JsonReply callTool(const std::string& name, const json5::value& args);   // call() before the observer
         std::vector<mcp::ResourceInfo> resources() override;
         std::optional<std::string> readResource(const std::string& uri) override;
         mcp::JsonReply callDebug(const std::string& name, const json5::value& args);
@@ -114,7 +138,8 @@ namespace codetools
             Attach,    // debug_attach: every time
             Dump,      // debug_open_dump outside the launch roots
             Launch,    // debug_launch with a symbol path that is not local (see PermissionRequest::symbols)
-            Discard    // close_document dropping edits that did not come from MCP
+            Discard,   // close_document dropping edits that did not come from MCP
+            Read       // read_document/open_document/debug_source of a file outside the open folder
         };
         enum class Verdict
         {
@@ -142,9 +167,10 @@ namespace codetools
             std::string symbols;   // the parts of a debug tool's symbolPath that are not local (paths::SymbolPath::remoteParts)
             unsigned long long created = 0;   // Attach: the target's creation time, checked again just before attaching
             bool outside = false;   // Dump: outside the launch roots (and not yet approved)
+            unsigned long pid = 0;   // the asking client
         };
         mcp::JsonReply callGuarded(const std::string& name, const json5::value& args);
-        void guard(const std::string& name, const std::string& argsText, const std::string& who, PermitPromise reply);
+        void guard(const std::string& name, const std::string& argsText, const std::string& who, unsigned long pid, PermitPromise reply);
         // Fills request.kind and path; Refuse puts the reason in `error`.
         Verdict check(PermissionRequest& request, const json5::value& args, std::string& error);
         void answer(Answer answer);
@@ -163,6 +189,7 @@ namespace codetools
         void showStatus(const std::string& text);
         void clientChanged(const mcp::ClientProcess& client, bool connected);
         bool fileApproved(const std::string& path) const;
+        bool readApproved(const std::string& path) const;   // under the folder, approved to read, or approved to change
 
         // The tools themselves, on the UI thread.
         mcp::JsonReply run(const std::string& name, const json5::value& args);
@@ -204,6 +231,9 @@ namespace codetools
         std::atomic<bool> closing_{false};
         std::atomic<mcp::PolicyLevel> policy_{mcp::PolicyLevel::Standard};
         std::vector<mcp::ClientProcess> clients_;   // connected now
+        std::mutex observerMutex_;
+        CallObserver callObserver_;
+        AskObserver askObserver_;
         struct McpEdit
         {
             std::size_t textHash = 0;   // the document's text after the last MCP edit
@@ -212,10 +242,15 @@ namespace codetools
         std::map<std::string, McpEdit> mcpEdits_;   // by pathKey
         newui::View* alwaysAllowButton_ = nullptr;
         std::string currentCaller_;
+        unsigned long currentPid_ = 0;   // the process of the call running now (0: unknown)
+        std::function<void(unsigned long, const std::wstring&, const std::wstring&, const std::wstring&)> editObserver_;
         std::vector<std::string> approvedFolders_;
         std::vector<std::string> approvedFiles_;   // "Always allow"
         std::vector<std::string> allowedFiles_;    // "Allow": until codetools closes
         std::vector<std::string> approvedDumps_;
+        std::vector<std::string> approvedReads_;   // "Always allow"
+        std::vector<std::string> allowedReads_;    // "Allow": until codetools closes
+        std::function<bool(unsigned long pid)> askedElsewhere_;
         std::vector<std::string> allowedDumps_;
         std::unique_ptr<PermissionRequest> pending_;   // the one request on the bar, if any
         newui::View* requestBar_ = nullptr;

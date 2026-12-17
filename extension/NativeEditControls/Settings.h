@@ -49,6 +49,9 @@ namespace CodeToolsVsix
         // The codetools IDE's MCP server: read-only, standard or full (docs/ide-mcp-security.md §3).
         static constexpr Def kMcpPolicy{ "CodeTools.mcp.policy", "standard" };
 
+        // The Claude panel's tool groups the user always allows ("build, debug"); set by the cards' Always allow too.
+        static constexpr Def kClaudeAlwaysAllow{ "CodeTools.claude.alwaysAllow", "" };
+
         static Settings& instance();
 
         // Fires with the key that changed, only when its value did.

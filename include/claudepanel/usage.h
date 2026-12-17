@@ -12,6 +12,9 @@
 
 namespace claudepanel {
 
+// 1234567 -> "1,234,567"
+std::string groupDigits(std::int64_t n);
+
 class UsageTracker {
 public:
     // One plan-limit window as last reported ("five_hour", "seven_day", ...).

@@ -1,5 +1,6 @@
 // The Claude panel (docs/ide-claude-panel-plan.md §3). ClaudePanel finds these names; the limit scheme (§5a) swaps the
-// role names of claudeHeader, claudeConversationArea and claudeInputArea to the Error roles.
+// role names of claudeHeader, claudeConversationArea and claudeInputArea to the Error roles. claudeApprovalCard asks
+// about a tool call (§5), above the input; claudeIdeWaitLine says the IDE's own bar is asking instead.
 {
   meta: { author: "", date: "2026-12-15", copyright: "", version: "0.1.0" },
   type: "SubView",
@@ -117,12 +118,140 @@
       ]
     },
     {
+      type: "Label",
+      visible: false,
+      name: "claudeIdeWaitLine",
+      text: "",
+      style: { type: "LabelStyle", text: "", wordWrap: true, textRole: "WarningText", backgroundRole: "WarningBackground" },
+      desiredSize: { type: "Size", width: 0, height: 56 },
+      desiredSizeOverride: true
+    },
+    {
+      // After a turn that changed files: which, and a way back.
+      type: "SubView",
+      visible: false,
+      name: "claudeTurnRow",
+      layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6, padding: 4 },
+      style: { type: "ViewStyle", backgroundRole: "ControlBackground" },
+      desiredSize: { type: "Size", width: 0, height: 32 },
+      desiredSizeOverride: true,
+      childViews: [
+        {
+          type: "Label",
+          name: "claudeTurnText",
+          text: "",
+          style: { type: "LabelStyle", text: "", textAlignment: "Left" },
+          layoutParams: { type: "FlexLayoutParams", weight: 1 },
+          desiredSize: { type: "Size", width: 0, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "claudeUndoTurnButton",
+          text: "Undo this turn",
+          desiredSize: { type: "Size", width: 100, height: 24 },
+          desiredSizeOverride: true
+        }
+      ]
+    },
+    {
+      type: "SubView",
+      visible: false,
+      name: "claudeApprovalCard",
+      layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch", spacing: 4, padding: 8 },
+      style: { type: "ViewStyle", backgroundRole: "ControlBackground", borderRole: "HighlightBackground", borderWidth: 2 },
+      desiredSize: { type: "Size", width: 0, height: 188 },
+      desiredSizeOverride: true,
+      childViews: [
+        {
+          type: "Label",
+          name: "claudeApprovalTitle",
+          text: "",
+          style: { type: "LabelStyle", text: "", wordWrap: true, textAlignment: "Left", font: { type: "Font", name: "Segoe UI", size: 13, bold: true } },
+          desiredSize: { type: "Size", width: 0, height: 22 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Label",
+          name: "claudeApprovalDetail",
+          text: "",
+          style: { type: "LabelStyle", text: "", wordWrap: true, textAlignment: "Left", verticalTextAlignment: "Top" },
+          layoutParams: { type: "FlexLayoutParams", weight: 1 }
+        },
+        {
+          type: "Label",
+          name: "claudeApprovalScope",
+          text: "",
+          style: { type: "LabelStyle", text: "", wordWrap: true, textAlignment: "Left", verticalTextAlignment: "Top", textRole: "MutedText" },
+          desiredSize: { type: "Size", width: 0, height: 32 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "SubView",
+          visible: true,
+          name: "claudeApprovalButtons",
+          layout: { type: "FlexLayout", orientation: "Horizontal", mainAxisAlignment: "End", crossAxisAlignment: "Center", spacing: 6 },
+          desiredSize: { type: "Size", width: 0, height: 28 },
+          desiredSizeOverride: true,
+          childViews: [
+            {
+              type: "Label",
+              name: "claudeApprovalCount",
+              text: "",
+              style: { type: "LabelStyle", text: "", textAlignment: "Left", textRole: "MutedText" },
+              layoutParams: { type: "FlexLayoutParams", weight: 1 },
+              desiredSize: { type: "Size", width: 0, height: 20 },
+              desiredSizeOverride: true
+            },
+            {
+              type: "Button",
+              name: "claudeAllowOnceButton",
+              text: "Allow once",
+              desiredSize: { type: "Size", width: 84, height: 24 },
+              desiredSizeOverride: true
+            },
+            {
+              type: "Button",
+              name: "claudeDenyButton",
+              text: "Deny",
+              desiredSize: { type: "Size", width: 64, height: 24 },
+              desiredSizeOverride: true
+            }
+          ]
+        },
+        {
+          type: "SubView",
+          visible: true,
+          name: "claudeApprovalConversationRow",
+          layout: { type: "FlexLayout", orientation: "Horizontal", mainAxisAlignment: "End", crossAxisAlignment: "Center", spacing: 6 },
+          desiredSize: { type: "Size", width: 0, height: 28 },
+          desiredSizeOverride: true,
+          childViews: [
+            {
+              type: "Button",
+              name: "claudeAllowConversationButton",
+              text: "This conversation",
+              desiredSize: { type: "Size", width: 120, height: 24 },
+              desiredSizeOverride: true
+            },
+            {
+              type: "Button",
+              name: "claudeAlwaysAllowButton",
+              text: "Always allow",
+              desiredSize: { type: "Size", width: 92, height: 24 },
+              desiredSizeOverride: true
+            }
+          ]
+        }
+      ]
+    },
+    {
       type: "SubView",
       visible: true,
       name: "claudeInputArea",
       layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch", spacing: 4, padding: 4 },
       style: { type: "ViewStyle", backgroundRole: "TitleBackground" },
-      desiredSize: { type: "Size", width: 0, height: 128 },
+      desiredSize: { type: "Size", width: 0, height: 150 },
       desiredSizeOverride: true,
       childViews: [
         {
@@ -167,6 +296,32 @@
               name: "claudeSendButton",
               text: "Send",
               desiredSize: { type: "Size", width: 64, height: 24 },
+              desiredSizeOverride: true
+            }
+          ]
+        },
+        {
+          // How full the conversation's context is, from the engine's report after each turn. Hidden until then.
+          type: "SubView",
+          visible: false,
+          name: "claudeTokenRow",
+          layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6 },
+          desiredSize: { type: "Size", width: 0, height: 18 },
+          desiredSizeOverride: true,
+          childViews: [
+            {
+              type: "Progress",
+              name: "claudeTokenMeter",
+              desiredSize: { type: "Size", width: 90, height: 8 },
+              desiredSizeOverride: true
+            },
+            {
+              type: "Label",
+              name: "claudeTokenText",
+              text: "",
+              style: { type: "LabelStyle", text: "", textAlignment: "Left", textRole: "MutedText" },
+              layoutParams: { type: "FlexLayoutParams", weight: 1 },
+              desiredSize: { type: "Size", width: 0, height: 18 },
               desiredSizeOverride: true
             }
           ]

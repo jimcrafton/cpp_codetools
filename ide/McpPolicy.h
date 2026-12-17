@@ -21,8 +21,8 @@ namespace codetools
         static bool allowsCommand(bool safeForMcp, mcp::PolicyLevel current);
 
         // Tools that may need the user's answer first (§2), below full: open_folder (unless open or approved), a file change
-        // outside the open folder (unless approved), debug_attach (always), debug_open_dump outside the launch roots, and
-        // close_document discarding edits that did not come from MCP.
+        // or read outside the open folder (unless approved), debug_attach (always), debug_open_dump outside the launch
+        // roots, and close_document discarding edits that did not come from MCP.
         static bool asksFirst(const std::string& tool);
         static bool asksUser(mcp::PolicyLevel current) { return current < mcp::PolicyLevel::Full; }
         // `path` is `folder` or inside it. Lexical: ".." is resolved, case and separators ignored, links are not followed.

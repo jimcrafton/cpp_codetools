@@ -19,7 +19,7 @@ import warnings
 from typing import Any, Callable
 
 # The IDE's read-only MCP tools are pre-approved on purpose (the IDE gates them itself), so they skip can_use_tool;
-# every other tool, built-in Read/Grep/Glob included, goes through it.
+# every other tool, Read/Grep/Glob and the IDE tools that read a named file included, goes through it.
 warnings.filterwarnings("ignore", message=r"can_use_tool will not be invoked")
 
 PROTOCOL_VERSION = 1
@@ -49,16 +49,21 @@ LIMIT_WORDS = ("rate limit", "rate_limit", "usage limit", "limit reached", "hit 
                "too many requests")
 AUTH_WORDS = ("not logged in", "invalid api key", "authentication", "please run /login", "unauthorized", "oauth")
 
-# The IDE's MCP tools that only read; the IDE's own gate checks their paths.
+# The IDE's MCP tools that only read and name no file: pre-approved.
 READ_ONLY_TOOLS = [
     f"mcp__{SERVER}__{t}"
-    for t in ("ide_status", "list_documents", "read_document", "open_document", "read_output", "build_presets",
-              "build_status", "build_output", "list_problems", "cmake_target", "list_commands")
+    for t in ("ide_status", "list_documents", "read_output", "build_presets", "build_status", "build_output",
+              "list_problems", "cmake_target", "list_commands")
 ]
-# The only built-in tools the engine gets (the SDK's `tools` option), each gated by its paths in can_use_tool: every
-# path is classified by the IDE (checkPath) before the engine may read it. Any other built-in is denied unasked.
-PATH_TOOLS = {"Read": ("file_path",), "Grep": ("path",), "Glob": ("path",)}
-BUILTIN_TOOLS = list(PATH_TOOLS)
+# The only built-in tools the engine gets (the SDK's `tools` option). Any other built-in is denied unasked.
+BUILTIN_PATH_TOOLS = {"Read": ("file_path",), "Grep": ("path",), "Glob": ("path",)}
+# The IDE's tools that read the file they name.
+IDE_PATH_TOOLS = {f"mcp__{SERVER}__read_document": ("path",), f"mcp__{SERVER}__open_document": ("path",),
+                  f"mcp__{SERVER}__debug_source": ("file",)}
+# Gated by their paths in can_use_tool: every path is classified by the IDE (checkPath) before it is read. Under the
+# open folder: allowed; elsewhere on this computer: asked; anything else: denied.
+PATH_TOOLS = {**BUILTIN_PATH_TOOLS, **IDE_PATH_TOOLS}
+BUILTIN_TOOLS = list(BUILTIN_PATH_TOOLS)
 DISALLOWED_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit", "Bash", "BashOutput", "KillShell"]
 MCP_PREFIX = f"mcp__{SERVER}__"
 WILDCARDS = set("*?[{")
@@ -326,7 +331,7 @@ class Sidecar:
         self.limit = None   # paid usage is never cleared here
 
     async def on_contextRequest(self, msg: dict) -> None:
-        await self.send_context()
+        await self.send_context(requested=True)
 
     async def on_shutdown(self, msg: dict) -> None:
         self.closing = True
@@ -414,7 +419,7 @@ class Sidecar:
         return await self.ask_user(name, tool_input, name, f"{name} {short(tool_input, 200)}")
 
     async def path_tool(self, name: str, tool_input: dict) -> Any:
-        """Read/Grep/Glob: the IDE classifies every path. Under the open folder: allowed. Elsewhere on this computer:
+        """Read/Grep/Glob and read_document/open_document/debug_source: the IDE classifies every path. Under the open folder: allowed. Elsewhere on this computer:
         the user is asked. A share, network drive, device, URL or relative path: denied without asking."""
         sdk = self.sdk
         wanted = tool_paths(name, tool_input, self.cwd)
@@ -591,15 +596,20 @@ class Sidecar:
             await self.on_failure("toolsUnavailable", "The IDE's tools are not available to Claude (codetools MCP "
                                   f"server {ours[0].get('status') if ours else 'missing'}).", {"mcp_servers": servers})
 
-    async def send_context(self) -> None:
+    async def send_context(self, requested: bool = False) -> None:
+        # Every reply carries systemAppend: the context view shows what the IDE added to the system prompt.
+        reply = {"type": "context", "conversationId": self.conversation_id, "systemAppend": SYSTEM_APPEND}
         if self.client is None:
+            if requested:
+                self.send({**reply, "error": "No conversation is running yet."})
             return
         try:
             usage = await self.client.get_context_usage()
         except Exception as e:  # noqa: BLE001
             self.log("in", "contextFailed", {"text": str(e)})
+            self.send({**reply, "error": f"The engine did not report its context: {e}"})
             return
-        self.send({"type": "context", "conversationId": self.conversation_id, "usage": to_jsonable(usage)})
+        self.send({**reply, "usage": to_jsonable(usage)})
 
     async def close_client(self) -> None:
         client, self.client = self.client, None

@@ -55,6 +55,7 @@
               { type: "MenuItem", text: "Problems" },
               { type: "MenuItem", text: "Claude" },
               { type: "MenuItem", text: "Claude Usage" },
+              { type: "MenuItem", text: "Claude Log" },
               { type: "MenuItem", text: "", separator: true },
               { type: "MenuItem", text: "Left Area", shortcutText: "Ctrl+B" },
               { type: "MenuItem", text: "Bottom Area", shortcutText: "Ctrl+J" },

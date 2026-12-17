@@ -142,6 +142,8 @@ public:
 
     // A text editor's caret: line and column (1-based) and offset.
     Reply caret(const std::string& name);
+    // Where character `offset` of a text editor is on screen: x, y (top of its line) and h.
+    POINT textPoint(const std::string& name, std::size_t offset);
 
     // A TreeView's visible rows: count, and rows (see Reply::rowTexts) - the first `limit`.
     Reply tree(const std::string& name, int limit = 50);
@@ -157,8 +159,9 @@ public:
     // A TableView's rows: rowCount, columnCount, activeRow (-1: none) and rows, the first `limit`, each with its
     // cells' text (tab-joined in "text") and screen rect.
     Reply table(const std::string& name, int limit = 50);
-    // Clicks the middle of the first row whose text contains `text` (throws if none).
+    // Clicks the middle of the first row whose text contains `text`, wheeling it into view first (throws if none).
     void clickTableRow(const std::string& table, const std::string& text);
+    static constexpr int kMaxRowScrolls = 100;
 
     // Input. Each brings the app's window to the front first and throws if something else covers the
     // target point; each ends with waitIdle().

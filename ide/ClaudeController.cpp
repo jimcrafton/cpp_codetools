@@ -1,11 +1,16 @@
 #include "ClaudeController.h"
 
+#include "ClaudeLogView.h"
 #include "ClaudePanel.h"
 #include "CommandsController.h"
 #include "DocumentsController.h"
 #include "ExplorerController.h"
 #include "McpController.h"
 #include "OutputController.h"
+
+#include <Settings.h>
+#include <lex/json5_edit.h>
+#include <paths/paths.h>
 
 #include <newui/bundle.h>
 #include <newui/controls.h>
@@ -17,9 +22,13 @@
 #include <newui/utils.h>
 
 #include <windows.h>
+#include <shellapi.h>
 
 #include <algorithm>
 #include <cstdio>
+#include <fstream>
+#include <optional>
+#include <sstream>
 #include <ctime>
 #include <random>
 
@@ -109,7 +118,12 @@ namespace codetools
         host_ = std::make_unique<claudepanel::SidecarHost>([this](const claudepanel::SidecarEvent& e) {
             if (loop_ != nullptr)
             {
-                loop_->post(this, [this, e]() { onEvent(e); });
+                const auto arrived = claudepanel::MessageLog::Clock::now();
+                loop_->post(this, [this, e, arrived]() {
+                    log_.onEvent(e, arrived);
+                    scheduleLogRefresh();
+                    onEvent(e);
+                });
             }
         });
     }
@@ -131,6 +145,18 @@ namespace codetools
             panel_->onNewConversation = [this]() { newConversation(); };
             panel_->onTryAgain = [this]() { tryAgain(); };
             panel_->onShowUsage = [this]() { showUsage(); };
+            panel_->onOpenFile = [this](const std::string& path, int line) { openFile(path, line); };
+            panel_->onOpenUrl = [this](const std::string& url) { openUrl(url); };
+            panel_->onUndoTurn = [this]() { undoTurn(); };
+            panel_->onApprovalAnswer = [this](const std::string& id, claudepanel::Approvals::Answer answer) { answerApproval(id, answer); };
+            approvals_.setAlwaysAllowed(newui::wideToUtf8(CodeToolsVsix::Settings::instance().getString(CodeToolsVsix::Settings::kClaudeAlwaysAllow)));
+            connect(CodeToolsVsix::Settings::instance().onChanged, [this](CodeToolsVsix::Settings& settings, const std::string& key) {
+                if (key == CodeToolsVsix::Settings::kClaudeAlwaysAllow.key)
+                {
+                    approvals_.setAlwaysAllowed(newui::wideToUtf8(settings.getString(CodeToolsVsix::Settings::kClaudeAlwaysAllow)));
+                }
+                return newui::SyncReturn::Handled;
+            });
         }
         newui::PanelSpec spec;
         spec.id = "claude";
@@ -139,6 +165,7 @@ namespace codetools
         spec.panel = panel;
         context.docks->add(spec);
         bindUsagePanel();
+        bindLogPanel();
         status_ = context.frame->rootView().findView<newui::StatusPane>("statusClaude");
         if (status_ != nullptr)
         {
@@ -151,6 +178,7 @@ namespace codetools
         CommandsController& commands = *context.commands;
         commands.add(mcpSafe({"view.claude", [this]() { context_->docks->showPanel("claude"); }}));
         commands.add(mcpSafe({"view.claudeUsage", [this]() { showUsage(); }}));
+        commands.add(mcpSafe({"view.claudeLog", [this]() { context_->docks->showPanel("claudeLog"); }}));
         // The rest are not MCP-safe: they spend the user's Claude usage, or end what Claude is doing.
         commands.add({"claude.ask", [this]() {
             context_->docks->showPanel("claude");
@@ -232,6 +260,8 @@ namespace codetools
     {
         conversationId_ = newConversationId();
         conversationStarted_ = false;
+        approvals_.newConversation();   // what was allowed for the last one is not for this one
+        showNextApproval();
         host_->setOpenFolder(explorer_.folder());   // Read/Grep/Glob paths are checked against it
         const std::filesystem::path bridge = exeDir() / "codetools_mcp.exe";
         host_->send(claudepanel::Message("start")
@@ -273,6 +303,9 @@ namespace codetools
         }
         working_ = true;
         tool_.clear();
+        turnEdits_.clear();
+        undoable_.clear();   // only the last turn is undone
+        showTurnChanges();
         if (panel_)
         {
             panel_->setBusy(true);
@@ -296,6 +329,7 @@ namespace codetools
 
     void ClaudeController::stop()
     {
+        denyWaiting("The user stopped the turn.");
         if (host_->turnRunning())
         {
             host_->send(claudepanel::Message("interrupt").str("conversationId", conversationId_));
@@ -318,6 +352,8 @@ namespace codetools
         {
             panel_->clearConversation();
         }
+        undoable_.clear();
+        showTurnChanges();
         if (host_->ready())
         {
             startConversation();
@@ -358,6 +394,19 @@ namespace codetools
         working_ = false;
         tool_.clear();
         pendingPrompt_.clear();
+        approvals_.clearQueue();   // the sidecar stops waiting when its turn ends
+        for (const auto& [id, call] : running_)
+        {
+            logTool(call, call.denied ? "denied" : "unfinished", -1.0);
+        }
+        running_.clear();
+        if (!turnEdits_.empty())
+        {
+            undoable_ = std::move(turnEdits_);
+            turnEdits_.clear();
+        }
+        showTurnChanges();
+        showNextApproval();
         if (panel_)
         {
             panel_->endReply();
@@ -399,6 +448,18 @@ namespace codetools
         {
             panel->body().addChild(body);
             usageText_ = body->findView<newui::TextControl>("claudeUsageText");
+            contextText_ = body->findView<newui::TextControl>("claudeContextText");
+            if (auto* tabs = body->findView<newui::TabControl>("claudeUsageTabs"))
+            {
+                tabs->useFluentStyle(true);
+            }
+            if (auto* refreshContextButton = body->findView<newui::Button>("claudeContextRefreshButton"))
+            {
+                refreshContextButton->onClick.add([this](newui::Control&) {
+                    requestContext();
+                    return newui::SyncReturn::Handled;
+                });
+            }
             usageNote_ = body->findView<newui::Label>("claudeUsageNote");
             if (auto* refresh = body->findView<newui::Button>("claudeUsageRefreshButton"))
             {
@@ -407,10 +468,13 @@ namespace codetools
                     return newui::SyncReturn::Handled;
                 });
             }
-            if (auto* scroll = body->findView<newui::ScrollView>("claudeUsageScroll"))
+            for (const char* name : {"claudeUsageScroll", "claudeContextScroll"})
             {
-                scroll->vBar()->useFluentStyle(true);
-                scroll->hBar()->useFluentStyle(true);
+                if (auto* scroll = body->findView<newui::ScrollView>(name))
+                {
+                    scroll->vBar()->useFluentStyle(true);
+                    scroll->hBar()->useFluentStyle(true);
+                }
             }
         }
         newui::PanelSpec spec;
@@ -420,6 +484,7 @@ namespace codetools
         spec.panel = panel;
         context_->docks->add(spec);
         refreshUsage();
+        refreshContext();
         tickUsage();
     }
 
@@ -516,6 +581,460 @@ namespace codetools
         usageText_->inputTraits().setReadOnly(true);
     }
 
+    void ClaudeController::openFile(const std::string& path, int line)
+    {
+        std::filesystem::path file = newui::utf8ToWide(path);
+        if (file.is_relative() && !explorer_.folder().empty())
+        {
+            file = std::filesystem::path(newui::utf8ToWide(explorer_.folder())) / file;
+        }
+        // Only files on this computer: opening one on a share would send the Windows sign-in there.
+        const paths::CheckedPath checked = paths::CheckedPath::check(file.wstring());
+        if (!checked.isLocal())
+        {
+            say("Claude: not opening " + path + ": only files on this computer are opened.");
+            return;
+        }
+        if (context_->documents->openAt(file.wstring(), line > 0 ? static_cast<std::size_t>(line) : 1, 1) == nullptr)
+        {
+            say("Claude: could not open " + path + ".");
+        }
+    }
+
+    void ClaudeController::openUrl(const std::string& url)
+    {
+        if (url.rfind("https://", 0) != 0 && url.rfind("http://", 0) != 0)
+        {
+            say("Claude: not opening " + url + ": only http and https links are opened.");
+            return;
+        }
+        ::ShellExecuteW(nullptr, L"open", newui::utf8ToWide(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
+
+    void ClaudeController::bindLogPanel()
+    {
+        auto* panel = new newui::Panel("claudeLog", "Claude Log", newui::PanelBody::Fill);
+        if (newui::SubView* body = loadPanelBody("claudelog"))
+        {
+            panel->body().addChild(body);
+            logView_ = std::make_unique<ClaudeLogView>(*body, log_);
+            if (auto* folder = body->findView<newui::Button>("claudeLogFolderButton"))
+            {
+                folder->setEnabled(toolLog_ != nullptr);
+                folder->onClick.add([this](newui::Control&) {
+                    if (toolLog_)
+                    {
+                        std::error_code ec;
+                        std::filesystem::create_directories(toolLog_->folder(), ec);
+                        ::ShellExecuteW(nullptr, L"open", toolLog_->folder().wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                    }
+                    return newui::SyncReturn::Handled;
+                });
+            }
+        }
+        newui::PanelSpec spec;
+        spec.id = "claudeLog";
+        spec.title = "Claude Log";
+        spec.side = newui::DockSide::Bottom;
+        spec.panel = panel;
+        context_->docks->add(spec);
+
+        // The IDE tools the panel's agent calls: its codetools_mcp bridge runs in the sidecar's job. Other MCP clients
+        // (a Claude Code in a terminal, say) are not this conversation's and are left out.
+        mcp_.setCallObserver([this](const mcp::ClientProcess& caller, const std::string& tool, const std::string& args,
+                                    const std::string& reply, bool failed) {
+            if (!host_->owns(caller.pid))
+            {
+                return;
+            }
+            const auto now = claudepanel::MessageLog::Clock::now();
+            loop_->post(this, [this, tool, args, reply, failed, now]() {
+                log_.addMcpCall(tool, args, reply, failed, now);
+                scheduleLogRefresh();
+            });
+        });
+        // The panel's card asks about its file reads outside the folder (the sidecar's path gate): no second question.
+        mcp_.setAskedElsewhere([this](unsigned long pid) { return host_->owns(pid); });
+        mcp_.setEditObserver([this](unsigned long pid, const std::wstring& path, const std::wstring& before, const std::wstring& after) {
+            if (working_ && host_->owns(pid))
+            {
+                noteEdit(path, before, after);
+            }
+        });
+        // Ask once, not twice (plan §5): the IDE's bar asks about these calls; the panel only says where to answer.
+        mcp_.setAskObserver([this](unsigned long pid, const std::string& question) {
+            if (!question.empty() && !host_->owns(pid))
+            {
+                return;
+            }
+            if (question.empty() && !ideAsking_)
+            {
+                return;
+            }
+            ideAsking_ = !question.empty();
+            if (panel_)
+            {
+                panel_->setIdeWaiting(question);
+            }
+            refreshStatus();
+        });
+    }
+
+    void ClaudeController::onApprove(const claudepanel::SidecarEvent& e)
+    {
+        claudepanel::Approvals::Request request;
+        request.id = field(e, "requestId");
+        request.tool = field(e, "tool");
+        request.summary = field(e, "summary");
+        const json5::value input = value(e, "input");
+        request.inputJson = input.is_object() ? mcp::valueText(input) : std::string("{}");
+        const json5::value outside = value(e, "outsideFolder");
+        request.outsideFolder = outside.is_boolean() && outside.get_bool();
+        if (claudepanel::Approvals::ideTool(request.tool) == "run_command")
+        {
+            const json5::value id = input.is_object() ? mcp::jget(input, "id") : json5::value();
+            const std::string command = id.is_string() ? id.get_c_str() : std::string();
+            request.commandSafe = context_->commands->has(command) && context_->commands->safeForMcp(command);
+        }
+        const std::string tool = request.tool;
+        std::string reason;
+        switch (approvals_.onApprove(std::move(request), reason))
+        {
+        case claudepanel::Approvals::Action::Allow:
+            sendApproval(field(e, "requestId"), "allow", reason.empty() ? "rule: allowed without asking" : reason);
+            decided(tool, reason.empty() ? "rule: allowed without asking" : reason, false);
+            break;
+        case claudepanel::Approvals::Action::Deny:
+            sendApproval(field(e, "requestId"), "deny", "rule: denied without asking", reason);
+            say("Claude: [denied] " + tool + ": " + reason);
+            decided(tool, "rule: " + reason, true);
+            if (panel_)
+            {
+                panel_->appendNote("denied " + tool + ": " + reason);
+            }
+            break;
+        case claudepanel::Approvals::Action::Ask:
+            say("Claude: asking you about " + tool);
+            showNextApproval();
+            break;
+        }
+    }
+
+    void ClaudeController::answerApproval(const std::string& requestId, claudepanel::Approvals::Answer answer)
+    {
+        using Answer = claudepanel::Approvals::Answer;
+        const claudepanel::Approvals::Request* asked = nullptr;
+        for (const claudepanel::Approvals::Request& r : approvals_.waiting())
+        {
+            if (r.id == requestId)
+            {
+                asked = &r;
+            }
+        }
+        if (asked == nullptr)
+        {
+            return;
+        }
+        const bool always = answer == Answer::AllowAlways && claudepanel::Approvals::offersAlways(*asked);
+        const bool conversation = !always && answer == Answer::AllowForConversation && claudepanel::Approvals::offersConversation(*asked);
+        const std::string tool = asked->tool;
+        const std::string action = claudepanel::Approvals::action(*asked);
+        approvals_.answer(requestId, answer);
+        std::string note;
+        if (answer == Answer::Deny)
+        {
+            sendApproval(requestId, "deny", "user: deny", "The user denied this.");
+            note = "You denied: ";
+            decided(tool, "user: deny", true);
+        }
+        else if (always)
+        {
+            sendApproval(requestId, "allowSession", "user: always allow");
+            note = saveAlwaysAllowed() ? "You always allow: " : "You allowed for this conversation (your settings file could not be changed): ";
+            decided(tool, "user: always allow", false);
+        }
+        else if (conversation)
+        {
+            sendApproval(requestId, "allowSession", "user: allow for this conversation");
+            note = "You allowed for this conversation: ";
+            decided(tool, "user: allow for this conversation", false);
+        }
+        else
+        {
+            sendApproval(requestId, "allow", "user: allow once");
+            note = "You allowed once: ";
+            decided(tool, "user: allow once", false);
+        }
+        say("Claude: " + note + tool);
+        if (panel_)
+        {
+            panel_->appendNote(note + action);
+        }
+        showNextApproval();
+    }
+
+    std::wstring ClaudeController::lfOnly(std::wstring text)
+    {
+        text.erase(std::remove(text.begin(), text.end(), L'\r'), text.end());
+        return text;
+    }
+
+    void ClaudeController::noteEdit(const std::wstring& path, const std::wstring& before, const std::wstring& after)
+    {
+        for (TurnEdit& edit : turnEdits_)
+        {
+            if (newui::normalizePath(newui::wideToUtf8(edit.path)) == newui::normalizePath(newui::wideToUtf8(path)))
+            {
+                edit.after = after;   // before stays the first edit's
+                return;
+            }
+        }
+        turnEdits_.push_back(TurnEdit{path, before, after});
+    }
+
+    void ClaudeController::showTurnChanges()
+    {
+        if (!panel_)
+        {
+            return;
+        }
+        if (undoable_.empty())
+        {
+            panel_->setTurnChanges("");
+            return;
+        }
+        std::string names;
+        for (const TurnEdit& edit : undoable_)
+        {
+            names += (names.empty() ? "" : ", ") + std::filesystem::path(edit.path).filename().u8string();
+        }
+        panel_->setTurnChanges("Changed " + std::to_string(undoable_.size()) + (undoable_.size() == 1 ? " file: " : " files: ") + names);
+    }
+
+    void ClaudeController::undoTurn()
+    {
+        if (working_ || undoable_.empty())
+        {
+            return;
+        }
+        std::string restored;
+        std::string skipped;
+        for (const TurnEdit& edit : undoable_)
+        {
+            const std::string name = std::filesystem::path(edit.path).filename().u8string();
+            CodeToolsVsix::NativeEditor* editor = context_->documents->openAt(edit.path, 1, 1);
+            std::wstring now;
+            if (editor == nullptr || !editor->documentText(now))
+            {
+                skipped += (skipped.empty() ? "" : ", ") + name + " (cannot open)";
+                continue;
+            }
+            if (lfOnly(now) != lfOnly(edit.after))
+            {
+                skipped += (skipped.empty() ? "" : ", ") + name + " (changed since)";
+                continue;
+            }
+            std::wstring before = lfOnly(edit.before);
+            if (now.find(L"\r\n") != std::wstring::npos)
+            {
+                std::wstring crlf;
+                for (wchar_t c : before)
+                {
+                    crlf += c == L'\n' ? std::wstring(L"\r\n") : std::wstring(1, c);
+                }
+                before = std::move(crlf);
+            }
+            if (editor->replaceDocumentText(0, now.size(), before))
+            {
+                restored += (restored.empty() ? "" : ", ") + name;
+            }
+            else
+            {
+                skipped += (skipped.empty() ? "" : ", ") + name + " (read-only)";
+            }
+        }
+        context_->documents->tabs().refreshTitles();
+        undoable_.clear();
+        showTurnChanges();
+        std::string note = "Undid the last turn";
+        note += restored.empty() ? ": nothing restored" : ": restored " + restored + " (not saved)";
+        if (!skipped.empty())
+        {
+            note += "; left " + skipped;
+        }
+        say("Claude: " + note);
+        if (panel_)
+        {
+            panel_->appendNote(note);
+        }
+    }
+
+    void ClaudeController::setToolLogFolder(const std::filesystem::path& folder)
+    {
+        toolLog_ = folder.empty() ? nullptr : std::make_unique<claudepanel::ToolLog>(folder);
+        if (toolLog_)
+        {
+            toolLog_->prune(claudepanel::ToolLog::Clock::now());
+        }
+    }
+
+    void ClaudeController::decided(const std::string& tool, const std::string& policy, bool denied)
+    {
+        RunningTool* newest = nullptr;
+        for (auto& [id, call] : running_)
+        {
+            if (call.tool == tool && (newest == nullptr || call.started >= newest->started))
+            {
+                newest = &call;
+            }
+        }
+        if (newest != nullptr)
+        {
+            newest->policy = policy;
+            newest->denied = denied;
+        }
+        if (denied && panel_)
+        {
+            panel_->toolDenied(tool);
+        }
+    }
+
+    void ClaudeController::logTool(const RunningTool& call, const std::string& outcome, double seconds)
+    {
+        if (!toolLog_)
+        {
+            return;
+        }
+        claudepanel::ToolLog::Record record;
+        record.time = claudepanel::ToolLog::Clock::now();
+        record.conversation = conversationId_;
+        record.tool = call.tool;
+        record.argsJson = call.argsJson;
+        record.outcome = outcome;
+        record.policy = call.policy;
+        record.seconds = seconds;
+        if (!toolLog_->append(record))
+        {
+            say("Claude: could not write the tool log in " + toolLog_->folder().u8string());
+        }
+    }
+
+    bool ClaudeController::saveAlwaysAllowed()
+    {
+        const std::string text = claudepanel::Approvals::groupsText(approvals_.alwaysAllowed());
+        if (settingsPath_.empty())
+        {
+            say("Claude: no settings file, so Always allow lasts until codetools closes");
+            return false;
+        }
+        std::string old;
+        {
+            std::ifstream in(settingsPath_, std::ios::binary);
+            std::stringstream buffer;
+            buffer << in.rdbuf();
+            old = buffer.str();
+        }
+        const std::optional<std::wstring> updated =
+            lex::json5::setValue(newui::utf8ToWide(old), {L"claude", L"alwaysAllow"}, lex::json5::quote(newui::utf8ToWide(text)));
+        if (!updated)
+        {
+            say("Claude: " + settingsPath_.u8string() + " has errors, so Always allow was not saved (allowed for this conversation)");
+            return false;
+        }
+        std::error_code ec;
+        std::filesystem::create_directories(settingsPath_.parent_path(), ec);
+        const std::filesystem::path temp = settingsPath_.u8string() + ".tmp";
+        {
+            std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+            out << newui::wideToUtf8(*updated);
+            if (!out)
+            {
+                say("Claude: could not write " + temp.u8string());
+                return false;
+            }
+        }
+        std::filesystem::rename(temp, settingsPath_, ec);   // replaces it in one step
+        if (ec)
+        {
+            say("Claude: could not replace " + settingsPath_.u8string() + ": " + ec.message());
+            return false;
+        }
+        say("Claude: always allowing " + text + " (saved in " + settingsPath_.u8string() + ")");
+        return true;
+    }
+
+    void ClaudeController::sendApproval(const std::string& requestId, const char* decision, const std::string& policy, const std::string& message)
+    {
+        claudepanel::Message m("approval");
+        m.str("requestId", requestId).str("decision", decision).str("policy", policy);
+        if (!message.empty())
+        {
+            m.str("message", message);
+        }
+        host_->send(m);
+    }
+
+    void ClaudeController::showNextApproval()
+    {
+        if (panel_)
+        {
+            panel_->showApproval(approvals_.current(), approvals_.waiting().size());
+        }
+        refreshStatus();
+    }
+
+    void ClaudeController::denyWaiting(const std::string& why)
+    {
+        for (const claudepanel::Approvals::Request& r : approvals_.waiting())
+        {
+            sendApproval(r.id, "deny", "turn stopped", why);
+            decided(r.tool, "turn stopped", true);
+        }
+        approvals_.clearQueue();
+        showNextApproval();
+    }
+
+    void ClaudeController::scheduleLogRefresh()
+    {
+        if (logRefreshPosted_ || !logView_)
+        {
+            return;
+        }
+        logRefreshPosted_ = true;
+        loop_->post(this, [this]() {
+            logRefreshPosted_ = false;
+            if (logView_)
+            {
+                logView_->refresh();
+            }
+        });
+    }
+
+    void ClaudeController::refreshContext()
+    {
+        if (contextText_ == nullptr)
+        {
+            return;
+        }
+        contextText_->inputTraits().setReadOnly(false);
+        contextText_->model().clear();
+        contextText_->model().insert(0, newui::utf8ToWide(contextView_.report()));
+        contextText_->inputTraits().setReadOnly(true);
+    }
+
+    void ClaudeController::requestContext()
+    {
+        // Never starts the sidecar: with none running there is no context to read.
+        const claudepanel::Refusal r = host_->running() ? host_->send(claudepanel::Message("contextRequest"))
+                                                        : claudepanel::Refusal::NotRunning;
+        if (r != claudepanel::Refusal::None)
+        {
+            contextView_.setError(std::string(claudepanel::refusalText(r)) +
+                                      " The context is read from a running conversation.", std::time(nullptr));
+            refreshContext();
+        }
+    }
+
     void ClaudeController::tickUsage()
     {
         // Timers need the loop running: started from a posted task.
@@ -535,10 +1054,29 @@ namespace codetools
     {
         const std::string& type = e.type;
         usage_.onEvent(e, std::time(nullptr));
+        contextView_.onEvent(e, std::time(nullptr));
         if (type == "rateLimit" || type == "limitReached" || type == "account" || type == "started" ||
             type == "turnEnd")
         {
             refreshUsage();
+        }
+        if (type == "context" || type == "started")
+        {
+            refreshContext();
+        }
+        if (type == "context" && panel_)
+        {
+            const json5::value usage = value(e, "usage");
+            const json5::value total = usage.is_object() ? mcp::jget(usage, "totalTokens") : json5::value();
+            const json5::value max = usage.is_object() ? mcp::jget(usage, "maxTokens") : json5::value();
+            if (total.is_number() && max.is_number())
+            {
+                panel_->setContextUse(static_cast<std::int64_t>(total.get<double>()), static_cast<std::int64_t>(max.get<double>()));
+            }
+        }
+        else if (type == "started" && panel_)
+        {
+            panel_->setContextUse(0, 0);   // a new conversation: nothing known yet
         }
         if (type == "ready")
         {
@@ -569,35 +1107,62 @@ namespace codetools
         }
         else if (type == "tool")
         {
+            const std::string id = field(e, "toolUseId");
             if (!field(e, "name").empty())
             {
                 tool_ = field(e, "name");
                 say("Claude: [tool] " + tool_);
                 if (panel_)
                 {
-                    panel_->appendNote(tool_);
+                    const json5::value input = e.message ? mcp::jget(e.message->doc(), "input") : json5::value();
+                    panel_->toolStarted(id, tool_, input.is_object() ? mcp::valueText(input) : std::string("{}"));
                 }
+                RunningTool call;
+                call.tool = tool_;
+                const json5::value input = e.message ? mcp::jget(e.message->doc(), "input") : json5::value();
+                call.argsJson = input.is_object() ? mcp::valueText(input) : std::string("{}");
+                call.started = std::chrono::steady_clock::now();
+                running_[id] = std::move(call);
                 refreshStatus();
+            }
+            else
+            {
+                const json5::value failedValue = e.message ? mcp::jget(e.message->doc(), "isError") : json5::value();
+                const bool failed = failedValue.is_boolean() && failedValue.get_bool();
+                double seconds = -1.0;
+                if (const auto it = running_.find(id); it != running_.end())
+                {
+                    seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - it->second.started).count();
+                    logTool(it->second, it->second.denied ? "denied" : failed ? "failed" : "ok", it->second.denied ? -1.0 : seconds);
+                    running_.erase(it);
+                }
+                if (panel_)
+                {
+                    panel_->toolFinished(id, field(e, "result"), failed, seconds);
+                }
             }
         }
         else if (type == "approve")
         {
-            // No approval cards yet (C-3): anything not pre-approved as read-only is denied.
-            const std::string what = field(e, "summary").empty() ? field(e, "tool") : field(e, "summary");
-            say("Claude: [denied] " + what + " (approvals come later)");
-            if (panel_)
+            onApprove(e);
+        }
+        else if (type == "approvalTimedOut")
+        {
+            if (approvals_.remove(field(e, "requestId")))
             {
-                panel_->appendNote("denied " + what + ": this IDE build cannot ask you yet, so it says no");
+                say("Claude: no answer in time, denied");
+                if (panel_)
+                {
+                    panel_->appendNote("no answer in time, so it was denied");
+                }
+                showNextApproval();
             }
-            host_->send(claudepanel::Message("approval")
-                            .str("requestId", field(e, "requestId"))
-                            .str("decision", "deny")
-                            .str("message", "This IDE build cannot approve tool use yet; only reading is allowed."));
         }
         else if (type == "pathDenied")
         {
             // Not local (a share, network drive, device or URL): refused without asking (plan §5b).
             say("Claude: [denied] " + field(e, "tool") + ": " + field(e, "text"));
+            decided(field(e, "tool"), "path gate: " + field(e, "text"), true);
             if (panel_)
             {
                 panel_->appendNote("denied " + field(e, "tool") + ": " + field(e, "text"));
@@ -715,6 +1280,10 @@ namespace codetools
             text = "Claude: LIMIT REACHED" + (resetsAt_.empty() ? std::string() : ", resets " + resetsAt_);
             alarm = true;
         }
+        else if (approvals_.current() != nullptr || ideAsking_)
+        {
+            text = "Claude: waiting for your answer";
+        }
         else if (working_)
         {
             text = "Claude: working..." + (tool_.empty() ? std::string() : " (" + tool_ + ")");
@@ -744,12 +1313,17 @@ namespace codetools
     void ClaudeController::beforeDestruction()
     {
         joinAccountThread();   // before cancelPosts: it posts its answer
+        mcp_.setCallObserver(nullptr);   // it posts too
+        mcp_.setAskObserver(nullptr);
+        mcp_.setAskedElsewhere(nullptr);
+        mcp_.setEditObserver(nullptr);
         host_->shutdown();
         if (loop_ != nullptr)
         {
             loop_->cancelPosts(this);
         }
         panel_.reset();
+        logView_.reset();
         newui::Controller::beforeDestruction();
     }
 }

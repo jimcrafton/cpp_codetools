@@ -31,12 +31,14 @@ public:
     }
 
     // The first event of this type at or after `from` (an index into all events so far); fails the test on timeout.
-    SidecarEvent waitFor(const std::string& type, std::chrono::milliseconds timeout = 10s) {
+    // The nth (1-based) event of `type`.
+    SidecarEvent waitFor(const std::string& type, std::chrono::milliseconds timeout = 10s, int nth = 1) {
         std::unique_lock<std::mutex> lock(mutex_);
         SidecarEvent found;
         const bool ok = changed_.wait_for(lock, timeout, [&] {
+            int seen = 0;
             for (const SidecarEvent& e : events_) {
-                if (e.type == type) {
+                if (e.type == type && ++seen == nth) {
                     found = e;
                     return true;
                 }
@@ -249,8 +251,10 @@ TEST(SidecarHost, ANormalTurnRoundTripsAndEverySentLineIsLogged) {
     EXPECT_EQ(events.count("delta"), 2);
     EXPECT_EQ(events.count("turnEnd"), 1);
     EXPECT_EQ(events.sentTypes(), (std::vector<std::string>{"start", "prompt"}));
+    const SidecarEvent afterTurn = events.waitFor("context");
+    EXPECT_EQ(mcp::jget(mcp::jget(afterTurn.message->doc(), "usage"), "totalTokens").get<double>(), 5000);
     ASSERT_EQ(host.send(Message("contextRequest")), Refusal::None);
-    const SidecarEvent context = events.waitFor("context");
+    const SidecarEvent context = events.waitFor("context", 10s, 2);
     EXPECT_EQ(mcp::jget(mcp::jget(context.message->doc(), "usage"), "totalTokens").get<double>(), 1234);
     host.shutdown();
     const SidecarEvent exited = events.waitFor("host.exited");

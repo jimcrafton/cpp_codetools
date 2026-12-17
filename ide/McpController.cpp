@@ -290,6 +290,17 @@ namespace codetools
         return found != mcpEdits_.end() && found->second.onlyMcp && found->second.textHash == std::hash<std::wstring>()(text);
     }
 
+    bool McpController::readApproved(const std::string& path) const
+    {
+        if (fileApproved(path))
+        {
+            return true;
+        }
+        const std::wstring wide = newui::utf8ToWide(path);
+        const auto same = [&wide](const std::string& approved) { return samePath(newui::utf8ToWide(approved), wide); };
+        return std::any_of(approvedReads_.begin(), approvedReads_.end(), same) || std::any_of(allowedReads_.begin(), allowedReads_.end(), same);
+    }
+
     std::string McpController::fileToChange(const std::string& name, const json5::value& args)
     {
         std::string path;
@@ -409,6 +420,22 @@ namespace codetools
             }
             return Verdict::AskUser;
         }
+        if (name == "read_document" || name == "open_document" || name == "debug_source")
+        {
+            request.kind = Ask::Read;
+            std::string path = argString(args, name == "debug_source" ? "file" : "path");
+            std::filesystem::path full = std::filesystem::u8path(path);
+            if (!path.empty() && full.is_relative() && !explorer_.folder().empty())
+            {
+                full = std::filesystem::u8path(explorer_.folder()) / full;   // as the tools resolve it
+            }
+            request.path = path.empty() ? std::string() : full.lexically_normal().u8string();
+            if (request.path.empty() || readApproved(request.path) || (askedElsewhere_ && askedElsewhere_(request.pid)))
+            {
+                return Verdict::Run;   // the tool reports a missing path
+            }
+            return Verdict::AskUser;
+        }
         request.kind = Ask::File;
         request.path = fileToChange(name, args);
         return request.path.empty() || fileApproved(request.path) ? Verdict::Run : Verdict::AskUser;
@@ -431,9 +458,10 @@ namespace codetools
         std::future<Permit> result = reply->get_future();
         const mcp::ClientProcess* client = mcp::PipeServer::callingClient();
         loop_->post(this, [this, name, argsText = mcp::valueText(args), reply, caller = callerName(),
-                           who = client != nullptr ? client->describe() : std::string("an unknown process")]() {
+                           who = client != nullptr ? client->describe() : std::string("an unknown process"),
+                           pid = client != nullptr ? client->pid : 0ul]() {
             currentCaller_ = caller;
-            guard(name, argsText, who, reply);
+            guard(name, argsText, who, pid, reply);
         });
         reply.reset();   // held by the task, then by the pending request: a withdrawn task breaks it
         if (result.wait_for(std::chrono::seconds(kConfirmSeconds) + std::chrono::milliseconds(kCallTimeoutMs)) != std::future_status::ready)
@@ -469,13 +497,14 @@ namespace codetools
         return answer;
     }
 
-    void McpController::guard(const std::string& name, const std::string& argsText, const std::string& who, PermitPromise reply)
+    void McpController::guard(const std::string& name, const std::string& argsText, const std::string& who, unsigned long pid, PermitPromise reply)
     {
         try
         {
             json5::document args;
             json5::from_string(argsText, args);
             PermissionRequest request{Ask::File, "", name, argsText, currentCaller_, reply};
+            request.pid = pid;
             std::string error;
             const Verdict verdict = check(request, args, error);
             if (verdict == Verdict::Refuse)
@@ -527,6 +556,10 @@ namespace codetools
             case Ask::Discard:
                 question = client + " wants to close " + request.path + " and throw away unsaved edits that did not come from MCP.";
                 break;
+            case Ask::Read:
+                question = client + " wants to read " + request.path + ", outside the open folder (" + name +
+                           "). Allow lasts until codetools closes.";
+                break;
             }
             if (!request.symbols.empty())
             {
@@ -538,13 +571,18 @@ namespace codetools
             {
                 // Nothing to remember for the rest: attach is asked every time, a discard is about this one state, and a
                 // symbol path is allowed per call.
-                alwaysAllowButton_->setVisible((request.kind == Ask::Folder || request.kind == Ask::File || request.kind == Ask::Dump) &&
+                alwaysAllowButton_->setVisible((request.kind == Ask::Folder || request.kind == Ask::File || request.kind == Ask::Dump ||
+                                                request.kind == Ask::Read) &&
                                                request.symbols.empty());
             }
             pending_ = std::make_unique<PermissionRequest>(std::move(request));
             requestBar_->setVisible(true);
             context_->frame->rootView().updateLayout();
             OutputController::append("mcp: asking the user: " + question);
+            if (askObserver_)
+            {
+                askObserver_(pid, question);
+            }
             PermissionRequest* asked = pending_.get();
             loop_->postDelayed(this, std::chrono::seconds(kConfirmSeconds), [this, asked]() {
                 if (pending_.get() == asked)
@@ -568,6 +606,7 @@ namespace codetools
 
     McpController::Permit McpController::runPermitted(const PermissionRequest& request, const char* approval)
     {
+        currentPid_ = request.pid;   // run here on the UI thread, not through runOnUi
         if (request.kind == Ask::Folder)
         {
             explorer_.openFolder(request.path);
@@ -591,6 +630,10 @@ namespace codetools
         }
         const std::unique_ptr<PermissionRequest> request = std::move(pending_);
         currentCaller_ = request->caller;
+        if (askObserver_ && answer != Answer::Closing)
+        {
+            askObserver_(request->pid, std::string());
+        }
         if (requestBar_ != nullptr && answer != Answer::Closing)
         {
             requestBar_->setVisible(false);
@@ -624,6 +667,10 @@ namespace codetools
             what = "discarding the unsaved edits in " + request->path;
             notDone = request->path + " was not closed";
             break;
+        case Ask::Read:
+            what = request->tool + " of " + request->path;
+            notDone = request->path + " was not read";
+            break;
         }
         if (!request->symbols.empty())
         {
@@ -632,7 +679,8 @@ namespace codetools
         if (answer == Answer::Allow || answer == Answer::AlwaysAllow)
         {
             const bool always = answer == Answer::AlwaysAllow && request->symbols.empty() &&
-                                (request->kind == Ask::Folder || request->kind == Ask::File || request->kind == Ask::Dump);
+                                (request->kind == Ask::Folder || request->kind == Ask::File || request->kind == Ask::Dump ||
+                                 request->kind == Ask::Read);
             if (request->kind == Ask::Folder)
             {
                 if (always && !folderApproved(request->path))
@@ -643,6 +691,10 @@ namespace codetools
             else if (request->kind == Ask::File)
             {
                 (always ? approvedFiles_ : allowedFiles_).push_back(request->path);
+            }
+            else if (request->kind == Ask::Read)
+            {
+                (always ? approvedReads_ : allowedReads_).push_back(request->path);   // reading only, not changing
             }
             else if (request->kind == Ask::Dump && request->outside)
             {
@@ -726,7 +778,27 @@ namespace codetools
 
     // On a pipe thread: the call runs on the UI thread and this waits for it. The arguments go across as text (the request's
     // document is this thread's).
+    void McpController::setCallObserver(CallObserver observer)
+    {
+        std::lock_guard<std::mutex> lock(observerMutex_);
+        callObserver_ = std::move(observer);
+    }
+
     mcp::JsonReply McpController::call(const std::string& name, const json5::value& args)
+    {
+        mcp::JsonReply reply = callTool(name, args);
+        const mcp::ClientProcess* client = mcp::PipeServer::callingClient();
+        // Called under the lock, so setCallObserver(nullptr) waits for a call in flight (the observer must not block).
+        std::lock_guard<std::mutex> lock(observerMutex_);
+        if (callObserver_ && client != nullptr)
+        {
+            const json5::value ok = mcp::jget(reply.doc(), "ok");
+            callObserver_(*client, name, mcp::valueText(args), mcp::toJsonText(reply), ok.is_boolean() && !ok.get_bool());
+        }
+        return reply;
+    }
+
+    mcp::JsonReply McpController::callTool(const std::string& name, const json5::value& args)
     {
         if (closing_ || loop_ == nullptr)
         {
@@ -785,10 +857,13 @@ namespace codetools
         }
         auto promise = std::make_shared<std::promise<std::string>>();
         std::future<std::string> result = promise->get_future();
-        loop_->post(this, [this, name, argsText = mcp::valueText(args), promise, caller = callerName()]() {
+        const mcp::ClientProcess* client = mcp::PipeServer::callingClient();
+        loop_->post(this, [this, name, argsText = mcp::valueText(args), promise, caller = callerName(),
+                           pid = client != nullptr ? client->pid : 0ul]() {
             json5::document parsed;
             json5::from_string(argsText, parsed);
             currentCaller_ = caller;
+            currentPid_ = pid;
             mcp::JsonReply reply = run(name, parsed);
             promise->set_value(mcp::toJsonText(reply));
         });
@@ -1127,6 +1202,10 @@ namespace codetools
         std::wstring after;
         editor->documentText(after);
         mcpEdits_[pathKey(newui::utf8ToWide(path))] = McpEdit{std::hash<std::wstring>()(after), onlyMcpBefore};
+        if (editObserver_)
+        {
+            editObserver_(currentPid_, newui::utf8ToWide(path), text, after);
+        }
         const std::vector<std::size_t> starts = lineStarts(after);
         const std::size_t firstLine = lineOf(starts, ranges.front().first);
         const std::size_t lastLine = lineOf(starts, ranges.front().first + (newText.empty() ? 0 : newText.size() - 1));

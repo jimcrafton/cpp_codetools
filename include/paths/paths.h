@@ -25,6 +25,8 @@ const char* kindName(PathKind kind);
 // A path and its kind, fixed when it is built. check() is the only way to get one.
 class CheckedPath {
 public:
+    static constexpr int kMaxLinks = 32;   // a longer chain of links is classified as Device
+
     // Links (symlinks and junctions) in the part of the path that exists are read, never opened through, and the path
     // is classified by where they lead: C:\syms -> \\server\share is Unc. Nothing on a network is touched.
     static CheckedPath check(std::wstring text);

@@ -12,22 +12,51 @@
 
 namespace {
 
-claudepanel::SidecarEvent event(const std::string& line) {
-    auto message = std::make_shared<mcp::JsonReply>();
-    EXPECT_FALSE(json5::from_string(line, message->doc())) << line;
-    const json5::value type = mcp::jget(message->doc(), "type");
-    return {type.is_string() ? type.get_c_str() : "", line, message};
-}
+class ClaudeUsageFixture : public ::testing::Test {
+protected:
+    static constexpr std::time_t kNow = 1765000000;
+    // The shape of a real /api/oauth/usage answer (2026-12-15), trimmed; the numbers are made up.
+    static constexpr const char* kAccountReply = R"({
+     "five_hour": {"utilization": 94.0, "resets_at": "2025-12-06T07:00:00+00:00"},
+     "seven_day": {"utilization": 70.0, "resets_at": "2025-12-08T06:00:00+00:00"},
+     "seven_day_opus": null,
+     "extra_usage": {"is_enabled": false, "monthly_limit": null, "used_credits": null, "credits_can_pay": "no"},
+     "limits": [
+      {"kind": "session", "group": "session", "percent": 94, "severity": "critical", "resets_at": "2025-12-06T07:00:00+00:00", "scope": null, "percent_precise": 93.3},
+      {"kind": "weekly_all", "group": "weekly", "percent": 70, "severity": "normal", "resets_at": "2025-12-08T06:00:00+00:00", "scope": null, "percent_precise": 69.5},
+      {"kind": "weekly_scoped", "group": "weekly", "percent": 0, "severity": "normal", "resets_at": "2025-12-08T06:00:00+00:00",
+       "scope": {"model": {"id": null, "display_name": "Fable"}, "surface": null}, "percent_precise": 0.0, "scope_key": "fable"}
+     ],
+     "spend": {"used": {"amount_minor": 0, "currency": "USD", "exponent": 2}, "enabled": false},
+     "seven_day_breakdown": {"rows": [
+      {"key": "claude_code", "display_name": "Claude Code", "percent": 85},
+      {"key": "chat", "display_name": "Chats", "percent": 15}
+     ]}
+    })";
 
-bool has(const std::string& text, const std::string& needle) {
-    return text.find(needle) != std::string::npos;
-}
+    static claudepanel::SidecarEvent event(const std::string& line) {
+        auto message = std::make_shared<mcp::JsonReply>();
+        EXPECT_FALSE(json5::from_string(line, message->doc())) << line;
+        const json5::value type = mcp::jget(message->doc(), "type");
+        return {type.is_string() ? type.get_c_str() : "", line, message};
+    }
 
-constexpr std::time_t kNow = 1765000000;
+    static bool has(const std::string& text, const std::string& needle) {
+        return text.find(needle) != std::string::npos;
+    }
+
+    // The fake login's token in any form.
+    static bool leaks(const std::string& text) {
+        return text.find("FAKE-TOKEN") != std::string::npos;
+    }
+};
+
+class ClaudeUsage : public ClaudeUsageFixture {};
+class ClaudeAccountUsage : public ClaudeUsageFixture {};
 
 } // namespace
 
-TEST(ClaudeUsage, NothingReportedSaysSoAndExplainsWhy) {
+TEST_F(ClaudeUsage, NothingReportedSaysSoAndExplainsWhy) {
     claudepanel::UsageTracker usage;
     const std::string report = usage.report(kNow);
     EXPECT_TRUE(has(report, "Account: not known yet")) << report;
@@ -36,7 +65,7 @@ TEST(ClaudeUsage, NothingReportedSaysSoAndExplainsWhy) {
     EXPECT_TRUE(has(report, "This conversation: 0 turns")) << report;
 }
 
-TEST(ClaudeUsage, EachWindowShowsItsUseAndResetCountdown) {
+TEST_F(ClaudeUsage, EachWindowShowsItsUseAndResetCountdown) {
     claudepanel::UsageTracker usage;
     usage.onEvent(event(R"({"type":"rateLimit","status":"allowed","window":"five_hour","utilization":0.62,"resetsAt":1765007800})"), kNow);
     usage.onEvent(event(R"({"type":"rateLimit","status":"allowed_warning","window":"seven_day","utilization":0.85,"resetsAt":1765259200})"), kNow);
@@ -49,7 +78,7 @@ TEST(ClaudeUsage, EachWindowShowsItsUseAndResetCountdown) {
     EXPECT_FALSE(has(report, "None reported yet")) << report;
 }
 
-TEST(ClaudeUsage, ALaterReportReplacesTheWindowAndALimitMarksIt) {
+TEST_F(ClaudeUsage, ALaterReportReplacesTheWindowAndALimitMarksIt) {
     claudepanel::UsageTracker usage;
     usage.onEvent(event(R"({"type":"rateLimit","status":"allowed","window":"five_hour","utilization":0.5})"), kNow);
     usage.onEvent(event(R"({"type":"limitReached","window":"five_hour","resetsAt":1765003600})"), kNow + 60);
@@ -60,13 +89,13 @@ TEST(ClaudeUsage, ALaterReportReplacesTheWindowAndALimitMarksIt) {
     EXPECT_TRUE(has(usage.report(kNow + 60), "5-hour: 50% used  LIMIT REACHED")) << usage.report(kNow + 60);
 }
 
-TEST(ClaudeUsage, APassedResetSaysSo) {
+TEST_F(ClaudeUsage, APassedResetSaysSo) {
     claudepanel::UsageTracker usage;
     usage.onEvent(event(R"({"type":"rateLimit","status":"allowed","window":"five_hour","utilization":0.1,"resetsAt":1764990000})"), kNow);
     EXPECT_TRUE(has(usage.report(kNow), "(passed)")) << usage.report(kNow);
 }
 
-TEST(ClaudeUsage, PayAsYouGoStateIsShownAndOverageIsNotAPlanWindow) {
+TEST_F(ClaudeUsage, PayAsYouGoStateIsShownAndOverageIsNotAPlanWindow) {
     claudepanel::UsageTracker usage;
     usage.onEvent(event(R"({"type":"rateLimit","status":"allowed","window":"five_hour","utilization":0.2,"overageStatus":"allowed"})"), kNow);
     usage.onEvent(event(R"({"type":"rateLimit","status":"allowed","window":"overage","overageStatus":"allowed"})"), kNow);
@@ -79,7 +108,7 @@ TEST(ClaudeUsage, PayAsYouGoStateIsShownAndOverageIsNotAPlanWindow) {
     EXPECT_TRUE(has(off.report(kNow), "Pay-as-you-go: off (rejected)")) << off.report(kNow);
 }
 
-TEST(ClaudeUsage, TokensAddUpPerTurnAndTheCostIsTheConversationsRunningTotal) {
+TEST_F(ClaudeUsage, TokensAddUpPerTurnAndTheCostIsTheConversationsRunningTotal) {
     claudepanel::UsageTracker usage;
     usage.onEvent(event(R"({"type":"account","auth":"login"})"), kNow);
     usage.onEvent(event(R"({"type":"started","conversationId":"a"})"), kNow);
@@ -107,7 +136,7 @@ TEST(ClaudeUsage, TokensAddUpPerTurnAndTheCostIsTheConversationsRunningTotal) {
     EXPECT_TRUE(has(report, "this conversation $0.0020, this IDE session $0.0270")) << report;
 }
 
-TEST(ClaudeUsage, AnApiKeyIsNamedAsBilledToThatAccount) {
+TEST_F(ClaudeUsage, AnApiKeyIsNamedAsBilledToThatAccount) {
     claudepanel::UsageTracker usage;
     usage.onEvent(event(R"({"type":"account","auth":"apiKey"})"), kNow);
     const std::string report = usage.report(kNow);
@@ -115,30 +144,7 @@ TEST(ClaudeUsage, AnApiKeyIsNamedAsBilledToThatAccount) {
     EXPECT_FALSE(has(report, "subscription covers")) << report;
 }
 
-namespace {
-
-// The shape of a real /api/oauth/usage answer (2026-12-15), trimmed; the numbers are made up.
-const char* const kAccountReply = R"({
- "five_hour": {"utilization": 94.0, "resets_at": "2025-12-06T07:00:00+00:00"},
- "seven_day": {"utilization": 70.0, "resets_at": "2025-12-08T06:00:00+00:00"},
- "seven_day_opus": null,
- "extra_usage": {"is_enabled": false, "monthly_limit": null, "used_credits": null, "credits_can_pay": "no"},
- "limits": [
-  {"kind": "session", "group": "session", "percent": 94, "severity": "critical", "resets_at": "2025-12-06T07:00:00+00:00", "scope": null, "percent_precise": 93.3},
-  {"kind": "weekly_all", "group": "weekly", "percent": 70, "severity": "normal", "resets_at": "2025-12-08T06:00:00+00:00", "scope": null, "percent_precise": 69.5},
-  {"kind": "weekly_scoped", "group": "weekly", "percent": 0, "severity": "normal", "resets_at": "2025-12-08T06:00:00+00:00",
-   "scope": {"model": {"id": null, "display_name": "Fable"}, "surface": null}, "percent_precise": 0.0, "scope_key": "fable"}
- ],
- "spend": {"used": {"amount_minor": 0, "currency": "USD", "exponent": 2}, "enabled": false},
- "seven_day_breakdown": {"rows": [
-  {"key": "claude_code", "display_name": "Claude Code", "percent": 85},
-  {"key": "chat", "display_name": "Chats", "percent": 15}
- ]}
-})";
-
-} // namespace
-
-TEST(ClaudeAccountUsage, IsoTimesParseWithTheirOffset) {
+TEST_F(ClaudeAccountUsage, IsoTimesParseWithTheirOffset) {
     EXPECT_EQ(claudepanel::parseIsoTime("2025-12-06T07:00:00+00:00"), 1765004400);
     EXPECT_EQ(claudepanel::parseIsoTime("2025-12-06T07:00:00.754714+00:00"), 1765004400);
     EXPECT_EQ(claudepanel::parseIsoTime("2025-12-06T09:00:00+02:00"), 1765004400);
@@ -148,7 +154,7 @@ TEST(ClaudeAccountUsage, IsoTimesParseWithTheirOffset) {
     EXPECT_EQ(claudepanel::parseIsoTime(""), 0);
 }
 
-TEST(ClaudeAccountUsage, TheRealReplyShapeGivesEachLimitCreditsAndTheWeek) {
+TEST_F(ClaudeAccountUsage, TheRealReplyShapeGivesEachLimitCreditsAndTheWeek) {
     claudepanel::AccountUsage usage;
     std::string error;
     ASSERT_TRUE(claudepanel::parseAccountUsage(kAccountReply, usage, error)) << error;
@@ -167,7 +173,7 @@ TEST(ClaudeAccountUsage, TheRealReplyShapeGivesEachLimitCreditsAndTheWeek) {
     EXPECT_EQ(usage.weekShares[0].percent, 85);
 }
 
-TEST(ClaudeAccountUsage, WithoutALimitsListTheWindowObjectsAreUsed) {
+TEST_F(ClaudeAccountUsage, WithoutALimitsListTheWindowObjectsAreUsed) {
     claudepanel::AccountUsage usage;
     std::string error;
     ASSERT_TRUE(claudepanel::parseAccountUsage(
@@ -181,7 +187,7 @@ TEST(ClaudeAccountUsage, WithoutALimitsListTheWindowObjectsAreUsed) {
     EXPECT_FALSE(usage.creditsKnown);
 }
 
-TEST(ClaudeAccountUsage, CreditsOnIsReadFromEitherPlace) {
+TEST_F(ClaudeAccountUsage, CreditsOnIsReadFromEitherPlace) {
     claudepanel::AccountUsage usage;
     std::string error;
     ASSERT_TRUE(claudepanel::parseAccountUsage(R"({"extra_usage":{"is_enabled":true}})", usage, error));
@@ -191,7 +197,7 @@ TEST(ClaudeAccountUsage, CreditsOnIsReadFromEitherPlace) {
     EXPECT_EQ(usage.creditsUsed, "$12.34");
 }
 
-TEST(ClaudeAccountUsage, NonsenseIsRefusedAndOddFieldsSkipped) {
+TEST_F(ClaudeAccountUsage, NonsenseIsRefusedAndOddFieldsSkipped) {
     claudepanel::AccountUsage usage;
     std::string error;
     EXPECT_FALSE(claudepanel::parseAccountUsage("<html>busy</html>", usage, error));
@@ -205,7 +211,7 @@ TEST(ClaudeAccountUsage, NonsenseIsRefusedAndOddFieldsSkipped) {
     EXPECT_TRUE(usage.weekShares.empty());
 }
 
-TEST(ClaudeAccountUsage, TheReportLeadsWithTheAccountsNumbersAndKeepsThemThroughAFailure) {
+TEST_F(ClaudeAccountUsage, TheReportLeadsWithTheAccountsNumbersAndKeepsThemThroughAFailure) {
     claudepanel::UsageTracker usage;
     EXPECT_TRUE(has(usage.report(kNow), "Not read yet: Refresh from account reads it.")) << usage.report(kNow);
 
@@ -232,7 +238,7 @@ TEST(ClaudeAccountUsage, TheReportLeadsWithTheAccountsNumbersAndKeepsThemThrough
     EXPECT_FALSE(has(usage.report(kNow + 120), "Last refresh failed")) << usage.report(kNow + 120);
 }
 
-TEST(ClaudeAccountUsage, CreditsOnIsSaidPlainly) {
+TEST_F(ClaudeAccountUsage, CreditsOnIsSaidPlainly) {
     claudepanel::UsageTracker usage;
     claudepanel::AccountUsage account;
     account.creditsKnown = true;
@@ -242,7 +248,7 @@ TEST(ClaudeAccountUsage, CreditsOnIsSaidPlainly) {
         << usage.report(kNow);
 }
 
-TEST(ClaudeAccountUsage, ReplyFilesGiveEachFailureItsOwnMessage) {
+TEST_F(ClaudeAccountUsage, ReplyFilesGiveEachFailureItsOwnMessage) {
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / ("claude_usage_" + std::to_string(::GetTickCount64()));
     std::filesystem::create_directories(dir);
     auto reply = [&](const std::string& name, const std::string& text) {
@@ -278,7 +284,7 @@ TEST(ClaudeAccountUsage, ReplyFilesGiveEachFailureItsOwnMessage) {
     std::filesystem::remove_all(dir, ignored);
 }
 
-TEST(ClaudeUsage, MalformedFieldsAreIgnored) {
+TEST_F(ClaudeUsage, MalformedFieldsAreIgnored) {
     claudepanel::UsageTracker usage;
     usage.onEvent(event(R"({"type":"rateLimit","window":"five_hour","utilization":"lots","resetsAt":"soon"})"), kNow);
     usage.onEvent(event(R"({"type":"rateLimit","utilization":0.5})"), kNow);   // no window
@@ -320,13 +326,9 @@ private:
     std::filesystem::path dir_;
 };
 
-bool leaks(const std::string& text) {
-    return text.find("FAKE-TOKEN") != std::string::npos;
-}
-
 } // namespace
 
-TEST(ClaudeAccountUsage, TheTokenIsSentOnlyInItsHeaderAndNoErrorTextHoldsIt) {
+TEST_F(ClaudeAccountUsage, TheTokenIsSentOnlyInItsHeaderAndNoErrorTextHoldsIt) {
     FakeLogin login(false);
     struct Answer {
         int status;
@@ -340,7 +342,7 @@ TEST(ClaudeAccountUsage, TheTokenIsSentOnlyInItsHeaderAndNoErrorTextHoldsIt) {
             [&](const std::wstring& headers, int& status, std::string& body, unsigned long& error) {
                 sentHeaders = headers;
                 status = answer.status;
-                body = "<html>echo: " + std::string(headers.begin(), headers.end()) + "</html>";
+                body = "<html>echo: " + std::filesystem::path(headers).u8string() + "</html>";
                 error = 12029;
                 return answer.answered;
             });
@@ -355,7 +357,7 @@ TEST(ClaudeAccountUsage, TheTokenIsSentOnlyInItsHeaderAndNoErrorTextHoldsIt) {
     }
 }
 
-TEST(ClaudeAccountUsage, AnExpiredTokenIsNeverSentOrShown) {
+TEST_F(ClaudeAccountUsage, AnExpiredTokenIsNeverSentOrShown) {
     FakeLogin login(true);
     bool called = false;
     const claudepanel::AccountFetch result = claudepanel::fetchAccountUsage(

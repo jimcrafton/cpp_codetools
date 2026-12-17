@@ -235,8 +235,24 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(end["usage"]["input_tokens"], 3)
         self.assertEqual(h.of("turnFinished")[0]["stopReason"], "completed")
         self.assertEqual(h.of("context")[0]["usage"]["totalTokens"], 1234)
+        self.assertEqual(h.of("context")[0]["systemAppend"], cp.SYSTEM_APPEND)
         self.assertEqual(h.client.interrupts, 0)
         self.assertTrue(h.logs("AssistantMessage"))   # the message log gets every SDK message
+
+    async def test_a_failed_context_read_is_reported_not_only_logged(self):
+        h = Harness([[init(), result()]])
+        await h.start()
+        await h.prompt()
+
+        async def broken():
+            raise RuntimeError("engine gone")
+        h.client.get_context_usage = broken
+        await h.line({"type": "contextRequest"})
+        reply = h.of("context")[-1]
+        self.assertIn("engine gone", reply["error"])
+        self.assertNotIn("usage", reply)
+        self.assertEqual(reply["systemAppend"], cp.SYSTEM_APPEND)
+        self.assertTrue(h.logs("contextFailed"))
 
     async def test_the_options_keep_the_engine_isolated(self):
         h = Harness()
@@ -255,6 +271,8 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
         for tool in ("Read", "Grep", "Glob"):
             self.assertNotIn(tool, o.allowed_tools)
         self.assertTrue(all(t.startswith(cp.MCP_PREFIX) for t in o.allowed_tools))
+        for tool in ("read_document", "open_document", "debug_source"):   # they name a file: path-gated
+            self.assertNotIn(cp.MCP_PREFIX + tool, o.allowed_tools)
 
     async def test_an_api_key_account_is_reported(self):
         h = Harness([[init(key_source="ANTHROPIC_API_KEY"), result()]])
@@ -526,6 +544,16 @@ class ProtocolTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(m["type"] == "context" for m in sent))
         self.assertTrue(clients[0].disconnected)
 
+    async def test_a_context_request_before_any_conversation_says_so(self):
+        sent = []
+        lines = [{"type": "contextRequest"}, {"type": "shutdown"}]
+        stdin = io.BytesIO(b"".join(json.dumps(m).encode() + b"\n" for m in lines))
+        await cp.serve(sdk, lambda o: FakeClient(o, []), stdin, sent.append)
+        context = [m for m in sent if m["type"] == "context"]
+        self.assertEqual(len(context), 1)
+        self.assertIn("No conversation", context[0]["error"])
+        self.assertNotIn("usage", context[0])
+
     async def test_eof_ends_serve(self):
         code = await cp.serve(sdk, lambda o: FakeClient(o, []), io.BytesIO(b""), lambda m: None)
         self.assertEqual(code, 0)
@@ -646,6 +674,33 @@ class PathGateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(h.of("approve")), 2)   # another path asks again
         await h.line({"type": "approval", "requestId": h.of("approve")[-1]["requestId"], "decision": "deny"})
         self.assertIsInstance(await task, sdk.PermissionResultDeny)
+
+    async def test_the_ides_file_reading_tools_are_gated_by_their_path_too(self):
+        h = Harness()
+        await h.start()
+        inside = await self.call(h, cp.MCP_PREFIX + "read_document", {"path": "src\\a.cpp"})
+        self.assertEqual(h.of("checkPath")[-1]["paths"], ["C:\\proj\\src\\a.cpp"])
+        await self.answer(h, [self.entry("C:\\proj\\src\\a.cpp")])
+        self.assertIsInstance(await inside, sdk.PermissionResultAllow)
+        self.assertFalse(h.of("approve"))
+
+        eula = "C:\\Users\\me\\Apps\\Eula.txt"
+        task = await self.call(h, cp.MCP_PREFIX + "open_document", {"path": eula})
+        await self.answer(h, [self.entry(eula, under=False)])
+        for _ in range(100):
+            await asyncio.sleep(0.005)
+            if h.of("approve"):
+                break
+        card = h.of("approve")[-1]
+        self.assertTrue(card["outsideFolder"])
+        self.assertEqual(card["tool"], cp.MCP_PREFIX + "open_document")
+        await h.line({"type": "approval", "requestId": card["requestId"], "decision": "deny"})
+        self.assertIsInstance(await task, sdk.PermissionResultDeny)
+
+        task = await self.call(h, cp.MCP_PREFIX + "debug_source", {"file": "\\\\127.0.0.1\\c$\\x.cpp"})
+        await self.answer(h, [self.entry("\\\\127.0.0.1\\c$\\x.cpp", kind="network share", under=False)])
+        self.assertIsInstance(await task, sdk.PermissionResultDeny)
+        self.assertEqual(len(h.of("approve")), 1)
 
     async def test_a_share_network_drive_device_url_or_relative_path_is_denied_without_asking(self):
         cases = [("\\\\127.0.0.1\\c$\\x.txt", "network share", "Windows sign-in"),

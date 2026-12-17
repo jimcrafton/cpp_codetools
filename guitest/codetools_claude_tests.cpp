@@ -4,6 +4,7 @@
 // the next prompt; pay-as-you-go stops until restart; a paid-usage offer is refused; pay-as-you-go being on is warned
 // about; Stop and New conversation work.
 
+#include "McpTestClient.h"   // before windows.h (GuiDriver.h): json5 uses std::max
 #include "GuiDriver.h"
 
 #include <gtest/gtest.h>
@@ -32,6 +33,22 @@ public:
     }
     fs::path project() const { return path_ / "project"; }
     fs::path session() const { return path_ / "session.json5"; }
+    // Its own settings: the user's (and their claude.alwaysAllow) are never read or written.
+    fs::path settings() const { return path_ / "settings.json5"; }
+    fs::path toolLog() const { return path_ / "tool-log"; }   // not the user's
+    std::string toolLogText() const {
+        std::string text;
+        std::error_code ec;
+        for (fs::directory_iterator it(toolLog(), ec), end; !ec && it != end; it.increment(ec)) {
+            std::ifstream in(it->path(), std::ios::binary);
+            text += std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
+        return text;
+    }
+    std::string settingsText() const {
+        std::ifstream in(settings(), std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
     // What the IDE reads as the account's usage answer: tests never reach the real account.
     fs::path accountReply() const { return path_ / "account_reply.json"; }
     void setAccountReply(const std::string& text) const { std::ofstream(accountReply(), std::ios::binary) << text; }
@@ -46,9 +63,11 @@ std::string uniquePipe(const char* kind) {
 }
 
 // MCP on (Claude refuses to start without it), on a pipe of its own so a codetools the user has open is left alone.
-guitest::App launchWithFake(const ClaudeFolder& folder, const std::string& scenario, std::vector<std::string> extra = {}) {
-    std::vector<std::string> args{ folder.project().string(), "--session", folder.session().string(), "--mcp-pipe",
-                                   uniquePipe("fake"), "--claude-sidecar", FAKE_SIDECAR_EXE, "--claude-scenario", scenario,
+guitest::App launchWithFake(const ClaudeFolder& folder, const std::string& scenario, std::vector<std::string> extra = {},
+                           const std::string& pipe = uniquePipe("fake")) {
+    std::vector<std::string> args{ folder.project().string(), "--session", folder.session().string(), "--settings",
+                                   folder.settings().string(), "--claude-tool-log", folder.toolLog().string(), "--mcp-pipe",
+                                   pipe, "--claude-sidecar", FAKE_SIDECAR_EXE, "--claude-scenario", scenario,
                                    "--claude-account-reply", folder.accountReply().string() };
     args.insert(args.end(), extra.begin(), extra.end());
     return guitest::App(CODETOOLS_EXE, args);
@@ -118,6 +137,18 @@ void openPanel(guitest::App& app) {
     ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return shown(app, "claudeInput"); })) << "the Claude panel never showed";
 }
 
+// The editor offset (UTF-16) of byte `index` of `utf8`, which getText gave.
+std::size_t wideOffset(const std::string& utf8, std::size_t index) {
+    return index == 0 ? 0 : static_cast<std::size_t>(::MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(index), nullptr, 0));
+}
+
+// Clicks character `index` (a byte index into the conversation's text) of the conversation.
+void clickConversationAt(guitest::App& app, const std::string& text, std::size_t index) {
+    POINT at = app.textPoint("claudeConversation", wideOffset(text, index));
+    at.x += 3;   // inside the character, not on the slot before it
+    app.clickAt(at);
+}
+
 // Types `prompt` into the panel's input and presses Enter.
 void send(guitest::App& app, const std::wstring& prompt) {
     app.click("claudeInput");
@@ -153,6 +184,7 @@ TEST(CodetoolsClaudeGui, EnterSendsAndTheAnswerStreamsIntoThePanel) {
     openPanel(app);
     ASSERT_FALSE(HasFatalFailure());
     EXPECT_EQ(app.focusedName(), "claudeInput") << "Open Panel should put the keyboard in the input";
+    EXPECT_FALSE(shown(app, "claudeTokenRow")) << "no context use known before the first turn";
 
     send(app, L"hello there");
     ASSERT_TRUE(conversationShows(app, "Hello from the fake."))
@@ -161,8 +193,240 @@ TEST(CodetoolsClaudeGui, EnterSendsAndTheAnswerStreamsIntoThePanel) {
     EXPECT_NE(text.find("You:\nhello there"), std::string::npos) << text;
     EXPECT_NE(text.find("Claude:\nHello from the fake."), std::string::npos) << text;
     EXPECT_EQ(app.textOf("claudeInput"), "") << "the input should be emptied once sent";
+    // The fake reports 5000 of 200000 tokens after the turn.
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return shown(app, "claudeTokenRow"); }));
+    EXPECT_EQ(labelText(app, "claudeTokenText"), "5k / 200k tokens (3%)");
     EXPECT_FALSE(shown(app, "claudeBanner"));
     EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return output(app).find("turn done") != std::string::npos; })) << output(app);
+}
+
+TEST(CodetoolsClaudeGui, RepliesShowMarkdownAndAToolRowExpandsAndOpensItsFile) {
+    ClaudeFolder folder;
+    std::ofstream(folder.project() / "inside.cpp", std::ios::binary) << "line one\nline two\nline three\n";
+    guitest::App app = launchWithFake(folder, "markdown");
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    send(app, L"show me");
+    ASSERT_TRUE(conversationShows(app, "All done.")) << conversation(app) << "\n" << output(app);
+
+    std::string text = conversation(app);
+    EXPECT_NE(text.find("Here is bold text.\n\nint x = 1;\n"), std::string::npos) << "markers and fences are not shown:\n" << text;
+    EXPECT_EQ(text.find("**"), std::string::npos) << text;
+    EXPECT_EQ(text.find("```"), std::string::npos) << text;
+    // Finished: how long it ran, after a middle dot (UTF-8 C2 B7).
+    const std::size_t row = text.find("Read inside.cpp:2  \xC2\xB7 ");
+    ASSERT_NE(row, std::string::npos) << text;
+    EXPECT_NE(text.find(" s\n", row), std::string::npos) << text;
+    EXPECT_LT(row, text.find("All done.")) << "the row sits where the tool ran";
+    EXPECT_EQ(text.find("input:"), std::string::npos) << "rows start collapsed:\n" << text;
+
+    // A click on the row (not its file name) shows the input and result under it.
+    clickConversationAt(app, text, row + 1);
+    ASSERT_TRUE(conversationShows(app, "    result: line one\n            line two\n")) << conversation(app);
+    text = conversation(app);
+    EXPECT_NE(text.find("    input: {"), std::string::npos) << text;
+    EXPECT_NE(text.find("All done."), std::string::npos) << text;
+    clickConversationAt(app, text, text.find("Read inside.cpp") + 1);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return conversation(app).find("input:") == std::string::npos; }))
+        << "a second click collapses it:\n" << conversation(app);
+
+    // The file name opens the file at the line the tool read.
+    text = conversation(app);
+    clickConversationAt(app, text, text.find("inside.cpp:2") + 2);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("cppEditorText").find("line two") != std::string::npos; }))
+        << output(app);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return static_cast<int>(app.caret("cppEditorText").number("line")) == 2; }))
+        << "caret line " << app.caret("cppEditorText").number("line");
+    EXPECT_EQ(conversation(app).find("input:"), std::string::npos) << "opening the file does not toggle the row";
+}
+
+// Waits for the approval card asking `title`.
+bool cardAsks(guitest::App& app, const std::string& title) {
+    return waitFor(std::chrono::seconds(20), [&]() { return shown(app, "claudeApprovalCard") && labelText(app, "claudeApprovalTitle") == title; });
+}
+
+TEST(CodetoolsClaudeGui, ABuildIsAskedOncePerConversationAndOtherToolsFollowTheRules) {
+    ClaudeFolder folder;
+    guitest::App app = launchWithFake(folder, "approvals");
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    send(app, L"go");
+
+    ASSERT_TRUE(cardAsks(app, "Claude wants to build")) << conversation(app) << "\n" << output(app);
+    EXPECT_TRUE(statusShows(app, "waiting for your answer")) << claudeStatus(app);
+    EXPECT_TRUE(shown(app, "claudeApprovalConversationRow"));
+    app.click("claudeAllowConversationButton");
+
+    // configure: same group, no card; an edit: allowed live; Bash: refused unasked; an unknown command: asked.
+    ASSERT_TRUE(cardAsks(app, "Claude wants to run an IDE command")) << conversation(app);
+    EXPECT_FALSE(shown(app, "claudeApprovalConversationRow")) << "asked every time: no conversation answer";
+    app.click("claudeDenyButton");
+    ASSERT_TRUE(conversationShows(app, "t1r5=deny(user: deny)")) << conversation(app);
+    std::string text = conversation(app);
+    for (const char* seen : {"t1r1=allowSession(user: allow for this conversation)", "t1r2=allow(allowed for this conversation)",
+                             "t1r3=allow(rule: allowed without asking)", "t1r4=deny(rule: denied without asking)",
+                             "[You allowed for this conversation: build]", "[denied Bash: This IDE does not let Claude use Bash.]",
+                             "[You denied: run an IDE command]"}) {
+        EXPECT_NE(text.find(seen), std::string::npos) << seen << "\n" << text;
+    }
+    // The rows: a denial says so (UTF-8 middle dot C2 B7), an allowed call shows its time.
+    EXPECT_NE(text.find("Bash {\"command\":\"dir\"}  \xC2\xB7 denied"), std::string::npos) << text;
+    EXPECT_NE(text.find("run_command {\"id\":\"no.such.command\"}  \xC2\xB7 denied"), std::string::npos) << text;
+    EXPECT_NE(text.find("build_run  \xC2\xB7 "), std::string::npos) << text;
+    EXPECT_EQ(text.find("failed"), std::string::npos) << "nothing here failed:\n" << text;
+    // And the tool log on disk: each call, its outcome and why.
+    const std::string log = folder.toolLogText();
+    for (const char* seen : {R"("tool":"mcp__codetools__build_run","args":{},"outcome":"ok","seconds":)",
+                             R"("policy":"user: allow for this conversation"})",
+                             R"("tool":"Bash","args":{"command":"dir"},"outcome":"denied","policy":"rule: This IDE does not let Claude use Bash."})",
+                             R"("outcome":"denied","policy":"user: deny"})"}) {
+        EXPECT_NE(log.find(seen), std::string::npos) << seen << "\n" << log;
+    }
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return !shown(app, "claudeApprovalCard"); }));
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return claudeStatus(app).find("waiting") == std::string::npos; }))
+        << claudeStatus(app);
+
+    // The next turn builds without asking; the command is asked again.
+    send(app, L"again");
+    ASSERT_TRUE(cardAsks(app, "Claude wants to run an IDE command")) << conversation(app);
+    EXPECT_NE(conversation(app).find("t2r1=allow(allowed for this conversation)"), std::string::npos) << conversation(app);
+    app.click("claudeAllowOnceButton");
+    ASSERT_TRUE(conversationShows(app, "t2r5=allow(user: allow once)")) << conversation(app);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return claudeStatus(app).find("working") == std::string::npos; }));
+
+    // A new conversation asks again.
+    app.click("claudeNewButton");
+    send(app, L"third");
+    ASSERT_TRUE(cardAsks(app, "Claude wants to build")) << conversation(app);
+    EXPECT_EQ(conversation(app).find("t3r1="), std::string::npos) << conversation(app);
+}
+
+TEST(CodetoolsClaudeGui, AlwaysAllowIsWrittenToTheUsersSettingsAndOutlivesTheConversation) {
+    ClaudeFolder folder;
+    std::ofstream(folder.settings(), std::ios::binary) << "{\n  // mine\n  mcp: { policy: \"standard\" }\n}\n";
+    guitest::App app = launchWithFake(folder, "approvals");
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    send(app, L"go");
+    ASSERT_TRUE(cardAsks(app, "Claude wants to build")) << conversation(app);
+    EXPECT_TRUE(shown(app, "claudeAlwaysAllowButton"));
+    app.click("claudeAlwaysAllowButton");
+    ASSERT_TRUE(cardAsks(app, "Claude wants to run an IDE command")) << conversation(app);
+    EXPECT_FALSE(shown(app, "claudeAlwaysAllowButton")) << "never for what is asked every time";
+    app.click("claudeDenyButton");
+    ASSERT_TRUE(conversationShows(app, "t1r5=deny(user: deny)")) << conversation(app);
+    EXPECT_TRUE(conversationShows(app, "[You always allow: build]")) << conversation(app);
+    EXPECT_EQ(folder.settingsText(), "{\n  // mine\n  mcp: { policy: \"standard\" },\n  claude: { alwaysAllow: \"build\" }\n}\n");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return claudeStatus(app).find("working") == std::string::npos; }));
+
+    // A new conversation builds without asking.
+    app.click("claudeNewButton");
+    send(app, L"again");
+    ASSERT_TRUE(cardAsks(app, "Claude wants to run an IDE command")) << conversation(app);
+    EXPECT_TRUE(conversationShows(app, "t2r1=allow(always allowed (your settings))")) << conversation(app);
+    app.click("claudeDenyButton");
+    ASSERT_TRUE(conversationShows(app, "t2r5=deny(user: deny)")) << conversation(app);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return claudeStatus(app).find("working") == std::string::npos; }));
+
+    // The user takes it out of the file: asked again.
+    std::ofstream(folder.settings(), std::ios::binary | std::ios::trunc) << "{ claude: { alwaysAllow: \"\" } }\n";
+    ::Sleep(1000);   // the file watcher
+    app.click("claudeNewButton");
+    send(app, L"third");
+    ASSERT_TRUE(cardAsks(app, "Claude wants to build")) << conversation(app);
+}
+
+TEST(CodetoolsClaudeGui, ATurnThatChangedFilesSaysWhichAndCanBeUndone) {
+    ClaudeFolder folder;
+    const fs::path inside = folder.project() / "inside.cpp";
+    const fs::path other = folder.project() / "other.cpp";
+    std::ofstream(inside, std::ios::binary) << "one\ntwo\nthree\n";
+    std::ofstream(other, std::ios::binary) << "a\r\nb\r\n";
+    const std::string pipe = uniquePipe("edits");
+    guitest::App app = launchWithFake(folder, "edits", {}, pipe);
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    guitest::McpClient client(pipe);   // the test reads and changes the editors as another MCP client would
+    const auto json = [](const fs::path& file) {
+        std::string path = "\"";
+        for (char c : file.string()) {
+            path += c == '\\' ? std::string("\\\\") : std::string(1, c);
+        }
+        return path + "\"";
+    };
+    const auto text = [&](const fs::path& file) {
+        mcp::JsonReply reply = client.call("read_document", R"({"path":)" + json(file) + "}");
+        return std::string(reply["text"].get_c_str("<no text>"));
+    };
+    const auto idle = [&app]() {
+        return waitFor(std::chrono::seconds(20), [&]() { return claudeStatus(app).find("working") == std::string::npos; });
+    };
+
+    EXPECT_FALSE(shown(app, "claudeTurnRow"));
+    send(app, L"change them");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return shown(app, "claudeTurnRow"); })) << conversation(app) << output(app);
+    EXPECT_EQ(labelText(app, "claudeTurnText"), "Changed 2 files: inside.cpp, other.cpp");
+    EXPECT_EQ(text(inside), "one\nTWO\nthree\n");
+
+    // Undo puts both back in their editors, unsaved (other.cpp keeps its CRLF).
+    app.click("claudeUndoTurnButton");
+    ASSERT_TRUE(conversationShows(app, "[Undid the last turn: restored inside.cpp, other.cpp (not saved)]")) << conversation(app);
+    EXPECT_FALSE(shown(app, "claudeTurnRow"));
+    EXPECT_EQ(text(inside), "one\ntwo\nthree\n");
+    EXPECT_EQ(text(other), "a\nb\n");
+    mcp::JsonReply saved = client.call("save_document", R"({"path":)" + json(other) + "}");
+    ASSERT_TRUE(saved["ok"].get_bool(false)) << mcp::toJsonText(saved);
+    std::ifstream onDisk(other, std::ios::binary);
+    EXPECT_EQ(std::string(std::istreambuf_iterator<char>(onDisk), std::istreambuf_iterator<char>()), "a\r\nb\r\n");
+
+    // A file changed since the turn (here by another client) is left alone.
+    send(app, L"again");
+    ASSERT_TRUE(idle());
+    ASSERT_TRUE(shown(app, "claudeTurnRow")) << conversation(app);
+    mcp::JsonReply mine = client.call("edit_document", R"({"path":)" + json(inside) + R"(,"oldText":"one","newText":"ONE"})");
+    ASSERT_TRUE(mine["ok"].get_bool(false)) << mcp::toJsonText(mine);
+    EXPECT_EQ(labelText(app, "claudeTurnText"), "Changed 2 files: inside.cpp, other.cpp") << "another client's edit is not Claude's";
+    app.click("claudeUndoTurnButton");
+    ASSERT_TRUE(conversationShows(app, "[Undid the last turn: restored other.cpp (not saved); left inside.cpp (changed since)]"))
+        << conversation(app);
+    EXPECT_EQ(text(inside), "ONE\nTWO\nthree\n");
+    EXPECT_EQ(text(other), "a\nb\n");
+
+    // The next turn: inside.cpp has no "two" left, so only other.cpp changes.
+    send(app, L"third");
+    ASSERT_TRUE(idle());
+    EXPECT_EQ(labelText(app, "claudeTurnText"), "Changed 1 file: other.cpp") << conversation(app);
+}
+
+TEST(CodetoolsClaudeGui, StopDeniesTheQuestionAndTakesTheCardAway) {
+    ClaudeFolder folder;
+    guitest::App app = launchWithFake(folder, "approvals");
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    send(app, L"go");
+    ASSERT_TRUE(cardAsks(app, "Claude wants to build")) << conversation(app);
+    app.click("claudeStopButton");
+    ASSERT_TRUE(conversationShows(app, "t1r1=deny(turn stopped)")) << conversation(app);
+    EXPECT_TRUE(conversationShows(app, "[stopped]")) << conversation(app);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return !shown(app, "claudeApprovalCard"); }))
+        << labelText(app, "claudeApprovalTitle");
+}
+
+TEST(CodetoolsClaudeGui, WhenTheIdesBarAsksThePanelSaysSoWithoutACardOfItsOwn) {
+    ClaudeFolder folder;
+    std::filesystem::create_directories(folder.project() / "sub");
+    guitest::App app = launchWithFake(folder, "opensFolder");
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    send(app, L"open it");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return shown(app, "claudeIdeWaitLine"); })) << output(app);
+    EXPECT_NE(labelText(app, "claudeIdeWaitLine").find("wants to open the folder"), std::string::npos) << labelText(app, "claudeIdeWaitLine");
+    EXPECT_TRUE(app.property("mcpRequestBar", "visible") == "true");
+    EXPECT_FALSE(shown(app, "claudeApprovalCard")) << "asked once, not twice";
+    EXPECT_TRUE(statusShows(app, "waiting for your answer")) << claudeStatus(app);
+    app.click("mcpDenyButton");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return !shown(app, "claudeIdeWaitLine"); }));
+    EXPECT_TRUE(conversationShows(app, "Hello from the fake.")) << conversation(app);
 }
 
 TEST(CodetoolsClaudeGui, ShiftEnterAddsALineInsteadOfSending) {
@@ -330,6 +594,183 @@ TEST(CodetoolsClaudeGui, TheUsageButtonShowsLimitsPayAsYouGoAndTokens) {
               std::string::npos) << usage;
     EXPECT_NE(usage.find("this conversation $0.0123"), std::string::npos) << usage;
     EXPECT_NE(usage.find("your subscription covers this use"), std::string::npos) << usage;
+}
+
+TEST(CodetoolsClaudeGui, TheContextTabShowsTheTurnsBreakdownAndRefreshAsksAgain) {
+    ClaudeFolder folder;
+    guitest::App app = launchWithFake(folder, "normal");
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    send(app, L"first");
+    ASSERT_TRUE(outputShows(app, "turn done")) << output(app);
+
+    app.click("claudeUsageButton");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return shown(app, "claudeUsageText"); }));
+    // A hidden page hides its children without clearing their own visible flag: the pages are checked.
+    EXPECT_FALSE(shown(app, "claudeContextPage")) << "the Usage tab is the first one";
+    app.click("Context");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return shown(app, "claudeContextPage"); }));
+    EXPECT_FALSE(shown(app, "claudeUsagePage"));
+    const std::string context = app.textOf("claudeContextText");
+    EXPECT_NE(context.find("Context window: 5,000 of 200,000 tokens (2.5%)"), std::string::npos) << context;
+    EXPECT_NE(context.find("Messages: 4,000 tokens"), std::string::npos) << context;
+    EXPECT_NE(context.find("codetools / read_document: 1,000 tokens"), std::string::npos) << context;
+    EXPECT_NE(context.find("Fake system text."), std::string::npos) << context;
+
+    app.click("claudeContextRefreshButton");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() {
+        return app.textOf("claudeContextText").find("Context window: 1,234 of 200,000 tokens") != std::string::npos;
+    })) << app.textOf("claudeContextText");
+}
+
+TEST(CodetoolsClaudeGui, RefreshingTheContextWithNothingRunningSaysSoAndStartsNothing) {
+    ClaudeFolder folder;
+    guitest::App app = launchWithFake(folder, "normal");
+    app.chooseMenuItem("menuBar", "View", "Claude Usage");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return shown(app, "claudeUsageText"); }));
+    app.click("Context");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return shown(app, "claudeContextPage"); }));
+    EXPECT_NE(app.textOf("claudeContextText").find("No context reported yet"), std::string::npos)
+        << app.textOf("claudeContextText");
+
+    app.click("claudeContextRefreshButton");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() {
+        return app.textOf("claudeContextText").find("Claude is not running.") != std::string::npos;
+    })) << app.textOf("claudeContextText");
+    EXPECT_EQ(output(app).find("Claude: starting"), std::string::npos) << "nothing was started: " << output(app);
+}
+
+namespace {
+
+// View > Claude Log, then waits for its table.
+void openLog(guitest::App& app) {
+    app.chooseMenuItem("menuBar", "View", "Claude Log");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return shown(app, "claudeLogTable"); })) << "the log never showed";
+}
+
+// The log's rows, each its cells tab-joined.
+std::vector<std::string> logRows(guitest::App& app) {
+    std::vector<std::string> rows;
+    for (const guitest::Reply& row : app.table("claudeLogTable", 500).objects("rows")) {
+        rows.push_back(row.text("text"));
+    }
+    return rows;
+}
+
+int rowsWith(guitest::App& app, const std::string& needle) {
+    int n = 0;
+    for (const std::string& row : logRows(app)) {
+        n += row.find(needle) != std::string::npos ? 1 : 0;
+    }
+    return n;
+}
+
+std::string joined(const std::vector<std::string>& rows) {
+    std::string out;
+    for (const std::string& row : rows) {
+        out += row + "\n";
+    }
+    return out;
+}
+
+} // namespace
+
+TEST(CodetoolsClaudeGui, TheLogShowsEachDirectionAndTheWholeMessage) {
+    ClaudeFolder folder;
+    guitest::App app = launchWithFake(folder, "normal");
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    send(app, L"first");
+    ASSERT_TRUE(outputShows(app, "turn done")) << output(app);
+
+    openLog(app);
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return rowsWith(app, "\tturnFinished\t") == 1; }))
+        << joined(logRows(app));
+    EXPECT_EQ(rowsWith(app, "IDE -> sidecar\tprompt\tfirst"), 1) << joined(logRows(app));
+    EXPECT_EQ(rowsWith(app, "IDE -> sidecar\tstart\t"), 1) << joined(logRows(app));
+    EXPECT_EQ(rowsWith(app, "sidecar -> IDE\tready\t"), 1) << joined(logRows(app));
+    EXPECT_EQ(rowsWith(app, "streaming"), 0) << "streaming is hidden at first: " << joined(logRows(app));
+    EXPECT_NE(labelText(app, "claudeLogCount").find(" shown"), std::string::npos) << labelText(app, "claudeLogCount");
+
+    app.clickTableRow("claudeLogTable", "\tprompt\t");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() {
+        const std::string detail = app.textOf("claudeLogDetail");
+        return detail.find("IDE -> sidecar  prompt") != std::string::npos && detail.find("\"first\"") != std::string::npos;
+    })) << app.textOf("claudeLogDetail");
+
+    app.click("claudeLogShowStream");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return rowsWith(app, "streaming\tdelta\t") == 2; }))
+        << joined(logRows(app));
+
+    app.click("claudeLogFilter");
+    app.type(L"TURNFINISHED");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() {
+        const std::vector<std::string> rows = logRows(app);
+        return rows.size() == 1 && rows[0].find("turnFinished") != std::string::npos;
+    })) << joined(logRows(app));
+
+    app.click("claudeLogClearButton");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return logRows(app).empty(); })) << joined(logRows(app));
+    EXPECT_EQ(labelText(app, "claudeLogCount"), "Nothing logged yet");
+}
+
+TEST(CodetoolsClaudeGui, ALongLogScrollsAndFollowsTheNewestRow) {
+    ClaudeFolder folder;
+    guitest::App app = launchWithFake(folder, "normal");
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    const auto turnsDone = [&app]() {
+        const std::string out = output(app);
+        int count = 0;
+        for (std::size_t at = out.find("turn done"); at != std::string::npos; at = out.find("turn done", at + 1)) {
+            ++count;
+        }
+        return count;
+    };
+    int turns = 0;
+    for (const wchar_t* prompt : {L"one", L"two", L"three", L"four"}) {
+        send(app, prompt);
+        ++turns;
+        ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return turnsDone() == turns; })) << output(app);
+    }
+    openLog(app);
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.scrollInfo("claudeLogTableScroll").number("vMax") > 0; }))
+        << "the table never became scrollable: " << app.scrollInfo("claudeLogTableScroll").raw();
+    const double newest = app.scrollInfo("claudeLogTableScroll").number("vValue");
+    EXPECT_GT(newest, 0) << "the log follows its newest row";
+    app.wheel("claudeLogTable", 3);   // up
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.scrollInfo("claudeLogTableScroll").number("vValue") < newest; }))
+        << app.scrollInfo("claudeLogTableScroll").raw();
+}
+
+TEST(CodetoolsClaudeGui, TheLogHasThePanelsToolCallsButNotOtherClients) {
+    ClaudeFolder folder;
+    const std::string pipe = uniquePipe("log");
+    guitest::App app = launchWithFake(folder, "callsTool", {}, pipe);
+    // Another MCP client (as a Claude Code in a terminal): not this conversation's.
+    guitest::McpClient outsider(pipe);
+    EXPECT_TRUE(mcp::jget(outsider.call("ide_status").doc(), "ok").get_bool());
+
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    send(app, L"first");
+    ASSERT_TRUE(outputShows(app, "turn done")) << output(app);
+    EXPECT_EQ(output(app).find("cannot reach"), std::string::npos) << output(app);
+    outsider.call("ide_status");   // during the conversation too
+
+    openLog(app);
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return rowsWith(app, "\tturnFinished\t") == 1; }))
+        << joined(logRows(app));
+    EXPECT_EQ(rowsWith(app, "IDE tool\tide_status"), 1) << "the fake's call only: " << joined(logRows(app));
+
+    app.clickTableRow("claudeLogTable", "IDE tool\tide_status");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() {
+        const std::string detail = app.textOf("claudeLogDetail");
+        return detail.find("arguments:") != std::string::npos && detail.find("answer:") != std::string::npos;
+    })) << app.textOf("claudeLogDetail");
 }
 
 TEST(CodetoolsClaudeGui, ClickingTheStatusBarItemOpensUsage) {

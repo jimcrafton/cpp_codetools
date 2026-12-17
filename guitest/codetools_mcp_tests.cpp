@@ -6,6 +6,7 @@
 #include <mcp/pipe.h>
 
 #include "GuiDriver.h"
+#include "McpTestClient.h"
 
 #include <gtest/gtest.h>
 
@@ -74,62 +75,6 @@ std::string canonical(std::string path) {
     return path;
 }
 
-// An MCP client on the test IDE's pipe: one call at a time, from any one thread.
-class McpClient {
-public:
-    explicit McpClient(const std::string& pipe) {
-        const std::wstring name(pipe.begin(), pipe.end());
-        if (!pipe_.connect(name, 20000)) {
-            throw std::runtime_error("cannot connect to " + pipe + ": " + pipe_.error());
-        }
-        request("initialize", R"({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"guitest","version":"1"}})");
-    }
-
-    // A tool's result object ({"ok":...}), as the tool wrote it.
-    mcp::JsonReply call(const std::string& tool, const std::string& argsJson = "{}") {
-        mcp::JsonReply reply = request("tools/call", R"({"name":")" + tool + R"(","arguments":)" + argsJson + "}");
-        mcp::JsonReply result;
-        json5::from_string(reply["result"]["content"][0]["text"].get_c_str(), result.doc());
-        return result;
-    }
-
-    // The names tools/list gives, as one ",a,b,c," string.
-    std::string toolNames() {
-        mcp::JsonReply reply = request("tools/list", "{}");
-        std::string names = ",";
-        const json5::value tools = reply["result"]["tools"];
-        for (std::size_t i = 0; i < json5::array_view(tools).size(); ++i) {
-            names += std::string(tools[i]["name"].get_c_str()) + ",";
-        }
-        return names;
-    }
-
-private:
-    mcp::JsonReply request(const std::string& method, const std::string& paramsJson) {
-        const std::string line = R"({"jsonrpc":"2.0","id":)" + std::to_string(++id_) + R"(,"method":")" + method + R"(","params":)" + paramsJson + "}\n";
-        if (!pipe_.write(line.data(), line.size())) {
-            throw std::runtime_error("the IDE closed the pipe");
-        }
-        while (pending_.find('\n') == std::string::npos) {
-            char buffer[4096];
-            std::size_t got = 0;
-            if (!pipe_.read(buffer, sizeof(buffer), got)) {
-                throw std::runtime_error("the IDE closed the pipe");
-            }
-            pending_.append(buffer, got);
-        }
-        const std::size_t newline = pending_.find('\n');
-        mcp::JsonReply reply;
-        json5::from_string(pending_.substr(0, newline), reply.doc());
-        pending_.erase(0, newline + 1);
-        return reply;
-    }
-
-    mcp::PipeClient pipe_;
-    std::string pending_;
-    int id_ = 0;
-};
-
 bool waitFor(std::chrono::milliseconds timeout, const std::function<bool()>& done) {
     const auto end = std::chrono::steady_clock::now() + timeout;
     while (std::chrono::steady_clock::now() < end) {
@@ -148,7 +93,7 @@ bool barShown(guitest::App& app) {
     return app.property("mcpRequestBar", "visible") == "true";
 }
 
-std::string openFolder(McpClient& client) {
+std::string openFolder(guitest::McpClient& client) {
     return canonical(client.call("ide_status")["folder"].get_c_str());
 }
 
@@ -208,7 +153,7 @@ private:
     PROCESS_INFORMATION info_{};
 };
 
-mcp::JsonReply openAnswering(guitest::App& app, McpClient& client, const fs::path& folder, const std::string& button) {
+mcp::JsonReply openAnswering(guitest::App& app, guitest::McpClient& client, const fs::path& folder, const std::string& button) {
     return callAnswering(
         app, [&client, folder]() { return client.call("open_folder", R"({"path":)" + quoted(folder.string()) + "}"); }, button);
 }
@@ -224,7 +169,7 @@ TEST(CodetoolsMcpGui, OpenFolderFromMcpWaitsForTheUsersAnswer) {
     McpFolders folders;
     const std::string pipe = pipeName();
     guitest::App app = launchServing(folders, pipe);
-    McpClient client(pipe);
+    guitest::McpClient client(pipe);
     ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&client, &folders]() { return openFolder(client) == canonical(folders.first().string()); }));
     EXPECT_FALSE(barShown(app));
 
@@ -256,7 +201,7 @@ TEST(CodetoolsMcpGui, ThePolicyLevelHidesAndRefusesToolsAndFollowsTheSettingsFil
     folders.writeSettings(R"({ mcp: { policy: "read-only" } })");
     const std::string pipe = pipeName();
     guitest::App app = launchServing(folders, pipe);
-    McpClient client(pipe);
+    guitest::McpClient client(pipe);
 
     const std::string readOnly = client.toolNames();
     EXPECT_NE(readOnly.find(",read_document,"), std::string::npos) << readOnly;
@@ -308,7 +253,7 @@ TEST(CodetoolsMcpGui, ChangingAFileOutsideTheOpenFolderAsksTheUserFirst) {
     std::ofstream(outside, std::ios::binary) << "hello\n";
     const std::string pipe = pipeName();
     guitest::App app = launchServing(folders, pipe);
-    McpClient client(pipe);
+    guitest::McpClient client(pipe);
     ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&client, &folders]() { return openFolder(client) == canonical(folders.first().string()); }));
     const auto edit = [&client](const fs::path& file) {
         return client.call("edit_document", R"({"path":)" + quoted(file.string()) + R"(,"oldText":"hello","newText":"bye"})");
@@ -355,13 +300,69 @@ TEST(CodetoolsMcpGui, ChangingAFileOutsideTheOpenFolderAsksTheUserFirst) {
     EXPECT_NE(output.find("via " + self), std::string::npos) << "the connection line names the parent too";
 }
 
+TEST(CodetoolsMcpGui, ReadingAFileOutsideTheOpenFolderAsksTheUserFirst) {
+    McpFolders folders;
+    const fs::path inside = folders.first() / "inside.txt";
+    const fs::path outside = folders.second() / "outside.txt";
+    std::ofstream(inside, std::ios::binary) << "near\n";
+    std::ofstream(outside, std::ios::binary) << "far away\n";
+    const std::string pipe = pipeName();
+    guitest::App app = launchServing(folders, pipe);
+    guitest::McpClient client(pipe);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&client, &folders]() { return openFolder(client) == canonical(folders.first().string()); }));
+    const auto read = [&client](const fs::path& file) { return client.call("read_document", R"({"path":)" + quoted(file.string()) + "}"); };
+
+    mcp::JsonReply nearby = read(inside);
+    EXPECT_TRUE(nearby["ok"].get_bool(false)) << nearby["error"].get_c_str();
+    EXPECT_FALSE(barShown(app)) << "under the open folder: no question";
+
+    std::string question;
+    bool alwaysShown = false;
+    mcp::JsonReply denied = callAnswering(app, [&read, outside]() { return read(outside); }, "mcpDenyButton", &question, &alwaysShown);
+    EXPECT_NE(question.find("wants to read"), std::string::npos) << question;
+    EXPECT_NE(question.find("outside.txt"), std::string::npos) << question;
+    EXPECT_TRUE(alwaysShown);
+    EXPECT_FALSE(denied["ok"].get_bool(true));
+    EXPECT_NE(std::string(denied["error"].get_c_str()).find("declined"), std::string::npos) << denied["error"].get_c_str();
+
+    mcp::JsonReply allowed = callAnswering(app, [&read, outside]() { return read(outside); }, "mcpAllowButton");
+    EXPECT_TRUE(allowed["ok"].get_bool(false)) << allowed["error"].get_c_str();
+    EXPECT_NE(mcp::toJsonText(allowed).find("far away"), std::string::npos) << mcp::toJsonText(allowed);
+
+    // "Allow" covers that file until codetools closes, for opening it too.
+    mcp::JsonReply opened = client.call("open_document", R"({"path":)" + quoted(outside.string()) + "}");
+    EXPECT_TRUE(opened["ok"].get_bool(false)) << opened["error"].get_c_str();
+    EXPECT_FALSE(barShown(app));
+}
+
+TEST(CodetoolsMcpGui, AlwaysAllowedReadsAreKeptInTheSessionAlongsideTheOtherAnswers) {
+    McpFolders folders;
+    const fs::path outside = folders.second() / "kept.txt";
+    std::ofstream(outside, std::ios::binary) << "kept\n";
+    // As an earlier run saved it: the approvals sit flat in the session file, next to the window and the folder.
+    std::ofstream(folders.session(), std::ios::binary)
+        << "{ folder: " << quoted(folders.first().string()) << ", width: 1200, mcpApprovedFolders: [" << quoted(folders.second().string())
+        << "], mcpApprovedReads: [" << quoted(outside.string()) << "] }";
+    const std::string pipe = pipeName();
+    guitest::App app = launchServing(folders, pipe);
+    guitest::McpClient client(pipe);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&client, &folders]() { return openFolder(client) == canonical(folders.first().string()); }));
+
+    mcp::JsonReply read = client.call("read_document", R"({"path":)" + quoted(outside.string()) + "}");
+    EXPECT_TRUE(read["ok"].get_bool(false)) << read["error"].get_c_str();
+    EXPECT_FALSE(barShown(app)) << "an always-allowed read is not asked again";
+    mcp::JsonReply opened = client.call("open_folder", R"({"path":)" + quoted(folders.second().string()) + "}");
+    EXPECT_TRUE(opened["ok"].get_bool(false)) << opened["error"].get_c_str();
+    EXPECT_FALSE(barShown(app)) << "the older approvals still load";
+}
+
 TEST(CodetoolsMcpGui, AttachingTheDebuggerAsksEveryTimeAndNamesTheTarget) {
     McpFolders folders;
     Target target;
     ASSERT_NE(target.pid(), 0u);
     const std::string pipe = pipeName();
     guitest::App app = launchServing(folders, pipe);
-    McpClient client(pipe);
+    guitest::McpClient client(pipe);
     ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&client, &folders]() { return openFolder(client) == canonical(folders.first().string()); }));
     const auto attach = [&client, &target]() {
         return client.call("debug_attach", R"({"pid":)" + std::to_string(target.pid()) + "}");
@@ -411,7 +412,7 @@ TEST(CodetoolsMcpGui, ADumpOutsideTheOpenFolderAsksFirst) {
     std::ofstream(outside, std::ios::binary) << "not a dump";
     const std::string pipe = pipeName();
     guitest::App app = launchServing(folders, pipe);
-    McpClient client(pipe);
+    guitest::McpClient client(pipe);
     ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&client, &folders]() { return openFolder(client) == canonical(folders.first().string()); }));
     const auto open = [&client](const fs::path& dump) {
         return client.call("debug_open_dump", R"({"timeoutMs":5000,"path":)" + quoted(dump.string()) + "}");
@@ -453,7 +454,7 @@ TEST(CodetoolsMcpGui, ASymbolPathThatIsNotLocalAsksFirst) {
     std::ofstream(dump, std::ios::binary) << "not a dump";
     const std::string pipe = pipeName();
     guitest::App app = launchServing(folders, pipe);
-    McpClient client(pipe);
+    guitest::McpClient client(pipe);
     ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&client, &folders]() { return openFolder(client) == canonical(folders.first().string()); }));
     const std::string exe = (folders.first() / "missing.exe").string();
     const auto launch = [&client, &exe](const std::string& symbols) {
@@ -492,7 +493,7 @@ TEST(CodetoolsMcpGui, DiscardingEditsThatDidNotComeFromMcpAsksFirst) {
     std::ofstream(file, std::ios::binary) << "int main() { return 0; }\n";
     const std::string pipe = pipeName();
     guitest::App app = launchServing(folders, pipe);
-    McpClient client(pipe);
+    guitest::McpClient client(pipe);
     ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&client, &folders]() { return openFolder(client) == canonical(folders.first().string()); }));
     const std::string path = R"({"path":)" + quoted(file.string());
     const auto close = [&client, &path]() { return client.call("close_document", path + R"(,"discard":true})"); };
@@ -533,7 +534,7 @@ TEST(CodetoolsMcpGui, APathOnAShareIsRefusedBeforeAnythingTouchesIt) {
     McpFolders folders;
     const std::string pipe = pipeName();
     guitest::App app = launchServing(folders, pipe);
-    McpClient client(pipe);
+    guitest::McpClient client(pipe);
     ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&client, &folders]() { return openFolder(client) == canonical(folders.first().string()); }));
     const std::string share = "\\\\127.0.0.1\\x";
     const std::string file = quoted(share + "\\a.cpp");

@@ -41,6 +41,7 @@ namespace codetools
         std::filesystem::path settingsPath;   // --settings: instead of %APPDATA%\codetools++\settings.json5
         std::filesystem::path claudeSidecar;  // --claude-sidecar: tests run this (the fake sidecar) instead of the bundled Python
         std::string claudeScenario;           // --claude-scenario: the fake sidecar's scenario
+        std::filesystem::path claudeToolLog;  // --claude-tool-log: the tool log's folder
         std::filesystem::path claudeAccountReply;  // --claude-account-reply: tests read the account's usage from this file
     };
 

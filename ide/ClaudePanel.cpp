@@ -1,6 +1,12 @@
 #include "ClaudePanel.h"
 
+#include <HighlightController.h>
+#include <ThemeEvents.h>
+
 #include <newui/controls.h>
+#include <newui/markdown.h>
+#include <newui/textstyle.h>
+#include <newui/uicolormanager.h>
 #include <newui/keyboard_constants.h>
 #include <newui/rootview.h>
 #include <newui/subview.h>
@@ -31,7 +37,7 @@ namespace codetools
         }
     }
 
-    ClaudePanel::ClaudePanel(newui::SubView& body)
+    ClaudePanel::ClaudePanel(newui::SubView& body) : model_(&CodeToolsVsix::highlightStyleName)
     {
         account_ = body.findView<newui::Label>("claudeAccount");
         header_ = body.findView<newui::SubView>("claudeHeader");
@@ -48,6 +54,48 @@ namespace codetools
         stop_ = body.findView<newui::Button>("claudeStopButton");
         newConversation_ = body.findView<newui::Button>("claudeNewButton");
         tryAgain_ = body.findView<newui::Button>("claudeTryAgainButton");
+        body_ = &body;
+        approvalCard_ = body.findView<newui::SubView>("claudeApprovalCard");
+        approvalTitle_ = body.findView<newui::Label>("claudeApprovalTitle");
+        approvalDetail_ = body.findView<newui::Label>("claudeApprovalDetail");
+        approvalCount_ = body.findView<newui::Label>("claudeApprovalCount");
+        allowConversation_ = body.findView<newui::SubView>("claudeApprovalConversationRow");
+        approvalScope_ = body.findView<newui::Label>("claudeApprovalScope");
+        alwaysAllow_ = body.findView<newui::Button>("claudeAlwaysAllowButton");
+        ideWait_ = body.findView<newui::Label>("claudeIdeWaitLine");
+        tokenRow_ = body.findView<newui::SubView>("claudeTokenRow");
+        turnRow_ = body.findView<newui::SubView>("claudeTurnRow");
+        turnText_ = body.findView<newui::Label>("claudeTurnText");
+        if (auto* undo = body.findView<newui::Button>("claudeUndoTurnButton"))
+        {
+            undo->onClick.add([this](newui::Control&) {
+                if (onUndoTurn)
+                {
+                    onUndoTurn();
+                }
+                return newui::SyncReturn::Handled;
+            });
+        }
+        tokenMeter_ = body.findView<newui::Progress>("claudeTokenMeter");
+        tokenText_ = body.findView<newui::Label>("claudeTokenText");
+        using Answer = claudepanel::Approvals::Answer;
+        for (const auto& [name, answer] : {std::make_pair("claudeAllowOnceButton", Answer::AllowOnce),
+                                           std::make_pair("claudeAllowConversationButton", Answer::AllowForConversation),
+                                           std::make_pair("claudeAlwaysAllowButton", Answer::AllowAlways),
+                                           std::make_pair("claudeDenyButton", Answer::Deny)})
+        {
+            if (auto* button = body.findView<newui::Button>(name))
+            {
+                button->onClick.add([this, answer = answer](newui::Control&) {
+                    if (!approvalId_.empty() && onApprovalAnswer)
+                    {
+                        const std::string id = approvalId_;
+                        onApprovalAnswer(id, answer);
+                    }
+                    return newui::SyncReturn::Handled;
+                });
+            }
+        }
         if (tryAgain_ != nullptr)
         {
             tryAgain_->onClick.add([this](newui::Control&) {
@@ -70,6 +118,16 @@ namespace codetools
         if (conversation_ != nullptr)
         {
             conversation_->inputTraits().setReadOnly(true);
+            // The caret is placed on the press: the release reads where.
+            conversation_->onMouseUp.add([this](newui::View&, const newui::Point&, std::uint32_t, std::uint32_t) {
+                clicked();
+                return newui::SyncReturn::Ignored;
+            });
+            applyStyles();
+            themeConnection_ = CodeToolsVsix::ThemeEvents::instance().onChanged.add([this](CodeToolsVsix::ThemeEvents&) {
+                applyStyles();
+                return newui::SyncReturn::Handled;
+            });
         }
         if (input_ != nullptr)
         {
@@ -122,6 +180,11 @@ namespace codetools
         updateInput();
     }
 
+    ClaudePanel::~ClaudePanel()
+    {
+        themeConnection_.disconnect();
+    }
+
     void ClaudePanel::send()
     {
         if (input_ == nullptr || busy_ || scheme_ != Scheme::Normal)
@@ -140,61 +203,158 @@ namespace codetools
         }
     }
 
-    void ClaudePanel::appendText(const std::wstring& text)
+    void ClaudePanel::applyStyles()
     {
-        if (conversation_ == nullptr || text.empty())
+        if (conversation_ == nullptr)
         {
             return;
         }
-        // Read-only vetoes model edits too (as Output does): lifted for the append.
+        using Role = newui::UIColorRole;
+        const bool dark = newui::UIColorManager::isDarkMode();
+        newui::TextStyleSheet* sheet = CodeToolsVsix::highlightStyleSheet(dark ? lex::Theme::dark() : lex::Theme::light()).release();
+        auto add = [sheet](const char* name) { return sheet->addStyle(new newui::TextStyle(name)); };
+        const newui::Color muted = newui::UIColorManager::colorFor(Role::MutedText);
+        const newui::Color link = newui::UIColorManager::colorFor(Role::LinkText);
+        const newui::Color codeBack = newui::UIColorManager::colorFor(Role::TitleBackground);   // closest fit for a code panel
+
+        add(newui::Markdown::kBoldStyle)->setBold(true);
+        add(newui::Markdown::kItalicStyle)->setItalic(true);
+        newui::TextStyle* code = add(newui::Markdown::kCodeStyle);
+        code->setFontName(kCodeFont);
+        code->setBackgroundColor(codeBack);
+        newui::TextStyle* block = add(newui::Markdown::kCodeBlockStyle);
+        block->setFontName(kCodeFont);
+        block->setLineBackgroundColor(codeBack);
+        newui::TextStyle* heading = add(newui::Markdown::kHeadingStyle);
+        heading->setBold(true);
+        newui::TextStyle* mdLink = add(newui::Markdown::kLinkStyle);
+        mdLink->setColor(link);
+        mdLink->setUnderline(true);
+        newui::TextStyle* quote = add(newui::Markdown::kQuoteStyle);
+        quote->setItalic(true);
+        quote->setColor(muted);
+        add(newui::Markdown::kMarkerStyle)->setColor(muted);
+
+        add(claudepanel::Conversation::kUserHeaderStyle)->setBold(true);
+        newui::TextStyle* claude = add(claudepanel::Conversation::kClaudeHeaderStyle);
+        claude->setBold(true);
+        claude->setColor(link);   // closest fit for an accent
+        newui::TextStyle* note = add(claudepanel::Conversation::kNoteStyle);
+        note->setItalic(true);
+        note->setColor(muted);
+        add(claudepanel::Conversation::kToolStyle)->setColor(muted);
+        add(claudepanel::Conversation::kToolFailedStyle)->setColor(newui::UIColorManager::colorFor(Role::ErrorText));
+        newui::TextStyle* detail = add(claudepanel::Conversation::kToolDetailStyle);
+        detail->setFontName(kCodeFont);
+        detail->setColor(muted);
+        newui::TextStyle* file = add(claudepanel::Conversation::kFileLinkStyle);
+        file->setColor(link);
+        file->setUnderline(true);
+
+        conversation_->setStyleSheet(sheet);   // adopted; the last one is freed
+    }
+
+    void ClaudePanel::sync(std::size_t from, bool follow)
+    {
+        if (conversation_ == nullptr)
+        {
+            return;
+        }
+        newui::text::TextModel& model = conversation_->model();
+        const std::wstring& text = model_.text();
+        // Read-only vetoes model edits too (as Output does): lifted for the change.
         conversation_->inputTraits().setReadOnly(false);
-        conversation_->model().insert(conversation_->model().length(), text);
+        if (from < model.length())
+        {
+            model.replace(newui::text::TextRange(from, model.length() - from), text.substr(std::min(from, text.size())));
+        }
+        else if (from < text.size())
+        {
+            model.insert(model.length(), text.substr(from));
+        }
         conversation_->inputTraits().setReadOnly(true);
-        conversation_->caret().setPosition(newui::text::TextPosition(conversation_->model().length()));
+        conversation_->setStyledRanges(model_.ranges());
+        if (follow)
+        {
+            conversation_->caret().setPosition(newui::text::TextPosition(model.length()));
+        }
+    }
+
+    void ClaudePanel::clicked()
+    {
+        if (conversation_ == nullptr || !conversation_->selection().isEmpty())
+        {
+            return;   // a drag to select, not a click
+        }
+        const std::size_t offset = conversation_->caret().position().offset();
+        const claudepanel::Conversation::Click click = model_.click(offset);
+        switch (click.kind)
+        {
+        case claudepanel::Conversation::Click::Kind::Toggled:
+            sync(click.changedFrom, false);
+            conversation_->caret().setPosition(newui::text::TextPosition(std::min(offset, conversation_->model().length())));
+            break;
+        case claudepanel::Conversation::Click::Kind::OpenFile:
+            if (onOpenFile)
+            {
+                onOpenFile(click.target, click.line);
+            }
+            break;
+        case claudepanel::Conversation::Click::Kind::OpenUrl:
+            if (onOpenUrl)
+            {
+                onOpenUrl(click.target);
+            }
+            break;
+        case claudepanel::Conversation::Click::Kind::None:
+            break;
+        }
     }
 
     void ClaudePanel::appendUser(const std::string& text)
     {
-        inReply_ = false;
-        const bool first = conversation_ == nullptr || conversation_->model().length() == 0;
-        appendText((first ? L"" : L"\n") + std::wstring(L"You:\n") + newui::utf8ToWide(text) + L"\n");
+        sync(model_.addUser(text), true);
     }
 
     void ClaudePanel::appendAssistant(const std::string& delta)
     {
-        if (!inReply_)
-        {
-            inReply_ = true;
-            appendText(L"\nClaude:\n");
-        }
-        appendText(newui::utf8ToWide(delta));
+        sync(model_.appendAssistant(delta), true);
     }
 
     void ClaudePanel::appendNote(const std::string& line)
     {
-        std::wstring text;
-        const std::wstring& now = conversation_ != nullptr ? conversation_->text() : std::wstring();
-        if (!now.empty() && now.back() != L'\n')
-        {
-            text += L'\n';
-        }
-        text += L"  [" + newui::utf8ToWide(line) + L"]\n";
-        appendText(text);
+        sync(model_.addNote(line), true);
+    }
+
+    void ClaudePanel::toolStarted(const std::string& id, const std::string& name, const std::string& inputJson)
+    {
+        sync(model_.toolStarted(id, name, inputJson), true);
+    }
+
+    void ClaudePanel::toolFinished(const std::string& id, const std::string& result, bool failed, double seconds)
+    {
+        sync(model_.toolFinished(id, result, failed, seconds), false);
+    }
+
+    void ClaudePanel::toolDenied(const std::string& name)
+    {
+        model_.toolDenied(name);
     }
 
     void ClaudePanel::endReply()
     {
-        inReply_ = false;
+        model_.endReply();
     }
 
     void ClaudePanel::clearConversation()
     {
-        inReply_ = false;
+        model_.clear();
         if (conversation_ != nullptr)
         {
             conversation_->inputTraits().setReadOnly(false);
             conversation_->model().clear();
             conversation_->inputTraits().setReadOnly(true);
+            conversation_->setStyledRanges({});
         }
     }
 
@@ -255,6 +415,102 @@ namespace codetools
             warning_->setText(text);
             warning_->setVisible(!text.empty());
         }
+    }
+
+    void ClaudePanel::showApproval(const claudepanel::Approvals::Request* request, std::size_t waiting)
+    {
+        approvalId_ = request != nullptr ? request->id : std::string();
+        if (approvalCard_ == nullptr)
+        {
+            return;
+        }
+        if (request != nullptr)
+        {
+            if (approvalTitle_ != nullptr)
+            {
+                approvalTitle_->setText(claudepanel::Approvals::title(*request));
+            }
+            if (approvalDetail_ != nullptr)
+            {
+                approvalDetail_->setText(claudepanel::Approvals::detail(*request));
+            }
+            if (approvalScope_ != nullptr)
+            {
+                approvalScope_->setText(claudepanel::Approvals::scope(*request));
+            }
+            if (approvalCount_ != nullptr)
+            {
+                approvalCount_->setText(waiting > 1 ? "1 of " + std::to_string(waiting) : std::string());
+            }
+            if (allowConversation_ != nullptr)
+            {
+                allowConversation_->setVisible(claudepanel::Approvals::offersConversation(*request));
+            }
+            if (alwaysAllow_ != nullptr)
+            {
+                alwaysAllow_->setVisible(claudepanel::Approvals::offersAlways(*request));
+            }
+        }
+        approvalCard_->setVisible(request != nullptr);
+        body_->updateLayout();
+    }
+
+    void ClaudePanel::setTurnChanges(const std::string& text)
+    {
+        if (turnRow_ == nullptr)
+        {
+            return;
+        }
+        if (turnText_ != nullptr)
+        {
+            turnText_->setText(text);
+        }
+        turnRow_->setVisible(!text.empty());
+        body_->updateLayout();
+    }
+
+    std::string ClaudePanel::tokenText(std::int64_t tokens, std::int64_t max)
+    {
+        const auto shortly = [](std::int64_t n) {
+            return n < 1000 ? std::to_string(n) : std::to_string((n + 500) / 1000) + "k";
+        };
+        const std::int64_t percent = max > 0 ? (tokens * 100 + max / 2) / max : 0;
+        return shortly(tokens) + " / " + shortly(max) + " tokens (" + std::to_string(percent) + "%)";
+    }
+
+    void ClaudePanel::setContextUse(std::int64_t tokens, std::int64_t max)
+    {
+        if (tokenRow_ == nullptr)
+        {
+            return;
+        }
+        if (max > 0)
+        {
+            const float used = static_cast<float>(tokens) / static_cast<float>(max);
+            if (tokenMeter_ != nullptr)
+            {
+                tokenMeter_->setValue(used);
+                using Fill = newui::ThemedProgressBarFillStyle::FillState;
+                tokenMeter_->setFillState(used >= kFull ? Fill::Error : used >= kNearFull ? Fill::Paused : Fill::Normal);
+            }
+            if (tokenText_ != nullptr)
+            {
+                tokenText_->setText(tokenText(tokens, max));
+            }
+        }
+        tokenRow_->setVisible(max > 0);
+        body_->updateLayout();
+    }
+
+    void ClaudePanel::setIdeWaiting(const std::string& question)
+    {
+        if (ideWait_ == nullptr)
+        {
+            return;
+        }
+        ideWait_->setText(question.empty() ? std::string() : "Waiting for your answer in the IDE's bar: " + question);
+        ideWait_->setVisible(!question.empty());
+        body_->updateLayout();
     }
 
     void ClaudePanel::setOverage(const std::string& text)

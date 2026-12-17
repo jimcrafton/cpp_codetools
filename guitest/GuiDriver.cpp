@@ -411,6 +411,14 @@ Reply App::segment(const std::string& name, int index) {
     return reply;
 }
 
+POINT App::textPoint(const std::string& name, std::size_t offset) {
+    Reply reply = ask("{\"cmd\":\"textPoint\",\"name\":" + quoteJson(name) + ",\"offset\":" + std::to_string(offset) + "}");
+    if (!reply.ok()) {
+        throw std::runtime_error(reply.error());
+    }
+    return POINT{ static_cast<LONG>(reply.number("x")), static_cast<LONG>(reply.number("y") + reply.number("h") / 2) };
+}
+
 Reply App::caret(const std::string& name) {
     Reply reply = ask("{\"cmd\":\"caret\",\"name\":" + quoteJson(name) + "}");
     if (!reply.ok()) {
@@ -471,13 +479,32 @@ Reply App::table(const std::string& name, int limit) {
 }
 
 void App::clickTableRow(const std::string& name, const std::string& text) {
-    for (const Reply& row : table(name, 500).objects("rows")) {
-        if (row.text("text").find(text) != std::string::npos) {
-            clickAt(POINT{ static_cast<LONG>(row.number("x") + row.number("w") / 2), static_cast<LONG>(row.number("y") + row.number("h") / 2) });
-            return;
+    // As a user would: wheel the row into view first (a row's rect is where it is, scrolled out or not).
+    for (int attempt = 0; attempt < kMaxRowScrolls; ++attempt) {
+        const ScreenRect box = find(name);
+        bool found = false;
+        for (const Reply& row : table(name, 500).objects("rows")) {
+            if (row.text("text").find(text) == std::string::npos) {
+                continue;
+            }
+            found = true;
+            const double top = row.number("y");
+            const double height = row.number("h");
+            if (top < box.y + height) {   // under the header row, or above it
+                wheel(name, 1);
+            } else if (top + 2 * height > box.y + box.h) {   // under the bottom edge (or a scrollbar there)
+                wheel(name, -1);
+            } else {
+                clickAt(POINT{ static_cast<LONG>(row.number("x") + row.number("w") / 2), static_cast<LONG>(top + height / 2) });
+                return;
+            }
+            break;
+        }
+        if (!found) {
+            throw std::runtime_error("no row containing '" + text + "' in " + name);
         }
     }
-    throw std::runtime_error("no row containing '" + text + "' in " + name);
+    throw std::runtime_error("could not scroll the row containing '" + text + "' into view in " + name);
 }
 
 void App::clickSegment(const std::string& name, int index) {

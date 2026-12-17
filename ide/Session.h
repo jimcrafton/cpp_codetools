@@ -8,8 +8,18 @@
 
 namespace codetools
 {
+    // The MCP gate's "Always allow" answers. Its own struct only because JSON5_CLASS takes 16 fields at most; Session
+    // inherits it, so the file keeps them flat.
+    struct McpApprovals
+    {
+        std::vector<std::string> mcpApprovedFolders;   // open_folder's "Always allow" answers
+        std::vector<std::string> mcpApprovedFiles;     // files outside the open folder the MCP tools may change
+        std::vector<std::string> mcpApprovedDumps;     // dumps outside the open folder debug_open_dump may open
+        std::vector<std::string> mcpApprovedReads;     // files outside the open folder the MCP tools may read
+    };
+
     // What the IDE remembers between runs: the window, the docks, the folder and the last debug launch.
-    struct Session
+    struct Session : McpApprovals
     {
         static constexpr float kLeftAreaSize = 340.0f;
         static constexpr float kBottomAreaSize = 220.0f;
@@ -33,9 +43,6 @@ namespace codetools
         std::string debugSymbols;
         std::string buildPreset;
         std::string buildTarget;   // "" = all
-        std::vector<std::string> mcpApprovedFolders;   // open_folder's "Always allow" answers
-        std::vector<std::string> mcpApprovedFiles;     // files outside the open folder the MCP tools may change
-        std::vector<std::string> mcpApprovedDumps;     // dumps outside the open folder debug_open_dump may open
 
         // %LOCALAPPDATA%\codetools\session.json5; empty when there is no such folder.
         static std::filesystem::path defaultPath();

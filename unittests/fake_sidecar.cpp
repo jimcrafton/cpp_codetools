@@ -1,6 +1,7 @@
 // A scripted stand-in for tools/claude_panel/claude_panel.py: speaks the same line protocol, with no engine and no
 // account, so every billing and error case can be tested (unit and GUI). Usage: fake_sidecar <scenario>
-//   normal          ready; start -> started; prompt -> delta, message, turnEnd, turnFinished; contextRequest -> context
+//   normal          ready; start -> started; prompt -> delta, message, turnEnd, turnFinished, context;
+//                   contextRequest -> context
 //   env             ready, then {"type":"env","credentials":[...],"marker":...,"pythonPath":...}
 //   noReady         never says ready
 //   exitEarly       writes to stderr and exits 2 before ready
@@ -14,9 +15,23 @@
 //   offer           prompt -> paidOfferRefused, turnFinished (paidOffer)
 //   slowTurn        prompt -> delta, then waits for interrupt -> turnFinished (user)
 //   ignoreShutdown  ready; ignores shutdown and the end of its input
+//   callsTool       normal, but each prompt first calls the IDE's ide_status over its MCP pipe (from start's "pipe"),
+//                   as the engine's codetools_mcp bridge would: a client inside the sidecar's job
+//   markdown        prompt -> a markdown reply (bold, a cpp code block), a read_document of <cwd>\inside.cpp line 2
+//                   and its result, more text, then the end of the turn
+//   approvals       prompt -> approve, one at a time: build_run, build_configure, edit_document, Bash, run_command of
+//                   an unknown command. Each answer is echoed as a delta "t<turn>r<n>=<decision>(<policy>) ", then the
+//                   next is asked; after the last, the end of the turn. Each question follows its tool event, each
+//                   answer is followed by the tool's result. interrupt -> turnFinished (user)
+//   opensFolder     normal, but each prompt first calls open_folder on <cwd>\sub over the IDE's pipe (the IDE's own
+//                   bar asks; the call waits for its answer)
+//   edits           prompt -> edit_document over the IDE's pipe on <cwd>\inside.cpp ("two" -> "TWO") and
+//                   <cwd>\other.cpp ("b" -> "B"), each with its tool event, then normal
 //   readShare       prompt -> checkPath for a \\127.0.0.1 share file, <cwd>\inside.cpp and C:\Windows\win.ini (as Read
 //                   would); the host's pathCheck is echoed as {"type":"pathCheckSeen","answer":...}, then, as the real
 //                   sidecar does for a path that is not local, pathDenied and the end of the turn
+#include <mcp/pipe.h>
+
 #include <windows.h>
 
 #include <chrono>
@@ -75,11 +90,36 @@ void turnEnd(const std::string& stopReason) {
     send(R"({"type":"turnFinished","conversationId":"c1","stopReason":")" + stopReason + "\"}");
 }
 
+// The approvals scenario's questions, in order.
+struct ApprovalSteps {
+    static constexpr const char* kTools[] = {"mcp__codetools__build_run", "mcp__codetools__build_configure",
+                                             "mcp__codetools__edit_document", "Bash", "mcp__codetools__run_command"};
+    static constexpr const char* kInputs[] = {"{}", R"({"preset":"x"})", R"({"path":"a.cpp"})", R"({"command":"dir"})",
+                                              R"({"id":"no.such.command"})"};
+    static constexpr int kCount = 5;
+
+    static std::string useId(int turn, int step) { return "u" + std::to_string(turn) + "r" + std::to_string(step + 1); }
+
+    // As the engine: the tool's row first, then its question.
+    static void ask(int turn, int step) {
+        send(std::string(R"({"type":"tool","conversationId":"c1","toolUseId":")") + useId(turn, step) + R"(","name":")" +
+             kTools[step] + R"(","input":)" + kInputs[step] + "}");
+        send(std::string(R"({"type":"approve","conversationId":"c1","requestId":"t)") + std::to_string(turn) + "r" +
+             std::to_string(step + 1) + R"(","tool":")" + kTools[step] + R"(","input":)" + kInputs[step] +
+             R"(,"summary":")" + kTools[step] + R"x( (fake)","outsideFolder":false})x");
+    }
+};
+
 void normalTurn() {
     send(R"({"type":"delta","conversationId":"c1","text":"Hello "})");
     send(R"({"type":"delta","conversationId":"c1","text":"from the fake."})");
     send(R"({"type":"message","conversationId":"c1","content":[{"type":"text","text":"Hello from the fake."}]})");
     turnEnd("completed");
+    // As the sidecar's context reply after each turn.
+    send(R"({"type":"context","conversationId":"c1","systemAppend":"Fake system text.","usage":{"totalTokens":5000,)"
+         R"("maxTokens":200000,"percentage":2.5,"model":"fake-model","categories":[{"name":"Messages","tokens":4000},)"
+         R"({"name":"MCP tools","tokens":1000}],"mcpTools":[{"name":"read_document","serverName":"codetools",)"
+         R"("tokens":1000,"isLoaded":true}]}})");
 }
 
 // The JSON-escaped value of "key":"..." in line, as written (escapes kept), or empty.
@@ -96,7 +136,51 @@ std::string rawString(const std::string& line, const std::string& key) {
     return line.substr(at + marker.size(), end - at - marker.size());
 }
 
-const char* const kSharePath = R"(\\\\127.0.0.1\\c$\\codetools-guitest-share\\secret.txt)";   // JSON-escaped
+// What the callsTool scenario does on a prompt: one tools/call, its answer read and dropped. False when the IDE's
+// pipe is not there.
+// One tools/call over the IDE's pipe, as the engine's bridge makes it; waits for the reply. argsJson: JSON-escaped already.
+bool callIdeTool(const std::string& pipe, const std::string& tool = "ide_status", const std::string& argsJson = "{}") {
+    mcp::PipeClient client;
+    if (!client.connect(std::wstring(pipe.begin(), pipe.end()), 10000)) {
+        return false;
+    }
+    for (const std::string& line :
+         {std::string(R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"fake","version":"1"}}})"),
+          std::string(R"({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":")") + tool + R"(","arguments":)" +
+              argsJson + "}}"}) {
+        const std::string sent = line + "\n";
+        if (!client.write(sent.data(), sent.size())) {
+            return false;
+        }
+        std::string reply;
+        while (reply.find('\n') == std::string::npos) {
+            char buffer[4096];
+            std::size_t got = 0;
+            if (!client.read(buffer, sizeof(buffer), got)) {
+                return false;
+            }
+            reply.append(buffer, got);
+        }
+    }
+    return true;
+}
+
+// "\\\\.\\pipe\\x" (JSON-escaped, as rawString gives it) -> \\.\pipe\x
+std::string unescaped(const std::string& json) {
+    std::string out;
+    for (std::size_t i = 0; i < json.size(); ++i) {
+        if (json[i] == '\\' && i + 1 < json.size()) {
+            ++i;
+        }
+        out += json[i];
+    }
+    return out;
+}
+
+// The readShare scenario's path on a network share.
+struct ReadShare {
+    static constexpr const char* kSharePath = R"(\\\\127.0.0.1\\c$\\codetools-guitest-share\\secret.txt)";   // JSON-escaped
+};
 
 } // namespace
 
@@ -126,6 +210,9 @@ int main(int argc, char** argv) {
 
     std::string line;
     std::string cwd;   // JSON-escaped, from start
+    std::string pipe;  // the IDE's MCP pipe, from start
+    int approvalTurn = 0;
+    int approvalStep = 0;
     while (std::getline(std::cin, line)) {
         const std::string type = typeOf(line);
         if (type == "shutdown") {
@@ -136,19 +223,32 @@ int main(int argc, char** argv) {
         }
         if (type == "start") {
             cwd = rawString(line, "cwd");
+            pipe = unescaped(rawString(line, "pipe"));
             send(R"({"type":"started","conversationId":"c1"})");
         } else if (type == "pathCheck" && scenario == "readShare") {
             send("{\"type\":\"pathCheckSeen\",\"answer\":" + line + "}");
             if (line.find("\"local\":false") != std::string::npos) {
-                send(std::string("{\"type\":\"pathDenied\",\"conversationId\":\"c1\",\"tool\":\"Read\",\"text\":\"") + kSharePath +
+                send(std::string("{\"type\":\"pathDenied\",\"conversationId\":\"c1\",\"tool\":\"Read\",\"text\":\"") + ReadShare::kSharePath +
                      " is on a network share. Claude may only read files on this computer: opening it would send your "
                      "Windows sign-in to that machine.\"}");
             }
             turnEnd("completed");
         } else if (type == "contextRequest") {
-            send(R"({"type":"context","conversationId":"c1","usage":{"totalTokens":1234,"maxTokens":200000}})");
-        } else if (type == "interrupt" && scenario == "slowTurn") {
+            send(R"({"type":"context","conversationId":"c1","systemAppend":"Fake system text.",)"
+                 R"("usage":{"totalTokens":1234,"maxTokens":200000}})");
+        } else if (type == "interrupt" && (scenario == "slowTurn" || scenario == "approvals")) {
             turnEnd("user");
+        } else if (type == "approval" && scenario == "approvals") {
+            const bool denied = rawString(line, "decision") == "deny";
+            send(R"({"type":"tool","conversationId":"c1","toolUseId":")" + ApprovalSteps::useId(approvalTurn, approvalStep) +
+                 R"(","result":")" + (denied ? "denied" : "done") + R"(","isError":)" + (denied ? "true" : "false") + "}");
+            send(R"({"type":"delta","conversationId":"c1","text":")" + rawString(line, "requestId") + "=" +
+                 rawString(line, "decision") + "(" + rawString(line, "policy") + ") \"}");
+            if (++approvalStep < ApprovalSteps::kCount) {
+                ApprovalSteps::ask(approvalTurn, approvalStep);
+            } else {
+                turnEnd("completed");
+            }
         } else if (type == "prompt") {
             // As the engine's init message at each turn's start.
             send(R"({"type":"account","conversationId":"c1","auth":"login","apiKeySource":"none"})");
@@ -170,7 +270,19 @@ int main(int argc, char** argv) {
             } else if (scenario == "readShare") {
                 send(R"({"type":"tool","conversationId":"c1","toolUseId":"t1","name":"Read"})");
                 send(std::string("{\"type\":\"checkPath\",\"conversationId\":\"c1\",\"requestId\":\"r1\",\"paths\":[\"") +
-                     kSharePath + "\",\"" + cwd + "\\\\inside.cpp\",\"C:\\\\Windows\\\\win.ini\"]}");
+                     ReadShare::kSharePath + "\",\"" + cwd + "\\\\inside.cpp\",\"C:\\\\Windows\\\\win.ini\"]}");
+            } else if (scenario == "approvals") {
+                approvalStep = 0;
+                ApprovalSteps::ask(++approvalTurn, 0);
+            } else if (scenario == "markdown") {
+                send(R"({"type":"delta","conversationId":"c1","text":"Here is **bold** text.\n\n```cpp\nint x"})");
+                send(R"({"type":"delta","conversationId":"c1","text":" = 1;\n```\n"})");
+                send(R"({"type":"tool","conversationId":"c1","toolUseId":"t1","name":"mcp__codetools__read_document",)"
+                     R"("input":{"path":")" + cwd + R"(\\inside.cpp","line":2}})");
+                send(R"({"type":"tool","conversationId":"c1","toolUseId":"t1","result":"line one\nline two","isError":false})");
+                send(R"({"type":"delta","conversationId":"c1","text":"All done."})");
+                send(R"({"type":"message","conversationId":"c1","content":[{"type":"text","text":"All done."}]})");
+                turnEnd("completed");
             } else if (scenario == "slowTurn") {
                 send(R"({"type":"delta","conversationId":"c1","text":"thinking..."})");
             } else {
@@ -178,6 +290,28 @@ int main(int argc, char** argv) {
                     send(R"({"type":"rateLimit","status":"allowed_warning","window":"five_hour","resetsAt":1765000000,"utilization":0.85})");
                 } else if (scenario == "overageOn") {
                     send(R"({"type":"rateLimit","status":"allowed","window":"five_hour","utilization":0.2,"overageStatus":"allowed"})");
+                }
+                if (scenario == "opensFolder" && !callIdeTool(pipe, "open_folder", R"({"path":")" + cwd + R"(\\sub"})")) {
+                    std::fprintf(stderr, "fake: cannot reach the IDE's pipe %s\n", pipe.c_str());
+                    std::fflush(stderr);
+                }
+                if (scenario == "edits") {
+                    const std::pair<const char*, const char*> files[] = {{"inside.cpp", R"("oldText":"two","newText":"TWO")"},
+                                                                         {"other.cpp", R"("oldText":"b","newText":"B")"}};
+                    int n = 0;
+                    for (const auto& [file, change] : files) {
+                        const std::string use = "e" + std::to_string(++n);
+                        const std::string args = R"({"path":")" + cwd + R"(\\)" + file + R"(",)" + change + "}";
+                        send(R"({"type":"tool","conversationId":"c1","toolUseId":")" + use +
+                             R"(","name":"mcp__codetools__edit_document","input":)" + args + "}");
+                        const bool ok = callIdeTool(pipe, "edit_document", args);
+                        send(R"({"type":"tool","conversationId":"c1","toolUseId":")" + use + R"(","result":"edited","isError":)" +
+                             (ok ? "false" : "true") + "}");
+                    }
+                }
+                if (scenario == "callsTool" && !callIdeTool(pipe)) {
+                    std::fprintf(stderr, "fake: cannot reach the IDE's pipe %s\n", pipe.c_str());
+                    std::fflush(stderr);
                 }
                 normalTurn();
             }

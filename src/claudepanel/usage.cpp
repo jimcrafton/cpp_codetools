@@ -20,15 +20,6 @@ std::int64_t integer(const json5::value& object, const char* key) {
     return v.is_number() ? static_cast<std::int64_t>(v.get<double>()) : 0;
 }
 
-// 1234567 -> "1,234,567"
-std::string grouped(std::int64_t n) {
-    std::string digits = std::to_string(n < 0 ? -n : n);
-    for (int i = static_cast<int>(digits.size()) - 3; i > 0; i -= 3) {
-        digits.insert(static_cast<std::size_t>(i), ",");
-    }
-    return n < 0 ? "-" + digits : digits;
-}
-
 std::string localTime(std::time_t t, const char* format) {
     std::tm local{};
     localtime_s(&local, &t);
@@ -58,9 +49,9 @@ std::string percentText(double percent) {
 }
 
 std::string tokensLine(const UsageTracker::Tokens& t) {
-    return std::to_string(t.turns) + (t.turns == 1 ? " turn" : " turns") + "; tokens: input " + grouped(t.input) +
-           ", output " + grouped(t.output) + ", cache read " + grouped(t.cacheRead) + ", cache write " +
-           grouped(t.cacheWrite);
+    return std::to_string(t.turns) + (t.turns == 1 ? " turn" : " turns") + "; tokens: input " + groupDigits(t.input) +
+           ", output " + groupDigits(t.output) + ", cache read " + groupDigits(t.cacheRead) + ", cache write " +
+           groupDigits(t.cacheWrite);
 }
 
 std::string costLine(const UsageTracker::Tokens& t) {
@@ -73,6 +64,14 @@ std::string costLine(const UsageTracker::Tokens& t) {
 }
 
 } // namespace
+
+std::string groupDigits(std::int64_t n) {
+    std::string digits = std::to_string(n < 0 ? -n : n);
+    for (int i = static_cast<int>(digits.size()) - 3; i > 0; i -= 3) {
+        digits.insert(static_cast<std::size_t>(i), ",");
+    }
+    return n < 0 ? "-" + digits : digits;
+}
 
 std::string UsageTracker::windowName(const std::string& window) {
     if (window == "five_hour") {

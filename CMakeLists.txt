@@ -358,6 +358,7 @@ add_library(lex STATIC
     src/lex/lexer_base.cpp
     src/lex/json5_lexer.cpp
     src/lex/json5_parser.cpp
+    src/lex/json5_edit.cpp
     src/lex/json5_hash.cpp
     src/lex/json5_diff.cpp
     src/lex/json5_presentation.cpp
@@ -373,6 +374,7 @@ add_library(lex STATIC
     include/lex/json5_lexer.h
     include/lex/json5_ast.h
     include/lex/json5_parser.h
+    include/lex/json5_edit.h
     include/lex/json5_hash.h
     include/lex/json5_diff.h
     include/lex/json5_presentation.h
@@ -496,6 +498,14 @@ add_library(claudepanel STATIC
     src/claudepanel/sidecar_host.cpp
     include/claudepanel/sidecar_host.h
     src/claudepanel/usage.cpp
+    src/claudepanel/context.cpp
+    src/claudepanel/approvals.cpp
+    include/claudepanel/approvals.h
+    src/claudepanel/message_log.cpp
+    include/claudepanel/message_log.h
+    src/claudepanel/tool_log.cpp
+    include/claudepanel/tool_log.h
+    include/claudepanel/context.h
     include/claudepanel/usage.h
     src/claudepanel/account_usage.cpp
     include/claudepanel/account_usage.h)
@@ -504,6 +514,13 @@ target_link_libraries(claudepanel PUBLIC cppbuild mcp PRIVATE paths winhttp)
 if(MSVC)
     target_compile_options(claudepanel PRIVATE /utf-8)
 endif()
+
+# claudeview - the Claude panel's conversation as styled text (markdown via newui, code via lex); no views.
+add_library(claudeview STATIC
+    src/claudepanel/conversation.cpp
+    include/claudepanel/conversation.h)
+target_include_directories(claudeview PUBLIC include)
+target_link_libraries(claudeview PUBLIC claudepanel newui lex mcp)
 
 # cmakemodel - the project as CMake's File API describes it (targets, sources, link edges, and the
 # CMakeLists line behind each). No CMake or Clang dependency: lex's JSON parser only. See
@@ -685,6 +702,7 @@ add_executable(codetools
     ide/BuildController.cpp
     ide/ClaudeController.cpp
     ide/ClaudePanel.cpp
+    ide/ClaudeLogView.cpp
     ide/CommandsController.cpp
     ide/DebuggerController.cpp
     ide/DocumentsController.cpp
@@ -697,7 +715,7 @@ add_executable(codetools
     ide/OutputController.cpp
     ide/Session.cpp)
 target_include_directories(codetools PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/extension/NativeEditControls")
-target_link_libraries(codetools PRIVATE nativeeditcontrols_core mcp cppbuild claudepanel)
+target_link_libraries(codetools PRIVATE nativeeditcontrols_core mcp cppbuild claudepanel claudeview)
 # The bridge MCP clients start lives next to the IDE it launches.
 add_dependencies(codetools codetools_mcp)
 if(CPPTOOLS_GUI_AUTOMATION)

@@ -69,10 +69,10 @@ TEST(McpPolicy, CommandsAndAskingTheUser) {
     EXPECT_TRUE(McpPolicy::asksUser(PolicyLevel::Standard));
     EXPECT_FALSE(McpPolicy::asksUser(PolicyLevel::Full));
     for (const char* tool : {"open_folder", "edit_document", "save_document", "cmake_add_source", "cmake_remove_link", "close_document",
-                             "debug_attach", "debug_open_dump", "debug_launch"}) {
+                             "debug_attach", "debug_open_dump", "debug_launch", "read_document", "open_document", "debug_source"}) {
         EXPECT_TRUE(McpPolicy::asksFirst(tool)) << tool;
     }
-    for (const char* tool : {"read_document", "open_document", "build_run", "cmake_target", "debug_stop"}) {
+    for (const char* tool : {"list_documents", "build_run", "cmake_target", "debug_stop"}) {
         EXPECT_FALSE(McpPolicy::asksFirst(tool)) << tool;
     }
 }

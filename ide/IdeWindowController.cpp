@@ -71,6 +71,7 @@ namespace codetools
             {"Debug/Toggle Breakpoint", "debug.toggleBreakpoint"},
             {"View/Claude", "view.claude"},
             {"View/Claude Usage", "view.claudeUsage"},
+            {"View/Claude Log", "view.claudeLog"},
             {"Claude/Open Panel", "claude.ask"},
             {"Claude/Ask About Active Document", "claude.askAboutActiveDocument"},
             {"Claude/New Conversation", "claude.newConversation"},
@@ -122,6 +123,15 @@ namespace codetools
         {
             claude_->setAccountReplyOverride(options_.claudeAccountReply);
         }
+        claude_->setSettingsPath(settingsFile_->path());
+        if (!options_.claudeToolLog.empty())
+        {
+            claude_->setToolLogFolder(options_.claudeToolLog);
+        }
+        else if (const std::string folder = newui::SpecialFolders::localAppData(); !folder.empty())
+        {
+            claude_->setToolLogFolder(std::filesystem::u8path(folder) / "codetools" / "claude-tool-log");
+        }
 
         // Panels go into the docks in this order; then the docks are built and the saved layout applied.
         context_.documents->bind(context_);
@@ -156,6 +166,7 @@ namespace codetools
         mcp_->setApprovedFolders(session_.mcpApprovedFolders);
         mcp_->setApprovedFiles(session_.mcpApprovedFiles);
         mcp_->setApprovedDumps(session_.mcpApprovedDumps);
+        mcp_->setApprovedReads(session_.mcpApprovedReads);
 
         // Timers and the explorer's background work need the loop running: started from its first task.
         const std::string folder = options_.folder.empty() ? session_.folder : options_.folder;
@@ -247,6 +258,7 @@ namespace codetools
         session_.mcpApprovedFolders = mcp_->approvedFolders();
         session_.mcpApprovedFiles = mcp_->approvedFiles();
         session_.mcpApprovedDumps = mcp_->approvedDumps();
+        session_.mcpApprovedReads = mcp_->approvedReads();
         session_.save(sessionPath_);
     }
 

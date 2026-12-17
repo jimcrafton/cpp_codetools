@@ -74,8 +74,9 @@ A panel in the right dock (newui `DockController`, I-0), so it sits beside the e
 - **Tool calls as compact rows**, collapsed by default: "Edited Workspace.cpp (3 changes)", "Built `codetools`:
   2 errors", "Stopped at Session.cpp:41". Click to expand (arguments and result); click a file row to open it at the
   line.
-- **Approval cards** inline in the conversation (§5): what Claude wants to do, Allow once / Allow for this session /
-  Deny, and for edits a diff preview.
+- **Approval cards** in a card area above the input (§5; decided 2026-12-16, not inline): what Claude wants to do,
+  Allow once / Allow for this conversation (only where it applies) / Deny; more than one waiting shows "1 of N".
+  Edits are applied live, so they get no card (no diff preview here; the turn summary covers them).
 - **Input box** with: Enter to send, Shift+Enter for a newline, Esc or a Stop button to interrupt the turn,
   `@` to mention a file or a symbol (completion from `projectindex`), and attachment chips (§6).
 - **Header:** model picker, a new-conversation button, the conversation list for this workspace, and a usage line
@@ -116,7 +117,7 @@ One JSON object per line. The IDE sends:
 | `start` | `conversationId` (new or existing), `resumeSessionId?`, `model`, `cwd` (open folder), `policy` (§5) |
 | `prompt` | `conversationId`, `text`, `attachments[]` (§6) |
 | `interrupt` | `conversationId` |
-| `approval` | `requestId`, `decision` (`allow` / `allowSession` / `deny`), `message?` (why, for a deny) |
+| `approval` | `requestId`, `decision` (`allow` / `allowSession` / `deny`), `message?` (why, for a deny), `policy` (what decided it, for the log: a rule, "allowed for this conversation", the user's answer, "turn stopped"; the sidecar ignores it) |
 | `pathCheck` | `requestId`, `folder`, `paths[]`: per path `path`, `kind` (`paths::kindName`), `local`, `underFolder` (§5b); answered by `SidecarHost` itself |
 | `shutdown` | — |
 
@@ -141,7 +142,7 @@ The sidecar sends:
 | `rateLimit` | `status`, `window`, `resetsAt`, `utilization`, `overageStatus`, `raw` (every rate-limit event) |
 | `limitReached` | `window`, `resetsAt`, `raw` (§5a rule 3; prompts refused until `limitCleared`) |
 | `paidUsageDetected` | `raw` (§5a rule 4; prompts refused until the sidecar restarts) |
-| `context` | `get_context_usage()` as is (after each turn, and on `contextRequest`) |
+| `context` | `usage`: `get_context_usage()` as is, or `error` (no conversation, or the engine failed); always `systemAppend` (what the IDE added to the system prompt). After each turn, and on `contextRequest` |
 | `log` | `direction`, `kind`, `data`: every SDK message as JSON, for the message log |
 | `account` | `auth` (`login` or `apiKey`), what the engine's init reports about it |
 
@@ -157,8 +158,8 @@ they're one place, shared with the MCP policy levels in `ide-mcp-security.md` §
 
 | Kind | Default |
 |---|---|
-| Reading: `read_document`, `list_*`, `ide_status`, `read_output`, `build_status`/`build_output`, `list_problems`, debugger inspection | allowed, no card (the IDE's MCP gate checks their paths) |
-| Built-in `Read`/`Grep`/`Glob` | by path, §5b: under the open folder allowed; elsewhere on this computer asked; anything else denied unasked |
+| Reading without a file argument: `list_*`, `ide_status`, `read_output`, `build_status`/`build_output`, `list_problems`, debugger inspection | allowed, no card |
+| Built-in `Read`/`Grep`/`Glob`, and the IDE tools that read the file they name (`read_document`, `open_document`, `debug_source`) | by path, §5b: under the open folder allowed; elsewhere on this computer asked; anything else denied unasked. (Until 2026-12-16 the IDE's two were pre-approved, so a file outside the folder opened unasked.) |
 | Any other built-in engine tool, or a tool of another MCP server | denied without asking |
 | Editing an open or openable document (`edit_document`) | **allowed, applied live**, one undo step per edit, listed in the turn summary (below). Setting: *ask before each edit* |
 | `save_document` | allowed (the user sees the edits already; saving is what a build needs) |
@@ -195,10 +196,25 @@ the engine gets (the SDK's `tools` option), and none is pre-approved, so each ca
   `\\127.0.0.1` path is never touched), GUI (the fake sidecar's `readShare` scenario; the IDE's
   `--record-path-touches` file has no share path).
 
-**Turn summary and undo.** At `turnEnd` the panel shows "Changed 4 files" with a list; each file opens a diff of
-the turn (text before the turn's first edit vs now). **Undo this turn** reverts every edit of the turn in each
-document. This needs a turn id passed with each `edit_document` call from the panel (a field the IDE adds, not the
-model), and `DocumentEditService` recording the pre-turn text per document. Saved files are restored and saved again.
+**Turn summary and undo (built 2026-12-16).** `McpController::setEditObserver` reports every `edit_document` and
+`cmake_*` edit with the calling pid, its text before and after; `ClaudeController` keeps those from its own sidecar's
+pid (no turn id needed: the pid says it is the panel's) as the turn's files, text before the first edit and after the
+last. At the end of the turn a row above the input says "Changed N files: a.cpp, b.h" with **Undo this turn**, which
+puts each file's text back in its editor as one undoable edit, unsaved (line ends kept). A file whose text is no longer
+what Claude left is skipped and named ("changed since"). Only the last turn is undoable: the next prompt or a new
+conversation drops it. Not built yet: the per-file diff view.
+
+**Always allow (2026-12-16, borrowed from ollama-cli).** An ask-once group (build, debug) card has a fourth button,
+*Always allow*, that writes `claude: { alwaysAllow: "build, debug" }` into the user's settings file (lex's
+`json5::setValue`, which edits that one value in place and keeps comments and layout). Only from the user's settings,
+never the project's; never offered for paths, commands or tools asked every time. Taking it out of the file takes
+effect at once (the settings watcher).
+
+**Tool rows and the tool log (2026-12-16, from ollama-cli).** A finished tool row shows its time and "denied" or
+"failed". Every call is also appended to a JSON-lines file a day under `%LOCALAPPDATA%\codetools\claude-tool-log`
+(`--claude-tool-log` in tests): time, conversation, tool, arguments (strings over 200 characters as length + FNV-1a
+hash), outcome, seconds, and the policy that allowed or denied it. Kept 30 days; Claude Log has a "Tool log folder"
+button. Under the input, a meter shows the context in use after each turn ("41k / 200k tokens (21%)").
 
 **Loop limit.** `max_turns` per prompt (default 40) and a soft limit on tool calls; when hit, the panel says so and
 offers Continue.
@@ -338,7 +354,7 @@ The panel's agent shares the MCP tools with outside clients, so savings help bot
 | C-0 Spike | A Python script using the Agent SDK with `codetools_mcp.exe` as its MCP server, run from a console against a running IDE: open a file, edit it, build. Confirms option names and auth (§2 verify list). | The edit appears in the IDE's editor and Ctrl+Z undoes it. |
 | C-1 Sidecar and channel | Bundled CPython + SDK in the build output; `claude_panel.py`; `SidecarHost` (process under a job object, line protocol, restart on crash); **all of §5a's rules** (environment scrub, limit and paid-usage stops) with the `rateLimit`/`limitReached`/`paidUsageDetected`/`context`/`log` messages. | Unit tests on the protocol with a fake sidecar, including a fake `rejected` and a fake overage event; Python tests of the sidecar's guards; a live round trip prints streamed text in Output. |
 | C-2 Panel | Right-dock panel: streaming conversation, markdown and code blocks, tool rows, Stop, new conversation; the limit scheme and banners (§5a); the status-bar items; the Usage panel with the context view; the message log. | GUI test: send a prompt, see streamed text, stop a turn; a fake limit turns the panel to the limit scheme and disables input. |
-| C-3 Permissions and turn undo | `can_use_tool` → approval cards; the rules in §5; turn ids on edits; turn summary with diffs; Undo this turn. | GUI test: a build asks once; Undo this turn restores two edited files. |
+| C-3 Permissions and turn undo | `can_use_tool` → approval cards; the rules in §5; turn summary; Undo this turn. **Built 2026-12-16** (diff view not yet). | GUI test: a build asks once; Undo this turn restores two edited files. **Both pass.** |
 | C-4 Context | Automatic chips, `@file`/`@symbol`, and the entry points in §3 (selection, problem, debugger stop, build failure). | "Fix with Claude" on a compile error produces an edit at that line. |
 | C-5 Sessions and usage | Conversations listed per workspace, resumed by SDK session id; usage line; model picker. | Close and reopen the IDE; the conversation resumes. |
 | C-6 Designer | MCP tools for the Designer's model (selection, add controls, set properties, wire delegates through the existing codegen planners), following `integrate-claude-plan.md` §5's tool list. | "Add an OK and Cancel button bottom right" edits the open `.newui` as undoable steps. |

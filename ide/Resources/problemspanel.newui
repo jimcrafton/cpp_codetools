@@ -19,10 +19,13 @@
       desiredSizeOverride: true
     },
     {
-      type: "TableView",
+      type: "ScrollView",
       visible: true,
-      name: "problemsTable",
-      layoutParams: { type: "FlexLayoutParams", weight: 1 }
+      name: "problemsTableScroll",
+      layoutParams: { type: "FlexLayoutParams", weight: 1 },
+      childViews: [
+        { type: "TableView", visible: true, name: "problemsTable" }
+      ]
     }
   ]
 }

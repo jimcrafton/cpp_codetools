@@ -67,6 +67,8 @@ public:
     // Blocks until the worker has delivered the exit.
     void wait();
     bool running() const;
+    // Process `pid` is the child or something it started (its job), while running.
+    bool contains(unsigned long pid) const;
     // With ProcessOptions::input: sends bytes to the child's stdin. Blocks while the pipe is full (kill() breaks
     // that); false once the child or the input is gone.
     bool write(const std::string& data);

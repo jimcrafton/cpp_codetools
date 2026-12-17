@@ -2,14 +2,20 @@
 
 #include "IdeContext.h"
 
+#include <claudepanel/approvals.h>
 #include <claudepanel/sidecar_host.h>
+#include <claudepanel/tool_log.h>
+#include <claudepanel/context.h>
+#include <claudepanel/message_log.h>
 #include <claudepanel/usage.h>
 
 #include <newui/controllers.h>
 
 #include <atomic>
 #include <ctime>
+#include <chrono>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <string>
 #include <thread>
@@ -25,6 +31,7 @@ namespace newui
 
 namespace codetools
 {
+    class ClaudeLogView;
     class ClaudePanel;
     class ExplorerController;
     class McpController;
@@ -50,6 +57,13 @@ namespace codetools
         void setSidecarOverride(std::filesystem::path exe, std::vector<std::string> args);
         // Tests: the account's usage answer is read from this file instead of the network.
         void setAccountReplyOverride(std::filesystem::path file) { accountReplyOverride_ = std::move(file); }
+        // The user's settings file: the cards' Always allow is written there (claude.alwaysAllow), never in the project.
+        void setSettingsPath(std::filesystem::path path) { settingsPath_ = std::move(path); }
+        // Where the tool log goes (one file a day); empty: no log.
+        void setToolLogFolder(const std::filesystem::path& folder);
+        const claudepanel::ToolLog* toolLog() const { return toolLog_.get(); }
+        // "\r\n" -> "\n": a file is compared without its line-end style.
+        static std::wstring lfOnly(std::wstring text);
 
         // Sends a prompt, starting the sidecar and a conversation first when needed. False (with the reason shown)
         // when refused.
@@ -74,6 +88,20 @@ namespace codetools
         void bindUsagePanel();
         void showUsage();
         void refreshUsage();
+        void refreshContext();
+        void bindLogPanel();
+        // The panel's clicks: a tool row's file (local files only, relative to the open folder) and a link (http/s).
+        void openFile(const std::string& path, int line);
+        void openUrl(const std::string& url);
+        // Approvals (plan §5). policy: what decided it, for the log ("rule", "user: allow once", ...).
+        void onApprove(const claudepanel::SidecarEvent& e);
+        void answerApproval(const std::string& requestId, claudepanel::Approvals::Answer answer);
+        void sendApproval(const std::string& requestId, const char* decision, const std::string& policy, const std::string& message = {});
+        void showNextApproval();
+        void denyWaiting(const std::string& why);   // the sidecar still waits on each
+        // Coalesced: one refresh per burst of entries (streaming sends many).
+        void scheduleLogRefresh();
+        void requestContext();   // the Context tab's Refresh
         void tickUsage();   // every kUsageTickSeconds, so the reset countdowns stay current
         // userAsked: the button (ignores the waits). minGapSeconds: since the last read.
         void refreshAccount(bool userAsked, int minGapSeconds);
@@ -93,6 +121,42 @@ namespace codetools
         claudepanel::UsageTracker usage_;
         newui::TextControl* usageText_ = nullptr;
         newui::Label* usageNote_ = nullptr;
+        claudepanel::ContextTracker contextView_;
+        claudepanel::MessageLog log_;
+        claudepanel::Approvals approvals_;
+        bool ideAsking_ = false;
+        std::filesystem::path settingsPath_;
+        bool saveAlwaysAllowed();   // false: the file has errors or cannot be written (said in Output)
+        // A tool call between its start and its result: the row's time and the tool log's record.
+        struct RunningTool
+        {
+            std::string tool;
+            std::string argsJson;
+            std::chrono::steady_clock::time_point started;
+            std::string policy = "allowed without asking (read-only)";
+            bool denied = false;
+        };
+        std::map<std::string, RunningTool> running_;   // by toolUseId
+        std::unique_ptr<claudepanel::ToolLog> toolLog_;
+
+        // A file Claude's tools changed in a turn: its text before the first change and after the last.
+        struct TurnEdit
+        {
+            std::wstring path;
+            std::wstring before;
+            std::wstring after;
+        };
+        std::vector<TurnEdit> turnEdits_;   // the turn running now
+        std::vector<TurnEdit> undoable_;    // the last finished turn's, until the next turn starts
+        void noteEdit(const std::wstring& path, const std::wstring& before, const std::wstring& after);
+        void showTurnChanges();
+        void undoTurn();
+        // The newest running call of `tool` was allowed or denied, and why.
+        void decided(const std::string& tool, const std::string& policy, bool denied);
+        void logTool(const RunningTool& call, const std::string& outcome, double seconds);   // the IDE's question bar is asking about one of the panel's calls
+        std::unique_ptr<ClaudeLogView> logView_;
+        bool logRefreshPosted_ = false;
+        newui::TextControl* contextText_ = nullptr;
         std::filesystem::path accountReplyOverride_;
         std::thread accountThread_;
         std::atomic<bool> accountBusy_{false};

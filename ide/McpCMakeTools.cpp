@@ -225,6 +225,14 @@ namespace codetools
         {
             addPreview(b, outcome.before, outcome.edits);
         }
+        if (outcome.applied && editObserver_)
+        {
+            std::wstring after = outcome.before;
+            if (cmakemodel::applyEdits(after, outcome.edits))
+            {
+                editObserver_(currentPid_, outcome.file.wstring(), outcome.before, after);
+            }
+        }
         if (outcome.applied)
         {
             const bool open = tabIndexOf(outcome.file.u8string()) != static_cast<std::size_t>(-1);

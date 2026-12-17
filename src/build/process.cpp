@@ -453,4 +453,19 @@ bool Process::running() const {
     return running_;
 }
 
+bool Process::contains(unsigned long pid) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!running_ || job_ == nullptr || pid == 0) {
+        return false;
+    }
+    HANDLE other = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (other == nullptr) {
+        return false;
+    }
+    BOOL inJob = FALSE;
+    const BOOL ok = ::IsProcessInJob(other, static_cast<HANDLE>(job_), &inJob);
+    ::CloseHandle(other);
+    return ok && inJob;
+}
+
 } // namespace build
