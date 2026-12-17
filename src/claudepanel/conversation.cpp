@@ -1,0 +1,376 @@
+#include <claudepanel/conversation.h>
+
+#include <lex/cmake_language.h>
+#include <lex/cpp_language.h>
+#include <lex/json5_language.h>
+#include <mcp/json.h>
+#include <newui/markdown.h>
+#include <newui/utils.h>
+
+#include <algorithm>
+#include <cwchar>
+
+namespace claudepanel {
+
+namespace {
+
+const lex::Language* languageFor(const std::string& name) {
+    for (const char* cpp : {"c", "cpp", "c++", "cxx", "cc", "h", "hpp", "hxx"}) {
+        if (name == cpp) {
+            return &lex::cppLanguage();
+        }
+    }
+    if (name == "cmake") {
+        return &lex::cmakeLanguage();
+    }
+    if (name == "json" || name == "json5" || name == "jsonc") {
+        return &lex::json5Language();
+    }
+    return nullptr;
+}
+
+std::string fileName(const std::string& path) {
+    const std::size_t slash = path.find_last_of("/\\");
+    return slash == std::string::npos ? path : path.substr(slash + 1);
+}
+
+std::string str(const json5::value& object, const char* key) {
+    const json5::value v = mcp::jget(object, key);
+    return v.is_string() ? v.get_c_str() : std::string();
+}
+
+std::string cut(std::string text, std::size_t limit) {
+    if (text.size() > limit) {
+        text.resize(limit);
+        text += "...";
+    }
+    return text;
+}
+
+void addRange(std::vector<newui::text::TextStyleRange>& ranges, std::size_t start, std::size_t length, const char* style) {
+    if (length > 0) {
+        ranges.push_back(newui::text::TextStyleRange{start, length, style, {}});
+    }
+}
+
+} // namespace
+
+std::string Conversation::toolSummary(const std::string& name, const std::string& inputJson, std::string& file, int& line) {
+    std::string tool = name;
+    if (tool.rfind("mcp__", 0) == 0) {
+        const std::size_t server = tool.find("__", 5);
+        if (server != std::string::npos) {
+            tool = tool.substr(server + 2);
+        }
+    }
+    mcp::JsonReply input;
+    const bool parsed = !json5::from_string(inputJson, input.doc()) && input.doc().is_object();
+    const json5::value& in = input.doc();
+    file.clear();
+    line = 0;
+    if (parsed) {
+        for (const char* key : {"path", "file_path", "file"}) {
+            if (file.empty()) {
+                file = str(in, key);
+            }
+        }
+        const json5::value at = mcp::jget(in, "line");
+        if (at.is_number()) {
+            line = static_cast<int>(at.get<double>());
+        }
+    }
+    const std::string shown = fileName(file) + (line > 0 ? ":" + std::to_string(line) : std::string());
+    struct Verb {
+        const char* tool;
+        const char* verb;
+    };
+    for (const Verb& v : {Verb{"read_document", "Read"}, Verb{"Read", "Read"}, Verb{"edit_document", "Edited"},
+                          Verb{"save_document", "Saved"}, Verb{"open_document", "Opened"},
+                          Verb{"close_document", "Closed"}}) {
+        if (tool == v.tool && !file.empty()) {
+            return std::string(v.verb) + " " + shown;
+        }
+    }
+    if (parsed && tool == "Grep") {
+        return "Searched for \"" + cut(str(in, "pattern"), kMaxInputSummaryChars) + "\"" +
+               (file.empty() ? std::string() : " in " + shown);
+    }
+    if (parsed && tool == "Glob") {
+        file.clear();
+        return "Listed \"" + cut(str(in, "pattern"), kMaxInputSummaryChars) + "\"";
+    }
+    const std::string args = parsed ? mcp::valueText(in) : inputJson;
+    return tool + (args.empty() || args == "{}" ? std::string() : " " + cut(args, kMaxInputSummaryChars));
+}
+
+void Conversation::renderTool(Block& b) const {
+    std::string file;
+    int line = 0;
+    const std::string summary = toolSummary(b.name, b.input, file, line);
+    std::wstring header(1, b.expanded ? kExpanded : kCollapsed);
+    header += L' ';
+    header += newui::utf8ToWide(summary);
+    if (!b.finished) {
+        header += L' ';
+        header += kRunning;
+    } else {
+        if (b.denied || b.failed) {
+            header += std::wstring(L"  ") + kDot + (b.denied ? L" denied" : L" failed");
+        }
+        if (b.seconds >= 0.0 && !b.denied) {
+            header += std::wstring(L"  ") + kDot + L" " + durationText(b.seconds);
+        }
+    }
+    b.text = header;
+    b.headerLength = header.size();
+    addRange(b.ranges, 0, header.size(), b.failed && !b.denied ? kToolFailedStyle : kToolStyle);
+    if (!file.empty()) {
+        const std::wstring shown = newui::utf8ToWide(fileName(file));
+        const std::size_t at = header.find(shown, 2);
+        if (at != std::wstring::npos) {
+            addRange(b.ranges, at, shown.size(), kFileLinkStyle);
+            b.targets.push_back(Target{at, shown.size(), true, file, line});
+        }
+    }
+    b.text += L'\n';
+    if (!b.expanded) {
+        return;
+    }
+    const std::size_t detailStart = b.text.size();
+    b.text += L"    input: " + newui::utf8ToWide(cut(b.input, kMaxDetailChars)) + L"\n";
+    std::wstring result = b.finished ? newui::utf8ToWide(cut(b.result, kMaxDetailChars)) : L"(still running)";
+    for (std::size_t nl = result.find(L'\n'); nl != std::wstring::npos; nl = result.find(L'\n', nl + 1)) {
+        result.insert(nl + 1, L"            ");
+    }
+    b.text += L"    result: " + result + L"\n";
+    addRange(b.ranges, detailStart, b.text.size() - detailStart, kToolDetailStyle);
+}
+
+bool Conversation::continues(std::size_t index) const {
+    if (index == 0 || blocks_[index].kind != Kind::Assistant || blocks_[index - 1].kind != Kind::Tool) {
+        return false;
+    }
+    for (std::size_t i = index; i-- > 0;) {
+        if (blocks_[i].kind == Kind::User) {
+            return false;
+        }
+        if (blocks_[i].kind == Kind::Assistant) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void Conversation::render(Block& b, bool first, bool continued) const {
+    b.text.clear();
+    b.ranges.clear();
+    b.targets.clear();
+    b.headerLength = 0;
+    if (b.kind == Kind::Tool) {
+        renderTool(b);
+        return;
+    }
+    if (b.kind == Kind::Note) {
+        b.text = L"  [" + b.source + L"]\n";
+        addRange(b.ranges, 0, b.text.size() - 1, kNoteStyle);
+        return;
+    }
+    const bool user = b.kind == Kind::User;
+    if (!continued) {
+        if (!first) {
+            b.text = L"\n";
+        }
+        const std::size_t headerStart = b.text.size();
+        b.text += user ? L"You:" : L"Claude:";
+        addRange(b.ranges, headerStart, b.text.size() - headerStart, user ? kUserHeaderStyle : kClaudeHeaderStyle);
+        b.text += L'\n';
+    }
+    const std::size_t body = b.text.size();
+    if (user) {
+        b.text += b.source;
+    } else {
+        const newui::Markdown::Rendered md = newui::Markdown::render(b.source);
+        b.text += md.text;
+        for (const newui::text::TextStyleRange& r : md.ranges) {
+            b.ranges.push_back(newui::text::TextStyleRange{body + r.start, r.length, r.style, r.annotation});
+        }
+        for (const newui::Markdown::Link& link : md.links) {
+            b.targets.push_back(Target{body + link.start, link.length, false, link.target, 0});
+        }
+        for (const newui::Markdown::CodeBlock& code : md.codeBlocks) {
+            const lex::Language* language = codeStyle_ != nullptr ? languageFor(code.language) : nullptr;
+            if (language == nullptr) {
+                continue;
+            }
+            lex::LexState state{};
+            for (std::size_t lineStart = code.start; lineStart <= code.start + code.length;) {
+                std::size_t lineEnd = md.text.find(L'\n', lineStart);
+                if (lineEnd == std::wstring::npos || lineEnd > code.start + code.length) {
+                    lineEnd = code.start + code.length;
+                }
+                lex::LexState exit{};
+                for (const lex::HighlightSpan& span :
+                     lex::highlightLine(*language, std::wstring_view(md.text).substr(lineStart, lineEnd - lineStart), state, &exit)) {
+                    if (const char* style = codeStyle_(span.style)) {
+                        addRange(b.ranges, body + lineStart + span.column, span.length, style);
+                    }
+                }
+                state = exit;
+                lineStart = lineEnd + 1;
+            }
+        }
+    }
+    if (b.text.back() != L'\n') {
+        b.text += L'\n';
+    }
+}
+
+std::size_t Conversation::changed(std::size_t index) {
+    const std::size_t from = index < starts_.size() ? starts_[index] : text_.size();
+    text_.resize(from);
+    starts_.resize(index);
+    for (std::size_t i = index; i < blocks_.size(); ++i) {
+        render(blocks_[i], i == 0, continues(i));
+        starts_.push_back(text_.size());
+        text_ += blocks_[i].text;
+    }
+    ranges_.clear();
+    for (std::size_t i = 0; i < blocks_.size(); ++i) {
+        for (const newui::text::TextStyleRange& r : blocks_[i].ranges) {
+            ranges_.push_back(newui::text::TextStyleRange{starts_[i] + r.start, r.length, r.style, r.annotation});
+        }
+    }
+    return from;
+}
+
+std::size_t Conversation::append(Block block) {
+    blocks_.push_back(std::move(block));
+    return changed(blocks_.size() - 1);
+}
+
+std::size_t Conversation::addUser(const std::string& text) {
+    replyOpen_ = false;
+    Block b;
+    b.kind = Kind::User;
+    b.source = newui::utf8ToWide(text);
+    return append(std::move(b));
+}
+
+std::size_t Conversation::appendAssistant(const std::string& delta) {
+    if (delta.empty()) {
+        return text_.size();
+    }
+    if (replyOpen_ && !blocks_.empty() && blocks_.back().kind == Kind::Assistant) {
+        blocks_.back().source += newui::utf8ToWide(delta);
+        return changed(blocks_.size() - 1);
+    }
+    replyOpen_ = true;
+    Block b;
+    b.kind = Kind::Assistant;
+    b.source = newui::utf8ToWide(delta);
+    return append(std::move(b));
+}
+
+std::size_t Conversation::endReply() {
+    replyOpen_ = false;
+    return text_.size();
+}
+
+std::size_t Conversation::addNote(const std::string& line) {
+    replyOpen_ = false;
+    Block b;
+    b.kind = Kind::Note;
+    b.source = newui::utf8ToWide(line);
+    return append(std::move(b));
+}
+
+std::size_t Conversation::toolStarted(const std::string& id, const std::string& name, const std::string& inputJson) {
+    replyOpen_ = false;
+    Block b;
+    b.kind = Kind::Tool;
+    b.id = id;
+    b.name = name;
+    b.input = inputJson;
+    return append(std::move(b));
+}
+
+std::wstring Conversation::durationText(double seconds) {
+    wchar_t text[32] = {};
+    if (seconds < 10.0) {
+        std::swprintf(text, 32, L"%.1f s", seconds);
+    } else if (seconds < 60.0) {
+        std::swprintf(text, 32, L"%d s", static_cast<int>(seconds + 0.5));
+    } else {
+        const int whole = static_cast<int>(seconds + 0.5);
+        std::swprintf(text, 32, L"%d min %d s", whole / 60, whole % 60);
+    }
+    return text;
+}
+
+std::size_t Conversation::toolDenied(const std::string& name) {
+    for (std::size_t i = blocks_.size(); i-- > 0;) {
+        Block& b = blocks_[i];
+        if (b.kind == Kind::Tool && b.name == name && !b.finished) {
+            b.denied = true;
+            return text_.size();   // shown when it finishes
+        }
+    }
+    return text_.size();
+}
+
+std::size_t Conversation::toolFinished(const std::string& id, const std::string& result, bool failed, double seconds) {
+    for (std::size_t i = blocks_.size(); i-- > 0;) {
+        Block& b = blocks_[i];
+        if (b.kind == Kind::Tool && b.id == id && !b.finished) {
+            b.finished = true;
+            b.failed = failed;
+            b.seconds = seconds;
+            b.result = result;
+            return changed(i);
+        }
+    }
+    return text_.size();
+}
+
+void Conversation::clear() {
+    blocks_.clear();
+    starts_.clear();
+    text_.clear();
+    ranges_.clear();
+    replyOpen_ = false;
+}
+
+std::size_t Conversation::blockAt(std::size_t offset) const {
+    const auto after = std::upper_bound(starts_.begin(), starts_.end(), offset);
+    return after == starts_.begin() ? blocks_.size() : static_cast<std::size_t>(after - starts_.begin()) - 1;
+}
+
+Conversation::Click Conversation::click(std::size_t offset) {
+    Click out;
+    const std::size_t index = blockAt(offset);
+    if (index >= blocks_.size()) {
+        return out;
+    }
+    Block& b = blocks_[index];
+    const std::size_t rel = offset - starts_[index];
+    for (const Target& t : b.targets) {
+        if (rel >= t.start && rel <= t.start + t.length) {
+            out.kind = t.file ? Click::Kind::OpenFile : Click::Kind::OpenUrl;
+            out.target = t.target;
+            out.line = t.line;
+            return out;
+        }
+    }
+    if (b.kind == Kind::Tool && rel <= b.headerLength) {
+        b.expanded = !b.expanded;
+        out.kind = Click::Kind::Toggled;
+        out.changedFrom = changed(index);
+    }
+    return out;
+}
+
+std::size_t Conversation::toolRowCount() const {
+    return static_cast<std::size_t>(std::count_if(blocks_.begin(), blocks_.end(), [](const Block& b) { return b.kind == Kind::Tool; }));
+}
+
+} // namespace claudepanel

@@ -1,0 +1,162 @@
+// The Claude message log (docs/ide-claude-panel-plan.md §3): ClaudeLogView over claudepanel::MessageLog.
+// The claudeLogShow* toggles are in MessageLog::Source order.
+{
+  meta: { author: "", date: "2026-12-16", copyright: "", version: "0.1.0" },
+  type: "SubView",
+  visible: true,
+  name: "claudeLog",
+  layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
+  childViews: [
+    {
+      type: "SubView",
+      visible: true,
+      name: "claudeLogToolbar",
+      layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 4, padding: 4 },
+      style: { type: "ViewStyle", backgroundRole: "TitleBackground" },
+      desiredSize: { type: "Size", width: 0, height: 32 },
+      desiredSizeOverride: true,
+      childViews: [
+        {
+          type: "Button",
+          name: "claudeLogShowToSidecar",
+          text: "IDE -> sidecar",
+          toggleButton: true,
+          checked: true,
+          desiredSize: { type: "Size", width: 104, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "claudeLogShowFromSidecar",
+          text: "sidecar -> IDE",
+          toggleButton: true,
+          checked: true,
+          desiredSize: { type: "Size", width: 104, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "claudeLogShowStream",
+          text: "Streaming",
+          toggleButton: true,
+          checked: false,
+          desiredSize: { type: "Size", width: 80, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "claudeLogShowSdk",
+          text: "SDK",
+          toggleButton: true,
+          checked: true,
+          desiredSize: { type: "Size", width: 48, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "claudeLogShowStderr",
+          text: "stderr",
+          toggleButton: true,
+          checked: true,
+          desiredSize: { type: "Size", width: 56, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "claudeLogShowMcp",
+          text: "IDE tools",
+          toggleButton: true,
+          checked: true,
+          desiredSize: { type: "Size", width: 76, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "claudeLogShowHost",
+          text: "IDE",
+          toggleButton: true,
+          checked: true,
+          desiredSize: { type: "Size", width: 44, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "TextField",
+          visible: true,
+          name: "claudeLogFilter",
+          layoutParams: { type: "FlexLayoutParams", weight: 1 },
+          desiredSize: { type: "Size", width: 0, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          // The tool log on disk (a file a day): its folder in Explorer.
+          type: "Button",
+          name: "claudeLogFolderButton",
+          text: "Tool log folder",
+          desiredSize: { type: "Size", width: 104, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "claudeLogClearButton",
+          text: "Clear",
+          desiredSize: { type: "Size", width: 60, height: 24 },
+          desiredSizeOverride: true
+        }
+      ]
+    },
+    {
+      type: "SubView",
+      visible: true,
+      name: "claudeLogInfo",
+      layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6, padding: 2 },
+      desiredSize: { type: "Size", width: 0, height: 22 },
+      desiredSizeOverride: true,
+      childViews: [
+        {
+          type: "Label",
+          name: "claudeLogNote",
+          text: "Not shown: the engine's own HTTP traffic with Anthropic (the SDK does not expose it). Kept for this session only.",
+          style: { type: "LabelStyle", text: "Not shown: the engine's own HTTP traffic with Anthropic (the SDK does not expose it). Kept for this session only.", textRole: "MutedText" },
+          layoutParams: { type: "FlexLayoutParams", weight: 1 },
+          desiredSize: { type: "Size", width: 0, height: 18 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Label",
+          name: "claudeLogCount",
+          text: "Nothing logged yet",
+          style: { type: "LabelStyle", text: "Nothing logged yet", textRole: "MutedText" },
+          desiredSize: { type: "Size", width: 240, height: 18 },
+          desiredSizeOverride: true
+        }
+      ]
+    },
+    {
+      type: "SubView",
+      visible: true,
+      name: "claudeLogBody",
+      layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Stretch", spacing: 4 },
+      layoutParams: { type: "FlexLayoutParams", weight: 1 },
+      childViews: [
+        {
+          type: "ScrollView",
+          visible: true,
+          name: "claudeLogTableScroll",
+          layoutParams: { type: "FlexLayoutParams", weight: 3 },
+          childViews: [
+            { type: "TableView", visible: true, name: "claudeLogTable" }
+          ]
+        },
+        {
+          type: "ScrollView",
+          visible: true,
+          name: "claudeLogDetailScroll",
+          layoutParams: { type: "FlexLayoutParams", weight: 2 },
+          childViews: [
+            { type: "TextControl", visible: true, name: "claudeLogDetail" }
+          ]
+        }
+      ]
+    }
+  ]
+}
