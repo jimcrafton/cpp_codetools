@@ -1,0 +1,47 @@
+// The Output panel: the IDE's own log, and what the program started with Ctrl+F5 prints.
+{
+  meta: { author: "", date: "2026-12-17", copyright: "", version: "0.1.0" },
+  type: "SubView",
+  visible: true,
+  name: "outputPanel",
+  layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
+  childViews: [
+    {
+      type: "SubView",
+      visible: true,
+      name: "outputHeader",
+      layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6, padding: 2 },
+      desiredSize: { type: "Size", width: 0, height: 30 },
+      desiredSizeOverride: true,
+      childViews: [
+        {
+          type: "SegmentedControl",
+          visible: true,
+          name: "outputTabs",
+          desiredSize: { type: "Size", width: 160, height: 24 },
+          desiredSizeOverride: true,
+          segments: ["IDE", "Program"],
+          selectedIndex: 0
+        }
+      ]
+    },
+    {
+      type: "ScrollView",
+      visible: true,
+      name: "outputScroll",
+      layoutParams: { type: "FlexLayoutParams", weight: 1 },
+      childViews: [
+        { type: "TextControl", visible: true, name: "outputText" }
+      ]
+    },
+    {
+      type: "ScrollView",
+      visible: false,
+      name: "programScroll",
+      layoutParams: { type: "FlexLayoutParams", weight: 1 },
+      childViews: [
+        { type: "TextControl", visible: true, name: "programText" }
+      ]
+    }
+  ]
+}
