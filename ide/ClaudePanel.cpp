@@ -66,6 +66,18 @@ namespace codetools
         tokenRow_ = body.findView<newui::SubView>("claudeTokenRow");
         turnRow_ = body.findView<newui::SubView>("claudeTurnRow");
         turnText_ = body.findView<newui::Label>("claudeTurnText");
+        continueRow_ = body.findView<newui::SubView>("claudeContinueRow");
+        continueText_ = body.findView<newui::Label>("claudeContinueText");
+        if (auto* resume = body.findView<newui::Button>("claudeContinueButton"))
+        {
+            resume->onClick.add([this](newui::Control&) {
+                if (onContinue)
+                {
+                    onContinue();
+                }
+                return newui::SyncReturn::Handled;
+            });
+        }
         if (auto* undo = body.findView<newui::Button>("claudeUndoTurnButton"))
         {
             undo->onClick.add([this](newui::Control&) {
@@ -247,6 +259,17 @@ namespace codetools
         newui::TextStyle* detail = add(claudepanel::Conversation::kToolDetailStyle);
         detail->setFontName(kCodeFont);
         detail->setColor(muted);
+        newui::TextStyle* same = add(claudepanel::Conversation::kDiffSameStyle);
+        same->setFontName(kCodeFont);
+        newui::TextStyle* added = add(claudepanel::Conversation::kDiffAddedStyle);
+        added->setFontName(kCodeFont);
+        added->setLineBackgroundColor(newui::UIColorManager::colorFor(Role::DiffAddedBackground));
+        newui::TextStyle* removed = add(claudepanel::Conversation::kDiffRemovedStyle);
+        removed->setFontName(kCodeFont);
+        removed->setLineBackgroundColor(newui::UIColorManager::colorFor(Role::DiffRemovedBackground));
+        newui::TextStyle* gap = add(claudepanel::Conversation::kDiffGapStyle);
+        gap->setItalic(true);
+        gap->setColor(muted);
         newui::TextStyle* file = add(claudepanel::Conversation::kFileLinkStyle);
         file->setColor(link);
         file->setUnderline(true);
@@ -324,6 +347,11 @@ namespace codetools
     void ClaudePanel::appendNote(const std::string& line)
     {
         sync(model_.addNote(line), true);
+    }
+
+    void ClaudePanel::addFileChange(const std::string& path, const std::wstring& before, const std::wstring& after)
+    {
+        sync(model_.addFileChange(path, before, after), true);
     }
 
     void ClaudePanel::toolStarted(const std::string& id, const std::string& name, const std::string& inputJson)
@@ -466,6 +494,20 @@ namespace codetools
             turnText_->setText(text);
         }
         turnRow_->setVisible(!text.empty());
+        body_->updateLayout();
+    }
+
+    void ClaudePanel::setContinueOffer(const std::string& text)
+    {
+        if (continueRow_ == nullptr)
+        {
+            return;
+        }
+        if (continueText_ != nullptr)
+        {
+            continueText_->setText(text);
+        }
+        continueRow_->setVisible(!text.empty());
         body_->updateLayout();
     }
 

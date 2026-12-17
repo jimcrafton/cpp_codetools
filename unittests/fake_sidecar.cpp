@@ -27,6 +27,7 @@
 //                   bar asks; the call waits for its answer)
 //   edits           prompt -> edit_document over the IDE's pipe on <cwd>\inside.cpp ("two" -> "TWO") and
 //                   <cwd>\other.cpp ("b" -> "B"), each with its tool event, then normal
+//   maxTurns        prompt -> a delta "maxTurns=<what start gave> ", then the end of the turn at the step limit
 //   readShare       prompt -> checkPath for a \\127.0.0.1 share file, <cwd>\inside.cpp and C:\Windows\win.ini (as Read
 //                   would); the host's pathCheck is echoed as {"type":"pathCheckSeen","answer":...}, then, as the real
 //                   sidecar does for a path that is not local, pathDenied and the end of the turn
@@ -210,6 +211,7 @@ int main(int argc, char** argv) {
 
     std::string line;
     std::string cwd;   // JSON-escaped, from start
+    std::string maxTurns;   // as start gave it
     std::string pipe;  // the IDE's MCP pipe, from start
     int approvalTurn = 0;
     int approvalStep = 0;
@@ -223,6 +225,8 @@ int main(int argc, char** argv) {
         }
         if (type == "start") {
             cwd = rawString(line, "cwd");
+            const std::size_t limit = line.find("\"maxTurns\":");
+            maxTurns = limit == std::string::npos ? "none" : line.substr(limit + 11, line.find_first_of(",}", limit) - limit - 11);
             pipe = unescaped(rawString(line, "pipe"));
             send(R"({"type":"started","conversationId":"c1"})");
         } else if (type == "pathCheck" && scenario == "readShare") {
@@ -283,6 +287,9 @@ int main(int argc, char** argv) {
                 send(R"({"type":"delta","conversationId":"c1","text":"All done."})");
                 send(R"({"type":"message","conversationId":"c1","content":[{"type":"text","text":"All done."}]})");
                 turnEnd("completed");
+            } else if (scenario == "maxTurns") {
+                send(R"({"type":"delta","conversationId":"c1","text":"maxTurns=)" + maxTurns + R"( "})");
+                turnEnd("maxTurns");
             } else if (scenario == "slowTurn") {
                 send(R"({"type":"delta","conversationId":"c1","text":"thinking..."})");
             } else {

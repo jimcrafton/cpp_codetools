@@ -126,6 +126,10 @@ namespace codetools
         claudepanel::Approvals approvals_;
         bool ideAsking_ = false;
         std::filesystem::path settingsPath_;
+        static constexpr int kMinTurns = 1;
+        static constexpr int kMaxTurns = 500;
+        static constexpr const char* kContinuePrompt = "Continue where you stopped.";
+        static int maxTurns();   // claude.maxTurns, clamped
         bool saveAlwaysAllowed();   // false: the file has errors or cannot be written (said in Output)
         // A tool call between its start and its result: the row's time and the tool log's record.
         struct RunningTool

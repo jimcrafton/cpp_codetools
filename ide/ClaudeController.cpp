@@ -148,6 +148,7 @@ namespace codetools
             panel_->onOpenFile = [this](const std::string& path, int line) { openFile(path, line); };
             panel_->onOpenUrl = [this](const std::string& url) { openUrl(url); };
             panel_->onUndoTurn = [this]() { undoTurn(); };
+            panel_->onContinue = [this]() { ask(kContinuePrompt); };
             panel_->onApprovalAnswer = [this](const std::string& id, claudepanel::Approvals::Answer answer) { answerApproval(id, answer); };
             approvals_.setAlwaysAllowed(newui::wideToUtf8(CodeToolsVsix::Settings::instance().getString(CodeToolsVsix::Settings::kClaudeAlwaysAllow)));
             connect(CodeToolsVsix::Settings::instance().onChanged, [this](CodeToolsVsix::Settings& settings, const std::string& key) {
@@ -268,7 +269,13 @@ namespace codetools
                         .str("conversationId", conversationId_)
                         .str("bridge", bridge.u8string())
                         .str("pipe", newui::wideToUtf8(mcp_.pipeName()))
-                        .str("cwd", explorer_.folder()));
+                        .str("cwd", explorer_.folder())
+                        .num("maxTurns", maxTurns()));
+    }
+
+    int ClaudeController::maxTurns()
+    {
+        return CodeToolsVsix::Settings::instance().getInt(CodeToolsVsix::Settings::kClaudeMaxTurns, kMinTurns, kMaxTurns);
     }
 
     bool ClaudeController::ask(const std::string& prompt)
@@ -305,6 +312,10 @@ namespace codetools
         tool_.clear();
         turnEdits_.clear();
         undoable_.clear();   // only the last turn is undone
+        if (panel_)
+        {
+            panel_->setContinueOffer("");
+        }
         showTurnChanges();
         if (panel_)
         {
@@ -354,6 +365,10 @@ namespace codetools
         }
         undoable_.clear();
         showTurnChanges();
+        if (panel_)
+        {
+            panel_->setContinueOffer("");
+        }
         if (host_->ready())
         {
             startConversation();
@@ -402,6 +417,13 @@ namespace codetools
         running_.clear();
         if (!turnEdits_.empty())
         {
+            if (panel_)
+            {
+                for (const TurnEdit& edit : turnEdits_)
+                {
+                    panel_->addFileChange(newui::wideToUtf8(edit.path), edit.before, edit.after);
+                }
+            }
             undoable_ = std::move(turnEdits_);
             turnEdits_.clear();
         }
@@ -803,12 +825,8 @@ namespace codetools
             panel_->setTurnChanges("");
             return;
         }
-        std::string names;
-        for (const TurnEdit& edit : undoable_)
-        {
-            names += (names.empty() ? "" : ", ") + std::filesystem::path(edit.path).filename().u8string();
-        }
-        panel_->setTurnChanges("Changed " + std::to_string(undoable_.size()) + (undoable_.size() == 1 ? " file: " : " files: ") + names);
+        // The files are listed in the conversation, with their diffs.
+        panel_->setTurnChanges("Changed " + std::to_string(undoable_.size()) + (undoable_.size() == 1 ? " file" : " files"));
     }
 
     void ClaudeController::undoTurn()
@@ -1223,6 +1241,14 @@ namespace codetools
                 panel_->appendNote("stopped");
             }
             endTurn();
+            if (reason == "maxTurns" && panel_)
+            {
+                const std::string text = "Claude stopped after " + std::to_string(maxTurns()) +
+                                         " steps, the limit for one prompt (claude.maxTurns in your settings).";
+                say("Claude: " + text);
+                panel_->appendNote(text);
+                panel_->setContinueOffer("Stopped at the step limit (" + std::to_string(maxTurns()) + ").");
+            }
         }
         else if (type == "error" || type == "refused")
         {

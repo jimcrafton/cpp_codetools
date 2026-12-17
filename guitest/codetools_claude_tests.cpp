@@ -365,8 +365,18 @@ TEST(CodetoolsClaudeGui, ATurnThatChangedFilesSaysWhichAndCanBeUndone) {
     EXPECT_FALSE(shown(app, "claudeTurnRow"));
     send(app, L"change them");
     ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return shown(app, "claudeTurnRow"); })) << conversation(app) << output(app);
-    EXPECT_EQ(labelText(app, "claudeTurnText"), "Changed 2 files: inside.cpp, other.cpp");
+    EXPECT_EQ(labelText(app, "claudeTurnText"), "Changed 2 files");
     EXPECT_EQ(text(inside), "one\nTWO\nthree\n");
+
+    // The conversation lists each file (UTF-8 middle dot C2 B7); a click on its row shows the diff.
+    ASSERT_TRUE(conversationShows(app, "Changed inside.cpp  \xC2\xB7 +1 -1\n")) << conversation(app);
+    ASSERT_TRUE(conversationShows(app, "Changed other.cpp  \xC2\xB7 +1 -1\n")) << conversation(app);
+    {
+        const std::string shown = conversation(app);
+        clickConversationAt(app, shown, shown.find("Changed inside.cpp") + 2);   // on "Changed", not the file link
+        ASSERT_TRUE(conversationShows(app, "Changed inside.cpp  \xC2\xB7 +1 -1\n    one\n  - two\n  + TWO\n    three\n"))
+            << conversation(app);
+    }
 
     // Undo puts both back in their editors, unsaved (other.cpp keeps its CRLF).
     app.click("claudeUndoTurnButton");
@@ -385,7 +395,7 @@ TEST(CodetoolsClaudeGui, ATurnThatChangedFilesSaysWhichAndCanBeUndone) {
     ASSERT_TRUE(shown(app, "claudeTurnRow")) << conversation(app);
     mcp::JsonReply mine = client.call("edit_document", R"({"path":)" + json(inside) + R"(,"oldText":"one","newText":"ONE"})");
     ASSERT_TRUE(mine["ok"].get_bool(false)) << mcp::toJsonText(mine);
-    EXPECT_EQ(labelText(app, "claudeTurnText"), "Changed 2 files: inside.cpp, other.cpp") << "another client's edit is not Claude's";
+    EXPECT_EQ(labelText(app, "claudeTurnText"), "Changed 2 files") << "another client's edit is not Claude's";
     app.click("claudeUndoTurnButton");
     ASSERT_TRUE(conversationShows(app, "[Undid the last turn: restored other.cpp (not saved); left inside.cpp (changed since)]"))
         << conversation(app);
@@ -395,7 +405,36 @@ TEST(CodetoolsClaudeGui, ATurnThatChangedFilesSaysWhichAndCanBeUndone) {
     // The next turn: inside.cpp has no "two" left, so only other.cpp changes.
     send(app, L"third");
     ASSERT_TRUE(idle());
-    EXPECT_EQ(labelText(app, "claudeTurnText"), "Changed 1 file: other.cpp") << conversation(app);
+    EXPECT_EQ(labelText(app, "claudeTurnText"), "Changed 1 file") << conversation(app);
+    const std::string all = conversation(app);
+    EXPECT_EQ(all.find("Changed ", all.rfind("You:")), all.find("Changed other.cpp", all.rfind("You:"))) << all;
+}
+
+TEST(CodetoolsClaudeGui, ATurnAtTheStepLimitSaysSoAndContinues) {
+    ClaudeFolder folder;
+    std::ofstream(folder.settings(), std::ios::binary) << "{ claude: { maxTurns: 7 } }\n";
+    guitest::App app = launchWithFake(folder, "maxTurns");
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    EXPECT_FALSE(shown(app, "claudeContinueRow"));
+    send(app, L"go");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return shown(app, "claudeContinueRow"); })) << conversation(app);
+    EXPECT_TRUE(conversationShows(app, "maxTurns=7 ")) << "the sidecar gets the setting: " << conversation(app);
+    EXPECT_EQ(labelText(app, "claudeContinueText"), "Stopped at the step limit (7).");
+    EXPECT_TRUE(conversationShows(app, "[Claude stopped after 7 steps, the limit for one prompt (claude.maxTurns in your settings).]"))
+        << conversation(app);
+
+    app.click("claudeContinueButton");
+    ASSERT_TRUE(conversationShows(app, "You:\nContinue where you stopped.\n")) << conversation(app);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() {
+        const std::string text = conversation(app);
+        return text.find("maxTurns=7") != text.rfind("maxTurns=7");
+    })) << conversation(app);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return claudeStatus(app).find("working") == std::string::npos; }));
+    EXPECT_TRUE(shown(app, "claudeContinueRow")) << "stopped at the limit again";
+
+    app.click("claudeNewButton");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return !shown(app, "claudeContinueRow"); }));
 }
 
 TEST(CodetoolsClaudeGui, StopDeniesTheQuestionAndTakesTheCardAway) {

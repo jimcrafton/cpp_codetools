@@ -127,6 +127,34 @@
       desiredSizeOverride: true
     },
     {
+      // A turn stopped at the step limit (claude.maxTurns): why, and a way on.
+      type: "SubView",
+      visible: false,
+      name: "claudeContinueRow",
+      layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6, padding: 4 },
+      style: { type: "ViewStyle", backgroundRole: "WarningBackground" },
+      desiredSize: { type: "Size", width: 0, height: 32 },
+      desiredSizeOverride: true,
+      childViews: [
+        {
+          type: "Label",
+          name: "claudeContinueText",
+          text: "",
+          style: { type: "LabelStyle", text: "", textAlignment: "Left", textRole: "WarningText" },
+          layoutParams: { type: "FlexLayoutParams", weight: 1 },
+          desiredSize: { type: "Size", width: 0, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "claudeContinueButton",
+          text: "Continue",
+          desiredSize: { type: "Size", width: 72, height: 24 },
+          desiredSizeOverride: true
+        }
+      ]
+    },
+    {
       // After a turn that changed files: which, and a way back.
       type: "SubView",
       visible: false,

@@ -505,6 +505,8 @@ add_library(claudepanel STATIC
     include/claudepanel/message_log.h
     src/claudepanel/tool_log.cpp
     include/claudepanel/tool_log.h
+    src/claudepanel/text_diff.cpp
+    include/claudepanel/text_diff.h
     include/claudepanel/context.h
     include/claudepanel/usage.h
     src/claudepanel/account_usage.cpp

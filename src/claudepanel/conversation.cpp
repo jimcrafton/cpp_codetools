@@ -146,6 +146,53 @@ void Conversation::renderTool(Block& b) const {
     addRange(b.ranges, detailStart, b.text.size() - detailStart, kToolDetailStyle);
 }
 
+void Conversation::renderChange(Block& b) const {
+    using Kind = TextDiff::Line::Kind;
+    const std::wstring name = newui::utf8ToWide(fileName(b.name));
+    std::wstring header(1, b.expanded ? kExpanded : kCollapsed);
+    header += L" Changed ";
+    const std::size_t nameAt = header.size();
+    header += name + L"  " + kDot + L" +" + std::to_wstring(TextDiff::count(b.diff, Kind::Added)) + L" -" +
+              std::to_wstring(TextDiff::count(b.diff, Kind::Removed));
+    b.text = header + L"\n";
+    b.headerLength = header.size();
+    addRange(b.ranges, 0, header.size(), kToolStyle);
+    addRange(b.ranges, nameAt, name.size(), kFileLinkStyle);
+    b.targets.push_back(Target{nameAt, name.size(), true, b.name, static_cast<int>(TextDiff::firstChange(b.diff))});
+    if (!b.expanded) {
+        return;
+    }
+    std::size_t shown = 0;
+    for (const TextDiff::Line& line : b.diff) {
+        if (shown == kMaxDiffLines) {
+            const std::size_t start = b.text.size();
+            b.text += L"    ... " + std::to_wstring(b.diff.size() - shown) + L" more lines\n";
+            addRange(b.ranges, start, b.text.size() - start, kDiffGapStyle);
+            break;
+        }
+        ++shown;
+        const std::size_t start = b.text.size();
+        switch (line.kind) {
+        case Kind::Gap:
+            b.text += L"    ... " + std::to_wstring(line.skipped) + L" unchanged, then line " + std::to_wstring(line.newLine) + L"\n";
+            addRange(b.ranges, start, b.text.size() - start, kDiffGapStyle);
+            continue;
+        case Kind::Added:
+            b.text += L"  + ";
+            break;
+        case Kind::Removed:
+            b.text += L"  - ";
+            break;
+        case Kind::Same:
+            b.text += L"    ";
+            break;
+        }
+        b.text += line.text + L"\n";
+        addRange(b.ranges, start, b.text.size() - start,
+                 line.kind == Kind::Added ? kDiffAddedStyle : line.kind == Kind::Removed ? kDiffRemovedStyle : kDiffSameStyle);
+    }
+}
+
 bool Conversation::continues(std::size_t index) const {
     if (index == 0 || blocks_[index].kind != Kind::Assistant || blocks_[index - 1].kind != Kind::Tool) {
         return false;
@@ -168,6 +215,10 @@ void Conversation::render(Block& b, bool first, bool continued) const {
     b.headerLength = 0;
     if (b.kind == Kind::Tool) {
         renderTool(b);
+        return;
+    }
+    if (b.kind == Kind::Change) {
+        renderChange(b);
         return;
     }
     if (b.kind == Kind::Note) {
@@ -294,6 +345,15 @@ std::size_t Conversation::toolStarted(const std::string& id, const std::string& 
     return append(std::move(b));
 }
 
+std::size_t Conversation::addFileChange(const std::string& path, const std::wstring& before, const std::wstring& after) {
+    replyOpen_ = false;
+    Block b;
+    b.kind = Kind::Change;
+    b.name = path;
+    b.diff = TextDiff::hunks(before, after);
+    return append(std::move(b));
+}
+
 std::wstring Conversation::durationText(double seconds) {
     wchar_t text[32] = {};
     if (seconds < 10.0) {
@@ -361,7 +421,7 @@ Conversation::Click Conversation::click(std::size_t offset) {
             return out;
         }
     }
-    if (b.kind == Kind::Tool && rel <= b.headerLength) {
+    if ((b.kind == Kind::Tool || b.kind == Kind::Change) && rel <= b.headerLength) {
         b.expanded = !b.expanded;
         out.kind = Click::Kind::Toggled;
         out.changedFrom = changed(index);

@@ -186,3 +186,46 @@ TEST_F(ClaudeConversation, NotesAndClear) {
     EXPECT_EQ(cv.addUser("again"), 0u);
     EXPECT_EQ(cv.text(), L"You:\nagain\n");
 }
+
+TEST_F(ClaudeConversation, AChangedFileRowExpandsToItsDiffAndOpensAtTheFirstChange) {
+    cv.addFileChange("C:/p/src/a.cpp", L"one\ntwo\nthree\n", L"one\nTWO\nthree\nfour\n");
+    const std::wstring header = row(L"Changed a.cpp  ") + Cv::kDot + L" +2 -1";
+    EXPECT_EQ(cv.text(), header + L"\n");
+
+    const Cv::Click open = cv.click(header.find(L"a.cpp") + 1);
+    EXPECT_EQ(open.kind, Cv::Click::Kind::OpenFile);
+    EXPECT_EQ(open.target, "C:/p/src/a.cpp");
+    EXPECT_EQ(open.line, 2);
+
+    EXPECT_EQ(cv.click(0).kind, Cv::Click::Kind::Toggled);
+    const std::wstring expanded = std::wstring(1, Cv::kExpanded) + L" Changed a.cpp  " + Cv::kDot + L" +2 -1\n"
+                                  L"    one\n  - two\n  + TWO\n    three\n  + four\n";
+    EXPECT_EQ(cv.text(), expanded);
+    EXPECT_EQ(styled(cv, Cv::kDiffRemovedStyle), (std::vector<std::wstring>{L"  - two\n"}));
+    EXPECT_EQ(styled(cv, Cv::kDiffAddedStyle), (std::vector<std::wstring>{L"  + TWO\n", L"  + four\n"}));
+    EXPECT_EQ(styled(cv, Cv::kDiffSameStyle).size(), 2u);
+}
+
+TEST_F(ClaudeConversation, ALongDiffFoldsUnchangedLinesAndStopsAtTheLimit) {
+    std::wstring before;
+    for (int i = 1; i <= 30; ++i) {
+        before += L"line" + std::to_wstring(i) + L"\n";
+    }
+    std::wstring after = before;
+    after.replace(after.find(L"line15\n"), 6, L"LINE15");
+    cv.addFileChange("b.h", before, after);
+    cv.click(0);
+    EXPECT_EQ(styled(cv, Cv::kDiffGapStyle),
+              (std::vector<std::wstring>{L"    ... 11 unchanged, then line 12\n", L"    ... 12 unchanged, then line 31\n"}));
+
+    std::wstring big;
+    std::wstring changed;
+    for (std::size_t i = 0; i < Cv::kMaxDiffLines; ++i) {
+        big += L"a" + std::to_wstring(i) + L"\n";
+        changed += L"b" + std::to_wstring(i) + L"\n";
+    }
+    cv.clear();
+    cv.addFileChange("c.h", big, changed);
+    cv.click(0);
+    EXPECT_EQ(styled(cv, Cv::kDiffGapStyle), (std::vector<std::wstring>{L"    ... " + std::to_wstring(Cv::kMaxDiffLines) + L" more lines\n"}));
+}

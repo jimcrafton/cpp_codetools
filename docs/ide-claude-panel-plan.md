@@ -202,7 +202,9 @@ pid (no turn id needed: the pid says it is the panel's) as the turn's files, tex
 last. At the end of the turn a row above the input says "Changed N files: a.cpp, b.h" with **Undo this turn**, which
 puts each file's text back in its editor as one undoable edit, unsaved (line ends kept). A file whose text is no longer
 what Claude left is skipped and named ("changed since"). Only the last turn is undoable: the next prompt or a new
-conversation drops it. Not built yet: the per-file diff view.
+conversation drops it. Each changed file is also a row in the conversation, "Changed a.cpp · +3 -1", that expands to
+its diff (claudepanel::TextDiff, Myers, 3 context lines, unchanged runs folded, 400 lines shown per file; newui
+DiffAdded/DiffRemovedBackground roles); its name opens the file at the first change.
 
 **Always allow (2026-12-16, borrowed from ollama-cli).** An ask-once group (build, debug) card has a fourth button,
 *Always allow*, that writes `claude: { alwaysAllow: "build, debug" }` into the user's settings file (lex's
@@ -216,8 +218,10 @@ effect at once (the settings watcher).
 hash), outcome, seconds, and the policy that allowed or denied it. Kept 30 days; Claude Log has a "Tool log folder"
 button. Under the input, a meter shows the context in use after each turn ("41k / 200k tokens (21%)").
 
-**Loop limit.** `max_turns` per prompt (default 40) and a soft limit on tool calls; when hit, the panel says so and
-offers Continue.
+**Loop limit (built 2026-12-16).** `max_turns` per prompt from the user's settings, `claude.maxTurns` (default 40,
+1-500), sent in `start`. A turn that ends with stopReason `maxTurns` gets a note in the conversation and a row above
+the input, "Stopped at the step limit (40)." with **Continue**, which sends "Continue where you stopped." as the next
+prompt. The engine's step limit covers tool calls too (each tool round is a step), so no separate tool-call limit.
 
 ## 5a. Billing and limits (user, 2026-12-15: a hard requirement)
 
@@ -354,7 +358,7 @@ The panel's agent shares the MCP tools with outside clients, so savings help bot
 | C-0 Spike | A Python script using the Agent SDK with `codetools_mcp.exe` as its MCP server, run from a console against a running IDE: open a file, edit it, build. Confirms option names and auth (§2 verify list). | The edit appears in the IDE's editor and Ctrl+Z undoes it. |
 | C-1 Sidecar and channel | Bundled CPython + SDK in the build output; `claude_panel.py`; `SidecarHost` (process under a job object, line protocol, restart on crash); **all of §5a's rules** (environment scrub, limit and paid-usage stops) with the `rateLimit`/`limitReached`/`paidUsageDetected`/`context`/`log` messages. | Unit tests on the protocol with a fake sidecar, including a fake `rejected` and a fake overage event; Python tests of the sidecar's guards; a live round trip prints streamed text in Output. |
 | C-2 Panel | Right-dock panel: streaming conversation, markdown and code blocks, tool rows, Stop, new conversation; the limit scheme and banners (§5a); the status-bar items; the Usage panel with the context view; the message log. | GUI test: send a prompt, see streamed text, stop a turn; a fake limit turns the panel to the limit scheme and disables input. |
-| C-3 Permissions and turn undo | `can_use_tool` → approval cards; the rules in §5; turn summary; Undo this turn. **Built 2026-12-16** (diff view not yet). | GUI test: a build asks once; Undo this turn restores two edited files. **Both pass.** |
+| C-3 Permissions and turn undo | `can_use_tool` → approval cards; the rules in §5; turn summary with diffs; Undo this turn; loop limit + Continue. **Done 2026-12-16.** | GUI test: a build asks once; Undo this turn restores two edited files. **Both pass.** |
 | C-4 Context | Automatic chips, `@file`/`@symbol`, and the entry points in §3 (selection, problem, debugger stop, build failure). | "Fix with Claude" on a compile error produces an edit at that line. |
 | C-5 Sessions and usage | Conversations listed per workspace, resumed by SDK session id; usage line; model picker. | Close and reopen the IDE; the conversation resumes. |
 | C-6 Designer | MCP tools for the Designer's model (selection, add controls, set properties, wire delegates through the existing codegen planners), following `integrate-claude-plan.md` §5's tool list. | "Add an OK and Cancel button bottom right" edits the open `.newui` as undoable steps. |

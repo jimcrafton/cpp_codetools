@@ -53,6 +53,9 @@ namespace codetools
         // "Changed 2 files: a.cpp, b.h" with an Undo button; empty hides the row.
         void setTurnChanges(const std::string& text);
         std::function<void()> onUndoTurn;
+        // A turn stopped at the step limit: why, with a Continue button; empty hides it.
+        void setContinueOffer(const std::string& text);
+        std::function<void()> onContinue;
 
         // How full the context is (the engine's last report); max 0 hides the meter.
         void setContextUse(std::int64_t tokens, std::int64_t max);
@@ -70,6 +73,7 @@ namespace codetools
         void appendUser(const std::string& text);
         void appendAssistant(const std::string& delta);   // streamed: a reply's first delta starts its block
         void appendNote(const std::string& line);         // errors, refusals: one line, set apart
+        void addFileChange(const std::string& path, const std::wstring& before, const std::wstring& after);
         // A tool row, collapsed: "Read Foo.cpp ...". inputJson: the tool's input as JSON text.
         void toolStarted(const std::string& id, const std::string& name, const std::string& inputJson);
         void toolFinished(const std::string& id, const std::string& result, bool failed, double seconds);
@@ -126,6 +130,8 @@ namespace codetools
         newui::SubView* tokenRow_ = nullptr;
         newui::SubView* turnRow_ = nullptr;
         newui::Label* turnText_ = nullptr;
+        newui::SubView* continueRow_ = nullptr;
+        newui::Label* continueText_ = nullptr;
         newui::Progress* tokenMeter_ = nullptr;
         newui::Label* tokenText_ = nullptr;
         std::string approvalId_;   // the card's request

@@ -51,6 +51,8 @@ namespace CodeToolsVsix
 
         // The Claude panel's tool groups the user always allows ("build, debug"); set by the cards' Always allow too.
         static constexpr Def kClaudeAlwaysAllow{ "CodeTools.claude.alwaysAllow", "" };
+        // The engine's steps (model calls) per prompt before it stops and the panel offers Continue.
+        static constexpr Def kClaudeMaxTurns{ "CodeTools.claude.maxTurns", "40" };
 
         static Settings& instance();
 
