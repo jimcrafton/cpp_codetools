@@ -5,6 +5,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 // runloop.h must come before rootview.h/controls.h - see CppEditorControl.h's own comment on why
 // (Delegate<...>::postCall(RunLoop&, ...) needs RunLoop's full definition).
@@ -29,6 +30,8 @@ typedef wil::com_ptr<IVsOutputWindowPane> IVsOutputWindowPanePtr;
 
 namespace CodeToolsVsix
 {
+    struct BuildProblem;   // ProblemList.h
+
     // The shared VS-communication contract every native editor type (the C++ source editor
     // today, a future visual designer) hosts behind NativeEditControl_Create/RequestClose/load/
     // save/isDirty/execCommand - see NativeEditControlApi.cpp, which only ever talks to instances
@@ -95,6 +98,28 @@ namespace CodeToolsVsix
             (void)length;
             (void)text;
             return false;
+        }
+
+        // Where the user is in the document, 1-based: kept between runs.
+        struct ViewPosition
+        {
+            std::size_t line = 1;
+            std::size_t column = 1;
+            std::size_t firstLine = 1;   // the first one visible
+        };
+        // False for an editor without a caret in a text.
+        virtual bool viewPosition(ViewPosition& out) const { (void)out; return false; }
+        // Clamped to the text as it is now; takes no focus.
+        virtual bool restoreViewPosition(const ViewPosition& position) { (void)position; return false; }
+
+        // Marks a build's problems in the text, next to the editor's own. `source` is the preset, `run` tells its builds
+        // apart: a new run replaces that source's marks; within one, `problems` only grows and the new ones are added, so the
+        // marks already there keep having moved with the edits.
+        virtual void showBuildProblems(const std::string& source, std::uint64_t run, const std::vector<BuildProblem>& problems)
+        {
+            (void)source;
+            (void)run;
+            (void)problems;
         }
 
         // Called with the 1-based line when the gutter's mark column is clicked (an editor without one never calls it).

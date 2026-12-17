@@ -67,6 +67,10 @@ namespace CodeToolsVsix
         // background unless setBackground(false).
         void setRoot(const std::string& folder);
         const std::string& root() const { return root_; }
+        // The build folder the host uses (its selected preset's); it need not exist yet. Call it after setRoot, which
+        // forgets it, and again when the host has configured or built: the project is read again if CMake's description
+        // of it is new. Until that folder is configured, the usual places are searched.
+        void setBuildDir(const std::string& folder);
 
         void setMode(ExplorerMode mode);
         ExplorerMode mode() const { return mode_; }
@@ -303,6 +307,8 @@ namespace CodeToolsVsix
         std::shared_ptr<FileProblems> problems_;
         std::shared_ptr<FileProducts> products_;         // which products each file is in; read by lazily loaded folders
         std::string buildDir_;
+        std::string preferredBuildDir_;                  // setBuildDir's
+        std::string loadedTreeKey_;                      // the build tree the last load started from (BuildTree::key)
         std::string note_;                               // why Products is empty, when it is
         std::string status_text_;
 

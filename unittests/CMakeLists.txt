@@ -95,7 +95,7 @@ endif()
 # claudepanel_tests - SidecarHost against a scripted fake sidecar (also used by the GUI tests).
 add_executable(fake_sidecar fake_sidecar.cpp)
 target_link_libraries(fake_sidecar PRIVATE mcp)
-add_executable(claudepanel_tests test_claude_sidecar.cpp test_claude_usage.cpp test_claude_context.cpp test_claude_log.cpp test_claude_conversation.cpp test_claude_approvals.cpp test_claude_tool_log.cpp test_claude_text_diff.cpp)
+add_executable(claudepanel_tests test_claude_sidecar.cpp test_claude_usage.cpp test_claude_context.cpp test_claude_log.cpp test_claude_conversation.cpp test_claude_approvals.cpp test_claude_tool_log.cpp test_claude_text_diff.cpp test_claude_problem_prompt.cpp)
 add_dependencies(claudepanel_tests fake_sidecar)
 target_link_libraries(claudepanel_tests PRIVATE claudepanel claudeview paths GTest::gtest_main)
 target_compile_definitions(claudepanel_tests PRIVATE FAKE_SIDECAR_EXE="$<TARGET_FILE:fake_sidecar>")
@@ -106,6 +106,15 @@ endif()
 # paths_tests - path classification (src/paths).
 add_executable(paths_tests test_paths.cpp)
 target_link_libraries(paths_tests PRIVATE paths GTest::gtest_main)
+
+# ide_tests - the IDE's kept state (ide/Session, ide/Workspace) and what F5 starts (ide/RunTarget): no window.
+add_executable(ide_tests test_workspace_state.cpp test_run_target.cpp ../ide/RunTarget.cpp ../ide/Session.cpp
+    ../ide/StateFile.cpp ../ide/Workspace.cpp)
+target_include_directories(ide_tests PRIVATE "${CMAKE_SOURCE_DIR}/ide")
+target_link_libraries(ide_tests PRIVATE newui paths cppbuild GTest::gtest_main)
+if(MSVC)
+    target_compile_options(ide_tests PRIVATE /utf-8)
+endif()
 
 # cppdebug_tests - the debugger session against a small real debuggee (fixtures/debug_target).
 add_executable(cppdebug_fixture fixtures/debug_target/target.cpp)

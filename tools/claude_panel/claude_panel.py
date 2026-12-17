@@ -26,6 +26,7 @@ PROTOCOL_VERSION = 1
 MAX_LINE_BYTES = 16 * 1024 * 1024
 APPROVAL_TIMEOUT_SECONDS = 600
 PATH_CHECK_TIMEOUT_SECONDS = 10
+PATH_HOOK_TIMEOUT_SECONDS = 30   # the engine's wait for path_hook; longer than the path check's own
 TOOL_RESULT_CHARS = 2000
 SERVER = "codetools"
 
@@ -179,6 +180,9 @@ def tool_paths(name: str, tool_input: dict, cwd: str | None) -> list[str]:
     base = cwd or ""
 
     def full(p: str) -> str:
+        p = p.strip()   # " C:\\x" must not pass for a name in the folder if the engine trims it
+        if p == "~" or p.startswith(("~/", "~\\")):
+            p = os.path.expanduser(p)   # the engine reads ~ as the home folder
         return p if os.path.isabs(p) or p.startswith(("\\\\", "//")) else (os.path.join(base, p) if base else p)
 
     found = []
@@ -187,7 +191,10 @@ def tool_paths(name: str, tool_input: dict, cwd: str | None) -> list[str]:
         found.append(full(value) if isinstance(value, str) and value else base)
     if name == "Glob":
         pattern = tool_input.get("pattern")
-        if isinstance(pattern, str) and pattern:
+        if isinstance(pattern, str) and pattern.strip():
+            pattern = pattern.strip()
+            if pattern.startswith(("~/", "~\\")):
+                pattern = os.path.expanduser(pattern)
             parts = pattern.replace("\\", "/").split("/")
             fixed = []
             for part in parts:
@@ -398,6 +405,10 @@ class Sidecar:
             allowed_tools=list(READ_ONLY_TOOLS),
             disallowed_tools=list(DISALLOWED_TOOLS),
             can_use_tool=self.can_use_tool,
+            # Before the engine's own decision: it allows what it finds inside the folder without can_use_tool. A hook
+            # that fails refuses the call.
+            hooks={"PreToolUse": [sdk.HookMatcher(matcher="|".join(BUILTIN_TOOLS), hooks=[self.path_hook],
+                                                  timeout=PATH_HOOK_TIMEOUT_SECONDS, on_failure="block")]},
             include_partial_messages=True,
             setting_sources=[],
             extra_args={"strict-mcp-config": None},
@@ -419,28 +430,48 @@ class Sidecar:
         return await self.ask_user(name, tool_input, name, f"{name} {short(tool_input, 200)}")
 
     async def path_tool(self, name: str, tool_input: dict) -> Any:
-        """Read/Grep/Glob and read_document/open_document/debug_source: the IDE classifies every path. Under the open folder: allowed. Elsewhere on this computer:
-        the user is asked. A share, network drive, device, URL or relative path: denied without asking."""
+        """Read/Grep/Glob and read_document/open_document/debug_source: the IDE classifies every path. Under the open
+        folder: allowed. Elsewhere on this computer: the user is asked. Anything else: denied without asking."""
         sdk = self.sdk
-        wanted = tool_paths(name, tool_input, self.cwd)
-        checked = await self.check_paths(wanted)
-        if checked is None:
-            return sdk.PermissionResultDeny(message="The IDE did not check the path in time, so it is not read.")
+        refusal, outside = await self.classify_paths(name, tool_input)
         if self.stop_turn is not None or self.refusal() is not None:
             return sdk.PermissionResultDeny(message="The turn is stopped.", interrupt=True)
-        if len(checked) != len(wanted):
-            return sdk.PermissionResultDeny(message="The IDE's path check did not cover every path, so none is read.")
-        refusal = path_refusal(checked)
         if refusal is not None:
-            self.send({"type": "pathDenied", "conversationId": self.conversation_id, "tool": name, "text": refusal})
             return sdk.PermissionResultDeny(message=refusal)
-        outside = [c.get("path") for c in checked if not c.get("underFolder")]
         if not outside:
             return sdk.PermissionResultAllow()
         # "Allow for this conversation" covers these paths only, never the tool.
         key = name + "\n" + "\n".join(sorted(set(outside)))
         summary = f"{name} outside the open folder: {', '.join(outside)}"
         return await self.ask_user(name, tool_input, key, summary, outside_folder=True)
+
+    async def path_hook(self, hook_input: dict, tool_use_id: str | None, context: Any) -> dict:
+        """PreToolUse for Read/Grep/Glob: the same check, before the engine looks at the path itself. It only refuses
+        or has the engine ask (can_use_tool, then the card); for a path under the folder it leaves the engine to it."""
+        refusal, outside = await self.classify_paths(hook_input["tool_name"], hook_input.get("tool_input") or {})
+        if self.stop_turn is not None or self.refusal() is not None:
+            refusal = "The turn is stopped."
+        if refusal is None and not outside:
+            return {}
+        return {"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "ask" if refusal is None else "deny",
+            "permissionDecisionReason": refusal or f"Outside the open folder: {', '.join(outside)}"}}
+
+    async def classify_paths(self, name: str, tool_input: dict) -> tuple[str | None, list[str]]:
+        """Why the call may not read its paths at all (or None), and those outside the open folder. A share, network
+        drive, device, URL or relative path is refused, and so is a path the IDE did not check."""
+        wanted = tool_paths(name, tool_input, self.cwd)
+        checked = await self.check_paths(wanted)
+        if checked is None:
+            return "The IDE did not check the path in time, so it is not read.", []
+        if len(checked) != len(wanted):
+            return "The IDE's path check did not cover every path, so none is read.", []
+        refusal = path_refusal(checked)
+        if refusal is not None:
+            self.send({"type": "pathDenied", "conversationId": self.conversation_id, "tool": name, "text": refusal})
+            return refusal, []
+        return None, [c.get("path") or "" for c in checked if not c.get("underFolder")]
 
     async def check_paths(self, wanted: list[str]) -> list[dict] | None:
         request_id = uuid.uuid4().hex

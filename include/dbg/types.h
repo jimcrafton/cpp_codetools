@@ -128,6 +128,7 @@ struct LaunchOptions {
     std::string args;
     std::filesystem::path cwd;
     paths::SymbolPath symbolPath; // empty: the exe's folder
+    std::vector<std::string> environment;   // "NAME=value", all of it; empty: this process's
 };
 
 } // namespace dbg

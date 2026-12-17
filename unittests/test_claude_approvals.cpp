@@ -129,7 +129,7 @@ TEST_F(ClaudeApprovals, AlwaysAllowedGroupsComeFromTheSettingsAndOutliveTheConve
     approvals.setAlwaysAllowed(" debug ,nonsense,, run_command");
     EXPECT_EQ(A::groupsText(approvals.alwaysAllowed()), "debug") << "only the known groups";
     EXPECT_EQ(approvals.onApprove(request("1", ide("debug_launch")), reason), A::Action::Allow);
-    EXPECT_EQ(reason, "always allowed (your settings)");
+    EXPECT_EQ(reason, "always allowed (you)");
 
     EXPECT_EQ(approvals.onApprove(request("2", ide("build_run")), reason), A::Action::Ask);
     EXPECT_TRUE(A::offersAlways(*approvals.current()));
@@ -159,7 +159,7 @@ TEST_F(ClaudeApprovals, DeniedUnaskedSaysWhy) {
 TEST_F(ClaudeApprovals, CardWords) {
     approvals.onApprove(request("1", ide("build_run")), reason);
     EXPECT_EQ(A::title(*approvals.current()), "Claude wants to build");
-    EXPECT_EQ(A::scope(*approvals.current()), "Covers configuring and building; Always is kept in your settings.");
+    EXPECT_EQ(A::scope(*approvals.current()), "Covers configuring and building; Always is for this folder, kept in your profile.");
     approvals.onApprove(request("2", ide("debug_step_over")), reason);
     EXPECT_EQ(A::title(approvals.waiting()[1]), "Claude wants to control the debugger (debug_step_over)");
 }

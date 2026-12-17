@@ -4,12 +4,17 @@
 
 #include <build/session.h>
 
+#include <ProblemList.h>
+
 #include <newui/controllers.h>
+#include <newui/delegate.h>
 #include <newui/models.h>
 
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -31,6 +36,8 @@ namespace codetools
     public:
         void set(const std::vector<build::Diagnostic>& all);
         const std::vector<build::Diagnostic>& rows() const { return rows_; }
+        // What set() was given, notes included.
+        const std::vector<build::Diagnostic>& all() const { return all_; }
 
         std::size_t rowCount() const override { return rows_.size(); }
         std::size_t columnCount() const override { return 5; }
@@ -38,6 +45,7 @@ namespace codetools
         std::any value(const std::any& key = std::any()) override;
 
     private:
+        std::vector<build::Diagnostic> all_;
         std::vector<build::Diagnostic> rows_;
     };
 
@@ -74,6 +82,15 @@ namespace codetools
         bool run(build::Action action, const std::string& target, std::string& error);
         build::BuildSession& session() { return session_; }
 
+        // What the Problems list was made from, notes included, and its selected row (counting errors and warnings only).
+        std::vector<build::Diagnostic> shownDiagnostics() const;
+        std::optional<std::size_t> selectedProblem() const;
+
+        // The selected preset's build folder is another one, or a run in it has just ended.
+        newui::Delegate<BuildController, const std::string&> onBuildTreeChanged;
+        // A run has ended, its output and problems shown.
+        newui::Delegate<BuildController, const build::Status&> onRunFinished;
+
     protected:
         void beforeDestruction() override;
 
@@ -83,7 +100,12 @@ namespace codetools
         void syncTargets();
         void appendOutput(const std::vector<std::string>& lines);
         void openProblem(std::size_t row);
+        // The build's errors and warnings in the open editors. Each preset keeps its last build's until it is built again.
+        void collectMarks(const build::Status& status, const std::vector<build::Diagnostic>& problems);
+        void showMarks();
+        static std::wstring markKey(const std::filesystem::path& file);
         void updateButtons(bool running);
+        void updateFixButtons();   // "Fix with Claude" needs a selected problem, "Fix build errors" an error
 
         IdeContext* context_ = nullptr;
         build::BuildSession session_;
@@ -97,6 +119,15 @@ namespace codetools
         std::size_t shownRun_ = 0;   // Status::firstLine of the run the output shows
         std::size_t seenProblems_ = static_cast<std::size_t>(-1);
         std::vector<std::string> choiceIds_;
+        struct PresetMarks
+        {
+            std::uint64_t run = 0;
+            std::size_t collected = 0;   // how many of the run's diagnostics are in files
+            std::map<std::wstring, std::vector<CodeToolsVsix::BuildProblem>> files;   // by markKey()
+        };
+        std::map<std::string, PresetMarks> marks_;   // by preset id
+        std::uint64_t markRuns_ = 0;
+        std::size_t markedRun_ = static_cast<std::size_t>(-1);   // Status::firstLine of the run marks_ has last
         bool wasRunning_ = false;
         bool updating_ = false;
 
@@ -110,6 +141,8 @@ namespace codetools
         newui::Label* problemsSummary_ = nullptr;
         newui::TableView* problemsView_ = nullptr;
         ProblemsTableModel* problemsModel_ = nullptr;
+        newui::Button* fixButton_ = nullptr;
+        newui::Button* fixAllButton_ = nullptr;
         std::vector<std::pair<newui::Button*, std::string>> buttons_;   // button, command id
     };
 }

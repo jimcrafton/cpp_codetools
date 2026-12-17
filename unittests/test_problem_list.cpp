@@ -145,3 +145,25 @@ TEST(ProblemList, TheSummaryCountsAndSaysWhichOneTheCaretIsOn) {
     EXPECT_EQ(problemSummary(3, std::optional<std::size_t>(1)), "2 of 3 problems");
     EXPECT_EQ(problemSummary(1, std::optional<std::size_t>(0)), "1 of 1 problems");
 }
+
+// ---- build problems ----
+
+TEST(BuildProblems, MarkTheWordAtTheColumnOrTheLineWithoutItsIndentation) {
+    const std::wstring text = L"int a;\r\n    return missing;\r\n\r\nend";
+    const auto ranges = buildProblemRanges({ { 2, 12, true, "undeclared" }, { 2, 0, false, "whole line" }, { 4, 99, true, "past it" }, { 9, 1, true, "no such line" } }, text);
+    ASSERT_EQ(ranges.size(), 3u);
+    EXPECT_EQ(text.substr(ranges[0].start, ranges[0].length), L"missing");
+    EXPECT_EQ(ranges[0].style, kProblemStyleName);
+    EXPECT_EQ(ranges[0].annotation, "undeclared");
+    EXPECT_EQ(text.substr(ranges[1].start, ranges[1].length), L"return missing;");
+    EXPECT_EQ(ranges[1].style, kWarningStyleName);
+    EXPECT_EQ(text.substr(ranges[2].start, ranges[2].length), L"end") << "a column past the line marks the line";
+}
+
+TEST(BuildProblems, MessagesAtAnOffsetAreErrorsFirstAndOnce) {
+    const std::vector<newui::text::TextStyleRange> own{ { 4, 3, kWarningStyleName, "careful" }, { 4, 3, kProblemStyleName, "wrong" } };
+    const std::vector<newui::text::TextStyleRange> build{ { 0, 10, kProblemStyleName, "Build error C1: wrong" }, { 4, 1, kProblemStyleName, "wrong" }, { 4, 1, "keyword", "no" } };
+    EXPECT_EQ(problemMessagesAt({ &own, &build }, 4), "wrong\nBuild error C1: wrong\ncareful");
+    EXPECT_EQ(problemMessagesAt({ &own, &build }, 8), "Build error C1: wrong");
+    EXPECT_EQ(problemMessagesAt({ &own, &build }, 10), "");
+}

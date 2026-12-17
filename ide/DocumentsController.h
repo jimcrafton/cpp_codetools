@@ -7,7 +7,9 @@
 #include <newui/controllers.h>
 #include <newui/delegate.h>
 
+#include <cstddef>
 #include <string>
+#include <vector>
 
 namespace newui
 {
@@ -37,14 +39,29 @@ namespace codetools
         bool saveActive();
         // Saves every tab with unsaved edits; false when any could not be saved.
         bool saveAll();
-        // Closes every tab; the editors' windows are children of the frame's, so this runs while those still exist.
+        // Closes the selected tab, asking first (save, don't save, cancel) when it has unsaved edits. False when it stays.
+        bool closeActive();
+        // Asks the same about every tab with unsaved edits, before the window closes; closes nothing. False to stay open.
+        bool mayCloseAll();
+        // How many tabs have unsaved edits.
+        std::size_t unsavedCount() const { return unsaved().size(); }
+        // Closes every tab without asking; the editors' windows are children of the frame's, so this runs while those still exist.
         void closeAll();
 
         // The C++ file in the selected tab changed.
         newui::Delegate<DocumentsController, const std::wstring&> onActiveSourceChanged;
 
     private:
+        static constexpr std::size_t kMaxFilesNamed = 10;   // in one question
+
+        // The question about tabs `dirty`; saves them on "yes". False on cancel or when one could not be saved.
+        bool saveOrDiscard(const std::vector<CodeToolsVsix::NativeEditor*>& dirty);
+        std::vector<CodeToolsVsix::NativeEditor*> unsaved() const;
+        bool save(std::size_t index);   // false, and a message, when it could not be written
+        std::size_t indexOf(const CodeToolsVsix::NativeEditor* editor) const;   // tabs().count() when it is gone
+
         IdeContext* context_ = nullptr;
+        bool asking_ = false;   // the question is up: a second close waits for its answer
         CodeToolsVsix::DocumentTabs* tabs_ = nullptr;   // owned by the area's view tree
     };
 }

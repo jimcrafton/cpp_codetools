@@ -1,6 +1,7 @@
 # codetools++ IDE: the Claude panel
 
-Status (2026-12-15): C-0 spike done (§2, "Verified"); C-1 next. Replaces the VSIX-specific parts of `integrate-claude-plan.md` (its .NET layer,
+Status (2026-12-17): C-0 to C-3 done. C-4 started ("Fix with Claude" for a problem and for build errors, §3); C-5 and C-6 not
+started. Replaces the VSIX-specific parts of `integrate-claude-plan.md` (its .NET layer,
 VS tool window and VS interop). Its auth notes (§7) and `agent-sdk-optimization.md` still apply.
 
 Goal (user, 2026-12-15): Claude inside the IDE is **first class**, as useful and easy to use as possible. Not a
@@ -14,7 +15,7 @@ The hard part of an agent-in-the-IDE is the tool layer, and that is built:
   build, problems, and the `debug_*` set on the IDE's own debugger session.
 - **`codetools_mcp.exe`**, the stdio bridge to that server.
 - **`build::Process`** (in `cppbuild`): job-object child processes (kill ends the tree), which the sidecar can run under.
-- **Settings** (I-1) and **session restore** (I-2), planned, which the panel's state joins.
+- **Settings** (I-1, built: `claude.alwaysAllow` is read there) and **per-folder state** (I-2, built), which the panel's state joins.
 
 So the panel is mostly: a sidecar that runs the Agent SDK, a channel between IDE and sidecar, and the panel UI.
 
@@ -101,10 +102,13 @@ A panel in the right dock (newui `DockController`, I-0), so it sits beside the e
 
 Entry points elsewhere in the IDE, each starting or continuing a conversation with the context attached:
 - Editor context menu on a selection: **Ask Claude**, **Explain**, **Fix**.
-- Problems list: **Fix with Claude** on a problem (attaches the problem and the lines around it).
+- Problems list: **Fix with Claude** on a problem (attaches the problem and the lines around it). **Built 2026-12-17**:
+  a button over the list and Claude > Fix Selected Problem. The prompt (claudepanel::ProblemPrompt) has the problem, the
+  compiler's notes and 8 lines each side from the editor's text, unsaved edits included; all of it shows in the
+  conversation. Lines are attached only from local files under the open folder (§5b's rule); otherwise just the location.
 - Debugger, when stopped on an exception or breakpoint: **Ask Claude why** (attaches the stop reason, the stack and
   the locals of the selected frame).
-- Build failure: **Fix build errors** (attaches the first N problems).
+- Build failure: **Fix build errors** (attaches the first 10 errors, 3 lines each side). **Built 2026-12-17**, beside it.
 - Designer: **Ask Claude** on the selected controls (attaches the `.newui` subtree as JSON5). Designer tools for
   Claude come later (§8, C-6).
 
@@ -180,7 +184,11 @@ for panel calls, which would need its own review (a new way past the IDE's check
 ## 5b. Built-in file tools: the path gate
 
 The engine's built-in `Read`, `Grep` and `Glob` read files directly, not through the IDE. They are the only built-ins
-the engine gets (the SDK's `tools` option), and none is pre-approved, so each call reaches `can_use_tool`:
+the engine gets (the SDK's `tools` option), and none is pre-approved. A `PreToolUse` hook (2026-12-17) checks every call
+before the engine's own decision, because the engine allows a path it finds inside the folder without `can_use_tool`. The
+hook refuses, or has the engine ask (then `can_use_tool` checks again and raises the card), or has no opinion (under the
+folder). It is registered with `on_failure="block"`: a hook that fails refuses the call, and an engine too old for that
+does not start.
 - The sidecar collects every path the call would read: `Read.file_path`, `Grep.path`, `Glob.path` (no path: the
   open folder), and the fixed part of a `Glob.pattern` before its first wildcard (an absolute, `\\server` or `../`
   pattern otherwise escapes `path`). Relative paths are made absolute against the open folder.
@@ -196,11 +204,27 @@ the engine gets (the SDK's `tools` option), and none is pre-approved, so each ca
   `\\127.0.0.1` path is never touched), GUI (the fake sidecar's `readShare` scenario; the IDE's
   `--record-path-touches` file has no share path).
 
+**Links inside the folder (measured 2026-12-17).** The real sidecar and engine, on a folder holding a junction `link` to
+a local folder outside it; a stub stood in for the IDE's MCP server:
+- Glob and Grep do **not** go through the junction when they walk: `**/*`, `**/secret.txt`, `*/secret.txt`, `l*k/*` and
+  `link/*`, and Grep with no path, with `**/*.txt`, `l*k/**` or `link/**`, returned nothing from behind it. So folders
+  with links are not refused and not scanned for.
+- A `file_path` or `path` that goes through the link (Read of `link\secret.txt`, Glob or Grep with `path` = `link`) or
+  names an outside folder, and an absolute Glob pattern to one, did reach the gate, and was asked about as outside.
+- Calls inside the folder never sent `checkPath` (Read of a file in it, Glob and Grep with no path, the link patterns
+  above): the engine decided alone. **Fixed the same day by the hook**; measured again, every call is checked first, an
+  outside path raises one card, and a `\\127.0.0.1` path is refused.
+- Found on the way: the engine expands `~` to the home folder, which the check took for a name in the open folder, so
+  such a read was allowed with no card. `tool_paths` now expands it, and trims spaces around a path.
+- Not tested: symbolic links (making one needs admin rights or Developer Mode here) and links to a share. The hook
+  runs before the engine's permission decision, but whether the engine touches a path even earlier (checking its input)
+  is not known. Measure again when the pinned engine changes.
+
 **Turn summary and undo (built 2026-12-16).** `McpController::setEditObserver` reports every `edit_document` and
 `cmake_*` edit with the calling pid, its text before and after; `ClaudeController` keeps those from its own sidecar's
 pid (no turn id needed: the pid says it is the panel's) as the turn's files, text before the first edit and after the
 last. At the end of the turn a row above the input says "Changed N files: a.cpp, b.h" with **Undo this turn**, which
-puts each file's text back in its editor as one undoable edit, unsaved (line ends kept). A file whose text is no longer
+puts each file's exact text back in its editor as one undoable edit, unsaved (mixed line ends come back as they were). A file whose text is no longer
 what Claude left is skipped and named ("changed since"). Only the last turn is undoable: the next prompt or a new
 conversation drops it. Each changed file is also a row in the conversation, "Changed a.cpp · +3 -1", that expands to
 its diff (claudepanel::TextDiff, Myers, 3 context lines, unchanged runs folded, 400 lines shown per file; newui
@@ -211,6 +235,10 @@ DiffAdded/DiffRemovedBackground roles); its name opens the file at the first cha
 `json5::setValue`, which edits that one value in place and keeps comments and layout). Only from the user's settings,
 never the project's; never offered for paths, commands or tools asked every time. Taking it out of the file takes
 effect at once (the settings watcher).
+Since 2026-12-17 the button writes to the open folder's private state instead (`claudeAlwaysAllow` in
+`%LOCALAPPDATA%\codetools\workspaces\<key>\private.json5`, ide-plan.md I-2), so it counts for that folder only; taking the
+group out of that file asks again at once. `claude.alwaysAllow` in the settings file still works, for every folder, but the
+IDE no longer writes it. The same key in a folder's `.codetools\` is ignored.
 
 **Tool rows and the tool log (2026-12-16, from ollama-cli).** A finished tool row shows its time and "denied" or
 "failed". Every call is also appended to a JSON-lines file a day under `%LOCALAPPDATA%\codetools\claude-tool-log`
@@ -359,7 +387,7 @@ The panel's agent shares the MCP tools with outside clients, so savings help bot
 | C-1 Sidecar and channel | Bundled CPython + SDK in the build output; `claude_panel.py`; `SidecarHost` (process under a job object, line protocol, restart on crash); **all of §5a's rules** (environment scrub, limit and paid-usage stops) with the `rateLimit`/`limitReached`/`paidUsageDetected`/`context`/`log` messages. | Unit tests on the protocol with a fake sidecar, including a fake `rejected` and a fake overage event; Python tests of the sidecar's guards; a live round trip prints streamed text in Output. |
 | C-2 Panel | Right-dock panel: streaming conversation, markdown and code blocks, tool rows, Stop, new conversation; the limit scheme and banners (§5a); the status-bar items; the Usage panel with the context view; the message log. | GUI test: send a prompt, see streamed text, stop a turn; a fake limit turns the panel to the limit scheme and disables input. |
 | C-3 Permissions and turn undo | `can_use_tool` → approval cards; the rules in §5; turn summary with diffs; Undo this turn; loop limit + Continue. **Done 2026-12-16.** | GUI test: a build asks once; Undo this turn restores two edited files. **Both pass.** |
-| C-4 Context | Automatic chips, `@file`/`@symbol`, and the entry points in §3 (selection, problem, debugger stop, build failure). | "Fix with Claude" on a compile error produces an edit at that line. |
+| C-4 Context | Automatic chips, `@file`/`@symbol`, and the entry points in §3 (selection, problem, debugger stop, build failure). | "Fix with Claude" on a compile error produces an edit at that line. **Passes (2026-12-17, fake sidecar); problems and build failures built, the rest not started.** |
 | C-5 Sessions and usage | Conversations listed per workspace, resumed by SDK session id; usage line; model picker. | Close and reopen the IDE; the conversation resumes. |
 | C-6 Designer | MCP tools for the Designer's model (selection, add controls, set properties, wire delegates through the existing codegen planners), following `integrate-claude-plan.md` §5's tool list. | "Add an OK and Cancel button bottom right" edits the open `.newui` as undoable steps. |
 
@@ -373,3 +401,8 @@ The panel's agent shares the MCP tools with outside clients, so savings help bot
    before shipping to anyone else.
 5. Whether outside Claude Code (through `.mcp.json`) and the panel may drive the same IDE at once. Proposed: yes, but
    the status bar shows which client did what, and edits carry the client's name in the undo history.
+6. **How Claude shows in the IDE (user, 2026-12-17; for later).** Make a complete UI mockup comparing different ways to
+   integrate it, before adding many more entry points: the panel and buttons of today against, for example, actions in
+   the editor at the line, in the Problems rows, or in a command bar, and where the prompt, the edit and the approval
+   show in each. The same for the errors listing itself (Problems panel): flat, grouped by file or by cause, notes under
+   their error. Tracker CP-08 and CP-09.

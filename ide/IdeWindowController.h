@@ -30,6 +30,8 @@ namespace codetools
     class ExplorerController;
     class McpController;
     class OutputController;
+    class RunController;
+    class WorkspaceController;
 
     // What the command line asked for.
     struct IdeOptions
@@ -42,6 +44,7 @@ namespace codetools
         std::filesystem::path claudeSidecar;  // --claude-sidecar: tests run this (the fake sidecar) instead of the bundled Python
         std::string claudeScenario;           // --claude-scenario: the fake sidecar's scenario
         std::filesystem::path claudeToolLog;  // --claude-tool-log: the tool log's folder
+        bool restoreFolder = true;   // --no-restore: start without the last folder
         std::filesystem::path claudeAccountReply;  // --claude-account-reply: tests read the account's usage from this file
     };
 
@@ -58,14 +61,20 @@ namespace codetools
 
     protected:
         void frameDidLoad() override;
+        void frameShouldClose(bool& canClose) override;
         void frameWillClose() override;
 
     private:
+        // Windows is shutting down or signing out: held up while files have unsaved edits. Windows then shows the user our
+        // reason, with "shut down anyway" and "cancel"; no question of our own can be up at that point.
+        void sessionMayEnd(bool& canEnd);
         void addViewCommands();
         void bindMenus();
         void setStatus(const std::string& text);
         void setFolderText(const std::string& folder);
         void saveSession();
+        // The folder to open at the start: the command line's, else the last one if it is still there; empty for none.
+        std::string startFolder() const;
         // Reads the settings file into Settings and reports its problems in Output.
         void loadSettings();
         // Reloads the settings file whenever it changes (needs the run loop going).
@@ -83,6 +92,8 @@ namespace codetools
         BuildController* build_ = nullptr;
         McpController* mcp_ = nullptr;
         ClaudeController* claude_ = nullptr;
+        WorkspaceController* workspace_ = nullptr;
+        RunController* run_ = nullptr;
         newui::StatusPane* statusMessage_ = nullptr;
         newui::StatusPane* statusDebug_ = nullptr;
         newui::StatusPane* statusFolder_ = nullptr;

@@ -1,10 +1,12 @@
 # codetools++ IDE plan
 
-Status (2026-12-15): the `codetools` app, docking, the MCP server, configure and build (I-3/I-4 first slices) are
-built; the rest of milestone 1 is still planned. Each section below has its own status.
+Status (2026-12-17): milestone 1 is built except for an Options dialog (I-1) and the VS freeze notes (I-6): the `codetools`
+app and docking (I-0), the MCP server (I-M) with all of its safety work, the settings file (I-1), per-folder state (I-2),
+configure and build with problems marked in the editors (I-3/I-4), run and debug by target (I-5). Milestone 2: the Claude
+panel C-0 to C-3 done, C-4 started. Each section below has its own status.
 
-Related plans: [MCP pipe and tool safety](ide-mcp-security.md) (§1 and §4 built 2026-12-15),
-[the Claude panel](ide-claude-panel-plan.md), [bob support](ide-bob-plan.md).
+Related plans: [MCP pipe and tool safety](ide-mcp-security.md) (complete: §1–§5 and the paths gate),
+[the Claude panel](ide-claude-panel-plan.md) (C-0 to C-3 done), [bob support](ide-bob-plan.md) (not started).
 
 ## Why
 
@@ -140,7 +142,8 @@ its default, and a file that doesn't parse changes nothing (the problem goes to 
 key without its `CodeTools.` prefix, `{ mcp: { policy: "read-only" }, editor: { wordWrap: true } }`, because newui's
 json5 reads only identifier keys (a quoted `"CodeTools.mcp.policy"` doesn't parse). Tests: nativeeditcontrols_tests
 `SettingsFileTest.*` (3). Not yet: the Options dialog. The editors read the same `Settings` keys, but editor keys
-set from the file have not been checked in the IDE.
+set from the file have not been checked in the IDE. The IDE only reads this file: the Claude panel's *Always allow* wrote
+`claude.alwaysAllow` back for a day and is per folder since I-2; the key still works, for every folder.
 
 - Our own settings file per user (`%APPDATA%\codetools++\settings.json5`), read with newui's json5
   and watched with `FileWatcher`.
@@ -149,9 +152,40 @@ set from the file have not been checked in the IDE.
 
 ### I-2 Workspace and session
 
+**Status 2026-12-17: built.** Decision (open question 2): per-workspace state lives in the opened folder, in `.codetools\`,
+as VS does with `.vs\`. When the IDE makes that folder it also writes `.codetools\.gitignore` containing `*`; an existing
+folder is left as it is. A cloned repo can ship its own `.codetools\`, so **nothing read from it grants a permission**.
+Three places:
+
+| Where | What |
+|---|---|
+| `%LOCALAPPDATA%\codetools\session.json5` | window, recent folders (10), last folder, folders MCP may open (`mcpApprovedFolders`) |
+| `<folder>\.codetools\workspace.json5` | docks, open tabs (path, line, column, first visible line, active), preset and target, launch settings per target |
+| `%LOCALAPPDATA%\codetools\workspaces\<key>\private.json5` | MCP-approved files, dumps and reads; the Claude panel's *Always allow* groups; open tabs outside the folder; the "Start Debugging..." launch. Later the Claude conversations (C-5) |
+
+- `<key>` is the folder's name and a hash of where it really is (`paths::CheckedPath::target()`, lower-cased, no trailing
+  slash). The file also names its folder and is not used for another one. With `--session <file>` the private states are in
+  `workspaces\` next to that file.
+- Approval or always-allow keys in `workspace.json5` are ignored, and Output says so once per opening. Its tabs are only
+  opened when they are really inside the folder (an open document is one the MCP tools may read). A `.codetools\` that is a
+  link leading out of the folder is neither read nor written.
+- Opening a folder saves the last one's state, closes its tabs and restores the new one's. A tab with unsaved edits stays
+  open, with a line in Output. A folder new to the IDE keeps the current layout. Files that are gone are skipped, with a line
+  in Output. Nothing is built or started.
+- Ctrl+W and closing the window ask about unsaved edits first: save, don't save, or cancel, one question for all the files
+  (`DocumentsController::closeActive()` / `mayCloseAll()`). If one can't be saved, nothing closes. When Windows
+  shuts down or signs out, the IDE asks it to wait while files have unsaved edits (`IdeWindowController::sessionMayEnd()`);
+  Windows shows the reason, and the user can still go on and lose them.
+- File > Open Recent: newest first; missing folders are disabled, *Remove Missing Folders* and *Clear List* below. A folder
+  on a network is never probed. At start the last folder opens unless `--no-restore` or a folder is given.
+- An older `session.json5` (no `version`) is split over the three places once, for its folder; existing files win.
+- Code: `ide/Session`, `ide/Workspace` (files and rules), `ide/WorkspaceController` (save, restore, the menu). Tests:
+  `ide_tests`, `codetools_guitests` `CodetoolsWorkspaceGui.*`.
+- Not yet: the Designer's view position (its tab comes back, at the top).
+
 - Open Folder, a recent-folders list, one workspace per window.
 - Session restore per workspace: open tabs and carets, the selected preset and target, layout.
-- Where per-workspace state lives (`.codetools/` in the folder or under `%APPDATA%`) is still open.
+- Where per-workspace state lives: decided, see above.
 
 ### I-3 Configure
 
@@ -185,8 +219,17 @@ compile_commands.json: every configure passes `-DCMAKE_EXPORT_COMPILE_COMMANDS=O
 a Ninja/Makefiles build folder without one is configured again. The IDE hands the selected preset's build folder to
 `cpptools::setProjectCompileDatabase(folder, binaryDir)`, so editors take flags from that database for files under the folder
 before the old "look beside the file, newest wins" search (still the fallback). Tests: cpptools_tests 100, cppbuild_tests 26.
-Not yet: problems as editor issue marks, a file watch on CMakePresets.json (re-read before each run instead); open editors
-pick up a changed database only when they next look up flags.
+Not yet: a file watch on CMakePresets.json (re-read before each run instead); open editors pick up a changed database only
+when they next look up flags.
+
+**Status 2026-12-17: problems are marked in the editors.** A build's errors and warnings get the squiggle, the message after
+the line, the minimap tick and the place in "1 of N problems" that libclang's diagnostics have, as "Build error C2065: ...".
+Each preset has its own style layer (`HighlightController::kBuildLayer` on), so its marks move with edits and are replaced by
+its next Build or Rebuild; another preset's stay. `NativeEditor::showBuildProblems(source, run, problems)` adds only what is
+new, so marks already there are not put back where the compiler saw them. A file opened after the build gets them too. They
+are dropped when a file is reloaded from disk after someone else changed it. Resting the pointer on any problem, libclang's
+or the build's, shows its message in a tooltip (`newui::TextController::characterAt`). Tests: `BuildProblems.*`
+(nativeeditcontrols_tests), `CodetoolsRunGui.ACompileErrorStartsNothing...` (codetools_guitests).
 
 - Build, rebuild, clean and cancel, for all targets or the selected one:
   `cmake --build --preset <name> [--target <t>]`. Low priority by default. Cancel kills the whole
@@ -196,6 +239,23 @@ pick up a changed database only when they next look up flags.
 - Builds keep VS-like parallelism, but at low priority, so the IDE's own UI is never starved.
 
 ### I-5 Run and debug
+
+**Status 2026-12-17: built.** `ide/RunController` (keys, order of things) and `ide/RunTarget` (what to start, no UI):
+
+- **F5** builds the selected target and, if the build succeeded, debugs its output; while debugging it continues.
+  **Ctrl+F5** does the same and runs it without the debugger. **Shift+F5** stops either, or the build they wait for. With
+  "All targets" selected, the only application is the one; with several, the status bar asks for a pick. A failed build
+  starts nothing and shows Problems. Ctrl+F5 was the "Start Debugging..." dialog's key; the dialog stays in the menu.
+- Debug > **Launch Settings...** (`launchsettings.newui`): arguments, working folder (default: the exe's; relative to the
+  opened folder), environment (`NAME=value` lines, `%NAME%` expanded, empty value removes). Kept in
+  `.codetools\workspace.json5` and used only when the user starts something. Because a cloned repo can ship them, a program or
+  working folder on another computer is refused before it is looked at.
+- A run program's stdout and stderr go to the Output panel's **Program** tab, through `build::Process`; its job ends it on
+  Stop and when the IDE closes. It has no console: stdin is empty, and a program that buffers its output shows it late.
+- In a folder without CMake, or after `--debug-exe`, F5 and Ctrl+F5 use the "Start Debugging..." dialog's last program.
+- No MCP tool runs a program, and `run_command` refuses `run.start` and `debug.continue`.
+- Tests: `ide_tests` `RunTarget.*`, `cppdebug_tests` (the launch's environment), `codetools_guitests` `CodetoolsRunGui.*`.
+- Not yet: a console window for programs that read input.
 
 - A target picker listing the executables from the File API.
 - Launch options per target (arguments, working directory, environment), saved with the session.
@@ -285,13 +345,13 @@ rewrite:
 ## Milestone 2: the Claude panel
 
 A Claude chat panel in the right dock, on the Agent SDK. Plan: [ide-claude-panel-plan.md](ide-claude-panel-plan.md).
-Before it: [ide-mcp-security.md](ide-mcp-security.md) §1/§4 (done 2026-12-15) and §2/§3 (not started), since the panel
-sends everything through the same tools.
+Before it: [ide-mcp-security.md](ide-mcp-security.md), since the panel sends everything through the same tools. Complete
+(§1–§5 and the paths gate, 2026-12-15).
 
 - C-0 spike (Agent SDK script against `codetools_mcp.exe`), C-1 sidecar and channel (bundled CPython, job object),
   C-2 panel, C-3 permissions and per-turn undo, C-4 context (`@file`, "Fix with Claude"), C-5 sessions and usage,
   C-6 Designer tools.
-- Status: not started.
+- Status (2026-12-17): C-0 to C-3 done. C-4 to C-6 open; of C-4, "Fix with Claude" for a problem and for build errors is built.
 
 ## Milestone 3: bob support
 
@@ -335,7 +395,8 @@ Visual Studio solutions (`.sln`/`.vcxproj`) as a project type: lower priority th
 ## Open questions
 
 1. The app's name and its executable name.
-2. Per-workspace state: in the folder (`.codetools/`) or under `%APPDATA%`.
+2. ~~Per-workspace state: in the folder (`.codetools/`) or under `%APPDATA%`.~~ Decided 2026-12-17: in the folder, with
+   permissions kept outside it (I-2).
 3. Whether to keep `DocumentTabs`' one-child-window-per-tab model. It was needed to host editors the
    way VS does; the IDE could put every editor in the frame's own view tree. That decision is
    foundational, so make it during I-0, not later.

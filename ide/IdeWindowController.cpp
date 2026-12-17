@@ -8,10 +8,13 @@
 #include "ExplorerController.h"
 #include "McpController.h"
 #include "OutputController.h"
+#include "RunController.h"
+#include "WorkspaceController.h"
 
 #include <Settings.h>
 #include <SettingsFile.h>
 
+#include <newui/application.h>
 #include <newui/controls.h>
 #include <newui/dockcontroller.h>
 #include <newui/filewatcher.h>
@@ -20,6 +23,7 @@
 #include <newui/rootview.h>
 #include <newui/runloop.h>
 #include <newui/utils.h>
+#include <paths/paths.h>
 
 #include <stdexcept>
 
@@ -58,22 +62,26 @@ namespace codetools
             {"Build/Rebuild", "build.rebuild"},
             {"Build/Clean", "build.clean"},
             {"Build/Cancel Build", "build.cancel"},
+            {"Debug/Start or Continue", "debug.continue"},
+            {"Debug/Start Without Debugging", "run.start"},
+            {"Debug/Launch Settings...", "run.settings"},
             {"Debug/Start Debugging...", "debug.start"},
             {"Debug/Attach to Process...", "debug.attach"},
             {"Debug/Open Crash Dump...", "debug.openDump"},
-            {"Debug/Continue", "debug.continue"},
             {"Debug/Step Over", "debug.stepOver"},
             {"Debug/Step Into", "debug.stepInto"},
             {"Debug/Step Out", "debug.stepOut"},
             {"Debug/Break", "debug.break"},
             {"Debug/Detach", "debug.detach"},
-            {"Debug/Stop Debugging", "debug.stop"},
+            {"Debug/Stop", "debug.stop"},
             {"Debug/Toggle Breakpoint", "debug.toggleBreakpoint"},
             {"View/Claude", "view.claude"},
             {"View/Claude Usage", "view.claudeUsage"},
             {"View/Claude Log", "view.claudeLog"},
             {"Claude/Open Panel", "claude.ask"},
             {"Claude/Ask About Active Document", "claude.askAboutActiveDocument"},
+            {"Claude/Fix Selected Problem", "claude.fixProblem"},
+            {"Claude/Fix Build Errors", "claude.fixBuildErrors"},
             {"Claude/New Conversation", "claude.newConversation"},
             {"Claude/Stop", "claude.stop"},
         };
@@ -82,6 +90,15 @@ namespace codetools
     IdeWindowController::IdeWindowController(newui::Frame& frame, IdeOptions options, std::filesystem::path sessionPath)
         : newui::FrameController(frame), options_(std::move(options)), sessionPath_(std::move(sessionPath)), session_(Session::load(sessionPath_))
     {
+        std::vector<std::string> notes;
+        if (migrateSession(sessionPath_, WorkspaceController::privateRoot(sessionPath_), session_, notes))
+        {
+            session_.save(sessionPath_);
+        }
+        for (const std::string& note : notes)
+        {
+            OutputController::append("workspace: " + note);
+        }
     }
 
     IdeWindowController::~IdeWindowController() = default;
@@ -114,7 +131,10 @@ namespace codetools
         debugger_ = root.createOwned<DebuggerController>();
         build_ = root.createOwned<BuildController>();
         mcp_ = root.createOwned<McpController>(*explorer_, *output_, *debugger_, *build_);
-        claude_ = root.createOwned<ClaudeController>(*mcp_, *explorer_);
+        claude_ = root.createOwned<ClaudeController>(*mcp_, *explorer_, *build_);
+        workspace_ = root.createOwned<WorkspaceController>(session_, sessionPath_);
+        run_ = root.createOwned<RunController>();
+        context_.output = output_;
         if (!options_.claudeSidecar.empty())
         {
             claude_->setSidecarOverride(options_.claudeSidecar, {options_.claudeScenario});
@@ -123,7 +143,6 @@ namespace codetools
         {
             claude_->setAccountReplyOverride(options_.claudeAccountReply);
         }
-        claude_->setSettingsPath(settingsFile_->path());
         if (!options_.claudeToolLog.empty())
         {
             claude_->setToolLogFolder(options_.claudeToolLog);
@@ -141,9 +160,22 @@ namespace codetools
         debugger_->bind(context_);
         mcp_->bind(context_);
         claude_->bind(context_);
+        WorkspaceController::Parts parts;
+        parts.explorer = explorer_;
+        parts.build = build_;
+        parts.debugger = debugger_;
+        parts.mcp = mcp_;
+        parts.claude = claude_;
+        workspace_->bind(context_, parts);
+        run_->bind(context_, *build_, *debugger_, *workspace_);
+        connect(explorer_->onFolderChanging, [this](ExplorerController&, const std::string&) {
+            run_->folderChanging();
+            return newui::SyncReturn::Handled;
+        });
         addViewCommands();
+        const std::string folder = startFolder();
         context_.docks->build();
-        context_.docks->restore(session_.docks);
+        context_.docks->restore(workspace_->layoutOf(folder));
         bindMenus();
 
         connect(context_.docks->onStatusText, [this](newui::DockController&, const std::string& text) {
@@ -153,23 +185,29 @@ namespace codetools
         connect(explorer_->onFolderChanged, [this](ExplorerController&, const std::string& folder) {
             setFolderText(folder);
             build_->setFolder(folder);
+            explorer_->setBuildDir(build_->session().binaryDir().u8string());   // also when the same folder is opened again
+            return newui::SyncReturn::Handled;
+        });
+        connect(build_->onBuildTreeChanged, [this](BuildController&, const std::string& folder) {
+            explorer_->setBuildDir(folder);
             return newui::SyncReturn::Handled;
         });
 
-        CodeToolsVsix::DebugLaunchChoice& launch = debugger_->launchChoice();
-        launch.exe = options_.debugExe.empty() ? session_.debugExe : options_.debugExe;
-        launch.args = session_.debugArgs;
-        launch.cwd = session_.debugCwd;
-        launch.symbolPath = session_.debugSymbols;
-        build_->setPreferredPreset(session_.buildPreset);
-        build_->setPreferredTarget(session_.buildTarget);
+        connect(newui::Application::instance().onQueryEndSession, [this](newui::Application&, bool& canEnd, std::uint32_t) {
+            sessionMayEnd(canEnd);
+            return newui::SyncReturn::Handled;
+        });
+        connect(newui::Application::instance().onEndSession, [this](newui::Application&, bool ending, std::uint32_t) {
+            if (!ending)
+            {
+                ::ShutdownBlockReasonDestroy(frame().frameHandle());   // the user cancelled it
+            }
+            return newui::SyncReturn::Handled;
+        });
+
         mcp_->setApprovedFolders(session_.mcpApprovedFolders);
-        mcp_->setApprovedFiles(session_.mcpApprovedFiles);
-        mcp_->setApprovedDumps(session_.mcpApprovedDumps);
-        mcp_->setApprovedReads(session_.mcpApprovedReads);
 
         // Timers and the explorer's background work need the loop running: started from its first task.
-        const std::string folder = options_.folder.empty() ? session_.folder : options_.folder;
         const bool maximized = session_.maximized;
         newui::RunLoop::current().post(this, [this, folder, maximized]() {
             output_->start();
@@ -188,7 +226,12 @@ namespace codetools
             {
                 ::ShowWindow(frame().frameHandle(), SW_MAXIMIZE);
             }
-            explorer_->openFolder(folder);
+            explorer_->openFolder(folder);   // and with it the folder's state (WorkspaceController)
+            if (!options_.debugExe.empty())
+            {
+                debugger_->launchChoice().exe = std::filesystem::u8path(options_.debugExe);
+                run_->setAlwaysLaunchChoice(true);
+            }
         });
         OutputController::append("codetools started");
     }
@@ -212,6 +255,10 @@ namespace codetools
         for (const std::string& missing : context_.commands->bindMenus(*bar, kMenuBindings))
         {
             OutputController::append("menu binding not found: " + missing);
+        }
+        if (newui::MenuItem* recent = CommandsController::findMenuItem(*bar, "File/Open Recent"))
+        {
+            workspace_->bindRecentMenu(*recent);
         }
     }
 
@@ -242,24 +289,29 @@ namespace codetools
             session_.height = r.bottom - r.top;
             session_.maximized = placement.showCmd == SW_SHOWMAXIMIZED;
         }
-        session_.docks = context_.docks->state();
-        session_.folder = explorer_->folder();
-        const CodeToolsVsix::DebugLaunchChoice& launch = debugger_->launchChoice();
-        session_.debugExe = launch.exe.u8string();
-        session_.debugArgs = launch.args;
-        session_.debugCwd = launch.cwd.u8string();
-        session_.debugSymbols = launch.symbolPath;
-        const std::string preset = build_->selectedPreset();
-        if (!preset.empty())
-        {
-            session_.buildPreset = preset;
-        }
-        session_.buildTarget = build_->preferredTarget();
         session_.mcpApprovedFolders = mcp_->approvedFolders();
-        session_.mcpApprovedFiles = mcp_->approvedFiles();
-        session_.mcpApprovedDumps = mcp_->approvedDumps();
-        session_.mcpApprovedReads = mcp_->approvedReads();
-        session_.save(sessionPath_);
+        session_.save(sessionPath_);   // the folder and the recent list are kept by WorkspaceController
+        workspace_->save();
+    }
+
+    std::string IdeWindowController::startFolder() const
+    {
+        if (!options_.folder.empty())
+        {
+            return options_.folder;
+        }
+        if (!options_.restoreFolder || session_.folder.empty())
+        {
+            return std::string();
+        }
+        std::error_code ec;
+        if (paths::CheckedPath::check(newui::utf8ToWide(session_.folder)).isLocal() &&
+            !std::filesystem::is_directory(std::filesystem::u8path(session_.folder), ec))
+        {
+            OutputController::append("workspace: " + session_.folder + " no longer exists and was not opened again");
+            return std::string();
+        }
+        return session_.folder;
     }
 
     void IdeWindowController::loadSettings()
@@ -296,6 +348,26 @@ namespace codetools
         });
     }
 
+    void IdeWindowController::frameShouldClose(bool& canClose)
+    {
+        canClose = canClose && context_.documents->mayCloseAll();
+    }
+
+    void IdeWindowController::sessionMayEnd(bool& canEnd)
+    {
+        const HWND window = frame().frameHandle();
+        ::ShutdownBlockReasonDestroy(window);   // an earlier one's
+        const std::size_t count = context_.documents->unsavedCount();
+        if (count == 0)
+        {
+            return;
+        }
+        canEnd = false;
+        const std::wstring reason = std::to_wstring(count) + (count == 1 ? L" file has" : L" files have") + L" unsaved edits.";
+        ::ShutdownBlockReasonCreate(window, reason.c_str());
+        setStatus(newui::wideToUtf8(reason) + " Windows was asked to wait.");
+    }
+
     void IdeWindowController::frameWillClose()
     {
         saveSession();
@@ -305,6 +377,7 @@ namespace codetools
         // Views go with the window: what holds on to them lets go first.
         // The debugger first: ending the session wakes debug_* calls waiting for a stop, so the pipe's threads can be joined.
         debugger_->shutdown();
+        run_->shutdown();
         mcp_->shutdown();
         build_->shutdown();
         explorer_->shutdown();

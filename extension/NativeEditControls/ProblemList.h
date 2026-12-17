@@ -21,6 +21,20 @@ namespace CodeToolsVsix
         std::string message;      // clang's, if the range carries one (a lexer-level problem has none)
     };
 
+    // A problem a tool reported by line: what a build prints.
+    struct BuildProblem
+    {
+        std::size_t line = 0;     // 1-based
+        std::size_t column = 0;   // 1-based; 0 when the tool named none
+        bool isError = true;
+        std::string message;
+    };
+    // The styled ranges that mark them in text: the word at the column, or the line without its indentation. A problem on a
+    // line the text does not have is left out.
+    std::vector<newui::text::TextStyleRange> buildProblemRanges(const std::vector<BuildProblem>& problems, const std::wstring& text);
+    // The messages of the problem ranges at offset, errors first, one per line; "" when there are none.
+    std::string problemMessagesAt(const std::vector<const std::vector<newui::text::TextStyleRange>*>& layers, std::size_t offset);
+
     // The problems among ranges (the styled ranges of a text control), one per line, in line order. A
     // line with both an error and a warning is an error. Ranges of any other style are ignored.
     std::vector<Problem> collectProblems(const std::vector<newui::text::TextStyleRange>& ranges,

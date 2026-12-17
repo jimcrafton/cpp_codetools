@@ -107,9 +107,9 @@ protected:
     }
 
     // What CMake would have written for a build under dir_/build: the small fixture reply.
-    void addCMakeReply() {
-        fs::create_directories(dir_ / "build");
-        fs::copy(fs::path(EXPLORER_TEST_FIXTURES) / "ninja" / ".cmake", dir_ / "build" / ".cmake",
+    void addCMakeReply(const std::string& buildDir = "build") {
+        fs::create_directories(dir_ / buildDir);
+        fs::copy(fs::path(EXPLORER_TEST_FIXTURES) / "ninja" / ".cmake", dir_ / buildDir / ".cmake",
                  fs::copy_options::recursive);
     }
 
@@ -225,6 +225,33 @@ TEST_F(ProjectExplorerTest, WithoutACMakeBuildTreeProductsExplainsWhy) {
     const auto shown = rows();
     ASSERT_EQ(shown.size(), 1u);
     EXPECT_NE(shown[0].find("No CMake build folder"), std::string::npos);
+}
+
+// A preset may build anywhere (out/ninja-debug here), and the folder is often opened before its first configure.
+TEST_F(ProjectExplorerTest, TheHostsBuildFolderIsReadOnceItIsConfigured) {
+    const std::string buildDir = (dir_ / "out" / "ninja-debug").generic_string();
+    explorer_->setRoot(dir_.generic_string());
+    explorer_->setMode(ExplorerMode::Products);
+    explorer_->setBuildDir(buildDir);
+    ASSERT_EQ(rows().size(), 1u) << "not configured yet";
+    EXPECT_NE(rows()[0].find("No CMake build folder"), std::string::npos);
+
+    addCMakeReply("out/ninja-debug");
+    explorer_->setBuildDir(buildDir);   // the host's configure ended
+    ASSERT_EQ(rows().size(), 4u);
+    EXPECT_EQ(rows()[0], "Applications   (1)");
+    EXPECT_NE(explorer_->statusText().find("CMake: ninja-debug"), std::string::npos) << explorer_->statusText();
+}
+
+TEST_F(ProjectExplorerTest, TheHostsBuildFolderWinsOverTheUsualPlacesAndEndsWithItsFolder) {
+    addCMakeReply();   // build/
+    addCMakeReply("out/release");
+    explorer_->setRoot(dir_.generic_string());
+    EXPECT_NE(explorer_->statusText().find("CMake: build"), std::string::npos) << explorer_->statusText();
+    explorer_->setBuildDir((dir_ / "out" / "release").generic_string());
+    EXPECT_NE(explorer_->statusText().find("CMake: release"), std::string::npos) << explorer_->statusText();
+    explorer_->setRoot(dir_.generic_string());
+    EXPECT_NE(explorer_->statusText().find("CMake: build"), std::string::npos) << "setRoot forgets it: " << explorer_->statusText();
 }
 
 TEST_F(ProjectExplorerTest, AConfiguredButUndescribedBuildGetsAQueryAndAnExplanation) {

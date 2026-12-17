@@ -2,11 +2,13 @@
 
 #include <Logging.h>
 
+#include <newui/bundle.h>
 #include <newui/controls.h>
 #include <newui/dockcontroller.h>
 #include <newui/fontmanager.h>
 #include <newui/layout.h>
 #include <newui/runloop.h>
+#include <newui/segmentedcontrol.h>
 #include <newui/utils.h>
 
 #include <mutex>
@@ -18,6 +20,7 @@ namespace codetools
         // Lines from any thread, waiting for the panel's next flush.
         std::mutex g_pendingMutex;
         std::wstring g_pending;
+        std::wstring g_pendingProgram;
 
         const wchar_t* severityTag(cpptools::Severity severity)
         {
@@ -51,23 +54,55 @@ namespace codetools
         g_pending += L'\n';
     }
 
+    void OutputController::appendProgram(const std::string& line)
+    {
+        std::lock_guard<std::mutex> lock(g_pendingMutex);
+        g_pendingProgram += newui::utf8ToWide(line);
+        g_pendingProgram += L'\n';
+        if (g_pendingProgram.size() > 2 * kMaxChars)   // a program printing faster than the panel takes it
+        {
+            g_pendingProgram.erase(0, g_pendingProgram.size() - kMaxChars);
+        }
+    }
+
     void OutputController::bind(IdeContext& context)
     {
+        context_ = &context;
         auto* panel = new newui::Panel("output", "Output", newui::PanelBody::Fill);
-        // A TextControl has no scrollbar of its own.
-        auto* scroll = new newui::ScrollView();
-        scroll->setName("outputScroll");
-        scroll->vBar()->useFluentStyle(true);
-        scroll->hBar()->useFluentStyle(true);
-        scroll->setVisible(true);
-        scroll->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
-        panel->body().addChild(scroll);
-        text_ = new newui::TextControl();
-        text_->setName("outputText");
-        text_->setVisible(true);
-        text_->setFont(newui::FontManager::monospaceFont(12.0f));
-        text_->inputTraits().setReadOnly(true);
-        scroll->addChild(text_);
+        newui::View* loaded = newui::Bundle::instance().loadView("outputpanel");
+        if (auto* body = dynamic_cast<newui::SubView*>(loaded))
+        {
+            body->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
+            panel->body().addChild(body);
+            tabs_ = body->findView<newui::SegmentedControl>("outputTabs");
+            textScroll_ = body->findView<newui::ScrollView>("outputScroll");
+            programScroll_ = body->findView<newui::ScrollView>("programScroll");
+            text_ = body->findView<newui::TextControl>("outputText");
+            program_ = body->findView<newui::TextControl>("programText");
+        }
+        for (newui::ScrollView* scroll : {textScroll_, programScroll_})
+        {
+            if (scroll != nullptr)
+            {
+                scroll->vBar()->useFluentStyle(true);
+                scroll->hBar()->useFluentStyle(true);
+            }
+        }
+        for (newui::TextControl* text : {text_, program_})
+        {
+            if (text != nullptr)
+            {
+                text->setFont(newui::FontManager::monospaceFont(12.0f));
+                text->inputTraits().setReadOnly(true);
+            }
+        }
+        if (tabs_ != nullptr)
+        {
+            tabs_->onSelectionChanged.add([this](newui::SegmentedControl&) {
+                selectTab();
+                return newui::SyncReturn::Handled;
+            });
+        }
         newui::PanelSpec spec;
         spec.id = "output";
         spec.title = "Output";
@@ -85,28 +120,76 @@ namespace codetools
         });
     }
 
+    void OutputController::selectTab()
+    {
+        if (tabs_ == nullptr || textScroll_ == nullptr || programScroll_ == nullptr)
+        {
+            return;
+        }
+        textScroll_->setVisible(tabs_->selectedIndex() == kIdeTab);
+        programScroll_->setVisible(tabs_->selectedIndex() == kProgramTab);
+    }
+
+    void OutputController::showProgram()
+    {
+        context_->docks->showPanel("output");
+        if (tabs_ != nullptr)
+        {
+            tabs_->setSelectedIndex(kProgramTab);
+            selectTab();
+        }
+    }
+
+    void OutputController::clearProgram()
+    {
+        {
+            std::lock_guard<std::mutex> lock(g_pendingMutex);
+            g_pendingProgram.clear();
+        }
+        if (program_ != nullptr)
+        {
+            program_->inputTraits().setReadOnly(false);
+            program_->setText(L"");
+            program_->inputTraits().setReadOnly(true);
+        }
+    }
+
     void OutputController::flush()
     {
         CodeToolsVsix::flushQueuedLogs();
         std::wstring lines;
+        std::wstring programLines;
         {
             std::lock_guard<std::mutex> lock(g_pendingMutex);
             lines.swap(g_pending);
+            programLines.swap(g_pendingProgram);
         }
-        if (lines.empty() || text_ == nullptr)
+        if (text_ != nullptr)
+        {
+            appendTo(*text_, lines);
+        }
+        if (program_ != nullptr)
+        {
+            appendTo(*program_, programLines);
+        }
+    }
+
+    void OutputController::appendTo(newui::TextControl& view, const std::wstring& lines)
+    {
+        if (lines.empty())
         {
             return;
         }
-        std::wstring text = text_->text() + lines;
+        std::wstring text = view.text() + lines;
         if (text.size() > kMaxChars)
         {
             const std::size_t cut = text.find(L'\n', text.size() - kMaxChars);
             text.erase(0, cut == std::wstring::npos ? text.size() - kMaxChars : cut + 1);
         }
-        text_->inputTraits().setReadOnly(false);
-        text_->setText(text);
-        text_->inputTraits().setReadOnly(true);
-        text_->caret().setPosition(newui::text::TextPosition(text.size()));
+        view.inputTraits().setReadOnly(false);
+        view.setText(text);
+        view.inputTraits().setReadOnly(true);
+        view.caret().setPosition(newui::text::TextPosition(text.size()));
     }
 
     std::string OutputController::tail(std::size_t maxChars)
@@ -127,7 +210,11 @@ namespace codetools
         {
             newui::RunLoop::current().cancelPosts(this);
         }
+        tabs_ = nullptr;
+        textScroll_ = nullptr;
+        programScroll_ = nullptr;
         text_ = nullptr;
+        program_ = nullptr;
         newui::Controller::beforeDestruction();
     }
 }

@@ -53,6 +53,18 @@ TEST(DebugSession, LaunchStopsAtInitialBreakThenRunsToExit) {
     EXPECT_EQ(*snap.exitCode, 0u);
 }
 
+TEST(DebugSession, TheLaunchsEnvironmentReachesTheProgram) {
+    DebugSession s;
+    LaunchOptions o = fixtureLaunch("env");
+    char root[MAX_PATH] = {};
+    ::GetEnvironmentVariableA("SystemRoot", root, MAX_PATH);
+    o.environment = {"DEBUG_FIXTURE_ENV=set here", std::string("SystemRoot=") + root};
+    ASSERT_TRUE(s.launch(o).ok);
+    ASSERT_EQ(s.waitForStop().state, SessionState::Paused) << s.console();
+    ASSERT_TRUE(s.resume().ok);
+    EXPECT_EQ(s.waitForStop().exitCode.value_or(99), 0u);
+}
+
 // The fixture links incrementally: the call goes through an ILT jump stub, which has no lines and must not be a stop.
 TEST(DebugSession, StepIntoACallStopsInTheCalleesSource) {
     DebugSession s;

@@ -370,6 +370,7 @@ ScreenRect App::find(const std::string& name) {
     rect.w = reply.number("w");
     rect.h = reply.number("h");
     rect.visible = reply.flag("visible");
+    rect.enabled = reply.flag("enabled");
     return rect;
 }
 
@@ -774,6 +775,25 @@ std::vector<Reply> Reply::objects(const std::string& key) const {
     return found;
 }
 
+std::vector<MenuEntry> App::popupEntries() {
+    std::vector<MenuEntry> entries;
+    Reply popup = ask("{\"cmd\":\"popupMenu\"}");
+    if (!popup.ok()) {
+        return entries;
+    }
+    for (const Reply& item : popup.objects("items")) {
+        MenuEntry entry;
+        entry.text = item.text("text");
+        entry.separator = item.flag("separator");
+        entry.enabled = item.flag("enabled");
+        entry.checked = item.flag("checked");
+        entry.hasSubmenu = item.flag("hasSubmenu");
+        entry.box = ScreenRect{ item.number("x"), item.number("y"), item.number("w"), item.number("h"), true };
+        entries.push_back(entry);
+    }
+    return entries;
+}
+
 std::vector<MenuEntry> App::openMenu(const std::string& bar, const std::string& menu) {
     Reply buttons = ask("{\"cmd\":\"menuBar\",\"name\":" + quoteJson(bar) + "}");
     if (!buttons.ok()) {
@@ -793,19 +813,8 @@ std::vector<MenuEntry> App::openMenu(const std::string& bar, const std::string& 
             if (i == 50 && !ask("{\"cmd\":\"popupMenu\"}").ok()) {
                 clickAt(centre, true, false);
             }
-            Reply popup = ask("{\"cmd\":\"popupMenu\"}");
-            if (popup.ok()) {
-                std::vector<MenuEntry> entries;
-                for (const Reply& item : popup.objects("items")) {
-                    MenuEntry entry;
-                    entry.text = item.text("text");
-                    entry.separator = item.flag("separator");
-                    entry.enabled = item.flag("enabled");
-                    entry.checked = item.flag("checked");
-                    entry.hasSubmenu = item.flag("hasSubmenu");
-                    entry.box = ScreenRect{ item.number("x"), item.number("y"), item.number("w"), item.number("h"), true };
-                    entries.push_back(entry);
-                }
+            std::vector<MenuEntry> entries = popupEntries();
+            if (!entries.empty()) {
                 return entries;
             }
             ::Sleep(50);
@@ -833,16 +842,61 @@ void App::chooseMenuItem(const std::string& bar, const std::string& menu, const 
     throw std::runtime_error("no item '" + item + "' in the '" + menu + "' menu");
 }
 
-void App::closeMenu() {
-    waitForQuietUser();   // no bringToFront: the menu is open and taking the foreground would close it anyway
-    INPUT inputs[2] = {};
-    for (INPUT& input : inputs) {
-        input.type = INPUT_KEYBOARD;
-        input.ki.wVk = VK_ESCAPE;
+std::vector<MenuEntry> App::openSubmenu(const std::string& bar, const std::string& menu, const std::string& item) {
+    const std::vector<MenuEntry> outer = openMenu(bar, menu);
+    for (const MenuEntry& entry : outer) {
+        if (entry.text != item || !entry.hasSubmenu) {
+            continue;
+        }
+        clickAt(entry.box.center(), false, false);
+        for (int i = 0; i < 100; ++i) {
+            const std::vector<MenuEntry> inner = popupEntries();   // the submenu is above its parent
+            if (!inner.empty() && (inner.size() != outer.size() || inner.front().text != outer.front().text)) {
+                return inner;
+            }
+            ::Sleep(50);
+        }
+        closeMenu();
+        throw std::runtime_error("the submenu '" + item + "' did not open");
     }
-    inputs[1].ki.dwFlags = KEYEVENTF_KEYUP;
-    send(inputs, 2);
+    closeMenu();
+    throw std::runtime_error("no submenu '" + item + "' in the '" + menu + "' menu");
+}
+
+void App::chooseSubmenuItem(const std::string& bar, const std::string& menu, const std::string& item, const std::string& entry) {
+    for (const MenuEntry& inner : openSubmenu(bar, menu, item)) {
+        if (inner.separator || inner.text != entry) {
+            continue;
+        }
+        if (!inner.enabled) {
+            closeMenu(2);
+            throw std::runtime_error("the menu item '" + entry + "' is disabled");
+        }
+        clickAt(inner.box.center(), false, false);
+        waitIdle();
+        return;
+    }
+    closeMenu(2);
+    throw std::runtime_error("no item '" + entry + "' in the '" + item + "' submenu");
+}
+
+void App::closeMenu(int levels) {
+    waitForQuietUser();   // no bringToFront: the menu is open and taking the foreground would close it anyway
+    for (int level = 0; level < levels; ++level) {
+        INPUT inputs[2] = {};
+        for (INPUT& input : inputs) {
+            input.type = INPUT_KEYBOARD;
+            input.ki.wVk = VK_ESCAPE;
+        }
+        inputs[1].ki.dwFlags = KEYEVENTF_KEYUP;
+        send(inputs, 2);
+    }
     waitIdle();
+}
+
+bool App::closeWindow(std::chrono::milliseconds timeout) {
+    ::PostMessageW(mainWindow(), WM_CLOSE, 0, 0);
+    return ::WaitForSingleObject(process_, static_cast<DWORD>(timeout.count())) == WAIT_OBJECT_0;
 }
 
 void App::click(const std::string& name) {
@@ -914,6 +968,11 @@ void App::type(const std::wstring& text) {
 }
 
 void App::key(WORD virtualKey, bool ctrl, bool shift, bool alt) {
+    pressKey(virtualKey, ctrl, shift, alt);
+    waitIdle();
+}
+
+void App::pressKey(WORD virtualKey, bool ctrl, bool shift, bool alt) {
     bringToFront();
     std::vector<WORD> modifiers;
     if (ctrl) modifiers.push_back(VK_CONTROL);
@@ -935,7 +994,6 @@ void App::key(WORD virtualKey, bool ctrl, bool shift, bool alt) {
     inputs.push_back(makeKey(virtualKey, true));
     for (auto m = modifiers.rbegin(); m != modifiers.rend(); ++m) inputs.push_back(makeKey(*m, true));
     send(inputs.data(), static_cast<UINT>(inputs.size()));
-    waitIdle();
 }
 
 void App::holdKey(WORD virtualKey, int repeats, int intervalMs) {
@@ -963,6 +1021,84 @@ void App::holdKey(WORD virtualKey, int repeats, int intervalMs) {
         send(&up, 1);
     }
     waitIdle();
+}
+
+void App::hoverText(const std::string& name, std::size_t offset) {
+    POINT at = textPoint(name, offset);
+    at.x += kHoverInset;
+    bringToFront();
+    requireVisibleAt(at);
+    moveTo(POINT{ at.x + 1, at.y });   // two positions: the app hears of a move even if the pointer was there
+    moveTo(at);
+    waitIdle();
+}
+
+std::string App::messageBoxText() const {
+    struct Search { DWORD pid; std::string text; } search = { pid_, {} };
+    ::EnumWindows([](HWND window, LPARAM param) -> BOOL {
+        auto* s = reinterpret_cast<Search*>(param);
+        DWORD pid = 0;
+        wchar_t name[16] = {};
+        ::GetWindowThreadProcessId(window, &pid);
+        ::GetClassNameW(window, name, 16);
+        if (pid != s->pid || !::IsWindowVisible(window) || std::wstring(name) != L"#32770") {
+            return TRUE;
+        }
+        ::EnumChildWindows(window, [](HWND child, LPARAM out) -> BOOL {
+            wchar_t childClass[16] = {};
+            ::GetClassNameW(child, childClass, 16);
+            if (std::wstring(childClass) == L"Static") {
+                char text[2048] = {};
+                ::SendMessageTimeoutA(child, WM_GETTEXT, sizeof(text), reinterpret_cast<LPARAM>(text), SMTO_ABORTIFHUNG, 2000, nullptr);
+                *reinterpret_cast<std::string*>(out) += text;
+            }
+            return TRUE;
+        }, reinterpret_cast<LPARAM>(&s->text));
+        return s->text.empty() ? TRUE : FALSE;
+    }, reinterpret_cast<LPARAM>(&search));
+    return search.text;
+}
+
+void App::requestClose() {
+    ::PostMessageW(mainWindow(), WM_CLOSE, 0, 0);
+}
+
+bool App::agreesToShutdown(std::wstring& reason) const {
+    reason.clear();
+    DWORD_PTR answer = 0;
+    if (!::SendMessageTimeoutW(mainWindow(), WM_QUERYENDSESSION, 0, 0, SMTO_ABORTIFHUNG, 5000, &answer)) {
+        throw std::runtime_error("no answer to WM_QUERYENDSESSION");
+    }
+    wchar_t text[256] = {};
+    DWORD size = 256;
+    if (::ShutdownBlockReasonQuery(mainWindow(), text, &size)) {
+        reason = text;
+    }
+    return answer != 0;
+}
+
+void App::cancelShutdown() const {
+    DWORD_PTR answer = 0;
+    ::SendMessageTimeoutW(mainWindow(), WM_ENDSESSION, FALSE, 0, SMTO_ABORTIFHUNG, 5000, &answer);
+}
+
+std::string App::tooltipText() const {
+    struct Search { DWORD pid; std::string text; } search = { pid_, {} };
+    ::EnumWindows([](HWND window, LPARAM param) -> BOOL {
+        auto* s = reinterpret_cast<Search*>(param);
+        DWORD pid = 0;
+        wchar_t name[64] = {};
+        ::GetWindowThreadProcessId(window, &pid);
+        ::GetClassNameW(window, name, 64);
+        if (pid != s->pid || !::IsWindowVisible(window) || std::wstring(name) != L"tooltips_class32") {
+            return TRUE;
+        }
+        char text[1024] = {};
+        ::SendMessageTimeoutA(window, WM_GETTEXT, sizeof(text), reinterpret_cast<LPARAM>(text), SMTO_ABORTIFHUNG, 2000, nullptr);
+        s->text = text;
+        return s->text.empty() ? TRUE : FALSE;
+    }, reinterpret_cast<LPARAM>(&search));
+    return search.text;
 }
 
 void App::wheel(const std::string& name, int notches) {

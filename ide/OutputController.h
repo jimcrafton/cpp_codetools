@@ -8,17 +8,22 @@
 
 namespace newui
 {
+    class ScrollView;
+    class SegmentedControl;
     class TextControl;
 }
 
 namespace codetools
 {
-    // The "output" panel: the editors' and services' log lines (Logging.h), and whatever the shell writes with append().
+    // The "output" panel (outputpanel.newui). Its IDE tab has the editors' and services' log lines (Logging.h) and whatever the
+    // shell writes with append(); its Program tab, what a program run with Ctrl+F5 prints.
     class OutputController : public newui::Controller
     {
     public:
         static constexpr int kFlushMs = 100;
-        static constexpr std::size_t kMaxChars = 1u << 20;   // older text is dropped past this
+        static constexpr std::size_t kMaxChars = 1u << 20;   // older text is dropped past this (each tab)
+        static constexpr std::size_t kIdeTab = 0;
+        static constexpr std::size_t kProgramTab = 1;
 
         OutputController();
 
@@ -28,7 +33,12 @@ namespace codetools
         void start();
         // One line; any thread.
         static void append(const std::string& line);
-        // The last maxChars characters shown (lines still queued are moved in first).
+        // One line for the Program tab; any thread.
+        static void appendProgram(const std::string& line);
+        void clearProgram();
+        // Brings the panel up with the Program tab.
+        void showProgram();
+        // The last maxChars characters of the IDE tab (lines still queued are moved in first).
         std::string tail(std::size_t maxChars);
 
     protected:
@@ -36,7 +46,15 @@ namespace codetools
 
     private:
         void flush();
+        static void appendTo(newui::TextControl& view, const std::wstring& lines);
+        void selectTab();
 
-        newui::TextControl* text_ = nullptr;   // owned by the panel
+        IdeContext* context_ = nullptr;
+        // Owned by the panel's view tree.
+        newui::SegmentedControl* tabs_ = nullptr;
+        newui::ScrollView* textScroll_ = nullptr;
+        newui::ScrollView* programScroll_ = nullptr;
+        newui::TextControl* text_ = nullptr;
+        newui::TextControl* program_ = nullptr;
     };
 }

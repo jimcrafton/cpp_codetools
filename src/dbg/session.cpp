@@ -712,8 +712,15 @@ struct DebugSession::Impl {
         std::wstring cwd = opt.cwd.wstring();
         DEBUG_CREATE_PROCESS_OPTIONS cpo = {};
         cpo.CreateFlags = DEBUG_PROCESS | DEBUG_ONLY_THIS_PROCESS;
-        HRESULT hr = e->client->CreateProcess2Wide(0, cmd.data(), &cpo, sizeof cpo,
-                                                   cwd.empty() ? nullptr : cwd.c_str(), nullptr);
+        // Each entry, a NUL after it, and one more at the end. The engine knows it is wide: with CREATE_UNICODE_ENVIRONMENT
+        // in CreateFlags it answers E_NOTIMPL.
+        std::wstring environment;
+        for (const std::string& entry : opt.environment) {
+            environment += toWide(entry);
+            environment += L'\0';
+        }
+        HRESULT hr = e->client->CreateProcess2Wide(0, cmd.data(), &cpo, sizeof cpo, cwd.empty() ? nullptr : cwd.c_str(),
+                                                   environment.empty() ? nullptr : environment.c_str());
         if (FAILED(hr)) {
             return fail(hrText("CreateProcess failed", hr));
         }

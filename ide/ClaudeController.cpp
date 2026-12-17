@@ -1,5 +1,6 @@
 #include "ClaudeController.h"
 
+#include "BuildController.h"
 #include "ClaudeLogView.h"
 #include "ClaudePanel.h"
 #include "CommandsController.h"
@@ -9,7 +10,7 @@
 #include "OutputController.h"
 
 #include <Settings.h>
-#include <lex/json5_edit.h>
+#include <claudepanel/problem_prompt.h>
 #include <paths/paths.h>
 
 #include <newui/bundle.h>
@@ -112,8 +113,8 @@ namespace codetools
         }
     }
 
-    ClaudeController::ClaudeController(McpController& mcp, ExplorerController& explorer)
-        : mcp_(mcp), explorer_(explorer)
+    ClaudeController::ClaudeController(McpController& mcp, ExplorerController& explorer, BuildController& build)
+        : mcp_(mcp), explorer_(explorer), build_(build)
     {
         host_ = std::make_unique<claudepanel::SidecarHost>([this](const claudepanel::SidecarEvent& e) {
             if (loop_ != nullptr)
@@ -150,11 +151,11 @@ namespace codetools
             panel_->onUndoTurn = [this]() { undoTurn(); };
             panel_->onContinue = [this]() { ask(kContinuePrompt); };
             panel_->onApprovalAnswer = [this](const std::string& id, claudepanel::Approvals::Answer answer) { answerApproval(id, answer); };
-            approvals_.setAlwaysAllowed(newui::wideToUtf8(CodeToolsVsix::Settings::instance().getString(CodeToolsVsix::Settings::kClaudeAlwaysAllow)));
-            connect(CodeToolsVsix::Settings::instance().onChanged, [this](CodeToolsVsix::Settings& settings, const std::string& key) {
+            applyAlwaysAllowed();
+            connect(CodeToolsVsix::Settings::instance().onChanged, [this](CodeToolsVsix::Settings&, const std::string& key) {
                 if (key == CodeToolsVsix::Settings::kClaudeAlwaysAllow.key)
                 {
-                    approvals_.setAlwaysAllowed(newui::wideToUtf8(settings.getString(CodeToolsVsix::Settings::kClaudeAlwaysAllow)));
+                    applyAlwaysAllowed();
                 }
                 return newui::SyncReturn::Handled;
             });
@@ -199,6 +200,8 @@ namespace codetools
             ask("In two or three sentences, say what " + newui::wideToUtf8(path) +
                 " is for. Read it with the codetools read_document tool; change nothing.");
         }});
+        commands.add({"claude.fixProblem", [this]() { fixProblem(); }});
+        commands.add({"claude.fixBuildErrors", [this]() { fixBuildErrors(); }});
         commands.add({"claude.stop", [this]() { stop(); }});
         commands.add({"claude.newConversation", [this]() { newConversation(); }});
     }
@@ -336,6 +339,85 @@ namespace codetools
             return false;
         }
         return true;
+    }
+
+    void ClaudeController::fixProblem()
+    {
+        using claudepanel::ProblemPrompt;
+        const std::vector<ProblemPrompt::Item> items = ProblemPrompt::items(build_.shownDiagnostics());
+        const std::optional<std::size_t> row = build_.selectedProblem();
+        if (!row || *row >= items.size())
+        {
+            context_->docks->showPanel("problems");
+            context_->status("Select a problem to fix first.");
+            return;
+        }
+        askToFix(ProblemPrompt::fixOne(items[*row], [this](const std::filesystem::path& file) { return sourceText(file); }));
+    }
+
+    void ClaudeController::fixBuildErrors()
+    {
+        using claudepanel::ProblemPrompt;
+        if (build_.session().status().running)
+        {
+            context_->status("A build is running: wait for it to finish.");
+            return;
+        }
+        const std::string prompt = ProblemPrompt::fixErrors(ProblemPrompt::items(build_.shownDiagnostics()),
+                                                            [this](const std::filesystem::path& file) { return sourceText(file); });
+        if (prompt.empty())
+        {
+            context_->status("The last build has no errors to fix.");
+            return;
+        }
+        askToFix(prompt);
+    }
+
+    void ClaudeController::askToFix(const std::string& prompt)
+    {
+        context_->docks->showPanel("claude");
+        // Tool output may not be UTF-8, which the sidecar's protocol needs: what is not is replaced.
+        ask(newui::wideToUtf8(newui::utf8ToWide(prompt)));
+    }
+
+    std::optional<std::string> ClaudeController::sourceText(const std::filesystem::path& file) const
+    {
+        static constexpr std::uintmax_t kMaxSourceBytes = 8u << 20;
+        const std::string folder = explorer_.folder();
+        const paths::CheckedPath checked = paths::CheckedPath::check(file.wstring());
+        if (folder.empty() || !checked.isLocal() || !paths::isUnder(checked, paths::CheckedPath::check(newui::utf8ToWide(folder))))
+        {
+            return std::nullopt;
+        }
+        const std::string key = newui::normalizePath(file.u8string());
+        CodeToolsVsix::DocumentTabs& tabs = context_->documents->tabs();
+        for (std::size_t i = 0; i < tabs.count(); ++i)
+        {
+            std::wstring text;
+            if (newui::normalizePath(newui::wideToUtf8(tabs.pathAt(i))) == key && tabs.editorAt(i) != nullptr &&
+                tabs.editorAt(i)->documentText(text))
+            {
+                return newui::wideToUtf8(text);
+            }
+        }
+        std::error_code ec;
+        const std::filesystem::path target = checked.target();
+        const std::uintmax_t size = std::filesystem::file_size(target, ec);
+        if (ec || size > kMaxSourceBytes)
+        {
+            return std::nullopt;
+        }
+        std::ifstream in(target, std::ios::binary);
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (!in && !in.eof())
+        {
+            return std::nullopt;
+        }
+        if (text.rfind("\xEF\xBB\xBF", 0) == 0)
+        {
+            text.erase(0, 3);
+        }
+        return text;
     }
 
     void ClaudeController::stop()
@@ -761,6 +843,7 @@ namespace codetools
         const bool conversation = !always && answer == Answer::AllowForConversation && claudepanel::Approvals::offersConversation(*asked);
         const std::string tool = asked->tool;
         const std::string action = claudepanel::Approvals::action(*asked);
+        const std::string group = asked->group;
         approvals_.answer(requestId, answer);
         std::string note;
         if (answer == Answer::Deny)
@@ -772,7 +855,7 @@ namespace codetools
         else if (always)
         {
             sendApproval(requestId, "allowSession", "user: always allow");
-            note = saveAlwaysAllowed() ? "You always allow: " : "You allowed for this conversation (your settings file could not be changed): ";
+            note = saveAlwaysAllowed(group) ? "You always allow in this folder: " : "You allowed until codetools closes (it could not be saved): ";
             decided(tool, "user: always allow", false);
         }
         else if (conversation)
@@ -793,12 +876,6 @@ namespace codetools
             panel_->appendNote(note + action);
         }
         showNextApproval();
-    }
-
-    std::wstring ClaudeController::lfOnly(std::wstring text)
-    {
-        text.erase(std::remove(text.begin(), text.end(), L'\r'), text.end());
-        return text;
     }
 
     void ClaudeController::noteEdit(const std::wstring& path, const std::wstring& before, const std::wstring& after)
@@ -847,22 +924,12 @@ namespace codetools
                 skipped += (skipped.empty() ? "" : ", ") + name + " (cannot open)";
                 continue;
             }
-            if (lfOnly(now) != lfOnly(edit.after))
+            if (now != edit.after)
             {
                 skipped += (skipped.empty() ? "" : ", ") + name + " (changed since)";
                 continue;
             }
-            std::wstring before = lfOnly(edit.before);
-            if (now.find(L"\r\n") != std::wstring::npos)
-            {
-                std::wstring crlf;
-                for (wchar_t c : before)
-                {
-                    crlf += c == L'\n' ? std::wstring(L"\r\n") : std::wstring(1, c);
-                }
-                before = std::move(crlf);
-            }
-            if (editor->replaceDocumentText(0, now.size(), before))
+            if (editor->replaceDocumentText(0, now.size(), edit.before))
             {
                 restored += (restored.empty() ? "" : ", ") + name;
             }
@@ -937,47 +1004,28 @@ namespace codetools
         }
     }
 
-    bool ClaudeController::saveAlwaysAllowed()
+    void ClaudeController::setFolderAlwaysAllowed(const std::string& groups)
     {
-        const std::string text = claudepanel::Approvals::groupsText(approvals_.alwaysAllowed());
-        if (settingsPath_.empty())
+        folderAllowed_ = groups;
+        applyAlwaysAllowed();
+    }
+
+    void ClaudeController::applyAlwaysAllowed()
+    {
+        approvals_.setAlwaysAllowed(newui::wideToUtf8(CodeToolsVsix::Settings::instance().getString(CodeToolsVsix::Settings::kClaudeAlwaysAllow)) +
+                                    "," + folderAllowed_);
+    }
+
+    bool ClaudeController::saveAlwaysAllowed(const std::string& group)
+    {
+        folderAllowed_ += (folderAllowed_.empty() ? "" : ", ") + group;
+        const std::string file = onAlwaysAllowedChanged ? onAlwaysAllowedChanged(folderAllowed_) : std::string();
+        if (file.empty())
         {
-            say("Claude: no settings file, so Always allow lasts until codetools closes");
+            say("Claude: no folder is open or its state could not be written, so Always allow lasts until codetools closes");
             return false;
         }
-        std::string old;
-        {
-            std::ifstream in(settingsPath_, std::ios::binary);
-            std::stringstream buffer;
-            buffer << in.rdbuf();
-            old = buffer.str();
-        }
-        const std::optional<std::wstring> updated =
-            lex::json5::setValue(newui::utf8ToWide(old), {L"claude", L"alwaysAllow"}, lex::json5::quote(newui::utf8ToWide(text)));
-        if (!updated)
-        {
-            say("Claude: " + settingsPath_.u8string() + " has errors, so Always allow was not saved (allowed for this conversation)");
-            return false;
-        }
-        std::error_code ec;
-        std::filesystem::create_directories(settingsPath_.parent_path(), ec);
-        const std::filesystem::path temp = settingsPath_.u8string() + ".tmp";
-        {
-            std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-            out << newui::wideToUtf8(*updated);
-            if (!out)
-            {
-                say("Claude: could not write " + temp.u8string());
-                return false;
-            }
-        }
-        std::filesystem::rename(temp, settingsPath_, ec);   // replaces it in one step
-        if (ec)
-        {
-            say("Claude: could not replace " + settingsPath_.u8string() + ": " + ec.message());
-            return false;
-        }
-        say("Claude: always allowing " + text + " (saved in " + settingsPath_.u8string() + ")");
+        say("Claude: always allowing " + folderAllowed_ + " in this folder (saved in " + file + ")");
         return true;
     }
 

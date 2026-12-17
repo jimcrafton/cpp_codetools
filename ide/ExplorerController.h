@@ -28,9 +28,13 @@ namespace codetools
         const std::string& folder() const { return folder_; }
         // Shows a folder (call once the run loop is pumping: the explorer works in the background).
         void openFolder(const std::string& folder);
+        // The selected preset's build folder, for the Products view (ProjectExplorer::setBuildDir).
+        void setBuildDir(const std::string& folder);
         // Stops the explorer before its views go.
         void shutdown();
 
+        // openFolder() is about to show this folder; folder() is still the old one.
+        newui::Delegate<ExplorerController, const std::string&> onFolderChanging;
         newui::Delegate<ExplorerController, const std::string&> onFolderChanged;
 
     protected:

@@ -14,6 +14,7 @@
 namespace newui
 {
     class MenuBar;
+    class MenuItem;
     class View;
 }
 
@@ -57,6 +58,9 @@ namespace codetools
 
         // Binds menu items, named by path ("File/Save"), to command ids. Returns what could not be bound (an unknown item or command).
         std::vector<std::string> bindMenus(newui::MenuBar& bar, const std::vector<std::pair<std::string, std::string>>& table);
+
+        // The menu item at a path ("File/Open Recent"); null when there is none.
+        static newui::MenuItem* findMenuItem(newui::MenuBar& bar, const std::string& path);
 
     protected:
         void beforeDestruction() override;

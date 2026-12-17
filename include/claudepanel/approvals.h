@@ -57,7 +57,7 @@ public:
     static bool offersConversation(const Request& request);
     static bool offersAlways(const Request& request) { return request.rule == Rule::AskOnce; }
 
-    // The groups the user always allows (their settings, claude.alwaysAllow: "build, debug"). Unknown names are dropped.
+    // The groups the user always allows ("build, debug"): their setting's and the open folder's. Unknown names are dropped.
     void setAlwaysAllowed(const std::string& groupsText);
     const std::set<std::string>& alwaysAllowed() const { return always_; }
     static std::string groupsText(const std::set<std::string>& groups);   // "build, debug"

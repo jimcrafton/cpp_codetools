@@ -7,12 +7,15 @@
 #include <newui/textfolding.h>
 
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "CppDiagnostics.h"
 #include "DocumentEditService.h"
 #include "EditorStatusBar.h"
 #include "FindReplaceController.h"
 #include "HighlightController.h"
+#include "HoverTooltip.h"
 #include "NativeEditor.h"
 #include "Settings.h"
 #include "ThemeEvents.h"
@@ -67,6 +70,8 @@ namespace CodeToolsVsix
         bool save(const wchar_t* filePath, std::size_t filePathLength) override;
         bool documentText(std::wstring& out) const override;
         bool replaceDocumentText(std::size_t offset, std::size_t length, const std::wstring& text) override;
+        bool viewPosition(ViewPosition& out) const override;
+        bool restoreViewPosition(const ViewPosition& position) override;
 
         // Editing commands act on the source pane (false when there is nothing to undo / redo / copy /
         // paste). Find / Replace / GotoLine open the Find and Go to line overlays (a GotoLine that names a
@@ -91,6 +96,7 @@ namespace CodeToolsVsix
         FindReplaceController* findReplace() const { return find_.get(); }
         EditorStatusBar* statusBar() const { return status_.get(); }
     private:
+        static constexpr float kFirstLineSlack = 1.0f;   // a first line cut by less than this still counts as the first
         std::uint64_t editVersion_ = 1;
         std::filesystem::path registeredPath_;
         void registerForEdits(const std::wstring& path);
@@ -112,7 +118,26 @@ namespace CodeToolsVsix
         std::function<void(std::size_t)> marginClicked_;
     public:
         void setMarginClickedHandler(std::function<void(std::size_t)> handler) override { marginClicked_ = std::move(handler); }
+        void showBuildProblems(const std::string& source, std::uint64_t run, const std::vector<BuildProblem>& problems) override;
+        // The messages of the problems at an offset, as the tooltip shows them.
+        std::string problemsAt(std::size_t offset) const;
     private:
+        // Each source of build problems has its own style layer (HighlightController::kBuildLayer + its index here).
+        struct BuildMarks
+        {
+            std::string source;
+            std::uint64_t run = 0;
+            std::size_t shown = 0;   // how many of the run's problems are in the layer
+        };
+        std::vector<BuildMarks> buildMarks_;
+
+        // A problem's message while the pointer is on its squiggle or on the text after its line.
+        newui::SyncReturn handleMouseMove(newui::View& sender, const newui::Point& point, std::uint32_t buttons, std::uint32_t keys);
+        newui::SyncReturn handleMouseLeft(newui::View& sender, const newui::Point& point, std::uint32_t buttons, std::uint32_t keys);
+        static constexpr float kTooltipOffset = 18.0f;   // below the pointer
+        HoverTooltip problemTooltip_;
+        newui::Connection mouseMoveConnection_;
+        newui::Connection mouseLeftConnection_;
         std::shared_ptr<CppDocument> document_;   // what the parse thinks the text is (its path), shared with the worker
 
         // Points the highlight passes at what kind of file is loaded (see FileKind).

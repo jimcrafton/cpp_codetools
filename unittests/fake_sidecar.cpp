@@ -27,6 +27,8 @@
 //                   bar asks; the call waits for its answer)
 //   edits           prompt -> edit_document over the IDE's pipe on <cwd>\inside.cpp ("two" -> "TWO") and
 //                   <cwd>\other.cpp ("b" -> "B"), each with its tool event, then normal
+//   fixes           prompt -> if it names main.cpp:3, edit_document over the IDE's pipe on <cwd>\main.cpp
+//                   ("missing" -> "0"), with its tool event; then normal
 //   maxTurns        prompt -> a delta "maxTurns=<what start gave> ", then the end of the turn at the step limit
 //   readShare       prompt -> checkPath for a \\127.0.0.1 share file, <cwd>\inside.cpp and C:\Windows\win.ini (as Read
 //                   would); the host's pathCheck is echoed as {"type":"pathCheckSeen","answer":...}, then, as the real
@@ -315,6 +317,13 @@ int main(int argc, char** argv) {
                         send(R"({"type":"tool","conversationId":"c1","toolUseId":")" + use + R"(","result":"edited","isError":)" +
                              (ok ? "false" : "true") + "}");
                     }
+                }
+                if (scenario == "fixes" && line.find("main.cpp:3") != std::string::npos) {
+                    const std::string args = R"({"path":")" + cwd + R"(\\main.cpp","oldText":"missing","newText":"0"})";
+                    send(R"({"type":"tool","conversationId":"c1","toolUseId":"f1","name":"mcp__codetools__edit_document","input":)" + args + "}");
+                    const bool ok = callIdeTool(pipe, "edit_document", args);
+                    send(std::string(R"({"type":"tool","conversationId":"c1","toolUseId":"f1","result":"edited","isError":)") +
+                         (ok ? "false" : "true") + "}");
                 }
                 if (scenario == "callsTool" && !callIdeTool(pipe)) {
                     std::fprintf(stderr, "fake: cannot reach the IDE's pipe %s\n", pipe.c_str());

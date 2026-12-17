@@ -1,5 +1,5 @@
 // Debuggee for cppdebug_tests. Tests find lines by the MARK_ comments, so edit freely.
-// Modes (argv[1]): none = compute() and exit 0; spin; loop; crash; throw; dll.
+// Modes (argv[1]): none = compute() and exit 0; spin; loop; crash; throw; dll; env (exit 0 if DEBUG_FIXTURE_ENV is "set here").
 #include <windows.h>
 
 #include <string>
@@ -52,6 +52,11 @@ int main(int argc, char** argv) {
         HMODULE lib = ::LoadLibraryA((dir + "cppdebug_fixture_dll.dll").c_str());
         auto work = lib ? (int (*)(int))::GetProcAddress(lib, "dll_work") : nullptr;
         return work && work(3) == 6 ? 0 : 1;
+    }
+    if (mode == "env") {
+        char value[64] = {};
+        ::GetEnvironmentVariableA("DEBUG_FIXTURE_ENV", value, sizeof(value));
+        return std::string(value) == "set here" ? 0 : 1;
     }
     int r = compute(3, 4); // MARK_CALL
     return r == 14 ? 0 : 1; // MARK_END

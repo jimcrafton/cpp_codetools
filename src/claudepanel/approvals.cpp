@@ -64,7 +64,7 @@ Approvals::Action Approvals::onApprove(Request request, std::string& reason) {
         return Action::Deny;
     case Rule::AskOnce:
         if (always_.count(d.group) != 0) {
-            reason = "always allowed (your settings)";
+            reason = "always allowed (you)";
             return Action::Allow;
         }
         if (allowedForConversation(d.group)) {
@@ -176,7 +176,7 @@ std::string Approvals::detail(const Request& request) {
 std::string Approvals::scope(const Request& request) {
     if (request.rule == Rule::AskOnce) {
         return std::string("Covers ") + (request.group == kBuildGroup ? "configuring and building" : "running the debugger") +
-               "; Always is kept in your settings.";
+               "; Always is for this folder, kept in your profile.";
     }
     if (request.outsideFolder) {
         return "Allow for this conversation covers these paths only.";

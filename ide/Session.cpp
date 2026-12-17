@@ -1,20 +1,49 @@
 #include "Session.h"
 
+#include "StateFile.h"
+
 #include <json5/json5_input.hpp>
 #include <json5/json5_output.hpp>
 #include <json5/json5_reflect.hpp>
 
 #include <newui/utils.h>
 
-JSON5_CLASS(newui::DockState::Area, size, collapsed)
-JSON5_CLASS(newui::DockState::PanelState, id, collapsed, userHidden, floating, floatX, floatY, bodyHeight)
-JSON5_CLASS(newui::DockState, areas, panels, selected)
-JSON5_CLASS(codetools::McpApprovals, mcpApprovedFolders, mcpApprovedFiles, mcpApprovedDumps, mcpApprovedReads)
-JSON5_CLASS_INHERIT(codetools::Session, codetools::McpApprovals, left, top, width, height, maximized, folder, docks, debugExe, debugArgs,
-                    debugCwd, debugSymbols, buildPreset, buildTarget)
+#include <algorithm>
+
+JSON5_CLASS(codetools::Session, version, left, top, width, height, maximized, folder, recentFolders, mcpApprovedFolders)
 
 namespace codetools
 {
+    namespace
+    {
+        std::string comparable(const std::string& path)
+        {
+            std::string text = newui::toLowerCase(std::filesystem::u8path(path).lexically_normal().make_preferred().u8string());
+            while (!text.empty() && text.back() == '\\')
+            {
+                text.pop_back();
+            }
+            return text;
+        }
+    }
+
+    void Session::addRecent(const std::string& path)
+    {
+        if (path.empty())
+        {
+            return;
+        }
+        const std::string wanted = comparable(path);
+        recentFolders.erase(std::remove_if(recentFolders.begin(), recentFolders.end(),
+                                           [&wanted](const std::string& known) { return comparable(known) == wanted; }),
+                            recentFolders.end());
+        recentFolders.insert(recentFolders.begin(), path);
+        if (recentFolders.size() > kMaxRecent)
+        {
+            recentFolders.resize(kMaxRecent);
+        }
+    }
+
     std::filesystem::path Session::defaultPath()
     {
         const std::string folder = newui::SpecialFolders::localAppData();
@@ -23,28 +52,17 @@ namespace codetools
 
     Session Session::load(const std::filesystem::path& path)
     {
-        Session session;
-        std::error_code ec;
-        if (path.empty() || !std::filesystem::exists(path, ec))
-        {
-            return session;
-        }
+        std::string text;
         Session read;
-        if (json5::from_file(path.u8string(), read))
+        if (!statefile::read(path, text) || json5::from_string(text, read))
         {
-            return session;   // unreadable: start from the defaults
+            return Session();   // missing or unreadable: start from the defaults
         }
         return read;
     }
 
     bool Session::save(const std::filesystem::path& path) const
     {
-        if (path.empty())
-        {
-            return false;
-        }
-        std::error_code ec;
-        std::filesystem::create_directories(path.parent_path(), ec);
-        return json5::to_file(path.u8string(), *this);
+        return statefile::write(path, json5::to_string(*this));
     }
 }

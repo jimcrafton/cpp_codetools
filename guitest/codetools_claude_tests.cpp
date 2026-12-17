@@ -21,6 +21,11 @@ namespace {
 
 namespace fs = std::filesystem;
 
+std::string textOfFile(const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
 class ClaudeFolder {
 public:
     ClaudeFolder() {
@@ -44,6 +49,16 @@ public:
             text += std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
         }
         return text;
+    }
+    // The folder's state outside it (one folder was opened, so there is one); empty when none was written.
+    fs::path privateState() const {
+        std::error_code ec;
+        for (fs::directory_iterator it(path_ / "workspaces", ec), end; !ec && it != end; it.increment(ec)) {
+            if (fs::exists(it->path() / "private.json5")) {
+                return it->path() / "private.json5";
+            }
+        }
+        return {};
     }
     std::string settingsText() const {
         std::ifstream in(settings(), std::ios::binary);
@@ -301,7 +316,7 @@ TEST(CodetoolsClaudeGui, ABuildIsAskedOncePerConversationAndOtherToolsFollowTheR
     EXPECT_EQ(conversation(app).find("t3r1="), std::string::npos) << conversation(app);
 }
 
-TEST(CodetoolsClaudeGui, AlwaysAllowIsWrittenToTheUsersSettingsAndOutlivesTheConversation) {
+TEST(CodetoolsClaudeGui, AlwaysAllowIsKeptForTheFolderInTheProfileAndOutlivesTheConversation) {
     ClaudeFolder folder;
     std::ofstream(folder.settings(), std::ios::binary) << "{\n  // mine\n  mcp: { policy: \"standard\" }\n}\n";
     guitest::App app = launchWithFake(folder, "approvals");
@@ -315,21 +330,28 @@ TEST(CodetoolsClaudeGui, AlwaysAllowIsWrittenToTheUsersSettingsAndOutlivesTheCon
     EXPECT_FALSE(shown(app, "claudeAlwaysAllowButton")) << "never for what is asked every time";
     app.click("claudeDenyButton");
     ASSERT_TRUE(conversationShows(app, "t1r5=deny(user: deny)")) << conversation(app);
-    EXPECT_TRUE(conversationShows(app, "[You always allow: build]")) << conversation(app);
-    EXPECT_EQ(folder.settingsText(), "{\n  // mine\n  mcp: { policy: \"standard\" },\n  claude: { alwaysAllow: \"build\" }\n}\n");
+    EXPECT_TRUE(conversationShows(app, "[You always allow in this folder: build]")) << conversation(app);
+    EXPECT_EQ(folder.settingsText(), "{\n  // mine\n  mcp: { policy: \"standard\" }\n}\n") << "the user's settings are for every folder";
+    const fs::path kept = folder.privateState();
+    ASSERT_FALSE(kept.empty());
+    EXPECT_NE(textOfFile(kept).find("claudeAlwaysAllow: \"build\""), std::string::npos) << textOfFile(kept);
+    EXPECT_FALSE(fs::exists(folder.project() / ".codetools")) << "never in the folder";
     ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return claudeStatus(app).find("working") == std::string::npos; }));
 
     // A new conversation builds without asking.
     app.click("claudeNewButton");
     send(app, L"again");
     ASSERT_TRUE(cardAsks(app, "Claude wants to run an IDE command")) << conversation(app);
-    EXPECT_TRUE(conversationShows(app, "t2r1=allow(always allowed (your settings))")) << conversation(app);
+    EXPECT_TRUE(conversationShows(app, "t2r1=allow(always allowed (you))")) << conversation(app);
     app.click("claudeDenyButton");
     ASSERT_TRUE(conversationShows(app, "t2r5=deny(user: deny)")) << conversation(app);
     ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return claudeStatus(app).find("working") == std::string::npos; }));
 
     // The user takes it out of the file: asked again.
-    std::ofstream(folder.settings(), std::ios::binary | std::ios::trunc) << "{ claude: { alwaysAllow: \"\" } }\n";
+    std::string text = textOfFile(kept);
+    const std::string allowed = "claudeAlwaysAllow: \"build\"";
+    text.replace(text.find(allowed), allowed.size(), "claudeAlwaysAllow: \"\"");
+    std::ofstream(kept, std::ios::binary | std::ios::trunc) << text;
     ::Sleep(1000);   // the file watcher
     app.click("claudeNewButton");
     send(app, L"third");
@@ -435,6 +457,122 @@ TEST(CodetoolsClaudeGui, ATurnAtTheStepLimitSaysSoAndContinues) {
 
     app.click("claudeNewButton");
     EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return !shown(app, "claudeContinueRow"); }));
+}
+
+// Undo puts back exactly the text there was: rebuilt line ends would turn a mixed file into one style.
+TEST(CodetoolsClaudeGui, UndoThisTurnRestoresAMixedLineEndingFileByteForByte) {
+    ClaudeFolder folder;
+    const fs::path inside = folder.project() / "inside.cpp";
+    const std::string original = "one\r\ntwo\nthree\r\n\nfour\n";
+    std::ofstream(inside, std::ios::binary) << original;
+    std::ofstream(folder.project() / "other.cpp", std::ios::binary) << "a\nb\r\nc";
+    const std::string pipe = uniquePipe("mixed");
+    guitest::App app = launchWithFake(folder, "edits", {}, pipe);
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    send(app, L"change them");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return shown(app, "claudeTurnRow"); })) << conversation(app) << output(app);
+    app.click("claudeUndoTurnButton");
+    ASSERT_TRUE(conversationShows(app, "[Undid the last turn: restored inside.cpp, other.cpp (not saved)]")) << conversation(app);
+
+    guitest::McpClient client(pipe);
+    const auto savedBytes = [&](const fs::path& file) {
+        std::string path;
+        for (char c : file.string()) {
+            path += c == '\\' ? std::string("\\\\") : std::string(1, c);
+        }
+        mcp::JsonReply saved = client.call("save_document", R"({"path":")" + path + "\"}");
+        EXPECT_TRUE(saved["ok"].get_bool(false)) << mcp::toJsonText(saved);
+        std::ifstream in(file, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    EXPECT_EQ(savedBytes(inside), original);
+    EXPECT_EQ(savedBytes(folder.project() / "other.cpp"), "a\nb\r\nc");
+}
+
+// Build > Build, then waits for it to fail and for its problems to be listed.
+void buildAndFail(guitest::App& app) {
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return !labelText(app, "statusFolder").empty(); }));
+    app.chooseMenuItem("menuBar", "Build", "Build");
+    ASSERT_TRUE(waitFor(std::chrono::minutes(3), [&]() { return labelText(app, "buildStatus").find("failed") != std::string::npos; }))
+        << "build status: " << labelText(app, "buildStatus");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.table("problemsTable").number("rowCount") > 0; }));
+}
+
+bool enabled(guitest::App& app, const std::string& name) {
+    return app.find(name).enabled;
+}
+
+// C-4's exit test: a compile error, one click, and the edit lands on its line.
+TEST(CodetoolsClaudeGui, FixWithClaudeSendsTheProblemWithItsLinesAndTheEditLandsThere) {
+    ClaudeFolder folder;
+    std::ofstream(folder.project() / "CMakePresets.json", std::ios::binary) << R"({"version": 3, "configurePresets": [
+  {"name": "ninja-debug", "generator": "Ninja", "binaryDir": "${sourceDir}/out/${presetName}",
+   "cacheVariables": {"CMAKE_BUILD_TYPE": "Debug"}}]})";
+    std::ofstream(folder.project() / "CMakeLists.txt", std::ios::binary)
+        << "cmake_minimum_required(VERSION 3.20)\nproject(tiny CXX)\nadd_executable(tiny main.cpp)\n";
+    std::ofstream(folder.project() / "main.cpp", std::ios::binary) << "int main()\n{\n    return missing;\n}\n";
+    guitest::App app = launchWithFake(folder, "fixes");
+    buildAndFail(app);
+    ASSERT_FALSE(HasFatalFailure());
+    EXPECT_FALSE(enabled(app, "problemsFixButton")) << "nothing selected yet";
+    EXPECT_TRUE(enabled(app, "problemsFixAllButton"));
+
+    app.clickTableRow("problemsTable", "C2065");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("cppEditorText").find("missing") != std::string::npos; }));
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return enabled(app, "problemsFixButton"); }));
+    // An unsaved edit: the prompt has the editor's text, not the disk's.
+    app.click("cppEditorText");
+    app.key(VK_HOME, true);
+    app.type(L"/*u*/");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.textOf("cppEditorText").rfind("/*u*/", 0) == 0; }))
+        << app.textOf("cppEditorText");
+
+    app.click("problemsFixButton");
+    ASSERT_TRUE(conversationShows(app, "Hello from the fake.")) << conversation(app) << "\n" << output(app);
+    const std::string text = conversation(app);
+    EXPECT_NE(text.find("You:\nFix this build error.\n\nerror C2065: "), std::string::npos) << text;
+    EXPECT_NE(text.find("main.cpp:3"), std::string::npos) << text;
+    EXPECT_NE(text.find("  1 | /*u*/int main()\n  2 | {\n> 3 |     return missing;\n  4 | }\n"), std::string::npos) << text;
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() {
+        return app.textOf("cppEditorText").find("/*u*/int main()\n{\n    return 0;\n}") != std::string::npos;
+    })) << app.textOf("cppEditorText");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return shown(app, "claudeTurnRow"); })) << "the edit can be undone";
+
+    // A new build (it saves the edit first): nothing left to fix.
+    app.chooseMenuItem("menuBar", "Build", "Build");
+    ASSERT_TRUE(waitFor(std::chrono::minutes(3), [&]() { return labelText(app, "buildStatus").find("succeeded") != std::string::npos; }))
+        << labelText(app, "buildStatus");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return !enabled(app, "problemsFixButton") && !enabled(app, "problemsFixAllButton"); }));
+}
+
+// The Fix buttons go through the same stop as a typed prompt: after a limit a click sends nothing.
+TEST(CodetoolsClaudeGui, FixBuildErrorsSendsNothingOnceTheLimitIsReached) {
+    ClaudeFolder folder;
+    std::ofstream(folder.project() / "CMakeLists.txt", std::ios::binary)
+        << "cmake_minimum_required(VERSION 3.20)\nproject(tiny NONE)\nmessage(FATAL_ERROR \"no such thing\")\n";
+    guitest::App app = launchWithFake(folder, "limit");
+    buildAndFail(app);
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return enabled(app, "problemsFixAllButton"); }));
+    app.click("problemsFixAllButton");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return shown(app, "claudeBanner"); })) << conversation(app) << "\n" << output(app);
+    EXPECT_NE(conversation(app).find("no such thing"), std::string::npos) << conversation(app);
+    EXPECT_NE(conversation(app).find("> 3 | message(FATAL_ERROR"), std::string::npos) << conversation(app);
+
+    const auto prompts = [&]() {
+        const std::string text = output(app);
+        std::size_t n = 0;
+        for (std::size_t at = text.find("You: Fix"); at != std::string::npos; at = text.find("You: Fix", at + 1)) {
+            ++n;
+        }
+        return n;
+    };
+    ASSERT_EQ(prompts(), 1u) << output(app);
+    app.click("problemsFixAllButton");
+    ::Sleep(700);
+    EXPECT_EQ(prompts(), 1u) << "a stopped panel must not send: " << output(app);
+    EXPECT_TRUE(shown(app, "claudeBanner"));
 }
 
 TEST(CodetoolsClaudeGui, StopDeniesTheQuestionAndTakesTheCardAway) {

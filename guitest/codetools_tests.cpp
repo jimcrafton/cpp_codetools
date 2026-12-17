@@ -128,6 +128,13 @@ TEST(CodetoolsGui, ABuildErrorIsAProblemThatOpensItsLineAndAFixedBuildClearsIt) 
         << "build status: " << buildStatus(app);
     EXPECT_EQ(0, static_cast<int>(app.table("problemsTable").number("rowCount")));
     EXPECT_TRUE(fs::exists(folder.project() / "out" / "ninja-debug" / "tiny.exe"));
+
+    // The explorer, open since before the first configure, has read the preset's build folder.
+    app.clickSegment("explorerModes", 2);   // Products
+    EXPECT_TRUE(waitFor(std::chrono::seconds(20), [&]() {
+        app.findRow("explorerTree", "Applications");
+        return true;
+    })) << "Products never showed the build";
 }
 
 TEST(CodetoolsGui, AFolderWithoutPresetsBuildsWithTheBuiltInDefault) {

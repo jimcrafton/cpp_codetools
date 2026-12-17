@@ -52,6 +52,7 @@ private:
 struct ScreenRect {
     double x = 0, y = 0, w = 0, h = 0;
     bool visible = false;
+    bool enabled = true;   // false: a disabled control
     POINT center() const { return POINT{ static_cast<LONG>(x + w / 2), static_cast<LONG>(y + h / 2) }; }
 };
 
@@ -137,8 +138,12 @@ public:
     std::vector<MenuEntry> openMenu(const std::string& bar, const std::string& menu);
     // Opens the menu and clicks the item with that text; throws if it is missing or disabled.
     void chooseMenuItem(const std::string& bar, const std::string& menu, const std::string& item);
-    // Closes an open menu with Escape.
-    void closeMenu();
+    // Opens the menu, then the submenu of its item `item`, and returns the submenu's items.
+    std::vector<MenuEntry> openSubmenu(const std::string& bar, const std::string& menu, const std::string& item);
+    // The same, then clicks `entry` in it; throws if it is missing or disabled.
+    void chooseSubmenuItem(const std::string& bar, const std::string& menu, const std::string& item, const std::string& entry);
+    // Closes an open menu (and, with levels = 2, the submenu open in it) with Escape.
+    void closeMenu(int levels = 1);
 
     // A text editor's caret: line and column (1-based) and offset.
     Reply caret(const std::string& name);
@@ -162,6 +167,7 @@ public:
     // Clicks the middle of the first row whose text contains `text`, wheeling it into view first (throws if none).
     void clickTableRow(const std::string& table, const std::string& text);
     static constexpr int kMaxRowScrolls = 100;
+    static constexpr int kHoverInset = 3;   // pixels into the character hoverText() points at
 
     // Input. Each brings the app's window to the front first and throws if something else covers the
     // target point; each ends with waitIdle().
@@ -174,6 +180,21 @@ public:
     void modifiedClickAt(POINT screen, bool ctrl, bool shift, bool alt);   // a click with the modifiers held, in one batch
     void type(const std::wstring& text);
     void key(WORD virtualKey, bool ctrl = false, bool shift = false, bool alt = false);
+    // key() without the wait for idle at the end: for a key that opens a message box, or closes the app.
+    void pressKey(WORD virtualKey, bool ctrl = false, bool shift = false, bool alt = false);
+    // Rests the pointer on character `offset` of a text editor (no click).
+    void hoverText(const std::string& name, std::size_t offset);
+    // The text of the native message box the app is showing; "" when none is. Its buttons answer to their letters (key('Y')).
+    std::string messageBoxText() const;
+    // Asks the main window to close, as its X does, without waiting: for an app that asks something first.
+    void requestClose();
+    // Asks the app what Windows asks before a shutdown or sign-out (WM_QUERYENDSESSION, to its main window only; nothing
+    // is shut down). True when it agrees; else `reason` is what it gave Windows to show.
+    bool agreesToShutdown(std::wstring& reason) const;
+    // Tells it the shutdown was cancelled.
+    void cancelShutdown() const;
+    // The text of the native tooltip the app is showing; "" when none is.
+    std::string tooltipText() const;
     // Holds the key down for `repeats` key-down events (the first is the press, the rest auto-repeats), then
     // releases it. The events go out intervalMs apart, like a keyboard's auto-repeat; intervalMs <= 0 sends
     // them in one batch, which Windows folds into a single message with a repeat count.
@@ -185,6 +206,9 @@ public:
     void dragAndDrop(POINT from, POINT to);
 
     bool running() const;
+    // Asks the app's main window to close, as its X does, and waits for the process to end. False if it is still running
+    // after the timeout. Nothing else can be asked afterwards.
+    bool closeWindow(std::chrono::milliseconds timeout = std::chrono::seconds(20));
 
     // The app's main window as the OS sees it: its DPI, its outer rect in screen pixels, and moving it so its
     // top-left corner lands at the given screen point (size unchanged; Windows may resize it on a DPI change).
@@ -214,6 +238,7 @@ private:
     std::string settingsOriginal_;   // ...and its original text, put back by the destructor
     bool settingsEdited_ = false;
 
+    std::vector<MenuEntry> popupEntries();   // of the top popup menu; empty when none is open
     void launch(const std::string& commandLine, const std::string& pipeName, std::chrono::milliseconds timeout);
 };
 

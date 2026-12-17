@@ -110,6 +110,11 @@ namespace codetools
         return missing;
     }
 
+    newui::MenuItem* CommandsController::findMenuItem(newui::MenuBar& bar, const std::string& path)
+    {
+        return findItem(bar.menus(), path);
+    }
+
     void CommandsController::beforeDestruction()
     {
         for (auto& entry : commands_)

@@ -2,6 +2,7 @@
 #include "HighlightController.h"
 
 #include <algorithm>
+#include <cwctype>
 #include <map>
 
 namespace CodeToolsVsix
@@ -75,6 +76,61 @@ namespace CodeToolsVsix
             problems.push_back(std::move(entry.second));
         }
         return problems;
+    }
+
+    std::vector<newui::text::TextStyleRange> buildProblemRanges(const std::vector<BuildProblem>& problems, const std::wstring& text)
+    {
+        const std::vector<std::size_t> starts = lineStarts(text);
+        const auto wordCharacter = [](wchar_t c) { return std::iswalnum(c) != 0 || c == L'_'; };
+        std::vector<newui::text::TextStyleRange> ranges;
+        for (const BuildProblem& problem : problems) {
+            if (problem.line == 0 || problem.line > starts.size()) {
+                continue;
+            }
+            std::size_t start = starts[problem.line - 1];
+            std::size_t end = problem.line < starts.size() ? starts[problem.line] : text.size();
+            while (end > start && std::iswspace(text[end - 1]) != 0) {
+                --end;
+            }
+            while (start < end && std::iswspace(text[start]) != 0) {
+                ++start;
+            }
+            const std::size_t at = problem.column > 0 ? starts[problem.line - 1] + problem.column - 1 : start;
+            if (problem.column > 0 && at >= start && at < end) {
+                start = at;
+                std::size_t wordEnd = at;
+                while (wordEnd < end && wordCharacter(text[wordEnd])) {
+                    ++wordEnd;
+                }
+                end = wordEnd > at ? wordEnd : at + 1;
+            }
+            const std::size_t before = ranges.size();
+            addProblemRange(ranges, text.size(), start, end - start, problem.isError ? kProblemStyleName : kWarningStyleName);
+            if (ranges.size() > before) {
+                ranges.back().annotation = problem.message;
+            }
+        }
+        return ranges;
+    }
+
+    std::string problemMessagesAt(const std::vector<const std::vector<newui::text::TextStyleRange>*>& layers, std::size_t offset)
+    {
+        std::vector<std::string> messages;
+        for (const char* style : { kProblemStyleName, kWarningStyleName }) {
+            for (const std::vector<newui::text::TextStyleRange>* layer : layers) {
+                for (const newui::text::TextStyleRange& range : *layer) {
+                    if (range.style == style && !range.annotation.empty() && offset >= range.start && offset < range.start + range.length &&
+                        std::find(messages.begin(), messages.end(), range.annotation) == messages.end()) {
+                        messages.push_back(range.annotation);
+                    }
+                }
+            }
+        }
+        std::string text;
+        for (const std::string& message : messages) {
+            text += (text.empty() ? "" : "\n") + message;
+        }
+        return text;
     }
 
     std::optional<std::size_t> problemOnLine(const std::vector<Problem>& problems, std::size_t caretLine)

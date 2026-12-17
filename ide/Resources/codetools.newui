@@ -36,6 +36,13 @@
             text: "File",
             children: [
               { type: "MenuItem", text: "Open Folder...", shortcutText: "Ctrl+Shift+O" },
+              {
+                type: "MenuItem",
+                text: "Open Recent",
+                children: [
+                  { type: "MenuItem", text: "No Recent Folders" }
+                ]
+              },
               { type: "MenuItem", text: "Open File...", shortcutText: "Ctrl+O" },
               { type: "MenuItem", text: "", separator: true },
               { type: "MenuItem", text: "Save", shortcutText: "Ctrl+S" },
@@ -79,17 +86,20 @@
             type: "MenuItem",
             text: "Debug",
             children: [
-              { type: "MenuItem", text: "Start Debugging...", shortcutText: "Ctrl+F5" },
+              { type: "MenuItem", text: "Start or Continue", shortcutText: "F5" },
+              { type: "MenuItem", text: "Start Without Debugging", shortcutText: "Ctrl+F5" },
+              { type: "MenuItem", text: "Stop", shortcutText: "Shift+F5" },
+              { type: "MenuItem", text: "Launch Settings..." },
+              { type: "MenuItem", text: "", separator: true },
+              { type: "MenuItem", text: "Start Debugging..." },
               { type: "MenuItem", text: "Attach to Process..." },
               { type: "MenuItem", text: "Open Crash Dump..." },
               { type: "MenuItem", text: "", separator: true },
-              { type: "MenuItem", text: "Continue", shortcutText: "F5" },
               { type: "MenuItem", text: "Step Over", shortcutText: "F10" },
               { type: "MenuItem", text: "Step Into", shortcutText: "F11" },
               { type: "MenuItem", text: "Step Out", shortcutText: "Shift+F11" },
               { type: "MenuItem", text: "Break" },
               { type: "MenuItem", text: "Detach" },
-              { type: "MenuItem", text: "Stop Debugging", shortcutText: "Shift+F5" },
               { type: "MenuItem", text: "", separator: true },
               { type: "MenuItem", text: "Toggle Breakpoint", shortcutText: "F9" }
             ]
@@ -100,6 +110,8 @@
             children: [
               { type: "MenuItem", text: "Open Panel" },
               { type: "MenuItem", text: "Ask About Active Document" },
+              { type: "MenuItem", text: "Fix Selected Problem" },
+              { type: "MenuItem", text: "Fix Build Errors" },
               { type: "MenuItem", text: "New Conversation" },
               { type: "MenuItem", text: "Stop" }
             ]

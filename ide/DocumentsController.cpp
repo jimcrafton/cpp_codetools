@@ -101,7 +101,7 @@ namespace codetools
             }
         }, {}, newui::vkLetterO, newui::kmCtrl});
         commands.add(mcpSafe({"file.save", [this]() { saveActive(); }, [this]() { return tabs_->activeEditor() != nullptr; }, newui::vkLetterS, newui::kmCtrl}));
-        commands.add({"file.closeTab", [this]() { tabs_->closeActive(); }, [this]() { return tabs_->count() > 0; }, newui::vkLetterW, newui::kmCtrl});
+        commands.add({"file.closeTab", [this]() { closeActive(); }, [this]() { return tabs_->count() > 0; }, newui::vkLetterW, newui::kmCtrl});
     }
 
     DocumentType DocumentsController::typeFor(const std::wstring& path)
@@ -148,25 +148,121 @@ namespace codetools
         for (std::size_t i = 0; i < tabs_->count(); ++i)
         {
             NativeEditor* editor = tabs_->editorAt(i);
-            const std::wstring path = tabs_->pathAt(i);
-            if (editor == nullptr || !editor->isDirty() || path.empty())
-            {
-                continue;
-            }
-            if (editor->save(path.c_str(), path.size()))
-            {
-                tabs_->editorSaved(editor);
-            }
-            else
+            if (editor != nullptr && editor->isDirty() && !tabs_->pathAt(i).empty() && !save(i))
             {
                 ok = false;
-                if (context_ != nullptr && context_->status)
-                {
-                    context_->status("Couldn't save " + newui::wideToUtf8(path));
-                }
             }
         }
         return ok;
+    }
+
+    bool DocumentsController::save(std::size_t index)
+    {
+        NativeEditor* editor = tabs_->editorAt(index);
+        const std::wstring path = tabs_->pathAt(index);
+        if (editor == nullptr || path.empty() || !editor->save(path.c_str(), path.size()))
+        {
+            if (context_ != nullptr && context_->status)
+            {
+                context_->status("Couldn't save " + newui::wideToUtf8(path));
+            }
+            return false;
+        }
+        tabs_->editorSaved(editor);
+        return true;
+    }
+
+    std::size_t DocumentsController::indexOf(const NativeEditor* editor) const
+    {
+        std::size_t index = 0;
+        while (index < tabs_->count() && tabs_->editorAt(index) != editor)
+        {
+            ++index;
+        }
+        return index;
+    }
+
+    bool DocumentsController::saveOrDiscard(const std::vector<NativeEditor*>& dirty)
+    {
+        if (dirty.empty())
+        {
+            return true;
+        }
+        if (asking_)
+        {
+            return false;
+        }
+        std::string text = dirty.size() == 1 ? "Save the changes to this file?\n" : "Save the changes to these " + std::to_string(dirty.size()) + " files?\n";
+        for (std::size_t i = 0; i < dirty.size() && i < kMaxFilesNamed; ++i)
+        {
+            text += "\n" + newui::wideToUtf8(tabs_->pathAt(indexOf(dirty[i])));
+        }
+        if (dirty.size() > kMaxFilesNamed)
+        {
+            text += "\nand " + std::to_string(dirty.size() - kMaxFilesNamed) + " more";
+        }
+        asking_ = true;
+        const newui::DialogResult answer = newui::Dialog::showMessageBox(context_->frame->frameHandle(), text, "codetools",
+                                                                         newui::MessageBoxButtons::YesNoCancel, newui::MessageBoxIcon::Warning);
+        asking_ = false;
+        if (answer == newui::DialogResult::No)
+        {
+            return true;
+        }
+        if (answer != newui::DialogResult::Yes)
+        {
+            return false;
+        }
+        std::string failed;
+        for (NativeEditor* editor : dirty)
+        {
+            // The message box runs the window's messages: a tab can have been closed (over MCP) or saved meanwhile.
+            const std::size_t index = indexOf(editor);
+            if (index < tabs_->count() && editor->isDirty() && !save(index))
+            {
+                failed += "\n" + newui::wideToUtf8(tabs_->pathAt(index));
+            }
+        }
+        if (!failed.empty())
+        {
+            asking_ = true;
+            newui::Dialog::showMessageBox(context_->frame->frameHandle(), "Couldn't save, so nothing was closed:\n" + failed, "codetools",
+                                          newui::MessageBoxButtons::Ok, newui::MessageBoxIcon::Error);
+            asking_ = false;
+        }
+        return failed.empty();
+    }
+
+    bool DocumentsController::closeActive()
+    {
+        NativeEditor* editor = tabs_->activeEditor();
+        if (editor == nullptr)
+        {
+            return tabs_->closeActive();
+        }
+        if (editor->isDirty() && !saveOrDiscard({editor}))
+        {
+            return false;
+        }
+        return tabs_->close(indexOf(editor));
+    }
+
+    std::vector<NativeEditor*> DocumentsController::unsaved() const
+    {
+        std::vector<NativeEditor*> dirty;
+        for (std::size_t i = 0; i < tabs_->count(); ++i)
+        {
+            if (NativeEditor* editor = tabs_->editorAt(i); editor != nullptr && editor->isDirty())
+            {
+                dirty.push_back(editor);
+            }
+        }
+        return dirty;
+    }
+
+    bool DocumentsController::mayCloseAll()
+    {
+        return saveOrDiscard(unsaved());
     }
 
     bool DocumentsController::saveActive()

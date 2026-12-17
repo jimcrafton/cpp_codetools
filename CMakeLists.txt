@@ -507,6 +507,8 @@ add_library(claudepanel STATIC
     include/claudepanel/tool_log.h
     src/claudepanel/text_diff.cpp
     include/claudepanel/text_diff.h
+    src/claudepanel/problem_prompt.cpp
+    include/claudepanel/problem_prompt.h
     include/claudepanel/context.h
     include/claudepanel/usage.h
     src/claudepanel/account_usage.cpp
@@ -714,8 +716,14 @@ add_executable(codetools
     ide/McpCMakeTools.cpp
     ide/McpPolicy.cpp
     ide/McpTools.cpp
+    ide/LaunchSettingsDialog.cpp
     ide/OutputController.cpp
-    ide/Session.cpp)
+    ide/RunController.cpp
+    ide/RunTarget.cpp
+    ide/Session.cpp
+    ide/StateFile.cpp
+    ide/Workspace.cpp
+    ide/WorkspaceController.cpp)
 target_include_directories(codetools PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/extension/NativeEditControls")
 target_link_libraries(codetools PRIVATE nativeeditcontrols_core mcp cppbuild claudepanel claudeview)
 # The bridge MCP clients start lives next to the IDE it launches.

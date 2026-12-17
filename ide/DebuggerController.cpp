@@ -92,7 +92,7 @@ namespace codetools
                 launch_ = *dialog.choice();
                 startLaunch();
             }
-        }, notDebugging, newui::vkF5, newui::kmCtrl});
+        }, notDebugging});
         commands.add({"debug.attach", [this]() {
             DebugAttachDialog dialog;
             dialog.setContext(attachSymbols_);
@@ -109,28 +109,12 @@ namespace codetools
                 report("Open dump", debug_.openDump(paths::CheckedPath::check(dump.wstring()), paths::SymbolPath::parse(attachSymbols_)));
             }
         }, notDebugging});
-        // Not debugging: F5 starts the last launch; otherwise it continues.
-        commands.add({"debug.continue", [this]() {
-            if (!debug_.active())
-            {
-                if (launch_.exe.empty())
-                {
-                    context_->commands->run("debug.start");
-                }
-                else
-                {
-                    startLaunch();
-                }
-                return;
-            }
-            debug_.resume();
-        }, {}, newui::vkF5});
+        // debug.continue and debug.stop are RunController's: F5 also builds and starts, Shift+F5 also stops a run program.
         commands.add(mcpSafe({"debug.stepOver", [this]() { debug_.stepOver(); }, debugging, newui::vkF10}));
         commands.add(mcpSafe({"debug.stepInto", [this]() { debug_.stepInto(); }, debugging, newui::vkF11}));
         commands.add(mcpSafe({"debug.stepOut", [this]() { debug_.stepOut(); }, debugging, newui::vkF11, newui::kmShift}));
         commands.add(mcpSafe({"debug.break", [this]() { debug_.pause(); }, debugging}));
         commands.add(mcpSafe({"debug.detach", [this]() { report("Detach", debug_.detach()); }, debugging}));
-        commands.add(mcpSafe({"debug.stop", [this]() { debug_.stop(); }, debugging, newui::vkF5, newui::kmShift}));
         commands.add(mcpSafe({"debug.toggleBreakpoint", [this]() {
             const std::uint32_t line = caretLine();
             if (line > 0)
@@ -185,6 +169,11 @@ namespace codetools
         options.args = launch_.args;
         options.cwd = launch_.cwd;
         options.symbolPath = paths::SymbolPath::parse(launch_.symbolPath);
+        launch(options);
+    }
+
+    void DebuggerController::launch(const dbg::LaunchOptions& options)
+    {
         report("Debug start", debug_.start(options));
     }
 

@@ -186,6 +186,7 @@ namespace CodeToolsVsix
         static constexpr std::size_t kExtraLayer = 2;
         static constexpr std::size_t kOccurrenceLayer = 3;
         static constexpr std::size_t kTargetLayer = 4;
+        static constexpr std::size_t kBuildLayer = 5;   // and the ones after it: CppEditor's build problems, a layer per preset
 
     private:
         static constexpr int kColorPass = 0;

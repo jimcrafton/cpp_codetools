@@ -320,6 +320,8 @@ namespace CodeToolsVsix
         
         scrollView_ = scrollView;
         textControl_ = textControl;
+        mouseMoveConnection_ = textControl->onMouseMove.add(this, &CppEditor::handleMouseMove);
+        mouseLeftConnection_ = textControl->onMouseLeft.add(this, &CppEditor::handleMouseLeft);
         textControl->foldingController()->onMarginClicked.add([this](newui::TextFoldingController&, std::size_t line) {
             if (marginClicked_)
             {
@@ -550,6 +552,8 @@ namespace CodeToolsVsix
         if (textControl_ != nullptr)
         {
             textControl_->caret().onPositionChanged.remove(caretConnection_);
+            textControl_->onMouseMove.remove(mouseMoveConnection_);
+            textControl_->onMouseLeft.remove(mouseLeftConnection_);
         }
         if (loadingProgressTimer_ != newui::RunLoop::kInvalidTimerHandle)
         {
@@ -663,6 +667,88 @@ namespace CodeToolsVsix
         return true;
     }
 
+    void CppEditor::showBuildProblems(const std::string& source, std::uint64_t run, const std::vector<BuildProblem>& problems)
+    {
+        if (textControl_ == nullptr)
+        {
+            return;
+        }
+        auto marks = std::find_if(buildMarks_.begin(), buildMarks_.end(), [&source](const BuildMarks& m) { return m.source == source; });
+        if (marks == buildMarks_.end())
+        {
+            if (problems.empty())
+            {
+                return;
+            }
+            buildMarks_.push_back({source, run, 0});
+            marks = buildMarks_.end() - 1;
+        }
+        else if (marks->run == run && marks->shown >= problems.size())
+        {
+            return;
+        }
+        const std::size_t layer = HighlightController::kBuildLayer + std::size_t(marks - buildMarks_.begin());
+        std::vector<newui::text::TextStyleRange> ranges;
+        if (marks->run == run && layer < textControl_->styleLayerCount())
+        {
+            ranges = textControl_->styleLayer(layer);   // where the edits since have moved them
+        }
+        else
+        {
+            marks->shown = 0;
+        }
+        const std::vector<BuildProblem> added(problems.begin() + std::ptrdiff_t(marks->shown), problems.end());
+        for (newui::text::TextStyleRange& range : buildProblemRanges(added, textControl_->text()))
+        {
+            ranges.push_back(std::move(range));
+        }
+        marks->run = run;
+        marks->shown = problems.size();
+        textControl_->setStyleLayer(layer, std::move(ranges));
+        if (status_ != nullptr)
+        {
+            status_->refresh();
+        }
+    }
+
+    std::string CppEditor::problemsAt(std::size_t offset) const
+    {
+        std::vector<const std::vector<newui::text::TextStyleRange>*> layers;
+        for (std::size_t layer = 0; textControl_ != nullptr && layer < textControl_->styleLayerCount(); ++layer)
+        {
+            layers.push_back(&textControl_->styleLayer(layer));
+        }
+        return problemMessagesAt(layers, offset);
+    }
+
+    newui::SyncReturn CppEditor::handleMouseMove(newui::View& /*sender*/, const newui::Point& point, std::uint32_t /*buttons*/, std::uint32_t /*keys*/)
+    {
+        const newui::TextController& controller = textControl_->controller();
+        std::string message;
+        if (const std::size_t annotation = controller.annotationAt(point); annotation < controller.lineAnnotations().size())
+        {
+            message = controller.lineAnnotations()[annotation].text;   // the text after the line is cut at the window's edge
+        }
+        else if (const std::size_t offset = controller.characterAt(point); offset != newui::TextController::npos)
+        {
+            message = problemsAt(offset);
+        }
+        if (message.empty())
+        {
+            problemTooltip_.hide();
+            return newui::SyncReturn::Ignored;
+        }
+        const newui::Point screen = textControl_->localToScreen(newui::Point(point.x, point.y + kTooltipOffset));
+        problemTooltip_.show(windowHandle(), long(screen.x), long(screen.y), utf8ToWide(message));
+        return newui::SyncReturn::Ignored;
+    }
+
+    newui::SyncReturn CppEditor::handleMouseLeft(newui::View& /*sender*/, const newui::Point& /*point*/, std::uint32_t /*buttons*/, std::uint32_t /*keys*/)
+    {
+        problemTooltip_.hide();
+        return newui::SyncReturn::Ignored;
+    }
+
     bool CppEditor::documentText(std::wstring& out) const
     {
         if (textControl_ == nullptr)
@@ -687,6 +773,50 @@ namespace CodeToolsVsix
         model.beginGroup();
         model.replace(newui::text::TextRange(offset, length), text);
         model.endGroup();
+        return true;
+    }
+
+    bool CppEditor::viewPosition(ViewPosition& out) const
+    {
+        if (textControl_ == nullptr)
+        {
+            return false;
+        }
+        const newui::text::TextPosition caret = textControl_->caret().position();
+        const auto& storage = textControl_->model().storage();
+        const std::size_t offset = caret.isValid() ? (std::min)(caret.offset(), textControl_->model().length()) : 0;
+        const std::size_t line = storage.lineOfOffset(offset);
+        out.line = line + 1;
+        out.column = offset - storage.lineStart(line) + 1;
+        newui::TextController& controller = textControl_->controller();
+        controller.ensureLayoutUpToDate();
+        const newui::text::TextLayoutEngine& layout = controller.layoutEngine();
+        out.firstLine = layout.lineNumber(layout.lineAtY(controller.scrollOffsetY() + kFirstLineSlack)) + 1;
+        return true;
+    }
+
+    bool CppEditor::restoreViewPosition(const ViewPosition& position)
+    {
+        if (textControl_ == nullptr)
+        {
+            return false;
+        }
+        const auto& storage = textControl_->model().storage();
+        const std::size_t length = textControl_->model().length();
+        const std::size_t lastLine = storage.lineOfOffset(length);
+        const auto startOf = [&](std::size_t line) { return storage.lineStart((std::min)((std::max)(line, std::size_t(1)) - 1, lastLine)); };
+        const std::size_t start = startOf(position.line);
+        const std::size_t end = position.line > lastLine ? length : storage.lineStart(position.line) - 1;
+        textControl_->selection().clear();
+        textControl_->caret().setPosition(newui::text::TextPosition((std::min)(start + (std::max)(position.column, std::size_t(1)) - 1, (std::max)(start, end))));
+        if (scrollView_ != nullptr)
+        {
+            newui::TextController& controller = textControl_->controller();
+            controller.ensureLayoutUpToDate();
+            const newui::text::TextLayoutEngine& layout = controller.layoutEngine();
+            scrollView_->vBar()->setValue(layout.lineTop(layout.lineAt(startOf(position.firstLine))));
+            textControl_->keepScrollPosition();
+        }
         return true;
     }
 

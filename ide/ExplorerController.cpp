@@ -67,9 +67,18 @@ namespace codetools
         {
             return;
         }
+        onFolderChanging(*this, folder);
         folder_ = folder;
         explorer_->setRoot(folder);
         onFolderChanged(*this, folder_);
+    }
+
+    void ExplorerController::setBuildDir(const std::string& folder)
+    {
+        if (explorer_)
+        {
+            explorer_->setBuildDir(folder);
+        }
     }
 
     void ExplorerController::shutdown()

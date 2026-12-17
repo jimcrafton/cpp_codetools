@@ -31,8 +31,14 @@ namespace codetools
         // Starts polling the session (needs the run loop).
         void start();
 
-        // What F5 launches when nothing is being debugged; remembered between sessions by the caller.
+        // What "Start Debugging..." launched last; remembered per folder by WorkspaceController.
         CodeToolsVsix::DebugLaunchChoice& launchChoice() { return launch_; }
+        // RunController's F5 and Shift+F5 end up here.
+        bool active() const { return debug_.active(); }
+        void startLaunch();   // launchChoice()
+        void launch(const dbg::LaunchOptions& options);
+        void resume() { debug_.resume(); }
+        void stop() { debug_.stop(); }
         // Ends the session and lets go of the panel's views, while they still exist (the window is closing).
         void shutdown();
         // A short state for the status bar ("" when idle).
@@ -44,7 +50,6 @@ namespace codetools
         void beforeDestruction() override;
 
     private:
-        void startLaunch();
         void refreshMarks();
         void showLocation(const dbg::SourceLocation& where);
         std::uint32_t caretLine() const;

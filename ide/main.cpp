@@ -49,7 +49,7 @@ int main(int argc, char** argv)
     // The editors build their root views with this module handle (the DLL's, in VS); here it is the exe.
     CodeToolsVsix::NativeEditManager::setModuleHandle(::GetModuleHandleW(nullptr));
 
-    // Arguments: [folder] [--debug-exe <exe>] [--automation <pipe>] [--no-mcp] [--session <file>] [--settings <file>] [--mcp-pipe <name>]
+    // Arguments: [folder] [--no-restore] [--debug-exe <exe>] [--automation <pipe>] [--no-mcp] [--session <file>] [--settings <file>] [--mcp-pipe <name>]
     //            [--claude-sidecar <exe> --claude-scenario <name>] [--claude-account-reply <file>] [--record-path-touches <file>]
     codetools::IdeOptions options;
     std::string automationPipe;
@@ -94,6 +94,10 @@ int main(int argc, char** argv)
         {
             options.claudeScenario = argv[++i];
         }
+        else if (arg == "--no-restore")
+        {
+            options.restoreFolder = false;   // start without the last folder
+        }
         else if (arg == "--no-mcp")
         {
             options.mcp = false;
@@ -104,7 +108,8 @@ int main(int argc, char** argv)
         }
         else if (options.folder.empty())
         {
-            options.folder = arg;
+            std::error_code ec;
+            options.folder = std::filesystem::absolute(std::filesystem::path(arg), ec).u8string();   // its state is kept by its full path
         }
     }
 

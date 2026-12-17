@@ -1,7 +1,8 @@
 # codetools++ IDE: MCP pipe and tool safety fixes
 
-Status (2026-12-15): review notes on `62ec5bb` ("ide initial code"). §1–§5 are built (see their status notes). Small, self-contained fixes;
-do them before the Claude panel (`ide-claude-panel-plan.md`), which sends everything through this pipe.
+Status (2026-12-17): **complete.** §1–§5 and the paths gate (§2) are built and tested; each section has its own status note.
+These were review notes on `62ec5bb` ("ide initial code"), done before the Claude panel (`ide-claude-panel-plan.md`), which
+sends everything through this pipe.
 
 ## 1. The pipe is not "only this user"
 
@@ -77,7 +78,7 @@ Either way, the same rule should cover `build_run`/`build_configure` (a build ru
 since they act on the open folder too.
 
 **Status (2026-12-15): built, option 1.** Below the full policy, `open_folder` from MCP opens at once only the folder
-already open or one the user chose "Always allow" for (kept in the session, `mcpApprovedFolders`). Otherwise a bar under
+already open or one the user chose "Always allow" for (kept in the session file, `mcpApprovedFolders`). Otherwise a bar under
 the menu (`mcpRequestBar` in `codetools.newui`) says "An MCP client wants to open the folder ..." with Allow / Always
 allow / Deny; the call waits on the pipe thread, and no answer within 60 s counts as Deny. One request at a time; closing
 the IDE answers Deny. There is no recent-folders list yet, so nothing else is pre-approved. Builds and `debug_launch`
@@ -86,7 +87,7 @@ skips the question. Tests: `codetools_guitests` `CodetoolsMcpGui.OpenFolderFromM
 Always allow, Allow and the remembered folder, clicked with real input).
 Files too (2026-12-15, later): `edit_document`, `save_document` and applied `cmake_*` edits change a file under the open
 folder without asking; outside it, the same bar names the file and the tool ("wants to change X, outside the open
-folder"). Allow lasts until codetools closes; Always allow is kept in the session (`mcpApprovedFiles`). The check
+folder"). Allow lasts until codetools closes; Always allow is kept for this folder, outside it (`mcpApprovedFiles` in its private state, ide-plan.md I-2). The check
 (`McpPolicy::resolvesUnder`) follows symlinks and junctions in both the file and the open folder (`weakly_canonical`,
 so a file not created yet is resolved through its existing folders), then compares ignoring case and separators; a
 path that can't be resolved counts as outside. For `cmake_*` the file checked is the one the edit is planned against;
@@ -135,7 +136,7 @@ Second review (2026-12-15, after `10d579e`):
   launch/attach/open_dump below the full policy. The rule is `mcp::localSymbolPath`, shared with the IDE. The IDE asks
   instead, and turns that refusal off with `setHostChecksSymbolPaths(true)`. Test:
   `DebugService.ASymbolPathThatIsNotLocalNeedsTheFullPolicy`.
-- **Dump approvals are their own list** (`mcpApprovedDumps` in the session, plus the until-close list). Allowing a dump
+- **Dump approvals are their own list** (`mcpApprovedDumps` in the folder's private state, plus the until-close list). Allowing a dump
   to open no longer lets `edit_document`/`save_document` change that file without asking.
 - **`debug_attach` checks it is still the same process.** `check()` records the target's creation time
   (`mcp::processImage(pid, image, &created)`). Right before attaching, on the pipe thread, it looks again: if that pid

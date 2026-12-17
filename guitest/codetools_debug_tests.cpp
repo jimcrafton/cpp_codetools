@@ -27,15 +27,20 @@ public:
     }
     ~DebugSessionFile() {
         std::error_code ignored;
+        fs::remove_all(state(), ignored);   // the fixture is in the source tree
         fs::remove_all(dir_, ignored);
     }
     fs::path path() const { return dir_ / "session.json5"; }
+    // What the IDE keeps in the fixture's folder.
+    static fs::path state() { return fs::path(DEBUG_FIXTURE_SOURCE).parent_path() / ".codetools"; }
 
 private:
     fs::path dir_;
 };
 
 guitest::App launchOnFixture(const DebugSessionFile& session) {
+    std::error_code ignored;
+    fs::remove_all(DebugSessionFile::state(), ignored);   // what a run that was cut short left
     return guitest::App(CODETOOLS_EXE, { fs::path(DEBUG_FIXTURE_SOURCE).parent_path().string(), "--session", session.path().string(),
                                          "--no-mcp", "--debug-exe", DEBUG_FIXTURE_EXE });
 }
@@ -157,7 +162,8 @@ TEST(CodetoolsDebugGui, F9F5F11F10StopOnTheFixturesLinesWithAFullStack) {
 TEST(CodetoolsDebugGui, ABreakpointInALaterDllBindsWhenItLoads) {
     const std::uint32_t dllLine = lineOf(DEBUG_FIXTURE_DLL_SOURCE, "MARK_DLL");
     ASSERT_NE(dllLine, 0u);
-    DebugSessionFile session(R"({ debugArgs: "dll" })");
+    // A session from before per-folder state: its launch moves to its folder's.
+    DebugSessionFile session("{ folder: \"" + fs::path(DEBUG_FIXTURE_SOURCE).parent_path().generic_string() + "\", debugArgs: \"dll\" }");
     guitest::App app = launchOnFixture(session);
     openSource(app, "dll.cpp", "MARK_DLL");
     breakpointAt(app, dllLine);

@@ -11,12 +11,38 @@
   layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
   childViews: [
     {
-      type: "Label",
-      name: "problemsSummary",
-      text: "No problems",
-      style: { type: "LabelStyle", text: "No problems", textColor: "WindowText" },
-      desiredSize: { type: "Size", width: 0, height: 22 },
-      desiredSizeOverride: true
+      type: "SubView",
+      visible: true,
+      name: "problemsHeader",
+      layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6, padding: 2 },
+      desiredSize: { type: "Size", width: 0, height: 30 },
+      desiredSizeOverride: true,
+      childViews: [
+        {
+          type: "Label",
+          name: "problemsSummary",
+          text: "No problems",
+          style: { type: "LabelStyle", text: "No problems", textColor: "WindowText" },
+          layoutParams: { type: "FlexLayoutParams", weight: 1 },
+          desiredSize: { type: "Size", width: 0, height: 22 },
+          desiredSizeOverride: true
+        },
+        {
+          // The selected problem, with the lines around it, as a prompt.
+          type: "Button",
+          name: "problemsFixButton",
+          text: "Fix with Claude",
+          desiredSize: { type: "Size", width: 110, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "problemsFixAllButton",
+          text: "Fix build errors",
+          desiredSize: { type: "Size", width: 110, height: 24 },
+          desiredSizeOverride: true
+        }
+      ]
     },
     {
       type: "ScrollView",

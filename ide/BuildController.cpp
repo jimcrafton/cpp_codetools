@@ -63,6 +63,7 @@ namespace codetools
 
     void ProblemsTableModel::set(const std::vector<build::Diagnostic>& all)
     {
+        all_ = all;
         rows_.clear();
         for (const build::Diagnostic& d : all)
         {
@@ -184,6 +185,18 @@ namespace codetools
                 scroll->vBar()->useFluentStyle(true);
                 scroll->hBar()->useFluentStyle(true);
             }
+            fixButton_ = problemsBody->findView<newui::Button>("problemsFixButton");
+            fixAllButton_ = problemsBody->findView<newui::Button>("problemsFixAllButton");
+            for (const auto& [button, command] : {std::make_pair(fixButton_, "claude.fixProblem"), std::make_pair(fixAllButton_, "claude.fixBuildErrors")})
+            {
+                if (button != nullptr)
+                {
+                    button->onClick.add([this, id = std::string(command)](newui::Control&) {
+                        context_->commands->run(id);
+                        return newui::SyncReturn::Handled;
+                    });
+                }
+            }
         }
         if (problemsView_ != nullptr)
         {
@@ -196,6 +209,7 @@ namespace codetools
             problemsView_->controller().setColumnWidth(3, 180.0f);
             problemsView_->controller().setColumnWidth(4, 50.0f);
             problemsView_->onSelectionChanged.add([this](newui::TableView& view) {
+                updateFixButtons();
                 if (updating_ || !view.hasActiveCell())
                 {
                     return newui::SyncReturn::Ignored;
@@ -254,6 +268,8 @@ namespace codetools
         problemsSummary_ = nullptr;
         problemsView_ = nullptr;
         problemsModel_ = nullptr;
+        fixButton_ = nullptr;
+        fixAllButton_ = nullptr;
         buttons_.clear();
     }
 
@@ -265,11 +281,18 @@ namespace codetools
 
     void BuildController::setFolder(const std::string& folder)
     {
-        session_.setFolder(folder.empty() ? std::filesystem::path() : std::filesystem::u8path(folder));
+        const std::filesystem::path opened = folder.empty() ? std::filesystem::path() : std::filesystem::u8path(folder);
+        if (opened != session_.folder())
+        {
+            marks_.clear();
+            markedRun_ = static_cast<std::size_t>(-1);
+        }
+        session_.setFolder(opened);
         if (!preferred_.empty())
         {
             session_.select(preferred_);
         }
+        session_.selectTarget("");   // the last folder's; syncTargets() selects preferredTarget_ once the targets are read
         poll();
     }
 
@@ -313,12 +336,73 @@ namespace codetools
             return false;
         }
         context_->docks->showPanel("build");
+        wasRunning_ = true;   // even if it has ended already
         poll();
         return true;
     }
 
+    std::wstring BuildController::markKey(const std::filesystem::path& file)
+    {
+        return newui::utf8ToWide(newui::toLowerCase(newui::normalizePath(file.u8string())));
+    }
+
+    void BuildController::collectMarks(const build::Status& status, const std::vector<build::Diagnostic>& problems)
+    {
+        if (status.action != build::Action::Build && status.action != build::Action::Rebuild)
+        {
+            return;   // configuring or cleaning says nothing about the code
+        }
+        PresetMarks& marks = marks_[status.choice];
+        if (markedRun_ != status.firstLine)
+        {
+            markedRun_ = status.firstLine;
+            marks = PresetMarks();
+            marks.run = ++markRuns_;
+        }
+        for (; marks.collected < problems.size(); ++marks.collected)
+        {
+            const build::Diagnostic& d = problems[marks.collected];
+            if (d.severity == build::Severity::Note || d.file.empty() || d.line == 0)
+            {
+                continue;
+            }
+            CodeToolsVsix::BuildProblem problem;
+            problem.line = d.line;
+            problem.column = d.column;
+            problem.isError = d.severity == build::Severity::Error;
+            problem.message = std::string("Build ") + build::severityName(d.severity) + (d.code.empty() ? "" : " " + d.code) + ": " + d.message;
+            marks.files[markKey(d.file)].push_back(std::move(problem));
+        }
+    }
+
+    void BuildController::showMarks()
+    {
+        if (marks_.empty())
+        {
+            return;
+        }
+        static const std::vector<CodeToolsVsix::BuildProblem> none;
+        CodeToolsVsix::DocumentTabs& tabs = context_->documents->tabs();
+        for (std::size_t i = 0; i < tabs.count(); ++i)
+        {
+            CodeToolsVsix::NativeEditor* editor = tabs.editorAt(i);
+            const std::wstring path = tabs.pathAt(i);
+            if (editor == nullptr || path.empty())
+            {
+                continue;
+            }
+            const std::wstring key = markKey(path);
+            for (const auto& [preset, marks] : marks_)
+            {
+                const auto found = marks.files.find(key);
+                editor->showBuildProblems(preset, marks.run, found != marks.files.end() ? found->second : none);
+            }
+        }
+    }
+
     void BuildController::poll()
     {
+        showMarks();   // also in a tab opened since
         const std::uint64_t version = session_.version();
         if (version == seenVersion_)
         {
@@ -335,6 +419,7 @@ namespace codetools
             compileDatabase_ = database;
             compileRoot_ = root;
             cpptools::setProjectCompileDatabase(root.string(), database.string());
+            onBuildTreeChanged(*this, database.u8string());
         }
 
         const build::Status status = session_.status();
@@ -344,6 +429,10 @@ namespace codetools
             shownRun_ = status.firstLine;
             nextLine_ = status.firstLine;
             seenProblems_ = static_cast<std::size_t>(-1);
+            if (problemsView_ != nullptr)
+            {
+                problemsView_->clearSelection();   // the row would be some other problem now
+            }
             if (output_ != nullptr)
             {
                 output_->inputTraits().setReadOnly(false);
@@ -363,6 +452,11 @@ namespace codetools
         updateButtons(status.running);
 
         const std::vector<build::Diagnostic> problems = session_.diagnostics();
+        if (status.running || status.hasRun)
+        {
+            collectMarks(status, problems);
+            showMarks();
+        }
         if (problems.size() != seenProblems_ && problemsModel_ != nullptr)
         {
             seenProblems_ = problems.size();
@@ -375,17 +469,21 @@ namespace codetools
                 problemsSummary_->setText(problemsModel_->rowCount() == 0 ? "No problems"
                                                                           : plural(status.errors, "error") + ", " + plural(status.warnings, "warning"));
             }
+            updateFixButtons();
         }
-        if (wasRunning_ && !status.running)
+        const bool finished = wasRunning_ && !status.running;
+        wasRunning_ = status.running;
+        if (finished)
         {
+            onBuildTreeChanged(*this, session_.binaryDir().u8string());
             context_->status(status.summary);
             OutputController::append("build: " + status.summary);
             if (status.errors > 0)
             {
                 context_->docks->showPanel("problems");
             }
+            onRunFinished(*this, status);
         }
-        wasRunning_ = status.running;
     }
 
     void BuildController::syncPresets()
@@ -495,6 +593,35 @@ namespace codetools
         {
             targetList_->setEnabled(!running);
         }
+        updateFixButtons();
+    }
+
+    void BuildController::updateFixButtons()
+    {
+        if (fixButton_ != nullptr)
+        {
+            fixButton_->setEnabled(selectedProblem().has_value());
+        }
+        if (fixAllButton_ != nullptr)
+        {
+            const build::Status status = session_.status();
+            fixAllButton_->setEnabled(!status.running && status.errors > 0);
+        }
+    }
+
+    std::vector<build::Diagnostic> BuildController::shownDiagnostics() const
+    {
+        return problemsModel_ != nullptr ? problemsModel_->all() : std::vector<build::Diagnostic>();
+    }
+
+    std::optional<std::size_t> BuildController::selectedProblem() const
+    {
+        if (problemsView_ == nullptr || problemsModel_ == nullptr || !problemsView_->hasActiveCell() ||
+            problemsView_->activeRow() >= problemsModel_->rowCount())
+        {
+            return std::nullopt;
+        }
+        return problemsView_->activeRow();
     }
 
     void BuildController::openProblem(std::size_t row)

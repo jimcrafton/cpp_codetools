@@ -11,12 +11,15 @@
 
 #include <newui/controllers.h>
 
+#include <functional>
+
 #include <atomic>
 #include <ctime>
 #include <chrono>
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -31,6 +34,7 @@ namespace newui
 
 namespace codetools
 {
+    class BuildController;
     class ClaudeLogView;
     class ClaudePanel;
     class ExplorerController;
@@ -48,7 +52,7 @@ namespace codetools
         static constexpr int kAccountAfterTurnSeconds = 15;
         static constexpr int kAccountMaxBackoffSeconds = 600;
 
-        ClaudeController(McpController& mcp, ExplorerController& explorer);
+        ClaudeController(McpController& mcp, ExplorerController& explorer, BuildController& build);
         ~ClaudeController() override;
 
         // Adds the panel (right dock) and the claude.* commands (none of the sending ones MCP-safe: they spend usage).
@@ -57,13 +61,14 @@ namespace codetools
         void setSidecarOverride(std::filesystem::path exe, std::vector<std::string> args);
         // Tests: the account's usage answer is read from this file instead of the network.
         void setAccountReplyOverride(std::filesystem::path file) { accountReplyOverride_ = std::move(file); }
-        // The user's settings file: the cards' Always allow is written there (claude.alwaysAllow), never in the project.
-        void setSettingsPath(std::filesystem::path path) { settingsPath_ = std::move(path); }
+        // The groups the cards' Always allow has allowed for the open folder ("build, debug"), on top of the user's own
+        // setting for every folder (claude.alwaysAllow). Kept outside the folder (Workspace.h, private).
+        void setFolderAlwaysAllowed(const std::string& groups);
+        // The folder's groups changed: keeps them and returns the file they are in, empty when that failed.
+        std::function<std::string(const std::string& groups)> onAlwaysAllowedChanged;
         // Where the tool log goes (one file a day); empty: no log.
         void setToolLogFolder(const std::filesystem::path& folder);
         const claudepanel::ToolLog* toolLog() const { return toolLog_.get(); }
-        // "\r\n" -> "\n": a file is compared without its line-end style.
-        static std::wstring lfOnly(std::wstring text);
 
         // Sends a prompt, starting the sidecar and a conversation first when needed. False (with the reason shown)
         // when refused.
@@ -80,6 +85,13 @@ namespace codetools
         bool ensureStarted();
         void startConversation();
         void tryAgain();
+        // The Problems list's selected problem, or the build's errors, as a prompt with the lines around each.
+        void fixProblem();
+        void fixBuildErrors();
+        void askToFix(const std::string& prompt);
+        // A file's text now, unsaved edits included, for a prompt. Only local files under the open folder: the rule for
+        // what Claude reads unasked (plan §5b).
+        std::optional<std::string> sourceText(const std::filesystem::path& file) const;
         void onEvent(const claudepanel::SidecarEvent& event);   // UI thread
         void onRateLimit(const claudepanel::SidecarEvent& event);
         void showStopped(const std::string& title, const std::string& detail, bool canTryAgain);
@@ -113,6 +125,7 @@ namespace codetools
 
         McpController& mcp_;
         ExplorerController& explorer_;
+        BuildController& build_;
         IdeContext* context_ = nullptr;
         newui::RunLoop* loop_ = nullptr;
         std::unique_ptr<claudepanel::SidecarHost> host_;
@@ -125,12 +138,13 @@ namespace codetools
         claudepanel::MessageLog log_;
         claudepanel::Approvals approvals_;
         bool ideAsking_ = false;
-        std::filesystem::path settingsPath_;
+        std::string folderAllowed_;
         static constexpr int kMinTurns = 1;
         static constexpr int kMaxTurns = 500;
         static constexpr const char* kContinuePrompt = "Continue where you stopped.";
         static int maxTurns();   // claude.maxTurns, clamped
-        bool saveAlwaysAllowed();   // false: the file has errors or cannot be written (said in Output)
+        void applyAlwaysAllowed();   // the setting's groups and the folder's
+        bool saveAlwaysAllowed(const std::string& group);   // false: not kept (said in Output)
         // A tool call between its start and its result: the row's time and the tool log's record.
         struct RunningTool
         {
@@ -143,7 +157,7 @@ namespace codetools
         std::map<std::string, RunningTool> running_;   // by toolUseId
         std::unique_ptr<claudepanel::ToolLog> toolLog_;
 
-        // A file Claude's tools changed in a turn: its text before the first change and after the last.
+        // A file Claude's tools changed in a turn: its exact text (line ends too) before the first change and after the last.
         struct TurnEdit
         {
             std::wstring path;

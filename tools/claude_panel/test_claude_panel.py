@@ -761,7 +761,74 @@ class PathGateTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(h.of("checkPath"))
 
 
+class PathHookTests(unittest.IsolatedAsyncioTestCase):
+    """The PreToolUse hook (plan §5b): every Read/Grep/Glob is checked before the engine decides anything."""
+
+    async def hook(self, h, name, tool_input, entries):
+        matcher = h.client.options.hooks["PreToolUse"][0]
+        before = len(h.of("checkPath"))
+        task = asyncio.create_task(matcher.hooks[0]({"tool_name": name, "tool_input": tool_input}, "t1", None))
+        for _ in range(200):
+            await asyncio.sleep(0.005)
+            if len(h.of("checkPath")) > before or task.done():
+                break
+        if entries is not None:
+            await h.line({"type": "pathCheck", "requestId": h.of("checkPath")[-1]["requestId"], "paths": entries})
+        return (await task).get("hookSpecificOutput")
+
+    def entry(self, path, kind="local drive", under=True):
+        return {"path": path, "kind": kind, "local": kind == "local drive", "underFolder": under}
+
+    async def test_it_covers_every_built_in_and_refuses_when_it_fails(self):
+        h = Harness()
+        await h.start()
+        matcher, = h.client.options.hooks["PreToolUse"]
+        self.assertEqual(set(matcher.matcher.split("|")), set(cp.BUILTIN_TOOLS))
+        self.assertEqual(matcher.on_failure, "block")
+        self.assertGreater(matcher.timeout, cp.PATH_CHECK_TIMEOUT_SECONDS)
+
+    async def test_under_the_folder_it_has_no_opinion_and_outside_it_asks(self):
+        h = Harness()
+        await h.start()
+        self.assertIsNone(await self.hook(h, "Grep", {"pattern": "x"}, [self.entry("C:\\proj")]))
+        self.assertEqual(h.of("checkPath")[-1]["paths"], ["C:\\proj"])
+        asked = await self.hook(h, "Read", {"file_path": "C:\\other\\a"}, [self.entry("C:\\other\\a", under=False)])
+        self.assertEqual(asked["permissionDecision"], "ask")
+        self.assertIn("C:\\other\\a", asked["permissionDecisionReason"])
+        self.assertFalse(h.of("approve"), "the card comes from can_use_tool, once")
+
+    async def test_a_share_a_silent_ide_and_a_short_answer_are_refused(self):
+        h = Harness()
+        await h.start()
+        share = "C:\\proj\\link\\a"   # a link in the folder that leads to a share
+        denied = await self.hook(h, "Read", {"file_path": share}, [self.entry(share, kind="network share", under=False)])
+        self.assertEqual(denied["permissionDecision"], "deny")
+        self.assertIn("Windows sign-in", denied["permissionDecisionReason"])
+        self.assertEqual(len(h.of("pathDenied")), 1)
+        self.assertEqual((await self.hook(h, "Read", {"file_path": "a"}, []))["permissionDecision"], "deny")
+        h.sidecar.path_check_timeout = 0.02
+        self.assertEqual((await self.hook(h, "Read", {"file_path": "a"}, None))["permissionDecision"], "deny")
+
+    async def test_a_stopped_turn_refuses_even_a_path_under_the_folder(self):
+        h = Harness()
+        await h.start()
+        h.sidecar.stop_turn = "user"
+        denied = await self.hook(h, "Read", {"file_path": "a"}, [self.entry("C:\\proj\\a")])
+        self.assertEqual(denied["permissionDecision"], "deny")
+
+
 class ToolPathTests(unittest.TestCase):
+    def test_a_home_folder_path_is_the_home_folder(self):
+        home = os.path.expanduser("~")
+        self.assertEqual(cp.tool_paths("Read", {"file_path": "~/.ssh/id"}, "C:\\proj"), [home + "/.ssh/id"])
+        self.assertEqual(cp.tool_paths("Grep", {"pattern": "x", "path": "~"}, "C:\\proj"), [home])
+        self.assertEqual(cp.tool_paths("Glob", {"pattern": "~\\.ssh\\*"}, "C:\\proj")[1].replace("\\", "/"),
+                         home.replace("\\", "/") + "/.ssh")
+        self.assertEqual(cp.tool_paths("Read", {"file_path": " ~/.ssh/id"}, "C:\\proj"), [home + "/.ssh/id"])
+        self.assertEqual(cp.tool_paths("Read", {"file_path": " D:\\x"}, "C:\\proj"), ["D:\\x"])
+        self.assertEqual(cp.tool_paths("Glob", {"pattern": " D:/x/*"}, "C:\\proj"), ["C:\\proj", "D:/x"])
+        self.assertEqual(cp.tool_paths("Read", {"file_path": "~tmp.txt"}, "C:\\proj"), ["C:\\proj\\~tmp.txt"])
+
     def test_read_grep_and_glob_paths_are_made_absolute_against_the_folder(self):
         self.assertEqual(cp.tool_paths("Read", {"file_path": "C:\\a\\b.cpp"}, "C:\\proj"), ["C:\\a\\b.cpp"])
         self.assertEqual(cp.tool_paths("Read", {"file_path": "src\\b.cpp"}, "C:\\proj"), ["C:\\proj\\src\\b.cpp"])

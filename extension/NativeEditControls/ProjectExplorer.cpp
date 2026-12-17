@@ -156,12 +156,24 @@ namespace CodeToolsVsix
         {
             std::string dir;
             bool hasReply = false;
+
+            std::string key() const { return dir + (hasReply ? "|described" : ""); }
         };
 
         // The folder CMake configured into: one with a File API reply, else one that has been configured
-        // (so a query can be left for its next configure).
-        BuildTree findBuildTree(const std::string& root)
+        // (so a query can be left for its next configure). `preferred`, the host's own choice, wins once configured.
+        BuildTree findBuildTree(const std::string& root, const std::string& preferred)
         {
+            std::error_code preferredEc;
+            if (!preferred.empty()) {
+                const fs::path folder(preferred);
+                if (fs::is_directory(folder / ".cmake" / "api" / "v1" / "reply", preferredEc)) {
+                    return { folder.generic_string(), true };
+                }
+                if (fs::is_regular_file(folder / "CMakeCache.txt", preferredEc)) {
+                    return { folder.generic_string(), false };
+                }
+            }
             std::vector<fs::path> candidates;
             const fs::path base(root);
             candidates.push_back(base / "build-ninja");
@@ -564,6 +576,8 @@ namespace CodeToolsVsix
         includeGraph_.reset();
         WorkspaceInfo::instance().setCompileSettings(nullptr);   // the last folder's targets say nothing about this one
         buildDir_.clear();
+        preferredBuildDir_.clear();   // the last folder's
+        loadedTreeKey_.clear();
         note_.clear();
         stats_ = ProjectStats();
         stats_.root = folder;
@@ -576,6 +590,21 @@ namespace CodeToolsVsix
         setStatus(folder.empty() ? "No folder or solution is open." : "Reading the project...");
         rebuild();
         if (!folder.empty()) startWork();
+    }
+
+    void ProjectExplorer::setBuildDir(const std::string& folder)
+    {
+        preferredBuildDir_ = folder;
+        if (!loaded() || root_.empty()) {
+            return;
+        }
+        const BuildTree tree = findBuildTree(root_, preferredBuildDir_);
+        const bool otherTree = tree.key() != loadedTreeKey_;
+        // A load in progress rewrites CMake's description itself, so only another tree interrupts it.
+        const bool described = !loading_ && tree.hasReply && latestReplyIndex(tree.dir + "/.cmake/api/v1") != loadedReplyIndex_;
+        if (otherTree || described) {
+            refresh(true, {});
+        }
     }
 
     void ProjectExplorer::setMode(ExplorerMode mode)
@@ -1661,6 +1690,8 @@ namespace CodeToolsVsix
         loop_ = current ? &current : nullptr;
 
         const std::string root = root_;
+        const std::string preferredBuildDir = preferredBuildDir_;
+        loadedTreeKey_ = findBuildTree(root, preferredBuildDir).key();
         const std::string configuration = WorkspaceInfo::instance().configuration();
         std::shared_ptr<Alive> alive = alive_;
         std::shared_ptr<cpptools::ProjectIndex> index = index_;
@@ -1675,7 +1706,7 @@ namespace CodeToolsVsix
             else apply();
         };
 
-        auto job = [root, configuration, alive, index, deliver]() {   // all on the worker
+        auto job = [root, preferredBuildDir, configuration, alive, index, deliver]() {   // all on the worker
             // The CMake build tree first: the product views and the Files badges need only that.
             using Clock = std::chrono::steady_clock;
             auto since = [](Clock::time_point start) {
@@ -1714,7 +1745,7 @@ namespace CodeToolsVsix
                 deliver(reading);
             }
             const Clock::time_point cmakeStart = Clock::now();
-            const BuildTree build = findBuildTree(root);
+            const BuildTree build = findBuildTree(root, preferredBuildDir);
             if (!build.dir.empty()) first->replyDir = build.dir + "/.cmake/api/v1";
             std::string buildNote;   // said beside the counts when the description is incomplete
             if (build.dir.empty()) {
