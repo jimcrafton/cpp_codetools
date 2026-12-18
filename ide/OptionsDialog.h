@@ -1,0 +1,82 @@
+#pragma once
+
+#include "OptionsCatalog.h"
+
+#include <newui/controls.h>
+#include <newui/dialogs.h>
+
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace codetools
+{
+    // Tools > Options (docs/ide-plan.md I-1). A tree of OptionsCatalog groups, one row per setting; Apply and OK write the
+    // changes into the settings file, keeping what the user wrote there. The chrome is Resources/options.newui, each row
+    // Resources/optionrow.newui.
+    class OptionsDialog : public newui::Dialog
+    {
+    public:
+        OptionsDialog();
+
+        // The file changes are written to. Call before showModal().
+        void setSettingsPath(std::filesystem::path path) { path_ = std::move(path); }
+        // Runs after the file was written, so the IDE can load it now rather than when the watcher fires.
+        std::function<void()> onApplied;
+        // True when the dialog closed so the file could be opened in an editor.
+        bool openFileRequested() const { return openFile_; }
+
+    private:
+        struct Row
+        {
+            const OptionDef* option = nullptr;
+            newui::Toggle* toggle = nullptr;
+            newui::TextField* number = nullptr;
+            newui::DropDownList* choice = nullptr;
+            newui::Label* valueText = nullptr;
+            newui::Label* reset = nullptr;
+            float height = 0.0f;
+        };
+
+        static constexpr float kRowHeight = 72.0f;
+        static constexpr float kHeadingHeight = 26.0f;
+        static constexpr float kBarWidth = 16.0f;
+
+        void fillTree();
+        void showGroup(const std::string& path);
+        void showRows(const std::vector<const OptionDef*>& options, bool headings);
+        void clearRows();
+        Row makeRow(const OptionDef& option, bool heading);
+        void fillRow(Row& row);
+        void fitRows();
+
+        // The value the row shows: an unapplied edit, else what Settings holds now.
+        std::wstring valueOf(const OptionDef& option) const;
+        std::wstring savedValueOf(const OptionDef& option) const;
+        void edit(const OptionDef& option, const std::wstring& value);
+        std::vector<OptionChange> changes() const;
+        void updateStatus();
+        // Writes the changes; false (and the problem in the status line) when they could not be written.
+        bool apply();
+
+        std::filesystem::path path_;
+        bool openFile_ = false;
+        bool filling_ = false;
+        std::string group_;
+        std::string message_;
+        std::map<const OptionDef*, std::wstring> edits_;
+        std::vector<Row> rows_;
+        std::map<std::vector<std::size_t>, std::string> treeGroups_;   // tree path -> group path
+        // Owned by the dialog's view tree.
+        newui::TextField* search_ = nullptr;
+        newui::TreeView* tree_ = nullptr;
+        newui::Label* title_ = nullptr;
+        newui::Label* subtitle_ = nullptr;
+        newui::ScrollView* scroll_ = nullptr;
+        newui::SubView* rowsView_ = nullptr;
+        newui::Label* status_ = nullptr;
+        newui::Button* applyButton_ = nullptr;
+    };
+}

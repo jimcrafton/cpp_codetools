@@ -1,0 +1,299 @@
+#include "OptionsCatalog.h"
+
+#include "StateFile.h"
+
+#include <lex/json5_edit.h>
+#include <newui/utils.h>
+
+#include <algorithm>
+#include <cwctype>
+#include <sstream>
+
+namespace codetools
+{
+    namespace
+    {
+        using Kind = OptionDef::Kind;
+        using S = CodeToolsVsix::Settings;
+
+        constexpr S::Def kNoKey{ "", "" };
+
+        OptionDef boolOption(const S::Def& setting, const char* group, const char* title, const char* description)
+        {
+            OptionDef option;
+            option.setting = setting;
+            option.group = group;
+            option.title = title;
+            option.description = description;
+            option.kind = Kind::Bool;
+            return option;
+        }
+
+        OptionDef intOption(const S::Def& setting, const char* group, const char* title, const char* description, int minValue,
+                            int maxValue, const char* unit)
+        {
+            OptionDef option = boolOption(setting, group, title, description);
+            option.kind = Kind::Int;
+            option.minValue = minValue;
+            option.maxValue = maxValue;
+            option.unit = unit;
+            return option;
+        }
+
+        OptionDef choiceOption(const S::Def& setting, const char* group, const char* title, const char* description,
+                               std::vector<std::string> choices)
+        {
+            OptionDef option = boolOption(setting, group, title, description);
+            option.kind = Kind::Choice;
+            option.choices = std::move(choices);
+            return option;
+        }
+
+        OptionDef noteOption(const char* group, const char* title, const char* description, const char* note)
+        {
+            OptionDef option = boolOption(kNoKey, group, title, description);
+            option.kind = Kind::Note;
+            option.note = note;
+            return option;
+        }
+
+        std::string lower(std::string text)
+        {
+            std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            return text;
+        }
+
+        bool isDefault(const OptionDef& option, const std::wstring& value)
+        {
+            if (option.kind == Kind::Bool)
+            {
+                const bool wanted = value == L"true";
+                return wanted == (std::string(option.setting.defaultValue) == "true");
+            }
+            return value == newui::utf8ToWide(option.setting.defaultValue);
+        }
+    }
+
+    std::size_t OptionGroup::depth() const
+    {
+        return static_cast<std::size_t>(std::count(path.begin(), path.end(), '/'));
+    }
+
+    const std::vector<OptionGroup>& OptionsCatalog::groups()
+    {
+        static const std::vector<OptionGroup> kGroups = {
+            { "Text Editor", "Text Editor", "How the code editors behave." },
+            { "Text Editor/C++", "C++", "The C++ editor. Changes apply to open editors." },
+            { "Designer", "Designer", "The .newui designer. Pane widths apply to designers opened afterward." },
+            { "Project Explorer", "Project Explorer", "The explorer pane." },
+            { "Claude", "Claude", "The Claude panel and what MCP clients may do in this window." },
+            { "Claude/Panel", "Panel", "The Claude panel. It never starts a paid call by itself." },
+            { "Claude/MCP Server", "MCP Server", "What MCP clients such as Claude Code may do in this window." },
+        };
+        return kGroups;
+    }
+
+    const std::vector<OptionDef>& OptionsCatalog::options()
+    {
+        static const std::vector<OptionDef> kOptions = {
+            boolOption(S::kWordWrap, "Text Editor/C++", "Word wrap", "Wrap long lines instead of scrolling sideways."),
+            boolOption(S::kInactiveNotes, "Text Editor/C++", "Notes on inactive code",
+                       "Show a short note, such as \"inactive: depends on FEATURE_X\", after the first line the preprocessor skips."),
+            boolOption(S::kFadeInactive, "Text Editor/C++", "Fade inactive code", "Keep syntax colors in skipped code, faded toward the background."),
+            intOption(S::kFadeStrength, "Text Editor/C++", "Inactive code fade", "How far faded colors move toward the background.", 0, 100, "%"),
+            intOption(S::kHighlightDelayMs, "Text Editor/C++", "Highlight delay",
+                      "How long typing must pause before colors and folds are recomputed.", 0, 5000, "ms"),
+            intOption(S::kDiagnosticsDelayMs, "Text Editor/C++", "Diagnostics delay",
+                      "How long typing must pause before the code is parsed again for errors.", 0, 10000, "ms"),
+            intOption(S::kPeekTabWidth, "Text Editor/C++", "Tab width in problem previews",
+                      "A tab in a source excerpt is shown as this many columns.", 1, 16, "columns"),
+            intOption(S::kMinimapWidth, "Text Editor/C++", "Minimap width",
+                      "The strip beside the scrollbar that shows matches and problems.", 12, 200, "DIP"),
+            intOption(S::kToolboxWidth, "Designer", "Toolbox width", "Width of the toolbox pane.", 120, 800, "DIP"),
+            intOption(S::kPropertiesWidth, "Designer", "Properties width", "Width of the properties pane.", 160, 900, "DIP"),
+            intOption(S::kCanvasWidth, "Designer", "Blank canvas width", "Width of the design surface for a new, empty document.", 100, 4000, "DIP"),
+            intOption(S::kNewControlWidth, "Designer", "New control width", "Width of a control dropped from the toolbox.", 20, 1000, "DIP"),
+            intOption(S::kHandleSize, "Designer", "Selection handle size", "Side of the square resize handles on the selected control.", 3, 24, "DIP"),
+            choiceOption(S::kExplorerDefaultView, "Project Explorer", "Default view", "The view shown when a folder opens.",
+                         { "Files", "Symbols", "Products", "Analysis" }),
+            intOption(S::kClaudeMaxTurns, "Claude/Panel", "Steps per prompt",
+                      "Model calls per prompt before the panel stops and offers Continue.", 1, 500, "steps"),
+            noteOption("Claude/Panel", "Always allow", "Kept per folder in your profile, never in this file or in a folder's .codetools.",
+                       "Set from the panel's cards"),
+            choiceOption(S::kMcpPolicy, "Claude/MCP Server", "Policy",
+                         "read-only: look only. standard: edit, build, debug and run safe commands. full: every tool and command.",
+                         { "read-only", "standard", "full" }),
+        };
+        return kOptions;
+    }
+
+    const OptionGroup* OptionsCatalog::group(const std::string& path)
+    {
+        for (const OptionGroup& g : groups())
+        {
+            if (g.path == path)
+            {
+                return &g;
+            }
+        }
+        return nullptr;
+    }
+
+    std::vector<const OptionDef*> OptionsCatalog::inGroup(const std::string& path)
+    {
+        std::vector<const OptionDef*> found;
+        for (const OptionDef& option : options())
+        {
+            if (option.group == path || option.group.rfind(path + "/", 0) == 0)
+            {
+                found.push_back(&option);
+            }
+        }
+        return found;
+    }
+
+    std::vector<const OptionDef*> OptionsCatalog::search(const std::string& query)
+    {
+        std::vector<std::string> words;
+        std::istringstream in(lower(query));
+        std::string word;
+        while (in >> word)
+        {
+            words.push_back(word);
+        }
+        std::vector<const OptionDef*> found;
+        if (words.empty())
+        {
+            return found;
+        }
+        for (const OptionDef& option : options())
+        {
+            const OptionGroup* g = group(option.group);
+            const std::string text = lower(option.title + " " + option.description + " " + (g != nullptr ? g->path : std::string()));
+            const bool all = std::all_of(words.begin(), words.end(), [&](const std::string& w) { return text.find(w) != std::string::npos; });
+            if (all)
+            {
+                found.push_back(&option);
+            }
+        }
+        return found;
+    }
+
+    std::vector<std::wstring> OptionsCatalog::keyPath(const std::string& key)
+    {
+        std::string rest = key;
+        const std::string prefix = "CodeTools.";
+        if (rest.rfind(prefix, 0) == 0)
+        {
+            rest = rest.substr(prefix.size());
+        }
+        std::vector<std::wstring> path;
+        std::size_t start = 0;
+        while (start <= rest.size())
+        {
+            const std::size_t dot = rest.find('.', start);
+            const std::size_t end = dot == std::string::npos ? rest.size() : dot;
+            path.push_back(newui::utf8ToWide(rest.substr(start, end - start)));
+            if (dot == std::string::npos)
+            {
+                break;
+            }
+            start = dot + 1;
+        }
+        return path;
+    }
+
+    std::wstring OptionsCatalog::rawValue(const OptionDef& option, const std::wstring& value)
+    {
+        switch (option.kind)
+        {
+        case Kind::Bool:
+            return value == L"true" ? L"true" : L"false";
+        case Kind::Int:
+            return value;
+        default:
+            return lex::json5::quote(value);
+        }
+    }
+
+    std::string OptionsCatalog::check(const OptionDef& option, const std::wstring& value)
+    {
+        switch (option.kind)
+        {
+        case Kind::Bool:
+            return value == L"true" || value == L"false" ? std::string() : "must be on or off";
+        case Kind::Int:
+        {
+            const std::string range = " from " + std::to_string(option.minValue) + " to " + std::to_string(option.maxValue);
+            if (value.empty() || value.size() > 9 || !std::all_of(value.begin(), value.end(), [](wchar_t c) { return std::iswdigit(c) != 0; }))
+            {
+                return "must be a whole number" + range;
+            }
+            const int n = std::stoi(value);
+            return n < option.minValue || n > option.maxValue ? "must be" + range : std::string();
+        }
+        case Kind::Choice:
+        {
+            const std::string text = newui::wideToUtf8(value);
+            return std::find(option.choices.begin(), option.choices.end(), text) != option.choices.end() ? std::string() : "is not one of the choices";
+        }
+        default:
+            return "cannot be changed here";
+        }
+    }
+
+    std::optional<std::wstring> OptionsCatalog::applyChanges(std::wstring_view source, const std::vector<OptionChange>& changes)
+    {
+        std::wstring text(source);
+        for (const OptionChange& change : changes)
+        {
+            const OptionDef& option = *change.first;
+            if (option.kind == Kind::Note)
+            {
+                continue;
+            }
+            const std::vector<std::wstring> path = keyPath(option.setting.key);
+            const std::optional<std::wstring> next = isDefault(option, change.second)
+                                                         ? lex::json5::removeValue(text, path)
+                                                         : lex::json5::setValue(text, path, rawValue(option, change.second));
+            if (!next)
+            {
+                return std::nullopt;
+            }
+            text = *next;
+        }
+        return text;
+    }
+
+    std::string OptionsCatalog::writeChanges(const std::filesystem::path& path, const std::vector<OptionChange>& changes)
+    {
+        if (path.empty())
+        {
+            return "there is no settings file (no %APPDATA% folder)";
+        }
+        for (const OptionChange& change : changes)
+        {
+            const std::string problem = check(*change.first, change.second);
+            if (!problem.empty())
+            {
+                return change.first->title + " " + problem;
+            }
+        }
+        std::string text;
+        std::error_code ec;
+        if (!statefile::read(path, text) && std::filesystem::exists(path, ec))
+        {
+            return "cannot read " + path.u8string();
+        }
+        const std::optional<std::wstring> next = applyChanges(newui::utf8ToWide(text), changes);
+        if (!next)
+        {
+            return path.filename().u8string() + " has errors; open it and fix them first";
+        }
+        if (!statefile::write(path, newui::wideToUtf8(*next)))
+        {
+            return "cannot write " + path.u8string();
+        }
+        return std::string();
+    }
+}
