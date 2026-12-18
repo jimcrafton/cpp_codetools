@@ -115,6 +115,13 @@
               { type: "MenuItem", text: "New Conversation" },
               { type: "MenuItem", text: "Stop" }
             ]
+          },
+          {
+            type: "MenuItem",
+            text: "Tools",
+            children: [
+              { type: "MenuItem", text: "Options..." }
+            ]
           }
         ]
       },

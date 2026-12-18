@@ -1,8 +1,8 @@
 # codetools++ IDE plan
 
-Status (2026-12-17): milestone 1 is built except for an Options dialog (I-1) and the VS freeze notes (I-6): the `codetools`
-app and docking (I-0), the MCP server (I-M) with all of its safety work, the settings file (I-1), per-folder state (I-2),
-configure and build with problems marked in the editors (I-3/I-4), run and debug by target (I-5). Milestone 2: the Claude
+Status (2026-12-17): milestone 1 is done: the `codetools`
+app and docking (I-0), the MCP server (I-M) with all of its safety work, the settings file and Options dialog (I-1), per-folder state (I-2),
+configure and build with problems marked in the editors (I-3/I-4), run and debug by target (I-5), the VS extension frozen (I-6). Milestone 2: the Claude
 panel C-0 to C-3 done, C-4 started. Each section below has its own status.
 
 Related plans: [MCP pipe and tool safety](ide-mcp-security.md) (complete: §1–§5 and the paths gate),
@@ -150,9 +150,23 @@ set from the file have not been checked in the IDE. The IDE only reads this file
 - `Settings` keeps its API and `Def` keys; only the feeder changes, from VS pushing to file loading.
 - An Options dialog built from a `.newui` resource.
 
+**Status 2026-12-17 (later): the Options dialog is built** (Tools > Options..., user-checked live). Mockup:
+https://claude.ai/artifact/HEXbYqSrd9BFpXbmPKfun3 (the user then asked for a tree in place of the flat list). `ide/OptionsCatalog`
+(no UI): the tree's groups (Text Editor > C++, Designer, Project Explorer, Claude > Panel / MCP Server) and each setting's
+title, description, kind (on/off, number with range and unit, choice, note) and checks. `ide/OptionsDialog`
+(`options.newui`, one `optionrow.newui` per setting): picking a group shows its settings and its subgroups'; search covers
+every group; Reset puts the default back; Apply / OK write only the changes into the settings file with `lex::json5`
+(`setValue`, and the new `removeValue`: a default takes its key out, and an object left empty goes too), so comments and layout
+stay; a file with errors is not touched (the status line says so); then the IDE loads the file at once. "Open settings.json5"
+opens it in an editor tab. Left out: the test-only automation pipe and the VS-only explorer keys; Always allow is a note (it is
+per folder). Tests: `OptionsCatalog.*` (ide_tests, 6), `Json5Edit.*` (lex_tests, 3 new), `CodetoolsOptionsGui.*`
+(codetools_guitests, 6: apply / OK keep the user's text, Cancel and Escape write nothing, a file with errors is left
+alone, Open settings.json5 saves and opens it, keyboard choice + empty search). Not yet: Settings reaching an open editor is not
+checked by a GUI test, only that the dialog reads the reloaded values.
+
 ### I-2 Workspace and session
 
-**Status 2026-12-17: built.** Decision (open question 2): per-workspace state lives in the opened folder, in `.codetools\`,
+**Status 2026-12-17: built, user-checked live.** Decision (open question 2): per-workspace state lives in the opened folder, in `.codetools\`,
 as VS does with `.vs\`. When the IDE makes that folder it also writes `.codetools\.gitignore` containing `*`; an existing
 folder is left as it is. A cloned repo can ship its own `.codetools\`, so **nothing read from it grants a permission**.
 Three places:
@@ -172,7 +186,7 @@ Three places:
 - Opening a folder saves the last one's state, closes its tabs and restores the new one's. A tab with unsaved edits stays
   open, with a line in Output. A folder new to the IDE keeps the current layout. Files that are gone are skipped, with a line
   in Output. Nothing is built or started.
-- Ctrl+W and closing the window ask about unsaved edits first: save, don't save, or cancel, one question for all the files
+- (User-checked live 2026-12-17.) Ctrl+W and closing the window ask about unsaved edits first: save, don't save, or cancel, one question for all the files
   (`DocumentsController::closeActive()` / `mayCloseAll()`). If one can't be saved, nothing closes. When Windows
   shuts down or signs out, the IDE asks it to wait while files have unsaved edits (`IdeWindowController::sessionMayEnd()`);
   Windows shows the reason, and the user can still go on and lose them.
@@ -230,6 +244,8 @@ new, so marks already there are not put back where the compiler saw them. A file
 are dropped when a file is reloaded from disk after someone else changed it. Resting the pointer on any problem, libclang's
 or the build's, shows its message in a tooltip (`newui::TextController::characterAt`). Tests: `BuildProblems.*`
 (nativeeditcontrols_tests), `CodetoolsRunGui.ACompileErrorStartsNothing...` (codetools_guitests).
+User-checked live 2026-12-17. Open (come back to): when libclang and the build flag the same line, the text after the line
+shows only libclang's message; the build's is only in the tooltip and Problems. Decide whether to show both when they differ.
 
 - Build, rebuild, clean and cancel, for all targets or the selected one:
   `cmake --build --preset <name> [--target <t>]`. Low priority by default. Cancel kills the whole
@@ -240,7 +256,7 @@ or the build's, shows its message in a tooltip (`newui::TextController::characte
 
 ### I-5 Run and debug
 
-**Status 2026-12-17: built.** `ide/RunController` (keys, order of things) and `ide/RunTarget` (what to start, no UI):
+**Status 2026-12-17: built, user-checked live.** `ide/RunController` (keys, order of things) and `ide/RunTarget` (what to start, no UI):
 
 - **F5** builds the selected target and, if the build succeeded, debugs its output; while debugging it continues.
   **Ctrl+F5** does the same and runs it without the debugger. **Shift+F5** stops either, or the build they wait for. With
@@ -264,8 +280,37 @@ or the build's, shows its message in a tooltip (`newui::TextController::characte
 
 ### I-6 Freeze the VS extension
 
+**Status 2026-12-17: done.** Frozen notes are in `extension/CLAUDE.md`, `docs/CLAUDE.md` and `docs/README.md`. The targets
+keep building (`NativeEditControls` and the VSIX); nothing below is deleted yet.
+
 - Mark it frozen in `extension/CLAUDE.md` and the README. Keep the targets building.
 - List the VS-only code to delete once the IDE covers its job (see Decisions).
+
+**What goes, and what each part did for VS.** Delete it all in one change, once the blockers further down are cleared.
+The IDE column says what already does the same job.
+
+| Code | What it did in VS | In the IDE |
+|---|---|---|
+| `extension/CodeToolsVsix/` (the C# package, `.csproj`, `.vsct`, manifest, `CodeToolsSettings.registration.json`), `extension/codetools++.sln`, `extension/NuGet.Config` | Editor factory and panes, tool window, Options pages (`OptionsStorage`), theme (`ThemeTracker`), workspace and active document (`WorkspaceTracker`, `ActiveDocumentTracker`), cross-document edits (`HostDocumentEditor`, `HostEditPlan`), opening a file at a line (`HostDocumentOpener`), the Output pane logger | `codetools` itself: DocumentsController, docking, Options dialog (I-1), WorkspaceController (I-2), Output panel |
+| `NativeEditControls` SHARED target: `NativeEditControlApi.cpp/.h` (the C ABI), `dllmain.cpp`, `NativeEditControl.rc` | The DLL the C# side loads | Not needed: the IDE links `nativeeditcontrols_core` |
+| `HostServices.h`, `HostEditorBridge.cpp/.h` | The versioned callback table and the async route into VS's open documents | DocumentEditService's registry and disk routes stay; only the VS host route goes |
+| `HostLocationOpener.cpp/.h` | Asks VS to open a file at a line | DocumentsController::openAt; NativeEditor and ExplorerToolWindow callers move to a plain "open at" hook |
+| `NativeToolWindow.cpp/.h`, `ExplorerToolWindow.cpp/.h` | Hosts the explorer inside a VS tool window | ExplorerController |
+| `VsAutomation.cpp/.h`, `AutomationHook.h`, option `CPPTOOLS_VS_AUTOMATION`, `Settings::kAutomationPipe`, the `build-vsauto/` folder | GUI automation inside the VS-hosted DLL | newui_automation in `codetools` and `testharness` |
+| `NativeEditManager`'s edit thread (`startRunLoop`, `runOnEditThread`, `flushQueuedLogs`) | Ran editors on their own thread so VS's UI thread never waited | The IDE runs everything on its UI thread; keep `createEditor` and `moduleHandle` |
+| The host log sink in `Logging.cpp/.h` | Sent log lines to VS's Output pane | OutputController |
+| `guitest`: `App::VisualStudio`, `GuiTestVs.*` (`--vs-folder=`) | Drove the Experimental instance | `codetools_guitests` |
+| `.mcp.json` vs-debug entry, `.claude/vs-mcp-shim.ps1` (local, untracked) | Claude Code driving VS's debugger | `cppdebug_mcp` and the IDE's own debugger tools |
+| Comments that say "VS pushes" (`Settings.h`, `ThemeEvents.h`) | | Reword when the code goes |
+
+**Stays:** everything else in `extension/NativeEditControls` (it is `nativeeditcontrols_core`, the IDE's editors, explorer,
+designer and debugger panels), `Settings` and `SettingsFile`, `ThemeEvents` (the IDE needs a caller, below), `testharness`.
+Moving the folder out of `extension/` is a separate rename, after the delete.
+
+**Blockers before the delete:**
+- Theme: in VS, `ThemeTracker` fired `ThemeEvents` when the theme changed. The IDE never fires it, so on a Windows light/dark
+  switch open editors and the Claude panel keep the colors they were built with (tracker IDE-08).
+- Anything the user still opens in VS with codetools++ day to day: ask before deleting.
 
 ## This repository's own presets
 

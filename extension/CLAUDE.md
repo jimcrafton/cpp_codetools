@@ -1,5 +1,10 @@
 # VSIX extension
 
+**FROZEN (2026-12-14, docs/ide-plan.md I-6).** No new VS work: new features go in the `codetools` IDE (`ide/`). Keep
+`NativeEditControls` and the VSIX building, and fix only what breaks the build. The list of what gets deleted, and what
+must happen first, is in docs/ide-plan.md I-6. `extension/NativeEditControls` stays: it is `nativeeditcontrols_core`, the
+IDE's editors.
+
 - `codetools++.sln` has ONE project, `CodeToolsVsix` (C# AsyncPackage, registers the `codetools++` editor
   factory, priority 100, below the built-in editor). One config: `Debug|Any CPU`.
 - `NativeEditControls.dll` is NOT in the .sln. It's a CMake SHARED target, built by the csproj's

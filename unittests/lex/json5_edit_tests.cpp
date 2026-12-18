@@ -51,3 +51,40 @@ TEST(Json5Edit, KeysAndStringsAreQuotedWhenTheyMustBe) {
     EXPECT_EQ(*setValue(L"{}", {L"a-b"}, quote(L"say \"hi\"\\\n")), L"{\n  \"a-b\": \"say \\\"hi\\\"\\\\\\n\"\n}");
     EXPECT_EQ(quote(std::wstring(1, L'\x01')), L"\"\\u0001\"");
 }
+
+// json5::removeValue: one member taken out, everything else kept as written.
+
+namespace {
+
+std::wstring removed(std::wstring_view source, std::vector<std::wstring> path = kPath) {
+    const std::optional<std::wstring> out = lex::json5::removeValue(source, path);
+    return out ? *out : L"<nullopt>";
+}
+
+}  // namespace
+
+TEST(Json5Edit, ARemovedMemberTakesItsLineAndComma) {
+    EXPECT_EQ(removed(L"{\n  // mine\n  claude: {\n    model: \"x\",\n    alwaysAllow: \"build\",\n  },\n}\n"),
+              L"{\n  // mine\n  claude: {\n    model: \"x\",\n  },\n}\n");
+    EXPECT_EQ(removed(L"{\n  claude: {\n    alwaysAllow: \"build\",\n    model: \"x\"\n  }\n}\n"),
+              L"{\n  claude: {\n    model: \"x\"\n  }\n}\n");
+    EXPECT_EQ(removed(L"{\n  claude: {\n    model: \"x\",\n    alwaysAllow: \"build\"\n  }\n}\n"),
+              L"{\n  claude: {\n    model: \"x\"\n  }\n}\n") << "the last member takes the comma before it";
+    EXPECT_EQ(removed(L"{ claude: { model: 1, alwaysAllow: 2 } }"), L"{ claude: { model: 1 } }");
+}
+
+TEST(Json5Edit, AnObjectLeftEmptyGoesToo) {
+    EXPECT_EQ(removed(L"{\n  mcp: { policy: \"full\" },\n  claude: { alwaysAllow: \"build\" }\n}\n"),
+              L"{\n  mcp: { policy: \"full\" }\n}\n");
+    EXPECT_EQ(removed(L"{\n  claude: {\n    // why\n    alwaysAllow: \"build\"\n  }\n}\n"),
+              L"{\n  claude: {\n    // why\n  }\n}\n") << "a comment keeps its object";
+    EXPECT_EQ(removed(L"{\n  claude: { alwaysAllow: 1 }\n}\n"), L"{\n}\n") << "never the root";
+}
+
+TEST(Json5Edit, RemovingAMissingKeyChangesNothing) {
+    EXPECT_EQ(removed(L"{ mcp: { policy: 1 } }"), L"{ mcp: { policy: 1 } }");
+    EXPECT_EQ(removed(L"{ claude: 3 }"), L"{ claude: 3 }");
+    EXPECT_EQ(removed(L""), L"");
+    EXPECT_EQ(removed(L"{ a: }"), L"<nullopt>");
+    EXPECT_EQ(removed(L"[1]"), L"<nullopt>");
+}

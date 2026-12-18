@@ -5,7 +5,8 @@
 - `cpptools` (static lib): parses C++ into a symbol tree plus diagnostics
 - `cppoutline` (CLI): prints that outline for a file
 - `lex` (static lib, std-lib only, `include/lex/`, `src/lex/`): lossless JSON5 lexer/parser, semantic diff, highlighting
-- `extension/`: VS 2026 VSIX hosting a `newui` editor (see `extension/CLAUDE.md`)
+- `ide/`: the `codetools` IDE, the current direction (docs/ide-plan.md)
+- `extension/`: VS 2026 VSIX, FROZEN (no new work, keep it building; see `extension/CLAUDE.md`). `extension/NativeEditControls` is shared: it is the IDE's editors
 - `newui` (author's Win32/Blend2D UI framework): fetched via CMake FetchContent from `jimcrafton/newui.git` branch `cpptools` into `3rdparty/newui` (gitignored)
 - Always use braces for `for`/`while`/`do` loops; no single-line loops (a hook enforces this).
 - Always use braces for `if`/`then`/`else` blocks; no single-line if statements (a hook enforces this).

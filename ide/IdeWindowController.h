@@ -69,6 +69,8 @@ namespace codetools
         // reason, with "shut down anyway" and "cancel"; no question of our own can be up at that point.
         void sessionMayEnd(bool& canEnd);
         void addViewCommands();
+        // Tools > Options: writes the settings file, then loads it.
+        void showOptions();
         void bindMenus();
         void setStatus(const std::string& text);
         void setFolderText(const std::string& folder);

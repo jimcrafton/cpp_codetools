@@ -16,6 +16,12 @@ add a real project-aware parse (a `compile_commands.json`) and, eventually, a na
 | `unittests/test_parser.cpp` | GoogleTest suite over `Parser`. |
 | `3rdparty/googletest` | Vendored GoogleTest (v1.17.0), same copy `newui` uses. |
 
+## The codetools IDE and the frozen VS extension
+
+`ide/` builds `codetools`, a standalone C++ IDE (CMake presets + Ninja, the editors, explorer, debugger and a Claude panel):
+see [ide-plan.md](ide-plan.md). The Visual Studio extension in `extension/` is frozen: it still builds, gets no new work, and
+its VS-only parts are listed for deletion in ide-plan.md I-6.
+
 ## The `newui` dependency
 
 This repo also pulls in [`newui`](https://github.com/jimcrafton/newui) (a separate Win32/Blend2D

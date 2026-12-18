@@ -107,11 +107,12 @@ endif()
 add_executable(paths_tests test_paths.cpp)
 target_link_libraries(paths_tests PRIVATE paths GTest::gtest_main)
 
-# ide_tests - the IDE's kept state (ide/Session, ide/Workspace) and what F5 starts (ide/RunTarget): no window.
-add_executable(ide_tests test_workspace_state.cpp test_run_target.cpp ../ide/RunTarget.cpp ../ide/Session.cpp
-    ../ide/StateFile.cpp ../ide/Workspace.cpp)
-target_include_directories(ide_tests PRIVATE "${CMAKE_SOURCE_DIR}/ide")
-target_link_libraries(ide_tests PRIVATE newui paths cppbuild GTest::gtest_main)
+# ide_tests - the IDE's kept state (ide/Session, ide/Workspace), what F5 starts (ide/RunTarget) and the Options
+# catalog (ide/OptionsCatalog): no window.
+add_executable(ide_tests test_workspace_state.cpp test_run_target.cpp test_options_catalog.cpp ../ide/RunTarget.cpp
+    ../ide/Session.cpp ../ide/StateFile.cpp ../ide/Workspace.cpp ../ide/OptionsCatalog.cpp)
+target_include_directories(ide_tests PRIVATE "${CMAKE_SOURCE_DIR}/ide" "${CMAKE_SOURCE_DIR}/extension/NativeEditControls")
+target_link_libraries(ide_tests PRIVATE newui paths cppbuild lex GTest::gtest_main)
 if(MSVC)
     target_compile_options(ide_tests PRIVATE /utf-8)
 endif()

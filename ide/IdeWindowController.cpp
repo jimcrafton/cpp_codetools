@@ -7,6 +7,7 @@
 #include "DocumentsController.h"
 #include "ExplorerController.h"
 #include "McpController.h"
+#include "OptionsDialog.h"
 #include "OutputController.h"
 #include "RunController.h"
 #include "WorkspaceController.h"
@@ -84,6 +85,7 @@ namespace codetools
             {"Claude/Fix Build Errors", "claude.fixBuildErrors"},
             {"Claude/New Conversation", "claude.newConversation"},
             {"Claude/Stop", "claude.stop"},
+            {"Tools/Options...", "tools.options"},
         };
     }
 
@@ -247,6 +249,19 @@ namespace codetools
         commands.add(mcpSafe({"view.leftArea", [&docks]() { docks.toggle(newui::DockSide::Left); }, {}, newui::vkLetterB, newui::kmCtrl}));
         commands.add(mcpSafe({"view.bottomArea", [&docks]() { docks.toggle(newui::DockSide::Bottom); }, {}, newui::vkLetterJ, newui::kmCtrl}));
         commands.add(mcpSafe({"view.resetLayout", [&docks]() { docks.resetLayout(); }}));
+        commands.add({"tools.options", [this]() { showOptions(); }});
+    }
+
+    void IdeWindowController::showOptions()
+    {
+        OptionsDialog dialog;
+        dialog.setSettingsPath(settingsFile_ != nullptr ? settingsFile_->path() : std::filesystem::path());
+        dialog.onApplied = [this]() { loadSettings(); };
+        dialog.showModal(&frame());
+        if (dialog.openFileRequested() && settingsFile_ != nullptr && !settingsFile_->path().empty())
+        {
+            context_.documents->open(settingsFile_->path().wstring());
+        }
     }
 
     void IdeWindowController::bindMenus()

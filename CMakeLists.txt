@@ -717,6 +717,8 @@ add_executable(codetools
     ide/McpPolicy.cpp
     ide/McpTools.cpp
     ide/LaunchSettingsDialog.cpp
+    ide/OptionsCatalog.cpp
+    ide/OptionsDialog.cpp
     ide/OutputController.cpp
     ide/RunController.cpp
     ide/RunTarget.cpp
