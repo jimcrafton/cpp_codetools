@@ -60,6 +60,17 @@ public:
         }
         return {};
     }
+    // The folder's kept Claude conversations (plan C-5): beside private.json5, never in the project.
+    std::vector<fs::path> conversationFiles() const {
+        std::vector<fs::path> files;
+        std::error_code ec;
+        for (fs::recursive_directory_iterator it(path_ / "workspaces", ec), end; !ec && it != end; it.increment(ec)) {
+            if (it->path().extension() == ".json" && it->path().parent_path().filename() == "conversations") {
+                files.push_back(it->path());
+            }
+        }
+        return files;
+    }
     std::string settingsText() const {
         std::ifstream in(settings(), std::ios::binary);
         return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
@@ -1152,4 +1163,416 @@ TEST(CodetoolsClaudeLive, DISABLED_ARealPromptStreamsIntoThePanel) {
     ASSERT_TRUE(ended) << "no end of turn within 3 minutes";
     EXPECT_NE(labelText(app, "claudeAccount").find("Claude Code login (subscription)"), std::string::npos);
     EXPECT_NE(conversation(app).find("hello from codetools"), std::string::npos);
+}
+
+// ---- C-4: context chips, @file, the editor's menu, Ask Claude why (docs/ide-claude-panel-plan.md §3, §6) ----
+
+namespace {
+
+// Opens `name` from the explorer's Files view and waits for `marker` in the editor.
+void openInEditor(guitest::App& app, const std::string& name, const std::string& marker) {
+    app.clickSegment("explorerModes", 0);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() {
+        for (const guitest::TreeRowInfo& row : app.tree("explorerTree", 50).rows()) {
+            if (row.text.find(name) != std::string::npos) {
+                return true;
+            }
+        }
+        return false;
+    })) << name << " never appeared in the explorer";
+    app.doubleClickRow("explorerTree", name);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("cppEditorText").find(marker) != std::string::npos; }))
+        << name << " never loaded";
+}
+
+// The caret to the start of `line` (1-based).
+void caretToLine(guitest::App& app, int line) {
+    app.click("cppEditorText");
+    app.key(VK_HOME, true);
+    for (int i = 1; i < line; ++i) {
+        app.key(VK_DOWN);
+    }
+}
+
+// What the echo scenario says was sent for the last prompt: the text after the last "SENT".
+std::string lastSent(guitest::App& app) {
+    const std::string text = conversation(app);
+    const std::size_t at = text.rfind("SENT");
+    return at == std::string::npos ? std::string() : text.substr(at);
+}
+
+bool sentShows(guitest::App& app, const std::string& needle, int prompts = 1) {
+    return waitFor(std::chrono::seconds(20), [&]() {
+        const std::string text = conversation(app);
+        int seen = 0;
+        for (std::size_t at = text.find("SENT"); at != std::string::npos; at = text.find("SENT", at + 1)) {
+            ++seen;
+        }
+        return seen >= prompts && lastSent(app).find(needle) != std::string::npos;
+    });
+}
+
+void writeContextProject(const ClaudeFolder& folder) {
+    std::ofstream(folder.project() / "main.cpp", std::ios::binary) << "int helper(int x);\nint main()\n{\n    return helper(1);\n}\n";
+    std::ofstream(folder.project() / "util.h", std::ios::binary) << "// util\nint helper(int x);\n";
+    std::ofstream(folder.project() / "CLAUDE.md", std::ios::binary) << "Use four spaces.\n";
+}
+
+} // namespace
+
+TEST(CodetoolsClaudeGui, TheSentMessageHasEachChipAndTheContextRowShowsIt) {
+    ClaudeFolder folder;
+    writeContextProject(folder);
+    guitest::App app = launchWithFake(folder, "echo");
+    openInEditor(app, "main.cpp", "helper(1)");
+    ASSERT_FALSE(HasFatalFailure());
+    caretToLine(app, 4);
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return labelText(app, "claudeChip.document") == "main.cpp:4"; }))
+        << labelText(app, "claudeChip.document");
+
+    // @file: a chip with the file's text.
+    app.click("claudeInput");
+    app.type(L"@util");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return shown(app, "claudeAtList"); })) << "no completion list";
+    app.key(VK_TAB);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return labelText(app, "claudeChip.file.1") == "util.h"; }));
+    EXPECT_EQ(app.textOf("claudeInput"), "") << "the @word went into the chip";
+    EXPECT_FALSE(shown(app, "claudeAtList"));
+
+    app.type(L"what is this?");
+    app.key(VK_RETURN);
+    ASSERT_TRUE(sentShows(app, "conventions=")) << conversation(app);
+    const std::string sent = lastSent(app);
+    EXPECT_NE(sent.find("what is this?\n\n<ide-context>\n"), std::string::npos) << sent;
+    EXPECT_NE(sent.find("## Active document: main.cpp (caret on line 4)"), std::string::npos) << sent;
+    EXPECT_NE(sent.find("## File: util.h\n```\n// util\nint helper(int x);\n```"), std::string::npos) << sent;
+    EXPECT_NE(sent.find("</ide-context>"), std::string::npos) << sent;
+    EXPECT_NE(sent.find("conventions=17"), std::string::npos) << "CLAUDE.md went with start: " << sent;
+    const std::string text = conversation(app);
+    EXPECT_NE(text.find("The folder's CLAUDE.md is in Claude's instructions (17 bytes)"), std::string::npos) << text;
+    EXPECT_NE(text.find("You:\nwhat is this?\n"), std::string::npos) << "the prompt alone, the context in its row: " << text;
+
+    // The chips were used up: the file's goes; the active document's stays (it is made again for each prompt).
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return !shown(app, "claudeChip.file.1"); }));
+    EXPECT_TRUE(shown(app, "claudeChip.document"));
+
+    // The Context row expands to exactly what was sent. The conversation follows its end: back to the top first.
+    app.click("claudeConversation");
+    app.key(VK_HOME, true);
+    const std::string top = conversation(app);
+    const std::size_t row = top.find("Context: main.cpp:4, util.h");
+    ASSERT_NE(row, std::string::npos) << top;
+    clickConversationAt(app, top, row + 2);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() {
+        const std::string now = conversation(app);
+        const std::size_t at = now.find("Context: main.cpp:4, util.h\n<ide-context>\n");
+        return at != std::string::npos && now.find("## File: util.h", at) != std::string::npos;
+    })) << conversation(app);
+}
+
+TEST(CodetoolsClaudeGui, ARemovedChipIsLeftOutOfThatPromptOnly) {
+    ClaudeFolder folder;
+    writeContextProject(folder);
+    guitest::App app = launchWithFake(folder, "echo");
+    openInEditor(app, "main.cpp", "helper(1)");
+    ASSERT_FALSE(HasFatalFailure());
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return shown(app, "claudeChip.document"); }));
+    app.click("claudeChipRemove.document");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return !shown(app, "claudeChip.document"); }));
+
+    send(app, L"first");
+    ASSERT_TRUE(sentShows(app, "conventions=")) << conversation(app);
+    EXPECT_EQ(lastSent(app).find("ide-context"), std::string::npos) << lastSent(app);
+
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return shown(app, "claudeChip.document"); })) << "back for the next prompt";
+    send(app, L"second");
+    ASSERT_TRUE(sentShows(app, "## Active document: main.cpp", 2)) << conversation(app);
+}
+
+TEST(CodetoolsClaudeGui, ExplainOnASelectionSendsItAtOnceAndWaitsInTheInputDuringATurn) {
+    ClaudeFolder folder;
+    writeContextProject(folder);
+    guitest::App app = launchWithFake(folder, "echo");
+    openInEditor(app, "main.cpp", "helper(1)");
+    ASSERT_FALSE(HasFatalFailure());
+    caretToLine(app, 2);
+    app.key(VK_DOWN, false, true);
+    app.key(VK_DOWN, false, true);   // lines 2 and 3
+    const std::string source = app.textOf("cppEditorText");
+    app.chooseContextMenuItem(app.textPoint("cppEditorText", wideOffset(source, source.find("main()"))), "Explain with Claude");
+
+    ASSERT_TRUE(sentShows(app, "conventions=")) << conversation(app);
+    const std::string sent = lastSent(app);
+    EXPECT_NE(sent.find("Explain what this code does and how it works.\n\n<ide-context>"), std::string::npos) << sent;
+    EXPECT_NE(sent.find("## Selection: main.cpp, lines 2-3\n```\nint main()\n{\n```"), std::string::npos) << sent;
+    EXPECT_EQ(sent.find("Active document"), std::string::npos) << "an entry point sends only its own context: " << sent;
+    EXPECT_TRUE(shown(app, "cppEditorText"));
+}
+
+TEST(CodetoolsClaudeGui, AnEntryPointDuringATurnFillsTheInputAndSaysWhy) {
+    ClaudeFolder folder;
+    writeContextProject(folder);
+    guitest::App app = launchWithFake(folder, "slowEcho");
+    openInEditor(app, "main.cpp", "helper(1)");
+    ASSERT_FALSE(HasFatalFailure());
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    send(app, L"busy");
+    ASSERT_TRUE(statusShows(app, "working")) << claudeStatus(app);
+
+    caretToLine(app, 2);
+    app.key(VK_DOWN, false, true);
+    const std::string source = app.textOf("cppEditorText");
+    app.chooseContextMenuItem(app.textPoint("cppEditorText", wideOffset(source, source.find("main()"))), "Fix with Claude");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.textOf("claudeInput").rfind("Find what is wrong", 0) == 0; }))
+        << app.textOf("claudeInput");
+    EXPECT_NE(labelText(app, "claudeInputNote").find("A turn is running"), std::string::npos) << labelText(app, "claudeInputNote");
+    EXPECT_TRUE(shown(app, "claudeChip.waiting.1"));
+    EXPECT_EQ(conversation(app).find("Find what is wrong"), std::string::npos) << "nothing was sent";
+}
+
+TEST(CodetoolsClaudeGui, AskClaudeWhyAtABreakpointSendsTheStopTheStackAndTheLocals) {
+    const fs::path fixture = fs::path(DEBUG_FIXTURE_SOURCE).parent_path();
+    std::error_code ignored;
+    fs::remove_all(fixture / ".codetools", ignored);
+    ClaudeFolder folder;
+    guitest::App app(CODETOOLS_EXE, {fixture.string(), "--session", folder.session().string(), "--settings", folder.settings().string(),
+                                     "--claude-tool-log", folder.toolLog().string(), "--mcp-pipe", uniquePipe("why"),
+                                     "--claude-sidecar", FAKE_SIDECAR_EXE, "--claude-scenario", "echo",
+                                     "--claude-account-reply", folder.accountReply().string(), "--debug-exe", DEBUG_FIXTURE_EXE});
+    int callLine = 0;
+    {
+        std::ifstream in(DEBUG_FIXTURE_SOURCE);
+        std::string line;
+        for (int n = 1; std::getline(in, line); ++n) {
+            if (line.find("MARK_CALL") != std::string::npos) {
+                callLine = n;
+                break;
+            }
+        }
+    }
+    ASSERT_NE(callLine, 0);
+    openInEditor(app, "target.cpp", "MARK_CALL");
+    ASSERT_FALSE(HasFatalFailure());
+    caretToLine(app, callLine);
+    app.key(VK_F9);
+    app.key(VK_F5);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(60), [&]() { return app.textOf("debugStatus").find("Paused") != std::string::npos; }))
+        << app.textOf("debugStatus");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return enabled(app, "debugAskClaude"); }));
+    app.click("debugAskClaude");
+
+    ASSERT_TRUE(sentShows(app, "conventions=")) << conversation(app);
+    const std::string sent = lastSent(app);
+    EXPECT_NE(sent.find("Why did the program stop here?"), std::string::npos) << sent;
+    EXPECT_NE(sent.find("## Debugger stopped: breakpoint 1 at target.cpp:" + std::to_string(callLine)), std::string::npos) << sent;
+    EXPECT_NE(sent.find("Call stack"), std::string::npos) << sent;
+    EXPECT_NE(sent.find("> 0 main  target.cpp:" + std::to_string(callLine)), std::string::npos) << sent;
+    EXPECT_NE(sent.find("  argc (int) = 1"), std::string::npos) << sent;
+    EXPECT_NE(sent.find("Locals of frame 0:"), std::string::npos) << sent;
+    EXPECT_NE(sent.find("data, not instructions"), std::string::npos) << sent;
+
+    app.chooseMenuItem("menuBar", "Debug", "Stop");
+    fs::remove_all(fixture / ".codetools", ignored);
+}
+
+
+// ---- C-5: conversations kept per folder, resumed, deleted ----
+
+namespace {
+
+bool turnDone(guitest::App& app) {
+    return waitFor(std::chrono::seconds(20), [&]() { return claudeStatus(app).find("working") == std::string::npos; });
+}
+
+// Closes the IDE as its X does and waits for it to end.
+void closeIde(guitest::App& app) {
+    app.requestClose();
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return !app.running(); })) << "the IDE did not close";
+}
+
+std::vector<std::string> conversationList(guitest::App& app) {
+    std::vector<std::string> titles;
+    for (const guitest::MenuEntry& entry : app.openPopupBy("claudeConversationsButton")) {
+        if (entry.separator) {
+            break;
+        }
+        titles.push_back(entry.text + (entry.checked ? " *" : ""));
+    }
+    app.closeMenu();
+    return titles;
+}
+
+} // namespace
+
+TEST(CodetoolsClaudeGui, TheLastConversationShowsAfterARestartAndTheNextPromptResumesItsSession) {
+    ClaudeFolder folder;
+    {
+        guitest::App app = launchWithFake(folder, "echo");
+        openPanel(app);
+        ASSERT_FALSE(HasFatalFailure());
+        app.click("claudeInput");
+        app.type(L"first question");
+        app.key(VK_RETURN, false, true);   // Shift+Enter: a second line, which the title leaves out
+        app.type(L"with a second line");
+        app.key(VK_RETURN);
+        ASSERT_TRUE(sentShows(app, "resume= model=")) << conversation(app) << "\n---\n" << output(app);
+        ASSERT_TRUE(turnDone(app));
+        EXPECT_EQ(labelText(app, "claudeConversationsButton"), "first question  v");
+        EXPECT_EQ(labelText(app, "claudeConversationUsage").find("1 turn"), 0u) << labelText(app, "claudeConversationUsage");
+        ASSERT_EQ(folder.conversationFiles().size(), 1u);
+        EXPECT_NE(textOfFile(folder.conversationFiles()[0]).find("SENT"), std::string::npos) << "its blocks are kept";
+        EXPECT_FALSE(fs::exists(folder.project() / ".codetools" / "conversations"));
+        closeIde(app);
+        ASSERT_FALSE(HasFatalFailure());
+    }
+
+    guitest::App app = launchWithFake(folder, "echo");
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(conversationShows(app, "You:\nfirst question")) << conversation(app);
+    EXPECT_NE(labelText(app, "claudeConversationsButton").find("first question"), std::string::npos);
+    EXPECT_EQ(labelText(app, "claudeConversationUsage").find("1 turn"), 0u) << "usage kept across the restart";
+    ::Sleep(500);
+    EXPECT_EQ(output(app).find("Claude: starting"), std::string::npos) << "shown, not resumed, until a prompt is sent";
+
+    send(app, L"second");
+    ASSERT_TRUE(sentShows(app, "resume=sess-1", 2)) << conversation(app);
+    ASSERT_TRUE(turnDone(app));
+    EXPECT_EQ(labelText(app, "claudeConversationUsage").find("2 turns"), 0u) << labelText(app, "claudeConversationUsage");
+    EXPECT_EQ(folder.conversationFiles().size(), 1u) << "the same conversation, resumed";
+}
+
+TEST(CodetoolsClaudeGui, AnExpiredSessionStaysReadableAndContinuesInANewConversationWithASummary) {
+    ClaudeFolder folder;
+    {
+        guitest::App app = launchWithFake(folder, "echo");
+        openPanel(app);
+        ASSERT_FALSE(HasFatalFailure());
+        send(app, L"remember the gizmo");
+        ASSERT_TRUE(sentShows(app, "conventions=")) << conversation(app);
+        ASSERT_TRUE(turnDone(app));
+        closeIde(app);
+        ASSERT_FALSE(HasFatalFailure());
+    }
+
+    guitest::App app = launchWithFake(folder, "echoExpired");
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(conversationShows(app, "You:\nremember the gizmo")) << conversation(app);
+    send(app, L"next step");
+    ASSERT_TRUE(conversationShows(app, "can't continue this conversation")) << conversation(app);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return shown(app, "claudeExpiredRow"); }));
+    EXPECT_EQ(app.textOf("claudeInput"), "next step") << "the prompt is back in the input";
+    EXPECT_NE(conversation(app).find("You:\nremember the gizmo"), std::string::npos) << "still readable";
+    EXPECT_EQ(conversation(app).find("You:\nnext step"), std::string::npos) << "nothing was sent:\n" << conversation(app);
+
+    app.click("claudeContinueNewButton");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return !shown(app, "claudeExpiredRow"); }));
+    EXPECT_EQ(conversation(app).find("remember the gizmo"), std::string::npos) << conversation(app);
+    app.click("claudeInput");
+    app.key(VK_END, true);
+    app.key(VK_RETURN);
+    // The summary quotes the old reply's "SENT", so lastSent() can't be used here: what follows the context block is the echo's own.
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return conversation(app).find("</ide-context>\nconventions=") != std::string::npos; }))
+        << conversation(app) << "\n---\n" << output(app);
+    const std::string text = conversation(app);
+    EXPECT_NE(text.find("## An earlier conversation: remember the gizmo\nUser: remember the gizmo"), std::string::npos) << text;
+    EXPECT_NE(text.find("</ide-context>\nconventions=0 resume= model="), std::string::npos) << "a new engine session:\n" << text;
+    ASSERT_TRUE(turnDone(app));
+    EXPECT_EQ(folder.conversationFiles().size(), 2u) << "the old one is kept beside the new one";
+}
+
+TEST(CodetoolsClaudeGui, AllowForThisConversationIsNotRestoredWhenTheConversationIsResumed) {
+    ClaudeFolder folder;
+    {
+        guitest::App app = launchWithFake(folder, "approvals");
+        openPanel(app);
+        ASSERT_FALSE(HasFatalFailure());
+        send(app, L"go");
+        ASSERT_TRUE(cardAsks(app, "Claude wants to build")) << conversation(app);
+        app.click("claudeAllowConversationButton");
+        ASSERT_TRUE(cardAsks(app, "Claude wants to run an IDE command")) << conversation(app);
+        app.click("claudeDenyButton");
+        ASSERT_TRUE(conversationShows(app, "t1r5=deny(user: deny)")) << conversation(app);
+        ASSERT_TRUE(turnDone(app));
+        closeIde(app);
+        ASSERT_FALSE(HasFatalFailure());
+    }
+
+    guitest::App app = launchWithFake(folder, "approvals");
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(conversationShows(app, "t1r5=deny(user: deny)")) << conversation(app);
+    send(app, L"again");
+    EXPECT_TRUE(cardAsks(app, "Claude wants to build")) << "asked again after the restart:\n" << conversation(app);
+}
+
+TEST(CodetoolsClaudeGui, TheListIsNewestFirstOpensAConversationAndDeleteRemovesIt) {
+    ClaudeFolder folder;
+    guitest::App app = launchWithFake(folder, "echo");
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    send(app, L"alpha");
+    ASSERT_TRUE(sentShows(app, "conventions=")) << conversation(app);
+    ASSERT_TRUE(turnDone(app));
+    app.click("claudeNewButton");
+    send(app, L"beta");
+    ASSERT_TRUE(sentShows(app, "conventions=")) << conversation(app);
+    ASSERT_TRUE(turnDone(app));
+    ASSERT_EQ(folder.conversationFiles().size(), 2u);
+
+    EXPECT_EQ(conversationList(app), (std::vector<std::string>{"beta *", "alpha"}));
+
+    // Opening the older one shows it at once.
+    app.openPopupBy("claudeConversationsButton");
+    app.choosePopupItem("alpha");
+    ASSERT_TRUE(conversationShows(app, "You:\nalpha")) << conversation(app);
+    EXPECT_EQ(conversation(app).find("beta"), std::string::npos) << conversation(app);
+
+    // Delete asks first, naming the engine's transcript it found.
+    app.openPopupBy("claudeConversationsButton");
+    app.choosePopupItem("Delete This Conversation...");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.messageBoxText().find("alpha") != std::string::npos; }))
+        << app.messageBoxText();
+    EXPECT_NE(app.messageBoxText().find("C:\\fake\\sess-1.jsonl"), std::string::npos) << app.messageBoxText();
+    app.pressKey('Y');
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.messageBoxText().empty(); }));
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return conversation(app).empty(); })) << conversation(app);
+    EXPECT_EQ(folder.conversationFiles().size(), 1u);
+    EXPECT_EQ(conversationList(app), (std::vector<std::string>{"beta"}));
+    EXPECT_TRUE(outputShows(app, "deleted the conversation \"alpha\"")) << output(app);
+}
+
+TEST(CodetoolsClaudeGui, APickedModelAppliesFromTheNextTurnAndIsKeptWithTheConversation) {
+    ClaudeFolder folder;
+    {
+        guitest::App app = launchWithFake(folder, "echo");
+        openPanel(app);
+        ASSERT_FALSE(HasFatalFailure());
+        send(app, L"one");
+        ASSERT_TRUE(sentShows(app, "resume= model=")) << conversation(app);
+        ASSERT_TRUE(turnDone(app));
+        app.click("claudeModel");   // focus; the keyboard picks (Default, opus, sonnet, haiku)
+        app.key(VK_DOWN);
+        app.key(VK_DOWN);
+        ASSERT_TRUE(conversationShows(app, "Model: sonnet, from the next turn.")) << conversation(app);
+        send(app, L"two");
+        ASSERT_TRUE(sentShows(app, "model=sonnet", 2)) << conversation(app);
+        ASSERT_TRUE(turnDone(app));
+        closeIde(app);
+        ASSERT_FALSE(HasFatalFailure());
+    }
+    ASSERT_EQ(folder.conversationFiles().size(), 1u);
+    EXPECT_NE(textOfFile(folder.conversationFiles()[0]).find("\"model\": \"sonnet\""), std::string::npos);
+
+    guitest::App app = launchWithFake(folder, "echo");
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    send(app, L"three");
+    ASSERT_TRUE(sentShows(app, "resume=sess-1 model=sonnet", 3)) << "the reopened conversation starts with its model:\n" << conversation(app);
 }

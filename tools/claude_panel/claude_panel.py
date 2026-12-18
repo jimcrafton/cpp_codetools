@@ -75,6 +75,31 @@ SYSTEM_APPEND = (
 )
 
 
+CONVENTIONS_MAX_BYTES = 16 * 1024   # the IDE cuts it to this already
+
+
+def system_append(conventions: Any) -> str:
+    """The fixed text after the engine's own prompt: ours, then the folder's CLAUDE.md (setting_sources stays [])."""
+    if not isinstance(conventions, str) or not conventions.strip():
+        return SYSTEM_APPEND
+    data = conventions.encode("utf-8")[:CONVENTIONS_MAX_BYTES].decode("utf-8", errors="ignore")
+    return (SYSTEM_APPEND + "\n\nThe project's conventions, from the CLAUDE.md at the root of the open folder:\n\n"
+            + data)
+
+
+def find_session_file(session_id: str, cwd: str | None) -> str | None:
+    """Where the engine keeps a session's transcript, as the pinned SDK looks for it; None when it has none."""
+    try:
+        from claude_agent_sdk._internal.session_mutations import _find_session_file
+    except ImportError:
+        return None
+    try:
+        path = _find_session_file(session_id, cwd or None)
+    except (ValueError, OSError):
+        return None
+    return str(path) if path is not None else None
+
+
 # ---- guards (pure functions, tested on their own) ----
 
 def credential_variables(env: dict[str, str]) -> list[str]:
@@ -255,6 +280,10 @@ class Sidecar:
         self.path_check_timeout = PATH_CHECK_TIMEOUT_SECONDS
         self.cwd: str | None = None
         self.allowed_this_conversation: set[str] = set()
+        self.system_append = SYSTEM_APPEND
+        self.find_session = find_session_file
+        self.delete_session = lambda session_id, cwd: sdk.delete_session(session_id, directory=cwd or None)
+        self.pending_model: str | None = None   # a model change asked for during a turn
         self.protocol_errors = 0
         self.closing = False
 
@@ -291,6 +320,14 @@ class Sidecar:
         self.conversation_id = msg["conversationId"]
         self.cwd = msg.get("cwd") or None
         self.allowed_this_conversation.clear()
+        self.pending_model = None
+        self.system_append = system_append(msg.get("conventions"))
+        resume = msg.get("resumeSessionId") or None
+        if resume and self.find_session(resume, self.cwd) is None:
+            # The engine no longer has it: say so instead of starting a different conversation under its name.
+            self.send({"type": "error", "conversationId": self.conversation_id, "kind": "sessionNotFound",
+                       "sessionId": resume, "text": "The engine no longer has this conversation, so it cannot continue."})
+            return
         options = self.options(msg)
         self.client = self.client_factory(options)
         try:
@@ -336,6 +373,40 @@ class Sidecar:
 
     async def on_limitCleared(self, msg: dict) -> None:
         self.limit = None   # paid usage is never cleared here
+
+    async def on_setModel(self, msg: dict) -> None:
+        model = msg.get("model") or None
+        if self.client is None:
+            return   # the next start carries it
+        if self.turn is not None and not self.turn.done():
+            self.pending_model = model or ""
+            return
+        await self.apply_model(model)
+
+    async def apply_model(self, model: str | None) -> None:
+        try:
+            await self.client.set_model(model)
+        except Exception as e:  # noqa: BLE001 - reported, the conversation goes on
+            self.send({"type": "error", "conversationId": self.conversation_id, "kind": "setModel",
+                       "text": f"The model could not be changed: {type(e).__name__}: {e}"})
+            return
+        self.send({"type": "modelSet", "conversationId": self.conversation_id, "model": model or ""})
+
+    async def on_findSession(self, msg: dict) -> None:
+        path = self.find_session(msg["sessionId"], msg.get("cwd") or None)
+        reply = {"type": "sessionFound", "requestId": msg.get("requestId", ""), "found": path is not None}
+        if path is not None:
+            reply["path"] = path
+        self.send(reply)
+
+    async def on_deleteSession(self, msg: dict) -> None:
+        reply = {"type": "sessionDeleted", "requestId": msg.get("requestId", ""), "deleted": False}
+        try:
+            self.delete_session(msg["sessionId"], msg.get("cwd") or None)
+            reply["deleted"] = True
+        except (ValueError, OSError) as e:   # FileNotFoundError is an OSError
+            reply["text"] = f"{type(e).__name__}: {e}"
+        self.send(reply)
 
     async def on_contextRequest(self, msg: dict) -> None:
         await self.send_context(requested=True)
@@ -413,7 +484,7 @@ class Sidecar:
             setting_sources=[],
             extra_args={"strict-mcp-config": None},
             max_turns=int(start.get("maxTurns") or 40),
-            system_prompt={"type": "preset", "preset": "claude_code", "append": SYSTEM_APPEND},
+            system_prompt={"type": "preset", "preset": "claude_code", "append": self.system_append},
             stderr=lambda line: self.log("in", "engineStderr", {"text": line}),
         )
 
@@ -526,6 +597,9 @@ class Sidecar:
                 self.send({"type": "turnFinished", "conversationId": self.conversation_id,
                            "stopReason": self.stop_turn or stop_reason or "completed"})
                 await self.send_context()
+                if self.pending_model is not None and self.client is not None:
+                    model, self.pending_model = self.pending_model, None
+                    await self.apply_model(model or None)
 
     async def on_failure(self, kind: str, text: str, raw: Any) -> None:
         if kind == "paid":
@@ -629,7 +703,7 @@ class Sidecar:
 
     async def send_context(self, requested: bool = False) -> None:
         # Every reply carries systemAppend: the context view shows what the IDE added to the system prompt.
-        reply = {"type": "context", "conversationId": self.conversation_id, "systemAppend": SYSTEM_APPEND}
+        reply = {"type": "context", "conversationId": self.conversation_id, "systemAppend": self.system_append}
         if self.client is None:
             if requested:
                 self.send({**reply, "error": "No conversation is running yet."})

@@ -530,3 +530,20 @@ TEST(ProjectIndexSpecialization, AnExplicitInstantiationIsNoSymbolButASpecializa
     std::error_code ignored;
     fs::remove_all(dir, ignored);
 }
+
+TEST_F(ProjectIndexTest, FindSymbolsMatchesAnyKindOncePerSymbolAndPrefersTheDefinition) {
+    indexAll();
+    const auto areas = index_.findSymbols("AREA", 10);
+    ASSERT_FALSE(areas.empty());
+    const auto circleArea = std::find_if(areas.begin(), areas.end(), [](const IndexedSymbol& s) { return s.qualifiedName == "shapes::Circle::area"; });
+    ASSERT_NE(circleArea, areas.end());
+    EXPECT_TRUE(circleArea->isDefinition) << "the body in b.cpp, not the prototype";
+    EXPECT_EQ(std::count_if(areas.begin(), areas.end(), [](const IndexedSymbol& s) { return s.qualifiedName == "shapes::Circle::area"; }), 1);
+
+    const auto twice = index_.findSymbols("twi", 10);
+    ASSERT_EQ(twice.size(), 1u);
+    EXPECT_EQ(twice[0].name, "twice");
+    EXPECT_TRUE(index_.findSymbols("shapes", 10).empty() || index_.findSymbols("shapes", 10)[0].kind != SymbolKind::Namespace);
+    EXPECT_TRUE(index_.findSymbols("", 10).empty());
+    EXPECT_EQ(index_.findSymbols("a", 2).size(), 2u);
+}

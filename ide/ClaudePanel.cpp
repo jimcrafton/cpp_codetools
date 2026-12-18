@@ -7,7 +7,11 @@
 #include <newui/markdown.h>
 #include <newui/textstyle.h>
 #include <newui/uicolormanager.h>
+#include <newui/bundle.h>
 #include <newui/keyboard_constants.h>
+#include <newui/layout.h>
+#include <newui/models.h>
+#include <newui/runloop.h>
 #include <newui/rootview.h>
 #include <newui/subview.h>
 #include <newui/utils.h>
@@ -66,6 +70,41 @@ namespace codetools
         tokenRow_ = body.findView<newui::SubView>("claudeTokenRow");
         turnRow_ = body.findView<newui::SubView>("claudeTurnRow");
         turnText_ = body.findView<newui::Label>("claudeTurnText");
+        conversations_ = body.findView<newui::Button>("claudeConversationsButton");
+        if (conversations_ != nullptr)
+        {
+            conversations_->onClick.add([this](newui::Control&) {
+                if (onShowConversations)
+                {
+                    newui::RunLoop::current().post(this, [this]() { onShowConversations(); });   // after the click is done
+                }
+                return newui::SyncReturn::Handled;
+            });
+        }
+        modelPicker_ = body.findView<newui::DropDownList>("claudeModel");
+        if (modelPicker_ != nullptr)
+        {
+            modelPicker_->onSelectionChanged.add([this](newui::DropDownList& list) {
+                if (!fillingModels_ && list.selectedIndex() && onModelPicked)
+                {
+                    onModelPicked(*list.selectedIndex());
+                }
+                return newui::SyncReturn::Handled;
+            });
+        }
+        conversationUsage_ = body.findView<newui::Label>("claudeConversationUsage");
+        expiredRow_ = body.findView<newui::SubView>("claudeExpiredRow");
+        expiredText_ = body.findView<newui::Label>("claudeExpiredText");
+        if (auto* continueNew = body.findView<newui::Button>("claudeContinueNewButton"))
+        {
+            continueNew->onClick.add([this](newui::Control&) {
+                if (onContinueInNew)
+                {
+                    newui::RunLoop::current().post(this, [this]() { onContinueInNew(); });
+                }
+                return newui::SyncReturn::Handled;
+            });
+        }
         continueRow_ = body.findView<newui::SubView>("claudeContinueRow");
         continueText_ = body.findView<newui::Label>("claudeContinueText");
         if (auto* resume = body.findView<newui::Button>("claudeContinueButton"))
@@ -141,8 +180,70 @@ namespace codetools
                 return newui::SyncReturn::Handled;
             });
         }
+        chips_ = body.findView<newui::SubView>("claudeChips");
+        atList_ = body.findView<newui::ListView>("claudeAtList");
+        inputNote_ = body.findView<newui::Label>("claudeInputNote");
+        if (atList_ != nullptr)
+        {
+            atList_->setModel(new newui::StringListModel());   // adopted
+            atList_->setRowHeight(kCompletionRowHeight);
+            atList_->onSelectionChanged.add([this](newui::ListView&) {
+                if (!movingCompletion_)
+                {
+                    pickCompletion();   // a click
+                }
+                return newui::SyncReturn::Handled;
+            });
+        }
         if (input_ != nullptr)
         {
+            input_->onKeyDownFirst.add([this](newui::TextControl&, std::uint32_t, std::uint32_t key) {
+                if (completionCount_ == 0)
+                {
+                    return newui::SyncReturn(newui::SyncReturn::Ignored);
+                }
+                if (key == newui::vkUpArrow || key == newui::vkDownArrow)
+                {
+                    moveCompletion(key == newui::vkUpArrow ? -1 : 1);
+                }
+                else if (key == newui::vkReturn || key == newui::vkTab)
+                {
+                    pickCompletion();
+                }
+                else if (key == newui::vkEscape)
+                {
+                    showCompletions({});
+                }
+                else
+                {
+                    return newui::SyncReturn(newui::SyncReturn::Ignored);
+                }
+                return newui::SyncReturn(newui::SyncReturn::Handled);
+            });
+            // Coalesced, after the caret has moved with the text.
+            auto changed = [this]() {
+                if (inputChangePosted_)
+                {
+                    return;
+                }
+                inputChangePosted_ = true;
+                newui::RunLoop::current().post(this, [this]() {
+                    inputChangePosted_ = false;
+                    if (onInputChanged && input_ != nullptr)
+                    {
+                        const newui::text::TextPosition at = input_->caret().position();
+                        onInputChanged(input_->text(), at.isValid() ? at.offset() : input_->text().size());
+                    }
+                });
+            };
+            input_->model().onChanged.add([changed](newui::Model&) {
+                changed();
+                return newui::SyncReturn::Handled;
+            });
+            input_->caret().onPositionChanged.add([changed](newui::text::Caret&) {
+                changed();
+                return newui::SyncReturn::Handled;
+            });
             input_->onReturnPressed.add([this](newui::TextControl&, std::uint32_t keyMask) {
                 if ((keyMask & newui::kmShift) != 0)
                 {
@@ -195,6 +296,183 @@ namespace codetools
     ClaudePanel::~ClaudePanel()
     {
         themeConnection_.disconnect();
+        if (newui::RunLoop::current())
+        {
+            newui::RunLoop::current().cancelPosts(this);
+        }
+    }
+
+    void ClaudePanel::setInputText(const std::string& text)
+    {
+        if (input_ == nullptr)
+        {
+            return;
+        }
+        input_->setText(newui::utf8ToWide(text));
+        input_->caret().setPosition(newui::text::TextPosition(input_->text().size()));
+        focusInput();
+    }
+
+    void ClaudePanel::setInputNote(const std::string& text)
+    {
+        if (inputNote_ == nullptr)
+        {
+            return;
+        }
+        inputNote_->setText(text);
+        inputNote_->setVisible(!text.empty());
+        fitInputArea();
+    }
+
+    void ClaudePanel::setChips(const std::vector<ChipRow>& chips)
+    {
+        if (chips_ == nullptr)
+        {
+            return;
+        }
+        const std::vector<newui::SubView*> old = chips_->childViews();   // copied: removeChild changes it
+        for (newui::SubView* child : old)
+        {
+            chips_->removeChild(child);
+            delete child;
+        }
+        chipCount_ = 0;
+        for (const ChipRow& chip : chips)
+        {
+            newui::View* loaded = newui::Bundle::instance().loadView("claudechip");
+            auto* row = dynamic_cast<newui::SubView*>(loaded);
+            auto* label = row != nullptr ? row->findView<newui::Label>("claudeChip") : nullptr;
+            auto* remove = row != nullptr ? row->findView<newui::Button>("claudeChipRemove") : nullptr;
+            if (label == nullptr || remove == nullptr)
+            {
+                if (loaded != nullptr)
+                {
+                    loaded->destroy();
+                    delete loaded;
+                }
+                continue;
+            }
+            row->setName("claudeChipRow." + chip.key);
+            label->setName("claudeChip." + chip.key);
+            label->setText(chip.label);
+            remove->setName("claudeChipRemove." + chip.key);
+            const std::string key = chip.key;
+            remove->onClick.add([this, key](newui::Control&) {
+                // Not here: the handler's own row goes.
+                newui::RunLoop::current().post(this, [this, key]() {
+                    if (onRemoveChip)
+                    {
+                        onRemoveChip(key);
+                    }
+                });
+                return newui::SyncReturn::Handled;
+            });
+            chips_->addChild(row);
+            ++chipCount_;
+        }
+        chips_->setVisible(chipCount_ > 0);
+        fitInputArea();
+    }
+
+    void ClaudePanel::appendContext(const std::string& summary, const std::string& text)
+    {
+        sync(model_.addContext(summary, text), true);
+    }
+
+    void ClaudePanel::showCompletions(const std::vector<std::string>& items)
+    {
+        if (atList_ == nullptr)
+        {
+            return;
+        }
+        auto* model = dynamic_cast<newui::StringListModel*>(atList_->model());
+        if (model == nullptr)
+        {
+            return;
+        }
+        movingCompletion_ = true;
+        model->clear();
+        for (const std::string& item : items)
+        {
+            model->addItem(item);
+        }
+        completionCount_ = items.size();
+        atList_->setSelectedIndex(items.empty() ? std::nullopt : std::optional<std::size_t>(0));
+        movingCompletion_ = false;
+        atList_->setVisible(!items.empty());
+        fitInputArea();
+    }
+
+    void ClaudePanel::moveCompletion(int by)
+    {
+        if (atList_ == nullptr || completionCount_ == 0)
+        {
+            return;
+        }
+        const std::size_t now = atList_->selectedIndex().value_or(0);
+        const std::size_t next = by < 0 ? (now == 0 ? completionCount_ - 1 : now - 1) : (now + 1) % completionCount_;
+        movingCompletion_ = true;
+        atList_->setSelectedIndex(next);
+        movingCompletion_ = false;
+    }
+
+    void ClaudePanel::pickCompletion()
+    {
+        if (atList_ == nullptr || completionCount_ == 0)
+        {
+            return;
+        }
+        const std::size_t index = atList_->selectedIndex().value_or(0);
+        showCompletions({});
+        if (onCompletionPicked)
+        {
+            onCompletionPicked(index);
+        }
+        focusInput();
+    }
+
+    void ClaudePanel::replaceInput(std::size_t start, std::size_t length, const std::wstring& with)
+    {
+        if (input_ == nullptr)
+        {
+            return;
+        }
+        std::wstring text = input_->text();
+        if (start > text.size())
+        {
+            return;
+        }
+        text.replace(start, (std::min)(length, text.size() - start), with);
+        input_->setText(text);
+        input_->caret().setPosition(newui::text::TextPosition(start + with.size()));
+    }
+
+    void ClaudePanel::fitInputArea()
+    {
+        if (inputArea_ == nullptr)
+        {
+            return;
+        }
+        float extra = 0.0f;
+        if (chips_ != nullptr)
+        {
+            const float chipsHeight = chipCount_ == 0 ? 0.0f : chipCount_ * kChipHeight + (chipCount_ - 1) * kChipSpacing;
+            chips_->setDesiredSize(newui::Size(0.0f, chipsHeight));
+            extra += chipCount_ == 0 ? 0.0f : chipsHeight + kChipSpacing * 2;
+        }
+        if (atList_ != nullptr)
+        {
+            const float listHeight = (std::min)(completionCount_, kCompletionRowsShown) * kCompletionRowHeight + 4.0f;
+            atList_->setDesiredSize(newui::Size(0.0f, completionCount_ == 0 ? 0.0f : listHeight));
+            extra += completionCount_ == 0 ? 0.0f : listHeight + kChipSpacing * 2;
+        }
+        if (inputNote_ != nullptr && inputNote_->isVisible())
+        {
+            extra += kInputNoteHeight;
+        }
+        inputArea_->setDesiredSize(newui::Size(0.0f, kInputAreaHeight + extra));
+        body_->updateLayout();
+        inputArea_->updateLayout();
     }
 
     void ClaudePanel::send()
@@ -372,6 +650,71 @@ namespace codetools
     void ClaudePanel::endReply()
     {
         model_.endReply();
+    }
+
+    void ClaudePanel::setConversationTitle(const std::string& title)
+    {
+        if (conversations_ != nullptr)
+        {
+            conversations_->setText((title.empty() ? std::string("New conversation") : title) + "  v");
+        }
+    }
+
+    newui::View* ClaudePanel::conversationsButton() const
+    {
+        return conversations_;
+    }
+
+    void ClaudePanel::setModels(const std::vector<std::string>& models, std::size_t selected)
+    {
+        if (modelPicker_ == nullptr)
+        {
+            return;
+        }
+        fillingModels_ = true;
+        auto* list = new newui::StringListModel();
+        for (const std::string& model : models)
+        {
+            list->addItem(model);
+        }
+        modelPicker_->setModel(list);   // adopted
+        modelPicker_->setSelectedIndex(selected < models.size() ? std::optional<std::size_t>(selected) : std::nullopt);
+        fillingModels_ = false;
+    }
+
+    void ClaudePanel::setConversationUsage(const std::string& text)
+    {
+        if (conversationUsage_ != nullptr)
+        {
+            conversationUsage_->setText(text);
+        }
+    }
+
+    void ClaudePanel::setExpired(const std::string& text)
+    {
+        if (expiredRow_ == nullptr)
+        {
+            return;
+        }
+        if (expiredText_ != nullptr)
+        {
+            expiredText_->setText(text);
+        }
+        expiredRow_->setVisible(!text.empty());
+        body_->updateLayout();
+    }
+
+    bool ClaudePanel::showConversationJson(const std::string& json)
+    {
+        claudepanel::Conversation restored;
+        if (!restored.fromJson(json))
+        {
+            return false;
+        }
+        clearConversation();
+        model_.fromJson(json);
+        sync(0, true);
+        return true;
     }
 
     void ClaudePanel::clearConversation()

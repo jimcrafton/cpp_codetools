@@ -100,6 +100,9 @@ class FakeClient:
     async def get_context_usage(self):
         return {"totalTokens": 1234, "maxTokens": 200000}
 
+    async def set_model(self, model=None):
+        self.models = getattr(self, "models", []) + [model]
+
     async def disconnect(self):
         self.disconnected = True
 
@@ -124,9 +127,9 @@ class Harness:
         data = msg if isinstance(msg, bytes) else json.dumps(msg).encode("utf-8")
         await self.sidecar.handle_line(data)
 
-    async def start(self):
+    async def start(self, **extra):
         await self.line({"type": "start", "conversationId": "c1", "bridge": "bridge.exe", "pipe": r"\\.\pipe\x",
-                         "cwd": "C:\\proj"})
+                         "cwd": "C:\\proj", **extra})
 
     async def prompt(self, text="go", wait=True):
         await self.line({"type": "prompt", "conversationId": "c1", "text": text})
@@ -274,11 +277,93 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
         for tool in ("read_document", "open_document", "debug_source"):   # they name a file: path-gated
             self.assertNotIn(cp.MCP_PREFIX + tool, o.allowed_tools)
 
+    async def test_the_folders_claude_md_goes_into_the_fixed_system_prompt(self):
+        h = Harness([[init(), result()]])
+        await h.start(conventions="Use tabs.\n")
+        o = h.client.options
+        self.assertEqual(o.setting_sources, [])   # the engine still reads no settings of its own
+        self.assertTrue(o.system_prompt["append"].startswith(cp.SYSTEM_APPEND))
+        self.assertIn("CLAUDE.md", o.system_prompt["append"])
+        self.assertTrue(o.system_prompt["append"].endswith("Use tabs.\n"))
+        await h.prompt()
+        self.assertIn("Use tabs.", h.of("context")[0]["systemAppend"])
+        self.assertEqual(h.client.prompts, ["go"], "the conventions are not in the user message")
+
+    def test_conventions_are_capped_and_empty_ones_add_nothing(self):
+        self.assertEqual(cp.system_append(None), cp.SYSTEM_APPEND)
+        self.assertEqual(cp.system_append("  \n"), cp.SYSTEM_APPEND)
+        long = cp.system_append("\u00e9" * 20000)
+        self.assertLessEqual(len(long.encode("utf-8")) - len(cp.SYSTEM_APPEND.encode("utf-8")), cp.CONVENTIONS_MAX_BYTES + 200)
+
     async def test_an_api_key_account_is_reported(self):
         h = Harness([[init(key_source="ANTHROPIC_API_KEY"), result()]])
         await h.start()
         await h.prompt()
         self.assertEqual(h.of("account")[0]["auth"], "apiKey")
+
+
+class ConversationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_stored_session_is_resumed(self):
+        h = Harness([[init(), result()]])
+        h.sidecar.find_session = lambda sid, cwd: "C:/x/" + sid + ".jsonl"
+        await h.start(resumeSessionId="0f8fad5b-d9cb-469f-a165-70867728950e", model="sonnet")
+        self.assertEqual(h.client.options.resume, "0f8fad5b-d9cb-469f-a165-70867728950e")
+        self.assertEqual(h.client.options.model, "sonnet")
+        self.assertEqual(len(h.of("started")), 1)
+
+    async def test_a_session_the_engine_no_longer_has_is_not_started(self):
+        h = Harness()
+        h.sidecar.find_session = lambda sid, cwd: None
+        await h.start(resumeSessionId="0f8fad5b-d9cb-469f-a165-70867728950e")
+        self.assertEqual(h.of("error")[0]["kind"], "sessionNotFound")
+        self.assertFalse(h.of("started"))
+        self.assertFalse(h.clients, "no engine was started")
+
+    async def test_a_new_conversation_drops_what_was_allowed_for_the_last(self):
+        h = Harness()
+        await h.start()
+        h.sidecar.allowed_this_conversation.add("build")
+        await h.start()
+        self.assertEqual(h.sidecar.allowed_this_conversation, set())
+
+    async def test_the_model_changes_between_turns_and_waits_for_a_running_one(self):
+        gate = asyncio.Event()
+
+        async def wait(client):
+            await gate.wait()
+            return assistant("done")
+        h = Harness([[init(), wait, result()]])
+        await h.start()
+        await h.line({"type": "setModel", "model": "haiku"})
+        self.assertEqual(h.client.models, ["haiku"])
+        self.assertEqual(h.of("modelSet")[-1]["model"], "haiku")
+        await h.prompt(wait=False)
+        await asyncio.sleep(0)
+        await h.line({"type": "setModel", "model": "opus"})
+        self.assertEqual(h.client.models, ["haiku"], "not during the turn")
+        gate.set()
+        await asyncio.wait_for(h.sidecar.turn, 5)
+        self.assertEqual(h.client.models, ["haiku", "opus"])
+
+    async def test_finding_and_deleting_the_engines_transcript(self):
+        h = Harness()
+        deleted = []
+        h.sidecar.find_session = lambda sid, cwd: None if sid == "gone" else "C:/p/" + sid + ".jsonl"
+        h.sidecar.delete_session = lambda sid, cwd: deleted.append((sid, cwd))
+        await h.line({"type": "findSession", "requestId": "r1", "sessionId": "s1", "cwd": "C:/p"})
+        self.assertEqual(h.of("sessionFound")[-1], {"type": "sessionFound", "requestId": "r1", "found": True, "path": "C:/p/s1.jsonl"})
+        await h.line({"type": "findSession", "requestId": "r2", "sessionId": "gone"})
+        self.assertFalse(h.of("sessionFound")[-1]["found"])
+        await h.line({"type": "deleteSession", "requestId": "r3", "sessionId": "s1", "cwd": "C:/p"})
+        self.assertTrue(h.of("sessionDeleted")[-1]["deleted"])
+        self.assertEqual(deleted, [("s1", "C:/p")])
+
+        def missing(sid, cwd):
+            raise FileNotFoundError("Session s2 not found")
+        h.sidecar.delete_session = missing
+        await h.line({"type": "deleteSession", "requestId": "r4", "sessionId": "s2"})
+        self.assertFalse(h.of("sessionDeleted")[-1]["deleted"])
+        self.assertIn("not found", h.of("sessionDeleted")[-1]["text"])
 
 
 class LimitTests(unittest.IsolatedAsyncioTestCase):

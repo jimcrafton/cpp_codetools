@@ -1,5 +1,6 @@
 #include "GuiDriver.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -746,6 +747,62 @@ void App::clickAt(POINT screen, bool toFront, bool settle) {
     if (settle) {
         waitIdle();
     }
+}
+
+void App::chooseContextMenuItem(POINT screen, const std::string& item) {
+    bringToFront();
+    requireVisibleAt(screen);
+    moveTo(screen);
+    INPUT inputs[2] = {};
+    inputs[0].type = INPUT_MOUSE;
+    inputs[0].mi.dwFlags = MOUSEEVENTF_RIGHTDOWN;
+    inputs[1].type = INPUT_MOUSE;
+    inputs[1].mi.dwFlags = MOUSEEVENTF_RIGHTUP;
+    send(inputs, 2);
+    choosePopupItem(item);
+}
+
+std::vector<MenuEntry> App::openPopupBy(const std::string& name) {
+    const ScreenRect box = find(name);
+    bringToFront();
+    requireVisibleAt(box.center());
+    clickAt(box.center(), true, false);   // the menu's modal loop: no wait for idle
+    std::vector<MenuEntry> entries;
+    for (int i = 0; i < 100 && entries.empty(); ++i) {
+        ::Sleep(50);
+        entries = popupEntries();
+    }
+    if (entries.empty()) {
+        throw std::runtime_error("no menu opened from " + name);
+    }
+    return entries;
+}
+
+void App::choosePopupItem(const std::string& item) {
+    std::vector<MenuEntry> entries;
+    for (int i = 0; i < 100 && entries.empty(); ++i) {
+        ::Sleep(50);
+        entries = popupEntries();
+    }
+    if (entries.empty()) {
+        throw std::runtime_error("no context menu opened");
+    }
+    for (const MenuEntry& entry : entries) {
+        std::string text = entry.text;
+        text.erase(std::remove(text.begin(), text.end(), '&'), text.end());
+        if (entry.separator || text != item) {
+            continue;
+        }
+        if (!entry.enabled) {
+            closeMenu();
+            throw std::runtime_error("the context menu item '" + item + "' is disabled");
+        }
+        clickAt(entry.box.center(), false, false);
+        waitIdle();
+        return;
+    }
+    closeMenu();
+    throw std::runtime_error("no item '" + item + "' in the context menu");
 }
 
 std::vector<Reply> Reply::objects(const std::string& key) const {

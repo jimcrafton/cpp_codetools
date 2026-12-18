@@ -54,9 +54,19 @@ public:
     // A file the turn changed: a row "Changed a.cpp  +3 -1" that expands to the diff; the name opens the file at the
     // first change. path: UTF-8.
     std::size_t addFileChange(const std::string& path, const std::wstring& before, const std::wstring& after);
+    // What the IDE attached to the prompt: a row "Context: main.cpp:12, 2 problems" that expands to exactly what was
+    // sent. text: UTF-8.
+    std::size_t addContext(const std::string& summary, const std::string& text);
     // "0.4 s", "12 s", "2 min 5 s".
     static std::wstring durationText(double seconds);
     void clear();
+
+    // The blocks as JSON (an array), to keep the conversation; fromJson() shows them again, every row collapsed. False
+    // (and nothing changes) for text that is not such an array.
+    std::string toJson() const;
+    bool fromJson(const std::string& json);
+    // The prompts and the replies' text only, for a summary of the conversation.
+    std::string transcript(std::size_t maxBytes) const;
 
     struct Click {
         enum class Kind { None, Toggled, OpenFile, OpenUrl };
@@ -77,7 +87,7 @@ public:
     static std::string toolSummary(const std::string& name, const std::string& inputJson, std::string& file, int& line);
 
 private:
-    enum class Kind { User, Assistant, Note, Tool, Change };
+    enum class Kind { User, Assistant, Note, Tool, Change, Context };
     struct Target {
         std::size_t start = 0;   // in the block's own text
         std::size_t length = 0;
@@ -112,6 +122,7 @@ private:
     bool continues(std::size_t index) const;
     void renderTool(Block& block) const;
     void renderChange(Block& block) const;
+    void renderContext(Block& block) const;
     std::size_t changed(std::size_t index);   // re-renders blocks from `index`, returns where text_ changed
     std::size_t append(Block block);
     std::size_t blockAt(std::size_t offset) const;

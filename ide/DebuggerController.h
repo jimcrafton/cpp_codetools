@@ -5,14 +5,22 @@
 #include <DebugController.h>
 #include <DebugDialogs.h>
 
+#include <claudepanel/context_chips.h>
 #include <newui/controllers.h>
 
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace CodeToolsVsix
 {
     class DebugPanels;
+}
+
+namespace newui
+{
+    class Button;
 }
 
 namespace codetools
@@ -46,6 +54,13 @@ namespace codetools
         // The session the panels show (thread-safe; MCP's debug_* tools drive it).
         dbg::DebugSession& session() { return debug_.session(); }
 
+        // The stop, for Claude: why, where, the top frames and (withLocals) the selected frame's locals. Paths under
+        // `folder` are made relative to it. Nothing when the program is not stopped.
+        std::optional<claudepanel::ContextChips::Stop> claudeStop(bool withLocals, const std::string& folder) const;
+        // The Debug panel's "Ask Claude why".
+        std::function<void()> onAskClaudeWhy;
+        static std::string stopReason(const dbg::StopInfo& stop);
+
     protected:
         void beforeDestruction() override;
 
@@ -62,5 +77,6 @@ namespace codetools
         dbg::SourceLocation current_;
         std::size_t markedTabs_ = static_cast<std::size_t>(-1);
         bool wasIdle_ = true;
+        newui::Button* askClaude_ = nullptr;
     };
 }

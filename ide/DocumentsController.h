@@ -8,12 +8,18 @@
 #include <newui/delegate.h>
 
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <vector>
 
 namespace newui
 {
     class SubView;
+}
+
+namespace CodeToolsVsix
+{
+    class CppEditor;
 }
 
 namespace codetools
@@ -48,8 +54,13 @@ namespace codetools
         // Closes every tab without asking; the editors' windows are children of the frame's, so this runs while those still exist.
         void closeAll();
 
+        // A right press in a C++ editor's text (posted, after the press): shows the editor's context menu.
+        std::function<void(CodeToolsVsix::CppEditor& editor)> onEditorContextMenu;
         // The C++ file in the selected tab changed.
         newui::Delegate<DocumentsController, const std::wstring&> onActiveSourceChanged;
+
+    protected:
+        void beforeDestruction() override;
 
     private:
         static constexpr std::size_t kMaxFilesNamed = 10;   // in one question

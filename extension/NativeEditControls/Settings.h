@@ -53,6 +53,8 @@ namespace CodeToolsVsix
         static constexpr Def kClaudeAlwaysAllow{ "CodeTools.claude.alwaysAllow", "" };
         // The engine's steps (model calls) per prompt before it stops and the panel offers Continue.
         static constexpr Def kClaudeMaxTurns{ "CodeTools.claude.maxTurns", "40" };
+        // The Claude panel's model picker: names or aliases, comma-separated; the picker adds Default (the engine's own).
+        static constexpr Def kClaudeModels{ "CodeTools.claude.models", "opus, sonnet, haiku" };
 
         static Settings& instance();
 

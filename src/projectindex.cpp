@@ -657,6 +657,38 @@ std::vector<IndexedSymbol> ProjectIndex::findClasses(const std::string& filter) 
     return found;
 }
 
+std::vector<IndexedSymbol> ProjectIndex::findSymbols(const std::string& filter, std::size_t limit) const {
+    const std::string needle = lowered(filter);
+    std::vector<IndexedSymbol> found;
+    if (needle.empty() || limit == 0) return found;
+    std::map<std::string, IndexedSymbol> byUsr;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        for (const auto& entry : impl_->files) {
+            for (const IndexedSymbol& symbol : entry.second.symbols) {
+                if (symbol.kind == SymbolKind::Namespace || symbol.usr.empty()) continue;
+                if (lowered(symbol.name).find(needle) == std::string::npos) continue;
+                auto it = byUsr.find(symbol.usr);
+                if (it == byUsr.end()) {
+                    byUsr.emplace(symbol.usr, symbol);
+                } else if (symbol.isDefinition && !it->second.isDefinition) {
+                    it->second = symbol;
+                }
+            }
+        }
+    }
+    for (auto& entry : byUsr) found.push_back(std::move(entry.second));
+    std::sort(found.begin(), found.end(), [&needle](const IndexedSymbol& a, const IndexedSymbol& b) {
+        const bool aPrefix = lowered(a.name).compare(0, needle.size(), needle) == 0;
+        const bool bPrefix = lowered(b.name).compare(0, needle.size(), needle) == 0;
+        if (aPrefix != bPrefix) return aPrefix;
+        if (a.qualifiedName.size() != b.qualifiedName.size()) return a.qualifiedName.size() < b.qualifiedName.size();
+        return a.qualifiedName < b.qualifiedName;
+    });
+    if (found.size() > limit) found.resize(limit);
+    return found;
+}
+
 std::vector<IndexedSymbol> ProjectIndex::declarationsOf(const std::string& usr) const {
     std::vector<IndexedSymbol> found;
     std::lock_guard<std::mutex> lock(impl_->mutex);

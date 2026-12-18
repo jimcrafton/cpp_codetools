@@ -7,6 +7,10 @@
 #include <CppEditor.h>
 #include <DebugPanels.h>
 
+#include <paths/paths.h>
+
+#include <newui/bundle.h>
+#include <newui/controls.h>
 #include <newui/dockcontroller.h>
 #include <newui/frame.h>
 #include <newui/layout.h>
@@ -16,6 +20,7 @@
 #include <commdlg.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <filesystem>
 
 using namespace CodeToolsVsix;
@@ -56,7 +61,35 @@ namespace codetools
         auto* panel = new newui::Panel("debug", "Debug", newui::PanelBody::Fill);
         panels_ = std::make_unique<DebugPanels>(debug_);
         panels_->view()->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
-        panel->body().addChild(panels_->view());
+        newui::View* loaded = newui::Bundle::instance().loadView("debugclaude");
+        auto* column = dynamic_cast<newui::SubView*>(loaded);
+        if (column == nullptr)
+        {
+            if (loaded != nullptr)
+            {
+                loaded->destroy();
+                delete loaded;
+            }
+            panel->body().addChild(panels_->view());
+        }
+        else
+        {
+            column->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
+            askClaude_ = column->findView<newui::Button>("debugAskClaude");
+            if (askClaude_ != nullptr)
+            {
+                askClaude_->setEnabled(false);
+                askClaude_->onClick.add([this](newui::Control&) {
+                    if (onAskClaudeWhy)
+                    {
+                        onAskClaudeWhy();
+                    }
+                    return newui::SyncReturn::Handled;
+                });
+            }
+            column->addChild(panels_->view());
+            panel->body().addChild(column);
+        }
         newui::PanelSpec spec;
         spec.id = "debug";
         spec.title = "Debug";
@@ -74,6 +107,10 @@ namespace codetools
             }
             wasIdle_ = idle;
             panels_->update(report);
+            if (askClaude_ != nullptr)
+            {
+                askClaude_->setEnabled(report.state == dbg::SessionState::Paused);
+            }
             panels_->setConsole(debug_.session().console());
             current_ = report.current;
             showLocation(report.selected.line > 0 ? report.selected : report.current);
@@ -224,6 +261,84 @@ namespace codetools
         {
             DocumentsController::highlight(*editor, where.line, where.line);
         }
+    }
+
+    std::string DebuggerController::stopReason(const dbg::StopInfo& stop)
+    {
+        switch (stop.kind)
+        {
+        case dbg::StopKind::Breakpoint:
+            return "breakpoint " + std::to_string(stop.breakpointId);
+        case dbg::StopKind::Step:
+            return "step";
+        case dbg::StopKind::Break:
+            return "paused by the user";
+        case dbg::StopKind::InitialBreak:
+            return "the program's start";
+        case dbg::StopKind::ProcessExited:
+            return "the program exited";
+        case dbg::StopKind::Exception:
+        {
+            char code[16];
+            std::snprintf(code, sizeof(code), "0x%08X", stop.exceptionCode);
+            std::string name;
+            switch (stop.exceptionCode)
+            {
+            case 0xC0000005u: name = " access violation"; break;
+            case 0xE06D7363u: name = " C++ exception"; break;
+            case 0xC0000094u: name = " integer divide by zero"; break;
+            case 0xC00000FDu: name = " stack overflow"; break;
+            case 0xC000001Du: name = " illegal instruction"; break;
+            case 0x80000003u: name = " breakpoint instruction"; break;
+            default: break;
+            }
+            return std::string("exception ") + code + name + (stop.firstChance ? " (first chance)" : " (second chance)");
+        }
+        case dbg::StopKind::None:
+            break;
+        }
+        return "stopped";
+    }
+
+    std::optional<claudepanel::ContextChips::Stop> DebuggerController::claudeStop(bool withLocals, const std::string& folder) const
+    {
+        const dbg::Snapshot snap = const_cast<DebugController&>(debug_).session().snapshot();
+        if (snap.state != dbg::SessionState::Paused)
+        {
+            return std::nullopt;
+        }
+        const std::filesystem::path base = std::filesystem::u8path(folder);
+        auto shown = [&base, &folder](const std::filesystem::path& file) {
+            if (file.empty())
+            {
+                return std::string();
+            }
+            if (!folder.empty() && paths::isUnder(file.wstring(), base.wstring()))
+            {
+                return file.lexically_relative(base).generic_u8string();
+            }
+            return file.u8string();
+        };
+        claudepanel::ContextChips::Stop stop;
+        stop.reason = stopReason(snap.stop);
+        if (snap.current.line > 0)
+        {
+            stop.location = shown(snap.current.file) + ":" + std::to_string(snap.current.line);
+        }
+        for (const dbg::StackFrame& frame : snap.stack)
+        {
+            stop.frames.push_back({frame.function, shown(frame.where.file), frame.where.line});
+        }
+        stop.selectedFrame = debug_.selectedFrame();
+        stop.withLocals = withLocals;
+        if (withLocals)
+        {
+            for (const DebugController::VarNode& node : debug_.locals())
+            {
+                stop.locals.push_back({node.var.name, node.var.type, node.error.empty() ? node.var.value : node.error});
+            }
+        }
+        return stop;
     }
 
     std::uint32_t DebuggerController::caretLine() const

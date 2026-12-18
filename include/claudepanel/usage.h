@@ -42,6 +42,9 @@ public:
     const std::string& account() const { return account_; }        // "subscription", "API key", or empty
     const std::string& overageStatus() const { return overage_; }   // the last reported, or empty
     const Tokens& conversation() const { return conversation_; }
+    // The panel switched conversations: `stored` is what the one shown now used before (zero for a new one). What this
+    // IDE session used stays in session().
+    void openConversation(const Tokens& stored);
     Tokens session() const;
 
     // The account's own report (fetchAccountUsage). A failure keeps the last good report, marked with its age.
@@ -63,7 +66,10 @@ private:
     std::string account_;
     std::string overage_;
     Tokens conversation_;
-    Tokens earlier_;   // conversations before this one
+    Tokens earlier_;   // this IDE session's use before the current engine run
+    Tokens base_;      // conversation_ when the current engine run started (a resumed conversation's earlier use)
+    static Tokens minus(const Tokens& a, const Tokens& b);
+    static void add(Tokens& to, const Tokens& more);
     AccountUsage accountUsage_;
     std::time_t accountFetched_ = 0;
     std::string accountError_;

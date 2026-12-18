@@ -508,6 +508,12 @@ add_library(claudepanel STATIC
     src/claudepanel/text_diff.cpp
     include/claudepanel/text_diff.h
     src/claudepanel/problem_prompt.cpp
+    src/claudepanel/context_chips.cpp
+    include/claudepanel/context_chips.h
+    src/claudepanel/at_completion.cpp
+    src/claudepanel/conversation_store.cpp
+    include/claudepanel/conversation_store.h
+    include/claudepanel/at_completion.h
     include/claudepanel/problem_prompt.h
     include/claudepanel/context.h
     include/claudepanel/usage.h

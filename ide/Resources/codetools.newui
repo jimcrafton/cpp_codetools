@@ -112,6 +112,12 @@
               { type: "MenuItem", text: "Ask About Active Document" },
               { type: "MenuItem", text: "Fix Selected Problem" },
               { type: "MenuItem", text: "Fix Build Errors" },
+              { type: "MenuItem", text: "", separator: true },
+              { type: "MenuItem", text: "Ask About Selection" },
+              { type: "MenuItem", text: "Explain Selection" },
+              { type: "MenuItem", text: "Fix Selection" },
+              { type: "MenuItem", text: "Ask Why the Program Stopped" },
+              { type: "MenuItem", text: "", separator: true },
               { type: "MenuItem", text: "New Conversation" },
               { type: "MenuItem", text: "Stop" }
             ]

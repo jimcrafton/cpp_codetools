@@ -83,6 +83,10 @@ namespace codetools
             {"Claude/Ask About Active Document", "claude.askAboutActiveDocument"},
             {"Claude/Fix Selected Problem", "claude.fixProblem"},
             {"Claude/Fix Build Errors", "claude.fixBuildErrors"},
+            {"Claude/Ask About Selection", "claude.askAboutSelection"},
+            {"Claude/Explain Selection", "claude.explainSelection"},
+            {"Claude/Fix Selection", "claude.fixSelection"},
+            {"Claude/Ask Why the Program Stopped", "claude.askWhy"},
             {"Claude/New Conversation", "claude.newConversation"},
             {"Claude/Stop", "claude.stop"},
             {"Tools/Options...", "tools.options"},
@@ -133,7 +137,7 @@ namespace codetools
         debugger_ = root.createOwned<DebuggerController>();
         build_ = root.createOwned<BuildController>();
         mcp_ = root.createOwned<McpController>(*explorer_, *output_, *debugger_, *build_);
-        claude_ = root.createOwned<ClaudeController>(*mcp_, *explorer_, *build_);
+        claude_ = root.createOwned<ClaudeController>(*mcp_, *explorer_, *build_, *debugger_);
         workspace_ = root.createOwned<WorkspaceController>(session_, sessionPath_);
         run_ = root.createOwned<RunController>();
         context_.output = output_;

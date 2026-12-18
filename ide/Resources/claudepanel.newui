@@ -43,6 +43,51 @@
       ]
     },
     {
+      // C-5: the folder's conversations (newest first, with rename and delete), the model for the next turn, and the
+      // conversation's usage so far.
+      type: "SubView",
+      visible: true,
+      name: "claudeConversationBar",
+      layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch", padding: 4, spacing: 2 },
+      style: { type: "ViewStyle", backgroundRole: "TitleBackground" },
+      desiredSize: { type: "Size", width: 0, height: 52 },
+      desiredSizeOverride: true,
+      childViews: [
+        {
+          type: "SubView",
+          visible: true,
+          name: "claudeConversationRow",
+          layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6 },
+          desiredSize: { type: "Size", width: 0, height: 24 },
+          desiredSizeOverride: true,
+          childViews: [
+            {
+              type: "Button",
+              name: "claudeConversationsButton",
+              text: "New conversation  v",
+              layoutParams: { type: "FlexLayoutParams", weight: 1 },
+              desiredSize: { type: "Size", width: 0, height: 24 },
+              desiredSizeOverride: true
+            },
+            {
+              type: "DropDownList",
+              name: "claudeModel",
+              desiredSize: { type: "Size", width: 90, height: 24 },
+              desiredSizeOverride: true
+            }
+          ]
+        },
+        {
+          type: "Label",
+          name: "claudeConversationUsage",
+          text: "",
+          style: { type: "LabelStyle", text: "", textAlignment: "Left", textRole: "MutedText" },
+          desiredSize: { type: "Size", width: 0, height: 18 },
+          desiredSizeOverride: true
+        }
+      ]
+    },
+    {
       type: "SubView",
       visible: false,
       name: "claudeBanner",
@@ -150,6 +195,34 @@
           name: "claudeContinueButton",
           text: "Continue",
           desiredSize: { type: "Size", width: 72, height: 24 },
+          desiredSizeOverride: true
+        }
+      ]
+    },
+    {
+      // A reopened conversation the engine no longer has: it stays readable, and a new one can carry a summary of it.
+      type: "SubView",
+      visible: false,
+      name: "claudeExpiredRow",
+      layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6, padding: 4 },
+      style: { type: "ViewStyle", backgroundRole: "WarningBackground" },
+      desiredSize: { type: "Size", width: 0, height: 32 },
+      desiredSizeOverride: true,
+      childViews: [
+        {
+          type: "Label",
+          name: "claudeExpiredText",
+          text: "",
+          style: { type: "LabelStyle", text: "", textAlignment: "Left", textRole: "WarningText" },
+          layoutParams: { type: "FlexLayoutParams", weight: 1 },
+          desiredSize: { type: "Size", width: 0, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "claudeContinueNewButton",
+          text: "Continue in a new conversation",
+          desiredSize: { type: "Size", width: 200, height: 24 },
           desiredSizeOverride: true
         }
       ]
@@ -282,6 +355,32 @@
       desiredSize: { type: "Size", width: 0, height: 150 },
       desiredSizeOverride: true,
       childViews: [
+        {
+          // What goes with the next prompt (§6): one claudechip.newui row per chip, each with its remove button.
+          type: "SubView",
+          visible: false,
+          name: "claudeChips",
+          layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch", spacing: 2 },
+          desiredSize: { type: "Size", width: 0, height: 0 },
+          desiredSizeOverride: true
+        },
+        {
+          // @file / @symbol completion: Up, Down, Enter or Tab, Escape.
+          type: "ListView",
+          visible: false,
+          name: "claudeAtList",
+          desiredSize: { type: "Size", width: 0, height: 0 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Label",
+          visible: false,
+          name: "claudeInputNote",
+          text: "",
+          style: { type: "LabelStyle", text: "", textAlignment: "Left", textRole: "WarningText" },
+          desiredSize: { type: "Size", width: 0, height: 20 },
+          desiredSizeOverride: true
+        },
         {
           type: "ScrollView",
           visible: true,

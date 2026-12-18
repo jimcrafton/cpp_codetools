@@ -176,6 +176,13 @@ public:
     // toFront=false inside an open menu (taking the foreground would close it); settle=false when the click opens
     // a modal loop that idle cannot answer in.
     void clickAt(POINT screen, bool toFront = true, bool settle = true);
+    // Right-clicks at `screen`, waits for the context menu and clicks `item` (its text without '&').
+    void chooseContextMenuItem(POINT screen, const std::string& item);
+    // Clicks the view `name` (a button that pops up a menu) and returns the menu's items; the menu stays open for
+    // choosePopupItem() or closeMenu().
+    std::vector<MenuEntry> openPopupBy(const std::string& name);
+    // Clicks `item` (its text without '&') in the open popup menu; throws if it is missing or disabled.
+    void choosePopupItem(const std::string& item);
     void doubleClickAt(POINT screen);                          // both clicks in one batch, so they are a real double-click
     void modifiedClickAt(POINT screen, bool ctrl, bool shift, bool alt);   // a click with the modifiers held, in one batch
     void type(const std::wstring& text);

@@ -3,11 +3,13 @@
 #include <lex/cmake_language.h>
 #include <lex/cpp_language.h>
 #include <lex/json5_language.h>
+#include <claudepanel/sidecar_host.h>
 #include <mcp/json.h>
 #include <newui/markdown.h>
 #include <newui/utils.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cwchar>
 
 namespace claudepanel {
@@ -193,6 +195,23 @@ void Conversation::renderChange(Block& b) const {
     }
 }
 
+void Conversation::renderContext(Block& b) const {
+    std::wstring header(1, b.expanded ? kExpanded : kCollapsed);
+    header += L" Context: " + newui::utf8ToWide(b.name);
+    b.text = header + L"\n";
+    b.headerLength = header.size();
+    addRange(b.ranges, 0, header.size(), kToolStyle);
+    if (!b.expanded) {
+        return;
+    }
+    const std::size_t detailStart = b.text.size();
+    b.text += b.source;   // exactly what was sent
+    if (b.text.back() != L'\n') {
+        b.text += L'\n';
+    }
+    addRange(b.ranges, detailStart, b.text.size() - detailStart, kToolDetailStyle);
+}
+
 bool Conversation::continues(std::size_t index) const {
     if (index == 0 || blocks_[index].kind != Kind::Assistant || blocks_[index - 1].kind != Kind::Tool) {
         return false;
@@ -219,6 +238,10 @@ void Conversation::render(Block& b, bool first, bool continued) const {
     }
     if (b.kind == Kind::Change) {
         renderChange(b);
+        return;
+    }
+    if (b.kind == Kind::Context) {
+        renderContext(b);
         return;
     }
     if (b.kind == Kind::Note) {
@@ -354,6 +377,14 @@ std::size_t Conversation::addFileChange(const std::string& path, const std::wstr
     return append(std::move(b));
 }
 
+std::size_t Conversation::addContext(const std::string& summary, const std::string& text) {
+    Block b;
+    b.kind = Kind::Context;
+    b.name = summary;
+    b.source = newui::utf8ToWide(text);
+    return append(std::move(b));
+}
+
 std::wstring Conversation::durationText(double seconds) {
     wchar_t text[32] = {};
     if (seconds < 10.0) {
@@ -421,7 +452,7 @@ Conversation::Click Conversation::click(std::size_t offset) {
             return out;
         }
     }
-    if ((b.kind == Kind::Tool || b.kind == Kind::Change) && rel <= b.headerLength) {
+    if ((b.kind == Kind::Tool || b.kind == Kind::Change || b.kind == Kind::Context) && rel <= b.headerLength) {
         b.expanded = !b.expanded;
         out.kind = Click::Kind::Toggled;
         out.changedFrom = changed(index);
@@ -431,6 +462,154 @@ Conversation::Click Conversation::click(std::size_t offset) {
 
 std::size_t Conversation::toolRowCount() const {
     return static_cast<std::size_t>(std::count_if(blocks_.begin(), blocks_.end(), [](const Block& b) { return b.kind == Kind::Tool; }));
+}
+
+namespace {
+
+const char* kindName(int kind) {
+    static constexpr const char* kNames[] = {"user", "assistant", "note", "tool", "change", "context"};
+    return kind >= 0 && kind < 6 ? kNames[kind] : "note";
+}
+
+std::string quoted(const std::string& s) {
+    return claudepanel::jsonQuote(s);
+}
+
+std::string quotedWide(const std::wstring& s) {
+    return claudepanel::jsonQuote(newui::wideToUtf8(s));
+}
+
+std::string numberText(double value) {
+    char buffer[40];
+    std::snprintf(buffer, sizeof(buffer), "%.6g", value);
+    return buffer;
+}
+
+} // namespace
+
+std::string Conversation::toJson() const {
+    std::string out = "[";
+    for (std::size_t i = 0; i < blocks_.size(); ++i) {
+        const Block& b = blocks_[i];
+        out += i == 0 ? "\n" : ",\n";
+        out += "{\"k\":" + quoted(kindName(static_cast<int>(b.kind))) + ",\"source\":" + quotedWide(b.source);
+        if (b.kind == Kind::Tool) {
+            out += ",\"id\":" + quoted(b.id) + ",\"name\":" + quoted(b.name) + ",\"input\":" + quoted(b.input) +
+                   ",\"result\":" + quoted(b.result) + ",\"finished\":" + (b.finished ? "true" : "false") +
+                   ",\"failed\":" + (b.failed ? "true" : "false") + ",\"denied\":" + (b.denied ? "true" : "false") +
+                   ",\"seconds\":" + numberText(b.seconds);
+        } else if (b.kind == Kind::Change || b.kind == Kind::Context) {
+            out += ",\"name\":" + quoted(b.name);
+        }
+        if (b.kind == Kind::Change) {
+            out += ",\"diff\":[";
+            for (std::size_t n = 0; n < b.diff.size(); ++n) {
+                const TextDiff::Line& line = b.diff[n];
+                out += std::string(n == 0 ? "" : ",") + "[" + std::to_string(static_cast<int>(line.kind)) + "," +
+                       quotedWide(line.text) + "," + std::to_string(line.oldLine) + "," + std::to_string(line.newLine) + "," +
+                       std::to_string(line.skipped) + "]";
+            }
+            out += "]";
+        }
+        out += "}";
+    }
+    out += blocks_.empty() ? "]" : "\n]";
+    return out;
+}
+
+bool Conversation::fromJson(const std::string& json) {
+    mcp::JsonReply doc;
+    if (json5::from_string(json, doc.doc()) || !doc.doc().is_array()) {
+        return false;
+    }
+    std::vector<Block> blocks;
+    const json5::value array = doc.doc();
+    for (const json5::value& item : json5::array_view(array)) {
+        if (!item.is_object()) {
+            return false;
+        }
+        Block b;
+        const std::string kind = str(item, "k");
+        static constexpr std::pair<const char*, Kind> kKinds[] = {{"user", Kind::User}, {"assistant", Kind::Assistant},
+                                                                  {"note", Kind::Note}, {"tool", Kind::Tool},
+                                                                  {"change", Kind::Change}, {"context", Kind::Context}};
+        bool known = false;
+        for (const auto& [name, value] : kKinds) {
+            if (kind == name) {
+                b.kind = value;
+                known = true;
+            }
+        }
+        if (!known) {
+            return false;
+        }
+        b.source = newui::utf8ToWide(str(item, "source"));
+        b.id = str(item, "id");
+        b.name = str(item, "name");
+        b.input = str(item, "input");
+        b.result = str(item, "result");
+        const json5::value finished = mcp::jget(item, "finished");
+        b.finished = b.kind != Kind::Tool || (finished.is_boolean() && finished.get_bool());
+        const json5::value failed = mcp::jget(item, "failed");
+        b.failed = failed.is_boolean() && failed.get_bool();
+        const json5::value denied = mcp::jget(item, "denied");
+        b.denied = denied.is_boolean() && denied.get_bool();
+        const json5::value seconds = mcp::jget(item, "seconds");
+        b.seconds = seconds.is_number() ? seconds.get<double>() : -1.0;
+        if (b.kind == Kind::Tool && !b.finished) {
+            b.finished = true;   // it ended with the IDE
+            b.failed = true;
+            b.result = "(the conversation was closed while this ran)";
+        }
+        const json5::value diff = mcp::jget(item, "diff");
+        if (diff.is_array()) {
+            for (const json5::value& line : json5::array_view(diff)) {
+                const json5::array_view f(line);
+                if (!line.is_array() || f.size() != 5) {
+                    return false;
+                }
+                TextDiff::Line l;
+                l.kind = static_cast<TextDiff::Line::Kind>(std::clamp(static_cast<int>(f[0].get<double>()), 0, 3));
+                l.text = newui::utf8ToWide(f[1].is_string() ? f[1].get_c_str() : "");
+                l.oldLine = static_cast<std::size_t>(f[2].get<double>());
+                l.newLine = static_cast<std::size_t>(f[3].get<double>());
+                l.skipped = static_cast<std::size_t>(f[4].get<double>());
+                b.diff.push_back(std::move(l));
+            }
+        }
+        blocks.push_back(std::move(b));
+    }
+    clear();
+    blocks_ = std::move(blocks);
+    starts_.assign(blocks_.size(), 0);
+    if (!blocks_.empty()) {
+        changed(0);
+    }
+    return true;
+}
+
+std::string Conversation::transcript(std::size_t maxBytes) const {
+    std::string out;
+    for (const Block& b : blocks_) {
+        if (b.kind != Kind::User && b.kind != Kind::Assistant) {
+            continue;
+        }
+        out += std::string(b.kind == Kind::User ? "User: " : "Claude: ") + newui::wideToUtf8(b.source) + "\n\n";
+    }
+    if (out.size() > maxBytes) {
+        // Keep the start (what it was about) and the end (where it got to).
+        const std::size_t half = maxBytes / 2;
+        std::size_t headEnd = half;
+        while (headEnd > 0 && (static_cast<unsigned char>(out[headEnd]) & 0xC0) == 0x80) {
+            --headEnd;
+        }
+        std::size_t tailStart = out.size() - half;
+        while (tailStart < out.size() && (static_cast<unsigned char>(out[tailStart]) & 0xC0) == 0x80) {
+            ++tailStart;
+        }
+        out = out.substr(0, headEnd) + "\n[...]\n\n" + out.substr(tailStart);
+    }
+    return out;
 }
 
 } // namespace claudepanel

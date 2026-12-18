@@ -19,6 +19,7 @@ namespace codetools
             Bool,
             Int,
             Choice,
+            Text,
             Note
         };
 
@@ -51,6 +52,8 @@ namespace codetools
     class OptionsCatalog
     {
     public:
+        static constexpr std::size_t kMaxTextChars = 400;
+
         // Tree order: each group after its parent.
         static const std::vector<OptionGroup>& groups();
         static const std::vector<OptionDef>& options();

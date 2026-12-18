@@ -95,7 +95,7 @@ endif()
 # claudepanel_tests - SidecarHost against a scripted fake sidecar (also used by the GUI tests).
 add_executable(fake_sidecar fake_sidecar.cpp)
 target_link_libraries(fake_sidecar PRIVATE mcp)
-add_executable(claudepanel_tests test_claude_sidecar.cpp test_claude_usage.cpp test_claude_context.cpp test_claude_log.cpp test_claude_conversation.cpp test_claude_approvals.cpp test_claude_tool_log.cpp test_claude_text_diff.cpp test_claude_problem_prompt.cpp)
+add_executable(claudepanel_tests test_claude_sidecar.cpp test_claude_usage.cpp test_claude_context.cpp test_claude_log.cpp test_claude_conversation.cpp test_claude_approvals.cpp test_claude_tool_log.cpp test_claude_text_diff.cpp test_claude_problem_prompt.cpp test_claude_chips.cpp test_claude_store.cpp)
 add_dependencies(claudepanel_tests fake_sidecar)
 target_link_libraries(claudepanel_tests PRIVATE claudepanel claudeview paths GTest::gtest_main)
 target_compile_definitions(claudepanel_tests PRIVATE FAKE_SIDECAR_EXE="$<TARGET_FILE:fake_sidecar>")

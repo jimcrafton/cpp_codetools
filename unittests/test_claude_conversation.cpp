@@ -229,3 +229,13 @@ TEST_F(ClaudeConversation, ALongDiffFoldsUnchangedLinesAndStopsAtTheLimit) {
     cv.click(0);
     EXPECT_EQ(styled(cv, Cv::kDiffGapStyle), (std::vector<std::wstring>{L"    ... " + std::to_wstring(Cv::kMaxDiffLines) + L" more lines\n"}));
 }
+
+TEST_F(ClaudeConversation, TheContextRowIsCollapsedAndExpandsToWhatWasSent) {
+    cv.addUser("Why?");
+    const std::size_t at = cv.addContext("main.cpp:3, 1 problem", "<ide-context>\nline\n</ide-context>");
+    EXPECT_EQ(cv.text(), L"You:\nWhy?\n" + row(L"Context: main.cpp:3, 1 problem") + L"\n");
+    EXPECT_EQ(cv.click(at + 2).kind, Cv::Click::Kind::Toggled);
+    EXPECT_EQ(cv.text().substr(at), std::wstring(1, Cv::kExpanded) + L" Context: main.cpp:3, 1 problem\n<ide-context>\nline\n</ide-context>\n");
+    cv.appendAssistant("Because.");
+    EXPECT_NE(cv.text().find(L"\nClaude:\nBecause."), std::wstring::npos) << "the reply has its own header";
+}

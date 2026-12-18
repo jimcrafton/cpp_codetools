@@ -3,6 +3,9 @@
 #include "IdeContext.h"
 
 #include <claudepanel/approvals.h>
+#include <claudepanel/at_completion.h>
+#include <claudepanel/context_chips.h>
+#include <claudepanel/conversation_store.h>
 #include <claudepanel/sidecar_host.h>
 #include <claudepanel/tool_log.h>
 #include <claudepanel/context.h>
@@ -20,6 +23,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -32,9 +36,20 @@ namespace newui
     class TextControl;
 }
 
+namespace CodeToolsVsix
+{
+    class CppEditor;
+}
+
+namespace cpptools
+{
+    struct IndexedSymbol;
+}
+
 namespace codetools
 {
     class BuildController;
+    class DebuggerController;
     class ClaudeLogView;
     class ClaudePanel;
     class ExplorerController;
@@ -52,7 +67,7 @@ namespace codetools
         static constexpr int kAccountAfterTurnSeconds = 15;
         static constexpr int kAccountMaxBackoffSeconds = 600;
 
-        ClaudeController(McpController& mcp, ExplorerController& explorer, BuildController& build);
+        ClaudeController(McpController& mcp, ExplorerController& explorer, BuildController& build, DebuggerController& debugger);
         ~ClaudeController() override;
 
         // Adds the panel (right dock) and the claude.* commands (none of the sending ones MCP-safe: they spend usage).
@@ -70,11 +85,16 @@ namespace codetools
         void setToolLogFolder(const std::filesystem::path& folder);
         const claudepanel::ToolLog* toolLog() const { return toolLog_.get(); }
 
-        // Sends a prompt, starting the sidecar and a conversation first when needed. False (with the reason shown)
-        // when refused.
-        bool ask(const std::string& prompt);
+        // Sends a prompt with these chips (one context block after it), starting the sidecar and a conversation first
+        // when needed. False (with the reason shown) when refused; the chips are then not used up.
+        bool ask(const std::string& prompt, const std::vector<claudepanel::Chip>& chips = {});
         void stop();
         void newConversation();
+
+        // C-5: the open folder's conversations are kept in `dir` (its private state); identity: Workspace::identity of
+        // the folder, which each file must name. Reopens the newest, shown but not resumed until a prompt is sent.
+        void setConversationFolder(const std::filesystem::path& dir, const std::string& identity);
+        const claudepanel::StoredConversation& currentConversation() const { return current_; }
 
         const claudepanel::SidecarHost& host() const { return *host_; }
 
@@ -82,6 +102,38 @@ namespace codetools
         void beforeDestruction() override;
 
     private:
+        // ---- C-5 conversations ----
+        static constexpr std::size_t kSummaryBytes = 6 * 1024;   // "Continue in a new conversation"'s summary chip
+        static constexpr std::size_t kMaxTitleChars = 200;       // a renamed title
+        static constexpr const char* kDefaultModel = "Default";
+        void showStored(const claudepanel::StoredConversation& conversation);
+        void saveConversation();
+        void showConversationUsage();
+        void showConversationMenu();
+        void renameConversation();
+        void deleteConversation(const std::string& id);
+        // The engine's transcript of `sessionId`, found by the sidecar; then `done(found, path)`.
+        // nullopt: it could not be looked up (the sidecar could not start).
+        void findTranscript(const std::string& sessionId, std::function<void(std::optional<bool> found, const std::string& path)> done);
+        void continueInNew();
+        void fillModels();
+        void pickModel(std::size_t index);
+        std::vector<std::string> models_;   // as the picker shows them: Default first
+        claudepanel::ConversationStore store_;
+        claudepanel::StoredConversation current_;   // id empty: nothing sent yet, so no file
+        bool expired_ = false;                       // the engine no longer has current_.sessionId
+        std::string lastTyped_;                      // the prompt as typed, put back when it could not be sent
+        bool startSent_ = false;                     // "start" sent, "started" not yet back
+        struct Lookup
+        {
+            std::string requestId;
+            std::string sessionId;
+            std::function<void(std::optional<bool>, const std::string&)> done;
+        };
+        std::vector<Lookup> lookups_;   // sent when the sidecar is ready
+        int nextRequest_ = 0;
+        void sendLookups();
+
         bool ensureStarted();
         void startConversation();
         void tryAgain();
@@ -89,6 +141,45 @@ namespace codetools
         void fixProblem();
         void fixBuildErrors();
         void askToFix(const std::string& prompt);
+
+        // Context chips (plan §6). The automatic ones are made when the prompt is sent; a removed one stays off until then.
+        static constexpr const char* kDocumentChip = "document";
+        static constexpr const char* kProblemsChip = "problems";
+        static constexpr const char* kDebugChip = "debug";
+        static constexpr int kChipRefreshMs = 700;
+        static constexpr std::size_t kMaxConventionsBytes = 16 * 1024;
+        static constexpr std::size_t kMaxDeclarationLines = 12;
+        static constexpr std::size_t kMaxFileCandidates = 500;
+        struct ActiveDocument
+        {
+            std::wstring path;
+            std::string shown;   // relative to the folder when under it
+            bool underFolder = false;
+            std::size_t caretLine = 0;
+            std::optional<claudepanel::ContextChips::Selection> selection;
+        };
+        std::optional<ActiveDocument> activeDocument() const;
+        std::vector<claudepanel::ProblemPrompt::Item> activeProblems(const ActiveDocument& document) const;
+        std::string shownPath(const std::filesystem::path& file) const;   // relative when under the folder
+        void refreshChips();
+        void tickChips();
+        void removeChip(const std::string& key);
+        void addChip(const std::string& prefix, claudepanel::Chip chip);
+        // Every chip for the prompt being sent, the automatic ones made now; the list starts again.
+        std::vector<claudepanel::Chip> takeChips();
+        void sendTyped(const std::string& text);
+        // An entry point that sends at once; during a turn it fills the input box instead and says why.
+        void sendNow(const std::string& prompt, std::vector<claudepanel::Chip> chips);
+        std::optional<claudepanel::Chip> selectionChip() const;
+        void askAboutSelection(const char* prompt);   // null: Ask Claude (fills the input)
+        void askWhy();
+        void showEditorMenu(CodeToolsVsix::CppEditor& editor);
+        // @-completion
+        void onInputChanged(const std::wstring& text, std::size_t caret);
+        void pickCompletion(std::size_t index);
+        std::optional<claudepanel::Chip> symbolChip(const cpptools::IndexedSymbol& symbol) const;
+        // The folder's CLAUDE.md, cut to kMaxConventionsBytes; empty when there is none.
+        std::string conventions(bool& cut) const;
         // A file's text now, unsaved edits included, for a prompt. Only local files under the open folder: the rule for
         // what Claude reads unasked (plan §5b).
         std::optional<std::string> sourceText(const std::filesystem::path& file) const;
@@ -126,6 +217,30 @@ namespace codetools
         McpController& mcp_;
         ExplorerController& explorer_;
         BuildController& build_;
+        DebuggerController& debugger_;
+        struct HeldChip
+        {
+            std::string key;
+            claudepanel::Chip chip;
+        };
+        std::vector<HeldChip> heldChips_;   // selections, @file and @symbol chips: kept until sent or removed
+        std::set<std::string> removedAuto_;
+        std::vector<std::string> shownChipKeys_;
+        std::vector<std::string> shownChipLabels_;
+        int nextChipId_ = 0;
+        struct Completion
+        {
+            bool file = true;
+            std::string path;      // a file: absolute
+            std::string usr;       // a symbol
+        };
+        std::vector<Completion> completions_;
+        claudepanel::AtCompletion::Query completionQuery_;
+        // The explorer's file search for a word, kept while the next word only adds to it.
+        std::string fileSearchWord_;
+        std::string fileSearchFolder_;
+        std::vector<std::string> fileSearchPaths_;
+        bool fileSearchCut_ = false;
         IdeContext* context_ = nullptr;
         newui::RunLoop* loop_ = nullptr;
         std::unique_ptr<claudepanel::SidecarHost> host_;
@@ -142,6 +257,14 @@ namespace codetools
         static constexpr int kMinTurns = 1;
         static constexpr int kMaxTurns = 500;
         static constexpr const char* kContinuePrompt = "Continue where you stopped.";
+        static constexpr const char* kExplainPrompt = "Explain what this code does and how it works.";
+        static constexpr const char* kFixPrompt =
+            "Find what is wrong with this code and fix it with the smallest change that is right. Say in a sentence or two "
+            "what was wrong.";
+        static constexpr const char* kWhyPrompt =
+            "Why did the program stop here? Explain the cause from the stack and the locals, and say how to fix it if the "
+            "code is wrong.";
+        static constexpr const char* kBusyNote = "A turn is running, so this waits in the input box: press Enter when it ends.";
         static int maxTurns();   // claude.maxTurns, clamped
         void applyAlwaysAllowed();   // the setting's groups and the folder's
         bool saveAlwaysAllowed(const std::string& group);   // false: not kept (said in Output)

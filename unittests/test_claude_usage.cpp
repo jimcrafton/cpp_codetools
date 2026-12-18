@@ -122,12 +122,29 @@ TEST_F(ClaudeUsage, TokensAddUpPerTurnAndTheCostIsTheConversationsRunningTotal) 
     EXPECT_DOUBLE_EQ(usage.conversation().costUsd, 0.025);
 
     // A new conversation starts at zero; the session keeps both.
+    usage.openConversation({});
     usage.onEvent(event(R"({"type":"started","conversationId":"b"})"), kNow);
     usage.onEvent(event(R"({"type":"turnEnd","usage":{"input_tokens":4,"output_tokens":1},"costUsdEstimate":0.002})"), kNow);
     EXPECT_EQ(usage.conversation().turns, 1);
     EXPECT_EQ(usage.session().turns, 3);
     EXPECT_EQ(usage.session().input, 17);
     EXPECT_DOUBLE_EQ(usage.session().costUsd, 0.027);
+
+    // A stored conversation reopened: its totals come back and its new use adds to them, and to the session's.
+    claudepanel::UsageTracker::Tokens stored;
+    stored.input = 100;
+    stored.turns = 5;
+    stored.costUsd = 0.5;
+    stored.hasCost = true;
+    claudepanel::UsageTracker resumed;
+    resumed.openConversation(stored);
+    resumed.onEvent(event(R"({"type":"started","conversationId":"c"})"), kNow);
+    resumed.onEvent(event(R"({"type":"turnEnd","usage":{"input_tokens":4,"output_tokens":1},"costUsdEstimate":0.002})"), kNow);
+    EXPECT_EQ(resumed.conversation().turns, 6);
+    EXPECT_EQ(resumed.conversation().input, 104);
+    EXPECT_DOUBLE_EQ(resumed.conversation().costUsd, 0.502);
+    EXPECT_EQ(resumed.session().turns, 1);
+    EXPECT_DOUBLE_EQ(resumed.session().costUsd, 0.002);
 
     const std::string report = usage.report(kNow);
     EXPECT_TRUE(has(report, "Account: your Claude Code login (subscription)")) << report;

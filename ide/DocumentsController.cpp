@@ -11,6 +11,8 @@
 #include <newui/dialogs.h>
 #include <newui/frame.h>
 #include <newui/layout.h>
+#include <newui/mouse_constants.h>
+#include <newui/runloop.h>
 #include <newui/utils.h>
 
 #include <commdlg.h>
@@ -64,6 +66,26 @@ namespace codetools
                 newui::Automation::expose(*editor->automationRootView());
             }
 #endif
+            if (auto* cpp = dynamic_cast<CppEditor*>(editor.get()); cpp != nullptr && cpp->textControl() != nullptr)
+            {
+                cpp->textControl()->onMouseDown.add([this, cpp](newui::View&, const newui::Point&, std::uint32_t buttons, std::uint32_t) {
+                    if ((buttons & newui::mbmRightButton) != 0 && onEditorContextMenu)
+                    {
+                        newui::RunLoop::current().post(this, [this, cpp]() {
+                            // The editor may have closed since.
+                            for (std::size_t i = 0; i < tabs_->count(); ++i)
+                            {
+                                if (tabs_->editorAt(i) == cpp && onEditorContextMenu)
+                                {
+                                    onEditorContextMenu(*cpp);
+                                    return;
+                                }
+                            }
+                        });
+                    }
+                    return newui::SyncReturn::Ignored;
+                });
+            }
             // A problem in the Designer's controller header opens that header at the line.
             if (auto* designer = dynamic_cast<DesignerEditor*>(editor.get()))
             {
@@ -285,5 +307,14 @@ namespace codetools
     void DocumentsController::closeAll()
     {
         tabs_->closeAll();
+    }
+
+    void DocumentsController::beforeDestruction()
+    {
+        if (newui::RunLoop::current())
+        {
+            newui::RunLoop::current().cancelPosts(this);
+        }
+        newui::Controller::beforeDestruction();
     }
 }

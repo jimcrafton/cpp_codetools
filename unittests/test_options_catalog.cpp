@@ -68,7 +68,7 @@ TEST(OptionsCatalog, AGroupHoldsItsSubgroupsOptions)
 {
     EXPECT_EQ(OptionsCatalog::inGroup("Text Editor").size(), OptionsCatalog::inGroup("Text Editor/C++").size());
     EXPECT_EQ(titles(OptionsCatalog::inGroup("Claude/MCP Server")), std::vector<std::string>{"Policy"});
-    EXPECT_EQ(OptionsCatalog::inGroup("Claude").size(), 3u);
+    EXPECT_EQ(OptionsCatalog::inGroup("Claude").size(), 4u);
 }
 
 TEST(OptionsCatalog, SearchNeedsEveryWordAndIgnoresCase)
@@ -88,6 +88,8 @@ TEST(OptionsCatalog, ValuesAreCheckedBeforeTheyAreWritten)
     EXPECT_EQ(OptionsCatalog::check(fade, L""), "must be a whole number from 0 to 100");
     EXPECT_EQ(OptionsCatalog::check(fade, L"99999999999"), "must be a whole number from 0 to 100");
     EXPECT_EQ(OptionsCatalog::check(optionFor(S::kMcpPolicy), L"everything"), "is not one of the choices");
+    EXPECT_EQ(OptionsCatalog::check(optionFor(S::kClaudeModels), L"opus, claude-sonnet-5-5"), "");
+    EXPECT_EQ(OptionsCatalog::check(optionFor(S::kClaudeModels), L"opus\nhaiku"), "must be one line");
 }
 
 TEST(OptionsCatalog, AChangeIsSetInPlaceAndADefaultRemovesItsKey)

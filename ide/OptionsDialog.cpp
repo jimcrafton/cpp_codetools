@@ -250,7 +250,11 @@ namespace codetools
         row.valueText->setName("optionValueText" + suffix);
         row.reset->setName("optionReset" + suffix);
         row.toggle->setVisible(option.kind == Kind::Bool);
-        row.number->setVisible(option.kind == Kind::Int);
+        row.number->setVisible(option.kind == Kind::Int || option.kind == Kind::Text);
+        if (option.kind == Kind::Text)
+        {
+            row.number->setDesiredSize(newui::Size(kTextFieldWidth, row.number->desiredSize().height));
+        }
         row.choice->setVisible(option.kind == Kind::Choice);
         row.reset->setVisible(option.kind != Kind::Note);
         if (option.kind == Kind::Choice)
@@ -308,6 +312,7 @@ namespace codetools
             row.valueText->setText(onOff(value));
             break;
         case Kind::Int:
+        case Kind::Text:
             if (row.number->text() != value)
             {
                 row.number->setText(value);
@@ -363,6 +368,7 @@ namespace codetools
         case Kind::Int:
             return std::to_wstring(settings.getInt(option.setting, option.minValue, option.maxValue));
         case Kind::Choice:
+        case Kind::Text:
             return settings.getString(option.setting);
         default:
             return std::wstring();

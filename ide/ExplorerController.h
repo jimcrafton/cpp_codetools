@@ -13,6 +13,11 @@ namespace CodeToolsVsix
     class ProjectExplorer;
 }
 
+namespace cpptools
+{
+    class ProjectIndex;
+}
+
 namespace codetools
 {
     // The project explorer, as the "explorer" panel of the left dock. Opens what its rows name in the documents.
@@ -26,6 +31,8 @@ namespace codetools
         void bind(IdeContext& context);
 
         const std::string& folder() const { return folder_; }
+        // The explorer's symbol index (what it has indexed so far); null before the panel exists.
+        const cpptools::ProjectIndex* index() const;
         // Shows a folder (call once the run loop is pumping: the explorer works in the background).
         void openFolder(const std::string& folder);
         // The selected preset's build folder, for the Products view (ProjectExplorer::setBuildDir).

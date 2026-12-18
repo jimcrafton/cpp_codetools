@@ -193,6 +193,10 @@ namespace codetools
         parts_.mcp->setApprovedDumps(private_.mcpApprovedDumps);
         parts_.mcp->setApprovedReads(private_.mcpApprovedReads);
         parts_.claude->setFolderAlwaysAllowed(private_.claudeAlwaysAllow);
+        // The Claude panel's conversations sit beside private.json5, never in .codetools\ (plan C-5).
+        const std::filesystem::path privateFile = workspace_->privateFile();
+        parts_.claude->setConversationFolder(privateFile.empty() ? std::filesystem::path() : privateFile.parent_path() / "conversations",
+                                             Workspace::identity(std::filesystem::u8path(folder)));
         parts_.build->setPreferredPreset(shared_.buildPreset);
         parts_.build->setPreferredTarget(shared_.buildTarget);
         DebugLaunchChoice& launch = parts_.debugger->launchChoice();

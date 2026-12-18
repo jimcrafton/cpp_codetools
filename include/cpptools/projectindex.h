@@ -131,6 +131,11 @@ public:
     // An empty filter lists them all.
     std::vector<IndexedSymbol> findClasses(const std::string& filter = std::string()) const;
 
+    // Declarations of any kind but namespaces whose name contains `filter` (any case), once per USR (its
+    // definition when there is one), names that start with it first, then shorter qualified names; at most
+    // `limit`. An empty filter finds nothing.
+    std::vector<IndexedSymbol> findSymbols(const std::string& filter, std::size_t limit) const;
+
     // Every indexed declaration of one symbol (its prototype and its definition, for example).
     std::vector<IndexedSymbol> declarationsOf(const std::string& usr) const;
 

@@ -4,22 +4,29 @@
 #include "ClaudeLogView.h"
 #include "ClaudePanel.h"
 #include "CommandsController.h"
+#include "DebuggerController.h"
 #include "DocumentsController.h"
 #include "ExplorerController.h"
 #include "McpController.h"
 #include "OutputController.h"
 
+#include <CppEditor.h>
+#include <ExplorerModel.h>
 #include <Settings.h>
+#include <cpptools/projectindex.h>
 #include <claudepanel/problem_prompt.h>
 #include <paths/paths.h>
 
 #include <newui/bundle.h>
 #include <newui/controls.h>
+#include <newui/dialogs.h>
 #include <newui/dockcontroller.h>
 #include <newui/frame.h>
 #include <newui/layout.h>
+#include <newui/menus.h>
 #include <newui/rootview.h>
 #include <newui/runloop.h>
+#include <newui/textinputdialog.h>
 #include <newui/utils.h>
 
 #include <windows.h>
@@ -113,8 +120,9 @@ namespace codetools
         }
     }
 
-    ClaudeController::ClaudeController(McpController& mcp, ExplorerController& explorer, BuildController& build)
-        : mcp_(mcp), explorer_(explorer), build_(build)
+    ClaudeController::ClaudeController(McpController& mcp, ExplorerController& explorer, BuildController& build,
+                                       DebuggerController& debugger)
+        : mcp_(mcp), explorer_(explorer), build_(build), debugger_(debugger)
     {
         host_ = std::make_unique<claudepanel::SidecarHost>([this](const claudepanel::SidecarEvent& e) {
             if (loop_ != nullptr)
@@ -141,7 +149,10 @@ namespace codetools
         {
             panel->body().addChild(body);
             panel_ = std::make_unique<ClaudePanel>(*body);
-            panel_->onSend = [this](const std::string& text) { ask(text); };
+            panel_->onSend = [this](const std::string& text) { sendTyped(text); };
+            panel_->onRemoveChip = [this](const std::string& key) { removeChip(key); };
+            panel_->onInputChanged = [this](const std::wstring& text, std::size_t caret) { onInputChanged(text, caret); };
+            panel_->onCompletionPicked = [this](std::size_t index) { pickCompletion(index); };
             panel_->onStop = [this]() { stop(); };
             panel_->onNewConversation = [this]() { newConversation(); };
             panel_->onTryAgain = [this]() { tryAgain(); };
@@ -150,12 +161,20 @@ namespace codetools
             panel_->onOpenUrl = [this](const std::string& url) { openUrl(url); };
             panel_->onUndoTurn = [this]() { undoTurn(); };
             panel_->onContinue = [this]() { ask(kContinuePrompt); };
+            panel_->onShowConversations = [this]() { showConversationMenu(); };
+            panel_->onModelPicked = [this](std::size_t index) { pickModel(index); };
+            panel_->onContinueInNew = [this]() { continueInNew(); };
             panel_->onApprovalAnswer = [this](const std::string& id, claudepanel::Approvals::Answer answer) { answerApproval(id, answer); };
             applyAlwaysAllowed();
+            fillModels();
             connect(CodeToolsVsix::Settings::instance().onChanged, [this](CodeToolsVsix::Settings&, const std::string& key) {
                 if (key == CodeToolsVsix::Settings::kClaudeAlwaysAllow.key)
                 {
                     applyAlwaysAllowed();
+                }
+                if (key == CodeToolsVsix::Settings::kClaudeModels.key)
+                {
+                    fillModels();
                 }
                 return newui::SyncReturn::Handled;
             });
@@ -200,6 +219,13 @@ namespace codetools
             ask("In two or three sentences, say what " + newui::wideToUtf8(path) +
                 " is for. Read it with the codetools read_document tool; change nothing.");
         }});
+        commands.add({"claude.askAboutSelection", [this]() { askAboutSelection(nullptr); }});
+        commands.add({"claude.explainSelection", [this]() { askAboutSelection(kExplainPrompt); }});
+        commands.add({"claude.fixSelection", [this]() { askAboutSelection(kFixPrompt); }});
+        commands.add({"claude.askWhy", [this]() { askWhy(); }});
+        context.documents->onEditorContextMenu = [this](CodeToolsVsix::CppEditor& editor) { showEditorMenu(editor); };
+        debugger_.onAskClaudeWhy = [this]() { askWhy(); };
+        tickChips();
         commands.add({"claude.fixProblem", [this]() { fixProblem(); }});
         commands.add({"claude.fixBuildErrors", [this]() { fixBuildErrors(); }});
         commands.add({"claude.stop", [this]() { stop(); }});
@@ -264,16 +290,46 @@ namespace codetools
     {
         conversationId_ = newConversationId();
         conversationStarted_ = false;
+        startSent_ = true;
         approvals_.newConversation();   // what was allowed for the last one is not for this one
         showNextApproval();
         host_->setOpenFolder(explorer_.folder());   // Read/Grep/Glob paths are checked against it
         const std::filesystem::path bridge = exeDir() / "codetools_mcp.exe";
-        host_->send(claudepanel::Message("start")
-                        .str("conversationId", conversationId_)
-                        .str("bridge", bridge.u8string())
-                        .str("pipe", newui::wideToUtf8(mcp_.pipeName()))
-                        .str("cwd", explorer_.folder())
-                        .num("maxTurns", maxTurns()));
+        bool cut = false;
+        const std::string rules = conventions(cut);
+        claudepanel::Message start("start");
+        start.str("conversationId", conversationId_)
+            .str("bridge", bridge.u8string())
+            .str("pipe", newui::wideToUtf8(mcp_.pipeName()))
+            .str("cwd", explorer_.folder())
+            .num("maxTurns", maxTurns());
+        if (!current_.sessionId.empty())
+        {
+            start.str("resumeSessionId", current_.sessionId);   // the engine's own session: its history comes back
+        }
+        if (!current_.model.empty())
+        {
+            start.str("model", current_.model);
+        }
+        if (!rules.empty())
+        {
+            start.str("conventions", rules);
+            if (panel_ && current_.sessionId.empty())   // said once, when the conversation starts
+            {
+                char size[32];
+                if (rules.size() < 1024)
+                {
+                    std::snprintf(size, sizeof(size), "%zu bytes", rules.size());
+                }
+                else
+                {
+                    std::snprintf(size, sizeof(size), "%.1f KB", static_cast<double>(rules.size()) / 1024.0);
+                }
+                panel_->appendNote(std::string("The folder's CLAUDE.md is in Claude's instructions (") + size +
+                                   (cut ? ", cut to 16 KB" : "") + ")");
+            }
+        }
+        host_->send(start);
     }
 
     int ClaudeController::maxTurns()
@@ -281,7 +337,7 @@ namespace codetools
         return CodeToolsVsix::Settings::instance().getInt(CodeToolsVsix::Settings::kClaudeMaxTurns, kMinTurns, kMaxTurns);
     }
 
-    bool ClaudeController::ask(const std::string& prompt)
+    bool ClaudeController::ask(const std::string& prompt, const std::vector<claudepanel::Chip>& chips)
     {
         // The billing state first: it is the reason to refuse, even when nothing is running.
         claudepanel::Refusal refusal = claudepanel::Refusal::None;
@@ -302,15 +358,42 @@ namespace codetools
             sayRefusal(refusal);
             return false;
         }
+        if (expired_)
+        {
+            const std::string text = "This conversation cannot continue: the engine no longer has it. Use Continue in a new conversation.";
+            say("Claude: " + text);
+            if (panel_)
+            {
+                panel_->appendNote(text);
+            }
+            return false;
+        }
         if (!ensureStarted())
         {
             return false;
+        }
+        lastTyped_ = prompt;
+        if (current_.id.empty())
+        {
+            current_.id = newConversationId();
+            current_.created = std::time(nullptr);
+            current_.title = claudepanel::ConversationStore::title(prompt);
+            if (panel_)
+            {
+                panel_->setConversationTitle(current_.title);
+            }
         }
         say("You: " + prompt);
         if (panel_)
         {
             panel_->appendUser(prompt);
+            if (!chips.empty())
+            {
+                panel_->appendContext(claudepanel::ContextChips::labels(chips), claudepanel::ContextChips::block(chips));
+            }
+            panel_->setInputNote("");
         }
+        const std::string message = claudepanel::ContextChips::message(prompt, chips);
         working_ = true;
         tool_.clear();
         turnEdits_.clear();
@@ -327,11 +410,15 @@ namespace codetools
         refreshStatus();
         if (!host_->ready() || !conversationStarted_)
         {
-            pendingPrompt_ = prompt;   // sent on "started"
+            pendingPrompt_ = message;   // sent on "started"
+            if (host_->ready() && !startSent_)
+            {
+                startConversation();   // else on "ready"
+            }
             return true;
         }
         host_->setOpenFolder(explorer_.folder());
-        const claudepanel::Refusal r = host_->prompt(conversationId_, prompt);
+        const claudepanel::Refusal r = host_->prompt(conversationId_, message);
         if (r != claudepanel::Refusal::None)
         {
             sayRefusal(r);
@@ -420,6 +507,470 @@ namespace codetools
         return text;
     }
 
+    // ---- context chips (plan §6) ----
+
+    std::string ClaudeController::shownPath(const std::filesystem::path& file) const
+    {
+        const std::string folder = explorer_.folder();
+        if (!folder.empty() && paths::isUnder(file.wstring(), newui::utf8ToWide(folder)))
+        {
+            return file.lexically_normal().lexically_relative(std::filesystem::u8path(folder).lexically_normal()).generic_u8string();
+        }
+        return file.u8string();
+    }
+
+    std::optional<ClaudeController::ActiveDocument> ClaudeController::activeDocument() const
+    {
+        auto* cpp = dynamic_cast<CodeToolsVsix::CppEditor*>(context_->documents->tabs().activeEditor());
+        if (cpp == nullptr || cpp->textControl() == nullptr)
+        {
+            return std::nullopt;
+        }
+        ActiveDocument doc;
+        doc.path = context_->documents->tabs().activePath();
+        if (doc.path.empty())
+        {
+            return std::nullopt;
+        }
+        const std::string folder = explorer_.folder();
+        doc.underFolder = !folder.empty() && paths::isUnder(doc.path, newui::utf8ToWide(folder));
+        doc.shown = shownPath(std::filesystem::path(doc.path));
+        const newui::TextFoldingControl& text = *cpp->textControl();
+        const std::wstring& all = text.text();
+        auto lineAt = [&all](std::size_t offset) {
+            offset = (std::min)(offset, all.size());
+            return static_cast<std::size_t>(std::count(all.begin(), all.begin() + static_cast<std::ptrdiff_t>(offset), L'\n')) + 1;
+        };
+        const newui::text::TextPosition caret = text.caret().position();
+        doc.caretLine = lineAt(caret.isValid() ? caret.offset() : 0);
+        for (const newui::text::TextRange& range : text.selection().ranges())
+        {
+            if (range.length() == 0 || range.start() >= all.size())
+            {
+                continue;
+            }
+            const std::size_t end = (std::min)(range.end(), all.size());
+            claudepanel::ContextChips::Selection sel;
+            sel.text = newui::wideToUtf8(all.substr(range.start(), end - range.start()));
+            sel.firstLine = lineAt(range.start());
+            // A selection that ends at a line's start does not take that line.
+            sel.lastLine = lineAt(end > range.start() && all[end - 1] == L'\n' ? end - 1 : end);
+            doc.selection = sel;
+            break;
+        }
+        return doc;
+    }
+
+    std::vector<claudepanel::ProblemPrompt::Item> ClaudeController::activeProblems(const ActiveDocument& document) const
+    {
+        std::vector<claudepanel::ProblemPrompt::Item> found;
+        const std::string key = newui::normalizePath(newui::wideToUtf8(document.path));
+        for (claudepanel::ProblemPrompt::Item& item : claudepanel::ProblemPrompt::items(build_.shownDiagnostics()))
+        {
+            if (!item.problem.file.empty() && newui::normalizePath(item.problem.file.u8string()) == key)
+            {
+                found.push_back(std::move(item));
+            }
+        }
+        return found;
+    }
+
+    void ClaudeController::tickChips()
+    {
+        loop_->post(this, [this]() {
+            loop_->postDelayed(this, std::chrono::milliseconds(kChipRefreshMs), [this]() {
+                refreshChips();
+                return false;   // repeats
+            });
+        });
+    }
+
+    void ClaudeController::refreshChips()
+    {
+        if (!panel_)
+        {
+            return;
+        }
+        using claudepanel::ContextChips;
+        std::vector<ClaudePanel::ChipRow> rows;
+        const std::optional<ActiveDocument> doc = activeDocument();
+        // Only the folder's files go unasked (plan §5b); one outside gets in through the user's own selection.
+        if (doc && doc->underFolder)
+        {
+            if (removedAuto_.count(kDocumentChip) == 0)
+            {
+                std::string label = ContextChips::document(doc->shown, doc->caretLine, std::nullopt).label;
+                if (doc->selection)
+                {
+                    label += " (selection)";
+                }
+                rows.push_back({kDocumentChip, label});
+            }
+            const std::size_t problems = removedAuto_.count(kProblemsChip) == 0 ? activeProblems(*doc).size() : 0;
+            if (problems > 0)
+            {
+                rows.push_back({kProblemsChip, std::to_string(problems) + (problems == 1 ? " problem" : " problems")});
+            }
+        }
+        if (removedAuto_.count(kDebugChip) == 0)
+        {
+            if (const auto stop = debugger_.claudeStop(false, explorer_.folder()))
+            {
+                rows.push_back({kDebugChip, "Debugger: " + stop->reason});
+            }
+        }
+        for (const HeldChip& held : heldChips_)
+        {
+            rows.push_back({held.key, held.chip.label + (held.chip.cut ? " (cut)" : "")});
+        }
+        std::vector<std::string> keys;
+        std::vector<std::string> labels;
+        for (const ClaudePanel::ChipRow& row : rows)
+        {
+            keys.push_back(row.key);
+            labels.push_back(row.label);
+        }
+        if (keys != shownChipKeys_ || labels != shownChipLabels_)
+        {
+            shownChipKeys_ = std::move(keys);
+            shownChipLabels_ = std::move(labels);
+            panel_->setChips(rows);
+        }
+    }
+
+    void ClaudeController::removeChip(const std::string& key)
+    {
+        const auto held = std::find_if(heldChips_.begin(), heldChips_.end(), [&key](const HeldChip& c) { return c.key == key; });
+        if (held != heldChips_.end())
+        {
+            heldChips_.erase(held);
+        }
+        else
+        {
+            removedAuto_.insert(key);
+        }
+        refreshChips();
+    }
+
+    void ClaudeController::addChip(const std::string& prefix, claudepanel::Chip chip)
+    {
+        heldChips_.push_back({prefix + "." + std::to_string(++nextChipId_), std::move(chip)});
+        refreshChips();
+    }
+
+    std::vector<claudepanel::Chip> ClaudeController::takeChips()
+    {
+        using claudepanel::ContextChips;
+        std::vector<claudepanel::Chip> chips;
+        const std::optional<ActiveDocument> doc = activeDocument();
+        if (doc && doc->underFolder)
+        {
+            if (removedAuto_.count(kDocumentChip) == 0)
+            {
+                chips.push_back(ContextChips::document(doc->shown, doc->caretLine, doc->selection));
+            }
+            const std::vector<claudepanel::ProblemPrompt::Item> problems = activeProblems(*doc);
+            if (!problems.empty() && removedAuto_.count(kProblemsChip) == 0)
+            {
+                chips.push_back(ContextChips::problems(doc->shown, problems, [this](const std::filesystem::path& file) { return sourceText(file); }));
+            }
+        }
+        if (removedAuto_.count(kDebugChip) == 0)
+        {
+            if (const auto stop = debugger_.claudeStop(false, explorer_.folder()))
+            {
+                chips.push_back(ContextChips::debugStop(*stop));
+            }
+        }
+        for (const HeldChip& held : heldChips_)
+        {
+            chips.push_back(held.chip);
+        }
+        return chips;
+    }
+
+    void ClaudeController::sendTyped(const std::string& text)
+    {
+        if (ask(text, takeChips()))
+        {
+            heldChips_.clear();
+            removedAuto_.clear();
+            refreshChips();
+        }
+    }
+
+    void ClaudeController::sendNow(const std::string& prompt, std::vector<claudepanel::Chip> chips)
+    {
+        context_->docks->showPanel("claude");
+        if (working_ || host_->turnRunning() || !pendingPrompt_.empty())
+        {
+            for (claudepanel::Chip& chip : chips)
+            {
+                addChip("waiting", std::move(chip));
+            }
+            if (panel_)
+            {
+                panel_->setInputText(prompt);
+                panel_->setInputNote(kBusyNote);
+            }
+            say(std::string("Claude: ") + kBusyNote);
+            return;
+        }
+        ask(prompt, chips);
+    }
+
+    std::optional<claudepanel::Chip> ClaudeController::selectionChip() const
+    {
+        const std::optional<ActiveDocument> doc = activeDocument();
+        if (!doc || !doc->selection)
+        {
+            return std::nullopt;
+        }
+        return claudepanel::ContextChips::selection(doc->shown, *doc->selection);
+    }
+
+    void ClaudeController::askAboutSelection(const char* prompt)
+    {
+        std::optional<claudepanel::Chip> chip = selectionChip();
+        if (!chip)
+        {
+            context_->status("Select some code in a C++ editor first.");
+            return;
+        }
+        if (prompt != nullptr)
+        {
+            sendNow(prompt, {std::move(*chip)});
+            return;
+        }
+        context_->docks->showPanel("claude");
+        addChip("selection", std::move(*chip));
+        if (panel_)
+        {
+            panel_->focusInput();
+        }
+    }
+
+    void ClaudeController::askWhy()
+    {
+        const std::optional<claudepanel::ContextChips::Stop> stop = debugger_.claudeStop(true, explorer_.folder());
+        if (!stop)
+        {
+            context_->status("The program is not stopped in the debugger.");
+            return;
+        }
+        sendNow(kWhyPrompt, {claudepanel::ContextChips::debugStop(*stop)});
+    }
+
+    void ClaudeController::showEditorMenu(CodeToolsVsix::CppEditor& editor)
+    {
+        newui::TextFoldingControl* text = editor.textControl();
+        if (text == nullptr || editor.windowHandle() == nullptr)
+        {
+            return;
+        }
+        bool selected = false;
+        for (const newui::text::TextRange& range : text->selection().ranges())
+        {
+            selected = selected || range.length() > 0;
+        }
+        newui::MenuItem menu;
+        auto add = [this, &menu](const std::string& label, bool enabled, std::function<void()> command) {
+            newui::MenuItem* entry = menu.addChild(new newui::MenuItem(label));
+            entry->state().setEnabled(enabled);
+            entry->onClick.add([this, command](newui::MenuItem&) {
+                loop_->post(this, command);   // after the menu has closed
+                return newui::SyncReturn::Handled;
+            });
+        };
+        add("Cu&t", selected, [text]() { text->cut(); });
+        add("&Copy", selected, [text]() { text->copy(); });
+        add("&Paste", true, [text]() { text->paste(); });
+        menu.addChild(newui::MenuItem::Separator());
+        add("&Ask Claude", selected, [this]() { askAboutSelection(nullptr); });
+        add("&Explain with Claude", selected, [this]() { askAboutSelection(kExplainPrompt); });
+        add("&Fix with Claude", selected, [this]() { askAboutSelection(kFixPrompt); });
+        POINT at{};
+        ::GetCursorPos(&at);
+        newui::ContextMenu contextMenu;
+        contextMenu.show(editor.windowHandle(), menu, at.x, at.y);
+    }
+
+    // ---- @file / @symbol ----
+
+    void ClaudeController::onInputChanged(const std::wstring& text, std::size_t caret)
+    {
+        using claudepanel::AtCompletion;
+        const std::optional<AtCompletion::Query> query = AtCompletion::at(text, caret);
+        const std::string folder = explorer_.folder();
+        completions_.clear();
+        if (!query || query->word.empty() || folder.empty())
+        {
+            if (panel_ && panel_->completionsShown())
+            {
+                panel_->showCompletions({});
+            }
+            return;
+        }
+        completionQuery_ = *query;
+        std::vector<std::string> items;
+        const bool both = query->want == AtCompletion::Want::Any;
+        const std::size_t limit = both ? AtCompletion::kMaxOffered / 2 : AtCompletion::kMaxOffered;
+        if (query->want != AtCompletion::Want::Symbol)
+        {
+            const std::string word = newui::toLowerCase(query->word);
+            const bool reuse = !fileSearchWord_.empty() && !fileSearchCut_ && word.rfind(fileSearchWord_, 0) == 0 &&
+                               fileSearchFolder_ == folder;
+            if (!reuse)
+            {
+                fileSearchWord_ = word;
+                fileSearchFolder_ = folder;
+                fileSearchPaths_.clear();
+                fileSearchCut_ = false;
+                for (const CodeToolsVsix::ExplorerNode& node : CodeToolsVsix::buildFileSearch(folder, query->word, kMaxFileCandidates).children)
+                {
+                    if (node.kind == CodeToolsVsix::ExplorerNode::Kind::File)
+                    {
+                        fileSearchPaths_.push_back(node.path);
+                    }
+                    else if (node.kind == CodeToolsVsix::ExplorerNode::Kind::Note)
+                    {
+                        fileSearchCut_ = fileSearchPaths_.size() >= kMaxFileCandidates;
+                    }
+                }
+            }
+            for (const AtCompletion::FileItem& file : AtCompletion::files(folder, fileSearchPaths_, query->word, limit))
+            {
+                items.push_back("file    " + file.relative);
+                completions_.push_back({true, file.path, {}});
+            }
+        }
+        if (query->want != AtCompletion::Want::File && explorer_.index() != nullptr)
+        {
+            for (const cpptools::IndexedSymbol& symbol : explorer_.index()->findSymbols(query->word, limit))
+            {
+                items.push_back("symbol  " + symbol.qualifiedName + "  " + shownPath(std::filesystem::u8path(symbol.location.file)) +
+                                ":" + std::to_string(symbol.location.line));
+                completions_.push_back({false, {}, symbol.usr});
+            }
+        }
+        if (panel_)
+        {
+            panel_->showCompletions(items);
+        }
+    }
+
+    void ClaudeController::pickCompletion(std::size_t index)
+    {
+        if (index >= completions_.size() || !panel_)
+        {
+            return;
+        }
+        const Completion picked = completions_[index];
+        completions_.clear();
+        panel_->replaceInput(completionQuery_.start, completionQuery_.length, L"");
+        if (picked.file)
+        {
+            const std::filesystem::path file = std::filesystem::u8path(picked.path);
+            addChip("file", claudepanel::ContextChips::file(shownPath(file), sourceText(file)));
+            return;
+        }
+        if (explorer_.index() == nullptr)
+        {
+            return;
+        }
+        const std::vector<cpptools::IndexedSymbol> declarations = explorer_.index()->declarationsOf(picked.usr);
+        if (!declarations.empty())
+        {
+            if (std::optional<claudepanel::Chip> chip = symbolChip(declarations.front()))
+            {
+                addChip("symbol", std::move(*chip));
+            }
+        }
+    }
+
+    std::optional<claudepanel::Chip> ClaudeController::symbolChip(const cpptools::IndexedSymbol& symbol) const
+    {
+        if (explorer_.index() == nullptr)
+        {
+            return std::nullopt;
+        }
+        const std::vector<cpptools::IndexedSymbol> all = explorer_.index()->declarationsOf(symbol.usr);
+        const cpptools::IndexedSymbol* declared = nullptr;
+        const cpptools::IndexedSymbol* defined = nullptr;
+        for (const cpptools::IndexedSymbol& d : all)
+        {
+            if (d.isDefinition && defined == nullptr)
+            {
+                defined = &d;
+            }
+            if (!d.isDefinition && declared == nullptr)
+            {
+                declared = &d;
+            }
+        }
+        if (declared == nullptr)
+        {
+            declared = defined != nullptr ? defined : &symbol;
+        }
+        auto where = [this](const cpptools::IndexedSymbol* d) {
+            return d == nullptr ? std::string() : shownPath(std::filesystem::u8path(d->location.file)) + ":" + std::to_string(d->location.line);
+        };
+        // The declaration's lines, up to the one that ends it (a ';' or a '{'); only from the folder's files.
+        std::string text;
+        if (const std::optional<std::string> source = sourceText(std::filesystem::u8path(declared->location.file)))
+        {
+            std::size_t line = 1;
+            std::size_t at = 0;
+            while (line < declared->location.line && at != std::string::npos)
+            {
+                at = source->find('\n', at);
+                at = at == std::string::npos ? at : at + 1;
+                ++line;
+            }
+            for (std::size_t n = 0; n < kMaxDeclarationLines && at != std::string::npos && at < source->size(); ++n)
+            {
+                std::size_t end = source->find('\n', at);
+                std::string lineText = source->substr(at, end == std::string::npos ? std::string::npos : end - at);
+                if (!lineText.empty() && lineText.back() == '\r')
+                {
+                    lineText.pop_back();
+                }
+                text += lineText + "\n";
+                if (lineText.find_first_of(";{") != std::string::npos)
+                {
+                    break;
+                }
+                at = end == std::string::npos ? end : end + 1;
+            }
+        }
+        static constexpr const char* kKinds[] = {"namespace", "class", "struct", "union", "enum", "class template", "function",
+                                                 "method", "constructor", "destructor", "field", "variable", "typedef", ""};
+        const std::size_t kind = static_cast<std::size_t>(symbol.kind);
+        return claudepanel::ContextChips::symbol(symbol.qualifiedName, kind < std::size(kKinds) ? kKinds[kind] : "", text,
+                                                 where(declared), where(defined));
+    }
+
+    std::string ClaudeController::conventions(bool& cut) const
+    {
+        cut = false;
+        const std::string folder = explorer_.folder();
+        if (folder.empty())
+        {
+            return {};
+        }
+        const std::optional<std::string> text = sourceText(std::filesystem::u8path(folder) / "CLAUDE.md");
+        if (!text || text->empty())
+        {
+            return {};
+        }
+        if (text->size() > kMaxConventionsBytes)
+        {
+            cut = true;
+            return claudepanel::ContextChips::cutUtf8(*text, kMaxConventionsBytes);
+        }
+        return *text;
+    }
+
     void ClaudeController::stop()
     {
         denyWaiting("The user stopped the turn.");
@@ -450,11 +1001,414 @@ namespace codetools
         if (panel_)
         {
             panel_->setContinueOffer("");
+            panel_->setExpired("");
         }
-        if (host_->ready())
+        // Nothing is started until a prompt is sent: an empty conversation costs nothing and leaves no file.
+        claudepanel::StoredConversation fresh;
+        fresh.model = current_.model;   // the picked model carries over
+        current_ = std::move(fresh);
+        expired_ = false;
+        conversationStarted_ = false;
+        approvals_.newConversation();
+        showNextApproval();
+        usage_.openConversation({});
+        if (panel_)
         {
-            startConversation();
+            panel_->setConversationTitle("");
         }
+        fillModels();
+        showConversationUsage();
+        refreshUsage();
+    }
+
+    // ---- conversations (C-5) ----
+
+    namespace
+    {
+        claudepanel::UsageTracker::Tokens tokensOf(const claudepanel::ConversationUsage& u)
+        {
+            claudepanel::UsageTracker::Tokens t;
+            t.input = u.input;
+            t.output = u.output;
+            t.cacheRead = u.cacheRead;
+            t.cacheWrite = u.cacheCreation;
+            t.turns = u.turns;
+            t.costUsd = u.costUsd;
+            t.hasCost = u.turns > 0;
+            return t;
+        }
+
+        claudepanel::ConversationUsage usageOf(const claudepanel::UsageTracker::Tokens& t)
+        {
+            claudepanel::ConversationUsage u;
+            u.input = t.input;
+            u.output = t.output;
+            u.cacheRead = t.cacheRead;
+            u.cacheCreation = t.cacheWrite;
+            u.turns = t.turns;
+            u.costUsd = t.costUsd;
+            return u;
+        }
+
+        std::string menuText(std::string text)   // '&' would mark an access key
+        {
+            std::string out;
+            for (char c : text)
+            {
+                out += c;
+                if (c == '&')
+                {
+                    out += '&';
+                }
+            }
+            return out;
+        }
+
+        std::string trimmed(const std::string& text)
+        {
+            const std::size_t first = text.find_first_not_of(" \t\r\n");
+            if (first == std::string::npos)
+            {
+                return {};
+            }
+            return text.substr(first, text.find_last_not_of(" \t\r\n") - first + 1);
+        }
+    }
+
+    void ClaudeController::setConversationFolder(const std::filesystem::path& dir, const std::string& identity)
+    {
+        if (working_)
+        {
+            stop();
+            endTurn();   // its last events are not shown in the next folder's conversation
+        }
+        store_ = dir.empty() || identity.empty() ? claudepanel::ConversationStore() : claudepanel::ConversationStore(dir, identity);
+        std::vector<std::string> notes;
+        const std::vector<claudepanel::StoredConversation> all = store_.list(notes);
+        for (const std::string& note : notes)
+        {
+            say("Claude: conversations: " + note);
+        }
+        if (all.empty())
+        {
+            newConversation();
+            return;
+        }
+        showStored(all.front());
+    }
+
+    void ClaudeController::showStored(const claudepanel::StoredConversation& conversation)
+    {
+        if (working_)
+        {
+            sayRefusal(claudepanel::Refusal::TurnRunning);
+            return;
+        }
+        current_ = conversation;
+        expired_ = false;
+        conversationStarted_ = false;   // resumed with the next prompt, not before
+        approvals_.newConversation();   // "Allow for this conversation" is not restored
+        showNextApproval();
+        usage_.openConversation(tokensOf(current_.usage));
+        undoable_.clear();
+        showTurnChanges();
+        if (panel_)
+        {
+            panel_->setContinueOffer("");
+            panel_->setExpired("");
+            panel_->clearConversation();
+            if (!panel_->showConversationJson(current_.blocksJson))
+            {
+                panel_->appendNote("This conversation's blocks could not be shown.");
+            }
+            panel_->setConversationTitle(current_.title);
+        }
+        fillModels();
+        showConversationUsage();
+        refreshUsage();
+    }
+
+    void ClaudeController::saveConversation()
+    {
+        if (!store_.valid() || current_.id.empty() || !panel_)
+        {
+            return;
+        }
+        current_.updated = std::time(nullptr);
+        current_.usage = usageOf(usage_.conversation());
+        current_.blocksJson = panel_->conversationJson();
+        std::string error;
+        if (!store_.save(current_, error))
+        {
+            say("Claude: the conversation was not kept: " + error);
+        }
+    }
+
+    void ClaudeController::showConversationUsage()
+    {
+        if (panel_)
+        {
+            panel_->setConversationUsage(usageOf(usage_.conversation()).text());
+        }
+    }
+
+    void ClaudeController::fillModels()
+    {
+        models_ = {kDefaultModel};
+        const std::string setting = newui::wideToUtf8(CodeToolsVsix::Settings::instance().getString(CodeToolsVsix::Settings::kClaudeModels));
+        std::size_t from = 0;
+        while (from <= setting.size())
+        {
+            const std::size_t comma = std::min(setting.find(',', from), setting.size());
+            const std::string name = trimmed(setting.substr(from, comma - from));
+            if (!name.empty() && std::find(models_.begin(), models_.end(), name) == models_.end())
+            {
+                models_.push_back(name);
+            }
+            from = comma + 1;
+        }
+        if (!current_.model.empty() && std::find(models_.begin(), models_.end(), current_.model) == models_.end())
+        {
+            models_.push_back(current_.model);   // the conversation's own, even if the setting dropped it
+        }
+        const auto it = current_.model.empty() ? models_.begin() : std::find(models_.begin(), models_.end(), current_.model);
+        if (panel_)
+        {
+            panel_->setModels(models_, static_cast<std::size_t>(it - models_.begin()));
+        }
+    }
+
+    void ClaudeController::pickModel(std::size_t index)
+    {
+        if (index >= models_.size())
+        {
+            return;
+        }
+        const std::string model = index == 0 ? std::string() : models_[index];
+        if (model == current_.model)
+        {
+            return;
+        }
+        current_.model = model;
+        if (!current_.id.empty() && !expired_)
+        {
+            saveConversation();
+        }
+        if (conversationStarted_ && host_->running())
+        {
+            host_->send(claudepanel::Message("setModel").str("conversationId", conversationId_).str("model", model));
+        }
+        const std::string text = "Model: " + (model.empty() ? std::string("the engine's default") : model) + ", from the next turn.";
+        say("Claude: " + text);
+        if (panel_)
+        {
+            panel_->appendNote(text);
+        }
+    }
+
+    void ClaudeController::showConversationMenu()
+    {
+        if (!panel_ || context_ == nullptr)
+        {
+            return;
+        }
+        std::vector<std::string> notes;
+        const std::vector<claudepanel::StoredConversation> all = store_.list(notes);
+        newui::MenuItem menu;
+        auto add = [this, &menu](const std::string& label, bool enabled, bool checked, std::function<void()> command) {
+            newui::MenuItem* entry = menu.addChild(new newui::MenuItem(label));
+            entry->state().setEnabled(enabled);
+            entry->setChecked(checked);
+            entry->onClick.add([this, command](newui::MenuItem&) {
+                loop_->post(this, command);   // after the menu has closed
+                return newui::SyncReturn::Handled;
+            });
+        };
+        for (const claudepanel::StoredConversation& c : all)
+        {
+            const std::string id = c.id;
+            add(menuText(c.title.empty() ? std::string("(untitled)") : c.title), !working_, c.id == current_.id, [this, id]() {
+                std::string error;
+                if (id == current_.id)
+                {
+                    return;
+                }
+                if (const std::optional<claudepanel::StoredConversation> c = store_.load(id, error))
+                {
+                    showStored(*c);
+                }
+                else
+                {
+                    say("Claude: that conversation could not be opened: " + error);
+                }
+            });
+        }
+        if (all.empty())
+        {
+            add("No kept conversations", false, false, []() {});
+        }
+        menu.addChild(newui::MenuItem::Separator());
+        add("&New Conversation", !working_, false, [this]() { newConversation(); });
+        const bool kept = !current_.id.empty() && store_.valid();
+        add("&Rename This Conversation...", kept, false, [this]() { renameConversation(); });
+        const std::string id = current_.id;
+        add("&Delete This Conversation...", kept && !working_, false, [this, id]() { deleteConversation(id); });
+        newui::View* button = panel_->conversationsButton();
+        POINT at{};
+        if (button != nullptr)
+        {
+            const newui::Rect r = button->screenBounds();
+            at.x = static_cast<LONG>(r.left());
+            at.y = static_cast<LONG>(r.bottom());
+        }
+        else
+        {
+            ::GetCursorPos(&at);
+        }
+        newui::ContextMenu contextMenu;
+        contextMenu.show(context_->frame->frameHandle(), menu, at.x, at.y);
+    }
+
+    void ClaudeController::renameConversation()
+    {
+        if (current_.id.empty())
+        {
+            return;
+        }
+        std::wstring text = newui::utf8ToWide(current_.title);
+        if (!newui::TextInputDialog::ask(context_->frame, "Rename Conversation", "Title:", text))
+        {
+            return;
+        }
+        std::string title = trimmed(newui::wideToUtf8(text));
+        if (title.empty())
+        {
+            return;
+        }
+        if (title.size() > kMaxTitleChars)
+        {
+            title = claudepanel::ContextChips::cutUtf8(title, kMaxTitleChars);
+        }
+        current_.title = title;
+        if (!expired_)
+        {
+            saveConversation();
+        }
+        else
+        {
+            std::string error;
+            if (std::optional<claudepanel::StoredConversation> kept = store_.load(current_.id, error))
+            {
+                kept->title = title;   // only the title: its blocks stay as they were kept
+                store_.save(*kept, error);
+            }
+        }
+        if (panel_)
+        {
+            panel_->setConversationTitle(title);
+        }
+    }
+
+    void ClaudeController::deleteConversation(const std::string& id)
+    {
+        std::string error;
+        const std::optional<claudepanel::StoredConversation> c = store_.load(id, error);
+        if (!c)
+        {
+            say("Claude: that conversation could not be read: " + error);
+            return;
+        }
+        auto confirm = [this, c = *c](std::optional<bool> found, const std::string& path) {
+            std::string text = "Delete the conversation \"" + c.title + "\"?\n\nIt is removed from this folder's list";
+            if (c.sessionId.empty())
+            {
+                text += ". It never reached Claude, so there is no engine transcript of it.";
+            }
+            else if (!found)
+            {
+                text += ".\n\nThe engine's own transcript of it could not be looked up (Claude could not start), so it is left as it is.";
+            }
+            else if (*found)
+            {
+                text += ", and the engine's own transcript of it is deleted too:\n" + path;
+            }
+            else
+            {
+                text += ".\n\nThe engine's transcript of it could not be found for this engine version, so nothing else is deleted.";
+            }
+            const bool yes = newui::Dialog::showMessageBox(context_->frame->frameHandle(), text, "codetools", newui::MessageBoxButtons::YesNo,
+                                                           newui::MessageBoxIcon::Warning) == newui::DialogResult::Yes;
+            if (!yes)
+            {
+                return;
+            }
+            if (working_ && c.id == current_.id)
+            {
+                sayRefusal(claudepanel::Refusal::TurnRunning);
+                return;
+            }
+            if (!store_.remove(c.id))
+            {
+                say("Claude: the conversation's file could not be deleted.");
+                return;
+            }
+            if (found && *found && host_->running())
+            {
+                host_->send(claudepanel::Message("deleteSession").str("requestId", "delete").str("sessionId", c.sessionId).str("cwd", explorer_.folder()));
+            }
+            say("Claude: deleted the conversation \"" + c.title + "\"");
+            if (c.id == current_.id)
+            {
+                newConversation();
+            }
+        };
+        if (c->sessionId.empty())
+        {
+            confirm(false, std::string());
+            return;
+        }
+        findTranscript(c->sessionId, confirm);
+    }
+
+    void ClaudeController::findTranscript(const std::string& sessionId,
+                                          std::function<void(std::optional<bool> found, const std::string& path)> done)
+    {
+        if (!host_->running() && !ensureStarted())
+        {
+            done(std::nullopt, std::string());
+            return;
+        }
+        lookups_.push_back({"find-" + std::to_string(++nextRequest_), sessionId, std::move(done)});
+        sendLookups();
+    }
+
+    void ClaudeController::sendLookups()
+    {
+        if (!host_->ready())
+        {
+            return;   // on "ready"
+        }
+        for (Lookup& lookup : lookups_)
+        {
+            if (!lookup.sessionId.empty())
+            {
+                host_->send(claudepanel::Message("findSession").str("requestId", lookup.requestId).str("sessionId", lookup.sessionId).str("cwd", explorer_.folder()));
+                lookup.sessionId.clear();   // sent
+            }
+        }
+    }
+
+    void ClaudeController::continueInNew()
+    {
+        if (!panel_ || working_)
+        {
+            return;
+        }
+        const std::string title = current_.title;
+        const std::string summary = panel_->conversationTranscript(kSummaryBytes);
+        newConversation();
+        addChip("summary", claudepanel::ContextChips::summary(title, summary));
+        panel_->focusInput();
     }
 
     void ClaudeController::tryAgain()
@@ -516,6 +1470,11 @@ namespace codetools
             panel_->endReply();
             panel_->setBusy(false);
         }
+        if (!current_.id.empty() && !expired_)
+        {
+            saveConversation();
+        }
+        showConversationUsage();
         refreshStatus();
     }
 
@@ -1146,10 +2105,39 @@ namespace codetools
         }
         if (type == "ready")
         {
-            startConversation();
+            if (!pendingPrompt_.empty() && !startSent_)
+            {
+                startConversation();   // lazily: only a prompt starts a conversation
+            }
+            sendLookups();
+        }
+        else if (type == "sessionFound")
+        {
+            const std::string id = field(e, "requestId");
+            const auto it = std::find_if(lookups_.begin(), lookups_.end(), [&id](const Lookup& l) { return l.requestId == id; });
+            if (it != lookups_.end())
+            {
+                auto done = std::move(it->done);
+                lookups_.erase(it);
+                const json5::value found = value(e, "found");
+                done(found.is_boolean() && found.get_bool(), field(e, "path"));
+            }
+        }
+        else if (type == "sessionDeleted")
+        {
+            const json5::value deleted = value(e, "deleted");
+            if (!(deleted.is_boolean() && deleted.get_bool()))
+            {
+                say("Claude: the engine's transcript was not deleted: " + field(e, "text"));
+            }
+        }
+        else if (type == "modelSet")
+        {
+            say("Claude: model " + (field(e, "model").empty() ? std::string(kDefaultModel) : field(e, "model")));
         }
         else if (type == "started")
         {
+            startSent_ = false;
             conversationStarted_ = true;
             if (!pendingPrompt_.empty())
             {
@@ -1278,6 +2266,10 @@ namespace codetools
         {
             refreshAccount(false, kAccountAfterTurnSeconds);
             const json5::value usage = value(e, "usage");
+            if (!field(e, "sessionId").empty())
+            {
+                current_.sessionId = field(e, "sessionId");   // what the next start resumes
+            }
             say("Claude: turn done (input " + std::to_string(static_cast<long long>(mcp::jget(usage, "input_tokens").get<double>())) +
                 ", output " + std::to_string(static_cast<long long>(mcp::jget(usage, "output_tokens").get<double>())) + " tokens)");
         }
@@ -1298,6 +2290,27 @@ namespace codetools
                 panel_->setContinueOffer("Stopped at the step limit (" + std::to_string(maxTurns()) + ").");
             }
         }
+        else if (type == "error" && field(e, "kind") == "sessionNotFound")
+        {
+            // Resuming failed: nothing was sent. The conversation stays as it was kept, and readable.
+            startSent_ = false;
+            expired_ = true;
+            const std::string typed = lastTyped_;
+            endTurn();
+            std::string error;
+            if (const std::optional<claudepanel::StoredConversation> kept = store_.load(current_.id, error); kept && panel_)
+            {
+                panel_->showConversationJson(kept->blocksJson);
+            }
+            const std::string text = "Claude can't continue this conversation: the engine no longer has it. It stays readable here.";
+            say("Claude: " + text);
+            if (panel_)
+            {
+                panel_->appendNote(text + " Your prompt is back in the input box.");
+                panel_->setExpired("The engine no longer has this conversation.");
+                panel_->setInputText(typed);
+            }
+        }
         else if (type == "error" || type == "refused")
         {
             const std::string text = std::string(type == "error" ? "ERROR " : "refused ") + "(" + field(e, "kind") +
@@ -1316,6 +2329,13 @@ namespace codetools
         {
             const bool expected = e.message && mcp::jget(e.message->doc(), "expected").get_bool();
             conversationStarted_ = false;
+            startSent_ = false;
+            std::vector<Lookup> failed = std::move(lookups_);
+            lookups_.clear();
+            for (Lookup& lookup : failed)
+            {
+                lookup.done(std::nullopt, std::string());
+            }
             if (!expected)
             {
                 say("Claude stopped unexpectedly. " + e.line);

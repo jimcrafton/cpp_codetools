@@ -91,4 +91,9 @@ namespace codetools
         shutdown();
         newui::Controller::beforeDestruction();
     }
+
+    const cpptools::ProjectIndex* ExplorerController::index() const
+    {
+        return explorer_ ? &explorer_->index() : nullptr;
+    }
 }

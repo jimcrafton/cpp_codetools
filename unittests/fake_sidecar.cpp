@@ -30,6 +30,14 @@
 //   fixes           prompt -> if it names main.cpp:3, edit_document over the IDE's pipe on <cwd>\main.cpp
 //                   ("missing" -> "0"), with its tool event; then normal
 //   maxTurns        prompt -> a delta "maxTurns=<what start gave> ", then the end of the turn at the step limit
+//   echo            normal, but each prompt's reply first shows what was sent: "SENT" and the prompt's text in a code
+//                   block (a fence longer than any in it), then "conventions=<bytes of start's conventions>"
+//                   " resume=<start's resumeSessionId> model=<start's model, or setModel's>"; each turnEnd names the
+//                   session "sess-<n>", n counting the starts
+//   slowEcho        echo, but the turn waits for interrupt (a turn that keeps running)
+//   echoExpired     echo, but a start that resumes a session gets error sessionNotFound (the engine lost it)
+//   Every scenario: findSession -> sessionFound (found, path C:\fake\<id>.jsonl); deleteSession -> sessionDeleted;
+//   setModel -> modelSet
 //   readShare       prompt -> checkPath for a \\127.0.0.1 share file, <cwd>\inside.cpp and C:\Windows\win.ini (as Read
 //                   would); the host's pathCheck is echoed as {"type":"pathCheckSeen","answer":...}, then, as the real
 //                   sidecar does for a path that is not local, pathDenied and the end of the turn
@@ -87,8 +95,8 @@ void reportEnvironment() {
          "\",\"apiKey\":\"" + envValue("ANTHROPIC_API_KEY") + "\",\"pythonPath\":\"" + envValue("PYTHONPATH") + "\"}");
 }
 
-void turnEnd(const std::string& stopReason) {
-    send(R"({"type":"turnEnd","conversationId":"c1","sessionId":"s1","costUsdEstimate":0.0123,)"
+void turnEnd(const std::string& stopReason, const std::string& session = "s1") {
+    send(R"({"type":"turnEnd","conversationId":"c1","sessionId":")" + session + R"(","costUsdEstimate":0.0123,)"
          R"("usage":{"input_tokens":12,"output_tokens":5,"cache_read_input_tokens":3000,"cache_creation_input_tokens":400}})");
     send(R"({"type":"turnFinished","conversationId":"c1","stopReason":")" + stopReason + "\"}");
 }
@@ -215,6 +223,10 @@ int main(int argc, char** argv) {
     std::string cwd;   // JSON-escaped, from start
     std::string maxTurns;   // as start gave it
     std::string pipe;  // the IDE's MCP pipe, from start
+    std::size_t conventions = 0;   // bytes (escaped) of start's conventions
+    std::string resume;            // start's resumeSessionId
+    std::string model;             // start's model, then setModel's
+    int starts = 0;
     int approvalTurn = 0;
     int approvalStep = 0;
     while (std::getline(std::cin, line)) {
@@ -230,6 +242,15 @@ int main(int argc, char** argv) {
             const std::size_t limit = line.find("\"maxTurns\":");
             maxTurns = limit == std::string::npos ? "none" : line.substr(limit + 11, line.find_first_of(",}", limit) - limit - 11);
             pipe = unescaped(rawString(line, "pipe"));
+            conventions = unescaped(rawString(line, "conventions")).size();
+            resume = rawString(line, "resumeSessionId");
+            model = rawString(line, "model");
+            if (scenario == "echoExpired" && !resume.empty()) {
+                send(R"({"type":"error","conversationId":"c1","kind":"sessionNotFound","sessionId":")" + resume +
+                     R"(","text":"The engine no longer has this conversation, so it cannot continue."})");
+                continue;
+            }
+            ++starts;
             send(R"({"type":"started","conversationId":"c1"})");
         } else if (type == "pathCheck" && scenario == "readShare") {
             send("{\"type\":\"pathCheckSeen\",\"answer\":" + line + "}");
@@ -239,10 +260,18 @@ int main(int argc, char** argv) {
                      "Windows sign-in to that machine.\"}");
             }
             turnEnd("completed");
+        } else if (type == "findSession") {
+            send(R"({"type":"sessionFound","requestId":")" + rawString(line, "requestId") +
+                 R"(","found":true,"path":"C:\\fake\\)" + rawString(line, "sessionId") + R"(.jsonl"})");
+        } else if (type == "deleteSession") {
+            send(R"({"type":"sessionDeleted","requestId":")" + rawString(line, "requestId") + R"(","deleted":true})");
+        } else if (type == "setModel") {
+            model = rawString(line, "model");
+            send(R"({"type":"modelSet","conversationId":"c1","model":")" + model + "\"}");
         } else if (type == "contextRequest") {
             send(R"({"type":"context","conversationId":"c1","systemAppend":"Fake system text.",)"
                  R"("usage":{"totalTokens":1234,"maxTokens":200000}})");
-        } else if (type == "interrupt" && (scenario == "slowTurn" || scenario == "approvals")) {
+        } else if (type == "interrupt" && (scenario == "slowTurn" || scenario == "approvals" || scenario == "slowEcho")) {
             turnEnd("user");
         } else if (type == "approval" && scenario == "approvals") {
             const bool denied = rawString(line, "decision") == "deny";
@@ -292,6 +321,14 @@ int main(int argc, char** argv) {
             } else if (scenario == "maxTurns") {
                 send(R"({"type":"delta","conversationId":"c1","text":"maxTurns=)" + maxTurns + R"( "})");
                 turnEnd("maxTurns");
+            } else if (scenario == "echo" || scenario == "slowEcho" || scenario == "echoExpired") {
+                const std::string fence = "\\n````````````\\n";
+                send(R"({"type":"delta","conversationId":"c1","text":"SENT)" + fence + rawString(line, "text") + fence +
+                     "conventions=" + std::to_string(conventions) + " resume=" + resume + " model=" + model + "\"}");
+                if (scenario != "slowEcho") {
+                    send(R"({"type":"message","conversationId":"c1","content":[{"type":"text","text":"echoed"}]})");
+                    turnEnd("completed", "sess-" + std::to_string(starts));
+                }
             } else if (scenario == "slowTurn") {
                 send(R"({"type":"delta","conversationId":"c1","text":"thinking..."})");
             } else {

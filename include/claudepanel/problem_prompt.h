@@ -35,9 +35,10 @@ public:
     static std::string fixOne(const Item& item, const Source& source);
     // The errors among `items`, the first kMaxProblems of them; empty when there are none.
     static std::string fixErrors(const std::vector<Item>& items, const Source& source);
+    // One problem as the prompts write it: heading, location, notes, the lines around it.
+    static std::string describe(const Item& item, const Source& source, std::size_t context);
 
 private:
-    static std::string describe(const Item& item, const Source& source, std::size_t context);
     static std::string excerpt(const build::Diagnostic& problem, const Source& source, std::size_t context);
     static std::string heading(const build::Diagnostic& d);
     static std::string location(const build::Diagnostic& d);

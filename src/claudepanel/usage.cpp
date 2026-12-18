@@ -114,15 +114,9 @@ void UsageTracker::onEvent(const SidecarEvent& e, std::time_t now) {
     } else if (e.type == "account") {
         account_ = text(e, "auth") == "apiKey" ? "API key" : "subscription";
     } else if (e.type == "started") {
-        // A new conversation: what the last one used moves to the session's earlier total.
-        earlier_.input += conversation_.input;
-        earlier_.output += conversation_.output;
-        earlier_.cacheRead += conversation_.cacheRead;
-        earlier_.cacheWrite += conversation_.cacheWrite;
-        earlier_.turns += conversation_.turns;
-        earlier_.costUsd += conversation_.costUsd;
-        earlier_.hasCost = earlier_.hasCost || conversation_.hasCost;
-        conversation_ = Tokens();
+        // A new engine run (the engine's cost total starts again): what this session used so far moves to earlier_.
+        add(earlier_, minus(conversation_, base_));
+        base_ = conversation_;
     } else if (e.type == "turnEnd") {
         // usage is the turn's own; the cost is the engine's running total for the conversation.
         const json5::value usage = field(e, "usage");
@@ -133,21 +127,43 @@ void UsageTracker::onEvent(const SidecarEvent& e, std::time_t now) {
         conversation_.turns += 1;
         const json5::value cost = field(e, "costUsdEstimate");
         if (cost.is_number()) {
-            conversation_.costUsd = cost.get<double>();
+            conversation_.costUsd = base_.costUsd + cost.get<double>();
             conversation_.hasCost = true;
         }
     }
 }
 
+UsageTracker::Tokens UsageTracker::minus(const Tokens& a, const Tokens& b) {
+    Tokens d;
+    d.input = a.input - b.input;
+    d.output = a.output - b.output;
+    d.cacheRead = a.cacheRead - b.cacheRead;
+    d.cacheWrite = a.cacheWrite - b.cacheWrite;
+    d.turns = a.turns - b.turns;
+    d.costUsd = a.costUsd - b.costUsd;
+    d.hasCost = a.hasCost && d.turns > 0;
+    return d;
+}
+
+void UsageTracker::add(Tokens& to, const Tokens& more) {
+    to.input += more.input;
+    to.output += more.output;
+    to.cacheRead += more.cacheRead;
+    to.cacheWrite += more.cacheWrite;
+    to.turns += more.turns;
+    to.costUsd += more.costUsd;
+    to.hasCost = to.hasCost || more.hasCost;
+}
+
+void UsageTracker::openConversation(const Tokens& stored) {
+    add(earlier_, minus(conversation_, base_));
+    conversation_ = stored;
+    base_ = stored;
+}
+
 UsageTracker::Tokens UsageTracker::session() const {
     Tokens all = earlier_;
-    all.input += conversation_.input;
-    all.output += conversation_.output;
-    all.cacheRead += conversation_.cacheRead;
-    all.cacheWrite += conversation_.cacheWrite;
-    all.turns += conversation_.turns;
-    all.costUsd += conversation_.costUsd;
-    all.hasCost = all.hasCost || conversation_.hasCost;
+    add(all, minus(conversation_, base_));
     return all;
 }
 

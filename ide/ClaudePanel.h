@@ -6,12 +6,16 @@
 
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace newui
 {
     class Button;
     class Label;
+    class ListView;
     class Progress;
+    class DropDownList;
+    class View;
     class SubView;
     class TextControl;
 }
@@ -57,6 +61,22 @@ namespace codetools
         void setContinueOffer(const std::string& text);
         std::function<void()> onContinue;
 
+        // C-5 conversation bar: the list button shows the conversation's title; it opens the list (onShowConversations).
+        void setConversationTitle(const std::string& title);
+        std::function<void()> onShowConversations;
+        newui::View* conversationsButton() const;
+        // The picker's models (Default first); selected: an index into them.
+        void setModels(const std::vector<std::string>& models, std::size_t selected);
+        std::function<void(std::size_t index)> onModelPicked;
+        void setConversationUsage(const std::string& text);
+        // A reopened conversation the engine no longer has: why, with "Continue in a new conversation"; empty hides it.
+        void setExpired(const std::string& text);
+        std::function<void()> onContinueInNew;
+        // The conversation's blocks for keeping, and shown again from them (false: not such JSON, nothing changed).
+        std::string conversationJson() const { return model_.toJson(); }
+        bool showConversationJson(const std::string& json);
+        std::string conversationTranscript(std::size_t maxBytes) const { return model_.transcript(maxBytes); }
+
         // How full the context is (the engine's last report); max 0 hides the meter.
         void setContextUse(std::int64_t tokens, std::int64_t max);
         static std::string tokenText(std::int64_t tokens, std::int64_t max);   // "41k / 200k tokens (21%)"
@@ -95,8 +115,41 @@ namespace codetools
         void setOverage(const std::string& text);
 
         void focusInput();
+        // Puts text in the input (replacing what is there) with the caret at its end, and focuses it.
+        void setInputText(const std::string& text);
+        // A line under the chips ("A turn is running: ..."); empty hides it.
+        void setInputNote(const std::string& text);
+
+        // The chips above the input (§6): key, label; removing one calls onRemoveChip with its key.
+        struct ChipRow
+        {
+            std::string key;
+            std::string label;
+        };
+        void setChips(const std::vector<ChipRow>& chips);
+        std::function<void(const std::string& key)> onRemoveChip;
+        // What was attached to the prompt just sent: a collapsed "Context" row under it.
+        void appendContext(const std::string& summary, const std::string& text);
+
+        // @-completion: the input changed (its text and caret); the controller answers with showCompletions().
+        std::function<void(const std::wstring& text, std::size_t caret)> onInputChanged;
+        // items empty hides the list. Picking one calls onCompletionPicked with its index.
+        void showCompletions(const std::vector<std::string>& items);
+        bool completionsShown() const { return completionCount_ > 0; }
+        std::function<void(std::size_t index)> onCompletionPicked;
+        // Replaces [start, start + length) of the input (an "@word" taken by a chip).
+        void replaceInput(std::size_t start, std::size_t length, const std::wstring& with);
+        static constexpr float kInputAreaHeight = 150.0f;
+        static constexpr float kChipHeight = 24.0f;
+        static constexpr float kChipSpacing = 2.0f;
+        static constexpr float kCompletionRowHeight = 20.0f;
+        static constexpr std::size_t kCompletionRowsShown = 8;
+        static constexpr float kInputNoteHeight = 24.0f;
 
     private:
+        void fitInputArea();
+        void moveCompletion(int by);
+        void pickCompletion();
         void send();
         // Shows the model's text from `from` on, and its ranges. follow: keep the end in view.
         void sync(std::size_t from, bool follow);
@@ -104,6 +157,12 @@ namespace codetools
         void updateInput();
 
         newui::Label* account_ = nullptr;
+        newui::Button* conversations_ = nullptr;
+        newui::DropDownList* modelPicker_ = nullptr;
+        newui::Label* conversationUsage_ = nullptr;
+        newui::SubView* expiredRow_ = nullptr;
+        newui::Label* expiredText_ = nullptr;
+        bool fillingModels_ = false;
         newui::SubView* header_ = nullptr;
         newui::SubView* banner_ = nullptr;
         newui::Label* bannerTitle_ = nullptr;
@@ -134,6 +193,13 @@ namespace codetools
         newui::Label* continueText_ = nullptr;
         newui::Progress* tokenMeter_ = nullptr;
         newui::Label* tokenText_ = nullptr;
+        newui::SubView* chips_ = nullptr;
+        newui::ListView* atList_ = nullptr;
+        newui::Label* inputNote_ = nullptr;
+        std::size_t chipCount_ = 0;
+        std::size_t completionCount_ = 0;
+        bool movingCompletion_ = false;   // the list's selection is being set, not clicked
+        bool inputChangePosted_ = false;
         std::string approvalId_;   // the card's request
         bool busy_ = false;
         claudepanel::Conversation model_;

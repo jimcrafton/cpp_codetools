@@ -43,6 +43,7 @@ namespace codetools
         static constexpr float kRowHeight = 72.0f;
         static constexpr float kHeadingHeight = 26.0f;
         static constexpr float kBarWidth = 16.0f;
+        static constexpr float kTextFieldWidth = 320.0f;   // a Text option's field
 
         void fillTree();
         void showGroup(const std::string& path);

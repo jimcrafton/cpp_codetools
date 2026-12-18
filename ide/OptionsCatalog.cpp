@@ -49,6 +49,13 @@ namespace codetools
             return option;
         }
 
+        OptionDef textOption(const S::Def& setting, const char* group, const char* title, const char* description)
+        {
+            OptionDef option = boolOption(setting, group, title, description);
+            option.kind = Kind::Text;
+            return option;
+        }
+
         OptionDef noteOption(const char* group, const char* title, const char* description, const char* note)
         {
             OptionDef option = boolOption(kNoKey, group, title, description);
@@ -118,6 +125,8 @@ namespace codetools
                          { "Files", "Symbols", "Products", "Analysis" }),
             intOption(S::kClaudeMaxTurns, "Claude/Panel", "Steps per prompt",
                       "Model calls per prompt before the panel stops and offers Continue.", 1, 500, "steps"),
+            textOption(S::kClaudeModels, "Claude/Panel", "Models",
+                       "The panel's model picker, comma-separated (names or aliases such as opus). Default is always offered."),
             noteOption("Claude/Panel", "Always allow", "Kept per folder in your profile, never in this file or in a folder's .codetools.",
                        "Set from the panel's cards"),
             choiceOption(S::kMcpPolicy, "Claude/MCP Server", "Policy",
@@ -237,6 +246,12 @@ namespace codetools
             const std::string text = newui::wideToUtf8(value);
             return std::find(option.choices.begin(), option.choices.end(), text) != option.choices.end() ? std::string() : "is not one of the choices";
         }
+        case Kind::Text:
+            if (value.size() > kMaxTextChars)
+            {
+                return "must be at most " + std::to_string(kMaxTextChars) + " characters";
+            }
+            return value.find_first_of(L"\r\n") != std::wstring::npos ? "must be one line" : std::string();
         default:
             return "cannot be changed here";
         }
