@@ -1,0 +1,27 @@
+// The Debug panel's body: a bar with Ask Claude why (docs/ide-claude-panel-plan.md §3), on while the program is
+// stopped, above the debugger's own tabs, which DebuggerController adds after it.
+{
+  type: "SubView",
+  visible: true,
+  name: "debugColumn",
+  layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
+  childViews: [
+    {
+      type: "SubView",
+      visible: true,
+      name: "debugClaudeBar",
+      layout: { type: "FlexLayout", orientation: "Horizontal", mainAxisAlignment: "End", crossAxisAlignment: "Center", spacing: 6, padding: 2 },
+      desiredSize: { type: "Size", width: 0, height: 28 },
+      desiredSizeOverride: true,
+      childViews: [
+        {
+          type: "Button",
+          name: "debugAskClaude",
+          text: "Ask Claude why",
+          desiredSize: { type: "Size", width: 110, height: 24 },
+          desiredSizeOverride: true
+        }
+      ]
+    }
+  ]
+}

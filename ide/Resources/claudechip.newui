@@ -1,0 +1,29 @@
+// One context chip above the Claude panel's input (docs/ide-claude-panel-plan.md §6). ClaudePanel renames the views
+// to claudeChip.<key> and claudeChipRemove.<key>.
+{
+  type: "SubView",
+  visible: true,
+  name: "claudeChipRow",
+  layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 4, padding: 1 },
+  style: { type: "ViewStyle", backgroundRole: "ControlBackground", borderRole: "ControlBorder", borderWidth: 1 },
+  desiredSize: { type: "Size", width: 0, height: 24 },
+  desiredSizeOverride: true,
+  childViews: [
+    {
+      type: "Label",
+      name: "claudeChip",
+      text: "",
+      style: { type: "LabelStyle", text: "", textAlignment: "Left" },
+      layoutParams: { type: "FlexLayoutParams", weight: 1 },
+      desiredSize: { type: "Size", width: 0, height: 20 },
+      desiredSizeOverride: true
+    },
+    {
+      type: "Button",
+      name: "claudeChipRemove",
+      text: "x",
+      desiredSize: { type: "Size", width: 22, height: 20 },
+      desiredSizeOverride: true
+    }
+  ]
+}
