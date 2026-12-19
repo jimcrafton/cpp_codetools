@@ -43,6 +43,18 @@ TEST(McpPolicy, ReadOnlyOnlyReads) {
     }
 }
 
+// C-6: reading the design needs no more than reading; changing it is a standard edit, asked about like edit_document.
+TEST(McpPolicy, DesignerToolsReadOrEditLikeDocuments) {
+    for (const char* tool : {"designer_state", "designer_classes"}) {
+        EXPECT_EQ(McpPolicy::levelOf(tool), PolicyLevel::ReadOnly) << tool;
+        EXPECT_FALSE(McpPolicy::asksFirst(tool)) << tool;
+    }
+    for (const char* tool : {"designer_edit", "designer_wire", "designer_create_controller"}) {
+        EXPECT_EQ(McpPolicy::levelOf(tool), PolicyLevel::Standard) << tool;
+        EXPECT_TRUE(McpPolicy::asksFirst(tool)) << "the file-change rules apply: " << tool;
+    }
+}
+
 // cppdebug calls launching and stepping read-only (no memory writes); in the IDE they need standard.
 TEST(McpPolicy, DebuggerRunControlNeedsStandard) {
     for (const char* tool : {"debug_launch", "debug_attach", "debug_open_dump", "debug_continue", "debug_step_over", "debug_step_into",

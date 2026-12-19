@@ -1536,7 +1536,7 @@ TEST(CodetoolsClaudeGui, TheListIsNewestFirstOpensAConversationAndDeleteRemovesI
 
     // Delete asks first, naming the engine's transcript it found.
     app.openPopupBy("claudeConversationsButton");
-    app.choosePopupItem("Delete This Conversation...");
+    app.choosePopupItem("Delete This Conversation...", false);   // the question comes up once the transcript is looked up
     ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.messageBoxText().find("alpha") != std::string::npos; }))
         << app.messageBoxText();
     EXPECT_NE(app.messageBoxText().find("C:\\fake\\sess-1.jsonl"), std::string::npos) << app.messageBoxText();
@@ -1575,4 +1575,161 @@ TEST(CodetoolsClaudeGui, APickedModelAppliesFromTheNextTurnAndIsKeptWithTheConve
     ASSERT_FALSE(HasFatalFailure());
     send(app, L"three");
     ASSERT_TRUE(sentShows(app, "resume=sess-1 model=sonnet", 3)) << "the reopened conversation starts with its model:\n" << conversation(app);
+}
+
+// ---- C-6: Claude in the Designer (docs/ide-claude-panel-plan.md, C-6) ----
+
+namespace {
+
+// Large enough that the Designer's canvas shows the form beside the explorer and the Claude panel.
+struct DesignWindow {
+    static constexpr int kWidth = 1800;
+    static constexpr int kHeight = 1100;
+};
+
+// form.newui (a Frame with a controller and a label) and its controller's header.
+void writeDesignProject(const ClaudeFolder& folder) {
+    std::ofstream(folder.project() / "form.newui", std::ios::binary)
+        << "{\n  title: \"Form\",\n  controller: { class: \"FormController\", header: \"FormController.h\" },\n"
+           "  rootView: { type: \"RootView\", childViews: [ { type: \"Label\", name: \"designCaption\", text: \"Hello\",\n"
+           "    layoutParams: { type: \"AnchorLayoutParams\", anchors: [\"Left\", \"Top\"], leftMargin: 20, topMargin: 20,\n"
+           "                    width: 120, height: 24 } } ] }\n}\n";
+    std::ofstream(folder.project() / "FormController.h", std::ios::binary)
+        << "#pragma once\n#include <newui/rootcontroller.h>\n\nclass FormController : public newui::RootController\n{\n"
+           "public:\n    using RootController::RootController;\n};\n";
+}
+
+std::string jsonPath(const fs::path& file) {
+    std::string path = "\"";
+    for (char c : file.string()) {
+        path += c == '\\' ? std::string("\\\\") : std::string(1, c);
+    }
+    return path + "\"";
+}
+
+// designer_state of form.newui as compact JSON, through another MCP client.
+std::string designState(guitest::McpClient& client, const fs::path& form) {
+    mcp::JsonReply reply = client.call("designer_state", R"({"path":)" + jsonPath(form) + "}");
+    return mcp::toJsonText(reply);
+}
+
+// Opens form.newui in a Designer tab, as Claude's open_document would.
+void openDesign(guitest::McpClient& client, const fs::path& form) {
+    mcp::JsonReply opened = client.call("open_document", R"({"path":)" + jsonPath(form) + "}");
+    ASSERT_TRUE(opened["ok"].get_bool(false)) << mcp::toJsonText(opened);
+}
+
+} // namespace
+
+// The exit test: "Add an OK and Cancel button bottom right" lands as one undo step in the open Designer; edit_document
+// is refused on a .newui the Designer has open.
+TEST(CodetoolsClaudeGui, ADesignerEditAddsOkAndCancelAsOneUndoStep) {
+    ClaudeFolder folder;
+    writeDesignProject(folder);
+    const fs::path form = folder.project() / "form.newui";
+    const std::string pipe = uniquePipe("design");
+    guitest::App app = launchWithFake(folder, "designs", {}, pipe);
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    app.resizeWindow(DesignWindow::kWidth, DesignWindow::kHeight);   // the canvas beside the explorer and the panel
+    guitest::McpClient client(pipe);
+    openDesign(client, form);
+    ASSERT_FALSE(HasFatalFailure());
+
+    send(app, L"Add an OK and Cancel button bottom right");
+    ASSERT_TRUE(conversationShows(app, "Added Button okButton to root; Added Button cancelButton to root")) << conversation(app);
+    ASSERT_TRUE(turnDone(app));
+    std::string state = designState(client, form);
+    EXPECT_NE(state.find(R"({"name":"okButton","class":"Button","parent":"root")"), std::string::npos) << state;
+    EXPECT_NE(state.find(R"({"name":"cancelButton","class":"Button","parent":"root")"), std::string::npos) << state;
+    EXPECT_NE(state.find(R"("anchors":["Right","Bottom"])"), std::string::npos) << state;
+    EXPECT_NE(state.find(R"("rightMargin":96)"), std::string::npos) << state;
+
+    // edit_document would change the text under the Designer: refused.
+    mcp::JsonReply refused = client.call("edit_document", R"({"path":)" + jsonPath(form) + R"(,"oldText":"Hello","newText":"Bye"})");
+    EXPECT_FALSE(refused["ok"].get_bool(true));
+    EXPECT_NE(std::string(refused["error"].get_c_str("")).find("open in the Designer: use the designer_* tools"), std::string::npos)
+        << mcp::toJsonText(refused);
+
+    // One Ctrl+Z takes both away; Ctrl+Y puts both back.
+    app.click("workspaceCanvasWell");
+    app.key('Z', true);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return designState(client, form).find(R"("name":"okButton")") == std::string::npos; }))
+        << designState(client, form);
+    EXPECT_EQ(designState(client, form).find(R"("name":"cancelButton")"), std::string::npos);
+    EXPECT_NE(designState(client, form).find("designCaption"), std::string::npos) << "only Claude's step was undone";
+    app.key('Y', true);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() {
+        const std::string now = designState(client, form);
+        return now.find(R"("name":"okButton")") != std::string::npos && now.find(R"("name":"cancelButton")") != std::string::npos;
+    })) << designState(client, form);
+}
+
+// "Undo this turn" after a designer_edit and a designer_wire puts back the .newui and the controller's header.
+TEST(CodetoolsClaudeGui, UndoThisTurnRestoresTheDesignAndTheControllerSource) {
+    ClaudeFolder folder;
+    writeDesignProject(folder);
+    const fs::path form = folder.project() / "form.newui";
+    const fs::path header = folder.project() / "FormController.h";
+    const std::string headerBefore = textOfFile(header);
+    const std::string pipe = uniquePipe("designwire");
+    guitest::App app = launchWithFake(folder, "designs", {}, pipe);
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    app.resizeWindow(DesignWindow::kWidth, DesignWindow::kHeight);   // the canvas beside the explorer and the panel
+    guitest::McpClient client(pipe);
+    openDesign(client, form);
+    ASSERT_FALSE(HasFatalFailure());
+    const auto headerText = [&]() {
+        mcp::JsonReply reply = client.call("read_document", R"({"path":)" + jsonPath(header) + "}");
+        return std::string(reply["text"].get_c_str("<no text>"));
+    };
+
+    send(app, L"add them and wire OK to close the dialog");
+    ASSERT_TRUE(conversationShows(app, "Wired okButton.onClick to onOkClick")) << conversation(app);
+    ASSERT_TRUE(turnDone(app));
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return shown(app, "claudeTurnRow"); })) << conversation(app);
+    EXPECT_EQ(labelText(app, "claudeTurnText"), "Changed 2 files") << conversation(app);
+    EXPECT_NE(headerText().find("onOkClick"), std::string::npos) << headerText();
+    EXPECT_NE(designState(client, form).find("this@FormController.onOkClick"), std::string::npos) << designState(client, form);
+
+    app.click("claudeUndoTurnButton");
+    ASSERT_TRUE(conversationShows(app, "[Undid the last turn: restored ")) << conversation(app);
+    const std::string said = conversation(app);
+    EXPECT_NE(said.find("form.newui", said.rfind("[Undid the last turn")), std::string::npos) << said;
+    EXPECT_NE(said.find("FormController.h", said.rfind("[Undid the last turn")), std::string::npos) << said;
+    EXPECT_EQ(said.find("changed since", said.rfind("[Undid the last turn")), std::string::npos) << said;
+    const std::string state = designState(client, form);
+    EXPECT_EQ(state.find(R"("name":"okButton")"), std::string::npos) << state;
+    EXPECT_NE(state.find("designCaption"), std::string::npos) << state;
+    EXPECT_EQ(headerText(), headerBefore);
+}
+
+// The Designer's Ask Claude: a chip with the selected control as .newui text.
+TEST(CodetoolsClaudeGui, TheDesignersAskClaudeChipHoldsTheSelection) {
+    ClaudeFolder folder;
+    writeDesignProject(folder);
+    const fs::path form = folder.project() / "form.newui";
+    const std::string pipe = uniquePipe("designask");
+    guitest::App app = launchWithFake(folder, "echo", {}, pipe);
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    app.resizeWindow(DesignWindow::kWidth, DesignWindow::kHeight);
+    guitest::McpClient client(pipe);
+    openDesign(client, form);
+    ASSERT_FALSE(HasFatalFailure());
+
+    // The first click into the Designer's window activates it; a right-click then selects the control under it and
+    // opens its menu.
+    app.click("workspaceCanvasWell");
+    app.chooseContextMenuItem(app.find("designCaption").center(), "Ask Claude");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return labelText(app, "claudeChip.designer.1") == "form.newui selection"; }))
+        << labelText(app, "claudeChip.designer.1");
+    app.click("claudeInput");   // the first click after the menu: it once went to the Designer, which kept capture
+    app.type(L"what is this?");
+    app.key(VK_RETURN);
+    ASSERT_TRUE(sentShows(app, "## Designer selection: form.newui")) << conversation(app);
+    const std::string sent = lastSent(app);
+    EXPECT_NE(sent.find("designCaption"), std::string::npos) << sent;
+    EXPECT_NE(sent.find("Hello"), std::string::npos) << sent;
 }

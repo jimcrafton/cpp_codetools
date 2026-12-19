@@ -13,7 +13,7 @@ namespace mcp {
 
 struct ParamInfo {
     std::string name;
-    std::string type; // string | integer | boolean | number
+    std::string type; // string | integer | boolean | number | array (of objects)
     std::string description;
 };
 

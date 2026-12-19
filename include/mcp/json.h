@@ -53,6 +53,8 @@ public:
     ResultBuilder& str(std::string_view key, std::string_view value);
     ResultBuilder& num(std::string_view key, double value);
     ResultBuilder& boolean(std::string_view key, bool value);
+    // A copy of `value`, whatever JSON it is (an object or array is copied whole).
+    ResultBuilder& value(std::string_view key, const json5::value& value);
     // Inside an array: the next element. Keys are ignored there.
     ResultBuilder& beginArray(std::string_view key);
     ResultBuilder& beginObject(std::string_view key = {});

@@ -1,5 +1,6 @@
 #include "DesignerEditor.h"
 #include "Logging.h"
+#include <newui/utils.h>
 
 namespace CodeToolsVsix
 {
@@ -69,6 +70,25 @@ namespace CodeToolsVsix
     bool DesignerEditor::isDirty() const
     {
         return designer_ != nullptr && designer_->isDirty();
+    }
+
+    bool DesignerEditor::documentText(std::wstring& out) const
+    {
+        if (designer_ == nullptr) {
+            return false;
+        }
+        out = newui::utf8ToWide(designer_->documentText());
+        return true;
+    }
+
+    bool DesignerEditor::replaceDocumentText(std::size_t offset, std::size_t length, const std::wstring& text)
+    {
+        std::wstring now;
+        if (!documentText(now) || offset > now.size() || length > now.size() - offset) {
+            return false;
+        }
+        now.replace(offset, length, text);
+        return designer_->applyDocumentText(newui::wideToUtf8(now), nullptr);
     }
 
     bool DesignerEditor::execCommand(EditorCommand command, std::uint32_t flags, const EditorCommandArgs* args)

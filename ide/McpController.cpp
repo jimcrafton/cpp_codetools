@@ -10,6 +10,7 @@
 #include "McpTools.h"
 #include "OutputController.h"
 
+#include <DesignerEditor.h>
 #include <DocumentTabs.h>
 #include <NativeEditor.h>
 #include <Settings.h>
@@ -319,6 +320,10 @@ namespace codetools
         else if (name.rfind("cmake_", 0) == 0 && !argBool(args, "dryRun", false))
         {
             path = cmakeEditFile(name, args);
+        }
+        else if (name == "designer_edit" || name == "designer_wire" || name == "designer_create_controller")
+        {
+            path = designerFileToChange(name, args);
         }
         return !path.empty() && std::filesystem::path(newui::utf8ToWide(path)).is_absolute() ? path : std::string();
     }
@@ -945,6 +950,26 @@ namespace codetools
             {
                 return cmakeTarget(args);
             }
+            if (name == "designer_state")
+            {
+                return designerState(args);
+            }
+            if (name == "designer_classes")
+            {
+                return designerClasses(args);
+            }
+            if (name == "designer_edit")
+            {
+                return designerEdit(args);
+            }
+            if (name == "designer_wire")
+            {
+                return designerWire(args);
+            }
+            if (name == "designer_create_controller")
+            {
+                return designerCreateController(args);
+            }
             if (name == "cmake_add_source" || name == "cmake_remove_source" || name == "cmake_add_link" || name == "cmake_remove_link")
             {
                 return cmakeEdit(name, args);
@@ -1145,6 +1170,10 @@ namespace codetools
         {
             return mcp::errorResult(error);
         }
+        if (dynamic_cast<DesignerEditor*>(editor) != nullptr)
+        {
+            return mcp::errorResult(path + " is open in the Designer: use the designer_* tools");
+        }
         std::wstring text;
         if (!editor->documentText(text))
         {
@@ -1220,6 +1249,15 @@ namespace codetools
         b.num("startLine", static_cast<double>(firstLine)).num("endLine", static_cast<double>(lastLine));
         b.num("lineCount", static_cast<double>(starts.size()));
         return b.finish();
+    }
+
+    void McpController::noteMcpEdit(const std::string& path, const std::wstring& before, const std::wstring& after, bool onlyMcpBefore)
+    {
+        mcpEdits_[pathKey(newui::utf8ToWide(path))] = McpEdit{std::hash<std::wstring>()(after), onlyMcpBefore};
+        if (editObserver_)
+        {
+            editObserver_(currentPid_, newui::utf8ToWide(path), before, after);
+        }
     }
 
     mcp::JsonReply McpController::saveDocument(const json5::value& args)

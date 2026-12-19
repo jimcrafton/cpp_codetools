@@ -69,7 +69,8 @@ through your existing interop path.
 1. Maintain an asyncio event loop.
 2. Listen on the IPC channel for requests from the .NET layer (prompt +
    current canvas selection/context).
-3. Define custom tools via `@tool` / `create_sdk_mcp_server`, e.g.:
+3. (Superseded: the Designer's tools are the IDE MCP server's `designer_*` tools, C-6 of
+   `ide-claude-panel-plan.md`.) Define custom tools via `@tool` / `create_sdk_mcp_server`, e.g.:
    - `get_canvas_state`
    - `add_node(s)`
    - `connect_nodes` / `connect_many`

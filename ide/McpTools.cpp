@@ -44,6 +44,57 @@ namespace codetools
         }
     }
 
+    namespace
+    {
+        // C-6: the .newui open in a Designer tab (open_document opens one).
+        std::vector<mcp::ToolInfo> designerTools()
+        {
+            const mcp::ParamInfo path{"path", "string", "The .newui open in a Designer tab (default: the active tab, else the only open Designer tab)."};
+            const mcp::ParamInfo component{"component", "string",
+                                           "A component's name, or a path of names from the top (\"panel/saveButton\") when the name "
+                                           "is used twice; \"root\" is the design root."};
+            return {
+                {"designer_state",
+                 "The design in a Designer tab: each component's name, class, parent, bounds and the properties that differ from "
+                 "its class's defaults (as .newui JSON5 values), the tray's controllers/models, the selection and the document's "
+                 "controller. Wired delegates are in each component's \"delegates\". Capped; a cut is marked.",
+                 {path, component, {"properties", "string", "\"all\": every property, defaults too (default: only changed ones)."},
+                  {"maxChars", "integer", "Size cap (default 60000)."}}},
+                {"designer_classes",
+                 "Without class: the Toolbox (what designer_edit can add, by entry or class name) and the layout classes. With "
+                 "class: its properties (name, type, enum values, default) and delegates. Layout: a container's \"layout\" "
+                 "(AnchorLayout, FlexLayout, GridLayout) places its children; each child's \"layoutParams\" says how (an "
+                 "AnchorLayout child: anchors [\"Right\",\"Bottom\"] with rightMargin/bottomMargin/width/height).",
+                 {path, {"class", "string", "A class or Toolbox entry name."}}},
+                {"designer_edit",
+                 "Changes the design in its Designer tab as ONE undo step \"Claude: <description>\", applied live (not saved). "
+                 "operations, in order; if one fails none is applied and the error says which and why. Each is an object with "
+                 "\"op\": add {class, parent?, name?, properties?}; set {component, properties}; delete {components}; move "
+                 "{component, parent?, index?}; bounds {component, x?, y?, width?, height?}; arrange {components, kind: align "
+                 "(option left/center/right/top/middle/bottom), distribute (horizontal/vertical), matchSize (width/height/both), "
+                 "zOrder (front/back/forward/backward)}; select {components}. Property values are written as in a .newui file "
+                 "(enums by name, flags as a list, a component as \"@name\"); \"name\" renames. A view holds children once it "
+                 "has a layout. Answers the names of what was added and the changed lines of the .newui text.",
+                 {path, {"operations", "array", "The operations (see above)."},
+                  {"description", "string", "What the edit does, for the undo step (\"add OK and Cancel\")."}},
+                 {"operations", "description"}},
+                {"designer_wire",
+                 "Wires a component's delegate (event) to a handler on the document's controller: adds the handler and the "
+                 "connection to the controller's header, and records it in the .newui.",
+                 {path, component, {"delegate", "string", "The delegate, e.g. onClick (designer_classes lists them)."},
+                  {"handler", "string", "The handler's name (default on<Component><Event>)."},
+                  {"reuse", "boolean", "Connect to an existing handler of that name instead of adding one."}},
+                 {"component", "delegate"}},
+                {"designer_create_controller",
+                 "Gives the document a controller class: creates its header next to the .newui (or adopts one that already "
+                 "defines the class) and records it in the document.",
+                 {path, {"className", "string", "The controller class's name."},
+                  {"header", "string", "The header file, relative to the .newui's folder (default <className>.h)."}},
+                 {"className"}},
+            };
+        }
+    }
+
     std::vector<mcp::ToolInfo> ideTools()
     {
         const mcp::ParamInfo path{"path", "string", "Absolute file path."};
@@ -95,6 +146,10 @@ namespace codetools
                  {{"maxResults", "integer", "At most this many (default 200)."}, {"includeNotes", "boolean", "Also the compiler's notes."}}),
         };
         for (mcp::ToolInfo& t : cmakeTools())
+        {
+            result.push_back(std::move(t));
+        }
+        for (mcp::ToolInfo& t : designerTools())
         {
             result.push_back(std::move(t));
         }

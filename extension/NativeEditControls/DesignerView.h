@@ -28,6 +28,11 @@
 #include <newui/models.h>
 #include <newui/undostack.h>
 
+namespace json5
+{
+    class value;
+}
+
 namespace CodeToolsVsix
 {
     // What NativeEditManager::createEditor constructs for DocumentType::Designer (see
@@ -264,6 +269,39 @@ namespace CodeToolsVsix
         // none set, openIssue() just reports where the problem is in the status bar.
         // Query delegate: (path, line, column, opened) - set opened when the location was shown.
         newui::Delegate<DesignerView, const std::wstring&, std::size_t, std::size_t, bool&> onOpenLocation;
+
+        // "Ask Claude" on the canvas's context menu (shown only while something listens): the selected controls as
+        // .newui text (a JSON5 array when there are several).
+        newui::Delegate<DesignerView, const std::string&> onAskClaude;
+        // What onAskClaude carries for the selection now; empty when nothing is selected.
+        std::string selectionText();
+
+        // --- Claude's tools (docs/ide-claude-panel-plan.md, C-6; DesignerScript.cpp): the design as plain data,
+        // changed through the user's own code paths. A component is named by its .newui name, or, when that name is
+        // used more than once, by the path of names from the top ("panel/okButton"); "root" is the design root.
+        struct ScriptOptions
+        {
+            std::string component;        // only this subtree (empty: the whole design)
+            bool allProperties = false;   // every property, not only those that differ from the class's defaults
+            std::size_t maxChars = 60000; // children past this are left out, and counted
+        };
+        // designer_state: the tree, the tray, the selection and the controller, as JSON text.
+        bool scriptState(const ScriptOptions& options, std::string& json, std::string& error);
+        // designer_classes: the Toolbox and the layouts (className empty), or one class's properties and delegates.
+        bool scriptClasses(const std::string& className, std::string& json, std::string& error);
+        struct ScriptEditResult
+        {
+            bool ok = false;
+            std::string error;                // which operation failed and why
+            std::vector<std::string> added;   // the addresses of what add operations made
+            std::string before;               // documentText() before and after
+            std::string after;
+        };
+        // designer_edit: the operations, in order, as one undo step "Claude: <description>"; none is kept if one fails.
+        ScriptEditResult scriptEdit(const json5::value& operations, const std::string& description);
+        // The component an address names; null, with why in error, when none does or it is ambiguous.
+        newui::Component* scriptComponent(const std::string& address, std::string& error) const;
+        std::string scriptAddress(const newui::Component& component) const;
 
         // Opens the Nth of controllerIssues() through that handler - what the problems popup's Open in
         // editor button does.
@@ -652,6 +690,20 @@ namespace CodeToolsVsix
                           const std::vector<newui::Component*>& addedComponents = {});
         // The document's tray controllers/models.
         std::vector<newui::Component*> trayComponents() const;
+        // DesignerScript.cpp: one operation of scriptEdit, and setting one property from its .newui value.
+        bool scriptOperation(const json5::value& operation, std::vector<newui::Component*>& added, std::string& error);
+        bool scriptAdd(const json5::value& operation, std::vector<newui::Component*>& added, std::string& error);
+        bool scriptMove(const json5::value& operation, std::string& error);
+        bool scriptArrange(const json5::value& operation, std::string& error);
+        bool scriptSetProperty(newui::Component& component, const std::string& name, const json5::value& value,
+                               std::string& error);
+        void applyScriptProperty(newui::Component& component, const std::string& name, const std::string& json);
+        bool scriptViews(const json5::value& addresses, std::vector<newui::SubView*>& views,
+                         std::vector<newui::Component*>& others, std::string& error) const;
+        // Every non-internal view under parent, reached through internal ones (a TabControl's page host).
+        std::vector<newui::SubView*> scriptChildren(newui::View& parent) const;
+        std::vector<newui::Component*> scriptNamed(const std::string& name) const;
+        void scriptEntry(newui::Component& component, bool allProperties, std::string& out) const;
     public:
         // Renames a tray component (undoable). Refused, with a status message, unless name is a C++ identifier no
         // other component or view in the document has (a generated controller field is named after it).

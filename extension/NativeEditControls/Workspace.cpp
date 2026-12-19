@@ -74,32 +74,21 @@ namespace CodeToolsVsix
                 style.setBackgroundColor(newui::UIColorManager::colorFor(role));
             });
         }
+    }
 
-        // A freshly-created Toolbox control is a bare default-construct (reflection's
-        // createInstance()) - no bounds, no LayoutParams, and no self-sizing precedent exists
-        // anywhere in newui to fall back on (ViewBuilder's own desiredSize() setter exists
-        // specifically because nothing measures itself - see examples/controls1.cpp's own
-        // always-explicit setDesiredSize() calls). Without this, a new control lands at
-        // Rect() = (0,0,0,0) and, since rootViewProxy_'s own AnchorLayout leaves an
-        // unconfigured child exactly where it is forever (AnchorLayout::arrange()'s own
-        // documented behavior), stays pinned there through every future resize too - a real,
-        // reported bug. Real per-class natural sizing would need an actual measurement pass,
-        // which doesn't exist in this toolkit at all - a fixed default is the honest v1 answer.
-
-        void applyDefaultDesignTimeGeometry(newui::SubView* view)
-        {
-            view->setVisible(true);
-            const newui::Size size = Workspace::newControlSize(view);
-            view->setBounds(newui::Rect(Workspace::kNewControlDefaultMargin, Workspace::kNewControlDefaultMargin,
-                size.width, size.height));
-            auto params = std::make_unique<newui::AnchorLayoutParams>(newui::Anchor::Left | newui::Anchor::Top);
-            params->setLeftMargin(Workspace::kNewControlDefaultMargin);
-            params->setTopMargin(Workspace::kNewControlDefaultMargin);
-            params->setWidth(size.width);
-            params->setHeight(size.height);
-            view->setLayoutParams(std::move(params));
-        }
-
+    // A new Toolbox control has no bounds or LayoutParams, and nothing in newui measures itself: without this it
+    // lands at (0,0,0,0) and AnchorLayout leaves it there. A fixed default size, anchored top-left.
+    void Workspace::applyNewControlGeometry(newui::SubView* view)
+    {
+        view->setVisible(true);
+        const newui::Size size = newControlSize(view);
+        view->setBounds(newui::Rect(kNewControlDefaultMargin, kNewControlDefaultMargin, size.width, size.height));
+        auto params = std::make_unique<newui::AnchorLayoutParams>(newui::Anchor::Left | newui::Anchor::Top);
+        params->setLeftMargin(kNewControlDefaultMargin);
+        params->setTopMargin(kNewControlDefaultMargin);
+        params->setWidth(size.width);
+        params->setHeight(size.height);
+        view->setLayoutParams(std::move(params));
     }
 
     // Built bottom-up as flat, independent ViewBuilder locals - each one
@@ -440,7 +429,7 @@ namespace CodeToolsVsix
                     // explicitly, right here, same as rootViewProxy_/
                     // frameProxy_ are above.
                     created->setDesignTime(true);
-                    applyDefaultDesignTimeGeometry(created);
+                    applyNewControlGeometry(created);
 
                     newui::SubView* selectedContainer = nullptr;
                     onPrimarySelection.syncCallFirst(*this, selectedContainer);

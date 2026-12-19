@@ -53,6 +53,15 @@ TEST(ContextChips, ASelectionUnder200LinesIsSentAndALongerOneOnlyByItsRange) {
     EXPECT_EQ(chosen.text.find("x1\n"), std::string::npos);
 }
 
+TEST(ContextChips, TheDesignerSelectionCarriesItsNewuiText) {
+    const Chip chip = ContextChips::designerSelection("ui/main.newui", R"({ type: "Button", name: "okButton" })");
+    EXPECT_EQ(chip.kind, Chip::Kind::DesignerSelection);
+    EXPECT_EQ(chip.label, "main.newui selection");
+    EXPECT_NE(chip.text.find("## Designer selection: ui/main.newui"), std::string::npos) << chip.text;
+    EXPECT_NE(chip.text.find("name: \"okButton\""), std::string::npos) << chip.text;
+    EXPECT_TRUE(ContextChips::designerSelection("a.newui", std::string(20000, 'z')).cut) << "capped like the others";
+}
+
 TEST(ContextChips, AChipOver8KbIsCutAndSaysSo) {
     const std::string longLine(300, 'y');
     const Chip chip = ContextChips::selection("a.cpp", ContextChips::Selection{lines(100, longLine), 1, 100});

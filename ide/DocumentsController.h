@@ -56,6 +56,8 @@ namespace codetools
 
         // A right press in a C++ editor's text (posted, after the press): shows the editor's context menu.
         std::function<void(CodeToolsVsix::CppEditor& editor)> onEditorContextMenu;
+        // The Designer's "Ask Claude" on a selection: the .newui's path and the selection as .newui text.
+        newui::Delegate<DocumentsController, const std::wstring&, const std::string&> onDesignerAskClaude;
         // The C++ file in the selected tab changed.
         newui::Delegate<DocumentsController, const std::wstring&> onActiveSourceChanged;
 

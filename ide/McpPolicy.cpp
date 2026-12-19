@@ -19,7 +19,7 @@ namespace codetools
         {
             static const std::set<std::string> tools{"ide_status",   "list_documents", "read_document", "list_commands",
                                                      "read_output",  "build_presets",  "build_status",  "build_output",
-                                                     "list_problems", "cmake_target"};
+                                                     "list_problems", "cmake_target", "designer_state", "designer_classes"};
             return tools;
         }
 
@@ -28,7 +28,8 @@ namespace codetools
             static const std::set<std::string> tools{"open_folder",      "open_document",       "edit_document",    "save_document",
                                                      "close_document",   "run_command",         "build_select",     "build_configure",
                                                      "build_run",        "build_cancel",        "cmake_add_source", "cmake_remove_source",
-                                                     "cmake_add_link",   "cmake_remove_link"};
+                                                     "cmake_add_link",   "cmake_remove_link", "designer_edit", "designer_wire",
+                                                     "designer_create_controller"};
             return tools;
         }
 
@@ -75,6 +76,7 @@ namespace codetools
     bool McpPolicy::asksFirst(const std::string& tool)
     {
         static const std::set<std::string> tools{"open_folder",      "edit_document",       "save_document", "cmake_add_source",
+                                                 "designer_edit", "designer_wire", "designer_create_controller",
                                                  "cmake_remove_source", "cmake_add_link", "cmake_remove_link", "close_document",
                                                  "debug_attach", "debug_open_dump", "debug_launch", "read_document", "open_document",
                                                  "debug_source"};

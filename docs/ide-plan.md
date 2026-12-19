@@ -3,7 +3,7 @@
 Status (2026-12-17): milestone 1 is done: the `codetools`
 app and docking (I-0), the MCP server (I-M) with all of its safety work, the settings file and Options dialog (I-1), per-folder state (I-2),
 configure and build with problems marked in the editors (I-3/I-4), run and debug by target (I-5), the VS extension frozen (I-6). Milestone 2: the Claude
-panel C-0 to C-5 done, C-6 and C-7 open. Each section below has its own status.
+panel C-0 to C-6 done (C-6 tried live through the MCP pipe), C-7 open. Each section below has its own status.
 
 Related plans: [MCP pipe and tool safety](ide-mcp-security.md) (complete: §1–§5 and the paths gate),
 [the Claude panel](ide-claude-panel-plan.md) (C-0 to C-5 done), [bob support](ide-bob-plan.md) (not started).
@@ -397,7 +397,8 @@ Before it: [ide-mcp-security.md](ide-mcp-security.md), since the panel sends eve
   C-2 panel, C-3 permissions and per-turn undo, C-4 context (`@file`, "Fix with Claude"), C-5 sessions and usage,
   C-6 Designer tools, C-7 slash commands.
 - Status (2026-12-17): C-0 to C-5 done; C-4 (context chips, `@file`/`@symbol`, editor and debugger entry points, CLAUDE.md)
-  and C-5 (conversations per folder, resume, model picker, usage kept) are tested and checked live (2026-12-17). C-6 and C-7 (slash commands) open.
+  and C-5 (conversations per folder, resume, model picker, usage kept) are tested and checked live (2026-12-17). C-6 (Designer
+  tools, `designer_*`) built and tested 2026-12-19, tried live through the MCP pipe. C-7 (slash commands) open.
 
 ## Milestone 3: bob support
 

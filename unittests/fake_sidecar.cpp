@@ -29,6 +29,9 @@
 //                   <cwd>\other.cpp ("b" -> "B"), each with its tool event, then normal
 //   fixes           prompt -> if it names main.cpp:3, edit_document over the IDE's pipe on <cwd>\main.cpp
 //                   ("missing" -> "0"), with its tool event; then normal
+//   designs         prompt -> designer_edit over the IDE's pipe on <cwd>\form.newui (adds Buttons okButton "OK" and
+//                   cancelButton "Cancel" anchored Right|Bottom), each with its tool event; a prompt naming "wire" then
+//                   also designer_wire okButton.onClick to onOkClick; then normal
 //   maxTurns        prompt -> a delta "maxTurns=<what start gave> ", then the end of the turn at the step limit
 //   echo            normal, but each prompt's reply first shows what was sent: "SENT" and the prompt's text in a code
 //                   block (a fence longer than any in it), then "conventions=<bytes of start's conventions>"
@@ -51,6 +54,8 @@
 #include <iostream>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -171,6 +176,10 @@ bool callIdeTool(const std::string& pipe, const std::string& tool = "ide_status"
                 return false;
             }
             reply.append(buffer, got);
+        }
+        if (reply.find(R"(\"ok\":false)") != std::string::npos) {
+            std::fprintf(stderr, "fake: %s answered %s", tool.c_str(), reply.c_str());   // shown in the IDE's Output
+            std::fflush(stderr);
         }
     }
     return true;
@@ -361,6 +370,34 @@ int main(int argc, char** argv) {
                     const bool ok = callIdeTool(pipe, "edit_document", args);
                     send(std::string(R"({"type":"tool","conversationId":"c1","toolUseId":"f1","result":"edited","isError":)") +
                          (ok ? "false" : "true") + "}");
+                }
+                if (scenario == "designs") {
+                    const std::string path = R"("path":")" + cwd + R"(\\form.newui")";
+                    const std::string button = R"({"op":"add","class":"Button","name":"%N","properties":{"text":"%T",)"
+                                               R"("layoutParams":{"anchors":["Right","Bottom"],"rightMargin":%M,"bottomMargin":12,)"
+                                               R"("width":80,"height":24}}})";
+                    auto make = [&button](const char* name, const char* text, const char* margin) {
+                        std::string out = button;
+                        out.replace(out.find("%N"), 2, name);
+                        out.replace(out.find("%T"), 2, text);
+                        out.replace(out.find("%M"), 2, margin);
+                        return out;
+                    };
+                    std::vector<std::pair<std::string, std::string>> calls = {
+                        {"designer_edit", "{" + path + R"(,"description":"add OK and Cancel","operations":[)" +
+                                              make("okButton", "OK", "96") + "," + make("cancelButton", "Cancel", "8") + "]}"}};
+                    if (line.find("wire") != std::string::npos) {
+                        calls.push_back({"designer_wire", "{" + path + R"(,"component":"okButton","delegate":"onClick","handler":"onOkClick"})"});
+                    }
+                    int n = 0;
+                    for (const auto& [tool, args] : calls) {
+                        const std::string use = "d" + std::to_string(++n);
+                        send(R"({"type":"tool","conversationId":"c1","toolUseId":")" + use + R"(","name":"mcp__codetools__)" + tool +
+                             R"(","input":)" + args + "}");
+                        const bool ok = callIdeTool(pipe, tool, args);
+                        send(R"({"type":"tool","conversationId":"c1","toolUseId":")" + use + R"(","result":"done","isError":)" +
+                             (ok ? "false" : "true") + "}");
+                    }
                 }
                 if (scenario == "callsTool" && !callIdeTool(pipe)) {
                     std::fprintf(stderr, "fake: cannot reach the IDE's pipe %s\n", pipe.c_str());

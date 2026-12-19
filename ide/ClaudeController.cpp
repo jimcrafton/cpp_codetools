@@ -224,6 +224,10 @@ namespace codetools
         commands.add({"claude.fixSelection", [this]() { askAboutSelection(kFixPrompt); }});
         commands.add({"claude.askWhy", [this]() { askWhy(); }});
         context.documents->onEditorContextMenu = [this](CodeToolsVsix::CppEditor& editor) { showEditorMenu(editor); };
+        connect(context.documents->onDesignerAskClaude, [this](DocumentsController&, const std::wstring& path, const std::string& text) {
+            askAboutDesign(path, text);
+            return newui::SyncReturn::Handled;
+        });
         debugger_.onAskClaudeWhy = [this]() { askWhy(); };
         tickChips();
         commands.add({"claude.fixProblem", [this]() { fixProblem(); }});
@@ -744,6 +748,21 @@ namespace codetools
         }
         context_->docks->showPanel("claude");
         addChip("selection", std::move(*chip));
+        if (panel_)
+        {
+            panel_->focusInput();
+        }
+    }
+
+    void ClaudeController::askAboutDesign(const std::wstring& path, const std::string& selectionText)
+    {
+        if (selectionText.empty())
+        {
+            context_->status("Select something in the Designer first.");
+            return;
+        }
+        context_->docks->showPanel("claude");
+        addChip("designer", claudepanel::ContextChips::designerSelection(shownPath(std::filesystem::path(path)), selectionText));
         if (panel_)
         {
             panel_->focusInput();

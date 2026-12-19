@@ -28,9 +28,12 @@ namespace CodeToolsVsix
 
         // One view's text: its runtime class, every saved property and its whole subtree. A component in `shared`
         // (the document's tray controllers/models) is written as an "@name" reference instead of in full.
-        std::string serialize(newui::SubView& view, const std::vector<newui::Component*>& shared = {});
+        // writeDefaults: also the properties still at their defaults.
+        std::string serialize(newui::SubView& view, const std::vector<newui::Component*>& shared = {},
+                              bool writeDefaults = false);
         // A tray component's text, the other `shared` ones it uses as "@name".
-        std::string serializeComponent(newui::Component& component, const std::vector<newui::Component*>& shared);
+        std::string serializeComponent(newui::Component& component, const std::vector<newui::Component*>& shared,
+                                       bool writeDefaults = false);
 
         // What a copy carries: each text in `texts`, then the text of every `shared` component they refer to
         // (and those refer to), so a paste into another document can bring them along.

@@ -13,7 +13,7 @@
 namespace claudepanel {
 
 struct Chip {
-    enum class Kind { Document, Problems, DebugStop, Selection, File, Symbol, Summary };
+    enum class Kind { Document, Problems, DebugStop, Selection, File, Symbol, Summary, DesignerSelection };
     Kind kind = Kind::Document;
     std::string label;   // shown on the chip: "main.cpp:12", "2 problems"
     std::string text;    // what is sent: a heading line, then the body
@@ -44,6 +44,8 @@ public:
     static Chip document(const std::string& path, std::size_t caretLine, const std::optional<Selection>& selection);
     // A selection the user chose (Ask Claude, Explain, Fix).
     static Chip selection(const std::string& path, const Selection& selection);
+    // The Designer's selection (its Ask Claude): the selected controls' subtree as .newui JSON5, capped like the others.
+    static Chip designerSelection(const std::string& path, const std::string& newuiText);
     // The document's problems, the first kMaxProblems, as ProblemPrompt writes them.
     static Chip problems(const std::string& path, const std::vector<ProblemPrompt::Item>& items, const ProblemPrompt::Source& source);
 

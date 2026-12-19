@@ -92,6 +92,21 @@ namespace codetools
                 designer->setOpenLocationHandler([this](const std::wstring& path, std::size_t line, std::size_t column) {
                     return openAt(path, line, column) != nullptr;
                 });
+                if (DesignerView* view = designer->designer())
+                {
+                    connect(view->onAskClaude, [this](DesignerView& sender, const std::string& text) {
+                        for (std::size_t i = 0; i < tabs_->count(); ++i)
+                        {
+                            auto* tab = dynamic_cast<DesignerEditor*>(tabs_->editorAt(i));
+                            if (tab != nullptr && tab->designer() == &sender)
+                            {
+                                onDesignerAskClaude(*this, tabs_->pathAt(i), text);
+                                break;
+                            }
+                        }
+                        return newui::SyncReturn::Handled;
+                    });
+                }
             }
             return editor;
         });

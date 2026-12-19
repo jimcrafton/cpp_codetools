@@ -172,6 +172,7 @@ namespace codetools
         void sendNow(const std::string& prompt, std::vector<claudepanel::Chip> chips);
         std::optional<claudepanel::Chip> selectionChip() const;
         void askAboutSelection(const char* prompt);   // null: Ask Claude (fills the input)
+        void askAboutDesign(const std::wstring& path, const std::string& selectionText);   // the Designer's Ask Claude
         void askWhy();
         void showEditorMenu(CodeToolsVsix::CppEditor& editor);
         // @-completion

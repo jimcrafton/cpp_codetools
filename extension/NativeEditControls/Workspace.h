@@ -92,6 +92,9 @@ namespace CodeToolsVsix
         // Gives view the new-control default as its desired size; returns the size it takes from that
         // (a Button keeps its own height).
         static newui::Size newControlSize(newui::SubView* view);
+        // A new control's starting geometry (Toolbox double-click, Claude's add): visible, the default size at the
+        // default margin, anchored Left|Top.
+        static void applyNewControlGeometry(newui::SubView* view);
         static constexpr float kNewControlDefaultHeight = 32.0f;
 
         // Thinner than newui::Splitter's own generic 6px default - a

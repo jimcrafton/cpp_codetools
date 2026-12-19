@@ -95,6 +95,34 @@ ResultBuilder& ResultBuilder::boolean(std::string_view key, bool value) {
     return *this;
 }
 
+ResultBuilder& ResultBuilder::value(std::string_view key, const json5::value& value) {
+    if (value.is_object()) {
+        beginObject(key);
+        for (auto [k, v] : json5::object_view(value)) {
+            this->value(k, v);
+        }
+        return end();
+    }
+    if (value.is_array()) {
+        beginArray(key);
+        for (const json5::value& v : json5::array_view(value)) {
+            this->value({}, v);
+        }
+        return end();
+    }
+    if (value.is_string()) {
+        return str(key, value.get_c_str());
+    }
+    if (value.is_number()) {
+        return num(key, value.get<double>());
+    }
+    if (value.is_boolean()) {
+        return boolean(key, value.get_bool());
+    }
+    put(key, json5::value());
+    return *this;
+}
+
 // The key of an open container is kept until end(), when the finished value is put under it.
 ResultBuilder& ResultBuilder::beginArray(std::string_view key) {
     keys_.emplace_back(key);

@@ -28,6 +28,7 @@ namespace newui
 namespace CodeToolsVsix
 {
     class NativeEditor;
+    class DesignerEditor;
     struct CMakeEditRequest;
 }
 
@@ -48,6 +49,7 @@ namespace codetools
     public:
         static constexpr int kCallTimeoutMs = 120000;   // a modal dialog holds the UI thread until it closes
         static constexpr std::size_t kDefaultOutputChars = 20000;
+        static constexpr std::size_t kMaxDesignerChangedLines = 60;   // per designer_* answer's changed-lines preview
 
         static constexpr int kDefaultBuildWaitSeconds = 600;
         // How long a tool waits for the user's answer on the request bar before it counts as Deny.
@@ -209,6 +211,18 @@ namespace codetools
         // cmake_* (McpCMakeTools.cpp): the selected preset's File API model, and edits through CMakeEditService.
         mcp::JsonReply cmakeTarget(const json5::value& args);
         mcp::JsonReply cmakeEdit(const std::string& name, const json5::value& args);
+        // designer_* (McpDesignerTools.cpp, C-6): the design in a Designer tab, changed through its own undoable steps.
+        mcp::JsonReply designerState(const json5::value& args);
+        mcp::JsonReply designerClasses(const json5::value& args);
+        mcp::JsonReply designerEdit(const json5::value& args);
+        mcp::JsonReply designerWire(const json5::value& args);
+        mcp::JsonReply designerCreateController(const json5::value& args);
+        // The Designer tab of args' path (default: the active tab); path gets the file. Null, with why, when there is none.
+        CodeToolsVsix::DesignerEditor* designerFor(const json5::value& args, std::string& path, std::string& error);
+        // The file a designer_* edit would change that is not approved yet, else the .newui; empty when unknown.
+        std::string designerFileToChange(const std::string& name, const json5::value& args);
+        // Records an MCP edit of path (for close_document's question) and tells the edit observer.
+        void noteMcpEdit(const std::string& path, const std::wstring& before, const std::wstring& after, bool onlyMcpBefore);
         // The CMake file a cmake_* edit would change (planned, not applied); empty when it would change none.
         std::string cmakeEditFile(const std::string& name, const json5::value& args);
         static bool cmakeRequest(const std::string& name, const json5::value& args, CodeToolsVsix::CMakeEditRequest& request,

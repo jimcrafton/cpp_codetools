@@ -54,7 +54,7 @@ AUTH_WORDS = ("not logged in", "invalid api key", "authentication", "please run 
 READ_ONLY_TOOLS = [
     f"mcp__{SERVER}__{t}"
     for t in ("ide_status", "list_documents", "read_output", "build_presets", "build_status", "build_output",
-              "list_problems", "cmake_target", "list_commands")
+              "list_problems", "cmake_target", "list_commands", "designer_state", "designer_classes")
 ]
 # The only built-in tools the engine gets (the SDK's `tools` option). Any other built-in is denied unasked.
 BUILTIN_PATH_TOOLS = {"Read": ("file_path",), "Grep": ("path",), "Glob": ("path",)}
@@ -70,8 +70,9 @@ MCP_PREFIX = f"mcp__{SERVER}__"
 WILDCARDS = set("*?[{")
 SYSTEM_APPEND = (
     "You are running inside the codetools IDE's Claude panel. Change files only with the codetools edit_document "
-    "tool, so edits appear in the open editor and can be undone; save with save_document. If the codetools tools "
-    "are unavailable, say so and stop."
+    "tool, so edits appear in the open editor and can be undone; save with save_document. A .newui file open in the "
+    "Designer is changed only with the designer_* tools (designer_state, designer_classes, designer_edit, designer_wire). "
+    "If the codetools tools are unavailable, say so and stop."
 )
 
 

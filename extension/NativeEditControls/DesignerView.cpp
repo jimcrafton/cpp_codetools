@@ -744,6 +744,10 @@ namespace CodeToolsVsix
         add(*size, "Width", [this] { matchSizeSelection(MatchSizeKind::Width); });
         add(*size, "Height", [this] { matchSizeSelection(MatchSizeKind::Height); });
         add(*size, "Both", [this] { matchSizeSelection(MatchSizeKind::Both); });
+        if (!onAskClaude.empty()) {
+            menu.addChild(newui::MenuItem::Separator());
+            add(menu, "Ask Claude", [this] { onAskClaude(*this, selectionText()); });
+        }
 
         POINT screenPt = { static_cast<LONG>(rootLocalPt.x), static_cast<LONG>(rootLocalPt.y) };
         ::ClientToScreen(hwnd, &screenPt);
@@ -1224,7 +1228,8 @@ namespace CodeToolsVsix
         }
         // While a menu item is selected, keys belong to the menu designer - the canvas commands
         // would act on its MenuBar. Undo/redo still apply.
-        const bool undoKey = (keyMask & newui::kmCtrl) != 0 && VKeyCode == static_cast<std::uint32_t>(newui::vkLetterZ);
+        const bool undoKey = (keyMask & newui::kmCtrl) != 0 && (VKeyCode == static_cast<std::uint32_t>(newui::vkLetterZ) ||
+                                                                VKeyCode == static_cast<std::uint32_t>(newui::vkLetterY));
         if (sourceMode_ && !undoKey) {
             return newui::SyncReturn::Ignored;   // the canvas is hidden
         }
@@ -1241,6 +1246,7 @@ namespace CodeToolsVsix
             case newui::vkLetterV: handled = pasteFromClipboard(); break;
             case newui::vkLetterD: handled = duplicateSelection(); break;
             case newui::vkLetterZ: handled = (keyMask & newui::kmShift) != 0 ? redo() : undo(); break;
+            case newui::vkLetterY: handled = redo(); break;
             // z-order: newui doesn't translate the "[" / "]" keys on key-down, so PageUp/PageDown.
             case newui::vkPgUp:
                 handled = reorderSelection((keyMask & newui::kmShift) != 0 ? ZOrderOp::BringToFront : ZOrderOp::BringForward);

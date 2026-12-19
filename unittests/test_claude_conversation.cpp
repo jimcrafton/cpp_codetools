@@ -158,6 +158,19 @@ TEST_F(ClaudeConversation, ToolSummaries) {
     const std::string longArgs = Cv::toolSummary("run_command", R"({"id":")" + std::string(200, 'x') + R"("})", file, line);
     EXPECT_LE(longArgs.size(), std::string("run_command ").size() + Cv::kMaxInputSummaryChars + 3);
     EXPECT_EQ(Cv::toolSummary("read_document", "not json", file, line), "read_document not json");
+    // C-6: the Designer's tools read as what they did.
+    EXPECT_EQ(Cv::toolSummary("mcp__codetools__designer_edit",
+                              R"({"description":"x","operations":[{"op":"add","class":"Button","name":"okButton","parent":"buttonPanel"},)"
+                              R"({"op":"set","component":"okButton","properties":{"text":"OK"}}]})", file, line),
+              "Added Button okButton to buttonPanel; Set text on okButton");
+    EXPECT_EQ(Cv::toolSummary("mcp__codetools__designer_wire",
+                              R"({"component":"okButton","delegate":"onClick","handler":"onOkClick"})", file, line),
+              "Wired okButton.onClick to onOkClick");
+    EXPECT_EQ(Cv::toolSummary("mcp__codetools__designer_edit",
+                              R"({"operations":[{"op":"arrange","components":["a","b","c"],"kind":"align","option":"left"}]})", file, line),
+              "Aligned a, b and c left");
+    EXPECT_EQ(Cv::toolSummary("mcp__codetools__designer_state", "{}", file, line), "Read the design");
+    EXPECT_EQ(Cv::toolSummary("mcp__codetools__designer_classes", R"({"class":"Button"})", file, line), "Looked up Button");
 }
 
 TEST_F(ClaudeConversation, CodeBlocksAreHighlightedForKnownLanguages) {

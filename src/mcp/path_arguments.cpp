@@ -13,6 +13,8 @@ const std::vector<PathArgument>& pathArguments() {
         {"cmake_add_source", "path"},   {"cmake_remove_source", "path"}, {"debug_open_dump", "path"},
         {"debug_launch", "exe"},        {"debug_launch", "cwd"},         {"debug_source", "file"},
         {"debug_set_breakpoint", "file"}, {"debug_run_to", "file"},
+        {"designer_state", "path"},     {"designer_classes", "path"},    {"designer_edit", "path"},
+        {"designer_wire", "path"},      {"designer_create_controller", "path"},
     };
     return table;
 }

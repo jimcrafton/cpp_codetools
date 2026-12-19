@@ -62,7 +62,8 @@ namespace CodeToolsVsix
     {
         // Writes one object; planning each shared component as a root of its own makes every other use of it a
         // "@name" reference.
-        std::string writeWithShared(newui::Component& object, const std::vector<newui::Component*>& shared)
+        std::string writeWithShared(newui::Component& object, const std::vector<newui::Component*>& shared,
+                                    bool writeDefaults)
         {
             const newui::reflection::Class* clazz = newui::reflection::classinfo(typeid(object));
             if (clazz == nullptr) {
@@ -70,6 +71,7 @@ namespace CodeToolsVsix
             }
             void* instance = dynamic_cast<void*>(&object);
             newui::reflection::ObjectWriter writer;
+            writer.setWriteDefaults(writeDefaults);
             for (newui::Component* component : shared) {
                 const newui::reflection::Class* sharedClass = newui::reflection::classinfo(typeid(*component));
                 if (component != &object && sharedClass != nullptr && !component->name().empty()) {
@@ -111,14 +113,16 @@ namespace CodeToolsVsix
         }
     }
 
-    std::string DesignerClipboard::serialize(newui::SubView& view, const std::vector<newui::Component*>& shared)
+    std::string DesignerClipboard::serialize(newui::SubView& view, const std::vector<newui::Component*>& shared,
+                                             bool writeDefaults)
     {
-        return writeWithShared(view, shared);
+        return writeWithShared(view, shared, writeDefaults);
     }
 
-    std::string DesignerClipboard::serializeComponent(newui::Component& component, const std::vector<newui::Component*>& shared)
+    std::string DesignerClipboard::serializeComponent(newui::Component& component, const std::vector<newui::Component*>& shared,
+                                                      bool writeDefaults)
     {
-        return writeWithShared(component, shared);
+        return writeWithShared(component, shared, writeDefaults);
     }
 
     std::vector<std::string> DesignerClipboard::withReferencedComponents(std::vector<std::string> texts,

@@ -181,8 +181,9 @@ public:
     // Clicks the view `name` (a button that pops up a menu) and returns the menu's items; the menu stays open for
     // choosePopupItem() or closeMenu().
     std::vector<MenuEntry> openPopupBy(const std::string& name);
-    // Clicks `item` (its text without '&') in the open popup menu; throws if it is missing or disabled.
-    void choosePopupItem(const std::string& item);
+    // Clicks `item` (its text without '&') in the open popup menu; throws if it is missing or disabled. Pass
+    // waitForIdle false when the item may raise a native message box: idle is never answered while one is up.
+    void choosePopupItem(const std::string& item, bool waitForIdle = true);
     void doubleClickAt(POINT screen);                          // both clicks in one batch, so they are a real double-click
     void modifiedClickAt(POINT screen, bool ctrl, bool shift, bool alt);   // a click with the modifiers held, in one batch
     void type(const std::wstring& text);
@@ -222,6 +223,8 @@ public:
     unsigned windowDpi() const;
     RECT windowRect() const;
     void moveWindowTo(POINT topLeft);
+    // Puts the window at its monitor's work area's top-left at width x height pixels, smaller if the work area is.
+    void resizeWindow(int width, int height);
     // Drags the window by its title bar with the real mouse, so Windows runs its own move loop and DPI change.
     void dragWindowBy(int dx, int dy);
 

@@ -603,6 +603,7 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/CppHighlight.cpp
     extension/NativeEditControls/CppDiagnostics.cpp
     extension/NativeEditControls/DesignerClipboard.cpp
+    extension/NativeEditControls/DesignerScript.cpp
     extension/NativeEditControls/DesignerArrange.cpp
     extension/NativeEditControls/ToolboxRegistry.cpp
     extension/NativeEditControls/Toolbox.cpp
@@ -743,6 +744,7 @@ add_executable(codetools
     ide/IdeWindowController.cpp
     ide/McpController.cpp
     ide/McpCMakeTools.cpp
+    ide/McpDesignerTools.cpp
     ide/McpPolicy.cpp
     ide/McpTools.cpp
     ide/LaunchSettingsDialog.cpp

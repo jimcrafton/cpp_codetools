@@ -55,6 +55,90 @@ void addRange(std::vector<newui::text::TextStyleRange>& ranges, std::size_t star
     }
 }
 
+// "a, b and c" from a JSON list of names.
+std::string names(const json5::value& list) {
+    std::vector<std::string> items;
+    for (const json5::value& item : json5::array_view(list)) {
+        if (item.is_string()) {
+            items.push_back(item.get_c_str(""));
+        }
+    }
+    std::string out;
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        out += (i == 0 ? "" : (i + 1 == items.size() ? " and " : ", ")) + items[i];
+    }
+    return out;
+}
+
+// One designer_edit operation as the panel's row reads it.
+std::string designerOperation(const json5::value& op) {
+    const std::string kind = str(op, "op");
+    if (kind == "add") {
+        const std::string parent = str(op, "parent");
+        std::string name = str(op, "name");
+        return "Added " + str(op, "class") + (name.empty() ? "" : " " + name) + " to " + (parent.empty() ? "root" : parent);
+    }
+    if (kind == "set") {
+        std::vector<std::string> keys;
+        for (auto [key, value] : json5::object_view(mcp::jget(op, "properties"))) {
+            (void)value;
+            keys.push_back(key);
+        }
+        std::string list;
+        for (std::size_t i = 0; i < keys.size(); ++i) {
+            list += (i == 0 ? "" : (i + 1 == keys.size() ? " and " : ", ")) + keys[i];
+        }
+        return "Set " + list + " on " + str(op, "component");
+    }
+    if (kind == "delete") {
+        return "Deleted " + names(mcp::jget(op, "components"));
+    }
+    if (kind == "move") {
+        const std::string parent = str(op, "parent");
+        return "Moved " + str(op, "component") + (parent.empty() ? std::string() : " to " + parent);
+    }
+    if (kind == "bounds") {
+        return "Placed " + str(op, "component");
+    }
+    if (kind == "arrange") {
+        const std::string what = str(op, "kind");
+        const std::string verb = what == "align" ? "Aligned " : what == "distribute" ? "Spaced " : what == "matchSize" ? "Sized " : "Reordered ";
+        const std::string option = str(op, "option");
+        return verb + names(mcp::jget(op, "components")) + (option.empty() ? std::string() : " " + option);
+    }
+    if (kind == "select") {
+        return "Selected " + names(mcp::jget(op, "components"));
+    }
+    return kind;
+}
+
+// designer_* calls in words ("Added Button okButton to buttonPanel"); empty for any other tool.
+std::string designerSummary(const std::string& tool, const json5::value& in) {
+    if (tool == "designer_edit") {
+        std::string out;
+        for (const json5::value& op : json5::array_view(mcp::jget(in, "operations"))) {
+            out += (out.empty() ? "" : "; ") + designerOperation(op);
+        }
+        return out.empty() ? "Edited the design" : out;
+    }
+    if (tool == "designer_wire") {
+        const std::string handler = str(in, "handler");
+        return "Wired " + str(in, "component") + "." + str(in, "delegate") + (handler.empty() ? std::string() : " to " + handler);
+    }
+    if (tool == "designer_create_controller") {
+        return "Created controller " + str(in, "className");
+    }
+    if (tool == "designer_state") {
+        const std::string component = str(in, "component");
+        return "Read the design" + (component.empty() ? std::string() : " of " + component);
+    }
+    if (tool == "designer_classes") {
+        const std::string clazz = str(in, "class");
+        return clazz.empty() ? "Listed the Toolbox" : "Looked up " + clazz;
+    }
+    return std::string();
+}
+
 } // namespace
 
 std::string Conversation::toolSummary(const std::string& name, const std::string& inputJson, std::string& file, int& line) {
@@ -91,6 +175,12 @@ std::string Conversation::toolSummary(const std::string& name, const std::string
                           Verb{"close_document", "Closed"}}) {
         if (tool == v.tool && !file.empty()) {
             return std::string(v.verb) + " " + shown;
+        }
+    }
+    if (parsed && tool.rfind("designer_", 0) == 0) {
+        const std::string summary = designerSummary(tool, in);
+        if (!summary.empty()) {
+            return cut(summary, kMaxInputSummaryChars * 2);
         }
     }
     if (parsed && tool == "Grep") {

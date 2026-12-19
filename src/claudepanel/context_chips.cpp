@@ -79,6 +79,11 @@ Chip ContextChips::selection(const std::string& path, const Selection& selection
     return make(Chip::Kind::Selection, label, "## Selection: " + path + ", " + range + "\n" + fenced(selection.text));
 }
 
+Chip ContextChips::designerSelection(const std::string& path, const std::string& newuiText) {
+    return make(Chip::Kind::DesignerSelection, fileName(path) + " selection",
+                "## Designer selection: " + path + " (.newui JSON5; change it with the designer_* tools)\n" + fenced(newuiText));
+}
+
 Chip ContextChips::document(const std::string& path, std::size_t caretLine, const std::optional<Selection>& selection) {
     std::string text = "## Active document: " + path + " (caret on line " + std::to_string(caretLine) + ")\n";
     if (selection) {

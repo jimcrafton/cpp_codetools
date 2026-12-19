@@ -607,6 +607,20 @@ void App::moveWindowTo(POINT topLeft) {
     waitIdle();
 }
 
+void App::resizeWindow(int width, int height) {
+    HWND window = mainWindow();
+    if (window == nullptr) {
+        throw std::runtime_error("the app has no visible window");
+    }
+    MONITORINFO monitor = { sizeof(monitor) };
+    ::GetMonitorInfoW(::MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor);
+    const RECT& work = monitor.rcWork;
+    const int w = width < work.right - work.left ? width : work.right - work.left;
+    const int h = height < work.bottom - work.top ? height : work.bottom - work.top;
+    ::SetWindowPos(window, nullptr, work.left, work.top, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+    waitIdle();
+}
+
 DWORD App::lastInputTick() {
     LASTINPUTINFO info = { sizeof(info) };
     ::GetLastInputInfo(&info);
@@ -778,7 +792,7 @@ std::vector<MenuEntry> App::openPopupBy(const std::string& name) {
     return entries;
 }
 
-void App::choosePopupItem(const std::string& item) {
+void App::choosePopupItem(const std::string& item, bool waitForIdle) {
     std::vector<MenuEntry> entries;
     for (int i = 0; i < 100 && entries.empty(); ++i) {
         ::Sleep(50);
@@ -798,7 +812,9 @@ void App::choosePopupItem(const std::string& item) {
             throw std::runtime_error("the context menu item '" + item + "' is disabled");
         }
         clickAt(entry.box.center(), false, false);
-        waitIdle();
+        if (waitForIdle) {
+            waitIdle();
+        }
         return;
     }
     closeMenu();

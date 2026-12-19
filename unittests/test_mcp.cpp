@@ -28,7 +28,7 @@ mcp::JsonReply parse(const std::string& text) {
 class EchoProvider : public mcp::ToolProvider {
 public:
     std::vector<mcp::ToolInfo> tools() override {
-        return {{"echo", "Echoes text.", {{"text", "string", "What to echo."}}, {"text"}}};
+        return {{"echo", "Echoes text.", {{"text", "string", "What to echo."}, {"items", "array", "A list."}}, {"text"}}};
     }
     mcp::JsonReply call(const std::string& name, const json5::value& args) override {
         if (name != "echo") {
@@ -56,6 +56,14 @@ TEST(McpJson, ResultBuilderNestsArraysAndObjects) {
     b.beginObject("inner").num("n", 3).end();
     const std::string text = mcp::toJsonText(b.finish());
     EXPECT_EQ(text, R"({"ok":true,"name":"x","count":2,"items":[{"id":"a","on":true},"plain"],"inner":{"n":3}})");
+}
+
+TEST(McpJson, ResultBuilderCopiesAWholeValue) {
+    mcp::JsonReply source = parse(R"({"tree":{"name":"a","kids":[{"n":1},"x",true,null]},"n":2.5})");
+    mcp::ResultBuilder b;
+    b.value("copy", source.doc()).str("after", "y");
+    EXPECT_EQ(mcp::toJsonText(b.finish()),
+              R"({"ok":true,"copy":{"tree":{"name":"a","kids":[{"n":1},"x",true,null]},"n":2.5},"after":"y"})");
 }
 
 TEST(McpJson, ResultBuilderSanitizesAndClosesOpenContainers) {
@@ -97,6 +105,9 @@ TEST(McpServer, ProtocolOverAProvider) {
     EXPECT_STREQ(replies[0]["result"]["serverInfo"]["version"].get_c_str(), "1.2.3");
     EXPECT_STREQ(replies[0]["result"]["instructions"].get_c_str(), "Echo things.");
     EXPECT_STREQ(replies[1]["result"]["tools"][0]["name"].get_c_str(), "echo");
+    const json5::value items = replies[1]["result"]["tools"][0]["inputSchema"]["properties"]["items"];
+    EXPECT_STREQ(items["type"].get_c_str(), "array");
+    EXPECT_STREQ(items["items"]["type"].get_c_str(), "object") << "an array parameter's elements are objects";
     const std::string called = replies[2]["result"]["content"][0]["text"].get_c_str();
     EXPECT_NE(called.find("\"text\":\"hi\""), std::string::npos) << called;
     EXPECT_FALSE(replies[2]["result"]["isError"].get_bool());

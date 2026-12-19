@@ -31,6 +31,9 @@ namespace CodeToolsVsix
         bool isDirty() const override;
         bool execCommand(EditorCommand command, std::uint32_t flags, const EditorCommandArgs* args) override;
         std::wstring currentPath() const override;
+        // The design as .newui text; a replacement is applied as one "Edit Source" step.
+        bool documentText(std::wstring& out) const override;
+        bool replaceDocumentText(std::size_t offset, std::size_t length, const std::wstring& text) override;
 
     protected:
         void markDirty() override;
