@@ -60,6 +60,14 @@ namespace CodeToolsVsix
 
         std::size_t childCount(const std::vector<std::size_t>& path) const override;
 
+        // After the view tree ({0}), a "Components" row ({1}) lists the root's tray controllers/models ({1, i}),
+        // when it has any.
+        static constexpr std::size_t kComponentsRow = 1;
+        std::vector<newui::Component*> trayComponents() const;
+        bool isComponentsGroup(const std::vector<std::size_t>& path) const;
+        newui::Component* componentAt(const std::vector<std::size_t>& path) const;
+        std::optional<std::vector<std::size_t>> pathForComponent(const newui::Component* component) const;
+
         // Display text only - matches TreeModel's own generic contract
         // elsewhere (e.g. ToolboxModel::value()). DocumentOutlineItem's
         // own paint() calls source()->viewAt() directly instead, for the
@@ -173,6 +181,8 @@ namespace CodeToolsVsix
         // class's own header comment for why this is a no-op whenever the
         // resolved path set already matches selectedPaths().
         void setSelection(const std::vector<newui::SubView*>& views);
+        // Selects a tray component's row (null: none); like setSelection, fires nothing back.
+        void setSelectedComponent(newui::Component* component);
 
         // Fired whenever the user's own click/Ctrl+click actually changes
         // this tree's selection (never during setSelection() above's own
@@ -182,6 +192,8 @@ namespace CodeToolsVsix
         // setSelection().
         typedef newui::Delegate<DocumentOutline, const std::vector<newui::SubView*>&> SelectionActivatedDelegate;
         SelectionActivatedDelegate onSelectionActivated;
+        // The user picked a tray component's row.
+        newui::Delegate<DocumentOutline, newui::Component*> onComponentActivated;
 
         // Real drag-and-drop reparenting AND same/cross-parent reordering, unified - mouse-down
         // on a row arms a potential drag (a kDragThresholdPixels dead zone before it counts as

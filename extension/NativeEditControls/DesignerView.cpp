@@ -48,6 +48,21 @@ namespace CodeToolsVsix
 {
     namespace
     {
+        // What a Delegates row can wire: a control in the design, or a tray controller/model.
+        newui::Component* wirableOwner(newui::Component* owner)
+        {
+            if (owner == nullptr) {
+                return nullptr;
+            }
+            if (dynamic_cast<newui::SubView*>(owner) != nullptr || ComponentTray::isTrayComponent(*owner)) {
+                return owner;
+            }
+            return nullptr;
+        }
+    }
+
+    namespace
+    {
         // Mirrors View::hitTestChildren()'s own recursive logic (view.cpp) exactly, but skips
         // exclude (and never recurses into its subtree at all) - needed because hitTestChildren()
         // itself has no such concept, and a FreePosition drag's cursor is *always* inside the
@@ -348,6 +363,10 @@ namespace CodeToolsVsix
         viewDesignerModel_->setRoot(workspace_->rootViewProxy());
         workspace_->documentOutlinePane()->setViewDesignerModel(viewDesignerModel_);
         connect(workspace_->documentOutlinePane()->onSelectionActivated, [this](auto&&... a) { return handleOutlineSelectionActivated(std::forward<decltype(a)>(a)...); });
+        connect(workspace_->documentOutlinePane()->onComponentActivated, [this](DocumentOutline&, newui::Component* component) {
+            selectComponent(component);
+            return newui::SyncReturn::Handled;
+        });
         connect(workspace_->documentOutlinePane()->onDropRequested, [this](auto&&... a) { return handleOutlineDropRequested(std::forward<decltype(a)>(a)...); });
         connect(workspace_->onDesignSurfaceChanged, [this](auto&&... a) { return handleDesignSurfaceChanged(std::forward<decltype(a)>(a)...); });
 		connect(viewDesignerModel_->onChanged, [this](auto&&... a) { return handleViewDesignerModelChanged(std::forward<decltype(a)>(a)...); });
@@ -368,6 +387,11 @@ namespace CodeToolsVsix
             selectComponent(component);
             return newui::SyncReturn::Handled;
         });
+        connect(workspace_->componentTray()->onRenameRequested,
+            [this](ComponentTray&, newui::Component* component, const std::string& name) {
+                renameComponent(component, name);
+                return newui::SyncReturn::Handled;
+            });
         connect(workspace_->toolboxPane()->onComponentEntryActivated, [this](Toolbox&, newui::Component* component) {
             addComponent(component);
             return newui::SyncReturn::Handled;
@@ -439,7 +463,7 @@ namespace CodeToolsVsix
             workspace_->propertiesPane()->model().setDelegatePresenter(std::move(presenter));
             connect(grid->onDelegateActivated,
                 [this](PropertiesGrid&, newui::Component* owner, const std::string& delegateName, const std::vector<std::string>& recorded) {
-                    if (auto* view = dynamic_cast<newui::SubView*>(owner)) {
+                    if (newui::Component* view = wirableOwner(owner)) {
                         activateDelegate(*view, delegateName, recorded);
                     }
                     return newui::SyncReturn::Handled;
@@ -450,28 +474,28 @@ namespace CodeToolsVsix
             });
             connect(grid->onDelegateDefaultName,
                 [](PropertiesGrid&, newui::Component* owner, const std::string& delegateName, std::string& name) {
-                    if (auto* view = dynamic_cast<newui::SubView*>(owner)) {
+                    if (newui::Component* view = wirableOwner(owner)) {
                         name = defaultHandlerNameFor(*view, delegateName);
                     }
                     return newui::SyncReturn::Handled;
                 });
             connect(grid->onDelegateWire,
                 [this](PropertiesGrid&, newui::Component* owner, const std::string& delegateName, const std::string& handlerName) {
-                    if (auto* view = dynamic_cast<newui::SubView*>(owner)) {
+                    if (newui::Component* view = wirableOwner(owner)) {
                         wireDelegateAs(*view, delegateName, handlerName);
                     }
                     return newui::SyncReturn::Handled;
                 });
             connect(grid->onDelegateReuseCandidates,
                 [this](PropertiesGrid&, newui::Component* owner, const std::string& delegateName, std::vector<std::string>& names) {
-                    if (auto* view = dynamic_cast<newui::SubView*>(owner)) {
+                    if (newui::Component* view = wirableOwner(owner)) {
                         names = reusableHandlers(*view, delegateName);
                     }
                     return newui::SyncReturn::Handled;
                 });
             connect(grid->onDelegateReuse,
                 [this](PropertiesGrid&, newui::Component* owner, const std::string& delegateName, const std::string& handlerName) {
-                    if (auto* view = dynamic_cast<newui::SubView*>(owner)) {
+                    if (newui::Component* view = wirableOwner(owner)) {
                         wireDelegateAs(*view, delegateName, handlerName, /*reuseExisting=*/true);
                     }
                     return newui::SyncReturn::Handled;
@@ -483,7 +507,7 @@ namespace CodeToolsVsix
                 });
             connect(grid->onDelegateRemove,
                 [this](PropertiesGrid&, newui::Component* owner, const std::string& delegateName, const std::string& descriptor) {
-                    if (auto* view = dynamic_cast<newui::SubView*>(owner)) {
+                    if (newui::Component* view = wirableOwner(owner)) {
                         unwireDelegate(*view, delegateName, descriptor);
                     }
                     return newui::SyncReturn::Handled;
@@ -523,6 +547,9 @@ namespace CodeToolsVsix
                 if (newui::MenuBar* bar = menuBarOf(item)) {
                     bar->rebuildButtons();
                 }
+            }
+            if (edited != nullptr && ComponentTray::isTrayComponent(*edited)) {
+                viewDesignerModel_->refresh();   // a renamed chip / outline row
             }
             menuDesigner_->refresh();
             refreshSourceIfUnedited();
@@ -1531,15 +1558,8 @@ namespace CodeToolsVsix
             return;
         }
         const newui::reflection::Class* clazz = newui::reflection::classinfo(typeid(*component));
-        std::string base = clazz != nullptr ? clazz->name() : std::string("component");
-        base[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(base[0])));
         newui::RootViewProxy* root = workspace_->rootViewProxy();
-        // A loaded file's component names aren't in the name manager: skip those too.
-        std::string name = rootView()->nameManager().generateName(base);
-        while (root->findComponent(name) != nullptr) {
-            name = rootView()->nameManager().generateName(base);
-        }
-        component->setName(name);
+        component->setName(freshComponentName(*component));
         component->setDesignTime(true);
 
         newui::UndoableAction action;
@@ -1560,6 +1580,65 @@ namespace CodeToolsVsix
         undoStack_.push(std::move(action));
     }
 
+    std::string DesignerView::freshComponentName(const newui::Component& component)
+    {
+        const newui::reflection::Class* clazz = newui::reflection::classinfo(typeid(component));
+        std::string base = clazz != nullptr ? clazz->name() : std::string("component");
+        base[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(base[0])));
+        newui::RootViewProxy* root = workspace_->rootViewProxy();
+        // A loaded file's component names aren't in the name manager: skip those too.
+        std::string name = rootView()->nameManager().generateName(base);
+        while (root->findComponent(name) != nullptr) {
+            name = rootView()->nameManager().generateName(base);
+        }
+        return name;
+    }
+
+    bool DesignerView::renameComponent(newui::Component* component, const std::string& name)
+    {
+        if (component == nullptr || workspace_ == nullptr) {
+            return false;
+        }
+        const bool identifier = !name.empty() && !std::isdigit(static_cast<unsigned char>(name[0])) &&
+            std::all_of(name.begin(), name.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; });
+        if (!identifier) {
+            setDelegateStatusMessage("\"" + name + "\" isn't a valid C++ name");
+            return false;
+        }
+        newui::RootViewProxy* root = workspace_->rootViewProxy();
+        newui::Component* other = root->findComponent(name);
+        if ((other != nullptr && other != component) || root->findView(name) != nullptr) {
+            setDelegateStatusMessage("\"" + name + "\" is already used in this document");
+            return false;
+        }
+        const std::string oldName = component->name();
+        if (oldName == name) {
+            return true;
+        }
+        auto apply = [this, component](const std::string& to) {
+            component->setName(to);
+            viewDesignerModel_->refresh();
+            refreshDelegateRows();   // the Properties name row
+            refreshSourceIfUnedited();
+            markDirty();
+        };
+        newui::UndoableAction action;
+        action.description = "Rename " + oldName;
+        action.doIt = [apply, name] { apply(name); };
+        action.undoIt = [apply, oldName] { apply(oldName); };
+        keepWhileDetached(action, { component });
+        undoStack_.push(std::move(action));
+        return true;
+    }
+
+    std::vector<newui::Component*> DesignerView::trayComponents() const
+    {
+        if (workspace_ == nullptr) {
+            return {};
+        }
+        return ComponentTray::trayComponentsOf(*workspace_->rootViewProxy());
+    }
+
     void DesignerView::selectComponent(newui::Component* component)
     {
         if (workspace_ == nullptr) {
@@ -1570,6 +1649,7 @@ namespace CodeToolsVsix
         // Not one of the tray's (gone meanwhile): nothing to show.
         newui::Component* shown = workspace_->componentTray()->selected();
         workspace_->propertiesPane()->setSelection(shown != nullptr ? shown : idleSelection());
+        workspace_->documentOutlinePane()->setSelectedComponent(shown);
         rootView()->markDirty();
     }
 
@@ -2007,7 +2087,7 @@ namespace CodeToolsVsix
         return status;
     }
 
-    void DesignerView::wireDelegate(newui::SubView& view, const std::string& delegateName,
+    void DesignerView::wireDelegate(newui::Component& view, const std::string& delegateName,
                                       const std::string& handlerName, std::function<void(WireResult)> done,
                                       bool reuseExisting)
     {
@@ -2056,7 +2136,7 @@ namespace CodeToolsVsix
         }
     }
 
-    std::vector<std::string> DesignerView::reusableHandlers(const newui::SubView& view, const std::string& delegateName) const
+    std::vector<std::string> DesignerView::reusableHandlers(const newui::Component& view, const std::string& delegateName) const
     {
         std::vector<std::string> names;
         if (!controllerRef_ || document_ == nullptr || !document_->hasFilePath()) {
@@ -2075,7 +2155,7 @@ namespace CodeToolsVsix
             clazz->allDelegates(delegates);
             for (const newui::reflection::Delegate* delegate : delegates) {
                 if (delegate->name() == delegateName) {
-                    for (const std::string& descriptor : delegate->describedListeners(const_cast<newui::SubView*>(&view))) {
+                    for (const std::string& descriptor : delegate->describedListeners(dynamic_cast<void*>(const_cast<newui::Component*>(&view)))) {
                         already.push_back(handlerOnController(descriptor, controllerRef_->className));
                     }
                 }
@@ -2118,7 +2198,7 @@ namespace CodeToolsVsix
         setDelegateStatusMessage("Can't find " + handler + " in " + controllerRef_->header);
     }
 
-    void DesignerView::unwireDelegate(newui::SubView& view, const std::string& delegateName, const std::string& descriptor)
+    void DesignerView::unwireDelegate(newui::Component& view, const std::string& delegateName, const std::string& descriptor)
     {
         if (!controllerRef_ || document_ == nullptr || !document_->hasFilePath()) {
             return;
@@ -2193,7 +2273,7 @@ namespace CodeToolsVsix
         rootView()->markDirty();
     }
 
-    void DesignerView::activateDelegate(newui::SubView& view, const std::string& delegateName,
+    void DesignerView::activateDelegate(newui::Component& view, const std::string& delegateName,
                                           const std::vector<std::string>& recorded)
     {
         if (!recorded.empty()) {
@@ -2203,12 +2283,12 @@ namespace CodeToolsVsix
         wireDelegateAs(view, delegateName, std::string());
     }
 
-    std::string DesignerView::defaultHandlerNameFor(const newui::SubView& view, const std::string& delegateName)
+    std::string DesignerView::defaultHandlerNameFor(const newui::Component& view, const std::string& delegateName)
     {
         return cpptools_codegen::defaultHandlerName(view.name(), delegateName);
     }
 
-    void DesignerView::wireDelegateAs(newui::SubView& view, const std::string& delegateName, const std::string& handlerName,
+    void DesignerView::wireDelegateAs(newui::Component& view, const std::string& delegateName, const std::string& handlerName,
                                         bool reuseExisting)
     {
         if (!handlerName.empty()) {
@@ -2970,8 +3050,11 @@ namespace CodeToolsVsix
         return surface;
     }
 
-    bool DesignerView::insertClones(const std::vector<ClonePlan>& plans, const std::string& description, float offset)
+    bool DesignerView::insertClones(const std::vector<ClonePlan>& plans, const std::string& description, float offset,
+                                    const std::map<std::string, newui::Component*>& known,
+                                    const std::vector<newui::Component*>& addedComponents)
     {
+        newui::RootViewProxy* surface = workspace_->rootViewProxy();
         struct Entry
         {
             newui::SubView* clone;
@@ -2981,7 +3064,7 @@ namespace CodeToolsVsix
         };
         std::vector<Entry> entries;
         for (const ClonePlan& plan : plans) {
-            newui::SubView* clone = DesignerClipboard::create(plan.text);
+            newui::SubView* clone = DesignerClipboard::create(plan.text, known);
             if (clone == nullptr) {
                 continue;
             }
@@ -2993,7 +3076,7 @@ namespace CodeToolsVsix
             }
             entries.push_back({ clone, plan.target, bounds, free });
         }
-        if (entries.empty()) {
+        if (entries.empty() && addedComponents.empty()) {
             return false;
         }
 
@@ -3005,7 +3088,10 @@ namespace CodeToolsVsix
         newui::UndoableAction action;
         action.description = description;
         // undoIt() detaches without freeing, so redo re-attaches the very same instances (kept below).
-        action.doIt = [this, entries, clones]() {
+        action.doIt = [this, entries, clones, surface, addedComponents]() {
+            for (newui::Component* component : addedComponents) {
+                surface->addComponent(component);
+            }
             std::vector<newui::SubView*> targets;
             for (const Entry& entry : entries) {
                 entry.target->addChild(entry.clone);
@@ -3024,20 +3110,30 @@ namespace CodeToolsVsix
                 syncChildLayoutParams(*target);   // e.g. Anchor params pasted under a FlexLayout
             }
             viewDesignerModel_->refresh();
-            viewDesignerController_->setSelection(clones);
+            if (clones.empty()) {
+                selectComponent(addedComponents.front());   // only tray components were pasted
+            } else {
+                viewDesignerController_->setSelection(clones);
+            }
             markDirty();
             rootView()->markDirty();
         };
-        action.undoIt = [this, entries]() {
+        action.undoIt = [this, entries, surface, addedComponents]() {
             viewDesignerController_->clearSelection();
+            selectComponent(nullptr);
             for (const Entry& entry : entries) {
                 entry.target->removeChild(entry.clone);
+            }
+            for (newui::Component* component : addedComponents) {
+                surface->removeComponent(component);
             }
             viewDesignerModel_->refresh();
             markDirty();
             rootView()->markDirty();
         };
-        keepWhileDetached(action, std::vector<newui::Component*>(clones.begin(), clones.end()));
+        std::vector<newui::Component*> kept(clones.begin(), clones.end());
+        kept.insert(kept.end(), addedComponents.begin(), addedComponents.end());
+        keepWhileDetached(action, kept);
         undoStack_.push(std::move(action));
         return true;
     }
@@ -3048,7 +3144,28 @@ namespace CodeToolsVsix
             return workspace_->sourceView()->textControl()->copy();   // the text, not the design selection
         }
         pasteCount_ = 0;
-        return DesignerClipboard::copyToClipboard(viewDesignerController_->selected(), rootView());
+        const std::vector<std::string> texts = copyTexts();
+        return !texts.empty() && DesignerClipboard::copyTextsToClipboard(texts, rootView());
+    }
+
+    std::vector<std::string> DesignerView::copyTexts()
+    {
+        // Tray components the views use go as "@name", with their own text carried along for another document.
+        const std::vector<newui::Component*> tray = trayComponents();
+        std::vector<std::string> texts;
+        for (newui::SubView* view : DesignerClipboard::topLevelOf(viewDesignerController_->selected())) {
+            std::string text = DesignerClipboard::serialize(*view, tray);
+            if (!text.empty()) {
+                texts.push_back(std::move(text));
+            }
+        }
+        if (texts.empty() && selectedComponent() != nullptr) {
+            texts.push_back(DesignerClipboard::serializeComponent(*selectedComponent(), tray));   // a tray chip itself
+        }
+        if (texts.empty()) {
+            return texts;
+        }
+        return DesignerClipboard::withReferencedComponents(std::move(texts), tray);
     }
 
     bool DesignerView::cutSelection()
@@ -3084,27 +3201,107 @@ namespace CodeToolsVsix
         if (target == nullptr) {
             return false;
         }
-        std::vector<ClonePlan> plans;
+        std::vector<std::string> viewTexts;
+        std::vector<std::string> componentTexts;
         for (const std::string& text : texts) {
+            (DesignerClipboard::isComponentText(text) ? componentTexts : viewTexts).push_back(text);
+        }
+        if (!componentTexts.empty() && shape_ != DocumentShape::Frame) {
+            componentTexts.clear();   // a View fragment has no tray
+        }
+        auto referenced = [&texts](const std::string& name, const std::string& self) {
+            return std::any_of(texts.begin(), texts.end(), [&](const std::string& text) {
+                return &text != &self && DesignerClipboard::refersTo(text, name);
+            });
+        };
+
+        // Each "@name" the texts use resolves to the document's tray component of that name and class, else to a
+        // new one made from its carried text (renamed when the name is taken). A copied chip nothing refers to is
+        // always a new copy. Components that refer to others are made after them.
+        newui::RootViewProxy* surface = workspace_->rootViewProxy();
+        std::map<std::string, newui::Component*> known;
+        std::vector<newui::Component*> added;
+        std::vector<const std::string*> pending;
+        for (const std::string& text : componentTexts) {
+            pending.push_back(&text);
+        }
+        for (bool force = false; !pending.empty();) {
+            bool progressed = false;
+            for (auto it = pending.begin(); it != pending.end();) {
+                const std::string& text = **it;
+                const std::string name = DesignerClipboard::nameInText(text);
+                const bool used = referenced(name, text);
+                newui::Component* existing = used ? surface->findComponent(name) : nullptr;
+                const newui::reflection::Class* existingClass =
+                    existing != nullptr ? newui::reflection::classinfo(typeid(*existing)) : nullptr;
+                if (existingClass != nullptr && existingClass->name() == DesignerClipboard::typeInText(text)) {
+                    known[name] = existing;
+                    it = pending.erase(it);
+                    progressed = true;
+                    continue;
+                }
+                const bool waits = std::any_of(pending.begin(), pending.end(), [&](const std::string* other) {
+                    return other != &text && DesignerClipboard::refersTo(text, DesignerClipboard::nameInText(*other));
+                });
+                if (waits && !force) {
+                    ++it;
+                    continue;
+                }
+                newui::Component* made = DesignerClipboard::createComponent(text, known);
+                if (made != nullptr) {
+                    if (!used || name.empty() || surface->findComponent(name) != nullptr ||
+                        std::any_of(added.begin(), added.end(), [&](newui::Component* c) { return c->name() == name; })) {
+                        made->setName(freshComponentName(*made));
+                    }
+                    made->setDesignTime(true);
+                    surface->addComponent(made);   // owned before the views read it, so they use it rather than adopt it
+                    added.push_back(made);
+                    known[name] = made;
+                }
+                it = pending.erase(it);
+                progressed = true;
+            }
+            force = !progressed;   // a cycle: make the rest anyway
+        }
+        for (newui::Component* tray : trayComponents()) {
+            known.emplace(tray->name(), tray);   // a same-document paste with nothing carried
+        }
+
+        std::vector<ClonePlan> plans;
+        for (const std::string& text : viewTexts) {
             plans.push_back({ text, target });
         }
-        return insertClones(plans, texts.size() == 1 ? "Paste Control" : "Paste Controls", offset);
+        const std::string description = viewTexts.empty() ? (added.size() == 1 ? "Paste Component" : "Paste Components")
+                                                           : (viewTexts.size() == 1 ? "Paste Control" : "Paste Controls");
+        if (!insertClones(plans, description, offset, known, added)) {
+            for (newui::Component* component : added) {
+                component->free();
+            }
+            return false;
+        }
+        return true;
     }
 
     bool DesignerView::duplicateSelection()
     {
+        const std::vector<newui::Component*> tray = trayComponents();
         std::vector<ClonePlan> plans;
         for (newui::SubView* view : DesignerClipboard::topLevelOf(viewDesignerController_->selected())) {
             auto* parent = dynamic_cast<newui::SubView*>(view->parent());
             if (parent == nullptr) {
                 continue;
             }
-            std::string text = DesignerClipboard::serialize(*view);
+            std::string text = DesignerClipboard::serialize(*view, tray);
             if (!text.empty()) {
                 plans.push_back({ std::move(text), parent });
             }
         }
-        return insertClones(plans, plans.size() == 1 ? "Duplicate Control" : "Duplicate Controls", kPasteOffsetPixels);
+        // The copies share the tray components the originals use.
+        std::map<std::string, newui::Component*> known;
+        for (newui::Component* component : tray) {
+            known.emplace(component->name(), component);
+        }
+        return insertClones(plans, plans.size() == 1 ? "Duplicate Control" : "Duplicate Controls", kPasteOffsetPixels, known);
     }
 
     void DesignerView::beginDragCursor(newui::SubView* view, newui::CursorKind kind)

@@ -194,7 +194,7 @@ namespace CodeToolsVsix
     }
 
     void wireDelegate(DocumentEditService& service, const std::filesystem::path& documentPath,
-                      const ControllerRef& controller, newui::View& view, const std::string& viewName,
+                      const ControllerRef& controller, newui::Component& view, const std::string& viewName,
                       const newui::reflection::Class& viewClass, const std::string& delegateName,
                       const std::string& handlerName, std::function<void(WireResult)> done, bool reuseExisting)
     {
@@ -287,7 +287,7 @@ namespace CodeToolsVsix
                         {
                             if (delegate->name() == delegateName)
                             {
-                                delegate->addDescriptorListener(&view, descriptor);
+                                delegate->addDescriptorListener(dynamic_cast<void*>(&view), descriptor);
                                 break;
                             }
                         }
@@ -299,7 +299,7 @@ namespace CodeToolsVsix
 
     namespace
     {
-        void dropDescriptor(newui::View& view, const newui::reflection::Class& viewClass,
+        void dropDescriptor(newui::Component& view, const newui::reflection::Class& viewClass,
                             const std::string& delegateName, const std::string& descriptor)
         {
             std::vector<const newui::reflection::Delegate*> delegates;
@@ -308,7 +308,7 @@ namespace CodeToolsVsix
             {
                 if (delegate->name() == delegateName)
                 {
-                    delegate->removeDescriptorListener(&view, descriptor);
+                    delegate->removeDescriptorListener(dynamic_cast<void*>(&view), descriptor);
                     break;
                 }
             }
@@ -360,7 +360,7 @@ namespace CodeToolsVsix
     }
 
     void unwireDelegate(DocumentEditService& service, const std::filesystem::path& documentPath,
-                        const ControllerRef& controller, newui::View& view, const std::string& viewName,
+                        const ControllerRef& controller, newui::Component& view, const std::string& viewName,
                         const newui::reflection::Class& viewClass, const std::string& delegateName,
                         const std::string& descriptor, std::function<void(UnwireStatus)> done)
     {

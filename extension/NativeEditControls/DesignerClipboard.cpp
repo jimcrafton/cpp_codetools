@@ -58,29 +58,127 @@ namespace CodeToolsVsix
         return result;
     }
 
-    std::string DesignerClipboard::serialize(newui::SubView& view)
+    namespace
     {
-        const newui::reflection::Class* clazz = newui::reflection::classinfo(typeid(view));
-        if (clazz == nullptr) {
-            return std::string();
+        // Writes one object; planning each shared component as a root of its own makes every other use of it a
+        // "@name" reference.
+        std::string writeWithShared(newui::Component& object, const std::vector<newui::Component*>& shared)
+        {
+            const newui::reflection::Class* clazz = newui::reflection::classinfo(typeid(object));
+            if (clazz == nullptr) {
+                return std::string();
+            }
+            void* instance = dynamic_cast<void*>(&object);
+            newui::reflection::ObjectWriter writer;
+            for (newui::Component* component : shared) {
+                const newui::reflection::Class* sharedClass = newui::reflection::classinfo(typeid(*component));
+                if (component != &object && sharedClass != nullptr && !component->name().empty()) {
+                    writer.plan(sharedClass, dynamic_cast<void*>(component));
+                }
+            }
+            writer.plan(clazz, instance);
+            clazz->write(instance, &writer, std::string());
+            return json5::to_string(writer.doc);
         }
-        newui::reflection::ObjectWriter writer;
-        writer.plan(clazz, &view);
-        clazz->write(&view, &writer, std::string());
-        return json5::to_string(writer.doc);
+
+        // A top-level string key of text's object ("" if none).
+        std::string stringKeyInText(const std::string& text, const char* key)
+        {
+            json5::document doc;
+            if (text.empty() || json5::from_string(text, doc) || !doc.is_object()) {
+                return std::string();
+            }
+            json5::object_view root(doc);
+            auto it = root.find(key);
+            return it != root.end() && (*it).second.is_string() ? std::string((*it).second.get_c_str("")) : std::string();
+        }
+
+        template<typename T>
+        T* readObject(const std::string& text, const std::map<std::string, newui::Component*>& known)
+        {
+            if (text.empty()) {
+                return nullptr;
+            }
+            newui::reflection::ObjectReader reader;
+            if (json5::from_string(text, reader.doc)) {
+                return nullptr;   // non-zero: a parse error
+            }
+            reader.setDesignMode(true);   // the loaded objects come back design-time flagged, like a Load
+            for (const auto& [name, component] : known) {
+                reader.addKnownComponent(name, component);
+            }
+            return reader.readNew<T>();
+        }
     }
 
-    newui::SubView* DesignerClipboard::create(const std::string& text)
+    std::string DesignerClipboard::serialize(newui::SubView& view, const std::vector<newui::Component*>& shared)
     {
-        if (text.empty()) {
+        return writeWithShared(view, shared);
+    }
+
+    std::string DesignerClipboard::serializeComponent(newui::Component& component, const std::vector<newui::Component*>& shared)
+    {
+        return writeWithShared(component, shared);
+    }
+
+    std::vector<std::string> DesignerClipboard::withReferencedComponents(std::vector<std::string> texts,
+                                                                         const std::vector<newui::Component*>& shared)
+    {
+        std::vector<const newui::Component*> carried;
+        for (std::size_t i = 0; i < texts.size(); ++i) {
+            for (newui::Component* component : shared) {
+                if (component->name().empty() || std::find(carried.begin(), carried.end(), component) != carried.end()) {
+                    continue;
+                }
+                if (nameInText(texts[i]) == component->name() && isComponentText(texts[i])) {
+                    carried.push_back(component);   // copied itself
+                    continue;
+                }
+                if (refersTo(texts[i], component->name())) {
+                    carried.push_back(component);
+                    texts.push_back(serializeComponent(*component, shared));   // looked through in turn
+                }
+            }
+        }
+        return texts;
+    }
+
+    std::string DesignerClipboard::typeInText(const std::string& text)
+    {
+        return stringKeyInText(text, "type");
+    }
+
+    std::string DesignerClipboard::nameInText(const std::string& text)
+    {
+        return stringKeyInText(text, "name");
+    }
+
+    bool DesignerClipboard::isComponentText(const std::string& text)
+    {
+        const newui::reflection::Class* clazz = newui::reflection::classinfo(typeInText(text));
+        const newui::reflection::Class* viewClass = newui::reflection::classinfo(std::type_index(typeid(newui::View)));
+        const newui::reflection::Class* componentClass = newui::reflection::classinfo(std::type_index(typeid(newui::Component)));
+        return clazz != nullptr && viewClass != nullptr && componentClass != nullptr &&
+               clazz->isOrDerivesFrom(componentClass) && !clazz->isOrDerivesFrom(viewClass);
+    }
+
+    bool DesignerClipboard::refersTo(const std::string& text, const std::string& name)
+    {
+        return !name.empty() && text.find("\"@" + name + "\"") != std::string::npos;
+    }
+
+    newui::Component* DesignerClipboard::createComponent(const std::string& text,
+                                                         const std::map<std::string, newui::Component*>& known)
+    {
+        if (!isComponentText(text)) {
             return nullptr;
         }
-        newui::reflection::ObjectReader reader;
-        if (json5::from_string(text, reader.doc)) {
-            return nullptr;   // non-zero: a parse error
-        }
-        reader.setDesignMode(true);   // the loaded views come back design-time flagged, like a Load
-        newui::View* view = reader.readNew<newui::View>();
+        return readObject<newui::Component>(text, known);
+    }
+
+    newui::SubView* DesignerClipboard::create(const std::string& text, const std::map<std::string, newui::Component*>& known)
+    {
+        newui::View* view = isComponentText(text) ? nullptr : readObject<newui::View>(text, known);
         auto* sub = dynamic_cast<newui::SubView*>(view);
         if (sub == nullptr && view != nullptr) {
             view->free();
@@ -186,6 +284,11 @@ namespace CodeToolsVsix
                 serialized.push_back(std::move(text));
             }
         }
+        return copyTextsToClipboard(serialized, owner);
+    }
+
+    bool DesignerClipboard::copyTextsToClipboard(const std::vector<std::string>& serialized, newui::View* owner)
+    {
         if (serialized.empty()) {
             return false;
         }

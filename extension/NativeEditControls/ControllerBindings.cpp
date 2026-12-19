@@ -9,6 +9,41 @@ namespace CodeToolsVsix
 {
     namespace
     {
+        // Every "<object>@<Class>.<method>" listener recorded on one named component.
+        void collectOne(newui::Component& component, std::vector<DesignerBinding>& out)
+        {
+            const std::string& name = component.name();
+            const newui::reflection::Class* clazz =
+                name.empty() ? nullptr : newui::reflection::classinfo(std::type_index(typeid(component)));
+            if (clazz == nullptr)
+            {
+                return;
+            }
+            std::vector<const newui::reflection::Delegate*> delegates;
+            clazz->allDelegates(delegates);
+            for (const newui::reflection::Delegate* delegate : delegates)
+            {
+                for (const std::string& descriptor : delegate->describedListeners(dynamic_cast<void*>(&component)))
+                {
+                    if (descriptor.find('@') == std::string::npos)
+                    {
+                        continue;   // a bare function name: nothing a controller could hold
+                    }
+                    DesignerBinding entry;
+                    entry.viewName = name;
+                    entry.binding.viewField = name + "_";   // the controller's member for it
+                    entry.binding.delegate = delegate->name();
+                    entry.binding.descriptor = descriptor;
+                    entry.binding.senderType = delegate->senderSpelling();
+                    for (const newui::reflection::Argument& argument : delegate->arguments())
+                    {
+                        entry.binding.argumentTypes.push_back(argument.spelling);
+                    }
+                    out.push_back(std::move(entry));
+                }
+            }
+        }
+
         void collectFrom(newui::View& parent, std::vector<DesignerBinding>& out)
         {
             for (newui::SubView* child : parent.childViews())
@@ -17,36 +52,7 @@ namespace CodeToolsVsix
                 {
                     continue;
                 }
-
-                const std::string& name = child->name();
-                const newui::reflection::Class* clazz =
-                    name.empty() ? nullptr : newui::reflection::classinfo(std::type_index(typeid(*child)));
-                if (clazz != nullptr)
-                {
-                    std::vector<const newui::reflection::Delegate*> delegates;
-                    clazz->allDelegates(delegates);
-                    for (const newui::reflection::Delegate* delegate : delegates)
-                    {
-                        for (const std::string& descriptor : delegate->describedListeners(child))
-                        {
-                            if (descriptor.find('@') == std::string::npos)
-                            {
-                                continue;   // a bare function name: nothing a controller could hold
-                            }
-                            DesignerBinding entry;
-                            entry.viewName = name;
-                            entry.binding.viewField = name + "_";   // the controller's member for this control
-                            entry.binding.delegate = delegate->name();
-                            entry.binding.descriptor = descriptor;
-                            entry.binding.senderType = delegate->senderSpelling();
-                            for (const newui::reflection::Argument& argument : delegate->arguments())
-                            {
-                                entry.binding.argumentTypes.push_back(argument.spelling);
-                            }
-                            out.push_back(std::move(entry));
-                        }
-                    }
-                }
+                collectOne(*child, out);
                 collectFrom(*child, out);
             }
         }
@@ -61,6 +67,14 @@ namespace CodeToolsVsix
     {
         std::vector<DesignerBinding> bindings;
         collectFrom(root, bindings);
+        // The root's own controllers/models (the Designer's tray), not views; internal ones are never named by a file.
+        for (newui::Component* component : root.components())
+        {
+            if (!component->isInternal() && dynamic_cast<newui::View*>(component) == nullptr)
+            {
+                collectOne(*component, bindings);
+            }
+        }
         return bindings;
     }
 

@@ -1,4 +1,5 @@
 #include "DocumentOutline.h"
+#include "ComponentTray.h"
 #include "ToolboxRegistry.h"
 
 #include <newui/cursor.h>
@@ -50,14 +51,64 @@ namespace CodeToolsVsix
         }
     }
 
+    std::vector<newui::Component*> DocumentOutlineModel::trayComponents() const
+    {
+        if (source_ == nullptr || source_->root() == nullptr) {
+            return {};
+        }
+        return ComponentTray::trayComponentsOf(*source_->root());
+    }
+
+    bool DocumentOutlineModel::isComponentsGroup(const std::vector<std::size_t>& path) const
+    {
+        return path == std::vector<std::size_t>{kComponentsRow} && !trayComponents().empty();
+    }
+
+    newui::Component* DocumentOutlineModel::componentAt(const std::vector<std::size_t>& path) const
+    {
+        if (path.size() != 2 || path[0] != kComponentsRow) {
+            return nullptr;
+        }
+        const std::vector<newui::Component*> components = trayComponents();
+        return path[1] < components.size() ? components[path[1]] : nullptr;
+    }
+
+    std::optional<std::vector<std::size_t>> DocumentOutlineModel::pathForComponent(const newui::Component* component) const
+    {
+        const std::vector<newui::Component*> components = trayComponents();
+        for (std::size_t i = 0; i < components.size(); ++i) {
+            if (components[i] == component) {
+                return std::vector<std::size_t>{kComponentsRow, i};
+            }
+        }
+        return std::nullopt;
+    }
+
     std::size_t DocumentOutlineModel::childCount(const std::vector<std::size_t>& path) const
     {
-        return source_ != nullptr ? source_->childCount(path) : 0;
+        if (source_ == nullptr) {
+            return 0;
+        }
+        if (path.empty()) {
+            return source_->childCount(path) + (trayComponents().empty() ? 0 : 1);
+        }
+        if (path[0] == kComponentsRow) {
+            return path.size() == 1 ? trayComponents().size() : 0;
+        }
+        return source_->childCount(path);
     }
 
     std::any DocumentOutlineModel::value(const std::any& key)
     {
         auto path = std::any_cast<std::vector<std::size_t>>(key);
+        if (isComponentsGroup(path)) {
+            return std::string("Components");
+        }
+        if (newui::Component* component = componentAt(path)) {
+            const newui::reflection::Class* clazz = newui::reflection::classinfo(typeid(*component));
+            const std::string typeName = clazz != nullptr ? clazz->name() : std::string("Component");
+            return component->name().empty() ? typeName : component->name() + " (" + typeName + ")";
+        }
         newui::SubView* view = source_ != nullptr ? source_->viewAt(path) : nullptr;
         if (view == nullptr) {
             return std::string();
@@ -243,22 +294,34 @@ namespace CodeToolsVsix
                 controller.isExpanded(path), rowTextColor(*this));
         }
 
-        if (view == nullptr) {
+        newui::Component* component = view == nullptr && model != nullptr ? model->componentAt(path) : nullptr;
+        double textLeft = clientBounds().left() + indent + newui::kTreeGlyphWidth;
+        if (view == nullptr && component == nullptr) {
+            if (model != nullptr && model->isComponentsGroup(path)) {
+                newui::Rect groupRect(float(textLeft), clientBounds().top(),
+                    clientBounds().size().width - float(textLeft - clientBounds().left()), clientBounds().size().height);
+                paintText(ctx, groupRect, "Components", dimTextColor(*this), newui::SystemUIFont::Message);
+            }
             return;
         }
 
-        double textLeft = clientBounds().left() + indent + newui::kTreeGlyphWidth;
         textLeft += newui::Item::paintItemIcon(ctx, textLeft, glyphCenterY,
             controller.iconFor(path), controller.iconSize(), controller.iconGap());
 
         newui::Rect textRect(float(textLeft), clientBounds().top(),
             clientBounds().size().width - float(textLeft - clientBounds().left()), clientBounds().size().height);
 
-        std::string name = view->name();
+        std::string name = view != nullptr ? view->name() : component->name();
         if (name.empty()) {
             name = "(unnamed)";
         }
-        std::string typeName = outlineTypeName(*view);
+        std::string typeName;
+        if (view != nullptr) {
+            typeName = outlineTypeName(*view);
+        } else {
+            const newui::reflection::Class* clazz = newui::reflection::classinfo(typeid(*component));
+            typeName = clazz != nullptr ? clazz->name() : std::string("Component");
+        }
 
         double nameWidth = paintText(ctx, textRect, name, rowTextColor(*this), newui::SystemUIFont::Message);
 
@@ -280,13 +343,16 @@ namespace CodeToolsVsix
     std::optional<std::string> DocumentOutlineController::iconFor(const std::vector<std::size_t>& path) const
     {
         const auto* docModel = dynamic_cast<const DocumentOutlineModel*>(model());
-        newui::SubView* view = docModel != nullptr && docModel->source() != nullptr
-            ? docModel->source()->viewAt(path) : nullptr;
-        if (view == nullptr) {
+        newui::Component* row = docModel != nullptr && docModel->source() != nullptr
+            ? static_cast<newui::Component*>(docModel->source()->viewAt(path)) : nullptr;
+        if (row == nullptr && docModel != nullptr) {
+            row = docModel->componentAt(path);
+        }
+        if (row == nullptr) {
             return std::nullopt;
         }
 
-        const newui::reflection::Class* clazz = newui::reflection::classinfo(typeid(*view));
+        const newui::reflection::Class* clazz = newui::reflection::classinfo(typeid(*row));
         if (clazz == nullptr) {
             return std::nullopt;
         }
@@ -335,6 +401,7 @@ namespace CodeToolsVsix
         // starts collapsed like any other real tree, same TreeController
         // default every other consumer here gets.
         treeView_->controller().setExpanded({0}, true);
+        treeView_->controller().setExpanded({DocumentOutlineModel::kComponentsRow}, true);
     }
 
     void DocumentOutline::refresh()
@@ -366,6 +433,26 @@ namespace CodeToolsVsix
             return;
         }
 
+        applyingExternalSelection_ = true;
+        treeView_->clearSelection();
+        for (const auto& path : targetPaths) {
+            expandAncestorsOf(path);
+            treeView_->addToSelection(path);
+        }
+        applyingExternalSelection_ = false;
+    }
+
+    void DocumentOutline::setSelectedComponent(newui::Component* component)
+    {
+        std::set<std::vector<std::size_t>> targetPaths;
+        if (component != nullptr) {
+            if (auto path = model_->pathForComponent(component)) {
+                targetPaths.insert(*path);
+            }
+        }
+        if (targetPaths == treeView_->selectedPaths()) {
+            return;
+        }
         applyingExternalSelection_ = true;
         treeView_->clearSelection();
         for (const auto& path : targetPaths) {
@@ -532,10 +619,18 @@ namespace CodeToolsVsix
         }
 
         std::vector<newui::SubView*> views;
+        newui::Component* component = nullptr;
         for (const auto& path : sender.selectedPaths()) {
             if (newui::SubView* view = model_->source()->viewAt(path)) {
                 views.push_back(view);
+            } else if (component == nullptr) {
+                component = model_->componentAt(path);
             }
+        }
+        // A tray component is selected on its own, like a click on its chip.
+        if (views.empty() && component != nullptr) {
+            onComponentActivated(*this, component);
+            return newui::SyncReturn::Ignored;
         }
         onSelectionActivated(*this, views);
         return newui::SyncReturn::Ignored;

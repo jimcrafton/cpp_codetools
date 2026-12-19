@@ -24,7 +24,8 @@ namespace CodeToolsVsix
         cpptools::BindingCheck check;
     };
 
-    // Every `<object>@<Class>.<method>` listener recorded on a named control under `root`, with the
+    // Every `<object>@<Class>.<method>` listener recorded on a named control under `root` or one of root's own
+    // (non-view, non-internal) components, with the
     // signature its event's handler must have (from reflection). The design-time load keeps a
     // document's "delegates" blocks as descriptor-only listeners, which is what this reads back.
     // Controls without a name (no controller field can refer to them) and descriptors that aren't

@@ -2100,6 +2100,72 @@ TEST_F(DesignerEditorFileFixture, WiringAnEventThroughTheEditorSurvivesSaveAndRe
     ::DeleteFileA(header.c_str());
 }
 
+namespace {
+    // kBindingHeaderNoWiring plus a model, for wiring a tray component's event.
+    const char* kBindingHeaderWithModel =
+        "namespace newui {\n"
+        "enum class SyncReturn { Handled, Ignored };\n"
+        "template<typename S, typename... A> struct Delegate {\n"
+        "    template<typename T> void add(T* i, SyncReturn (T::*m)(S&, A...)) {}\n"
+        "};\n"
+        "struct Model { Delegate<Model> onChanged; };\n"
+        "struct StringListModel : Model {};\n"
+        "class Component { protected: virtual bool internal_init() { return true; } };\n"
+        "class RootController : public Component {};\n"
+        "}\n"
+        "class SaveDialogController : public newui::RootController {\n"
+        "public:\n"
+        "    using RootController::RootController;\n"
+        "};\n";
+}
+
+// A tray model's event wires like a control's: the controller gets a field named after it (RootController binds it to
+// the root's component of that name) and the .add() line; the binding is recorded on the model, saved, read back and
+// verified. (Real gap: every Delegates-row action only accepted a SubView, so clicking one on a tray chip did nothing.)
+TEST_F(DesignerEditorFileFixture, WiringATrayModelsEventSurvivesSaveAndReload)
+{
+    const std::string header = dir_ + "\\SaveDialogController.h";
+    { std::ofstream(header, std::ios::binary) << kBindingHeaderWithModel; }
+    writeFile(R"({ title: "T", rootView: { type: "RootView", childViews: [],
+        components: [ { type: "StringListModel", name: "stringListModel1" } ] } })");
+
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+    ASSERT_EQ(editor.createController("SaveDialogController", "SaveDialogController.h"),
+              CodeToolsVsix::CreateControllerStatus::Adopted);
+    newui::Component* model = editor.workspace()->rootViewProxy()->findComponent("stringListModel1");
+    ASSERT_NE(model, nullptr);
+
+    // The Properties grid's Delegates rows reach the editor for a tray component too.
+    std::string defaultName;
+    editor.workspace()->propertiesPane()->onDelegateDefaultName.syncCallFirst(
+        *editor.workspace()->propertiesPane(), model, "onChanged", defaultName);
+    EXPECT_FALSE(defaultName.empty());
+
+    CodeToolsVsix::WireResult wired;
+    editor.wireDelegate(*model, "onChanged", "", [&](CodeToolsVsix::WireResult r) { wired = std::move(r); });
+    ASSERT_EQ(wired.status, CodeToolsVsix::WireStatus::Ok);
+    const std::string headerText = readAll(header);
+    EXPECT_NE(headerText.find("stringListModel1_->onChanged.add(this, &SaveDialogController::" + wired.handlerName + ")"),
+              std::string::npos) << headerText;
+    EXPECT_NE(headerText.find("StringListModel* stringListModel1_"), std::string::npos) << headerText;
+    ASSERT_EQ(editor.bindingChecks().size(), 1u);
+    EXPECT_EQ(editor.bindingChecks()[0].check.status, cpptools::BindingStatus::Ok) << editor.bindingChecks()[0].check.detail;
+
+    ASSERT_TRUE(editor.save(path.c_str(), path.size()));
+    newui::RootView view2(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot2");
+    TestDesigner testReopened(view2);
+    CodeToolsVsix::DesignerView& reopened = testReopened.view();
+    ASSERT_TRUE(reopened.load(path.c_str(), path.size()));
+    ASSERT_EQ(reopened.bindingChecks().size(), 1u) << readAll(path_);
+    EXPECT_EQ(reopened.bindingChecks()[0].descriptor, wired.descriptor);
+    EXPECT_EQ(reopened.bindingChecks()[0].check.status, cpptools::BindingStatus::Ok) << reopened.bindingChecks()[0].check.detail;
+    ::DeleteFileA(header.c_str());
+}
+
 TEST_F(DesignerEditorFileFixture, WiringNeedsASavedDocumentAndAControllerFirst)
 {
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");

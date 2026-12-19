@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <unordered_map>
@@ -146,6 +147,9 @@ namespace CodeToolsVsix
         bool undo();
         bool redo();
         bool copySelection();
+        // What copySelection() puts on the clipboard: the selected views (else the selected tray component), then the
+        // tray components they use.
+        std::vector<std::string> copyTexts();
         bool cutSelection();
         // Deletes the current selection as one undoable step. description empty = "Delete Control(s)".
         bool deleteSelection(const std::string& description = std::string());
@@ -283,7 +287,7 @@ namespace CodeToolsVsix
         // answers later). handlerName empty = on<Control><Event>.
         // reuseExisting: handlerName is a handler the controller already has - nothing is generated, the
         // event is just connected to it.
-        void wireDelegate(newui::SubView& view, const std::string& delegateName, const std::string& handlerName,
+        void wireDelegate(newui::Component& view, const std::string& delegateName, const std::string& handlerName,
                           std::function<void(WireResult)> done, bool reuseExisting = false);
 
         // What double-clicking a Delegates row does (PropertiesGrid's delegate-activated handler): with
@@ -291,7 +295,7 @@ namespace CodeToolsVsix
         // name beside the saved document - see defaultControllerClassName()) and wires the event to a new
         // on<Control><Event> handler; with a handler already there, just says so (jumping to its source
         // needs editor navigation, not built yet). recorded = the descriptors already on the event.
-        void activateDelegate(newui::SubView& view, const std::string& delegateName,
+        void activateDelegate(newui::Component& view, const std::string& delegateName,
                               const std::vector<std::string>& recorded);
         // What the Delegates row's "+ Generate new handler..." does with the name the user typed: the
         // same controller-create-if-needed and wiring as activateDelegate(), but with that handler name
@@ -299,20 +303,20 @@ namespace CodeToolsVsix
         // isn't a C++ identifier is refused with a status message.
         // reuseExisting: connect to the controller's existing handler of that name instead (the Delegates
         // row's "use <handler>" entries).
-        void wireDelegateAs(newui::SubView& view, const std::string& delegateName, const std::string& handlerName,
+        void wireDelegateAs(newui::Component& view, const std::string& delegateName, const std::string& handlerName,
                             bool reuseExisting = false);
         // The controller's methods an event could be pointed at instead of a new handler: every method in
         // its header (live text if known, else the file) that isn't already on this event. Empty without a
         // controller.
-        std::vector<std::string> reusableHandlers(const newui::SubView& view, const std::string& delegateName) const;
+        std::vector<std::string> reusableHandlers(const newui::Component& view, const std::string& delegateName) const;
         // Opens the controller's header at the handler a recorded descriptor ("this@Class.method") names -
         // through the open-location handler, else the status bar says where it is.
         void openHandlerSource(const std::string& descriptor);
         // Removes one listener: its `.add()` line from the controller's header and its record on the
         // control (see unwireDelegate() in ControllerWiringAction.h). The handler method stays.
-        void unwireDelegate(newui::SubView& view, const std::string& delegateName, const std::string& descriptor);
+        void unwireDelegate(newui::Component& view, const std::string& delegateName, const std::string& descriptor);
         // The name wiring would use for `view`'s event by default - what the name field starts with.
-        static std::string defaultHandlerNameFor(const newui::SubView& view, const std::string& delegateName);
+        static std::string defaultHandlerNameFor(const newui::Component& view, const std::string& delegateName);
         // Asked, when the document has no controller yet, which class and header to create - given the
         // document and a suggestion; nullopt cancels. Unset (a bare editor, e.g. in unit tests) means
         // "take the suggestion". installDialogPrompts() sets it to the New Controller dialog.
@@ -641,7 +645,20 @@ namespace CodeToolsVsix
         };
         // Creates a clone per plan and adds them all as one undoable step named description;
         // free-position targets place each clone at its source bounds moved by offset.
-        bool insertClones(const std::vector<ClonePlan>& plans, const std::string& description, float offset);
+        // known: "@name" references in the texts -> components (the tray's, or addedComponents); addedComponents are
+        // new tray components the paste brings, added to the root as part of the same undo step.
+        bool insertClones(const std::vector<ClonePlan>& plans, const std::string& description, float offset,
+                          const std::map<std::string, newui::Component*>& known = {},
+                          const std::vector<newui::Component*>& addedComponents = {});
+        // The document's tray controllers/models.
+        std::vector<newui::Component*> trayComponents() const;
+    public:
+        // Renames a tray component (undoable). Refused, with a status message, unless name is a C++ identifier no
+        // other component or view in the document has (a generated controller field is named after it).
+        bool renameComponent(newui::Component* component, const std::string& name);
+    private:
+        // A name for a new tray component of component's class that nothing in the document has ("listController2").
+        std::string freshComponentName(const newui::Component& component);
         newui::SubView* pasteTargetForSelection() const;
         bool applyBoundsChanges(const std::vector<BoundsChange>& changes, const std::string& description);
         bool applyOrderChanges(const std::vector<OrderChange>& changes, const std::string& description);

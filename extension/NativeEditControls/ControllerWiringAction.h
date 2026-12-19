@@ -6,7 +6,7 @@
 #include <vector>
 
 #include <newui/reflection.h>
-#include <newui/view.h>
+#include <newui/component.h>
 
 #include "ControllerRef.h"
 #include "DocumentEditService.h"
@@ -74,7 +74,7 @@ namespace CodeToolsVsix
         EditStatus editStatus = EditStatus::Ok;
     };
 
-    // Wires `view`'s `delegateName` event to a new handler on the controller: adds the connect field,
+    // Wires `view`'s (a control, or a tray controller/model) `delegateName` event to a new handler on the controller: adds the connect field,
     // the handler (with the signature the delegate needs) and the `.add()` call to the controller's header
     // through the edit service - so an unsaved edit in an open editor is what is changed, not the disk
     // copy - and, once that succeeds, records the descriptor on `view` (addDescriptorListener) so the
@@ -84,7 +84,7 @@ namespace CodeToolsVsix
     // reuseExisting: handlerName names a handler the controller already has; nothing is generated, the
     // event is just connected to it (field if missing + `.add()` call + the recorded descriptor).
     void wireDelegate(DocumentEditService& service, const std::filesystem::path& documentPath,
-                      const ControllerRef& controller, newui::View& view, const std::string& viewName,
+                      const ControllerRef& controller, newui::Component& view, const std::string& viewName,
                       const newui::reflection::Class& viewClass, const std::string& delegateName,
                       const std::string& handlerName, std::function<void(WireResult)> done,
                       bool reuseExisting = false);
@@ -103,7 +103,7 @@ namespace CodeToolsVsix
     // descriptor that isn't `this@<controller class>.<handler>` has no line to remove: only the
     // control's record is dropped. `done` may run later when the host answers.
     void unwireDelegate(DocumentEditService& service, const std::filesystem::path& documentPath,
-                        const ControllerRef& controller, newui::View& view, const std::string& viewName,
+                        const ControllerRef& controller, newui::Component& view, const std::string& viewName,
                         const newui::reflection::Class& viewClass, const std::string& delegateName,
                         const std::string& descriptor, std::function<void(UnwireStatus)> done);
 
