@@ -16,6 +16,8 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -275,4 +277,56 @@ TEST(MenuDesignerLifecycle, AnOldFilesRadioGroupOf4294967295ReadsAsNone)
     EXPECT_EQ(loaded->menus()[1]->radioGroup(), -1);
     EXPECT_EQ(loaded->menus()[0]->children()[0]->radioGroup(), -1);
     EXPECT_EQ(other.view().documentText().find("4294967295"), std::string::npos);
+}
+
+namespace
+{
+    void collectItems(const newui::MenuItem& parent, std::vector<const newui::MenuItem*>& items)
+    {
+        for (const newui::MenuItem* item : parent.children()) {
+            items.push_back(item);
+            collectItems(*item, items);
+        }
+    }
+
+    std::string readText(const std::filesystem::path& path)
+    {
+        std::ifstream in(path, std::ios::binary);
+        std::ostringstream text;
+        text << in.rdbuf();
+        return text.str();
+    }
+}
+
+// A real file older newui wrote (a frozen copy of Resources/new2.newui): every 4294967295 reads as -1, and a re-save
+// no longer writes it.
+TEST(MenuDesignerLifecycle, ARealOldFileReadsAsNoRadioGroupAndResavesClean)
+{
+    const std::filesystem::path fixture = std::filesystem::path(EXPLORER_TEST_FIXTURES).parent_path()
+        / "designer" / "old-radiogroup-menus.newui";
+    const std::string original = readText(fixture);
+    ASSERT_NE(original.find("radioGroup: 4294967295"), std::string::npos) << fixture.string();
+
+    PropertyEditorRegistry::instance().registerBuiltinEditors();
+    newui::RootView root(nullptr, newui::Rect(0, 0, 1400, 700), "designerRoot");
+    TestDesigner designer{root};
+    const std::wstring wfixture = fixture.wstring();
+    ASSERT_TRUE(designer.view().load(wfixture.c_str(), wfixture.size()));
+
+    newui::MenuBar* bar = onlyBar(designer.view());
+    ASSERT_NE(bar, nullptr);
+    std::vector<const newui::MenuItem*> items;
+    collectItems(bar->root(), items);
+    ASSERT_EQ(items.size(), 3u);
+    for (const newui::MenuItem* item : items) {
+        EXPECT_EQ(item->radioGroup(), -1) << item->text();
+    }
+
+    const std::filesystem::path resaved = std::filesystem::temp_directory_path() / "menu_designer_old_file_resaved.newui";
+    const std::wstring wresaved = resaved.wstring();
+    ASSERT_TRUE(designer.view().save(wresaved.c_str(), wresaved.size()));
+    const std::string text = readText(resaved);
+    std::filesystem::remove(resaved);
+    EXPECT_EQ(text.find("4294967295"), std::string::npos);
+    EXPECT_NE(text.find("MenuBar"), std::string::npos) << "the menu was saved";
 }
