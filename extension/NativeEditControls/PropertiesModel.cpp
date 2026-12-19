@@ -308,6 +308,17 @@ namespace CodeToolsVsix
             return Node();
         }
         case Kind::PropertyGroup: {
+            if (container.property->settableComponentClass() != nullptr && pickerOwner(container) != nullptr) {
+                if (index == 0) {
+                    Node node;
+                    node.kind = Kind::ComponentPicker;
+                    node.property = container.property;
+                    node.ownerClass = container.ownerClass;
+                    node.ownerInstance = container.ownerInstance;
+                    return node;
+                }
+                --index;
+            }
             const Class* nested = container.property->getClass(container.ownerInstance);
             void* nestedInstance = nested != nullptr ? container.property->address(container.ownerInstance) : nullptr;
             if (nested == nullptr || nestedInstance == nullptr) {
@@ -368,12 +379,14 @@ namespace CodeToolsVsix
             return parentRow + properties.size() + (delegatesHeaderVisible(node.ownerClass) ? 1 : 0);
         }
         case Kind::PropertyGroup: {
+            const std::size_t pickerRow =
+                node.property->settableComponentClass() != nullptr && pickerOwner(node) != nullptr ? 1 : 0;
             const Class* nested = node.property->getClass(node.ownerInstance);
             void* nestedInstance = nested != nullptr ? node.property->address(node.ownerInstance) : nullptr;
             if (nested == nullptr || nestedInstance == nullptr) {
-                return 0;
+                return pickerRow;
             }
-            return listedProperties(nested, nestedInstance, node.showAllChildren, false).size();
+            return pickerRow + listedProperties(nested, nestedInstance, node.showAllChildren, false).size();
         }
         case Kind::PropertySubGroup: {
             auto editor = PropertyEditorRegistry::instance().createEditor(
@@ -432,6 +445,8 @@ namespace CodeToolsVsix
         }
         case Kind::ParentPicker:
             return std::string("Parent");
+        case Kind::ComponentPicker:
+            return std::string("Component");
         case Kind::DelegatesHeader:
             return std::string("Delegates");
         case Kind::DelegateEntry:
@@ -444,6 +459,36 @@ namespace CodeToolsVsix
     PropertiesModel::Node PropertiesModel::nodeAt(const std::vector<std::size_t>& path) const
     {
         return resolveNode(path);
+    }
+
+    newui::Component* PropertiesModel::pickerOwner(const Node& node)
+    {
+        return node.ownerClass != nullptr && node.ownerInstance != nullptr
+            ? node.ownerClass->asComponent(node.ownerInstance) : nullptr;
+    }
+
+    bool PropertiesModel::ownedWithin(const newui::Component& component, const newui::Component& owner)
+    {
+        for (const newui::Component* c = component.owner(); c != nullptr; c = c->owner()) {
+            if (c == &owner) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    std::string PropertiesModel::componentPickerLabel(const Node& node)
+    {
+        newui::Component* owner = pickerOwner(node);
+        newui::Component* current = node.property != nullptr && node.ownerInstance != nullptr
+            ? node.property->componentValue(node.ownerInstance) : nullptr;
+        if (current == nullptr || owner == nullptr) {
+            return "(none)";
+        }
+        if (ownedWithin(*current, *owner)) {
+            return "(own)";
+        }
+        return current->name().empty() ? std::string("(unnamed)") : current->name();
     }
 
     std::string PropertiesModel::handlerLabelOf(const std::string& descriptor)

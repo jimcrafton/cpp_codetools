@@ -100,6 +100,8 @@ namespace CodeToolsVsix
         // ownership handoff as View::addChild() itself; an instance with
         // no listener attaching it leaks.
         newui::Delegate<Toolbox, newui::SubView*> onEntryActivated;
+        // The same for a non-visual entry (a controller or model): a fresh, unowned instance for the listener to own.
+        newui::Delegate<Toolbox, newui::Component*> onComponentEntryActivated;
 
         newui::TreeView* treeView() const { return treeView_; }
 
@@ -111,10 +113,15 @@ namespace CodeToolsVsix
         // isn't one (foreign text, out-of-range indices, a factory that fails). The caller owns
         // the result, same handoff as onEntryActivated.
         static newui::SubView* createFromDragPayload(const std::wstring& text);
+        // The non-visual counterpart: a fresh, unowned controller or model, or nullptr when text names a view entry
+        // (or nothing).
+        static newui::Component* createComponentFromDragPayload(const std::wstring& text);
 
         // Whether text is a payload naming a real registry entry - createFromDragPayload()'s
         // validity check without creating anything (for hover feedback, called on every drag move).
         static bool isDragPayload(const std::wstring& text);
+        // Whether text is a payload naming a non-visual entry (a controller or model).
+        static bool isComponentPayload(const std::wstring& text);
 
     private:
         newui::SyncReturn handleProvideDragText(newui::DropSource& sender, std::wstring& outText);

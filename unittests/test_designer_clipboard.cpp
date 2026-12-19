@@ -1,6 +1,8 @@
 #include "../extension/NativeEditControls/DesignerClipboard.h"
+#include "../3rdparty/newui/unittests/testowner.h"
 
 #include <newui/controls.h>
+#include <newui/models.h>
 #include <newui/layout.h>
 #include <newui/rootview.h>
 #include <newui/subview.h>
@@ -220,4 +222,30 @@ TEST(DesignerClipboard, FromTextIgnoresTextThatIsNotViews)
     std::vector<std::string> views = DesignerClipboard::fromText("{ a: 1 }");
     ASSERT_EQ(views.size(), 1u);
     EXPECT_EQ(DesignerClipboard::create(views[0]), nullptr);
+}
+
+// A copied ListView carries its model once (under its controller) and the copy has the model as its own controller's.
+TEST(DesignerClipboard, AListViewCopyCarriesItsModelOnce)
+{
+    TestOwner owner;
+    auto* list = owner.make<newui::ListView>();
+    auto* model = new newui::StringListModel();
+    model->addItem("a");
+    list->setModel(model);
+
+    const std::string text = DesignerClipboard::serialize(*list);
+    std::size_t models = 0;
+    for (std::size_t at = text.find("StringListModel"); at != std::string::npos; at = text.find("StringListModel", at + 1)) {
+        ++models;
+    }
+    EXPECT_EQ(models, 1u) << text;
+
+    newui::SubView* clone = DesignerClipboard::create(text);
+    ASSERT_NE(clone, nullptr);
+    owner.component().addComponent(clone);
+    auto* clonedList = dynamic_cast<newui::ListView*>(clone);
+    ASSERT_NE(clonedList, nullptr);
+    ASSERT_NE(clonedList->model(), nullptr);
+    EXPECT_EQ(clonedList->model()->size(), 1u);
+    EXPECT_EQ(clonedList->model()->owner(), &clonedList->controller());
 }

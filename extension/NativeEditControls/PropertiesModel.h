@@ -75,6 +75,10 @@ namespace CodeToolsVsix
             // selection - a future non-View selection (an Animation, a Component, ...) must never
             // get one.
             ParentPicker,
+            // The first row of a group for a settable component property (a control's controller or model):
+            // which component it uses. property/ownerClass/ownerInstance are the group's. See
+            // PropertiesGrid::onComponentCandidates.
+            ComponentPicker,
             Invalid
         };
 
@@ -174,6 +178,14 @@ namespace CodeToolsVsix
         // "this@Class.method" -> "method"; "object@Class.method" -> "object.method"; anything else as is.
         static std::string handlerLabelOf(const std::string& descriptor);
         static std::string statusPhrase(cpptools::BindingStatus status);
+
+        // The owner of a ComponentPicker row's property, as a Component (nullptr if it isn't one).
+        static newui::Component* pickerOwner(const Node& node);
+        // What a ComponentPicker row shows: "(own)" for a component its owner made for itself, else the component's
+        // name; "(none)" when unset.
+        static std::string componentPickerLabel(const Node& node);
+        // Whether component is owner's own: owner, or something owner owns, owns it.
+        static bool ownedWithin(const newui::Component& component, const newui::Component& owner);
 
     private:
         DelegatePresenter delegatePresenter_;

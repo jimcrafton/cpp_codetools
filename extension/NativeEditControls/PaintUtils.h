@@ -68,4 +68,9 @@ namespace CodeToolsVsix
     // Inactive-row rendering of a Color value - matches PropertyRow::build()'s own original
     // swatch preview. Shared by ColorPropertyEditor::paintValue() (PropertyEditor.h/.cpp).
     void paintSwatch(BLContext& ctx, const newui::Rect& box, const newui::Color& fill, const newui::Color& border);
+
+    // A Resources/-relative SVG icon at size x size, its shape filled with color (an icon paints in currentColor,
+    // which the loader leaves at its default), so it reads on a light or dark background. Cached per name, size and
+    // color; nullptr when it doesn't load.
+    const BLImage* tintedIcon(const std::string& name, int size, BLRgba32 color);
 }

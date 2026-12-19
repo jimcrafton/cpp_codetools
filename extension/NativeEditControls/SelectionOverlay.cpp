@@ -4,6 +4,7 @@
 
 #include <newui/fontmanager.h>
 #include <newui/reflection.h>
+#include <newui/rootview.h>
 #include <newui/uicolormanager.h>
 
 namespace CodeToolsVsix
@@ -142,8 +143,12 @@ namespace CodeToolsVsix
         // chrome around the design surface, since Overlay paints on top
         // of the *entire* hosting RootView pane, not just clipView_'s own
         // area.
-        if (clipView_ != nullptr && !clipView_->isVisible()) {
-            return;   // the design surface is hidden (Source mode) - nothing of it to mark up
+        // The design surface or a page holding it is hidden (Source mode): nothing of it to mark up.
+        for (const newui::View* v = clipView_; v != nullptr && dynamic_cast<const newui::RootView*>(v) == nullptr;
+             v = v->parent()) {
+            if (!v->isVisible()) {
+                return;
+            }
         }
         bool clipping = clipView_ != nullptr;
         if (clipping) {

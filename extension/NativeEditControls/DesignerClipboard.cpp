@@ -65,6 +65,7 @@ namespace CodeToolsVsix
             return std::string();
         }
         newui::reflection::ObjectWriter writer;
+        writer.plan(clazz, &view);
         clazz->write(&view, &writer, std::string());
         return json5::to_string(writer.doc);
     }

@@ -608,6 +608,8 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/Toolbox.cpp
     extension/NativeEditControls/Workspace.cpp
     extension/NativeEditControls/CanvasWell.cpp
+    extension/NativeEditControls/ComponentTray.cpp
+    extension/NativeEditControls/DocumentSettings.cpp
     extension/NativeEditControls/ViewDesignerController.cpp
     extension/NativeEditControls/ViewDesignerModel.cpp
     extension/NativeEditControls/PropertiesModel.cpp
@@ -645,6 +647,10 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/ProjectExplorer.cpp
     extension/NativeEditControls/ExplorerToolWindow.cpp
     extension/NativeEditControls/Logging.cpp)
+# DesignerView.cpp has outgrown the default object-file section limit (C1128), as newui's controls.cpp did.
+if(MSVC)
+    set_source_files_properties(extension/NativeEditControls/DesignerView.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
+endif()
 
 target_compile_definitions(nativeeditcontrols_core PUBLIC
     WIN32_LEAN_AND_MEAN

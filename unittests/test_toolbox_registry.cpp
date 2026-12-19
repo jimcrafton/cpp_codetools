@@ -3,6 +3,7 @@
 #include <newui/bundle.h>
 #include <newui/controls.h>
 #include <newui/layout.h>
+#include <newui/reflection.h>
 #include <newui/splitter.h>
 #include <newui/subview.h>
 #include <newui/controls.h>
@@ -18,13 +19,16 @@
 
 TEST(ToolboxRegistry, CategoriesAreInMainDcHtmlsOwnDisplayOrder) {
     const auto& categories = CodeToolsVsix::ToolboxRegistry::categories();
-    ASSERT_EQ(categories.size(), 5u);
+    ASSERT_EQ(categories.size(), 7u);
     EXPECT_EQ(categories[0].displayName, "Containers");
     EXPECT_EQ(categories[1].displayName, "Basic");
     EXPECT_EQ(categories[2].displayName, "Text & Input");
     EXPECT_EQ(categories[3].displayName, "Data");
     EXPECT_EQ(categories[4].displayName, "Menu & Toolbar");
+    EXPECT_EQ(categories[5].displayName, "Controllers");
+    EXPECT_EQ(categories[6].displayName, "Models");
 }
+
 
 namespace {
     bool hasEntry(const CodeToolsVsix::ToolboxCategory& category, const std::string& name) {
@@ -246,4 +250,29 @@ TEST(ToolboxRegistryIsContainer, FalseForAControlWithInternalPartsAndForTheInter
 
     tabs->destroy();
     delete tabs;
+}
+
+// The non-visual categories list concrete controllers and models, each built unowned by its componentFactory, with
+// an icon; none is a view.
+TEST(ToolboxRegistry, ControllersAndModelsAreNonVisualEntriesThatBuildTheirClass) {
+    const auto& categories = CodeToolsVsix::ToolboxRegistry::categories();
+    ASSERT_EQ(categories.size(), 7u);
+    for (const std::string expected : { "ListController", "TreeController", "TableController" }) {
+        EXPECT_TRUE(hasEntry(categories[5], expected)) << expected;
+    }
+    for (const std::string expected : { "StringListModel", "StringTreeModel" }) {
+        EXPECT_TRUE(hasEntry(categories[6], expected)) << expected;
+    }
+    for (std::size_t c : { std::size_t(5), std::size_t(6) }) {
+        for (const auto& entry : categories[c].entries) {
+            ASSERT_TRUE(entry.isComponent()) << entry.displayName;
+            EXPECT_FALSE(entry.iconResourceName.empty()) << entry.displayName;
+            newui::Component* made = entry.componentFactory();
+            ASSERT_NE(made, nullptr) << entry.displayName;
+            EXPECT_EQ(made->owner(), nullptr);
+            EXPECT_EQ(dynamic_cast<newui::View*>(made), nullptr);
+            EXPECT_EQ(newui::reflection::classinfo(typeid(*made))->name(), entry.displayName);
+            made->free();
+        }
+    }
 }

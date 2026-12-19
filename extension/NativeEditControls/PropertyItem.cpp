@@ -286,6 +286,8 @@ namespace CodeToolsVsix
         std::string keyText;
         if (node.kind == PropertiesModel::Kind::ParentPicker) {
             keyText = "Parent";
+        } else if (node.kind == PropertiesModel::Kind::ComponentPicker) {
+            keyText = "Component";
         } else if (node.kind == PropertiesModel::Kind::DelegateEntry) {
             keyText = node.delegate->name();
         } else if (node.kind == PropertiesModel::Kind::SubPropertyEntry) {
@@ -309,6 +311,11 @@ namespace CodeToolsVsix
             auto* parentSub = dynamic_cast<newui::SubView*>(parent);
             std::string label = parentSub != nullptr ? parentSub->name() : (parent != nullptr ? "(root)" : "(none)");
             paintText(ctx, valueRect, label, rowTextColor(*this));
+            return;
+        }
+
+        if (node.kind == PropertiesModel::Kind::ComponentPicker) {
+            paintText(ctx, valueRect, PropertiesModel::componentPickerLabel(node), rowTextColor(*this));
             return;
         }
 

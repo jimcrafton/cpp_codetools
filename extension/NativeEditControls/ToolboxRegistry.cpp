@@ -1,5 +1,6 @@
 #include "ToolboxRegistry.h"
 
+#include <newui/controllers.h>
 #include <newui/controls.h>
 #include <newui/layout.h>
 #include <newui/models.h>
@@ -39,6 +40,32 @@ namespace CodeToolsVsix
 
         // A new ListView / DropDownList comes up with a few placeholder rows, or it would drop onto
         // the canvas looking empty - and ListModelEditor / the "items" property edit them from there.
+        bool derivesFrom(const newui::reflection::Class* clazz, const std::type_info& base)
+        {
+            const newui::reflection::Class* baseClass =
+                newui::reflection::ReflectionRegistry::getClass(std::type_index(base));
+            for (const newui::reflection::Class* c = clazz; c != nullptr; c = c->parentClass()) {
+                if (c == baseClass) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // A concrete controller or model: what the component tray holds.
+        bool isNonVisualComponent(const newui::reflection::Class* clazz)
+        {
+            return !clazz->isAbstract()
+                && (derivesFrom(clazz, typeid(newui::Controller)) || derivesFrom(clazz, typeid(newui::Model)));
+        }
+
+        newui::Component* createInstanceAsComponent(const newui::reflection::Class* clazz)
+        {
+            void* raw = nullptr;
+            clazz->createInstance(&raw);
+            return raw != nullptr ? clazz->asComponent(raw) : nullptr;
+        }
+
         void seedListRows(newui::SubView* view)
         {
             auto model = std::make_unique<newui::StringListModel>();
@@ -120,6 +147,11 @@ namespace CodeToolsVsix
                 {"ToolbarSeparator", "Images/icons/toolbox/toolbarseparator.svg"},
                 {"Toolbar", "Images/icons/toolbox/toolbar.svg"},
                 {"MenuBar", "Images/icons/toolbox/menubar.svg"},
+                {"ListController", "Images/icons/toolbox/controller.svg"},
+                {"TreeController", "Images/icons/toolbox/controller.svg"},
+                {"TableController", "Images/icons/toolbox/controller.svg"},
+                {"StringListModel", "Images/icons/toolbox/model.svg"},
+                {"StringTreeModel", "Images/icons/toolbox/model.svg"},
             };
             static const std::string empty;
             auto it = table.find(className);
@@ -140,6 +172,8 @@ namespace CodeToolsVsix
                 {"textinput", "Text & Input"},
                 {"data", "Data"},
                 {"menutoolbar", "Menu & Toolbar"},
+                {"controllers", "Controllers"},
+                {"models", "Models"},
             };
             return order;
         }
@@ -163,6 +197,12 @@ namespace CodeToolsVsix
                 }
 
                 for (const newui::reflection::Class* clazz : newui::reflection::ReflectionRegistry::classesWithCategory(slug)) {
+                    if (isNonVisualComponent(clazz)) {
+                        ToolboxEntry entry{ clazz->name(), {}, toolboxIconFor(clazz->name()) };
+                        entry.componentFactory = [clazz]() { return createInstanceAsComponent(clazz); };
+                        category.entries.push_back(std::move(entry));
+                        continue;
+                    }
                     if (!isSubViewDerived(clazz)) {
                         continue;
                     }

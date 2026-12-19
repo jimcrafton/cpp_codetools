@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CanvasWell.h"
+#include "ComponentTray.h"
 #include "DesignerSurface.h"
 #include "DocumentOutline.h"
 #include "FontsSurface.h"
@@ -113,6 +114,7 @@ namespace CodeToolsVsix
 
         newui::Toolbar* topBar() const { return topBar_; }
         CanvasWell* canvasWell() const { return canvasWell_; }
+        ComponentTray* componentTray() const { return componentTray_; }
         Toolbox* toolboxPane() const { return toolboxPane_; }
         DocumentOutline* documentOutlinePane() const { return documentOutlinePane_; }
         PropertiesGrid* propertiesPane() const { return propertiesPane_; }
@@ -230,6 +232,7 @@ namespace CodeToolsVsix
         DesignerSurface surface_ = DesignerSurface::Designer;
         newui::Toolbar* topBar_ = nullptr;
         CanvasWell* canvasWell_ = nullptr;
+        ComponentTray* componentTray_ = nullptr;
         Toolbox* toolboxPane_ = nullptr;
         DocumentOutline* documentOutlinePane_ = nullptr;
         PropertiesGrid* propertiesPane_ = nullptr;

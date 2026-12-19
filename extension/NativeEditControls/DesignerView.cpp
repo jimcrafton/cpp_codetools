@@ -173,32 +173,6 @@ namespace CodeToolsVsix
             return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         }
 
-        // Splits at the final \ or / into (everything before, everything
-        // after) - empty first element if there's no separator at all.
-        std::pair<std::wstring, std::wstring> splitLastComponent(const std::wstring& path)
-        {
-            std::size_t pos = path.find_last_of(L"\\/");
-            if (pos == std::wstring::npos)
-            {
-                return { std::wstring(), path };
-            }
-            return { path.substr(0, pos), path.substr(pos + 1) };
-        }
-
-        std::wstring stripExtension(const std::wstring& fileName)
-        {
-            std::size_t pos = fileName.find_last_of(L'.');
-            return pos == std::wstring::npos ? fileName : fileName.substr(0, pos);
-        }
-
-        // Bare filename, minus extension - for the throwaway scratchFrame's
-        // own name in load() below. Empty if path has no filename at all.
-        std::string bundleDisplayNameFor(const std::wstring& path)
-        {
-            auto [fileDir, fileName] = splitLastComponent(path);
-            return fileName.empty() ? std::string() : wideToUtf8(stripExtension(fileName));
-        }
-
         // The real newui::Dialog::showOpenFile()/showSaveFile() (native
         // IFileDialog, dialogs.h) - not a raw GetOpenFileNameW()/
         // GetSaveFileNameW() call, which would've duplicated a real,
@@ -378,6 +352,27 @@ namespace CodeToolsVsix
         connect(workspace_->onDesignSurfaceChanged, [this](auto&&... a) { return handleDesignSurfaceChanged(std::forward<decltype(a)>(a)...); });
 		connect(viewDesignerModel_->onChanged, [this](auto&&... a) { return handleViewDesignerModelChanged(std::forward<decltype(a)>(a)...); });
 
+        // The document's own settings: its title is the mock frame's, and Properties edits it with nothing selected.
+        DocumentSettings::registerReflection();
+        documentSettings_ = createOwned<DocumentSettings>();
+        connect(documentSettings_->onChanged, [this](newui::Model&) {
+            workspace_->frameProxy()->setTitle(documentSettings_->title());
+            refreshSourceIfUnedited();
+            rootView()->markDirty();
+            return newui::SyncReturn::Handled;
+        });
+
+        // The component tray shows what the document's root owns; the Toolbox's controllers and models land there.
+        workspace_->componentTray()->setRoot(workspace_->rootViewProxy());
+        connect(workspace_->componentTray()->onComponentClicked, [this](ComponentTray&, newui::Component* component) {
+            selectComponent(component);
+            return newui::SyncReturn::Handled;
+        });
+        connect(workspace_->toolboxPane()->onComponentEntryActivated, [this](Toolbox&, newui::Component* component) {
+            addComponent(component);
+            return newui::SyncReturn::Handled;
+        });
+
 
         // A drop target on the design surface's root: COMDropTarget's hit-test walks up from
         // whichever View is under the cursor, so this catches a drop anywhere over the document,
@@ -403,6 +398,18 @@ namespace CodeToolsVsix
         });
         connect(grid->onParentChangeRequested, [this](PropertiesGrid&, newui::SubView* view, newui::SubView* newParent) {
             handlePropertiesParentChangeRequested(view, newParent);
+            return newui::SyncReturn::Handled;
+        });
+        connect(grid->onComponentCandidates, [this](PropertiesGrid&, newui::Component* owner,
+                                                    const newui::reflection::Property* property,
+                                                    PropertiesGrid::ComponentCandidates& out) {
+            out = componentCandidatesFor(owner, property);
+            return newui::SyncReturn::Handled;
+        });
+        connect(grid->onComponentChangeRequested, [this](PropertiesGrid&, newui::Component* owner,
+                                                         const newui::reflection::Property* property,
+                                                         newui::Component* target) {
+            changeComponent(owner, property, target);
             return newui::SyncReturn::Handled;
         });
         workspace_->setUndoStack(&undoStack_);
@@ -1244,7 +1251,7 @@ namespace CodeToolsVsix
         std::string label = description;
         std::vector<newui::SubView*> selected = viewDesignerController_->selected();
         if (selected.empty()) {
-            return false;
+            return deleteSelectedComponent();
         }
         abandonMenuEdit();
         if (label.empty()) {
@@ -1514,10 +1521,249 @@ namespace CodeToolsVsix
         return newui::SyncReturn::Handled;
     }
 
+    void DesignerView::addComponent(newui::Component* component)
+    {
+        if (component == nullptr) {
+            return;
+        }
+        if (workspace_ == nullptr || sourceMode_) {
+            component->free();
+            return;
+        }
+        const newui::reflection::Class* clazz = newui::reflection::classinfo(typeid(*component));
+        std::string base = clazz != nullptr ? clazz->name() : std::string("component");
+        base[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(base[0])));
+        newui::RootViewProxy* root = workspace_->rootViewProxy();
+        // A loaded file's component names aren't in the name manager: skip those too.
+        std::string name = rootView()->nameManager().generateName(base);
+        while (root->findComponent(name) != nullptr) {
+            name = rootView()->nameManager().generateName(base);
+        }
+        component->setName(name);
+        component->setDesignTime(true);
+
+        newui::UndoableAction action;
+        action.description = "Add " + (clazz != nullptr ? clazz->name() : std::string("Component"));
+        action.doIt = [this, root, component]() {
+            root->addComponent(component);
+            viewDesignerModel_->refresh();
+            selectComponent(component);
+        };
+        action.undoIt = [this, root, component]() {
+            if (selectedComponent() == component) {
+                selectComponent(nullptr);
+            }
+            root->removeComponent(component);
+            viewDesignerModel_->refresh();
+        };
+        keepWhileDetached(action, { component });
+        undoStack_.push(std::move(action));
+    }
+
+    void DesignerView::selectComponent(newui::Component* component)
+    {
+        if (workspace_ == nullptr) {
+            return;
+        }
+        viewDesignerController_->clearSelection();
+        workspace_->componentTray()->setSelected(component);
+        // Not one of the tray's (gone meanwhile): nothing to show.
+        newui::Component* shown = workspace_->componentTray()->selected();
+        workspace_->propertiesPane()->setSelection(shown != nullptr ? shown : idleSelection());
+        rootView()->markDirty();
+    }
+
+    newui::Component* DesignerView::selectedComponent() const
+    {
+        return workspace_ != nullptr ? workspace_->componentTray()->selected() : nullptr;
+    }
+
+    namespace
+    {
+        // Each place in obj that points at target through a settable component property ("name.property").
+        void collectUses(newui::Component& obj, const newui::Component* target, std::vector<std::string>& out)
+        {
+            const newui::reflection::Class* clazz = newui::reflection::classinfo(typeid(obj));
+            if (clazz == nullptr || &obj == target) {
+                return;
+            }
+            void* instance = dynamic_cast<void*>(&obj);   // the most-derived object, which reflection expects
+            std::vector<const newui::reflection::Property*> properties;
+            clazz->allProperties(properties);
+            for (const newui::reflection::Property* property : properties) {
+                if (property->settableComponentClass() != nullptr && property->componentValue(instance) == target) {
+                    out.push_back((obj.name().empty() ? clazz->name() : obj.name()) + "." + property->name());
+                }
+            }
+        }
+
+        void collectViewUses(newui::SubView& view, const newui::Component* target, std::vector<std::string>& out)
+        {
+            collectUses(view, target, out);
+            for (newui::SubView* child : view.childViews()) {
+                collectViewUses(*child, target, out);
+            }
+        }
+    }
+
+    std::vector<std::string> DesignerView::usesOf(const newui::Component* component) const
+    {
+        std::vector<std::string> uses;
+        if (workspace_ == nullptr || component == nullptr) {
+            return uses;
+        }
+        newui::RootViewProxy* root = workspace_->rootViewProxy();
+        for (newui::SubView* child : root->childViews()) {
+            collectViewUses(*child, component, uses);
+        }
+        for (newui::Component* owned : root->components()) {
+            if (ComponentTray::isTrayComponent(*owned)) {
+                collectUses(*owned, component, uses);
+            }
+        }
+        return uses;
+    }
+
+    namespace
+    {
+        bool isOfClass(const newui::Component& component, const newui::reflection::Class* clazz)
+        {
+            for (const newui::reflection::Class* c = newui::reflection::classinfo(typeid(component)); c != nullptr;
+                 c = c->parentClass()) {
+                if (c == clazz) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        newui::Component* currentComponent(newui::Component& owner, const newui::reflection::Property& property)
+        {
+            return property.componentValue(dynamic_cast<void*>(&owner));
+        }
+    }
+
+    PropertiesGrid::ComponentCandidates DesignerView::componentCandidatesFor(newui::Component* owner,
+        const newui::reflection::Property* property) const
+    {
+        PropertiesGrid::ComponentCandidates candidates;
+        const newui::reflection::Class* clazz = property != nullptr ? property->settableComponentClass() : nullptr;
+        if (workspace_ == nullptr || owner == nullptr || clazz == nullptr) {
+            return candidates;
+        }
+        newui::Component* current = currentComponent(*owner, *property);
+        const bool currentIsOwn = current != nullptr && PropertiesModel::ownedWithin(*current, *owner);
+        std::string currentLabel = "(none)";
+        if (current != nullptr) {
+            currentLabel = currentIsOwn ? "(own)" : (current->name().empty() ? "(unnamed)" : current->name());
+        }
+        candidates.push_back({ current, currentLabel });
+        for (newui::Component* owned : workspace_->rootViewProxy()->components()) {
+            if (owned != current && ComponentTray::isTrayComponent(*owned) && isOfClass(*owned, clazz)) {
+                candidates.push_back({ owned, owned->name() });
+            }
+        }
+        if (!currentIsOwn && !clazz->isAbstract()) {
+            candidates.push_back({ nullptr, "(new own " + clazz->name() + ")" });
+        }
+        return candidates;
+    }
+
+    void DesignerView::changeComponent(newui::Component* owner, const newui::reflection::Property* property,
+        newui::Component* target)
+    {
+        const newui::reflection::Class* clazz = property != nullptr ? property->settableComponentClass() : nullptr;
+        if (workspace_ == nullptr || owner == nullptr || clazz == nullptr) {
+            return;
+        }
+        newui::Component* current = currentComponent(*owner, *property);
+        if (target == nullptr) {
+            void* raw = nullptr;
+            if (!clazz->isAbstract()) {
+                clazz->createInstance(&raw);
+            }
+            target = raw != nullptr ? clazz->asComponent(raw) : nullptr;
+            if (target == nullptr) {
+                return;
+            }
+            target->setDesignTime(true);
+        }
+        if (target == current || !isOfClass(*target, clazz)) {
+            return;
+        }
+
+        // The one going out, if owner made it, is taken from its owner first so the setter doesn't free it.
+        auto apply = [this, owner, property](newui::Component* from, newui::Component* to) {
+            if (from != nullptr && PropertiesModel::ownedWithin(*from, *owner)) {
+                from->owner()->removeComponent(from);
+            }
+            property->setComponent(dynamic_cast<void*>(owner), to);
+            viewDesignerModel_->refresh();
+            if (auto* view = dynamic_cast<newui::SubView*>(owner)) {
+                view->style().markDirty();
+                view->updateLayout();
+            }
+            rootView()->markDirty();
+            // The rows under the property are the new component's; rebuilt after the picker's own event is done.
+            auto reselect = [this, owner] {
+                if (workspace_->propertiesPane()->selected() == owner) {
+                    workspace_->propertiesPane()->setSelection(owner);
+                }
+            };
+            if (newui::RunLoop::current()) {
+                newui::RunLoop::current().post(this, std::move(reselect));
+            } else {
+                reselect();
+            }
+        };
+        newui::UndoableAction action;
+        action.description = "Set " + property->name();
+        action.doIt = [apply, current, target]() { apply(current, target); };
+        action.undoIt = [apply, current, target]() { apply(target, current); };
+        std::vector<newui::Component*> kept = { target };
+        if (current != nullptr) {
+            kept.push_back(current);
+        }
+        keepWhileDetached(action, kept);
+        undoStack_.push(std::move(action));
+    }
+
+    bool DesignerView::deleteSelectedComponent()
+    {
+        newui::Component* component = selectedComponent();
+        if (component == nullptr) {
+            return false;
+        }
+        const std::vector<std::string> uses = usesOf(component);
+        if (!uses.empty()) {
+            setDelegateStatusMessage("Can't delete " + component->name() + ": " + uses.front() + " uses it");
+            return false;
+        }
+        newui::RootViewProxy* root = workspace_->rootViewProxy();
+        newui::UndoableAction action;
+        action.description = "Delete " + component->name();
+        action.doIt = [this, root, component]() {
+            if (selectedComponent() == component) {
+                selectComponent(nullptr);
+            }
+            root->removeComponent(component);
+            viewDesignerModel_->refresh();
+        };
+        action.undoIt = [this, root, component]() {
+            root->addComponent(component);
+            viewDesignerModel_->refresh();
+            selectComponent(component);
+        };
+        keepWhileDetached(action, { component });
+        undoStack_.push(std::move(action));
+        return true;
+    }
+
     newui::SyncReturn DesignerView::handleSelectionChanged(ViewDesignerController& sender)
     {
         if (workspace_ != nullptr) {
-            workspace_->propertiesPane()->setSelection(sender.primary());
+            workspace_->componentTray()->setSelected(nullptr);
+            workspace_->propertiesPane()->setSelection(sender.primary() != nullptr ? sender.primary() : idleSelection());
             workspace_->documentOutlinePane()->setSelection(sender.selected());
             if (menuDesigner_ != nullptr) {
                 if (auto* bar = dynamic_cast<newui::MenuBar*>(sender.primary())) {
@@ -1683,6 +1929,7 @@ namespace CodeToolsVsix
 
     newui::SyncReturn DesignerView::handleViewDesignerModelChanged(newui::Model& /*sender*/)
     {
+        workspace_->componentTray()->refresh();
         refreshSourceIfUnedited();
         return newui::SyncReturn::Handled;
     }
@@ -1699,13 +1946,18 @@ namespace CodeToolsVsix
             return newui::Bundle::instance().writeRootViewToText(*workspace_->rootViewProxy(), std::string(), /*designMode=*/true);
         }
 
-        // The saved file's other top-level keys (its title, ...) ride along, as they do on Save.
+        // The saved file's other top-level keys ride along, as they do on Save.
         std::string existing;
         if (document_ != nullptr && document_->hasFilePath()) {
-            std::ifstream in(utf8ToWide(document_->filePath()), std::ios::binary);
-            existing.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            existing = readTextFile(document_->filePath());
         }
-        return withControllerRef(newui::Bundle::instance().writeRootViewToText(*workspace_->rootViewProxy(), existing, /*designMode=*/true));
+        return frameDocumentText(existing);
+    }
+
+    std::string DesignerView::frameDocumentText(const std::string& base) const
+    {
+        const std::string withTitle = newui::Bundle::withFrameTitle(base, documentSettings_->title());
+        return withControllerRef(newui::Bundle::instance().writeRootViewToText(*workspace_->rootViewProxy(), withTitle, /*designMode=*/true));
     }
 
     std::string DesignerView::withControllerRef(std::string text) const
@@ -2230,6 +2482,7 @@ namespace CodeToolsVsix
 
         // Read into a scratch surface first: a text that doesn't parse changes nothing.
         std::vector<newui::SubView*> incoming;
+        std::vector<newui::Component*> incomingComponents;   // the scratch root's "components": the tray's
         newui::Size clientSize;
         if (shape_ == DocumentShape::Fragment) {
             newui::SubView* fragment = DesignerClipboard::create(text);
@@ -2251,6 +2504,13 @@ namespace CodeToolsVsix
             for (newui::SubView* child : incoming) {
                 scratch->removeChild(child);
             }
+            // Taken out before the scratch goes, or they'd be freed with it while the new views still use them.
+            for (newui::Component* component : std::vector<newui::Component*>(scratch->components())) {
+                if (ComponentTray::isTrayComponent(*component)) {
+                    scratch->removeComponent(component);
+                    incomingComponents.push_back(component);
+                }
+            }
             clientSize = scratch->bounds().size();
             scratch->free();
         }
@@ -2258,46 +2518,67 @@ namespace CodeToolsVsix
         abandonMenuEdit();
         newui::RootViewProxy* surface = workspace_->rootViewProxy();
         const std::vector<newui::SubView*> outgoing = surface->childViews();
+        std::vector<newui::Component*> outgoingComponents;
+        if (shape_ == DocumentShape::Frame) {
+            for (newui::Component* component : surface->components()) {
+                if (ComponentTray::isTrayComponent(*component)) {
+                    outgoingComponents.push_back(component);
+                }
+            }
+        }
         const bool hasClientSize = clientSize.width > 0.0f && clientSize.height > 0.0f;
         const newui::Size newFrameSize = hasClientSize
             ? newui::Size(clientSize.width, clientSize.height + newui::FrameProxy::kTitleBarHeight) : newui::Size();
         const newui::Size oldFrameSize = workspace_->frameProxy()->bounds().size();
-        const std::string oldTitle = workspace_->frameProxy()->title();
+        const std::string oldTitle = documentSettings_->title();
         std::string newTitle = oldTitle;
         if (shape_ == DocumentShape::Fragment) {
             newTitle = incoming.front()->name();
         } else {
-            newui::Frame scratchFrame;
-            if (newui::Bundle::instance().loadFrameFromText(scratchFrame, text)) {
-                newTitle = scratchFrame.getTitle();
-            }
+            newTitle = newui::Bundle::frameTitleFromText(text);
         }
 
         // Swaps whole trees rather than rebuilding: the detached one is kept alive by this
         // action, so undoing restores the very same controls earlier undo steps refer to.
         auto swapIn = [this, surface](const std::vector<newui::SubView*>& in, const std::vector<newui::SubView*>& out,
+                          const std::vector<newui::Component*>& inComponents,
+                          const std::vector<newui::Component*>& outComponents,
                           const newui::Size& frameSize, const std::string& title) {
             viewDesignerController_->clearSelection();
+            selectComponent(nullptr);
             for (newui::SubView* child : out) {
                 surface->removeChild(child);
+            }
+            for (newui::Component* component : outComponents) {
+                surface->removeComponent(component);
+            }
+            for (newui::Component* component : inComponents) {
+                surface->addComponent(component);
             }
             for (newui::SubView* child : in) {
                 surface->addChild(child);
             }
             workspace_->setCanvasFrameSize(frameSize);
             workspace_->frameProxy()->updateLayout();
-            workspace_->frameProxy()->setTitle(title);
+            documentSettings_->setTitle(title);
             viewDesignerModel_->refresh();
+            showIdleSelection();
             markDirty();
             rootView()->markDirty();
         };
 
         newui::UndoableAction action;
         action.description = "Edit Source";
-        action.doIt = [swapIn, incoming, outgoing, newFrameSize, newTitle] { swapIn(incoming, outgoing, newFrameSize, newTitle); };
-        action.undoIt = [swapIn, incoming, outgoing, oldFrameSize, oldTitle] { swapIn(outgoing, incoming, oldFrameSize, oldTitle); };
+        action.doIt = [swapIn, incoming, outgoing, incomingComponents, outgoingComponents, newFrameSize, newTitle] {
+            swapIn(incoming, outgoing, incomingComponents, outgoingComponents, newFrameSize, newTitle);
+        };
+        action.undoIt = [swapIn, incoming, outgoing, incomingComponents, outgoingComponents, oldFrameSize, oldTitle] {
+            swapIn(outgoing, incoming, outgoingComponents, incomingComponents, oldFrameSize, oldTitle);
+        };
         std::vector<newui::Component*> kept(incoming.begin(), incoming.end());
         kept.insert(kept.end(), outgoing.begin(), outgoing.end());
+        kept.insert(kept.end(), incomingComponents.begin(), incomingComponents.end());
+        kept.insert(kept.end(), outgoingComponents.begin(), outgoingComponents.end());
         keepWhileDetached(action, kept);
         undoStack_.push(std::move(action));
 
@@ -2445,6 +2726,10 @@ namespace CodeToolsVsix
             endToolboxHover();
             return false;
         }
+        if (Toolbox::isComponentPayload(payload)) {
+            endToolboxHover();   // lands in the tray, not at the cursor: no ghost
+            return true;
+        }
         if (hoverGhost_ == nullptr) {
             hoverGhost_ = createOwned<newui::SubView>();
         }
@@ -2521,6 +2806,11 @@ namespace CodeToolsVsix
         endToolboxHover();  // a drop ends the hover - the cues must not linger over the new control
         if (workspace_ == nullptr || document_ == nullptr || sourceMode_) {
             return false;
+        }
+        if (Toolbox::isComponentPayload(payload)) {
+            newui::Component* component = Toolbox::createComponentFromDragPayload(payload);
+            addComponent(component);
+            return component != nullptr;
         }
         newui::SubView* created = Toolbox::createFromDragPayload(payload);
         if (created == nullptr) {
@@ -2856,12 +3146,19 @@ namespace CodeToolsVsix
             surface->removeChild(child);
             child->free();
         }
+        const std::vector<newui::Component*> owned = surface->components();
+        for (newui::Component* component : owned) {
+            if (ComponentTray::isTrayComponent(*component)) {
+                component->free();
+            }
+        }
 
-        workspace_->frameProxy()->setTitle(std::string());
+        documentSettings_->setTitle(std::string());
         workspace_->setCanvasFrameSize(newui::Size());  // back to the default blank-document size
         viewDesignerModel_->refresh();
         undoStack_.clear();
         resetNames();
+        showIdleSelection();
         refreshUndoRedoButtons();
         if (resetDocument) {
             document_->reset();
@@ -2971,6 +3268,19 @@ namespace CodeToolsVsix
         }
     }
 
+    newui::Component* DesignerView::idleSelection() const
+    {
+        return shape_ == DocumentShape::Frame ? documentSettings_ : nullptr;
+    }
+
+    void DesignerView::showIdleSelection()
+    {
+        if (workspace_ == nullptr || !viewDesignerController_->selected().empty() || selectedComponent() != nullptr) {
+            return;
+        }
+        workspace_->propertiesPane()->setSelection(idleSelection());
+    }
+
     void DesignerView::resetNames()
     {
         newui::RootView* root = rootView();
@@ -3078,8 +3388,6 @@ namespace CodeToolsVsix
 
     bool DesignerView::loadFromFile(const std::string& absolutePath)
     {
-        std::wstring path = utf8ToWide(absolutePath);
-        std::string bundleName = bundleDisplayNameFor(path);
 
         const std::string text = readTextFile(absolutePath);
         DocumentShape shape = DocumentShape::Frame;
@@ -3152,22 +3460,8 @@ namespace CodeToolsVsix
             : newui::Size());
         workspace_->frameProxy()->updateLayout();
 
-        // The file's own top-level "title" is a Frame property, a sibling
-        // of "rootView" (see writeRootView()'s own comment) - not something
-        // loadRootView() above ever touches. Bundle has no lighter-weight
-        // way to read just that one property, so this uses loadFrame() on
-        // a throwaway, never-initialize()'d Frame purely to read its
-        // title() back out; scratchFrame (and whatever rootView tree
-        // loadFrame() reconstructs onto it, which this never touches) goes
-        // out of scope right after. A failed load here just leaves
-        // frameProxy_'s title unset - not fatal to the real rootView load
-        // above, which already succeeded.
-        newui::Frame scratchFrame;
-        scratchFrame.setName(bundleName);
-        if (newui::Bundle::instance().loadFrameFromFile(scratchFrame, absolutePath))
-        {
-            workspace_->frameProxy()->setTitle(scratchFrame.getTitle());
-        }
+        // The title is a top-level key beside "rootView", which loadRootView() doesn't read.
+        documentSettings_->setTitle(newui::Bundle::frameTitleFromText(text));
 
         // A real top-level RootView's own "visible" flag is never actually
         // exercised (a real OS window's visibility is controlled by
@@ -3210,7 +3504,7 @@ namespace CodeToolsVsix
             ? newui::Size(canvas.width, canvas.height + newui::FrameProxy::kTitleBarHeight)
             : newui::Size());
         workspace_->frameProxy()->updateLayout();
-        workspace_->frameProxy()->setTitle(fragment->name());
+        documentSettings_->setTitle(fragment->name());   // shown only: a fragment has no title of its own
         workspace_->rootViewProxy()->setVisible(true);
 
         finishLoad();
@@ -3231,6 +3525,7 @@ namespace CodeToolsVsix
         // (and anything else reading viewDesignerModel_) needs this to
         // pick up the freshly loaded tree.
         viewDesignerModel_->refresh();
+        showIdleSelection();
 
         // A freshly loaded document has no undo history of its own - same
         // "New" already does (handleNewClicked()). Without this, a stale
@@ -3301,34 +3596,20 @@ namespace CodeToolsVsix
             return true;
         }
 
-        // No Bundle::setExecutableDirOverride() call here - see load()'s
-        // own comment. writeRootViewToFile() resolves directly against
-        // absolutePath.
-        if (!newui::Bundle::instance().writeRootViewToFile(*workspace_->rootViewProxy(), absolutePath, /*designMode=*/true))
+        // The target's other top-level keys are kept; a Save As to a new file keeps the open document's instead.
+        std::string base = readTextFile(absolutePath);
+        if (base.empty() && document_ != nullptr && document_->hasFilePath()) {
+            base = readTextFile(document_->filePath());
+        }
+        const std::string out = frameDocumentText(base);
+        std::ofstream file(utf8ToWide(absolutePath), std::ios::binary | std::ios::trunc);
+        file << out;
+        file.flush();
+        if (out.empty() || !file)
         {
-            logToDebugOut(L"DesignerView::save: Bundle::writeRootViewToFile failed");
+            logToDebugOut(L"DesignerView::save: writing the document failed");
             return false;
         }
-
-        // The file just written carries only the keys it already had; add the controller reference
-        // if it isn't there (a new file, a Save As, or one set since the file was last saved).
-        if (controllerRef_)
-        {
-            const std::string written = readTextFile(absolutePath);
-            const std::string withKey = withControllerRef(written);
-            if (withKey != written)
-            {
-                std::ofstream file(utf8ToWide(absolutePath), std::ios::binary | std::ios::trunc);
-                file << withKey;
-                file.flush();
-                if (!file)
-                {
-                    logToDebugOut(L"DesignerView::save: writing the controller reference failed");
-                    return false;
-                }
-            }
-        }
-
         return true;  // Document::save() clears the modified flag and adopts the path
     }
 

@@ -187,6 +187,16 @@ TEST(ToolboxDragPayload, EveryRegistryEntryRoundTripsToWhateverItsOwnFactoryProd
     std::size_t roundTripped = 0;
     for (std::size_t c = 0; c < categories.size(); ++c) {
         for (std::size_t e = 0; e < categories[c].entries.size(); ++e) {
+            if (categories[c].entries[e].isComponent()) {
+                newui::Component* made = CodeToolsVsix::Toolbox::createComponentFromDragPayload(
+                    CodeToolsVsix::Toolbox::dragPayloadFor(c, e));
+                ASSERT_NE(made, nullptr) << categories[c].entries[e].displayName;
+                EXPECT_EQ(CodeToolsVsix::Toolbox::createFromDragPayload(CodeToolsVsix::Toolbox::dragPayloadFor(c, e)), nullptr)
+                    << "a controller or model is never made as a view";
+                made->free();
+                continue;
+            }
+            EXPECT_EQ(CodeToolsVsix::Toolbox::createComponentFromDragPayload(CodeToolsVsix::Toolbox::dragPayloadFor(c, e)), nullptr);
             newui::SubView* direct = categories[c].entries[e].factory();
             newui::SubView* viaPayload = CodeToolsVsix::Toolbox::createFromDragPayload(
                 CodeToolsVsix::Toolbox::dragPayloadFor(c, e));
@@ -215,6 +225,9 @@ TEST(ToolboxRegistryFactories, EveryEntryProducesAControl)
     const auto& categories = CodeToolsVsix::ToolboxRegistry::categories();
     for (const auto& category : categories) {
         for (const auto& entry : category.entries) {
+            if (entry.isComponent()) {
+                continue;   // ToolboxRegistry.ControllersAndModelsAreNonVisualEntriesThatBuildTheirClass
+            }
             newui::SubView* created = entry.factory();
             EXPECT_NE(created, nullptr) << category.displayName << " / " << entry.displayName;
             if (created != nullptr) {

@@ -582,10 +582,12 @@ TEST_F(PropertiesModelTest, AListViewsStringListModelIsAGroupWithAnEditableItems
     editor->setValueFromString("x; y; z");
     EXPECT_EQ(list.controller().itemCount(), 3u);   // the view saw the change
 
-    // With no model at all the row is still there, empty.
+    // With no model at all the row is still there, holding only the component picker (to choose one).
     list.setModel(nullptr);
     listModel.setSelection(&list);
-    EXPECT_EQ(listModel.childCount({row}), 0u);
+    ASSERT_EQ(listModel.childCount({row}), 1u);
+    EXPECT_EQ(listModel.nodeAt({row, 0}).kind, PropertiesModel::Kind::ComponentPicker);
+    EXPECT_EQ(PropertiesModel::componentPickerLabel(listModel.nodeAt({row, 0})), "(none)");
 }
 
 // Same as the ListView test above, for TreeView + StringTreeModel's "rows" - nested rows are still
@@ -619,10 +621,12 @@ TEST_F(PropertiesModelTest, ATreeViewsStringTreeModelIsAGroupWithAnEditableRowsR
     editor->setValueFromString("x; >y; z");
     EXPECT_EQ(tree.controller().visibleCount(), 2u);   // "x" (collapsed) + "z" - "y" starts nested
 
-    // With no model at all the row is still there, empty.
+    // With no model at all the row is still there, holding only the component picker (to choose one).
     tree.setModel(nullptr);
     treeModel.setSelection(&tree);
-    EXPECT_EQ(treeModel.childCount({row}), 0u);
+    ASSERT_EQ(treeModel.childCount({row}), 1u);
+    EXPECT_EQ(treeModel.nodeAt({row, 0}).kind, PropertiesModel::Kind::ComponentPicker);
+    EXPECT_EQ(PropertiesModel::componentPickerLabel(treeModel.nodeAt({row, 0})), "(none)");
 }
 
 TEST_F(PropertiesModelTest, GridLayoutParamsCellFieldsTakeUnsignedIntegersOnly)

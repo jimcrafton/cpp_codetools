@@ -1,5 +1,7 @@
 #include "ExplorerItem.h"
 
+#include "PaintUtils.h"
+
 #include <newui/bundle.h>
 #include <newui/fontmanager.h>
 #include <newui/uicolormanager.h>
@@ -93,28 +95,6 @@ namespace CodeToolsVsix
             const double y = row.top() + (row.size().height - (metrics.ascent + metrics.descent)) * 0.5 + metrics.ascent;
             ctx.set_fill_style(color);
             ctx.fill_utf8_text(BLPoint(x, y), font, text.c_str(), text.size());
-        }
-
-        // An older icon's SVG paints in currentColor, which the loader leaves at its default; keep the shape's
-        // alpha and fill it with `color`, so it reads on a light or dark row. Cached per name, size, color.
-        const BLImage* tintedIcon(const std::string& name, int size, BLRgba32 color)
-        {
-            static std::map<std::string, BLImage> cache;
-            const std::string key = name + "@" + std::to_string(size) + "#" + std::to_string(color.value);
-            auto found = cache.find(key);
-            if (found != cache.end()) return &found->second;
-
-            BLImage source;
-            if (!newui::Bundle::instance().loadCachedImage(name, source, size, size)) return nullptr;
-            BLImage tinted(size, size, BL_FORMAT_PRGB32);
-            BLContext ctx(tinted);
-            ctx.set_comp_op(BL_COMP_OP_SRC_COPY);
-            ctx.blit_image(BLPoint(0, 0), source);
-            ctx.set_comp_op(BL_COMP_OP_SRC_IN);
-            ctx.set_fill_style(color);
-            ctx.fill_all();
-            ctx.end();
-            return &cache.emplace(key, std::move(tinted)).first->second;
         }
 
         void drawExpandGlyph(BLContext& ctx, double centerX, double centerY, bool expanded, BLRgba32 color)

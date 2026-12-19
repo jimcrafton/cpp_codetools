@@ -1549,18 +1549,22 @@ TEST_F(DesignerEditorFileFixture, SavePreservesTitleAndBoundsWhileReplacingRootV
         },
     })");
 
-    // A DesignerEditor whose own design surface (workspace()->
-    // rootViewProxy(), not its hosting RootView directly - see this test
-    // file's own LoadPopulatesTheRootViewFromARealFrameShapedFile) has
-    // different content entirely.
+    // The file opened, its tree then edited (the title is the designer's own, read on load).
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
     TestDesigner testDesigner(view);
     CodeToolsVsix::DesignerView& editor = testDesigner.view();
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+    newui::RootViewProxy* surface = editor.workspace()->rootViewProxy();
+    while (!surface->childViews().empty()) {
+        newui::SubView* old = surface->childViews().front();
+        surface->removeChild(old);
+        old->free();
+    }
     newui::SubView* newChild = new newui::SubView();
     newChild->setName("editedChild");
-    editor.workspace()->rootViewProxy()->addChild(newChild);
+    surface->addChild(newChild);
 
-    std::wstring path = filePath();
     ASSERT_TRUE(editor.save(path.c_str(), path.size()));
 
     newui::Frame reloaded;

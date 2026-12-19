@@ -234,7 +234,19 @@ namespace CodeToolsVsix
     newui::SubView* Toolbox::createFromDragPayload(const std::wstring& text)
     {
         const ToolboxEntry* entry = entryForPayload(text);
-        return entry != nullptr ? entry->factory() : nullptr;
+        return entry != nullptr && !entry->isComponent() ? entry->factory() : nullptr;
+    }
+
+    bool Toolbox::isComponentPayload(const std::wstring& text)
+    {
+        const ToolboxEntry* entry = entryForPayload(text);
+        return entry != nullptr && entry->isComponent();
+    }
+
+    newui::Component* Toolbox::createComponentFromDragPayload(const std::wstring& text)
+    {
+        const ToolboxEntry* entry = entryForPayload(text);
+        return entry != nullptr && entry->isComponent() ? entry->componentFactory() : nullptr;
     }
 
     newui::SyncReturn Toolbox::handleProvideDragText(newui::DropSource& /*sender*/, std::wstring& outText)
@@ -258,6 +270,15 @@ namespace CodeToolsVsix
         const ToolboxEntry* entry = entryAtPath(*path);
         if (entry == nullptr) {
             return newui::SyncReturn::Ignored;
+        }
+
+        if (entry->isComponent()) {
+            newui::Component* component = entry->componentFactory();
+            if (component == nullptr) {
+                return newui::SyncReturn::Ignored;
+            }
+            onComponentEntryActivated(*this, component);
+            return newui::SyncReturn::Handled;
         }
 
         newui::SubView* created = entry->factory();

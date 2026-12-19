@@ -1,5 +1,6 @@
 #pragma once
 
+#include <newui/component.h>
 #include <newui/subview.h>
 
 #include <functional>
@@ -21,6 +22,12 @@ namespace CodeToolsVsix
         // has no icon yet (Toolbox.cpp falls back to text-only for those,
         // same as before every entry had one).
         std::string iconResourceName;
+
+        // A non-visual entry (a controller or model) instead: factory is empty and this builds it. The
+        // Designer gives what it makes to the document's root, which shows it in the component tray.
+        std::function<newui::Component*()> componentFactory;
+
+        bool isComponent() const { return static_cast<bool>(componentFactory); }
     };
 
     struct ToolboxCategory

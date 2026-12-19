@@ -100,6 +100,20 @@ namespace CodeToolsVsix
         // (view, newParent).
         newui::Delegate<PropertiesGrid, newui::SubView*, newui::SubView*> onParentChangeRequested;
 
+        // A ComponentPicker row's dropdown (PropertiesModel::Kind::ComponentPicker): the components owner's property
+        // could point at, each with its label; a nullptr component is "a new one of owner's own". A query: fill the
+        // list, the current one first. Picking another fires onComponentChangeRequested; committing is the caller's.
+        struct ComponentCandidate
+        {
+            newui::Component* component = nullptr;
+            std::string label;
+        };
+        using ComponentCandidates = std::vector<ComponentCandidate>;
+        newui::Delegate<PropertiesGrid, newui::Component*, const newui::reflection::Property*, ComponentCandidates&>
+            onComponentCandidates;
+        newui::Delegate<PropertiesGrid, newui::Component*, const newui::reflection::Property*, newui::Component*>
+            onComponentChangeRequested;
+
         // Fired when a Delegates row is double-clicked: the selected control, the event's name and the
         // handlers already recorded on it (empty when none) - what to do with that (add a handler, jump
         // to an existing one) is the caller's (DesignerView::activateDelegate()). Nothing is done here.
@@ -202,6 +216,7 @@ namespace CodeToolsVsix
         // (see that Kind's own comment for why). Assumes destroyLiveEditor() already ran (same
         // precondition rebuildLiveEditor()'s other branches share).
         void buildParentPickerLiveEditor(const PropertiesModel::Node& node, const newui::Rect& valueRect);
+        void buildComponentPickerLiveEditor(const PropertiesModel::Node& node, const newui::Rect& valueRect);
         void destroyLiveEditor();
         void resetExpansion();   // see setFilterText()
 
@@ -345,6 +360,9 @@ namespace CodeToolsVsix
         // all, so liveEditor_ == nullptr can't be reused as the signal: that's also the
         // otherwise-unreachable "no editor built" case).
         bool liveEditorIsParentPicker_ = false;
+        // The ComponentPicker dropdown's rows, while it is the live editor.
+        ComponentCandidates componentPickerCandidates_;
+        bool liveEditorIsComponentPicker_ = false;
 
         // The Delegates row picker (a DropDownList) or its name field (a TextField) is the live editor;
         // the owner and event are what Enter wires, and delegatePickerWired_ is how many listed rows

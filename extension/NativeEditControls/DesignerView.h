@@ -19,6 +19,7 @@
 #include "ViewDesignerController.h"
 #include "ViewDesignerModel.h"
 #include "ThemeEvents.h"
+#include "DocumentSettings.h"
 #include "Workspace.h"
 
 #include <newui/controllers.h>
@@ -148,6 +149,29 @@ namespace CodeToolsVsix
         bool cutSelection();
         // Deletes the current selection as one undoable step. description empty = "Delete Control(s)".
         bool deleteSelection(const std::string& description = std::string());
+
+        // The component tray (non-visual components the document's root owns).
+        // addComponent(): gives component, fresh and unowned, to the root as an undoable step, names it and selects it.
+        void addComponent(newui::Component* component);
+        // Shows component in Properties and highlights its chip; the canvas selection is cleared. nullptr clears both.
+        void selectComponent(newui::Component* component);
+        newui::Component* selectedComponent() const;
+        // The document's own settings (its title): what Properties shows when nothing is selected in a frame document.
+        DocumentSettings* documentSettings() const { return documentSettings_; }
+        // Removes the selected tray component as an undoable step. Refused, with a status message, while a control or
+        // another component still uses it. False when nothing was removed.
+        bool deleteSelectedComponent();
+        // "list1.controller", ... for each place in the document that points at component, other than its owner's.
+        std::vector<std::string> usesOf(const newui::Component* component) const;
+
+        // The Properties component picker: what owner's property (its controller, its model) can point at - the
+        // current one first, then the tray's components of its type, then "a new one of its own" (nullptr) when it
+        // uses a tray one now.
+        PropertiesGrid::ComponentCandidates componentCandidatesFor(newui::Component* owner,
+            const newui::reflection::Property* property) const;
+        // Points owner's property at target (nullptr: a new one of owner's own) as an undoable step. A component owner
+        // made for itself is kept, unowned, while it's out, so undo puts back the same one.
+        void changeComponent(newui::Component* owner, const newui::reflection::Property* property, newui::Component* target);
         bool pasteFromClipboard();
         bool duplicateSelection();
         // Pastes already-serialized views (DesignerClipboard::serialize()) as pasteFromClipboard()
@@ -353,6 +377,12 @@ namespace CodeToolsVsix
         void abandonMenuEdit();
         // Frees the old document's names; the designer's own views and menu items keep theirs.
         void resetNames();
+        // What Properties shows with nothing selected: the document's settings for a frame document, else nothing.
+        newui::Component* idleSelection() const;
+        // A frame document's text: base's other top-level keys, the title, the controller reference and the tree.
+        std::string frameDocumentText(const std::string& base) const;
+        // Shows idleSelection() in Properties when nothing on the canvas or in the tray is selected.
+        void showIdleSelection();
         // Selection + handles (designer-plan.md 6.1 item 3), and (checked
         // first, so a resize drag always wins over starting a new
         // selection) starting a CanvasWell guide-line resize drag - both
@@ -652,6 +682,7 @@ namespace CodeToolsVsix
         SelectionOverlay* selectionOverlay_ = nullptr;
         ViewDesignerController* viewDesignerController_ = nullptr;   // owned by this
         ViewDesignerModel* viewDesignerModel_ = nullptr;   // owned by viewDesignerController_
+        DocumentSettings* documentSettings_ = nullptr;     // owned by this; drives the mock frame's title
         newui::UndoStack undoStack_;
         MenuDesigner* menuDesigner_ = nullptr;   // owned by the canvas well
 

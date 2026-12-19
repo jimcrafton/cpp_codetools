@@ -650,8 +650,13 @@ guitest::ScreenRect dropAButtonOn(guitest::App& app, const std::string& target) 
         throw std::runtime_error("no Button row in the Toolbox: " + toolbox);
     }
     const POINT from{ static_cast<LONG>(row.x + row.w / 2), static_cast<LONG>(row.y + row.h / 2) };
+    // The artboard stays centered even when it's wider than the canvas area, so its left part can sit under the
+    // Toolbox: drop into the part of it that shows (its overlap with the canvas area).
     const guitest::ScreenRect canvas = app.find(target);
-    const POINT to{ static_cast<LONG>(canvas.x + 40), static_cast<LONG>(canvas.y + 40) };
+    const guitest::ScreenRect well = app.find("workspaceCanvasWell");
+    const double left = canvas.x > well.x ? canvas.x : well.x;
+    const double top = canvas.y > well.y ? canvas.y : well.y;
+    const POINT to{ static_cast<LONG>(left + 40), static_cast<LONG>(top + 40) };
     app.dragAndDrop(from, to);
     for (int i = 0; i < 50; ++i) {
         try { return app.find("button1"); } catch (const std::exception&) {}

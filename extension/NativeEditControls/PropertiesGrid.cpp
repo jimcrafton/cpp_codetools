@@ -250,6 +250,8 @@ namespace CodeToolsVsix
         liveEditorIsDelegatePicker_ = false;
         liveEditorIsDelegateName_ = false;
         parentPickerCandidates_.clear();
+        liveEditorIsComponentPicker_ = false;
+        componentPickerCandidates_.clear();
 
         // An ordinary teardown path (this class is still alive throughout, unlike the destructor
         // - see openTypePicker_'s own comment for why that one needs the extra Connection-removal
@@ -339,7 +341,8 @@ namespace CodeToolsVsix
         PropertiesModel::Node node = model_->nodeAt(*path);
         bool isSubProperty = node.kind == PropertiesModel::Kind::SubPropertyEntry;
         bool isParentPicker = node.kind == PropertiesModel::Kind::ParentPicker;
-        if (node.kind != PropertiesModel::Kind::PropertyLeaf && !isSubProperty && !isParentPicker) {
+        bool isComponentPicker = node.kind == PropertiesModel::Kind::ComponentPicker;
+        if (node.kind != PropertiesModel::Kind::PropertyLeaf && !isSubProperty && !isParentPicker && !isComponentPicker) {
             return;
         }
 
@@ -355,6 +358,10 @@ namespace CodeToolsVsix
 
         if (isParentPicker) {
             buildParentPickerLiveEditor(node, valueRect);
+            return;
+        }
+        if (isComponentPicker) {
+            buildComponentPickerLiveEditor(node, valueRect);
             return;
         }
 
@@ -819,6 +826,38 @@ namespace CodeToolsVsix
         focusLiveEditorView();
     }
 
+    void PropertiesGrid::buildComponentPickerLiveEditor(const PropertiesModel::Node& node, const newui::Rect& valueRect)
+    {
+        newui::Component* owner = PropertiesModel::pickerOwner(node);
+        if (owner == nullptr || node.readOnly || onComponentCandidates.empty()) {
+            return;
+        }
+        ComponentCandidates candidates;
+        onComponentCandidates.syncCallFirst(*this, owner, node.property, candidates);
+        if (candidates.empty()) {
+            return;
+        }
+
+        auto* rows = new newui::StringListModel();
+        for (const ComponentCandidate& candidate : candidates) {
+            rows->items().push_back(candidate.label);
+        }
+        componentPickerCandidates_ = std::move(candidates);
+
+        auto* dropdown = new newui::DropDownList();
+        dropdown->setVisible(true);
+        dropdown->setModel(rows);
+        dropdown->setSelectedIndex(0);   // the current one comes first
+        dropdown->setBounds(valueRect);
+        dropdown->onSelectionChanged.add(this, &PropertiesGrid::handleLiveDropdownChanged);
+        dropdown->onLostFocus.add(this, &PropertiesGrid::handleLiveEditorLostFocus);
+        dropdown->onKeyDown.add(this, &PropertiesGrid::handleLiveEditorKeyDown);
+        treeView_->addChild(dropdown);
+        liveEditorView_ = dropdown;
+        liveEditorIsComponentPicker_ = true;
+        focusLiveEditorView();
+    }
+
     void PropertiesGrid::focusLiveEditorView()
     {
         // See this method's own declaration comment (PropertiesGrid.h) for
@@ -889,7 +928,8 @@ namespace CodeToolsVsix
 
         bool isEditable = (node.kind == PropertiesModel::Kind::PropertyLeaf
             || node.kind == PropertiesModel::Kind::SubPropertyEntry
-            || node.kind == PropertiesModel::Kind::ParentPicker);
+            || node.kind == PropertiesModel::Kind::ParentPicker
+            || node.kind == PropertiesModel::Kind::ComponentPicker);
         if (!isEditable) {
             return;
         }
@@ -1190,6 +1230,21 @@ namespace CodeToolsVsix
     {
         if (!sender.selectedIndex().has_value()) {
             return newui::SyncReturn::Ignored;
+        }
+
+        if (liveEditorIsComponentPicker_) {
+            std::size_t index = *sender.selectedIndex();
+            std::optional<std::vector<std::size_t>> path = treeView_->selectedPath();
+            if (index == 0 || index >= componentPickerCandidates_.size() || !path.has_value()) {
+                return newui::SyncReturn::Ignored;   // 0 is the current one
+            }
+            PropertiesModel::Node node = model_->nodeAt(*path);
+            newui::Component* owner = PropertiesModel::pickerOwner(node);
+            if (owner != nullptr && node.property != nullptr) {
+                onComponentChangeRequested(*this, owner, node.property, componentPickerCandidates_[index].component);
+                treeView_->style().markDirty();
+            }
+            return newui::SyncReturn::Handled;
         }
 
         if (liveEditorIsParentPicker_) {

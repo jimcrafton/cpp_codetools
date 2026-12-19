@@ -328,6 +328,7 @@ namespace CodeToolsVsix
         canvasWellBuilder.name("workspaceCanvasWell")
             .visible(true)
             .layout<newui::AnchorLayout>()
+            .layoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f))
             .style<newui::ViewStyle>([](newui::ViewStyle& style) {
                 style.setBackgroundColor(newui::Color(0x4A4A4Au, false));
             });
@@ -344,7 +345,19 @@ namespace CodeToolsVsix
         // Design and Source pages, one visible at a time - showMode() flips them.
         sourceView_ = new SourceView();
         designerViews_ = designerViewsBuilder.build();
-        designerViews_->addChild(canvasWell_);
+        // The Design page: the canvas over the component tray.
+        componentTray_ = new ComponentTray();
+        componentTray_->setDesiredSize(newui::Size(0.0f, ComponentTray::kHeight));
+        newui::ViewBuilder<newui::SubView> designPageBuilder;
+        designPageBuilder.name("workspaceDesignPage")
+            .visible(true)
+            .layout<newui::FlexLayout>([](newui::FlexLayout& l) {
+                l.setOrientation(newui::Orientation::Vertical);
+                l.setSpacing(0.0f);
+                l.setPadding(0.0f);
+            });
+        designPageBuilder.child(canvasWell_).child(componentTray_);
+        designerViews_->addChild(designPageBuilder.build());
         designerViews_->addChild(sourceView_);
         showMode(kDesignModeSegment);
 
