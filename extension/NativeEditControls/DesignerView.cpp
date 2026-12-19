@@ -3,6 +3,7 @@
 #include "ComponentEditor.h"
 #include "DesignerClipboard.h"
 #include "NewControllerDialog.h"
+#include "DetachedItemKeeper.h"
 #include "IssuesPopup.h"
 #include "Logging.h"
 #include "TextEncoding.h"
@@ -255,6 +256,8 @@ namespace CodeToolsVsix
         if (newui::RunLoop::current()) {
             newui::RunLoop::current().cancelPosts(this);
         }
+        // Drops the steps while the tree is whole: their keepers free what is detached.
+        undoStack_.clear();
         // The root keeps the overlay, which reads viewDesignerController_.
         if (newui::RootView* root = rootView()) {
             root->setOverlay(nullptr);
@@ -1251,46 +1254,59 @@ namespace CodeToolsVsix
         // attached where it already was (delete no-ops) and a later
         // undo re-attaches the same instance a second time, corrupting
         // the tree (two parents pointing at one child).
-        std::vector<std::pair<newui::SubView*, newui::View*>> toDelete;
+        struct Removed
+        {
+            newui::SubView* view;
+            newui::View* parent;
+            std::size_t index;   // among parent's children before the delete
+        };
+        std::vector<Removed> toDelete;
         for (newui::SubView* view : selected) {
             if (newui::View* parent = view->parent()) {
-                toDelete.emplace_back(view, parent);
+                const auto& siblings = parent->childViews();
+                const auto at = std::find(siblings.begin(), siblings.end(), view);
+                toDelete.push_back({ view, parent, static_cast<std::size_t>(at - siblings.begin()) });
             }
         }
         if (toDelete.empty()) {
             return false;
         }
+        // Put back lowest index first, so each lands where it was.
+        std::sort(toDelete.begin(), toDelete.end(), [](const Removed& a, const Removed& b) {
+            return a.parent != b.parent ? a.parent < b.parent : a.index < b.index;
+        });
 
         viewDesignerController_->clearSelection();
 
         newui::UndoableAction action;
         action.description = label;
-        // removeChild()/addChild() only ever detach/attach - never delete -
-        // same raw-pointer ownership handoff Workspace's own Toolbox-add
-        // wiring already relies on, so undoIt() can safely re-attach the
-        // exact same instances rather than reconstructing them. Known,
-        // narrow gap: if this pending action is discarded while its views
-        // are in the detached state (undoStack_.clear(), e.g. from a
-        // later "New") without ever running undoIt() first, those views
-        // leak - accepted for now, same "New is a temporary testing-phase
-        // convenience" scoping this toolbar's other buttons already carry.
+        // Detached, not freed, so undo puts back the very same controls; the keeper frees them if
+        // the step is dropped while they are out.
         action.doIt = [this, toDelete]() {
-            for (const auto& [view, parent] : toDelete) {
-                parent->removeChild(view);
+            for (const Removed& removed : toDelete) {
+                removed.parent->removeChild(removed.view);
             }
             viewDesignerModel_->refresh();
             markDirty();
             rootView()->markDirty();
         };
         action.undoIt = [this, toDelete]() {
-            for (const auto& [view, parent] : toDelete) {
-                parent->addChild(view);
+            for (const Removed& removed : toDelete) {
+                removed.parent->addChild(removed.view);
+                if (removed.index < removed.parent->childViews().size()) {
+                    removed.parent->reorderChild(removed.view, removed.index);
+                }
             }
             viewDesignerModel_->refresh();
             markDirty();
             rootView()->markDirty();
         };
-        undoStack_.push(action);
+        std::vector<newui::Component*> kept;
+        for (const Removed& removed : toDelete) {
+            kept.push_back(removed.view);
+        }
+        keepWhileDetached(action, kept);
+        undoStack_.push(std::move(action));
         return true;
     }
 
@@ -2275,6 +2291,9 @@ namespace CodeToolsVsix
         action.description = "Edit Source";
         action.doIt = [swapIn, incoming, outgoing, newFrameSize, newTitle] { swapIn(incoming, outgoing, newFrameSize, newTitle); };
         action.undoIt = [swapIn, incoming, outgoing, oldFrameSize, oldTitle] { swapIn(outgoing, incoming, oldFrameSize, oldTitle); };
+        std::vector<newui::Component*> kept(incoming.begin(), incoming.end());
+        kept.insert(kept.end(), outgoing.begin(), outgoing.end());
+        keepWhileDetached(action, kept);
         undoStack_.push(std::move(action));
 
         // The controller key is document metadata, not part of the undoable tree swap above: a
@@ -2536,7 +2555,8 @@ namespace CodeToolsVsix
             markDirty();
             rootView()->markDirty();
         };
-        undoStack_.push(action);
+        keepWhileDetached(action, { created });
+        undoStack_.push(std::move(action));
         return true;
     }
 
@@ -2689,9 +2709,7 @@ namespace CodeToolsVsix
 
         newui::UndoableAction action;
         action.description = description;
-        // Attached by raw pointer like every other add here (see deleteSelection), so undoIt()
-        // detaches without deleting and redo re-attaches the very same instances; a discarded
-        // detached clone leaks - the same accepted gap as Delete.
+        // undoIt() detaches without freeing, so redo re-attaches the very same instances (kept below).
         action.doIt = [this, entries, clones]() {
             std::vector<newui::SubView*> targets;
             for (const Entry& entry : entries) {
@@ -2724,6 +2742,7 @@ namespace CodeToolsVsix
             markDirty();
             rootView()->markDirty();
         };
+        keepWhileDetached(action, std::vector<newui::Component*>(clones.begin(), clones.end()));
         undoStack_.push(std::move(action));
         return true;
     }
@@ -2894,6 +2913,7 @@ namespace CodeToolsVsix
         const bool could = undoStack_.canUndo();
         if (could) {
             undoStack_.undo();
+            dropDetachedFromSelection();
         }
         refreshUndoRedoButtons();
         refreshSourceIfUnedited();
@@ -2902,6 +2922,25 @@ namespace CodeToolsVsix
         }
         rootView()->markDirty();
         return could;
+    }
+
+    void DesignerView::dropDetachedFromSelection()
+    {
+        const newui::View* surface = workspace_->rootViewProxy();
+        const std::vector<newui::SubView*>& selected = viewDesignerController_->selected();
+        std::vector<newui::SubView*> attached;
+        for (newui::SubView* view : selected) {
+            const newui::View* up = view;
+            while (up != nullptr && up != surface) {
+                up = up->parent();
+            }
+            if (up == surface) {
+                attached.push_back(view);
+            }
+        }
+        if (attached.size() != selected.size()) {
+            viewDesignerController_->setSelection(std::move(attached));
+        }
     }
 
     bool DesignerView::redo()
@@ -2915,6 +2954,7 @@ namespace CodeToolsVsix
         const bool could = undoStack_.canRedo();
         if (could) {
             undoStack_.redo();
+            dropDetachedFromSelection();
         }
         refreshUndoRedoButtons();
         refreshSourceIfUnedited();

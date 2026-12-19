@@ -34,7 +34,8 @@ Components in smart pointers or by value (rule `owned`):
 Hand deletes (rule `deletes`):
 - [x] DesignerView `scratch`, `sample`, `created`, `probe`, `child`; MenuDesigner `view`; PropertiesGrid
       `liveEditorView_` (now freed after the event that ended the edit) and `popup`; IssuesPopup `popup`.
-- [ ] DesignerClipboard `view`; PropertyEditor `popup` (2); ColorChoices `item`; ColorEditorDialog /
+- [x] DesignerClipboard `view` (and it is a namespace now, not a static-only class).
+- [ ] PropertyEditor `popup` (2); ColorChoices `item`; ColorEditorDialog /
       GradientEditorDialog `child`: `free()`.
 
 `std::function` events (rule `events`):
@@ -55,7 +56,9 @@ Not visible to the script:
 - [x] Teardown order: the designer is freed as a view, so its panes go before its members; the outline model is told
       when its source goes (`onFreeing`).
 - `DesignerView::verifyState_` stays a `shared_ptr`: it is shared with worker threads, which cannot subscribe.
-- [ ] Undo entries hold detached views and MenuItems with no owner: leaked when the stack trims or clears.
+- [x] Undo entries hold detached views and MenuItems with no owner: now each is kept by a shared
+      `DetachedItemKeeper` (every entry naming it holds it); the last entry to go frees it if it is still detached
+      (phase 2). Undo of Delete puts each control back at its index; undo/redo drop detached views from the selection.
 - [x] `ViewDesignerController` selection and `MenuDesigner` bar pointer: subscribe to `onFreeing`. A bar freed
       during an open menu edit no longer has the edit committed into it (that hit a newui assert).
 - [ ] `MenuBar::rebuildButtons()` frees the button whose mouse-up is still running (drag on a bar button).
@@ -65,7 +68,7 @@ Not visible to the script:
 - views: `CppEditor`, `EditorStatusBar`, `FindReplaceController`, `HighlightController`, `ProjectExplorer`,
   `DebugPanels`, `DebugAttachDialog`, `DebugLaunchDialog`, `NativeToolWindow`, ide `ClaudePanel`, `ClaudeLogView`,
   `LaunchSettingsDialog`, `OptionsDialog`.
-- static-only classes: `AutomationHook`, `DelegateChips`, `DesignerClipboard`, `IncludeGraphPopup`, `IncludeManager`,
+- static-only classes: `AutomationHook`, `DelegateChips`, `IncludeGraphPopup`, `IncludeManager`,
   `McpPolicy`, `NativeToolWindowManager`, `OptionsCatalog`, `PathTouchLog`, `ToolboxRegistry`,
   `ViewStyleRegistry`, `VsAutomation`.
 - `FontsModel` is not a `newui::Model`.

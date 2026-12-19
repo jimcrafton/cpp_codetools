@@ -1,4 +1,5 @@
 #include "MenuDesigner.h"
+#include "DetachedItemKeeper.h"
 #include "PaintUtils.h"
 #include "SelectionOverlay.h"
 #include "TextEncoding.h"
@@ -638,11 +639,12 @@ namespace CodeToolsVsix
             }
         };
         action.undoIt = [parent, item, bar] {
-            parent->removeChild(item);   // kept alive for redo
+            parent->removeChild(item);   // kept for redo
             if (bar != nullptr) {
                 bar->rebuildButtons();
             }
         };
+        keepWhileDetached(action, { item });
         runAction(std::move(action));
         return item;
     }
@@ -886,7 +888,7 @@ namespace CodeToolsVsix
         newui::UndoableAction action;
         action.description = "Delete Menu Item";
         action.doIt = [parent, item, bar] {
-            parent->removeChild(item);   // kept alive for undo
+            parent->removeChild(item);   // kept for undo
             if (bar != nullptr) {
                 bar->rebuildButtons();
             }
@@ -898,6 +900,7 @@ namespace CodeToolsVsix
                 bar->rebuildButtons();
             }
         };
+        keepWhileDetached(action, { item });
         runAction(std::move(action));
         select(next);
     }

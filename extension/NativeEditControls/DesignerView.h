@@ -146,6 +146,8 @@ namespace CodeToolsVsix
         bool redo();
         bool copySelection();
         bool cutSelection();
+        // Deletes the current selection as one undoable step. description empty = "Delete Control(s)".
+        bool deleteSelection(const std::string& description = std::string());
         bool pasteFromClipboard();
         bool duplicateSelection();
         // Pastes already-serialized views (DesignerClipboard::serialize()) as pasteFromClipboard()
@@ -345,6 +347,8 @@ namespace CodeToolsVsix
     private:
         bool setupUI(newui::RootView& root);
         void notifyStateChanged() { onStateChanged(*this); }
+        // Takes views that are no longer under the design surface (an undo or redo detached them) out of the selection.
+        void dropDetachedFromSelection();
         // Selection + handles (designer-plan.md 6.1 item 3), and (checked
         // first, so a resize drag always wins over starting a new
         // selection) starting a CanvasWell guide-line resize drag - both
@@ -605,8 +609,6 @@ namespace CodeToolsVsix
         // free-position targets place each clone at its source bounds moved by offset.
         bool insertClones(const std::vector<ClonePlan>& plans, const std::string& description, float offset);
         newui::SubView* pasteTargetForSelection() const;
-        // Deletes the current selection as one undoable step. description empty = "Delete Control(s)".
-        bool deleteSelection(const std::string& description = std::string());
         bool applyBoundsChanges(const std::vector<BoundsChange>& changes, const std::string& description);
         bool applyOrderChanges(const std::vector<OrderChange>& changes, const std::string& description);
         std::size_t pasteCount_ = 0;   // pastes since the last copy, for the cascading offset

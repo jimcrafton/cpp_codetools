@@ -72,7 +72,6 @@ ALLOWED = {
     "static": {
         'AutomationHook',
         'DelegateChips',
-        'DesignerClipboard',
         'IncludeGraphPopup',
         'IncludeManager',
         'McpPolicy',
@@ -153,7 +152,6 @@ ALLOWED = {
         'ColorChoices: delete item',
         'ColorEditorDialog: delete child',
         'DebuggerController: delete loaded',
-        'DesignerClipboard: delete view',
         'DocumentTabs: delete page',
         'FindReplaceController: delete view',
         'GradientEditorDialog: delete child',

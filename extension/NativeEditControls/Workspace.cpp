@@ -1,4 +1,5 @@
 #include "Workspace.h"
+#include "DetachedItemKeeper.h"
 
 #include "SelectionOverlay.h"
 
@@ -449,7 +450,8 @@ namespace CodeToolsVsix
                         targetParent->removeChild(created);
                         onDesignSurfaceChanged(*this);
                     };
-                    undoStack_->push(action);
+                    keepWhileDetached(action, { created });
+                    undoStack_->push(std::move(action));
                     return newui::SyncReturn::Handled;
                 });
             });

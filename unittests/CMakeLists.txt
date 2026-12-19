@@ -161,6 +161,7 @@ add_executable(nativeeditcontrols_tests
     test_component_editor.cpp
     test_designer_clipboard.cpp
     test_designer_arrange.cpp
+    test_designer_undo.cpp
     test_designer_editor.cpp
     test_document_tabs.cpp
     test_delegate_chips.cpp

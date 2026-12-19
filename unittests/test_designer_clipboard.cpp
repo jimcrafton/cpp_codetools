@@ -10,7 +10,7 @@
 // registerReflectionData() is run once for this whole binary by test_component_editor.cpp's own
 // ::testing::Environment - the serializer needs the real classes registered.
 
-using CodeToolsVsix::DesignerClipboard;
+namespace DesignerClipboard = CodeToolsVsix::DesignerClipboard;
 
 namespace
 {

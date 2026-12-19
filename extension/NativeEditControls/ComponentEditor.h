@@ -67,7 +67,8 @@ namespace CodeToolsVsix
 
         // What every mutating verb runs its change through: pushed onto undoStack() if one is
         // attached (push() calls doIt() immediately), otherwise doIt() is just called directly.
-        void runAction(newui::UndoableAction action);
+        // kept: what the action may leave detached (DetachedItemKeeper frees it once no step needs it).
+        void runAction(newui::UndoableAction action, const std::vector<newui::Component*>& kept = {});
 
         newui::View* view_;
 

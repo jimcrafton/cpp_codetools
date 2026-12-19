@@ -1,4 +1,5 @@
 #include "ComponentEditor.h"
+#include "DetachedItemKeeper.h"
 #include "SelectionOverlay.h"
 
 #include <newui/layout.h>
@@ -11,8 +12,9 @@
 
 namespace CodeToolsVsix
 {
-    void ComponentEditor::runAction(newui::UndoableAction action)
+    void ComponentEditor::runAction(newui::UndoableAction action, const std::vector<newui::Component*>& kept)
     {
+        keepWhileDetached(action, kept);
         PostExecuteSync sync = postExecuteSync_;
         std::function<void()> doIt = std::move(action.doIt);
         std::function<void()> undoIt = std::move(action.undoIt);
@@ -108,8 +110,8 @@ namespace CodeToolsVsix
         newui::UndoableAction action;
         action.description = "Add Tab";
         action.doIt = [tabs, text, page] { tabs->addTab(text, page); };
-        action.undoIt = [tabs, index] { tabs->removeTab(index); };  // page stays alive, detached
-        runAction(std::move(action));
+        action.undoIt = [tabs, index] { tabs->removeTab(index); };  // page kept, detached
+        runAction(std::move(action), { page });
     }
 
     void TabControlEditor::removeLastTab()
@@ -122,16 +124,16 @@ namespace CodeToolsVsix
         const std::size_t index = tabs->tabCount() - 1;
         const std::string text = tabs->tabButton(index)->name();  // a button is named after its label
         const std::size_t selectedBefore = tabs->selectedIndex();
-        auto detachedPage = std::make_shared<newui::SubView*>(nullptr);
+        newui::SubView* page = tabs->page(index);
 
         newui::UndoableAction action;
         action.description = "Remove Tab";
-        action.doIt = [tabs, index, detachedPage] { *detachedPage = tabs->removeTab(index); };
-        action.undoIt = [tabs, text, selectedBefore, detachedPage] {
-            tabs->addTab(text, *detachedPage);
+        action.doIt = [tabs, index] { tabs->removeTab(index); };
+        action.undoIt = [tabs, text, selectedBefore, page] {
+            tabs->addTab(text, page);
             tabs->selectTab(selectedBefore);
         };
-        runAction(std::move(action));
+        runAction(std::move(action), { page });
     }
 
     std::size_t ToolbarEditor::verbCount() const
@@ -180,8 +182,8 @@ namespace CodeToolsVsix
         newui::UndoableAction action;
         action.description = "Add Button";
         action.doIt = [toolbar, button] { toolbar->addChild(button); };
-        action.undoIt = [toolbar, button] { toolbar->removeChild(button); };  // stays alive, detached
-        runAction(std::move(action));
+        action.undoIt = [toolbar, button] { toolbar->removeChild(button); };  // kept, detached
+        runAction(std::move(action), { button });
     }
 
     void ToolbarEditor::addSeparator()
@@ -203,7 +205,7 @@ namespace CodeToolsVsix
         action.description = "Add Separator";
         action.doIt = [toolbar, separator] { toolbar->addChild(separator); };
         action.undoIt = [toolbar, separator] { toolbar->removeChild(separator); };
-        runAction(std::move(action));
+        runAction(std::move(action), { separator });
     }
 
     void ToolbarEditor::removeLastItem()
@@ -218,7 +220,7 @@ namespace CodeToolsVsix
         action.description = "Remove Toolbar Item";
         action.doIt = [toolbar, item] { toolbar->removeChild(item); };
         action.undoIt = [toolbar, item] { toolbar->addChild(item); };  // it was last, and addChild() appends
-        runAction(std::move(action));
+        runAction(std::move(action), { item });
     }
 
     std::vector<SplitterEditor::Verb> SplitterEditor::applicableVerbs() const
@@ -284,8 +286,8 @@ namespace CodeToolsVsix
         newui::UndoableAction action;
         action.description = "Add Pane";
         action.doIt = [splitter, pane] { splitter->addChild(pane); };
-        action.undoIt = [splitter, pane] { splitter->removeChild(pane); };  // stays alive, detached
-        runAction(std::move(action));
+        action.undoIt = [splitter, pane] { splitter->removeChild(pane); };  // kept, detached
+        runAction(std::move(action), { pane });
     }
 
     void SplitterEditor::removeLastPane()
@@ -300,7 +302,7 @@ namespace CodeToolsVsix
         action.description = "Remove Pane";
         action.doIt = [splitter, pane] { splitter->removeChild(pane); };
         action.undoIt = [splitter, pane] { splitter->addChild(pane); };  // it was last, and addChild() appends
-        runAction(std::move(action));
+        runAction(std::move(action), { pane });
     }
 
     void SplitterEditor::swapPanes()

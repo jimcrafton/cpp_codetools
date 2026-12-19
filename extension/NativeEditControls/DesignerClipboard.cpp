@@ -82,8 +82,7 @@ namespace CodeToolsVsix
         newui::View* view = reader.readNew<newui::View>();
         auto* sub = dynamic_cast<newui::SubView*>(view);
         if (sub == nullptr && view != nullptr) {
-            view->destroy();
-            delete view;
+            view->free();
         }
         return sub;
     }
