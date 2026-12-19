@@ -4,34 +4,24 @@
 #include <newui/delegate.h>
 #include <newui/subview.h>
 
+#include <unordered_set>
 #include <vector>
 
 namespace CodeToolsVsix
 {
     // Owns the View Designer's own selection state and the real logic that
-    // mutates it in response to input - DesignerEditor's mouse handling
+    // mutates it in response to input - DesignerView's mouse handling
     // calls selectExclusive()/toggleSelection()/clearSelection() below
     // instead of poking selection state directly, and any UI piece that
     // cares when selection changes (PropertiesGrid today, Document
     // Outline later) subscribes to onSelectionChanged independently,
-    // without DesignerEditor needing to know they exist at all - the
+    // without DesignerView needing to know they exist at all - the
     // coupling problem hard-wiring each consumer into the mouse handler
     // would otherwise create.
     //
-    // A real newui::Controller (Controller's own class comment says a
-    // data-driven Control is expected to *own* one via composition, not
-    // inherit from it - but a screen/surface-level controller genuinely IS
-    // one, the same exception ViewController's own comment carves out for
-    // itself) - deliberately not pointed at a real newui::Model yet
-    // (setModel() never called): selection is an operation performed on
-    // data, not data in its own right, so it doesn't belong wrapped in a
-    // Model just to get onChanged-style notification - a plain
-    // onSelectionChanged Delegate does that job directly instead. The
-    // loaded .newui document (the real "model data" here) isn't itself
-    // wrapped in a formal newui::Model today - it's just a SubView/
-    // RootViewProxy tree - formalizing that (and pointing Controller::
-    // model() at it) is a separate, bigger piece, deliberately not taken
-    // on just to unblock selection notification.
+    // Its model is the document's ViewDesignerModel (DesignerView::setupUI() sets it). The
+    // selection lives here, not in the model: it is an operation on the document, not part of it.
+    // A selected view that is freed leaves the selection (onSelectionChanged fires).
     class ViewDesignerController : public newui::Controller
     {
     public:
@@ -77,6 +67,10 @@ namespace CodeToolsVsix
         void setSelection(std::vector<newui::SubView*> views);
 
     private:
+        // Subscribes once to view's onFreeing.
+        void watch(newui::SubView* view);
+
         std::vector<newui::SubView*> selected_;
+        std::unordered_set<newui::SubView*> watched_;
     };
 }

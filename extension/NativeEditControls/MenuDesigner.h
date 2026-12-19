@@ -97,15 +97,22 @@ namespace CodeToolsVsix
 
     // Delphi-style menu editing on the design surface. While a MenuBar is selected it shows a
     // placeholder after its last menu; once a menu item is selected, it shows that item's menu and
-    // every open submenu on the way to it as columns. The views live in host (the canvas well, not
-    // the document), so they are never saved and never appear in the outline.
-    class MenuDesigner
+    // every open submenu on the way to it as columns. It is a layer filling the canvas well (not
+    // the document), so its views are never saved and never appear in the outline; it lets clicks
+    // through except on its own views.
+    class MenuDesigner : public newui::SubView
     {
     public:
         static constexpr float kBarPlaceholderWidth = 80.0f;
 
-        explicit MenuDesigner(newui::View* host);
-        ~MenuDesigner();
+        MenuDesigner();
+
+        bool hitsAt(const newui::Point& localPt) const override { (void)localPt; return false; }
+
+        // The selected item changed (nullptr: back to the MenuBar itself).
+        newui::Delegate<MenuDesigner, newui::MenuItem*> onSelectionChanged;
+        // After each edit, and each undo/redo of one.
+        newui::Delegate<MenuDesigner> onChanged;
 
         // Shows bar's menus with selected (nullptr: none, just the bar) selected.
         void open(newui::MenuBar* bar, newui::MenuItem* selected = nullptr);
@@ -125,13 +132,8 @@ namespace CodeToolsVsix
         // Whether rootPt is on one of this designer's views.
         bool contains(const newui::Point& rootPt) const;
 
-        using SelectionChangedHandler = std::function<void(newui::MenuItem* item)>;
-        void setSelectionChangedHandler(SelectionChangedHandler handler) { selectionChangedHandler_ = std::move(handler); }
-
-        // Edits go through undoStack (nullptr: applied directly); changedHandler runs after each
-        // one and each undo/redo of it.
+        // Edits go through undoStack (nullptr: applied directly), which must outlive this.
         void setUndoStack(newui::UndoStack* undoStack) { undoStack_ = undoStack; }
-        void setChangedHandler(std::function<void()> handler) { changedHandler_ = std::move(handler); }
 
         // One undoable step each. insertItem() adds a new item at index under parent (bar root for a
         // top-level menu); text "-" makes a separator. The inserted item is detached, not deleted,
@@ -177,7 +179,7 @@ namespace CodeToolsVsix
         void moveItem(newui::MenuItem* item, newui::MenuItem* newParent, std::size_t index);
 
         // Drag and drop. armDrag() on a press; dragTo()/endDrag() with the root-space mouse
-        // position (DesignerEditor forwards every move/release while isDragging()). A drag starts
+        // position (DesignerView forwards every move/release while isDragging()). A drag starts
         // after a few pixels; before that, the press was just a click. Hovering a bar menu while
         // dragging opens it.
         struct DropTarget
@@ -202,6 +204,9 @@ namespace CodeToolsVsix
         std::vector<MenuColumnView*> visibleColumns() const;
         MenuBarPlaceholderView* barPlaceholder() const { return barPlaceholder_; }
 
+    protected:
+        void beforeDestruction() override;
+
     private:
         MenuColumnView* columnAt(std::size_t index);
         newui::Rect toHost(const newui::Rect& rootRect) const;
@@ -210,9 +215,10 @@ namespace CodeToolsVsix
         std::optional<newui::Rect> editRect() const;
         void positionEditField();
         void endEditField();   // hides the field and drops its focus
+        void handleBarFreeing();
         void runAction(newui::UndoableAction action);
         // A NameManager-unique name based on caption.
-        std::string uniqueName(const std::string& caption, bool separator) const;
+        std::string uniqueName(const std::string& caption, bool separator);
         // Reserves every name under parent and names the unnamed ones (a loaded file's items keep theirs).
         void claimNames(newui::MenuItem* parent);
         void notifyChanged();
@@ -222,15 +228,13 @@ namespace CodeToolsVsix
             int keyCharVal, int repeatCount, std::uint32_t VKeyCode);
         newui::SyncReturn handleEditLostFocus(newui::View& sender);
 
-        newui::View* host_;
         newui::MenuBar* bar_ = nullptr;
+        newui::ScopedConnection barFreeing_;
         newui::MenuItem* selected_ = nullptr;
         // Reused, never deleted while open: a column can be refreshed from inside its own click.
         std::vector<MenuColumnView*> columns_;
         MenuBarPlaceholderView* barPlaceholder_ = nullptr;
-        SelectionChangedHandler selectionChangedHandler_;
         newui::UndoStack* undoStack_ = nullptr;
-        std::function<void()> changedHandler_;
 
         // Reused and hidden rather than deleted - it can end an edit from inside its own handlers.
         newui::TextField* editField_ = nullptr;

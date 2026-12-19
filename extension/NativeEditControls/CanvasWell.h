@@ -46,7 +46,7 @@ namespace CodeToolsVsix
         ResizeEdge resizeEdgeAt(const newui::Point& localPt) const;
 
         // Starts/continues/ends a resize drag, and updates the hover
-        // cursor - DesignerEditor drives all of these from root-level
+        // cursor - DesignerView drives all of these from root-level
         // mouse hooks (root->onMouseDown/onMouseMove/onMouseUp, which fire
         // unconditionally, before hit-testing), not this view's own
         // onMouseDown/onMouseMove/onMouseUp: a click landing on
@@ -54,7 +54,7 @@ namespace CodeToolsVsix
         // top of) would otherwise get silently swallowed by its
         // isDesignTime() gating (RootView::resolveInteractiveHit(),
         // rootview.cpp) before ever reaching this view's own delegates -
-        // the same reasoning DesignerEditor::handleMouseDownForSelection()
+        // the same reasoning DesignerView::handleMouseDownForSelection()
         // already established for selection. FrameProxy stays centered in
         // this view throughout (its own AnchorLayoutParams keep
         // CenterX|CenterY) - dragging either the left or right guide

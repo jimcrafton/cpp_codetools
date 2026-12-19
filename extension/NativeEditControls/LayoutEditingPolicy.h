@@ -34,7 +34,7 @@ namespace CodeToolsVsix
     // One drag's worth of context a LayoutEditingPolicy needs - same shape
     // regardless of which kind of Layout parent is actually involved.
     // startBounds/startPt/currentPt are all in the same coordinate space
-    // (root-local, matching DesignerEditor's existing Move convention) -
+    // (root-local, matching DesignerView's existing Move convention) -
     // resolve() only ever needs their *difference*, which is the same delta
     // in parent-local space too since nothing in this tree scales/rotates.
     struct GeometryDragContext
@@ -79,7 +79,7 @@ namespace CodeToolsVsix
 
     // One active drag's worth of state for SelectionOverlay to paint a cue for - bundles a
     // policy with the context/result it already resolved, so SelectionOverlay (which knows
-    // nothing about DesignerEditor's own drag bookkeeping) only ever needs to call
+    // nothing about DesignerView's own drag bookkeeping) only ever needs to call
     // policy->drawCue(bl, ctx, result). See SelectionOverlay::setActiveDragCuesProvider().
     struct ActiveGeometryDrag
     {
@@ -97,7 +97,7 @@ namespace CodeToolsVsix
     // Resolves/previews/draws/commits one newui::Layout kind's real editing
     // gesture during a Move drag - one subclass per real Layout subtype
     // (see policyFor()). Design-time-only, single real consumer
-    // (DesignerEditor/SelectionOverlay, and eventually PropertiesGrid), same
+    // (DesignerView/SelectionOverlay, and eventually PropertiesGrid), same
     // placement reasoning as PropertyEditor/ComponentEditor - lives in
     // cpp_codetools, not newui.
     class LayoutEditingPolicy
@@ -134,7 +134,7 @@ namespace CodeToolsVsix
         // = nothing to push). startResult is what resolve() would have
         // returned at mouse-down (zero delta) - the undo target; endResult
         // is the last real resolve() result before mouse-up - the redo/doIt
-        // target. DesignerEditor still owns the actual undoStack_.push()
+        // target. DesignerView still owns the actual undoStack_.push()
         // call, matching every other gesture.
         virtual newui::UndoableAction commit(const GeometryDragContext& ctx,
             const GeometryEditResult& startResult, const GeometryEditResult& endResult) const = 0;

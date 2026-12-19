@@ -68,25 +68,18 @@ namespace CodeToolsVsix
         hBar()->onMouseDown.add(this, &PropertiesGrid::handleScrollBarMouseDown);
     }
 
-    PropertiesGrid::~PropertiesGrid()
+    void PropertiesGrid::beforeDestruction()
     {
-        *aliveFlag_ = false;
         if (newui::RunLoop::current()) {
             newui::RunLoop::current().cancelPosts(this);
         }
-
+        // Our popup subscriptions are already gone (connect()); dismiss() itself needs only the popup.
         if (openTypePicker_ != nullptr) {
-            // Removes our own onDismissed listener *before* dismiss() - dismiss() defers its real
-            // teardown (and onDismissed firing) one tick via RunLoop::post() while a RunLoop is
-            // current (PopupTool::dismiss()'s own doc comment), which would otherwise fire
-            // handleTypePickerDismissed() against this PropertiesGrid well after this destructor
-            // has already finished running - a real dangling-`this` callback, not just a
-            // theoretical one (see this class's own openTypePicker_ comment, PropertiesGrid.h).
-            // dismiss() itself only needs the popup, never this, so it's still safe to call here.
-            openTypePicker_->onDismissed.remove(openTypePickerDismissConnection_);
             openTypePicker_->dismiss();
             openTypePicker_ = nullptr;
         }
+        destroyLiveEditor();
+        newui::ScrollView::beforeDestruction();
     }
 
     void PropertiesGrid::setSelection(newui::Component* selected)
@@ -235,13 +228,16 @@ namespace CodeToolsVsix
     void PropertiesGrid::destroyLiveEditor()
     {
         if (liveEditorView_ != nullptr) {
-            treeView_->removeChild(liveEditorView_);
-            delete liveEditorView_;
+            // Hidden and detached now, freed once the event that ended the edit (often the editor's own
+            // Enter/Esc/focus loss) has returned.
+            newui::SubView* editorView = liveEditorView_;
             liveEditorView_ = nullptr;
+            treeView_->removeChild(editorView);
+            retireView(editorView);
             // A real, live-debugged bug otherwise: removeChild() only
             // ever calls updateLayout(), never markDirty()/invalidate()
             // (same "nothing asks Windows to actually repaint" class of
-            // bug this project has hit before - DesignerEditor's own
+            // bug this project has hit before - DesignerView's own
             // setupUI()/load() need the same explicit call, for the same
             // reason) - Escape/Enter both correctly destroyed the widget
             // internally, but the screen never redrew to show it gone,
@@ -266,10 +262,36 @@ namespace CodeToolsVsix
         }
     }
 
-    newui::SyncReturn PropertiesGrid::handleTypePickerDismissed(newui::PopupTool& /*sender*/)
+    newui::SyncReturn PropertiesGrid::handleTypePickerDismissed(newui::PopupTool& sender)
     {
-        openTypePicker_ = nullptr;
+        if (openTypePicker_ == &sender) {
+            openTypePicker_ = nullptr;
+        }
         return newui::SyncReturn::Handled;
+    }
+
+    void PropertiesGrid::retireView(newui::SubView* view)
+    {
+        view->setVisible(false);
+        if (isDestroying() || !newui::RunLoop::current()) {
+            view->free();
+            return;
+        }
+        // Owned meanwhile, so the grid frees it if it goes before the post runs.
+        addComponent(view);
+        newui::RunLoop::current().post(this, [view] { view->free(); });
+    }
+
+    void PropertiesGrid::trackTypePicker(newui::PopupTool* popup)
+    {
+        openTypePicker_ = popup;
+        connect(popup->onDismissed, [this](auto&&... a) { return handleTypePickerDismissed(std::forward<decltype(a)>(a)...); });
+        connect(popup->onFreeing(), [this, popup](newui::Component&) {
+            if (openTypePicker_ == popup) {
+                openTypePicker_ = nullptr;
+            }
+            return newui::SyncReturn::Handled;
+        });
     }
 
     namespace
@@ -300,8 +322,8 @@ namespace CodeToolsVsix
     void PropertiesGrid::refreshAfterCommit(newui::Component* edited)
     {
         refreshAfterPropertyChange(dynamic_cast<newui::SubView*>(edited));
-        if (edited != nullptr && afterCommitHandler_) {
-            afterCommitHandler_(edited);
+        if (edited != nullptr) {
+            onAfterCommit(*this, edited);
         }
     }
 
@@ -508,11 +530,10 @@ namespace CodeToolsVsix
             delegatePickerRows_.push_back(kPickerRowMarker + PropertiesModel::handlerLabelOf(descriptor));   // "bullet name": the UI font has no check mark
         }
         delegatePickerReuse_.clear();
-        if (delegateReuseProvider_) {
-            delegatePickerReuse_ = delegateReuseProvider_(static_cast<newui::Component*>(node.ownerInstance), node.delegate->name());
-            if (delegatePickerReuse_.size() > kMaxReuseRows) {
-                delegatePickerReuse_.resize(kMaxReuseRows);
-            }
+        onDelegateReuseCandidates.syncCallFirst(*this, static_cast<newui::Component*>(node.ownerInstance),
+                                                node.delegate->name(), delegatePickerReuse_);
+        if (delegatePickerReuse_.size() > kMaxReuseRows) {
+            delegatePickerReuse_.resize(kMaxReuseRows);
         }
         for (const std::string& name : delegatePickerReuse_) {
             delegatePickerRows_.push_back("use " + name);
@@ -554,7 +575,7 @@ namespace CodeToolsVsix
         auto* popup = new newui::CalloutTool(rootView->windowHandle(), newui::Application::instance().instanceHandle(),
                                              placement.bounds, "delegatePicker");
         if (!popup->initialize()) {
-            delete popup;
+            popup->free();
             return;
         }
         popup->setTailSide(placement.tailSide);
@@ -565,38 +586,30 @@ namespace CodeToolsVsix
         for (std::size_t i = 0; i < delegatePickerRows_.size(); ++i) {
             // Every row does something: a wired handler jumps to its source, "use x" re-points the
             // event at it, "Generate" asks for a name.
-            std::function<void()> onChosen;
-            {
-                std::weak_ptr<bool> alive = aliveFlag_;
-                onChosen = [this, alive, popup, i]() {
-                    // Locals first: dismiss() may free the popup, and this closure with it.
-                    PropertiesGrid* self = this;
-                    std::weak_ptr<bool> aliveCopy = alive;
-                    const std::size_t index = i;
-                    popup->dismiss();
-                    if (aliveCopy.expired()) {
-                        return;
-                    }
-                    // After the popup is gone: this runs inside the popup's own click dispatch.
-                    auto choose = [self, index]() {
-                        self->chooseDelegatePickerRow(index);
-                    };
-                    if (newui::RunLoop::current()) {
-                        newui::RunLoop::current().post(self, std::move(choose));
-                    } else {
-                        choose();
-                    }
+            auto* row = new PickerRow(delegatePickerRows_[i]);
+            connect(row->onChosen, [this, popup, i](PickerRow&) {
+                // Locals first: dismiss() may free the popup, and this closure with it.
+                PropertiesGrid* self = this;
+                const std::size_t index = i;
+                popup->dismiss();
+                // After the popup is gone: this runs inside the popup's own click dispatch.
+                auto choose = [self, index]() {
+                    self->chooseDelegatePickerRow(index);
                 };
-            }
-            auto* row = new PickerRow(delegatePickerRows_[i], std::move(onChosen));
+                if (newui::RunLoop::current()) {
+                    newui::RunLoop::current().post(self, std::move(choose));
+                } else {
+                    choose();
+                }
+                return newui::SyncReturn::Handled;
+            });
             row->setBounds(newui::Rect(PickerRow::kPadding, PickerRow::kTopReserve + PickerRow::kPadding + PickerRow::kRowHeight * static_cast<float>(i),
                                        actual.width - PickerRow::kPadding * 2.0f, PickerRow::kRowHeight - 2.0f));
             popup->addChild(row);
         }
 
         popup->present();
-        openTypePicker_ = popup;
-        openTypePickerDismissConnection_ = popup->onDismissed.add(this, &PropertiesGrid::handleTypePickerDismissed);
+        trackTypePicker(popup);
     }
 
     void PropertiesGrid::chooseDelegatePickerRow(std::size_t index)
@@ -609,14 +622,14 @@ namespace CodeToolsVsix
         if (index < delegatePickerWired_) {
             const std::string descriptor = delegatePickerDescriptors_[index];
             destroyLiveEditor();
-            if (delegateJumpHandler_ && owner != nullptr) {
-                delegateJumpHandler_(owner, delegateName, descriptor);
+            if (owner != nullptr) {
+                onDelegateJump(*this, owner, delegateName, descriptor);
             }
         } else if (index < delegatePickerWired_ + delegatePickerReuse_.size()) {
             const std::string handler = delegatePickerReuse_[index - delegatePickerWired_];
             destroyLiveEditor();
-            if (delegateReuseHandler_ && owner != nullptr) {
-                delegateReuseHandler_(owner, delegateName, handler);
+            if (owner != nullptr) {
+                onDelegateReuse(*this, owner, delegateName, handler);
             }
         } else {
             openDelegateNameEditor();
@@ -660,9 +673,10 @@ namespace CodeToolsVsix
             return false;
         }
         auto* owner = static_cast<newui::Component*>(node.ownerInstance);
-        const DelegateListenerHandler& handler = hit->remove ? delegateRemoveHandler_ : delegateJumpHandler_;
-        if (handler) {
-            handler(owner, node.delegate->name(), descriptors[hit->index]);
+        if (hit->remove) {
+            onDelegateRemove(*this, owner, node.delegate->name(), descriptors[hit->index]);
+        } else {
+            onDelegateJump(*this, owner, node.delegate->name(), descriptors[hit->index]);
         }
         return true;
     }
@@ -722,8 +736,9 @@ namespace CodeToolsVsix
         }
         // A new handler can't share a name with a method the controller already has.
         taken.insert(taken.end(), delegatePickerReuse_.begin(), delegatePickerReuse_.end());
-        const std::string suggested = uniqueHandlerName(
-            delegateDefaultName_ ? delegateDefaultName_(owner, delegateName) : std::string(), taken);
+        std::string defaultName;
+        onDelegateDefaultName.syncCallFirst(*this, owner, delegateName, defaultName);
+        const std::string suggested = uniqueHandlerName(defaultName, taken);
         textField->setText(utf8ToWide(suggested));
         textField->setBounds(*valueRect);
         textField->onReturnPressed.add([this](newui::TextField& sender) {
@@ -739,9 +754,7 @@ namespace CodeToolsVsix
         focusLiveEditorView();
         textField->controller().selectAll();
         treeView_->style().markDirty();
-        if (delegateHint_) {
-            delegateHint_("Type a name for the " + delegateName + " handler and press Enter (Esc cancels)");
-        }
+        onDelegateHint(*this, "Type a name for the " + delegateName + " handler and press Enter (Esc cancels)");
         // Created from a posted task (the popup has just closed), not inside a mouse-down, so nothing
         // else schedules the paint that would show it.
         if (newui::RootView* root = treeView_->rootView()) {
@@ -760,8 +773,8 @@ namespace CodeToolsVsix
         const std::size_t last = name.find_last_not_of(" \t");
         const std::string trimmed = first == std::string::npos ? std::string() : name.substr(first, last - first + 1);
         destroyLiveEditor();
-        if (delegateWireHandler_ && owner != nullptr) {
-            delegateWireHandler_(owner, delegateName, trimmed);
+        if (owner != nullptr) {
+            onDelegateWire(*this, owner, delegateName, trimmed);
         }
         if (newui::RootView* root = treeView_->rootView()) {
             root->repaintNow();
@@ -771,10 +784,11 @@ namespace CodeToolsVsix
     void PropertiesGrid::buildParentPickerLiveEditor(const PropertiesModel::Node& node, const newui::Rect& valueRect)
     {
         auto* view = static_cast<newui::SubView*>(node.ownerInstance);
-        if (view == nullptr || !parentCandidatesProvider_) {
+        if (view == nullptr || onParentCandidates.empty()) {
             return;
         }
-        std::vector<std::pair<newui::SubView*, std::string>> candidates = parentCandidatesProvider_(view);
+        ParentCandidates candidates;
+        onParentCandidates.syncCallFirst(*this, view, candidates);
 
         auto parentRows = std::make_unique<newui::StringListModel>();
         parentPickerCandidates_.clear();
@@ -841,9 +855,9 @@ namespace CodeToolsVsix
                 } else if (node.delegate != nullptr && PropertyItem::wireButtonRectFor(*valueRect).contains(pt)) {
                     // Only drawn on a row with no listeners; same as a double-click on it.
                     const std::vector<std::string> listeners = node.delegate->describedListeners(node.ownerInstance);
-                    if (listeners.empty() && delegateActivatedHandler_) {
-                        delegateActivatedHandler_(static_cast<newui::Component*>(node.ownerInstance), node.delegate->name(),
-                                                  listeners);
+                    if (listeners.empty()) {
+                        onDelegateActivated(*this, static_cast<newui::Component*>(node.ownerInstance), node.delegate->name(),
+                                            listeners);
                     }
                 }
             }
@@ -964,15 +978,14 @@ namespace CodeToolsVsix
         auto* ownerView = dynamic_cast<newui::View*>(model_->selected());
         newui::View* owner = ownerView != nullptr ? ownerView : static_cast<newui::View*>(treeView_);
         std::shared_ptr<PropertyEditor> sharedEditor = std::move(editor);
-        // Posted under this: the destructor's cancelPosts() drops it if the grid goes first.
+        // Posted under this: beforeDestruction()'s cancelPosts() drops it if the grid goes first.
         auto openNow = [this, sharedEditor, owner, anchorScreenRect] {
             newui::PopupTool* popup = sharedEditor->editAsync(owner, anchorScreenRect);
             if (popup != nullptr) {
                 // Tracked for lifetime only - the popup commits through its own captured
                 // property_/instance_/postCommitSync_ copies (see LayoutPropertyEditor::
                 // editAsync()'s own comment), never back through sharedEditor itself.
-                openTypePicker_ = popup;
-                openTypePickerDismissConnection_ = popup->onDismissed.add(this, &PropertiesGrid::handleTypePickerDismissed);
+                trackTypePicker(popup);
             }
             markSelectedViewDirty();
             treeView_->style().markDirty();
@@ -994,9 +1007,9 @@ namespace CodeToolsVsix
 
         PropertiesModel::Node node = model_->nodeAt(*path);
         if (node.kind == PropertiesModel::Kind::DelegateEntry) {
-            if (delegateActivatedHandler_ && node.delegate != nullptr) {
-                delegateActivatedHandler_(static_cast<newui::Component*>(node.ownerInstance), node.delegate->name(),
-                                          node.delegate->describedListeners(node.ownerInstance));
+            if (node.delegate != nullptr) {
+                onDelegateActivated(*this, static_cast<newui::Component*>(node.ownerInstance), node.delegate->name(),
+                                    node.delegate->describedListeners(node.ownerInstance));
             }
             return newui::SyncReturn::Handled;
         }
@@ -1187,8 +1200,8 @@ namespace CodeToolsVsix
             }
             auto* view = static_cast<newui::SubView*>(model_->nodeAt(*path).ownerInstance);
             newui::SubView* newParent = parentPickerCandidates_[index];
-            if (view != nullptr && newParent != nullptr && parentChangeRequestedHandler_) {
-                parentChangeRequestedHandler_(view, newParent);
+            if (view != nullptr && newParent != nullptr) {
+                onParentChangeRequested(*this, view, newParent);
                 treeView_->style().markDirty();
             }
             return newui::SyncReturn::Handled;

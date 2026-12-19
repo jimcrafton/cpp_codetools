@@ -44,7 +44,6 @@ namespace CodeToolsVsix
         PropertiesGrid();
         // Dismisses openTypePicker_ if still open - see that member's own comment for why this
         // can't just rely on destroyLiveEditor()'s ordinary dismiss() path.
-        ~PropertiesGrid() override;
 
         // Rebuilds the tree against selected's real properties/delegates
         // (classinfo(typeid(*selected))) - nullptr clears it. Always
@@ -58,8 +57,7 @@ namespace CodeToolsVsix
 
         // Runs after every property commit and each undo/redo of one, with the edited object -
         // for whatever else shows it (a MenuItem's MenuBar buttons).
-        using AfterCommitHandler = std::function<void(newui::Component* edited)>;
-        void setAfterCommitHandler(AfterCommitHandler handler) { afterCommitHandler_ = std::move(handler); }
+        newui::Delegate<PropertiesGrid, newui::Component*> onAfterCommit;
 
         // Narrow the rows to properties whose name contains text, and/or order them A-Z - see
         // PropertiesModel::setFilter()/setAlphabetical(). Either one changes which row is which, so
@@ -90,57 +88,43 @@ namespace CodeToolsVsix
         // PropertyEditorRegistry. Given the View currently being edited, returns every valid
         // reparent target (real containers only, already excluding view itself and its own
         // descendants - a cycle guard the caller is expected to apply, same as
-        // DesignerEditor::parentCandidatesFor()) paired with a display label (a breadcrumb path,
-        // since a plain name() isn't guaranteed unique across the tree).
-        using ParentCandidatesProvider = std::function<std::vector<std::pair<newui::SubView*, std::string>>(newui::SubView*)>;
-        void setParentCandidatesProvider(ParentCandidatesProvider provider) { parentCandidatesProvider_ = std::move(provider); }
+        // DesignerView::parentCandidatesFor()) paired with a display label (a breadcrumb path,
+        // since a plain name() isn't guaranteed unique across the tree). A query: fill the list.
+        using ParentCandidates = std::vector<std::pair<newui::SubView*, std::string>>;
+        newui::Delegate<PropertiesGrid, newui::SubView*, ParentCandidates&> onParentCandidates;
 
         // Fired once the user actually picks a different entry from the Parent dropdown -
         // commits nothing itself (this class has no undo/reparent logic of its own); the real
-        // caller (DesignerEditor) is expected to route this through the same undo-aware reparent
+        // caller (DesignerView) is expected to route this through the same undo-aware reparent
         // path the canvas/Outline drags already use.
-        using ParentChangeRequestedHandler = std::function<void(newui::SubView* view, newui::SubView* newParent)>;
-        void setParentChangeRequestedHandler(ParentChangeRequestedHandler handler) { parentChangeRequestedHandler_ = std::move(handler); }
+        // (view, newParent).
+        newui::Delegate<PropertiesGrid, newui::SubView*, newui::SubView*> onParentChangeRequested;
 
         // Fired when a Delegates row is double-clicked: the selected control, the event's name and the
         // handlers already recorded on it (empty when none) - what to do with that (add a handler, jump
-        // to an existing one) is the caller's (DesignerEditor::activateDelegate()). Nothing is done here.
-        using DelegateActivatedHandler = std::function<void(newui::Component* owner, const std::string& delegateName,
-                                                            const std::vector<std::string>& recordedDescriptors)>;
-        void setDelegateActivatedHandler(DelegateActivatedHandler handler) { delegateActivatedHandler_ = std::move(handler); }
+        // to an existing one) is the caller's (DesignerView::activateDelegate()). Nothing is done here.
+        // (owner, delegateName, recordedDescriptors).
+        newui::Delegate<PropertiesGrid, newui::Component*, const std::string&, const std::vector<std::string>&>
+            onDelegateActivated;
 
         // The Delegates row's "..." picker: lists the handlers already wired and "+ Generate new
-        // handler...", which swaps the cell for a name field prefilled from the default-name provider;
-        // Enter fires the wire handler with the typed name, Escape cancels. Wiring itself is the caller's.
-        using DelegateDefaultNameProvider = std::function<std::string(newui::Component* owner, const std::string& delegateName)>;
-        using DelegateWireHandler = std::function<void(newui::Component* owner, const std::string& delegateName,
-                                                       const std::string& handlerName)>;
-        void setDelegateNaming(DelegateDefaultNameProvider defaultName, DelegateWireHandler wire)
-        {
-            delegateDefaultName_ = std::move(defaultName);
-            delegateWireHandler_ = std::move(wire);
-        }
+        // handler...", which swaps the cell for a name field prefilled from onDelegateDefaultName (a
+        // query: (owner, delegateName, name to fill)); Enter fires onDelegateWire (owner, delegateName,
+        // handlerName) with the typed name, Escape cancels. Wiring itself is the caller's.
+        newui::Delegate<PropertiesGrid, newui::Component*, const std::string&, std::string&> onDelegateDefaultName;
+        newui::Delegate<PropertiesGrid, newui::Component*, const std::string&, const std::string&> onDelegateWire;
 
         // "use <handler>" entries in the picker: the controller's existing methods an event could be
-        // pointed at (the provider's answer, capped), and what to do when one is picked. Without a
-        // provider the picker lists none.
-        using DelegateReuseProvider = std::function<std::vector<std::string>(newui::Component* owner,
-                                                                             const std::string& delegateName)>;
-        void setDelegateReuse(DelegateReuseProvider provider, DelegateWireHandler reuse)
-        {
-            delegateReuseProvider_ = std::move(provider);
-            delegateReuseHandler_ = std::move(reuse);
-        }
+        // pointed at (onDelegateReuseCandidates' answer, capped; none without a listener), and
+        // onDelegateReuse (owner, delegateName, handlerName) when one is picked.
+        newui::Delegate<PropertiesGrid, newui::Component*, const std::string&, std::vector<std::string>&>
+            onDelegateReuseCandidates;
+        newui::Delegate<PropertiesGrid, newui::Component*, const std::string&, const std::string&> onDelegateReuse;
         // What clicking a handler's chip (or its row in the picker) and a chip's "x" do - each given the
         // control, the event and the handler's descriptor ("this@Class.method"). Jumping to source and
         // unwiring are the caller's.
-        using DelegateListenerHandler = std::function<void(newui::Component* owner, const std::string& delegateName,
-                                                           const std::string& descriptor)>;
-        void setDelegateListenerHandlers(DelegateListenerHandler jump, DelegateListenerHandler remove)
-        {
-            delegateJumpHandler_ = std::move(jump);
-            delegateRemoveHandler_ = std::move(remove);
-        }
+        newui::Delegate<PropertiesGrid, newui::Component*, const std::string&, const std::string&> onDelegateJump;
+        newui::Delegate<PropertiesGrid, newui::Component*, const std::string&, const std::string&> onDelegateRemove;
         // The chips of the selected Delegates row as laid out now (value-cell coordinates of the tree
         // view) - for tests and hit-testing; empty when the row isn't a Delegates row or has none.
         std::vector<DelegateChip> selectedDelegateChips() const;
@@ -153,7 +137,7 @@ namespace CodeToolsVsix
         bool updateDelegateChipTooltip(const newui::Point& point);
 
         // Where the grid tells the user what to do next (the name field's "type a name, press Enter").
-        void setDelegateHint(std::function<void(const std::string&)> hint) { delegateHint_ = std::move(hint); }
+        newui::Delegate<PropertiesGrid, const std::string&> onDelegateHint;
         // `wanted`, or - if it is already in `taken` - `wanted` with 2, 3, ... appended until it isn't.
         static std::string uniqueHandlerName(const std::string& wanted, const std::vector<std::string>& taken);
         // Opens the picker for the selected Delegates row: a popup (the same CalloutTool the Layout type picker uses) beside its "...". What clicking
@@ -167,6 +151,9 @@ namespace CodeToolsVsix
         // Picks the picker's row `index` / types `name` into the name field and presses Enter.
         void chooseDelegatePickerRow(std::size_t index);
         void commitDelegateName(const std::string& name);
+
+    protected:
+        void beforeDestruction() override;
 
     private:
         // Prefix of a wired handler's row: a bullet (the UI font has no check mark).
@@ -333,20 +320,20 @@ namespace CodeToolsVsix
         // (the popup itself is already gone/going by the time this fires, see PopupTool::
         // dismiss()'s own doc comment) - never called directly.
         newui::SyncReturn handleTypePickerDismissed(newui::PopupTool& sender);
+        // openTypePicker_ = popup, cleared when it is dismissed or freed.
+        void trackTypePicker(newui::PopupTool* popup);
+        // Hides view (already out of the tree) and frees it after the current event.
+        void retireView(newui::SubView* view);
 
         PropertiesModel* model_ = nullptr;   // owned by treeView_'s controller
         newui::TreeView* treeView_ = nullptr;
         newui::UndoStack* undoStack_ = nullptr;
-        AfterCommitHandler afterCommitHandler_;
         bool draggingDivider_ = false;
         HoverTooltip chipTooltip_;
 
         std::unique_ptr<PropertyEditor> liveEditor_;
         newui::SubView* liveEditorView_ = nullptr;
 
-        ParentCandidatesProvider parentCandidatesProvider_;
-        ParentChangeRequestedHandler parentChangeRequestedHandler_;
-        DelegateActivatedHandler delegateActivatedHandler_;
         // Parallel to the rows of the model (same index) while liveEditorView_ is a ParentPicker's
         // own DropDownList - that model itself only ever holds plain display strings
         // (newui::ListModel's own generic contract), so this is where the real newui::SubView*
@@ -373,14 +360,7 @@ namespace CodeToolsVsix
         std::vector<std::string> delegatePickerDescriptors_;
         std::vector<std::string> delegatePickerReuse_;
         static constexpr std::size_t kMaxReuseRows = 8;
-        DelegateReuseProvider delegateReuseProvider_;
-        DelegateWireHandler delegateReuseHandler_;
-        DelegateListenerHandler delegateJumpHandler_;
-        DelegateListenerHandler delegateRemoveHandler_;
         void showDelegatePickerPopup(const newui::Rect& anchorScreenRect);
-        DelegateDefaultNameProvider delegateDefaultName_;
-        DelegateWireHandler delegateWireHandler_;
-        std::function<void(const std::string&)> delegateHint_;
         void openDelegateNameEditor();
         // The selected row's value cell, or nothing when the row isn't visible.
         std::optional<newui::Rect> selectedValueRect() const;
@@ -406,10 +386,5 @@ namespace CodeToolsVsix
         // extra care) - cleared back to nullptr by handleTypePickerDismissed(), the popup's own
         // onDismissed handler, in the ordinary (non-destructor) case.
         newui::PopupTool* openTypePicker_ = nullptr;
-        newui::Connection openTypePickerDismissConnection_;
-
-        // Expires with the grid; guards the delegate picker's row callbacks, which the popup runs
-        // (posts use post(this) + cancelPosts).
-        std::shared_ptr<bool> aliveFlag_ = std::make_shared<bool>(true);
     };
 }

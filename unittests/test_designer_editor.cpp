@@ -1,6 +1,8 @@
 #include "../extension/NativeEditControls/ControllerRef.h"
 #include "../extension/NativeEditControls/DesignerClipboard.h"
 #include "../extension/NativeEditControls/TextEncoding.h"
+#include "designer_test_support.h"
+#include "../3rdparty/newui/unittests/testowner.h"
 #include "../extension/NativeEditControls/DesignerEditor.h"
 
 #include <newui/bundle.h>
@@ -77,7 +79,8 @@ TEST_F(DesignerEditorFileFixture, ConstructionSetsDesignTimeOnlyOnTheDesignSurfa
     // Workspace's own constructor marks exactly frameProxy_/rootViewProxy_
     // (the actual design surface) instead - see its own comment for why.
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
 
     EXPECT_FALSE(view.isDesignTime());
     ASSERT_NE(editor.workspace(), nullptr);
@@ -94,7 +97,8 @@ TEST_F(DesignerEditorFileFixture, ConstructionSetsDesignTimeOnlyOnTheDesignSurfa
 TEST_F(DesignerEditorFileFixture, TheDesignerFollowsAThemeChange)
 {
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerThemeRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     ASSERT_NE(editor.workspace(), nullptr);
 
     const auto rgb = [](newui::View& v) { return v.style().backgroundFill().color().toBLRgba32().value & 0xFFFFFFu; };
@@ -145,7 +149,8 @@ TEST_F(DesignerEditorFileFixture, WorkspaceGetsRealBoundsWhenAddedAlongsideAPree
     menuBarStandIn->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(0.0f));
     root.addChild(menuBarStandIn);
 
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     ASSERT_NE(editor.workspace(), nullptr);
 
     root.setBounds(newui::Rect(0, 0, 1000, 700));
@@ -172,7 +177,8 @@ TEST_F(DesignerEditorFileFixture, WorkspaceGetsRealBoundsWhenAddedAlongsideAPree
 TEST_F(DesignerEditorFileFixture, ClickInsideTheDesignSurfaceSelectsTheHitChild)
 {
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     ASSERT_NE(editor.workspace(), nullptr);
     // Forces a real Splitter/FlexLayout arrange pass, same as
     // WorkspaceGetsRealBoundsWhenAddedAlongsideAPreexistingSiblingThenResized
@@ -220,7 +226,8 @@ TEST_F(DesignerEditorFileFixture, ClickInsideTheDesignSurfaceSelectsTheHitChild)
 TEST_F(DesignerEditorFileFixture, CtrlClickAddsASecondControlToTheSelection)
 {
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     ASSERT_NE(editor.workspace(), nullptr);
     // See ClickInsideTheDesignSurfaceSelectsTheHitChild's own comment for
     // why this needs to be wide enough that canvasWell() isn't narrower
@@ -257,7 +264,8 @@ TEST_F(DesignerEditorFileFixture, CtrlClickAddsASecondControlToTheSelection)
 TEST_F(DesignerEditorFileFixture, ClickOutsideTheDesignSurfaceLeavesSelectionUntouched)
 {
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     ASSERT_NE(editor.workspace(), nullptr);
     // See ClickInsideTheDesignSurfaceSelectsTheHitChild's own comment for
     // why this needs to be wide enough that canvasWell() isn't narrower
@@ -297,7 +305,8 @@ TEST_F(DesignerEditorFileFixture, ClickInFrameProxysOverflowPastCanvasWellIsIgno
     // actually clicked. Deliberately narrow (not the 1400-wide window the
     // other click tests above use) specifically to reproduce that overflow.
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     ASSERT_NE(editor.workspace(), nullptr);
     root.setBounds(newui::Rect(0, 0, 1000, 700));
 
@@ -335,7 +344,8 @@ TEST_F(DesignerEditorFileFixture, ClickInFrameProxysOverflowPastCanvasWellIsIgno
 TEST_F(DesignerEditorFileFixture, DraggingAFreeCanvasControlMovesItAndPushesOneUndoStep)
 {
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     ASSERT_NE(editor.workspace(), nullptr);
     root.setBounds(newui::Rect(0, 0, 1400, 700));
 
@@ -367,7 +377,8 @@ TEST_F(DesignerEditorFileFixture, DraggingAFreeCanvasControlMovesItAndPushesOneU
 TEST_F(DesignerEditorFileFixture, DraggingAFlexLayoutChildReordersItAndPushesOneUndoStep)
 {
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     ASSERT_NE(editor.workspace(), nullptr);
     root.setBounds(newui::Rect(0, 0, 1400, 700));
 
@@ -423,7 +434,8 @@ TEST_F(DesignerEditorFileFixture, DraggingAFlexLayoutChildReordersItAndPushesOne
 TEST_F(DesignerEditorFileFixture, ClickWithoutDraggingPushesNoUndoStep)
 {
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     ASSERT_NE(editor.workspace(), nullptr);
     root.setBounds(newui::Rect(0, 0, 1400, 700));
 
@@ -448,7 +460,8 @@ TEST_F(DesignerEditorFileFixture, ClickWithoutDraggingPushesNoUndoStep)
 TEST_F(DesignerEditorFileFixture, ACardLayoutChildCannotBeDraggedAtAll)
 {
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     ASSERT_NE(editor.workspace(), nullptr);
     root.setBounds(newui::Rect(0, 0, 1400, 700));
 
@@ -487,7 +500,8 @@ TEST_F(DesignerEditorFileFixture, ACardLayoutChildCannotBeDraggedAtAll)
 TEST_F(DesignerEditorFileFixture, DraggingAFreeCanvasControlIntoAnotherContainerReparentsItAndPushesOneUndoStep)
 {
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     ASSERT_NE(editor.workspace(), nullptr);
     root.setBounds(newui::Rect(0, 0, 1400, 700));
 
@@ -558,7 +572,8 @@ TEST_F(DesignerEditorFileFixture, DraggingAFlexLayoutChildOutOfItsRowReparentsIt
     // real container in most actual test documents, e.g. examples/overlay1.cpp's own
     // buttonRow/sliderRow) able to reorder within its row but never reparent out of it at all.
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     ASSERT_NE(editor.workspace(), nullptr);
     root.setBounds(newui::Rect(0, 0, 1400, 700));
 
@@ -618,7 +633,8 @@ TEST_F(DesignerEditorFileFixture, DraggingAFlexLayoutChildIntoAVerticalFlexLayou
     // cursor) - the control landed wherever the source row's own layout last put it (e.g. the
     // 3rd slot), not at the real drop point.
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     ASSERT_NE(editor.workspace(), nullptr);
     root.setBounds(newui::Rect(0, 0, 1400, 700));
 
@@ -683,7 +699,8 @@ TEST_F(DesignerEditorFileFixture, DraggingATopLevelControlIntoASiblingContainerR
     // hit-test once outside the current parent's own bounds" gate could never fire either, since
     // every sibling sits *within* rootViewProxy()'s own bounds.
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     ASSERT_NE(editor.workspace(), nullptr);
     root.setBounds(newui::Rect(0, 0, 1400, 700));
 
@@ -728,7 +745,8 @@ TEST_F(DesignerEditorFileFixture, DraggingATopLevelControlIntoASiblingContainerR
 TEST_F(DesignerEditorFileFixture, DraggingOutsideAnyContainerFallsBackToRootViewProxyAsTheReparentTarget)
 {
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     ASSERT_NE(editor.workspace(), nullptr);
     root.setBounds(newui::Rect(0, 0, 1400, 700));
 
@@ -776,7 +794,8 @@ TEST(DesignerEditor, OutlineReparentRequestedMovesTheDraggedViewAndIsUndoAware)
     // "real public Delegate calls are an approved exception" convention the canvas' own
     // root.onMouseDown()/onMouseMove()/onMouseUp() drag tests already use.
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     ASSERT_NE(editor.workspace(), nullptr);
     root.setBounds(newui::Rect(0, 0, 1400, 700));
 
@@ -815,7 +834,8 @@ TEST(DesignerEditor, OutlineReparentRequestedMovesTheDraggedViewAndIsUndoAware)
 TEST(DesignerEditor, OutlineReparentRequestedIgnoresADropOntoTheDraggedViewsOwnCurrentParent)
 {
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     ASSERT_NE(editor.workspace(), nullptr);
     root.setBounds(newui::Rect(0, 0, 1400, 700));
 
@@ -842,7 +862,8 @@ TEST(DesignerEditor, OutlineDropRequestedReordersWithinTheSameParent)
     // their real parent throughout; dropping a After b must land the list as [b, a, c] and be
     // undo-aware, with no parent change at all.
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     ASSERT_NE(editor.workspace(), nullptr);
     root.setBounds(newui::Rect(0, 0, 1400, 700));
 
@@ -886,7 +907,8 @@ TEST(DesignerEditor, OutlineDropRequestedReordersWithinTheSameParent)
 TEST(DesignerEditor, OutlineDropRequestedBeforeASiblingLandsAtThatSiblingsRealIndex)
 {
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     ASSERT_NE(editor.workspace(), nullptr);
     root.setBounds(newui::Rect(0, 0, 1400, 700));
 
@@ -925,7 +947,8 @@ TEST(DesignerEditor, OutlineDropRequestedIntoOwnParentMovesToTheEndAndIsUndoAwar
     // the dragged view's current parent) rather than a silent no-op - it means "move to the end
     // of this same list", exercised here with a already at the front.
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     ASSERT_NE(editor.workspace(), nullptr);
     root.setBounds(newui::Rect(0, 0, 1400, 700));
 
@@ -966,7 +989,8 @@ TEST(DesignerEditor, OutlineDropRequestedBeforeASiblingInADifferentContainerRepa
     // container reparents into that row's own real parent, landing exactly at its index, not
     // just appended at the end (the pre-existing Into behavior).
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     ASSERT_NE(editor.workspace(), nullptr);
     root.setBounds(newui::Rect(0, 0, 1400, 700));
 
@@ -1023,7 +1047,8 @@ TEST(DesignerEditor, OutlineDropRequestedBeforeASiblingInADifferentContainerRepa
 TEST_F(DesignerEditorFileFixture, LoadFailsForAMissingFile)
 {
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
 
     std::wstring path = filePath();
     EXPECT_FALSE(editor.load(path.c_str(), path.size()));
@@ -1043,16 +1068,18 @@ TEST_F(DesignerEditorFileFixture, LoadPopulatesTheRootViewFromARealFrameShapedFi
     })");
 
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
 
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
 
-    // view itself now hosts only the Workspace chrome - the loaded
-    // document's own tree lives under workspace()->rootViewProxy() (see
-    // DesignerEditor's own header comment).
+    // view hosts only the designer, which holds the Workspace chrome - the loaded document's own tree lives under
+    // workspace()->rootViewProxy().
     ASSERT_EQ(view.childViews().size(), 1u);
-    EXPECT_EQ(view.childViews()[0], editor.workspace());
+    EXPECT_EQ(view.childViews()[0], &editor);
+    ASSERT_EQ(editor.childViews().size(), 1u);
+    EXPECT_EQ(editor.childViews()[0], editor.workspace());
 
     ASSERT_NE(editor.workspace()->rootViewProxy(), nullptr);
     ASSERT_EQ(editor.workspace()->rootViewProxy()->childViews().size(), 1u);
@@ -1076,7 +1103,8 @@ TEST_F(DesignerEditorFileFixture, LoadingASecondFileCompletelyReplacesTheFirstDo
     })");
 
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
 
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
@@ -1114,7 +1142,8 @@ TEST_F(DesignerEditorFileFixture, LoadSizesTheFrameProxyAroundTheFilesRootViewCl
     })");
 
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
 
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
@@ -1134,7 +1163,8 @@ TEST_F(DesignerEditorFileFixture, LoadSizesTheFrameProxyAroundTheFilesRootViewCl
 TEST_F(DesignerEditorFileFixture, LoadingAnUnreadableFileLeavesTheOpenDocumentUntouched)
 {
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     editor.workspace()->rootViewProxy()->addChild(new newui::SubView());
 
     writeFile("{ this is not valid json5 ");
@@ -1172,7 +1202,8 @@ TEST_F(DesignerEditorFileFixture, LoadingAViewFragmentOpensItAsTheSingleTopLevel
 {
     writeFile(kFragmentText);
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
 
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
@@ -1200,7 +1231,8 @@ TEST_F(DesignerEditorFileFixture, SavingAFragmentWritesItBackAsAFragmentNotAFram
 {
     writeFile(kFragmentText);
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
 
@@ -1234,7 +1266,8 @@ TEST_F(DesignerEditorFileFixture, AFragmentThatNoLongerHasExactlyOneTopLevelView
 {
     writeFile(kFragmentText);
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
     editor.workspace()->rootViewProxy()->addChild(new newui::SubView());   // a second top-level view
@@ -1256,7 +1289,8 @@ TEST_F(DesignerEditorFileFixture, SourceTextOfAFragmentIsTheFragmentAndCannotBec
 {
     writeFile(kFragmentText);
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
 
@@ -1277,7 +1311,8 @@ TEST_F(DesignerEditorFileFixture, NewAndLoadingAFrameAfterAFragmentGoBackToTheFr
 {
     writeFile(kFragmentText);
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
     ASSERT_EQ(editor.documentShape(), CodeToolsVsix::DocumentShape::Fragment);
@@ -1297,7 +1332,8 @@ TEST_F(DesignerEditorFileFixture, NewAndLoadingAFrameAfterAFragmentGoBackToTheFr
 TEST_F(DesignerEditorFileFixture, ADocumentWithNeitherARootViewNorARootTypeStillFailsToLoad)
 {
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     editor.workspace()->rootViewProxy()->addChild(new newui::SubView());
     std::wstring path = filePath();
 
@@ -1320,7 +1356,8 @@ TEST_F(DesignerEditorFileFixture, TheFindBarAndGoToLineResourcesOpenAsFragments)
             GTEST_SKIP() << resource.string() << " was not copied next to the test binary";
         }
         newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-        CodeToolsVsix::DesignerEditor editor(&view);
+        TestDesigner testDesigner(view);
+        CodeToolsVsix::DesignerView& editor = testDesigner.view();
         const std::wstring path = resource.wstring();
         ASSERT_TRUE(editor.load(path.c_str(), path.size())) << files[i];
         EXPECT_EQ(editor.documentShape(), CodeToolsVsix::DocumentShape::Fragment) << files[i];
@@ -1385,7 +1422,8 @@ TEST_F(DesignerEditorFileFixture, LoadAdoptsThePathAndLeavesTheDocumentCleanThen
 {
     writeFile(R"({ type: "Frame", rootView: { type: "RootView", childViews: [ { type: "SubView", name: "c" } ] } })");
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
 
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
@@ -1408,7 +1446,8 @@ TEST_F(DesignerEditorFileFixture, LoadAdoptsThePathAndLeavesTheDocumentCleanThen
 TEST_F(DesignerEditorFileFixture, NewOverAModifiedDocumentKeepsItWhenTheUserCancels)
 {
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     int prompts = 0;
     editor.documentController().setUnsavedChangesHandler([&](newui::Document&) {
         ++prompts;
@@ -1427,7 +1466,8 @@ TEST_F(DesignerEditorFileFixture, NewOverAModifiedDocumentKeepsItWhenTheUserCanc
 TEST_F(DesignerEditorFileFixture, NewOverAModifiedDocumentClearsItWhenTheUserDiscards)
 {
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     editor.documentController().setUnsavedChangesHandler([](newui::Document&) {
         return newui::UnsavedChangesChoice::Discard;
     });
@@ -1445,7 +1485,8 @@ TEST_F(DesignerEditorFileFixture, NewOverAModifiedDocumentSavesFirstWhenTheUserC
 {
     writeFile(R"({ type: "Frame", rootView: { type: "RootView" } })");
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
 
@@ -1469,7 +1510,8 @@ TEST_F(DesignerEditorFileFixture, FirstSaveOverAnExistingFileKeepsTheOriginalAsA
 { type: "Frame", rootView: { type: "RootView" } })";
     writeFile(original);
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
 
@@ -1486,7 +1528,8 @@ TEST_F(DesignerEditorFileFixture, FirstSaveOverAnExistingFileKeepsTheOriginalAsA
 TEST_F(DesignerEditorFileFixture, SaveFailsWhenTheContainingDirectoryDoesNotExist)
 {
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
 
     std::wstring badPath = L"C:\\SomewhereThatDoesNotExist12345\\DesignerEditorProbe.newui";
     EXPECT_FALSE(editor.save(badPath.c_str(), badPath.size()));
@@ -1511,7 +1554,8 @@ TEST_F(DesignerEditorFileFixture, SavePreservesTitleAndBoundsWhileReplacingRootV
     // file's own LoadPopulatesTheRootViewFromARealFrameShapedFile) has
     // different content entirely.
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     newui::SubView* newChild = new newui::SubView();
     newChild->setName("editedChild");
     editor.workspace()->rootViewProxy()->addChild(newChild);
@@ -1537,7 +1581,8 @@ TEST_F(DesignerEditorFileFixture, SaveKeepsTheTopLevelControllerKey)
     })");
 
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     newui::SubView* child = new newui::SubView();
     child->setName("edited");
     editor.workspace()->rootViewProxy()->addChild(child);
@@ -1574,7 +1619,8 @@ TEST_F(DesignerEditorFileFixture, LoadReadsTheControllerReferenceFromTheFile)
 {
     writeFile(R"({ title: "T", controller: { class: "SaveDialogController", header: "SaveDialogController.h" }, rootView: { type: "RootView" } })");
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     EXPECT_EQ(editor.controllerRef(), nullptr) << "a blank document has none";
 
     std::wstring path = filePath();
@@ -1587,7 +1633,8 @@ TEST_F(DesignerEditorFileFixture, LoadingAFileWithoutOneClearsTheReferenceFromTh
 {
     writeFile(R"({ controller: { class: "A", header: "A.h" }, rootView: { type: "RootView" } })");
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
     ASSERT_NE(editor.controllerRef(), nullptr);
@@ -1601,7 +1648,8 @@ TEST_F(DesignerEditorFileFixture, SetControllerRefMarksTheDocumentModifiedAndSav
 {
     writeFile(R"({ title: "Keep Me", rootView: { type: "RootView" } })");
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
     ASSERT_FALSE(editor.document().isModified());
@@ -1622,7 +1670,8 @@ TEST_F(DesignerEditorFileFixture, SaveAsToANewPathStillWritesTheKey)
 {
     writeFile(R"({ controller: { class: "SaveDialogController", header: "SaveDialogController.h" }, rootView: { type: "RootView" } })");
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
 
@@ -1640,7 +1689,8 @@ TEST_F(DesignerEditorFileFixture, ChangingTheReferenceReplacesTheKeyInTheSavedFi
 {
     writeFile(R"({ controller: { class: "Old", header: "Old.h" }, rootView: { type: "RootView" } })");
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
 
@@ -1656,7 +1706,8 @@ TEST_F(DesignerEditorFileFixture, ChangingTheReferenceReplacesTheKeyInTheSavedFi
 TEST_F(DesignerEditorFileFixture, ClearingTheReferenceWithAnEmptyClassNameLeavesNoneInTheEditor)
 {
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     editor.setControllerRef(kSaveController);
     ASSERT_NE(editor.controllerRef(), nullptr);
     editor.setControllerRef(CodeToolsVsix::ControllerRef{});
@@ -1666,7 +1717,8 @@ TEST_F(DesignerEditorFileFixture, ClearingTheReferenceWithAnEmptyClassNameLeaves
 TEST_F(DesignerEditorFileFixture, TheSourceViewsTextIncludesAReferenceThatIsNotSavedYet)
 {
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     EXPECT_EQ(editor.documentText().find("controller:"), std::string::npos);
 
     editor.setControllerRef(kSaveController);
@@ -1679,7 +1731,8 @@ TEST_F(DesignerEditorFileFixture, TheSourceViewsTextIncludesAReferenceThatIsNotS
 TEST_F(DesignerEditorFileFixture, EditingTheKeyInSourceUpdatesOrClearsTheReference)
 {
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     editor.setControllerRef(kSaveController);
 
     // A Source edit that names a different controller...
@@ -1741,9 +1794,10 @@ TEST_F(DesignerEditorFileFixture, LoadChecksTheRecordedBindingsAgainstTheControl
     writeFile(kBoundDocument);
 
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     int fired = 0;
-    editor.onBindingsVerified.add([&fired](CodeToolsVsix::DesignerEditor&) { ++fired; return newui::SyncReturn::Handled; });
+    editor.onBindingsVerified.add([&fired](CodeToolsVsix::DesignerView&) { ++fired; return newui::SyncReturn::Handled; });
 
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
@@ -1764,7 +1818,8 @@ TEST_F(DesignerEditorFileFixture, ADeletedHandlerIsFoundWhenTheBindingsAreRechec
     { std::ofstream(header, std::ios::binary) << kBindingHeader; }
     writeFile(kBoundDocument);
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
     ASSERT_EQ(editor.bindingChecks().at(0).check.status, cpptools::BindingStatus::Ok);
@@ -1789,7 +1844,8 @@ TEST_F(DesignerEditorFileFixture, AnErrorInTheControllersHeaderShowsInTheStatusB
     { std::ofstream(header, std::ios::binary) << "#include <bojangle>\n" << kBindingHeader; }
     writeFile(kBoundDocument);
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
 
@@ -1812,7 +1868,8 @@ TEST_F(DesignerEditorFileFixture, TheProblemsItemSitsInsideTheStatusBarAtItsRigh
     { std::ofstream(header, std::ios::binary) << "#include <bojangle>\n" << kBindingHeader; }
     writeFile(kBoundDocument);
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     view.setBounds(newui::Rect(0, 0, 1000, 700));
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
@@ -1833,7 +1890,8 @@ TEST_F(DesignerEditorFileFixture, OpeningAProblemHandsTheHeadersPathAndPositionT
     { std::ofstream(header, std::ios::binary) << "#include <bojangle>\n" << kBindingHeader; }
     writeFile(kBoundDocument);
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
     ASSERT_FALSE(editor.controllerIssues().empty());
@@ -1841,7 +1899,7 @@ TEST_F(DesignerEditorFileFixture, OpeningAProblemHandsTheHeadersPathAndPositionT
     std::wstring openedPath;
     std::size_t openedLine = 0;
     std::size_t openedColumn = 0;
-    editor.setOpenLocationHandler([&](const std::wstring& p, std::size_t line, std::size_t column) {
+    answerOpenLocation(editor, [&](const std::wstring& p, std::size_t line, std::size_t column) {
         openedPath = p;
         openedLine = line;
         openedColumn = column;
@@ -1863,7 +1921,8 @@ TEST_F(DesignerEditorFileFixture, TheHostGetsAUtf16ColumnWhenMultiByteCharacters
     { std::ofstream(header, std::ios::binary) << "/*\xC3\xA9*/ #include <bojangle>\n" << kBindingHeader; }
     writeFile(kBoundDocument);
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
     ASSERT_FALSE(editor.controllerIssues().empty());
@@ -1871,7 +1930,7 @@ TEST_F(DesignerEditorFileFixture, TheHostGetsAUtf16ColumnWhenMultiByteCharacters
     ASSERT_EQ(issue.location.line, 1u);
 
     std::size_t openedColumn = 0;
-    editor.setOpenLocationHandler([&](const std::wstring&, std::size_t, std::size_t column) {
+    answerOpenLocation(editor, [&](const std::wstring&, std::size_t, std::size_t column) {
         openedColumn = column;
         return true;
     });
@@ -1887,7 +1946,8 @@ TEST_F(DesignerEditorFileFixture, WithNoHostToOpenItOpeningAProblemSaysWhereItIs
     { std::ofstream(header, std::ios::binary) << "#include <bojangle>\n" << kBindingHeader; }
     writeFile(kBoundDocument);
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
     ASSERT_FALSE(editor.controllerIssues().empty());
@@ -1896,7 +1956,7 @@ TEST_F(DesignerEditorFileFixture, WithNoHostToOpenItOpeningAProblemSaysWhereItIs
     EXPECT_NE(editor.delegateStatusMessage().find("SaveDialogController.h:1:10"), std::string::npos)
         << editor.delegateStatusMessage();
 
-    editor.setOpenLocationHandler([](const std::wstring&, std::size_t, std::size_t) { return false; });
+    answerOpenLocation(editor, [](const std::wstring&, std::size_t, std::size_t) { return false; });
     editor.openIssue(0);   // a host that can't open it falls back the same way
     EXPECT_NE(editor.delegateStatusMessage().find("SaveDialogController.h:1:10"), std::string::npos);
 
@@ -1910,7 +1970,8 @@ TEST_F(DesignerEditorFileFixture, FixingTheHeaderClearsTheStatusBarItem)
     { std::ofstream(header, std::ios::binary) << "#include <bojangle>\n" << kBindingHeader; }
     writeFile(kBoundDocument);
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
     ASSERT_FALSE(editor.controllerIssues().empty());
@@ -1926,7 +1987,8 @@ TEST_F(DesignerEditorFileFixture, AControllerWhoseHeaderIsMissingCannotBeVerifie
 {
     writeFile(kBoundDocument);   // no SaveDialogController.h beside it
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
 
@@ -1940,7 +2002,8 @@ TEST_F(DesignerEditorFileFixture, WithoutAControllerThereIsNothingToCheck)
     writeFile(R"({ rootView: { type: "RootView", childViews: [
         { type: "Button", name: "saveButton", delegates: { onClick: ["this@SaveDialogController.onSaveButtonClick"] } } ] } })");
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
     EXPECT_TRUE(editor.bindingChecks().empty());
@@ -1950,7 +2013,8 @@ TEST_F(DesignerEditorFileFixture, ARecordedBindingSurvivesLoadAndSave)
 {
     writeFile(kBoundDocument);
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
     ASSERT_TRUE(editor.save(path.c_str(), path.size()));
@@ -1990,7 +2054,8 @@ TEST_F(DesignerEditorFileFixture, WiringAnEventThroughTheEditorSurvivesSaveAndRe
     writeFile(R"({ title: "T", rootView: { type: "RootView", childViews: [ { type: "Button", name: "saveButton" } ] } })");
 
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
     ASSERT_EQ(editor.controllerRef(), nullptr);
@@ -2020,7 +2085,8 @@ TEST_F(DesignerEditorFileFixture, WiringAnEventThroughTheEditorSurvivesSaveAndRe
 
     // A fresh editor reads the mapping and the controller reference back, and it still verifies.
     newui::RootView view2(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot2");
-    CodeToolsVsix::DesignerEditor reopened(&view2);
+    TestDesigner testReopened(view2);
+    CodeToolsVsix::DesignerView& reopened = testReopened.view();
     ASSERT_TRUE(reopened.load(path.c_str(), path.size()));
     ASSERT_NE(reopened.controllerRef(), nullptr);
     EXPECT_EQ(reopened.controllerRef()->className, "SaveDialogController");
@@ -2033,7 +2099,8 @@ TEST_F(DesignerEditorFileFixture, WiringAnEventThroughTheEditorSurvivesSaveAndRe
 TEST_F(DesignerEditorFileFixture, WiringNeedsASavedDocumentAndAControllerFirst)
 {
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     auto* button = new newui::Button();
     button->setName("saveButton");
     editor.workspace()->rootViewProxy()->addChild(button);
@@ -2061,7 +2128,8 @@ TEST_F(DesignerEditorFileFixture, CreatingAControllerWritesTheHeaderAndRecordsIt
 {
     writeFile(R"({ rootView: { type: "RootView" } })");
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
     ASSERT_FALSE(editor.document().isModified());
@@ -2077,7 +2145,7 @@ TEST_F(DesignerEditorFileFixture, CreatingAControllerWritesTheHeaderAndRecordsIt
 
 // What double-clicking a Delegates row does (the action itself; the input handling is PropertiesGrid's).
 namespace {
-    newui::Button* firstButton(CodeToolsVsix::DesignerEditor& editor)
+    newui::Button* firstButton(CodeToolsVsix::DesignerView& editor)
     {
         newui::Button* found = nullptr;
         for (newui::SubView* child : editor.workspace()->rootViewProxy()->childViews()) {
@@ -2088,7 +2156,7 @@ namespace {
         return found;
     }
 
-    std::string delegateRowTextFor(CodeToolsVsix::DesignerEditor& editor, newui::Button& button, const char* delegateName)
+    std::string delegateRowTextFor(CodeToolsVsix::DesignerView& editor, newui::Button& button, const char* delegateName)
     {
         editor.workspace()->propertiesPane()->setSelection(&button);
         auto& model = editor.workspace()->propertiesPane()->model();
@@ -2112,7 +2180,8 @@ TEST_F(DesignerEditorFileFixture, ActivatingAnUnwiredEventCreatesTheControllerAn
 {
     writeFile(R"({ title: "T", rootView: { type: "RootView", childViews: [ { type: "Button", name: "saveButton" } ] } })");
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
     newui::Button* button = firstButton(editor);
@@ -2139,7 +2208,8 @@ TEST_F(DesignerEditorFileFixture, ActivatingAnEventThatIsAlreadyWiredJustSaysSoA
 {
     writeFile(R"({ rootView: { type: "RootView", childViews: [ { type: "Button", name: "saveButton" } ] } })");
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
 
@@ -2154,7 +2224,8 @@ TEST_F(DesignerEditorFileFixture, WiringWithAChosenNameUsesThatNameInTheControll
 {
     writeFile(R"({ title: "T", rootView: { type: "RootView", childViews: [ { type: "Button", name: "saveButton" } ] } })");
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
 
@@ -2172,7 +2243,8 @@ TEST_F(DesignerEditorFileFixture, WiringAgainWithAnotherNameAddsASecondListener)
 {
     writeFile(R"({ title: "T", rootView: { type: "RootView", childViews: [ { type: "Button", name: "saveButton" } ] } })");
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
     newui::Button* button = firstButton(editor);
@@ -2194,7 +2266,8 @@ TEST_F(DesignerEditorFileFixture, AnExistingHandlerCanBeReusedUnwiredAndJumpedTo
 {
     writeFile(R"({ title: "T", rootView: { type: "RootView", childViews: [ { type: "Button", name: "saveButton" }, { type: "Button", name: "otherButton" } ] } })");
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
     newui::Button* save = nullptr;
@@ -2228,7 +2301,7 @@ TEST_F(DesignerEditorFileFixture, AnExistingHandlerCanBeReusedUnwiredAndJumpedTo
     // Jump: the host is asked to open the header at the handler's line.
     std::wstring openedPath;
     std::size_t openedLine = 0;
-    editor.setOpenLocationHandler([&](const std::wstring& p, std::size_t line, std::size_t) {
+    answerOpenLocation(editor, [&](const std::wstring& p, std::size_t line, std::size_t) {
         openedPath = p;
         openedLine = line;
         return true;
@@ -2252,7 +2325,8 @@ TEST_F(DesignerEditorFileFixture, AHandlerNameThatIsNotAnIdentifierIsRefusedAndC
 {
     writeFile(R"({ title: "T", rootView: { type: "RootView", childViews: [ { type: "Button", name: "saveButton" } ] } })");
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
 
@@ -2266,13 +2340,14 @@ TEST(DesignerEditorDelegateNaming, TheDefaultHandlerNameIsOnControlEvent)
 {
     newui::Button button;
     button.setName("saveButton");
-    EXPECT_EQ(CodeToolsVsix::DesignerEditor::defaultHandlerNameFor(button, "onClick"), "onSaveButtonClick");
+    EXPECT_EQ(CodeToolsVsix::DesignerView::defaultHandlerNameFor(button, "onClick"), "onSaveButtonClick");
 }
 
 TEST_F(DesignerEditorFileFixture, ActivatingInAnUnsavedDocumentAsksForASaveFirstAndCreatesNothing)
 {
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     auto* button = new newui::Button();
     button->setName("saveButton");
     editor.workspace()->rootViewProxy()->addChild(button);
@@ -2290,7 +2365,8 @@ TEST_F(DesignerEditorFileFixture, ActivatingWontOverwriteAFileThatIsNotTheContro
     const std::string header = (std::filesystem::path(path_).parent_path() / "DesignerEditorProbeController.h").string();
     { std::ofstream(header, std::ios::binary) << "// somebody's own file\nclass Unrelated {};\n"; }
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
 
@@ -2308,13 +2384,14 @@ TEST_F(DesignerEditorFileFixture, ThePromptIsGivenTheDocumentAndASuggestionAndIt
 {
     writeFile(R"({ rootView: { type: "RootView", childViews: [ { type: "Button", name: "saveButton" } ] } })");
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
 
     std::filesystem::path seenDocument;
     std::string seenClass, seenHeader;
-    editor.setNewControllerPrompt([&](const std::filesystem::path& document, const std::string& className,
+    answerNewControllerPrompt(editor, [&](const std::filesystem::path& document, const std::string& className,
                                       const std::string& header) -> std::optional<CodeToolsVsix::ControllerRef> {
         seenDocument = document;
         seenClass = className;
@@ -2342,10 +2419,11 @@ TEST_F(DesignerEditorFileFixture, CancellingThePromptCreatesNothingAndWiresNothi
 {
     writeFile(R"({ rootView: { type: "RootView", childViews: [ { type: "Button", name: "saveButton" } ] } })");
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
-    editor.setNewControllerPrompt([](const std::filesystem::path&, const std::string&, const std::string&)
+    answerNewControllerPrompt(editor, [](const std::filesystem::path&, const std::string&, const std::string&)
                                       -> std::optional<CodeToolsVsix::ControllerRef> { return std::nullopt; });
 
     editor.activateDelegate(*firstButton(editor), "onClick", {});
@@ -2363,11 +2441,12 @@ TEST_F(DesignerEditorFileFixture, ThePromptIsNotAskedWhenTheDocumentAlreadyHasAC
     writeFile(R"({ controller: { class: "SaveDialogController", header: "Existing.h" },
         rootView: { type: "RootView", childViews: [ { type: "Button", name: "saveButton" } ] } })");
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
     int asked = 0;
-    editor.setNewControllerPrompt([&](const std::filesystem::path&, const std::string&, const std::string&)
+    answerNewControllerPrompt(editor, [&](const std::filesystem::path&, const std::string&, const std::string&)
                                       -> std::optional<CodeToolsVsix::ControllerRef> { ++asked; return std::nullopt; });
 
     editor.activateDelegate(*firstButton(editor), "onClick", {});
@@ -2383,7 +2462,8 @@ TEST_F(DesignerEditorFileFixture, ThePromptIsNotAskedWhenTheDocumentAlreadyHasAC
 TEST(DesignerEditorToolbar, TopBarHasFiveButtonsAndAModeControl)
 {
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
 
     ASSERT_NE(editor.workspace(), nullptr);
     EXPECT_NE(editor.workspace()->newButton(), nullptr);
@@ -2397,7 +2477,8 @@ TEST(DesignerEditorToolbar, TopBarHasFiveButtonsAndAModeControl)
 TEST(DesignerEditorToolbar, ModeControlHasDesignSourceDataFlowWithDesignAndSourceEnabled)
 {
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
 
     auto* mode = editor.workspace()->modeControl();
     ASSERT_EQ(mode->segments().size(), 3u);
@@ -2413,7 +2494,8 @@ TEST(DesignerEditorToolbar, ModeControlHasDesignSourceDataFlowWithDesignAndSourc
 TEST(DesignerEditorToolbar, UndoRedoButtonsStartDisabled)
 {
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
 
     EXPECT_FALSE(editor.workspace()->undoButton()->isEnabled());
     EXPECT_FALSE(editor.workspace()->redoButton()->isEnabled());
@@ -2428,7 +2510,8 @@ TEST(DesignerEditorToolbar, UndoRedoButtonsStartDisabled)
 TEST(DesignerEditorToolbar, PushingARealUndoableActionEnablesUndoAndOnUndoEnablesRedo)
 {
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
 
     bool didUndo = false;
     editor.undoStack().push(newui::UndoableAction{"test action", [](){}, [&didUndo](){ didUndo = true; }});
@@ -2446,7 +2529,8 @@ TEST(DesignerEditorToolbar, PushingARealUndoableActionEnablesUndoAndOnUndoEnable
 TEST(DesignerEditorToolbar, ToolboxAddIsUndoAwareAndMarksTheDocumentDirty)
 {
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     ASSERT_FALSE(editor.isDirty());
     ASSERT_FALSE(editor.workspace()->undoButton()->isEnabled());
 
@@ -2475,7 +2559,8 @@ TEST(DesignerEditorToolbar, ToolboxAddGivesTheNewControlSensibleDefaultBoundsAnd
     // AnchorLayout leaves an unconfigured child exactly where it is forever, it stayed pinned
     // at the top-left corner through every future resize too.
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
 
     auto* created = new newui::SubView();
     editor.workspace()->toolboxPane()->onEntryActivated(*editor.workspace()->toolboxPane(), created);
@@ -2496,7 +2581,8 @@ TEST(DesignerEditorToolbar, ToolboxAddGivesTheNewControlSensibleDefaultBoundsAnd
 TEST(DesignerEditorToolbar, ToolboxAddNestsIntoTheSelectedContainerWhenOneExists)
 {
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
 
     // ToolboxRegistry::isContainer() requires a real Layout attached - the live signal that
     // dropping a child into it actually does something.
@@ -2519,7 +2605,8 @@ TEST(DesignerEditorToolbar, ToolboxAddNestsIntoTheSelectedContainerWhenOneExists
 TEST(DesignerEditorToolbar, ToolboxAddFallsBackToRootViewProxyWhenTheSelectionHasNoLayout)
 {
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
 
     // A bare SubView with no Layout attached isn't a container yet (per the current, deliberate
     // "reject until a Layout can actually be added/changed/removed on it from the Properties
@@ -2540,7 +2627,8 @@ TEST(DesignerEditorToolbar, ToolboxAddFallsBackToRootViewProxyWhenTheSelectionHa
 TEST(DesignerEditorToolbar, ToolboxAddFallsBackToRootViewProxyWhenTheSelectionIsNotAContainer)
 {
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
 
     // A Button has no Layout of its own either - not a legitimate drop target.
     auto* button = new newui::Button();
@@ -2559,7 +2647,8 @@ TEST(DesignerEditorToolbar, ToolboxAddFallsBackToRootViewProxyWhenTheSelectionIs
 TEST(DesignerEditorToolbar, DeleteKeyRemovesTheSelectedControlAndIsUndoAware)
 {
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
 
     auto* child = new newui::SubView();
     editor.workspace()->rootViewProxy()->addChild(child);
@@ -2588,7 +2677,8 @@ TEST(DesignerEditorToolbar, DeleteKeyRemovesTheSelectedControlAndIsUndoAware)
 TEST(DesignerEditorToolbar, DeleteKeyRemovesAControlNestedInsideAContainerAndUndoRestoresItToTheSameParent)
 {
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
 
     auto* container = new newui::SubView();
     container->setName("buttonRow");
@@ -2614,7 +2704,8 @@ TEST(DesignerEditorToolbar, DeleteKeyRemovesAControlNestedInsideAContainerAndUnd
 TEST(DesignerEditorToolbar, DeleteKeyWithNoSelectionDoesNothing)
 {
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
 
     auto* child = new newui::SubView();
     editor.workspace()->rootViewProxy()->addChild(child);
@@ -2628,7 +2719,8 @@ TEST(DesignerEditorToolbar, DeleteKeyWithNoSelectionDoesNothing)
 TEST(DesignerEditorToolbar, UndoRedoStatusLabelReflectsTheStackTopAsActionsAreCommittedUndoneAndRedone)
 {
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     // Real, live-reported bug: text() alone doesn't prove anything renders.
     // The actual cause was a zero desiredSize() - Label (unlike a plain
     // SubView) already defaults to visible, but this codebase's Labels/
@@ -2655,7 +2747,8 @@ TEST(DesignerEditorToolbar, UndoRedoStatusLabelReflectsTheStackTopAsActionsAreCo
 TEST(DesignerEditorToolbar, ClickingNewClearsTheDesignSurfaceAndSelection)
 {
     newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&view);
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
 
     auto* child = new newui::SubView();
     editor.workspace()->rootViewProxy()->addChild(child);
@@ -2672,7 +2765,7 @@ TEST(DesignerEditorToolbar, ClickingNewClearsTheDesignSurfaceAndSelection)
 
 // ---------------------------------------------------------------------------
 // The Properties panel's own Parent picker (PropertiesModel::Kind::ParentPicker) - wired in
-// setupUI() via propertiesPane()->setParentCandidatesProvider()/setParentChangeRequestedHandler(),
+// setupUI() via propertiesPane()->onParentCandidates/onParentChangeRequested,
 // both private (parentCandidatesFor()/handlePropertiesParentChangeRequested(), DesignerEditor.h),
 // so exercised here entirely through the real public path (propertiesPane()'s own TreeView),
 // same "real public entry point, not a private reach-in" convention the canvas/Outline drag tests
@@ -2682,7 +2775,8 @@ TEST(DesignerEditorToolbar, ClickingNewClearsTheDesignSurfaceAndSelection)
 TEST(DesignerEditor, PropertiesParentPickerReparentsTheSelectedViewAndIsUndoAware)
 {
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     ASSERT_NE(editor.workspace(), nullptr);
     root.setBounds(newui::Rect(0, 0, 1400, 700));
 
@@ -2747,7 +2841,8 @@ TEST(DesignerEditor, PropertiesParentPickerReparentsTheSelectedViewAndIsUndoAwar
 TEST(DesignerEditor, PropertiesParentPickerNeverOffersTheSelectedViewsOwnDescendantsOrItself)
 {
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     ASSERT_NE(editor.workspace(), nullptr);
     root.setBounds(newui::Rect(0, 0, 1400, 700));
 
@@ -2816,7 +2911,8 @@ namespace
 TEST(DesignerEditorToolboxDrop, DroppingOntoAContainerNestsItThereAtTheDropPointAndIsUndoable)
 {
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     root.setBounds(newui::Rect(0, 0, 1400, 700));
     newui::RootViewProxy* surface = editor.workspace()->rootViewProxy();
 
@@ -2856,7 +2952,8 @@ TEST(DesignerEditorToolboxDrop, DroppingOntoAContainerNestsItThereAtTheDropPoint
 TEST(DesignerEditorToolboxDrop, DroppingOnEmptySurfaceAddsToTheRootViewProxyAtTheDropPoint)
 {
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     root.setBounds(newui::Rect(0, 0, 1400, 700));
     newui::RootViewProxy* surface = editor.workspace()->rootViewProxy();
 
@@ -2872,7 +2969,8 @@ TEST(DesignerEditorToolboxDrop, DroppingOnEmptySurfaceAddsToTheRootViewProxyAtTh
 TEST(DesignerEditorToolboxDrop, DroppingIntoAFlexContainerInsertsAtTheIndexTheDropPointFallsAt)
 {
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     root.setBounds(newui::Rect(0, 0, 1400, 700));
     newui::RootViewProxy* surface = editor.workspace()->rootViewProxy();
 
@@ -2906,7 +3004,8 @@ TEST(DesignerEditorToolboxDrop, DroppingIntoAFlexContainerInsertsAtTheIndexTheDr
 TEST(DesignerEditorToolboxDrop, ADropOffTheSurfaceOrOfForeignTextChangesNothing)
 {
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     root.setBounds(newui::Rect(0, 0, 1400, 700));
     newui::RootViewProxy* surface = editor.workspace()->rootViewProxy();
     newui::Rect surfaceRoot = CodeToolsVsix::SelectionOverlay::boundsInRootView(surface);
@@ -2925,7 +3024,8 @@ TEST(DesignerEditorToolboxDrop, ADropOffTheSurfaceOrOfForeignTextChangesNothing)
 TEST(DesignerEditorToolboxDrop, TheDesignSurfaceHasATextDropTargetWired)
 {
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
 
     newui::DropTarget* target = editor.workspace()->rootViewProxy()->dropTarget();
     ASSERT_NE(target, nullptr);
@@ -2943,7 +3043,8 @@ namespace
     struct HoverFixture
     {
         newui::RootView root{nullptr, newui::Rect(0, 0, 10, 10), "designerRoot"};
-        CodeToolsVsix::DesignerEditor editor{&root};
+        TestDesigner testDesigner{root};
+        CodeToolsVsix::DesignerView& editor = testDesigner.view();
         newui::RootViewProxy* surface = nullptr;
         newui::SubView* anchorBox = nullptr;
         newui::SubView* column = nullptr;
@@ -3178,7 +3279,8 @@ TEST(DesignerEditorComponentEditor, ATabControlsAddTabVerbIsUndoableRefreshesThe
     CodeToolsVsix::PropertyEditorRegistry::instance().registerBuiltinEditors();
 
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     root.setBounds(newui::Rect(0, 0, 1400, 700));
     newui::RootViewProxy* surface = editor.workspace()->rootViewProxy();
 
@@ -3206,7 +3308,8 @@ TEST(DesignerEditorComponentEditor, AClassWithNoRegisteredEditorYieldsNone)
     CodeToolsVsix::PropertyEditorRegistry::instance().registerBuiltinEditors();
 
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     newui::SubView plain;
 
     EXPECT_EQ(editor.createComponentEditorFor(&plain), nullptr);
@@ -3219,7 +3322,8 @@ TEST(DesignerEditorComponentEditor, InternalAndReadOnlyViewsGetNoComponentEditor
     CodeToolsVsix::PropertyEditorRegistry::instance().registerBuiltinEditors();
 
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     auto* tabs = new newui::TabControl();
 
     ASSERT_NE(editor.createComponentEditorFor(tabs), nullptr);
@@ -3240,7 +3344,8 @@ TEST_F(DesignerEditorFileFixture, TabsAddedInTheDesignerSurviveSaveAndReopen)
     std::wstring path = filePath();
     {
         newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-        CodeToolsVsix::DesignerEditor editor(&root);
+        TestDesigner testDesigner{root};
+        CodeToolsVsix::DesignerView& editor = testDesigner.view();
         root.setBounds(newui::Rect(0, 0, 1400, 700));
         auto* tabs = new newui::TabControl();
         tabs->setBounds(newui::Rect(10, 10, 300, 200));
@@ -3254,7 +3359,8 @@ TEST_F(DesignerEditorFileFixture, TabsAddedInTheDesignerSurviveSaveAndReopen)
     }
 
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     root.setBounds(newui::Rect(0, 0, 1400, 700));
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
 
@@ -3278,7 +3384,8 @@ TEST_F(DesignerEditorFileFixture, TabsAddedInTheDesignerSurviveSaveAndReopen)
 TEST(DesignerEditorDragCursor, TheViewsOwnCursorIsRestoredAfterTheDragFeedback)
 {
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
 
     newui::SubView view;
     view.cursor().setCursorKind(newui::CursorKind::Hand);   // what the user chose in the grid
@@ -3310,7 +3417,8 @@ TEST(DesignerEditorDragCursor, ACustomFileCursorSurvivesTheDragToo)
     }
 
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     newui::SubView view;
     ASSERT_TRUE(view.cursor().loadPath(svg));
     ASSERT_EQ(view.cursorKind(), newui::CursorKind::Custom);
@@ -3352,8 +3460,8 @@ TEST(DesignerEditorCopyPaste, DuplicateClonesTheSelectionOffsetIntoTheSameParent
     EXPECT_TRUE(clone->isDesignTime());
     auto* params = dynamic_cast<newui::AnchorLayoutParams*>(clone->layoutParams());
     ASSERT_NE(params, nullptr);
-    EXPECT_FLOAT_EQ(params->leftMargin(), 20.0f + CodeToolsVsix::DesignerEditor::kPasteOffsetPixels);
-    EXPECT_FLOAT_EQ(params->topMargin(), 30.0f + CodeToolsVsix::DesignerEditor::kPasteOffsetPixels);
+    EXPECT_FLOAT_EQ(params->leftMargin(), 20.0f + CodeToolsVsix::DesignerView::kPasteOffsetPixels);
+    EXPECT_FLOAT_EQ(params->topMargin(), 30.0f + CodeToolsVsix::DesignerView::kPasteOffsetPixels);
     EXPECT_FLOAT_EQ(params->width(), 80.0f);
     EXPECT_TRUE(f.editor.isDirty());
     ASSERT_EQ(f.editor.viewDesignerController().selected().size(), 1u);
@@ -3464,7 +3572,8 @@ TEST(DesignerEditorCopyPaste, NothingSelectedMeansNothingToDuplicate)
 TEST(DesignerEditorKeyboardOwnership, TheCanvasOwnsTheKeyboardOnlyWhileNothingIsFocused)
 {
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     root.setBounds(newui::Rect(0, 0, 1400, 700));
     EXPECT_TRUE(editor.canvasOwnsKeyboard());            // nothing focused: the canvas has attention
 
@@ -3572,7 +3681,8 @@ TEST(DesignerEditor, EditComponentOpensTheDefaultPropertyInThePropertiesGrid)
     CodeToolsVsix::ComponentEditorRegistry::instance().registerBuiltinEditors();
     CodeToolsVsix::PropertyEditorRegistry::instance().registerBuiltinEditors();
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     ASSERT_NE(editor.workspace(), nullptr);
     root.setBounds(newui::Rect(0, 0, 1400, 700));
 
@@ -3602,12 +3712,149 @@ TEST(DesignerEditor, EditComponentOpensTheDefaultPropertyInThePropertiesGrid)
     EXPECT_EQ(field->selection().ranges()[0].length(), 2u);
 }
 
+namespace
+{
+    // A heap root (as a document tab has) holding a designer host with a selected button and its text open in the
+    // Properties grid.
+    struct HostedDesigner
+    {
+        HostedDesigner()
+        {
+            CodeToolsVsix::ComponentEditorRegistry::instance().registerBuiltinEditors();
+            CodeToolsVsix::PropertyEditorRegistry::instance().registerBuiltinEditors();
+            root = new newui::RootView(nullptr, newui::Rect(0, 0, 10, 10), "tabRoot");
+            host = std::make_unique<CodeToolsVsix::DesignerEditor>(root);
+            root->setBounds(newui::Rect(0, 0, 1400, 700));
+            CodeToolsVsix::DesignerView& view = *host->designer();
+            auto* button = new newui::Button();
+            button->setText("OK");
+            button->setVisible(true);
+            button->setBounds(newui::Rect(10, 10, 80, 24));
+            view.workspace()->rootViewProxy()->addChild(button);
+            view.viewDesignerController().selectExclusive(button);
+            view.editComponent(button);
+        }
+
+        void destroyRoot()
+        {
+            root->destroy();
+            delete root;
+            root = nullptr;
+        }
+
+        newui::RootView* root = nullptr;
+        std::unique_ptr<CodeToolsVsix::DesignerEditor> host;
+    };
+}
+
+// testharness's tab close: the host goes, then the tab destroys its RootView. The designer goes with the root, its
+// panes before its own members.
+TEST(DesignerEditor, ClosingATabFreesTheDesignerWithItsRootAfterTheHost)
+{
+    HostedDesigner tab;
+    ASSERT_NE(tab.host->designer(), nullptr);
+    ASSERT_NE(tab.root->focusedSubView(), nullptr) << "a Properties edit is open";
+    bool freed = false;
+    tab.host->designer()->onFreeing().add([&freed](newui::Component&) {
+        freed = true;
+        return newui::SyncReturn::Handled;
+    });
+
+    tab.host.reset();
+    EXPECT_FALSE(freed) << "the root owns the designer, not the host";
+    tab.destroyRoot();
+    EXPECT_TRUE(freed);
+}
+
+// The other order: the root goes while the host is still alive. The host is told and stops reaching the designer.
+TEST(DesignerEditor, AHostWhoseRootWentFirstNoLongerReachesTheDesigner)
+{
+    HostedDesigner tab;
+    tab.destroyRoot();
+
+    EXPECT_EQ(tab.host->designer(), nullptr);
+    EXPECT_FALSE(tab.host->isDirty());
+    EXPECT_TRUE(tab.host->currentPath().empty());
+    tab.host.reset();
+}
+
+// A selected control that is freed leaves the selection, and the listeners hear about it.
+TEST(DesignerEditor, AFreedSelectedControlLeavesTheSelection)
+{
+    newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
+    auto* kept = new newui::SubView();
+    auto* doomed = new newui::SubView();
+    editor.workspace()->rootViewProxy()->addChild(kept);
+    editor.workspace()->rootViewProxy()->addChild(doomed);
+    editor.viewDesignerController().setSelection({kept, doomed});
+    int changes = 0;
+    editor.viewDesignerController().onSelectionChanged.add([&changes](CodeToolsVsix::ViewDesignerController&) {
+        ++changes;
+        return newui::SyncReturn::Handled;
+    });
+
+    doomed->free();
+
+    EXPECT_EQ(editor.viewDesignerController().selected(), std::vector<newui::SubView*>{kept});
+    EXPECT_EQ(editor.viewDesignerController().primary(), kept);
+    EXPECT_EQ(changes, 1);
+}
+
+// The outline model forgets a source that is freed before it (the designer frees its model before its panes).
+TEST(DesignerEditor, TheOutlineModelForgetsAFreedSource)
+{
+    TestOwner owner;
+    auto* outline = owner.make<CodeToolsVsix::DocumentOutlineModel>();
+    auto* source = owner.make<CodeToolsVsix::ViewDesignerModel>();
+    outline->setSource(source);
+    ASSERT_EQ(outline->source(), source);
+
+    source->free();
+
+    EXPECT_EQ(outline->source(), nullptr);
+    EXPECT_EQ(outline->childCount({}), 0u);
+}
+
+// The menu designer lets go of a MenuBar that is freed while it is open, dropping an open edit.
+TEST(MenuDesigner, AFreedOpenBarClosesTheDesigner)
+{
+    CodeToolsVsix::PropertyEditorRegistry::instance().registerBuiltinEditors();
+    newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
+    root.setBounds(newui::Rect(0, 0, 1400, 700));
+    auto* bar = new newui::MenuBar();
+    bar->setBounds(newui::Rect(10, 10, 400, 28));
+    auto* file = new newui::MenuItem("File");
+    file->addChild(new newui::MenuItem("Open"));
+    bar->addMenu(file);
+    editor.workspace()->rootViewProxy()->addChild(bar);
+    editor.viewDesignerController().selectExclusive(bar);
+    editor.menuDesigner()->select(file);
+    ASSERT_EQ(editor.menuDesigner()->menuBar(), bar);
+    ASSERT_FALSE(editor.menuDesigner()->visibleColumns().empty());
+    editor.menuDesigner()->beginEdit(file, 1);   // an edit left open
+    editor.menuDesigner()->editField()->setText(L"Unsaved");
+
+    bar->free();
+
+    EXPECT_FALSE(editor.undoStack().canUndo()) << "nothing is committed into the bar as it goes";
+    EXPECT_FALSE(editor.menuDesigner()->isEditing());
+    EXPECT_EQ(editor.menuDesigner()->menuBar(), nullptr);
+    EXPECT_EQ(editor.menuDesigner()->selectedItem(), nullptr);
+    EXPECT_EQ(editor.viewDesignerController().primary(), nullptr);
+    EXPECT_TRUE(editor.menuDesigner()->visibleColumns().empty());
+}
+
 TEST(DesignerEditor, EditComponentOnATabSwitchesToItAndOpensItsPageTitle)
 {
     CodeToolsVsix::ComponentEditorRegistry::instance().registerBuiltinEditors();
     CodeToolsVsix::PropertyEditorRegistry::instance().registerBuiltinEditors();
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     ASSERT_NE(editor.workspace(), nullptr);
     root.setBounds(newui::Rect(0, 0, 1400, 700));
 
@@ -3642,7 +3889,8 @@ TEST(DesignerEditor, EditComponentOnATabControlWithNoTabsDoesNothing)
     CodeToolsVsix::ComponentEditorRegistry::instance().registerBuiltinEditors();
     CodeToolsVsix::PropertyEditorRegistry::instance().registerBuiltinEditors();
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     root.setBounds(newui::Rect(0, 0, 1400, 700));
 
     auto* tabs = new newui::TabControl();
@@ -3662,7 +3910,7 @@ namespace
     // A designer with a MenuBar on its surface: File (Open, Recent > a.txt, -, Exit) and Edit.
     struct MenuDesignerFixture
     {
-        MenuDesignerFixture() : root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot"), editor(&root)
+        MenuDesignerFixture() : root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot"), testDesigner(root), editor(testDesigner.view())
         {
             CodeToolsVsix::PropertyEditorRegistry::instance().registerBuiltinEditors();
             root.setBounds(newui::Rect(0, 0, 1400, 700));
@@ -3684,7 +3932,8 @@ namespace
         CodeToolsVsix::MenuDesigner& designer() { return *editor.menuDesigner(); }
 
         newui::RootView root;
-        CodeToolsVsix::DesignerEditor editor;
+        TestDesigner testDesigner;
+        CodeToolsVsix::DesignerView& editor;
         newui::MenuBar* bar = nullptr;
         newui::MenuItem* file = nullptr;
         newui::MenuItem* open = nullptr;
@@ -4150,11 +4399,11 @@ TEST(MenuDesignerPolish, TheOpenMenusBarButtonIsHighlighted)
 // testharness destroys the editor on close, then the frame destroys its RootView (canvas well and
 // all). That teardown used to lay the tree out again and reach a canvas-well listener pointing at
 // the dead editor.
-TEST(MenuDesigner, TheEditorCanBeDestroyedWhileItsRootViewLivesOn)
+TEST(MenuDesigner, TheDesignerCanBeFreedWhileItsRootViewLivesOn)
 {
     CodeToolsVsix::PropertyEditorRegistry::instance().registerBuiltinEditors();
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    auto* editor = new CodeToolsVsix::DesignerEditor(&root);
+    auto* editor = CodeToolsVsix::DesignerView::create(root);
     root.setBounds(newui::Rect(0, 0, 1400, 700));
 
     auto* bar = new newui::MenuBar();
@@ -4168,8 +4417,14 @@ TEST(MenuDesigner, TheEditorCanBeDestroyedWhileItsRootViewLivesOn)
     editor->menuDesigner()->beginEdit(file, 1);   // an edit left open
     editor->menuDesigner()->editField()->setText(L"Unsaved");
 
-    delete editor;
-    EXPECT_EQ(file->children().size(), 1u) << "an open edit is dropped, not committed, on teardown";
+    // The document goes with the designer: count file's items as it is freed.
+    std::size_t itemsWhenFreed = 0;
+    file->onFreeing().add([&itemsWhenFreed, file](newui::Component&) {
+        itemsWhenFreed = file->children().size();
+        return newui::SyncReturn::Handled;
+    });
+    editor->free();
+    EXPECT_EQ(itemsWhenFreed, 1u) << "an open edit is dropped, not committed, on teardown";
     root.destroy();   // what the frame does next - its teardown used to lay out the canvas well
 }
 
@@ -4330,7 +4585,8 @@ TEST(MenuDesignerNames, PastingABarWhoseOriginalWasNeverOpenedStillAvoidsItsName
 TEST(DesignerPasteText, EditedBoundsInPastedTextAreRespectedUnderAnAnchorLayout)
 {
     newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-    CodeToolsVsix::DesignerEditor editor(&root);
+    TestDesigner testDesigner(root);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
     root.setBounds(newui::Rect(0, 0, 1400, 700));
     newui::RootViewProxy* surface = editor.workspace()->rootViewProxy();
 
@@ -4360,7 +4616,7 @@ namespace
 {
     struct SourceFixture
     {
-        SourceFixture() : root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot"), editor(&root)
+        SourceFixture() : root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot"), testDesigner(root), editor(testDesigner.view())
         {
             CodeToolsVsix::PropertyEditorRegistry::instance().registerBuiltinEditors();
             root.setBounds(newui::Rect(0, 0, 1400, 700));
@@ -4375,7 +4631,8 @@ namespace
         newui::RootViewProxy& surface() { return *editor.workspace()->rootViewProxy(); }
 
         newui::RootView root;
-        CodeToolsVsix::DesignerEditor editor;
+        TestDesigner testDesigner;
+        CodeToolsVsix::DesignerView& editor;
         newui::Button* button = nullptr;
     };
 
@@ -4982,7 +5239,8 @@ TEST(DesignerEditorToolboxDrop, ADroppedButtonIsCreatedAtTheSizeLayoutsGiveIt)
     for (bool flex : { false, true }) {
         SCOPED_TRACE(flex ? "flex" : "anchor");
         newui::RootView root(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
-        CodeToolsVsix::DesignerEditor editor(&root);
+        TestDesigner testDesigner{root};
+        CodeToolsVsix::DesignerView& editor = testDesigner.view();
         root.setBounds(newui::Rect(0, 0, 1400, 700));
         auto* container = new newui::SubView();
         container->setVisible(true);

@@ -569,6 +569,7 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/NativeEditor.cpp
     extension/NativeEditControls/CppEditor.cpp
     extension/NativeEditControls/DesignerEditor.cpp
+    extension/NativeEditControls/DesignerView.cpp
     extension/NativeEditControls/PropertyEditor.cpp
     extension/NativeEditControls/CalloutPlacement.cpp
     extension/NativeEditControls/ViewStyleRegistry.cpp

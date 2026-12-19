@@ -18,8 +18,12 @@ namespace CodeToolsVsix
         static constexpr float kPadding = 8.0f;
         static constexpr float kTopReserve = 20.0f;   // clears CalloutTool's own top tail + margin
 
-        PickerRow(const std::string& text, std::function<void()> onChosen)
-            : onChosen_(std::move(onChosen))
+        // Clicked. Runs inside the row's own mouse dispatch: post anything that frees the popup.
+        newui::Delegate<PickerRow> onChosen;
+
+        // A row that is not choosable is a plain caption: no border, no hover, no onChosen.
+        explicit PickerRow(const std::string& text, bool choosable = true)
+            : choosable_(choosable)
         {
             setVisible(true);
             onMouseDown.add(this, &PickerRow::handleMouseDown);
@@ -53,12 +57,12 @@ namespace CodeToolsVsix
             ctx.save();
             ctx.set_fill_style(newui::UIColorManager::colorFor(newui::UIColorRole::ControlBackground).toBLRgba32());
             ctx.fill_round_rect(BLRect(bounds), 4.0);
-            if (onChosen_) {
+            if (choosable_) {
                 ctx.set_stroke_style(newui::UIColorManager::colorFor(newui::UIColorRole::ControlBorder).toBLRgba32());
                 ctx.set_stroke_width(1.0);
                 ctx.stroke_round_rect(BLRect(bounds), 4.0);
             }
-            if (onChosen_ && hovered_) {
+            if (choosable_ && hovered_) {
                 BLRgba32 tint = newui::UIColorManager::colorFor(newui::UIColorRole::HighlightBackground).toBLRgba32();
                 tint.setA(70);
                 ctx.set_fill_style(tint);
@@ -90,13 +94,13 @@ namespace CodeToolsVsix
 
         newui::SyncReturn handleMouseDown(newui::View&, const newui::Point&, std::uint32_t, std::uint32_t)
         {
-            if (onChosen_) {
-                onChosen_();
+            if (choosable_) {
+                onChosen(*this);
             }
             return newui::SyncReturn::Handled;
         }
 
-        std::function<void()> onChosen_;
+        bool choosable_ = true;
         newui::Label* label_ = nullptr;
         bool hovered_ = false;
     };

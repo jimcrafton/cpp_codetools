@@ -13,7 +13,7 @@ namespace CodeToolsVsix
     // unset ("the loaded .newui document isn't itself wrapped in a formal
     // newui::Model today - it's just a SubView/RootViewProxy tree").
     // Wraps exactly that tree (root() == Workspace::rootViewProxy()) -
-    // not a copy, a live view onto whatever DesignerEditor::load()/
+    // not a copy, a live view onto whatever DesignerView::load()/
     // Toolbox double-click last did to it - giving both
     // ViewDesignerController (via Controller::setModel(), now genuinely
     // pointed somewhere) and Document Outline's own DocumentOutlineModel
@@ -22,7 +22,7 @@ namespace CodeToolsVsix
     //
     // Deliberately a plain Model, not newui::Document - the file-level
     // side (path, modified flag, load()/save(), the .bak) lives in
-    // DesignerEditor's own DesignerDocument (DesignerEditor.h), which
+    // DesignerView's own DesignerDocument (DesignerView.h), which
     // wraps the .newui bundle read/write. A Document-based
     // ViewDesignerModel would be a second, competing
     // filePath()/isModified() tracker. This class only ever needs

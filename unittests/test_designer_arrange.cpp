@@ -1,5 +1,5 @@
 #include "../extension/NativeEditControls/DesignerArrange.h"
-#include "../extension/NativeEditControls/DesignerEditor.h"
+#include "designer_test_support.h"
 
 #include <newui/controls.h>
 #include <newui/layout.h>
@@ -17,7 +17,8 @@ namespace
     struct ArrangeFixture
     {
         newui::RootView root{nullptr, newui::Rect(0, 0, 10, 10), "designerRoot"};
-        DesignerEditor editor{&root};
+        TestDesigner testDesigner{root};
+        DesignerView& editor = testDesigner.view();
         newui::RootViewProxy* surface = nullptr;
         newui::SubView* free = nullptr;
         newui::SubView* flex = nullptr;

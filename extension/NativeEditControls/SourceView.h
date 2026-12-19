@@ -19,7 +19,7 @@ namespace CodeToolsVsix
     // scrolled by a ScrollView), syntax highlighted, with every multi-line object, array and block
     // comment foldable. Above it: breadcrumbs (where the caret is in the JSON5 tree), and an error
     // bar that shows only while there's an error to show. Below it: a status bar (caret line and
-    // column, selection size, INS / OVR) with a show-whitespace toggle. Holds text only - DesignerEditor decides what the text is and when it's
+    // column, selection size, INS / OVR) with a show-whitespace toggle. Holds text only - DesignerView decides what the text is and when it's
     // applied.
     class SourceView : public newui::SubView
     {

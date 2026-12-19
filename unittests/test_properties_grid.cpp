@@ -611,7 +611,7 @@ TEST_F(PropertiesGridTest, EditingBoundsUnderAnAnchorLayoutParentSyncsAnchorLayo
 // ---------------------------------------------------------------------------
 // Kind::ParentPicker's own live editor - not a PropertyEditor at all (see
 // that Kind's own comment, PropertiesModel.h), so it's driven entirely by
-// setParentCandidatesProvider()/setParentChangeRequestedHandler() rather than
+// onParentCandidates/onParentChangeRequested rather than
 // PropertyEditorRegistry. A real DesignerEditor wires these to
 // parentCandidatesFor()/handlePropertiesParentChangeRequested() - these tests
 // stand in with a bare fixture container/handler instead, same "test this
@@ -628,14 +628,16 @@ protected:
         container_.addChild(&button_);
         container_.addChild(&other_);
 
-        grid_->setParentCandidatesProvider([this](newui::SubView* /*view*/) {
-            return std::vector<std::pair<newui::SubView*, std::string>>{
-                {&container_, "root > container"}, {&other_, "root > container > other"}};
+        grid_->onParentCandidates.add([this](CodeToolsVsix::PropertiesGrid&, newui::SubView* /*view*/,
+                                             CodeToolsVsix::PropertiesGrid::ParentCandidates& out) {
+            out = {{&container_, "root > container"}, {&other_, "root > container > other"}};
+            return newui::SyncReturn::Handled;
         });
-        grid_->setParentChangeRequestedHandler([this](newui::SubView* view, newui::SubView* newParent) {
+        grid_->onParentChangeRequested.add([this](CodeToolsVsix::PropertiesGrid&, newui::SubView* view, newui::SubView* newParent) {
             ++changeRequestedCount_;
             lastChangeView_ = view;
             lastChangeNewParent_ = newParent;
+            return newui::SyncReturn::Handled;
         });
     }
 
@@ -807,9 +809,11 @@ TEST_F(PropertiesGridTest, TheDelegatePickerListsJustTheGenerateRowWhenNothingIs
 TEST_F(PropertiesGridTest, ChoosingGenerateSwapsThePickerForANameFieldPrefilledWithTheDefault)
 {
     std::string asked;
-    grid_->setDelegateNaming(
-        [&](newui::Component*, const std::string& delegateName) { asked = delegateName; return std::string("onThingHappened"); },
-        nullptr);
+    grid_->onDelegateDefaultName.add([&](CodeToolsVsix::PropertiesGrid&, newui::Component*, const std::string& delegateName, std::string& name) {
+        asked = delegateName;
+        name = "onThingHappened";
+        return newui::SyncReturn::Handled;
+    });
     SELECT_FIRST_DELEGATE_ROW(rowPath);
     grid_->openDelegatePicker();
 
@@ -826,8 +830,9 @@ TEST_F(PropertiesGridTest, ChoosingGenerateSwapsThePickerForANameFieldPrefilledW
 TEST_F(PropertiesGridTest, CommittingTheNameClosesTheFieldAndWiresWithTheTrimmedName)
 {
     std::vector<WireCall> calls;
-    grid_->setDelegateNaming(nullptr, [&](newui::Component* owner, const std::string& d, const std::string& h) {
+    grid_->onDelegateWire.add([&](CodeToolsVsix::PropertiesGrid&, newui::Component* owner, const std::string& d, const std::string& h) {
         calls.push_back({owner, d, h});
+        return newui::SyncReturn::Handled;
     });
     SELECT_FIRST_DELEGATE_ROW(rowPath);
     grid_->openDelegatePicker();
@@ -846,7 +851,10 @@ TEST_F(PropertiesGridTest, CommittingTheNameClosesTheFieldAndWiresWithTheTrimmed
 TEST_F(PropertiesGridTest, CommittingWithNoNameFieldOpenDoesNothing)
 {
     int calls = 0;
-    grid_->setDelegateNaming(nullptr, [&](newui::Component*, const std::string&, const std::string&) { ++calls; });
+    grid_->onDelegateWire.add([&](CodeToolsVsix::PropertiesGrid&, newui::Component*, const std::string&, const std::string&) {
+        ++calls;
+        return newui::SyncReturn::Handled;
+    });
     grid_->commitDelegateName("onX");
     EXPECT_EQ(calls, 0);
 }
@@ -854,7 +862,10 @@ TEST_F(PropertiesGridTest, CommittingWithNoNameFieldOpenDoesNothing)
 TEST_F(PropertiesGridTest, SelectingAnotherRowDiscardsTheOpenPickerWithoutWiring)
 {
     int calls = 0;
-    grid_->setDelegateNaming(nullptr, [&](newui::Component*, const std::string&, const std::string&) { ++calls; });
+    grid_->onDelegateWire.add([&](CodeToolsVsix::PropertiesGrid&, newui::Component*, const std::string&, const std::string&) {
+        ++calls;
+        return newui::SyncReturn::Handled;
+    });
     SELECT_FIRST_DELEGATE_ROW(rowPath);
     grid_->openDelegatePicker();
     grid_->chooseDelegatePickerRow(0);
@@ -883,9 +894,14 @@ void recordOn(newui::Button& button, const std::string& delegateName, const std:
 TEST_F(PropertiesGridTest, ThePickerOffersTheControllersExistingHandlersBetweenTheWiredOnesAndGenerate)
 {
     std::vector<std::string> reused;
-    grid_->setDelegateReuse(
-        [](newui::Component*, const std::string&) { return std::vector<std::string>{"onA", "onB"}; },
-        [&](newui::Component*, const std::string& d, const std::string& h) { reused.push_back(d + ":" + h); });
+    grid_->onDelegateReuseCandidates.add([](CodeToolsVsix::PropertiesGrid&, newui::Component*, const std::string&, std::vector<std::string>& names) {
+        names = {"onA", "onB"};
+        return newui::SyncReturn::Handled;
+    });
+    grid_->onDelegateReuse.add([&](CodeToolsVsix::PropertiesGrid&, newui::Component*, const std::string& d, const std::string& h) {
+        reused.push_back(d + ":" + h);
+        return newui::SyncReturn::Handled;
+    });
     SELECT_FIRST_DELEGATE_ROW(rowPath);
     recordOn(button_, grid_->model().nodeAt(rowPath).delegate->name(), "this@C.onWired");
     grid_->openDelegatePicker();
@@ -903,8 +919,10 @@ TEST_F(PropertiesGridTest, ThePickerOffersTheControllersExistingHandlersBetweenT
 TEST_F(PropertiesGridTest, ChoosingAWiredHandlerInThePickerJumpsToIt)
 {
     std::vector<std::string> jumped;
-    grid_->setDelegateListenerHandlers(
-        [&](newui::Component*, const std::string&, const std::string& descriptor) { jumped.push_back(descriptor); }, nullptr);
+    grid_->onDelegateJump.add([&](CodeToolsVsix::PropertiesGrid&, newui::Component*, const std::string&, const std::string& descriptor) {
+        jumped.push_back(descriptor);
+        return newui::SyncReturn::Handled;
+    });
     SELECT_FIRST_DELEGATE_ROW(rowPath);
     recordOn(button_, grid_->model().nodeAt(rowPath).delegate->name(), "this@C.onWired");
     grid_->openDelegatePicker();
@@ -916,9 +934,14 @@ TEST_F(PropertiesGridTest, ChoosingAWiredHandlerInThePickerJumpsToIt)
 
 TEST_F(PropertiesGridTest, AGeneratedNameNeverCollidesWithAnExistingHandlerOfTheController)
 {
-    grid_->setDelegateNaming([](newui::Component*, const std::string&) { return std::string("onThing"); }, nullptr);
-    grid_->setDelegateReuse(
-        [](newui::Component*, const std::string&) { return std::vector<std::string>{"onThing"}; }, nullptr);
+    grid_->onDelegateDefaultName.add([](CodeToolsVsix::PropertiesGrid&, newui::Component*, const std::string&, std::string& name) {
+        name = "onThing";
+        return newui::SyncReturn::Handled;
+    });
+    grid_->onDelegateReuseCandidates.add([](CodeToolsVsix::PropertiesGrid&, newui::Component*, const std::string&, std::vector<std::string>& names) {
+        names = {"onThing"};
+        return newui::SyncReturn::Handled;
+    });
     SELECT_FIRST_DELEGATE_ROW(rowPath);
     grid_->openDelegatePicker();
 
@@ -932,9 +955,14 @@ TEST_F(PropertiesGridTest, AGeneratedNameNeverCollidesWithAnExistingHandlerOfThe
 TEST_F(PropertiesGridTest, AChipsLabelJumpsAndItsXUnwires)
 {
     std::vector<std::string> jumped, removed;
-    grid_->setDelegateListenerHandlers(
-        [&](newui::Component*, const std::string&, const std::string& d) { jumped.push_back(d); },
-        [&](newui::Component*, const std::string&, const std::string& d) { removed.push_back(d); });
+    grid_->onDelegateJump.add([&](CodeToolsVsix::PropertiesGrid&, newui::Component*, const std::string&, const std::string& d) {
+        jumped.push_back(d);
+        return newui::SyncReturn::Handled;
+    });
+    grid_->onDelegateRemove.add([&](CodeToolsVsix::PropertiesGrid&, newui::Component*, const std::string&, const std::string& d) {
+        removed.push_back(d);
+        return newui::SyncReturn::Handled;
+    });
     SELECT_FIRST_DELEGATE_ROW(rowPath);
     const std::string delegateName = grid_->model().nodeAt(rowPath).delegate->name();
     recordOn(button_, delegateName, "this@C.onFirst");
@@ -967,8 +995,14 @@ TEST(PropertiesGridHandlerNames, ASuggestionAlreadyWiredGetsANumberAppendedUntil
 TEST_F(PropertiesGridTest, TheNameFieldStartsOnTheDefaultAndTellsTheUserWhatToDo)
 {
     std::string hint;
-    grid_->setDelegateHint([&](const std::string& message) { hint = message; });
-    grid_->setDelegateNaming([](newui::Component*, const std::string&) { return std::string("onMine"); }, nullptr);
+    grid_->onDelegateHint.add([&](CodeToolsVsix::PropertiesGrid&, const std::string& message) {
+        hint = message;
+        return newui::SyncReturn::Handled;
+    });
+    grid_->onDelegateDefaultName.add([](CodeToolsVsix::PropertiesGrid&, newui::Component*, const std::string&, std::string& name) {
+        name = "onMine";
+        return newui::SyncReturn::Handled;
+    });
     SELECT_FIRST_DELEGATE_ROW(rowPath);
     grid_->openDelegatePicker();
 

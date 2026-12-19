@@ -194,7 +194,7 @@ namespace CodeToolsVsix
         }
 
         // Container the current drag is poised to reparent its dragged view into, if any - see
-        // DesignerEditor::reparentTargets()'s own comment.
+        // DesignerView::reparentTargets()'s own comment.
         if (reparentTargetProvider_) {
             for (newui::SubView* target : reparentTargetProvider_()) {
                 if (target != nullptr) {

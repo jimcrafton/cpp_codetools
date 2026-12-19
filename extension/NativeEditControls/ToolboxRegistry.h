@@ -58,7 +58,7 @@ namespace CodeToolsVsix
         // Properties-panel feature lets a Layout be added/changed/removed on it; RootViewProxy
         // already qualifies for free, since it has a real AnchorLayout from construction.
         // Shared by Workspace's own Toolbox-add wiring (nesting into the current selection)
-        // and DesignerEditor's canvas drag-to-reparent hit-testing.
+        // and DesignerView's canvas drag-to-reparent hit-testing.
         static bool isContainer(newui::SubView* view);
     };
 }

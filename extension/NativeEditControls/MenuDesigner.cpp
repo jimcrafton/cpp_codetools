@@ -273,42 +273,40 @@ namespace CodeToolsVsix
 
     // --- MenuDesigner -----------------------------------------------------------------------
 
-    MenuDesigner::MenuDesigner(newui::View* host) : host_(host) {}
+    MenuDesigner::MenuDesigner()
+    {
+        setName("menuDesigner");
+        setVisible(true);
+        auto params = std::make_unique<newui::AnchorLayoutParams>(
+            newui::Anchor::Left | newui::Anchor::Top | newui::Anchor::Right | newui::Anchor::Bottom);
+        setLayoutParams(std::move(params));
+    }
 
-    MenuDesigner::~MenuDesigner()
+    void MenuDesigner::beforeDestruction()
     {
         if (newui::RunLoop::current()) {
             newui::RunLoop::current().cancelPosts(this);
         }
-        // Not close(): that commits an open edit, which would call back into the editor.
+        // Not close(): that commits an open edit, which would call back into the designer. The
+        // views are this view's children and go with it.
         dragItem_ = nullptr;
         editParent_ = nullptr;
         bar_ = nullptr;
         selected_ = nullptr;
-        std::vector<newui::SubView*> views(columns_.begin(), columns_.end());
-        if (barPlaceholder_ != nullptr) {
-            views.push_back(barPlaceholder_);
-        }
-        if (editField_ != nullptr) {
-            views.push_back(editField_);
-        }
-        if (dropMark_ != nullptr) {
-            views.push_back(dropMark_);
-        }
-        if (barHighlight_ != nullptr) {
-            views.push_back(barHighlight_);
-        }
-        for (newui::SubView* view : views) {
-            if (view->parent() != nullptr) {
-                view->parent()->removeChild(view);
-            }
-            view->destroy();
-            delete view;
-        }
+        newui::SubView::beforeDestruction();
     }
 
     void MenuDesigner::open(newui::MenuBar* bar, newui::MenuItem* selected)
     {
+        if (bar != bar_) {
+            barFreeing_.disconnect();
+            if (bar != nullptr) {
+                barFreeing_ = bar->onFreeing().add([this](newui::Component&) {
+                    handleBarFreeing();
+                    return newui::SyncReturn::Handled;
+                });
+            }
+        }
         bar_ = bar;
         selected_ = bar != nullptr ? selected : nullptr;
         if (bar_ != nullptr) {
@@ -317,8 +315,32 @@ namespace CodeToolsVsix
         refresh();
     }
 
+    void MenuDesigner::handleBarFreeing()
+    {
+        // Its items go with it: drop them without committing anything into them.
+        dragItem_ = nullptr;
+        dragActive_ = false;
+        editParent_ = nullptr;
+        bar_ = nullptr;
+        selected_ = nullptr;
+        provisionalNames_.clear();
+        if (!isDestroying()) {
+            if (editField_ != nullptr) {
+                endEditField();
+            }
+            if (dropMark_ != nullptr) {
+                dropMark_->setVisible(false);
+            }
+            refresh();
+        }
+    }
+
     void MenuDesigner::close()
     {
+        if (bar_ != nullptr && bar_->isDestroying()) {
+            handleBarFreeing();   // nothing may be committed into a bar that is going
+            return;
+        }
         cancelDrag();
         if (isEditing()) {
             commitEdit(false);
@@ -336,16 +358,14 @@ namespace CodeToolsVsix
         }
         selected_ = item;
         refresh();
-        if (selectionChangedHandler_) {
-            selectionChangedHandler_(item);
-        }
+        onSelectionChanged(*this, item);
     }
 
     MenuColumnView* MenuDesigner::columnAt(std::size_t index)
     {
         while (columns_.size() <= index) {
             auto* column = new MenuColumnView(*this);
-            host_->addChild(column);
+            addChild(column);
             columns_.push_back(column);
         }
         return columns_[index];
@@ -353,9 +373,9 @@ namespace CodeToolsVsix
 
     newui::Rect MenuDesigner::toHost(const newui::Rect& rootRect) const
     {
-        const newui::Rect hostRoot = SelectionOverlay::boundsInRootView(host_);
-        return newui::Rect(rootRect.left() - hostRoot.left() + host_->origin().x,
-            rootRect.top() - hostRoot.top() + host_->origin().y, rootRect.size().width, rootRect.size().height);
+        const newui::Rect hostRoot = SelectionOverlay::boundsInRootView(this);
+        return newui::Rect(rootRect.left() - hostRoot.left() + origin().x,
+            rootRect.top() - hostRoot.top() + origin().y, rootRect.size().width, rootRect.size().height);
     }
 
     void MenuDesigner::refresh()
@@ -377,14 +397,14 @@ namespace CodeToolsVsix
             }
         }
 
-        if (bar_ != nullptr && host_ != nullptr) {
+        if (bar_ != nullptr) {
             const newui::Rect barRoot = SelectionOverlay::boundsInRootView(bar_);
             const auto& buttons = bar_->childViews();
 
             showPlaceholder = true;
             if (barPlaceholder_ == nullptr) {
                 barPlaceholder_ = new MenuBarPlaceholderView(*this);
-                host_->addChild(barPlaceholder_);
+                addChild(barPlaceholder_);
             }
             const float x = buttons.empty() ? barRoot.left() + 2.0f : SelectionOverlay::boundsInRootView(buttons.back()).right() + 2.0f;
             barPlaceholder_->setBounds(toHost(newui::Rect(x, barRoot.top() + 3.0f, kBarPlaceholderWidth, barRoot.size().height - 6.0f)));
@@ -396,7 +416,7 @@ namespace CodeToolsVsix
                 if (index < buttons.size()) {
                     if (barHighlight_ == nullptr) {
                         barHighlight_ = new MenuMarkView("menuDesignerBarHighlight", 60);
-                        host_->addChild(barHighlight_);
+                        addChild(barHighlight_);
                     }
                     barHighlight_->setBounds(toHost(SelectionOverlay::boundsInRootView(buttons[index])));
                     showHighlight = true;
@@ -448,11 +468,11 @@ namespace CodeToolsVsix
         if (isEditing()) {
             positionEditField();
         }
-        if (host_ != nullptr) {
-            host_->style().markDirty();
+        {
+            style().markDirty();
         }
-        if (selectionDropped && selectionChangedHandler_) {
-            selectionChangedHandler_(nullptr);
+        if (selectionDropped) {
+            onSelectionChanged(*this, nullptr);
         }
     }
 
@@ -511,9 +531,7 @@ namespace CodeToolsVsix
     void MenuDesigner::notifyChanged()
     {
         refresh();
-        if (changedHandler_) {
-            changedHandler_();
-        }
+        onChanged(*this);
     }
 
     std::string uniqueMenuItemName(newui::NameManager& names, const std::string& caption, bool separator)
@@ -573,9 +591,9 @@ namespace CodeToolsVsix
         }
     }
 
-    std::string MenuDesigner::uniqueName(const std::string& caption, bool separator) const
+    std::string MenuDesigner::uniqueName(const std::string& caption, bool separator)
     {
-        newui::RootView* root = host_ != nullptr ? host_->rootView() : nullptr;
+        newui::RootView* root = rootView();
         if (root == nullptr) {
             newui::NameManager scratch;
             return uniqueMenuItemName(scratch, caption, separator);
@@ -585,7 +603,7 @@ namespace CodeToolsVsix
 
     void MenuDesigner::claimNames(newui::MenuItem* parent)
     {
-        newui::RootView* root = host_ != nullptr ? host_->rootView() : nullptr;
+        newui::RootView* root = rootView();
         for (newui::MenuItem* item : parent->children()) {
             if (item->name().empty()) {
                 item->setName(uniqueName(item->text(), item->isSeparator()));
@@ -695,7 +713,7 @@ namespace CodeToolsVsix
 
     void MenuDesigner::beginEdit(newui::MenuItem* parent, std::size_t index)
     {
-        if (bar_ == nullptr || parent == nullptr || host_ == nullptr) {
+        if (bar_ == nullptr || parent == nullptr) {
             return;
         }
         if (isEditing()) {
@@ -712,9 +730,9 @@ namespace CodeToolsVsix
             editField_->onReturnPressed.add(this, &MenuDesigner::handleEditReturn);
             editField_->onKeyDown.add(this, &MenuDesigner::handleEditKeyDown);
             editField_->onLostFocus.add(this, &MenuDesigner::handleEditLostFocus);
-            host_->addChild(editField_);
+            addChild(editField_);
         }
-        host_->reorderChild(editField_, host_->childViews().size());   // above the columns
+        reorderChild(editField_, childViews().size());   // above the columns
 
         // Renaming selects the item itself; typing into a submenu's placeholder keeps it open.
         if (index < children.size()) {
@@ -733,10 +751,10 @@ namespace CodeToolsVsix
             return;   // nowhere to show it
         }
         editField_->controller().selectAll();
-        if (newui::RootView* root = host_->rootView()) {
+        if (newui::RootView* root = rootView()) {
             root->setFocusedSubView(editField_);
         }
-        host_->style().markDirty();
+        style().markDirty();
     }
 
     void MenuDesigner::commitEdit(bool continueEditing)
@@ -786,11 +804,11 @@ namespace CodeToolsVsix
     void MenuDesigner::endEditField()
     {
         editField_->setVisible(false);
-        newui::RootView* root = host_->rootView();
+        newui::RootView* root = rootView();
         if (root != nullptr && root->focusedSubView() == editField_) {
             root->setFocusedSubView(nullptr);
         }
-        host_->style().markDirty();
+        style().markDirty();
     }
 
     newui::SyncReturn MenuDesigner::handleEditReturn(newui::TextField& /*sender*/)
@@ -998,7 +1016,7 @@ namespace CodeToolsVsix
 
     void MenuDesigner::showContextMenu(newui::MenuItem* item, const newui::Point& rootPt)
     {
-        newui::RootView* root = host_ != nullptr ? host_->rootView() : nullptr;
+        newui::RootView* root = rootView();
         if (item == nullptr || root == nullptr || root->windowHandle() == nullptr) {
             return;
         }
@@ -1209,13 +1227,13 @@ namespace CodeToolsVsix
         } else {
             if (dropMark_ == nullptr) {
                 dropMark_ = new MenuMarkView("menuDesignerDropMark", 255);
-                host_->addChild(dropMark_);
+                addChild(dropMark_);
             }
-            host_->reorderChild(dropMark_, host_->childViews().size());
+            reorderChild(dropMark_, childViews().size());
             dropMark_->setBounds(toHost(target->markRoot));
             dropMark_->setVisible(true);
         }
-        host_->style().markDirty();
+        style().markDirty();
     }
 
     void MenuDesigner::endDrag(const newui::Point& rootPt)
@@ -1237,8 +1255,8 @@ namespace CodeToolsVsix
             }
             select(item);
         }
-        if (host_ != nullptr) {
-            host_->style().markDirty();
+        {
+            style().markDirty();
         }
     }
 

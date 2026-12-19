@@ -180,7 +180,7 @@ namespace CodeToolsVsix
         undoButton_ = makeToolbarButton("workspaceUndoButton", "Undo", "Images/icons/toolbar/undo.svg");
         redoButton_ = makeToolbarButton("workspaceRedoButton", "Redo", "Images/icons/toolbar/redo.svg");
         // Nothing has been undone/redone yet when this pane is first
-        // built - DesignerEditor refreshes these via undoStack().
+        // built - DesignerView refreshes these via undoStack().
         // onActionPushed and its own undo()/redo() handlers from here on.
         undoButton_->setEnabled(false);
         redoButton_->setEnabled(false);
@@ -355,11 +355,11 @@ namespace CodeToolsVsix
         // doesn't apply here anyway. Replaces the old PropertiesPanel
         // (bluesky/property-grid-design.md's TreeView-based redesign,
         // built this session) - same setSelection(newui::SubView*) call
-        // shape, so DesignerEditor::handleSelectionChanged() needed no
+        // shape, so DesignerView::handleSelectionChanged() needed no
         // change at all.
         // Document Outline (designer-plan.md 6.1 item 4) - backed by
         // ViewDesignerModel via setViewDesignerModel(), wired once
-        // DesignerEditor's own model exists (Workspace itself never
+        // DesignerView's own model exists (Workspace itself never
         // constructs one - see DocumentOutline.h's own header comment for
         // why that stays a plain, shared newui::Model rather than
         // something Workspace owns).
@@ -412,9 +412,9 @@ namespace CodeToolsVsix
         // Double-click an entry creates it and attaches it onto the current primary
         // selection when one exists and is a real design-time container (ToolboxRegistry::
         // isContainer() - has a real Layout attached), otherwise rootViewProxy_ - the design
-        // surface's own root, and the only target before setPrimarySelectionProvider() existed.
+        // surface's own root, and the only target before onPrimarySelection existed.
         // Dragging an *already-placed* control to a different parent is a separate feature
-        // (DesignerEditor's own canvas drag-to-reparent) - this only decides where a
+        // (DesignerView's own canvas drag-to-reparent) - this only decides where a
         // brand-new control's very first placement lands.
         newui::ViewBuilder<Toolbox> toolboxBuilder;
         toolboxBuilder.name("workspaceToolboxPane")
@@ -428,7 +428,8 @@ namespace CodeToolsVsix
                     created->setDesignTime(true);
                     applyDefaultDesignTimeGeometry(created);
 
-                    newui::SubView* selectedContainer = primarySelectionProvider_ ? primarySelectionProvider_() : nullptr;
+                    newui::SubView* selectedContainer = nullptr;
+                    onPrimarySelection.syncCallFirst(*this, selectedContainer);
                     newui::SubView* targetParent = ToolboxRegistry::isContainer(selectedContainer) ? selectedContainer : rootViewProxy_;
 
                     if (undoStack_ == nullptr) {
@@ -502,7 +503,7 @@ namespace CodeToolsVsix
         // HighlightText pairs with the status bar's own HighlightBackground
         // above, same role pairing FrameProxy's title text already uses.
         // Empty until a real undo/redo action exists - refreshUndoRedoButtons()
-        // (DesignerEditor.cpp) keeps this in sync from here on.
+        // (DesignerView.cpp) keeps this in sync from here on.
         newui::ViewBuilder<newui::Label> undoRedoStatusLabelBuilder;
         undoRedoStatusLabelBuilder.name("workspaceUndoRedoStatusLabel")
             .layoutParams<newui::AnchorLayoutParams>([](newui::AnchorLayoutParams& p) {
@@ -522,7 +523,7 @@ namespace CodeToolsVsix
             });
         undoRedoStatusLabel_ = undoRedoStatusLabelBuilder.build();
 
-        // Right end: "N problems" in the controller's header, clickable (DesignerEditor lists them).
+        // Right end: "N problems" in the controller's header, clickable (DesignerView lists them).
         // Hidden until there are some.
         newui::ViewBuilder<newui::Label> issuesLabelBuilder;
         issuesLabelBuilder.name("workspaceIssuesLabel")

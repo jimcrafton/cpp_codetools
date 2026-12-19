@@ -273,7 +273,7 @@ namespace CodeToolsVsix
                 // A real insertion line, perpendicular to the row's own orientation, with
                 // rounded end-caps - matches how most real design tools show a reorder target
                 // (a vertical bar between two items in a horizontal row, or horizontal between
-                // two rows in a vertical stack). DesignerEditor only ever calls this for a
+                // two rows in a vertical stack). DesignerView only ever calls this for a
                 // cross-container reparent target now, not for an ordinary same-parent reorder -
                 // there, the real live reflow (applyPreview() actually moving siblings out of
                 // the way) already reads as clear feedback on its own, and a second cue on top
@@ -416,7 +416,7 @@ namespace CodeToolsVsix
 
         // -------------------------------------------------------------------
         // None - CardLayout, or any future/unrecognized Layout subtype.
-        // Never actually called in practice: DesignerEditor refuses to arm a
+        // Never actually called in practice: DesignerView refuses to arm a
         // drag at all once policyFor(...).kind() == None, matching how the
         // real app behaves (that Layout always computes this view's
         // position, there's no free "wherever you left it" input to drag).

@@ -48,17 +48,13 @@ namespace CodeToolsVsix
     // class's own onChanged is just source()'s onChanged relayed, so a
     // TreeController subscribed here reacts to a change made through
     // *either* ViewDesignerController or this Outline's own selection
-    // calls, or a raw refresh() from DesignerEditor::load()/Toolbox.
+    // calls, or a raw refresh() from DesignerView::load()/Toolbox.
     class DocumentOutlineModel : public newui::TreeModel
     {
     public:
-        // Non-owning, like Controller::setModel()'s own convention -
-        // source_ outlives this (DesignerEditor owns the
-        // ViewDesignerModel; Workspace owns this, and Workspace's own
-        // lifetime is nested inside DesignerEditor's). Subscribes to
-        // source's onChanged and relays it as this model's own, then
-        // fires onChanged() once immediately so an already-attached
-        // TreeController rebuilds against the new source right away.
+        // Non-owning. Relays source's onChanged as this model's own, and fires onChanged() once now
+        // so an attached TreeController rebuilds against it. When source is freed this goes back to
+        // no source.
         void setSource(ViewDesignerModel* source);
         ViewDesignerModel* source() const { return source_; }
 
@@ -74,6 +70,8 @@ namespace CodeToolsVsix
         newui::SyncReturn handleSourceChanged(newui::Model& sender);
 
         ViewDesignerModel* source_ = nullptr;
+        newui::ScopedConnection sourceChanged_;
+        newui::ScopedConnection sourceFreeing_;
     };
 
     // name (normal ControlText/HighlightText) + a smaller, dimmer real
@@ -140,7 +138,7 @@ namespace CodeToolsVsix
     //
     // Selection sync with the canvas is bidirectional but this class
     // doesn't know ViewDesignerController exists (matching Toolbox's own
-    // onEntryActivated shape) - DesignerEditor wires onSelectionActivated
+    // onEntryActivated shape) - DesignerView wires onSelectionActivated
     // to ViewDesignerController::setSelection() one way, and calls
     // setSelection() on this class from its own onSelectionChanged
     // handler the other way. Both directions share one real hazard (an
@@ -180,7 +178,7 @@ namespace CodeToolsVsix
         // this tree's selection (never during setSelection() above's own
         // programmatic update - see applyingExternalSelection_) - carries
         // the resolved SubView* list in TreeView's own selectedPaths()
-        // order. DesignerEditor wires this to ViewDesignerController::
+        // order. DesignerView wires this to ViewDesignerController::
         // setSelection().
         typedef newui::Delegate<DocumentOutline, const std::vector<newui::SubView*>&> SelectionActivatedDelegate;
         SelectionActivatedDelegate onSelectionActivated;
@@ -191,11 +189,11 @@ namespace CodeToolsVsix
         // mouse-move hit-tests which row is under the cursor and resolves what dropping there
         // right now would mean via dropTargetAt() (highlighted through the controller's own
         // setPendingDropTarget()), mouse-up fires this with whatever that last resolved to. This
-        // class only ever detects/reports the gesture - DesignerEditor wires it to the real,
+        // class only ever detects/reports the gesture - DesignerView wires it to the real,
         // undo-aware View::setParent()/reorderChild() calls, same "expose a hook, don't reach
         // into the owner" shape onSelectionActivated above already established. referenceRow is
         // the row the cursor was actually over (a container to nest into for Into, or the
-        // sibling to land next to for Before/After) - DesignerEditor resolves the real target
+        // sibling to land next to for Before/After) - DesignerView resolves the real target
         // parent from it (referenceRow itself for Into, referenceRow->parent() otherwise).
         typedef newui::Delegate<DocumentOutline, newui::SubView*, newui::SubView*, DocumentOutlineDropDisposition> DropRequestedDelegate;
         DropRequestedDelegate onDropRequested;

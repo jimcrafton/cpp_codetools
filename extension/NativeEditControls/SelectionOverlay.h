@@ -54,13 +54,13 @@ namespace CodeToolsVsix
         static inline const BLRgba32 kReparentTargetColor{0x10, 0xB9, 0x81, 0xFF};
 
         // clipView, when given, restricts all painting to its own bounds
-        // (boundsInRootView(clipView)) - DesignerEditor passes
+        // (boundsInRootView(clipView)) - DesignerView passes
         // workspace_->canvasWell(), the actual Splitter-constrained
         // viewport pane the design canvas sits in (not frameProxy_/
         // rootViewProxy() - frameProxy_ is a *fixed* 640x460 rect that can
         // genuinely extend past canvasWell_'s own edge into the Toolbox/
         // Properties panes' screen region once the window is narrow
-        // enough, so clipping to it wouldn't help - see DesignerEditor::
+        // enough, so clipping to it wouldn't help - see DesignerView::
         // setupUI()'s own comment). A real, reported bug otherwise: with
         // no clip at all, an outline/handle for a selection whose bounds
         // happen to fall (even partially) outside that area paints
@@ -73,8 +73,8 @@ namespace CodeToolsVsix
             : controller_(controller), clipView_(clipView) {}
 
         // Supplies whatever Move drag cue(s) to paint on top of the ordinary selection outline -
-        // set by DesignerEditor once, in setupUI(), after both it and this overlay exist (a
-        // lambda capturing `this`, not a direct dependency on DesignerEditor's own type, so this
+        // set by DesignerView once, in setupUI(), after both it and this overlay exist (a
+        // lambda capturing `this`, not a direct dependency on DesignerView's own type, so this
         // header stays decoupled from it - see ActiveGeometryDrag's own comment). Left unset (the
         // default, empty std::function) paints nothing extra, same as every existing test
         // constructing a SelectionOverlay without calling this at all.
@@ -84,7 +84,7 @@ namespace CodeToolsVsix
         }
 
         // Supplies whatever container(s) a Move drag is currently poised to reparent its dragged
-        // view into (DesignerEditor::reparentTargets()) - drawn with the same amber box+badge as
+        // view into (DesignerView::reparentTargets()) - drawn with the same amber box+badge as
         // the selection-time layout adornment (paintContainerHighlight(), .cpp), just triggered by
         // an active drag instead of a plain selection. Same "left unset paints nothing extra"
         // default as setActiveDragCuesProvider() above.
@@ -94,7 +94,7 @@ namespace CodeToolsVsix
         }
 
         // Supplies a root-local rect to outline as "a new control would land here" while a Toolbox
-        // drag hovers over a free-position container (DesignerEditor::toolboxHoverGhostRect()) -
+        // drag hovers over a free-position container (DesignerView::toolboxHoverGhostRect()) -
         // those layouts draw no cue of their own, since a real dragged view shows its own bounds,
         // but a not-yet-created control has none. Same "left unset paints nothing" default.
         void setDropGhostProvider(std::function<std::optional<newui::Rect>()> provider)

@@ -44,12 +44,12 @@ namespace CodeToolsVsix
         ExistsWithout,  // a file of that name exists but doesn't define the class; not touched
         WriteFailed,
         InvalidName,    // not a C++ identifier
-        NoDocument,     // (DesignerEditor) no saved Frame document to put it next to
+        NoDocument,     // (DesignerView) no saved Frame document to put it next to
     };
 
     // Step 0: creates `header` (relative to the document's folder) holding className, unless it is
     // already there. Never overwrites a file. On Created/Adopted the caller records the controller
-    // (DesignerEditor::setControllerRef).
+    // (DesignerView::setControllerRef).
     CreateControllerStatus createController(const std::filesystem::path& documentPath, const std::string& className,
                                             const std::string& header);
 
@@ -61,8 +61,8 @@ namespace CodeToolsVsix
         ControllerClassMissing, // the header doesn't define the controller class
         HandlerExists,          // the controller already has that handler; nothing was changed
         HandlerNotFound,        // reuse requested, but the controller has no such handler; nothing was changed
-        NoDocument,             // (DesignerEditor) no saved Frame document
-        NoController,           // (DesignerEditor) the document has no controller yet - create one first
+        NoDocument,             // (DesignerView) no saved Frame document
+        NoController,           // (DesignerView) the document has no controller yet - create one first
         EditFailed,             // the edit couldn't be applied (see editStatus)
     };
 

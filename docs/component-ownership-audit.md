@@ -13,42 +13,51 @@ Line numbers move; re-check before editing. Ticks mark what is fixed.
 ## Designer area (Designer plan, phases 1-3)
 
 Classes that hold views but are not views (rule `views`):
-- [ ] `DesignerEditor` (via `NativeEditor`): its content becomes a `SubView` owned by the tab's RootView (phase 1).
-- [ ] `MenuDesigner`: a `SubView`, owned by the canvas well, not a `unique_ptr` member of DesignerEditor.
+- [x] The designer is `DesignerView`, a `SubView` owned by the tab's RootView (phase 1, 2026-12-18). `DesignerEditor`
+      stays as a thin `NativeEditor` host that subscribes to the view's `onFreeing` (still reported: it goes with the
+      NativeEditor/CppEditor plan).
+- [x] `MenuDesigner`: a `SubView` layer owned by the canvas well; its columns etc. are its children.
 - [ ] `ComponentEditor`, `SelectionOverlay` (a `newui::Overlay`, not a Component), `ViewDesignerModel` (holds views:
       it is a `Model`, so its selection is plain data or it subscribes to `onFreeing`).
 - [ ] `ColorEditorDialog`, `GradientEditorDialog`, `GridTracksEditorDialog`, `NewControllerDialog`: likely
       `// @ui role=dialog` markers, after checking that each is a stack modal dialog with a plain session.
 
 Components in smart pointers or by value (rule `owned`):
-- [ ] `DesignerEditor::hoverGhost_` (`unique_ptr<SubView>`), `menuDesigner_` (`unique_ptr<MenuDesigner>`).
-- [ ] `DesignerEditor::viewDesignerController_` and `documentController_` held by value.
+- [x] `hoverGhost_` and `menuDesigner_`: owned components, plain pointers.
+- [x] `viewDesignerController_` and `documentController_`: `createOwned`.
+- [x] `ViewDesignerModel`, `DocumentOutlineModel`, `DocumentOutlineController`: `new` handed straight to the adopter.
 - [ ] `NativeEditor::rootView_` (`unique_ptr<RootView>`) and `controlMap_`: the editor host; decision pending (plan
       phase 1: convert `NativeEditor`/`CppEditor` too, or later).
 - [ ] Tests and helpers that make models with `make_unique` (`PropertiesModel`, `DocumentOutlineModel`,
       `StringListModel`, `StringTreeModel`, ...): move to a `TestOwner`.
 
 Hand deletes (rule `deletes`):
-- [ ] DesignerEditor `scratch`, `sample`, `created`, `probe`, `child` (clearDocument); DesignerClipboard `view`;
-      MenuDesigner `view`; PropertiesGrid `liveEditorView_` (also skips `destroy()`, so its children leak) and `popup`;
-      PropertyEditor `popup` (2); ColorChoices `item`; ColorEditorDialog / GradientEditorDialog `child`: `free()`.
+- [x] DesignerView `scratch`, `sample`, `created`, `probe`, `child`; MenuDesigner `view`; PropertiesGrid
+      `liveEditorView_` (now freed after the event that ended the edit) and `popup`; IssuesPopup `popup`.
+- [ ] DesignerClipboard `view`; PropertyEditor `popup` (2); ColorChoices `item`; ColorEditorDialog /
+      GradientEditorDialog `child`: `free()`.
 
 `std::function` events (rule `events`):
-- [ ] PropertiesGrid's 12 handlers/providers (`afterCommitHandler_`, `delegate*`, `parentCandidatesProvider_`,
+- [x] PropertiesGrid's 12 handlers/providers (`afterCommitHandler_`, `delegate*`, `parentCandidatesProvider_`,
       `parentChangeRequestedHandler_`) and `Workspace::primarySelectionProvider_`: Delegates, providers as query
       Delegates. Their setters take the ~12 lambdas DesignerEditor stores (not caught by the `lambdas` rule, which only
       sees `x->onY = [...]`).
-- [ ] `TypePickerCell::onSelected_`, `paintPreview_`, `PickerRow::onChosen_`, `FontListView::onChanged`.
-- [ ] `MenuDesigner::changedHandler_`, `SelectionChangedHandler` (not reported: MenuDesigner is not a Component yet).
+- [x] `PickerRow::onChosen_` (now a Delegate the grid `connect`s to), `MenuDesigner::changedHandler_` and
+      `SelectionChangedHandler` (now `onChanged` / `onSelectionChanged`).
+- [ ] `TypePickerCell::onSelected_`, `paintPreview_`, `FontListView::onChanged`.
 
 Not visible to the script:
-- [ ] `aliveFlag_` weak guards: DesignerEditor, PropertiesGrid, FindReplaceController.
-- [ ] `cancelPosts(this)` in a destructor instead of `beforeDestruction()`: DesignerEditor, MenuDesigner,
-      PropertiesGrid, ProjectExplorer (and ClaudePanel, below).
-- [ ] Teardown order: `~DesignerEditor` frees its members while the Workspace, Properties and outline still hold
-      `this` / `&undoStack_` / `DocumentOutlineModel::source_` (crash risk on tab close).
+- [x] `aliveFlag_` weak guards: DesignerView (issues popup: `IssuesPopup` is now the callout's content view with an
+      `onOpen` Delegate), PropertiesGrid (delegate picker rows).
+- [ ] `alive_` in FindReplaceController.
+- [x] `cancelPosts(this)` moved to `beforeDestruction()`: DesignerView, MenuDesigner, PropertiesGrid.
+- [ ] Same for ProjectExplorer (and ClaudePanel, below).
+- [x] Teardown order: the designer is freed as a view, so its panes go before its members; the outline model is told
+      when its source goes (`onFreeing`).
+- `DesignerView::verifyState_` stays a `shared_ptr`: it is shared with worker threads, which cannot subscribe.
 - [ ] Undo entries hold detached views and MenuItems with no owner: leaked when the stack trims or clears.
-- [ ] `ViewDesignerController` selection and `MenuDesigner` bar pointer: not told when their target is freed.
+- [x] `ViewDesignerController` selection and `MenuDesigner` bar pointer: subscribe to `onFreeing`. A bar freed
+      during an open menu edit no longer has the edit committed into it (that hit a newui assert).
 - [ ] `MenuBar::rebuildButtons()` frees the button whose mouse-up is still running (drag on a bar button).
 
 ## Elsewhere (not in the Designer plan; listed so the list is whole)
@@ -57,7 +66,7 @@ Not visible to the script:
   `DebugPanels`, `DebugAttachDialog`, `DebugLaunchDialog`, `NativeToolWindow`, ide `ClaudePanel`, `ClaudeLogView`,
   `LaunchSettingsDialog`, `OptionsDialog`.
 - static-only classes: `AutomationHook`, `DelegateChips`, `DesignerClipboard`, `IncludeGraphPopup`, `IncludeManager`,
-  `IssuesPopup`, `McpPolicy`, `NativeToolWindowManager`, `OptionsCatalog`, `PathTouchLog`, `ToolboxRegistry`,
+  `McpPolicy`, `NativeToolWindowManager`, `OptionsCatalog`, `PathTouchLog`, `ToolboxRegistry`,
   `ViewStyleRegistry`, `VsAutomation`.
 - `FontsModel` is not a `newui::Model`.
 - owned: debugger table/tree models (`BreakpointTableModel`, `StackTableModel`, `VariableTreeModel`),
@@ -67,7 +76,7 @@ Not visible to the script:
   `IncludeGraphView::onCentre` / `onOpen`, `McpController` observers, `DebugLaunchDialog::browse_`.
 - lambdas: `ClaudeController` stores 17 lambdas in `ClaudePanel`'s `on*` members; `DebuggerController`,
   `IdeWindowController`, `WorkspaceController` one each.
-- deletes: `DocumentTabs`, `FindReplaceController`, `IncludeGraphPopup`, `IssuesPopup`, `ProjectExplorer`, ide
+- deletes: `DocumentTabs`, `FindReplaceController`, `IncludeGraphPopup`, `ProjectExplorer`, ide
   `BuildController`, `ClaudeController`, `ClaudePanel` (2), `DebuggerController`, `OptionsDialog` (3).
 - text (byte-wise or local conversions): `Settings`, `account_usage`, `bridge_main`, `fileapi`, `pipe`, `service`,
   `session`, `testharness`, `text`: use `utf8ToWide` / `wideToUtf8` (`newui/utils.h`).

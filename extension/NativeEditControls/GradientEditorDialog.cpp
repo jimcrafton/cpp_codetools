@@ -1074,7 +1074,7 @@ namespace CodeToolsVsix
 
     void GradientEditorDialog::buildChrome()
     {
-        // Real top-level surfaces elsewhere in this codebase (Workspace, DesignerEditor,
+        // Real top-level surfaces elsewhere in this codebase (Workspace, DesignerView,
         // testharness's own main Frame) all explicitly set WindowBackground - there's no default
         // that isn't black, so this dialog painted solid black with nothing visibly readable
         // against it until this was added.

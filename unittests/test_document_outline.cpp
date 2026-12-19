@@ -98,7 +98,7 @@ TEST(DocumentOutline, SetViewDesignerModelExpandsRootByDefault)
     outline->setViewDesignerModel(&source);
     EXPECT_TRUE(outline->treeView()->controller().isExpanded(std::vector<std::size_t>{0}));
 
-    delete outline;
+    outline->free();
 }
 
 TEST(DocumentOutline, SetSelectionAppliesTheExactRequestedPaths)
@@ -120,7 +120,7 @@ TEST(DocumentOutline, SetSelectionAppliesTheExactRequestedPaths)
     EXPECT_TRUE(outline->treeView()->isSelected(std::vector<std::size_t>{0, 1}));
     EXPECT_EQ(outline->treeView()->selectedPaths().size(), 2u);
 
-    delete outline;
+    outline->free();
 }
 
 TEST(DocumentOutline, SetSelectionDoesNotFireOnSelectionActivatedBack)
@@ -143,7 +143,7 @@ TEST(DocumentOutline, SetSelectionDoesNotFireOnSelectionActivatedBack)
     outline->setSelection(std::vector<newui::SubView*>{a});
     EXPECT_FALSE(activated);
 
-    delete outline;
+    outline->free();
 }
 
 // A real user click/Ctrl+click drives selection through TreeView's own
@@ -179,7 +179,7 @@ TEST(DocumentOutline, RealTreeSelectionChangeFiresOnSelectionActivatedWithResolv
     ASSERT_EQ(activatedViews.size(), 1u);
     EXPECT_EQ(activatedViews[0], a);
 
-    delete outline;
+    outline->free();
 }
 
 TEST(DocumentOutline, SetSelectionExpandsCollapsedAncestorsOfTheTarget)
@@ -205,7 +205,7 @@ TEST(DocumentOutline, SetSelectionExpandsCollapsedAncestorsOfTheTarget)
     EXPECT_TRUE(outline->treeView()->controller().isExpanded(std::vector<std::size_t>{0, 0}));
     EXPECT_TRUE(outline->treeView()->isSelected(std::vector<std::size_t>{0, 0, 0}));
 
-    delete outline;
+    outline->free();
 }
 
 TEST(DocumentOutline, SetSelectionWithEmptyListClearsTreeSelection)
@@ -223,7 +223,7 @@ TEST(DocumentOutline, SetSelectionWithEmptyListClearsTreeSelection)
     outline->setSelection(std::vector<newui::SubView*>{});
     EXPECT_TRUE(outline->treeView()->selectedPaths().empty());
 
-    delete outline;
+    outline->free();
 }
 
 TEST(DocumentOutlineController, IconForARealChildMatchesTheRegistrysOwnIconResourceName)
@@ -342,7 +342,7 @@ TEST(DocumentOutline, DraggingARowOntoARealContainerRowFiresOnReparentRequested)
     EXPECT_EQ(reparentedDisposition, DocumentOutlineDropDisposition::Into);
     EXPECT_FALSE(controller.pendingDropTarget().has_value());
 
-    delete outline;
+    outline->free();
 }
 
 TEST(DocumentOutline, DraggingWithinTheSameParentFiresOnDropRequestedWithABeforeOrAfterDisposition)
@@ -404,7 +404,7 @@ TEST(DocumentOutline, DraggingWithinTheSameParentFiresOnDropRequestedWithABefore
     // parent is unaffected by this delegate firing alone.
     EXPECT_EQ(b->parent(), container);
 
-    delete outline;
+    outline->free();
 }
 
 TEST(DocumentOutline, DraggingARowOntoItsOwnDescendantDoesNotFireOnReparentRequested)
@@ -448,7 +448,7 @@ TEST(DocumentOutline, DraggingARowOntoItsOwnDescendantDoesNotFireOnReparentReque
     EXPECT_EQ(firedCount, 0);
     EXPECT_EQ(nested->parent(), container);
 
-    delete outline;
+    outline->free();
 }
 
 TEST(DocumentOutline, DraggingOntoANonContainerRowInADifferentParentFiresOnDropRequestedBeforeOrAfter)
@@ -512,7 +512,7 @@ TEST(DocumentOutline, DraggingOntoANonContainerRowInADifferentParentFiresOnDropR
     EXPECT_NE(droppedDisposition, DocumentOutlineDropDisposition::Into);
     EXPECT_EQ(a->parent(), containerA);
 
-    delete outline;
+    outline->free();
 }
 
 namespace {

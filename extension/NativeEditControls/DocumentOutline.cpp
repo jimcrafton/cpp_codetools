@@ -14,9 +14,21 @@ namespace CodeToolsVsix
 {
     void DocumentOutlineModel::setSource(ViewDesignerModel* source)
     {
+        if (source == source_) {
+            return;
+        }
+        sourceChanged_.disconnect();
+        sourceFreeing_.disconnect();
         source_ = source;
         if (source_ != nullptr) {
-            source_->onChanged.add(this, &DocumentOutlineModel::handleSourceChanged);
+            sourceChanged_ = source_->onChanged.add(this, &DocumentOutlineModel::handleSourceChanged);
+            // The designer frees its model before its views, this one's owner among them.
+            sourceFreeing_ = source_->onFreeing().add([this](newui::Component&) {
+                sourceChanged_.disconnect();
+                source_ = nullptr;
+                onChanged(*this);
+                return newui::SyncReturn::Handled;
+            });
         }
         onChanged(*this);
     }
@@ -293,17 +305,15 @@ namespace CodeToolsVsix
         treeView_ = new newui::TreeView();
         treeView_->setName("documentOutlineTreeView");
         treeView_->setVisible(true);
-        auto controller = std::make_unique<DocumentOutlineController>();
-        outlineController_ = controller.get();
-        treeView_->setController(controller.release());
-        auto model = std::make_unique<DocumentOutlineModel>();
-        model_ = model.get();
-        treeView_->setModel(model.release());
+        outlineController_ = new DocumentOutlineController();
+        treeView_->setController(outlineController_);   // adopts it
+        model_ = new DocumentOutlineModel();
+        treeView_->setModel(model_);   // adopts it
         treeView_->onSelectionChanged.add(this, &DocumentOutline::handleTreeSelectionChanged);
 
         // A second, independent set of listeners alongside TreeView's own private mouse
         // handling (row selection, expand-glyph clicks) - Delegate<> already supports multiple
-        // listeners on the same event without interference, the same pattern DesignerEditor's
+        // listeners on the same event without interference, the same pattern DesignerView's
         // own CanvasWell-resize + canvas Move drag already establishes on root's onMouseMove/
         // onMouseUp.
         treeView_->onMouseDown.add(this, &DocumentOutline::handleTreeMouseDown);
@@ -349,7 +359,7 @@ namespace CodeToolsVsix
 
         if (targetPaths == treeView_->selectedPaths()) {
             // Already in sync - this is what actually breaks the
-            // DesignerEditor <-> Outline notification cycle (see this
+            // DesignerView <-> Outline notification cycle (see this
             // class's own header comment) - no TreeView mutation means no
             // onSelectionChanged fires, so there's nothing to
             // re-forward.

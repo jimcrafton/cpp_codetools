@@ -86,7 +86,7 @@ namespace CodeToolsVsix
     //
     // Entries can be double-clicked (fires onEntryActivated with a freshly-created, unattached
     // instance) or dragged: the tree is an OLE text drag source whose payload names the entry
-    // (dragPayloadFor()); a drop target - DesignerEditor's design surface - turns it back into a
+    // (dragPayloadFor()); a drop target - DesignerView's design surface - turns it back into a
     // fresh instance with createFromDragPayload(). Only entry rows drag, never category headers.
     class Toolbox : public newui::ScrollView
     {

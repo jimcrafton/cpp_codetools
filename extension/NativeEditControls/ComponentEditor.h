@@ -37,7 +37,7 @@ namespace CodeToolsVsix
         // Whether a double-click has anything to open.
         virtual bool canEdit() const { return !defaultPropertyPath().empty(); }
 
-        // Double-click default: hands defaultPropertyPath() to the handler (DesignerEditor opens it
+        // Double-click default: hands defaultPropertyPath() to the handler (DesignerView opens it
         // in the Properties grid). Does nothing without a path or a handler.
         virtual void edit();
 
@@ -56,7 +56,7 @@ namespace CodeToolsVsix
         newui::UndoStack* undoStack() const { return undoStack_; }
 
         // Runs after a verb's action executes, in both doIt and undoIt (so it stays in lockstep
-        // with undo/redo, like PropertyEditor::setPostCommitSync()). DesignerEditor uses it to
+        // with undo/redo, like PropertyEditor::setPostCommitSync()). DesignerView uses it to
         // refresh the outline model, mark the document dirty and repaint.
         using PostExecuteSync = std::function<void()>;
         void setPostExecuteSync(PostExecuteSync sync) { postExecuteSync_ = std::move(sync); }
@@ -94,7 +94,7 @@ namespace CodeToolsVsix
     // "Add Tab" / "Remove Last Tab" verbs for a newui::TabControl (view() must be one). Both are
     // undoable through undoStack(). A tab removed or undone-away is detached, not destroyed - the
     // action holds it for redo, and leaks it if the action is discarded while detached (the same
-    // accepted gap DesignerEditor's own Delete has).
+    // accepted gap DesignerView's own Delete has).
     class TabControlEditor : public ComponentEditor
     {
     public:

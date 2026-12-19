@@ -29,13 +29,13 @@ namespace CodeToolsVsix
     // left toolbox / design space / right properties-outliner split, and a
     // resizable bottom animation dock, using newui::Splitter for every
     // resizable boundary and newui::ViewBuilder to build the whole tree in
-    // one fluent pass. Design-time-only, single consumer (DesignerEditor) -
+    // one fluent pass. Design-time-only, single consumer (DesignerView) -
     // same placement reasoning as PropertyEditor/ComponentEditor
     // (deliberately not in newui).
     //
     // Owns the newui::FrameProxy/newui::RootViewProxy pair that "design
     // space" hosts - frameProxy()/rootViewProxy() expose them so
-    // DesignerEditor can attach a loaded document's tree onto rootViewProxy()
+    // DesignerView can attach a loaded document's tree onto rootViewProxy()
     // directly (via reflection::ObjectReader::readNested<RootViewProxy>(),
     // not Bundle::loadRootView(), which is hardcoded to a real RootView&),
     // and so future panels (Outline/Properties/Toolbox) can reach the live
@@ -103,7 +103,7 @@ namespace CodeToolsVsix
         // enabled=false (SegmentedControl::setSegmentEnabled()) rather than
         // omitted, an honest "not built yet" signal instead of missing
         // chrome. Indices into the segmented control's own segments() list
-        // - not an enum, since nothing outside Workspace/DesignerEditor's
+        // - not an enum, since nothing outside Workspace/DesignerView's
         // own wiring needs to name these yet.
         static constexpr std::size_t kDesignModeSegment = 0;
         static constexpr std::size_t kSourceModeSegment = 1;
@@ -122,7 +122,7 @@ namespace CodeToolsVsix
         newui::SubView* animationPane() const { return animationPane_; }
         newui::SubView* statusBar() const { return statusBar_; }
 
-        // Left-anchored text inside statusBar_ - DesignerEditor's own
+        // Left-anchored text inside statusBar_ - DesignerView's own
         // refreshUndoRedoButtons() sets this to "Undo: <description>" /
         // "Redo: <description>" (whichever undoStack_.canUndo()/canRedo()
         // says is next), "" when neither is available. The rest of
@@ -131,7 +131,7 @@ namespace CodeToolsVsix
         newui::Label* undoRedoStatusLabel() const { return undoRedoStatusLabel_; }
 
         // Right-aligned in statusBar_: "N problems" for the controller's header, hidden when there
-        // are none. DesignerEditor owns its text and what a click on it does.
+        // are none. DesignerView owns its text and what a click on it does.
         newui::Label* issuesLabel() const { return issuesLabel_; }
         newui::FrameProxy* frameProxy() const { return frameProxy_; }
 
@@ -144,13 +144,13 @@ namespace CodeToolsVsix
 
         // New/Open/Save/Undo/Redo - temporary testing-phase conveniences,
         // per the user's own framing: testharness has no host IDE
-        // providing these, but a real VS-hosted DesignerEditor eventually
+        // providing these, but a real VS-hosted DesignerView eventually
         // won't need them either (File>Open/Save/Undo/Redo already exist
         // at the IDE level there). Exposed as real child pointers rather
         // than Workspace inventing its own forwarding delegates - same
-        // "expose the real child, DesignerEditor wires the actual
+        // "expose the real child, DesignerView wires the actual
         // behavior" convention toolboxPane()/propertiesPane()/etc.
-        // already follow (DesignerEditor::setupUI() subscribes directly
+        // already follow (DesignerView::setupUI() subscribes directly
         // to each button's own inherited Control::onClick).
         newui::ToolbarButton* newButton() const { return newButton_; }
         newui::ToolbarButton* openButton() const { return openButton_; }
@@ -160,7 +160,7 @@ namespace CodeToolsVsix
 
         // Design/Source/Data Flow mode switch - see kDesignModeSegment
         // etc.'s own comment above for why Source/Data Flow are present
-        // but disabled. DesignerEditor subscribes to its
+        // but disabled. DesignerView subscribes to its
         // onSelectionChanged the same "reach the real child" way as the
         // buttons above.
         newui::SegmentedControl* modeControl() const { return modeControl_; }
@@ -173,7 +173,7 @@ namespace CodeToolsVsix
 
         // Fired right after anything here mutates rootViewProxy()'s own
         // children directly (today: just the Toolbox double-click-to-add
-        // wiring below) - DesignerEditor subscribes to this to know when
+        // wiring below) - DesignerView subscribes to this to know when
         // its own ViewDesignerModel needs refresh()ing, without Workspace
         // needing to know that type exists (same "expose a delegate,
         // don't reach into the owner" shape Toolbox::onEntryActivated
@@ -182,7 +182,7 @@ namespace CodeToolsVsix
 
         // Same "nullptr = direct commit, no undo" convention PropertyEditor::
         // setUndoStack() already established - makes the Toolbox
-        // double-click-to-add wiring below undo-aware once DesignerEditor
+        // double-click-to-add wiring below undo-aware once DesignerView
         // sets a real stack (setupUI()).
         void setUndoStack(newui::UndoStack* undoStack) { undoStack_ = undoStack; }
 
@@ -195,12 +195,10 @@ namespace CodeToolsVsix
         // Same "expose a hook, don't reach into the owner" shape setUndoStack()/
         // onDesignSurfaceChanged already established - Workspace doesn't need to know
         // ViewDesignerController exists to ask it this one question.
-        void setPrimarySelectionProvider(std::function<newui::SubView*()> provider) {
-            primarySelectionProvider_ = std::move(provider);
-        }
+        newui::Delegate<Workspace, newui::SubView*&> onPrimarySelection;
 
         // Shows the Design (canvas) or Source page and keeps the mode control in step. Only the
-        // page - what entering or leaving Source means for the document is DesignerEditor's job.
+        // page - what entering or leaving Source means for the document is DesignerView's job.
         void showMode(std::size_t mode);
         SourceView* sourceView() const { return sourceView_; }
 
@@ -252,7 +250,6 @@ namespace CodeToolsVsix
         newui::UndoStack* undoStack_ = nullptr;
         newui::SubView* designerViews_ = nullptr;
         SourceView* sourceView_ = nullptr;
-        std::function<newui::SubView*()> primarySelectionProvider_;
 
         
     };

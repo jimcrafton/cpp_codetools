@@ -35,7 +35,7 @@ namespace CodeToolsVsix
         // (below), never from the generic classifyProperty() a nested PropertyGroup also uses -
         // that keeps this safe without needing its own type check: a nested class's own instance
         // address (e.g. a ViewStyle) is never what's passed in here, only the selected View
-        // itself. Mirrors DesignerEditor's own Move-drag arming check exactly (consult
+        // itself. Mirrors DesignerView's own Move-drag arming check exactly (consult
         // policyFor(parent's real Layout), not a name/type guess) - FreePosition means bounds is
         // genuinely free to edit; anything else means the parent Layout itself computes some or
         // all of it, so a direct edit here would be silently lost (LinearReorder/GridCell) or

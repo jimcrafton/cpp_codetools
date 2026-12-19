@@ -129,65 +129,43 @@ namespace CodeToolsVsix
         IssuePeek peek_;
     };
 
-    namespace
+    IssuesPopup::IssuesPopup(newui::PopupTool* popup, std::vector<IssuePeek> issues)
+        : popup_(popup), issues_(std::move(issues))
     {
-        // What the popup's views and handlers share. The views are owned by the popup; the handlers
-        // only run while it is alive.
-        struct PopupState
-        {
-            std::vector<IssuePeek> issues;
-            std::function<void(std::size_t)> onOpen;
-            newui::PopupTool* popup = nullptr;
-            newui::ListView* list = nullptr;
-            CodeExcerptView* excerpt = nullptr;
-            newui::Label* counter = nullptr;
-            std::size_t index = 0;
-
-            void refresh()
-            {
-                if (index >= issues.size()) {
-                    return;
-                }
-                excerpt->setPeek(issues[index]);
-                counter->setText(std::to_string(index + 1) + " of " + std::to_string(issues.size()));
-                popup->markDirty();
-                popup->repaintNow();
-            }
-
-            void step(int delta)
-            {
-                if (issues.empty()) {
-                    return;
-                }
-                const std::size_t count = issues.size();
-                const std::size_t next = delta > 0 ? (index + 1) % count : (index + count - 1) % count;
-                list->setSelectedIndex(next);   // its selection handler does the rest
-            }
-
-            void open()
-            {
-                std::function<void(std::size_t)> callback = onOpen;
-                const std::size_t chosen = index;
-                newui::PopupTool* closing = popup;
-                closing->dismiss();   // may free this state's owner closure: locals first, then nothing of ours
-                auto run = [callback, chosen]() {
-                    if (callback) {
-                        callback(chosen);
-                    }
-                };
-                // After the popup is gone: this runs inside the popup's own click dispatch.
-                if (newui::RunLoop::current()) {
-                    newui::RunLoop::current().post(std::move(run));
-                } else {
-                    run();
-                }
-            }
-        };
+        setName("issuesPopupContent");
+        setVisible(true);
     }
 
-    newui::PopupTool* IssuesPopup::show(newui::View& owner, const newui::Rect& anchorScreenRect,
-                                        const std::string& title, std::vector<IssuePeek> issues,
-                                        std::function<void(std::size_t)> onOpen)
+    void IssuesPopup::refresh()
+    {
+        if (index_ >= issues_.size()) {
+            return;
+        }
+        excerpt_->setPeek(issues_[index_]);
+        counter_->setText(std::to_string(index_ + 1) + " of " + std::to_string(issues_.size()));
+        popup_->markDirty();
+        popup_->repaintNow();
+    }
+
+    void IssuesPopup::step(int delta)
+    {
+        if (issues_.empty()) {
+            return;
+        }
+        const std::size_t count = issues_.size();
+        const std::size_t next = delta > 0 ? (index_ + 1) % count : (index_ + count - 1) % count;
+        list_->setSelectedIndex(next);   // its selection handler does the rest
+    }
+
+    void IssuesPopup::open()
+    {
+        newui::PopupTool* closing = popup_;
+        onOpen(*this, index_);
+        closing->dismiss();   // may free this view: nothing of ours after it
+    }
+
+    IssuesPopup* IssuesPopup::show(newui::View& owner, const newui::Rect& anchorScreenRect,
+                                   const std::string& title, std::vector<IssuePeek> issues)
     {
         newui::RootView* rootView = owner.rootView();
         if (rootView == nullptr || rootView->windowHandle() == nullptr || issues.empty()) {
@@ -205,122 +183,130 @@ namespace CodeToolsVsix
         auto* popup = new newui::CalloutTool(rootView->windowHandle(), newui::Application::instance().instanceHandle(),
                                              placement.bounds, "issuesPopup");
         if (!popup->initialize()) {
-            delete popup;
+            popup->free();
             return nullptr;
         }
         popup->setTailSide(placement.tailSide);
         popup->setTailPosition(placement.tailPosition);
 
-        auto state = std::make_shared<PopupState>();
-        state->popup = popup;
-        state->onOpen = std::move(onOpen);
-        state->issues = std::move(issues);
+        auto* content = new IssuesPopup(popup, std::move(issues));
+        popup->addChild(content);
+        content->build(placement.bounds, placement.tailSide == newui::shapes::TailSide::Bottom, title);
+        popup->present();
+        return content;
+    }
+
+    void IssuesPopup::build(const newui::Rect& placementBounds, bool tailAtBottom, const std::string& title)
+    {
+        const std::size_t listRows = issues_.size() < kMaxVisibleRows ? issues_.size() : kMaxVisibleRows;
+        const float listHeight = kRowHeight * static_cast<float>(listRows);
+
+        // Fills the callout, so the coordinates below are the callout's own.
+        const newui::Size actual = placementBounds.size();
+        setBounds(newui::Rect(0.0f, 0.0f, actual.width, actual.height));
 
         // The reserved band is on the tail's side: above everything for a top tail, below it for a
         // bottom one (a popup opened above its anchor).
-        const newui::Size actual = placement.bounds.size();
         const float contentLeft = kPadding;
         const float contentWidth = actual.width - kPadding * 2.0f;
-        float y = placement.tailSide == newui::shapes::TailSide::Bottom ? kPadding : PickerRow::kTopReserve + kPadding;
+        float y = tailAtBottom ? kPadding : PickerRow::kTopReserve + kPadding;
 
         // Header: what the problems are in, and `< 1 of N >`.
         auto* heading = new newui::Label();
         heading->setVisible(true);
-        heading->setText(std::to_string(state->issues.size()) + (state->issues.size() == 1 ? " problem in " : " problems in ") + title);
+        heading->setText(std::to_string(issues_.size()) + (issues_.size() == 1 ? " problem in " : " problems in ") + title);
         heading->setTextAlignment(newui::TextAlignment::Left);
         const float navWidth = kNavButtonWidth * 2.0f + 70.0f;
         heading->setBounds(newui::Rect(contentLeft, y, contentWidth - navWidth, kHeaderHeight));
-        popup->addChild(heading);
+        addChild(heading);
 
         auto* previous = new newui::Button();
         previous->setVisible(true);
         previous->setText("<");
         previous->setBounds(newui::Rect(contentLeft + contentWidth - navWidth, y, kNavButtonWidth, kHeaderHeight));
-        popup->addChild(previous);
+        addChild(previous);
 
-        state->counter = new newui::Label();
-        state->counter->setVisible(true);
-        state->counter->setBounds(newui::Rect(contentLeft + contentWidth - navWidth + kNavButtonWidth, y, 70.0f, kHeaderHeight));
-        popup->addChild(state->counter);
+        counter_ = new newui::Label();
+        counter_->setVisible(true);
+        counter_->setBounds(newui::Rect(contentLeft + contentWidth - navWidth + kNavButtonWidth, y, 70.0f, kHeaderHeight));
+        addChild(counter_);
 
         auto* next = new newui::Button();
         next->setVisible(true);
         next->setText(">");
         next->setBounds(newui::Rect(contentLeft + contentWidth - kNavButtonWidth, y, kNavButtonWidth, kHeaderHeight));
-        popup->addChild(next);
+        addChild(next);
         y += kHeaderHeight + kGap;
 
         // The problems, a few rows at a time.
         auto model = std::make_unique<newui::StringListModel>();
-        for (const IssuePeek& issue : state->issues) {
+        for (const IssuePeek& issue : issues_) {
             model->addItem(issue.summary);
         }
-        state->list = new newui::ListView();
-        state->list->setVisible(true);
-        state->list->setModel(model.release());
-        state->list->setRowHeight(kRowHeight);
+        list_ = new newui::ListView();
+        list_->setVisible(true);
+        list_->setModel(model.release());
+        list_->setRowHeight(kRowHeight);
         auto* scroll = new newui::ScrollView();
         scroll->vBar()->useFluentStyle(true);
         scroll->hBar()->useFluentStyle(true);
         scroll->setVisible(true);
-        scroll->addChild(state->list);
+        scroll->addChild(list_);
         scroll->setBounds(newui::Rect(contentLeft, y, contentWidth, listHeight));
-        popup->addChild(scroll);
+        addChild(scroll);
         y += listHeight + kGap;
 
         // The selected problem's source.
-        state->excerpt = new CodeExcerptView();
-        state->excerpt->setBounds(newui::Rect(contentLeft, y, contentWidth, CodeExcerptView::fullHeight()));
-        popup->addChild(state->excerpt);
+        excerpt_ = new CodeExcerptView();
+        excerpt_->setBounds(newui::Rect(contentLeft, y, contentWidth, CodeExcerptView::fullHeight()));
+        addChild(excerpt_);
         y += CodeExcerptView::fullHeight() + kGap;
 
         auto* openButton = new newui::Button();
         openButton->setVisible(true);
         openButton->setText("Open in editor");
         openButton->setBounds(newui::Rect(contentLeft + contentWidth - kOpenButtonWidth, y, kOpenButtonWidth, kFooterHeight));
-        popup->addChild(openButton);
+        addChild(openButton);
 
         // Wired last, so building the views above doesn't fire any of it.
-        state->list->onSelectionChanged.add([state](newui::ListView& sender) {
+        connect(list_->onSelectionChanged, [this](newui::ListView& sender) {
             const std::optional<std::size_t> selected = sender.selectedIndex();
-            if (selected.has_value() && *selected < state->issues.size()) {
-                state->index = *selected;
-                state->refresh();
+            if (selected.has_value() && *selected < issues_.size()) {
+                index_ = *selected;
+                refresh();
             }
             return newui::SyncReturn::Handled;
         });
-        previous->onClick.add([state](newui::Control&) {
-            state->step(-1);
+        connect(previous->onClick, [this](newui::Control&) {
+            step(-1);
             return newui::SyncReturn::Handled;
         });
-        next->onClick.add([state](newui::Control&) {
-            state->step(1);
+        connect(next->onClick, [this](newui::Control&) {
+            step(1);
             return newui::SyncReturn::Handled;
         });
-        openButton->onClick.add([state](newui::Control&) {
-            state->open();
+        connect(openButton->onClick, [this](newui::Control&) {
+            open();
             return newui::SyncReturn::Handled;
         });
-        popup->onKeyDown.add([state](newui::View&, std::uint32_t, int, int, std::uint32_t keyCode) {
+        connect(popup_->onKeyDown, [this](newui::View&, std::uint32_t, int, int, std::uint32_t keyCode) {
             switch (keyCode) {
             case newui::vkReturn:
-                state->open();
+                open();
                 return newui::SyncReturn::Handled;
             case newui::vkLeftArrow:
             case newui::vkUpArrow:
-                state->step(-1);
+                step(-1);
                 return newui::SyncReturn::Handled;
             case newui::vkRightArrow:
             case newui::vkDownArrow:
-                state->step(1);
+                step(1);
                 return newui::SyncReturn::Handled;
             default:
                 return newui::SyncReturn::Ignored;
             }
         });
 
-        state->list->setSelectedIndex(0);   // shows the first problem's source
-        popup->present();
-        return popup;
+        list_->setSelectedIndex(0);   // shows the first problem's source
     }
 }
