@@ -510,9 +510,12 @@ namespace CodeToolsVsix
         });
         connect(workspace_->canvasWell()->onSizeChanged, [this](auto&&... a) { return handleCanvasWellSizeChanged(std::forward<decltype(a)>(a)...); });
         // A menu item's text is its bar button's label.
+        // An undo can run while another bar (or none) is open: relabel the edited item's own bar.
         connect(workspace_->propertiesPane()->onAfterCommit, [this](PropertiesGrid&, newui::Component* edited) {
-            if (dynamic_cast<newui::MenuItem*>(edited) != nullptr && menuDesigner_->menuBar() != nullptr) {
-                menuDesigner_->menuBar()->rebuildButtons();
+            if (auto* item = dynamic_cast<newui::MenuItem*>(edited)) {
+                if (newui::MenuBar* bar = menuBarOf(item)) {
+                    bar->rebuildButtons();
+                }
             }
             menuDesigner_->refresh();
             refreshSourceIfUnedited();
@@ -1243,6 +1246,7 @@ namespace CodeToolsVsix
         if (selected.empty()) {
             return false;
         }
+        abandonMenuEdit();
         if (label.empty()) {
             label = selected.size() == 1 ? "Delete Control" : "Delete Controls";
         }
@@ -2251,6 +2255,7 @@ namespace CodeToolsVsix
             scratch->free();
         }
 
+        abandonMenuEdit();
         newui::RootViewProxy* surface = workspace_->rootViewProxy();
         const std::vector<newui::SubView*> outgoing = surface->childViews();
         const bool hasClientSize = clientSize.width > 0.0f && clientSize.height > 0.0f;
@@ -2835,6 +2840,7 @@ namespace CodeToolsVsix
     {
         // The views are about to be deleted - nothing to put back.
         savedDragCursors_.clear();
+        abandonMenuEdit();
         newui::RootViewProxy* surface = workspace_->rootViewProxy();
 
         shape_ = DocumentShape::Frame;   // New and every load start as a Frame; loadFragment() overrides
@@ -2855,6 +2861,7 @@ namespace CodeToolsVsix
         workspace_->setCanvasFrameSize(newui::Size());  // back to the default blank-document size
         viewDesignerModel_->refresh();
         undoStack_.clear();
+        resetNames();
         refreshUndoRedoButtons();
         if (resetDocument) {
             document_->reset();
@@ -2941,6 +2948,39 @@ namespace CodeToolsVsix
         if (attached.size() != selected.size()) {
             viewDesignerController_->setSelection(std::move(attached));
         }
+    }
+
+    void DesignerView::abandonMenuEdit()
+    {
+        if (menuDesigner_ != nullptr) {
+            menuDesigner_->cancelDrag();
+            menuDesigner_->cancelEdit();
+        }
+    }
+
+    namespace
+    {
+        void reserveViewNames(const newui::View& view, newui::NameManager& names)
+        {
+            if (!view.name().empty()) {
+                names.reserve(view.name());
+            }
+            for (const newui::SubView* child : view.childViews()) {
+                reserveViewNames(*child, names);
+            }
+        }
+    }
+
+    void DesignerView::resetNames()
+    {
+        newui::RootView* root = rootView();
+        if (root == nullptr) {
+            return;
+        }
+        newui::NameManager& names = root->nameManager();
+        names.clear();
+        reserveViewNames(*root, names);
+        reserveMenuItemNames(*root, names);
     }
 
     bool DesignerView::redo()

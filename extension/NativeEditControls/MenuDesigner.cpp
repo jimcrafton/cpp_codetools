@@ -592,6 +592,18 @@ namespace CodeToolsVsix
         }
     }
 
+    newui::MenuBar* menuBarOf(newui::MenuItem* item)
+    {
+        if (item == nullptr) {
+            return nullptr;
+        }
+        newui::MenuItem* top = item;
+        while (top->parent() != nullptr) {
+            top = top->parent();
+        }
+        return dynamic_cast<newui::MenuBar*>(top->owner());
+    }
+
     std::string MenuDesigner::uniqueName(const std::string& caption, bool separator)
     {
         newui::RootView* root = rootView();

@@ -26,6 +26,8 @@ namespace CodeToolsVsix
     // Gives every item under parent that is unnamed, or whose name names already holds, a fresh
     // unique name, and reserves the rest - for a pasted copy of a menu.
     void uniquifyMenuItemNames(newui::MenuItem& parent, newui::NameManager& names);
+    // The MenuBar item is in (it owns the root at the top of item's parents), or nullptr.
+    newui::MenuBar* menuBarOf(newui::MenuItem* item);
 
     // One open menu on the design surface: parent's children plus a "Type Here" placeholder row,
     // drawn like a native dropdown. Clicking an item selects it (MenuDesigner::select()).

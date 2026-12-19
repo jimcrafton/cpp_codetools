@@ -349,6 +349,10 @@ namespace CodeToolsVsix
         void notifyStateChanged() { onStateChanged(*this); }
         // Takes views that are no longer under the design surface (an undo or redo detached them) out of the selection.
         void dropDetachedFromSelection();
+        // Drops an open menu edit and drag without committing: the menu they are in is about to go.
+        void abandonMenuEdit();
+        // Frees the old document's names; the designer's own views and menu items keep theirs.
+        void resetNames();
         // Selection + handles (designer-plan.md 6.1 item 3), and (checked
         // first, so a resize drag always wins over starting a new
         // selection) starting a CanvasWell guide-line resize drag - both

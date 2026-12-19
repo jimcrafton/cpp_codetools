@@ -61,7 +61,11 @@ Not visible to the script:
       (phase 2). Undo of Delete puts each control back at its index; undo/redo drop detached views from the selection.
 - [x] `ViewDesignerController` selection and `MenuDesigner` bar pointer: subscribe to `onFreeing`. A bar freed
       during an open menu edit no longer has the edit committed into it (that hit a newui assert).
-- [ ] `MenuBar::rebuildButtons()` frees the button whose mouse-up is still running (drag on a bar button).
+- [x] `MenuBar::rebuildButtons()` during a bar-button drag: safe as is. RootView runs its own mouse handlers (where the
+      designer drags) before it picks the target, and drops a removed view from capture; a test drives the drag
+      through the real dispatch (phase 3). Also phase 3: an undone grid edit relabels the item's own bar, Delete /
+      Source swap / New / Open drop an open menu edit, New/Open free the old document's names, and newui writes
+      signed ints as signed and reads an old `4294967295` back as -1.
 
 ## Elsewhere (not in the Designer plan; listed so the list is whole)
 
