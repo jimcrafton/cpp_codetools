@@ -655,6 +655,21 @@ target_include_directories(nativeeditcontrols_core PUBLIC include ${VSEXT_INCLUD
 target_link_libraries(nativeeditcontrols_core PUBLIC cpptools cpptools_codegen cpptools_analysis cmakemodel newui lex cppdebug user32.lib gdi32.lib comdlg32.lib)
 add_dependencies(nativeeditcontrols_core cpptools_version)
 
+# newui ownership rules (CLAUDE.md, "UI classes are views"): fails the build on a new finding.
+set(CPPTOOLS_VIEW_CHECK_STAMP ${CMAKE_CURRENT_BINARY_DIR}/checkViewOwnership.stamp)
+file(GLOB_RECURSE CPPTOOLS_VIEW_CHECK_FILES CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/extension/NativeEditControls/*.h ${CMAKE_CURRENT_SOURCE_DIR}/extension/NativeEditControls/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/ide/*.h ${CMAKE_CURRENT_SOURCE_DIR}/ide/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/*.h ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
+add_custom_command(OUTPUT ${CPPTOOLS_VIEW_CHECK_STAMP}
+    COMMAND ${NEWUI_REFLECTGEN_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/tools/checkViewOwnership.py
+            --root ${CMAKE_CURRENT_SOURCE_DIR} --stamp ${CPPTOOLS_VIEW_CHECK_STAMP}
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools/checkViewOwnership.py ${CPPTOOLS_VIEW_CHECK_FILES}
+    COMMENT "Checking newui ownership rules (tools/checkViewOwnership.py)"
+    VERBATIM)
+add_custom_target(checkViewOwnership DEPENDS ${CPPTOOLS_VIEW_CHECK_STAMP})
+add_dependencies(nativeeditcontrols_core checkViewOwnership)
+
 add_library(NativeEditControls SHARED
     extension/NativeEditControls/NativeEditControlApi.h
     extension/NativeEditControls/NativeEditControlApi.cpp

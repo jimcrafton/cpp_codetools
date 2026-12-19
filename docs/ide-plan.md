@@ -280,7 +280,7 @@ shows only libclang's message; the build's is only in the tooltip and Problems. 
 
 ### I-6 Freeze the VS extension
 
-**Status 2026-12-17: done.** Frozen notes are in `extension/CLAUDE.md`, `docs/CLAUDE.md` and `docs/README.md`. The targets
+**Status 2026-12-17: done.** Frozen notes are in `extension/CLAUDE.md`, `CLAUDE.md` (moved from `docs/` 2026-12-18) and `docs/README.md`. The targets
 keep building (`NativeEditControls` and the VSIX); nothing below is deleted yet.
 
 - Mark it frozen in `extension/CLAUDE.md` and the README. Keep the targets building.
