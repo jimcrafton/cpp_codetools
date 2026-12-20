@@ -281,7 +281,9 @@ add_subdirectory(${newui_SOURCE_DIR} ${newui_BINARY_DIR} EXCLUDE_FROM_ALL)
 add_library(classmodel STATIC
     src/classmodel/model.cpp
     src/classmodel/rules.cpp
+    src/classmodel/diagram.cpp
     include/classmodel/classmodel.h
+    include/classmodel/diagram.h
     include/classmodel/rules.h)
 
 target_include_directories(classmodel PUBLIC include)
@@ -657,6 +659,10 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/SettingsFile.cpp
     extension/NativeEditControls/ExplorerModel.cpp
     extension/NativeEditControls/ExplorerClasses.cpp
+    extension/NativeEditControls/ClassDiagramModel.cpp
+    extension/NativeEditControls/ClassDiagramCanvas.cpp
+    extension/NativeEditControls/ClassDiagramView.cpp
+    extension/NativeEditControls/ClassDiagramEditor.cpp
     extension/NativeEditControls/HeaderFlags.cpp
     extension/NativeEditControls/ExplorerItem.cpp
     extension/NativeEditControls/ExplorerAnalysis.cpp

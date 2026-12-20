@@ -131,6 +131,10 @@ struct Relation {
     bool operator==(const Relation& other) const;
 };
 
+// The relations a type's own members make (its bases, then its fields), from the classification stored on each field:
+// what Model::relations gives, and what a diagram draws from a published copy of the types.
+std::vector<Relation> relationsOf(const Type& type);
+
 class Provider {                          // one per language
 public:
     virtual ~Provider() = default;

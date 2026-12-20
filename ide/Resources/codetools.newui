@@ -35,6 +35,13 @@
             type: "MenuItem",
             text: "File",
             children: [
+              {
+                type: "MenuItem",
+                text: "New",
+                children: [
+                  { type: "MenuItem", text: "Class Diagram" }
+                ]
+              },
               { type: "MenuItem", text: "Open Folder...", shortcutText: "Ctrl+Shift+O" },
               {
                 type: "MenuItem",

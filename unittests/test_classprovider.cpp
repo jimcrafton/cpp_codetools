@@ -443,6 +443,9 @@ TEST_F(ClassProviderTest, MembersCarryTheirFlagsOriginsInitializersAndDefinition
     ASSERT_NE(pure, nullptr);
     EXPECT_TRUE(pure->isVirtual);
     EXPECT_TRUE(pure->isPure);
+    const classmodel::Method* destructor = method(shape, "~Shape");
+    ASSERT_NE(destructor, nullptr);
+    EXPECT_TRUE(destructor->definition.has_value()) << "= default defines it";
     const classmodel::Type& circle = type(model, "geo::Circle");
     const classmodel::Method* area = method(circle, "area");
     ASSERT_NE(area, nullptr);

@@ -474,6 +474,30 @@ Reply App::tree(const std::string& name, int limit) {
     return reply;
 }
 
+std::vector<DrawnItem> App::items(const std::string& name) {
+    Reply reply = ask("{\"cmd\":\"items\",\"name\":" + quoteJson(name) + "}");
+    if (!reply.ok()) {
+        throw std::runtime_error(reply.error());
+    }
+    std::vector<DrawnItem> out;
+    for (const Reply& one : reply.objects("items")) {
+        DrawnItem item;
+        item.kind = one.text("kind");
+        item.text = one.text("text");
+        item.detail = one.text("detail");
+        item.parent = one.text("parent");
+        item.selected = one.flag("selected");
+        item.folded = one.flag("folded");
+        item.muted = one.flag("muted");
+        item.x = one.number("x");
+        item.y = one.number("y");
+        item.w = one.number("w");
+        item.h = one.number("h");
+        out.push_back(item);
+    }
+    return out;
+}
+
 Reply App::table(const std::string& name, int limit) {
     Reply reply = ask("{\"cmd\":\"table\",\"name\":" + quoteJson(name) + ",\"limit\":" + std::to_string(limit) + "}");
     if (!reply.ok()) {

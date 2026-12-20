@@ -281,38 +281,8 @@ std::vector<const Type*> Model::derivedFrom(const std::string& id) const {
 }
 
 std::vector<Relation> Model::relations(const std::string& id) const {
-    std::vector<Relation> out;
     const Type* type = find(id);
-    if (type == nullptr) {
-        return out;
-    }
-    for (const std::string& base : type->baseIds) {
-        Relation r;
-        r.fromId = id;
-        r.toId = base;
-        r.kind = RelationKind::Inherits;
-        out.push_back(std::move(r));
-    }
-    for (const Field& field : type->fields) {
-        if (field.isStatic) {
-            continue;
-        }
-        const Classification& c = field.classification;
-        if (c.role != Classification::Role::Relation) {
-            continue;
-        }
-        Relation r;
-        r.fromId = id;
-        r.toId = c.targetId;
-        r.kind = c.kind;
-        r.multiplicity = c.multiplicity;
-        r.certainty = c.certainty;
-        r.viaMember = field.name;
-        r.container = c.container;
-        r.badge = c.badge;
-        out.push_back(std::move(r));
-    }
-    return out;
+    return type != nullptr ? relationsOf(*type) : std::vector<Relation>();
 }
 
 } // namespace classmodel

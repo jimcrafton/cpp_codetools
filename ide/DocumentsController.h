@@ -19,6 +19,7 @@ namespace newui
 
 namespace CodeToolsVsix
 {
+    class ClassViewModel;
     class CppEditor;
 }
 
@@ -36,6 +37,8 @@ namespace codetools
         CodeToolsVsix::DocumentTabs& tabs() { return *tabs_; }
 
         static ::DocumentType typeFor(const std::wstring& path);
+        // Where class diagram tabs read their classes (the explorer's); set once, before any diagram opens.
+        void setClassView(CodeToolsVsix::ClassViewModel* classView);
         // A new tab, or the one already showing the file; null (and a message) when it cannot be opened.
         CodeToolsVsix::NativeEditor* open(const std::wstring& path);
         // open(), with the caret at line:column (1-based).
@@ -81,5 +84,8 @@ namespace codetools
         IdeContext* context_ = nullptr;
         bool asking_ = false;   // the question is up: a second close waits for its answer
         CodeToolsVsix::DocumentTabs* tabs_ = nullptr;   // owned by the area's view tree
+        CodeToolsVsix::ClassViewModel* classView_ = nullptr;   // the explorer's; dropped when it goes
+        // A diagram's declaration: opened (activate), or the caret moved in a tab already open on it.
+        void showDeclaration(const std::string& path, std::size_t line, bool activate);
     };
 }

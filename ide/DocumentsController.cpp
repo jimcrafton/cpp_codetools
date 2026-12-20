@@ -2,6 +2,7 @@
 
 #include "CommandsController.h"
 
+#include <ClassDiagramEditor.h>
 #include <CppEditor.h>
 #include <DesignerEditor.h>
 
@@ -28,7 +29,11 @@ namespace codetools
         {
             constexpr int kInitialSize = 100;
             std::unique_ptr<NativeEditor> editor;
-            if (type == DocumentType::Designer)
+            if (type == DocumentType::ClassDiagram)
+            {
+                editor = std::make_unique<ClassDiagramEditor>(parent, 0, 0, kInitialSize, kInitialSize);
+            }
+            else if (type == DocumentType::Designer)
             {
                 auto designer = std::make_unique<DesignerEditor>(parent, 0, 0, kInitialSize, kInitialSize);
                 designer->installDialogPrompts();
@@ -99,6 +104,17 @@ namespace codetools
                     return newui::SyncReturn::Ignored;
                 });
             }
+            if (auto* diagram = dynamic_cast<ClassDiagramEditor*>(editor.get()); diagram != nullptr && diagram->view() != nullptr)
+            {
+                if (classView_ != nullptr)
+                {
+                    diagram->view()->setSource(classView_);
+                }
+                connect(diagram->view()->onOpenLocation, [this](ClassDiagramView&, const std::string& path, std::size_t line, bool activate) {
+                    showDeclaration(path, line, activate);
+                    return newui::SyncReturn::Handled;
+                });
+            }
             // A problem in the Designer's controller header opens that header at the line.
             if (auto* designer = dynamic_cast<DesignerEditor*>(editor.get()))
             {
@@ -162,8 +178,49 @@ namespace codetools
     DocumentType DocumentsController::typeFor(const std::wstring& path)
     {
         const std::size_t dot = path.rfind(L'.');
-        const bool design = dot != std::wstring::npos && newui::toLowerCase(newui::wideToUtf8(path.substr(dot))) == ".newui";
-        return design ? DocumentType::Designer : DocumentType::CppSource;
+        const std::string extension = dot != std::wstring::npos ? newui::toLowerCase(newui::wideToUtf8(path.substr(dot))) : std::string();
+        if (extension == ".newui")
+        {
+            return DocumentType::Designer;
+        }
+        if (extension == ".ctdiagram")
+        {
+            return DocumentType::ClassDiagram;
+        }
+        return DocumentType::CppSource;
+    }
+
+    void DocumentsController::setClassView(ClassViewModel* classView)
+    {
+        classView_ = classView;
+        connect(classView->onFreeing(), [this](newui::Component&) {
+            classView_ = nullptr;
+            return newui::SyncReturn::Handled;
+        });
+    }
+
+    void DocumentsController::showDeclaration(const std::string& path, std::size_t line, bool activate)
+    {
+        const std::wstring wide = newui::utf8ToWide(path);
+        if (activate)
+        {
+            openAt(wide, line, 1);
+            return;
+        }
+        // Follow caret: only an editor already open on the file moves, and its tab stays where it is.
+        for (std::size_t i = 0; i < tabs_->count(); ++i)
+        {
+            if (typeFor(tabs_->pathAt(i)) != DocumentType::CppSource ||
+                newui::toLowerCase(newui::wideToUtf8(tabs_->pathAt(i))) != newui::toLowerCase(path))
+            {
+                continue;
+            }
+            const std::wstring position = std::to_wstring(line) + L":1";
+            EditorCommandArgs args{};
+            args.text1 = position.c_str();
+            args.text1Length = position.size();
+            tabs_->editorAt(i)->execCommand(EditorCommand::GotoLine, 0, &args);
+        }
     }
 
     NativeEditor* DocumentsController::open(const std::wstring& path)

@@ -1,7 +1,7 @@
 find_package(Threads REQUIRED)
 
 # classmodel_tests - the class model and its rule table, with a hand-made provider (no libclang).
-add_executable(classmodel_tests test_classmodel.cpp)
+add_executable(classmodel_tests test_classmodel.cpp test_diagram.cpp)
 target_link_libraries(classmodel_tests PRIVATE classmodel GTest::gtest_main)
 
 # cmakemodel_tests - the File API reader, against a small hand-written reply and (when it has one) this

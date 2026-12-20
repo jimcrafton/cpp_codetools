@@ -99,6 +99,11 @@ namespace CodeToolsVsix
         bool goToDeclaration(const std::vector<std::size_t>& path);
         bool goToDefinition(const std::vector<std::size_t>& path);
         bool findDerivedClasses(const std::vector<std::size_t>& path);
+        // Class diagrams (CL-2): the Symbols context menu asks the host to show a class in a new diagram, or to add it
+        // to one of the folder's (diagramFiles()). Ids are class ids, as in the snapshot.
+        newui::Delegate<ProjectExplorer, const std::string&> onShowInNewDiagram;
+        newui::Delegate<ProjectExplorer, const std::string&, const std::string&> onAddToDiagram;   // class id, diagram path
+        std::vector<std::string> diagramFiles() const;   // the folder's .ctdiagram files, sorted
         const std::string& activeFile() const { return activeFile_; }
         // What Macros covers: the active file, or every file in its folder (the project folder with none open).
         void setMacroScope(MacroScope scope);
@@ -263,6 +268,9 @@ namespace CodeToolsVsix
         newui::SyncReturn handleTreeMouseDown(newui::View& sender, const newui::Point& pt, std::uint32_t buttons, std::uint32_t keys);
         void showContextMenu();
         void selectAtCaret();
+        // Outside the Symbols view, a diagram still wants the snapshot current: the same job, without showing its tree.
+        void refreshClassesIfWanted();
+        newui::ScopedConnection wantedConnection_;
         // Opens the sections that start open (public, protected) the first time their class is opened.
         newui::SyncReturn handleTreeDataChanged(newui::TreeController& sender);
         void stopSymbolsWork();
@@ -381,6 +389,7 @@ namespace CodeToolsVsix
         newui::RunLoop::TimerHandle caretTimer_ = newui::RunLoop::kInvalidTimerHandle;
         newui::RunLoop::TimerHandle bufferTimer_ = newui::RunLoop::kInvalidTimerHandle;
         static constexpr long long kBufferPauseMs = 400;   // typing pause before the class rows follow a buffer
+        static constexpr std::size_t kMaxDiagramFiles = 40;   // in the Add to Diagram submenu
         static constexpr long long kCaretPauseMs = 150;
         std::set<std::vector<std::string>> defaultsOpened_;   // sections opened by default once, by names from the top
         bool openingDefaults_ = false;

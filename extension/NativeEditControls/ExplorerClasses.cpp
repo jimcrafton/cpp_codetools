@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <set>
+#include <stdexcept>
 
 namespace CodeToolsVsix
 {
@@ -241,6 +242,26 @@ namespace CodeToolsVsix
         return it == types.end() ? nullptr : it->second.get();
     }
 
+    const classmodel::Type* ClassSnapshot::findByName(const std::string& qualifiedName) const
+    {
+        for (const auto& entry : types) {
+            if (entry.second->qualifiedName == qualifiedName) {
+                return entry.second.get();
+            }
+        }
+        return nullptr;
+    }
+
+    ExplorerNode memberRow(const classmodel::Type& owner, const classmodel::Field& field)
+    {
+        return fieldRow(owner, field, std::string());
+    }
+
+    ExplorerNode memberRow(const classmodel::Type& owner, const classmodel::Method& method)
+    {
+        return methodRow(owner, method, std::string());
+    }
+
     std::vector<const classmodel::Type*> ClassSnapshot::derivedFrom(const std::string& id) const
     {
         std::vector<const classmodel::Type*> out;
@@ -386,6 +407,29 @@ namespace CodeToolsVsix
         snapshot_ = std::move(snapshot);
         onTypesChanged(*this, changedIds);
         if (!changedIds.empty()) {
+            onChanged(*this);
+        }
+    }
+
+    void ClassViewModel::addUser()
+    {
+        if (++users_ == 1) {
+            onWanted(*this);
+        }
+    }
+
+    void ClassViewModel::removeUser()
+    {
+        if (users_ == 0) {
+            throw std::runtime_error("ClassViewModel::removeUser: no user to remove");
+        }
+        --users_;
+    }
+
+    void ClassViewModel::setFollowsCaret(bool follow)
+    {
+        if (followsCaret_ != follow) {
+            followsCaret_ = follow;
             onChanged(*this);
         }
     }

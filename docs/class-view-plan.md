@@ -381,7 +381,7 @@ edit tools standard). The panel's tool rows: "Added field shapes_ (has many Shap
 |---|---|---|
 | CL-0 Model (**built 2026-12-19**, see below the table) | `classmodel` library; projectindex extended with members, their types, initializers and origins (cache version bump); parsing from unsaved buffers; the C++ provider; the rule table with defaults, certainty and the project rules; relations computed. | Unit tests on fixture headers: each row of §4's table, a raw pointer the class deletes, templates, nested classes, forward-declared targets, a macro-generated member, a newui component owned via `createOwned`; incremental update after one buffer changes. |
 | CL-1 Symbols view (**built 2026-12-20**, see below the table) | The Symbols view extended (§3.1): access sections, Bases/Derived nodes, member icons and badges, "no definition" marks, the filter chips, follow caret, the context menu's go-to and diagram items. | GUI test on this repo: with Classes only, find `DesignerView`, see its bases, jump to a method's definition; a field shows its relationship badge. |
-| CL-2 Diagrams | `.ctdiagram` documents: boxes with folding access bands, edges (colour, style, badge), focused "Show in New Diagram", layout by meaning, semantic zoom, add from the Symbols view, add related, drag, save/restore, live update both ways, missing classes greyed. | GUI test: a diagram of three fixture classes shows the right edge kinds; typing a field in the header adds a row and an edge without moving boxes; reopen restores positions and folded bands. |
+| CL-2 Diagrams (**built 2026-12-20**, see below the table) | `.ctdiagram` documents: boxes with folding access bands, edges (colour, style, badge), focused "Show in New Diagram", layout by meaning, semantic zoom, add from the Symbols view, add related, drag, save/restore, live update both ways, missing classes greyed. | GUI test: a diagram of three fixture classes shows the right edge kinds; typing a field in the header adds a row and an edge without moving boxes; reopen restores positions and folded bands. |
 | CL-3 Editing | §5.1's table except ownership and cross-class moves: inline rename and type, access (§5.2), order, signature, toggles, initializers, doc comments, add/delete; diagnostics on rows; whole-edit undo; find-references (dependency). | Golden tests for every operation; apply + undo gives identical bytes; GUI test: drag `shapeAt` to private, see the errors on its row and at its uses, Ctrl+Z, errors gone. |
 | CL-4 Relationships | Draw a relationship (§4); the ownership and multiplicity menu (§5.3); cross-class drag (§5.4); project rule table in `.codetools/classview.json5`. | GUI tests: "Has many (owned)" from Canvas to Shape writes `std::vector<std::unique_ptr<Shape>> shapes_;` and the include; owns → shares rewrites `make_unique`; moving `path_` from Canvas to Document adds the relationship and rewrites its uses. |
 | CL-5 Claude tools | §6 tools, policy, path table, edit observer, panel rows. | Fake sidecar: `class_edit` add_relation is one undo group, returns its diagnostics and appears in the turn summary; live: "Give Canvas a list of shapes it owns". |
@@ -462,6 +462,48 @@ every newui field fell back to a plain "refers". `ProjectIndex::setRoots` now ta
 explorer passes the one it skips folders with (`3rdparty`, build output, dot folders), so those classes are outside
 ones with their bases recorded. Also: the explorer indexes the sources of the build tree it reads (plus every header);
 a `.cpp` that tree doesn't list (a stale `build/`) is not indexed, and its methods show "no definition".
+
+CL-2 as built. **Pieces.** The document and its layout are standard-library code in `classmodel`
+(`include/classmodel/diagram.h`): `DiagramDocument` (focus, view, and per class its id, qualified name, `outside`,
+position when placed, folded bands), `parseDiagram` / `writeDiagram` (lex json5; a save rewrites the file's previous
+text with `rewriteAs`, so comments and layout stay), and `DiagramLayout::placeNew` / `relayout`. `relationsOf(Type)`
+moved out of `Model::relations` so a diagram computes edges from a published snapshot. The tab is a
+`ClassDiagramEditor` (a `NativeEditor`, `DocumentType::ClassDiagram`) whose root holds a `ClassDiagramView`
+(classdiagram.newui: the canvas host and a status strip), which adds a `ClassDiagramCanvas` (custom painted) that owns
+the `ClassDiagramModel` (the document plus boxes, bands, rows and edges in diagram units). Rows are the Symbols view's
+own (`memberRow`), so icon, shortened type and badges match it. Nothing in the file is a permission.
+
+**Live updates.** The view subscribes to `ClassViewModel::onTypesChanged` and rebuilds from the snapshot; ids not in
+the snapshot are looked up by qualified name and the box moves to the class found (written on the next save). While a
+diagram is open it counts as a user of the `ClassViewModel` (`addUser` / `removeUser`), and the explorer then runs the
+same Symbols job outside the Symbols view (after a load, after a buffer pause, and when the first diagram opens), so a
+diagram follows typing with the explorer on Files.
+
+**Changed from the plan.**
+- Layout is greedy, not Sugiyama: each never-placed box, in document order with the focus and roots first, goes
+  below a placed base, else right of a placed owner, else above a placed derived class / left of what it owns, else
+  right of everything; then it moves along until it overlaps nothing. Placed boxes never move; Re-layout (canvas
+  background menu) forgets every position.
+- Edges are drawn only between boxes in the diagram. Outside classes join a diagram as external boxes only through
+  Show in New Diagram / Add Related (the field targets of one level); bases outside the project get no box.
+- Edge styles: inherits (solid, hollow triangle at the base), owns (filled diamond at the owner, accent), shares
+  (accent), refers (muted), weak (dashed), ownership unknown (dashed, warning colour); every non-inheritance edge
+  carries its badge and the field's icon and name. Straight lines; labels of edges between the same two boxes stack.
+- «interface»: `TypeKind::Interface`, or only pure methods (constructors and destructors aside) and no data;
+  «abstract»: any pure method; «struct» for structs.
+- Semantic zoom has two levels: below 60% a box shows its name only.
+- The status line is in the tab (count, plus a note for missing classes or past 50 elements), not the IDE's bar.
+- Follow caret (the Symbols chip, shared through `ClassViewModel`): selecting a row moves the caret of an editor tab
+  already open on its file, without switching tabs; double-click and Enter open it.
+- Keyboard: Up/Down walk the selected box's header and open rows and continue into the next box that way;
+  Left/Right go to the nearest box that way; Enter opens.
+- Show in New Diagram writes `<Class>.ctdiagram` (numbered if taken) in the folder, opens and saves it at once.
+  Add to Diagram lists the folder's `.ctdiagram` files (skipping the explorer's skipped folders, up to 40).
+  File > New > Class Diagram writes `Untitled.ctdiagram`. Dragging a class row onto a canvas uses an OLE text drag
+  carrying the qualified name.
+- Zoom and scroll are saved with the file but never make it dirty.
+- newui: an `items` automation request and `View::automationItems` (what a custom-painted view draws), so GUI tests
+  find boxes, bands, rows and edges.
 
 ## 9. Open questions
 

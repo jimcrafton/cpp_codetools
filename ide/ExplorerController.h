@@ -40,6 +40,12 @@ namespace codetools
         // Stops the explorer before its views go.
         void shutdown();
 
+        // Class diagrams (CL-2): a new, empty one in the folder (File > New > Class Diagram); one showing a class and its
+        // relations (the Symbols view's Show in New Diagram); a class added to one. The path, or "" when it failed.
+        std::string newClassDiagram();
+        std::string showInNewDiagram(const std::string& classId);
+        bool addToDiagram(const std::string& classId, const std::string& diagramPath);
+
         // openFolder() is about to show this folder; folder() is still the old one.
         newui::Delegate<ExplorerController, const std::string&> onFolderChanging;
         newui::Delegate<ExplorerController, const std::string&> onFolderChanged;
@@ -51,5 +57,8 @@ namespace codetools
         IdeContext* context_ = nullptr;
         std::unique_ptr<CodeToolsVsix::ProjectExplorer> explorer_;
         std::string folder_;
+        // A file in the folder named `stem`.ctdiagram, or "stem 2.ctdiagram" and on when that's taken.
+        std::string freeDiagramPath(const std::string& stem) const;
+        std::string writeDiagram(const std::string& stem, const std::string& text);
     };
 }

@@ -23,6 +23,19 @@ struct TreeRowInfo {
     double x = 0, y = 0, w = 0, h = 0;   // screen pixels
 };
 
+// One thing a custom-painted view draws (View::automationItems): a diagram box, band, row or edge.
+struct DrawnItem {
+    std::string kind;
+    std::string text;
+    std::string detail;
+    std::string parent;
+    bool selected = false;
+    bool folded = false;
+    bool muted = false;
+    double x = 0, y = 0, w = 0, h = 0;   // screen pixels
+    POINT center() const { return POINT{ static_cast<LONG>(x + w / 2), static_cast<LONG>(y + h / 2) }; }
+};
+
 class Reply {
 public:
     explicit Reply(std::string line) : line_(std::move(line)) {}
@@ -153,6 +166,9 @@ public:
 
     // A TreeView's visible rows: count, and rows (see Reply::rowTexts) - the first `limit`.
     Reply tree(const std::string& name, int limit = 50);
+
+    // What a custom-painted view draws (the "items" request), in drawing order.
+    std::vector<DrawnItem> items(const std::string& name);
 
     // The first visible tree row whose text contains `text` (throws if none); clicking it clicks
     // its middle, double-clicking opens/toggles it like a user would.

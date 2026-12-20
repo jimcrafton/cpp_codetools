@@ -47,6 +47,7 @@ namespace codetools
 
         // Menu item -> command id.
         const std::vector<std::pair<std::string, std::string>> kMenuBindings = {
+            {"File/New/Class Diagram", "file.newClassDiagram"},
             {"File/Open Folder...", "file.openFolder"},
             {"File/Open File...", "file.openFile"},
             {"File/Save", "file.save"},

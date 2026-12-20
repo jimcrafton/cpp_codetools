@@ -26,6 +26,8 @@ namespace CodeToolsVsix
         const classmodel::Type* find(const std::string& id) const;
         // Classes that name `id` as a direct base, by qualified name.
         std::vector<const classmodel::Type*> derivedFrom(const std::string& id) const;
+        // The class with this qualified name (the first, by id, if several); null for none.
+        const classmodel::Type* findByName(const std::string& qualifiedName) const;
     };
 
     // The Symbols view's chips.
@@ -43,6 +45,10 @@ namespace CodeToolsVsix
     void fillClassRows(ExplorerNode& classNode, const classmodel::Type& type, std::vector<ExplorerNode> nested,
                        const std::shared_ptr<const ClassSnapshot>& snapshot, const SymbolsOptions& options);
 
+    // A member's row as the Symbols view shows it (icon kind, name, shortened type, badges); diagrams draw the same.
+    ExplorerNode memberRow(const classmodel::Type& owner, const classmodel::Field& field);
+    ExplorerNode memberRow(const classmodel::Type& owner, const classmodel::Method& method);
+
     // A field's relationship badge ("owns *", "refers 0..1", "owns (raw)?") and how sure it is, or "" for none.
     std::string relationBadge(const classmodel::Classification& c);
 
@@ -56,7 +62,20 @@ namespace CodeToolsVsix
 
         newui::Delegate<ClassViewModel, const std::vector<std::string>&> onTypesChanged;
 
+        // Class diagrams reading the snapshot. While there is one, the explorer keeps it current outside the Symbols
+        // view too; onWanted fires for the first, so the explorer can bring it up to date.
+        void addUser();
+        void removeUser();
+        std::size_t users() const { return users_; }
+        newui::Delegate<ClassViewModel> onWanted;
+
+        // The Symbols view's Follow caret chip; diagrams follow it too.
+        bool followsCaret() const { return followsCaret_; }
+        void setFollowsCaret(bool follow);
+
     private:
         std::shared_ptr<const ClassSnapshot> snapshot_ = std::make_shared<ClassSnapshot>();
+        std::size_t users_ = 0;
+        bool followsCaret_ = true;
     };
 }

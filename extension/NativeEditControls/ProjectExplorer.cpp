@@ -497,6 +497,24 @@ namespace CodeToolsVsix
 
         // The class view: the published model, and the Symbols chips (explorer.newui).
         classView_ = sub->createOwned<ClassViewModel>();
+        classView_->setFollowsCaret(followCaret_);
+        wantedConnection_ = classView_->onWanted.add([this](ClassViewModel&) {
+            refreshClassesIfWanted();
+            return newui::SyncReturn::Handled;
+        });
+        // A class row dragged out (onto a diagram) carries its qualified name.
+        auto dragSource = std::make_unique<newui::DropSource>();
+        dragSource->onProvideText.add([this](newui::DropSource&, std::wstring& text) {
+            const std::optional<std::vector<std::size_t>> selected = tree_->selectedPath();
+            const ExplorerNode* node = selected.has_value() && mode_ == ExplorerMode::Symbols ? model_->nodeAt(*selected) : nullptr;
+            const bool classRow = node != nullptr && !node->symbolId.empty() &&
+                                  (node->kind == ExplorerNode::Kind::Class || node->kind == ExplorerNode::Kind::Struct);
+            const classmodel::Type* type = classRow ? classView_->snapshot()->find(node->symbolId) : nullptr;
+            if (type == nullptr) return newui::SyncReturn::Ignored;
+            text = utf8ToWide(type->qualifiedName);
+            return newui::SyncReturn::Handled;
+        });
+        tree_->setDragSource(std::move(dragSource));
         symbolsChips_ = sub->findView("symbolsChips");
         chipClassesOnly_ = dynamic_cast<newui::Button*>(sub->findView("chipClassesOnly"));
         chipNonPublic_ = dynamic_cast<newui::Button*>(sub->findView("chipNonPublic"));
@@ -538,6 +556,8 @@ namespace CodeToolsVsix
         }
         if (loop_ != nullptr && caretTimer_ != newui::RunLoop::kInvalidTimerHandle) loop_->cancelDelayed(caretTimer_);
         if (loop_ != nullptr && bufferTimer_ != newui::RunLoop::kInvalidTimerHandle) loop_->cancelDelayed(bufferTimer_);
+        if (tree_ != nullptr) tree_->setDragSource(nullptr);   // its handler reads this explorer
+        wantedConnection_ = newui::ScopedConnection();
         if (modeControl_ != nullptr) {
             modeControl_->onSelectionChanged.remove(modeConnection_);
         }
@@ -568,12 +588,14 @@ namespace CodeToolsVsix
             classesChanged = true;
         }
         lastBufferPath_ = bufferPath;
-        if (classesChanged && mode_ == ExplorerMode::Symbols && loop_ != nullptr) {
+        const bool classesWanted = mode_ == ExplorerMode::Symbols || (classView_ != nullptr && classView_->users() > 0);
+        if (classesChanged && classesWanted && loop_ != nullptr) {
             if (bufferTimer_ != newui::RunLoop::kInvalidTimerHandle) loop_->cancelDelayed(bufferTimer_);
             bufferTimer_ = loop_->postDelayed(std::chrono::milliseconds(kBufferPauseMs), [this, alive = alive_]() {
                 if (alive->alive.load()) {
                     bufferTimer_ = newui::RunLoop::kInvalidTimerHandle;
                     rebuild();   // the pending buffer makes the Symbols tree be built again
+                    refreshClassesIfWanted();
                 }
                 return true;
             });
@@ -1044,6 +1066,7 @@ namespace CodeToolsVsix
                     treeCache_[key] = tree;
                 }
                 if (mode_ == ExplorerMode::Symbols) rebuild();   // the index changed meanwhile: this asks for a fresh one
+                else refreshClassesIfWanted();   // input that came in meanwhile
             });
         });
         return nullptr;
@@ -1128,9 +1151,34 @@ namespace CodeToolsVsix
         if (mode_ == ExplorerMode::Symbols) rebuild();
     }
 
+    void ProjectExplorer::refreshClassesIfWanted()
+    {
+        if (mode_ == ExplorerMode::Symbols || classView_ == nullptr || classView_->users() == 0 || root_.empty()) return;
+        symbolsTree(wideToUtf8(filter()));   // a job only when something is pending; the tree it builds is kept
+    }
+
+    std::vector<std::string> ProjectExplorer::diagramFiles() const
+    {
+        std::vector<std::string> found;
+        if (root_.empty()) return found;
+        std::error_code ec;
+        fs::recursive_directory_iterator it(fs::u8path(root_), fs::directory_options::skip_permission_denied, ec);
+        for (; !ec && it != fs::recursive_directory_iterator() && found.size() < kMaxDiagramFiles; it.increment(ec)) {
+            const std::string name = it->path().filename().u8string();
+            if (it->is_directory(ec)) {
+                if (name.empty() || name.front() == '.' || isSkippedExplorerFolder(name)) it.disable_recursion_pending();
+                continue;
+            }
+            if (lowered(it->path().extension().u8string()) == ".ctdiagram") found.push_back(it->path().u8string());
+        }
+        std::sort(found.begin(), found.end());
+        return found;
+    }
+
     void ProjectExplorer::setFollowsCaret(bool follow)
     {
         followCaret_ = follow;
+        if (classView_ != nullptr) classView_->setFollowsCaret(follow);
         if (chipFollowCaret_ != nullptr) chipFollowCaret_->setChecked(follow);
         if (follow && mode_ == ExplorerMode::Symbols) selectAtCaret();
     }
@@ -1283,6 +1331,22 @@ namespace CodeToolsVsix
         bool hasDerived = false;
         for (const ExplorerNode& child : node->children) hasDerived = hasDerived || child.isDerivedList;
         if (hasDerived) add("Find Derived &Classes", [this, path]() { findDerivedClasses(path); });
+        if (classRow) {
+            const std::string id = node->symbolId;
+            add("Show in New Dia&gram", [this, id]() { onShowInNewDiagram(*this, id); });
+            const std::vector<std::string> diagrams = diagramFiles();
+            if (!diagrams.empty()) {
+                newui::MenuItem* into = menu->addChild(new newui::MenuItem("&Add to Diagram"));
+                for (const std::string& diagram : diagrams) {
+                    const std::string shown = fs::u8path(diagram).lexically_relative(fs::u8path(root_)).generic_u8string();
+                    newui::MenuItem* entry = into->addChild(new newui::MenuItem(shown.empty() ? diagram : shown));
+                    entry->onClick.add([this, id, diagram](newui::MenuItem&) {
+                        loop_->post(this, [this, id, diagram]() { onAddToDiagram(*this, id, diagram); });
+                        return newui::SyncReturn::Handled;
+                    });
+                }
+            }
+        }
         if (!menu->children().empty()) {
             POINT at{};
             ::GetCursorPos(&at);
@@ -1867,6 +1931,7 @@ namespace CodeToolsVsix
             includeGraph_.reset();   // the index is complete: the next Analysis view reads it afresh
             collectProblems();
             rebuild();
+            refreshClassesIfWanted();
             if (refreshFull_ || !refreshModified_.empty()) {   // changes that came in during the load
                 const bool full = refreshFull_;
                 std::set<std::string> modified = std::move(refreshModified_);
