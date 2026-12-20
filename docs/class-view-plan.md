@@ -379,13 +379,26 @@ edit tools standard). The panel's tool rows: "Added field shapes_ (has many Shap
 
 | Phase | Deliverable | Exit test |
 |---|---|---|
-| CL-0 Model | `classmodel` library; projectindex extended with members, their types, initializers and origins (cache version bump); parsing from unsaved buffers; the C++ provider; the rule table with defaults, certainty and the project rules; relations computed. | Unit tests on fixture headers: each row of §4's table, a raw pointer the class deletes, templates, nested classes, forward-declared targets, a macro-generated member, a newui component owned via `createOwned`; incremental update after one buffer changes. |
+| CL-0 Model (**built 2026-12-19**, see below the table) | `classmodel` library; projectindex extended with members, their types, initializers and origins (cache version bump); parsing from unsaved buffers; the C++ provider; the rule table with defaults, certainty and the project rules; relations computed. | Unit tests on fixture headers: each row of §4's table, a raw pointer the class deletes, templates, nested classes, forward-declared targets, a macro-generated member, a newui component owned via `createOwned`; incremental update after one buffer changes. |
 | CL-1 Symbols view | The Symbols view extended (§3.1): access sections, Bases/Derived nodes, member icons and badges, "no definition" marks, the filter chips, follow caret, the context menu's go-to and diagram items. | GUI test on this repo: with Classes only, find `DesignerView`, see its bases, jump to a method's definition; a field shows its relationship badge. |
 | CL-2 Diagrams | `.ctdiagram` documents: boxes with folding access bands, edges (colour, style, badge), focused "Show in New Diagram", layout by meaning, semantic zoom, add from the Symbols view, add related, drag, save/restore, live update both ways, missing classes greyed. | GUI test: a diagram of three fixture classes shows the right edge kinds; typing a field in the header adds a row and an edge without moving boxes; reopen restores positions and folded bands. |
 | CL-3 Editing | §5.1's table except ownership and cross-class moves: inline rename and type, access (§5.2), order, signature, toggles, initializers, doc comments, add/delete; diagnostics on rows; whole-edit undo; find-references (dependency). | Golden tests for every operation; apply + undo gives identical bytes; GUI test: drag `shapeAt` to private, see the errors on its row and at its uses, Ctrl+Z, errors gone. |
 | CL-4 Relationships | Draw a relationship (§4); the ownership and multiplicity menu (§5.3); cross-class drag (§5.4); project rule table in `.codetools/classview.json5`. | GUI tests: "Has many (owned)" from Canvas to Shape writes `std::vector<std::unique_ptr<Shape>> shapes_;` and the include; owns → shares rewrites `make_unique`; moving `path_` from Canvas to Document adds the relationship and rewrites its uses. |
 | CL-5 Claude tools | §6 tools, policy, path table, edit observer, panel rows. | Fake sidecar: `class_edit` add_relation is one undo group, returns its diagnostics and appears in the turn summary; live: "Give Canvas a list of shapes it owns". |
 | CL-6 bob | bob provider, access levels, rule table and codegen (after B-3). | A bob fixture's classes in the Symbols view and a diagram, with `array of:` shown as Many; an access drag on a bob class writes bob code. |
+
+CL-0 as built: `classmodel` (std + lex: `include/classmodel/classmodel.h`, `rules.h`), `onChanged` a std-only
+`classmodel::Signal` (the library doesn't link newui; CL-1's view-side model re-fires it as a Delegate).
+`TypeRef` is a tree (Named / pointer / reference / array / template parameter, with arguments) rather than a flat
+wrapper list, since the rules need to know which argument is the element (`std::map<K, X>`); `wrappers` and `targetId`
+are what the rules followed. `projectindex` format 10 adds, per member, the type tree (with, for our classes, every base
+transitively), spelling and canonical type, initializer as written, method flags, origin (Macro: the declaration is
+spelled in a macro expansion; Conditional: inside an `#if` span, found by lexing the file's directives, include guards
+left out), base USRs, template parameters, and per file the member facts (`delete field_`, `field_ = createOwned<T>()`,
+`addComponent`/`addChild(field_)` in the class's own methods; function bodies are already parsed, nothing skips them).
+A macro-made member is now indexed (it used to be dropped: its name is spelled in clang's scratch buffer). The C++
+provider is `cpptools::CppClassProvider`. The rule table: `RuleTable::cppDefaults()` (newui rules included) or
+`.codetools/classview.json5`, whose `cpp` keys replace the defaults' one by one.
 
 ## 9. Open questions
 

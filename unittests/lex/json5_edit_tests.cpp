@@ -150,3 +150,16 @@ TEST(Json5RewriteAs, ADocumentWithErrorsIsNotRewritten) {
     EXPECT_EQ(rewritten(L"{}", L"{ a: }"), L"<nullopt>");
     EXPECT_EQ(rewritten(L"{ a: 1 }", L"{}"), L"{}");
 }
+
+// lex::utf8ToWide / wideToUtf8: the std-only conversion the libraries without newui share.
+#include <lex/utf8.h>
+
+TEST(Utf8, RoundTripsAndReplacesWhatIsNotUtf8) {
+    const std::string text = "a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80";   // a, e-acute, euro, an emoji (a surrogate pair)
+    const std::wstring wide = lex::utf8ToWide(text);
+    EXPECT_EQ(wide, (std::wstring{ L'a', wchar_t(0xE9), wchar_t(0x20AC), wchar_t(0xD83D), wchar_t(0xDE00) }));
+    EXPECT_EQ(lex::wideToUtf8(wide), text);
+    EXPECT_EQ(lex::utf8ToWide("x\xFFy\xC0\xAFz"), (std::wstring{ L'x', wchar_t(0xFFFD), L'y', wchar_t(0xFFFD),
+                                                                 wchar_t(0xFFFD), L'z' })) << "a bad byte, an overlong form";
+    EXPECT_EQ(lex::wideToUtf8(std::wstring(1, wchar_t(0xD800))), "\xEF\xBF\xBD") << "an unpaired surrogate";
+}

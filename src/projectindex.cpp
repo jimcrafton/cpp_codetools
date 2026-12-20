@@ -143,6 +143,12 @@ struct ExtractContext {
     IndexedFile* file;
     const Roots* roots;
     std::string mainPath;
+    CXTranslationUnit unit = nullptr;
+    CXFile mainFile = nullptr;
+    const char* contents = nullptr;      // the main file's text as parsed
+    std::size_t contentsSize = 0;
+    // #if ... #endif spans in the main file (byte offsets), the include guard left out.
+    std::vector<std::pair<std::size_t, std::size_t>> conditionals;
 };
 
 bool referenceIsProject(const ExtractContext& context, CXCursor referenced) {
@@ -153,6 +159,533 @@ bool referenceIsProject(const ExtractContext& context, CXCursor referenced) {
     CXFile file = nullptr;
     clang_getSpellingLocation(location, &file, nullptr, nullptr, nullptr);
     return file != nullptr && context.roots->contains(toStdString(clang_getFileName(file)));
+}
+
+// --- members: types, origins, initializers (the class model, docs/class-view-plan.md §2) ---------------------
+
+bool isClassLike(CXCursorKind kind) {
+    return kind == CXCursor_ClassDecl || kind == CXCursor_StructDecl || kind == CXCursor_UnionDecl ||
+           kind == CXCursor_ClassTemplate || kind == CXCursor_ClassTemplatePartialSpecialization;
+}
+
+// A type's qualified name for the rules: like qualifiedNameOf, without inline namespaces (libc++'s std::__1).
+std::string typeNameOf(CXCursor cursor) {
+    std::vector<std::string> parts;
+    parts.push_back(toStdString(clang_getCursorSpelling(cursor)));
+    for (CXCursor parent = clang_getCursorSemanticParent(cursor);
+         !clang_Cursor_isNull(parent) && (isScope(clang_getCursorKind(parent)) || isClassLike(clang_getCursorKind(parent)));
+         parent = clang_getCursorSemanticParent(parent)) {
+        if (clang_getCursorKind(parent) == CXCursor_Namespace && clang_Cursor_isInlineNamespace(parent) != 0) {
+            continue;
+        }
+        const std::string name = toStdString(clang_getCursorSpelling(parent));
+        if (!name.empty()) {
+            parts.push_back(name);
+        }
+    }
+    std::string qualified;
+    for (auto it = parts.rbegin(); it != parts.rend(); ++it) {
+        if (!qualified.empty()) {
+            qualified += "::";
+        }
+        qualified += *it;
+    }
+    return qualified;
+}
+
+// Every base of `cls`, transitively, by qualified name (a template's name for a specialization).
+void collectBaseNames(CXCursor cls, std::vector<std::string>& out, int depth) {
+    CXCursor definition = clang_getCursorDefinition(cls);
+    if (clang_Cursor_isNull(definition) || depth > 16 || out.size() > 64) {
+        return;
+    }
+    struct Visit {
+        std::vector<std::string>* out;
+        int depth;
+    } visit{ &out, depth };
+    clang_visitChildren(definition, [](CXCursor child, CXCursor, CXClientData data) {
+        auto* v = static_cast<Visit*>(data);
+        if (clang_getCursorKind(child) != CXCursor_CXXBaseSpecifier) {
+            return CXChildVisit_Continue;
+        }
+        CXCursor base = clang_getCursorReferenced(child);
+        if (clang_Cursor_isNull(base)) {
+            return CXChildVisit_Continue;
+        }
+        CXCursor named = clang_getSpecializedCursorTemplate(base);
+        const std::string name = typeNameOf(clang_Cursor_isNull(named) ? base : named);
+        if (std::find(v->out->begin(), v->out->end(), name) == v->out->end()) {
+            v->out->push_back(name);
+            collectBaseNames(base, *v->out, v->depth + 1);
+        }
+        return CXChildVisit_Continue;
+    }, &visit);
+}
+
+bool isBuiltin(CXTypeKind kind) {
+    return kind >= CXType_FirstBuiltin && kind <= CXType_LastBuiltin;
+}
+
+IndexedType typeOf(const ExtractContext& context, CXType type, int depth) {
+    IndexedType node;
+    node.spelling = toStdString(clang_getTypeSpelling(type));
+    node.isConst = clang_isConstQualifiedType(type) != 0;
+    if (depth > 12 || type.kind == CXType_Invalid) {
+        return node;
+    }
+    if (type.kind == CXType_Elaborated) {
+        IndexedType named = typeOf(context, clang_Type_getNamedType(type), depth + 1);
+        named.spelling = node.spelling;
+        named.isConst = named.isConst || node.isConst;
+        return named;
+    }
+    switch (type.kind) {
+    case CXType_Pointer:
+    case CXType_BlockPointer:
+        node.kind = IndexedType::Kind::Pointer;
+        node.arguments.push_back(typeOf(context, clang_getPointeeType(type), depth + 1));
+        return node;
+    case CXType_LValueReference:
+        node.kind = IndexedType::Kind::LReference;
+        node.arguments.push_back(typeOf(context, clang_getPointeeType(type), depth + 1));
+        return node;
+    case CXType_RValueReference:
+        node.kind = IndexedType::Kind::RReference;
+        node.arguments.push_back(typeOf(context, clang_getPointeeType(type), depth + 1));
+        return node;
+    case CXType_ConstantArray:
+    case CXType_IncompleteArray:
+    case CXType_VariableArray:
+    case CXType_DependentSizedArray:
+        node.kind = IndexedType::Kind::Array;
+        node.arguments.push_back(typeOf(context, clang_getArrayElementType(type), depth + 1));
+        return node;
+    default:
+        break;
+    }
+    if (isBuiltin(type.kind)) {
+        node.kind = IndexedType::Kind::Builtin;
+        return node;
+    }
+
+    CXCursor declaration = clang_getTypeDeclaration(type);
+    const CXCursorKind declarationKind = clang_getCursorKind(declaration);
+    if (declarationKind == CXCursor_TemplateTypeParameter) {
+        node.kind = IndexedType::Kind::TemplateParameter;
+        node.name = toStdString(clang_getCursorSpelling(declaration));
+        return node;
+    }
+    if (declarationKind == CXCursor_TypedefDecl || declarationKind == CXCursor_TypeAliasDecl) {
+        // A typedef says nothing the rules read: what it stands for does.
+        CXType canonical = clang_getCanonicalType(type);
+        if (!clang_equalTypes(canonical, type)) {
+            IndexedType underlying = typeOf(context, canonical, depth + 1);
+            underlying.spelling = node.spelling;
+            return underlying;
+        }
+        return node;
+    }
+    const bool named = isClassLike(declarationKind) || declarationKind == CXCursor_EnumDecl ||
+                       declarationKind == CXCursor_TypeAliasTemplateDecl;
+    if (!named) {
+        // Something dependent or unusual: the canonical type may still say what it is.
+        CXType canonical = clang_getCanonicalType(type);
+        if (toStdString(clang_getTypeSpelling(canonical)).compare(0, 15, "type-parameter-") == 0) {
+            node.kind = IndexedType::Kind::TemplateParameter;   // clang's canonical name for a template's T
+            node.name = node.spelling;
+            return node;
+        }
+        if (!clang_equalTypes(canonical, type) && canonical.kind != CXType_Invalid) {
+            IndexedType underlying = typeOf(context, canonical, depth + 1);
+            underlying.spelling = node.spelling;
+            return underlying;
+        }
+        return node;
+    }
+
+    // A class, an enum, a specialization of a class template, or an alias template (named for its template).
+    CXCursor templ = clang_getSpecializedCursorTemplate(declaration);
+    CXCursor nameCursor = clang_Cursor_isNull(templ) ? declaration : templ;
+    node.kind = IndexedType::Kind::Named;
+    node.name = typeNameOf(nameCursor);
+    node.usr = toStdString(clang_getCursorUSR(nameCursor));
+    node.project = referenceIsProject(context, nameCursor);
+    if (node.project && declarationKind != CXCursor_EnumDecl && declarationKind != CXCursor_TypeAliasTemplateDecl) {
+        collectBaseNames(declaration, node.bases, 0);
+    }
+    const int count = clang_Type_getNumTemplateArguments(type);
+    for (int i = 0; i < count; ++i) {
+        CXType argument = clang_Type_getTemplateArgumentAsType(type, static_cast<unsigned>(i));
+        if (argument.kind == CXType_Invalid) {
+            node.arguments.push_back(IndexedType());   // a value, not a type (std::array's N)
+        } else {
+            node.arguments.push_back(typeOf(context, argument, depth + 1));
+        }
+    }
+    return node;
+}
+
+// #if/#ifdef/#ifndef ... #endif spans in the main file, by its tokens (directives and skipped code included). The
+// include guard - the file's first directive an #ifndef X, the next #define X, closed by its last directive - is none.
+void findConditionals(ExtractContext& context) {
+    if (context.mainFile == nullptr || context.contentsSize == 0) {
+        return;
+    }
+    CXSourceLocation begin = clang_getLocationForOffset(context.unit, context.mainFile, 0);
+    CXSourceLocation end = clang_getLocationForOffset(context.unit, context.mainFile, static_cast<unsigned>(context.contentsSize));
+    CXToken* tokens = nullptr;
+    unsigned count = 0;
+    clang_tokenize(context.unit, clang_getRange(begin, end), &tokens, &count);
+
+    struct Directive {
+        std::string word;
+        std::string argument;
+        std::size_t start = 0;
+        std::size_t finish = 0;   // the end of its line's last token
+    };
+    std::vector<Directive> directives;
+    unsigned previousLine = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        unsigned line = 0;
+        unsigned offset = 0;
+        clang_getSpellingLocation(clang_getTokenLocation(context.unit, tokens[i]), nullptr, &line, nullptr, &offset);
+        const bool firstOnLine = i == 0 || line != previousLine;
+        previousLine = line;
+        if (!firstOnLine || toStdString(clang_getTokenSpelling(context.unit, tokens[i])) != "#" || i + 1 >= count) {
+            continue;
+        }
+        Directive d;
+        d.word = toStdString(clang_getTokenSpelling(context.unit, tokens[i + 1]));
+        d.start = offset;
+        unsigned j = i + 2;
+        unsigned lastEnd = 0;
+        unsigned lastLine = line;
+        while (j < count) {
+            CXSourceRange extent = clang_getTokenExtent(context.unit, tokens[j]);
+            unsigned tokenLine = 0;
+            clang_getSpellingLocation(clang_getRangeStart(extent), nullptr, &tokenLine, nullptr, nullptr);
+            if (tokenLine != lastLine) {
+                break;   // (a continued directive line is rare here; it only shortens the span)
+            }
+            if (d.argument.empty()) {
+                d.argument = toStdString(clang_getTokenSpelling(context.unit, tokens[j]));
+            }
+            clang_getSpellingLocation(clang_getRangeEnd(extent), nullptr, nullptr, nullptr, &lastEnd);
+            ++j;
+        }
+        d.finish = lastEnd != 0 ? lastEnd : offset + 1;
+        directives.push_back(std::move(d));
+    }
+    clang_disposeTokens(context.unit, tokens, count);
+
+    std::vector<std::size_t> open;   // indexes of the #if directives not closed yet
+    std::vector<std::pair<std::size_t, std::size_t>> spans;
+    std::vector<std::size_t> spanOpeners;
+    for (std::size_t i = 0; i < directives.size(); ++i) {
+        const std::string& word = directives[i].word;
+        if (word == "if" || word == "ifdef" || word == "ifndef") {
+            open.push_back(i);
+        } else if (word == "endif" && !open.empty()) {
+            spans.emplace_back(directives[open.back()].start, directives[i].finish);
+            spanOpeners.push_back(open.back());
+            open.pop_back();
+        }
+    }
+    for (std::size_t s = 0; s < spans.size(); ++s) {
+        const std::size_t opener = spanOpeners[s];
+        const bool guard = opener == 0 && directives[0].word == "ifndef" && directives.size() > 1 &&
+                           directives[1].word == "define" && directives[1].argument == directives[0].argument &&
+                           spans[s].second == directives.back().finish;
+        if (!guard) {
+            context.conditionals.push_back(spans[s]);
+        }
+    }
+}
+
+// Where a member's declaration came from: written in a macro's expansion, inside an #if branch, or plainly.
+MemberOrigin originOf(const ExtractContext& context, CXCursor cursor) {
+    CXSourceLocation location = clang_getCursorLocation(cursor);
+    CXFile expansionFile = nullptr;
+    unsigned expansionOffset = 0;
+    clang_getExpansionLocation(location, &expansionFile, nullptr, nullptr, &expansionOffset);
+    CXFile spellingFile = nullptr;
+    unsigned spellingOffset = 0;
+    clang_getSpellingLocation(location, &spellingFile, nullptr, nullptr, &spellingOffset);
+    bool macro = spellingFile != expansionFile || spellingOffset != expansionOffset;
+    if (!macro && expansionFile != nullptr) {
+        // The token the declaration starts its name at must be its name (or the start of it: "operator", "~").
+        CXToken* token = clang_getToken(context.unit, clang_getLocationForOffset(context.unit, expansionFile, expansionOffset));
+        if (token != nullptr) {
+            const std::string spelled = toStdString(clang_getTokenSpelling(context.unit, *token));
+            const std::string name = toStdString(clang_getCursorSpelling(cursor));
+            macro = !spelled.empty() && name.compare(0, spelled.size(), spelled) != 0;
+            clang_disposeTokens(context.unit, token, 1);
+        }
+    }
+    if (macro) {
+        return MemberOrigin::Macro;
+    }
+    for (const auto& span : context.conditionals) {
+        if (expansionOffset >= span.first && expansionOffset < span.second) {
+            return MemberOrigin::Conditional;
+        }
+    }
+    return MemberOrigin::Source;
+}
+
+// A field's default member initializer as written ("= 0", "{1, 2}"): the text after its name to the declaration's end.
+bool initializerOf(const ExtractContext& context, CXCursor cursor, std::string& out) {
+    if (context.contents == nullptr) {
+        return false;
+    }
+    CXSourceRange extent = clang_getCursorExtent(cursor);
+    CXFile file = nullptr;
+    unsigned nameOffset = 0;
+    unsigned endOffset = 0;
+    clang_getSpellingLocation(clang_getCursorLocation(cursor), &file, nullptr, nullptr, &nameOffset);
+    if (file != context.mainFile) {
+        return false;
+    }
+    clang_getSpellingLocation(clang_getRangeEnd(extent), nullptr, nullptr, nullptr, &endOffset);
+    if (endOffset > context.contentsSize || endOffset <= nameOffset) {
+        return false;
+    }
+    std::size_t at = nameOffset + toStdString(clang_getCursorSpelling(cursor)).size();
+    while (at < endOffset && (context.contents[at] == ' ' || context.contents[at] == '\t')) {
+        ++at;
+    }
+    if (at >= endOffset || (context.contents[at] != '=' && context.contents[at] != '{')) {
+        return false;
+    }
+    out.assign(context.contents + at, endOffset - at);
+    return true;
+}
+
+void describeMember(const ExtractContext& context, CXCursor cursor, SymbolKind kind, IndexedSymbol& symbol) {
+    if (kind == SymbolKind::Field || kind == SymbolKind::Variable) {
+        CXType type = clang_getCursorType(cursor);
+        symbol.type = typeOf(context, type, 0);
+        symbol.typeSpelling = toStdString(clang_getTypeSpelling(type));
+        symbol.canonicalType = toStdString(clang_getTypeSpelling(clang_getCanonicalType(type)));
+        if (kind == SymbolKind::Variable && symbol.access != Access::None) {
+            symbol.flags |= MemberStatic;   // a variable in a class is a static data member
+        }
+    } else {
+        CXType result = clang_getCursorResultType(cursor);
+        symbol.type = typeOf(context, result, 0);
+        symbol.typeSpelling = toStdString(clang_getTypeSpelling(result));
+        symbol.canonicalType = toStdString(clang_getTypeSpelling(clang_getCanonicalType(result)));
+        if (clang_CXXMethod_isStatic(cursor) != 0) symbol.flags |= MemberStatic;
+        if (clang_CXXMethod_isVirtual(cursor) != 0) symbol.flags |= MemberVirtual;
+        if (clang_CXXMethod_isPureVirtual(cursor) != 0) symbol.flags |= MemberPure;
+        if (clang_CXXMethod_isConst(cursor) != 0) symbol.flags |= MemberConst;
+        CXCursor* overridden = nullptr;
+        unsigned overriddenCount = 0;
+        clang_getOverriddenCursors(cursor, &overridden, &overriddenCount);
+        if (overriddenCount > 0) symbol.flags |= MemberOverride;
+        clang_disposeOverriddenCursors(overridden);
+    }
+    if (symbol.access != Access::None) {
+        symbol.origin = originOf(context, cursor);
+        if ((kind == SymbolKind::Field || kind == SymbolKind::Variable) && symbol.origin != MemberOrigin::Macro) {
+            symbol.hasInitializer = initializerOf(context, cursor, symbol.initializer);
+        }
+    }
+}
+
+// --- what a class's own methods do with its fields ------------------------------------------------------------
+
+struct FactContext {
+    std::string classUsr;
+    std::vector<MemberFact>* out;
+};
+
+std::vector<CXCursor> childrenOf(CXCursor cursor) {
+    std::vector<CXCursor> children;
+    clang_visitChildren(cursor, [](CXCursor child, CXCursor, CXClientData data) {
+        static_cast<std::vector<CXCursor>*>(data)->push_back(child);
+        return CXChildVisit_Continue;
+    }, &children);
+    return children;
+}
+
+// `field_` or `this->field_`, not `other->field_`.
+bool isOnThis(CXCursor memberRef) {
+    for (CXCursor child : childrenOf(memberRef)) {
+        const CXCursorKind kind = clang_getCursorKind(child);
+        if (clang_isExpression(kind) == 0) {
+            continue;   // template arguments and the like
+        }
+        if (kind == CXCursor_CXXThisExpr) {
+            return true;
+        }
+        if (kind == CXCursor_UnexposedExpr) {
+            const std::vector<CXCursor> inner = childrenOf(child);
+            return !inner.empty() && clang_getCursorKind(inner.front()) == CXCursor_CXXThisExpr;
+        }
+        return false;
+    }
+    return true;   // no object written: the implicit this
+}
+
+// The first member expression in `cursor` (depth first), when it names one of the class's own fields on this.
+std::string thisFieldIn(const FactContext& facts, CXCursor cursor) {
+    struct Search {
+        const FactContext* facts;
+        std::string found;
+        bool stopped = false;
+    } search{ &facts };
+    auto check = [](CXCursor at, Search& s) {
+        if (clang_getCursorKind(at) != CXCursor_MemberRefExpr) {
+            return false;
+        }
+        s.stopped = true;
+        CXCursor field = clang_getCursorReferenced(at);
+        if (clang_getCursorKind(field) == CXCursor_FieldDecl && isOnThis(at) &&
+            toStdString(clang_getCursorUSR(clang_getCursorSemanticParent(field))) == s.facts->classUsr) {
+            s.found = toStdString(clang_getCursorUSR(field));
+        }
+        return true;
+    };
+    if (check(cursor, search)) {
+        return search.found;
+    }
+    clang_visitChildren(cursor, [](CXCursor child, CXCursor, CXClientData data) {
+        auto* s = static_cast<Search*>(data);
+        if (s->stopped) {
+            return CXChildVisit_Break;
+        }
+        if (clang_getCursorKind(child) == CXCursor_MemberRefExpr) {
+            s->stopped = true;
+            CXCursor field = clang_getCursorReferenced(child);
+            if (clang_getCursorKind(field) == CXCursor_FieldDecl && isOnThis(child) &&
+                toStdString(clang_getCursorUSR(clang_getCursorSemanticParent(field))) == s->facts->classUsr) {
+                s->found = toStdString(clang_getCursorUSR(field));
+            }
+            return CXChildVisit_Break;
+        }
+        return CXChildVisit_Recurse;
+    }, &search);
+    return search.found;
+}
+
+// A call to the class's own `name(...)` (on this) somewhere in `cursor`; the call itself, or a null cursor.
+CXCursor callOnThis(CXCursor cursor, const char* name) {
+    struct Search {
+        const char* name;
+        CXCursor found;
+    } search{ name, clang_getNullCursor() };
+    auto matches = [](CXCursor at, const char* wanted) {
+        if (clang_getCursorKind(at) != CXCursor_CallExpr || toStdString(clang_getCursorSpelling(at)) != wanted) {
+            return false;
+        }
+        for (CXCursor child : childrenOf(at)) {
+            CXCursor callee = child;
+            while (clang_getCursorKind(callee) == CXCursor_UnexposedExpr) {
+                const std::vector<CXCursor> inner = childrenOf(callee);
+                if (inner.empty()) {
+                    break;
+                }
+                callee = inner.front();
+            }
+            if (clang_getCursorKind(callee) == CXCursor_MemberRefExpr) {
+                return isOnThis(callee);
+            }
+            return false;   // a free function, or a call on something else
+        }
+        return false;
+    };
+    if (matches(cursor, name)) {
+        return cursor;
+    }
+    clang_visitChildren(cursor, [](CXCursor child, CXCursor, CXClientData data) {
+        auto* s = static_cast<Search*>(data);
+        if (clang_getCursorKind(child) == CXCursor_CallExpr && toStdString(clang_getCursorSpelling(child)) == s->name) {
+            s->found = child;
+            return CXChildVisit_Break;
+        }
+        return CXChildVisit_Recurse;
+    }, &search);
+    if (!clang_Cursor_isNull(search.found) && matches(search.found, name)) {
+        return search.found;
+    }
+    return clang_getNullCursor();
+}
+
+void addFact(FactContext& facts, const std::string& fieldUsr, MemberFactKind kind) {
+    if (fieldUsr.empty()) {
+        return;
+    }
+    for (const MemberFact& fact : *facts.out) {
+        if (fact.fieldUsr == fieldUsr && fact.kind == kind) {
+            return;
+        }
+    }
+    facts.out->push_back({ fieldUsr, kind });
+}
+
+CXChildVisitResult collectBodyFacts(CXCursor cursor, CXCursor /*parent*/, CXClientData data) {
+    auto* facts = static_cast<FactContext*>(data);
+    const CXCursorKind kind = clang_getCursorKind(cursor);
+    if (kind == CXCursor_CXXDeleteExpr) {
+        const std::vector<CXCursor> operand = childrenOf(cursor);
+        if (!operand.empty()) {
+            addFact(*facts, thisFieldIn(*facts, operand.front()), FieldDeleted);
+        }
+    } else if (kind == CXCursor_BinaryOperator && clang_getCursorBinaryOperatorKind(cursor) == CXBinaryOperator_Assign) {
+        const std::vector<CXCursor> sides = childrenOf(cursor);
+        if (sides.size() == 2 && !clang_Cursor_isNull(callOnThis(sides[1], "createOwned"))) {
+            addFact(*facts, thisFieldIn(*facts, sides[0]), FieldCreatedOwned);
+        }
+    } else if (kind == CXCursor_CallExpr) {
+        const std::string name = toStdString(clang_getCursorSpelling(cursor));
+        if ((name == "addComponent" || name == "addChild") && !clang_Cursor_isNull(callOnThis(cursor, name.c_str()))) {
+            std::vector<CXCursor> parts = childrenOf(cursor);
+            for (std::size_t i = 1; i < parts.size(); ++i) {   // [0] is the callee
+                addFact(*facts, thisFieldIn(*facts, parts[i]), FieldCreatedOwned);
+            }
+        }
+    }
+    return CXChildVisit_Recurse;
+}
+
+void collectFunctionFacts(CXCursor function, const std::string& classUsr, std::vector<MemberFact>& out) {
+    FactContext facts{ classUsr, &out };
+    std::string initializedField;   // a constructor's `field_(...)` initializer: MemberRef, then its expression
+    for (CXCursor child : childrenOf(function)) {
+        const CXCursorKind kind = clang_getCursorKind(child);
+        if (kind == CXCursor_MemberRef) {
+            CXCursor field = clang_getCursorReferenced(child);
+            initializedField = clang_getCursorKind(field) == CXCursor_FieldDecl ? toStdString(clang_getCursorUSR(field)) : std::string();
+            continue;
+        }
+        if (!initializedField.empty() && clang_isExpression(kind) != 0 && !clang_Cursor_isNull(callOnThis(child, "createOwned"))) {
+            addFact(facts, initializedField, FieldCreatedOwned);
+        }
+        initializedField.clear();
+        collectBodyFacts(child, function, &facts);
+        clang_visitChildren(child, &collectBodyFacts, &facts);
+    }
+}
+
+CXChildVisitResult collectFacts(CXCursor cursor, CXCursor /*parent*/, CXClientData data) {
+    auto* context = static_cast<ExtractContext*>(data);
+    if (clang_Location_isFromMainFile(clang_getCursorLocation(cursor)) == 0) {
+        return CXChildVisit_Continue;
+    }
+    const CXCursorKind kind = clang_getCursorKind(cursor);
+    if (kind == CXCursor_Namespace || kind == CXCursor_LinkageSpec || isClassLike(kind)) {
+        return CXChildVisit_Recurse;
+    }
+    const bool function = kind == CXCursor_CXXMethod || kind == CXCursor_Constructor || kind == CXCursor_Destructor ||
+                          kind == CXCursor_ConversionFunction || kind == CXCursor_FunctionTemplate;
+    if (function && clang_isCursorDefinition(cursor) != 0) {
+        CXCursor owner = clang_getCursorSemanticParent(cursor);
+        if (isClassLike(clang_getCursorKind(owner))) {
+            collectFunctionFacts(cursor, toStdString(clang_getCursorUSR(owner)), context->file->memberFacts);
+        }
+    }
+    return CXChildVisit_Continue;
 }
 
 // `template struct demo::Box<long>;`: asks for an instantiation, declares nothing, so it is no symbol of its own.
@@ -176,7 +709,12 @@ bool isExplicitInstantiation(CXCursor cursor) {
 
 CXChildVisitResult collectSymbols(CXCursor cursor, CXCursor /*parent*/, CXClientData data) {
     auto* context = static_cast<ExtractContext*>(data);
-    if (clang_Location_isFromMainFile(clang_getCursorLocation(cursor)) == 0) {
+    // Where the declaration is expanded, not spelled: a member a macro makes (`name##_`) is spelled in clang's scratch
+    // buffer but belongs to the file that uses the macro.
+    CXFile expandedIn = nullptr;
+    clang_getExpansionLocation(clang_getCursorLocation(cursor), &expandedIn, nullptr, nullptr, nullptr);
+    if (expandedIn == nullptr || (context->mainFile != nullptr ? clang_File_isEqual(expandedIn, context->mainFile) == 0
+                                                                : clang_Location_isFromMainFile(clang_getCursorLocation(cursor)) == 0)) {
         return CXChildVisit_Continue;
     }
     const CXCursorKind kind = clang_getCursorKind(cursor);
@@ -201,6 +739,17 @@ CXChildVisitResult collectSymbols(CXCursor cursor, CXCursor /*parent*/, CXClient
         symbol.qualifiedName = qualifiedNameOf(cursor);
         symbol.kind = symbolKind;
         symbol.location = detail::toSourceLocation(clang_getCursorLocation(cursor));
+        CXFile spelledIn = nullptr;
+        clang_getSpellingLocation(clang_getCursorLocation(cursor), &spelledIn, nullptr, nullptr, nullptr);
+        if (spelledIn == nullptr || clang_File_isEqual(spelledIn, expandedIn) == 0) {
+            unsigned line = 0;
+            unsigned column = 0;
+            unsigned offset = 0;
+            clang_getExpansionLocation(clang_getCursorLocation(cursor), nullptr, &line, &column, &offset);
+            symbol.location.line = line;   // made by a macro: where the macro is used
+            symbol.location.column = column;
+            symbol.location.offset = offset;
+        }
         symbol.location.file = context->mainPath;
         symbol.isDefinition = clang_isCursorDefinition(cursor) != 0;
         CXCursor parent = clang_getCursorSemanticParent(cursor);
@@ -226,19 +775,36 @@ CXChildVisitResult collectSymbols(CXCursor cursor, CXCursor /*parent*/, CXClient
             symbolKind == SymbolKind::Destructor) {
             symbol.signature = detail::functionSignature(cursor);
         }
+        if (symbolKind == SymbolKind::Field || symbolKind == SymbolKind::Variable || symbolKind == SymbolKind::Method ||
+            symbolKind == SymbolKind::Constructor || symbolKind == SymbolKind::Destructor ||
+            (symbolKind == SymbolKind::Function && symbol.access != Access::None)) {
+            describeMember(*context, cursor, symbolKind, symbol);
+        }
+        if (symbolKind == SymbolKind::ClassTemplate) {
+            clang_visitChildren(cursor, [](CXCursor child, CXCursor, CXClientData params) {
+                const CXCursorKind k = clang_getCursorKind(child);
+                if (k == CXCursor_TemplateTypeParameter || k == CXCursor_NonTypeTemplateParameter ||
+                    k == CXCursor_TemplateTemplateParameter) {
+                    static_cast<std::vector<std::string>*>(params)->push_back(toStdString(clang_getCursorSpelling(child)));
+                }
+                return CXChildVisit_Continue;
+            }, &symbol.templateParams);
+        }
         if (symbolKind == SymbolKind::Class || symbolKind == SymbolKind::Struct || symbolKind == SymbolKind::ClassTemplate) {
-            clang_visitChildren(cursor, [](CXCursor child, CXCursor, CXClientData bases) {
+            clang_visitChildren(cursor, [](CXCursor child, CXCursor, CXClientData data) {
                 if (clang_getCursorKind(child) == CXCursor_CXXBaseSpecifier) {
                     // The base's own declaration gives its qualified name; a base that is not a plain
                     // class (Base<int>, a dependent type) is kept as written.
+                    auto* s = static_cast<IndexedSymbol*>(data);
                     CXCursor declaration = clang_getCursorReferenced(child);
                     const bool plain = !clang_Cursor_isNull(declaration) && isScope(clang_getCursorKind(declaration));
-                    static_cast<std::vector<std::string>*>(bases)->push_back(plain
+                    s->bases.push_back(plain
                         ? qualifiedNameOf(declaration)
                         : toStdString(clang_getTypeSpelling(clang_getCursorType(child))));
+                    s->baseUsrs.push_back(plain ? toStdString(clang_getCursorUSR(declaration)) : std::string());
                 }
                 return CXChildVisit_Continue;
-            }, &symbol.bases);
+            }, &symbol);
         }
         context->file->symbols.push_back(std::move(symbol));
     }
@@ -337,9 +903,18 @@ IndexedFile indexOne(CXIndex index, const std::string& path, const std::vector<s
     }
 
     ExtractContext context{ &file, &roots, path };
+    context.unit = unit;
+    context.mainFile = clang_getFile(unit, path.c_str());
+    if (context.mainFile != nullptr) {
+        std::size_t size = 0;
+        context.contents = clang_getFileContents(unit, context.mainFile, &size);
+        context.contentsSize = context.contents != nullptr ? size : 0;
+    }
+    findConditionals(context);
     CXCursor root = clang_getTranslationUnitCursor(unit);
     clang_visitChildren(root, &collectSymbols, &context);
     clang_visitChildren(root, &collectReferences, &context);
+    clang_visitChildren(root, &collectFacts, &context);
     InclusionContext inclusions{ &context };
     clang_getInclusions(unit, &collectInclusion, &inclusions);
 
@@ -387,7 +962,7 @@ IndexedFile indexOne(CXIndex index, const std::string& path, const std::vector<s
 // --- persistence helpers -------------------------------------------------------------------------
 
 constexpr char kMagic[8] = { 'C', 'P', 'T', 'O', 'O', 'L', 'I', 'X' };
-constexpr std::uint32_t kFormatVersion = 9;   // 9: member access and function signatures; 8: an explicit instantiation is no symbol; 7: a use of a template specialization counts for the template; 6: content hash; 2: per-file error and warning counts; 3: and unresolved includes; 4: those counted through headers; 5: sample diagnostics
+constexpr std::uint32_t kFormatVersion = 10;   // 10: members for the class model (types as trees, initializers, method flags, origins, base USRs, template parameters, member facts); 9: member access and function signatures; 8: an explicit instantiation is no symbol; 7: a use of a template specialization counts for the template; 6: content hash; 2: per-file error and warning counts; 3: and unresolved includes; 4: those counted through headers; 5: sample diagnostics
 
 void put(std::ostream& out, std::uint64_t value) { out.write(reinterpret_cast<const char*>(&value), sizeof value); }
 void put(std::ostream& out, const std::string& text) {
@@ -395,9 +970,42 @@ void put(std::ostream& out, const std::string& text) {
     out.write(text.data(), static_cast<std::streamsize>(text.size()));
 }
 
+void put(std::ostream& out, const IndexedType& type) {
+    put(out, static_cast<std::uint64_t>(type.kind));
+    put(out, type.spelling);
+    put(out, type.name);
+    put(out, type.usr);
+    put(out, static_cast<std::uint64_t>((type.project ? 1u : 0u) | (type.isConst ? 2u : 0u)));
+    put(out, static_cast<std::uint64_t>(type.bases.size()));
+    for (const std::string& base : type.bases) put(out, base);
+    put(out, static_cast<std::uint64_t>(type.arguments.size()));
+    for (const IndexedType& argument : type.arguments) put(out, argument);
+}
+
 struct Reader {
     std::istream& in;
     bool good = true;
+
+    IndexedType type(int depth = 0) {
+        IndexedType t;
+        const std::uint64_t kind = number();
+        if (!good || depth > 32 || kind > static_cast<std::uint64_t>(IndexedType::Kind::Other)) {
+            good = false;
+            return t;
+        }
+        t.kind = static_cast<IndexedType::Kind>(kind);
+        t.spelling = text();
+        t.name = text();
+        t.usr = text();
+        const std::uint64_t bits = number();
+        t.project = (bits & 1u) != 0;
+        t.isConst = (bits & 2u) != 0;
+        const std::uint64_t bases = number();
+        for (std::uint64_t i = 0; i < bases && good; ++i) t.bases.push_back(text());
+        const std::uint64_t arguments = number();
+        for (std::uint64_t i = 0; i < arguments && good; ++i) t.arguments.push_back(type(depth + 1));
+        return t;
+    }
 
     std::uint64_t number() {
         std::uint64_t value = 0;
@@ -710,6 +1318,23 @@ std::vector<IndexedSymbol> ProjectIndex::declarationsOf(const std::string& usr) 
     return found;
 }
 
+std::map<std::string, std::uint32_t> ProjectIndex::memberFacts() const {
+    std::map<std::string, std::uint32_t> facts;
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    for (const auto& entry : impl_->files) {
+        for (const MemberFact& fact : entry.second.memberFacts) {
+            facts[fact.fieldUsr] |= fact.kind;
+        }
+    }
+    return facts;
+}
+
+std::vector<MemberFact> ProjectIndex::memberFactsIn(const std::string& path) const {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    auto it = impl_->files.find(keyOf(normalizePath(path)));
+    return it == impl_->files.end() ? std::vector<MemberFact>() : it->second.memberFacts;
+}
+
 std::vector<std::string> ProjectIndex::includers(const std::string& path, bool transitive) const {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     // included file -> the files that include it directly
@@ -812,6 +1437,17 @@ bool ProjectIndex::write(const std::string& cachePath) const {
             for (const std::string& base : s.bases) put(out, base);
             put(out, static_cast<std::uint64_t>(s.access));
             put(out, s.signature);
+            put(out, static_cast<std::uint64_t>(s.baseUsrs.size()));
+            for (const std::string& base : s.baseUsrs) put(out, base);
+            put(out, static_cast<std::uint64_t>(s.templateParams.size()));
+            for (const std::string& param : s.templateParams) put(out, param);
+            put(out, s.type);
+            put(out, s.typeSpelling);
+            put(out, s.canonicalType);
+            put(out, static_cast<std::uint64_t>(s.hasInitializer ? 1 : 0));
+            put(out, s.initializer);
+            put(out, static_cast<std::uint64_t>(s.flags));
+            put(out, static_cast<std::uint64_t>(s.origin));
         }
         put(out, static_cast<std::uint64_t>(file.includes.size()));
         for (const IncludeEdge& e : file.includes) {
@@ -824,6 +1460,11 @@ bool ProjectIndex::write(const std::string& cachePath) const {
         for (const auto& ref : file.references) {
             put(out, ref.first);
             put(out, static_cast<std::uint64_t>(ref.second));
+        }
+        put(out, static_cast<std::uint64_t>(file.memberFacts.size()));
+        for (const MemberFact& fact : file.memberFacts) {
+            put(out, fact.fieldUsr);
+            put(out, static_cast<std::uint64_t>(fact.kind));
         }
     }
     return static_cast<bool>(out);
@@ -879,6 +1520,19 @@ bool ProjectIndex::load(const std::string& cachePath) {
             const std::uint64_t access = reader.number();
             s.access = access <= static_cast<std::uint64_t>(Access::Private) ? static_cast<Access>(access) : Access::None;
             s.signature = reader.text();
+            const std::uint64_t baseUsrs = reader.number();
+            for (std::uint64_t b = 0; b < baseUsrs && reader.good; ++b) s.baseUsrs.push_back(reader.text());
+            const std::uint64_t params = reader.number();
+            for (std::uint64_t p = 0; p < params && reader.good; ++p) s.templateParams.push_back(reader.text());
+            s.type = reader.type();
+            s.typeSpelling = reader.text();
+            s.canonicalType = reader.text();
+            s.hasInitializer = reader.number() != 0;
+            s.initializer = reader.text();
+            s.flags = static_cast<std::uint32_t>(reader.number());
+            const std::uint64_t origin = reader.number();
+            s.origin = origin <= static_cast<std::uint64_t>(MemberOrigin::Conditional) ? static_cast<MemberOrigin>(origin)
+                                                                                       : MemberOrigin::Source;
             file.symbols.push_back(std::move(s));
         }
         const std::uint64_t includes = reader.number();
@@ -894,6 +1548,13 @@ bool ProjectIndex::load(const std::string& cachePath) {
         for (std::uint64_t i = 0; i < references && reader.good; ++i) {
             std::string usr = reader.text();
             file.references[usr] = static_cast<std::uint32_t>(reader.number());
+        }
+        const std::uint64_t facts = reader.number();
+        for (std::uint64_t i = 0; i < facts && reader.good; ++i) {
+            MemberFact fact;
+            fact.fieldUsr = reader.text();
+            fact.kind = static_cast<MemberFactKind>(reader.number());
+            file.memberFacts.push_back(std::move(fact));
         }
         loaded[keyOf(file.path)] = std::move(file);
     }

@@ -16,6 +16,44 @@ namespace cpptools {
 // A class member's access; None for anything not in a class.
 enum class Access { None, Public, Protected, Private };
 
+// A type as a declaration uses it, as a tree: `std::vector<std::unique_ptr<Shape>>` is a Named std::vector whose first
+// argument is a Named std::unique_ptr whose first argument is a Named Shape. Typedefs are looked through; an alias
+// template (gsl::owner<T*>) is kept as Named, since its name is what the class view's rules match.
+struct IndexedType {
+    enum class Kind : std::uint8_t { Named, Pointer, LReference, RReference, Array, TemplateParameter, Builtin, Other };
+    Kind kind = Kind::Other;
+    std::string spelling;              // this part, canonical where a typedef was looked through
+    std::string name;                  // Named: the class, enum or template, qualified ("std::vector")
+    std::string usr;                   // Named: its declaration (the template's, for a specialization)
+    bool project = false;              // Named: declared inside the project roots
+    bool isConst = false;
+    std::vector<std::string> bases;    // Named, project: every base class, transitively, qualified
+    std::vector<IndexedType> arguments;   // template arguments (a non-type one is Other), or the pointee / element
+};
+
+// Where a member came from (docs/class-view-plan.md §5.1).
+enum class MemberOrigin : std::uint8_t { Source, Macro, Conditional };
+
+// IndexedSymbol::flags, for methods (Static also for a static data member).
+enum MemberFlag : std::uint32_t {
+    MemberStatic = 1u << 0,
+    MemberVirtual = 1u << 1,
+    MemberPure = 1u << 2,
+    MemberOverride = 1u << 3,   // overrides a base class method
+    MemberConst = 1u << 4,
+};
+
+// What a class's own code (its methods, constructors and destructor) does with one of its fields.
+enum MemberFactKind : std::uint32_t {
+    FieldDeleted = 1u << 0,        // `delete field_` (or delete[])
+    FieldCreatedOwned = 1u << 1,   // `field_ = createOwned<T>(...)`, `addComponent(field_)`, `addChild(field_)` on itself
+};
+
+struct MemberFact {
+    std::string fieldUsr;
+    MemberFactKind kind = FieldDeleted;
+};
+
 // A declaration found by the index: a class, a function, a field, ... Identified across files by its
 // USR (libclang's Unified Symbol Resolution string), so a method declared in a header and defined in a
 // .cpp is one symbol seen from two files.
@@ -31,6 +69,16 @@ struct IndexedSymbol {
     std::vector<std::string> bases;   // for a class: its base classes as written, qualified ("shapes::Shape")
     Access access = Access::None;     // for a class member
     std::string signature;            // for a function or method: "bool close(int code) const"; else empty
+    std::vector<std::string> baseUsrs;   // for a class: parallel to bases; empty where a base is not a plain class
+    std::vector<std::string> templateParams;   // for a class template: its parameters' names
+    // For a field or variable: its type; for a function or method: its return type.
+    IndexedType type;
+    std::string typeSpelling;         // as written
+    std::string canonicalType;
+    bool hasInitializer = false;      // a field's default member initializer...
+    std::string initializer;          // ...as written, introducer included: "= nullptr", "{1, 2}"
+    std::uint32_t flags = 0;          // MemberFlag bits
+    MemberOrigin origin = MemberOrigin::Source;   // for a class member
 };
 
 // One #include written directly in a file.
@@ -68,6 +116,8 @@ struct IndexedFile {
     std::vector<IncludeEdge> includes;
     // USR -> how often this file's own code refers to it. Only declarations inside the project roots.
     std::map<std::string, std::uint32_t> references;
+    // What the methods defined in this file do with their own class's fields.
+    std::vector<MemberFact> memberFacts;
 };
 
 struct IndexProgress {
@@ -143,6 +193,10 @@ public:
 
     // Every indexed declaration of one symbol (its prototype and its definition, for example).
     std::vector<IndexedSymbol> declarationsOf(const std::string& usr) const;
+
+    // Field USR -> what its class's code does with it (MemberFactKind bits), from every file.
+    std::map<std::string, std::uint32_t> memberFacts() const;
+    std::vector<MemberFact> memberFactsIn(const std::string& path) const;
 
     // The files that include `path`, directly, or through other files too when `transitive`.
     std::vector<std::string> includers(const std::string& path, bool transitive = false) const;

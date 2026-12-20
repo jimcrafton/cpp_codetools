@@ -346,3 +346,7 @@ The safety net is in Windows, not in the IDE: block outgoing NTLM over SMB.
 
 Without one of these, open a repository you don't trust only in a VM or a Windows Sandbox.
 
+A folder's own settings never grant anything either. `.codetools/classview.json5` (the class view's relationship rules,
+docs/class-view-plan.md §4) only says how member types are classified: it names no file to open, no command, and no
+tool permission, and a file that doesn't parse falls back to the built-in rules.
+

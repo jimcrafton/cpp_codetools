@@ -276,8 +276,21 @@ endif()
 
 add_subdirectory(${newui_SOURCE_DIR} ${newui_BINARY_DIR} EXCLUDE_FROM_ALL)
 
+# classmodel - the class view's language-neutral model (docs/class-view-plan.md §2): types, the relationship rule
+# table, Model. Standard library and lex (the rule table is JSON5) only; providers live with their language.
+add_library(classmodel STATIC
+    src/classmodel/model.cpp
+    src/classmodel/rules.cpp
+    include/classmodel/classmodel.h
+    include/classmodel/rules.h)
+
+target_include_directories(classmodel PUBLIC include)
+target_link_libraries(classmodel PUBLIC lex)
+
 add_library(cpptools STATIC
     src/parser.cpp
+    src/classprovider.cpp
+    include/cpptools/classprovider.h
     src/compileflags.cpp
     src/log.cpp
     src/delegatebindings.cpp
@@ -295,7 +308,7 @@ add_library(cpptools STATIC
     include/cpptools/log.h)
 
 target_include_directories(cpptools PUBLIC include ${CMAKE_CURRENT_BINARY_DIR}/include)
-target_link_libraries(cpptools PUBLIC libclang::libclang)
+target_link_libraries(cpptools PUBLIC libclang::libclang classmodel)
 add_dependencies(cpptools cpptools_version)
 
 # cpptools_codegen - Clang LibTooling-based C++ source generation (bluesky/cpp-codegen-plan.md).
@@ -361,6 +374,7 @@ add_library(lex STATIC
     src/lex/json5_lexer.cpp
     src/lex/json5_parser.cpp
     src/lex/json5_edit.cpp
+    src/lex/utf8.cpp
     src/lex/json5_hash.cpp
     src/lex/json5_diff.cpp
     src/lex/json5_presentation.cpp
@@ -377,6 +391,7 @@ add_library(lex STATIC
     include/lex/json5_ast.h
     include/lex/json5_parser.h
     include/lex/json5_edit.h
+    include/lex/utf8.h
     include/lex/json5_hash.h
     include/lex/json5_diff.h
     include/lex/json5_presentation.h

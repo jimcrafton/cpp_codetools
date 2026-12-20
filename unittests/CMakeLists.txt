@@ -1,5 +1,9 @@
 find_package(Threads REQUIRED)
 
+# classmodel_tests - the class model and its rule table, with a hand-made provider (no libclang).
+add_executable(classmodel_tests test_classmodel.cpp)
+target_link_libraries(classmodel_tests PRIVATE classmodel GTest::gtest_main)
+
 # cmakemodel_tests - the File API reader, against a small hand-written reply and (when it has one) this
 # repo's own build tree. A separate executable: it needs neither libclang nor newui.
 add_executable(cmakemodel_tests test_cmakemodel.cpp test_cmake_editor.cpp)
@@ -14,6 +18,7 @@ add_executable(cpptools_tests
     test_compileflags.cpp
     test_projectindex.cpp
     test_includeanalysis.cpp
+    test_classprovider.cpp
 )
 
 target_compile_definitions(cpptools_tests PRIVATE CPPTOOLS_TEST_REPO_ROOT="${CMAKE_SOURCE_DIR}")
