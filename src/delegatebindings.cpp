@@ -243,7 +243,9 @@ void collectMethods(CXCursor classCursor, const std::string& name, std::vector<C
     }
 }
 
-// "this@SaveDialogController.onSaveButtonClick" -> object, class, method.
+// "<object>@<Class>.<method>" -> its three parts. The object is the controller component's name ("saveDialogController",
+// which checkOne() reads as the controller itself when RecordedBinding::controllerName says so), a member field of the
+// controller ("presenter_"), or "this" in files written before the controller was a component.
 bool parseDescriptor(const std::string& descriptor, std::string& object, std::string& cls, std::string& method) {
     const std::size_t at = descriptor.find('@');
     if (at == std::string::npos || at == 0) {

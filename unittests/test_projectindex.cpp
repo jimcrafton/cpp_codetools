@@ -632,6 +632,38 @@ TEST_F(ProjectIndexTest, TheIndexListsWhatAClassInheritsWhenItHoldsEveryBase) {
     EXPECT_FALSE(baseClassApi(index_, "Nowhere", api));
 }
 
+// Which file defines a .newui's class: an exact qualified name, else a unique short name, else the copy closest under
+// the document's folder; nothing when that can't decide.
+TEST_F(ProjectIndexTest, AClassIsFoundByQualifiedNameThenUniqueNameThenTheClosestToTheDocument) {
+    fs::create_directories(dir_ / "app" / "dialogs");
+    fs::create_directories(dir_ / "lib");
+    write("app/dialogs/FormController.h", "#pragma once\nnamespace app { class FormController {}; }\n");
+    write("lib/FormController.h", "#pragma once\nnamespace lib { class FormController {}; }\n");
+    write("lib/Only.h", "#pragma once\nnamespace lib { class OnlyController {}; }\n");
+    fs::create_directories(dir_ / "app" / "x");
+    fs::create_directories(dir_ / "app" / "y");
+    write("app/x/Twin.h", "#pragma once\nnamespace a { class Twin {}; }\n");
+    write("app/y/Twin.h", "#pragma once\nnamespace b { class Twin {}; }\n");
+    index_.indexFiles({ path("app/dialogs/FormController.h"), path("lib/FormController.h"), path("lib/Only.h"),
+                        path("app/x/Twin.h"), path("app/y/Twin.h") }, {}, 2);
+    auto same = [](const std::string& found, const std::string& expected) {
+        return ProjectIndex::normalizePath(found) == ProjectIndex::normalizePath(expected);
+    };
+
+    EXPECT_TRUE(same(classDefinitionFile(index_, "lib::FormController", path("app/dialogs/form.newui")),
+                     path("lib/FormController.h"))) << "the qualified name wins, wherever the document is";
+    EXPECT_TRUE(same(classDefinitionFile(index_, "OnlyController", path("app/form.newui")), path("lib/Only.h")))
+        << "a unique short name, even outside the document's folder";
+    EXPECT_TRUE(same(classDefinitionFile(index_, "FormController", path("app/dialogs/form.newui")),
+                     path("app/dialogs/FormController.h"))) << "two of that name: the one under the document's folder";
+    EXPECT_TRUE(same(classDefinitionFile(index_, "FormController", path("app/form.newui")),
+                     path("app/dialogs/FormController.h"))) << "under it, one folder down";
+    EXPECT_EQ(classDefinitionFile(index_, "FormController", path("elsewhere/form.newui")), "")
+        << "neither under the document's folder: the caller guesses <Class>.h";
+    EXPECT_EQ(classDefinitionFile(index_, "Twin", path("app/form.newui")), "") << "two equally close: no guess";
+    EXPECT_EQ(classDefinitionFile(index_, "Nowhere", path("app/form.newui")), "");
+}
+
 // A base the index doesn't hold (outside the folder) sends the caller to the parse, which follows the #include.
 TEST_F(ProjectIndexTest, ABaseOutsideTheIndexIsFoundByParsingTheHeader) {
     write("window.h", kBaseHeader);

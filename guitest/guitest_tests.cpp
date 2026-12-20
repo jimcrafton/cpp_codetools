@@ -1051,6 +1051,7 @@ TEST(GuiTest, TheWindowSurvivesADpiRoundTripBetweenTwoMonitors) {
     }
 
     guitest::App app = launchHarness();
+    app.waitIdle();   // the pipe opens before the window shows
     app.moveWindowTo(POINT{ primary->bounds.left + 80, primary->bounds.top + 80 });
     ASSERT_TRUE(waitForWindowDpi(app, 96));
     auto dragTo = [&app](LONG x, LONG y) {

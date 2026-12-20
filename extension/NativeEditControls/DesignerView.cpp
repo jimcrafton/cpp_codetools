@@ -1,4 +1,6 @@
 #include "DesignerView.h"
+
+#include <lex/json5_edit.h>
 #include "WorkspaceInfo.h"
 #include "ComponentEditor.h"
 #include "DesignerClipboard.h"
@@ -461,6 +463,10 @@ namespace CodeToolsVsix
             presenter.emptyText = [this]() -> std::string {
                 const bool canWire = document_ != nullptr && document_->hasFilePath() && shape_ == DocumentShape::Frame;
                 return canWire ? "(double-click to add a handler)" : std::string();
+            };
+            presenter.controllerName = [this]() -> std::string {
+                const std::optional<ControllerRef> controller = controllerRef();
+                return controller ? controller->name : std::string();
             };
             workspace_->propertiesPane()->model().setDelegatePresenter(std::move(presenter));
             connect(grid->onDelegateActivated,
@@ -2026,12 +2032,21 @@ namespace CodeToolsVsix
 
     // --- Source mode ---------------------------------------------------------------------
 
+    std::string DesignerView::keepingTextBase(const std::string& written) const
+    {
+        if (textBase_.empty() || written.empty()) {
+            return written;
+        }
+        const std::optional<std::wstring> kept = lex::json5::rewriteAs(utf8ToWide(textBase_), utf8ToWide(written));
+        return kept ? wideToUtf8(*kept) : written;
+    }
+
     std::string DesignerView::documentText() const
     {
         if (shape_ == DocumentShape::Fragment) {
             const std::vector<newui::SubView*>& top = workspace_->rootViewProxy()->childViews();
             if (top.size() == 1) {
-                return fragmentText(*top.front());
+                return keepingTextBase(fragmentText(*top.front()));
             }
             return newui::Bundle::instance().writeRootViewToText(*workspace_->rootViewProxy(), std::string(), /*designMode=*/true);
         }
@@ -2046,22 +2061,79 @@ namespace CodeToolsVsix
 
     std::string DesignerView::frameDocumentText(const std::string& base) const
     {
-        const std::string withTitle = newui::Bundle::withFrameTitle(base, documentSettings_->title());
-        return newui::Bundle::instance().writeRootViewToText(*workspace_->rootViewProxy(), withTitle, /*designMode=*/true);
+        const std::string withTitle = newui::Bundle::withFrameTitle(
+            dropLegacyControllerKey_ ? withoutLegacyControllerKey(base) : base, documentSettings_->title());
+        return keepingTextBase(newui::Bundle::instance().writeRootViewToText(*workspace_->rootViewProxy(), withTitle,
+                                                                             /*designMode=*/true));
+    }
+
+    DesignerView::ControllerChoice DesignerView::chooseController() const
+    {
+        ControllerChoice choice;
+        if (workspace_ == nullptr || shape_ != DocumentShape::Frame) {
+            return choice;
+        }
+        newui::RootViewProxy* root = workspace_->rootViewProxy();
+        std::vector<newui::Component*> owned;
+        for (newui::Component* component : root->components()) {
+            if (!component->isInternal()) {
+                owned.push_back(component);
+            }
+        }
+        auto decide = [&choice](std::vector<newui::Component*> found) {
+            if (found.size() == 1) {
+                choice.chosen = found.front();
+            } else {
+                choice.candidates = std::move(found);
+            }
+        };
+
+        // 1. What the recorded delegates already name ("<name>@Class.method").
+        std::vector<newui::Component*> named;
+        for (const DesignerBinding& binding : collectRecordedBindings(*root)) {
+            const std::string object = binding.binding.descriptor.substr(0, binding.binding.descriptor.find('@'));
+            for (newui::Component* component : owned) {
+                if (!object.empty() && component->name() == object &&
+                    std::find(named.begin(), named.end(), component) == named.end()) {
+                    named.push_back(component);
+                }
+            }
+        }
+        if (!named.empty()) {
+            decide(std::move(named));
+            return choice;
+        }
+        // 2. A RootController; 3. the application's own class, if there is only one.
+        std::vector<newui::Component*> roots;
+        std::vector<newui::Component*> proxies;
+        for (newui::Component* component : owned) {
+            if (dynamic_cast<newui::RootController*>(component) != nullptr) {
+                roots.push_back(component);
+            } else if (dynamic_cast<newui::ComponentProxy*>(component) != nullptr) {
+                proxies.push_back(component);
+            }
+        }
+        if (!roots.empty()) {
+            decide(std::move(roots));
+        } else if (!proxies.empty()) {
+            decide(std::move(proxies));
+        }
+        return choice;
     }
 
     newui::Component* DesignerView::controllerComponent() const
     {
-        if (workspace_ == nullptr || shape_ != DocumentShape::Frame) {
-            return nullptr;
+        return chooseController().chosen;
+    }
+
+    std::string DesignerView::ambiguousControllerMessage(const std::vector<newui::Component*>& candidates)
+    {
+        std::string names;
+        for (std::size_t i = 0; i < candidates.size(); ++i) {
+            names += (i == 0 ? "" : (i + 1 == candidates.size() ? " and " : ", ")) + candidates[i]->name() + " (" +
+                     newui::ComponentProxy::classNameOf(*candidates[i]) + ")";
         }
-        for (newui::Component* component : workspace_->rootViewProxy()->components()) {
-            if (dynamic_cast<newui::ComponentProxy*>(component) != nullptr ||
-                dynamic_cast<newui::RootController*>(component) != nullptr) {
-                return component;
-            }
-        }
-        return nullptr;
+        return "no controller: " + names + " could each be it; wire an event to the one that is, or remove the others";
     }
 
     std::optional<ControllerRef> DesignerView::controllerRef() const
@@ -2085,8 +2157,115 @@ namespace CodeToolsVsix
         }
         std::string header;
         DesignerView& self = const_cast<DesignerView&>(*this);
-        self.onFindClassHeader.syncCallFirst(self, className, header);
+        const std::string documentPath = document_ != nullptr && document_->hasFilePath() ? document_->filePath() : std::string();
+        self.onFindClassHeader.syncCallFirst(self, documentPath, className, header);
         return header.empty() ? className + ".h" : header;
+    }
+
+    std::string DesignerView::controllerNameFor(const newui::ComponentProxy& component)
+    {
+        // Named after its class ("saveDialogController") unless that name is taken.
+        newui::RootViewProxy* root = workspace_->rootViewProxy();
+        std::string name = component.typeName();
+        if (name.empty()) {
+            return freshComponentName(component);
+        }
+        name[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(name[0])));
+        return root->findComponent(name) == nullptr && root->findView(name) == nullptr ? name : freshComponentName(component);
+    }
+
+    namespace
+    {
+        void collectDescribed(newui::Component& component, std::vector<newui::Component*>& out)
+        {
+            out.push_back(&component);
+            if (auto* view = dynamic_cast<newui::View*>(&component)) {
+                for (newui::SubView* child : view->childViews()) {
+                    if (child != nullptr) {
+                        collectDescribed(*child, out);
+                    }
+                }
+            }
+        }
+    }
+
+    void DesignerView::convertLegacyController(const LegacyControllerKey& legacy)
+    {
+        if (workspace_ == nullptr || shape_ != DocumentShape::Frame) {
+            return;
+        }
+        newui::RootViewProxy* root = workspace_->rootViewProxy();
+        auto* component = new newui::ComponentProxy();
+        component->setTypeName(legacy.className);
+        component->setDesignTime(true);
+        component->setName(controllerNameFor(*component));
+        if (!legacy.header.empty()) {
+            createdHeaders_[legacy.className] = legacy.header;
+        }
+
+        // "this@Class.method" -> "<name>@Class.method", on every view and on the root's own components.
+        struct Rewrite
+        {
+            newui::Component* owner;
+            const newui::reflection::Delegate* delegate;
+            std::string before;
+            std::string after;
+        };
+        std::vector<newui::Component*> described;
+        for (newui::SubView* child : root->childViews()) {
+            collectDescribed(*child, described);
+        }
+        for (newui::Component* owned : root->components()) {
+            if (!owned->isInternal() && dynamic_cast<newui::View*>(owned) == nullptr) {
+                described.push_back(owned);
+            }
+        }
+        const std::string oldPrefix = "this@" + legacy.className + ".";
+        const std::string newPrefix = component->name() + "@" + legacy.className + ".";
+        std::vector<Rewrite> rewrites;
+        for (newui::Component* owner : described) {
+            const newui::reflection::Class* clazz = newui::reflection::classinfo(std::type_index(typeid(*owner)));
+            if (clazz == nullptr) {
+                continue;
+            }
+            std::vector<const newui::reflection::Delegate*> delegates;
+            clazz->allDelegates(delegates);
+            for (const newui::reflection::Delegate* delegate : delegates) {
+                for (const std::string& descriptor : delegate->describedListeners(dynamic_cast<void*>(owner))) {
+                    if (descriptor.compare(0, oldPrefix.size(), oldPrefix) == 0) {
+                        rewrites.push_back({ owner, delegate, descriptor, newPrefix + descriptor.substr(oldPrefix.size()) });
+                    }
+                }
+            }
+        }
+
+        newui::UndoableAction action;
+        action.description = "Convert the controller to a component (" + legacy.className + ")";
+        action.doIt = [this, root, component, rewrites]() {
+            root->addComponent(component);
+            for (const Rewrite& r : rewrites) {
+                r.delegate->removeDescriptorListener(dynamic_cast<void*>(r.owner), r.before);
+                r.delegate->addDescriptorListener(dynamic_cast<void*>(r.owner), r.after);
+            }
+            dropLegacyControllerKey_ = true;
+            viewDesignerModel_->refresh();
+            markDirty();
+        };
+        action.undoIt = [this, root, component, rewrites]() {
+            if (selectedComponent() == component) {
+                selectComponent(nullptr);
+            }
+            for (const Rewrite& r : rewrites) {
+                r.delegate->removeDescriptorListener(dynamic_cast<void*>(r.owner), r.after);
+                r.delegate->addDescriptorListener(dynamic_cast<void*>(r.owner), r.before);
+            }
+            root->removeComponent(component);
+            dropLegacyControllerKey_ = false;
+            viewDesignerModel_->refresh();
+            markDirty();
+        };
+        keepWhileDetached(action, { component });
+        undoStack_.push(std::move(action));
     }
 
     void DesignerView::addControllerComponent(const std::string& className)
@@ -2098,11 +2277,7 @@ namespace CodeToolsVsix
         auto* component = new newui::ComponentProxy();
         component->setTypeName(className);
         component->setDesignTime(true);
-        // Named after its class ("saveDialogController") unless that name is taken.
-        std::string name = className;
-        name[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(name[0])));
-        component->setName(root->findComponent(name) == nullptr && root->findView(name) == nullptr
-                               ? name : freshComponentName(*component));
+        component->setName(controllerNameFor(*component));
 
         newui::UndoableAction action;
         action.description = "Add " + className;
@@ -2234,7 +2409,8 @@ namespace CodeToolsVsix
         }
         const std::string handler = handlerOnController(descriptor, *controller);
         if (handler.empty()) {
-            setDelegateStatusMessage(PropertiesModel::handlerLabelOf(descriptor) + " isn't a method of " + controller->className);
+            setDelegateStatusMessage(PropertiesModel::handlerLabelOf(descriptor, controller->name) + " isn't a method of " +
+                                     controller->className);
             return;
         }
         const paths::CheckedPath header = controllerHeader();
@@ -2274,7 +2450,7 @@ namespace CodeToolsVsix
             verifyState_ = std::make_shared<VerifyState>();
         }
         std::shared_ptr<VerifyState> state = verifyState_;
-        const std::string label = PropertiesModel::handlerLabelOf(descriptor);
+        const std::string label = PropertiesModel::handlerLabelOf(descriptor, controller->name);
         CodeToolsVsix::unwireDelegate(documentEditService(), std::filesystem::path(utf8ToWide(document_->filePath())),
             *controller, view, view.name(), *clazz, delegateName, descriptor,
             [this, state, delegateName, label](UnwireStatus status) {
@@ -2343,7 +2519,9 @@ namespace CodeToolsVsix
                                           const std::vector<std::string>& recorded)
     {
         if (!recorded.empty()) {
-            setDelegateStatusMessage(delegateName + " is already wired to " + PropertiesModel::handlerLabelOf(recorded.front()));
+            const std::optional<ControllerRef> controller = controllerRef();
+            setDelegateStatusMessage(delegateName + " is already wired to " +
+                                     PropertiesModel::handlerLabelOf(recorded.front(), controller ? controller->name : std::string()));
             return;
         }
         wireDelegateAs(view, delegateName, std::string());
@@ -2372,6 +2550,10 @@ namespace CodeToolsVsix
             return;
         }
 
+        if (const ControllerChoice choice = chooseController(); choice.chosen == nullptr && choice.candidates.size() > 1) {
+            setDelegateStatusMessage(ambiguousControllerMessage(choice.candidates));
+            return;
+        }
         if (!controllerRef()) {
             const std::filesystem::path documentPath(utf8ToWide(document_->filePath()));
             std::string className = defaultControllerClassName(documentPath);
@@ -2499,11 +2681,12 @@ namespace CodeToolsVsix
     {
         newui::Label* label = workspace_ != nullptr ? workspace_->issuesLabel() : nullptr;
         const std::optional<ControllerRef> controller = controllerRef();
-        if (label == nullptr || controllerIssues_.empty() || !controller) {
+        if (label == nullptr || controllerIssues_.empty()) {
             return;
         }
         std::vector<IssuePeek> peeks = buildIssuePeeks(controllerIssues_, controllerHeaderText_);
-        const std::string title = std::filesystem::u8path(controller->header).filename().u8string();
+        const std::string title = controller ? std::filesystem::u8path(controller->header).filename().u8string()
+                                             : std::string("Controller");
         const newui::Rect anchor = label->localToScreen(label->getClientBounds());
 
         // Posted, never inline: this runs inside the label's mouse-down dispatch, and RootView's
@@ -2534,10 +2717,14 @@ namespace CodeToolsVsix
     void DesignerView::openIssue(std::size_t index)
     {
         const std::optional<ControllerRef> controller = controllerRef();
-        if (index >= controllerIssues_.size() || !controller || document_ == nullptr || !document_->hasFilePath()) {
+        if (index >= controllerIssues_.size()) {
             return;
         }
         const cpptools::Diagnostic& issue = controllerIssues_[index];
+        if (!controller || document_ == nullptr || !document_->hasFilePath()) {
+            setDelegateStatusMessage(issue.message);   // not in a header: nothing to open
+            return;
+        }
         const paths::CheckedPath header = controllerHeader();
         if (!header.isLocal()) {
             setDelegateStatusMessage(issue.message);
@@ -2568,7 +2755,19 @@ namespace CodeToolsVsix
 
         std::vector<DesignerBinding> bindings = collectRecordedBindings(*workspace_->rootViewProxy());
         const std::optional<ControllerRef> controller = controllerRef();
-        if (!controller || documentPath.empty()) {
+        if (!controller) {
+            std::vector<cpptools::Diagnostic> issues;
+            const ControllerChoice choice = chooseController();
+            if (choice.candidates.size() > 1) {
+                cpptools::Diagnostic issue;
+                issue.severity = cpptools::Severity::Error;
+                issue.message = ambiguousControllerMessage(choice.candidates);
+                issues.push_back(std::move(issue));
+            }
+            finishBindingVerification({}, std::move(issues), std::string(), generation);   // clears the last result
+            return;
+        }
+        if (documentPath.empty()) {
             finishBindingVerification({}, {}, std::string(), generation);   // nothing to check: clears the last result
             return;
         }
@@ -2755,12 +2954,16 @@ namespace CodeToolsVsix
             rootView()->markDirty();
         };
 
+        // The applied text is what the next save keeps comments and layout from (textBase_).
+        const std::string oldBase = textBase_;
         newui::UndoableAction action;
         action.description = "Edit Source";
-        action.doIt = [swapIn, incoming, outgoing, incomingComponents, outgoingComponents, newFrameSize, newTitle] {
+        action.doIt = [this, swapIn, incoming, outgoing, incomingComponents, outgoingComponents, newFrameSize, newTitle, text] {
+            textBase_ = text;
             swapIn(incoming, outgoing, incomingComponents, outgoingComponents, newFrameSize, newTitle);
         };
-        action.undoIt = [swapIn, incoming, outgoing, incomingComponents, outgoingComponents, oldFrameSize, oldTitle] {
+        action.undoIt = [this, swapIn, incoming, outgoing, incomingComponents, outgoingComponents, oldFrameSize, oldTitle, oldBase] {
+            textBase_ = oldBase;
             swapIn(outgoing, incoming, outgoingComponents, incomingComponents, oldFrameSize, oldTitle);
         };
         std::vector<newui::Component*> kept(incoming.begin(), incoming.end());
@@ -3428,6 +3631,9 @@ namespace CodeToolsVsix
         newui::RootViewProxy* surface = workspace_->rootViewProxy();
 
         shape_ = DocumentShape::Frame;   // New and every load start as a Frame; loadFragment() overrides
+        legacyController_.reset();
+        dropLegacyControllerKey_ = false;
+        textBase_.clear();
         viewDesignerController_->clearSelection();
 
         // removeChild() only detaches - it never deletes (same "raw-
@@ -3670,6 +3876,13 @@ namespace CodeToolsVsix
             return false;
         }
         const bool loaded = document_->load(wideToUtf8(copyPath(filePath, filePathLength)));
+        // An old-format file: converted once it is open, as an undoable step that leaves it modified.
+        if (loaded && legacyController_) {
+            const LegacyControllerKey legacy = *legacyController_;
+            legacyController_.reset();
+            convertLegacyController(legacy);
+            verifyControllerBindings();
+        }
         notifyStateChanged();
         return loaded;
     }
@@ -3763,6 +3976,11 @@ namespace CodeToolsVsix
         workspace_->rootViewProxy()->setVisible(true);
 
         finishLoad();
+        textBase_ = text;
+        LegacyControllerKey legacy;
+        if (readLegacyControllerKey(text, legacy)) {
+            legacyController_ = legacy;
+        }
         verifyControllerBindingsFor(absolutePath);   // Document adopts the path only after this returns
 
         // Document::load() marks the document clean and adopts the path once this returns true.
@@ -3795,6 +4013,7 @@ namespace CodeToolsVsix
         workspace_->rootViewProxy()->setVisible(true);
 
         finishLoad();
+        textBase_ = text;
         return true;
     }
 
@@ -3861,7 +4080,7 @@ namespace CodeToolsVsix
             std::string out;
             if (top.size() == 1)
             {
-                out = fragmentText(*top.front());
+                out = keepingTextBase(fragmentText(*top.front()));
             }
             else
             {
@@ -3880,6 +4099,7 @@ namespace CodeToolsVsix
             {
                 shape_ = DocumentShape::Frame;
             }
+            textBase_ = out;
             return true;
         }
 
@@ -3897,6 +4117,7 @@ namespace CodeToolsVsix
             logToDebugOut(L"DesignerView::save: writing the document failed");
             return false;
         }
+        textBase_ = out;
         return true;  // Document::save() clears the modified flag and adopts the path
     }
 

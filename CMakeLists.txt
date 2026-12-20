@@ -589,6 +589,7 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/IncludePlanner.cpp
     extension/NativeEditControls/NewControllerDialog.cpp
     extension/NativeEditControls/GridTracksEditorDialog.cpp
+    extension/NativeEditControls/ControllerRef.cpp
     extension/NativeEditControls/ControllerWiringAction.cpp
     extension/NativeEditControls/ControllerBindings.cpp
     extension/NativeEditControls/DelegateChips.cpp

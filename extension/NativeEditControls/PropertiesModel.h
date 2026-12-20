@@ -164,6 +164,8 @@ namespace CodeToolsVsix
                                                                 const std::string& descriptor)> status;
             // The row's text while nothing is recorded on it ("" = "(no listeners)").
             std::function<std::string()> emptyText;
+            // The controller component's name, so its own handlers show by method alone ("" = none known).
+            std::function<std::string()> controllerName;
         };
         void setDelegatePresenter(DelegatePresenter presenter) { delegatePresenter_ = std::move(presenter); }
 
@@ -175,8 +177,11 @@ namespace CodeToolsVsix
         // The same per-handler text delegateRowText() joins, one entry per recorded handler in the order
         // describedListeners() gives - what each chip on the row says. Empty when nothing is recorded.
         std::vector<std::string> delegateChipLabels(const Node& node) const;
-        // "this@Class.method" -> "method"; "object@Class.method" -> "object.method"; anything else as is.
-        static std::string handlerLabelOf(const std::string& descriptor);
+        // "<controllerName>@Class.method" (or the old "this@Class.method") -> "method"; any other
+        // "object@Class.method" -> "object.method"; anything else as is.
+        static std::string handlerLabelOf(const std::string& descriptor, const std::string& controllerName = std::string());
+        // handlerLabelOf() with the presenter's controller name.
+        std::string handlerLabel(const std::string& descriptor) const;
         static std::string statusPhrase(cpptools::BindingStatus status);
 
         // The owner of a ComponentPicker row's property, as a Component (nullptr if it isn't one).

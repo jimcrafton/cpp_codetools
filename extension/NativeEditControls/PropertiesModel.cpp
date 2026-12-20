@@ -491,7 +491,12 @@ namespace CodeToolsVsix
         return current->name().empty() ? std::string("(unnamed)") : current->name();
     }
 
-    std::string PropertiesModel::handlerLabelOf(const std::string& descriptor)
+    std::string PropertiesModel::handlerLabel(const std::string& descriptor) const
+    {
+        return handlerLabelOf(descriptor, delegatePresenter_.controllerName ? delegatePresenter_.controllerName() : std::string());
+    }
+
+    std::string PropertiesModel::handlerLabelOf(const std::string& descriptor, const std::string& controllerName)
     {
         const std::size_t at = descriptor.find('@');
         const std::size_t dot = at == std::string::npos ? std::string::npos : descriptor.find('.', at);
@@ -500,7 +505,7 @@ namespace CodeToolsVsix
         }
         const std::string object = descriptor.substr(0, at);
         const std::string method = descriptor.substr(dot + 1);
-        return object == "this" ? method : object + "." + method;
+        return object == "this" || (!controllerName.empty() && object == controllerName) ? method : object + "." + method;
     }
 
     std::string PropertiesModel::statusPhrase(cpptools::BindingStatus status)
@@ -525,7 +530,7 @@ namespace CodeToolsVsix
             return labels;
         }
         for (const std::string& listener : node.delegate->describedListeners(node.ownerInstance)) {
-            const std::string label = handlerLabelOf(listener);
+            const std::string label = handlerLabel(listener);
             std::optional<cpptools::BindingCheck> check;
             if (delegatePresenter_.status) {
                 check = delegatePresenter_.status(static_cast<newui::Component*>(node.ownerInstance),

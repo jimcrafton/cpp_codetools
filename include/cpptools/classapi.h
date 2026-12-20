@@ -38,4 +38,10 @@ bool baseClassApi(const ProjectIndex& index, const std::string& className, std::
 std::vector<ClassApi> baseClassApi(const std::string& path, const std::string& text, const std::string& className,
                                    const std::vector<std::string>& args, const ClassApiLimits& limits = {});
 
+// The file that defines className (as a .newui names a component's class: "FormController" or "app::FormController"),
+// for the document at documentPath: a class with exactly that qualified name first; else the only class of that short
+// name; else, of several, the one defined under the document's folder, closest to it. Empty when none fits or the
+// closest are equally close - the caller then guesses "<Class>.h" beside the document.
+std::string classDefinitionFile(const ProjectIndex& index, const std::string& className, const std::string& documentPath);
+
 } // namespace cpptools

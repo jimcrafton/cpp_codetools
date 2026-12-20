@@ -58,9 +58,9 @@ namespace codetools
         std::function<void(CodeToolsVsix::CppEditor& editor)> onEditorContextMenu;
         // The Designer's "Ask Claude" on a selection: the .newui's path and the selection as .newui text.
         newui::Delegate<DocumentsController, const std::wstring&, const std::string&> onDesignerAskClaude;
-        // Query: (className, header) - the header the open folder defines className in (a Designer finding its
-        // controller's); left empty when unknown.
-        newui::Delegate<DocumentsController, const std::string&, std::string&> onFindClassHeader;
+        // Query: (documentPath, className, header) - the header the open folder defines className in, for the .newui at
+        // documentPath (a Designer finding its controller's); left empty when unknown or ambiguous.
+        newui::Delegate<DocumentsController, const std::string&, const std::string&, std::string&> onFindClassHeader;
         // The C++ file in the selected tab changed.
         newui::Delegate<DocumentsController, const std::wstring&> onActiveSourceChanged;
 

@@ -23,6 +23,7 @@
 #include "DocumentSettings.h"
 #include "Workspace.h"
 
+#include <newui/componentproxy.h>
 #include <newui/controllers.h>
 #include <newui/dragndrop.h>
 #include <newui/models.h>
@@ -250,8 +251,9 @@ namespace CodeToolsVsix
         // Where className is defined, relative to the document's folder or absolute: the header createController()
         // made for it, else the host's answer (onFindClassHeader), else "<className>.h".
         std::string classHeader(const std::string& className) const;
-        // Query: (className, header) - the header the project defines className in; left empty if unknown.
-        newui::Delegate<DesignerView, const std::string&, std::string&> onFindClassHeader;
+        // Query: (documentPath, className, header) - the header the project defines className in, for the document at
+        // documentPath (UTF-8; empty when unsaved); left empty if unknown or ambiguous.
+        newui::Delegate<DesignerView, const std::string&, const std::string&, std::string&> onFindClassHeader;
 
         // What the last check of the document's recorded delegate bindings (the "delegates" blocks
         // the design-time load keeps on controls) against the controller's source found - one entry
@@ -764,7 +766,27 @@ namespace CodeToolsVsix
         void reloadSourceText();
         bool sourceMode_ = false;
         std::string sourceBaseline_;   // the text Source last loaded
+        // Which of the root view's components is the controller: the one recorded delegates name, else the only
+        // RootController, else the only component of the application's own class. Several that could each be it:
+        // none is chosen and candidates lists them (a problem says so).
+        struct ControllerChoice
+        {
+            newui::Component* chosen = nullptr;
+            std::vector<newui::Component*> candidates;
+        };
+        ControllerChoice chooseController() const;
         newui::Component* controllerComponent() const;   // see controllerRef()
+        static std::string ambiguousControllerMessage(const std::vector<newui::Component*>& candidates);
+        std::string controllerNameFor(const newui::ComponentProxy& component);
+        // An old-format file (see LegacyControllerKey): adds the controller component, rewrites "this@Class." to
+        // "<name>@Class." and drops the old key from what Save writes - one undoable step.
+        void convertLegacyController(const LegacyControllerKey& legacy);
+        std::optional<LegacyControllerKey> legacyController_;   // read by loadFromFile, converted by load()
+        bool dropLegacyControllerKey_ = false;
+        // The document's text as last read, applied (Source, Claude) or saved: what it is written now keeps this text's
+        // comments and layout wherever they still hold (json5::rewriteAs).
+        std::string textBase_;
+        std::string keepingTextBase(const std::string& written) const;
         void addControllerComponent(const std::string& className);
         std::map<std::string, std::string> createdHeaders_;   // class -> header, from createController()
         std::vector<VerifiedBinding> bindingChecks_;

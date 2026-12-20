@@ -78,8 +78,9 @@ const char* kPresenter =
     "    newui::SyncReturn onSave(newui::Control& sender) { return newui::SyncReturn::Handled; }\n"
     "};\n";
 
-RecordedBinding saveClick(const std::string& descriptor = "this@SaveDialogController.onSaveButtonClick") {
+RecordedBinding saveClick(const std::string& descriptor = "saveDialogController@SaveDialogController.onSaveButtonClick") {
     RecordedBinding b;
+    b.controllerName = "saveDialogController";
     b.viewField = "saveButton_";
     b.delegate = "onClick";
     b.descriptor = descriptor;
@@ -132,6 +133,7 @@ TEST(FindDelegateWirings, IsEmptyForAMissingClassOrAnUnwiredController) {
 // The .newui names the controller by its component name; that means the controller itself, as `this` does.
 TEST(VerifyDelegateBindings, TheControllersComponentNameMeansTheControllerItself) {
     RecordedBinding binding = saveClick("saveDialogController@SaveDialogController.onSaveButtonClick");
+    binding.controllerName.clear();
     EXPECT_EQ(verifyOne(generatedController(), binding).status, BindingStatus::ObjectMissing)
         << "without the name it is taken for a member";
     binding.controllerName = "saveDialogController";
@@ -174,7 +176,7 @@ TEST(VerifyDelegateBindings, AMissingControllerClassIsReportedForEveryBinding) {
 }
 
 TEST(VerifyDelegateBindings, ARenamedOrDeletedHandlerIsMethodMissing) {
-    const BindingCheck check = verifyOne(generatedController(), saveClick("this@SaveDialogController.onGone"));
+    const BindingCheck check = verifyOne(generatedController(), saveClick("saveDialogController@SaveDialogController.onGone"));
     EXPECT_EQ(check.status, BindingStatus::MethodMissing) << check.detail;
 }
 
@@ -277,7 +279,7 @@ TEST(VerifyDelegateBindings, AMalformedDescriptorCannotBeVerified) {
 TEST(VerifyDelegateBindings, ResultsLineUpWithTheBindingsGiven) {
     const auto checks = verifyDelegateBindings(
         generatedController(), "SaveDialogController",
-        {saveClick(), saveClick("this@SaveDialogController.onGone"), saveClick()}, newuiCompileArgs());
+        {saveClick(), saveClick("saveDialogController@SaveDialogController.onGone"), saveClick()}, newuiCompileArgs());
     ASSERT_EQ(checks.size(), 3u);
     EXPECT_EQ(checks[0].status, BindingStatus::Ok);
     EXPECT_EQ(checks[1].status, BindingStatus::MethodMissing);

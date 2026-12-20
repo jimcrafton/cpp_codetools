@@ -74,8 +74,9 @@ namespace codetools
         void bindMenus();
         void setStatus(const std::string& text);
         void setFolderText(const std::string& folder);
-        // The header the folder's index finds className (qualified or not) defined in; empty when it doesn't.
-        std::string classHeaderFromIndex(const std::string& className) const;
+        // The header the folder's index finds className defined in for the .newui at documentPath
+        // (cpptools::classDefinitionFile); empty when it doesn't, or can't tell which.
+        std::string classHeaderFromIndex(const std::string& className, const std::string& documentPath) const;
         void saveSession();
         // The folder to open at the start: the command line's, else the last one if it is still there; empty for none.
         std::string startFolder() const;

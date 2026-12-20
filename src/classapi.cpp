@@ -232,4 +232,80 @@ std::vector<ClassApi> baseClassApi(const std::string& path, const std::string& t
     return out;
 }
 
+namespace {
+
+std::string lowered(std::string text) {
+    for (char& c : text) {
+        if (c >= 'A' && c <= 'Z') {
+            c = static_cast<char>(c - 'A' + 'a');
+        }
+    }
+    return text;
+}
+
+std::string definitionFileOf(const ProjectIndex& index, const IndexedSymbol& cls) {
+    for (const IndexedSymbol& declaration : index.declarationsOf(cls.usr)) {
+        if (declaration.isDefinition && !declaration.location.file.empty()) {
+            return declaration.location.file;
+        }
+    }
+    return std::string();
+}
+
+} // namespace
+
+std::string classDefinitionFile(const ProjectIndex& index, const std::string& className, const std::string& documentPath) {
+    if (className.empty()) {
+        return std::string();
+    }
+    std::vector<std::string> shortMatches;
+    for (const IndexedSymbol& cls : index.findClasses(className)) {
+        if (cls.qualifiedName == className) {
+            const std::string file = definitionFileOf(index, cls);
+            if (!file.empty()) {
+                return file;
+            }
+        }
+        if (cls.name == className) {
+            const std::string file = definitionFileOf(index, cls);
+            if (!file.empty()) {
+                shortMatches.push_back(file);
+            }
+        }
+    }
+    if (shortMatches.size() == 1) {
+        return shortMatches.front();
+    }
+    if (shortMatches.empty() || documentPath.empty()) {
+        return std::string();
+    }
+    // Several: the one under the document's folder with the fewest folders between (paths compare without case).
+    std::string folder = lowered(ProjectIndex::normalizePath(documentPath));
+    const std::size_t slash = folder.rfind('/');
+    folder = slash == std::string::npos ? std::string() : folder.substr(0, slash + 1);
+    std::string best;
+    std::size_t bestDepth = 0;
+    bool tied = false;
+    for (const std::string& file : shortMatches) {
+        const std::string key = lowered(ProjectIndex::normalizePath(file));
+        if (folder.empty() || key.compare(0, folder.size(), folder) != 0) {
+            continue;
+        }
+        std::size_t depth = 0;
+        for (std::size_t i = folder.size(); i < key.size(); ++i) {
+            if (key[i] == '/') {
+                ++depth;
+            }
+        }
+        if (best.empty() || depth < bestDepth) {
+            best = file;
+            bestDepth = depth;
+            tied = false;
+        } else if (depth == bestDepth) {
+            tied = true;
+        }
+    }
+    return tied ? std::string() : best;
+}
+
 } // namespace cpptools

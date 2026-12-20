@@ -88,3 +88,65 @@ TEST(Json5Edit, RemovingAMissingKeyChangesNothing) {
     EXPECT_EQ(removed(L"{ a: }"), L"<nullopt>");
     EXPECT_EQ(removed(L"[1]"), L"<nullopt>");
 }
+
+// json5::rewriteAs: a document written again from scratch (a Designer save) keeps the old text's comments and layout
+// wherever the two agree.
+namespace {
+
+std::wstring rewritten(std::wstring_view source, std::wstring_view target) {
+    const std::optional<std::wstring> out = lex::json5::rewriteAs(source, target);
+    return out ? *out : L"<nullopt>";
+}
+
+}  // namespace
+
+TEST(Json5RewriteAs, TheSameContentKeepsTheSourceExactly) {
+    const std::wstring source =
+        L"// file comment\n{\n  title: 'T', // the title\n  /* sizes */ size: [1, 2.0],\n}\n";
+    EXPECT_EQ(rewritten(source, L"{\n    \"title\": \"T\",\n    \"size\": [\n        1,\n        2\n    ]\n}"), source);
+}
+
+TEST(Json5RewriteAs, AChangedValueIsReplacedWhereItIsAndTheCommentsStay) {
+    const std::wstring source = L"{\n  // the title\n  title: 'T', // shown in the caption\n  width: 10,\n}\n";
+    EXPECT_EQ(rewritten(source, L"{ title: \"New\", width: 10 }"),
+              L"{\n  // the title\n  title: \"New\", // shown in the caption\n  width: 10,\n}\n");
+}
+
+TEST(Json5RewriteAs, AddedMembersTakeTheirNeighboursIndentationAndRemovedOnesTakeTheirCommentsWithThem) {
+    const std::wstring source = L"{\r\n  a: 1,\r\n  b: 2, // about b\r\n  c: 3\r\n}";
+    EXPECT_EQ(rewritten(source, L"{\n  a: 1,\n  c: 3,\n  d: {\n    x: 1\n  }\n}"),
+              L"{\r\n  a: 1,\r\n  c: 3,\r\n  d: {\r\n    x: 1\r\n  }\r\n}");
+}
+
+TEST(Json5RewriteAs, NamedArrayElementsAreFollowedThroughInsertsDeletesAndEdits) {
+    const std::wstring source =
+        L"{ childViews: [\n"
+        L"    // the OK button\n"
+        L"    { type: \"Button\", name: \"ok\", text: \"OK\" },\n"
+        L"    { type: \"Button\", name: \"gone\" },\n"
+        L"    { type: \"Label\", name: \"hint\" }, // a hint\n"
+        L"] }";
+    const std::wstring target =
+        L"{ childViews: [ { type: \"Button\", name: \"ok\", text: \"Fine\" },"
+        L" { type: \"Label\", name: \"hint\" }, { type: \"Edit\", name: \"added\" } ] }";
+    EXPECT_EQ(rewritten(source, target),
+              L"{ childViews: [\n"
+              L"    // the OK button\n"
+              L"    { type: \"Button\", name: \"ok\", text: \"Fine\" },\n"
+              L"    { type: \"Label\", name: \"hint\" }, // a hint\n"
+              L"    { type: \"Edit\", name: \"added\" },\n"
+              L"] }");
+}
+
+TEST(Json5RewriteAs, UnnamedElementsMatchByContentAndAnUnnamedObjectIsEditedInPlace) {
+    EXPECT_EQ(rewritten(L"[ 'Left', 'Top' ]", L"[\"Left\", \"Right\"]"), L"[ 'Left', \"Right\" ]");
+    // A comment after the comma on the same line belongs to the element before it.
+    EXPECT_EQ(rewritten(L"[ 'Left', /* x */ 'Top' ]", L"[\"Left\", \"Right\"]"), L"[ 'Left', /* x */ \"Right\" ]");
+    EXPECT_EQ(rewritten(L"[\n  { a: 1, // keep\n    b: 2 },\n]", L"[{ a: 1, b: 3 }]"), L"[\n  { a: 1, // keep\n    b: 3 },\n]");
+}
+
+TEST(Json5RewriteAs, ADocumentWithErrorsIsNotRewritten) {
+    EXPECT_EQ(rewritten(L"{ a: }", L"{}"), L"<nullopt>");
+    EXPECT_EQ(rewritten(L"{}", L"{ a: }"), L"<nullopt>");
+    EXPECT_EQ(rewritten(L"{ a: 1 }", L"{}"), L"{}");
+}

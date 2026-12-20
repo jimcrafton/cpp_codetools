@@ -534,7 +534,7 @@ namespace CodeToolsVsix
         delegatePickerRows_.clear();
         delegatePickerDescriptors_ = node.delegate->describedListeners(node.ownerInstance);
         for (const std::string& descriptor : delegatePickerDescriptors_) {
-            delegatePickerRows_.push_back(kPickerRowMarker + PropertiesModel::handlerLabelOf(descriptor));   // "bullet name": the UI font has no check mark
+            delegatePickerRows_.push_back(kPickerRowMarker + model_->handlerLabel(descriptor));   // "bullet name": the UI font has no check mark
         }
         delegatePickerReuse_.clear();
         onDelegateReuseCandidates.syncCallFirst(*this, static_cast<newui::Component*>(node.ownerInstance),

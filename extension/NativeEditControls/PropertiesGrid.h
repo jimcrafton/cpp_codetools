@@ -135,7 +135,7 @@ namespace CodeToolsVsix
             onDelegateReuseCandidates;
         newui::Delegate<PropertiesGrid, newui::Component*, const std::string&, const std::string&> onDelegateReuse;
         // What clicking a handler's chip (or its row in the picker) and a chip's "x" do - each given the
-        // control, the event and the handler's descriptor ("this@Class.method"). Jumping to source and
+        // control, the event and the handler's descriptor ("<controller>@Class.method"). Jumping to source and
         // unwiring are the caller's.
         newui::Delegate<PropertiesGrid, newui::Component*, const std::string&, const std::string&> onDelegateJump;
         newui::Delegate<PropertiesGrid, newui::Component*, const std::string&, const std::string&> onDelegateRemove;

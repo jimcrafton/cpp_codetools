@@ -903,7 +903,10 @@ TEST_F(PropertiesGridTest, ThePickerOffersTheControllersExistingHandlersBetweenT
         return newui::SyncReturn::Handled;
     });
     SELECT_FIRST_DELEGATE_ROW(rowPath);
-    recordOn(button_, grid_->model().nodeAt(rowPath).delegate->name(), "this@C.onWired");
+    recordOn(button_, grid_->model().nodeAt(rowPath).delegate->name(), "c@C.onWired");
+    CodeToolsVsix::PropertiesModel::DelegatePresenter presenter;
+    presenter.controllerName = [] { return std::string("c"); };   // the controller's own handlers show by method
+    grid_->model().setDelegatePresenter(std::move(presenter));
     grid_->openDelegatePicker();
 
     const std::vector<std::string> expected{"\xE2\x80\xA2 onWired", "use onA", "use onB", "+ Generate new handler..."};
@@ -924,12 +927,12 @@ TEST_F(PropertiesGridTest, ChoosingAWiredHandlerInThePickerJumpsToIt)
         return newui::SyncReturn::Handled;
     });
     SELECT_FIRST_DELEGATE_ROW(rowPath);
-    recordOn(button_, grid_->model().nodeAt(rowPath).delegate->name(), "this@C.onWired");
+    recordOn(button_, grid_->model().nodeAt(rowPath).delegate->name(), "c@C.onWired");
     grid_->openDelegatePicker();
 
     grid_->chooseDelegatePickerRow(0);
 
-    EXPECT_EQ(jumped, std::vector<std::string>{"this@C.onWired"});
+    EXPECT_EQ(jumped, std::vector<std::string>{"c@C.onWired"});
 }
 
 TEST_F(PropertiesGridTest, AGeneratedNameNeverCollidesWithAnExistingHandlerOfTheController)
@@ -965,8 +968,8 @@ TEST_F(PropertiesGridTest, AChipsLabelJumpsAndItsXUnwires)
     });
     SELECT_FIRST_DELEGATE_ROW(rowPath);
     const std::string delegateName = grid_->model().nodeAt(rowPath).delegate->name();
-    recordOn(button_, delegateName, "this@C.onFirst");
-    recordOn(button_, delegateName, "this@C.onSecond");
+    recordOn(button_, delegateName, "c@C.onFirst");
+    recordOn(button_, delegateName, "c@C.onSecond");
     grid_->treeView()->style().markDirty();
 
     const std::vector<CodeToolsVsix::DelegateChip> chips = grid_->selectedDelegateChips();
@@ -978,8 +981,8 @@ TEST_F(PropertiesGridTest, AChipsLabelJumpsAndItsXUnwires)
     EXPECT_TRUE(grid_->clickDelegateChip(onFirstX));
     EXPECT_FALSE(grid_->clickDelegateChip(newui::Point(-50.0f, -50.0f)));
 
-    EXPECT_EQ(jumped, std::vector<std::string>{"this@C.onSecond"});
-    EXPECT_EQ(removed, std::vector<std::string>{"this@C.onFirst"});
+    EXPECT_EQ(jumped, std::vector<std::string>{"c@C.onSecond"});
+    EXPECT_EQ(removed, std::vector<std::string>{"c@C.onFirst"});
 }
 
 TEST(PropertiesGridHandlerNames, ASuggestionAlreadyWiredGetsANumberAppendedUntilFree)

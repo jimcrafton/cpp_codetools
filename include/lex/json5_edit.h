@@ -20,6 +20,13 @@ std::optional<std::wstring> setValue(std::wstring_view source, const std::vector
 // with no members and no comments goes too (not the root). A missing key returns source unchanged. nullopt: as setValue.
 std::optional<std::wstring> removeValue(std::wstring_view source, const std::vector<std::wstring>& keyPath);
 
+// `source` changed to mean what `target` means, keeping source's text - comments, layout, quoting - wherever the two
+// agree: a value that means the same in both (json5_hash) stays as written; an object or array in both is rebuilt member
+// by member (object members by key, array elements by their "type" and "name", else by content), each kept member
+// with the comments beside it; what target adds is target's text, indented like its neighbours. nullopt: either
+// document has errors or is empty.
+std::optional<std::wstring> rewriteAs(std::wstring_view source, std::wstring_view target);
+
 // A JSON5 string literal for text: double quotes, with \", \\ and control characters escaped.
 std::wstring quote(std::wstring_view text);
 

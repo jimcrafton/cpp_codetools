@@ -1592,7 +1592,8 @@ namespace {
     // Answers the Designer's "where is this class" with header, as the IDE does from its index.
     void answerClassHeader(CodeToolsVsix::DesignerView& editor, const std::string& header)
     {
-        editor.onFindClassHeader.add([header](CodeToolsVsix::DesignerView&, const std::string&, std::string& out) {
+        editor.onFindClassHeader.add([header](CodeToolsVsix::DesignerView&, const std::string&, const std::string&,
+                                              std::string& out) {
             out = header;
             return newui::SyncReturn::Handled;
         });
@@ -1634,6 +1635,143 @@ TEST_F(DesignerEditorFileFixture, TheControllerIsTheRootsComponentOfTheApplicati
     EXPECT_FALSE(editor.controllerRef());
 }
 
+// Which component is the controller: the one recorded delegates name; else a RootController; else the application's
+// own class when it is the only one; else none, and a problem names the candidates.
+namespace {
+    std::string loadedControllerName(CodeToolsVsix::DesignerView& editor, const std::wstring& path)
+    {
+        EXPECT_TRUE(editor.load(path.c_str(), path.size()));
+        const std::optional<CodeToolsVsix::ControllerRef> controller = editor.controllerRef();
+        return controller ? controller->name : std::string();
+    }
+}
+
+TEST_F(DesignerEditorFileFixture, TheControllerIsTheComponentTheDelegatesName)
+{
+    writeFile(R"({ title: "T", rootView: { type: "RootView",
+        components: [ { type: "TodoModel", name: "todoModel" }, { type: "FormController", name: "formController" } ],
+        childViews: [ { type: "Button", name: "ok", delegates: { onClick: ["formController@FormController.onOk"] } } ] } })");
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    TestDesigner testDesigner(view);
+    EXPECT_EQ(loadedControllerName(testDesigner.view(), filePath()), "formController")
+        << "the model listed first is not the controller";
+}
+
+TEST_F(DesignerEditorFileFixture, WithNoDelegatesARootControllerIsTheController)
+{
+    writeFile(R"({ title: "T", rootView: { type: "RootView",
+        components: [ { type: "TodoModel", name: "todoModel" }, { type: "RootController", name: "rootController" } ] } })");
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    TestDesigner testDesigner(view);
+    EXPECT_EQ(loadedControllerName(testDesigner.view(), filePath()), "rootController");
+}
+
+TEST_F(DesignerEditorFileFixture, TheOnlyComponentOfAnApplicationClassIsTheController)
+{
+    writeFile(R"({ title: "T", rootView: { type: "RootView",
+        components: [ { type: "FormController", name: "formController" } ] } })");
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    TestDesigner testDesigner(view);
+    EXPECT_EQ(loadedControllerName(testDesigner.view(), filePath()), "formController");
+}
+
+TEST_F(DesignerEditorFileFixture, TwoThatCouldEachBeTheControllerAreAProblemNotAGuess)
+{
+    writeFile(R"({ title: "T", rootView: { type: "RootView",
+        components: [ { type: "TodoModel", name: "todoModel" }, { type: "FormController", name: "formController" } ] } })");
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
+    EXPECT_EQ(loadedControllerName(editor, filePath()), "");
+    ASSERT_EQ(editor.controllerIssues().size(), 1u);
+    const std::string& message = editor.controllerIssues()[0].message;
+    EXPECT_NE(message.find("todoModel (TodoModel)"), std::string::npos) << message;
+    EXPECT_NE(message.find("formController (FormController)"), std::string::npos) << message;
+
+    // Two delegates naming two different components: still no guess.
+    writeFile(R"({ title: "T", rootView: { type: "RootView",
+        components: [ { type: "AController", name: "a" }, { type: "BController", name: "b" } ],
+        childViews: [ { type: "Button", name: "x", delegates: { onClick: ["a@AController.onX", "b@BController.onX"] } } ] } })");
+    EXPECT_EQ(loadedControllerName(editor, filePath()), "");
+    EXPECT_EQ(editor.controllerIssues().size(), 1u);
+
+    writeFile(kWithController);
+    EXPECT_EQ(loadedControllerName(editor, filePath()), "saveDialogController");
+    EXPECT_TRUE(editor.controllerIssues().empty()) << "the problem goes once it is clear";
+}
+
+// A file from before the controller was a component converts when it opens: one undoable step that adds the component,
+// renames "this@" descriptors to it and drops the old key, leaving the rest of the file as it was.
+TEST_F(DesignerEditorFileFixture, AnOldFormatFileIsConvertedAsOneUndoableStep)
+{
+    const std::string old =
+        "{\n"
+        "    // the dialog\n"
+        "    title: \"T\",\n"
+        "    controller: { class: \"SaveDialogController\", header: \"dialogs/SaveDialogController.h\" },\n"
+        "    rootView: { type: \"RootView\",\n"
+        "      childViews: [\n"
+        "        { type: \"Button\", name: \"saveButton\",\n"
+        "          delegates: { onClick: [\"this@SaveDialogController.onSaveButtonClick\"] } },\n"
+        "    ] },\n"
+        "}\n";
+    writeFile(old);
+    newui::RootView view(nullptr, newui::Rect(0, 0, 10, 10), "designerRoot");
+    TestDesigner testDesigner(view);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
+    std::wstring path = filePath();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+
+    const std::optional<CodeToolsVsix::ControllerRef> controller = editor.controllerRef();
+    ASSERT_TRUE(controller);
+    EXPECT_EQ(controller->className, "SaveDialogController");
+    EXPECT_EQ(controller->name, "saveDialogController");
+    EXPECT_EQ(controller->header, "dialogs/SaveDialogController.h") << "the old key's header is kept";
+    EXPECT_TRUE(editor.isDirty()) << "converted, not yet saved";
+    EXPECT_TRUE(editor.undoStack().canUndo());
+
+    std::string text = editor.documentText();
+    EXPECT_EQ(occurrences(text, "controller:"), 0u) << text;
+    EXPECT_EQ(occurrences(text, "this@"), 0u) << text;
+    EXPECT_EQ(occurrences(text, "\"saveDialogController@SaveDialogController.onSaveButtonClick\""), 1u) << text;
+    EXPECT_EQ(occurrences(text, "type: \"SaveDialogController\""), 1u) << text;
+    EXPECT_EQ(occurrences(text, "// the dialog"), 1u) << "comments stay" << text;
+
+    editor.undoStack().undo();
+    EXPECT_FALSE(editor.controllerRef());
+    EXPECT_FALSE(editor.undoStack().canUndo()) << "it was the only step";
+    text = editor.documentText();
+    EXPECT_EQ(occurrences(text, "controller: { class: \"SaveDialogController\""), 1u) << text;
+    EXPECT_EQ(occurrences(text, "\"this@SaveDialogController.onSaveButtonClick\""), 1u) << text;
+
+    editor.undoStack().redo();
+    ASSERT_TRUE(editor.save(path.c_str(), path.size()));
+    const std::string saved = readAll(path_);
+    EXPECT_EQ(occurrences(saved, "controller:"), 0u) << saved;
+    EXPECT_EQ(occurrences(saved, "name: \"saveDialogController\""), 1u) << saved;
+    EXPECT_EQ(occurrences(saved, "// the dialog"), 1u) << "Save keeps the comments" << saved;
+}
+
+// The old key comes out byte for byte: its line, nothing else.
+TEST(LegacyControllerKey, RemovingTheKeyLeavesTheRestOfTheFileAsItWas)
+{
+    const std::string before =
+        "{\r\n  title: \"T\", // keep\r\n  controller: { class: \"C\", header: \"C.h\" },\r\n  rootView: { type: \"RootView\" },\r\n}\r\n";
+    CodeToolsVsix::LegacyControllerKey key;
+    ASSERT_TRUE(CodeToolsVsix::readLegacyControllerKey(before, key));
+    EXPECT_EQ(key.className, "C");
+    EXPECT_EQ(key.header, "C.h");
+    EXPECT_EQ(CodeToolsVsix::withoutLegacyControllerKey(before),
+              "{\r\n  title: \"T\", // keep\r\n  rootView: { type: \"RootView\" },\r\n}\r\n");
+
+    const std::string inline_ = "{ title: \"T\", controller: { class: \"C\" }, rootView: {} }";
+    EXPECT_EQ(CodeToolsVsix::withoutLegacyControllerKey(inline_), "{ title: \"T\", rootView: {} }");
+
+    const std::string none = "{ title: \"T\", rootView: {} }";
+    EXPECT_FALSE(CodeToolsVsix::readLegacyControllerKey(none, key));
+    EXPECT_EQ(CodeToolsVsix::withoutLegacyControllerKey(none), none);
+}
+
 TEST_F(DesignerEditorFileFixture, SaveWritesTheControllerBackAsTheComponentItIs)
 {
     writeFile(kWithController);
@@ -1661,8 +1799,11 @@ TEST_F(DesignerEditorFileFixture, TheHostSaysWhereTheControllersClassIs)
     TestDesigner testDesigner(view);
     CodeToolsVsix::DesignerView& editor = testDesigner.view();
     std::string asked;
-    editor.onFindClassHeader.add([&asked](CodeToolsVsix::DesignerView&, const std::string& className, std::string& header) {
+    std::string askedFor;
+    editor.onFindClassHeader.add([&asked, &askedFor](CodeToolsVsix::DesignerView&, const std::string& documentPath,
+                                                     const std::string& className, std::string& header) {
         asked = className;
+        askedFor = documentPath;
         header = "include/app/SaveDialogController.h";
         return newui::SyncReturn::Handled;
     });
@@ -1671,6 +1812,7 @@ TEST_F(DesignerEditorFileFixture, TheHostSaysWhereTheControllersClassIs)
     ASSERT_TRUE(editor.controllerRef());
     EXPECT_EQ(editor.controllerRef()->header, "include/app/SaveDialogController.h");
     EXPECT_EQ(asked, "SaveDialogController");
+    EXPECT_EQ(askedFor, newui::wideToUtf8(path)) << "the document, so the host can prefer a header near it";
 }
 
 TEST_F(DesignerEditorFileFixture, CreatingAControllerAddsItsComponentAsAnUndoableStep)
@@ -2334,9 +2476,10 @@ TEST_F(DesignerEditorFileFixture, ActivatingAnEventThatIsAlreadyWiredJustSaysSoA
     std::wstring path = filePath();
     ASSERT_TRUE(editor.load(path.c_str(), path.size()));
 
-    editor.activateDelegate(*firstButton(editor), "onClick", {"this@SomeController.onSaveButtonClick"});
+    editor.activateDelegate(*firstButton(editor), "onClick", {"someController@SomeController.onSaveButtonClick"});
 
-    EXPECT_EQ(editor.delegateStatusMessage(), "onClick is already wired to onSaveButtonClick");
+    EXPECT_EQ(editor.delegateStatusMessage(), "onClick is already wired to someController.onSaveButtonClick")
+        << "no controller here, so its name is shown";
     EXPECT_FALSE(editor.controllerRef());
     EXPECT_FALSE(std::filesystem::exists(std::filesystem::path(path_).parent_path() / "DesignerEditorProbeController.h"));
 }

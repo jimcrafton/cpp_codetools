@@ -60,6 +60,7 @@ protected:
         presenter.status = [status](newui::Component*, const std::string&, const std::string&) {
             return std::optional<BindingCheck>(BindingCheck{status, "detail"});
         };
+        presenter.controllerName = [] { return std::string("saveDialogController"); };
         model.setDelegatePresenter(std::move(presenter));
     }
 
@@ -71,7 +72,12 @@ protected:
 }  // namespace
 
 TEST(HandlerLabel, IsTheMethodForTheControllerAndObjectDotMethodForAMember) {
-    EXPECT_EQ(PropertiesModel::handlerLabelOf("this@SaveDialogController.onSaveButtonClick"), "onSaveButtonClick");
+    EXPECT_EQ(PropertiesModel::handlerLabelOf("saveDialogController@SaveDialogController.onSaveButtonClick",
+                                              "saveDialogController"), "onSaveButtonClick");
+    EXPECT_EQ(PropertiesModel::handlerLabelOf("this@SaveDialogController.onSaveButtonClick"), "onSaveButtonClick")
+        << "the old form";
+    EXPECT_EQ(PropertiesModel::handlerLabelOf("saveDialogController@SaveDialogController.onSaveButtonClick"),
+              "saveDialogController.onSaveButtonClick") << "not knowing the controller, it is just another object";
     EXPECT_EQ(PropertiesModel::handlerLabelOf("presenter_@Presenter.onSave"), "presenter_.onSave");
 }
 
@@ -106,23 +112,24 @@ TEST_F(DelegateRowText, ThePresentersHintReplacesTheDefaultButABlankOneDoesNot) 
 }
 
 TEST_F(DelegateRowText, ARecordedHandlerShowsByNameWithNoPresenterAtAll) {
-    record(button, "this@SaveDialogController.onSaveButtonClick");
-    EXPECT_EQ(model.delegateRowText(node), "onSaveButtonClick");
+    record(button, "presenter_@Presenter.onSave");
+    EXPECT_EQ(model.delegateRowText(node), "presenter_.onSave");
 }
 
 TEST_F(DelegateRowText, AHandlerThatCheckedOutOrWasNeverCheckedShowsPlain) {
-    record(button, "this@SaveDialogController.onSaveButtonClick");
+    record(button, "saveDialogController@SaveDialogController.onSaveButtonClick");
     answer(BindingStatus::Ok);
     EXPECT_EQ(model.delegateRowText(node), "onSaveButtonClick");
 
     PropertiesModel::DelegatePresenter unchecked;
+    unchecked.controllerName = [] { return std::string("saveDialogController"); };
     unchecked.status = [](newui::Component*, const std::string&, const std::string&) { return std::optional<BindingCheck>(); };
     model.setDelegatePresenter(unchecked);
     EXPECT_EQ(model.delegateRowText(node), "onSaveButtonClick");
 }
 
 TEST_F(DelegateRowText, AProblemIsMarkedAndSaidInWords) {
-    record(button, "this@SaveDialogController.onGone");
+    record(button, "saveDialogController@SaveDialogController.onGone");
     answer(BindingStatus::MethodMissing);
     EXPECT_EQ(model.delegateRowText(node), "! onGone (method missing)");
     answer(BindingStatus::SignatureMismatch);
@@ -140,7 +147,7 @@ TEST_F(DelegateRowText, SomethingThatCouldNotBeCheckedGetsAQuestionMarkNotAWarni
 }
 
 TEST_F(DelegateRowText, ThePresenterIsAskedAboutTheRightControlEventAndDescriptor) {
-    record(button, "this@C.m");
+    record(button, "c@C.m");
     std::string seenOwner, seenDelegate, seenDescriptor;
     PropertiesModel::DelegatePresenter presenter;
     presenter.status = [&](newui::Component* owner, const std::string& delegateName, const std::string& descriptor) {
@@ -153,5 +160,5 @@ TEST_F(DelegateRowText, ThePresenterIsAskedAboutTheRightControlEventAndDescripto
     model.delegateRowText(node);
     EXPECT_EQ(seenOwner, "saveButton");
     EXPECT_EQ(seenDelegate, "onClick");
-    EXPECT_EQ(seenDescriptor, "this@C.m");
+    EXPECT_EQ(seenDescriptor, "c@C.m");
 }
