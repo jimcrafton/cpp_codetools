@@ -880,6 +880,32 @@ TEST_F(ProjectIndexReferencesTest, ExtentsCoverDeclarationsAndOutOfLineDefinitio
     EXPECT_EQ(extentText("geo.cpp", *defined), "int Shape::area() const\n{\n    return size_ * size_;\n}");
 }
 
+// What edit checks read on a worker: a view that answers as the index did when it was taken, while the index changes.
+TEST_F(ProjectIndexReferencesTest, ASnapshotKeepsAnsweringAsTheIndexWasWhenItWasTaken) {
+    const std::string area = usrOf("geo.h", "Shape::area", SymbolKind::Method);
+    const std::shared_ptr<const IndexSnapshot> before = index_.snapshot();
+    EXPECT_EQ(describe(before->referencesTo(area)), describe(index_.referencesTo(area)));
+    EXPECT_EQ(before->symbolsIn(path("geo.cpp")).size(), index_.symbolsIn(path("geo.cpp")).size());
+    EXPECT_FALSE(before->declarationsOf(area).empty());
+    EXPECT_TRUE(before->sameAs(*index_.snapshot())) << "nothing changed in between";
+
+    // use3.cpp's buffer drops its call: the index changes, the snapshot doesn't.
+    const std::string edited = "#include \"geo.h\"\nint three(Shape* s) { return 0; }\n";
+    index_.updateFile(path("use3.cpp"), &edited);
+    const auto inUse3 = [](const std::vector<Reference>& refs) {
+        std::size_t n = 0;
+        for (const Reference& r : refs) {
+            n += r.file.find("use3.cpp") != std::string::npos ? 1 : 0;
+        }
+        return n;
+    };
+    EXPECT_EQ(inUse3(index_.referencesTo(area)), 0u);
+    EXPECT_EQ(inUse3(before->referencesTo(area)), 1u);
+    EXPECT_FALSE(before->sameAs(*index_.snapshot()));
+    ASSERT_NE(before->file(path("use3.cpp")), nullptr);
+    EXPECT_NE(index_.snapshot()->file(path("use3.cpp")), before->file(path("use3.cpp"))) << "a new version, not changed in place";
+}
+
 TEST_F(ProjectIndexReferencesTest, ReferencesAndExtentsSurviveTheCache) {
     const fs::path cache = dir_ / "index.bin";
     ASSERT_TRUE(index_.save(cache.string()));

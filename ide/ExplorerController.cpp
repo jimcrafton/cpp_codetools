@@ -6,6 +6,8 @@
 #include <ClassDiagramEditor.h>
 #include <ClassEdits.h>
 #include <ExplorerClasses.h>
+#include <WorkspaceInfo.h>
+#include <cpptools/projectindex.h>
 #include <ProjectExplorer.h>
 
 #include <classmodel/diagram.h>
@@ -84,6 +86,32 @@ namespace codetools
         connect(explorer_->onClassEditUndoLabel, [this](ProjectExplorer&, std::string& label) {
             const CodeToolsVsix::ClassEdits& edits = context_->documents->classEdits();
             label = edits.canUndo() ? edits.undoLabel() : std::string();
+            return newui::SyncReturn::Handled;
+        });
+        // What checks read besides the files, and when they read again: a buffer changed, or the index (the classes are
+        // published after each index update, a file changed on disk included).
+        CodeToolsVsix::ClassEdits& classEdits = context.documents->classEdits();
+        connect(classEdits.onContextWanted, [this](CodeToolsVsix::ClassEdits&, std::shared_ptr<const cpptools::IndexSnapshot>& index,
+                                                  std::shared_ptr<const ClassSnapshot>& classes) {
+            if (const cpptools::ProjectIndex* projectIndex = this->index())
+            {
+                index = projectIndex->snapshot();
+            }
+            if (explorer_ && explorer_->classView() != nullptr)
+            {
+                classes = explorer_->classView()->snapshot();
+            }
+            return newui::SyncReturn::Handled;
+        });
+        if (explorer_ && explorer_->classView() != nullptr)
+        {
+            connect(explorer_->classView()->onTypesChanged, [this](ClassViewModel&, const std::vector<std::string>&) {
+                context_->documents->classEdits().recheck();
+                return newui::SyncReturn::Handled;
+            });
+        }
+        connect(CodeToolsVsix::WorkspaceInfo::instance().onUnsavedChanged, [this](CodeToolsVsix::WorkspaceInfo&) {
+            context_->documents->classEdits().recheck();   // fired on the UI run loop
             return newui::SyncReturn::Handled;
         });
         connect(context.documents->classEdits().onChanged, [this](newui::Model& sender) {

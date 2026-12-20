@@ -2,6 +2,8 @@
 
 #include "NativeEditor.h"
 
+#include <cpptools/projectindex.h>
+
 #include <newui/runloop.h>
 #include <newui/utils.h>
 
@@ -138,6 +140,33 @@ namespace CodeToolsVsix
         return editor;
     }
 
+    std::string ClassEdits::textOf(const std::wstring& path)
+    {
+        NativeEditor* editor = nullptr;
+        onOpenEditorWanted.syncCallFirst(*this, path, editor);
+        std::wstring text;
+        if (editor != nullptr && editor->documentText(text)) {
+            return newui::wideToUtf8(text);
+        }
+        std::ifstream in(std::filesystem::path(path), std::ios::binary);
+        std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (bytes.compare(0, 3, "\xEF\xBB\xBF") == 0) {
+            bytes.erase(0, 3);
+        }
+        return bytes;
+    }
+
+    void ClassEdits::setRunLoop(newui::RunLoop* loop)
+    {
+        if (worker_.joinable()) {
+            throw std::runtime_error("ClassEdits::setRunLoop: set once, before any edit");
+        }
+        loop_ = loop;
+        if (loop_ != nullptr) {
+            worker_ = std::thread([this, loop]() { workerLoop(loop); });
+        }
+    }
+
     bool ClassEdits::apply(const ClassEdit& edit, std::string& error)
     {
         struct Planned
@@ -205,6 +234,7 @@ namespace CodeToolsVsix
         }
 
         Entry entry;
+        entry.id = ++nextEntry_;
         entry.label = edit.label;
         entry.opened = opened;
         for (const Planned& p : plan) {
@@ -214,8 +244,26 @@ namespace CodeToolsVsix
         if (history_.size() > kMaxUndo) {
             history_.erase(history_.begin());
         }
-        startChecks(edit, entry.changes);
-        history_.back().run = wanted_.load();
+
+        // Its checks go first. A check still running for an older edit read files this one may have changed: it stops,
+        // and runs again after.
+        Watched watch;
+        watch.id = entry.id;
+        watch.label = edit.label;
+        watch.subjects = edit.subjects;
+        for (const std::string& name : edit.checks) {
+            if (checks_.count(name) != 0) {
+                watch.checks.push_back(name);
+            }
+        }
+        for (const FileChange& change : entry.changes) {
+            watch.files.push_back(change.path);
+        }
+        if (!watch.checks.empty()) {
+            requeueRunning();
+            watched_.push_back(std::move(watch));
+            queueChecks(watched_.back(), true);
+        }
         onApplied(*this, entry.changes);
         onChanged(*this);
         return true;
@@ -229,14 +277,20 @@ namespace CodeToolsVsix
         }
         const Entry entry = history_.back();
         std::vector<NativeEditor*> editors;
+        std::vector<bool> restore;
         std::string changed;
         for (const FileChange& change : entry.changes) {
             bool opened = false;
             NativeEditor* editor = editorFor(change.path, opened);
-            if (editor == nullptr || !unchangedSince(*editor, change)) {
+            std::wstring now;
+            const bool readable = editor != nullptr && editor->documentText(now);
+            const bool asLeft = readable && now == change.after;
+            const bool undoneThere = readable && now == change.before;   // its own editor's undo took it back
+            if (!asLeft && !undoneThere) {
                 changed += (changed.empty() ? "" : ", ") + nameOf(change.path);
             }
             editors.push_back(editor);
+            restore.push_back(asLeft && change.before != change.after);
         }
         if (!changed.empty()) {
             error = "\"" + entry.label + "\" was not undone: " + changed + " changed since";
@@ -244,6 +298,9 @@ namespace CodeToolsVsix
         }
         std::vector<FileChange> reversed;
         for (std::size_t i = 0; i < entry.changes.size(); ++i) {
+            if (!restore[i]) {
+                continue;
+            }
             if (!restoreBefore(*editors[i], entry.changes[i])) {
                 throw std::runtime_error("ClassEdits::undo: an editor that took the edit refused its undo");
             }
@@ -257,12 +314,18 @@ namespace CodeToolsVsix
                 }
             }
         }
-        if (entry.run != 0 && entry.run == wanted_.load()) {
-            wanted_ = 0;   // its checks' results no longer apply
-            diagnostics_.clear();
-            ++run_;
+        // Its diagnostics go with it.
+        cancelJobs(entry.id);
+        for (auto it = watched_.begin(); it != watched_.end(); ++it) {
+            if (it->id == entry.id) {
+                watched_.erase(it);
+                break;
+            }
         }
-        onApplied(*this, reversed);
+        publish();
+        if (!reversed.empty()) {
+            onApplied(*this, reversed);
+        }
         onChanged(*this);
         return true;
     }
@@ -272,81 +335,230 @@ namespace CodeToolsVsix
         checks_[name] = std::move(check);
     }
 
-    void ClassEdits::startChecks(const ClassEdit& edit, const std::vector<FileChange>& changes)
+    ClassEdits::Watched* ClassEdits::watched(std::uint64_t entry)
     {
-        std::vector<EditCheck> run;
+        for (Watched& w : watched_) {
+            if (w.id == entry) {
+                return &w;
+            }
+        }
+        return nullptr;
+    }
+
+    void ClassEdits::queueChecks(Watched& edit, bool first)
+    {
+        Job job;
+        job.entry = edit.id;
+        job.id = ++nextJob_;
         for (const std::string& name : edit.checks) {
-            auto it = checks_.find(name);
-            if (it != checks_.end()) {
-                run.push_back(it->second);
+            job.checks.push_back(checks_.at(name));
+        }
+        // What it reads: the edited files and the files its diagnostics are in, as they are now.
+        std::vector<std::wstring> paths = edit.files;
+        for (const EditDiagnostic& d : edit.found) {
+            bool known = false;
+            for (const std::wstring& p : paths) {
+                known = known || newui::toLowerCase(newui::wideToUtf8(p)) == newui::toLowerCase(newui::wideToUtf8(d.path));
+            }
+            if (!known) {
+                paths.push_back(d.path);
             }
         }
-        // A new edit's diagnostics replace the last one's.
-        if (!diagnostics_.empty()) {
-            diagnostics_.clear();
-            ++run_;
+        job.input.label = edit.label;
+        job.input.subjects = edit.subjects;
+        for (const std::wstring& path : paths) {
+            job.input.files.emplace_back(path, textOf(path));
         }
-        if (run.empty()) {
-            wanted_ = 0;
-            return;
-        }
-        EditCheckInput input;
-        input.label = edit.label;
-        input.subjects = edit.subjects;
-        for (const FileChange& change : changes) {
-            input.files.emplace_back(change.path, newui::wideToUtf8(change.after));
-        }
-        static std::atomic<std::uint64_t> nextRun{ 0 };
-        const std::uint64_t id = ++nextRun;
-        wanted_ = id;
+        onContextWanted.syncCallFirst(*this, job.input.index, job.input.classes);
+        job.cancel = std::make_shared<std::atomic<bool>>(false);
+        job.input.cancel = job.cancel;
+        edit.job = job.id;
+        edit.read = job.input.files;
+        edit.index = job.input.index;
+        edit.classes = job.input.classes;
+
         if (loop_ == nullptr) {
-            std::vector<EditDiagnostic> found;
-            for (const EditCheck& check : run) {
-                std::vector<EditDiagnostic> more = check(input);
-                found.insert(found.end(), more.begin(), more.end());
-            }
-            deliver(id, std::move(found));
+            deliver(job.entry, job.id, runChecks(job));
             return;
         }
-        joinChecks();
-        newui::RunLoop* loop = loop_;
-        worker_ = std::thread([this, loop, id, run, input]() {
-            std::vector<EditDiagnostic> found;
-            for (const EditCheck& check : run) {
-                if (wanted_.load() != id) {
-                    return;
-                }
-                std::vector<EditDiagnostic> more = check(input);
-                found.insert(found.end(), more.begin(), more.end());
+        cancelJobs(edit.id);
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (first) {
+                queue_.push_front(std::move(job));
+            } else {
+                queue_.push_back(std::move(job));
             }
-            if (wanted_.load() == id) {
-                loop->post(this, [this, id, found]() mutable { deliver(id, std::move(found)); });
+        }
+        wake_.notify_one();
+    }
+
+    void ClassEdits::cancelJobs(std::uint64_t entry)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (auto it = queue_.begin(); it != queue_.end();) {
+            it = it->entry == entry ? queue_.erase(it) : std::next(it);
+        }
+        if (runningEntry_ == entry && runningCancel_) {
+            runningCancel_->store(true);
+        }
+    }
+
+    void ClassEdits::requeueRunning()
+    {
+        std::uint64_t entry = 0;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (runningCancel_ == nullptr || runningCancel_->load()) {
+                return;
             }
+            entry = runningEntry_;
+        }
+        if (Watched* w = watched(entry)) {
+            queueChecks(*w, false);   // cancels the running one
+        }
+    }
+
+    void ClassEdits::recheck()
+    {
+        if (watched_.empty()) {
+            return;
+        }
+        if (loop_ == nullptr) {
+            runRecheck();
+            return;
+        }
+        // One pass after the changes settle.
+        if (recheckTimer_ != 0) {
+            loop_->cancelDelayed(recheckTimer_);
+        }
+        recheckTimer_ = loop_->postDelayed(this, kRecheckDelay, [this]() {
+            recheckTimer_ = 0;
+            runRecheck();
+            return false;
         });
     }
 
-    void ClassEdits::deliver(std::uint64_t run, std::vector<EditDiagnostic> found)
+    void ClassEdits::runRecheck()
     {
-        if (run != wanted_.load()) {
+        std::shared_ptr<const cpptools::IndexSnapshot> index;
+        std::shared_ptr<const ClassSnapshot> classes;
+        onContextWanted.syncCallFirst(*this, index, classes);
+        // By index: queueChecks may answer at once (no run loop) and drop an entry.
+        std::vector<std::uint64_t> ids;
+        for (const Watched& w : watched_) {
+            ids.push_back(w.id);
+        }
+        for (std::uint64_t id : ids) {
+            Watched* w = watched(id);
+            if (w == nullptr) {
+                continue;
+            }
+            bool same = (index == nullptr) == (w->index == nullptr) && (index == nullptr || index->sameAs(*w->index)) &&
+                        classes == w->classes;
+            for (std::size_t i = 0; same && i < w->read.size(); ++i) {
+                same = textOf(w->read[i].first) == w->read[i].second;
+            }
+            if (!same) {
+                queueChecks(*w, false);
+            }
+        }
+    }
+
+    std::vector<EditDiagnostic> ClassEdits::runChecks(const Job& job)
+    {
+        std::vector<EditDiagnostic> found;
+        for (const EditCheck& check : job.checks) {
+            if (job.input.cancelled()) {
+                break;
+            }
+            std::vector<EditDiagnostic> more = check(job.input);
+            found.insert(found.end(), more.begin(), more.end());
+        }
+        return found;
+    }
+
+    void ClassEdits::workerLoop(newui::RunLoop* loop)
+    {
+        for (;;) {
+            Job job;
+            {
+                std::unique_lock<std::mutex> lock(mutex_);
+                wake_.wait(lock, [this]() { return stopping_ || !queue_.empty(); });
+                if (stopping_) {
+                    return;
+                }
+                job = std::move(queue_.front());
+                queue_.pop_front();
+                runningEntry_ = job.entry;
+                runningCancel_ = job.cancel;
+            }
+            std::vector<EditDiagnostic> found = runChecks(job);
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                runningEntry_ = 0;
+                runningCancel_.reset();
+            }
+            if (!job.cancel->load()) {
+                loop->post(this, [this, entry = job.entry, id = job.id, found = std::move(found)]() mutable {
+                    deliver(entry, id, std::move(found));
+                });
+            }
+        }
+    }
+
+    void ClassEdits::deliver(std::uint64_t entry, std::uint64_t job, std::vector<EditDiagnostic> found)
+    {
+        Watched* w = watched(entry);
+        if (w == nullptr || w->job != job) {
+            return;   // undone, or a newer run is wanted
+        }
+        if (found.empty()) {
+            // Nothing (left) to report: it stops being watched.
+            for (auto it = watched_.begin(); it != watched_.end(); ++it) {
+                if (it->id == entry) {
+                    watched_.erase(it);
+                    break;
+                }
+            }
+        } else {
+            w->found = std::move(found);
+        }
+        publish();
+    }
+
+    void ClassEdits::publish()
+    {
+        std::vector<EditDiagnostic> all;
+        for (const Watched& w : watched_) {
+            all.insert(all.end(), w.found.begin(), w.found.end());
+        }
+        if (all == diagnostics_) {
             return;
         }
-        diagnostics_ = std::move(found);
+        diagnostics_ = std::move(all);
         ++run_;
         onChanged(*this);
     }
 
-    void ClassEdits::joinChecks()
+    void ClassEdits::beforeDestruction()
     {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            stopping_ = true;
+            queue_.clear();
+            if (runningCancel_) {
+                runningCancel_->store(true);
+            }
+        }
+        wake_.notify_all();
         if (worker_.joinable()) {
             worker_.join();
         }
-    }
-
-    void ClassEdits::beforeDestruction()
-    {
-        wanted_ = 0;
-        joinChecks();
         if (loop_ != nullptr) {
+            if (recheckTimer_ != 0) {
+                loop_->cancelDelayed(recheckTimer_);
+            }
             loop_->cancelPosts(this);
         }
         newui::Model::beforeDestruction();

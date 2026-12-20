@@ -399,6 +399,22 @@ uses. CL-3c is the edits whose correctness depends on finding every use (rename,
 find-references has to be right, so it comes last and is tested hardest. CL-4 builds on CL-3c (moving a member
 between classes rewrites its uses; changing ownership rewrites `make_unique`).
 
+**CL-3c proposal (not built): edits that touch many files that aren't open.** CL-3a opens a background tab for each
+file an edit changes that isn't open. That's fine for a few files; a rename used in 60 files would bury the user's own
+tabs. Instead:
+- Past a threshold (say 5 files not open), an edit changes those files in hidden buffers: the same text model and undo
+  as an editor, no tab, no window. They count as unsaved everywhere a buffer does (`WorkspaceInfo`, the index, the class
+  model, Problems, the "changed since" check), so nothing downstream changes.
+- A strip above the editors says "Rename shapeAt: 58 files changed, unsaved" with **Save all**, **Review** and
+  **Undo**. Review opens a list of the files with their diffs (the Claude panel's diff rows); opening one makes its
+  hidden buffer that tab's document, unsaved edits and undo history kept.
+- Save all writes the hidden buffers (and the open tabs it changed) and drops the strip; Undo is Undo Last Class Edit.
+  Closing the window or the folder asks about them like unsaved tabs, naming the edit rather than 58 files.
+- A file changed on disk under a hidden buffer gets the open tab's rule (reload if untouched since the edit, else ask),
+  but asked once for the edit.
+- Open question: whether a hidden buffer outlives the edit's undo history (kMaxUndo), or the strip forces a choice
+  first.
+
 CL-0 as built: `classmodel` (std + lex: `include/classmodel/classmodel.h`, `rules.h`), `onChanged` a std-only
 `classmodel::Signal` (the library doesn't link newui; CL-1's view-side model re-fires it as a Delegate).
 `TypeRef` is a tree (Named / pointer / reference / array / template parameter, with arguments) rather than a flat
@@ -536,6 +552,8 @@ CL-3a as built.
   macro argument is placed where it is written; one inside a macro body is marked as in a macro. Found while
   building it: references inside macro expansions were never counted before (the main-file check said no to macro
   locations); they are now.
+- **Snapshots.** The index keeps each file as an immutable shared version (an update replaces it), so
+  `ProjectIndex::snapshot()` only copies the map of pointers.
 - **Cost on this repo** (Debug build, 510 files with `ide/`, format 14 -> 15): cold index 23.2 s -> 24.0 s; warm
   1.04 s -> 1.05 s; cache 9.7 MB -> 13.2 MB (+35%); cache load 542 ms -> 644 ms.
 - **Follow caret** picks the innermost row whose span (declaration or definition, in the caret's file) holds the
@@ -546,13 +564,20 @@ CL-3a as built.
   each file's editor (a query): the open tab, or one opened in the background (not selected, never saved). Each
   editor applies its part as one undo group, so Ctrl+Z in one editor takes back that file's part. "Undo Last Class
   Edit" (Edit menu, Ctrl+Z in a diagram or the Symbols view, the Symbols context menu) undoes every file. It uses
-  the same "changed since" check as "Undo this turn" (now shared): any file edited since refuses the whole undo and
-  names it in the status bar. An undone edit closes the background tabs it opened if they are back to the disk text.
+  the same "changed since" check as "Undo this turn" (now shared): a file back to its text before the edit (undone in
+  its own editor) counts as undone and the rest are undone; a file changed any other way refuses the whole undo and is
+  named in the status bar. An undone edit closes the background tabs it opened if they are back to the disk text.
   Up to 50 edits are kept. Each applied or undone file goes to the MCP edit observer: as the calling client's edit
   while an MCP tool runs, otherwise as the user's.
-- **Edit diagnostics.** A check is a function from the edited files' text to diagnostics (file, line, column,
-  error or warning, message, member id); it runs on a worker after the edit and posts its results back. A new edit
-  or the undo replaces them. They show as squiggles in the editors, first in Problems ("class edit"), and on the
+- **Edit diagnostics.** A check is a function from `EditCheckInput` to diagnostics (file, line, column, error or
+  warning, message, member id). The input is fixed when the check starts: the text of the edited files and of the
+  files its last diagnostics were in, a read-only `cpptools::IndexSnapshot` (`referencesTo`, symbols and extents,
+  `declarationsOf`, `membersOf`) and the class model's `ClassSnapshot`, both views that don't change while it runs,
+  and a cancel flag to poll. Checks run on one worker thread for the window's life, in order; a new edit's checks go
+  first, and a check still running for an older edit is cancelled and queued again after it (the UI thread never
+  waits on a check). Each applied edit's diagnostics stay until its checks come back empty or it is undone; several
+  edits' coexist. They run again, after a 250 ms pause, when what they read changed: a buffer (any typing, a save), the
+  index (each Symbols update, which follows disk changes too). An edit's re-run replaces only its own. They show as squiggles in the editors, first in Problems ("class edit"), and on the
   member's row in Symbols and diagrams (Error badge, "N errors", messages on hover). The only check is a test one:
   `test-marker` reports each `CLASS_EDIT_TEST_ERROR` in the edited text.
 - **Test trigger.** Nothing in the UI makes a class edit before CL-3b: `--test-class-edit <json5>` (tests only)

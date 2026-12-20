@@ -1382,7 +1382,9 @@ struct Reader {
 
 struct ProjectIndex::Impl {
     mutable std::mutex mutex;
-    std::map<std::string, IndexedFile> files;   // keyOf(path) -> file; changed only through put() and drop()
+    // keyOf(path) -> file; changed only through put() and drop(). Shared and never changed in place: a snapshot copies
+    // the pointers.
+    std::map<std::string, std::shared_ptr<const IndexedFile>> files;
     Roots roots;
     FlagsProvider flags = [](const std::string& file) { return compileFlagsFor(file).args; };
 
@@ -1396,14 +1398,14 @@ struct ProjectIndex::Impl {
     void put(const std::string& key, IndexedFile file) {
         drop(key);
         link(key, file, true);
-        files[key] = std::move(file);
+        files[key] = std::make_shared<const IndexedFile>(std::move(file));
     }
     void drop(const std::string& key) {
         auto it = files.find(key);
         if (it == files.end()) {
             return;
         }
-        link(key, it->second, false);
+        link(key, *it->second, false);
         files.erase(it);
     }
     void relinkAll() {
@@ -1412,7 +1414,7 @@ struct ProjectIndex::Impl {
         byFactField.clear();
         byOutside.clear();
         for (const auto& entry : files) {
-            link(entry.first, entry.second, true);
+            link(entry.first, *entry.second, true);
         }
     }
 
@@ -1525,8 +1527,8 @@ IndexProgress ProjectIndex::indexFiles(const std::vector<std::string>& requested
                 {
                     std::lock_guard<std::mutex> lock(impl_->mutex);
                     auto it = impl_->files.find(keyOf(path));
-                    fresh = it != impl_->files.end() && it->second.parsed && it->second.modified == modified
-                            && it->second.size == size && it->second.flagsHash == flagsHash;
+                    fresh = it != impl_->files.end() && it->second->parsed && it->second->modified == modified
+                            && it->second->size == size && it->second->flagsHash == flagsHash;
                 }
                 if (!fresh) {
                     // Touched but not changed (a checkout, a formatter that wrote the same text): the bytes say so.
@@ -1534,14 +1536,16 @@ IndexProgress ProjectIndex::indexFiles(const std::vector<std::string>& requested
                     {
                         std::lock_guard<std::mutex> lock(impl_->mutex);
                         auto it = impl_->files.find(keyOf(path));
-                        if (it != impl_->files.end() && it->second.parsed && it->second.flagsHash == flagsHash) known = it->second.contentHash;
+                        if (it != impl_->files.end() && it->second->parsed && it->second->flagsHash == flagsHash) known = it->second->contentHash;
                     }
                     if (known != 0 && hashFile(path) == known) {
                         std::lock_guard<std::mutex> lock(impl_->mutex);
                         auto it = impl_->files.find(keyOf(path));
                         if (it != impl_->files.end()) {
-                            it->second.modified = modified;
-                            it->second.size = size;
+                            auto copy = std::make_shared<IndexedFile>(*it->second);   // never changed in place
+                            copy->modified = modified;
+                            copy->size = size;
+                            it->second = std::move(copy);
                             fresh = true;
                         }
                     }
@@ -1613,7 +1617,7 @@ std::size_t ProjectIndex::fileCount() const {
 std::vector<std::string> ProjectIndex::files() const {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     std::vector<std::string> paths;
-    for (const auto& entry : impl_->files) paths.push_back(entry.second.path);
+    for (const auto& entry : impl_->files) paths.push_back(entry.second->path);
     return paths;
 }
 
@@ -1625,7 +1629,7 @@ bool ProjectIndex::hasFile(const std::string& path) const {
 std::vector<IndexedSymbol> ProjectIndex::symbolsIn(const std::string& path) const {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     auto it = impl_->files.find(keyOf(normalizePath(path)));
-    return it == impl_->files.end() ? std::vector<IndexedSymbol>() : it->second.symbols;
+    return it == impl_->files.end() ? std::vector<IndexedSymbol>() : it->second->symbols;
 }
 
 ProjectIndex::Problems ProjectIndex::problemsIn(const std::string& path) const {
@@ -1633,10 +1637,10 @@ ProjectIndex::Problems ProjectIndex::problemsIn(const std::string& path) const {
     auto it = impl_->files.find(keyOf(normalizePath(path)));
     Problems problems;
     if (it != impl_->files.end()) {
-        problems.errors = it->second.errors;
-        problems.warnings = it->second.warnings;
-        problems.unresolvedIncludes = it->second.unresolvedIncludes;
-        problems.samples = it->second.samples;
+        problems.errors = it->second->errors;
+        problems.warnings = it->second->warnings;
+        problems.unresolvedIncludes = it->second->unresolvedIncludes;
+        problems.samples = it->second->samples;
     }
     return problems;
 }
@@ -1644,24 +1648,24 @@ ProjectIndex::Problems ProjectIndex::problemsIn(const std::string& path) const {
 std::vector<IncludeEdge> ProjectIndex::includesOf(const std::string& path) const {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     auto it = impl_->files.find(keyOf(normalizePath(path)));
-    return it == impl_->files.end() ? std::vector<IncludeEdge>() : it->second.includes;
+    return it == impl_->files.end() ? std::vector<IncludeEdge>() : it->second->includes;
 }
 
 std::map<std::string, std::uint32_t> ProjectIndex::referencesOf(const std::string& path) const {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     auto it = impl_->files.find(keyOf(normalizePath(path)));
-    return it == impl_->files.end() ? std::map<std::string, std::uint32_t>() : it->second.references;
+    return it == impl_->files.end() ? std::map<std::string, std::uint32_t>() : it->second->references;
 }
 
 std::map<std::string, std::vector<std::string>> ProjectIndex::declaringFiles() const {
     std::map<std::string, std::vector<std::string>> found;
     std::lock_guard<std::mutex> lock(impl_->mutex);
     for (const auto& entry : impl_->files) {
-        for (const IndexedSymbol& symbol : entry.second.symbols) {
+        for (const IndexedSymbol& symbol : entry.second->symbols) {
             // Every header that opens a namespace declares it, so naming one says nothing about which header is used.
             if (symbol.kind == SymbolKind::Namespace) continue;
             std::vector<std::string>& files = found[symbol.usr];
-            if (std::find(files.begin(), files.end(), entry.second.path) == files.end()) files.push_back(entry.second.path);
+            if (std::find(files.begin(), files.end(), entry.second->path) == files.end()) files.push_back(entry.second->path);
         }
     }
     return found;
@@ -1673,7 +1677,7 @@ std::vector<IndexedSymbol> ProjectIndex::findClasses(const std::string& filter) 
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         for (const auto& entry : impl_->files) {
-            for (const IndexedSymbol& symbol : entry.second.symbols) {
+            for (const IndexedSymbol& symbol : entry.second->symbols) {
                 if (!symbol.isDefinition) continue;
                 if (symbol.kind != SymbolKind::Class && symbol.kind != SymbolKind::Struct && symbol.kind != SymbolKind::ClassTemplate) continue;
                 if (!needle.empty() && lowered(symbol.qualifiedName).find(needle) == std::string::npos) continue;
@@ -1700,7 +1704,7 @@ std::vector<IndexedSymbol> ProjectIndex::findSymbols(const std::string& filter, 
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         for (const auto& entry : impl_->files) {
-            for (const IndexedSymbol& symbol : entry.second.symbols) {
+            for (const IndexedSymbol& symbol : entry.second->symbols) {
                 if (symbol.kind == SymbolKind::Namespace || symbol.usr.empty()) continue;
                 if (lowered(symbol.name).find(needle) == std::string::npos) continue;
                 auto it = byUsr.find(symbol.usr);
@@ -1732,7 +1736,7 @@ std::vector<IndexedSymbol> ProjectIndex::declarationsOf(const std::string& usr) 
     for (const std::string& key : keys->second) {
         auto file = impl_->files.find(key);
         if (file == impl_->files.end()) continue;
-        for (const IndexedSymbol& symbol : file->second.symbols) {
+        for (const IndexedSymbol& symbol : file->second->symbols) {
             if (symbol.usr == usr) found.push_back(symbol);
         }
     }
@@ -1747,7 +1751,7 @@ std::vector<IndexedSymbol> ProjectIndex::membersOf(const std::string& parentUsr)
     for (const std::string& key : keys->second) {   // file keys in order: a stable order for the same index
         auto file = impl_->files.find(key);
         if (file == impl_->files.end()) continue;
-        for (const IndexedSymbol& symbol : file->second.symbols) {
+        for (const IndexedSymbol& symbol : file->second->symbols) {
             if (symbol.parentUsr == parentUsr) found.push_back(symbol);
         }
     }
@@ -1762,7 +1766,7 @@ std::uint32_t ProjectIndex::memberFactsFor(const std::string& fieldUsr) const {
     for (const std::string& key : keys->second) {
         auto file = impl_->files.find(key);
         if (file == impl_->files.end()) continue;
-        for (const MemberFact& fact : file->second.memberFacts) {
+        for (const MemberFact& fact : file->second->memberFacts) {
             if (fact.fieldUsr == fieldUsr) kinds |= fact.kind;
         }
     }
@@ -1776,8 +1780,8 @@ bool ProjectIndex::outsideClass(const std::string& usr, OutsideClass& out) const
     for (const std::string& key : keys->second) {
         auto file = impl_->files.find(key);
         if (file == impl_->files.end()) continue;
-        auto found = file->second.outsideClasses.find(usr);
-        if (found != file->second.outsideClasses.end()) {
+        auto found = file->second->outsideClasses.find(usr);
+        if (found != file->second->outsideClasses.end()) {
             out = found->second;
             return true;
         }
@@ -1789,7 +1793,7 @@ std::map<std::string, std::uint32_t> ProjectIndex::memberFacts() const {
     std::map<std::string, std::uint32_t> facts;
     std::lock_guard<std::mutex> lock(impl_->mutex);
     for (const auto& entry : impl_->files) {
-        for (const MemberFact& fact : entry.second.memberFacts) {
+        for (const MemberFact& fact : entry.second->memberFacts) {
             facts[fact.fieldUsr] |= fact.kind;
         }
     }
@@ -1800,7 +1804,7 @@ std::map<std::string, OutsideClass> ProjectIndex::outsideClasses() const {
     std::map<std::string, OutsideClass> all;
     std::lock_guard<std::mutex> lock(impl_->mutex);
     for (const auto& entry : impl_->files) {
-        for (const auto& cls : entry.second.outsideClasses) {
+        for (const auto& cls : entry.second->outsideClasses) {
             all.emplace(cls.first, cls.second);
         }
     }
@@ -1810,7 +1814,7 @@ std::map<std::string, OutsideClass> ProjectIndex::outsideClasses() const {
 std::vector<MemberFact> ProjectIndex::memberFactsIn(const std::string& path) const {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     auto it = impl_->files.find(keyOf(normalizePath(path)));
-    return it == impl_->files.end() ? std::vector<MemberFact>() : it->second.memberFacts;
+    return it == impl_->files.end() ? std::vector<MemberFact>() : it->second->memberFacts;
 }
 
 std::vector<std::string> ProjectIndex::includers(const std::string& path, bool transitive) const {
@@ -1818,8 +1822,8 @@ std::vector<std::string> ProjectIndex::includers(const std::string& path, bool t
     // included file -> the files that include it directly
     std::map<std::string, std::vector<std::string>> directly;
     for (const auto& entry : impl_->files) {
-        for (const IncludeEdge& edge : entry.second.includes) {
-            directly[keyOf(edge.included)].push_back(entry.second.path);
+        for (const IncludeEdge& edge : entry.second->includes) {
+            directly[keyOf(edge.included)].push_back(entry.second->path);
         }
     }
     std::vector<std::string> found;
@@ -1844,8 +1848,8 @@ std::size_t ProjectIndex::referenceCount(const std::string& usr) const {
     std::size_t total = 0;
     std::lock_guard<std::mutex> lock(impl_->mutex);
     for (const auto& entry : impl_->files) {
-        auto it = entry.second.references.find(usr);
-        if (it != entry.second.references.end()) total += it->second;
+        auto it = entry.second->references.find(usr);
+        if (it != entry.second->references.end()) total += it->second;
     }
     return total;
 }
@@ -1864,12 +1868,75 @@ std::vector<Reference> ProjectIndex::referencesTo(const std::string& usr) const 
     std::vector<Reference> found;
     std::lock_guard<std::mutex> lock(impl_->mutex);
     for (const auto& entry : impl_->files) {   // by key: sorted by path
-        auto it = entry.second.referenceSites.find(usr);
-        if (it == entry.second.referenceSites.end()) {
+        auto it = entry.second->referenceSites.find(usr);
+        if (it == entry.second->referenceSites.end()) {
             continue;
         }
         for (const ReferenceSite& site : it->second) {
-            found.push_back(Reference{ entry.second.path, site });
+            found.push_back(Reference{ entry.second->path, site });
+        }
+    }
+    return found;
+}
+
+std::shared_ptr<const IndexSnapshot> ProjectIndex::snapshot() const {
+    auto view = std::make_shared<IndexSnapshot>();
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    view->files_ = impl_->files;
+    return view;
+}
+
+std::vector<std::string> IndexSnapshot::files() const {
+    std::vector<std::string> paths;
+    for (const auto& entry : files_) {
+        paths.push_back(entry.second->path);
+    }
+    return paths;
+}
+
+const IndexedFile* IndexSnapshot::file(const std::string& path) const {
+    auto it = files_.find(keyOf(ProjectIndex::normalizePath(path)));
+    return it == files_.end() ? nullptr : it->second.get();
+}
+
+std::vector<IndexedSymbol> IndexSnapshot::symbolsIn(const std::string& path) const {
+    const IndexedFile* found = file(path);
+    return found != nullptr ? found->symbols : std::vector<IndexedSymbol>();
+}
+
+std::vector<IndexedSymbol> IndexSnapshot::declarationsOf(const std::string& usr) const {
+    std::vector<IndexedSymbol> found;
+    for (const auto& entry : files_) {   // every file: a snapshot keeps no lookups
+        for (const IndexedSymbol& symbol : entry.second->symbols) {
+            if (symbol.usr == usr) {
+                found.push_back(symbol);
+            }
+        }
+    }
+    return found;
+}
+
+std::vector<IndexedSymbol> IndexSnapshot::membersOf(const std::string& parentUsr) const {
+    std::vector<IndexedSymbol> found;
+    for (const auto& entry : files_) {
+        for (const IndexedSymbol& symbol : entry.second->symbols) {
+            if (symbol.parentUsr == parentUsr) {
+                found.push_back(symbol);
+            }
+        }
+    }
+    return found;
+}
+
+std::vector<Reference> IndexSnapshot::referencesTo(const std::string& usr) const {
+    std::vector<Reference> found;
+    for (const auto& entry : files_) {
+        auto it = entry.second->referenceSites.find(usr);
+        if (it == entry.second->referenceSites.end()) {
+            continue;
+        }
+        for (const ReferenceSite& site : it->second) {
+            found.push_back(Reference{ entry.second->path, site });
         }
     }
     return found;
@@ -1879,7 +1946,7 @@ std::size_t ProjectIndex::referencingFileCount(const std::string& usr) const {
     std::size_t files = 0;
     std::lock_guard<std::mutex> lock(impl_->mutex);
     for (const auto& entry : impl_->files) {
-        files += entry.second.references.count(usr);
+        files += entry.second->references.count(usr);
     }
     return files;
 }
@@ -1906,7 +1973,7 @@ bool ProjectIndex::write(const std::string& cachePath) const {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     put(out, static_cast<std::uint64_t>(impl_->files.size()));
     for (const auto& entry : impl_->files) {
-        const IndexedFile& file = entry.second;
+        const IndexedFile& file = *entry.second;
         put(out, file.path);
         put(out, static_cast<std::uint64_t>(file.modified));
         put(out, file.size);
@@ -2001,7 +2068,7 @@ bool ProjectIndex::load(const std::string& cachePath) {
     Reader reader{ in };
     if (reader.number() != kFormatVersion) return false;
 
-    std::map<std::string, IndexedFile> loaded;
+    std::map<std::string, std::shared_ptr<const IndexedFile>> loaded;
     const std::uint64_t fileCount = reader.number();
     for (std::uint64_t f = 0; f < fileCount && reader.good; ++f) {
         IndexedFile file;
@@ -2099,7 +2166,8 @@ bool ProjectIndex::load(const std::string& cachePath) {
             for (std::uint64_t b = 0; b < bases && reader.good; ++b) cls.bases.push_back(reader.text());
             file.outsideClasses[usr] = std::move(cls);
         }
-        loaded[keyOf(file.path)] = std::move(file);
+        const std::string key = keyOf(file.path);   // before the move: the right side of = runs first
+        loaded[key] = std::make_shared<const IndexedFile>(std::move(file));
     }
     if (!reader.good) return false;
     std::lock_guard<std::mutex> lock(impl_->mutex);

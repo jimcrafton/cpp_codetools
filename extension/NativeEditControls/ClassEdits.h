@@ -10,19 +10,26 @@
 #include <newui/models.h>
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
 
 namespace newui { class RunLoop; }
+namespace cpptools { class IndexSnapshot; }
 
 namespace CodeToolsVsix
 {
     class NativeEditor;
+    struct ClassSnapshot;
 
     // One replacement in a file, in UTF-8 bytes into the text it was planned on (the planners' unit).
     struct ByteEdit
@@ -69,22 +76,38 @@ namespace CodeToolsVsix
         bool isError = true;
         std::string message;
         std::string symbolId;     // the member or class it is about ("" none)
+
+        bool operator==(const EditDiagnostic& o) const
+        {
+            return path == o.path && line == o.line && column == o.column && isError == o.isError && message == o.message &&
+                   symbolId == o.symbolId;
+        }
     };
 
-    // What a check reads, on a worker thread: the edit, and each edited file's text after it (UTF-8).
+    // What a check reads, on the worker. Fixed when the check starts: the files' text, and the index and class model as
+    // they were then (read-only views that don't change while it runs).
     struct EditCheckInput
     {
         std::string label;
         std::vector<std::string> subjects;
+        // The edited files and the files its last diagnostics were in, as the buffers (or the disk) have them now (UTF-8).
         std::vector<std::pair<std::wstring, std::string>> files;
+        std::shared_ptr<const cpptools::IndexSnapshot> index;   // null: no index (tests)
+        std::shared_ptr<const ClassSnapshot> classes;           // null: no class model
+        std::shared_ptr<const std::atomic<bool>> cancel;
+
+        // A newer run, an undo or closing the window: stop and return anything (it is dropped). Poll it in long work.
+        bool cancelled() const { return cancel && cancel->load(); }
     };
     using EditCheck = std::function<std::vector<EditDiagnostic>(const EditCheckInput&)>;
 
-    // The class edits made in one window: the undo history and the latest checks' diagnostics.
+    // The class edits made in one window: the undo history, and each edit's diagnostics while its checks find problems.
     class ClassEdits : public newui::Model
     {
     public:
         static constexpr std::size_t kMaxUndo = 50;
+        // The pause after a change before the outstanding checks run again.
+        static constexpr std::chrono::milliseconds kRecheckDelay{ 250 };
         // The check that tests use: every line holding kTestMarker is an error about the edit's first subject.
         static constexpr const char* kTestCheck = "test-marker";
         static constexpr const char* kTestMarker = "CLASS_EDIT_TEST_ERROR";
@@ -95,11 +118,16 @@ namespace CodeToolsVsix
         // Where the buffers are: a query for the editor showing a file (path, opened, editor), answered by whoever owns
         // the tabs; it opens a background tab when the file isn't open (and says so in `opened`). Null: it can't.
         newui::Delegate<ClassEdits, const std::wstring&, bool&, NativeEditor*&> onEditorWanted;
+        // The editor showing a file if one is open; never opens one (null: read the disk).
+        newui::Delegate<ClassEdits, const std::wstring&, NativeEditor*&> onOpenEditorWanted;
+        // What checks read besides the files: the index and the class model now (either may stay null).
+        newui::Delegate<ClassEdits, std::shared_ptr<const cpptools::IndexSnapshot>&, std::shared_ptr<const ClassSnapshot>&>
+            onContextWanted;
         // An undo put back a file whose tab the edit had opened, and its text is the file's again: the tab can close.
         newui::Delegate<ClassEdits, const std::wstring&> onTabDone;
 
-        // Checks post their results to `loop`; without one they run before apply() returns.
-        void setRunLoop(newui::RunLoop* loop) { loop_ = loop; }
+        // Checks run on a worker and post their results to `loop`; without one they run before apply() returns.
+        void setRunLoop(newui::RunLoop* loop);
 
         // Applies the edit to the open buffers, opening a background tab for a file that isn't open. Every file is checked
         // before any changes: false, `error` says why, and nothing changed when one can't be applied.
@@ -107,14 +135,20 @@ namespace CodeToolsVsix
 
         bool canUndo() const { return !history_.empty(); }
         std::string undoLabel() const { return history_.empty() ? std::string() : history_.back().label; }
-        // Undoes the last class edit in every file it touched (a tab it opened, and nobody saved since, closes again).
-        // A file edited since refuses the whole undo: false, nothing changes, and `error` names the files.
+        // Undoes the last class edit in every file it touched (a tab it opened, and nobody saved since, closes again). A
+        // file already back to its text before the edit (undone in its own editor) counts as undone. A file changed in any
+        // other way refuses the whole undo: false, nothing changes, and `error` names the files.
         bool undo(std::string& error);
 
-        // Checks by name (registered once, plain functions; they run on a worker).
+        // Checks by name (registered once; they run on the worker).
         void addCheck(const std::string& name, EditCheck check);
+        // Every applied edit's latest diagnostics, oldest edit first. An edit's stay until its checks come back empty or it
+        // is undone.
         const std::vector<EditDiagnostic>& diagnostics() const { return diagnostics_; }
         std::uint64_t diagnosticsRun() const { return run_; }   // changes whenever diagnostics() does
+        // Something an outstanding check reads may have changed (a buffer, a file on disk, the index): after a pause,
+        // each edit with diagnostics runs its checks again if what they read differs from their last run.
+        void recheck();
 
         // Each applied edit, and each undo, file by file: for the MCP edit observer.
         newui::Delegate<ClassEdits, const std::vector<FileChange>&> onApplied;
@@ -125,23 +159,64 @@ namespace CodeToolsVsix
     private:
         struct Entry
         {
+            std::uint64_t id = 0;
             std::string label;
             std::vector<FileChange> changes;
             std::vector<std::wstring> opened;   // the files it opened a tab for
-            std::uint64_t run = 0;              // its checks' run
+        };
+        // An applied edit whose checks are running or found something.
+        struct Watched
+        {
+            std::uint64_t id = 0;   // its Entry's
+            std::string label;
+            std::vector<std::string> subjects;
+            std::vector<std::string> checks;
+            std::vector<std::wstring> files;   // the files it edited
+            std::vector<EditDiagnostic> found;
+            std::uint64_t job = 0;             // the run whose results are wanted
+            // What that run read: a recheck with the same inputs is skipped.
+            std::vector<std::pair<std::wstring, std::string>> read;
+            std::shared_ptr<const cpptools::IndexSnapshot> index;
+            std::shared_ptr<const ClassSnapshot> classes;
+        };
+        struct Job
+        {
+            std::uint64_t entry = 0;
+            std::uint64_t id = 0;
+            std::vector<EditCheck> checks;
+            EditCheckInput input;
+            std::shared_ptr<std::atomic<bool>> cancel;
         };
 
         NativeEditor* editorFor(const std::wstring& path, bool& opened);
-        void startChecks(const ClassEdit& edit, const std::vector<FileChange>& changes);
-        void deliver(std::uint64_t run, std::vector<EditDiagnostic> found);
-        void joinChecks();
+        std::string textOf(const std::wstring& path);   // the open buffer's, else the disk's (UTF-8)
+        Watched* watched(std::uint64_t entry);
+        void queueChecks(Watched& edit, bool first);   // first: ahead of the queue (a new edit)
+        void cancelJobs(std::uint64_t entry);
+        void requeueRunning();
+        void runRecheck();
+        void deliver(std::uint64_t entry, std::uint64_t job, std::vector<EditDiagnostic> found);
+        void publish();
+        void workerLoop(newui::RunLoop* loop);
+        static std::vector<EditDiagnostic> runChecks(const Job& job);
 
         newui::RunLoop* loop_ = nullptr;
         std::vector<Entry> history_;
+        std::uint64_t nextEntry_ = 0;
         std::map<std::string, EditCheck> checks_;
+        std::vector<Watched> watched_;   // oldest first
         std::vector<EditDiagnostic> diagnostics_;
         std::uint64_t run_ = 0;
+        std::uint64_t nextJob_ = 0;
+        std::uintptr_t recheckTimer_ = 0;   // a postDelayed handle; 0 none
+
+        // The worker: one thread for the window's life, taking jobs in order.
         std::thread worker_;
-        std::atomic<std::uint64_t> wanted_{ 0 };   // the run whose results are still wanted
+        std::mutex mutex_;
+        std::condition_variable wake_;
+        std::deque<Job> queue_;                          // under mutex_
+        std::uint64_t runningEntry_ = 0;                 // under mutex_; 0 none
+        std::shared_ptr<std::atomic<bool>> runningCancel_;   // under mutex_
+        bool stopping_ = false;                          // under mutex_
     };
 }

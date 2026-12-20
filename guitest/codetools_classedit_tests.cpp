@@ -169,20 +169,32 @@ TEST(ClassEditGui, AClosedFileOpensBehindAndOneUndoTakesBackEveryFile) {
     EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.textOf("cppEditorText") == kSource; })) << app.textOf("cppEditorText");
     EXPECT_EQ(readFile(closed), kClosed);
 
-    // Again, then Ctrl+Z in shape.cpp's editor: only its part goes back, and the whole undo is refused, naming it.
+    // Again, then a hand edit in shape.cpp: the whole undo is refused, naming it.
     app.chooseMenuItem("menuBar", "Edit", "Apply Test Class Edit");
     ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return tabs(app).size() == 3; })) << tabsText(app) << status(app);
     ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.textOf("cppEditorText").find("return 2") != std::string::npos; }));
+    const std::string edited = app.textOf("cppEditorText");
     app.clickAt(app.textPoint("cppEditorText", 0));
-    app.key('Z', true);
-    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.textOf("cppEditorText") == kSource; })) << app.textOf("cppEditorText");
+    app.type(L"x");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.textOf("cppEditorText") == "x" + edited; })) << app.textOf("cppEditorText");
     app.chooseMenuItem("menuBar", "Edit", "Undo Last Class Edit");
     EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return status(app).find("was not undone") != std::string::npos; })) << status(app);
     EXPECT_NE(status(app).find("shape.cpp"), std::string::npos) << status(app);
     EXPECT_EQ(status(app).find("shape.h"), std::string::npos) << status(app);
     EXPECT_EQ(tabs(app).size(), 3u) << "nothing undone: " << tabsText(app);
+
+    // Ctrl+Z twice in shape.cpp's editor: the typing, then the edit's part there. That file now counts as undone, so the
+    // whole undo takes back the rest. (Back into the editor first: the menu took the keyboard.)
+    app.clickAt(app.textPoint("cppEditorText", 0));
+    app.key('Z', true);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.textOf("cppEditorText") == edited; })) << app.textOf("cppEditorText");
+    app.key('Z', true);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.textOf("cppEditorText") == kSource; })) << app.textOf("cppEditorText");
+    app.chooseMenuItem("menuBar", "Edit", "Undo Last Class Edit");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return tabs(app).size() == 2; })) << tabsText(app) << status(app);
+    EXPECT_FALSE(hasTab(app, "closed.cpp"));
     app.doubleClickRow("explorerTree", "shape.h");
-    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.textOf("cppEditorText").find("void spin();") != std::string::npos; }))
-        << app.textOf("cppEditorText");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.textOf("cppEditorText") == kHeader; })) << app.textOf("cppEditorText");
     EXPECT_EQ(readFile(header), kHeader) << "never saved";
+    EXPECT_EQ(readFile(closed), kClosed);
 }

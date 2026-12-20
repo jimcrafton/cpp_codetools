@@ -207,6 +207,11 @@ namespace codetools
             opened = editor != nullptr;
             return newui::SyncReturn::Handled;
         });
+        connect(classEdits_->onOpenEditorWanted, [this](ClassEdits&, const std::wstring& path, NativeEditor*& editor) {
+            const std::optional<std::size_t> open = tabs_->find(path);
+            editor = open ? tabs_->editorAt(*open) : nullptr;
+            return newui::SyncReturn::Handled;
+        });
         connect(classEdits_->onTabDone, [this](ClassEdits&, const std::wstring& path) {
             if (const std::optional<std::size_t> open = tabs_->find(path))
             {

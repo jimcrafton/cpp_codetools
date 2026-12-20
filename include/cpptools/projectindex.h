@@ -179,6 +179,24 @@ struct IndexProgress {
     std::vector<std::string> reread;   // the files parsed (or tried) this run: what was not up to date
 };
 
+// The index at one moment, read-only: what edit checks read on a worker while the index goes on changing. Cheap to
+// take (it shares the files; the index never changes one in place) and never changes after.
+class IndexSnapshot {
+public:
+    std::vector<std::string> files() const;
+    const IndexedFile* file(const std::string& path) const;   // null: not indexed
+    std::vector<IndexedSymbol> symbolsIn(const std::string& path) const;
+    std::vector<IndexedSymbol> declarationsOf(const std::string& usr) const;
+    std::vector<IndexedSymbol> membersOf(const std::string& parentUsr) const;
+    std::vector<Reference> referencesTo(const std::string& usr) const;
+    // Whether both saw the same index (the same version of every file).
+    bool sameAs(const IndexSnapshot& other) const { return files_ == other.files_; }
+
+private:
+    friend class ProjectIndex;
+    std::map<std::string, std::shared_ptr<const IndexedFile>> files_;   // as the index keys them
+};
+
 class ProjectIndex {
 public:
     // The flags to parse one file with; the default is compileFlagsFor(file).args.
@@ -269,6 +287,8 @@ public:
     // Every place the project's code refers to a symbol, by file then offset. An unsaved buffer given to updateFile()
     // counts as its file. A declaration and a definition are not references; a use of a template counts for it.
     std::vector<Reference> referencesTo(const std::string& usr) const;
+    // What is indexed now, as a view that doesn't change (see IndexSnapshot).
+    std::shared_ptr<const IndexSnapshot> snapshot() const;
 
     // --- persistence ---------------------------------------------------------------------------------
     // Safe to call while indexing runs: it writes what is in at that moment.

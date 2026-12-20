@@ -4,12 +4,18 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iterator>
+#include <map>
+#include <memory>
+#include <thread>
 
 #include <newui/rootview.h>
+#include <newui/runloop.h>
 #include <newui/utils.h>
 
 #include "../3rdparty/newui/unittests/testowner.h"
@@ -83,6 +89,11 @@ struct Harness {
                 editor = tabs->openInBackground(path, DocumentType::CppSource);
                 opened = editor != nullptr;
             }
+            return newui::SyncReturn::Handled;
+        });
+        edits->onOpenEditorWanted.add([this](ClassEdits&, const std::wstring& path, NativeEditor*& editor) {
+            const auto open = tabs->find(path);
+            editor = open ? tabs->editorAt(*open) : nullptr;
             return newui::SyncReturn::Handled;
         });
         edits->onTabDone.add([this](ClassEdits&, const std::wstring& path) {
@@ -187,11 +198,31 @@ TEST(ClassEdits, AFileEditedByHandSinceRefusesTheWholeUndoAndSaysWhich) {
     EXPECT_EQ(h.text("shape.h"), headerAfter) << "nothing undone";
     EXPECT_TRUE(h.edits->canUndo());
 
-    // Ctrl+Z in one editor still undoes that file's part.
+    // Ctrl+Z in one editor still undoes that file's part; that file then counts as undone, closed.cpp still refuses.
     h.editor("shape.h")->undoOnce();
     EXPECT_EQ(h.text("shape.h"), h.disk("shape.h"));
-    EXPECT_FALSE(h.edits->undo(error)) << "still refused: two files changed since now";
-    EXPECT_NE(error.find("shape.h"), std::string::npos) << error;
+    EXPECT_FALSE(h.edits->undo(error));
+    EXPECT_NE(error.find("closed.cpp"), std::string::npos) << error;
+    EXPECT_EQ(error.find("shape.h"), std::string::npos) << "back to its text before the edit: " << error;
+}
+
+TEST(ClassEdits, AFileUndoneInItsOwnEditorCountsAsUndoneAndTheRestIsUndone) {
+    Harness h;
+    ASSERT_NE(h.tabs->open(h.path("shape.h"), DocumentType::CppSource), nullptr);
+    ASSERT_NE(h.tabs->open(h.path("shape.cpp"), DocumentType::CppSource), nullptr);
+    std::string error;
+    ASSERT_TRUE(h.edits->apply(h.sample(), error)) << error;
+    h.editor("shape.h")->undoOnce();   // Ctrl+Z in shape.h's editor
+    const std::size_t shapeHSteps = h.editor("shape.h")->undo_.size();
+
+    ASSERT_TRUE(h.edits->undo(error)) << error;
+    EXPECT_EQ(h.text("shape.h"), h.disk("shape.h"));
+    EXPECT_EQ(h.editor("shape.h")->undo_.size(), shapeHSteps) << "shape.h left alone: nothing to put back";
+    EXPECT_EQ(h.text("shape.cpp"), h.disk("shape.cpp"));
+    EXPECT_EQ(h.editor("closed.cpp"), nullptr) << "back to the disk text: its tab closes";
+    EXPECT_FALSE(h.edits->canUndo());
+    ASSERT_EQ(h.reported.size(), 2u);
+    EXPECT_EQ(h.reported[1].size(), 2u) << "only the files it put back are reported";
 }
 
 TEST(ClassEdits, AnEditThatDoesNotFitOneFileChangesNoFile) {
@@ -234,4 +265,166 @@ TEST(ClassEdits, ChecksRunAfterTheEditAndTheUndoTakesTheirDiagnosticsAway) {
 
     ASSERT_TRUE(h.edits->undo(error)) << error;
     EXPECT_TRUE(h.edits->diagnostics().empty());
+}
+
+namespace {
+
+// An edit that puts `insert` at the end of `file`'s line 1, checked with the test check.
+ClassEdit markerEdit(const Harness& h, const std::string& label, const std::string& file, const std::string& insert,
+                     const std::string& subject) {
+    ClassEdit edit;
+    edit.label = label;
+    edit.subjects = { subject };
+    edit.checks = { ClassEdits::kTestCheck };
+    const std::string text = h.text(file) == "<not open>" ? h.disk(file) : h.text(file);
+    edit.files.push_back(ClassEditFile{ h.path(file), { ByteEdit{ text.find('\n'), 0, insert } } });
+    return edit;
+}
+
+}  // namespace
+
+TEST(ClassEdits, AnEditsDiagnosticsStayUntilTheProblemIsFixedWhateverEditsComeAfter) {
+    Harness h;
+    h.edits->addCheck(ClassEdits::kTestCheck, &ClassEdits::testMarkerCheck);
+    ASSERT_NE(h.tabs->open(h.path("shape.h"), DocumentType::CppSource), nullptr);
+    ASSERT_NE(h.tabs->open(h.path("shape.cpp"), DocumentType::CppSource), nullptr);
+    std::string error;
+    ASSERT_TRUE(h.edits->apply(markerEdit(h, "A", "shape.h", std::string(" // ") + ClassEdits::kTestMarker, "a"), error)) << error;
+    ASSERT_EQ(h.edits->diagnostics().size(), 1u);
+
+    // B is unrelated and finds nothing: A's error stays.
+    ASSERT_TRUE(h.edits->apply(markerEdit(h, "B", "shape.cpp", " // fine", "b"), error)) << error;
+    ASSERT_EQ(h.edits->diagnostics().size(), 1u);
+    EXPECT_EQ(h.edits->diagnostics()[0].symbolId, "a");
+
+    // A buffer that changes elsewhere doesn't clear it.
+    h.editor("shape.cpp")->replaceDocumentText(0, 0, L"// typed\n");
+    h.edits->recheck();
+    ASSERT_EQ(h.edits->diagnostics().size(), 1u);
+
+    // The marker removed by hand: A's check runs again and comes back empty.
+    TextEditor* header = h.editor("shape.h");
+    const std::size_t at = header->text_.find(newui::utf8ToWide(ClassEdits::kTestMarker));
+    ASSERT_NE(at, std::wstring::npos);
+    header->replaceDocumentText(at, std::string(ClassEdits::kTestMarker).size(), L"fixed");
+    h.edits->recheck();
+    EXPECT_TRUE(h.edits->diagnostics().empty());
+}
+
+TEST(ClassEdits, UndoingTheEditThatFoundTheProblemClearsItAndOnlyIt) {
+    Harness h;
+    h.edits->addCheck(ClassEdits::kTestCheck, &ClassEdits::testMarkerCheck);
+    ASSERT_NE(h.tabs->open(h.path("shape.h"), DocumentType::CppSource), nullptr);
+    ASSERT_NE(h.tabs->open(h.path("shape.cpp"), DocumentType::CppSource), nullptr);
+    std::string error;
+    ASSERT_TRUE(h.edits->apply(markerEdit(h, "A", "shape.h", std::string(" // ") + ClassEdits::kTestMarker, "a"), error)) << error;
+    ASSERT_TRUE(h.edits->apply(markerEdit(h, "B", "shape.cpp", std::string(" // ") + ClassEdits::kTestMarker, "b"), error)) << error;
+    ASSERT_EQ(h.edits->diagnostics().size(), 2u) << "both edits' diagnostics at once";
+
+    ASSERT_TRUE(h.edits->undo(error)) << error;   // B
+    ASSERT_EQ(h.edits->diagnostics().size(), 1u);
+    EXPECT_EQ(h.edits->diagnostics()[0].symbolId, "a");
+    ASSERT_TRUE(h.edits->undo(error)) << error;   // A
+    EXPECT_TRUE(h.edits->diagnostics().empty());
+}
+
+namespace {
+
+void onLoop(newui::RunLoop& loop, const std::function<void()>& fn) {
+    std::promise<void> done;
+    loop.post([&]() {
+        fn();
+        done.set_value();
+    });
+    done.get_future().wait();
+}
+
+}  // namespace
+
+// The worker: a slow check doesn't hold up the UI thread or the next edit's checks, and polls its cancel flag.
+TEST(ClassEditsWorker, ASecondEditReturnsAtOnceAndOnlyItsResultsArrive) {
+    newui::RunLoop::RunLoopThread loopThread = newui::RunLoop::runThreaded();
+    newui::RunLoop& loop = *loopThread.loop;
+    loop.waitForStart();
+
+    std::map<std::wstring, std::unique_ptr<TextEditor>> editors;
+    editors[L"a.cpp"] = std::make_unique<TextEditor>();
+    editors[L"a.cpp"]->text_ = L"int a;\n";
+    editors[L"b.cpp"] = std::make_unique<TextEditor>();
+    editors[L"b.cpp"]->text_ = L"int b;\n";
+    std::atomic<int> slowRuns{ 0 };
+    std::atomic<bool> sawCancel{ false };
+    std::unique_ptr<TestOwner> owner;
+    ClassEdits* edits = nullptr;
+    onLoop(loop, [&]() {
+        owner = std::make_unique<TestOwner>();
+        edits = owner->make<ClassEdits>();
+        edits->setRunLoop(&loop);
+        auto find = [&editors](const std::wstring& path) {
+            auto it = editors.find(path);
+            return it != editors.end() ? static_cast<NativeEditor*>(it->second.get()) : nullptr;
+        };
+        edits->onEditorWanted.add([find](ClassEdits&, const std::wstring& path, bool&, NativeEditor*& editor) {
+            editor = find(path);
+            return newui::SyncReturn::Handled;
+        });
+        edits->onOpenEditorWanted.add([find](ClassEdits&, const std::wstring& path, NativeEditor*& editor) {
+            editor = find(path);
+            return newui::SyncReturn::Handled;
+        });
+        edits->addCheck(ClassEdits::kTestCheck, &ClassEdits::testMarkerCheck);
+        edits->addCheck("slow", [&](const EditCheckInput& input) {
+            ++slowRuns;
+            const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (!input.cancelled() && std::chrono::steady_clock::now() < end) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            sawCancel = sawCancel || input.cancelled();
+            return std::vector<EditDiagnostic>{ EditDiagnostic{ input.files.front().first, 1, 1, true, "slow", "" } };
+        });
+    });
+    onLoop(loop, [&]() {
+        ClassEdit slow;
+        slow.label = "slow";
+        slow.checks = { "slow" };
+        slow.files.push_back(ClassEditFile{ L"a.cpp", { ByteEdit{ 0, 0, "// a\n" } } });
+        std::string error;
+        ASSERT_TRUE(edits->apply(slow, error)) << error;
+    });
+    const auto started = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (slowRuns.load() == 0 && std::chrono::steady_clock::now() < started) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_EQ(slowRuns.load(), 1);
+
+    std::chrono::steady_clock::duration took{};
+    onLoop(loop, [&]() {
+        ClassEdit fast;
+        fast.label = "fast";
+        fast.checks = { ClassEdits::kTestCheck };
+        fast.files.push_back(ClassEditFile{ L"b.cpp", { ByteEdit{ 0, 0, std::string("// ") + ClassEdits::kTestMarker + "\n" } } });
+        std::string error;
+        const auto t0 = std::chrono::steady_clock::now();
+        ASSERT_TRUE(edits->apply(fast, error)) << error;
+        took = std::chrono::steady_clock::now() - t0;
+    });
+    EXPECT_LT(std::chrono::duration_cast<std::chrono::milliseconds>(took).count(), 100) << "apply() doesn't wait for the slow check";
+
+    std::vector<EditDiagnostic> shown;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (shown.empty() && std::chrono::steady_clock::now() < end) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        onLoop(loop, [&]() { shown = edits->diagnostics(); });
+    }
+    ASSERT_EQ(shown.size(), 1u);
+    EXPECT_EQ(shown[0].path, L"b.cpp");
+    EXPECT_TRUE(sawCancel.load()) << "the slow check saw its cancel flag";
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    onLoop(loop, [&]() { shown = edits->diagnostics(); });
+    ASSERT_EQ(shown.size(), 1u) << "the slow check (running again after the new edit) hasn't reported";
+    EXPECT_EQ(shown[0].path, L"b.cpp");
+
+    onLoop(loop, [&]() { owner.reset(); });   // stops the worker: the slow check sees its cancel flag
+    loop.quit();
+    loopThread.thread.join();
 }
