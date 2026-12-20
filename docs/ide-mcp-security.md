@@ -326,3 +326,23 @@ lines. Checked live through `codetools_mcp.exe` (python as the driver).
 2. Thread reaping, line cap, user-name failure (§4).
 3. Policy levels (§3), then the `open_folder` confirmation (§2) on top of them.
 4. Client process name in the status bar and Output (§5).
+
+## 7. Opening a folder you don't trust
+
+The checks above cover what a tool is asked to open, and the Designer's controller header (a `\\server` header is never
+read). They don't cover the code itself. libclang follows a file's `#include` lines and its compile flags (`-I`,
+`-include`, `compile_flags.txt`, `compile_commands.json`), and a `\\host\share` path there is opened like any other.
+The explorer's index, highlighting and the Designer's binding check all parse the folder's code as soon as it opens. So a
+hostile repository can make Windows send your NTLM sign-in to its host before anything else runs: before Claude, before
+any tool call, and before you open a file.
+
+The safety net is in Windows, not in the IDE: block outgoing NTLM over SMB.
+
+- Windows 11 24H2 and later: `Set-SmbClientConfiguration -BlockNTLM $true` (elevated PowerShell). Servers that still need
+  NTLM can be listed in `-BlockNTLMServerExceptionList`.
+- Earlier versions, or for all NTLM and not only SMB: the policy "Network security: Restrict NTLM: Outgoing NTLM traffic
+  to remote servers" set to "Deny all" (Local Security Policy, Security Options), with exceptions in "Add remote server
+  exceptions for NTLM authentication".
+
+Without one of these, open a repository you don't trust only in a VM or a Windows Sandbox.
+

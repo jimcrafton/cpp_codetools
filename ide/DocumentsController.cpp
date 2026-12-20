@@ -94,6 +94,10 @@ namespace codetools
                 });
                 if (DesignerView* view = designer->designer())
                 {
+                    connect(view->onFindClassHeader, [this](DesignerView&, const std::string& className, std::string& header) {
+                        onFindClassHeader.syncCallFirst(*this, className, header);
+                        return newui::SyncReturn::Handled;
+                    });
                     connect(view->onAskClaude, [this](DesignerView& sender, const std::string& text) {
                         for (std::size_t i = 0; i < tabs_->count(); ++i)
                         {

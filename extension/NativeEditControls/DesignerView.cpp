@@ -28,6 +28,8 @@
 #undef max
 #include <newui/reflection.h>
 #include <newui/reflectionio.h>
+#include <newui/componentproxy.h>
+#include <newui/rootcontroller.h>
 #pragma pop_macro("max")
 #pragma pop_macro("min")
 #include <newui/keyboard_constants.h>
@@ -1588,8 +1590,10 @@ namespace CodeToolsVsix
 
     std::string DesignerView::freshComponentName(const newui::Component& component)
     {
-        const newui::reflection::Class* clazz = newui::reflection::classinfo(typeid(component));
-        std::string base = clazz != nullptr ? clazz->name() : std::string("component");
+        std::string base = newui::ComponentProxy::classNameOf(component);
+        if (base.empty()) {
+            base = "component";
+        }
         base[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(base[0])));
         newui::RootViewProxy* root = workspace_->rootViewProxy();
         // A loaded file's component names aren't in the name manager: skip those too.
@@ -2043,41 +2047,80 @@ namespace CodeToolsVsix
     std::string DesignerView::frameDocumentText(const std::string& base) const
     {
         const std::string withTitle = newui::Bundle::withFrameTitle(base, documentSettings_->title());
-        return withControllerRef(newui::Bundle::instance().writeRootViewToText(*workspace_->rootViewProxy(), withTitle, /*designMode=*/true));
+        return newui::Bundle::instance().writeRootViewToText(*workspace_->rootViewProxy(), withTitle, /*designMode=*/true);
     }
 
-    std::string DesignerView::withControllerRef(std::string text) const
+    newui::Component* DesignerView::controllerComponent() const
     {
-        if (!controllerRef_ || shape_ != DocumentShape::Frame) {
-            return text;
+        if (workspace_ == nullptr || shape_ != DocumentShape::Frame) {
+            return nullptr;
         }
-        const std::wstring wide = utf8ToWide(text);
-        ControllerRef current;
-        if (readControllerRef(wide, current) && current == *controllerRef_) {
-            return text;
+        for (newui::Component* component : workspace_->rootViewProxy()->components()) {
+            if (dynamic_cast<newui::ComponentProxy*>(component) != nullptr ||
+                dynamic_cast<newui::RootController*>(component) != nullptr) {
+                return component;
+            }
         }
-        std::vector<TextEdit> edits;
-        std::wstring edited = wide;
-        if (!planSetControllerRef(wide, *controllerRef_, edits) || !applyTextEdits(edited, edits)) {
-            return text;   // a document that doesn't parse cleanly is left as it is
-        }
-        return wideToUtf8(edited);
+        return nullptr;
     }
 
-    void DesignerView::setControllerRef(const ControllerRef& ref)
+    std::optional<ControllerRef> DesignerView::controllerRef() const
     {
-        if (shape_ != DocumentShape::Frame) {
+        const newui::Component* component = controllerComponent();
+        if (component == nullptr) {
+            return std::nullopt;
+        }
+        ControllerRef ref;
+        ref.className = newui::ComponentProxy::classNameOf(*component);
+        ref.name = component->name();
+        ref.header = classHeader(ref.className);
+        return ref;
+    }
+
+    std::string DesignerView::classHeader(const std::string& className) const
+    {
+        auto created = createdHeaders_.find(className);
+        if (created != createdHeaders_.end()) {
+            return created->second;
+        }
+        std::string header;
+        DesignerView& self = const_cast<DesignerView&>(*this);
+        self.onFindClassHeader.syncCallFirst(self, className, header);
+        return header.empty() ? className + ".h" : header;
+    }
+
+    void DesignerView::addControllerComponent(const std::string& className)
+    {
+        if (workspace_ == nullptr || sourceMode_) {
             return;
         }
-        if (ref.className.empty()) {
-            controllerRef_.reset();
-        } else {
-            controllerRef_ = ref;
-        }
-        if (document_ != nullptr) {
-            document_->markModified();
-        }
-        refreshSourceIfUnedited();
+        newui::RootViewProxy* root = workspace_->rootViewProxy();
+        auto* component = new newui::ComponentProxy();
+        component->setTypeName(className);
+        component->setDesignTime(true);
+        // Named after its class ("saveDialogController") unless that name is taken.
+        std::string name = className;
+        name[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(name[0])));
+        component->setName(root->findComponent(name) == nullptr && root->findView(name) == nullptr
+                               ? name : freshComponentName(*component));
+
+        newui::UndoableAction action;
+        action.description = "Add " + className;
+        action.doIt = [this, root, component]() {
+            root->addComponent(component);
+            viewDesignerModel_->refresh();
+            markDirty();
+        };
+        action.undoIt = [this, root, component]() {
+            if (selectedComponent() == component) {
+                selectComponent(nullptr);
+            }
+            root->removeComponent(component);
+            viewDesignerModel_->refresh();
+            markDirty();
+        };
+        keepWhileDetached(action, { component });
+        undoStack_.push(std::move(action));
     }
 
     CreateControllerStatus DesignerView::createController(const std::string& className, const std::string& header)
@@ -2088,7 +2131,11 @@ namespace CodeToolsVsix
         const CreateControllerStatus status = CodeToolsVsix::createController(
             std::filesystem::path(utf8ToWide(document_->filePath())), className, header);
         if (status == CreateControllerStatus::Created || status == CreateControllerStatus::Adopted) {
-            setControllerRef(ControllerRef{className, header});
+            createdHeaders_[className] = header;
+            const std::optional<ControllerRef> existing = controllerRef();
+            if (!existing || existing->className != className) {
+                addControllerComponent(className);
+            }
         }
         return status;
     }
@@ -2103,7 +2150,8 @@ namespace CodeToolsVsix
             done(std::move(result));
             return;
         }
-        if (!controllerRef_) {
+        const std::optional<ControllerRef> controller = controllerRef();
+        if (!controller) {
             result.status = WireStatus::NoController;
             done(std::move(result));
             return;
@@ -2120,7 +2168,7 @@ namespace CodeToolsVsix
         }
         std::shared_ptr<VerifyState> state = verifyState_;
         CodeToolsVsix::wireDelegate(documentEditService(), std::filesystem::path(utf8ToWide(document_->filePath())),
-            *controllerRef_, view, view.name(), *clazz, delegateName, handlerName,
+            *controller, view, view.name(), *clazz, delegateName, handlerName,
             [this, state, done = std::move(done)](WireResult wired) mutable
             {
                 if (state->alive && wired.status == WireStatus::Ok) {
@@ -2134,10 +2182,10 @@ namespace CodeToolsVsix
 
     namespace
     {
-        // "this@Class.method" -> "method" when Class is className; empty otherwise.
-        std::string handlerOnController(const std::string& descriptor, const std::string& className)
+        // "<controller>@Class.method" -> "method" for the controller's own methods; empty otherwise.
+        std::string handlerOnController(const std::string& descriptor, const ControllerRef& controller)
         {
-            const std::string prefix = "this@" + className + ".";
+            const std::string prefix = controller.descriptorPrefix();
             return descriptor.compare(0, prefix.size(), prefix) == 0 ? descriptor.substr(prefix.size()) : std::string();
         }
     }
@@ -2145,14 +2193,17 @@ namespace CodeToolsVsix
     std::vector<std::string> DesignerView::reusableHandlers(const newui::Component& view, const std::string& delegateName) const
     {
         std::vector<std::string> names;
-        if (!controllerRef_ || document_ == nullptr || !document_->hasFilePath()) {
+        const std::optional<ControllerRef> controller = controllerRef();
+        if (!controller || document_ == nullptr || !document_->hasFilePath()) {
             return names;
         }
         std::string text = controllerHeaderText_;
         if (text.empty()) {
-            text = readTextFile(
-                (std::filesystem::path(utf8ToWide(document_->filePath())).parent_path() /
-                 std::filesystem::u8path(controllerRef_->header)).u8string());
+            const paths::CheckedPath header = controllerHeader();
+            if (!header.isLocal()) {
+                return names;
+            }
+            text = readTextFile(std::filesystem::path(header.str()).u8string());
         }
 
         std::vector<std::string> already;
@@ -2162,12 +2213,12 @@ namespace CodeToolsVsix
             for (const newui::reflection::Delegate* delegate : delegates) {
                 if (delegate->name() == delegateName) {
                     for (const std::string& descriptor : delegate->describedListeners(dynamic_cast<void*>(const_cast<newui::Component*>(&view)))) {
-                        already.push_back(handlerOnController(descriptor, controllerRef_->className));
+                        already.push_back(handlerOnController(descriptor, *controller));
                     }
                 }
             }
         }
-        for (const ControllerMethod& method : controllerMethods(text, controllerRef_->className)) {
+        for (const ControllerMethod& method : controllerMethods(text, controller->className)) {
             if (std::find(already.begin(), already.end(), method.name) == already.end()) {
                 names.push_back(method.name);
             }
@@ -2177,18 +2228,23 @@ namespace CodeToolsVsix
 
     void DesignerView::openHandlerSource(const std::string& descriptor)
     {
-        if (!controllerRef_ || document_ == nullptr || !document_->hasFilePath()) {
+        const std::optional<ControllerRef> controller = controllerRef();
+        if (!controller || document_ == nullptr || !document_->hasFilePath()) {
             return;
         }
-        const std::string handler = handlerOnController(descriptor, controllerRef_->className);
+        const std::string handler = handlerOnController(descriptor, *controller);
         if (handler.empty()) {
-            setDelegateStatusMessage(PropertiesModel::handlerLabelOf(descriptor) + " isn't a method of " + controllerRef_->className);
+            setDelegateStatusMessage(PropertiesModel::handlerLabelOf(descriptor) + " isn't a method of " + controller->className);
             return;
         }
-        const std::filesystem::path headerPath =
-            std::filesystem::path(utf8ToWide(document_->filePath())).parent_path() / std::filesystem::u8path(controllerRef_->header);
+        const paths::CheckedPath header = controllerHeader();
+        if (!header.isLocal()) {
+            setDelegateStatusMessage(controllerHeaderNotLocalMessage(header));
+            return;
+        }
+        const std::filesystem::path headerPath(header.str());
         const std::string text = controllerHeaderText_.empty() ? readTextFile(headerPath.u8string()) : controllerHeaderText_;
-        for (const ControllerMethod& method : controllerMethods(text, controllerRef_->className)) {
+        for (const ControllerMethod& method : controllerMethods(text, controller->className)) {
             if (method.name != handler) {
                 continue;
             }
@@ -2198,15 +2254,16 @@ namespace CodeToolsVsix
             if (opened) {
                 return;
             }
-            setDelegateStatusMessage(controllerRef_->header + ":" + std::to_string(method.line) + "  " + handler);
+            setDelegateStatusMessage(controller->header + ":" + std::to_string(method.line) + "  " + handler);
             return;
         }
-        setDelegateStatusMessage("Can't find " + handler + " in " + controllerRef_->header);
+        setDelegateStatusMessage("Can't find " + handler + " in " + controller->header);
     }
 
     void DesignerView::unwireDelegate(newui::Component& view, const std::string& delegateName, const std::string& descriptor)
     {
-        if (!controllerRef_ || document_ == nullptr || !document_->hasFilePath()) {
+        const std::optional<ControllerRef> controller = controllerRef();
+        if (!controller || document_ == nullptr || !document_->hasFilePath()) {
             return;
         }
         const newui::reflection::Class* clazz = newui::reflection::classinfo(std::type_index(typeid(view)));
@@ -2219,7 +2276,7 @@ namespace CodeToolsVsix
         std::shared_ptr<VerifyState> state = verifyState_;
         const std::string label = PropertiesModel::handlerLabelOf(descriptor);
         CodeToolsVsix::unwireDelegate(documentEditService(), std::filesystem::path(utf8ToWide(document_->filePath())),
-            *controllerRef_, view, view.name(), *clazz, delegateName, descriptor,
+            *controller, view, view.name(), *clazz, delegateName, descriptor,
             [this, state, delegateName, label](UnwireStatus status) {
                 if (!state->alive) {
                     return;
@@ -2234,6 +2291,9 @@ namespace CodeToolsVsix
                     break;
                 case UnwireStatus::HeaderUnreadable:
                     setDelegateStatusMessage("Can't read the controller's header");
+                    break;
+                case UnwireStatus::HeaderNotLocal:
+                    setDelegateStatusMessage("The controller header is not on this computer: nothing was changed");
                     break;
                 default:
                     setDelegateStatusMessage("Couldn't edit the controller's header");
@@ -2312,13 +2372,14 @@ namespace CodeToolsVsix
             return;
         }
 
-        if (!controllerRef_) {
+        if (!controllerRef()) {
             const std::filesystem::path documentPath(utf8ToWide(document_->filePath()));
             std::string className = defaultControllerClassName(documentPath);
             std::string header = className + ".h";
             // A header that already defines the class is simply used - nothing to ask.
             std::error_code existsError;
-            const bool adoptsExisting = std::filesystem::exists(documentPath.parent_path() / std::filesystem::u8path(header), existsError) &&
+            const paths::CheckedPath headerPath = controllerHeaderPath(documentPath, header);
+            const bool adoptsExisting = headerPath.isLocal() && std::filesystem::exists(std::filesystem::path(headerPath.str()), existsError) &&
                 checkNewController(documentPath, className, header).ok;
             if (!adoptsExisting) {
                 std::optional<ControllerRef> chosen = ControllerRef{className, header};
@@ -2340,13 +2401,21 @@ namespace CodeToolsVsix
             case CreateControllerStatus::WriteFailed:
                 setDelegateStatusMessage("Couldn't create " + header);
                 return;
+            case CreateControllerStatus::NotLocal:
+                setDelegateStatusMessage(controllerHeaderNotLocalMessage(controllerHeaderPath(documentPath, header)));
+                return;
             default:
                 setDelegateStatusMessage("Couldn't create a controller for this document");
                 return;
             }
         }
 
-        const std::string controllerClass = controllerRef_->className;
+        const std::optional<ControllerRef> controller = controllerRef();
+        if (!controller) {
+            setDelegateStatusMessage("Couldn't create a controller for this document");
+            return;
+        }
+        const std::string controllerClass = controller->className;
         wireDelegate(view, delegateName, handlerName,
             [this, delegateName, controllerClass](WireResult result) {
                 switch (result.status) {
@@ -2361,6 +2430,9 @@ namespace CodeToolsVsix
                     break;
                 case WireStatus::HeaderUnreadable:
                     setDelegateStatusMessage("Can't read the controller's header");
+                    break;
+                case WireStatus::HeaderNotLocal:
+                    setDelegateStatusMessage("The controller header is not on this computer: nothing was changed");
                     break;
                 case WireStatus::ControllerClassMissing:
                     setDelegateStatusMessage("The controller's header doesn't define " + controllerClass);
@@ -2426,11 +2498,12 @@ namespace CodeToolsVsix
     void DesignerView::showControllerIssues()
     {
         newui::Label* label = workspace_ != nullptr ? workspace_->issuesLabel() : nullptr;
-        if (label == nullptr || controllerIssues_.empty() || !controllerRef_) {
+        const std::optional<ControllerRef> controller = controllerRef();
+        if (label == nullptr || controllerIssues_.empty() || !controller) {
             return;
         }
         std::vector<IssuePeek> peeks = buildIssuePeeks(controllerIssues_, controllerHeaderText_);
-        const std::string title = std::filesystem::u8path(controllerRef_->header).filename().u8string();
+        const std::string title = std::filesystem::u8path(controller->header).filename().u8string();
         const newui::Rect anchor = label->localToScreen(label->getClientBounds());
 
         // Posted, never inline: this runs inside the label's mouse-down dispatch, and RootView's
@@ -2460,12 +2533,17 @@ namespace CodeToolsVsix
 
     void DesignerView::openIssue(std::size_t index)
     {
-        if (index >= controllerIssues_.size() || !controllerRef_ || document_ == nullptr || !document_->hasFilePath()) {
+        const std::optional<ControllerRef> controller = controllerRef();
+        if (index >= controllerIssues_.size() || !controller || document_ == nullptr || !document_->hasFilePath()) {
             return;
         }
         const cpptools::Diagnostic& issue = controllerIssues_[index];
-        const std::filesystem::path headerPath =
-            std::filesystem::path(utf8ToWide(document_->filePath())).parent_path() / std::filesystem::u8path(controllerRef_->header);
+        const paths::CheckedPath header = controllerHeader();
+        if (!header.isLocal()) {
+            setDelegateStatusMessage(issue.message);
+            return;
+        }
+        const std::filesystem::path headerPath(header.str());
         // The host counts UTF-16 columns; clang counted UTF-8 bytes.
         const std::size_t column = utf16Column(controllerHeaderText_, issue.location.line, issue.location.column);
         bool opened = false;
@@ -2474,7 +2552,7 @@ namespace CodeToolsVsix
             return;
         }
         // Nothing here can open a file at a line: say where it is.
-        setDelegateStatusMessage(controllerRef_->header + ":" + std::to_string(issue.location.line) + ":" +
+        setDelegateStatusMessage(controller->header + ":" + std::to_string(issue.location.line) + ":" +
                                  std::to_string(issue.location.column) + "  " + issue.message);
     }
 
@@ -2489,14 +2567,29 @@ namespace CodeToolsVsix
         const unsigned generation = ++verifyState_->generation;
 
         std::vector<DesignerBinding> bindings = collectRecordedBindings(*workspace_->rootViewProxy());
-        if (!controllerRef_ || bindings.empty() || documentPath.empty()) {
+        const std::optional<ControllerRef> controller = controllerRef();
+        if (!controller || documentPath.empty()) {
             finishBindingVerification({}, {}, std::string(), generation);   // nothing to check: clears the last result
             return;
         }
+        // A header on a share (or a link to one) is never read: reading it sends the user's sign-in to that host.
+        const paths::CheckedPath header = controllerHeaderPath(std::filesystem::path(utf8ToWide(documentPath)), controller->header);
+        if (!header.isLocal()) {
+            cpptools::Diagnostic issue;
+            issue.severity = cpptools::Severity::Error;
+            issue.message = controllerHeaderNotLocalMessage(header);
+            const std::string message = issue.message;
+            finishBindingVerification(unverifiableBindings(bindings, message), { std::move(issue) }, std::string(), generation);
+            return;
+        }
+        if (bindings.empty()) {
+            finishBindingVerification({}, {}, std::string(), generation);
+            return;
+        }
 
-        const std::filesystem::path headerPath =
-            std::filesystem::path(utf8ToWide(documentPath)).parent_path() / std::filesystem::u8path(controllerRef_->header);
-        const std::string className = controllerRef_->className;
+        const std::filesystem::path headerPath(header.str());
+        const std::string className = controller->className;
+        const std::string controllerName = controller->name;
         std::shared_ptr<VerifyState> state = verifyState_;
         newui::RunLoop& loop = newui::RunLoop::current();
         newui::RunLoop* runLoop = loop ? &loop : nullptr;
@@ -2504,7 +2597,7 @@ namespace CodeToolsVsix
         // The header's text comes through the edit service, so an unsaved edit in an open editor is
         // what gets checked. The editor and disk routes answer at once; a host may answer later.
         documentEditService().getText(headerPath,
-            [this, state, generation, bindings = std::move(bindings), className, headerPath, runLoop]
+            [this, state, generation, bindings = std::move(bindings), className, controllerName, headerPath, runLoop]
             (EditStatus status, DocumentSnapshot snapshot) mutable
             {
                 if (!state->alive || generation != state->generation) {
@@ -2524,9 +2617,9 @@ namespace CodeToolsVsix
                     std::vector<cpptools::Diagnostic> diagnostics;
                     std::string headerText;
                 };
-                auto verify = [bindings, className, headerPath, text = wideToUtf8(snapshot.text)]() {
+                auto verify = [bindings, className, controllerName, headerPath, text = wideToUtf8(snapshot.text)]() {
                     Verified verified;
-                    verified.results = verifyBindings(bindings, className, text,
+                    verified.results = verifyBindings(bindings, className, controllerName, text,
                                                       WorkspaceInfo::instance().compileFlagsFor(headerPath.u8string()).args,
                                                       &verified.diagnostics);
                     verified.headerText = text;
@@ -2549,6 +2642,15 @@ namespace CodeToolsVsix
                     });
                 }).detach();
             });
+    }
+
+    paths::CheckedPath DesignerView::controllerHeader() const
+    {
+        const std::optional<ControllerRef> controller = controllerRef();
+        if (!controller || document_ == nullptr || !document_->hasFilePath()) {
+            return paths::CheckedPath::check(std::wstring());
+        }
+        return controllerHeaderPath(std::filesystem::path(utf8ToWide(document_->filePath())), controller->header);
     }
 
     bool DesignerView::applyDocumentText(const std::string& text, std::string* error)
@@ -2667,17 +2769,6 @@ namespace CodeToolsVsix
         kept.insert(kept.end(), outgoingComponents.begin(), outgoingComponents.end());
         keepWhileDetached(action, kept);
         undoStack_.push(std::move(action));
-
-        // The controller key is document metadata, not part of the undoable tree swap above: a
-        // Source edit of it takes effect at once (and isn't undone by Undo).
-        if (shape_ == DocumentShape::Frame) {
-            ControllerRef edited;
-            if (readControllerRef(utf8ToWide(text), edited)) {
-                controllerRef_ = edited;
-            } else {
-                controllerRef_.reset();
-            }
-        }
         return true;
     }
 
@@ -3337,7 +3428,6 @@ namespace CodeToolsVsix
         newui::RootViewProxy* surface = workspace_->rootViewProxy();
 
         shape_ = DocumentShape::Frame;   // New and every load start as a Frame; loadFragment() overrides
-        controllerRef_.reset();
         viewDesignerController_->clearSelection();
 
         // removeChild() only detaches - it never deletes (same "raw-
@@ -3623,12 +3713,6 @@ namespace CodeToolsVsix
         // position instead of replacing them, so anything left from the previous document would
         // survive (extra children, stale properties, old title).
         clearDocument(/*resetDocument=*/false);
-        {
-            ControllerRef loaded;
-            if (readControllerRef(utf8ToWide(text), loaded)) {
-                controllerRef_ = loaded;
-            }
-        }
 
         // designMode=true propagates setDesignTime(true) onto freshly-
         // constructed children (reflection.h's TypedClass<T>::read()).

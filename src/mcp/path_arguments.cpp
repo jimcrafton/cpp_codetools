@@ -14,13 +14,14 @@ const std::vector<PathArgument>& pathArguments() {
         {"debug_launch", "exe"},        {"debug_launch", "cwd"},         {"debug_source", "file"},
         {"debug_set_breakpoint", "file"}, {"debug_run_to", "file"},
         {"designer_state", "path"},     {"designer_classes", "path"},    {"designer_edit", "path"},
-        {"designer_wire", "path"},      {"designer_create_controller", "path"},
+        {"designer_wire", "path"},      {"designer_create_controller", "path"}, {"designer_create_controller", "header"},
     };
     return table;
 }
 
 bool namesAPath(const std::string& argument) {
-    return argument == "path" || argument == "exe" || argument == "cwd" || argument == "file" || argument == "folder";
+    return argument == "path" || argument == "exe" || argument == "cwd" || argument == "file" || argument == "folder" ||
+           argument == "header";
 }
 
 bool isPathArgument(const std::string& tool, const std::string& argument) {
@@ -32,10 +33,7 @@ bool isPathArgument(const std::string& tool, const std::string& argument) {
     return false;
 }
 
-namespace {
-
-// Why `kind` is refused; empty when it isn't.
-std::string why(paths::PathKind kind) {
+std::string pathRefusal(paths::PathKind kind) {
     switch (kind) {
     case paths::PathKind::Unc:
         return "is on a network share: opening it would send your Windows sign-in to that host";
@@ -49,8 +47,6 @@ std::string why(paths::PathKind kind) {
         return {};
     }
 }
-
-} // namespace
 
 std::string refusePathArguments(const std::string& tool, const json5::value& args, PolicyLevel level, bool dumpsAsk) {
     if (level == PolicyLevel::Full) {
@@ -72,7 +68,7 @@ std::string refusePathArguments(const std::string& tool, const json5::value& arg
             return tool + ": " + a.argument + " is not valid UTF-8";
         }
         const paths::CheckedPath checked = paths::CheckedPath::check(wide);
-        const std::string reason = why(checked.kind());
+        const std::string reason = pathRefusal(checked.kind());
         if (reason.empty() || (dumpsAsk && tool == "debug_open_dump")) {
             continue;
         }

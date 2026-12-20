@@ -709,9 +709,9 @@ TEST(GuiTest, TheDesignerProblemsPopupTakesKeyboardFocusAndGivesItBackOnEscape) 
     std::filesystem::path folder = std::filesystem::temp_directory_path() / ("guitest_popup_" + std::to_string(::GetTickCount64()));
     std::filesystem::create_directories(folder);
     std::ofstream(folder / "frag.newui") <<
-        "{ controller: { class: \"BadController\", header: \"BadController.h\" },\n"
-        "  rootView: { type: \"RootView\", childViews: [ { type: \"Button\", name: \"okButton\", text: \"OK\", visible: true,\n"
-        "    delegates: { onClick: [ \"this@BadController.onOk\" ] } } ] } }\n";
+        "{ rootView: { type: \"RootView\", components: [ { type: \"BadController\", name: \"badController\" } ],\n"
+        "  childViews: [ { type: \"Button\", name: \"okButton\", text: \"OK\", visible: true,\n"
+        "    delegates: { onClick: [ \"badController@BadController.onOk\" ] } } ] } }\n";
     std::ofstream(folder / "BadController.h") << "#pragma once\nstruct BadController {\n    NoSuchType member;\n};\n";
     {
         guitest::App app(TESTHARNESS_EXE, { folder.string() });

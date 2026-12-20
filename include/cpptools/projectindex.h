@@ -13,6 +13,9 @@
 
 namespace cpptools {
 
+// A class member's access; None for anything not in a class.
+enum class Access { None, Public, Protected, Private };
+
 // A declaration found by the index: a class, a function, a field, ... Identified across files by its
 // USR (libclang's Unified Symbol Resolution string), so a method declared in a header and defined in a
 // .cpp is one symbol seen from two files.
@@ -26,6 +29,8 @@ struct IndexedSymbol {
     std::string parentUsr;       // the enclosing class or namespace; empty at the top level
     std::string templateArgs;    // "<bool>" for an explicit specialization (`template <> struct Box<bool>`); else empty
     std::vector<std::string> bases;   // for a class: its base classes as written, qualified ("shapes::Shape")
+    Access access = Access::None;     // for a class member
+    std::string signature;            // for a function or method: "bool close(int code) const"; else empty
 };
 
 // One #include written directly in a file.

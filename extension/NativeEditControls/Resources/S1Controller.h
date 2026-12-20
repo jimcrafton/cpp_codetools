@@ -9,6 +9,7 @@
 
 class S1Controller : public newui::RootController {
 public:
+    S1Controller() = default;
     using RootController::RootController;
 
 private:

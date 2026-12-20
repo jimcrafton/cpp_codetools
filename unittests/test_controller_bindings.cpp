@@ -64,7 +64,7 @@ const char* kController =
     "    newui::Button* saveButton_ = nullptr;\n"
     "};\n";
 
-const char* kDescriptor = "this@SaveDialogController.onSaveButtonClick";
+const char* kDescriptor = "saveDialogController@SaveDialogController.onSaveButtonClick";
 
 }  // namespace
 
@@ -134,7 +134,7 @@ TEST(VerifyBindings, ARecordedBindingThatMatchesTheControllerIsOk) {
     ASSERT_TRUE(addDescriptor(*addButton(frame.rootView(), "saveButton"), "Button", "onClick", kDescriptor));
     const auto bindings = collectRecordedBindings(frame.rootView());
 
-    const auto results = verifyBindings(bindings, "SaveDialogController", kController, cpptools::defaultCompileArgs());
+    const auto results = verifyBindings(bindings, "SaveDialogController", "saveDialogController", kController, cpptools::defaultCompileArgs());
     ASSERT_EQ(results.size(), 1u);
     EXPECT_EQ(results[0].viewName, "saveButton");
     EXPECT_EQ(results[0].delegate, "onClick");
@@ -145,12 +145,12 @@ TEST(VerifyBindings, ARecordedBindingThatMatchesTheControllerIsOk) {
 TEST(VerifyBindings, ADeletedHandlerAndAMissingControllerAreReported) {
     newui::Frame frame;
     newui::Button* button = addButton(frame.rootView(), "saveButton");
-    ASSERT_TRUE(addDescriptor(*button, "Button", "onClick", "this@SaveDialogController.onGone"));
+    ASSERT_TRUE(addDescriptor(*button, "Button", "onClick", "saveDialogController@SaveDialogController.onGone"));
     const auto bindings = collectRecordedBindings(frame.rootView());
 
-    EXPECT_EQ(verifyBindings(bindings, "SaveDialogController", kController, cpptools::defaultCompileArgs())[0].check.status,
+    EXPECT_EQ(verifyBindings(bindings, "SaveDialogController", "saveDialogController", kController, cpptools::defaultCompileArgs())[0].check.status,
               BindingStatus::MethodMissing);
-    EXPECT_EQ(verifyBindings(bindings, "NoSuchController", kController, cpptools::defaultCompileArgs())[0].check.status,
+    EXPECT_EQ(verifyBindings(bindings, "NoSuchController", "saveDialogController", kController, cpptools::defaultCompileArgs())[0].check.status,
               BindingStatus::ControllerMissing);
 }
 

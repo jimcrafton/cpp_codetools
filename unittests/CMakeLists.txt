@@ -188,7 +188,6 @@ add_executable(nativeeditcontrols_tests
     test_host_editor_bridge.cpp
     test_codegen_edit_adapter.cpp
     test_wiring_request_builder.cpp
-    test_controller_ref.cpp
     test_controller_bindings.cpp
     test_controller_wiring_action.cpp
     test_new_controller_dialog.cpp

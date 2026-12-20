@@ -326,6 +326,9 @@ BindingCheck checkOne(CXCursor controller, const RecordedBinding& binding,
     }
 
     // Which class the method lives on: the controller itself, or the type of one of its members.
+    if (!binding.controllerName.empty() && object == binding.controllerName) {
+        object = "this";   // what internal_init()'s `.add(this, ...)` calls it
+    }
     CXCursor targetClass = controller;
     if (object != "this") {
         bool haveField = false;

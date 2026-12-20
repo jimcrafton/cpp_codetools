@@ -80,6 +80,7 @@ namespace CodeToolsVsix
 
     std::vector<VerifiedBinding> verifyBindings(const std::vector<DesignerBinding>& bindings,
                                                 const std::string& controllerClass,
+                                                const std::string& controllerName,
                                                 const std::string& headerText,
                                                 const std::vector<std::string>& compileArgs,
                                                 std::vector<cpptools::Diagnostic>* diagnostics)
@@ -89,6 +90,7 @@ namespace CodeToolsVsix
         for (const DesignerBinding& binding : bindings)
         {
             recorded.push_back(binding.binding);
+            recorded.back().controllerName = controllerName;
         }
         const std::vector<cpptools::BindingCheck> checks =
             cpptools::verifyDelegateBindings(headerText, controllerClass, recorded, compileArgs, diagnostics);

@@ -87,7 +87,11 @@ namespace CodeToolsVsix
     std::string newControllerHeaderText(const std::string& className)
     {
         cpptools_codegen::ClassBuilder builder(className);
-        builder.addBaseClass("newui::RootController").addPublicField("using RootController::RootController;");
+        // The default constructor is what a .newui file's "components" entry makes it with (reflectgen registers
+        // only constructors the class declares).
+        builder.addBaseClass("newui::RootController")
+            .addPublicField(className + "() = default;")
+            .addPublicField("using RootController::RootController;");
         // The base class's own header; the control types the fields and handlers name are added by
         // wireDelegate() as it wires them (planIncludes), each from its own recorded header.
         std::string rootController = IncludeManager::headerOf(newui::reflection::classinfo(std::string("RootController")));
@@ -123,6 +127,17 @@ namespace CodeToolsVsix
         }
     }
 
+    paths::CheckedPath controllerHeaderPath(const std::filesystem::path& documentPath, const std::string& header)
+    {
+        return paths::CheckedPath::check((documentPath.parent_path() / std::filesystem::u8path(header)).wstring());
+    }
+
+    std::string controllerHeaderNotLocalMessage(const paths::CheckedPath& header)
+    {
+        return "the controller header is not on this computer (" + std::string(paths::kindName(header.kind())) + "): " +
+               std::filesystem::path(header.str()).u8string();
+    }
+
     NewControllerCheck checkNewController(const std::filesystem::path& documentPath, const std::string& className,
                                           const std::string& header)
     {
@@ -156,7 +171,12 @@ namespace CodeToolsVsix
             return { false, "The header should end in .h or .hpp" };
         }
 
-        const std::filesystem::path full = documentPath.parent_path() / relative;
+        const paths::CheckedPath checked = controllerHeaderPath(documentPath, header);
+        if (!checked.isLocal())
+        {
+            return { false, "The header is not on this computer (it leads to a " + std::string(paths::kindName(checked.kind())) + ")" };
+        }
+        const std::filesystem::path full(checked.str());
         std::error_code ec;
         if (std::filesystem::exists(full, ec))
         {
@@ -178,7 +198,12 @@ namespace CodeToolsVsix
         {
             return CreateControllerStatus::InvalidName;
         }
-        const std::filesystem::path path = documentPath.parent_path() / std::filesystem::u8path(header);
+        const paths::CheckedPath checked = controllerHeaderPath(documentPath, header);
+        if (!checked.isLocal())
+        {
+            return CreateControllerStatus::NotLocal;
+        }
+        const std::filesystem::path path(checked.str());
 
         std::error_code ec;
         if (std::filesystem::exists(path, ec))
@@ -210,8 +235,14 @@ namespace CodeToolsVsix
         request.handlerName = handlerName;
         request.reuseExistingHandler = reuseExisting;
 
-        const std::filesystem::path headerPath =
-            documentPath.parent_path() / std::filesystem::u8path(controller.header);
+        const paths::CheckedPath checked = controllerHeaderPath(documentPath, controller.header);
+        if (!checked.isLocal())
+        {
+            result.status = WireStatus::HeaderNotLocal;
+            done(std::move(result));
+            return;
+        }
+        const std::filesystem::path headerPath(checked.str());
 
         service.getText(headerPath,
             [&service, headerPath, controller, &view, &viewClass, delegateName, request = std::move(request),
@@ -265,7 +296,7 @@ namespace CodeToolsVsix
                 const IncludePlan includes = planIncludes(snapshot.text, headerLookup()(classesNamedBy(viewClass, delegateName)));
                 file.edits.insert(file.edits.end(), includes.edits.begin(), includes.edits.end());
 
-                const std::string descriptor = "this@" + controller.className + "." + plan.handlerName;
+                const std::string descriptor = controller.descriptorPrefix() + plan.handlerName;
                 std::vector<FileEdits> group;
                 group.push_back(std::move(file));
                 service.applyGroup(std::move(group),
@@ -364,8 +395,8 @@ namespace CodeToolsVsix
                         const newui::reflection::Class& viewClass, const std::string& delegateName,
                         const std::string& descriptor, std::function<void(UnwireStatus)> done)
     {
-        // Only "this@<controller>.<handler>" is something the controller's header says.
-        const std::string prefix = "this@" + controller.className + ".";
+        // Only "<controller>@<Class>.<handler>" is something the controller's header says.
+        const std::string prefix = controller.descriptorPrefix();
         if (descriptor.compare(0, prefix.size(), prefix) != 0)
         {
             dropDescriptor(view, viewClass, delegateName, descriptor);
@@ -374,7 +405,13 @@ namespace CodeToolsVsix
         }
         const std::string handler = descriptor.substr(prefix.size());
         const std::string field = cpptools_codegen::controllerFieldName(viewName);
-        const std::filesystem::path headerPath = documentPath.parent_path() / std::filesystem::u8path(controller.header);
+        const paths::CheckedPath checked = controllerHeaderPath(documentPath, controller.header);
+        if (!checked.isLocal())
+        {
+            done(UnwireStatus::HeaderNotLocal);
+            return;
+        }
+        const std::filesystem::path headerPath(checked.str());
 
         service.getText(headerPath,
             [&service, headerPath, &view, &viewClass, delegateName, descriptor, handler, field,

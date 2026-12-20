@@ -35,7 +35,8 @@ namespace CodeToolsVsix
 
         ComponentTray();
 
-        // Whether component belongs in a tray: a controller or model that isn't an internal part.
+        // Whether component belongs in a tray: a controller, model or component of the application's own class
+        // (a ComponentProxy) that isn't an internal part.
         static bool isTrayComponent(const newui::Component& component);
         // root's tray components, in the order it owns them.
         static std::vector<newui::Component*> trayComponentsOf(const newui::Component& root);

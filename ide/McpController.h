@@ -2,6 +2,7 @@
 
 #include "IdeContext.h"
 
+#include <cpptools/classapi.h>
 #include <dbg/service.h>
 #include <mcp/pipe.h>
 #include <mcp/policy.h>
@@ -213,6 +214,11 @@ namespace codetools
         mcp::JsonReply cmakeEdit(const std::string& name, const json5::value& args);
         // designer_* (McpDesignerTools.cpp, C-6): the design in a Designer tab, changed through its own undoable steps.
         mcp::JsonReply designerState(const json5::value& args);
+        // Pipe thread: designer_state's answer plus the controller's base classes and their methods (the index, else a
+        // libclang parse of the header, which takes seconds: never on the UI thread).
+        mcp::JsonReply withControllerApi(mcp::JsonReply state);
+        // Runs `work` on the UI thread and waits; false when the IDE is closing or did not answer in time.
+        bool waitOnUi(const std::function<void()>& work);
         mcp::JsonReply designerClasses(const json5::value& args);
         mcp::JsonReply designerEdit(const json5::value& args);
         mcp::JsonReply designerWire(const json5::value& args);
@@ -243,6 +249,10 @@ namespace codetools
         std::unique_ptr<mcp::Server> server_;
         std::unique_ptr<mcp::PipeServer> pipe_;
         std::atomic<bool> closing_{false};
+        // Parsed controller APIs, by header path + text + flags: the parse takes seconds.
+        static constexpr std::size_t kMaxControllerApis = 16;
+        std::mutex controllerApiMutex_;
+        std::map<std::string, std::vector<cpptools::ClassApi>> controllerApis_;
         std::atomic<mcp::PolicyLevel> policy_{mcp::PolicyLevel::Standard};
         std::vector<mcp::ClientProcess> clients_;   // connected now
         std::mutex observerMutex_;

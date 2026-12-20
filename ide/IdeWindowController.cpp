@@ -26,6 +26,8 @@
 #include <newui/utils.h>
 #include <paths/paths.h>
 
+#include <cpptools/projectindex.h>
+
 #include <stdexcept>
 
 namespace codetools
@@ -174,6 +176,12 @@ namespace codetools
         parts.claude = claude_;
         workspace_->bind(context_, parts);
         run_->bind(context_, *build_, *debugger_, *workspace_);
+        // A Designer's controller is a component of the application's own class: its header is where the index
+        // finds that class defined.
+        connect(context_.documents->onFindClassHeader, [this](DocumentsController&, const std::string& className, std::string& header) {
+            header = classHeaderFromIndex(className);
+            return newui::SyncReturn::Handled;
+        });
         connect(explorer_->onFolderChanging, [this](ExplorerController&, const std::string&) {
             run_->folderChanging();
             return newui::SyncReturn::Handled;
@@ -287,6 +295,30 @@ namespace codetools
         {
             statusMessage_->setText(text);
         }
+    }
+
+    std::string IdeWindowController::classHeaderFromIndex(const std::string& className) const
+    {
+        const cpptools::ProjectIndex* index = explorer_ != nullptr ? explorer_->index() : nullptr;
+        if (index == nullptr || className.empty())
+        {
+            return std::string();
+        }
+        for (const cpptools::IndexedSymbol& found : index->findClasses(className))
+        {
+            if (found.qualifiedName != className && found.name != className)
+            {
+                continue;
+            }
+            for (const cpptools::IndexedSymbol& declaration : index->declarationsOf(found.usr))
+            {
+                if (declaration.isDefinition && !declaration.location.file.empty())
+                {
+                    return declaration.location.file;
+                }
+            }
+        }
+        return std::string();
     }
 
     void IdeWindowController::setFolderText(const std::string& folder)

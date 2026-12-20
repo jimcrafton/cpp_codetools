@@ -70,4 +70,21 @@ inline std::vector<Diagnostic> collectDiagnostics(CXTranslationUnit tu) {
     return diagnostics;
 }
 
+// A function or method as a caller sees it: "static bool close(int code) const".
+inline std::string functionSignature(CXCursor cursor) {
+    const CXCursorKind kind = clang_getCursorKind(cursor);
+    std::string signature;
+    if (kind == CXCursor_CXXMethod && clang_CXXMethod_isStatic(cursor) != 0) {
+        signature += "static ";
+    }
+    if (kind != CXCursor_Constructor && kind != CXCursor_Destructor && kind != CXCursor_ConversionFunction) {
+        signature += toStdString(clang_getTypeSpelling(clang_getCursorResultType(cursor))) + " ";
+    }
+    signature += toStdString(clang_getCursorDisplayName(cursor));
+    if (kind == CXCursor_CXXMethod && clang_CXXMethod_isConst(cursor) != 0) {
+        signature += " const";
+    }
+    return signature;
+}
+
 } // namespace cpptools::detail

@@ -15,6 +15,7 @@
 #include "PropertiesGrid.h"
 #include "ToolboxRegistry.h"
 
+#include <newui/componentproxy.h>
 #include <newui/layout.h>
 #include <newui/reflectionio.h>
 #include <newui/utils.h>
@@ -462,9 +463,9 @@ namespace CodeToolsVsix
 
     void DesignerView::scriptEntry(newui::Component& component, bool allProperties, std::string& out) const
     {
-        const Class* clazz = newui::reflection::classinfo(typeid(component));
+        const std::string className = newui::ComponentProxy::classNameOf(component);
         out += "{\"name\":" + jsonQuoted(scriptAddress(component));
-        out += ",\"class\":" + jsonQuoted(clazz != nullptr ? clazz->name() : std::string("?"));
+        out += ",\"class\":" + jsonQuoted(className.empty() ? std::string("?") : className);
         const std::vector<newui::Component*> tray = trayComponents();
         if (auto* view = dynamic_cast<newui::SubView*>(&component)) {
             newui::View* parent = view->parent();
@@ -497,8 +498,9 @@ namespace CodeToolsVsix
         }
         std::string out = "{\"document\":" + jsonQuoted(shape_ == DocumentShape::Fragment ? "Fragment" : "Frame");
         out += ",\"controller\":";
-        out += controllerRef_ ? std::string("{\"className\":") + jsonQuoted(controllerRef_->className) + ",\"header\":" +
-            jsonQuoted(controllerRef_->header) + "}" : std::string("null");
+        const std::optional<ControllerRef> controller = controllerRef();
+        out += controller ? std::string("{\"className\":") + jsonQuoted(controller->className) + ",\"name\":" +
+            jsonQuoted(controller->name) + ",\"header\":" + jsonQuoted(controller->header) + "}" : std::string("null");
         out += ",\"addressing\":\"a component is named by its name, or by a path of names from the top "
                "(panel/saveButton) when the name is used more than once; #i is the i-th unnamed child; root is the "
                "design root\"";

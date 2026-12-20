@@ -25,12 +25,14 @@ std::vector<DelegateWiringCall> findDelegateWirings(const std::string& content, 
                                                     const std::vector<std::string>& compileArgs);
 
 // A delegate->method mapping as the .newui records it (descriptor "<object>@<Class>.<method>", where
-// <object> is "this" for the controller itself or one of its members), plus the signature the
+// <object> is the controller component's name (controllerName) or "this" for the controller itself, else
+// one of its members), plus the signature the
 // event's handler must have - from reflection (Delegate::senderSpelling()/Argument::spelling).
 struct RecordedBinding {
     std::string viewField;                   // the controller member holding the control ("saveButton_")
     std::string delegate;                    // the event ("onClick")
-    std::string descriptor;                  // "this@SaveDialogController.onSaveButtonClick"
+    std::string descriptor;                  // "saveDialogController@SaveDialogController.onSaveButtonClick"
+    std::string controllerName;              // the controller component's name in the .newui, if any
     std::string senderType;                  // "newui::Control" - the plain type; the handler takes it by reference
     std::vector<std::string> argumentTypes;  // after the sender, e.g. {"const newui::Size&"}
 };

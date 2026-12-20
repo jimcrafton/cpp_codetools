@@ -851,7 +851,39 @@ namespace codetools
         {
             return callBuild(name, args);
         }
+        if (name == "designer_state")
+        {
+            return withControllerApi(runOnUi(name, args));
+        }
         return runOnUi(name, args);
+    }
+
+    bool McpController::waitOnUi(const std::function<void()>& work)
+    {
+        if (closing_ || loop_ == nullptr)
+        {
+            return false;
+        }
+        auto done = std::make_shared<std::promise<void>>();
+        std::future<void> result = done->get_future();
+        loop_->post(this, [work, done]() {
+            work();
+            done->set_value();
+        });
+        done.reset();   // only the task holds it now: a withdrawn task breaks it
+        if (result.wait_for(std::chrono::milliseconds(kCallTimeoutMs)) != std::future_status::ready)
+        {
+            return false;
+        }
+        try
+        {
+            result.get();
+            return true;
+        }
+        catch (const std::future_error&)
+        {
+            return false;
+        }
     }
 
     mcp::JsonReply McpController::runOnUi(const std::string& name, const json5::value& args)

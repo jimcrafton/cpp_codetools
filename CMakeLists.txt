@@ -283,6 +283,8 @@ add_library(cpptools STATIC
     src/delegatebindings.cpp
     src/projectindex.cpp
     src/includeanalysis.cpp
+    src/classapi.cpp
+    include/cpptools/classapi.h
     include/cpptools/delegatebindings.h
     include/cpptools/projectindex.h
     include/cpptools/includeanalysis.h
@@ -589,7 +591,6 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/GridTracksEditorDialog.cpp
     extension/NativeEditControls/ControllerWiringAction.cpp
     extension/NativeEditControls/ControllerBindings.cpp
-    extension/NativeEditControls/ControllerRef.cpp
     extension/NativeEditControls/DelegateChips.cpp
     extension/NativeEditControls/WiringRequestBuilder.cpp
     extension/NativeEditControls/CodegenEditAdapter.cpp

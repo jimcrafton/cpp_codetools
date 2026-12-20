@@ -243,14 +243,15 @@ namespace CodeToolsVsix
         // nothing, with *error set if text doesn't parse.
         bool applyDocumentText(const std::string& text, std::string* error);
 
-        // The class holding this document's event handlers - the file's top-level `controller` key
-        // (see ControllerRef.h) - or null. Held here, not only in the file: a Save As target has no
-        // such key yet, and writing the open file behind the Designer's back would make VS offer a
-        // reload that could drop unsaved design edits. Save and the Source view add it to the text.
-        // Only Frame documents have one (a View fragment is a single view, not a screen).
-        const ControllerRef* controllerRef() const { return controllerRef_ ? &*controllerRef_ : nullptr; }
-        // Sets it (an empty className clears it) and marks the document modified so Save writes it.
-        void setControllerRef(const ControllerRef& ref);
+        // The component holding this document's event handlers (see ControllerRef.h): the root view's first
+        // component of the application's own class (a ComponentProxy) or a newui::RootController, its header
+        // found from its class (classHeader()). nullopt without one; only Frame documents have one.
+        std::optional<ControllerRef> controllerRef() const;
+        // Where className is defined, relative to the document's folder or absolute: the header createController()
+        // made for it, else the host's answer (onFindClassHeader), else "<className>.h".
+        std::string classHeader(const std::string& className) const;
+        // Query: (className, header) - the header the project defines className in; left empty if unknown.
+        newui::Delegate<DesignerView, const std::string&, std::string&> onFindClassHeader;
 
         // What the last check of the document's recorded delegate bindings (the "delegates" blocks
         // the design-time load keeps on controls) against the controller's source found - one entry
@@ -314,8 +315,8 @@ namespace CodeToolsVsix
         void verifyControllerBindings();
 
         // Step 0: creates the controller header beside the (saved) document - never overwriting a file -
-        // and records it as this document's controller. Adopted = a header of that name already
-        // defines the class, so it is just recorded.
+        // and adds a component of that class to the root view (an undoable step) unless it has one. Adopted =
+        // a header of that name already defines the class, so only the component is added.
         CreateControllerStatus createController(const std::string& className, const std::string& header);
 
         // Wires `view`'s event to a new handler on the document's controller (see wireDelegate() in
@@ -347,7 +348,7 @@ namespace CodeToolsVsix
         // its header (live text if known, else the file) that isn't already on this event. Empty without a
         // controller.
         std::vector<std::string> reusableHandlers(const newui::Component& view, const std::string& delegateName) const;
-        // Opens the controller's header at the handler a recorded descriptor ("this@Class.method") names -
+        // Opens the controller's header at the handler a recorded descriptor ("<controller>@Class.method") names -
         // through the open-location handler, else the status bar says where it is.
         void openHandlerSource(const std::string& descriptor);
         // Removes one listener: its `.add()` line from the controller's header and its record on the
@@ -763,7 +764,9 @@ namespace CodeToolsVsix
         void reloadSourceText();
         bool sourceMode_ = false;
         std::string sourceBaseline_;   // the text Source last loaded
-        std::optional<ControllerRef> controllerRef_;   // see controllerRef()
+        newui::Component* controllerComponent() const;   // see controllerRef()
+        void addControllerComponent(const std::string& className);
+        std::map<std::string, std::string> createdHeaders_;   // class -> header, from createController()
         std::vector<VerifiedBinding> bindingChecks_;
         std::string delegateStatusMessage_;
         void setDelegateStatusMessage(std::string message);
@@ -771,6 +774,9 @@ namespace CodeToolsVsix
         struct VerifyState;                            // shared with the worker thread
         std::shared_ptr<VerifyState> verifyState_;
         void verifyControllerBindingsFor(const std::string& documentPath);
+        // The controller header beside the saved document, checked (controllerHeaderPath); empty kind with no
+        // controller or no saved document. Not local: never read, written or opened.
+        paths::CheckedPath controllerHeader() const;
         void finishBindingVerification(std::vector<VerifiedBinding> results,
                                        std::vector<cpptools::Diagnostic> diagnostics, std::string headerText,
                                        unsigned generation);
@@ -779,9 +785,6 @@ namespace CodeToolsVsix
         void refreshIssuesIndicator();   // the status bar's "N problems" item
         void showControllerIssues();     // its click: a list of them
 
-        // text with controllerRef_ set as its top-level `controller` key (unchanged if it is already
-        // that, there is none, or this isn't a Frame document).
-        std::string withControllerRef(std::string text) const;
         bool changingMode_ = false;
         // Re-applies the colors the panes took at construction when the host's theme changes.
         newui::SyncReturn handleThemeChanged(ThemeEvents& events);

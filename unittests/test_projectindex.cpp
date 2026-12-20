@@ -2,6 +2,7 @@
 // libclang. The tests write a few small, self-contained files to a temp folder.
 
 #include "cpptools/projectindex.h"
+#include "cpptools/classapi.h"
 
 #include <gtest/gtest.h>
 
@@ -547,3 +548,108 @@ TEST_F(ProjectIndexTest, FindSymbolsMatchesAnyKindOncePerSymbolAndPrefersTheDefi
     EXPECT_TRUE(index_.findSymbols("", 10).empty());
     EXPECT_EQ(index_.findSymbols("a", 2).size(), 2u);
 }
+
+TEST_F(ProjectIndexTest, MembersKnowTheirAccessAndFunctionsTheirSignature) {
+    indexAll();
+    const std::vector<IndexedSymbol> symbols = index_.symbolsIn(path("a.h"));
+    const IndexedSymbol* area = find(symbols, "shapes::Shape::area", SymbolKind::Method);
+    ASSERT_NE(area, nullptr);
+    EXPECT_EQ(area->access, Access::Public);
+    EXPECT_EQ(area->signature, "double area() const");
+    const IndexedSymbol* id = find(symbols, "shapes::Shape::id_", SymbolKind::Field);
+    ASSERT_NE(id, nullptr);
+    EXPECT_EQ(id->access, Access::Protected);
+    EXPECT_TRUE(id->signature.empty());
+    const IndexedSymbol* radius = find(symbols, "shapes::Circle::radius_", SymbolKind::Field);
+    ASSERT_NE(radius, nullptr);
+    EXPECT_EQ(radius->access, Access::Private);
+    const IndexedSymbol* shape = find(symbols, "shapes::Shape", SymbolKind::Class);
+    ASSERT_NE(shape, nullptr);
+    EXPECT_EQ(shape->access, Access::None);
+
+    const std::string cache = path("index.bin");
+    ASSERT_TRUE(index_.save(cache));
+    ProjectIndex loaded;
+    ASSERT_TRUE(loaded.load(cache));
+    const std::vector<IndexedSymbol> reloaded = loaded.symbolsIn(path("a.h"));
+    const IndexedSymbol* kept = find(reloaded, "shapes::Shape::area", SymbolKind::Method);
+    ASSERT_NE(kept, nullptr);
+    EXPECT_EQ(kept->access, Access::Public);
+    EXPECT_EQ(kept->signature, "double area() const");
+}
+
+namespace {
+
+const char* const kBaseHeader =
+    "#pragma once\n"
+    "namespace ui {\n"
+    "class Component { public: const char* name() const; };\n"
+    "class Window : public Component {\n"
+    "public:\n"
+    "    void close(int code);\n"
+    "    static Window* active();\n"
+    "protected:\n"
+    "    bool busy() const;\n"
+    "private:\n"
+    "    void hidden();\n"
+    "};\n"
+    "}\n";
+
+const char* const kFormHeader =
+    "#pragma once\n#include \"window.h\"\nclass Form : public ui::Window { public: void onOk(); };\n";
+
+std::vector<std::string> signaturesOf(const ClassApi& c) {
+    std::vector<std::string> out;
+    for (const ApiMethod& m : c.methods) {
+        out.push_back((m.access == Access::Protected ? "protected: " : "") + m.signature);
+    }
+    return out;
+}
+
+}  // namespace
+
+// What a controller's handler can call: each base's public and protected methods, nearest base first.
+TEST_F(ProjectIndexTest, TheIndexListsWhatAClassInheritsWhenItHoldsEveryBase) {
+    write("window.h", kBaseHeader);
+    write("form.h", kFormHeader);
+    index_.indexFiles({ path("window.h"), path("form.h") }, {}, 2);
+
+    std::vector<ClassApi> api;
+    ASSERT_TRUE(baseClassApi(index_, "Form", api));
+    ASSERT_EQ(api.size(), 2u);
+    EXPECT_EQ(api[0].name, "ui::Window");
+    EXPECT_EQ(signaturesOf(api[0]),
+              (std::vector<std::string>{ "void close(int)", "static Window * active()", "protected: bool busy() const" }));
+    EXPECT_EQ(api[1].name, "ui::Component");
+    EXPECT_EQ(signaturesOf(api[1]), (std::vector<std::string>{ "const char * name() const" }));
+
+    ClassApiLimits one;
+    one.maxMethods = 1;
+    ASSERT_TRUE(baseClassApi(index_, "Form", api, one));
+    EXPECT_EQ(api[0].methods.size(), 1u);
+    EXPECT_TRUE(api[0].cut);
+
+    EXPECT_FALSE(baseClassApi(index_, "Nowhere", api));
+}
+
+// A base the index doesn't hold (outside the folder) sends the caller to the parse, which follows the #include.
+TEST_F(ProjectIndexTest, ABaseOutsideTheIndexIsFoundByParsingTheHeader) {
+    write("window.h", kBaseHeader);
+    write("form.h", kFormHeader);
+    index_.indexFiles({ path("form.h") }, {}, 2);
+    std::vector<ClassApi> api;
+    EXPECT_FALSE(baseClassApi(index_, "Form", api));
+
+    const std::vector<std::string> flags{ "-std=c++17", "-xc++", "-I" + dir_.string() };
+    const std::vector<ClassApi> parsed = baseClassApi(path("form.h"), kFormHeader, "Form", flags);
+    ASSERT_EQ(parsed.size(), 2u);
+    EXPECT_EQ(parsed[0].name, "ui::Window");
+    EXPECT_EQ(signaturesOf(parsed[0]),
+              (std::vector<std::string>{ "void close(int)", "static Window * active()", "protected: bool busy() const" }));
+    EXPECT_EQ(parsed[1].name, "ui::Component");
+
+    // Where the #include doesn't resolve, the base can't be found: nothing, rather than a guess.
+    const std::string elsewhere = (dir_ / "elsewhere" / "form.h").string();
+    EXPECT_TRUE(baseClassApi(elsewhere, kFormHeader, "Form", { "-std=c++17", "-xc++" }).empty());
+}
+

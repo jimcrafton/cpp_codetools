@@ -1590,13 +1590,14 @@ struct DesignWindow {
 // form.newui (a Frame with a controller and a label) and its controller's header.
 void writeDesignProject(const ClaudeFolder& folder) {
     std::ofstream(folder.project() / "form.newui", std::ios::binary)
-        << "{\n  title: \"Form\",\n  controller: { class: \"FormController\", header: \"FormController.h\" },\n"
-           "  rootView: { type: \"RootView\", childViews: [ { type: \"Label\", name: \"designCaption\", text: \"Hello\",\n"
+        << "{\n  title: \"Form\",\n"
+           "  rootView: { type: \"RootView\", components: [ { type: \"FormController\", name: \"formController\" } ],\n"
+           "    childViews: [ { type: \"Label\", name: \"designCaption\", text: \"Hello\",\n"
            "    layoutParams: { type: \"AnchorLayoutParams\", anchors: [\"Left\", \"Top\"], leftMargin: 20, topMargin: 20,\n"
            "                    width: 120, height: 24 } } ] }\n}\n";
     std::ofstream(folder.project() / "FormController.h", std::ios::binary)
         << "#pragma once\n#include <newui/rootcontroller.h>\n\nclass FormController : public newui::RootController\n{\n"
-           "public:\n    using RootController::RootController;\n};\n";
+           "public:\n    FormController() = default;\n    using RootController::RootController;\n};\n";
 }
 
 std::string jsonPath(const fs::path& file) {
@@ -1691,7 +1692,7 @@ TEST(CodetoolsClaudeGui, UndoThisTurnRestoresTheDesignAndTheControllerSource) {
     ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return shown(app, "claudeTurnRow"); })) << conversation(app);
     EXPECT_EQ(labelText(app, "claudeTurnText"), "Changed 2 files") << conversation(app);
     EXPECT_NE(headerText().find("onOkClick"), std::string::npos) << headerText();
-    EXPECT_NE(designState(client, form).find("this@FormController.onOkClick"), std::string::npos) << designState(client, form);
+    EXPECT_NE(designState(client, form).find("formController@FormController.onOkClick"), std::string::npos) << designState(client, form);
 
     app.click("claudeUndoTurnButton");
     ASSERT_TRUE(conversationShows(app, "[Undid the last turn: restored ")) << conversation(app);
@@ -1732,4 +1733,56 @@ TEST(CodetoolsClaudeGui, TheDesignersAskClaudeChipHoldsTheSelection) {
     const std::string sent = lastSent(app);
     EXPECT_NE(sent.find("designCaption"), std::string::npos) << sent;
     EXPECT_NE(sent.find("Hello"), std::string::npos) << sent;
+}
+
+// A controller header on a share is refused, never read: as an argument (the path gate). (A design whose controller's
+// class the host finds on a share is refused by the Designer and the tools alike: the unit test
+// AControllerHeaderOnAShareIsNeverTouched.)
+TEST(CodetoolsClaudeGui, AControllerHeaderOnAShareIsRefused) {
+    ClaudeFolder folder;
+    const fs::path form = folder.project() / "share.newui";
+    std::ofstream(form, std::ios::binary)
+        << "{\n  title: \"Share\",\n"
+           "  rootView: { type: \"RootView\", childViews: [ { type: \"Button\", name: \"okButton\", text: \"OK\" } ] }\n}\n";
+    const std::string pipe = uniquePipe("designshare");
+    guitest::App app = launchWithFake(folder, "echo", {}, pipe);
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    guitest::McpClient client(pipe);
+    openDesign(client, form);
+    ASSERT_FALSE(HasFatalFailure());
+
+    mcp::JsonReply created = client.call("designer_create_controller", R"({"path":)" + jsonPath(form) +
+        R"(,"className":"OtherController","header":"\\\\127.0.0.1\\x\\d.h"})");
+    EXPECT_FALSE(created["ok"].get_bool(true)) << mcp::toJsonText(created);
+    EXPECT_NE(std::string(created["error"].get_c_str("")).find("network share"), std::string::npos) << mcp::toJsonText(created);
+    EXPECT_EQ(designState(client, form).find("OtherController"), std::string::npos) << "no component was added";
+}
+
+// designer_state lists what the controller's handlers can call: its base classes and their methods.
+TEST(CodetoolsClaudeGui, TheDesignersStateListsWhatTheControllerInherits) {
+    ClaudeFolder folder;
+    const fs::path form = folder.project() / "form.newui";
+    std::ofstream(form, std::ios::binary)
+        << "{\n  title: \"Form\",\n"
+           "  rootView: { type: \"RootView\", components: [ { type: \"FormController\", name: \"formController\" } ],\n"
+           "    childViews: [ { type: \"Button\", name: \"okButton\", text: \"OK\" } ] }\n}\n";
+    std::ofstream(folder.project() / "windowbase.h", std::ios::binary)
+        << "#pragma once\nclass WindowBase\n{\npublic:\n    void closeWindow(int result);\nprotected:\n    bool modal() const;\n"
+           "private:\n    void secret();\n};\n";
+    std::ofstream(folder.project() / "FormController.h", std::ios::binary)
+        << "#pragma once\n#include \"windowbase.h\"\n\nclass FormController : public WindowBase\n{\npublic:\n    void onOk();\n};\n";
+    const std::string pipe = uniquePipe("designapi");
+    guitest::App app = launchWithFake(folder, "echo", {}, pipe);
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    guitest::McpClient client(pipe);
+    openDesign(client, form);
+    ASSERT_FALSE(HasFatalFailure());
+
+    const std::string state = designState(client, form);
+    EXPECT_NE(state.find(R"("controllerApi":{"source":)"), std::string::npos) << state;
+    EXPECT_NE(state.find(R"x({"class":"WindowBase","methods":["void closeWindow(int)","protected: bool modal() const"]})x"),
+              std::string::npos) << state;
+    EXPECT_EQ(state.find("secret"), std::string::npos) << "private methods are not callable from the controller";
 }

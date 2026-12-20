@@ -96,8 +96,9 @@ namespace CodeToolsVsix
             peek.message = issue.message;
             peek.line = issue.location.line;
             peek.column = issue.location.column;
-            peek.summary = std::string(peek.isError ? "error " : "warning ") + std::to_string(peek.line) + ":" +
-                           std::to_string(peek.column) + "  " + peek.message;
+            peek.summary = std::string(peek.isError ? "error " : "warning ") +
+                           (peek.line > 0 ? std::to_string(peek.line) + ":" + std::to_string(peek.column) + "  " : std::string(" ")) +
+                           peek.message;   // no line: an issue about the header as a whole
 
             if (peek.line >= 1 && peek.line <= lines.size()) {
                 const std::size_t first = peek.line > IssuePeek::kContext + 1 ? peek.line - IssuePeek::kContext : 1;

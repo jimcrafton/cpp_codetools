@@ -216,6 +216,16 @@ CXChildVisitResult collectSymbols(CXCursor cursor, CXCursor /*parent*/, CXClient
                 symbol.templateArgs = display.substr(name.size());
             }
         }
+        switch (clang_getCXXAccessSpecifier(cursor)) {
+        case CX_CXXPublic: symbol.access = Access::Public; break;
+        case CX_CXXProtected: symbol.access = Access::Protected; break;
+        case CX_CXXPrivate: symbol.access = Access::Private; break;
+        default: break;
+        }
+        if (symbolKind == SymbolKind::Function || symbolKind == SymbolKind::Method || symbolKind == SymbolKind::Constructor ||
+            symbolKind == SymbolKind::Destructor) {
+            symbol.signature = detail::functionSignature(cursor);
+        }
         if (symbolKind == SymbolKind::Class || symbolKind == SymbolKind::Struct || symbolKind == SymbolKind::ClassTemplate) {
             clang_visitChildren(cursor, [](CXCursor child, CXCursor, CXClientData bases) {
                 if (clang_getCursorKind(child) == CXCursor_CXXBaseSpecifier) {
@@ -377,7 +387,7 @@ IndexedFile indexOne(CXIndex index, const std::string& path, const std::vector<s
 // --- persistence helpers -------------------------------------------------------------------------
 
 constexpr char kMagic[8] = { 'C', 'P', 'T', 'O', 'O', 'L', 'I', 'X' };
-constexpr std::uint32_t kFormatVersion = 8;   // 8: an explicit instantiation is no symbol; 7: a use of a template specialization counts for the template; 6: content hash; 2: per-file error and warning counts; 3: and unresolved includes; 4: those counted through headers; 5: sample diagnostics
+constexpr std::uint32_t kFormatVersion = 9;   // 9: member access and function signatures; 8: an explicit instantiation is no symbol; 7: a use of a template specialization counts for the template; 6: content hash; 2: per-file error and warning counts; 3: and unresolved includes; 4: those counted through headers; 5: sample diagnostics
 
 void put(std::ostream& out, std::uint64_t value) { out.write(reinterpret_cast<const char*>(&value), sizeof value); }
 void put(std::ostream& out, const std::string& text) {
@@ -800,6 +810,8 @@ bool ProjectIndex::write(const std::string& cachePath) const {
             put(out, s.templateArgs);
             put(out, static_cast<std::uint64_t>(s.bases.size()));
             for (const std::string& base : s.bases) put(out, base);
+            put(out, static_cast<std::uint64_t>(s.access));
+            put(out, s.signature);
         }
         put(out, static_cast<std::uint64_t>(file.includes.size()));
         for (const IncludeEdge& e : file.includes) {
@@ -864,6 +876,9 @@ bool ProjectIndex::load(const std::string& cachePath) {
             s.templateArgs = reader.text();
             const std::uint64_t bases = reader.number();
             for (std::uint64_t b = 0; b < bases && reader.good; ++b) s.bases.push_back(reader.text());
+            const std::uint64_t access = reader.number();
+            s.access = access <= static_cast<std::uint64_t>(Access::Private) ? static_cast<Access>(access) : Access::None;
+            s.signature = reader.text();
             file.symbols.push_back(std::move(s));
         }
         const std::uint64_t includes = reader.number();

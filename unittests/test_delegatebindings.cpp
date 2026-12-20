@@ -129,6 +129,16 @@ TEST(FindDelegateWirings, IsEmptyForAMissingClassOrAnUnwiredController) {
     EXPECT_TRUE(findDelegateWirings(unwired, "SaveDialogController", newuiCompileArgs()).empty());
 }
 
+// The .newui names the controller by its component name; that means the controller itself, as `this` does.
+TEST(VerifyDelegateBindings, TheControllersComponentNameMeansTheControllerItself) {
+    RecordedBinding binding = saveClick("saveDialogController@SaveDialogController.onSaveButtonClick");
+    EXPECT_EQ(verifyOne(generatedController(), binding).status, BindingStatus::ObjectMissing)
+        << "without the name it is taken for a member";
+    binding.controllerName = "saveDialogController";
+    const BindingCheck check = verifyOne(generatedController(), binding);
+    EXPECT_EQ(check.status, BindingStatus::Ok) << check.detail;
+}
+
 TEST(VerifyDelegateBindings, AGeneratedWiringIsOk) {
     const BindingCheck check = verifyOne(generatedController(), saveClick());
     EXPECT_EQ(check.status, BindingStatus::Ok) << check.detail;

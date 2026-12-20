@@ -5,6 +5,7 @@
 
 #include "TextEncoding.h"
 
+#include <newui/componentproxy.h>
 #include <newui/controllers.h>
 #include <newui/controls.h>
 #include <newui/rootview.h>
@@ -126,7 +127,8 @@ namespace CodeToolsVsix
             return false;
         }
         return dynamic_cast<const newui::Controller*>(&component) != nullptr
-            || dynamic_cast<const newui::Model*>(&component) != nullptr;
+            || dynamic_cast<const newui::Model*>(&component) != nullptr
+            || dynamic_cast<const newui::ComponentProxy*>(&component) != nullptr;   // the application's own class
     }
 
     void ComponentTray::setRoot(newui::Component* root)
@@ -209,8 +211,8 @@ namespace CodeToolsVsix
         if (!component.name().empty()) {
             return component.name();
         }
-        const newui::reflection::Class* clazz = newui::reflection::classinfo(typeid(component));
-        return clazz != nullptr ? clazz->name() : std::string("component");
+        const std::string className = newui::ComponentProxy::classNameOf(component);
+        return className.empty() ? std::string("component") : className;
     }
 
     float ComponentTray::chipWidth(const newui::Component& component) const
@@ -281,7 +283,10 @@ namespace CodeToolsVsix
 
             const newui::Color ink = selected ? newui::UIColorManager::colorFor(newui::UIColorRole::HighlightText) : text;
             const newui::reflection::Class* clazz = newui::reflection::classinfo(typeid(*shown_[i]));
-            const std::string& icon = ToolboxRegistry::iconResourceNameFor(clazz != nullptr ? clazz->name() : std::string());
+            // The application's own class (a stand-in here) is drawn as a controller.
+            const bool appClass = dynamic_cast<const newui::ComponentProxy*>(shown_[i]) != nullptr;
+            const std::string& icon = ToolboxRegistry::iconResourceNameFor(
+                appClass ? std::string("ListController") : (clazz != nullptr ? clazz->name() : std::string()));
             const float iconLeft = chip.left() + kChipPadding;
             if (!icon.empty()) {
                 if (const BLImage* image = tintedIcon(icon, static_cast<int>(kIconSize), ink.toBLRgba32())) {

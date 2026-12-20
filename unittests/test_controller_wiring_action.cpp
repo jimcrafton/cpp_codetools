@@ -48,7 +48,7 @@ protected:
         std::filesystem::create_directories(dir);
         document = dir / "dialog.newui";
         header = dir / "SaveDialogController.h";
-        controller = {"SaveDialogController", "SaveDialogController.h"};
+        controller = {"SaveDialogController", "SaveDialogController.h", "saveDialogController"};
     }
     void TearDown() override {
         std::error_code ignored;
@@ -95,7 +95,7 @@ protected:
     }
 
     std::vector<VerifiedBinding> verifyAll() {
-        return verifyBindings(collectRecordedBindings(frame.rootView()), "SaveDialogController", headerOnDisk(),
+        return verifyBindings(collectRecordedBindings(frame.rootView()), "SaveDialogController", "saveDialogController", headerOnDisk(),
                               cpptools::defaultCompileArgs());
     }
 
@@ -143,7 +143,7 @@ TEST_F(Fixture, WiringAddsTheFieldTheHandlerAndTheCallAndRecordsTheDescriptorOnT
     const WireResult result = wire(*button);
     ASSERT_EQ(result.status, WireStatus::Ok) << static_cast<int>(result.editStatus);
     EXPECT_EQ(result.handlerName, "onSaveButtonClick");
-    EXPECT_EQ(result.descriptor, "this@SaveDialogController.onSaveButtonClick");
+    EXPECT_EQ(result.descriptor, "saveDialogController@SaveDialogController.onSaveButtonClick");
 
     const std::string text = headerOnDisk();
     EXPECT_NE(text.find("//@reflect connect=true"), std::string::npos) << text;
@@ -152,7 +152,7 @@ TEST_F(Fixture, WiringAddsTheFieldTheHandlerAndTheCallAndRecordsTheDescriptorOnT
     EXPECT_NE(text.find("saveButton_->onClick.add(this, &SaveDialogController::onSaveButtonClick);"), std::string::npos)
         << text;
 
-    EXPECT_EQ(recorded(*button), std::vector<std::string>{"this@SaveDialogController.onSaveButtonClick"});
+    EXPECT_EQ(recorded(*button), std::vector<std::string>{"saveDialogController@SaveDialogController.onSaveButtonClick"});
 }
 
 TEST_F(Fixture, WhatItGeneratesVerifiesCleanAgainstTheDescriptorItRecorded) {
@@ -197,7 +197,7 @@ TEST_F(Fixture, ACustomHandlerNameIsUsedInTheCodeAndTheDescriptor) {
     newui::Button* button = addButton("saveButton");
     const WireResult result = wire(*button, "onClick", "saveClicked");
     ASSERT_EQ(result.status, WireStatus::Ok);
-    EXPECT_EQ(result.descriptor, "this@SaveDialogController.saveClicked");
+    EXPECT_EQ(result.descriptor, "saveDialogController@SaveDialogController.saveClicked");
     EXPECT_NE(headerOnDisk().find("&SaveDialogController::saveClicked);"), std::string::npos);
 }
 
@@ -282,12 +282,12 @@ TEST_F(Fixture, ASecondControlReusesTheFirstOnesHandlerWithoutAnotherBeingGenera
                  [&](WireResult r) { reused = std::move(r); }, /*reuseExisting=*/true);
 
     ASSERT_EQ(reused.status, WireStatus::Ok) << static_cast<int>(reused.editStatus);
-    EXPECT_EQ(reused.descriptor, "this@SaveDialogController.onSaveButtonClick");
+    EXPECT_EQ(reused.descriptor, "saveDialogController@SaveDialogController.onSaveButtonClick");
     const std::string text = headerOnDisk();
     EXPECT_EQ(countOf(text, "onSaveButtonClick(newui::Control& sender)"), 1u) << text;
     EXPECT_NE(text.find("otherButton_->onClick.add(this, &SaveDialogController::onSaveButtonClick);"), std::string::npos) << text;
     EXPECT_NE(text.find("newui::Button* otherButton_ = nullptr;"), std::string::npos) << text;
-    EXPECT_EQ(recorded(*other), std::vector<std::string>{"this@SaveDialogController.onSaveButtonClick"});
+    EXPECT_EQ(recorded(*other), std::vector<std::string>{"saveDialogController@SaveDialogController.onSaveButtonClick"});
 }
 
 TEST_F(Fixture, ReusingAHandlerThatIsNotThereChangesNothing) {
@@ -310,7 +310,7 @@ TEST_F(Fixture, UnwiringRemovesTheAddLineAndTheRecordButLeavesTheHandler) {
 
     UnwireStatus status = UnwireStatus::EditFailed;
     unwireDelegate(service, document, controller, *button, button->name(), buttonClass(), "onClick",
-                   "this@SaveDialogController.onSaveButtonClick", [&](UnwireStatus s) { status = s; });
+                   "saveDialogController@SaveDialogController.onSaveButtonClick", [&](UnwireStatus s) { status = s; });
 
     EXPECT_EQ(status, UnwireStatus::Ok);
     const std::string text = headerOnDisk();
@@ -330,7 +330,7 @@ TEST_F(Fixture, UnwiringOneOfTwoListenersLeavesTheOtherWired) {
     ASSERT_EQ(reused.status, WireStatus::Ok);
 
     unwireDelegate(service, document, controller, *other, other->name(), buttonClass(), "onClick",
-                   "this@SaveDialogController.onSaveButtonClick", [](UnwireStatus) {});
+                   "saveDialogController@SaveDialogController.onSaveButtonClick", [](UnwireStatus) {});
 
     const std::string text = headerOnDisk();
     EXPECT_EQ(text.find("otherButton_->onClick.add("), std::string::npos) << text;

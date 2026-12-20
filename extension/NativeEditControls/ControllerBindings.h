@@ -36,8 +36,10 @@ namespace CodeToolsVsix
     // on real headers, so not on the UI thread. compileArgs: what cpptools::compileFlagsFor() gives the
     // header. result[i] is for bindings[i]. diagnostics, if given, receives that same parse's own
     // diagnostics (locations name headerText, not a file).
+    // controllerName: the controller component's name, which descriptors use for the controller itself.
     std::vector<VerifiedBinding> verifyBindings(const std::vector<DesignerBinding>& bindings,
                                                 const std::string& controllerClass,
+                                                const std::string& controllerName,
                                                 const std::string& headerText,
                                                 const std::vector<std::string>& compileArgs,
                                                 std::vector<cpptools::Diagnostic>* diagnostics = nullptr);

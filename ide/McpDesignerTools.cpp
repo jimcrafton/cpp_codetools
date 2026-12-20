@@ -4,17 +4,22 @@
 #include "McpController.h"
 
 #include "DocumentsController.h"
+#include "ExplorerController.h"
 #include "McpArgs.h"
 
 #include <DesignerEditor.h>
 #include <DesignerView.h>
 #include <DocumentEditService.h>
 #include <DocumentTabs.h>
+#include <WorkspaceInfo.h>
 
+#include <mcp/path_arguments.h>
 #include <newui/utils.h>
 
 #include <filesystem>
+#include <functional>
 #include <memory>
+#include <optional>
 
 using namespace CodeToolsVsix;
 
@@ -93,9 +98,19 @@ namespace codetools
             return *text;
         }
 
-        std::filesystem::path besideDocument(const std::string& document, const std::string& relative)
+        // The controller header beside `document`, classified without touching a network path. Not local: the gate's
+        // reason in `error`, and the header is never read or written.
+        std::optional<std::filesystem::path> localHeader(const std::string& document, const std::string& header, std::string& error)
         {
-            return (std::filesystem::u8path(document).parent_path() / std::filesystem::u8path(relative)).lexically_normal();
+            const paths::CheckedPath checked = controllerHeaderPath(std::filesystem::u8path(document), header);
+            if (!checked.isLocal())
+            {
+                const std::string reason = mcp::pathRefusal(checked.kind());
+                error = "the controller header '" + std::filesystem::path(checked.str()).u8string() + "' " +
+                        (reason.empty() ? std::string("is not on this computer") : reason) + "; it was not read or changed";
+                return std::nullopt;
+            }
+            return std::filesystem::path(checked.str()).lexically_normal();
         }
 
         // The JSON text a script function made, copied into the result.
@@ -121,6 +136,7 @@ namespace codetools
             case WireStatus::Ok: return "";
             case WireStatus::UnknownDelegate: return "the component's class has no such delegate (designer_classes lists them)";
             case WireStatus::HeaderUnreadable: return "the controller's header can't be read";
+            case WireStatus::HeaderNotLocal: return "the controller header is not on this computer; it was not touched";
             case WireStatus::ControllerClassMissing: return "the controller's header doesn't define the controller class";
             case WireStatus::HandlerExists: return "the controller already has a handler of that name: pass reuse: true to connect to it";
             case WireStatus::HandlerNotFound: return "the controller has no handler of that name to reuse";
@@ -194,16 +210,150 @@ namespace codetools
         std::string header;
         if (name == "designer_wire")
         {
-            if (const ControllerRef* controller = editor->designer()->controllerRef())
+            if (const std::optional<ControllerRef> controller = editor->designer()->controllerRef())
             {
-                header = besideDocument(path, controller->header).u8string();
+                if (const auto local = localHeader(path, controller->header, error))
+                {
+                    header = local->u8string();   // not local: the tool refuses, nothing to ask about
+                }
             }
         }
         else if (name == "designer_create_controller" && !argString(args, "header").empty())
         {
-            header = besideDocument(path, argString(args, "header")).u8string();
+            if (const auto local = localHeader(path, argString(args, "header"), error))
+            {
+                header = local->u8string();
+            }
         }
         return !header.empty() && !fileApproved(header) ? header : path;
+    }
+
+    namespace
+    {
+        // designer_state's controllerApi: each base class with its methods, protected ones marked.
+        void addControllerApi(mcp::ResultBuilder& b, const std::vector<cpptools::ClassApi>& classes, const char* source)
+        {
+            b.beginObject("controllerApi").str("source", source).beginArray("classes");
+            for (const cpptools::ClassApi& c : classes)
+            {
+                b.beginObject().str("class", c.name).beginArray("methods");
+                for (const cpptools::ApiMethod& method : c.methods)
+                {
+                    b.str("", (method.access == cpptools::Access::Protected ? "protected: " : "") + method.signature);
+                }
+                b.end();
+                if (c.cut)
+                {
+                    b.str("cut", "more methods than shown");
+                }
+                b.end();
+            }
+            b.end().end();
+        }
+
+        void addControllerApiNote(mcp::ResultBuilder& b, const std::string& note)
+        {
+            b.beginObject("controllerApi").str("note", note).end();
+        }
+    }
+
+    mcp::JsonReply McpController::withControllerApi(mcp::JsonReply state)
+    {
+        const json5::value controller = mcp::jget(state.doc(), "controller");
+        if (!mcp::jget(state.doc(), "ok").get_bool(false) || !controller.is_object())
+        {
+            return state;
+        }
+        struct Inputs
+        {
+            std::string className;
+            std::string header;     // local, checked; empty: not
+            std::string headerText;
+            std::string note;       // why there is no API
+            bool fromIndex = false;
+            std::vector<cpptools::ClassApi> classes;
+        };
+        auto in = std::make_shared<Inputs>();
+        in->className = mcp::jget(controller, "className").get_c_str("");
+        const std::string document = mcp::jget(state.doc(), "path").get_c_str("");
+        const std::string headerName = mcp::jget(controller, "header").get_c_str("");
+        std::string error;
+        if (const auto local = localHeader(document, headerName, error))
+        {
+            in->header = local->u8string();
+        }
+        else
+        {
+            in->note = error;
+        }
+        // The index and the header's text (an open editor's, unsaved) live on the UI thread; both are quick.
+        if (in->note.empty() && !waitOnUi([this, in]() {
+                const cpptools::ProjectIndex* index = explorer_.index();
+                in->fromIndex = index != nullptr && cpptools::baseClassApi(*index, in->className, in->classes);
+                if (!in->fromIndex)
+                {
+                    in->headerText = newui::wideToUtf8(currentText(std::filesystem::u8path(in->header)));
+                }
+            }))
+        {
+            in->note = "the IDE did not answer in time";
+        }
+        mcp::ResultBuilder b;
+        for (auto [key, value] : json5::object_view(state.doc()))
+        {
+            if (std::string_view(key) != "ok")
+            {
+                b.value(key, value);
+            }
+        }
+        if (!in->note.empty())
+        {
+            addControllerApiNote(b, in->note);
+        }
+        else if (in->fromIndex)
+        {
+            addControllerApi(b, in->classes, "index");
+        }
+        else
+        {
+            const std::vector<std::string> flags = WorkspaceInfo::instance().compileFlagsFor(in->header).args;
+            std::string key = in->header + '\n' + std::to_string(std::hash<std::string>{}(in->headerText));
+            for (const std::string& flag : flags)
+            {
+                key += '\n' + flag;
+            }
+            std::vector<cpptools::ClassApi> classes;
+            bool cached = false;
+            {
+                std::lock_guard<std::mutex> lock(controllerApiMutex_);
+                const auto found = controllerApis_.find(key);
+                if (found != controllerApis_.end())
+                {
+                    classes = found->second;
+                    cached = true;
+                }
+            }
+            if (!cached)
+            {
+                classes = cpptools::baseClassApi(in->header, in->headerText, in->className, flags);   // seconds: this thread
+                std::lock_guard<std::mutex> lock(controllerApiMutex_);
+                if (controllerApis_.size() >= kMaxControllerApis)
+                {
+                    controllerApis_.clear();
+                }
+                controllerApis_[key] = classes;
+            }
+            if (classes.empty())
+            {
+                addControllerApiNote(b, "the base classes of " + in->className + " could not be resolved: its header's "
+                                        "#includes do not resolve with this folder's compile flags");
+            }
+            else
+            {
+                addControllerApi(b, classes, "parsed");
+            }
+        }
+        return b.finish();
     }
 
     mcp::JsonReply McpController::designerState(const json5::value& args)
@@ -315,12 +465,17 @@ namespace codetools
         {
             return mcp::errorResult(error);
         }
-        const ControllerRef* controller = designer.controllerRef();
-        if (controller == nullptr)
+        const std::optional<ControllerRef> controller = designer.controllerRef();
+        if (!controller)
         {
             return mcp::errorResult(wireError(WireStatus::NoController));
         }
-        const std::filesystem::path header = besideDocument(path, controller->header);
+        const std::optional<std::filesystem::path> local = localHeader(path, controller->header, error);
+        if (!local)
+        {
+            return mcp::errorResult(error);
+        }
+        const std::filesystem::path header = *local;
         const std::wstring headerBefore = currentText(header);
         std::wstring documentBefore;
         editor->documentText(documentBefore);
@@ -373,7 +528,12 @@ namespace codetools
         {
             headerName = className + ".h";
         }
-        const std::filesystem::path header = besideDocument(path, headerName);
+        const std::optional<std::filesystem::path> local = localHeader(path, headerName, error);
+        if (!local)
+        {
+            return mcp::errorResult(error);
+        }
+        const std::filesystem::path header = *local;
         const std::wstring headerBefore = currentText(header);
         std::wstring documentBefore;
         editor->documentText(documentBefore);
@@ -392,6 +552,8 @@ namespace codetools
             return mcp::errorResult("className must be a C++ identifier and header a file name");
         case CreateControllerStatus::NoDocument:
             return mcp::errorResult("the design must be a saved Frame document");
+        case CreateControllerStatus::NotLocal:
+            return mcp::errorResult("the controller header is not on this computer; it was not touched");
         }
         std::wstring documentAfter;
         editor->documentText(documentAfter);
@@ -406,6 +568,10 @@ namespace codetools
         showStatus("Claude: controller " + className);
         mcp::ResultBuilder b;
         b.str("path", path).str("className", className).str("header", header.u8string());
+        if (const std::optional<ControllerRef> controller = editor->designer()->controllerRef())
+        {
+            b.str("component", controller->name);
+        }
         b.boolean("created", status == CreateControllerStatus::Created);
         return b.finish();
     }

@@ -57,7 +57,10 @@ namespace codetools
                 {"designer_state",
                  "The design in a Designer tab: each component's name, class, parent, bounds and the properties that differ from "
                  "its class's defaults (as .newui JSON5 values), the tray's controllers/models, the selection and the document's "
-                 "controller. Wired delegates are in each component's \"delegates\". Capped; a cut is marked.",
+                 "controller (a component of the root view whose class is the application's own; delegates name it: "
+                 "\"<name>@<Class>.<handler>\"). Wired delegates are in each component's \"delegates\". \"controllerApi\" lists the controller's base "
+                 "classes and the public and protected methods its handlers can call (closing the window and the like). "
+                 "Capped; a cut is marked.",
                  {path, component, {"properties", "string", "\"all\": every property, defaults too (default: only changed ones)."},
                   {"maxChars", "integer", "Size cap (default 60000)."}}},
                 {"designer_classes",
@@ -86,8 +89,9 @@ namespace codetools
                   {"reuse", "boolean", "Connect to an existing handler of that name instead of adding one."}},
                  {"component", "delegate"}},
                 {"designer_create_controller",
-                 "Gives the document a controller class: creates its header next to the .newui (or adopts one that already "
-                 "defines the class) and records it in the document.",
+                 "Gives the document a controller: creates the class's header next to the .newui (or adopts one that "
+                 "already defines the class) and adds a component of that class to the root view's components, like any "
+                 "other component. The loader makes it at run time (its class needs reflection and a default constructor).",
                  {path, {"className", "string", "The controller class's name."},
                   {"header", "string", "The header file, relative to the .newui's folder (default <className>.h)."}},
                  {"className"}},

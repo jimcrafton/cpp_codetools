@@ -6,6 +6,8 @@
 #include "mcp/json.h"
 #include "mcp/policy.h"
 
+#include <paths/paths.h>
+
 #include <string>
 #include <vector>
 
@@ -19,8 +21,10 @@ struct PathArgument {
 // Every path-valued argument of the IDE's and cppdebug's tools. A new tool with a path argument goes here (a test checks
 // that every ToolInfo parameter namesAPath is listed).
 const std::vector<PathArgument>& pathArguments();
-// path, exe, cwd, file, folder.
+// path, exe, cwd, file, folder, header.
 bool namesAPath(const std::string& argument);
+// Why a path of `kind` is refused ("is on a network share: ..."); empty for a local drive, a relative path or none.
+std::string pathRefusal(paths::PathKind kind);
 bool isPathArgument(const std::string& tool, const std::string& argument);
 
 // Checks each path argument of `tool` in `args` with paths::CheckedPath (links read, never followed; nothing on a network

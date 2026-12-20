@@ -1,5 +1,4 @@
 {
-  controller: { class: "S1Controller", header: "S1Controller.h" },
   meta: {
     author: "",
     date: "2026-09-29",
@@ -8,6 +7,9 @@
   },
   rootView: {
     type: "RootView",
+    components: [
+      { type: "S1Controller", name: "s1Controller" }
+    ],
     layoutParams: {
       type: "AnchorLayoutParams",
       anchors: [
@@ -362,7 +364,7 @@
         childViews: [],
         delegates: {
           onClick: [
-            "this@S1Controller.onButton2Click"
+            "s1Controller@S1Controller.onButton2Click"
           ]
         }
       }

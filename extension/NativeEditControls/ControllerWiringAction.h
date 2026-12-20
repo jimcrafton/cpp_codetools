@@ -7,6 +7,7 @@
 
 #include <newui/reflection.h>
 #include <newui/component.h>
+#include <paths/paths.h>
 
 #include "ControllerRef.h"
 #include "DocumentEditService.h"
@@ -17,6 +18,12 @@ namespace CodeToolsVsix
     // digits, underscores; a leading digit gets an underscore) with its first letter capitalized, plus
     // "Controller". A starting point the user can change.
     std::string defaultControllerClassName(const std::filesystem::path& documentPath);
+
+    // Where the controller header `header` (relative to the document, or absolute) leads, classified without
+    // touching anything on a network. Not local (a share, a network drive, a device): don't read or write it.
+    paths::CheckedPath controllerHeaderPath(const std::filesystem::path& documentPath, const std::string& header);
+    // What to say about a header that is not local.
+    std::string controllerHeaderNotLocalMessage(const paths::CheckedPath& header);
 
     // The text of a new, empty controller header: a RootController subclass that inherits its
     // constructors. Wiring adds the fields, handlers and internal_init() to it.
@@ -45,11 +52,12 @@ namespace CodeToolsVsix
         WriteFailed,
         InvalidName,    // not a C++ identifier
         NoDocument,     // (DesignerView) no saved Frame document to put it next to
+        NotLocal,       // the header is not on this computer (controllerHeaderPath); not touched
     };
 
     // Step 0: creates `header` (relative to the document's folder) holding className, unless it is
     // already there. Never overwrites a file. On Created/Adopted the caller records the controller
-    // (DesignerView::setControllerRef).
+    // (DesignerView::createController() adds the component).
     CreateControllerStatus createController(const std::filesystem::path& documentPath, const std::string& className,
                                             const std::string& header);
 
@@ -64,13 +72,14 @@ namespace CodeToolsVsix
         NoDocument,             // (DesignerView) no saved Frame document
         NoController,           // (DesignerView) the document has no controller yet - create one first
         EditFailed,             // the edit couldn't be applied (see editStatus)
+        HeaderNotLocal,         // the header is not on this computer (controllerHeaderPath); not touched
     };
 
     struct WireResult
     {
         WireStatus status = WireStatus::Ok;
         std::string handlerName;
-        std::string descriptor;     // "this@Class.handler" - what to record on the control
+        std::string descriptor;     // "<controller>@Class.handler" - what to record on the control
         EditStatus editStatus = EditStatus::Ok;
     };
 
@@ -95,12 +104,13 @@ namespace CodeToolsVsix
         DocumentOnly,       // the descriptor was dropped but no matching `.add()` line was found to remove
         HeaderUnreadable,
         EditFailed,
+        HeaderNotLocal,     // the header is not on this computer; the control's record is left too
     };
 
     // Undoes one wiring: removes the `<field>->event.add(this, &Class::handler);` line from the
     // controller's header (through the edit service, like wireDelegate) and drops `descriptor` from
     // `view`'s event. The handler method itself is left alone - it may hold the user's code. A
-    // descriptor that isn't `this@<controller class>.<handler>` has no line to remove: only the
+    // descriptor that isn't `<controller>@<controller class>.<handler>` has no line to remove: only the
     // control's record is dropped. `done` may run later when the host answers.
     void unwireDelegate(DocumentEditService& service, const std::filesystem::path& documentPath,
                         const ControllerRef& controller, newui::Component& view, const std::string& viewName,
