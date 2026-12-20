@@ -1,4 +1,5 @@
 #include "DocumentTabs.h"
+#include "HiddenBuffer.h"
 #include "TextEncoding.h"
 
 #include <newui/layout.h>
@@ -86,8 +87,34 @@ namespace CodeToolsVsix
 
     namespace
     {
+        bool separator(wchar_t c) { return c == L'/' || c == L'\\'; }
+
+        // A '.' segment or a doubled separator: only then is lexically_normal needed.
+        bool needsNormalizing(const std::wstring& path)
+        {
+            for (std::size_t i = 1; i < path.size(); ++i) {
+                if (separator(path[i - 1]) && (path[i] == L'.' || separator(path[i])) && i > 1) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // Called per hidden buffer per lookup (hundreds each recheck): compares in place, normalizing only when needed.
         bool samePath(const std::wstring& a, const std::wstring& b)
         {
+            if (a.size() == b.size()) {
+                bool same = true;
+                for (std::size_t i = 0; i < a.size() && same; ++i) {
+                    same = (separator(a[i]) && separator(b[i])) || ::towlower(a[i]) == ::towlower(b[i]);
+                }
+                if (same) {
+                    return true;
+                }
+            }
+            if (!needsNormalizing(a) && !needsNormalizing(b)) {
+                return false;
+            }
             const std::wstring left = std::filesystem::path(a).lexically_normal().wstring();
             const std::wstring right = std::filesystem::path(b).lexically_normal().wstring();
             return ::_wcsicmp(left.c_str(), right.c_str()) == 0;
@@ -280,9 +307,7 @@ namespace CodeToolsVsix
             return tabs_[*open].editor.get();
         }
         if (const std::optional<std::size_t> hidden = findHidden(path)) {
-            NativeEditor* editor = hidden_[*hidden].editor.get();
-            showHidden(*hidden, select);
-            return editor;
+            return showHidden(*hidden, select);
         }
 
         newui::RootView* root = rootView();
@@ -329,14 +354,8 @@ namespace CodeToolsVsix
         if (const std::optional<std::size_t> hidden = findHidden(path)) {
             return hidden_[*hidden].editor.get();
         }
-        newui::RootView* root = rootView();
-        std::unique_ptr<NativeEditor> editor = factory_(type, root != nullptr ? root->windowHandle() : nullptr);
-        if (!editor) {
-            return nullptr;
-        }
-        if (editor->windowHandle() != nullptr) {
-            ::ShowWindow(editor->windowHandle(), SW_HIDE);   // a new child window starts visible
-        }
+        // Text and its edits only: an editor (a window, highlighting, parsing) is made when the file is opened.
+        std::unique_ptr<NativeEditor> editor = std::make_unique<HiddenBuffer>();
         NativeEditor* raw = editor.get();
         if (!raw->load(path.c_str(), path.size())) {
             return nullptr;
@@ -442,27 +461,61 @@ namespace CodeToolsVsix
         return nullptr;
     }
 
-    void DocumentTabs::showHidden(std::size_t index, bool select)
+    NativeEditor* DocumentTabs::showHidden(std::size_t index, bool select)
     {
+        // The real editor, loaded from the file, then given the buffer's edits (its undo steps).
+        newui::RootView* root = rootView();
+        std::unique_ptr<NativeEditor> editor = factory_(hidden_[index].type, root != nullptr ? root->windowHandle() : nullptr);
+        if (!editor) {
+            return nullptr;
+        }
         Tab tab = std::move(hidden_[index]);
         hidden_.erase(hidden_.begin() + static_cast<std::ptrdiff_t>(index));
-        const bool dirty = tab.editor->isDirty();
+        const std::uint64_t group = tab.group;
+        const std::string label = tab.label;
+        std::unique_ptr<NativeEditor> buffer = std::move(tab.editor);
         auto* page = new EditorPage();
-        page->setTitle(titleFor(tab.path, dirty, tab.state));
-        page->attach(tab.editor.get());
+        page->attach(editor.get());
+        NativeEditor* raw = editor.get();
+        raw->setStateChangedHandler([this]() { refreshTitles(); });
+        tab.editor = std::move(editor);
         tab.page = page;
         tab.group = 0;
         tab.label.clear();
         tabs_.push_back(std::move(tab));
-        tabControl_->addTab(titleFor(tabs_.back().path, dirty, tabs_.back().state), page);
+        tabControl_->addTab(titleFor(tabs_.back().path, false, tabs_.back().state), page);
         if (select) {
             tabControl_->selectTab(tabs_.size() - 1);
         }
+        const std::wstring path = tabs_.back().path;
+        auto* hidden = dynamic_cast<HiddenBuffer*>(buffer.get());
+        if (!raw->load(path.c_str(), path.size()) || (hidden != nullptr && !hidden->replayInto(*raw))) {
+            // The edit stays where it was: a hidden buffer again.
+            const DiskStamp stamp = tabs_.back().stamp;
+            const DiskState state = tabs_.back().state;
+            const DocumentType type = tabs_.back().type;
+            close(tabs_.size() - 1);
+            Tab back{ path, type, std::move(buffer), nullptr };
+            back.group = group;
+            back.label = label;
+            back.stamp = stamp;
+            back.state = state;
+            hidden_.push_back(std::move(back));
+            watchTab(hidden_.back());
+            refreshTitles();
+            onHiddenChanged(*this);
+            return nullptr;
+        }
+        if (hidden != nullptr) {
+            hidden->handOver();   // its unsaved text is the editor's now
+        }
+        buffer.reset();
         refreshTitles();
         if (select) {
             notifyActiveSource();
         }
         onHiddenChanged(*this);
+        return raw;
     }
 
     NativeEditor* DocumentTabs::openNew(const std::wstring& path, DocumentType type, const NewDocumentFill& fill)

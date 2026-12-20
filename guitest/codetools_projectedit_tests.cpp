@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -318,7 +319,8 @@ TEST(ProjectEditGui, EightFilesThatArentOpenUseHiddenBuffersAndTheStrip) {
     // Undo on the strip: every file back, the strip gone.
     app.click("classEditUndo");
     ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return !shown(app, "classEditStrip"); })) << stripText();
-    EXPECT_FALSE(itemWith(app, "row", "shapeAt()").kind.empty()) << describe(app);
+    // The row comes back once the index has read the restored files.
+    EXPECT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return !itemWith(app, "row", "shapeAt()").kind.empty(); })) << describe(app);
     EXPECT_EQ(readFile(folder.project() / "use5.cpp"), useN(5));
 
     // Again, then Save all: written to disk.
@@ -334,4 +336,43 @@ TEST(ProjectEditGui, EightFilesThatArentOpenUseHiddenBuffersAndTheStrip) {
     EXPECT_EQ(readFile(folder.project() / "shape.cpp"), replaced(kSource, "Shape::shapeAt", "Shape::cellAt"));
     EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return !shown(app, "classEditStrip"); })) << stripText();
     EXPECT_EQ(tabCount(), tabsBefore);
+}
+
+// Hidden buffers at scale (CL-3c follow-up): a rename touching 200 files that aren't open. Prints what it cost (time to
+// the strip, the process's memory, handles, USER/GDI objects) and checks they come back after Undo.
+TEST(ProjectEditGui, ARenameTouching200ClosedFilesAndWhatItCosts) {
+    ProjectEditFixture fixture(200);
+    const TempFolder& folder = fixture.folder_;
+    guitest::App app(CODETOOLS_EXE, { folder.project().string(), "--session", folder.session().string(), "--no-mcp" });
+    openDiagram(app);
+    ::Sleep(8000);   // 200 more files for the index to read
+    auto stripText = [&]() { return unquoted(app.property("classEditStripText", "text")); };
+    auto print = [](const char* when, const guitest::App::ProcessUse& u) {
+        std::printf("  %-14s private %7.1f MB  working set %7.1f MB  handles %5lu  USER %5lu  GDI %5lu\n", when,
+                    u.privateBytes / 1048576.0, u.workingSet / 1048576.0, u.handles, u.userObjects, u.gdiObjects);
+    };
+    const guitest::App::ProcessUse before = app.processUse();
+    print("before", before);
+
+    const auto start = std::chrono::steady_clock::now();
+    renameRow(app, "shapeAt()", L"cellAt");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(120), [&]() { return shown(app, "classEditStrip"); })) << status(app);
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    EXPECT_EQ(stripText(), "Rename shapeAt to cellAt: 203 files changed, unsaved");
+    ::Sleep(3000);   // the compile check and the index catch up
+    const guitest::App::ProcessUse after = app.processUse();
+    print("200 hidden", after);
+    std::printf("  F2 + Enter to the strip: %.2f s; per hidden buffer: %.1f KB private, %.1f USER, %.1f GDI, %.1f handles\n", seconds,
+                (static_cast<double>(after.privateBytes) - before.privateBytes) / 203.0 / 1024.0,
+                (static_cast<double>(after.userObjects) - before.userObjects) / 203.0,
+                (static_cast<double>(after.gdiObjects) - before.gdiObjects) / 203.0,
+                (static_cast<double>(after.handles) - before.handles) / 203.0);
+
+    app.click("classEditUndo");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(60), [&]() { return !shown(app, "classEditStrip"); })) << stripText();
+    ::Sleep(3000);
+    const guitest::App::ProcessUse undone = app.processUse();
+    print("after undo", undone);
+    EXPECT_LE(undone.userObjects, before.userObjects + 20) << "the hidden buffers' windows went with them";
+    EXPECT_EQ(readFile(folder.project() / "use150.cpp"), useN(150));
 }

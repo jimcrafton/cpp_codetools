@@ -34,6 +34,8 @@ namespace CodeToolsVsix
         static constexpr std::size_t kMaxRenameCompileFiles = 60;
         // A rename lists at most this many places in files the index doesn't read.
         static constexpr std::size_t kMaxUnindexedListed = 20;
+        // A rename looks for uses references can't see in at most this many indexed files.
+        static constexpr std::size_t kMaxScannedFiles = 2000;
 
         // Why the class body can't be edited safely: the scanner's members and nested types don't sit where the index's
         // extents say. "" when they agree, or when the index didn't read exactly `headerText` (it can't tell).

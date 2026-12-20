@@ -675,6 +675,7 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/MemberEditMenu.cpp
     extension/NativeEditControls/ChangeSignatureDialog.cpp
     extension/NativeEditControls/InlineEditField.cpp
+    extension/NativeEditControls/HiddenBuffer.cpp
     extension/NativeEditControls/ClassDiagramEditor.cpp
     extension/NativeEditControls/HeaderFlags.cpp
     extension/NativeEditControls/ExplorerItem.cpp

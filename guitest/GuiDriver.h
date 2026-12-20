@@ -232,6 +232,15 @@ public:
     void dragAndDrop(POINT from, POINT to, bool shift = false);
 
     bool running() const;
+    // What the app's process holds now: private and working-set bytes, kernel handles, USER and GDI objects.
+    struct ProcessUse {
+        std::size_t privateBytes = 0;
+        std::size_t workingSet = 0;
+        unsigned long handles = 0;
+        unsigned long userObjects = 0;
+        unsigned long gdiObjects = 0;
+    };
+    ProcessUse processUse() const;
     // Asks the app's main window to close, as its X does, and waits for the process to end. False if it is still running
     // after the timeout. Nothing else can be asked afterwards.
     bool closeWindow(std::chrono::milliseconds timeout = std::chrono::seconds(20));

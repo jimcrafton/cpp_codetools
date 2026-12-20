@@ -56,6 +56,12 @@ std::string macroAt(const std::string& text, std::size_t offset);
 
 // Every site where the text is `oldName` as a whole word becomes `newName` (sites listed twice count once). A site in
 // a macro, or where the text isn't the name, is listed in `unreached` ("not renamed: ...").
+// The whole-word uses of `name` in `files` that no site covers: what references can't see (a call through a template
+// parameter: "may use 'shapeAt' (in a template?): geo.cpp:88"). Comments and strings are skipped; a use in a #define is
+// "may use 'x' (in macro M)", left out when a site in a macro already named M.
+std::vector<Unreached> uncoveredUses(const FileTexts& texts, const std::vector<std::string>& files, const std::vector<NameSite>& sites,
+                                     const std::string& name);
+
 ProjectEditResult planRename(const FileTexts& texts, const std::vector<NameSite>& sites, const std::string& oldName,
                              const std::string& newName);
 

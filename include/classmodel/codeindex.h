@@ -57,6 +57,8 @@ public:
     // Whether `file` includes `header`, directly or through other includes (false when it can't tell).
     virtual bool reaches(const std::string& file, const std::string& header) const { (void)file; (void)header; return false; }
     // Whether what it holds for `file` (declarations, extents) was read from exactly `text`; false when it can't tell.
+    // Every file it read (as it spells them). Empty when it can't say.
+    virtual std::vector<std::string> files() const { return {}; }
     virtual bool readText(const std::string& file, const std::string& text) const { (void)file; (void)text; return false; }
 
     // The innermost declaration whose extent in `file` holds `offset` and whose kind is one of Type, Method or Function

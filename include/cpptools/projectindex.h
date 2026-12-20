@@ -187,7 +187,7 @@ struct IndexProgress {
 // It is the C++ classmodel::CodeIndex that edit checks read (ids are USRs).
 class IndexSnapshot : public classmodel::CodeIndex {
 public:
-    std::vector<std::string> files() const;
+    std::vector<std::string> files() const override;
     const IndexedFile* file(const std::string& path) const;   // null: not indexed
     std::vector<IndexedSymbol> symbolsIn(const std::string& path) const;
     std::vector<IndexedSymbol> symbolsOf(const std::string& usr) const;          // its declarations

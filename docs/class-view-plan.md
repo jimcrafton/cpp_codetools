@@ -673,8 +673,8 @@ CL-3c as built.
   and waits up to 250 ms (`ExplorerController::kIndexWait`). The check is skipped only when that times out. Project-wide
   edits do the same for every file that declares or uses what they change.
 - **Hidden buffers.** Past 5 files not open (`ClassEdits::kHiddenAfter`), an edit changes them in hidden buffers. A
-  hidden buffer is an editor made by the tabs' factory whose window is never shown (`DocumentTabs::openHidden`). It
-  publishes its unsaved text like any editor, so the index, the class model, Problems and the "changed since" check see
+  hidden buffer (`HiddenBuffer`, follow-up below) is the file's text and the edits made to it, with no window or
+  editor. It publishes its unsaved text like any editor, so the index, the class model, Problems and the "changed since" check see
   it unchanged. The strip above the editors reads "<label>: N files changed, unsaved", plus "(and M from K earlier
   edits)" and "; too old to undo" when those apply, and has Save all, Review... and Undo. Review is a modal dialog
   (`classeditreview.newui`) listing the files with a +/- line diff (TextDiff hunks). Opening a file makes its buffer
@@ -735,6 +735,37 @@ CL-3c as built.
     the rule is `ClassEdits::reloadHidden` (its question is the `onReloadAsked` query), and the close flow is
     `DocumentTabs::settleHidden` (`onHiddenSettleAsked`). `DocumentsController` answers both queries with message
     boxes. Tests: `HiddenBufferDiskRule.*` (5) and `HiddenBufferClosePrompt.*` (6).
+
+CL-3c follow-ups (after 818ce0f).
+- **Uses a reference can't see (renames).** libclang gives no reference for a call through a template parameter
+  (`t.shapeAt()` with `t` a `T&`). After planning a rename, the back end scans files for whole-word occurrences of the
+  old name that no planned site covers (`cg::uncoveredUses`, which tokenizes and skips comments and strings). Each is a
+  warning, never changed: "may use 'shapeAt' (in a template?): geo.cpp:88". Inside a `#define` it says
+  "(in macro M)", unless a site already reported that macro. Files scanned: for a member rename, those the index says
+  declare or use the class or any of its bases, plus the files with sites; for a class rename, every indexed file
+  (`CodeIndex::files()`). At most 2000 (`CppClassEditBackend::kMaxScannedFiles`). The warning lasts as the other
+  rename warnings do. Side effect: a macro body that says the name but is never expanded is now listed too. Limit: a
+  template in a file that never names the class or a base (it only sees `T`) isn't scanned for a member rename.
+- **Change Signature, uses that aren't calls.** `&Shape::move` stored in a member pointer, or passed to `std::bind`,
+  can't have its arguments rewritten. Each is listed at the use: "not changed: user.cpp:6 uses 'move' without
+  calling it: its arguments can't be rewritten".
+- **Hidden buffers at scale.** Measured by `ProjectEditGui.ARenameTouching200ClosedFilesAndWhatItCosts`: a member
+  rename over 3 base files plus 200 generated use files, none open, in the Debug IDE.
+
+  | | before the edit | 203 hidden | per hidden file | F2 + Enter to the strip |
+  |---|---|---|---|---|
+  | an editor per file (CL-3c) | 115 MB private, 685 handles, 31 USER | 3446 MB private, 28463 handles, 647 USER | 16.8 MB, 137 handles, 3 USER | 91 s (the UI thread stalled; the strip came up with no text) |
+  | text + edits (now) | 115 MB, 685, 31 | 131 MB, 696, 36 | 78 KB (mostly the index and check reading the files, not the buffer) | 3.7 s |
+
+  Before measuring, a quadratic path compare on the UI thread hung the IDE past 30 s at 203 buffers, with or without
+  editors: each recheck looked up every file, and each lookup ran `lexically_normal` on every hidden path. `samePath`
+  (DocumentTabs.cpp) now compares in place and normalizes only a path with a `.` segment or a doubled separator.
+  So a hidden buffer is now `HiddenBuffer` (a `NativeEditor` with no window): its text as loaded or saved, each
+  edit in order, and the marks it was given. Opening the file (a tab from Review, the explorer, MCP or Claude: all go
+  through `DocumentTabs::open`) makes the real editor, loads the file, replays the edits as its undo steps (or, if
+  the disk text differs from what the buffer started from, sets the whole text as one step), then gives it the
+  marks. If that fails, the file stays a hidden buffer. Undo from the strip works on the buffer's text as before.
+  Test: `HiddenBufferText.*` (publish, replay into the editor with its marks, unpublish when discarded).
 
 ## 9. Open questions
 

@@ -290,7 +290,7 @@ TEST(ProjectEdits, CallSitesTakeTheNewOrderAndValuesAndListWhatTheyCant) {
     EXPECT_NE(after(r, "user.cpp").find("s.move(6, 5, true);\n    s.move(7);\n"), std::string::npos) << after(r, "user.cpp");
     ASSERT_EQ(r.unreached.size(), 2u);
     EXPECT_EQ(r.unreached[0].message, "call not changed: user.cpp:8 leaves out an argument that one it passes now comes after");
-    EXPECT_EQ(r.unreached[1].message, "not changed: user.cpp:9 uses 'move' without calling it");
+    EXPECT_EQ(r.unreached[1].message, "not changed: user.cpp:9 uses 'move' without calling it: its arguments can't be rewritten");
 
     // Removing the second argument; a new one with a default isn't passed.
     std::vector<CallArgument> drop(2);
@@ -305,4 +305,42 @@ TEST(ProjectEdits, ArgumentsSplitOnlyAtTheTopLevel) {
               (std::vector<std::string>{ "a", "f(b, c)", "std::pair<int, int>{1, 2}", "\"x,y\"" }));
     EXPECT_TRUE(splitArguments("  ").empty());
     EXPECT_EQ(splitArguments("a < b, c"), (std::vector<std::string>{ "a < b", "c" }));
+}
+
+TEST(ProjectEdits, UncoveredUsesListWhatNoSiteCoversSkippingCommentsAndStrings) {
+    const std::string use =
+        "#include \"geo.h\"\n"
+        "// shapeAt in a comment\n"
+        "template <class T> bool call(T& t) { return t.shapeAt(1, 2) != nullptr; }\n"
+        "bool direct(Shape& s) { return s.shapeAt(0, 0) != nullptr; }\n"
+        "const char* name = \"shapeAt\";\n";
+    FileTexts texts{ { "geo.h", kHeader }, { "use.cpp", use } };
+    NameSite direct;
+    direct.file = "use.cpp";
+    direct.offset = use.find("s.shapeAt") + 2;
+    direct.line = 4;
+    NameSite declaration;
+    declaration.file = "geo.h";
+    declaration.offset = std::string(kHeader).find("shapeAt(int");
+    declaration.line = 10;
+    const std::vector<Unreached> found = uncoveredUses(texts, { "geo.h", "use.cpp" }, { direct, declaration }, "shapeAt");
+    ASSERT_EQ(found.size(), 2u);
+    EXPECT_EQ(found[0].message, "may use 'shapeAt' (in macro DRAW_ALL): geo.h:4");
+    EXPECT_EQ(found[1].message, "may use 'shapeAt' (in a template?): use.cpp:3");
+    EXPECT_EQ(found[1].column, use.find("t.shapeAt") + 3 - use.find("template") );
+}
+
+TEST(ProjectEdits, AMacroAlreadyReportedThroughASiteIsNotListedAgain) {
+    const std::string use = "#include \"geo.h\"\nvoid f(Shape& s) { DRAW_ALL(s); }\n";
+    FileTexts texts{ { "geo.h", kHeader }, { "use.cpp", use } };
+    NameSite inMacro;
+    inMacro.file = "use.cpp";
+    inMacro.offset = use.find("DRAW_ALL");
+    inMacro.line = 2;
+    inMacro.inMacro = true;
+    NameSite declaration;
+    declaration.file = "geo.h";
+    declaration.offset = std::string(kHeader).find("shapeAt(int");
+    declaration.line = 10;
+    EXPECT_TRUE(uncoveredUses(texts, { "geo.h", "use.cpp" }, { inMacro, declaration }, "shapeAt").empty());
 }

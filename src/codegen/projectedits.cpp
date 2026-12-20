@@ -1,5 +1,7 @@
 #include "cpptools_codegen/projectedits.h"
 
+#include "cpptools_codegen/classbody.h"
+
 #include <algorithm>
 #include <cctype>
 #include <set>
@@ -167,6 +169,70 @@ std::string identifierProblem(const std::string& name) {
         return "'" + name + "' is a C++ keyword";
     }
     return std::string();
+}
+
+std::vector<Unreached> uncoveredUses(const FileTexts& texts, const std::vector<std::string>& files, const std::vector<NameSite>& sites,
+                                     const std::string& name) {
+    std::set<std::pair<std::string, std::size_t>> covered;
+    std::set<std::string> macros;   // already reported through a site in them
+    for (const NameSite& site : sites) {
+        covered.insert({ site.file, site.offset });
+        const auto text = texts.find(site.file);
+        if (site.inMacro && text != texts.end()) {
+            macros.insert(macroAt(text->second, site.offset));
+        }
+    }
+    std::vector<Unreached> out;
+    std::set<std::string> seen;
+    for (const std::string& file : files) {
+        const auto found = texts.find(file);
+        if (found == texts.end() || !seen.insert(file).second) {
+            continue;
+        }
+        const std::string& text = found->second;
+        auto report = [&](std::size_t offset, std::size_t line, const std::string& how) {
+            std::size_t lineStart = offset;
+            while (lineStart > 0 && text[lineStart - 1] != '\n') {
+                --lineStart;
+            }
+            Unreached u;
+            u.file = file;
+            u.line = line;
+            u.column = offset - lineStart + 1;
+            u.message = "may use '" + name + "' (" + how + "): " + fileName(file) + ":" + std::to_string(line);
+            out.push_back(std::move(u));
+        };
+        for (const SourceToken& token : tokenizeCpp(text)) {
+            if (token.kind == SourceToken::Kind::Identifier) {
+                if (token.end - token.begin == name.size() && text.compare(token.begin, name.size(), name) == 0 &&
+                    covered.count({ file, token.begin }) == 0) {
+                    report(token.begin, token.line, "in a template?");
+                }
+                continue;
+            }
+            if (token.kind != SourceToken::Kind::Directive) {
+                continue;
+            }
+            // In a directive: a #define's body.
+            const std::string macro = macroAt(text, token.begin);
+            if (macro.empty() || macros.count(macro) != 0) {
+                continue;
+            }
+            std::size_t line = token.line;
+            for (std::size_t at = token.begin; at < token.end; ++at) {
+                if (text[at] == '\n') {
+                    ++line;
+                    continue;
+                }
+                const bool start = at == token.begin || !identChar(text[at - 1]);
+                if (start && text.compare(at, name.size(), name) == 0 && at + name.size() <= token.end &&
+                    (at + name.size() == text.size() || !identChar(text[at + name.size()])) && covered.count({ file, at }) == 0) {
+                    report(at, line, "in macro " + macro);
+                }
+            }
+        }
+    }
+    return out;
 }
 
 std::string macroAt(const std::string& text, std::size_t offset) {
@@ -354,7 +420,7 @@ ProjectEditResult planCallSites(const FileTexts& texts, const std::vector<NameSi
             std::size_t open = at + name.size();
             skipSpace(t, open);
             if (open >= t.size() || t[open] != '(') {
-                result.unreached.push_back({ s.file, s.line, s.column, "not changed: " + where(s) + " uses '" + name + "' without calling it" });
+                result.unreached.push_back({ s.file, s.line, s.column, "not changed: " + where(s) + " uses '" + name + "' without calling it: its arguments can't be rewritten" });
                 continue;
             }
             const std::size_t close = matchingParen(t, open);

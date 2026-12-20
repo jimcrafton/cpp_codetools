@@ -10,6 +10,7 @@
 #include <functional>
 #include <optional>
 #include <iterator>
+#include <map>
 #include <memory>
 
 #include <classmodel/codeindex.h>
@@ -21,6 +22,8 @@
 #include "../extension/NativeEditControls/CppClassEditBackend.h"
 #include "../extension/NativeEditControls/DocumentTabs.h"
 #include "../extension/NativeEditControls/ExplorerClasses.h"
+#include "../extension/NativeEditControls/ProblemList.h"
+#include "../extension/NativeEditControls/WorkspaceInfo.h"
 
 #include <cpptools/classprovider.h>
 #include <cpptools/projectindex.h>
@@ -67,7 +70,11 @@ public:
         markDirty();
         return true;
     }
+    void showBuildProblems(const std::string& source, std::uint64_t, const std::vector<BuildProblem>& problems) override {
+        marks_[source] = problems.size();
+    }
     std::wstring text_;
+    std::map<std::string, std::size_t> marks_;   // problems shown, by source
 };
 
 const char* kHeader =
@@ -327,6 +334,13 @@ struct Harness {
     ~Harness() {
         tabs->closeAll();
         root.destroy();
+        // A hidden buffer opened as a tab handed its published text to the editor; the fake editor never clears it.
+        const std::string mine = cpptools::ProjectIndex::normalizePath(dir.generic_u8string());
+        for (const auto& entry : WorkspaceInfo::instance().unsavedTexts()) {
+            if (entry.first.rfind(mine, 0) == 0) {
+                WorkspaceInfo::instance().setUnsavedText(entry.first, nullptr);
+            }
+        }
         std::error_code ec;
         fs::remove_all(dir, ec);
     }
@@ -974,7 +988,9 @@ TEST(MemberEditBackend, ARenameListsTheOldNameInFilesTheIndexDoesntRead) {
     h.unindexed = { (h.dir / "tool.cpp").generic_u8string() };
     std::string error;
     ASSERT_TRUE(h.request(rename(h.classNamed("Shape")->id, h.member("Shape", "shapeAt"), "cellAt"), &error)) << error;
-    EXPECT_EQ(h.messages(false), (std::vector<std::string>{ "not renamed: tool.cpp:2 isn't in the index (it may use 'shapeAt')" }));
+    // geo.h's DRAW_ALL isn't used anywhere: its body is listed too.
+    EXPECT_EQ(h.messages(false), (std::vector<std::string>{ "may use 'shapeAt' (in macro DRAW_ALL): geo.h:2",
+                                                            "not renamed: tool.cpp:2 isn't in the index (it may use 'shapeAt')" }));
     EXPECT_NE(h.text("tool.cpp").find("s.shapeAt(1, 1)"), std::string::npos);
 }
 
@@ -1371,4 +1387,104 @@ TEST(HiddenBufferClosePrompt, OnlyUnsavedBuffersAreCountedAndTheSavedOnesCloseTo
     EXPECT_TRUE(h.tabs->settleHidden([]() { return true; }));
     EXPECT_EQ(answers.question, "\"Rename f to g\" changed 1 file that aren't open, and they aren't saved.\n\nSave them?");
     EXPECT_EQ(h.tabs->hiddenCount(), 0u);
+}
+
+// CL-3c follow-ups: what references can't reach.
+
+TEST(MemberEditBackend, ARenameListsAUseThroughATemplateParameterAndKeepsItWhileItsLineDoes) {
+    Harness h;
+    auto files = geoProject();
+    files[2].second =
+        "#include \"geo.h\"\n"
+        "template <class T> bool call(T& t) { return t.shapeAt(1, 2) != nullptr; }\n"
+        "int useIt(Shape& s) { return call(s) ? 1 : 0; }\n";
+    h.useRealCode(files);
+    std::string error;
+    ASSERT_TRUE(h.request(rename(h.classNamed("Shape")->id, h.member("Shape", "shapeAt"), "cellAt"), &error)) << error;
+    const std::vector<std::string> notes = h.messages(false);
+    EXPECT_NE(std::find(notes.begin(), notes.end(), "may use 'shapeAt' (in a template?): user.cpp:2"), notes.end()) << h.all();
+    EXPECT_NE(h.buffer("user.cpp").find("t.shapeAt(1, 2)"), std::string::npos) << "not changed";
+
+    // Fixed by hand: the warning goes with the old name.
+    std::string fixed = h.buffer("user.cpp");
+    fixed.replace(fixed.find("t.shapeAt") + 2, 7, "cellAt");
+    h.type("user.cpp", fixed);
+    const std::vector<std::string> after = h.messages(false);
+    EXPECT_EQ(std::find(after.begin(), after.end(), "may use 'shapeAt' (in a template?): user.cpp:2"), after.end()) << h.all();
+}
+
+TEST(MemberEditBackend, ChangeSignatureListsUsesThatArentCallsAtTheUse) {
+    Harness h;
+    auto files = geoProject();
+    files[2].second =
+        "#include \"geo.h\"\n"
+        "#include <functional>\n"
+        "void useIt(Shape& s)\n"
+        "{\n"
+        "    s.move(1, 2);\n"
+        "    void (Shape::*step)(int, int) = &Shape::move;\n"
+        "    auto later = std::bind(&Shape::move, &s, 3, 4);\n"
+        "    (s.*step)(5, 6);\n"
+        "    later();\n"
+        "}\n";
+    h.useRealCode(files);
+    MemberEditRequest r;
+    r.op = MemberEditRequest::Op::Signature;
+    r.classId = h.classNamed("Shape")->id;
+    r.memberId = h.member("Shape", "move");
+    r.parameters.resize(1);
+    r.parameters[0].from = 0;   // dy removed
+    std::string error;
+    ASSERT_TRUE(h.request(r, &error)) << error;
+    EXPECT_NE(h.buffer("user.cpp").find("    s.move(1);\n"), std::string::npos) << h.buffer("user.cpp");
+    EXPECT_NE(h.buffer("user.cpp").find("= &Shape::move;"), std::string::npos) << "not changed";
+    const std::vector<std::string> notes = h.messages(false);
+    for (const char* expected : { "not changed: user.cpp:6 uses 'move' without calling it: its arguments can't be rewritten",
+                                  "not changed: user.cpp:7 uses 'move' without calling it: its arguments can't be rewritten" }) {
+        EXPECT_NE(std::find(notes.begin(), notes.end(), expected), notes.end()) << expected << "\n" << h.all();
+    }
+    // Each sits at its use.
+    std::size_t atUse = 0;
+    for (const EditDiagnostic& d : h.edits->diagnostics()) {
+        if (!d.isError && d.message.find("without calling it") != std::string::npos) {
+            EXPECT_EQ(newui::wideToUtf8(fs::path(d.path).filename().wstring()), "user.cpp");
+            EXPECT_TRUE(d.line == 6 || d.line == 7) << d.line;
+            ++atUse;
+        }
+    }
+    EXPECT_EQ(atUse, 2u);
+}
+
+TEST(HiddenBufferText, PublishesItsTextAndOpeningReplaysItsEditsIntoTheEditor) {
+    Harness h;
+    hiddenEdit(h, 6, "Rename f to g");
+    auto published = [&](const std::string& name) {
+        const std::shared_ptr<const std::string> text =
+            WorkspaceInfo::instance().unsavedText(cpptools::ProjectIndex::normalizePath(newui::wideToUtf8(h.path(name))));
+        return text ? *text : std::string("(none)");
+    };
+    EXPECT_EQ(h.tabs->hiddenEditorAt(0)->windowHandle(), nullptr) << "no window";
+    EXPECT_EQ(published("f1.cpp"), "// Rename f to g\n" + original(1));
+    typeInto(h, "f1.cpp", "int mine = 1;\n");
+    EXPECT_EQ(published("f1.cpp"), "// Rename f to g\n" + original(1) + "int mine = 1;\n");
+    std::size_t f1 = 0;
+    while (f1 < h.tabs->hiddenCount() && fs::path(h.tabs->hiddenPathAt(f1)).filename() != "f1.cpp") {
+        ++f1;
+    }
+    ASSERT_LT(f1, h.tabs->hiddenCount());
+    h.tabs->hiddenEditorAt(f1)->showBuildProblems("class edit", 7, { BuildProblem{ 1, 1, true, "x" }, BuildProblem{ 2, 1, false, "y" } });
+
+    // Opened: a real editor (here the test's) with both edits, the buffer gone.
+    NativeEditor* editor = h.tabs->open(h.path("f1.cpp"), DocumentType::CppSource);
+    ASSERT_NE(editor, nullptr);
+    EXPECT_EQ(h.tabs->hiddenCount(), 5u);
+    EXPECT_EQ(h.text("f1.cpp"), "// Rename f to g\n" + original(1) + "int mine = 1;\n");
+    EXPECT_TRUE(editor->isDirty());
+    EXPECT_EQ(static_cast<TextEditor*>(editor)->marks_["class edit"], 2u) << "the marks it was given";
+
+    // Closed unsaved (discarded): no longer published.
+    SettleAnswers answers(h);
+    answers.answer = DocumentTabs::SettleAnswer::Discard;
+    EXPECT_TRUE(h.tabs->settleHidden([]() { return true; }));
+    EXPECT_EQ(published("f2.cpp"), "(none)");
 }

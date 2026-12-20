@@ -1108,6 +1108,35 @@ namespace CodeToolsVsix
                 for (const cg::NameSite& site : sites) {
                     alsoRead.push_back(site.file);   // a use it couldn't change (in a macro) breaks there
                 }
+                // Uses references can't see (through a template parameter): in the files that use the class or its
+                // bases, or every indexed file for a class rename. Listed, not changed.
+                std::vector<std::string> scanned;
+                if (isClass) {
+                    scanned = reading.index->files();
+                } else {
+                    std::vector<std::string> classIds{ type.id };
+                    classIds.insert(classIds.end(), type.baseIds.begin(), type.baseIds.end());
+                    for (const std::string& id : classIds) {
+                        for (const classmodel::CodeReference& ref : reading.index->referencesTo(id)) {
+                            scanned.push_back(ref.file);
+                        }
+                        for (const classmodel::CodeDeclaration& d : reading.index->declarationsOf(id)) {
+                            scanned.push_back(d.file);
+                        }
+                    }
+                    for (const cg::NameSite& site : sites) {
+                        scanned.push_back(site.file);
+                    }
+                }
+                std::sort(scanned.begin(), scanned.end());
+                scanned.erase(std::unique(scanned.begin(), scanned.end()), scanned.end());
+                if (scanned.size() > CppClassEditBackend::kMaxScannedFiles) {
+                    scanned.resize(CppClassEditBackend::kMaxScannedFiles);
+                }
+                for (const std::string& file : scanned) {
+                    reading.text(file);
+                }
+                addLeftovers(leftovers, reading, cg::uncoveredUses(reading.texts, scanned, sites, oldName));
                 // Files the index doesn't read may use it too: listed, not changed.
                 if (context.unindexedFiles) {
                     std::size_t listed = 0;

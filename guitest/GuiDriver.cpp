@@ -1,5 +1,7 @@
 #include "GuiDriver.h"
 
+#include <psapi.h>
+
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
@@ -314,6 +316,23 @@ App::~App() {
     if (settingsEdited_) {
         writeFile(settingsPath_, settingsOriginal_);   // the instance is gone; leave its options as they were
     }
+}
+
+App::ProcessUse App::processUse() const {
+    ProcessUse use;
+    PROCESS_MEMORY_COUNTERS_EX counters{};
+    counters.cb = sizeof(counters);
+    if (::GetProcessMemoryInfo(process_, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof(counters))) {
+        use.privateBytes = counters.PrivateUsage;
+        use.workingSet = counters.WorkingSetSize;
+    }
+    DWORD handles = 0;
+    if (::GetProcessHandleCount(process_, &handles)) {
+        use.handles = handles;
+    }
+    use.userObjects = ::GetGuiResources(process_, GR_USEROBJECTS);
+    use.gdiObjects = ::GetGuiResources(process_, GR_GDIOBJECTS);
+    return use;
 }
 
 bool App::running() const {

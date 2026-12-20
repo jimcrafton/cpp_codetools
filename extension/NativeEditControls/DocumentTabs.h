@@ -178,6 +178,6 @@ namespace CodeToolsVsix
         newui::TabControl* tabControl_ = nullptr;
         std::vector<Tab> tabs_;   // index-aligned with tabControl_'s tabs
         std::vector<Tab> hidden_;   // hidden buffers: no page
-        void showHidden(std::size_t index, bool select);   // a hidden buffer becomes a tab
+        NativeEditor* showHidden(std::size_t index, bool select);   // a hidden buffer becomes a tab
     };
 }
