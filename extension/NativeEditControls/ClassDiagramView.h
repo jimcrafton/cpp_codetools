@@ -45,6 +45,8 @@ namespace CodeToolsVsix
         // false when the workspace has none), and a notice whenever they change.
         newui::Delegate<ClassDiagramView, classmodel::DiagramView&, bool&> onViewWanted;
         newui::Delegate<ClassDiagramView> onViewChanged;
+        // Ctrl+Z on the canvas: undo the last class edit.
+        newui::Delegate<ClassDiagramView> onUndoWanted;
 
     protected:
         void beforeDestruction() override;

@@ -502,6 +502,38 @@ namespace CodeToolsVsix
             refreshClassesIfWanted();
             return newui::SyncReturn::Handled;
         });
+        // A class edit's diagnostics (CL-3a): the member rows show them, so the Symbols trees are made again.
+        problemsConnection_ = classView_->onProblemsChanged.add([this](ClassViewModel&) {
+            for (auto it = treeCache_.begin(); it != treeCache_.end();) {
+                it = it->first.rfind("symbols|", 0) == 0 ? treeCache_.erase(it) : std::next(it);
+            }
+            if (mode_ == ExplorerMode::Symbols) rebuild();
+            return newui::SyncReturn::Handled;
+        });
+        // Their messages on hover.
+        hoverConnection_ = tree_->onMouseMove.add([this](newui::View&, const newui::Point& point, std::uint32_t, std::uint32_t) {
+            const newui::TreeController& rows = tree_->controller();
+            const std::size_t row = point.y >= 0.0f ? rows.indexAt(point.y) : rows.visibleCount();
+            const ExplorerNode* node = row < rows.visibleCount() ? model_->nodeAt(rows.pathAt(row)) : nullptr;
+            if (node == nullptr || node->problems.empty() || tree_->rootView() == nullptr) {
+                rowTooltip_.hide();
+                return newui::SyncReturn::Ignored;
+            }
+            const newui::Point screen = tree_->localToScreen(newui::Point(point.x, point.y + kTooltipOffset));
+            rowTooltip_.show(tree_->rootView()->windowHandle(), long(screen.x), long(screen.y), utf8ToWide(node->problems));
+            return newui::SyncReturn::Ignored;
+        });
+        undoKeyConnection_ = tree_->onKeyDown.add([this](newui::View&, std::uint32_t keys, int, int, std::uint32_t vk) {
+            if (mode_ != ExplorerMode::Symbols || vk != newui::vkLetterZ || (keys & newui::kmCtrl) == 0 || (keys & newui::kmShift) != 0) {
+                return newui::SyncReturn::Ignored;
+            }
+            loop_->post(this, [this]() { onUndoClassEdit(*this); });   // the undo may close tabs
+            return newui::SyncReturn::Handled;
+        });
+        leaveConnection_ = tree_->onMouseLeft.add([this](newui::View&, const newui::Point&, std::uint32_t, std::uint32_t) {
+            rowTooltip_.hide();
+            return newui::SyncReturn::Ignored;
+        });
         // A class row dragged out (onto a diagram) carries its qualified name.
         auto dragSource = std::make_unique<newui::DropSource>();
         dragSource->onProvideText.add([this](newui::DropSource&, std::wstring& text) {
@@ -558,6 +590,11 @@ namespace CodeToolsVsix
         if (loop_ != nullptr && bufferTimer_ != newui::RunLoop::kInvalidTimerHandle) loop_->cancelDelayed(bufferTimer_);
         if (tree_ != nullptr) tree_->setDragSource(nullptr);   // its handler reads this explorer
         wantedConnection_ = newui::ScopedConnection();
+        problemsConnection_ = newui::ScopedConnection();
+        hoverConnection_ = newui::ScopedConnection();
+        undoKeyConnection_ = newui::ScopedConnection();
+        leaveConnection_ = newui::ScopedConnection();
+        rowTooltip_.hide();
         if (modeControl_ != nullptr) {
             modeControl_->onSelectionChanged.remove(modeConnection_);
         }
@@ -575,19 +612,24 @@ namespace CodeToolsVsix
 
     newui::SyncReturn ProjectExplorer::handleUnsavedChanged(WorkspaceInfo& /*sender*/)
     {
-        // An edited buffer: its classes follow after a pause in typing (the Symbols worker parses it). When the buffer is
-        // saved or closed the file itself is read again.
-        const std::string bufferPath = WorkspaceInfo::instance().unsavedPath();
+        // Edited buffers, every open one: their classes follow after a pause in typing (the Symbols worker parses each
+        // that changed). When a buffer is saved or closed its file is read again.
+        const std::map<std::string, std::shared_ptr<const std::string>> buffers = WorkspaceInfo::instance().unsavedTexts();
         bool classesChanged = false;
-        if (!bufferPath.empty() && index_->hasFile(bufferPath)) {
-            classBuffers_[bufferPath] = WorkspaceInfo::instance().unsavedText(bufferPath);
-            classesChanged = true;
+        for (const auto& buffer : buffers) {
+            auto was = lastBuffers_.find(buffer.first);
+            if ((was == lastBuffers_.end() || was->second != buffer.second) && index_->hasFile(buffer.first)) {
+                classBuffers_[buffer.first] = buffer.second;
+                classesChanged = true;
+            }
         }
-        if (!lastBufferPath_.empty() && lastBufferPath_ != bufferPath && index_->hasFile(lastBufferPath_)) {
-            classBuffers_[lastBufferPath_] = nullptr;
-            classesChanged = true;
+        for (const auto& was : lastBuffers_) {
+            if (buffers.count(was.first) == 0 && index_->hasFile(was.first)) {
+                classBuffers_[was.first] = nullptr;
+                classesChanged = true;
+            }
         }
-        lastBufferPath_ = bufferPath;
+        lastBuffers_ = buffers;
         const bool classesWanted = mode_ == ExplorerMode::Symbols || (classView_ != nullptr && classView_->users() > 0);
         if (classesChanged && classesWanted && loop_ != nullptr) {
             if (bufferTimer_ != newui::RunLoop::kInvalidTimerHandle) loop_->cancelDelayed(bufferTimer_);
@@ -1031,6 +1073,7 @@ namespace CodeToolsVsix
                 snapshot = updateClasses(*classWork_, takeClassInput(), changed);
                 if (classView_ != nullptr) classView_->publish(snapshot, changed);
             }
+            if (classView_ != nullptr && snapshot != nullptr) snapshot = classView_->snapshot();   // with the edit problems
             return std::make_shared<const ExplorerNode>(buildSymbolsTree(*index_, filter, snapshot, options));
         }
         if (loading_) return nullptr;   // a half-built index is not worth a tree, and the load's end rebuilds
@@ -1046,10 +1089,17 @@ namespace CodeToolsVsix
         ClassInput input = takeClassInput();
         const bool applied = input.full || !input.files.empty() || !input.buffers.empty();
         symbolsThread_ = std::thread([this, loop, cancel, key, filter, options, applied, input = std::move(input),
-                                      work = classWork_, epoch = treeEpoch_, index = index_, alive = alive_]() mutable {
+                                      work = classWork_, epoch = treeEpoch_, index = index_, alive = alive_,
+                                      problems = classView_ != nullptr ? classView_->problems() : nullptr]() mutable {
             std::vector<std::string> changed;
             std::shared_ptr<const ClassSnapshot> snapshot = updateClasses(*work, std::move(input), changed);
-            auto tree = std::make_shared<const ExplorerNode>(buildSymbolsTree(*index, filter, snapshot, options));
+            std::shared_ptr<const ClassSnapshot> shown = snapshot;
+            if (problems) {
+                auto withProblems = std::make_shared<ClassSnapshot>(*snapshot);
+                withProblems->problems = problems;
+                shown = withProblems;
+            }
+            auto tree = std::make_shared<const ExplorerNode>(buildSymbolsTree(*index, filter, shown, options));
             if (cancel->load()) return;
             loop->post([this, alive, cancel, key, tree, epoch, snapshot, changed, applied]() {
                 if (!alive->alive.load() || cancel->load()) return;
@@ -1131,7 +1181,7 @@ namespace CodeToolsVsix
         classFull_ = true;
         classFiles_.clear();
         classBuffers_.clear();
-        lastBufferPath_.clear();
+        lastBuffers_.clear();
         defaultsOpened_.clear();
         if (classView_ != nullptr) classView_->publish(std::make_shared<ClassSnapshot>(), {});
     }
@@ -1216,8 +1266,8 @@ namespace CodeToolsVsix
         });
     }
 
-    // The class or member the caret is in: the row declared (or, for a method, defined) in the caret's file on the
-    // nearest line at or above it. The index keeps where things start, not where they end, so this is the nearest start.
+    // The class or member the caret is in: the innermost row whose declaration (or, for a method, definition) in the
+    // caret's file holds the caret's line, body included. A blank line between two members is in neither: the class.
     void ProjectExplorer::selectAtCaret()
     {
         if (model_ == nullptr || tree_ == nullptr || caretPath_.empty() || caretLine_ == 0) return;
@@ -1225,8 +1275,20 @@ namespace CodeToolsVsix
         if (root == nullptr) return;
         const std::string want = lowered(caretPath_);
         std::vector<std::size_t> best;
-        std::size_t bestLine = 0;
+        std::size_t bestSize = 0;   // lines in the best one's span
         std::vector<std::size_t> at;
+        const auto holds = [this, &want](const std::string& path, std::size_t line, std::size_t first, std::size_t last, std::size_t& size) {
+            if (path.empty() || lowered(cpptools::ProjectIndex::normalizePath(path)) != want) {
+                return false;
+            }
+            const std::size_t from = first != 0 ? first : line;
+            const std::size_t to = last >= from ? last : from;
+            if (from == 0 || caretLine_ < from || caretLine_ > to) {
+                return false;
+            }
+            size = to - from + 1;
+            return true;
+        };
         std::function<void(const ExplorerNode&)> walk = [&](const ExplorerNode& node) {
             for (std::size_t i = 0; i < node.children.size(); ++i) {
                 const ExplorerNode& child = node.children[i];
@@ -1236,17 +1298,17 @@ namespace CodeToolsVsix
                     continue;   // links to other classes, not where things are
                 }
                 if (!child.symbolId.empty() && !child.muted) {
-                    std::size_t line = 0;
-                    if (!child.path.empty() && child.line <= caretLine_ && lowered(cpptools::ProjectIndex::normalizePath(child.path)) == want) {
-                        line = child.line;
+                    std::size_t size = 0;
+                    std::size_t definitionSize = 0;
+                    const bool declared = holds(child.path, child.line, child.spanFirst, child.spanLast, size);
+                    const bool defined = holds(child.definitionPath, child.definitionLine, child.definitionSpanFirst,
+                                               child.definitionSpanLast, definitionSize);
+                    if (defined && (!declared || definitionSize < size)) {
+                        size = definitionSize;
                     }
-                    if (!child.definitionPath.empty() && child.definitionLine <= caretLine_ && child.definitionLine > line &&
-                        lowered(cpptools::ProjectIndex::normalizePath(child.definitionPath)) == want) {
-                        line = child.definitionLine;
-                    }
-                    if (line > 0 && (line > bestLine || (line == bestLine && at.size() > best.size()))) {
+                    if ((declared || defined) && (best.empty() || size < bestSize || (size == bestSize && at.size() > best.size()))) {
                         best = at;
-                        bestLine = line;
+                        bestSize = size;
                     }
                 }
                 walk(child);
@@ -1346,6 +1408,13 @@ namespace CodeToolsVsix
                     });
                 }
             }
+        }
+        std::string undoLabel;
+        if (mode_ == ExplorerMode::Symbols) {
+            onClassEditUndoLabel.syncCallFirst(*this, undoLabel);
+        }
+        if (!undoLabel.empty()) {
+            add("&Undo Last Class Edit (" + undoLabel + ")", [this]() { onUndoClassEdit(*this); });
         }
         if (!menu->children().empty()) {
             POINT at{};
@@ -2287,7 +2356,9 @@ namespace CodeToolsVsix
 
             // Half the cores: with all but one busy, the UI thread was starved (gaps of up to 2 s on a cold load).
             const unsigned cores = std::thread::hardware_concurrency();
-            stats.indexThreads = std::max(1u, std::min<unsigned>(cores / 2, static_cast<unsigned>(std::max<std::size_t>(files.size(), 1))));
+            const unsigned fileCount = files.size() > 1 ? static_cast<unsigned>(files.size()) : 1u;
+            const unsigned half = cores / 2 < fileCount ? cores / 2 : fileCount;
+            stats.indexThreads = half > 1u ? half : 1u;
             const Clock::time_point indexStart = Clock::now();
             Clock::time_point lastSave = indexStart;
             cpptools::IndexProgress result = index->indexFiles(files,

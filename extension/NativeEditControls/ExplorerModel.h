@@ -109,6 +109,15 @@ namespace CodeToolsVsix
         std::string symbolId;
         std::string definitionPath;
         std::size_t definitionLine = 0;
+        // The lines the declaration (and the definition, when elsewhere) take, its body included: Follow caret selects
+        // the innermost row whose lines hold the caret. 0: only `line` is known.
+        std::size_t spanFirst = 0;
+        std::size_t spanLast = 0;
+        std::size_t definitionSpanFirst = 0;
+        std::size_t definitionSpanLast = 0;
+        // What the checks after a class edit found about this member, one message a line: shown on hover. A row with
+        // some has the Error badge and says how many.
+        std::string problems;
         bool muted = false;
         bool expandByDefault = false;
         bool isDerivedList = false;   // a class's Derived node (Find Derived Classes opens it)

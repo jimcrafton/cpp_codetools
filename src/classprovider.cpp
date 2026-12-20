@@ -48,11 +48,16 @@ classmodel::Origin originOf(MemberOrigin origin) {
     }
 }
 
-classmodel::SourceRange rangeOf(const SourceLocation& location) {
+classmodel::SourceRange rangeOf(const IndexedSymbol& symbol) {
     classmodel::SourceRange range;
-    range.file = location.file;
-    range.line = location.line;
-    range.column = location.column;
+    range.file = symbol.location.file;
+    range.line = symbol.location.line;
+    range.column = symbol.location.column;
+    if (symbol.extentEnd.line != 0) {
+        range.firstLine = symbol.extentStart.line;
+        range.endLine = symbol.extentEnd.line;
+        range.endColumn = symbol.extentEnd.column;
+    }
     return range;
 }
 
@@ -178,7 +183,7 @@ classmodel::Type build(Lookup& lookup, const IndexedSymbol& cls) {
         }
     }
     type.outsideBases = cls.outsideBases;
-    type.decl = rangeOf(cls.location);
+    type.decl = rangeOf(cls);
     type.definition = type.decl;
 
     const std::vector<IndexedSymbol> members = lookup.members(cls.usr);
@@ -216,7 +221,7 @@ classmodel::Type build(Lookup& lookup, const IndexedSymbol& cls) {
                 field.initializer = s->initializer;
             }
             field.origin = originOf(s->origin);
-            field.decl = rangeOf(s->location);
+            field.decl = rangeOf(*s);
             const std::uint32_t facts = lookup.facts(s->usr);
             field.deletedByClass = (facts & FieldDeleted) != 0;
             field.createdOwnedByClass = (facts & FieldCreatedOwned) != 0;
@@ -228,7 +233,7 @@ classmodel::Type build(Lookup& lookup, const IndexedSymbol& cls) {
         if (at != methodAt.end()) {
             classmodel::Method& method = type.methods[at->second];
             if (s->isDefinition) {
-                method.definition = rangeOf(s->location);
+                method.definition = rangeOf(*s);
             }
             continue;
         }
@@ -245,7 +250,7 @@ classmodel::Type build(Lookup& lookup, const IndexedSymbol& cls) {
         method.isOverride = (s->flags & MemberOverride) != 0;
         method.isConst = (s->flags & MemberConst) != 0;
         method.origin = originOf(s->origin);
-        method.decl = rangeOf(s->location);
+        method.decl = rangeOf(*s);
         if (s->isDefinition) {
             method.definition = method.decl;
         }

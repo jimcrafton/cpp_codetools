@@ -70,6 +70,8 @@ namespace CodeToolsVsix
             row.detail = shortType(field.type.spelling) + (from.empty() ? std::string() : "   from " + from);
             row.path = field.decl.file;
             row.line = field.decl.line;
+            row.spanFirst = field.decl.firstLine;
+            row.spanLast = field.decl.endLine;
             row.symbolId = field.id;
             row.search = lowered(owner.qualifiedName + "::" + field.name);
             addOrigin(row, field.origin);
@@ -97,9 +99,13 @@ namespace CodeToolsVsix
             row.detail = shortType(method.signature) + (from.empty() ? std::string() : "   from " + from);
             row.path = method.decl.file;
             row.line = method.decl.line;
+            row.spanFirst = method.decl.firstLine;
+            row.spanLast = method.decl.endLine;
             if (method.definition) {
                 row.definitionPath = method.definition->file;
                 row.definitionLine = method.definition->line;
+                row.definitionSpanFirst = method.definition->firstLine;
+                row.definitionSpanLast = method.definition->endLine;
             }
             row.symbolId = method.id;
             row.search = lowered(owner.qualifiedName + "::" + method.name);
@@ -344,6 +350,9 @@ namespace CodeToolsVsix
                     if (field.access == level || (level == classmodel::Access::None && !inheritedRows)) {
                         ExplorerNode row = fieldRow(type, field, fromName);
                         row.muted = inheritedRows;
+                        if (snapshot) {
+                            addProblems(row, *snapshot);
+                        }
                         section.children.push_back(std::move(row));
                         own += inheritedRows ? 0 : 1;
                     }
@@ -359,6 +368,9 @@ namespace CodeToolsVsix
                     if (method.access == level || (level == classmodel::Access::None && !inheritedRows)) {
                         ExplorerNode row = methodRow(type, method, fromName);
                         row.muted = inheritedRows;
+                        if (snapshot) {
+                            addProblems(row, *snapshot);
+                        }
                         section.children.push_back(std::move(row));
                         own += inheritedRows ? 0 : 1;
                     }
@@ -402,9 +414,68 @@ namespace CodeToolsVsix
         classNode.children.push_back(std::move(derived));
     }
 
+    void addProblems(ExplorerNode& row, const ClassSnapshot& snapshot)
+    {
+        if (!snapshot.problems || row.symbolId.empty()) {
+            return;
+        }
+        auto found = snapshot.problems->find(row.symbolId);
+        if (found == snapshot.problems->end() || found->second.empty()) {
+            return;
+        }
+        const std::size_t count = found->second.size();
+        row.badge = ExplorerNode::Badge::Error;
+        addBadge(row, std::to_string(count) + (count == 1 ? " error" : " errors"), ExplorerNode::Tone::Bad);
+        sizeBadges(row);
+        for (const std::string& message : found->second) {
+            row.problems += (row.problems.empty() ? "" : "\n") + message;
+        }
+    }
+
+    std::shared_ptr<const ClassSnapshot> ClassViewModel::withProblems(std::shared_ptr<const ClassSnapshot> snapshot) const
+    {
+        if (!snapshot || snapshot->problems == problems_) {
+            return snapshot;
+        }
+        auto copy = std::make_shared<ClassSnapshot>(*snapshot);   // the map of pointers, not the types
+        copy->problems = problems_;
+        return copy;
+    }
+
+    void ClassViewModel::setProblems(ClassSnapshot::Problems problems)
+    {
+        // The classes that own a member with problems now or before: their rows change.
+        std::set<std::string> members;
+        for (const auto& entry : problems) {
+            members.insert(entry.first);
+        }
+        if (problems_) {
+            for (const auto& entry : *problems_) {
+                members.insert(entry.first);
+            }
+        }
+        problems_ = problems.empty() ? nullptr : std::make_shared<const ClassSnapshot::Problems>(std::move(problems));
+        std::vector<std::string> owners;
+        for (const auto& type : snapshot_->types) {
+            bool owns = members.count(type.first) != 0;
+            for (const classmodel::Field& f : type.second->fields) {
+                owns = owns || members.count(f.id) != 0;
+            }
+            for (const classmodel::Method& m : type.second->methods) {
+                owns = owns || members.count(m.id) != 0;
+            }
+            if (owns) {
+                owners.push_back(type.first);
+            }
+        }
+        snapshot_ = withProblems(snapshot_);
+        onProblemsChanged(*this);
+        onTypesChanged(*this, owners);
+    }
+
     void ClassViewModel::publish(std::shared_ptr<const ClassSnapshot> snapshot, const std::vector<std::string>& changedIds)
     {
-        snapshot_ = std::move(snapshot);
+        snapshot_ = withProblems(std::move(snapshot));
         onTypesChanged(*this, changedIds);
         if (!changedIds.empty()) {
             onChanged(*this);

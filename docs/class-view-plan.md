@@ -346,7 +346,7 @@ All through the planners, as above:
 - **Implement**: for declared-but-undefined methods, write the empty definitions (one, or all of a class).
 - **Delete member**: declaration and definition, at once; uses become errors; undo restores both.
 - **Rename** (class or member) and **Change Signature** need find-references (the "code navigation" item under Later
-  in `ide-plan.md`). They are part of the bar in §5.1, so find-references is a dependency of CL-3, not a later
+  in `ide-plan.md`). They are part of the bar in §5.1, so find-references is built in CL-3a, not a later
   extra.
 
 ## 6. Claude tools (IDE MCP server)
@@ -384,10 +384,20 @@ edit tools standard). The panel's tool rows: "Added field shapes_ (has many Shap
 | CL-0 Model (**built 2026-12-19**, see below the table) | `classmodel` library; projectindex extended with members, their types, initializers and origins (cache version bump); parsing from unsaved buffers; the C++ provider; the rule table with defaults, certainty and the project rules; relations computed. | Unit tests on fixture headers: each row of §4's table, a raw pointer the class deletes, templates, nested classes, forward-declared targets, a macro-generated member, a newui component owned via `createOwned`; incremental update after one buffer changes. |
 | CL-1 Symbols view (**built 2026-12-20**, see below the table) | The Symbols view extended (§3.1): access sections, Bases/Derived nodes, member icons and badges, "no definition" marks, the filter chips, follow caret, the context menu's go-to and diagram items. | GUI test on this repo: with Classes only, find `DesignerView`, see its bases, jump to a method's definition; a field shows its relationship badge. |
 | CL-2 Diagrams (**built 2026-12-20**, see below the table) | `.ctdiagram` documents: boxes with folding access bands, edges (colour, style, badge), focused "Show in New Diagram", layout by meaning, semantic zoom, add from the Symbols view, add related, drag, save/restore, live update both ways, missing classes greyed. | GUI test: a diagram of three fixture classes shows the right edge kinds; typing a field in the header adds a row and an edge without moving boxes; reopen restores positions and folded bands. |
-| CL-3 Editing | §5.1's table except ownership and cross-class moves: inline rename and type, access (§5.2), order, signature, toggles, initializers, doc comments, add/delete; diagnostics on rows; whole-edit undo; find-references (dependency). | Golden tests for every operation; apply + undo gives identical bytes; GUI test: drag `shapeAt` to private, see the errors on its row and at its uses, Ctrl+Z, errors gone. |
+| CL-3a Editing foundations (**built 2026-12-20**, see below the table) | Nothing new to click yet; what every edit needs. (1) **Every open buffer**: `WorkspaceInfo` holds the unsaved text of every modified editor (path → text), not only the active one; the index and the model take each. (2) **Declaration extents**: the index keeps where each declaration and definition ends as well as starts (Follow caret uses it too). (3) **Find-references**: the index keeps each reference's location (file, range, and whether it reads, writes, calls or names a type), not only a count per file; `referencesTo(usr)`; unsaved buffers included. (4) **The class edit**: one edit spanning several files, applied to the open buffers (opening a tab in the background where a file isn't open, never saving), one undo step across all of them, reported to the MCP edit observer; "Undo last class edit" with the "changed since" check from "Undo this turn". (5) **Edit diagnostics**: checks that run in the background after an edit and publish diagnostics to the editors, Problems, and the member's row (error count, messages on hover). | Unit tests: references to a method from three files, one an unsaved buffer, with the right ranges and kinds; extents of declarations and out-of-line definitions; a class edit over two buffers and a closed file applies, undoes to identical bytes, and refuses its undo after a later hand edit; two edited tabs both reach the model. |
+| CL-3b Member edits | The §5.1 edits that change one member's declaration (and its definition): access by dragging between bands, the band menu and Alt+↑/↓ (§5.2, fields keep their place with labels around them, Shift moves them); order within a band; the virtual / const / static / override / `= 0` toggles; default initializer; doc comment; add field / method (with an empty definition) from a band's `+`; delete member (declaration and definition); Implement and Override. In the diagram and the Symbols view alike. Diagnostics: uses that lose access (from CL-3a's references), the layout note, the override note. | Golden tests for every operation (fixture in, expected text out) and apply + undo = identical bytes; GUI test: drag `shapeAt` to private in a diagram, its row shows its errors and the editors and Problems list them, Ctrl+Z, errors gone; the same drag in the Symbols view. |
+| CL-3c Project-wide edits | Rename a class or member (F2 inline in the diagram and the Symbols view) through find-references; a field's type inline with the text editor's completion, rewriting `.` / `->` at uses when it changes between value and pointer; Change Signature (declaration, definition and call sites: add a parameter with a default, remove one, reorder). Anything references can't reach (macro bodies, files outside the index) is listed as diagnostics rather than skipped silently. | GUI test: rename a member used in three files from the diagram; every use changes, one undo restores all three; a value field made a pointer rewrites its uses; a rename touching a macro body reports it. |
 | CL-4 Relationships | Draw a relationship (§4); the ownership and multiplicity menu (§5.3); cross-class drag (§5.4); project rule table in `.codetools/classview.json5`. | GUI tests: "Has many (owned)" from Canvas to Shape writes `std::vector<std::unique_ptr<Shape>> shapes_;` and the include; owns → shares rewrites `make_unique`; moving `path_` from Canvas to Document adds the relationship and rewrites its uses. |
 | CL-5 Claude tools | §6 tools, policy, path table, edit observer, panel rows. | Fake sidecar: `class_edit` add_relation is one undo group, returns its diagnostics and appears in the turn summary; live: "Give Canvas a list of shapes it owns". |
 | CL-6 bob | bob provider, access levels, rule table and codegen (after B-3). | A bob fixture's classes in the Symbols view and a diagram, with `array of:` shown as Many; an access drag on a bob class writes bob code. |
+
+**Why CL-3 is three phases.** Each one rests on the one before and ends with something you can use. CL-3a is the
+machinery no edit can do without and nothing in the UI shows: references with locations, declaration ends, every
+buffer, the multi-file edit with one undo step, and diagnostics that arrive after an edit. CL-3b uses it for edits
+that stay inside one member, where the planners already know what to write and the only cross-file part is checking
+uses. CL-3c is the edits whose correctness depends on finding every use (rename, type, signature), which is where
+find-references has to be right, so it comes last and is tested hardest. CL-4 builds on CL-3c (moving a member
+between classes rewrites its uses; changing ownership rewrites `make_unique`).
 
 CL-0 as built: `classmodel` (std + lex: `include/classmodel/classmodel.h`, `rules.h`), `onChanged` a std-only
 `classmodel::Signal` (the library doesn't link newui; CL-1's view-side model re-fires it as a Delegate).
@@ -513,6 +523,41 @@ diagram follows typing with the explorer on Files.
   file never carries fractions.
 - newui: an `items` automation request and `View::automationItems` (what a custom-painted view draws), so GUI tests
   find boxes, bands, rows and edges.
+
+CL-3a as built.
+- **Buffers.** `WorkspaceInfo` keeps every modified editor's text (`unsavedTexts()`, path -> text); the Symbols job
+  diffs it against what it last saw, so each buffer reaches the index and the model, and a saved or closed one goes
+  back to the disk file.
+- **Index (format 15).** Each symbol keeps its extent (`extentStart`/`extentEnd`, from the cursor's extent in the main
+  file). Each file keeps its reference sites per usr: line, column, start and end offset, kind (read, write, call,
+  type, other) and whether it is inside a macro. `ProjectIndex::referencesTo(usr)` lists them, buffers included.
+  Writes are the left side of `=` and compound assignments, `++`/`--` operands, member initializers, and argument 0
+  of an overloaded assignment or increment; an address taken (`&x`, `&C::f`) is "other". A reference written as a
+  macro argument is placed where it is written; one inside a macro body is marked as in a macro. Found while
+  building it: references inside macro expansions were never counted before (the main-file check said no to macro
+  locations); they are now.
+- **Cost on this repo** (Debug build, 510 files with `ide/`, format 14 -> 15): cold index 23.2 s -> 24.0 s; warm
+  1.04 s -> 1.05 s; cache 9.7 MB -> 13.2 MB (+35%); cache load 542 ms -> 644 ms.
+- **Follow caret** picks the innermost row whose span (declaration or definition, in the caret's file) holds the
+  caret line; a line inside no member's span leaves the selection alone. The diagram's caret-follow is unchanged.
+- **Class edits** (`ClassEdits`, a `newui::Model` owned by `DocumentsController`). An edit is a label, the files
+  with their ordered byte edits (UTF-8, as the planners count), the subjects (member ids) and the checks to run.
+  Every file is planned before any changes, so an edit that doesn't fit one file changes none. It asks its owner for
+  each file's editor (a query): the open tab, or one opened in the background (not selected, never saved). Each
+  editor applies its part as one undo group, so Ctrl+Z in one editor takes back that file's part. "Undo Last Class
+  Edit" (Edit menu, Ctrl+Z in a diagram or the Symbols view, the Symbols context menu) undoes every file. It uses
+  the same "changed since" check as "Undo this turn" (now shared): any file edited since refuses the whole undo and
+  names it in the status bar. An undone edit closes the background tabs it opened if they are back to the disk text.
+  Up to 50 edits are kept. Each applied or undone file goes to the MCP edit observer: as the calling client's edit
+  while an MCP tool runs, otherwise as the user's.
+- **Edit diagnostics.** A check is a function from the edited files' text to diagnostics (file, line, column,
+  error or warning, message, member id); it runs on a worker after the edit and posts its results back. A new edit
+  or the undo replaces them. They show as squiggles in the editors, first in Problems ("class edit"), and on the
+  member's row in Symbols and diagrams (Error badge, "N errors", messages on hover). The only check is a test one:
+  `test-marker` reports each `CLASS_EDIT_TEST_ERROR` in the edited text.
+- **Test trigger.** Nothing in the UI makes a class edit before CL-3b: `--test-class-edit <json5>` (tests only)
+  adds Edit > Apply Test Class Edit, which applies the edit the file describes with the test check registered.
+- The document tabs expose their tabs to GUI tests (`items` on `documentTabs`: title, path, shown).
 
 ## 9. Open questions
 

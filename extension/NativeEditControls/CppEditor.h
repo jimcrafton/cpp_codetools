@@ -70,6 +70,7 @@ namespace CodeToolsVsix
         bool save(const wchar_t* filePath, std::size_t filePathLength) override;
         bool documentText(std::wstring& out) const override;
         bool replaceDocumentText(std::size_t offset, std::size_t length, const std::wstring& text) override;
+        bool replaceDocumentEdits(const std::vector<TextEdit>& edits) override;
         bool viewPosition(ViewPosition& out) const override;
         bool restoreViewPosition(const ViewPosition& position) override;
 

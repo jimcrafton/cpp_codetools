@@ -3,6 +3,8 @@
 #include "CommandsController.h"
 
 #include <ClassDiagramEditor.h>
+#include <ClassEdits.h>
+#include <ProblemList.h>
 #include <CppEditor.h>
 #include <DesignerEditor.h>
 
@@ -86,6 +88,7 @@ namespace codetools
 
     DocumentsController::DocumentsController(newui::SubView& area)
     {
+        classEdits_ = createOwned<ClassEdits>();
         tabs_ = new DocumentTabs([this](DocumentType type, HWND parent) {
             std::unique_ptr<NativeEditor> editor = makeEditor(type, parent);
 #ifdef CPPTOOLS_GUI_AUTOMATION
@@ -146,6 +149,11 @@ namespace codetools
                     showDeclaration(path, line, activate);
                     return newui::SyncReturn::Handled;
                 });
+                connect(diagram->view()->onUndoWanted, [this](ClassDiagramView&) {
+                    // Not from inside the key press: the undo may close tabs.
+                    newui::RunLoop::current().post(this, [this]() { undoClassEdit(); });
+                    return newui::SyncReturn::Handled;
+                });
             }
             // A problem in the Designer's controller header opens that header at the line.
             if (auto* designer = dynamic_cast<DesignerEditor*>(editor.get()))
@@ -188,6 +196,30 @@ namespace codetools
     void DocumentsController::bind(IdeContext& context)
     {
         context_ = &context;
+        classEdits_->setRunLoop(&newui::RunLoop::current());
+        connect(classEdits_->onEditorWanted, [this](ClassEdits&, const std::wstring& path, bool& opened, NativeEditor*& editor) {
+            if (const std::optional<std::size_t> open = tabs_->find(path))
+            {
+                editor = tabs_->editorAt(*open);
+                return newui::SyncReturn::Handled;
+            }
+            editor = tabs_->openInBackground(path, typeFor(path));
+            opened = editor != nullptr;
+            return newui::SyncReturn::Handled;
+        });
+        connect(classEdits_->onTabDone, [this](ClassEdits&, const std::wstring& path) {
+            if (const std::optional<std::size_t> open = tabs_->find(path))
+            {
+                tabs_->close(*open);
+            }
+            return newui::SyncReturn::Handled;
+        });
+        connect(classEdits_->onChanged, [this](newui::Model&) {
+            tabs_->refreshTitles();
+            showEditDiagnostics();
+            return newui::SyncReturn::Handled;
+        });
+        context.commands->add({"edit.undoClassEdit", [this]() { undoClassEdit(); }, [this]() { return classEdits_->canUndo(); }});
         tabs_->setChangedOnDiskHandler([this](const std::wstring& path) {
             const std::string text = newui::wideToUtf8(path) + "\n\nThis file was changed outside the editor and you have unsaved edits.\n"
                                      "Reload it and lose your edits?";
@@ -205,6 +237,49 @@ namespace codetools
         }, {}, newui::vkLetterO, newui::kmCtrl});
         commands.add(mcpSafe({"file.save", [this]() { saveActive(); }, [this]() { return tabs_->activeEditor() != nullptr; }, newui::vkLetterS, newui::kmCtrl}));
         commands.add({"file.closeTab", [this]() { closeActive(); }, [this]() { return tabs_->count() > 0; }, newui::vkLetterW, newui::kmCtrl});
+    }
+
+    bool DocumentsController::undoClassEdit()
+    {
+        const std::string label = classEdits_->undoLabel();
+        std::string error;
+        const bool undone = classEdits_->undo(error);
+        if (context_ != nullptr && context_->status)
+        {
+            context_->status(undone ? "Undid \"" + label + "\"" : error);
+        }
+        return undone;
+    }
+
+    void DocumentsController::showEditDiagnostics()
+    {
+        if (classEdits_->diagnosticsRun() == markedRun_)
+        {
+            return;
+        }
+        markedRun_ = classEdits_->diagnosticsRun();
+        // By file: the editors mark them beside their own (as a build's are).
+        std::map<std::wstring, std::vector<BuildProblem>> byFile;
+        for (const EditDiagnostic& d : classEdits_->diagnostics())
+        {
+            byFile[newui::utf8ToWide(newui::toLowerCase(newui::wideToUtf8(d.path)))].push_back(BuildProblem{d.line, d.column, d.isError, d.message});
+        }
+        std::set<std::wstring> marked;
+        for (std::size_t i = 0; i < tabs_->count(); ++i)
+        {
+            const std::wstring key = newui::utf8ToWide(newui::toLowerCase(newui::wideToUtf8(tabs_->pathAt(i))));
+            NativeEditor* editor = tabs_->editorAt(i);
+            auto found = byFile.find(key);
+            if (editor != nullptr && (found != byFile.end() || markedFiles_.count(key) != 0))
+            {
+                editor->showBuildProblems(kEditSource, markedRun_, found != byFile.end() ? found->second : std::vector<BuildProblem>());
+            }
+            if (found != byFile.end())
+            {
+                marked.insert(key);
+            }
+        }
+        markedFiles_ = std::move(marked);
     }
 
     DocumentType DocumentsController::typeFor(const std::wstring& path)

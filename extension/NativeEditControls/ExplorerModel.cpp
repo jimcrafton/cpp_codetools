@@ -498,6 +498,8 @@ namespace CodeToolsVsix
             if (symbol.kind != cpptools::SymbolKind::Namespace) {
                 node.path = symbol.location.file;
                 node.line = symbol.location.line;
+                node.spanFirst = symbol.extentStart.line;
+                node.spanLast = symbol.extentEnd.line;
             }
             node.search = lowered(symbol.qualifiedName);
             // `chosen` kept a definition when there was one, so this one has only forward declarations.

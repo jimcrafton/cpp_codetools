@@ -1,5 +1,7 @@
 #pragma once
 
+#include "HoverTooltip.h"
+
 #include <newui/controllers.h>
 #include <newui/controls.h>
 #include <newui/delegate.h>
@@ -103,6 +105,10 @@ namespace CodeToolsVsix
         // to one of the folder's (diagramFiles()). Ids are class ids, as in the snapshot.
         newui::Delegate<ProjectExplorer, const std::string&> onShowInNewDiagram;
         newui::Delegate<ProjectExplorer, const std::string&, const std::string&> onAddToDiagram;   // class id, diagram path
+        // Class edits (CL-3a): Ctrl+Z in Symbols, or its "Undo Last Class Edit", asks the host to undo the last one;
+        // the query says what that is ("" for none, so no menu entry).
+        newui::Delegate<ProjectExplorer> onUndoClassEdit;
+        newui::Delegate<ProjectExplorer, std::string&> onClassEditUndoLabel;
         std::vector<std::string> diagramFiles() const;   // the folder's .ctdiagram files, sorted
         const std::string& activeFile() const { return activeFile_; }
         // What Macros covers: the active file, or every file in its folder (the project folder with none open).
@@ -381,7 +387,13 @@ namespace CodeToolsVsix
         bool classFull_ = true;                                          // rebuild every class on the next job
         std::set<std::string> classFiles_;                               // files re-parsed since the last job
         std::map<std::string, std::shared_ptr<const std::string>> classBuffers_;   // edited buffers (null: back to the file)
-        std::string lastBufferPath_;
+        std::map<std::string, std::shared_ptr<const std::string>> lastBuffers_;    // WorkspaceInfo's when last seen
+        newui::ScopedConnection problemsConnection_;
+        newui::ScopedConnection hoverConnection_;
+        newui::ScopedConnection leaveConnection_;
+        newui::ScopedConnection undoKeyConnection_;
+        HoverTooltip rowTooltip_;   // a member row's problems
+        static constexpr float kTooltipOffset = 18.0f;   // below the pointer
         SymbolsOptions symbolsOptions_;
         bool followCaret_ = true;
         std::string caretPath_;

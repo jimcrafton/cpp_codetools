@@ -7,7 +7,8 @@
 namespace classmodel {
 
 bool SourceRange::operator==(const SourceRange& o) const {
-    return file == o.file && line == o.line && column == o.column && endLine == o.endLine && endColumn == o.endColumn;
+    return file == o.file && line == o.line && column == o.column && firstLine == o.firstLine && endLine == o.endLine &&
+           endColumn == o.endColumn;
 }
 
 bool TypeRef::operator==(const TypeRef& o) const {

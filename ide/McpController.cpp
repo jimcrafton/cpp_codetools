@@ -1,5 +1,7 @@
 #include "McpController.h"
 
+#include <ClassEdits.h>
+
 #include "BuildController.h"
 #include "CommandsController.h"
 #include "DebuggerController.h"
@@ -134,6 +136,23 @@ namespace codetools
     void McpController::bind(IdeContext& context)
     {
         context_ = &context;
+        // Class edits (CL-3a) go to the edit observer like any other edit: the calling client's when a tool made them,
+        // else the user's (pid 0).
+        connect(context.documents->classEdits().onApplied,
+                [this](CodeToolsVsix::ClassEdits&, const std::vector<CodeToolsVsix::FileChange>& changes) {
+                    for (const CodeToolsVsix::FileChange& change : changes)
+                    {
+                        if (inToolCall_)
+                        {
+                            noteMcpEdit(newui::wideToUtf8(change.path), change.before, change.after, false);
+                        }
+                        else if (editObserver_)
+                        {
+                            editObserver_(0, change.path, change.before, change.after);
+                        }
+                    }
+                    return newui::SyncReturn::Handled;
+                });
         newui::RootView& root = context.frame->rootView();
         requestBar_ = root.findView("mcpRequestBar");
         requestText_ = root.findView<newui::Label>("mcpRequestText");
@@ -923,6 +942,17 @@ namespace codetools
     }
 
     mcp::JsonReply McpController::run(const std::string& name, const json5::value& args)
+    {
+        struct Running
+        {
+            bool& flag;
+            ~Running() { flag = false; }
+        } running{inToolCall_};
+        inToolCall_ = true;
+        return runTool(name, args);
+    }
+
+    mcp::JsonReply McpController::runTool(const std::string& name, const json5::value& args)
     {
         try
         {

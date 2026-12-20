@@ -1368,6 +1368,63 @@ TEST_F(ClassRowsTest, AnEditedBufferUpdatesItsRowsAndKeepsTheTreeAsItWas) {
     EXPECT_EQ(rowAt({ "namespace shapes", "class Canvas", "private", "raw_" }), "raw_   Shape *   refers 0..1");
 }
 
+// CL-3a: every edited tab reaches the model, not only the last one typed in.
+TEST_F(ClassRowsTest, TwoEditedTabsBothReachTheModel) {
+    std::string header = kClassesHeader;
+    header.replace(header.find("Shape* raw_ = nullptr;"), std::string("Shape* raw_ = nullptr;").size(), "std::unique_ptr<Shape> raw_;");
+    const std::string shapesPath = cpptools::ProjectIndex::normalizePath((dir_ / "a.h").generic_string());
+    const std::string shapes =
+        "#pragma once\n"
+        "namespace shapes {\n"
+        "class Shape { public: virtual ~Shape(); virtual double area() const = 0; };\n"
+        "class Circle : public Shape { public: double area() const override; void spin(); };\n"
+        "}\n";
+    WorkspaceInfo::instance().setUnsavedText(headerPath(), std::make_shared<const std::string>(header));
+    WorkspaceInfo::instance().setUnsavedText(shapesPath, std::make_shared<const std::string>(shapes));
+    EXPECT_EQ(WorkspaceInfo::instance().unsavedTexts().size(), 2u);
+    explorer_->setSymbolsOptions(explorer_->symbolsOptions());   // a rebuild, as the typing pause makes one
+
+    EXPECT_EQ(rowAt({ "namespace shapes", "class Canvas", "private", "raw_" }), "raw_   unique_ptr<Shape>   owns");
+    EXPECT_EQ(rowAt({ "namespace shapes", "class Circle", "public", "spin()" }).compare(0, 6, "spin()"), 0);
+
+    // One saved (its buffer given back): the other's edits stay.
+    WorkspaceInfo::instance().setUnsavedText(shapesPath, nullptr);
+    explorer_->setSymbolsOptions(explorer_->symbolsOptions());
+    EXPECT_EQ(rowAt({ "namespace shapes", "class Canvas", "private", "raw_" }), "raw_   unique_ptr<Shape>   owns");
+    EXPECT_EQ(rows(pathTo({ "namespace shapes", "class Circle", "public" })).size(), 1u) << "spin() went with the buffer";
+
+    WorkspaceInfo::instance().setUnsavedText(headerPath(), nullptr);
+    explorer_->setSymbolsOptions(explorer_->symbolsOptions());
+    EXPECT_EQ(rowAt({ "namespace shapes", "class Canvas", "private", "raw_" }), "raw_   Shape *   refers 0..1");
+}
+
+// CL-3a: what the checks after a class edit found shows on the member's row, until they are cleared.
+TEST_F(ClassRowsTest, AMembersProblemsShowOnItsRow) {
+    const std::vector<std::size_t> path = pathTo({ "namespace shapes", "class Canvas", "private", "raw_" });
+    ASSERT_FALSE(path.empty());
+    const ExplorerNode* row = explorer_->model()->nodeAt(path);
+    ASSERT_NE(row, nullptr);
+    ASSERT_FALSE(row->symbolId.empty());
+    const std::string id = row->symbolId;
+    EXPECT_TRUE(row->problems.empty());
+
+    explorer_->classView()->setProblems({ { id, { "first", "second" } } });
+    row = explorer_->model()->nodeAt(pathTo({ "namespace shapes", "class Canvas", "private", "raw_" }));
+    ASSERT_NE(row, nullptr);
+    EXPECT_EQ(row->problems, "first\nsecond");
+    EXPECT_EQ(row->badge, ExplorerNode::Badge::Error);
+    EXPECT_NE(rowAt({ "namespace shapes", "class Canvas", "private", "raw_" }).find("2 errors"), std::string::npos);
+    // The diagrams read the snapshot: it carries them too.
+    ASSERT_TRUE(explorer_->classView()->snapshot()->problems);
+    EXPECT_EQ(explorer_->classView()->snapshot()->problems->count(id), 1u);
+
+    explorer_->classView()->setProblems({});
+    row = explorer_->model()->nodeAt(pathTo({ "namespace shapes", "class Canvas", "private", "raw_" }));
+    ASSERT_NE(row, nullptr);
+    EXPECT_TRUE(row->problems.empty());
+    EXPECT_EQ(rowAt({ "namespace shapes", "class Canvas", "private", "raw_" }).find("errors"), std::string::npos);
+}
+
 TEST_F(ClassRowsTest, FollowCaretSelectsTheMemberAtTheCaret) {
     // Line 17 is `Shape* raw_ = nullptr;`, line 18 the vector.
     explorer_->setCaret(headerPath(), 17);
@@ -1383,4 +1440,49 @@ TEST_F(ClassRowsTest, FollowCaretSelectsTheMemberAtTheCaret) {
     explorer_->setCaret(headerPath(), 17);
     EXPECT_EQ(std::any_cast<std::string>(explorer_->model()->value(*explorer_->treeView()->selectedPath())),
               "class Canvas   classes.h") << "not followed";
+}
+
+// CL-3a: the declarations' extents. A caret anywhere in a method's body selects it; between two members, neither.
+class ClassRowsWithSourceTest : public ClassRowsTest {
+protected:
+    void SetUp() override {
+        ProjectExplorerTest::SetUp();
+        write("classes.h", kClassesHeader);
+        write("canvas.cpp",
+              "#include \"classes.h\"\n"     // 1
+              "namespace shapes {\n"           // 2
+              "void Canvas::draw() const\n"    // 3
+              "{\n"                            // 4
+              "    int x = 0;\n"               // 5
+              "\n"                             // 6
+              "    (void)x;\n"                 // 7
+              "}\n"                            // 8
+              "\n"                             // 9
+              "int Canvas::count() { return 0; }\n"   // 10
+              "}\n");
+        explorer_->setRoot(dir_.generic_string());
+        explorer_->waitForIndexing();
+        explorer_->setMode(ExplorerMode::Symbols);
+    }
+    std::string sourcePath() const { return cpptools::ProjectIndex::normalizePath((dir_ / "canvas.cpp").generic_string()); }
+    std::string selectedText() {
+        const auto selected = explorer_->treeView()->selectedPath();
+        return selected ? std::any_cast<std::string>(explorer_->model()->value(*selected)) : std::string("<none>");
+    }
+};
+
+TEST_F(ClassRowsWithSourceTest, FollowCaretUsesWhereEachDeclarationAndDefinitionEnds) {
+    explorer_->setCaret(sourcePath(), 6);   // the blank line inside draw()'s body
+    EXPECT_EQ(selectedText().compare(0, 6, "draw()"), 0) << selectedText();
+    explorer_->setCaret(sourcePath(), 8);   // its closing brace
+    EXPECT_EQ(selectedText().compare(0, 6, "draw()"), 0) << selectedText();
+    explorer_->setCaret(sourcePath(), 10);
+    EXPECT_EQ(selectedText().compare(0, 7, "count()"), 0) << selectedText();
+    explorer_->setCaret(sourcePath(), 9);   // between the two definitions: neither, so the selection stays
+    EXPECT_EQ(selectedText().compare(0, 7, "count()"), 0) << selectedText();
+
+    explorer_->setCaret(headerPath(), 15);   // `private:`, between two members: the class
+    EXPECT_EQ(selectedText(), "class Canvas   classes.h");
+    explorer_->setCaret(headerPath(), 9);    // `void draw() const;`
+    EXPECT_EQ(selectedText().compare(0, 6, "draw()"), 0) << selectedText();
 }

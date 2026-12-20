@@ -233,6 +233,7 @@ namespace CodeToolsVsix
 
     void ClassDiagramCanvas::beforeDestruction()
     {
+        rowTooltip_.hide();
         if (newui::RunLoop::current()) {
             newui::RunLoop::current().cancelPosts(this);
         }
@@ -394,8 +395,10 @@ namespace CodeToolsVsix
     newui::SyncReturn ClassDiagramCanvas::handleMouseMove(newui::View&, const newui::Point& point, std::uint32_t buttons, std::uint32_t)
     {
         if (drag_ == Drag::None) {
+            showRowProblems(point);
             return newui::SyncReturn::Ignored;
         }
+        rowTooltip_.hide();
         if ((buttons & newui::mbmLeftButton) == 0) {
             drag_ = Drag::None;
             return newui::SyncReturn::Ignored;
@@ -412,6 +415,21 @@ namespace CodeToolsVsix
             model_->moveBox(selectedId_, std::round(dragOrigin_.x + dx / zoom()), std::round(dragOrigin_.y + dy / zoom()));
         }
         return newui::SyncReturn::Handled;
+    }
+
+    void ClassDiagramCanvas::showRowProblems(const newui::Point& point)
+    {
+        const Hit hit = hitTest(point);
+        const Box* box = hit.kind == Hit::Kind::Row ? model_->box(hit.id) : nullptr;
+        const std::string* problems = box != nullptr && hit.band < box->bands.size() && hit.row < box->bands[hit.band].rows.size()
+                                          ? &box->bands[hit.band].rows[hit.row].node.problems
+                                          : nullptr;
+        if (problems == nullptr || problems->empty() || rootView() == nullptr) {
+            rowTooltip_.hide();
+            return;
+        }
+        const newui::Point screen = localToScreen(newui::Point(point.x, point.y + kTooltipOffset));
+        rowTooltip_.show(rootView()->windowHandle(), long(screen.x), long(screen.y), newui::utf8ToWide(*problems));
     }
 
     newui::SyncReturn ClassDiagramCanvas::handleMouseUp(newui::View&, const newui::Point&, std::uint32_t, std::uint32_t)
@@ -450,8 +468,12 @@ namespace CodeToolsVsix
         return newui::SyncReturn::Handled;
     }
 
-    newui::SyncReturn ClassDiagramCanvas::handleKeyDown(newui::View&, std::uint32_t, int, int, std::uint32_t vk)
+    newui::SyncReturn ClassDiagramCanvas::handleKeyDown(newui::View&, std::uint32_t keys, int, int, std::uint32_t vk)
     {
+        if (vk == newui::vkLetterZ && (keys & newui::kmCtrl) != 0 && (keys & newui::kmShift) == 0) {
+            onUndoWanted(*this);
+            return newui::SyncReturn::Handled;
+        }
         if (model_->boxes().empty()) {
             return newui::SyncReturn::Ignored;
         }

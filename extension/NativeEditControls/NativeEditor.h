@@ -31,6 +31,7 @@ typedef wil::com_ptr<IVsOutputWindowPane> IVsOutputWindowPanePtr;
 namespace CodeToolsVsix
 {
     struct BuildProblem;   // ProblemList.h
+    struct TextEdit;       // DocumentEditService.h
 
     // The shared VS-communication contract every native editor type (the C++ source editor
     // today, a future visual designer) hosts behind NativeEditControl_Create/RequestClose/load/
@@ -101,6 +102,15 @@ namespace CodeToolsVsix
             (void)offset;
             (void)length;
             (void)text;
+            return false;
+        }
+
+        // Several replacements (offsets into the text as it is now, not overlapping) as ONE undoable edit: the editor's own
+        // undo takes them all back. False, and nothing changed, when the editor is not plain text, is read-only, or an
+        // edit doesn't fit.
+        virtual bool replaceDocumentEdits(const std::vector<TextEdit>& edits)
+        {
+            (void)edits;
             return false;
         }
 

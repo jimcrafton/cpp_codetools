@@ -10,6 +10,7 @@
 #include "McpController.h"
 #include "OutputController.h"
 
+#include <ClassEdits.h>
 #include <CppEditor.h>
 #include <ExplorerModel.h>
 #include <Settings.h>
@@ -1902,12 +1903,14 @@ namespace codetools
                 skipped += (skipped.empty() ? "" : ", ") + name + " (cannot open)";
                 continue;
             }
-            if (now != edit.after)
+            // The class edits' check and restore (ClassEdits.h): only what differs is replaced.
+            const CodeToolsVsix::FileChange change{edit.path, edit.before, edit.after};
+            if (!CodeToolsVsix::unchangedSince(*editor, change))
             {
                 skipped += (skipped.empty() ? "" : ", ") + name + " (changed since)";
                 continue;
             }
-            if (editor->replaceDocumentText(0, now.size(), edit.before))
+            if (CodeToolsVsix::restoreBefore(*editor, change))
             {
                 restored += (restored.empty() ? "" : ", ") + name;
             }

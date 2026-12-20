@@ -21,7 +21,11 @@ namespace CodeToolsVsix
     // The class model at one moment, shared between the worker that made it and the UI thread. Immutable.
     struct ClassSnapshot
     {
+        // A member's (or a class's) problems: the messages the checks after a class edit found (CL-3a), by id.
+        using Problems = std::map<std::string, std::vector<std::string>>;
+
         std::map<std::string, std::shared_ptr<const classmodel::Type>> types;   // id -> type
+        std::shared_ptr<const Problems> problems;   // null: none
 
         const classmodel::Type* find(const std::string& id) const;
         // Classes that name `id` as a direct base, by qualified name.
@@ -49,6 +53,9 @@ namespace CodeToolsVsix
     ExplorerNode memberRow(const classmodel::Type& owner, const classmodel::Field& field);
     ExplorerNode memberRow(const classmodel::Type& owner, const classmodel::Method& method);
 
+    // The row's problems from the snapshot, if it has any: the Error badge, "2 errors", and the messages for hover.
+    void addProblems(ExplorerNode& row, const ClassSnapshot& snapshot);
+
     // A field's relationship badge ("owns *", "refers 0..1", "owns (raw)?") and how sure it is, or "" for none.
     std::string relationBadge(const classmodel::Classification& c);
 
@@ -73,7 +80,16 @@ namespace CodeToolsVsix
         bool followsCaret() const { return followsCaret_; }
         void setFollowsCaret(bool follow);
 
+        // The class edits' diagnostics, by member id: every snapshot published from now on carries them, and the
+        // classes they are about are re-published now (onTypesChanged). onProblemsChanged tells views that build their
+        // rows elsewhere (the Symbols tree).
+        void setProblems(ClassSnapshot::Problems problems);
+        std::shared_ptr<const ClassSnapshot::Problems> problems() const { return problems_; }
+        newui::Delegate<ClassViewModel> onProblemsChanged;
+
     private:
+        std::shared_ptr<const ClassSnapshot> withProblems(std::shared_ptr<const ClassSnapshot> snapshot) const;
+        std::shared_ptr<const ClassSnapshot::Problems> problems_;
         std::shared_ptr<const ClassSnapshot> snapshot_ = std::make_shared<ClassSnapshot>();
         std::size_t users_ = 0;
         bool followsCaret_ = true;

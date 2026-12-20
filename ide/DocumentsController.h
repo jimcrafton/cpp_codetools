@@ -8,7 +8,9 @@
 #include <newui/delegate.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -24,6 +26,7 @@ namespace classmodel
 namespace CodeToolsVsix
 {
     class ClassViewModel;
+    class ClassEdits;
     class CppEditor;
 }
 
@@ -39,6 +42,10 @@ namespace codetools
         void bind(IdeContext& context);
 
         CodeToolsVsix::DocumentTabs& tabs() { return *tabs_; }
+        // Class edits (CL-3a): their buffers are these tabs (a closed file opens behind the one shown).
+        CodeToolsVsix::ClassEdits& classEdits() { return *classEdits_; }
+        // Undo Last Class Edit (Edit menu, Ctrl+Z in a diagram or the Symbols view): the status bar says what happened.
+        bool undoClassEdit();
 
         static ::DocumentType typeFor(const std::wstring& path);
         // Where class diagram tabs read their classes (the explorer's); set once, before any diagram opens.
@@ -85,6 +92,13 @@ namespace codetools
 
     private:
         static constexpr std::size_t kMaxFilesNamed = 10;   // in one question
+        static constexpr const char* kEditSource = "class edits";   // the editors' mark source for edit diagnostics
+
+        // The class edits' latest diagnostics in the open editors.
+        void showEditDiagnostics();
+        CodeToolsVsix::ClassEdits* classEdits_ = nullptr;   // owned (createOwned)
+        std::uint64_t markedRun_ = 0;
+        std::set<std::wstring> markedFiles_;   // lower case: the editors that show some
 
         // The question about tabs `dirty`; saves them on "yes". False on cancel or when one could not be saved.
         bool saveOrDiscard(const std::vector<CodeToolsVsix::NativeEditor*>& dirty);

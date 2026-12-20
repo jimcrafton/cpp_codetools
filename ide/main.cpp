@@ -90,6 +90,10 @@ int main(int argc, char** argv)
         {
             options.claudeToolLog = std::filesystem::u8path(argv[++i]);   // instead of %LOCALAPPDATA%\codetools\claude-tool-log
         }
+        else if (arg == "--test-class-edit" && i + 1 < argc)
+        {
+            options.testClassEdit = std::filesystem::u8path(argv[++i]);
+        }
         else if (arg == "--claude-scenario" && i + 1 < argc)
         {
             options.claudeScenario = argv[++i];

@@ -104,7 +104,7 @@ namespace CodeToolsVsix
         setLayout(std::move(layout));
 
         tabControl_ = new newui::TabControl();
-        tabControl_->setName("documentTabs");
+        tabControl_->setName("documentTabStrip");   // the DocumentTabs itself may be "documentTabs"
         tabControl_->useFluentStyle(true);
         tabControl_->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
         tabControl_->onTabChanged.add(this, &DocumentTabs::handleTabChanged);
@@ -228,14 +228,34 @@ namespace CodeToolsVsix
 
     NativeEditor* DocumentTabs::open(const std::wstring& path, DocumentType type)
     {
+        return openTab(path, type, true);
+    }
+
+    NativeEditor* DocumentTabs::openInBackground(const std::wstring& path, DocumentType type)
+    {
+        return openTab(path, type, false);
+    }
+
+    std::optional<std::size_t> DocumentTabs::find(const std::wstring& path) const
+    {
+        for (std::size_t i = 0; i < tabs_.size(); ++i) {
+            if (samePath(tabs_[i].path, path)) {
+                return i;
+            }
+        }
+        return std::nullopt;
+    }
+
+    NativeEditor* DocumentTabs::openTab(const std::wstring& path, DocumentType type, bool select)
+    {
         if (path.empty()) {
             return nullptr;
         }
-        for (std::size_t i = 0; i < tabs_.size(); ++i) {
-            if (samePath(tabs_[i].path, path)) {
-                tabControl_->selectTab(i);
-                return tabs_[i].editor.get();
+        if (const std::optional<std::size_t> open = find(path)) {
+            if (select) {
+                tabControl_->selectTab(*open);
             }
+            return tabs_[*open].editor.get();
         }
 
         newui::RootView* root = rootView();
@@ -251,18 +271,23 @@ namespace CodeToolsVsix
         raw->setStateChangedHandler([this]() { refreshTitles(); });
         tabs_.push_back(Tab{ path, type, std::move(editor), page });
         tabControl_->addTab(titleFor(path, false), page);
-        tabControl_->selectTab(tabs_.size() - 1);
+        if (select) {
+            tabControl_->selectTab(tabs_.size() - 1);
+        }
 
         // Loaded once the tab is in place and laid out, so an editor that sizes itself from its window
-        // sees its real size.
+        // sees its real size (a background tab is laid out when it is first shown).
         if (!raw->load(path.c_str(), path.size())) {
-            close(tabs_.size() - 1);
+            close(*find(path));
             return nullptr;
         }
-        tabs_.back().stamp = stampOf(path);
-        watchTab(tabs_.back());
+        Tab& added = tabs_[*find(path)];
+        added.stamp = stampOf(path);
+        watchTab(added);
         refreshTitles();
-        notifyActiveSource();
+        if (select) {
+            notifyActiveSource();
+        }
         return raw;
     }
 
@@ -374,6 +399,19 @@ namespace CodeToolsVsix
     {
         while (!tabs_.empty()) {
             close(tabs_.size() - 1);
+        }
+    }
+
+    void DocumentTabs::automationItems(std::vector<newui::AutomationItem>& out) const
+    {
+        const std::size_t shown = tabControl_ != nullptr ? tabControl_->selectedIndex() : tabs_.size();
+        for (std::size_t i = 0; i < tabs_.size(); ++i) {
+            newui::AutomationItem item;
+            item.kind = "tab";
+            item.text = tabs_[i].page != nullptr ? tabs_[i].page->title() : std::string();
+            item.detail = newui::wideToUtf8(tabs_[i].path);
+            item.selected = i == shown;
+            out.push_back(std::move(item));
         }
     }
 

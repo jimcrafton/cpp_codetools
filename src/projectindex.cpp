@@ -10,10 +10,12 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <set>
 #include <thread>
+#include <tuple>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -165,6 +167,14 @@ struct ExtractContext {
     std::size_t contentsSize = 0;
     // #if ... #endif spans in the main file (byte offsets), the include guard left out.
     std::vector<std::pair<std::size_t, std::size_t>> conditionals;
+    // Reference expressions found ahead of their visit (the visit is preorder): the left side of an assignment or an
+    // increment, a call's callee, the operand of `&`.
+    // By where the expression is (expansion and spelling offsets) and its kind: the cursors one visit gives don't
+    // compare equal to another visit's.
+    using CursorKey = std::tuple<unsigned, unsigned, int>;
+    std::set<CursorKey> writes;
+    std::set<CursorKey> calls;
+    std::set<CursorKey> addressed;
 };
 
 bool referenceIsProject(const ExtractContext& context, CXCursor referenced) {
@@ -769,6 +779,29 @@ CXChildVisitResult collectSymbols(CXCursor cursor, CXCursor /*parent*/, CXClient
             symbol.location.offset = offset;
         }
         symbol.location.file = context->mainPath;
+        // The whole declaration, where it is expanded (a macro's member: the macro's use).
+        const CXSourceRange extent = clang_getCursorExtent(cursor);
+        const auto inMain = [&](CXSourceLocation at, SourceLocation& out) {
+            CXFile file = nullptr;
+            unsigned line = 0;
+            unsigned column = 0;
+            unsigned offset = 0;
+            clang_getExpansionLocation(at, &file, &line, &column, &offset);
+            if (file == nullptr || clang_File_isEqual(file, expandedIn) == 0) {
+                return false;
+            }
+            out.file = context->mainPath;
+            out.line = line;
+            out.column = column;
+            out.offset = offset;
+            return true;
+        };
+        if (!inMain(clang_getRangeStart(extent), symbol.extentStart) || symbol.extentStart.offset > symbol.location.offset) {
+            symbol.extentStart = symbol.location;
+        }
+        if (!inMain(clang_getRangeEnd(extent), symbol.extentEnd) || symbol.extentEnd.offset < symbol.location.offset) {
+            symbol.extentEnd = symbol.location;
+        }
         // `= default` and `= delete` define a member too, though libclang doesn't call them definitions.
         symbol.isDefinition = clang_isCursorDefinition(cursor) != 0 || clang_CXXMethod_isDefaulted(cursor) != 0 ||
                               clang_CXXMethod_isDeleted(cursor) != 0;
@@ -872,12 +905,220 @@ void recordOutsideClass(ExtractContext& context, CXCursor referenced) {
     context.file->outsideClasses.emplace(usr, std::move(outside));
 }
 
+// The reference expression an expression starts with, through implicit casts and parentheses (`(x_) = 1`: x_); null
+// when it starts with something else (`*p = 1`, `a[i] = 1`).
+CXCursor headReference(CXCursor expression) {
+    for (int depth = 0; depth < 8; ++depth) {
+        const CXCursorKind kind = clang_getCursorKind(expression);
+        if (kind == CXCursor_DeclRefExpr || kind == CXCursor_MemberRefExpr) {
+            return expression;
+        }
+        if (kind != CXCursor_UnexposedExpr && kind != CXCursor_ParenExpr) {
+            break;
+        }
+        const std::vector<CXCursor> children = childrenOf(expression);
+        if (children.empty()) {
+            break;
+        }
+        expression = children.front();
+    }
+    return clang_getNullCursor();
+}
+
+ExtractContext::CursorKey keyOf(CXCursor cursor) {
+    unsigned expansion = 0;
+    unsigned spelling = 0;
+    clang_getExpansionLocation(clang_getCursorLocation(cursor), nullptr, nullptr, nullptr, &expansion);
+    clang_getSpellingLocation(clang_getCursorLocation(cursor), nullptr, nullptr, nullptr, &spelling);
+    return ExtractContext::CursorKey(expansion, spelling, static_cast<int>(clang_getCursorKind(cursor)));
+}
+
+void remember(std::set<ExtractContext::CursorKey>& set, CXCursor expression) {
+    const CXCursor head = headReference(expression);
+    if (!clang_Cursor_isNull(head)) {
+        set.insert(keyOf(head));
+    }
+}
+
+bool contains(const std::set<ExtractContext::CursorKey>& set, CXCursor cursor) {
+    return set.count(keyOf(cursor)) != 0;
+}
+
+bool isAssignmentOperatorName(const std::string& name) {
+    static const char* const names[] = { "operator=", "operator+=", "operator-=", "operator*=", "operator/=", "operator%=",
+                                         "operator&=", "operator|=", "operator^=", "operator<<=", "operator>>=",
+                                         "operator++", "operator--" };
+    return std::any_of(std::begin(names), std::end(names), [&name](const char* n) { return name == n; });
+}
+
+// Notes what the expressions under an operator or a call do, before they are visited.
+void noteUses(ExtractContext& context, CXCursor cursor, CXCursorKind kind) {
+    if (kind == CXCursor_BinaryOperator || kind == CXCursor_CompoundAssignOperator) {
+        const CXBinaryOperatorKind op = clang_getCursorBinaryOperatorKind(cursor);
+        if (op >= CXBinaryOperator_Assign && op <= CXBinaryOperator_OrAssign) {
+            const std::vector<CXCursor> children = childrenOf(cursor);
+            if (!children.empty()) {
+                remember(context.writes, children.front());
+            }
+        }
+    } else if (kind == CXCursor_UnaryOperator) {
+        const CXUnaryOperatorKind op = clang_getCursorUnaryOperatorKind(cursor);
+        const std::vector<CXCursor> children = childrenOf(cursor);
+        if (!children.empty() && op >= CXUnaryOperator_PostInc && op <= CXUnaryOperator_PreDec) {
+            remember(context.writes, children.front());
+        } else if (!children.empty() && op == CXUnaryOperator_AddrOf) {
+            remember(context.addressed, children.front());
+        }
+    } else if (kind == CXCursor_CallExpr) {
+        const std::vector<CXCursor> children = childrenOf(cursor);
+        if (!children.empty()) {
+            remember(context.calls, children.front());
+        }
+        // `name_ = x` on a class type is a call of its operator=: the object it is called on is written.
+        const CXCursor callee = clang_getCursorReferenced(cursor);
+        if (!clang_Cursor_isNull(callee) && clang_Cursor_getNumArguments(cursor) > 0 &&
+            isAssignmentOperatorName(toStdString(clang_getCursorSpelling(callee)))) {
+            remember(context.writes, clang_Cursor_getArgument(cursor, 0));
+        }
+    }
+}
+
+bool isFunctionKind(CXCursorKind kind) {
+    return kind == CXCursor_FunctionDecl || kind == CXCursor_CXXMethod || kind == CXCursor_FunctionTemplate ||
+           kind == CXCursor_Constructor || kind == CXCursor_Destructor || kind == CXCursor_ConversionFunction;
+}
+
+ReferenceKind referenceKindOf(const ExtractContext& context, CXCursor cursor, CXCursorKind kind, CXCursor referenced) {
+    if (kind == CXCursor_TypeRef || kind == CXCursor_TemplateRef) {
+        return ReferenceKind::Type;
+    }
+    if (kind == CXCursor_MemberRef) {
+        return ReferenceKind::Write;   // `: field_(x)` in a constructor
+    }
+    if (kind != CXCursor_DeclRefExpr && kind != CXCursor_MemberRefExpr) {
+        return ReferenceKind::Other;
+    }
+    if (contains(context.addressed, cursor)) {
+        return ReferenceKind::Other;
+    }
+    const CXCursorKind target = clang_getCursorKind(referenced);
+    if (isFunctionKind(target)) {
+        return contains(context.calls, cursor) ? ReferenceKind::Call : ReferenceKind::Other;
+    }
+    if (contains(context.writes, cursor)) {
+        return ReferenceKind::Write;
+    }
+    if (target == CXCursor_VarDecl || target == CXCursor_FieldDecl || target == CXCursor_ParmDecl ||
+        target == CXCursor_EnumConstantDecl || target == CXCursor_NonTypeTemplateParameter) {
+        return ReferenceKind::Read;
+    }
+    return ReferenceKind::Other;
+}
+
+// Whether `offset` in text is on a #define line (or a line continuing one).
+bool inDefine(const char* text, std::size_t size, std::size_t offset) {
+    if (text == nullptr || offset > size) {
+        return false;
+    }
+    std::size_t start = offset;
+    for (;;) {
+        while (start > 0 && text[start - 1] != '\n') {
+            --start;
+        }
+        // The line before ends in a backslash: this one continues it.
+        std::size_t end = start;
+        if (end >= 2 && text[end - 1] == '\n' && (text[end - 2] == '\\' || (text[end - 2] == '\r' && end >= 3 && text[end - 3] == '\\'))) {
+            start = end - 1;
+            continue;
+        }
+        break;
+    }
+    std::size_t at = start;
+    while (at < size && (text[at] == ' ' || text[at] == '\t')) {
+        ++at;
+    }
+    if (at >= size || text[at] != '#') {
+        return false;
+    }
+    ++at;
+    while (at < size && (text[at] == ' ' || text[at] == '\t')) {
+        ++at;
+    }
+    return size - at >= 6 && std::string(text + at, 6) == "define";
+}
+
+// Where a reference's name is written, in the main file. False when it can't be placed there.
+bool siteOf(const ExtractContext& context, CXCursor cursor, CXCursorKind kind, ReferenceSite& site) {
+    const CXSourceRange range = (kind == CXCursor_DeclRefExpr || kind == CXCursor_MemberRefExpr)
+                                    ? clang_getCursorReferenceNameRange(cursor, CXNameRange_WantSinglePiece, 0)
+                                    : clang_getCursorExtent(cursor);
+    const CXSourceLocation start = clang_getRangeStart(range);
+    const CXSourceLocation end = clang_getRangeEnd(range);
+    CXFile expansionFile = nullptr;
+    unsigned line = 0;
+    unsigned column = 0;
+    unsigned offset = 0;
+    clang_getExpansionLocation(start, &expansionFile, &line, &column, &offset);
+    CXFile spellingFile = nullptr;
+    unsigned spellingLine = 0;
+    unsigned spellingColumn = 0;
+    unsigned spellingOffset = 0;
+    clang_getSpellingLocation(start, &spellingFile, &spellingLine, &spellingColumn, &spellingOffset);
+    CXFile spellingEndFile = nullptr;
+    unsigned spellingEnd = 0;
+    clang_getSpellingLocation(end, &spellingEndFile, nullptr, nullptr, &spellingEnd);
+    const bool spelledHere = spellingFile != nullptr && context.mainFile != nullptr && clang_File_isEqual(spellingFile, context.mainFile) != 0;
+    const std::size_t length = spellingEndFile != nullptr && spellingFile != nullptr && clang_File_isEqual(spellingEndFile, spellingFile) != 0 &&
+                                       spellingEnd >= spellingOffset
+                                   ? spellingEnd - spellingOffset
+                                   : 0;
+    if (spelledHere && (spellingOffset == offset || !inDefine(context.contents, context.contentsSize, spellingOffset))) {
+        // Written right here (a macro's argument included).
+        site.line = spellingLine;
+        site.column = spellingColumn;
+        site.offset = spellingOffset;
+        site.inMacro = false;
+    } else if (spelledHere) {
+        // In this file's own #define.
+        site.line = spellingLine;
+        site.column = spellingColumn;
+        site.offset = spellingOffset;
+        site.inMacro = true;
+    } else if (expansionFile != nullptr && context.mainFile != nullptr && clang_File_isEqual(expansionFile, context.mainFile) != 0) {
+        // In a macro defined elsewhere: placed at the macro's use.
+        site.line = line;
+        site.column = column;
+        site.offset = offset;
+        site.inMacro = true;
+    } else {
+        return false;
+    }
+    site.endOffset = site.offset + length;
+    // A range that ends somewhere else (a macro's body: its end maps to the macro's use) is measured as the name.
+    const bool odd = length == 0 || length > 256 || site.endOffset > context.contentsSize ||
+                     (context.contents != nullptr && std::memchr(context.contents + site.offset, '\n', length) != nullptr);
+    if (odd && context.contents != nullptr && site.offset < context.contentsSize) {
+        std::size_t end = site.offset;
+        while (end < context.contentsSize && (std::isalnum(static_cast<unsigned char>(context.contents[end])) != 0 ||
+                                              context.contents[end] == '_' || context.contents[end] == '~')) {
+            ++end;
+        }
+        site.endOffset = end;
+    }
+    return true;
+}
+
 CXChildVisitResult collectReferences(CXCursor cursor, CXCursor /*parent*/, CXClientData data) {
     auto* context = static_cast<ExtractContext*>(data);
-    if (clang_Location_isFromMainFile(clang_getCursorLocation(cursor)) == 0) {
+    // Where it is expanded: code a macro wrote in this file is this file's (isFromMainFile says no to it).
+    CXFile expandedIn = nullptr;
+    clang_getExpansionLocation(clang_getCursorLocation(cursor), &expandedIn, nullptr, nullptr, nullptr);
+    if (expandedIn == nullptr || (context->mainFile != nullptr ? clang_File_isEqual(expandedIn, context->mainFile) == 0
+                                                                : clang_Location_isFromMainFile(clang_getCursorLocation(cursor)) == 0)) {
         return CXChildVisit_Continue;
     }
     const CXCursorKind kind = clang_getCursorKind(cursor);
+    noteUses(*context, cursor, kind);
     if (clang_isReference(kind) != 0 || kind == CXCursor_DeclRefExpr || kind == CXCursor_MemberRefExpr) {
         CXCursor referenced = clang_getCursorReferenced(cursor);
         // A call twice(2) refers to the instantiated twice<int>, which has a USR of its own: count the template it
@@ -886,7 +1127,14 @@ CXChildVisitResult collectReferences(CXCursor cursor, CXCursor /*parent*/, CXCli
         if (!clang_Cursor_isNull(templated)) referenced = templated;
         if (!clang_Cursor_isNull(referenced) && referenceIsProject(*context, referenced)) {
             const std::string usr = toStdString(clang_getCursorUSR(referenced));
-            if (!usr.empty()) ++context->file->references[usr];
+            if (!usr.empty()) {
+                ++context->file->references[usr];
+                ReferenceSite site;
+                if (siteOf(*context, cursor, kind, site)) {
+                    site.kind = referenceKindOf(*context, cursor, kind, clang_getCursorReferenced(cursor));
+                    context->file->referenceSites[usr].push_back(site);
+                }
+            }
         }
         if ((kind == CXCursor_TypeRef || kind == CXCursor_TemplateRef) && !clang_Cursor_isNull(referenced)) {
             recordOutsideClass(*context, referenced);
@@ -975,6 +1223,13 @@ IndexedFile indexOne(CXIndex index, const std::string& path, const std::vector<s
     CXCursor root = clang_getTranslationUnitCursor(unit);
     clang_visitChildren(root, &collectSymbols, &context);
     clang_visitChildren(root, &collectReferences, &context);
+    for (auto& entry : file.referenceSites) {
+        std::vector<ReferenceSite>& sites = entry.second;
+        std::stable_sort(sites.begin(), sites.end(), [](const ReferenceSite& a, const ReferenceSite& b) { return a.offset < b.offset; });
+        sites.erase(std::unique(sites.begin(), sites.end(), [](const ReferenceSite& a, const ReferenceSite& b) {
+            return a.offset == b.offset && a.endOffset == b.endOffset;
+        }), sites.end());
+    }
     clang_visitChildren(root, &collectFacts, &context);
     InclusionContext inclusions{ &context };
     clang_getInclusions(unit, &collectInclusion, &inclusions);
@@ -1023,12 +1278,27 @@ IndexedFile indexOne(CXIndex index, const std::string& path, const std::vector<s
 // --- persistence helpers -------------------------------------------------------------------------
 
 constexpr char kMagic[8] = { 'C', 'P', 'T', 'O', 'O', 'L', 'I', 'X' };
-constexpr std::uint32_t kFormatVersion = 14;   // 14: `= default` / `= delete` members are definitions; 13: folders under a root can be left out of the project (the explorer leaves out 3rdparty/, build output), so what counts as the project changed; 12: bases recorded for classes outside the project (a class's outsideBases, a member type's chain, each file's outsideClasses: the ones its code names), which can't change while the project is edited; 11: a member's type no longer copies its class's bases (they are read from the class at classify time); 10: members for the class model (types as trees, initializers, method flags, origins, base USRs, template parameters, member facts); 9: member access and function signatures; 8: an explicit instantiation is no symbol; 7: a use of a template specialization counts for the template; 6: content hash; 2: per-file error and warning counts; 3: and unresolved includes; 4: those counted through headers; 5: sample diagnostics
+constexpr std::uint32_t kFormatVersion = 15;   // 15: declaration extents, and each reference's place and kind; 14: `= default` / `= delete` members are definitions; 13: folders under a root can be left out of the project (the explorer leaves out 3rdparty/, build output), so what counts as the project changed; 12: bases recorded for classes outside the project (a class's outsideBases, a member type's chain, each file's outsideClasses: the ones its code names), which can't change while the project is edited; 11: a member's type no longer copies its class's bases (they are read from the class at classify time); 10: members for the class model (types as trees, initializers, method flags, origins, base USRs, template parameters, member facts); 9: member access and function signatures; 8: an explicit instantiation is no symbol; 7: a use of a template specialization counts for the template; 6: content hash; 2: per-file error and warning counts; 3: and unresolved includes; 4: those counted through headers; 5: sample diagnostics
 
 void put(std::ostream& out, std::uint64_t value) { out.write(reinterpret_cast<const char*>(&value), sizeof value); }
 void put(std::ostream& out, const std::string& text) {
     put(out, static_cast<std::uint64_t>(text.size()));
     out.write(text.data(), static_cast<std::streamsize>(text.size()));
+}
+
+// A place in a file: two numbers (offset; line and column).
+void putPlace(std::ostream& out, const SourceLocation& place) {
+    put(out, static_cast<std::uint64_t>(place.offset));
+    put(out, static_cast<std::uint64_t>(place.line) | (static_cast<std::uint64_t>(place.column) << 32));
+}
+
+// A reference site: two numbers (offset, name length, kind, in-macro; line and column). Every site of a project is
+// kept, so it is packed.
+void putSite(std::ostream& out, const ReferenceSite& site) {
+    const std::uint64_t length = site.endOffset > site.offset ? site.endOffset - site.offset : 0;
+    put(out, (static_cast<std::uint64_t>(site.offset) & 0xFFFFFFFFull) | ((length < 0xFFFF ? length : 0xFFFF) << 32) |
+                 (static_cast<std::uint64_t>(site.kind) << 48) | (static_cast<std::uint64_t>(site.inMacro ? 1 : 0) << 56));
+    put(out, static_cast<std::uint64_t>(site.line) | (static_cast<std::uint64_t>(site.column) << 32));
 }
 
 void put(std::ostream& out, const IndexedType& type) {
@@ -1073,6 +1343,30 @@ struct Reader {
         in.read(reinterpret_cast<char*>(&value), sizeof value);
         if (!in) good = false;
         return value;
+    }
+
+    SourceLocation place(const std::string& file) {
+        SourceLocation p;
+        p.file = file;
+        p.offset = static_cast<std::size_t>(number());
+        const std::uint64_t lineColumn = number();
+        p.line = static_cast<std::size_t>(lineColumn & 0xFFFFFFFFull);
+        p.column = static_cast<std::size_t>(lineColumn >> 32);
+        return p;
+    }
+
+    ReferenceSite site() {
+        ReferenceSite s;
+        const std::uint64_t packed = number();
+        const std::uint64_t lineColumn = number();
+        s.offset = static_cast<std::size_t>(packed & 0xFFFFFFFFull);
+        s.endOffset = s.offset + static_cast<std::size_t>((packed >> 32) & 0xFFFFull);
+        const std::uint64_t kind = (packed >> 48) & 0xFFull;
+        s.kind = kind <= static_cast<std::uint64_t>(ReferenceKind::Other) ? static_cast<ReferenceKind>(kind) : ReferenceKind::Other;
+        s.inMacro = ((packed >> 56) & 1ull) != 0;
+        s.line = static_cast<std::size_t>(lineColumn & 0xFFFFFFFFull);
+        s.column = static_cast<std::size_t>(lineColumn >> 32);
+        return s;
     }
     std::string text() {
         const std::uint64_t length = number();
@@ -1556,6 +1850,31 @@ std::size_t ProjectIndex::referenceCount(const std::string& usr) const {
     return total;
 }
 
+const char* referenceKindName(ReferenceKind kind) {
+    switch (kind) {
+    case ReferenceKind::Read: return "read";
+    case ReferenceKind::Write: return "write";
+    case ReferenceKind::Call: return "call";
+    case ReferenceKind::Type: return "type";
+    default: return "other";
+    }
+}
+
+std::vector<Reference> ProjectIndex::referencesTo(const std::string& usr) const {
+    std::vector<Reference> found;
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    for (const auto& entry : impl_->files) {   // by key: sorted by path
+        auto it = entry.second.referenceSites.find(usr);
+        if (it == entry.second.referenceSites.end()) {
+            continue;
+        }
+        for (const ReferenceSite& site : it->second) {
+            found.push_back(Reference{ entry.second.path, site });
+        }
+    }
+    return found;
+}
+
 std::size_t ProjectIndex::referencingFileCount(const std::string& usr) const {
     std::size_t files = 0;
     std::lock_guard<std::mutex> lock(impl_->mutex);
@@ -1614,6 +1933,8 @@ bool ProjectIndex::write(const std::string& cachePath) const {
             put(out, static_cast<std::uint64_t>(s.location.line));
             put(out, static_cast<std::uint64_t>(s.location.column));
             put(out, static_cast<std::uint64_t>(s.location.offset));
+            putPlace(out, s.extentStart);
+            putPlace(out, s.extentEnd);
             put(out, static_cast<std::uint64_t>(s.isDefinition ? 1 : 0));
             put(out, s.parentUsr);
             put(out, s.templateArgs);
@@ -1646,6 +1967,14 @@ bool ProjectIndex::write(const std::string& cachePath) const {
         for (const auto& ref : file.references) {
             put(out, ref.first);
             put(out, static_cast<std::uint64_t>(ref.second));
+        }
+        put(out, static_cast<std::uint64_t>(file.referenceSites.size()));
+        for (const auto& ref : file.referenceSites) {
+            put(out, ref.first);
+            put(out, static_cast<std::uint64_t>(ref.second.size()));
+            for (const ReferenceSite& site : ref.second) {
+                putSite(out, site);
+            }
         }
         put(out, static_cast<std::uint64_t>(file.memberFacts.size()));
         for (const MemberFact& fact : file.memberFacts) {
@@ -1705,6 +2034,8 @@ bool ProjectIndex::load(const std::string& cachePath) {
             s.location.line = static_cast<std::size_t>(reader.number());
             s.location.column = static_cast<std::size_t>(reader.number());
             s.location.offset = static_cast<std::size_t>(reader.number());
+            s.extentStart = reader.place(s.location.file);
+            s.extentEnd = reader.place(s.location.file);
             s.isDefinition = reader.number() != 0;
             s.parentUsr = reader.text();
             s.templateArgs = reader.text();
@@ -1743,6 +2074,14 @@ bool ProjectIndex::load(const std::string& cachePath) {
         for (std::uint64_t i = 0; i < references && reader.good; ++i) {
             std::string usr = reader.text();
             file.references[usr] = static_cast<std::uint32_t>(reader.number());
+        }
+        const std::uint64_t referenced = reader.number();
+        for (std::uint64_t i = 0; i < referenced && reader.good; ++i) {
+            std::vector<ReferenceSite>& sites = file.referenceSites[reader.text()];
+            const std::uint64_t count = reader.number();
+            for (std::uint64_t s = 0; s < count && reader.good; ++s) {
+                sites.push_back(reader.site());
+            }
         }
         const std::uint64_t facts = reader.number();
         for (std::uint64_t i = 0; i < facts && reader.good; ++i) {

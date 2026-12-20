@@ -45,6 +45,10 @@ namespace CodeToolsVsix
         // couldn't place the caret (a position past the end of the text, an editor with no such
         // command); null only when the file couldn't be opened at all.
         NativeEditor* openAt(const std::wstring& path, DocumentType type, std::size_t line, std::size_t column);
+        // open() without selecting the tab: it is added behind the one shown (a class edit's other files).
+        NativeEditor* openInBackground(const std::wstring& path, DocumentType type);
+        // The tab showing `path` (any case or spelling of it).
+        std::optional<std::size_t> find(const std::wstring& path) const;
 
         // A new tab for a document not on disk yet, named `path`: `fill` gives the editor its content in place of
         // load(). Null (and no tab) when the editor couldn't be made or `fill` failed.
@@ -68,6 +72,8 @@ namespace CodeToolsVsix
         // Re-labels every tab: the file name, plus " *" while its editor has unsaved changes. Call
         // after anything that can change that (a save, an edit's dirty flag turning on).
         void refreshTitles();
+        // GUI tests: a "tab" item for each tab (its title, detail = its path, selected = the one shown).
+        void automationItems(std::vector<newui::AutomationItem>& out) const override;
 
         // Called with the path of a C++ source whenever it becomes the selected tab (opened, switched to, or what is left
         // after a close); a designer tab does not call it. What the explorer's Macros view follows.
@@ -122,6 +128,7 @@ namespace CodeToolsVsix
             bool wasDirty = false;
         };
 
+        NativeEditor* openTab(const std::wstring& path, DocumentType type, bool select);
         static DiskStamp stampOf(const std::wstring& path);
         void watchTab(Tab& tab);          // starts following the tab's file (once a run loop is pumping)
         void unwatchTab(Tab& tab);

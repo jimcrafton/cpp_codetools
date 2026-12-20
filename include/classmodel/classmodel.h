@@ -19,11 +19,14 @@ namespace classmodel {
 enum class TypeKind { Class, Struct, Union, Enum, Interface /* bob protocol */, Record /* bob */, Alias };
 enum class Access { Public, Protected, Private, None };
 
+// Where a declaration is: its name (line, column), and the whole of it (firstLine .. endLine:endColumn, a body
+// included; endColumn just past its last character).
 struct SourceRange {
     std::string file;
     std::size_t line = 0;      // 1-based; 0: unknown
     std::size_t column = 0;
-    std::size_t endLine = 0;   // 0: only the start is known
+    std::size_t firstLine = 0; // 0: only the name is known
+    std::size_t endLine = 0;
     std::size_t endColumn = 0;
 
     bool operator==(const SourceRange& other) const;

@@ -172,6 +172,7 @@ add_executable(nativeeditcontrols_tests
     test_designer_script.cpp
     test_designer_editor.cpp
     test_document_tabs.cpp
+    test_class_edits.cpp
     test_delegate_chips.cpp
     test_issue_peek.cpp
     test_include_graph_layout.cpp

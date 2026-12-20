@@ -2,6 +2,7 @@
 
 #include "IdeContext.h"
 
+#include <cstdint>
 #include <newui/controllers.h>
 #include <newui/delegate.h>
 
@@ -56,6 +57,7 @@ namespace codetools
 
     private:
         IdeContext* context_ = nullptr;
+        std::uint64_t problemsRun_ = 0;   // the class edits' diagnostics last shown on the rows
         std::unique_ptr<CodeToolsVsix::ProjectExplorer> explorer_;
         std::string folder_;
         // A file in the folder named `stem`.ctdiagram, or "stem 2.ctdiagram" and on when that's taken.

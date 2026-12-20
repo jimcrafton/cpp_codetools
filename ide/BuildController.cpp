@@ -4,6 +4,8 @@
 #include "DocumentsController.h"
 #include "OutputController.h"
 
+#include <ClassEdits.h>
+
 #include <cpptools/compileflags.h>
 
 #include <newui/bundle.h>
@@ -111,6 +113,29 @@ namespace codetools
     void BuildController::bind(IdeContext& context)
     {
         context_ = &context;
+        // What the checks after a class edit found (CL-3a) is listed with the build's problems, first.
+        connect(context.documents->classEdits().onChanged, [this](newui::Model& sender) {
+            const auto& edits = static_cast<CodeToolsVsix::ClassEdits&>(sender);
+            std::vector<build::Diagnostic> found;
+            for (const CodeToolsVsix::EditDiagnostic& d : edits.diagnostics())
+            {
+                build::Diagnostic row;
+                row.severity = d.isError ? build::Severity::Error : build::Severity::Warning;
+                row.file = std::filesystem::path(d.path);
+                row.line = static_cast<std::uint32_t>(d.line);
+                row.column = static_cast<std::uint32_t>(d.column);
+                row.code = "class edit";
+                row.message = d.message;
+                row.tool = "class edit";
+                found.push_back(std::move(row));
+            }
+            if (found != editProblems_)
+            {
+                editProblems_ = std::move(found);
+                seenProblems_ = static_cast<std::size_t>(-1);   // the next poll shows them
+            }
+            return newui::SyncReturn::Handled;
+        });
 
         newui::SubView* buildBody = loadPanelBody("buildpanel");
         newui::SubView* problemsBody = loadPanelBody("problemspanel");
@@ -460,14 +485,22 @@ namespace codetools
         if (problems.size() != seenProblems_ && problemsModel_ != nullptr)
         {
             seenProblems_ = problems.size();
+            std::vector<build::Diagnostic> shown = editProblems_;
+            shown.insert(shown.end(), problems.begin(), problems.end());
+            std::size_t errors = status.errors;
+            std::size_t warnings = status.warnings;
+            for (const build::Diagnostic& d : editProblems_)
+            {
+                ++(d.severity == build::Severity::Error ? errors : warnings);
+            }
             updating_ = true;
-            problemsModel_->set(problems);
+            problemsModel_->set(shown);
             updating_ = false;
             if (problemsSummary_ != nullptr)
             {
                 const auto plural = [](std::size_t n, const char* word) { return std::to_string(n) + " " + word + (n == 1 ? "" : "s"); };
                 problemsSummary_->setText(problemsModel_->rowCount() == 0 ? "No problems"
-                                                                          : plural(status.errors, "error") + ", " + plural(status.warnings, "warning"));
+                                                                          : plural(errors, "error") + ", " + plural(warnings, "warning"));
             }
             updateFixButtons();
         }

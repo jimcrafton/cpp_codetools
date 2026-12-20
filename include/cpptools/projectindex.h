@@ -75,6 +75,10 @@ struct IndexedSymbol {
     std::string qualifiedName;   // "cpptools::Session"; anonymous namespaces are left out
     SymbolKind kind = SymbolKind::Other;
     SourceLocation location;     // where this declaration is written (file is normalized, see below)
+    // Where the whole declaration starts and ends (end: just past its last character): a definition's body included,
+    // a doc comment not. Where a macro made it, the macro's use. File is location's.
+    SourceLocation extentStart;
+    SourceLocation extentEnd;
     bool isDefinition = false;   // a class body, a function body; false for a forward declaration or prototype
     std::string parentUsr;       // the enclosing class or namespace; empty at the top level
     std::string templateArgs;    // "<bool>" for an explicit specialization (`template <> struct Box<bool>`); else empty
@@ -94,6 +98,32 @@ struct IndexedSymbol {
     std::string initializer;          // ...as written, introducer included: "= nullptr", "{1, 2}"
     std::uint32_t flags = 0;          // MemberFlag bits
     MemberOrigin origin = MemberOrigin::Source;   // for a class member
+};
+
+// What a reference does with what it names.
+enum class ReferenceKind : std::uint8_t {
+    Read,    // a variable's or field's value is used
+    Write,   // assigned (=, +=, ...), incremented, or set in a constructor's member initializer list
+    Call,    // a function or method called
+    Type,    // a type or template named
+    Other,   // anything else: a function's address, a namespace, an overload set
+};
+const char* referenceKindName(ReferenceKind kind);   // "read", "write", "call", "type", "other"
+
+// One place a file's own code refers to a declaration: the name as written (`obj.area()`: just `area`).
+struct ReferenceSite {
+    std::size_t line = 0;        // 1-based, of the name's start
+    std::size_t column = 0;      // 1-based, in bytes
+    std::size_t offset = 0;      // bytes into the file's text as parsed
+    std::size_t endOffset = 0;   // just past the name
+    ReferenceKind kind = ReferenceKind::Other;
+    bool inMacro = false;        // written inside a macro's definition: renaming it here means editing the macro
+};
+
+// A reference, as referencesTo() lists it.
+struct Reference {
+    std::string file;   // normalized
+    ReferenceSite site;
 };
 
 // One #include written directly in a file.
@@ -131,6 +161,8 @@ struct IndexedFile {
     std::vector<IncludeEdge> includes;
     // USR -> how often this file's own code refers to it. Only declarations inside the project roots.
     std::map<std::string, std::uint32_t> references;
+    // USR -> where (the same references, each place once, in file order).
+    std::map<std::string, std::vector<ReferenceSite>> referenceSites;
     // What the methods defined in this file do with their own class's fields.
     std::vector<MemberFact> memberFacts;
     // USR -> the classes outside the project (not std::) that this file's own code names, with their definitions visible.
@@ -234,6 +266,9 @@ public:
     // file a symbol is declared in count: a class used only by its own implementation is not zero.
     std::size_t referenceCount(const std::string& usr) const;
     std::size_t referencingFileCount(const std::string& usr) const;
+    // Every place the project's code refers to a symbol, by file then offset. An unsaved buffer given to updateFile()
+    // counts as its file. A declaration and a definition are not references; a use of a template counts for it.
+    std::vector<Reference> referencesTo(const std::string& usr) const;
 
     // --- persistence ---------------------------------------------------------------------------------
     // Safe to call while indexing runs: it writes what is in at that moment.

@@ -776,6 +776,15 @@ namespace CodeToolsVsix
         return true;
     }
 
+    bool CppEditor::replaceDocumentEdits(const std::vector<TextEdit>& edits)
+    {
+        if (textControl_ == nullptr || textControl_->inputTraits().isReadOnly())
+        {
+            return false;
+        }
+        return applyEdits(editVersion_, edits) == EditStatus::Ok;
+    }
+
     bool CppEditor::viewPosition(ViewPosition& out) const
     {
         if (textControl_ == nullptr)

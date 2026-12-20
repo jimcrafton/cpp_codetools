@@ -662,6 +662,7 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/ClassDiagramModel.cpp
     extension/NativeEditControls/ClassDiagramCanvas.cpp
     extension/NativeEditControls/ClassDiagramView.cpp
+    extension/NativeEditControls/ClassEdits.cpp
     extension/NativeEditControls/ClassDiagramEditor.cpp
     extension/NativeEditControls/HeaderFlags.cpp
     extension/NativeEditControls/ExplorerItem.cpp

@@ -63,6 +63,10 @@ namespace CodeToolsVsix
             onOpenLocation(*this, file, line, activate);
             return newui::SyncReturn::Handled;
         });
+        connect(canvas_->onUndoWanted, [this](ClassDiagramCanvas&) {
+            onUndoWanted(*this);
+            return newui::SyncReturn::Handled;
+        });
         connect(canvas_->onFindByName, [this](ClassDiagramCanvas&, const std::string& id) {
             // The dialog runs its own loop: not from inside the click that asked for it.
             newui::RunLoop::current().post(this, [this, id]() { findByName(id); });

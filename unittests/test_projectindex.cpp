@@ -396,7 +396,7 @@ TEST(ProjectIndexRepository, FindsThisRepositorysOwnParserClasses) {
 TEST(ProjectIndexRepository, DISABLED_TimesIndexingTheWholeProject) {
     const fs::path root = CPPTOOLS_TEST_REPO_ROOT;
     std::vector<std::string> files;
-    for (const char* folder : { "include", "src", "extension/NativeEditControls", "unittests" }) {
+    for (const char* folder : { "include", "src", "extension/NativeEditControls", "unittests", "ide" }) {
         for (const auto& entry : fs::recursive_directory_iterator(root / folder)) {
             const std::string ext = entry.path().extension().string();
             if (entry.is_regular_file() && (ext == ".cpp" || ext == ".h")) files.push_back(entry.path().string());
@@ -415,9 +415,18 @@ TEST(ProjectIndexRepository, DISABLED_TimesIndexingTheWholeProject) {
 
     std::size_t symbols = 0;
     for (const std::string& f : index.files()) symbols += index.symbolsIn(f).size();
-    std::printf("INDEX files=%zu parsed=%zu failed=%zu cold=%lldms warm=%lldms (skipped %zu) symbols=%zu classes=%zu\n",
+    const fs::path cache = fs::temp_directory_path() / "cpptools_timing_index.bin";
+    ASSERT_TRUE(index.save(cache.string()));
+    const auto cacheBytes = static_cast<unsigned long long>(fs::file_size(cache));
+    start = Clock::now();
+    ProjectIndex loaded;
+    ASSERT_TRUE(loaded.load(cache.string()));
+    const auto loadMs = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count();
+    fs::remove(cache);
+    std::printf("INDEX files=%zu parsed=%zu failed=%zu cold=%lldms warm=%lldms (skipped %zu) symbols=%zu classes=%zu "
+                "cache=%llu bytes load=%lldms\n",
         files.size(), cold.parsed, cold.failed, static_cast<long long>(coldMs), static_cast<long long>(warmMs), warm.skipped,
-        symbols, index.findClasses().size());
+        symbols, index.findClasses().size(), cacheBytes, static_cast<long long>(loadMs));
     EXPECT_EQ(warm.parsed, 0u);
 }
 
@@ -699,3 +708,192 @@ TEST_F(ProjectIndexTest, ABaseOutsideTheIndexIsFoundByParsingTheHeader) {
     EXPECT_TRUE(baseClassApi(elsewhere, kFormHeader, "Form", { "-std=c++17", "-xc++" }).empty());
 }
 
+
+// CL-3a: where each reference is and what it does; where each declaration ends.
+namespace {
+
+class ProjectIndexReferencesTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        static int counter = 0;
+        dir_ = fs::temp_directory_path() / ("cpptools_references_" + std::to_string(++counter) + "_" +
+                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        fs::create_directories(dir_);
+        write("geo.h",
+            "#pragma once\n"
+            "struct Vec { int x = 0; Vec& operator=(int v); };\n"
+            "class Shape {\n"
+            "public:\n"
+            "    int area() const;\n"
+            "    void grow(int by) { size_ += by; }\n"
+            "    int size_ = 0;\n"
+            "    Vec where_;\n"
+            "};\n");
+        write("geo.cpp",
+            "#include \"geo.h\"\n"
+            "int Shape::area() const\n"
+            "{\n"
+            "    return size_ * size_;\n"
+            "}\n");
+        write("use1.cpp", "#include \"geo.h\"\nint one(const Shape& s) { return s.area(); }\n");
+        write("use2.cpp",
+            "#include \"geo.h\"\n"
+            "int two(Shape& s) {\n"
+            "    s.size_ = 3;\n"
+            "    ++s.size_;\n"
+            "    s.where_ = 4;\n"
+            "    int (Shape::*p)() const = &Shape::area;\n"
+            "    return s.area() + s.size_;\n"
+            "}\n");
+        write("use3.cpp", "#include \"geo.h\"\n");
+        index_.setFlagsProvider(plainFlags);
+        index_.setRoots({ dir_.string() });
+        index_.indexFiles({ path("geo.h"), path("geo.cpp"), path("use1.cpp"), path("use2.cpp"), path("use3.cpp") }, {}, 2);
+        // An unsaved buffer: use3.cpp as an editor has it, not as the disk does.
+        buffer_ = "#include \"geo.h\"\nint three(Shape* s)\n{\n    return s->area();\n}\n";
+        index_.updateFile(path("use3.cpp"), &buffer_);
+    }
+    void TearDown() override {
+        std::error_code ec;
+        fs::remove_all(dir_, ec);
+    }
+    void write(const std::string& name, const std::string& text) { std::ofstream(dir_ / name, std::ios::binary) << text; }
+    std::string path(const std::string& name) const { return ProjectIndex::normalizePath((dir_ / name).string()); }
+    std::string textOf(const std::string& name) const {
+        if (name == "use3.cpp") {
+            return buffer_;
+        }
+        std::ifstream in(dir_ / name, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    std::string usrOf(const std::string& file, const std::string& qualified, SymbolKind kind) const {
+        const std::vector<IndexedSymbol> symbols = index_.symbolsIn(path(file));
+        const IndexedSymbol* s = find(symbols, qualified, kind);
+        return s != nullptr ? s->usr : std::string();
+    }
+    // "file:line:column kind name" for each reference, the name read back from the text at its range.
+    std::vector<std::string> describe(const std::vector<Reference>& refs) const {
+        std::vector<std::string> out;
+        for (const Reference& r : refs) {
+            const std::string name = fs::path(r.file).filename().string();
+            const std::string text = textOf(name);
+            const std::string spelled = r.site.endOffset <= text.size() ? text.substr(r.site.offset, r.site.endOffset - r.site.offset) : "?";
+            out.push_back(name + ":" + std::to_string(r.site.line) + ":" + std::to_string(r.site.column) + " " +
+                          referenceKindName(r.site.kind) + " " + spelled + (r.site.inMacro ? " (macro)" : ""));
+        }
+        return out;
+    }
+    fs::path dir_;
+    std::string buffer_;
+    ProjectIndex index_;
+};
+
+}  // namespace
+
+TEST_F(ProjectIndexReferencesTest, AMethodsReferencesFromThreeFilesOneUnsavedHaveTheirRangesAndKinds) {
+    const std::string area = usrOf("geo.h", "Shape::area", SymbolKind::Method);
+    ASSERT_FALSE(area.empty());
+    const std::vector<std::string> expected = {
+        "use1.cpp:2:36 call area",
+        "use2.cpp:6:39 other area",   // its address, not a call
+        "use2.cpp:7:14 call area",
+        "use3.cpp:4:15 call area",    // the unsaved buffer, not the file on disk
+    };
+    EXPECT_EQ(describe(index_.referencesTo(area)), expected);
+    EXPECT_EQ(index_.referenceCount(area), 4u);
+}
+
+TEST_F(ProjectIndexReferencesTest, AFieldIsReadAndWrittenAndATypeIsNamed) {
+    const std::string size = usrOf("geo.h", "Shape::size_", SymbolKind::Field);
+    const std::vector<std::string> expected = {
+        "geo.cpp:4:12 read size_",
+        "geo.cpp:4:20 read size_",
+        "geo.h:6:25 write size_",    // +=
+        "use2.cpp:3:7 write size_",  // =
+        "use2.cpp:4:9 write size_",  // ++
+        "use2.cpp:7:25 read size_",
+    };
+    EXPECT_EQ(describe(index_.referencesTo(size)), expected);
+
+    // `s.where_ = 4` calls Vec::operator=: where_ is written all the same.
+    const std::vector<std::string> where = describe(index_.referencesTo(usrOf("geo.h", "Shape::where_", SymbolKind::Field)));
+    EXPECT_EQ(where, std::vector<std::string>{ "use2.cpp:5:7 write where_" });
+
+    std::vector<std::string> shape = describe(index_.referencesTo(usrOf("geo.h", "Shape", SymbolKind::Class)));
+    EXPECT_FALSE(shape.empty());
+    for (const std::string& s : shape) {
+        EXPECT_NE(s.find(" type Shape"), std::string::npos) << s;
+    }
+}
+
+TEST_F(ProjectIndexReferencesTest, AMemberInitializerWritesAndAMacroArgumentIsWhereItIsWritten) {
+    write("init.cpp",
+        "#include \"geo.h\"\n"
+        "#define TWICE(e) ((e) + (e))\n"
+        "#define SIZE_OF(s) s.size_\n"
+        "struct Holder { int n_; Holder() : n_(1) {} };\n"
+        "int f(Shape& s) { return TWICE(s.size_) + SIZE_OF(s); }\n");
+    index_.updateFile(path("init.cpp"));
+    const std::string n = usrOf("init.cpp", "Holder::n_", SymbolKind::Field);
+    EXPECT_EQ(describe(index_.referencesTo(n)), std::vector<std::string>{ "init.cpp:4:36 write n_" });
+
+    std::vector<std::string> inInit;
+    for (const std::string& s : describe(index_.referencesTo(usrOf("geo.h", "Shape::size_", SymbolKind::Field)))) {
+        if (s.rfind("init.cpp", 0) == 0) {
+            inInit.push_back(s);
+        }
+    }
+    // The argument is written in f (twice expanded, one place); SIZE_OF's is in its #define.
+    const std::vector<std::string> expected = { "init.cpp:3:22 read size_ (macro)", "init.cpp:5:34 read size_" };
+    EXPECT_EQ(inInit, expected);
+}
+
+TEST_F(ProjectIndexReferencesTest, ExtentsCoverDeclarationsAndOutOfLineDefinitions) {
+    const auto extentText = [this](const std::string& file, const IndexedSymbol& s) {
+        const std::string text = textOf(file);
+        return text.substr(s.extentStart.offset, s.extentEnd.offset - s.extentStart.offset);
+    };
+    const std::vector<IndexedSymbol> header = index_.symbolsIn(path("geo.h"));
+    const IndexedSymbol* area = find(header, "Shape::area", SymbolKind::Method);
+    ASSERT_NE(area, nullptr);
+    EXPECT_EQ(extentText("geo.h", *area), "int area() const");
+    EXPECT_EQ(area->extentStart.line, 5u);
+    EXPECT_EQ(area->extentEnd.line, 5u);
+
+    const IndexedSymbol* grow = find(header, "Shape::grow", SymbolKind::Method);
+    ASSERT_NE(grow, nullptr);
+    EXPECT_EQ(extentText("geo.h", *grow), "void grow(int by) { size_ += by; }");
+
+    const IndexedSymbol* shape = find(header, "Shape", SymbolKind::Class);
+    ASSERT_NE(shape, nullptr);
+    EXPECT_EQ(shape->extentStart.line, 3u);
+    EXPECT_EQ(shape->extentEnd.line, 9u);
+    EXPECT_EQ(extentText("geo.h", *shape).back(), '}');
+
+    const std::vector<IndexedSymbol> source = index_.symbolsIn(path("geo.cpp"));
+    const IndexedSymbol* defined = find(source, "Shape::area", SymbolKind::Method);
+    ASSERT_NE(defined, nullptr);
+    EXPECT_TRUE(defined->isDefinition);
+    EXPECT_EQ(defined->extentStart.line, 2u);
+    EXPECT_EQ(defined->extentStart.column, 1u);
+    EXPECT_EQ(defined->extentEnd.line, 5u);
+    EXPECT_EQ(extentText("geo.cpp", *defined), "int Shape::area() const\n{\n    return size_ * size_;\n}");
+}
+
+TEST_F(ProjectIndexReferencesTest, ReferencesAndExtentsSurviveTheCache) {
+    const fs::path cache = dir_ / "index.bin";
+    ASSERT_TRUE(index_.save(cache.string()));
+    ProjectIndex loaded;
+    ASSERT_TRUE(loaded.load(cache.string()));
+    const std::string area = usrOf("geo.h", "Shape::area", SymbolKind::Method);
+    EXPECT_EQ(describe(loaded.referencesTo(area)), describe(index_.referencesTo(area)));
+    const std::vector<IndexedSymbol> was = index_.symbolsIn(path("geo.cpp"));
+    const std::vector<IndexedSymbol> now = loaded.symbolsIn(path("geo.cpp"));
+    const IndexedSymbol* before = find(was, "Shape::area", SymbolKind::Method);
+    const IndexedSymbol* after = find(now, "Shape::area", SymbolKind::Method);
+    ASSERT_NE(after, nullptr);
+    EXPECT_EQ(after->extentStart.offset, before->extentStart.offset);
+    EXPECT_EQ(after->extentEnd.offset, before->extentEnd.offset);
+    EXPECT_EQ(after->extentEnd.line, before->extentEnd.line);
+    EXPECT_EQ(after->extentEnd.column, before->extentEnd.column);
+}

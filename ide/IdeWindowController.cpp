@@ -26,9 +26,42 @@
 #include <newui/utils.h>
 #include <paths/paths.h>
 
+#include <ClassEdits.h>
 #include <cpptools/classapi.h>
+#include <json5/json5_input.hpp>
+#include <json5/json5_reflect.hpp>
+
+#include <fstream>
+#include <iterator>
 
 #include <stdexcept>
+
+namespace codetools
+{
+    // --test-class-edit's file.
+    struct TestClassEditStep
+    {
+        int offset = 0;
+        int length = 0;
+        std::string text;
+    };
+    struct TestClassEditFile
+    {
+        std::string path;
+        std::vector<TestClassEditStep> edits;
+    };
+    struct TestClassEdit
+    {
+        std::string label;
+        std::vector<std::string> subjects;
+        std::vector<std::string> checks;
+        std::vector<TestClassEditFile> files;
+    };
+}
+
+JSON5_CLASS(codetools::TestClassEditStep, offset, length, text)
+JSON5_CLASS(codetools::TestClassEditFile, path, edits)
+JSON5_CLASS(codetools::TestClassEdit, label, subjects, checks, files)
 
 namespace codetools
 {
@@ -53,6 +86,7 @@ namespace codetools
             {"File/Save", "file.save"},
             {"File/Close Tab", "file.closeTab"},
             {"File/Exit", "file.exit"},
+            {"Edit/Undo Last Class Edit", "edit.undoClassEdit"},
             {"View/Explorer", "view.explorer"},
             {"View/Output", "view.output"},
             {"View/Debug", "view.debug"},
@@ -289,6 +323,48 @@ namespace codetools
         {
             workspace_->bindRecentMenu(*recent);
         }
+        if (!options_.testClassEdit.empty())
+        {
+            addTestClassEdit(*bar);
+        }
+    }
+
+    // Tests only (--test-class-edit): a class edit read from a file, since nothing in the UI makes one before CL-3b.
+    void IdeWindowController::addTestClassEdit(newui::MenuBar& bar)
+    {
+        CodeToolsVsix::ClassEdits& edits = context_.documents->classEdits();
+        edits.addCheck(CodeToolsVsix::ClassEdits::kTestCheck, &CodeToolsVsix::ClassEdits::testMarkerCheck);
+        context_.commands->add({"test.applyClassEdit", [this]() {
+            std::string text;
+            TestClassEdit read;
+            std::ifstream in(options_.testClassEdit, std::ios::binary);
+            text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            if (text.empty() || json5::from_string(text, read))
+            {
+                setStatus("test class edit: " + options_.testClassEdit.u8string() + " cannot be read");
+                return;
+            }
+            CodeToolsVsix::ClassEdit edit;
+            edit.label = read.label;
+            edit.subjects = read.subjects;
+            edit.checks = read.checks;
+            for (const TestClassEditFile& file : read.files)
+            {
+                CodeToolsVsix::ClassEditFile changed{newui::utf8ToWide(file.path), {}};
+                for (const TestClassEditStep& step : file.edits)
+                {
+                    changed.edits.push_back(CodeToolsVsix::ByteEdit{static_cast<std::size_t>(step.offset), static_cast<std::size_t>(step.length), step.text});
+                }
+                edit.files.push_back(std::move(changed));
+            }
+            std::string error;
+            setStatus(context_.documents->classEdits().apply(edit, error) ? "applied \"" + edit.label + "\"" : error);
+        }});
+        if (newui::MenuItem* menu = CommandsController::findMenuItem(bar, "Edit"))
+        {
+            menu->addChild(new newui::MenuItem("Apply Test Class Edit"));
+        }
+        context_.commands->bindMenus(bar, {{"Edit/Apply Test Class Edit", "test.applyClassEdit"}});
     }
 
     void IdeWindowController::setStatus(const std::string& text)

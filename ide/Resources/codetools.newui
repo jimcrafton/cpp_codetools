@@ -60,6 +60,13 @@
           },
           {
             type: "MenuItem",
+            text: "Edit",
+            children: [
+              { type: "MenuItem", text: "Undo Last Class Edit" }
+            ]
+          },
+          {
+            type: "MenuItem",
             text: "View",
             children: [
               { type: "MenuItem", text: "Explorer" },

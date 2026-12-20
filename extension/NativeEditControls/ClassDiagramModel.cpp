@@ -316,12 +316,14 @@ namespace CodeToolsVsix
             for (const classmodel::Field& field : type->fields) {
                 if (field.access == access) {
                     band.rows.push_back(Row{ memberRow(*type, field), true, newui::Rect() });
+                    addProblems(band.rows.back().node, *snapshot_);
                 }
             }
             band.fieldCount = band.rows.size();
             for (const classmodel::Method& method : type->methods) {
                 if (method.access == access) {
                     band.rows.push_back(Row{ memberRow(*type, method), false, newui::Rect() });
+                    addProblems(band.rows.back().node, *snapshot_);
                 }
             }
             band.count = band.rows.size();

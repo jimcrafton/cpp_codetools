@@ -12,6 +12,7 @@
 namespace newui
 {
     class FileWatcher;
+    class MenuBar;
     class StatusPane;
 }
 
@@ -46,6 +47,9 @@ namespace codetools
         std::filesystem::path claudeToolLog;  // --claude-tool-log: the tool log's folder
         bool restoreFolder = true;   // --no-restore: start without the last folder
         std::filesystem::path claudeAccountReply;  // --claude-account-reply: tests read the account's usage from this file
+        // --test-class-edit: tests only. Edit > Apply Test Class Edit applies the class edit this json5 file describes
+        // (CL-3a has nothing in the UI that makes one yet), with the test check registered.
+        std::filesystem::path testClassEdit;
     };
 
     // The composition root: loads nothing itself (codetools.newui is loaded into the frame first), builds the feature controllers
@@ -73,6 +77,7 @@ namespace codetools
         void showOptions();
         void bindMenus();
         void setStatus(const std::string& text);
+        void addTestClassEdit(newui::MenuBar& bar);
         void setFolderText(const std::string& folder);
         // The header the folder's index finds className defined in for the .newui at documentPath
         // (cpptools::classDefinitionFile); empty when it doesn't, or can't tell which.

@@ -4,6 +4,7 @@
 // with worded badges, zoom and scroll, selection, keyboard, drag and drop from the Symbols view.
 
 #include "ClassDiagramModel.h"
+#include "HoverTooltip.h"
 
 #include <newui/delegate.h>
 #include <newui/font.h>
@@ -29,6 +30,8 @@ namespace CodeToolsVsix
         newui::Delegate<ClassDiagramCanvas, const std::string&, std::size_t, bool> onOpenLocation;
         // "Find by Name..." on a box whose class wasn't found: its id.
         newui::Delegate<ClassDiagramCanvas, const std::string&> onFindByName;
+        // Ctrl+Z: undo the last class edit (CL-3a).
+        newui::Delegate<ClassDiagramCanvas> onUndoWanted;
 
         void setFollowsCaret(bool follow) { followsCaret_ = follow; }
 
@@ -69,6 +72,10 @@ namespace CodeToolsVsix
         newui::SyncReturn handleMouseDown(newui::View&, const newui::Point& point, std::uint32_t buttons, std::uint32_t keys);
         newui::SyncReturn handleMouseMove(newui::View&, const newui::Point& point, std::uint32_t buttons, std::uint32_t keys);
         newui::SyncReturn handleMouseUp(newui::View&, const newui::Point& point, std::uint32_t buttons, std::uint32_t keys);
+        // A row's problems (class edit checks) on hover.
+        void showRowProblems(const newui::Point& point);
+        HoverTooltip rowTooltip_;
+        static constexpr float kTooltipOffset = 18.0f;
         newui::SyncReturn handleDoubleClick(newui::View&, const newui::Point& point, std::uint32_t buttons, std::uint32_t keys);
         newui::SyncReturn handleWheel(newui::View&, const newui::Point& point, float delta);
         newui::SyncReturn handleKeyDown(newui::View&, std::uint32_t keys, int, int, std::uint32_t vk);

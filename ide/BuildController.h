@@ -118,6 +118,7 @@ namespace codetools
         std::size_t nextLine_ = 0;
         std::size_t shownRun_ = 0;   // Status::firstLine of the run the output shows
         std::size_t seenProblems_ = static_cast<std::size_t>(-1);
+        std::vector<build::Diagnostic> editProblems_;   // the class edits' checks found these (listed first)
         std::vector<std::string> choiceIds_;
         struct PresetMarks
         {

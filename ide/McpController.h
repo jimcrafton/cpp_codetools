@@ -195,7 +195,9 @@ namespace codetools
         bool readApproved(const std::string& path) const;   // under the folder, approved to read, or approved to change
 
         // The tools themselves, on the UI thread.
+        // inToolCall_ is set while it runs: an edit made then is the calling client's (currentPid_).
         mcp::JsonReply run(const std::string& name, const json5::value& args);
+        mcp::JsonReply runTool(const std::string& name, const json5::value& args);
         mcp::JsonReply status();
         mcp::JsonReply openFolder(const json5::value& args);
         mcp::JsonReply listDocuments();
@@ -267,6 +269,7 @@ namespace codetools
         newui::View* alwaysAllowButton_ = nullptr;
         std::string currentCaller_;
         unsigned long currentPid_ = 0;   // the process of the call running now (0: unknown)
+        bool inToolCall_ = false;        // a tool is running (run())
         std::function<void(unsigned long, const std::wstring&, const std::wstring&, const std::wstring&)> editObserver_;
         std::vector<std::string> approvedFolders_;
         std::vector<std::string> approvedFiles_;   // "Always allow"

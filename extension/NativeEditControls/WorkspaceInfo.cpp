@@ -110,10 +110,14 @@ namespace CodeToolsVsix
         }
     }
 
-    std::string WorkspaceInfo::unsavedPath() const
+    std::map<std::string, std::shared_ptr<const std::string>> WorkspaceInfo::unsavedTexts() const
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        return unsavedText_ != nullptr ? unsavedPath_ : std::string();
+        std::map<std::string, std::shared_ptr<const std::string>> all;
+        for (const auto& entry : unsaved_) {
+            all.emplace(entry.second.first, entry.second.second);
+        }
+        return all;
     }
 
     void WorkspaceInfo::setUnsavedText(const std::string& path, std::shared_ptr<const std::string> text)
@@ -121,11 +125,14 @@ namespace CodeToolsVsix
         newui::RunLoop* loop = nullptr;
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            if (text == nullptr && (pathKey(path) != unsavedPath_ || unsavedText_ == nullptr)) {
-                return;   // nothing held for this file (another editor closing, or already given back)
+            const std::string key = pathKey(path);
+            if (text == nullptr) {
+                if (unsaved_.erase(key) == 0) {
+                    return;   // nothing held for this file (already given back)
+                }
+            } else {
+                unsaved_[key] = { path, std::move(text) };
             }
-            unsavedPath_ = pathKey(path);
-            unsavedText_ = std::move(text);
             ++unsavedVersion_;
             loop = loop_;
         }
@@ -139,7 +146,8 @@ namespace CodeToolsVsix
     std::shared_ptr<const std::string> WorkspaceInfo::unsavedText(const std::string& path) const
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        return pathKey(path) == unsavedPath_ ? unsavedText_ : nullptr;
+        auto it = unsaved_.find(pathKey(path));
+        return it != unsaved_.end() ? it->second.second : nullptr;
     }
 
     unsigned WorkspaceInfo::unsavedVersion() const

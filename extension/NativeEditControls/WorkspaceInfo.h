@@ -4,6 +4,7 @@
 
 #include <cpptools/compileflags.h>
 
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -45,13 +46,13 @@ namespace CodeToolsVsix
         void setActiveFile(std::string path);
         std::string activeFile() const;
 
-        // The text of the editor being edited, while it differs from the file on disk (a normalized path, UTF-8), so an
-        // analysis sees what is being typed; null text: that file is saved or closed. Any thread. onUnsavedChanged runs as
+        // The text of every editor whose text differs from its file on disk (by normalized path, UTF-8), so an analysis
+        // sees what is being typed; null text: that file is saved or closed. Any thread. onUnsavedChanged runs as
         // onChanged does; unsavedVersion() changes with every call that changed something.
         newui::Delegate<WorkspaceInfo> onUnsavedChanged;
         void setUnsavedText(const std::string& path, std::shared_ptr<const std::string> text);
-        std::shared_ptr<const std::string> unsavedText(const std::string& path) const;   // null unless path is the one set
-        std::string unsavedPath() const;   // the file the unsaved text is for ("" for none)
+        std::shared_ptr<const std::string> unsavedText(const std::string& path) const;   // null: the file on disk is it
+        std::map<std::string, std::shared_ptr<const std::string>> unsavedTexts() const;   // every one, by path
         unsigned unsavedVersion() const;
 
         std::vector<std::string> roots() const;
@@ -71,8 +72,8 @@ namespace CodeToolsVsix
         std::vector<std::string> roots_;
         std::string configuration_;
         std::string activeFile_;
-        std::string unsavedPath_;
-        std::shared_ptr<const std::string> unsavedText_;
+        // pathKey(path) -> (path as given, text).
+        std::map<std::string, std::pair<std::string, std::shared_ptr<const std::string>>> unsaved_;
         unsigned unsavedVersion_ = 0;
         newui::RunLoop* loop_ = nullptr;
         std::shared_ptr<const cmakemodel::CompileSettingsIndex> settings_;

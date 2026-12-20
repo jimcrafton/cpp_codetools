@@ -4,6 +4,8 @@
 #include "DocumentsController.h"
 
 #include <ClassDiagramEditor.h>
+#include <ClassEdits.h>
+#include <ExplorerClasses.h>
 #include <ProjectExplorer.h>
 
 #include <classmodel/diagram.h>
@@ -72,6 +74,34 @@ namespace codetools
         });
         connect(explorer_->onAddToDiagram, [this](ProjectExplorer&, const std::string& id, const std::string& path) {
             addToDiagram(id, path);
+            return newui::SyncReturn::Handled;
+        });
+        // Class edits (CL-3a): undo from Symbols, and their checks' findings on the member rows.
+        connect(explorer_->onUndoClassEdit, [this](ProjectExplorer&) {
+            context_->documents->undoClassEdit();
+            return newui::SyncReturn::Handled;
+        });
+        connect(explorer_->onClassEditUndoLabel, [this](ProjectExplorer&, std::string& label) {
+            const CodeToolsVsix::ClassEdits& edits = context_->documents->classEdits();
+            label = edits.canUndo() ? edits.undoLabel() : std::string();
+            return newui::SyncReturn::Handled;
+        });
+        connect(context.documents->classEdits().onChanged, [this](newui::Model& sender) {
+            const auto& edits = static_cast<CodeToolsVsix::ClassEdits&>(sender);
+            if (edits.diagnosticsRun() == problemsRun_ || !explorer_ || explorer_->classView() == nullptr)
+            {
+                return newui::SyncReturn::Handled;
+            }
+            problemsRun_ = edits.diagnosticsRun();
+            ClassSnapshot::Problems problems;
+            for (const CodeToolsVsix::EditDiagnostic& d : edits.diagnostics())
+            {
+                if (!d.symbolId.empty())
+                {
+                    problems[d.symbolId].push_back(d.message);
+                }
+            }
+            explorer_->classView()->setProblems(std::move(problems));
             return newui::SyncReturn::Handled;
         });
         context.commands->add({"file.newClassDiagram", [this]() { newClassDiagram(); }, [this]() { return !folder_.empty(); }});
