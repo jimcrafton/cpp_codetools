@@ -161,8 +161,10 @@ public:
 
     // Directories whose declarations count as "the project": references to a declaration elsewhere are
     // not recorded, and an include of a file elsewhere is marked external. With none set, only system
-    // headers are left out.
-    void setRoots(std::vector<std::string> roots);
+    // headers are left out. `excluded` (lower-case folder name -> true) marks folders under a root that are not the
+    // project though they sit in it: vendored code, build output (3rdparty/newui is a library, not our classes).
+    using FolderTest = std::function<bool(const std::string& folderName)>;
+    void setRoots(std::vector<std::string> roots, FolderTest excluded = nullptr);
     void setFlagsProvider(FlagsProvider provider);
 
     // Parses the files that are new or changed since they were last indexed (modification time, size or
@@ -216,6 +218,14 @@ public:
     std::vector<MemberFact> memberFactsIn(const std::string& path) const;
     // Every file's outsideClasses, merged (USR -> the class).
     std::map<std::string, OutsideClass> outsideClasses() const;
+
+    // Targeted lookups (the class model's updates): each reads only the files that hold what it asks for.
+    // The members of a class, as every file declares or defines them.
+    std::vector<IndexedSymbol> membersOf(const std::string& parentUsr) const;
+    // What methods anywhere do with a field (MemberFactKind bits).
+    std::uint32_t memberFactsFor(const std::string& fieldUsr) const;
+    // A class outside the project, as some file's parse saw it; false when none did.
+    bool outsideClass(const std::string& usr, OutsideClass& out) const;
 
     // The files that include `path`, directly, or through other files too when `transitive`.
     std::vector<std::string> includers(const std::string& path, bool transitive = false) const;

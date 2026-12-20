@@ -656,6 +656,7 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/Settings.cpp
     extension/NativeEditControls/SettingsFile.cpp
     extension/NativeEditControls/ExplorerModel.cpp
+    extension/NativeEditControls/ExplorerClasses.cpp
     extension/NativeEditControls/HeaderFlags.cpp
     extension/NativeEditControls/ExplorerItem.cpp
     extension/NativeEditControls/ExplorerAnalysis.cpp

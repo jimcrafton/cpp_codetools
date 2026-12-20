@@ -17,11 +17,13 @@ target_compile_definitions(guitest_tests PRIVATE TESTHARNESS_EXE="$<TARGET_FILE:
 
 # The codetools IDE (ide/): same driver, its own exe so the testharness tests stay as they are.
 add_executable(codetools_guitests codetools_tests.cpp codetools_mcp_tests.cpp codetools_debug_tests.cpp codetools_claude_tests.cpp codetools_workspace_tests.cpp codetools_run_tests.cpp
-    codetools_options_tests.cpp)
+    codetools_options_tests.cpp codetools_classview_tests.cpp)
 # mcp: the MCP tests talk to the IDE over its pipe as a client would.
 target_link_libraries(codetools_guitests PRIVATE guitest_driver GTest::gtest_main mcp)
 add_dependencies(codetools_guitests codetools cppdebug_fixture cppdebug_fixture_dll fake_sidecar)
 target_compile_definitions(codetools_guitests PRIVATE CODETOOLS_EXE="$<TARGET_FILE:codetools>"
+    # the class view test opens this repo itself
+    CPPTOOLS_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
     # the Claude tests run the IDE against the scripted sidecar: nothing reaches an account
     FAKE_SIDECAR_EXE="$<TARGET_FILE:fake_sidecar>"
     # the debugger tests launch the fixture (its "dll" mode loads the DLL) and set breakpoints in both sources

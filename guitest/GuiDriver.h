@@ -19,6 +19,7 @@ struct TreeRowInfo {
     int depth = 0;
     bool expanded = false;
     bool hasChildren = false;
+    bool selected = false;
     double x = 0, y = 0, w = 0, h = 0;   // screen pixels
 };
 

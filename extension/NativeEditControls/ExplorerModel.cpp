@@ -1,4 +1,5 @@
 #include "ExplorerModel.h"
+#include "ExplorerClasses.h"
 
 #include <cmakemodel/model.h>
 #include <cpptools/projectindex.h>
@@ -285,7 +286,11 @@ namespace CodeToolsVsix
                 return themed(node.forwardDeclared ? "symbols/class-forward" : "symbols/class");
             case Kind::Struct: return themed(node.forwardDeclared ? "symbols/struct-forward" : "symbols/struct");
             case Kind::Enum: return themed("symbols/enum");
-            case Kind::Function: return themed("symbols/function");
+            case Kind::Function:
+                if (node.iconHint == "method" || node.iconHint == "ctor" || node.iconHint == "dtor") {
+                    return themed("symbols/" + node.iconHint);
+                }
+                return themed("symbols/function");
             case Kind::Field: return themed("symbols/field");
             case Kind::Variable: return themed("symbols/variable");
             case Kind::Product: {
@@ -456,6 +461,12 @@ namespace CodeToolsVsix
 
     ExplorerNode buildSymbolsTree(const cpptools::ProjectIndex& index, const std::string& filter)
     {
+        return buildSymbolsTree(index, filter, nullptr, SymbolsOptions());
+    }
+
+    ExplorerNode buildSymbolsTree(const cpptools::ProjectIndex& index, const std::string& filter,
+                                  const std::shared_ptr<const ClassSnapshot>& classes, const SymbolsOptions& options)
+    {
         // One symbol per USR, whichever files declare it.
         std::map<std::string, cpptools::IndexedSymbol> chosen;
         for (const std::string& file : index.files()) {
@@ -571,19 +582,69 @@ namespace CodeToolsVsix
                 return ra != rb ? ra < rb : sortKeys[a] < sortKeys[b];
             });
         };
-        std::function<ExplorerNode(std::size_t, int)> assemble = [&](std::size_t i, int depth) {
+        // Classes only: free functions and variables (outside any class) are left out, and counted when the filter
+        // would have shown them.
+        std::size_t hidden = 0;
+        const std::string needle = lowered(filter);
+        auto hide = [&nodes, &hidden, &needle](std::size_t i) {
+            if (needle.empty() || nodes[i].search.find(needle) != std::string::npos) ++hidden;
+        };
+        auto isFree = [&nodes](std::size_t i, bool inClass) {
+            return !inClass && (nodes[i].kind == ExplorerNode::Kind::Function || nodes[i].kind == ExplorerNode::Kind::Variable);
+        };
+        std::function<ExplorerNode(std::size_t, int, bool)> assemble = [&](std::size_t i, int depth, bool inClass) {
             ExplorerNode node = std::move(nodes[i]);
             order(kids[i]);
+            const bool isClass = node.kind == ExplorerNode::Kind::Class || node.kind == ExplorerNode::Kind::Struct;
+            const classmodel::Type* type = nullptr;
+            if (classes != nullptr && isClass && i < indexed) {
+                type = classes->find(members[i]->usr);
+            }
             if (depth < 64) {   // a parent cycle in bad data must not recurse forever
-                for (std::size_t child : kids[i]) node.children.push_back(assemble(child, depth + 1));
+                std::vector<ExplorerNode> nested;
+                for (std::size_t child : kids[i]) {
+                    if (options.classesOnly && isFree(child, isClass)) {
+                        hide(child);
+                        continue;
+                    }
+                    // A class the model holds gets its members from it (sections, badges); its nested types stay.
+                    const ExplorerNode::Kind kind = nodes[child].kind;
+                    if (type != nullptr && (kind == ExplorerNode::Kind::Field || kind == ExplorerNode::Kind::Function ||
+                                            kind == ExplorerNode::Kind::Variable)) {
+                        continue;
+                    }
+                    ExplorerNode built = assemble(child, depth + 1, isClass);
+                    if (type != nullptr) {
+                        nested.push_back(std::move(built));
+                    } else {
+                        node.children.push_back(std::move(built));
+                    }
+                }
+                if (type != nullptr) {
+                    node.symbolId = type->id;
+                    fillClassRows(node, *type, std::move(nested), classes, options);
+                }
             }
             return node;
         };
 
         ExplorerNode root;
         order(top);
-        for (std::size_t i : top) root.children.push_back(assemble(i, 0));
+        for (std::size_t i : top) {
+            if (options.classesOnly && isFree(i, false)) {
+                hide(i);
+                continue;
+            }
+            root.children.push_back(assemble(i, 0, false));
+        }
         pruneRoot(root, filter);
+        if (hidden > 0 && !root.children.empty()) {
+            ExplorerNode note;
+            note.kind = ExplorerNode::Kind::Note;
+            note.text = std::to_string(hidden) + (hidden == 1 ? " function or variable" : " functions and variables") +
+                        " hidden (Classes only)";
+            root.children.insert(root.children.begin(), std::move(note));
+        }
         if (root.children.empty()) {
             return buildMessageTree(filter.empty() ? "Nothing is indexed yet." : "No symbol contains \"" + filter + "\".");
         }

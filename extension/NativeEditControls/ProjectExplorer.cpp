@@ -15,12 +15,15 @@
 #include <cmakemodel/objectfiles.h>
 #include <cpptools/compileflags.h>
 #include <cpptools/includeanalysis.h>
+#include <cpptools/classprovider.h>
 #include <cpptools/projectindex.h>
 
 #include <newui/bundle.h>
 #include <newui/fontmanager.h>
 #include <newui/viewstyle.h>
 #include <newui/layout.h>
+#include <newui/menus.h>
+#include <newui/mouse_constants.h>
 #include <newui/uicolormanager.h>
 #include <newui/utils.h>
 
@@ -62,6 +65,34 @@ namespace CodeToolsVsix
     {
         std::atomic<bool> alive{ true };
         std::atomic<bool> cancel{ false };
+    };
+
+    // The class model of one folder. Only the Symbols worker touches it, one job at a time (`running`); what it publishes
+    // is a copy the UI thread can keep.
+    struct ProjectExplorer::ClassWork
+    {
+        explicit ClassWork(std::shared_ptr<cpptools::ProjectIndex> indexIn)
+            : index(std::move(indexIn)), provider(*index)
+        {
+            provider.setParses(false);   // the explorer's workers parse; the job brings buffers in itself
+            model.onChanged.connect([this](const std::vector<std::string>& ids) { changed.insert(ids.begin(), ids.end()); });
+        }
+
+        std::mutex running;
+        std::shared_ptr<cpptools::ProjectIndex> index;
+        cpptools::CppClassProvider provider;
+        classmodel::Model model;
+        bool built = false;
+        std::map<std::string, std::shared_ptr<const classmodel::Type>> published;
+        std::set<std::string> changed;   // since the last publish
+    };
+
+    // What changed since the last Symbols job.
+    struct ProjectExplorer::ClassInput
+    {
+        bool full = false;
+        std::set<std::string> files;
+        std::map<std::string, std::shared_ptr<const std::string>> buffers;
     };
 
     struct ProjectExplorer::FileProducts
@@ -461,6 +492,27 @@ namespace CodeToolsVsix
         });
         tree_->onSelectionChanged.add(this, &ProjectExplorer::handleSelectionChanged);
         tree_->onMouseDblClick.add(this, &ProjectExplorer::handleDoubleClick);
+        tree_->onMouseDown.add(this, &ProjectExplorer::handleTreeMouseDown);
+        tree_->controller().onDataChanged.add(this, &ProjectExplorer::handleTreeDataChanged);
+
+        // The class view: the published model, and the Symbols chips (explorer.newui).
+        classView_ = sub->createOwned<ClassViewModel>();
+        symbolsChips_ = sub->findView("symbolsChips");
+        chipClassesOnly_ = dynamic_cast<newui::Button*>(sub->findView("chipClassesOnly"));
+        chipNonPublic_ = dynamic_cast<newui::Button*>(sub->findView("chipNonPublic"));
+        chipInherited_ = dynamic_cast<newui::Button*>(sub->findView("chipInherited"));
+        chipFollowCaret_ = dynamic_cast<newui::Button*>(sub->findView("chipFollowCaret"));
+        for (newui::Button* chip : { chipClassesOnly_, chipNonPublic_, chipInherited_, chipFollowCaret_ }) {
+            if (chip == nullptr) continue;
+            auto style = std::make_unique<newui::FluentButtonStyle>();
+            style->setFont(newui::FontManager::getSystemFont(newui::SystemUIFont::Message));
+            chip->setStyle(std::move(style));
+            chip->onCheckedChanged.add(this, &ProjectExplorer::handleChip);
+        }
+        if (chipClassesOnly_ != nullptr) symbolsOptions_.classesOnly = chipClassesOnly_->isChecked();
+        if (chipNonPublic_ != nullptr) symbolsOptions_.nonPublic = chipNonPublic_->isChecked();
+        if (chipInherited_ != nullptr) symbolsOptions_.inherited = chipInherited_->isChecked();
+        if (chipFollowCaret_ != nullptr) followCaret_ = chipFollowCaret_->isChecked();
         infoButton_->onCheckedChanged.add(this, &ProjectExplorer::handleInfoToggled);
         filter_->model().onChanged.add([this, alive = alive_](newui::Model&) {
             if (alive->alive.load()) scheduleRebuild();
@@ -484,6 +536,8 @@ namespace CodeToolsVsix
         if (loop_ != nullptr && filterTimer_ != newui::RunLoop::kInvalidTimerHandle) {
             loop_->cancelDelayed(filterTimer_);
         }
+        if (loop_ != nullptr && caretTimer_ != newui::RunLoop::kInvalidTimerHandle) loop_->cancelDelayed(caretTimer_);
+        if (loop_ != nullptr && bufferTimer_ != newui::RunLoop::kInvalidTimerHandle) loop_->cancelDelayed(bufferTimer_);
         if (modeControl_ != nullptr) {
             modeControl_->onSelectionChanged.remove(modeConnection_);
         }
@@ -501,6 +555,30 @@ namespace CodeToolsVsix
 
     newui::SyncReturn ProjectExplorer::handleUnsavedChanged(WorkspaceInfo& /*sender*/)
     {
+        // An edited buffer: its classes follow after a pause in typing (the Symbols worker parses it). When the buffer is
+        // saved or closed the file itself is read again.
+        const std::string bufferPath = WorkspaceInfo::instance().unsavedPath();
+        bool classesChanged = false;
+        if (!bufferPath.empty() && index_->hasFile(bufferPath)) {
+            classBuffers_[bufferPath] = WorkspaceInfo::instance().unsavedText(bufferPath);
+            classesChanged = true;
+        }
+        if (!lastBufferPath_.empty() && lastBufferPath_ != bufferPath && index_->hasFile(lastBufferPath_)) {
+            classBuffers_[lastBufferPath_] = nullptr;
+            classesChanged = true;
+        }
+        lastBufferPath_ = bufferPath;
+        if (classesChanged && mode_ == ExplorerMode::Symbols && loop_ != nullptr) {
+            if (bufferTimer_ != newui::RunLoop::kInvalidTimerHandle) loop_->cancelDelayed(bufferTimer_);
+            bufferTimer_ = loop_->postDelayed(std::chrono::milliseconds(kBufferPauseMs), [this, alive = alive_]() {
+                if (alive->alive.load()) {
+                    bufferTimer_ = newui::RunLoop::kInvalidTimerHandle;
+                    rebuild();   // the pending buffer makes the Symbols tree be built again
+                }
+                return true;
+            });
+        }
+
         // Typing in the active file: redo what the Macros / Templates tab shows, from the text now in the editor.
         if (mode_ != ExplorerMode::Analysis || showInfo_ || !followsActiveFile()) return newui::SyncReturn::Ignored;
         AnalysisTarget target;
@@ -582,6 +660,7 @@ namespace CodeToolsVsix
         stats_ = ProjectStats();
         stats_.root = folder;
         index_ = std::make_shared<cpptools::ProjectIndex>();
+        newClassWork();
 
         fs::path path(folder);
         path.make_preferred();   // backslashes on Windows, as the user knows the path
@@ -638,6 +717,7 @@ namespace CodeToolsVsix
         if (includeViewHost_ != nullptr) includeViewHost_->setVisible(analysis && analysisTab_ == AnalysisTab::Includes);
         if (macroScopeHost_ != nullptr) macroScopeHost_->setVisible(analysis && (analysisTab_ == AnalysisTab::Macros || analysisTab_ == AnalysisTab::Templates));
         if (configHost_ != nullptr) configHost_->setVisible(analysis && analysisTab_ == AnalysisTab::Templates && configChoices_.size() > 1);
+        showSymbolsChips();
     }
 
     // The selector lists every configuration with an object file for any of the files, and only shows when there is a choice.
@@ -723,6 +803,7 @@ namespace CodeToolsVsix
     newui::SyncReturn ProjectExplorer::handleInfoToggled(newui::Button& sender)
     {
         showInfo_ = sender.isChecked();
+        showSymbolsChips();
         rebuild();
         return newui::SyncReturn::Handled;
     }
@@ -916,26 +997,49 @@ namespace CodeToolsVsix
 
     std::shared_ptr<const ExplorerNode> ProjectExplorer::symbolsTree(const std::string& filter)
     {
-        const std::string key = "symbols|" + filter;
+        const std::string key = "symbols|" + filter + "|" + symbolsOptions_.key();
         newui::RunLoop& current = newui::RunLoop::current();
         newui::RunLoop* loop = current ? &current : nullptr;
-        if (!background_ || loop == nullptr) return std::make_shared<const ExplorerNode>(buildSymbolsTree(*index_, filter));
+        const SymbolsOptions options = symbolsOptions_;
+        if (!background_ || loop == nullptr) {
+            // No run loop (tests): the same job, here. A load still running leaves its input for when it is done.
+            std::shared_ptr<const ClassSnapshot> snapshot = classView_ != nullptr ? classView_->snapshot() : nullptr;
+            if (!loading_) {
+                std::vector<std::string> changed;
+                snapshot = updateClasses(*classWork_, takeClassInput(), changed);
+                if (classView_ != nullptr) classView_->publish(snapshot, changed);
+            }
+            return std::make_shared<const ExplorerNode>(buildSymbolsTree(*index_, filter, snapshot, options));
+        }
         if (loading_) return nullptr;   // a half-built index is not worth a tree, and the load's end rebuilds
+        const bool pending = classFull_ || !classFiles_.empty() || !classBuffers_.empty();
         auto found = treeCache_.find(key);
-        if (found != treeCache_.end()) return found->second;
+        if (found != treeCache_.end() && !pending) return found->second;
         if (!symbolsRunningKey_.empty()) return nullptr;   // one at a time; the finish of that one rebuilds, and asks again
         if (symbolsThread_.joinable()) symbolsThread_.join();
 
         auto cancel = std::make_shared<std::atomic<bool>>(false);
         symbolsCancel_ = cancel;
         symbolsRunningKey_ = key;
-        symbolsThread_ = std::thread([this, loop, cancel, key, filter, epoch = treeEpoch_, index = index_, alive = alive_]() {
-            auto tree = std::make_shared<const ExplorerNode>(buildSymbolsTree(*index, filter));
+        ClassInput input = takeClassInput();
+        const bool applied = input.full || !input.files.empty() || !input.buffers.empty();
+        symbolsThread_ = std::thread([this, loop, cancel, key, filter, options, applied, input = std::move(input),
+                                      work = classWork_, epoch = treeEpoch_, index = index_, alive = alive_]() mutable {
+            std::vector<std::string> changed;
+            std::shared_ptr<const ClassSnapshot> snapshot = updateClasses(*work, std::move(input), changed);
+            auto tree = std::make_shared<const ExplorerNode>(buildSymbolsTree(*index, filter, snapshot, options));
             if (cancel->load()) return;
-            loop->post([this, alive, cancel, key, tree, epoch]() {
+            loop->post([this, alive, cancel, key, tree, epoch, snapshot, changed, applied]() {
                 if (!alive->alive.load() || cancel->load()) return;
                 symbolsRunningKey_.clear();
+                if (classView_ != nullptr) classView_->publish(snapshot, changed);
                 if (epoch == treeEpoch_) {
+                    if (applied) {
+                        // Trees for other filters and chips were built from the model before this change.
+                        for (auto it = treeCache_.begin(); it != treeCache_.end();) {
+                            it = it->first.rfind("symbols|", 0) == 0 ? treeCache_.erase(it) : std::next(it);
+                        }
+                    }
                     if (treeCache_.size() >= 8) treeCache_.clear();
                     treeCache_[key] = tree;
                 }
@@ -943,6 +1047,282 @@ namespace CodeToolsVsix
             });
         });
         return nullptr;
+    }
+
+    ProjectExplorer::ClassInput ProjectExplorer::takeClassInput()
+    {
+        ClassInput input;
+        input.full = classFull_;
+        input.files = std::move(classFiles_);
+        input.buffers = std::move(classBuffers_);
+        classFull_ = false;
+        classFiles_.clear();
+        classBuffers_.clear();
+        return input;
+    }
+
+    std::shared_ptr<const ClassSnapshot> ProjectExplorer::updateClasses(ClassWork& work, ClassInput input, std::vector<std::string>& changedIds)
+    {
+        std::lock_guard<std::mutex> lock(work.running);
+        std::vector<std::string> files(input.files.begin(), input.files.end());
+        for (const auto& buffer : input.buffers) {
+            // A buffer as it is being typed, or (null) the file again once it is saved or closed.
+            if (buffer.second != nullptr) {
+                work.index->updateFile(buffer.first, buffer.second.get());
+            } else {
+                work.index->updateFile(buffer.first);
+            }
+            files.push_back(buffer.first);
+        }
+        if (input.full || !work.built) {
+            work.model.update(work.provider, work.index->files());
+            work.built = true;
+        } else if (!files.empty()) {
+            work.model.update(work.provider, files);
+        }
+        for (const std::string& id : work.changed) {
+            if (const classmodel::Type* type = work.model.find(id)) {
+                work.published[id] = std::make_shared<const classmodel::Type>(*type);
+            } else {
+                work.published.erase(id);
+            }
+        }
+        changedIds.assign(work.changed.begin(), work.changed.end());
+        work.changed.clear();
+        auto snapshot = std::make_shared<ClassSnapshot>();
+        snapshot->types = work.published;   // pointers: a copy costs the map, not the types
+        return snapshot;
+    }
+
+    void ProjectExplorer::newClassWork()
+    {
+        stopSymbolsWork();
+        classWork_ = std::make_shared<ClassWork>(index_);
+        if (!root_.empty()) {
+            // Classification only: nothing in the file grants anything (docs/ide-mcp-security.md).
+            std::string error;
+            classWork_->model.setRules(classmodel::RuleTable::fromFile(
+                (fs::path(root_) / ".codetools" / "classview.json5").string(), &error));
+            if (!error.empty()) logToDebugOut(L"ProjectExplorer: .codetools/classview.json5: " + utf8ToWide(error));
+        }
+        classFull_ = true;
+        classFiles_.clear();
+        classBuffers_.clear();
+        lastBufferPath_.clear();
+        defaultsOpened_.clear();
+        if (classView_ != nullptr) classView_->publish(std::make_shared<ClassSnapshot>(), {});
+    }
+
+    void ProjectExplorer::showSymbolsChips()
+    {
+        if (symbolsChips_ != nullptr) symbolsChips_->setVisible(mode_ == ExplorerMode::Symbols && !showInfo_);
+    }
+
+    void ProjectExplorer::setSymbolsOptions(const SymbolsOptions& options)
+    {
+        symbolsOptions_ = options;
+        // The chips show what is set; their own handler sees nothing new.
+        if (chipClassesOnly_ != nullptr) chipClassesOnly_->setChecked(options.classesOnly);
+        if (chipNonPublic_ != nullptr) chipNonPublic_->setChecked(options.nonPublic);
+        if (chipInherited_ != nullptr) chipInherited_->setChecked(options.inherited);
+        if (mode_ == ExplorerMode::Symbols) rebuild();
+    }
+
+    void ProjectExplorer::setFollowsCaret(bool follow)
+    {
+        followCaret_ = follow;
+        if (chipFollowCaret_ != nullptr) chipFollowCaret_->setChecked(follow);
+        if (follow && mode_ == ExplorerMode::Symbols) selectAtCaret();
+    }
+
+    newui::SyncReturn ProjectExplorer::handleChip(newui::Button& sender)
+    {
+        if (&sender == chipFollowCaret_) {
+            if (followCaret_ != sender.isChecked()) setFollowsCaret(sender.isChecked());
+            return newui::SyncReturn::Handled;
+        }
+        SymbolsOptions options = symbolsOptions_;
+        if (&sender == chipClassesOnly_) options.classesOnly = sender.isChecked();
+        if (&sender == chipNonPublic_) options.nonPublic = sender.isChecked();
+        if (&sender == chipInherited_) options.inherited = sender.isChecked();
+        if (options.key() != symbolsOptions_.key()) setSymbolsOptions(options);
+        return newui::SyncReturn::Handled;
+    }
+
+    void ProjectExplorer::setCaret(const std::string& path, std::size_t line)
+    {
+        caretPath_ = path.empty() ? std::string() : cpptools::ProjectIndex::normalizePath(path);
+        caretLine_ = line;
+        if (!followCaret_ || mode_ != ExplorerMode::Symbols || showInfo_) return;
+        if (loop_ == nullptr) {
+            selectAtCaret();
+            return;
+        }
+        if (caretTimer_ != newui::RunLoop::kInvalidTimerHandle) loop_->cancelDelayed(caretTimer_);
+        caretTimer_ = loop_->postDelayed(std::chrono::milliseconds(kCaretPauseMs), [this, alive = alive_]() {
+            if (alive->alive.load()) {
+                caretTimer_ = newui::RunLoop::kInvalidTimerHandle;
+                selectAtCaret();
+            }
+            return true;
+        });
+    }
+
+    // The class or member the caret is in: the row declared (or, for a method, defined) in the caret's file on the
+    // nearest line at or above it. The index keeps where things start, not where they end, so this is the nearest start.
+    void ProjectExplorer::selectAtCaret()
+    {
+        if (model_ == nullptr || tree_ == nullptr || caretPath_.empty() || caretLine_ == 0) return;
+        const ExplorerNode* root = model_->nodeAt({});
+        if (root == nullptr) return;
+        const std::string want = lowered(caretPath_);
+        std::vector<std::size_t> best;
+        std::size_t bestLine = 0;
+        std::vector<std::size_t> at;
+        std::function<void(const ExplorerNode&)> walk = [&](const ExplorerNode& node) {
+            for (std::size_t i = 0; i < node.children.size(); ++i) {
+                const ExplorerNode& child = node.children[i];
+                at.push_back(i);
+                if (child.kind == ExplorerNode::Kind::Group && (child.isDerivedList || child.text == "Bases")) {
+                    at.pop_back();
+                    continue;   // links to other classes, not where things are
+                }
+                if (!child.symbolId.empty() && !child.muted) {
+                    std::size_t line = 0;
+                    if (!child.path.empty() && child.line <= caretLine_ && lowered(cpptools::ProjectIndex::normalizePath(child.path)) == want) {
+                        line = child.line;
+                    }
+                    if (!child.definitionPath.empty() && child.definitionLine <= caretLine_ && child.definitionLine > line &&
+                        lowered(cpptools::ProjectIndex::normalizePath(child.definitionPath)) == want) {
+                        line = child.definitionLine;
+                    }
+                    if (line > 0 && (line > bestLine || (line == bestLine && at.size() > best.size()))) {
+                        best = at;
+                        bestLine = line;
+                    }
+                }
+                walk(child);
+                at.pop_back();
+            }
+        };
+        walk(*root);
+        if (best.empty() || tree_->selectedPath() == std::optional<std::vector<std::size_t>>(best)) return;
+        std::vector<std::size_t> parent;
+        for (std::size_t i = 0; i + 1 < best.size(); ++i) {
+            parent.push_back(best[i]);
+            tree_->controller().setExpanded(parent, true);
+        }
+        tree_->setSelectedPath(best);
+    }
+
+    newui::SyncReturn ProjectExplorer::handleTreeDataChanged(newui::TreeController& controller)
+    {
+        if (openingDefaults_ || model_ == nullptr || mode_ != ExplorerMode::Symbols) return newui::SyncReturn::Ignored;
+        openingDefaults_ = true;
+        // Every open row's children that start open, the first time they are seen (by name, so a rebuild keeps what the
+        // user closed since).
+        std::vector<std::vector<std::size_t>> toOpen;
+        const std::size_t count = controller.visibleCount();
+        for (std::size_t v = 0; v < count; ++v) {
+            const std::vector<std::size_t> path = controller.pathAt(v);
+            if (!controller.isExpanded(path)) continue;
+            const ExplorerNode* node = model_->nodeAt(path);
+            if (node == nullptr) continue;
+            std::vector<std::string> names;
+            std::vector<std::size_t> prefix;
+            for (std::size_t index : path) {
+                prefix.push_back(index);
+                const ExplorerNode* step = model_->nodeAt(prefix);
+                names.push_back(step != nullptr ? step->text : std::string());
+            }
+            for (std::size_t i = 0; i < node->children.size(); ++i) {
+                if (!node->children[i].expandByDefault) continue;
+                std::vector<std::string> childNames = names;
+                childNames.push_back(node->children[i].text);
+                if (!defaultsOpened_.insert(childNames).second) continue;
+                std::vector<std::size_t> child = path;
+                child.push_back(i);
+                toOpen.push_back(child);
+            }
+        }
+        for (const std::vector<std::size_t>& path : toOpen) controller.setExpanded(path, true);
+        openingDefaults_ = false;
+        return newui::SyncReturn::Ignored;
+    }
+
+    newui::SyncReturn ProjectExplorer::handleTreeMouseDown(newui::View&, const newui::Point&, std::uint32_t buttons, std::uint32_t)
+    {
+        // The tree has selected the row under the press already; the menu comes after the press.
+        if ((buttons & newui::mbmRightButton) == 0 || loop_ == nullptr || mode_ != ExplorerMode::Symbols) {
+            return newui::SyncReturn::Ignored;
+        }
+        loop_->post(this, [this]() { showContextMenu(); });
+        return newui::SyncReturn::Handled;
+    }
+
+    void ProjectExplorer::showContextMenu()
+    {
+        const std::optional<std::vector<std::size_t>> selected = tree_->selectedPath();
+        const ExplorerNode* node = selected.has_value() ? model_->nodeAt(*selected) : nullptr;
+        const newui::RootView* rootView = tree_->rootView();
+        if (node == nullptr || rootView == nullptr) return;
+        const std::vector<std::size_t> path = *selected;
+        auto* menu = view_->createOwned<newui::MenuItem>();
+        auto add = [this, menu](const std::string& label, std::function<void()> command) {
+            newui::MenuItem* entry = menu->addChild(new newui::MenuItem(label));
+            entry->onClick.add([this, command](newui::MenuItem&) {
+                loop_->post(this, command);   // after the menu has closed
+                return newui::SyncReturn::Handled;
+            });
+        };
+        if (!node->path.empty()) add("Go to &Declaration", [this, path]() { goToDeclaration(path); });
+        const bool classRow = !node->symbolId.empty() && (node->kind == ExplorerNode::Kind::Class || node->kind == ExplorerNode::Kind::Struct);
+        if (!node->definitionPath.empty() || (classRow && !node->path.empty())) {
+            add("Go to De&finition", [this, path]() { goToDefinition(path); });
+        }
+        bool hasDerived = false;
+        for (const ExplorerNode& child : node->children) hasDerived = hasDerived || child.isDerivedList;
+        if (hasDerived) add("Find Derived &Classes", [this, path]() { findDerivedClasses(path); });
+        if (!menu->children().empty()) {
+            POINT at{};
+            ::GetCursorPos(&at);
+            newui::ContextMenu contextMenu;
+            contextMenu.show(rootView->windowHandle(), *menu, at.x, at.y);
+        }
+        menu->free();
+    }
+
+    bool ProjectExplorer::goToDeclaration(const std::vector<std::size_t>& path)
+    {
+        const ExplorerNode* node = model_ != nullptr ? model_->nodeAt(path) : nullptr;
+        if (node == nullptr || node->path.empty() || !open_) return false;
+        return open_(node->path, node->line, 0, 0, 0);
+    }
+
+    bool ProjectExplorer::goToDefinition(const std::vector<std::size_t>& path)
+    {
+        const ExplorerNode* node = model_ != nullptr ? model_->nodeAt(path) : nullptr;
+        if (node == nullptr || !open_) return false;
+        if (!node->definitionPath.empty()) return open_(node->definitionPath, node->definitionLine, 0, 0, 0);
+        // A class row stands where the class is defined.
+        const bool classRow = node->kind == ExplorerNode::Kind::Class || node->kind == ExplorerNode::Kind::Struct;
+        return classRow && !node->path.empty() && open_(node->path, node->line, 0, 0, 0);
+    }
+
+    bool ProjectExplorer::findDerivedClasses(const std::vector<std::size_t>& path)
+    {
+        const ExplorerNode* node = model_ != nullptr ? model_->nodeAt(path) : nullptr;
+        if (node == nullptr || tree_ == nullptr) return false;
+        for (std::size_t i = 0; i < node->children.size(); ++i) {
+            if (!node->children[i].isDerivedList) continue;
+            std::vector<std::size_t> derived = path;
+            derived.push_back(i);
+            tree_->controller().setExpanded(path, true);
+            tree_->controller().setExpanded(derived, true);
+            tree_->setSelectedPath(derived);
+            return true;
+        }
+        return false;
     }
 
     void ProjectExplorer::setActiveFile(const std::string& path)
@@ -1601,6 +1981,7 @@ namespace CodeToolsVsix
         stopWork();
         alive_->cancel.store(false);
         loading_ = true;
+        classFiles_.insert(files.begin(), files.end());   // their classes follow once they are re-read
         worker_ = std::thread([this, files, stats = stats_, index = index_, alive = alive_, loop = loop_]() mutable {
             for (const std::string& file : files) {
                 if (alive->cancel.load()) return;
@@ -1683,6 +2064,7 @@ namespace CodeToolsVsix
         stopWork();
         alive_->cancel.store(false);
         loading_ = true;
+        classFull_ = true;   // everything may be re-read: the class model is rebuilt when the load is done
 
         // The loop may not have been pumping when this was constructed (a plain newui app builds its views
         // first), so look again now; with none running the work falls back to this thread.
@@ -1793,7 +2175,9 @@ namespace CodeToolsVsix
                 std::error_code existsEc;
                 if (!fs::exists(known, existsEc)) index->removeFile(known);
             }
-            index->setRoots({ root });
+            // What the explorer never reads (3rdparty/, build output, dot folders) is not the project either: newui's
+            // classes there are a library's, with their bases recorded at index time.
+            index->setRoots({ root }, [](const std::string& name) { return name.front() == '.' || isSkippedExplorerFolder(name); });
             std::shared_ptr<const cmakemodel::CompileSettingsIndex> settings;   // how the build compiles each file
             if (first->model != nullptr) {
                 // What the build really compiles a file with: its target's include folders and definitions, added to the

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <map>
+#include <optional>
 #include <set>
 
 namespace cpptools {
@@ -55,16 +56,65 @@ classmodel::SourceRange rangeOf(const SourceLocation& location) {
     return range;
 }
 
-// The whole index at one moment, arranged for building types.
-struct Snapshot {
-    std::map<std::string, IndexedSymbol> classes;                  // USR -> its definition
-    std::map<std::string, std::vector<IndexedSymbol>> members;     // parent USR -> its members' declarations
-    std::map<std::string, std::string> parentOf;                   // member USR -> its class
-    std::map<std::string, std::uint32_t> facts;                    // field USR -> MemberFactKind bits
-    std::map<std::string, OutsideClass> outside;                   // classes outside the project files name
+// The index, asked only about what one update builds; each answer kept for the rest of the update.
+class Lookup {
+public:
+    explicit Lookup(const ProjectIndex& index) : index_(index) {}
+
+    // A class's definition in the project, or null.
+    const IndexedSymbol* classDefinition(const std::string& usr) {
+        auto it = classes_.find(usr);
+        if (it == classes_.end()) {
+            std::optional<IndexedSymbol> found;
+            for (IndexedSymbol& symbol : index_.declarationsOf(usr)) {
+                if (isClass(symbol.kind) && symbol.isDefinition) {
+                    found = std::move(symbol);
+                    break;
+                }
+            }
+            it = classes_.emplace(usr, std::move(found)).first;
+        }
+        return it->second ? &*it->second : nullptr;
+    }
+    // The class a member belongs to ("" when the member isn't indexed).
+    std::string parentOf(const std::string& memberUsr) {
+        for (const IndexedSymbol& symbol : index_.declarationsOf(memberUsr)) {
+            if (!symbol.parentUsr.empty()) {
+                return symbol.parentUsr;
+            }
+        }
+        return std::string();
+    }
+    std::vector<IndexedSymbol> members(const std::string& classUsr) {
+        std::vector<IndexedSymbol> out;
+        for (IndexedSymbol& symbol : index_.membersOf(classUsr)) {
+            if (isField(symbol) || isMethod(symbol)) {
+                out.push_back(std::move(symbol));
+            }
+        }
+        return out;
+    }
+    std::uint32_t facts(const std::string& fieldUsr) { return index_.memberFactsFor(fieldUsr); }
+    const OutsideClass* outside(const std::string& usr) {
+        auto it = outside_.find(usr);
+        if (it == outside_.end()) {
+            std::optional<OutsideClass> found;
+            OutsideClass cls;
+            if (index_.outsideClass(usr, cls)) {
+                found = std::move(cls);
+            }
+            it = outside_.emplace(usr, std::move(found)).first;
+        }
+        return it->second ? &*it->second : nullptr;
+    }
+
+private:
+    const ProjectIndex& index_;
+    std::map<std::string, std::optional<IndexedSymbol>> classes_;
+    std::map<std::string, std::optional<OutsideClass>> outside_;
 };
 
-classmodel::TypeRef typeRefOf(const Snapshot& snapshot, const IndexedType& type) {
+classmodel::TypeRef typeRefOf(Lookup& lookup, const IndexedType& type) {
     classmodel::TypeRef ref;
     switch (type.kind) {
     case IndexedType::Kind::Named: ref.kind = classmodel::TypeRef::Kind::Named; break;
@@ -83,46 +133,26 @@ classmodel::TypeRef typeRefOf(const Snapshot& snapshot, const IndexedType& type)
     if (type.kind == IndexedType::Kind::Named) {
         // Only forward-declared where the member is (a project header's `namespace newui { class Button; }`), but
         // defined outside the project as another file's parse saw it: a framework class, with that file's chain.
-        auto outside = snapshot.outside.find(type.usr);
-        const bool definedOutside = outside != snapshot.outside.end() && snapshot.classes.count(type.usr) == 0;
+        const OutsideClass* outside = lookup.outside(type.usr);
+        const bool definedOutside = outside != nullptr && lookup.classDefinition(type.usr) == nullptr;
         if (type.project && definedOutside) {
             ref.id.clear();
         }
         if (!type.project || definedOutside) {
             ref.outsideId = type.usr;
-            if (ref.bases.empty() && outside != snapshot.outside.end()) {
-                ref.bases = outside->second.bases;
+            if (ref.bases.empty() && outside != nullptr) {
+                ref.bases = outside->bases;
             }
         }
     }
     ref.isConst = type.isConst;
     for (const IndexedType& argument : type.arguments) {
-        ref.arguments.push_back(typeRefOf(snapshot, argument));
+        ref.arguments.push_back(typeRefOf(lookup, argument));
     }
     return ref;
 }
 
-Snapshot snapshotOf(const ProjectIndex& index) {
-    Snapshot snapshot;
-    std::vector<std::string> files = index.files();
-    std::sort(files.begin(), files.end());
-    for (const std::string& file : files) {
-        for (IndexedSymbol& symbol : index.symbolsIn(file)) {
-            if (isClass(symbol.kind) && symbol.isDefinition) {
-                snapshot.classes.emplace(symbol.usr, symbol);
-            }
-            if (!symbol.parentUsr.empty() && (isField(symbol) || isMethod(symbol))) {
-                snapshot.parentOf[symbol.usr] = symbol.parentUsr;
-                snapshot.members[symbol.parentUsr].push_back(std::move(symbol));
-            }
-        }
-    }
-    snapshot.facts = index.memberFacts();
-    snapshot.outside = index.outsideClasses();
-    return snapshot;
-}
-
-classmodel::Type build(const Snapshot& snapshot, const IndexedSymbol& cls) {
+classmodel::Type build(Lookup& lookup, const IndexedSymbol& cls) {
     classmodel::Type type;
     type.id = cls.usr;
     type.name = cls.name + cls.templateArgs;
@@ -151,13 +181,10 @@ classmodel::Type build(const Snapshot& snapshot, const IndexedSymbol& cls) {
     type.decl = rangeOf(cls.location);
     type.definition = type.decl;
 
-    auto found = snapshot.members.find(cls.usr);
-    if (found == snapshot.members.end()) {
-        return type;
-    }
+    const std::vector<IndexedSymbol> members = lookup.members(cls.usr);
     // Declarations in the class body first, in order; out-of-line definitions (other files, later offsets) after.
     std::vector<const IndexedSymbol*> ordered;
-    for (const IndexedSymbol& s : found->second) {
+    for (const IndexedSymbol& s : members) {
         ordered.push_back(&s);
     }
     const std::string home = lowered(cls.location.file);
@@ -181,7 +208,7 @@ classmodel::Type build(const Snapshot& snapshot, const IndexedSymbol& cls) {
             classmodel::Field field;
             field.id = s->usr;
             field.name = s->name;
-            field.type = typeRefOf(snapshot, s->type);
+            field.type = typeRefOf(lookup, s->type);
             field.type.spelling = s->typeSpelling;
             field.access = accessOf(s->access);
             field.isStatic = (s->flags & MemberStatic) != 0;
@@ -190,11 +217,9 @@ classmodel::Type build(const Snapshot& snapshot, const IndexedSymbol& cls) {
             }
             field.origin = originOf(s->origin);
             field.decl = rangeOf(s->location);
-            auto facts = snapshot.facts.find(s->usr);
-            if (facts != snapshot.facts.end()) {
-                field.deletedByClass = (facts->second & FieldDeleted) != 0;
-                field.createdOwnedByClass = (facts->second & FieldCreatedOwned) != 0;
-            }
+            const std::uint32_t facts = lookup.facts(s->usr);
+            field.deletedByClass = (facts & FieldDeleted) != 0;
+            field.createdOwnedByClass = (facts & FieldCreatedOwned) != 0;
             fieldAt[s->usr] = type.fields.size();
             type.fields.push_back(std::move(field));
             continue;
@@ -211,7 +236,7 @@ classmodel::Type build(const Snapshot& snapshot, const IndexedSymbol& cls) {
         method.id = s->usr;
         method.name = s->name;
         method.signature = s->signature;
-        method.returns = typeRefOf(snapshot, s->type);
+        method.returns = typeRefOf(lookup, s->type);
         method.returns.spelling = s->typeSpelling;
         method.access = accessOf(s->access);
         method.isStatic = (s->flags & MemberStatic) != 0;
@@ -258,6 +283,9 @@ std::string CppClassProvider::fileKey(const std::string& path) const {
 }
 
 std::vector<classmodel::Type> CppClassProvider::types(const std::vector<std::string>& files) {
+    if (!parses_) {
+        return typesOfIndexed(files);
+    }
     // Bring the index up to date for these files: an open editor from its buffer, the rest from disk when changed.
     std::vector<std::string> fromDisk;
     for (const std::string& file : files) {
@@ -271,29 +299,34 @@ std::vector<classmodel::Type> CppClassProvider::types(const std::vector<std::str
     if (!fromDisk.empty()) {
         index_.indexFiles(fromDisk, {}, 1);
     }
+    return typesOfIndexed(files);
+}
 
-    const Snapshot snapshot = snapshotOf(index_);
+std::vector<classmodel::Type> CppClassProvider::typesOfIndexed(const std::vector<std::string>& files) const {
+    // What the files touch: the classes they define, the classes they declare or define members of, and the classes
+    // whose fields their code deletes or creates. Only those are asked about.
+    Lookup lookup(index_);
     std::set<std::string> touched;
     for (const std::string& file : files) {
         for (const IndexedSymbol& symbol : index_.symbolsIn(file)) {
             if (isClass(symbol.kind) && symbol.isDefinition) {
                 touched.insert(symbol.usr);
-            } else if (!symbol.parentUsr.empty() && snapshot.classes.count(symbol.parentUsr) != 0) {
+            } else if (!symbol.parentUsr.empty() && (isField(symbol) || isMethod(symbol)) &&
+                       lookup.classDefinition(symbol.parentUsr) != nullptr) {
                 touched.insert(symbol.parentUsr);
             }
         }
         for (const MemberFact& fact : index_.memberFactsIn(file)) {
-            auto parent = snapshot.parentOf.find(fact.fieldUsr);
-            if (parent != snapshot.parentOf.end()) {
-                touched.insert(parent->second);
+            const std::string parent = lookup.parentOf(fact.fieldUsr);
+            if (!parent.empty()) {
+                touched.insert(parent);
             }
         }
     }
     std::vector<classmodel::Type> built;
     for (const std::string& usr : touched) {
-        auto cls = snapshot.classes.find(usr);
-        if (cls != snapshot.classes.end()) {
-            built.push_back(build(snapshot, cls->second));
+        if (const IndexedSymbol* cls = lookup.classDefinition(usr)) {
+            built.push_back(build(lookup, *cls));
         }
     }
     return built;

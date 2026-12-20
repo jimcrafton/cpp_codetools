@@ -50,6 +50,15 @@ namespace codetools
             return newui::SyncReturn::Handled;
         });
 
+        // Follow caret in the Symbols view.
+        connect(context.documents->onActiveCaretLine, [this](DocumentsController&, const std::wstring& path, std::size_t line) {
+            if (explorer_)
+            {
+                explorer_->setCaret(newui::wideToUtf8(path), line);
+            }
+            return newui::SyncReturn::Handled;
+        });
+
         context.commands->add({"file.openFolder", [this]() {
             newui::FileDialogOptions options;
             options.title = "Select a project folder";

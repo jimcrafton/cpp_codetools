@@ -128,12 +128,28 @@ std::string qualifiedNameOf(CXCursor cursor) {
 
 struct Roots {
     std::vector<std::string> keys;   // normalized, case-folded, each ending in '/'
+    ProjectIndex::FolderTest excluded;
 
     bool empty() const { return keys.empty(); }
     bool contains(const std::string& path) const {
         const std::string key = keyOf(ProjectIndex::normalizePath(path));
         for (const std::string& root : keys) {
-            if (key.compare(0, root.size(), root) == 0) return true;
+            if (key.compare(0, root.size(), root) == 0) return !excludedBelow(key, root.size());
+        }
+        return false;
+    }
+
+private:
+    // Whether a folder between the root and the file is one the caller left out.
+    bool excludedBelow(const std::string& key, std::size_t from) const {
+        if (!excluded) {
+            return false;
+        }
+        for (std::size_t slash = key.find('/', from); slash != std::string::npos; slash = key.find('/', from)) {
+            if (slash > from && excluded(key.substr(from, slash - from))) {
+                return true;
+            }
+            from = slash + 1;
         }
         return false;
     }
@@ -1005,7 +1021,7 @@ IndexedFile indexOne(CXIndex index, const std::string& path, const std::vector<s
 // --- persistence helpers -------------------------------------------------------------------------
 
 constexpr char kMagic[8] = { 'C', 'P', 'T', 'O', 'O', 'L', 'I', 'X' };
-constexpr std::uint32_t kFormatVersion = 12;   // 12: bases recorded for classes outside the project (a class's outsideBases, a member type's chain, each file's outsideClasses: the ones its code names), which can't change while the project is edited; 11: a member's type no longer copies its class's bases (they are read from the class at classify time); 10: members for the class model (types as trees, initializers, method flags, origins, base USRs, template parameters, member facts); 9: member access and function signatures; 8: an explicit instantiation is no symbol; 7: a use of a template specialization counts for the template; 6: content hash; 2: per-file error and warning counts; 3: and unresolved includes; 4: those counted through headers; 5: sample diagnostics
+constexpr std::uint32_t kFormatVersion = 13;   // 13: folders under a root can be left out of the project (the explorer leaves out 3rdparty/, build output), so what counts as the project changed; 12: bases recorded for classes outside the project (a class's outsideBases, a member type's chain, each file's outsideClasses: the ones its code names), which can't change while the project is edited; 11: a member's type no longer copies its class's bases (they are read from the class at classify time); 10: members for the class model (types as trees, initializers, method flags, origins, base USRs, template parameters, member facts); 9: member access and function signatures; 8: an explicit instantiation is no symbol; 7: a use of a template specialization counts for the template; 6: content hash; 2: per-file error and warning counts; 3: and unresolved includes; 4: those counted through headers; 5: sample diagnostics
 
 void put(std::ostream& out, std::uint64_t value) { out.write(reinterpret_cast<const char*>(&value), sizeof value); }
 void put(std::ostream& out, const std::string& text) {
@@ -1070,9 +1086,70 @@ struct Reader {
 
 struct ProjectIndex::Impl {
     mutable std::mutex mutex;
-    std::map<std::string, IndexedFile> files;   // keyOf(path) -> file
+    std::map<std::string, IndexedFile> files;   // keyOf(path) -> file; changed only through put() and drop()
     Roots roots;
     FlagsProvider flags = [](const std::string& file) { return compileFlagsFor(file).args; };
+
+    // Which files hold what, so a lookup reads those files and not every one (the class model's updates).
+    std::map<std::string, std::set<std::string>> byUsr;         // symbol USR -> file keys
+    std::map<std::string, std::set<std::string>> byParent;      // parent USR -> files declaring its members
+    std::map<std::string, std::set<std::string>> byFactField;   // field USR -> files with facts about it
+    std::map<std::string, std::set<std::string>> byOutside;     // outside class USR -> files that recorded it
+
+    // Under the lock.
+    void put(const std::string& key, IndexedFile file) {
+        drop(key);
+        link(key, file, true);
+        files[key] = std::move(file);
+    }
+    void drop(const std::string& key) {
+        auto it = files.find(key);
+        if (it == files.end()) {
+            return;
+        }
+        link(key, it->second, false);
+        files.erase(it);
+    }
+    void relinkAll() {
+        byUsr.clear();
+        byParent.clear();
+        byFactField.clear();
+        byOutside.clear();
+        for (const auto& entry : files) {
+            link(entry.first, entry.second, true);
+        }
+    }
+
+private:
+    static void mark(std::map<std::string, std::set<std::string>>& lookup, const std::string& id, const std::string& key,
+                     bool add) {
+        if (id.empty()) {
+            return;
+        }
+        if (add) {
+            lookup[id].insert(key);
+            return;
+        }
+        auto it = lookup.find(id);
+        if (it != lookup.end()) {
+            it->second.erase(key);
+            if (it->second.empty()) {
+                lookup.erase(it);
+            }
+        }
+    }
+    void link(const std::string& key, const IndexedFile& file, bool add) {
+        for (const IndexedSymbol& symbol : file.symbols) {
+            mark(byUsr, symbol.usr, key, add);
+            mark(byParent, symbol.parentUsr, key, add);
+        }
+        for (const MemberFact& fact : file.memberFacts) {
+            mark(byFactField, fact.fieldUsr, key, add);
+        }
+        for (const auto& outside : file.outsideClasses) {
+            mark(byOutside, outside.first, key, add);
+        }
+    }
 };
 
 ProjectIndex::ProjectIndex() : impl_(std::make_unique<Impl>()) {}
@@ -1085,8 +1162,9 @@ std::string ProjectIndex::normalizePath(const std::string& path) {
     return absolute.lexically_normal().generic_string();
 }
 
-void ProjectIndex::setRoots(std::vector<std::string> roots) {
+void ProjectIndex::setRoots(std::vector<std::string> roots, FolderTest excluded) {
     Roots built;
+    built.excluded = std::move(excluded);
     for (const std::string& root : roots) {
         std::string key = keyOf(normalizePath(root));
         if (!key.empty() && key.back() != '/') key += '/';
@@ -1176,12 +1254,12 @@ IndexProgress ProjectIndex::indexFiles(const std::vector<std::string>& requested
                     IndexedFile result = indexOne(index.get(), path, args, roots, nullptr);
                     outcome = result.parsed ? Outcome::Parsed : Outcome::Failed;
                     std::lock_guard<std::mutex> lock(impl_->mutex);
-                    impl_->files[keyOf(path)] = std::move(result);
+                    impl_->put(keyOf(path), std::move(result));
                 }
             } else {
                 outcome = Outcome::Failed;
                 std::lock_guard<std::mutex> lock(impl_->mutex);
-                impl_->files.erase(keyOf(path));   // gone from disk
+                impl_->drop(keyOf(path));   // gone from disk
             }
 
             std::lock_guard<std::mutex> report(reportMutex);
@@ -1222,13 +1300,13 @@ bool ProjectIndex::updateFile(const std::string& rawPath, const std::string* con
     }
     const bool parsed = result.parsed;
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    impl_->files[keyOf(path)] = std::move(result);
+    impl_->put(keyOf(path), std::move(result));
     return parsed;
 }
 
 void ProjectIndex::removeFile(const std::string& path) {
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    impl_->files.erase(keyOf(normalizePath(path)));
+    impl_->drop(keyOf(normalizePath(path)));
 }
 
 std::size_t ProjectIndex::fileCount() const {
@@ -1353,12 +1431,62 @@ std::vector<IndexedSymbol> ProjectIndex::findSymbols(const std::string& filter, 
 std::vector<IndexedSymbol> ProjectIndex::declarationsOf(const std::string& usr) const {
     std::vector<IndexedSymbol> found;
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    for (const auto& entry : impl_->files) {
-        for (const IndexedSymbol& symbol : entry.second.symbols) {
+    auto keys = impl_->byUsr.find(usr);
+    if (keys == impl_->byUsr.end()) return found;
+    for (const std::string& key : keys->second) {
+        auto file = impl_->files.find(key);
+        if (file == impl_->files.end()) continue;
+        for (const IndexedSymbol& symbol : file->second.symbols) {
             if (symbol.usr == usr) found.push_back(symbol);
         }
     }
     return found;
+}
+
+std::vector<IndexedSymbol> ProjectIndex::membersOf(const std::string& parentUsr) const {
+    std::vector<IndexedSymbol> found;
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    auto keys = impl_->byParent.find(parentUsr);
+    if (keys == impl_->byParent.end()) return found;
+    for (const std::string& key : keys->second) {   // file keys in order: a stable order for the same index
+        auto file = impl_->files.find(key);
+        if (file == impl_->files.end()) continue;
+        for (const IndexedSymbol& symbol : file->second.symbols) {
+            if (symbol.parentUsr == parentUsr) found.push_back(symbol);
+        }
+    }
+    return found;
+}
+
+std::uint32_t ProjectIndex::memberFactsFor(const std::string& fieldUsr) const {
+    std::uint32_t kinds = 0;
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    auto keys = impl_->byFactField.find(fieldUsr);
+    if (keys == impl_->byFactField.end()) return kinds;
+    for (const std::string& key : keys->second) {
+        auto file = impl_->files.find(key);
+        if (file == impl_->files.end()) continue;
+        for (const MemberFact& fact : file->second.memberFacts) {
+            if (fact.fieldUsr == fieldUsr) kinds |= fact.kind;
+        }
+    }
+    return kinds;
+}
+
+bool ProjectIndex::outsideClass(const std::string& usr, OutsideClass& out) const {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    auto keys = impl_->byOutside.find(usr);
+    if (keys == impl_->byOutside.end()) return false;
+    for (const std::string& key : keys->second) {
+        auto file = impl_->files.find(key);
+        if (file == impl_->files.end()) continue;
+        auto found = file->second.outsideClasses.find(usr);
+        if (found != file->second.outsideClasses.end()) {
+            out = found->second;
+            return true;
+        }
+    }
+    return false;
 }
 
 std::map<std::string, std::uint32_t> ProjectIndex::memberFacts() const {
@@ -1635,6 +1763,7 @@ bool ProjectIndex::load(const std::string& cachePath) {
     if (!reader.good) return false;
     std::lock_guard<std::mutex> lock(impl_->mutex);
     impl_->files = std::move(loaded);
+    impl_->relinkAll();
     return true;
 }
 

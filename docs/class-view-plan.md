@@ -380,7 +380,7 @@ edit tools standard). The panel's tool rows: "Added field shapes_ (has many Shap
 | Phase | Deliverable | Exit test |
 |---|---|---|
 | CL-0 Model (**built 2026-12-19**, see below the table) | `classmodel` library; projectindex extended with members, their types, initializers and origins (cache version bump); parsing from unsaved buffers; the C++ provider; the rule table with defaults, certainty and the project rules; relations computed. | Unit tests on fixture headers: each row of §4's table, a raw pointer the class deletes, templates, nested classes, forward-declared targets, a macro-generated member, a newui component owned via `createOwned`; incremental update after one buffer changes. |
-| CL-1 Symbols view | The Symbols view extended (§3.1): access sections, Bases/Derived nodes, member icons and badges, "no definition" marks, the filter chips, follow caret, the context menu's go-to and diagram items. | GUI test on this repo: with Classes only, find `DesignerView`, see its bases, jump to a method's definition; a field shows its relationship badge. |
+| CL-1 Symbols view (**built 2026-12-20**, see below the table) | The Symbols view extended (§3.1): access sections, Bases/Derived nodes, member icons and badges, "no definition" marks, the filter chips, follow caret, the context menu's go-to and diagram items. | GUI test on this repo: with Classes only, find `DesignerView`, see its bases, jump to a method's definition; a field shows its relationship badge. |
 | CL-2 Diagrams | `.ctdiagram` documents: boxes with folding access bands, edges (colour, style, badge), focused "Show in New Diagram", layout by meaning, semantic zoom, add from the Symbols view, add related, drag, save/restore, live update both ways, missing classes greyed. | GUI test: a diagram of three fixture classes shows the right edge kinds; typing a field in the header adds a row and an edge without moving boxes; reopen restores positions and folded bands. |
 | CL-3 Editing | §5.1's table except ownership and cross-class moves: inline rename and type, access (§5.2), order, signature, toggles, initializers, doc comments, add/delete; diagnostics on rows; whole-edit undo; find-references (dependency). | Golden tests for every operation; apply + undo gives identical bytes; GUI test: drag `shapeAt` to private, see the errors on its row and at its uses, Ctrl+Z, errors gone. |
 | CL-4 Relationships | Draw a relationship (§4); the ownership and multiplicity menu (§5.3); cross-class drag (§5.4); project rule table in `.codetools/classview.json5`. | GUI tests: "Has many (owned)" from Canvas to Shape writes `std::vector<std::unique_ptr<Shape>> shapes_;` and the include; owns → shares rewrites `make_unique`; moving `path_` from Canvas to Document adds the relationship and rewrites its uses. |
@@ -424,6 +424,44 @@ on all but one of 24 logical cores; Debug libraries with `projectindex.cpp` buil
 |---|---|---|---|
 | full index | 32.4 to 34.3 s (4 runs) | 34.9 to 36.0 s | 33.5 to 34.1 s (about +3%) |
 | cache file | 8.60 MB | 11.41 MB (+33%) | 11.73 MB (+36%) |
+
+CL-1 as built. **Update cost.** `CppClassProvider` no longer copies the whole index (`snapshotOf`) on each update:
+`ProjectIndex` keeps reverse maps (by USR, by parent, by fact field, by outside class) and answers targeted queries
+(`declarationsOf`, `membersOf(parentUsr)`, `memberFactsFor(fieldUsr)`, `outsideClass(usr)`), and the provider memoizes
+them for one call. One buffer update of `DesignerView.h` (10 classes) on this repo, Debug libraries: building its types
+from the index went from about 166 ms to 13 ms; the libclang parse of the buffer (about 1.1 to 1.3 s) is now all of it.
+
+**Threading.** The `classmodel::Model` lives on the explorer's Symbols worker (one job at a time, a `ClassWork` held by
+`shared_ptr`) and is never touched by the UI thread. A job applies the edited buffers (`ProjectIndex::updateFile` with
+the text), updates the model (every file after a load, else the files re-read and the buffers), copies the changed
+types into a copy-on-write `ClassSnapshot` (`id -> shared_ptr<const Type>`), builds the Symbols tree from the index and
+the snapshot, and posts both. On the UI thread `ClassViewModel` (a `newui::Model`, owned by the explorer's view)
+swaps in the snapshot and re-fires the changed ids as `onTypesChanged`, the Delegate form of `classmodel::Signal`.
+Nothing parses on the UI thread. A buffer is taken 400 ms after typing stops (`WorkspaceInfo`'s unsaved text,
+published by the editor after its own parse); a closed or saved buffer sends the file back to disk. The tree keeps its
+open rows and selection by row names, so a row's name never carries counts or types (those are in its detail).
+
+**Changed from the plan.**
+- static / virtual / pure / override are text badges: the icon set has no overlays for them.
+- Many is `*` (`owns *`), ASCII, not a glyph.
+- Follow caret selects the row declared (or, for a method, defined) on the nearest line at or above the caret in the
+  caret's file: the index keeps where declarations start, not where they end.
+- Inherited members come from project bases only; outside bases (newui) are listed under Bases as one muted row each,
+  with the rest of their recorded chain under them, not as members.
+- Unsaved buffers come from `WorkspaceInfo`, which holds one at a time (the active C++ editor's); a second edited tab
+  is picked up when it becomes active or is saved.
+- The Classes only note counts the free functions and variables the filter would have shown.
+- Opening a class opens its public and protected sections once (by row names); private stays folded. A section the
+  user closes stays closed through rebuilds.
+- The context menu has Go to Declaration, Go to Definition (methods with a definition, and class rows) and Find
+  Derived Classes; no diagram or edit items yet.
+
+**Found on the real IDE (format 13).** The explorer gave the index one root, the open folder, so `3rdparty/newui`
+counted as the project although the explorer never indexes it: newui classes were project classes with no record, and
+every newui field fell back to a plain "refers". `ProjectIndex::setRoots` now takes a folder-name test, and the
+explorer passes the one it skips folders with (`3rdparty`, build output, dot folders), so those classes are outside
+ones with their bases recorded. Also: the explorer indexes the sources of the build tree it reads (plus every header);
+a `.cpp` that tree doesn't list (a stale `build/`) is not indexed, and its methods show "no definition".
 
 ## 9. Open questions
 

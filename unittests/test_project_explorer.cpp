@@ -1191,3 +1191,196 @@ TEST_F(ProjectExplorerTest, ARevisitedViewShowsTheSameTreeAndANewIndexShowsWhatC
     explorer_->setMode(ExplorerMode::Symbols);
     EXPECT_TRUE(hasRow(rows(), "class Brandnew"));
 }
+
+// ---- the class view in the Symbols view (docs/class-view-plan.md §3.1, CL-1) ----------------------------------------
+
+namespace {
+
+const char* kClassesHeader =
+    "#pragma once\n"
+    "#include <memory>\n"
+    "#include <vector>\n"
+    "#include \"a.h\"\n"
+    "namespace shapes {\n"
+    "#define DECLARE_FLAG(name) bool name##_ = false;\n"
+    "class Canvas {\n"
+    "public:\n"
+    "    void draw() const;\n"
+    "    static int count();\n"
+    "    DECLARE_FLAG(dirty)\n"
+    "#if 1\n"
+    "    int debug_ = 0;\n"
+    "#endif\n"
+    "private:\n"
+    "    std::unique_ptr<Shape> owned_;\n"
+    "    Shape* raw_ = nullptr;\n"
+    "    std::vector<Shape*> all_;\n"
+    "};\n"
+    "int helper();\n"
+    "}\n";
+
+} // namespace
+
+class ClassRowsTest : public ProjectExplorerTest {
+protected:
+    void SetUp() override {
+        ProjectExplorerTest::SetUp();
+        write("classes.h", kClassesHeader);
+        explorer_->setRoot(dir_.generic_string());
+        explorer_->waitForIndexing();
+        explorer_->setMode(ExplorerMode::Symbols);
+    }
+    // The path of the row whose display() starts with each of `prefixes` in turn, from the top.
+    std::vector<std::size_t> pathTo(const std::vector<std::string>& prefixes) {
+        std::vector<std::size_t> path;
+        for (const std::string& prefix : prefixes) {
+            const std::vector<std::string> shown = rows(path);
+            bool found = false;
+            for (std::size_t i = 0; i < shown.size() && !found; ++i) {
+                if (shown[i].compare(0, prefix.size(), prefix) == 0) {
+                    path.push_back(i);
+                    found = true;
+                }
+            }
+            if (!found) {
+                ADD_FAILURE() << "no row " << prefix << " among " << ::testing::PrintToString(shown);
+                return {};
+            }
+        }
+        return path;
+    }
+    std::string rowAt(const std::vector<std::string>& prefixes) {
+        const std::vector<std::size_t> path = pathTo(prefixes);
+        return path.empty() ? std::string() : std::any_cast<std::string>(explorer_->model()->value(path));
+    }
+    std::string headerPath() const { return cpptools::ProjectIndex::normalizePath((dir_ / "classes.h").generic_string()); }
+};
+
+TEST_F(ClassRowsTest, AClassShowsItsSectionsMembersAndBadges) {
+    const std::vector<std::string> canvas{ "namespace shapes", "class Canvas" };
+    EXPECT_EQ(rows(pathTo(canvas)), (std::vector<std::string>{ "public   (4)", "private   (3)", "Derived" }));
+
+    EXPECT_EQ(rowAt({ "namespace shapes", "class Canvas", "private", "owned_" }), "owned_   unique_ptr<Shape>   owns");
+    EXPECT_EQ(rowAt({ "namespace shapes", "class Canvas", "private", "raw_" }), "raw_   Shape *   refers 0..1");
+    EXPECT_EQ(rowAt({ "namespace shapes", "class Canvas", "private", "all_" }), "all_   vector<Shape *>   refers *");
+    EXPECT_EQ(rowAt({ "namespace shapes", "class Canvas", "public", "dirty_" }), "dirty_   bool   macro");
+    EXPECT_EQ(rowAt({ "namespace shapes", "class Canvas", "public", "debug_" }), "debug_   int   #if");
+    EXPECT_EQ(rowAt({ "namespace shapes", "class Canvas", "public", "draw()" }), "draw()   void draw() const   no definition");
+    EXPECT_EQ(rowAt({ "namespace shapes", "class Canvas", "public", "count()" }), "count()   static int count()   static   no definition");
+    EXPECT_EQ(rowAt({ "namespace shapes", "class Shape", "public", "area()" }), "area()   double area() const   pure");
+    EXPECT_EQ(rowAt({ "namespace shapes", "class Circle", "public", "area()" }), "area()   double area() const   override");
+    // Fields come first in a section.
+    EXPECT_EQ(rows(pathTo({ "namespace shapes", "class Canvas", "public" })).front().compare(0, 6, "dirty_"), 0);
+}
+
+TEST_F(ClassRowsTest, BasesAndDerivedAndTheMenusCommands) {
+    EXPECT_EQ(rows(pathTo({ "namespace shapes", "class Circle", "Bases" })), (std::vector<std::string>{ "class shapes::Shape" }));
+    const std::vector<std::size_t> shape = pathTo({ "namespace shapes", "class Shape" });
+    std::vector<std::size_t> derived = pathTo({ "namespace shapes", "class Shape", "Derived" });
+    EXPECT_EQ(rows(derived), (std::vector<std::string>{ "class shapes::Circle" })) << "loaded when opened";
+
+    ASSERT_TRUE(explorer_->findDerivedClasses(shape));
+    EXPECT_EQ(explorer_->treeView()->selectedPath(), std::optional<std::vector<std::size_t>>(derived));
+    EXPECT_TRUE(explorer_->treeView()->controller().isExpanded(derived));
+
+    // Go to Definition: a method defined in another file opens there; Go to Declaration, its line in the class.
+    const std::vector<std::size_t> area = pathTo({ "namespace shapes", "class Circle", "public", "area()" });
+    ASSERT_TRUE(explorer_->goToDefinition(area));
+    EXPECT_NE(opened_.path.find("b.cpp"), std::string::npos) << opened_.path;
+    ASSERT_TRUE(explorer_->goToDeclaration(area));
+    EXPECT_NE(opened_.path.find("a.h"), std::string::npos) << opened_.path;
+    EXPECT_FALSE(explorer_->goToDefinition(pathTo({ "namespace shapes", "class Canvas", "public", "draw()" })))
+        << "declared, never defined";
+}
+
+TEST_F(ClassRowsTest, TheChips) {
+    SymbolsOptions options;
+    options.classesOnly = true;
+    explorer_->setSymbolsOptions(options);
+    EXPECT_EQ(rows().front(), "1 function or variable hidden (Classes only)");
+    for (const std::string& row : rows(pathTo({ "namespace shapes" }))) {
+        EXPECT_EQ(row.find("helper"), std::string::npos) << "a free function is hidden";
+    }
+    explorer_->setFilter(L"canvas");
+    EXPECT_EQ(rows().front(), "namespace shapes") << "nothing the filter shows is hidden";
+    explorer_->setFilter(L"help");
+    EXPECT_EQ(rows(), (std::vector<std::string>{ "No symbol contains \"help\"." }));
+    explorer_->setFilter(L"");
+
+    options.classesOnly = false;
+    options.nonPublic = false;
+    explorer_->setSymbolsOptions(options);
+    EXPECT_EQ(rows(pathTo({ "namespace shapes", "class Canvas" })), (std::vector<std::string>{ "public   (4)", "Derived" }));
+
+    options.nonPublic = true;
+    options.inherited = true;
+    explorer_->setSymbolsOptions(options);
+    const std::vector<std::size_t> circlePublic = pathTo({ "namespace shapes", "class Circle", "public" });
+    const std::vector<std::string> shown = rows(circlePublic);
+    ASSERT_EQ(shown.size(), 2u) << ::testing::PrintToString(shown);
+    EXPECT_EQ(shown[1], "area()   double area() const   from shapes::Shape   pure");
+    std::vector<std::size_t> inherited = circlePublic;
+    inherited.push_back(1);
+    EXPECT_TRUE(explorer_->model()->nodeAt(inherited)->muted) << "inherited rows are greyed";
+}
+
+TEST_F(ClassRowsTest, OpeningAClassOpensItsPublicSectionButNotItsPrivateOne) {
+    newui::TreeController& tree = explorer_->treeView()->controller();
+    const std::vector<std::size_t> canvas = pathTo({ "namespace shapes", "class Canvas" });
+    tree.setExpanded({ canvas.front() }, true);
+    tree.setExpanded(canvas, true);
+    EXPECT_TRUE(tree.isExpanded(pathTo({ "namespace shapes", "class Canvas", "public" })));
+    EXPECT_FALSE(tree.isExpanded(pathTo({ "namespace shapes", "class Canvas", "private" })));
+}
+
+TEST_F(ClassRowsTest, AnEditedBufferUpdatesItsRowsAndKeepsTheTreeAsItWas) {
+    newui::TreeController& tree = explorer_->treeView()->controller();
+    const std::vector<std::size_t> canvas = pathTo({ "namespace shapes", "class Canvas" });
+    tree.setExpanded({ canvas.front() }, true);
+    tree.setExpanded(canvas, true);
+    const std::vector<std::size_t> privateSection = pathTo({ "namespace shapes", "class Canvas", "private" });
+    tree.setExpanded(privateSection, true);
+    explorer_->treeView()->setSelectedPath(pathTo({ "namespace shapes", "class Canvas", "private", "raw_" }));
+
+    // raw_ is now owned: typed, not saved.
+    std::string edited = kClassesHeader;
+    edited.replace(edited.find("Shape* raw_ = nullptr;"), std::string("Shape* raw_ = nullptr;").size(),
+                   "std::unique_ptr<Shape> raw_;");
+    std::vector<std::vector<std::string>> fired;
+    explorer_->classView()->onTypesChanged.add([&fired](ClassViewModel&, const std::vector<std::string>& ids) {
+        fired.push_back(ids);
+        return newui::SyncReturn::Ignored;
+    });
+    WorkspaceInfo::instance().setUnsavedText(headerPath(), std::make_shared<const std::string>(edited));
+    explorer_->setSymbolsOptions(explorer_->symbolsOptions());   // a rebuild, as the typing pause makes one
+
+    EXPECT_EQ(rowAt({ "namespace shapes", "class Canvas", "private", "raw_" }), "raw_   unique_ptr<Shape>   owns");
+    EXPECT_TRUE(tree.isExpanded(canvas));
+    EXPECT_TRUE(tree.isExpanded(pathTo({ "namespace shapes", "class Canvas", "private" })));
+    const auto selected = explorer_->treeView()->selectedPath();
+    ASSERT_TRUE(selected.has_value());
+    EXPECT_EQ(std::any_cast<std::string>(explorer_->model()->value(*selected)), "raw_   unique_ptr<Shape>   owns");
+    ASSERT_EQ(fired.size(), 1u);
+    EXPECT_EQ(fired[0], (std::vector<std::string>{ "c:@N@shapes@S@Canvas" }));
+
+    WorkspaceInfo::instance().setUnsavedText(headerPath(), nullptr);   // closed without saving: the file again
+    explorer_->setSymbolsOptions(explorer_->symbolsOptions());
+    EXPECT_EQ(rowAt({ "namespace shapes", "class Canvas", "private", "raw_" }), "raw_   Shape *   refers 0..1");
+}
+
+TEST_F(ClassRowsTest, FollowCaretSelectsTheMemberAtTheCaret) {
+    // Line 17 is `Shape* raw_ = nullptr;`, line 18 the vector.
+    explorer_->setCaret(headerPath(), 17);
+    auto selected = explorer_->treeView()->selectedPath();
+    ASSERT_TRUE(selected.has_value());
+    EXPECT_EQ(std::any_cast<std::string>(explorer_->model()->value(*selected)).compare(0, 4, "raw_"), 0);
+    explorer_->setCaret(headerPath(), 7);   // `class Canvas {`
+    selected = explorer_->treeView()->selectedPath();
+    ASSERT_TRUE(selected.has_value());
+    EXPECT_EQ(std::any_cast<std::string>(explorer_->model()->value(*selected)), "class Canvas   classes.h");
+
+    explorer_->setFollowsCaret(false);
+    explorer_->setCaret(headerPath(), 17);
+    EXPECT_EQ(std::any_cast<std::string>(explorer_->model()->value(*explorer_->treeView()->selectedPath())),
+              "class Canvas   classes.h") << "not followed";
+}

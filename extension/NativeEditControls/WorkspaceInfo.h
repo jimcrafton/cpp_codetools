@@ -51,6 +51,7 @@ namespace CodeToolsVsix
         newui::Delegate<WorkspaceInfo> onUnsavedChanged;
         void setUnsavedText(const std::string& path, std::shared_ptr<const std::string> text);
         std::shared_ptr<const std::string> unsavedText(const std::string& path) const;   // null unless path is the one set
+        std::string unsavedPath() const;   // the file the unsaved text is for ("" for none)
         unsigned unsavedVersion() const;
 
         std::vector<std::string> roots() const;

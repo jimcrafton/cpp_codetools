@@ -593,3 +593,47 @@ TEST_F(ClassProviderTest, ABaseChangeInOneHeaderReclassifiesFieldsElsewhere) {
     expectRelation(byMember(model, window), "panel_", RelationKind::RefersTo, Multiplicity::Optional,
                    Certainty::Inferred, panel);
 }
+
+// The IDE's real layout: the framework sits inside the open folder (3rdparty/newui) but isn't indexed; the explorer
+// leaves such folders out of the project by name, so the framework's classes are still outside ones.
+TEST_F(ClassProviderTest, AFrameworkInsideTheFolderButLeftOutIsOutside) {
+    const fs::path vendored = dir_ / "3rdparty";
+    fs::create_directories(vendored);
+    fs::copy(framework_ / "newui", vendored / "newui", fs::copy_options::recursive);
+    ProjectIndex index;
+    index.setRoots({ dir_.string() }, [](const std::string& name) { return name == "3rdparty"; });
+    const std::string include = "-I" + vendored.string();
+    index.setFlagsProvider([include](const std::string&) {
+        std::vector<std::string> args = defaultCompileArgs();
+        args.push_back(include);
+        return args;
+    });
+    const std::vector<std::string> files{ path("form.h"), path("toolbar.h"), path("toolbar.cpp") };
+    index.indexFiles(files, {}, 2);
+    CppClassProvider provider(index);
+    classmodel::Model model;
+    model.update(provider, files);
+    const std::string button = "c:@N@newui@S@Button";
+    const auto relations = byMember(model, type(model, "Form").id);
+    expectRelation(relations, "ok_", RelationKind::Composes, Multiplicity::Optional, Certainty::Inferred, button);
+    expectRelation(relations, "borrowed_", RelationKind::RefersTo, Multiplicity::Optional, Certainty::Unknown, button,
+                   "ownership unknown");
+    const auto toolbar = byMember(model, type(model, "Toolbar").id);
+    expectRelation(toolbar, "run_", RelationKind::Composes, Multiplicity::Optional, Certainty::Inferred, button);
+
+    // Without leaving it out, the framework would count as the project: classes with no record, no component.
+    ProjectIndex whole;
+    whole.setRoots({ dir_.string() });
+    whole.setFlagsProvider([include](const std::string&) {
+        std::vector<std::string> args = defaultCompileArgs();
+        args.push_back(include);
+        return args;
+    });
+    whole.indexFiles(files, {}, 2);
+    CppClassProvider wholeProvider(whole);
+    classmodel::Model wholeModel;
+    wholeModel.update(wholeProvider, files);
+    const auto plain = byMember(wholeModel, type(wholeModel, "Form").id);
+    ASSERT_EQ(plain.count("ok_"), 1u);
+    EXPECT_EQ(plain.at("ok_").kind, RelationKind::RefersTo) << "what the IDE showed before the explorer left 3rdparty out";
+}

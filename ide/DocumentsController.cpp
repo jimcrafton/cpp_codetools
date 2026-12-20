@@ -68,6 +68,19 @@ namespace codetools
 #endif
             if (auto* cpp = dynamic_cast<CppEditor*>(editor.get()); cpp != nullptr && cpp->textControl() != nullptr)
             {
+                // The caret is the text control's; the handler goes with it.
+                cpp->textControl()->caret().onPositionChanged.add([this, cpp](newui::text::Caret&) {
+                    if (tabs_->activeEditor() != cpp)
+                    {
+                        return newui::SyncReturn::Ignored;
+                    }
+                    NativeEditor::ViewPosition position;
+                    if (cpp->viewPosition(position))
+                    {
+                        onActiveCaretLine(*this, tabs_->activePath(), position.line);
+                    }
+                    return newui::SyncReturn::Ignored;
+                });
                 cpp->textControl()->onMouseDown.add([this, cpp](newui::View&, const newui::Point&, std::uint32_t buttons, std::uint32_t) {
                     if ((buttons & newui::mbmRightButton) != 0 && onEditorContextMenu)
                     {

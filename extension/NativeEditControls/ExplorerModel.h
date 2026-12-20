@@ -103,7 +103,15 @@ namespace CodeToolsVsix
         std::size_t column = 0;
         std::size_t endColumn = 0;
         std::string search;      // lower case text a filter is matched against (a qualified name, a path)
-        std::string iconHint;    // a product's finer kind the type does not say: "test", "custom-command"
+        std::string iconHint;    // a finer kind the type does not say: a product's "test", a function's "method", "ctor", "dtor"
+        // The class view (ExplorerClasses.h): what the row stands for, where it is defined when that is elsewhere, and
+        // whether it is shown greyed (an inherited member) or open when its parent first opens (public, protected).
+        std::string symbolId;
+        std::string definitionPath;
+        std::size_t definitionLine = 0;
+        bool muted = false;
+        bool expandByDefault = false;
+        bool isDerivedList = false;   // a class's Derived node (Find Derived Classes opens it)
         std::vector<ExplorerNode> children;
 
         // For a node whose children are found when it is first opened (a folder on disk): fills
@@ -179,6 +187,11 @@ namespace CodeToolsVsix
     // declare it. `filter` (any case) keeps a row whose qualified name contains it, with the rows
     // around it that lead there.
     ExplorerNode buildSymbolsTree(const cpptools::ProjectIndex& index, const std::string& filter = std::string());
+    // The same, with the class model's rows under every class it holds (ExplorerClasses.h), and the chips applied.
+    struct ClassSnapshot;
+    struct SymbolsOptions;
+    ExplorerNode buildSymbolsTree(const cpptools::ProjectIndex& index, const std::string& filter,
+                                  const std::shared_ptr<const ClassSnapshot>& classes, const SymbolsOptions& options);
 
     // Applications, Libraries, Tests and Tools; under each product its Build Time (sources, links) and
     // Runtime (what is built) sections. Rows open the file, or for a target or a link the CMake line that

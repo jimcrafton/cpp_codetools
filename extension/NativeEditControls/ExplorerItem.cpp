@@ -133,7 +133,7 @@ namespace CodeToolsVsix
         const bool selected = isSelected();
         const double centerY = row.top() + row.size().height * 0.5;
         const double right = row.left() + row.size().width;
-        const BLRgba32 nameColor = toneColor(node->badge == ExplorerNode::Badge::Unreferenced ? Tone::Muted : Tone::Normal, selected);
+        const BLRgba32 nameColor = toneColor(node->badge == ExplorerNode::Badge::Unreferenced || node->muted ? Tone::Muted : Tone::Normal, selected);
 
         ctx.save();
         const double indent = double(newui::treeDepthOf(path)) * newui::kTreeIndentWidth;

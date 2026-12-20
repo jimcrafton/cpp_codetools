@@ -110,6 +110,12 @@ namespace CodeToolsVsix
         }
     }
 
+    std::string WorkspaceInfo::unsavedPath() const
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return unsavedText_ != nullptr ? unsavedPath_ : std::string();
+    }
+
     void WorkspaceInfo::setUnsavedText(const std::string& path, std::shared_ptr<const std::string> text)
     {
         newui::RunLoop* loop = nullptr;

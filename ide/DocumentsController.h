@@ -63,6 +63,8 @@ namespace codetools
         newui::Delegate<DocumentsController, const std::string&, const std::string&, std::string&> onFindClassHeader;
         // The C++ file in the selected tab changed.
         newui::Delegate<DocumentsController, const std::wstring&> onActiveSourceChanged;
+        // The caret moved in the selected tab's C++ editor: its path and the 1-based line (what the explorer follows).
+        newui::Delegate<DocumentsController, const std::wstring&, std::size_t> onActiveCaretLine;
 
     protected:
         void beforeDestruction() override;

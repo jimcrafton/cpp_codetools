@@ -245,6 +245,59 @@
     },
     {
       type: "SubView",
+      visible: false,
+      name: "symbolsChips",
+      layout: {
+        type: "FlexLayout",
+        orientation: "Horizontal",
+        spacing: 4,
+        padding: 0
+      },
+      childViews: [
+        {
+          type: "Button",
+          name: "chipClassesOnly",
+          text: "Classes only",
+          toggleButton: true,
+          desiredSize: { type: "Size", width: 86, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "chipNonPublic",
+          text: "Non-public",
+          toggleButton: true,
+          checked: true,
+          desiredSize: { type: "Size", width: 76, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "chipInherited",
+          text: "Inherited",
+          toggleButton: true,
+          desiredSize: { type: "Size", width: 68, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "chipFollowCaret",
+          text: "Follow caret",
+          toggleButton: true,
+          checked: true,
+          desiredSize: { type: "Size", width: 84, height: 24 },
+          desiredSizeOverride: true
+        }
+      ],
+      desiredSize: {
+        type: "Size",
+        width: 200,
+        height: 26
+      },
+      desiredSizeOverride: true
+    },
+    {
+      type: "SubView",
       visible: true,
       name: "treeHost",
       layout: {

@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "ExplorerAnalysis.h"
+#include "ExplorerClasses.h"
 #include "ExplorerModel.h"
 
 namespace cmakemodel { struct Model; }
@@ -83,6 +84,21 @@ namespace CodeToolsVsix
 
         // The file the user is working in; Macros shows its macros. "" - none open.
         void setActiveFile(const std::string& path);
+        // Where the caret is in the active C++ editor (1-based line): with Follow caret on, Symbols selects the class or
+        // member there.
+        void setCaret(const std::string& path, std::size_t line);
+
+        // The class view (docs/class-view-plan.md §3.1). The model is updated and the Symbols tree built on the Symbols
+        // worker; the UI thread reads only what was published to classView() (an immutable ClassSnapshot).
+        ClassViewModel* classView() const { return classView_; }
+        const SymbolsOptions& symbolsOptions() const { return symbolsOptions_; }
+        void setSymbolsOptions(const SymbolsOptions& options);
+        bool followsCaret() const { return followCaret_; }
+        void setFollowsCaret(bool follow);
+        // The context menu's commands on the row at `path`; false when the row has nothing for it.
+        bool goToDeclaration(const std::vector<std::size_t>& path);
+        bool goToDefinition(const std::vector<std::size_t>& path);
+        bool findDerivedClasses(const std::vector<std::size_t>& path);
         const std::string& activeFile() const { return activeFile_; }
         // What Macros covers: the active file, or every file in its folder (the project folder with none open).
         void setMacroScope(MacroScope scope);
@@ -153,6 +169,8 @@ namespace CodeToolsVsix
     private:
         struct Alive;
         struct Found;
+        struct ClassWork;
+        struct ClassInput;
         struct FileProducts;
         struct FileProblems;
         struct TreeState;
@@ -236,6 +254,17 @@ namespace CodeToolsVsix
         // The Symbols tree for `filter`: from the cache, else built on a worker (rebuild() runs when it is in; nullptr
         // meanwhile), else here when there is no run loop.
         std::shared_ptr<const ExplorerNode> symbolsTree(const std::string& filter);
+        // On the Symbols worker: brings the class model up to date with `input`, and the snapshot to publish.
+        static std::shared_ptr<const ClassSnapshot> updateClasses(ClassWork& work, ClassInput input, std::vector<std::string>& changedIds);
+        ClassInput takeClassInput();   // what the next job applies (moved out)
+        void newClassWork();           // a folder opened: a model of its own, with the folder's rule table
+        void showSymbolsChips();
+        newui::SyncReturn handleChip(newui::Button& sender);
+        newui::SyncReturn handleTreeMouseDown(newui::View& sender, const newui::Point& pt, std::uint32_t buttons, std::uint32_t keys);
+        void showContextMenu();
+        void selectAtCaret();
+        // Opens the sections that start open (public, protected) the first time their class is opened.
+        newui::SyncReturn handleTreeDataChanged(newui::TreeController& sender);
         void stopSymbolsWork();
         void dropTrees();   // the index changed: forget the trees built from it
         // The tree for view `key`: the one built before from this index, or `build()`'s (kept, unless a load is running).
@@ -338,6 +367,28 @@ namespace CodeToolsVsix
         std::thread worker_;
         newui::RunLoop::TimerHandle filterTimer_ = newui::RunLoop::kInvalidTimerHandle;
         newui::RunLoop* loop_ = nullptr;
+        // The class view.
+        ClassViewModel* classView_ = nullptr;   // owned by view_
+        std::shared_ptr<ClassWork> classWork_;
+        bool classFull_ = true;                                          // rebuild every class on the next job
+        std::set<std::string> classFiles_;                               // files re-parsed since the last job
+        std::map<std::string, std::shared_ptr<const std::string>> classBuffers_;   // edited buffers (null: back to the file)
+        std::string lastBufferPath_;
+        SymbolsOptions symbolsOptions_;
+        bool followCaret_ = true;
+        std::string caretPath_;
+        std::size_t caretLine_ = 0;
+        newui::RunLoop::TimerHandle caretTimer_ = newui::RunLoop::kInvalidTimerHandle;
+        newui::RunLoop::TimerHandle bufferTimer_ = newui::RunLoop::kInvalidTimerHandle;
+        static constexpr long long kBufferPauseMs = 400;   // typing pause before the class rows follow a buffer
+        static constexpr long long kCaretPauseMs = 150;
+        std::set<std::vector<std::string>> defaultsOpened_;   // sections opened by default once, by names from the top
+        bool openingDefaults_ = false;
+        newui::View* symbolsChips_ = nullptr;
+        newui::Button* chipClassesOnly_ = nullptr;
+        newui::Button* chipNonPublic_ = nullptr;
+        newui::Button* chipInherited_ = nullptr;
+        newui::Button* chipFollowCaret_ = nullptr;
         newui::Connection modeConnection_;
         newui::Connection analysisConnection_;
         newui::Connection includeViewConnection_;

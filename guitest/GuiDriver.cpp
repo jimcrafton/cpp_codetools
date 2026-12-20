@@ -110,6 +110,7 @@ std::vector<TreeRowInfo> Reply::rows() const {
         row.depth = static_cast<int>(one.number("depth"));
         row.expanded = one.flag("expanded");
         row.hasChildren = one.flag("hasChildren");
+        row.selected = one.flag("selected");
         row.x = one.number("x");
         row.y = one.number("y");
         row.w = one.number("w");
@@ -455,8 +456,9 @@ void App::clickRow(const std::string& tree, const std::string& text) {
 
 void App::toggleRow(const std::string& tree, const std::string& text) {
     TreeRowInfo row = findRow(tree, text);
-    const double indentPerLevel = 16;   // newui TreeView's indent; the triangle sits at the row's depth
-    clickAt(POINT{ static_cast<LONG>(row.x + 12 + indentPerLevel * (row.depth - 1)), static_cast<LONG>(row.y + row.h / 2) });
+    // newui TreeView: the triangle is kTreeGlyphWidth (12) wide at kTreeIndentWidth (16) per level; click its middle.
+    const double indentPerLevel = 16;
+    clickAt(POINT{ static_cast<LONG>(row.x + 6 + indentPerLevel * (row.depth - 1)), static_cast<LONG>(row.y + row.h / 2) });
 }
 
 void App::doubleClickRow(const std::string& tree, const std::string& text) {
@@ -817,8 +819,14 @@ void App::choosePopupItem(const std::string& item, bool waitForIdle) {
         }
         return;
     }
+    std::string seen;
+    for (const MenuEntry& entry : entries) {
+        if (!entry.separator) {
+            seen += (seen.empty() ? "" : ", ") + entry.text;
+        }
+    }
     closeMenu();
-    throw std::runtime_error("no item '" + item + "' in the context menu");
+    throw std::runtime_error("no item '" + item + "' in the context menu (it has: " + seen + ")");
 }
 
 std::vector<Reply> Reply::objects(const std::string& key) const {
