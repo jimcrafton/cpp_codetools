@@ -79,6 +79,7 @@ namespace CodeToolsVsix
         }
         document_ = std::move(document);
         savedText_ = text;
+        edits_ = 0;
         const bool moved = resolve();
         rebuild();
         changed(moved);
@@ -163,7 +164,7 @@ namespace CodeToolsVsix
             entry.placed = true;
         }
         rebuild();
-        changed(true);
+        edited();
         return true;
     }
 
@@ -185,7 +186,7 @@ namespace CodeToolsVsix
         }
         if (added > 0) {
             rebuild();
-            changed(true);
+            edited();
         }
         return added;
     }
@@ -194,7 +195,7 @@ namespace CodeToolsVsix
     {
         if (document_.remove(id)) {
             rebuild();
-            changed(true);
+            edited();
         }
     }
 
@@ -212,7 +213,7 @@ namespace CodeToolsVsix
         entry->name = type->qualifiedName;
         entry->outside = false;
         rebuild();
-        changed(true);
+        edited();
     }
 
     void ClassDiagramModel::moveBox(const std::string& id, float x, float y)
@@ -221,11 +222,9 @@ namespace CodeToolsVsix
         if (entry == nullptr) {
             return;
         }
-        entry->x = x;
-        entry->y = y;
-        entry->placed = true;
+        document_.moveTo(id, x, y);   // whole units
         rebuild();
-        changed(true);
+        edited();
     }
 
     void ClassDiagramModel::setFolded(const std::string& id, classmodel::Access access, bool folded)
@@ -236,7 +235,7 @@ namespace CodeToolsVsix
         }
         entry->setFolded(access, folded);
         rebuild();
-        changed(true);
+        edited();
     }
 
     void ClassDiagramModel::relayout()
@@ -245,7 +244,7 @@ namespace CodeToolsVsix
             entry.placed = false;
         }
         rebuild();
-        changed(true);
+        edited();
     }
 
     classmodel::DiagramDocument ClassDiagramModel::related(const ClassSnapshot& snapshot, const std::string& id)
@@ -429,6 +428,33 @@ namespace CodeToolsVsix
         for (const classmodel::DiagramEntry& entry : document_.classes) {
             boxes_.push_back(makeBox(entry));
         }
+    }
+
+    void ClassDiagramModel::edited()
+    {
+        ++edits_;
+        changed(true);
+    }
+
+    void ClassDiagramModel::setView(const classmodel::DiagramView& view)
+    {
+        document_.view = view;
+        onViewChanged(*this);
+    }
+
+    bool ClassDiagramModel::loadText(const std::string& text, std::string& error)
+    {
+        classmodel::DiagramDocument document;
+        if (!classmodel::parseDiagram(text, document, &error)) {
+            return false;
+        }
+        document_ = std::move(document);
+        savedText_.clear();   // nothing on disk yet: dirty from the start
+        edits_ = 0;
+        resolve();
+        rebuild();
+        changed(true);
+        return true;
     }
 
     void ClassDiagramModel::changed(bool dirty)

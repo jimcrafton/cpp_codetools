@@ -17,6 +17,10 @@ namespace newui
     class SubView;
 }
 
+namespace classmodel
+{
+    struct DiagramView;
+}
 namespace CodeToolsVsix
 {
     class ClassViewModel;
@@ -41,6 +45,9 @@ namespace codetools
         void setClassView(CodeToolsVsix::ClassViewModel* classView);
         // A new tab, or the one already showing the file; null (and a message) when it cannot be opened.
         CodeToolsVsix::NativeEditor* open(const std::wstring& path);
+        // A new class diagram that isn't on disk yet, named `path` (marked modified), from .ctdiagram text. Its first save
+        // writes it: at `path`, or where the user picks (Save As) when `askName`. Closed untouched, it leaves nothing.
+        CodeToolsVsix::NativeEditor* openNewDiagram(const std::wstring& path, const std::string& text, bool askName);
         // open(), with the caret at line:column (1-based).
         CodeToolsVsix::NativeEditor* openAt(const std::wstring& path, std::size_t line, std::size_t column);
         // Tints lines (a jump target) in an open C++ editor; "line:column:endLine:endColumn" when both columns are known.
@@ -64,6 +71,10 @@ namespace codetools
         // Query: (documentPath, className, header) - the header the open folder defines className in, for the .newui at
         // documentPath (a Designer finding its controller's); left empty when unknown or ambiguous.
         newui::Delegate<DocumentsController, const std::string&, const std::string&, std::string&> onFindClassHeader;
+        // A diagram's zoom and scroll, which the private workspace state keeps by the diagram's path. Query: (path, view,
+        // found) when a diagram is loaded; notice: (path, view) whenever they change.
+        newui::Delegate<DocumentsController, const std::wstring&, classmodel::DiagramView&, bool&> onDiagramViewWanted;
+        newui::Delegate<DocumentsController, const std::wstring&, const classmodel::DiagramView&> onDiagramViewChanged;
         // The C++ file in the selected tab changed.
         newui::Delegate<DocumentsController, const std::wstring&> onActiveSourceChanged;
         // The caret moved in the selected tab's C++ editor: its path and the 1-based line (what the explorer follows).
@@ -79,6 +90,10 @@ namespace codetools
         bool saveOrDiscard(const std::vector<CodeToolsVsix::NativeEditor*>& dirty);
         std::vector<CodeToolsVsix::NativeEditor*> unsaved() const;
         bool save(std::size_t index);   // false, and a message, when it could not be written
+        // Where tab `index` is saved: its path, or a Save As answer for a new document without a name yet ("" when
+        // cancelled).
+        std::wstring savePathFor(std::size_t index) const;
+        std::vector<std::wstring> unnamed_;   // new documents whose first save asks for a name
         std::size_t indexOf(const CodeToolsVsix::NativeEditor* editor) const;   // tabs().count() when it is gone
 
         IdeContext* context_ = nullptr;

@@ -188,6 +188,41 @@ TEST(WorkspaceFiles, ThePrivateFileIsOnlyUsedForItsOwnFolder) {
     EXPECT_EQ(notes.size(), 1u);
 }
 
+// A class diagram's zoom and scroll are one user's: they go to the private file (never the shared one), by the
+// diagram's path relative to the folder; views that can't be shown are dropped, and only the newest are kept.
+TEST(WorkspaceFiles, DiagramViewsAreKeptPrivately) {
+    TempFolder t;
+    PrivateState state;
+    state.diagramViews.push_back(DiagramViewState{"docs/Canvas.ctdiagram", 1.5, 40.0, -12.5});
+    state.diagramViews.push_back(DiagramViewState{"Untitled.ctdiagram", 0.5, 0.0, 0.0});
+    ASSERT_TRUE(t.workspace().savePrivate(state));
+    ASSERT_TRUE(t.workspace().saveShared(SharedState()));
+    EXPECT_EQ(textOf(t.workspace().sharedFile()).find("Canvas.ctdiagram"), std::string::npos) << "not in the shared file";
+    EXPECT_NE(textOf(t.workspace().privateFile()).find("docs/Canvas.ctdiagram"), std::string::npos);
+
+    std::vector<std::string> notes;
+    const PrivateState read = t.workspace().loadPrivate(notes);
+    ASSERT_EQ(read.diagramViews.size(), 2u);
+    EXPECT_EQ(read.diagramViews[0].path, "docs/Canvas.ctdiagram");
+    EXPECT_EQ(read.diagramViews[0].zoom, 1.5);
+    EXPECT_EQ(read.diagramViews[0].scrollX, 40.0);
+    EXPECT_EQ(read.diagramViews[0].scrollY, -12.5);
+    EXPECT_TRUE(notes.empty());
+
+    // Hand-edited: a zero zoom and a nameless entry go; past the limit, the oldest go.
+    PrivateState wild;
+    wild.diagramViews.push_back(DiagramViewState{"a.ctdiagram", 0.0, 0.0, 0.0});
+    wild.diagramViews.push_back(DiagramViewState{"", 1.0, 0.0, 0.0});
+    for (std::size_t i = 0; i < PrivateState::kMaxDiagramViews + 5; ++i) {
+        wild.diagramViews.push_back(DiagramViewState{"d" + std::to_string(i) + ".ctdiagram", 1.0, 0.0, 0.0});
+    }
+    ASSERT_TRUE(t.workspace().savePrivate(wild));
+    const PrivateState trimmed = t.workspace().loadPrivate(notes);
+    ASSERT_EQ(trimmed.diagramViews.size(), PrivateState::kMaxDiagramViews);
+    EXPECT_EQ(trimmed.diagramViews.front().path, "d5.ctdiagram");
+    EXPECT_EQ(trimmed.diagramViews.back().path, "d" + std::to_string(PrivateState::kMaxDiagramViews + 4) + ".ctdiagram");
+}
+
 TEST(SessionMigration, EachFieldGoesToItsPlace) {
     TempFolder t;
     write(t.session(), "{ left: 5, folder: " + json5Path(t.project()) +

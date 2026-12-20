@@ -129,6 +129,17 @@ DiagramEntry& DiagramDocument::add(const std::string& id, const std::string& nam
     return classes.back();
 }
 
+bool DiagramDocument::moveTo(const std::string& id, double x, double y) {
+    DiagramEntry* entry = find(id);
+    if (entry == nullptr) {
+        return false;
+    }
+    entry->x = std::round(x);
+    entry->y = std::round(y);
+    entry->placed = true;
+    return true;
+}
+
 bool DiagramDocument::remove(const std::string& id) {
     for (auto it = classes.begin(); it != classes.end(); ++it) {
         if (it->id == id) {
@@ -159,6 +170,7 @@ bool parseDiagram(const std::string& text, DiagramDocument& out, std::string* er
         const ASTNode& root = *parsed.root;
         readString(member(root, L"focus"), out.focus);
         if (const ASTNode* view = member(root, L"view"); view != nullptr && view->type == ASTNodeType::Object) {
+            out.hasView = true;
             readNumber(member(*view, L"zoom"), out.view.zoom);
             readNumber(member(*view, L"scrollX"), out.view.scrollX);
             readNumber(member(*view, L"scrollY"), out.view.scrollY);
@@ -209,8 +221,6 @@ std::string writeDiagram(const DiagramDocument& document, const std::string& pre
     if (!document.focus.empty()) {
         text += "  focus: " + quote(document.focus) + ",\n";
     }
-    text += "  view: { zoom: " + number(document.view.zoom) + ", scrollX: " + number(document.view.scrollX) +
-            ", scrollY: " + number(document.view.scrollY) + " },\n";
     text += "  classes: [\n";
     for (const DiagramEntry& entry : document.classes) {
         // "type" and "name" are what rewriteAs matches an element by, so a moved class keeps its comments.

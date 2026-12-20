@@ -24,6 +24,10 @@ namespace CodeToolsVsix
         static ClassDiagramView* create(newui::View& host);
 
         bool load(const std::wstring& path, std::string& error);
+        // A new document at `path` that isn't on disk yet, from `text`; it is dirty until saved.
+        bool loadNew(const std::wstring& path, const std::string& text, std::string& error);
+        bool isNew() const { return isNew_; }
+        bool isUntouchedNew() const { return isNew_ && model().edits() == 0; }
         bool save(const std::wstring& path, std::string& error);
         const std::wstring& path() const { return path_; }
 
@@ -37,6 +41,10 @@ namespace CodeToolsVsix
         newui::Delegate<ClassDiagramView, const std::string&, std::size_t, bool> onOpenLocation;
         // Dirty or clean.
         newui::Delegate<ClassDiagramView> onStateChanged;
+        // Zoom and scroll live in the private workspace state, by path(): a query when a file is loaded (found is
+        // false when the workspace has none), and a notice whenever they change.
+        newui::Delegate<ClassDiagramView, classmodel::DiagramView&, bool&> onViewWanted;
+        newui::Delegate<ClassDiagramView> onViewChanged;
 
     protected:
         void beforeDestruction() override;
@@ -53,6 +61,7 @@ namespace CodeToolsVsix
         ClassViewModel* source_ = nullptr;
         std::wstring path_;
         bool wasDirty_ = false;
+        bool isNew_ = false;
     };
 
     // "Find by Name...": a class for a box whose class is gone. Modal, on the caller's stack.

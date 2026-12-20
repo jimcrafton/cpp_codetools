@@ -82,6 +82,10 @@ namespace CodeToolsVsix
         // Virtual so an editor backed by a newui::Document (DesignerEditor) can report that
         // document's own isModified() instead of this class's plain flag.
         virtual bool isDirty() const { return dirty_; }
+        // A document a command made that isn't on disk yet: written by its first save.
+        virtual bool isNewDocument() const { return false; }
+        // A new document nobody changed since it was made: closing it loses nothing, so nothing is asked.
+        virtual bool isUntouchedNewDocument() const { return false; }
         virtual bool execCommand(EditorCommand command, std::uint32_t flags, const EditorCommandArgs* args) = 0;
 
         // The file this editor currently shows - it can change under the host (a Save As) - or empty

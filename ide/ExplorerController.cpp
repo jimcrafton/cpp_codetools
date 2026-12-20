@@ -9,7 +9,6 @@
 #include <classmodel/diagram.h>
 
 #include <filesystem>
-#include <fstream>
 
 #include <newui/dialogs.h>
 #include <newui/dockcontroller.h>
@@ -105,40 +104,38 @@ namespace codetools
         namespace fs = std::filesystem;
         const fs::path folder = fs::u8path(folder_);
         fs::path candidate = folder / fs::u8path(stem + ".ctdiagram");
-        for (int n = 2; fs::exists(candidate); ++n)
+        const auto open = [this](const fs::path& path) {
+            CodeToolsVsix::DocumentTabs& tabs = context_->documents->tabs();
+            for (std::size_t i = 0; i < tabs.count(); ++i)
+            {
+                if (newui::toLowerCase(fs::path(tabs.pathAt(i)).lexically_normal().u8string()) ==
+                    newui::toLowerCase(path.lexically_normal().u8string()))
+                {
+                    return true;
+                }
+            }
+            return false;
+        };
+        for (int n = 2; fs::exists(candidate) || open(candidate); ++n)
         {
             candidate = folder / fs::u8path(stem + " " + std::to_string(n) + ".ctdiagram");
         }
         return candidate.u8string();
     }
 
-    std::string ExplorerController::writeDiagram(const std::string& stem, const std::string& text)
+    std::string ExplorerController::openNewDiagram(const std::string& stem, const std::string& text, bool askName)
     {
         if (folder_.empty())
         {
             return std::string();
         }
         const std::string path = freeDiagramPath(stem);
-        std::ofstream out(std::filesystem::u8path(path), std::ios::binary);
-        if (!out || !out.write(text.data(), static_cast<std::streamsize>(text.size())))
-        {
-            if (context_->status)
-            {
-                context_->status("Couldn't write " + path);
-            }
-            return std::string();
-        }
-        return path;
+        return context_->documents->openNewDiagram(newui::utf8ToWide(path), text, askName) != nullptr ? path : std::string();
     }
 
     std::string ExplorerController::newClassDiagram()
     {
-        const std::string path = writeDiagram("Untitled", classmodel::writeDiagram(classmodel::DiagramDocument()));
-        if (!path.empty())
-        {
-            context_->documents->open(newui::utf8ToWide(path));
-        }
-        return path;
+        return openNewDiagram("Untitled", classmodel::writeDiagram(classmodel::DiagramDocument()), true);
     }
 
     std::string ExplorerController::showInNewDiagram(const std::string& classId)
@@ -150,17 +147,7 @@ namespace codetools
             return std::string();
         }
         const classmodel::DiagramDocument document = ClassDiagramModel::related(*classes->snapshot(), classId);
-        const std::string path = writeDiagram(type->name, classmodel::writeDiagram(document));
-        if (path.empty())
-        {
-            return path;
-        }
-        const std::wstring wide = newui::utf8ToWide(path);
-        if (NativeEditor* editor = context_->documents->open(wide))
-        {
-            editor->save(wide.c_str(), wide.size());   // keeps the layout it was opened with
-        }
-        return path;
+        return openNewDiagram(type->name, classmodel::writeDiagram(document), false);
     }
 
     bool ExplorerController::addToDiagram(const std::string& classId, const std::string& diagramPath)

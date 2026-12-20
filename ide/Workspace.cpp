@@ -38,8 +38,9 @@ JSON5_CLASS(newui::DockState, areas, panels, selected)
 JSON5_CLASS(codetools::OpenTab, path, position, line, column, firstLine, active)
 JSON5_CLASS(codetools::LaunchSettings, target, args, cwd, env)
 JSON5_CLASS(codetools::SharedState, docks, tabs, buildPreset, buildTarget, launch)
+JSON5_CLASS(codetools::DiagramViewState, path, zoom, scrollX, scrollY)
 JSON5_CLASS(codetools::PrivateState, folder, mcpApprovedFiles, mcpApprovedDumps, mcpApprovedReads, claudeAlwaysAllow, outsideTabs, debugExe,
-            debugArgs, debugCwd, debugSymbols)
+            debugArgs, debugCwd, debugSymbols, diagramViews)
 JSON5_CLASS(codetools::OldSession, docks, debugExe, debugArgs, debugCwd, debugSymbols, buildPreset, buildTarget, mcpApprovedFiles,
             mcpApprovedDumps, mcpApprovedReads)
 
@@ -207,6 +208,15 @@ namespace codetools
         {
             notes.push_back(file.u8string() + " is for another folder; it is not used");
             return PrivateState();
+        }
+        // A hand-edited view that can't be shown is dropped (the diagram opens at its default view).
+        state.diagramViews.erase(std::remove_if(state.diagramViews.begin(), state.diagramViews.end(), [](const DiagramViewState& v) {
+            return v.path.empty() || !std::isfinite(v.zoom) || v.zoom <= 0.0 || !std::isfinite(v.scrollX) || !std::isfinite(v.scrollY);
+        }), state.diagramViews.end());
+        if (state.diagramViews.size() > PrivateState::kMaxDiagramViews)
+        {
+            state.diagramViews.erase(state.diagramViews.begin(),
+                                     state.diagramViews.end() - static_cast<std::ptrdiff_t>(PrivateState::kMaxDiagramViews));
         }
         return state;
     }

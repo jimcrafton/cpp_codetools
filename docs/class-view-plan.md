@@ -157,11 +157,13 @@ tree over the same data would drift from it, so the class browser is that view w
   same behaviour as the diagram (§5.2, §5.4).
 
 ### 3.2 Class diagrams (documents)
-- File > New > Class Diagram creates `<name>.ctdiagram` (json5 inside, like `.newui`; named so it can't be mistaken
-  for Visual Studio's `.cd` and `.classdiagram` files) in the folder; it opens in a canvas tab (newui views, like the
-  Designer's canvas). It holds only the classes shown (by id and qualified name, so a renamed class can be found
-  again), their positions, folded sections, and the view (zoom, scroll). It's an ordinary project file, meant to be
-  committed, like a `.newui`.
+- File > New > Class Diagram opens a new, unsaved `<name>.ctdiagram` (json5 inside, like `.newui`; named so it can't
+  be mistaken for Visual Studio's `.cd` and `.classdiagram` files) in a canvas tab (newui views, like the Designer's
+  canvas); its first save writes it. It holds only the classes shown (by id and qualified name, so a renamed class can
+  be found again), their positions (whole diagram units) and folded sections. It's an ordinary project file, meant to
+  be committed, like a `.newui`. The view (zoom, scroll) is one user's: it is kept in the private workspace state
+  (`%LOCALAPPDATA%\codetools\workspaces\<key>\private.json5`, by the diagram's path relative to the folder), never in
+  the file.
 - **Boxes** keep the shape people know (a class name, then its members) but not UML's small marks:
   - Header: the class icon and name; `«abstract»`, `«struct»`, `«interface»` above it where they apply.
   - **One labelled band per access level**, in the order public, protected, private, each with its member count and
@@ -497,11 +499,18 @@ diagram follows typing with the explorer on Files.
   already open on its file, without switching tabs; double-click and Enter open it.
 - Keyboard: Up/Down walk the selected box's header and open rows and continue into the next box that way;
   Left/Right go to the nearest box that way; Enter opens.
-- Show in New Diagram writes `<Class>.ctdiagram` (numbered if taken) in the folder, opens and saves it at once.
-  Add to Diagram lists the folder's `.ctdiagram` files (skipping the explorer's skipped folders, up to 40).
-  File > New > Class Diagram writes `Untitled.ctdiagram`. Dragging a class row onto a canvas uses an OLE text drag
-  carrying the qualified name.
-- Zoom and scroll are saved with the file but never make it dirty.
+- Show in New Diagram and File > New > Class Diagram open an unsaved tab (marked modified) named `<Class>.ctdiagram`
+  / `Untitled.ctdiagram` (numbered past files and open tabs with that name); nothing is written until it is saved: at
+  that name, or through Save As for Untitled. Closed with no change beyond what the command made (automatic layout
+  and moves to a class found by name aren't changes), it asks nothing and leaves nothing; Save All and a folder's
+  saved tabs skip such tabs. Add to Diagram lists only the folder's `.ctdiagram` files on disk (skipping the
+  explorer's skipped folders, up to 40). Dragging a class row onto a canvas uses an OLE text drag carrying the
+  qualified name.
+- Zoom and scroll are not in the file: the workspace's private state keeps them per diagram (the newest 200), read
+  when the diagram is loaded and updated as they change. A file from before this still has a `view` key: it is used
+  when the workspace has none for that diagram, and the next save drops it.
+- A dragged box lands on whole diagram units (rounded, no grid snapping: a grid would make small nudges jump), so the
+  file never carries fractions.
 - newui: an `items` automation request and `View::automationItems` (what a custom-painted view draws), so GUI tests
   find boxes, bands, rows and edges.
 

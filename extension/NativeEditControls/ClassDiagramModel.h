@@ -78,9 +78,14 @@ namespace CodeToolsVsix
 
         // The file: false and `error` when it can't be read or isn't a diagram.
         bool load(const std::string& path, std::string& error);
+        // A document not on disk yet (a new diagram): dirty until saved.
+        bool loadText(const std::string& text, std::string& error);
         bool save(const std::string& path, std::string& error);
         std::string text() const;   // what save() writes
         bool isDirty() const { return dirty_; }
+        // How many edits the user made since load()/loadText(): automatic placement and moves to a class found by
+        // name are not edits.
+        std::size_t edits() const { return edits_; }
 
         // The classes come from here (never parsed by the diagram itself). Ids that are gone are looked for by
         // qualified name, and the box moves to the class found.
@@ -104,8 +109,9 @@ namespace CodeToolsVsix
         void moveBox(const std::string& id, float x, float y);
         void setFolded(const std::string& id, classmodel::Access access, bool folded);
         void relayout();
-        // Zoom and scroll: kept in the file on the next save, never a reason to ask about saving.
-        void setView(const classmodel::DiagramView& view) { document_.view = view; }
+        // Zoom and scroll: not in the file (the workspace keeps them, see onViewChanged), never a reason to save.
+        void setView(const classmodel::DiagramView& view);
+        newui::Delegate<ClassDiagramModel> onViewChanged;
 
         // A new document for `id`: the class and one level of its relations (bases, derived classes, field targets).
         static classmodel::DiagramDocument related(const ClassSnapshot& snapshot, const std::string& id);
@@ -118,6 +124,7 @@ namespace CodeToolsVsix
         void rebuild();   // boxes and edges from the document and the snapshot; places what was never placed
         Box makeBox(const classmodel::DiagramEntry& entry) const;
         void changed(bool dirty);
+        void edited();   // a user's edit: counted, and the document is dirty
 
         classmodel::DiagramDocument document_;
         std::shared_ptr<const ClassSnapshot> snapshot_ = std::make_shared<ClassSnapshot>();
@@ -125,5 +132,6 @@ namespace CodeToolsVsix
         std::vector<Edge> edges_;
         std::string savedText_;   // the file as last read or written: rewriting it keeps its comments
         bool dirty_ = false;
+        std::size_t edits_ = 0;
     };
 }

@@ -181,7 +181,8 @@ const char* kShapes =
 
 } // namespace
 
-// Three classes and a newui component: Show in New Diagram draws the right edges; a field typed in the header adds a
+// Three classes and a newui component. A new diagram (File > New, Show in New Diagram) is an unsaved tab: no file until
+// it is saved, and closed untouched it leaves nothing and asks nothing. Show in New Diagram draws the right edges; a field typed in the header adds a
 // row and an edge with no box moved; a moved box and a folded band come back after close and reopen; a class whose id
 // changed is found again by its qualified name, and a renamed one through Find by Name.
 TEST(ClassDiagram, ThreeClassesAndAFrameworkComponent) {
@@ -202,10 +203,33 @@ TEST(ClassDiagram, ThreeClassesAndAFrameworkComponent) {
     ASSERT_TRUE(waitFor(std::chrono::seconds(60), [&]() { return !rowWith(app, "class Canvas").text.empty(); }))
         << app.tree(kTree, 40).raw();
     const guitest::TreeRowInfo canvasRow = rowWith(app, "class Canvas");
-    app.chooseContextMenuItem(POINT{ static_cast<LONG>(canvasRow.x + canvasRow.w / 3), static_cast<LONG>(canvasRow.y + canvasRow.h / 2) },
-                              "Show in New Diagram");
+    const POINT onCanvasRow{ static_cast<LONG>(canvasRow.x + canvasRow.w / 3), static_cast<LONG>(canvasRow.y + canvasRow.h / 2) };
+
+    // File > New > Class Diagram, closed untouched: no question, no Untitled.ctdiagram.
+    app.chooseSubmenuItem("menuBar", "File", "New", "Class Diagram");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return !gone(app, kCanvas); }));
+    EXPECT_FALSE(fs::exists(folder.project() / "Untitled.ctdiagram")) << "nothing written before a save";
+    app.pressKey('W', true);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return gone(app, kCanvas); })) << app.messageBoxText();
+    EXPECT_EQ(app.messageBoxText(), "") << "an untouched new diagram closes without asking";
+    EXPECT_FALSE(fs::exists(folder.project() / "Untitled.ctdiagram"));
+
+    // Show in New Diagram, closed untouched: the same.
+    app.chooseContextMenuItem(onCanvasRow, "Show in New Diagram");
     ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return drawn(app, "box").size() == 4; })) << describe(app);
-    EXPECT_TRUE(fs::exists(diagramFile)) << "written and saved when it was made";
+    EXPECT_FALSE(fs::exists(diagramFile)) << "laid out, not written";
+    app.pressKey('W', true);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return gone(app, kCanvas); })) << app.messageBoxText();
+    EXPECT_EQ(app.messageBoxText(), "");
+    EXPECT_FALSE(fs::exists(diagramFile));
+
+    // Again, and saved: the file is written at the name it was given.
+    app.chooseContextMenuItem(onCanvasRow, "Show in New Diagram");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return drawn(app, "box").size() == 4; })) << describe(app);
+    EXPECT_FALSE(fs::exists(diagramFile));
+    app.pressKey('S', true);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return fs::exists(diagramFile); })) << "written by the first save";
+    EXPECT_EQ(readFile(diagramFile).find("view"), std::string::npos) << "zoom and scroll stay out of the shared file";
     std::printf("[ class diagram ]\n%s", describe(app).c_str());
 
     // The edges, by kind.

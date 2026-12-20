@@ -66,6 +66,30 @@ namespace CodeToolsVsix
         return false;   // no text commands; CL-3 adds the editing ones
     }
 
+    bool ClassDiagramEditor::isNewDocument() const
+    {
+        ClassDiagramView* v = view();
+        return v != nullptr && v->isNew();
+    }
+
+    bool ClassDiagramEditor::isUntouchedNewDocument() const
+    {
+        ClassDiagramView* v = view();
+        return v != nullptr && v->isUntouchedNew();
+    }
+
+    bool ClassDiagramEditor::loadNew(const std::wstring& path, const std::string& text)
+    {
+        std::string error;
+        ClassDiagramView* v = view();
+        if (v == nullptr || !v->loadNew(path, text, error)) {
+            logToDebugOut(L"ClassDiagramEditor: " + newui::utf8ToWide(error));
+            return false;
+        }
+        notifyStateChanged();
+        return true;
+    }
+
     std::wstring ClassDiagramEditor::currentPath() const
     {
         ClassDiagramView* v = view();

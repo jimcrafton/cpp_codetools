@@ -46,6 +46,11 @@ namespace CodeToolsVsix
         // command); null only when the file couldn't be opened at all.
         NativeEditor* openAt(const std::wstring& path, DocumentType type, std::size_t line, std::size_t column);
 
+        // A new tab for a document not on disk yet, named `path`: `fill` gives the editor its content in place of
+        // load(). Null (and no tab) when the editor couldn't be made or `fill` failed.
+        using NewDocumentFill = std::function<bool(NativeEditor& editor)>;
+        NativeEditor* openNew(const std::wstring& path, DocumentType type, const NewDocumentFill& fill);
+
         std::size_t count() const { return tabs_.size(); }
         // The selected tab's editor/type/path - null / nullopt / empty when no tab is open.
         NativeEditor* activeEditor() const;

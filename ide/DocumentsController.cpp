@@ -18,6 +18,9 @@
 
 #include <commdlg.h>
 
+#include <algorithm>
+#include <filesystem>
+
 using namespace CodeToolsVsix;
 
 namespace codetools
@@ -44,6 +47,27 @@ namespace codetools
                 editor = std::make_unique<CppEditor>(parent, 0, 0, kInitialSize, kInitialSize);
             }
             return editor->windowHandle() != nullptr ? std::move(editor) : nullptr;
+        }
+
+        std::wstring showSaveDialog(HWND owner, const std::wstring& suggested)
+        {
+            wchar_t path[MAX_PATH] = L"";
+            const std::wstring name = std::filesystem::path(suggested).filename().wstring();
+            if (name.size() < std::size(path))
+            {
+                std::copy(name.begin(), name.end(), path);
+            }
+            const std::wstring folder = std::filesystem::path(suggested).parent_path().wstring();
+            OPENFILENAMEW ofn{};
+            ofn.lStructSize = sizeof(ofn);
+            ofn.hwndOwner = owner;
+            ofn.lpstrFilter = L"Class diagrams (*.ctdiagram)\0*.ctdiagram\0All Files\0*.*\0";
+            ofn.lpstrDefExt = L"ctdiagram";
+            ofn.lpstrInitialDir = folder.empty() ? nullptr : folder.c_str();
+            ofn.lpstrFile = path;
+            ofn.nMaxFile = static_cast<DWORD>(std::size(path));
+            ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+            return GetSaveFileNameW(&ofn) ? std::wstring(path) : std::wstring();
         }
 
         std::wstring showOpenDialog(HWND owner)
@@ -110,6 +134,14 @@ namespace codetools
                 {
                     diagram->view()->setSource(classView_);
                 }
+                connect(diagram->view()->onViewWanted, [this](ClassDiagramView& sender, classmodel::DiagramView& view, bool& found) {
+                    onDiagramViewWanted.syncCallFirst(*this, sender.path(), view, found);
+                    return newui::SyncReturn::Handled;
+                });
+                connect(diagram->view()->onViewChanged, [this](ClassDiagramView& sender) {
+                    onDiagramViewChanged(*this, sender.path(), sender.model().document().view);
+                    return newui::SyncReturn::Handled;
+                });
                 connect(diagram->view()->onOpenLocation, [this](ClassDiagramView&, const std::string& path, std::size_t line, bool activate) {
                     showDeclaration(path, line, activate);
                     return newui::SyncReturn::Handled;
@@ -223,6 +255,40 @@ namespace codetools
         }
     }
 
+    NativeEditor* DocumentsController::openNewDiagram(const std::wstring& path, const std::string& text, bool askName)
+    {
+        NativeEditor* editor = tabs_->openNew(path, DocumentType::ClassDiagram, [&text, &path](NativeEditor& made) {
+            auto* diagram = dynamic_cast<ClassDiagramEditor*>(&made);
+            return diagram != nullptr && diagram->loadNew(path, text);
+        });
+        if (editor == nullptr)
+        {
+            if (context_ != nullptr && context_->status)
+            {
+                context_->status("Couldn't make " + newui::wideToUtf8(path));
+            }
+            return nullptr;
+        }
+        if (askName)
+        {
+            unnamed_.push_back(path);
+        }
+        return editor;
+    }
+
+    std::wstring DocumentsController::savePathFor(std::size_t index) const
+    {
+        const std::wstring path = tabs_->pathAt(index);
+        NativeEditor* editor = tabs_->editorAt(index);
+        const bool askName = editor != nullptr && editor->isNewDocument() &&
+                             std::find(unnamed_.begin(), unnamed_.end(), path) != unnamed_.end();
+        if (!askName)
+        {
+            return path;
+        }
+        return showSaveDialog(context_ != nullptr && context_->frame != nullptr ? context_->frame->frameHandle() : nullptr, path);
+    }
+
     NativeEditor* DocumentsController::open(const std::wstring& path)
     {
         return openAt(path, 0, 0);
@@ -260,7 +326,8 @@ namespace codetools
         for (std::size_t i = 0; i < tabs_->count(); ++i)
         {
             NativeEditor* editor = tabs_->editorAt(i);
-            if (editor != nullptr && editor->isDirty() && !tabs_->pathAt(i).empty() && !save(i))
+            // A new document is written only when it is saved itself (it may have no name yet).
+            if (editor != nullptr && editor->isDirty() && !editor->isNewDocument() && !tabs_->pathAt(i).empty() && !save(i))
             {
                 ok = false;
             }
@@ -271,7 +338,12 @@ namespace codetools
     bool DocumentsController::save(std::size_t index)
     {
         NativeEditor* editor = tabs_->editorAt(index);
-        const std::wstring path = tabs_->pathAt(index);
+        const std::wstring old = tabs_->pathAt(index);
+        const std::wstring path = savePathFor(index);
+        if (editor != nullptr && path.empty() && !old.empty())
+        {
+            return false;   // Save As cancelled
+        }
         if (editor == nullptr || path.empty() || !editor->save(path.c_str(), path.size()))
         {
             if (context_ != nullptr && context_->status)
@@ -280,6 +352,7 @@ namespace codetools
             }
             return false;
         }
+        unnamed_.erase(std::remove(unnamed_.begin(), unnamed_.end(), old), unnamed_.end());
         tabs_->editorSaved(editor);
         return true;
     }
@@ -352,7 +425,7 @@ namespace codetools
         {
             return tabs_->closeActive();
         }
-        if (editor->isDirty() && !saveOrDiscard({editor}))
+        if (editor->isDirty() && !editor->isUntouchedNewDocument() && !saveOrDiscard({editor}))
         {
             return false;
         }
@@ -364,7 +437,7 @@ namespace codetools
         std::vector<NativeEditor*> dirty;
         for (std::size_t i = 0; i < tabs_->count(); ++i)
         {
-            if (NativeEditor* editor = tabs_->editorAt(i); editor != nullptr && editor->isDirty())
+            if (NativeEditor* editor = tabs_->editorAt(i); editor != nullptr && editor->isDirty() && !editor->isUntouchedNewDocument())
             {
                 dirty.push_back(editor);
             }
@@ -384,8 +457,18 @@ namespace codetools
         {
             return false;
         }
-        const std::wstring& path = tabs_->activePath();
+        const std::size_t index = indexOf(editor);
+        const std::wstring old = tabs_->pathAt(index);
+        const std::wstring path = savePathFor(index);
+        if (path.empty())
+        {
+            return false;   // Save As cancelled
+        }
         const bool saved = editor->save(path.c_str(), path.size());
+        if (saved)
+        {
+            unnamed_.erase(std::remove(unnamed_.begin(), unnamed_.end(), old), unnamed_.end());
+        }
         tabs_->editorSaved(editor);
         if (context_ != nullptr && context_->status)
         {

@@ -40,8 +40,9 @@ namespace codetools
         // Stops the explorer before its views go.
         void shutdown();
 
-        // Class diagrams (CL-2): a new, empty one in the folder (File > New > Class Diagram); one showing a class and its
-        // relations (the Symbols view's Show in New Diagram); a class added to one. The path, or "" when it failed.
+        // Class diagrams (CL-2): a new, empty one (File > New > Class Diagram); one showing a class and its relations (the
+        // Symbols view's Show in New Diagram); a class added to one. The first two open an unsaved tab, named for a free
+        // file in the folder, that nothing writes until it is saved: its path, or "" when it failed.
         std::string newClassDiagram();
         std::string showInNewDiagram(const std::string& classId);
         bool addToDiagram(const std::string& classId, const std::string& diagramPath);
@@ -58,7 +59,9 @@ namespace codetools
         std::unique_ptr<CodeToolsVsix::ProjectExplorer> explorer_;
         std::string folder_;
         // A file in the folder named `stem`.ctdiagram, or "stem 2.ctdiagram" and on when that's taken.
+        // (Nor the name of an open tab: a new diagram's tab has no file yet.)
         std::string freeDiagramPath(const std::string& stem) const;
-        std::string writeDiagram(const std::string& stem, const std::string& text);
+        // A new, unsaved diagram tab named after `stem`; `askName`: its first save asks where (Untitled).
+        std::string openNewDiagram(const std::string& stem, const std::string& text, bool askName);
     };
 }

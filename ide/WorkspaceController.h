@@ -65,6 +65,8 @@ namespace codetools
         void enterFolder(const std::string& folder);   // before the explorer opens it: approvals, preset, launches
         void restoreViews();                           // after: layout and tabs
         void captureTabs();
+        // A class diagram's key in PrivateState::diagramViews: its path relative to the folder, absolute outside it.
+        std::string diagramKey(const std::wstring& path) const;
         void restoreTabs();
         void watchPrivate();
         void fillRecentMenu(newui::MenuItem& item);

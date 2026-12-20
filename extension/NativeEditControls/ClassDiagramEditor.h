@@ -26,6 +26,10 @@ namespace CodeToolsVsix
         bool isDirty() const override;
         bool execCommand(EditorCommand command, std::uint32_t flags, const EditorCommandArgs* args) override;
         std::wstring currentPath() const override;
+        bool isNewDocument() const override;
+        bool isUntouchedNewDocument() const override;
+        // A new diagram at `path` (not written until saved), from .ctdiagram text.
+        bool loadNew(const std::wstring& path, const std::string& text);
         bool documentText(std::wstring& out) const override;
 
         static constexpr const wchar_t* kExtension = L".ctdiagram";

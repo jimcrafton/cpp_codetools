@@ -49,6 +49,7 @@ namespace CodeToolsVsix
         static constexpr float kMaxZoom = 3.0f;
         static constexpr float kWheelStep = 0.5f;   // pixels scrolled per wheel delta unit (120 a notch)
 
+        void repaint();
         void paint(BLContext& ctx) override;
         void automationItems(std::vector<newui::AutomationItem>& out) const override;
 
@@ -79,7 +80,6 @@ namespace CodeToolsVsix
         void moveWithinBox(int step);
         void reveal(const newui::Rect& diagram);
         void scrollBy(float dx, float dy);
-        void repaint();
 
         // Paint parts, in diagram units (the context is scaled).
         void paintEdges(BLContext& ctx) const;

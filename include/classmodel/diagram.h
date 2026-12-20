@@ -26,9 +26,10 @@ struct DiagramEntry {
     void setFolded(Access access, bool folded);
 };
 
+// Zoom and scroll: one user's view, kept in the private workspace state, never in the shared file.
 struct DiagramView {
     double zoom = 1.0;
-    double scrollX = 0.0;   // diagram units at the view's top-left
+    double scrollX = 0.0;   // pixels at this zoom: the view's top-left is (scrollX, scrollY) / zoom in diagram units
     double scrollY = 0.0;
 };
 
@@ -36,6 +37,8 @@ struct DiagramDocument {
     std::string focus;                  // the class it was opened for ("" none): its private band starts open
     std::vector<DiagramEntry> classes;
     DiagramView view;
+    bool hasView = false;               // the file had a `view` (files before it moved out): used once, not written
+
 
     DiagramEntry* find(const std::string& id);
     const DiagramEntry* find(const std::string& id) const;
@@ -43,6 +46,8 @@ struct DiagramDocument {
     // Returns the entry (the existing one when it is already shown).
     DiagramEntry& add(const std::string& id, const std::string& name, bool outside);
     bool remove(const std::string& id);
+    // Puts a class at x, y, rounded to whole diagram units, and marks it placed. False when it isn't shown.
+    bool moveTo(const std::string& id, double x, double y);
 };
 
 const char* accessName(Access access);   // "public", "protected", "private", "" for None

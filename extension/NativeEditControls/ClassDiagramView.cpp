@@ -53,6 +53,12 @@ namespace CodeToolsVsix
         canvas_->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
 
         connect(model().onChanged, [this](newui::Model& sender) { return handleModelChanged(sender); });
+        connect(model().onViewChanged, [this](ClassDiagramModel&) {
+            if (!path_.empty()) {
+                onViewChanged(*this);
+            }
+            return newui::SyncReturn::Handled;
+        });
         connect(canvas_->onOpenLocation, [this](ClassDiagramCanvas&, const std::string& file, std::size_t line, bool activate) {
             onOpenLocation(*this, file, line, activate);
             return newui::SyncReturn::Handled;
@@ -107,6 +113,28 @@ namespace CodeToolsVsix
             return false;
         }
         path_ = path;
+        isNew_ = false;
+        // This user's view of it; else one an older file still carries (not written back: the next save drops it).
+        classmodel::DiagramView view;
+        bool found = false;
+        onViewWanted.syncCallFirst(*this, view, found);
+        if (found && view.zoom > 0.0) {
+            model().setView(view);
+        } else if (model().document().hasView) {
+            model().setView(model().document().view);
+        }
+        canvas_->repaint();
+        return true;
+    }
+
+    bool ClassDiagramView::loadNew(const std::wstring& path, const std::string& text, std::string& error)
+    {
+        path_ = path;
+        if (!model().loadText(text, error)) {
+            path_.clear();
+            return false;
+        }
+        isNew_ = true;
         return true;
     }
 
@@ -115,7 +143,13 @@ namespace CodeToolsVsix
         if (!model().save(newui::wideToUtf8(path), error)) {
             return false;
         }
+        const bool moved = path != path_;
         path_ = path;
+        isNew_ = false;
+        if (moved) {
+            onViewChanged(*this);   // kept under its new name
+        }
+        onStateChanged(*this);
         return true;
     }
 

@@ -51,8 +51,19 @@ namespace codetools
         std::vector<LaunchSettings> launch;
     };
 
+    // One user's zoom and scroll on a class diagram (never in the shared .ctdiagram file).
+    struct DiagramViewState
+    {
+        std::string path;   // relative to the folder; absolute for one outside it
+        double zoom = 1.0;
+        double scrollX = 0.0;
+        double scrollY = 0.0;
+    };
+
     struct PrivateState
     {
+        static constexpr std::size_t kMaxDiagramViews = 200;   // the most recently changed are kept
+
         std::string folder;   // whose state this is (Workspace::identity); another folder's file is not used
         std::vector<std::string> mcpApprovedFiles;    // files outside the folder the MCP tools may change
         std::vector<std::string> mcpApprovedDumps;    // dumps outside it debug_open_dump may open
@@ -63,6 +74,7 @@ namespace codetools
         std::string debugArgs;
         std::string debugCwd;
         std::string debugSymbols;
+        std::vector<DiagramViewState> diagramViews;   // least recently changed first
     };
 
     class Workspace

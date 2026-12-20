@@ -14,6 +14,7 @@
 #include <newui/menus.h>
 #include <newui/runloop.h>
 #include <newui/utils.h>
+#include <classmodel/diagram.h>
 #include <paths/paths.h>
 
 #include <algorithm>
@@ -73,6 +74,36 @@ namespace codetools
             private_.claudeAlwaysAllow = groups;
             return workspace_ && workspace_->savePrivate(private_) ? workspace_->privateFile().u8string() : std::string();
         };
+        // Diagrams' zoom and scroll: one user's, so the private state keeps them (CL-2 follow-up).
+        connect(context.documents->onDiagramViewWanted, [this](DocumentsController&, const std::wstring& path, classmodel::DiagramView& view, bool& found) {
+            const std::string key = diagramKey(path);
+            for (const DiagramViewState& state : private_.diagramViews)
+            {
+                if (!key.empty() && state.path == key)
+                {
+                    view.zoom = state.zoom;
+                    view.scrollX = state.scrollX;
+                    view.scrollY = state.scrollY;
+                    found = true;
+                }
+            }
+            return newui::SyncReturn::Handled;
+        });
+        connect(context.documents->onDiagramViewChanged, [this](DocumentsController&, const std::wstring& path, const classmodel::DiagramView& view) {
+            const std::string key = diagramKey(path);
+            if (key.empty())
+            {
+                return newui::SyncReturn::Ignored;
+            }
+            std::vector<DiagramViewState>& views = private_.diagramViews;
+            views.erase(std::remove_if(views.begin(), views.end(), [&key](const DiagramViewState& s) { return s.path == key; }), views.end());
+            views.push_back(DiagramViewState{key, view.zoom, view.scrollX, view.scrollY});
+            if (views.size() > PrivateState::kMaxDiagramViews)
+            {
+                views.erase(views.begin());
+            }
+            return newui::SyncReturn::Handled;   // written with the rest of the private state
+        });
         context.commands->add({"file.removeMissingRecent", [this]() { removeMissing(); }});
         context.commands->add({"file.clearRecent", [this]() { session_.recentFolders.clear(); }});
     }
@@ -124,6 +155,22 @@ namespace codetools
         }
     }
 
+    std::string WorkspaceController::diagramKey(const std::wstring& path) const
+    {
+        if (!workspace_ || path.empty())
+        {
+            return std::string();
+        }
+        const std::filesystem::path file = std::filesystem::path(path).lexically_normal();
+        const std::filesystem::path root = workspace_->folder().lexically_normal();
+        if (paths::isUnder(file.wstring(), root.wstring()))
+        {
+            // Not lexically_relative(): the two may differ in case ("d:" and "D:").
+            return std::filesystem::path(file.wstring().substr(root.wstring().size())).relative_path().generic_u8string();
+        }
+        return file.generic_u8string();
+    }
+
     void WorkspaceController::captureTabs()
     {
         shared_.tabs.clear();
@@ -134,6 +181,10 @@ namespace codetools
         const std::wstring active = tabs.activePath();
         for (std::size_t i = 0; i < tabs.count(); ++i)
         {
+            if (NativeEditor* editor = tabs.editorAt(i); editor != nullptr && editor->isNewDocument())
+            {
+                continue;   // no file yet: nothing to open again
+            }
             const std::filesystem::path path = std::filesystem::path(tabs.pathAt(i)).lexically_normal();
             OpenTab tab;
             tab.position = int(i);
@@ -166,7 +217,7 @@ namespace codetools
         for (std::size_t i = tabs.count(); i-- > 0;)
         {
             NativeEditor* editor = tabs.editorAt(i);
-            if (editor != nullptr && editor->isDirty())
+            if (editor != nullptr && editor->isDirty() && !editor->isUntouchedNewDocument())
             {
                 ++kept;
                 continue;

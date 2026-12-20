@@ -56,11 +56,14 @@ TEST(DiagramDocument, RoundTrip) {
 
     DiagramDocument read;
     std::string error;
-    ASSERT_TRUE(parseDiagram(writeDiagram(document), read, &error)) << error;
+    const std::string text = writeDiagram(document);
+    ASSERT_TRUE(parseDiagram(text, read, &error)) << error;
     EXPECT_EQ(read.focus, document.focus);
-    EXPECT_EQ(read.view.zoom, 0.75);
-    EXPECT_EQ(read.view.scrollX, -20);
-    EXPECT_EQ(read.view.scrollY, 35.5);
+    // Zoom and scroll are one user's: the private workspace state keeps them, the shared file doesn't.
+    EXPECT_EQ(text.find("view"), std::string::npos) << text;
+    EXPECT_EQ(text.find("zoom"), std::string::npos) << text;
+    EXPECT_FALSE(read.hasView);
+    EXPECT_EQ(read.view.zoom, 1.0);
     ASSERT_EQ(read.classes.size(), 3u);
     for (std::size_t i = 0; i < 3; ++i) {
         const DiagramEntry& a = document.classes[i];
@@ -108,6 +111,48 @@ TEST(DiagramDocument, SavingAgainKeepsTheFilesCommentsAndLayout) {
     ASSERT_TRUE(parseDiagram(saved, again));
     EXPECT_EQ(again.find("c:@S@Shape")->x, 340);
     EXPECT_EQ(writeDiagram(again, saved), saved) << "nothing changed: the same text";
+}
+
+TEST(DiagramDocument, AnOldFilesViewIsReadThenDroppedOnTheNextSave) {
+    const std::string file =
+        "{\n"
+        "  type: \"ClassDiagram\",\n"
+        "  // looked at closely\n"
+        "  view: { zoom: 1.5, scrollX: 40, scrollY: -12.5 },\n"
+        "  classes: [\n"
+        "    { type: \"Class\", name: \"geo::Shape\", id: \"c:@S@Shape\", x: 300, y: 0 },\n"
+        "  ],\n"
+        "}\n";
+    DiagramDocument document;
+    ASSERT_TRUE(parseDiagram(file, document));
+    EXPECT_TRUE(document.hasView);
+    EXPECT_EQ(document.view.zoom, 1.5);
+    EXPECT_EQ(document.view.scrollX, 40);
+    EXPECT_EQ(document.view.scrollY, -12.5);
+
+    const std::string saved = writeDiagram(document, file);
+    EXPECT_EQ(saved.find("view"), std::string::npos) << saved;
+    EXPECT_EQ(saved.find("zoom"), std::string::npos) << saved;
+    EXPECT_NE(saved.find("x: 300"), std::string::npos) << saved;
+    DiagramDocument again;
+    ASSERT_TRUE(parseDiagram(saved, again));
+    EXPECT_FALSE(again.hasView);
+    EXPECT_EQ(again.find("c:@S@Shape")->x, 300);
+}
+
+TEST(DiagramDocument, AMovedBoxLandsOnWholeUnits) {
+    DiagramDocument document = threeClasses();
+    EXPECT_TRUE(document.moveTo("c:@S@Shape", 120.4, -33.6));
+    const DiagramEntry& shape = *document.find("c:@S@Shape");
+    EXPECT_TRUE(shape.placed);
+    EXPECT_EQ(shape.x, 120);
+    EXPECT_EQ(shape.y, -34);
+    EXPECT_TRUE(document.moveTo("c:@S@Shape", 79.5, 0.49));
+    EXPECT_EQ(document.find("c:@S@Shape")->x, 80);
+    EXPECT_EQ(document.find("c:@S@Shape")->y, 0);
+    const std::string text = writeDiagram(document);
+    EXPECT_NE(text.find("x: 80, y: 0"), std::string::npos) << "no fractions in the file: " << text;
+    EXPECT_FALSE(document.moveTo("c:@S@Nothing", 1, 1));
 }
 
 TEST(DiagramDocument, NotADiagram) {
