@@ -1,0 +1,71 @@
+// The files a class edit changed in hidden buffers, with their diffs (docs/class-view-plan.md CL-3c).
+// ClassEditReviewDialog finds these named nodes and wires behavior onto them.
+{
+  meta: { author: "", date: "2026-12-20", copyright: "", version: "0.1.0" },
+  type: "Frame",
+  title: "Review Class Edit",
+  name: "classeditreview",
+  bounds: { type: "Rect", pos: { type: "Point", x: 200, y: 150 }, size: { type: "Size", width: 900, height: 600 } },
+  rootView: {
+    type: "RootView",
+    bounds: { type: "Rect", pos: { type: "Point", x: 0, y: 0 }, size: { type: "Size", width: 900, height: 562 } },
+    visible: true,
+    name: "rootview",
+    layout: { type: "FlexLayout", orientation: "Vertical", spacing: 6, padding: 12, crossAxisAlignment: "Stretch" },
+    childViews: [
+      {
+        type: "Label",
+        name: "reviewTitle",
+        text: "",
+        style: { type: "LabelStyle", text: "", textColor: "WindowText" },
+        desiredSize: { type: "Size", width: 0, height: 22 },
+        desiredSizeOverride: true
+      },
+      {
+        type: "Splitter",
+        orientation: "Horizontal",
+        splitPosition: 260,
+        dividerThickness: 4,
+        minPaneSize: 80,
+        visible: true,
+        name: "reviewSplitter",
+        layoutParams: { type: "FlexLayoutParams", weight: 1 },
+        childViews: [
+          { type: "ListView", visible: true, name: "reviewFiles" },
+          {
+            type: "ScrollView",
+            visible: true,
+            name: "reviewDiffScroll",
+            childViews: [
+              { type: "TextControl", visible: true, name: "reviewDiff" }
+            ]
+          }
+        ]
+      },
+      {
+        type: "SubView",
+        visible: true,
+        name: "reviewFooter",
+        layout: { type: "FlexLayout", orientation: "Horizontal", mainAxisAlignment: "End", crossAxisAlignment: "Center", spacing: 8, padding: 4 },
+        desiredSize: { type: "Size", width: 0, height: 40 },
+        desiredSizeOverride: true,
+        childViews: [
+          {
+            type: "Button",
+            name: "reviewOpen",
+            text: "Open in a tab",
+            desiredSize: { type: "Size", width: 110, height: 26 },
+            desiredSizeOverride: true
+          },
+          {
+            type: "Button",
+            name: "reviewClose",
+            text: "Close",
+            desiredSize: { type: "Size", width: 80, height: 26 },
+            desiredSizeOverride: true
+          }
+        ]
+      }
+    ]
+  }
+}
