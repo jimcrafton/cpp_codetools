@@ -7,10 +7,15 @@
 #include <cpptools/parser.h>
 #include <cpptools_codegen/classbody.h>
 #include <cpptools_codegen/memberedits.h>
+#include <cpptools_codegen/projectedits.h>
 
 #include <newui/utils.h>
 
+#include <algorithm>
+#include <cctype>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <set>
 
@@ -230,6 +235,7 @@ namespace CodeToolsVsix
             std::function<std::vector<std::string>(const std::string&)> flags;
             std::shared_ptr<CompileBaseline> baseline;
             bool deleted = false;                    // the edit deletes it: errors go on the class's row
+            std::string rowId;                       // where its errors show when not the member's (a rename's new id)
         };
 
         EditDiagnostic note(const Subject& s, std::size_t line, std::string message)
@@ -540,7 +546,7 @@ namespace CodeToolsVsix
                 s.baseline->ready = true;
             }
             std::map<std::string, std::size_t> left = s.baseline->errors;
-            const std::string row = s.deleted ? s.classId : s.memberId;
+            const std::string row = !s.rowId.empty() ? s.rowId : s.deleted ? s.classId : s.memberId;
             for (const CompileError& e : compileErrors(s, now, input, cancelled)) {
                 auto known = left.find(e.key);
                 if (known != left.end() && known->second > 0) {
@@ -651,6 +657,625 @@ namespace CodeToolsVsix
         }
     }
 
+    namespace
+    {
+        // What a project-wide edit reads: the texts of the files it touches (as the buffers have them) and the index,
+        // brought up to date for those files first.
+        struct ProjectReading
+        {
+            const EditContext* context = nullptr;
+            std::shared_ptr<const classmodel::CodeIndex> index;
+            cg::FileTexts texts;   // by the index's path
+
+            const std::string& text(const std::string& file)
+            {
+                auto it = texts.find(file);
+                if (it == texts.end()) {
+                    it = texts.emplace(file, context->textOf(wide(file))).first;
+                }
+                return it->second;
+            }
+        };
+
+        // A declaration's name, as a site.
+        cg::NameSite nameSiteOf(ProjectReading& reading, const classmodel::CodeDeclaration& d)
+        {
+            cg::NameSite site;
+            site.file = d.file;
+            site.line = d.line;
+            site.column = d.column;
+            site.offset = cg::offsetOf(reading.text(d.file), d.line, d.column);
+            return site;
+        }
+
+        // The declarations' names and the references of `ids` (references at a declaration's name count once).
+        std::vector<cg::NameSite> sitesOf(ProjectReading& reading, const std::vector<std::string>& ids, bool declarations, bool references)
+        {
+            std::vector<cg::NameSite> out;
+            std::set<std::pair<std::string, std::size_t>> names;
+            for (const std::string& id : ids) {
+                for (const classmodel::CodeDeclaration& d : reading.index->declarationsOf(id)) {
+                    const cg::NameSite site = nameSiteOf(reading, d);
+                    if (site.offset == std::string::npos) {
+                        continue;
+                    }
+                    names.insert({ key(site.file), site.offset });
+                    if (declarations) {
+                        out.push_back(site);
+                    }
+                }
+            }
+            if (!references) {
+                return out;
+            }
+            for (const std::string& id : ids) {
+                for (const classmodel::CodeReference& ref : reading.index->referencesTo(id)) {
+                    if (names.count({ key(ref.file), ref.offset }) != 0) {
+                        continue;
+                    }
+                    reading.text(ref.file);
+                    cg::NameSite site;
+                    site.file = ref.file;
+                    site.offset = ref.offset;
+                    site.line = ref.line;
+                    site.column = ref.column;
+                    site.inMacro = ref.inMacro;
+                    out.push_back(site);
+                }
+            }
+            return out;
+        }
+
+        // The index, once it has read the files these ids are declared and used in as they are now (each one it read
+        // differently is read again, waiting briefly).
+        void refreshFor(ProjectReading& reading, const std::vector<std::string>& ids)
+        {
+            if (!reading.context->reindex) {
+                return;
+            }
+            std::set<std::string> files;
+            for (const std::string& id : ids) {
+                for (const classmodel::CodeDeclaration& d : reading.index->declarationsOf(id)) {
+                    files.insert(d.file);
+                }
+                for (const classmodel::CodeReference& ref : reading.index->referencesTo(id)) {
+                    files.insert(ref.file);
+                }
+            }
+            for (const std::string& file : files) {
+                const std::string& text = reading.text(file);
+                if (!reading.index->readText(file, text)) {
+                    if (std::shared_ptr<const classmodel::CodeIndex> fresh = reading.context->reindex(file, text)) {
+                        reading.index = fresh;
+                    }
+                }
+            }
+        }
+
+        // A method and the methods it overrides or is overridden by, across the classes: changing one alone breaks the
+        // override. (type, method) pairs, the method itself first.
+        std::vector<std::pair<const classmodel::Type*, const classmodel::Method*>> virtualFamily(const ClassSnapshot& classes,
+                                                                                                const classmodel::Type& type,
+                                                                                                const classmodel::Method& method)
+        {
+            std::vector<std::pair<const classmodel::Type*, const classmodel::Method*>> out{ { &type, &method } };
+            if (!method.isVirtual && !method.isPure && !method.isOverride) {
+                return out;
+            }
+            // The topmost base that declares the slot, then every class that overrides it below that.
+            const classmodel::Type* top = &type;
+            const classmodel::Method* topMethod = &method;
+            for (;;) {
+                const classmodel::Type* base = nullptr;
+                const classmodel::Method* up = overriddenBy(classes, *top, *topMethod, &base);
+                if (up == nullptr) {
+                    break;
+                }
+                top = base;
+                topMethod = up;
+            }
+            std::set<std::string> seen{ method.id };
+            if (topMethod != &method) {
+                out.push_back({ top, topMethod });
+                seen.insert(topMethod->id);
+            }
+            for (const auto& entry : classes.types) {
+                for (const classmodel::Method& m : entry.second->methods) {
+                    if (seen.count(m.id) != 0 || !sameSlot(m, *topMethod)) {
+                        continue;
+                    }
+                    // Derived from `top`?
+                    std::vector<std::string> pending(entry.second->baseIds.begin(), entry.second->baseIds.end());
+                    std::set<std::string> visited;
+                    bool derived = false;
+                    for (std::size_t i = 0; i < pending.size() && !derived; ++i) {
+                        if (!visited.insert(pending[i]).second) {
+                            continue;
+                        }
+                        derived = pending[i] == top->id;
+                        if (const classmodel::Type* b = classes.find(pending[i])) {
+                            pending.insert(pending.end(), b->baseIds.begin(), b->baseIds.end());
+                        }
+                    }
+                    if (derived) {
+                        out.push_back({ entry.second.get(), &m });
+                        seen.insert(m.id);
+                    }
+                }
+            }
+            return out;
+        }
+
+        // The classes derived from `classId`, at any depth.
+        std::vector<const classmodel::Type*> derivedFrom(const ClassSnapshot& classes, const std::string& classId)
+        {
+            std::vector<const classmodel::Type*> out;
+            for (const auto& entry : classes.types) {
+                std::vector<std::string> pending(entry.second->baseIds.begin(), entry.second->baseIds.end());
+                std::set<std::string> visited;
+                for (std::size_t i = 0; i < pending.size(); ++i) {
+                    if (!visited.insert(pending[i]).second) {
+                        continue;
+                    }
+                    if (pending[i] == classId) {
+                        out.push_back(entry.second.get());
+                        break;
+                    }
+                    if (const classmodel::Type* b = classes.find(pending[i])) {
+                        pending.insert(pending.end(), b->baseIds.begin(), b->baseIds.end());
+                    }
+                }
+            }
+            return out;
+        }
+
+        bool hasMember(const classmodel::Type& type, const std::string& name, const std::set<std::string>& except)
+        {
+            for (const classmodel::Field& f : type.fields) {
+                if (f.name == name && except.count(f.id) == 0) {
+                    return true;
+                }
+            }
+            for (const classmodel::Method& m : type.methods) {
+                if (m.name == name && except.count(m.id) == 0) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // An id with a name in it renamed: "c:@S@Shape@F@shapeAt#I#I#" with shapeAt -> cellAt. The last whole segment.
+        std::string renamedId(const std::string& id, const std::string& oldName, const std::string& newName)
+        {
+            std::size_t at = id.rfind("@" + oldName);
+            while (at != std::string::npos) {
+                const std::size_t end = at + 1 + oldName.size();
+                if (end == id.size() || id[end] == '@' || id[end] == '#' || id[end] == '>') {
+                    return id.substr(0, at + 1) + newName + id.substr(end);
+                }
+                at = at == 0 ? std::string::npos : id.rfind("@" + oldName, at - 1);
+            }
+            return id;
+        }
+
+        // The old name as a whole word in a file the index doesn't read: (line, column), at most `limit`.
+        std::vector<std::pair<std::size_t, std::size_t>> wordIn(const std::string& text, const std::string& word, std::size_t limit)
+        {
+            std::vector<std::pair<std::size_t, std::size_t>> out;
+            const auto identChar = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_'; };
+            std::size_t line = 1;
+            std::size_t lineStart = 0;
+            std::size_t scanned = 0;
+            for (std::size_t at = text.find(word); at != std::string::npos && out.size() < limit; at = text.find(word, at + 1)) {
+                for (; scanned < at; ++scanned) {
+                    if (text[scanned] == '\n') {
+                        ++line;
+                        lineStart = scanned + 1;
+                    }
+                }
+                if ((at > 0 && identChar(text[at - 1])) || (at + word.size() < text.size() && identChar(text[at + word.size()]))) {
+                    continue;
+                }
+                out.push_back({ line, at - lineStart + 1 });
+            }
+            return out;
+        }
+
+        // A place the edit couldn't change, while the old text is still there.
+        struct Leftover
+        {
+            std::string file;
+            std::size_t line = 0;
+            std::size_t column = 0;
+            std::string lineText;   // trimmed, as it was
+            std::string message;
+        };
+
+        std::vector<EditDiagnostic> leftoverCheck(const std::vector<Leftover>& leftovers, const std::string& word,
+                                                  const std::string& row, const EditCheckInput& input)
+        {
+            std::vector<EditDiagnostic> out;
+            for (const Leftover& l : leftovers) {
+                std::size_t line = l.line;
+                if (const std::string* text = textIn(input, l.file)) {
+                    line = l.lineText.empty() ? l.line : findLine(*text, l.lineText, l.line);
+                    if (line == 0 || (l.lineText.empty() && lineAt(*text, line).find(word) == std::string::npos)) {
+                        continue;   // changed by hand since
+                    }
+                }
+                EditDiagnostic d;
+                d.path = wide(l.file);
+                d.line = line;
+                d.column = l.column;
+                d.isError = false;
+                d.message = l.message;
+                d.symbolId = row;
+                out.push_back(std::move(d));
+            }
+            return out;
+        }
+
+        std::string spelledInclude(const std::string& from, const std::string& header)
+        {
+            const fs::path relative = fs::u8path(header).lexically_relative(fs::u8path(from).parent_path());
+            return relative.empty() ? fs::u8path(header).filename().u8string() : relative.generic_u8string();
+        }
+
+        bool isSourceFile(const std::string& path)
+        {
+            const std::string extension = newui::toLowerCase(fs::u8path(path).extension().u8string());
+            return extension == ".cpp" || extension == ".cc" || extension == ".cxx" || extension == ".c";
+        }
+    }
+
+    namespace
+    {
+        std::pair<int, std::size_t> fileDistance(const std::string& header, const std::string& file);
+
+        // The compile check of a project-wide edit: the files it changed (sources nearest the header first, then headers),
+        // with their text before, capped.
+        Subject projectSubject(const classmodel::Type& type, const std::string& memberId, const std::string& rowId,
+                               const std::vector<cg::FileText>& changed, const std::vector<std::string>& alsoRead,
+                               const CppClassEditBackend::FlagsProvider& flags, std::size_t cap)
+        {
+            Subject s;
+            s.classId = type.id;
+            s.className = type.name;
+            s.qualifiedName = type.qualifiedName;
+            s.header = headerOf(type);
+            s.target.owner = classTarget(type);
+            s.memberId = memberId;
+            s.rowId = rowId;
+            std::vector<std::string> files;
+            for (const cg::FileText& f : changed) {
+                s.textsBefore[key(f.path)] = f.before;
+                files.push_back(f.path);
+            }
+            for (const std::string& f : alsoRead) {
+                bool known = false;
+                for (const std::string& g : files) {
+                    known = known || sameFile(f, g);
+                }
+                if (!known) {
+                    files.push_back(f);
+                }
+            }
+            std::stable_sort(files.begin(), files.end(), [&s](const std::string& a, const std::string& b) {
+                if (isSourceFile(a) != isSourceFile(b)) {
+                    return isSourceFile(a);
+                }
+                return fileDistance(s.header, a) < fileDistance(s.header, b);
+            });
+            s.compileCandidates = files.size();
+            if (files.size() > cap) {
+                files.resize(cap);
+            }
+            s.compileFiles = std::move(files);
+            s.flags = flags;
+            s.baseline = std::make_shared<CompileBaseline>();
+            return s;
+        }
+
+        void addLeftovers(std::vector<Leftover>& out, ProjectReading& reading, const std::vector<cg::Unreached>& unreached)
+        {
+            for (const cg::Unreached& u : unreached) {
+                Leftover l;
+                l.file = u.file;
+                l.line = u.line;
+                l.column = u.column;
+                l.lineText = trimmed(lineAt(reading.text(u.file), u.line));
+                l.message = u.message;
+                out.push_back(std::move(l));
+            }
+        }
+
+        // The edit's files from the texts the planners left (each changed file once, against the text it was planned on).
+        void fill(ClassEdit& edit, const cg::FileTexts& before, const cg::FileTexts& after, std::vector<cg::FileText>& changed)
+        {
+            for (const auto& entry : after) {
+                const auto was = before.find(entry.first);
+                if (was == before.end() || was->second == entry.second) {
+                    continue;
+                }
+                const cg::TextReplacement r = cg::replacementBetween(was->second, entry.second);
+                ClassEditFile file;
+                file.path = wide(entry.first);
+                file.edits.push_back(ByteEdit{ r.offset, r.length, r.text });
+                edit.files.push_back(std::move(file));
+                changed.push_back({ entry.first, was->second, entry.second });
+            }
+        }
+
+        void apply(cg::FileTexts& texts, const cg::ProjectEditResult& result)
+        {
+            for (const cg::FileText& f : result.files) {
+                texts[f.path] = f.after;
+            }
+        }
+
+        bool planProjectEdit(const MemberEditRequest& request, const EditContext& context, std::shared_ptr<const classmodel::CodeIndex> index,
+                             const classmodel::Type& type, const cg::MemberEditFiles& files, const cg::MemberTarget& member,
+                             const CppClassEditBackend::FlagsProvider& flags, ClassEdit& edit, std::string& error)
+        {
+            if (index == nullptr) {
+                error = "the project isn't indexed yet: it is needed to find every use";
+                return false;
+            }
+            ProjectReading reading;
+            reading.context = &context;
+            reading.index = index;
+            reading.texts[files.headerPath] = files.header;
+            if (!files.sourcePath.empty()) {
+                reading.texts[files.sourcePath] = files.source;
+            }
+            std::vector<Leftover> leftovers;
+            std::string word;     // what a leftover still says
+            std::string rowId;    // where the edit's diagnostics show
+            std::size_t cap = CppClassEditBackend::kMaxCompileFiles;
+            std::vector<std::string> alsoRead;
+            cg::FileTexts texts;  // the texts afterwards (starting from what was read)
+
+            if (request.op == MemberEditRequest::Op::Rename) {
+                const std::string newName = trimmed(request.text);
+                const bool isClass = request.memberId.empty();
+                const std::string oldName = isClass ? type.name : member.name;
+                std::vector<std::string> ids;
+                std::set<std::string> renamed;
+                if (isClass) {
+                    ids.push_back(type.id);
+                    for (const classmodel::Method& m : type.methods) {
+                        if (m.name == type.name || m.name == "~" + type.name) {
+                            ids.push_back(m.id);   // constructors and the destructor
+                        }
+                    }
+                    // Another class of that name in the same scope.
+                    const std::size_t colon = type.qualifiedName.rfind("::");
+                    const std::string wanted = (colon == std::string::npos ? std::string() : type.qualifiedName.substr(0, colon + 2)) + newName;
+                    for (const auto& entry : context.classes->types) {
+                        if (entry.second->qualifiedName == wanted) {
+                            error = "there is already a class " + wanted;
+                            return false;
+                        }
+                    }
+                    rowId = renamedId(type.id, oldName, newName);
+                } else {
+                    const classmodel::Method* method = methodOf(type, request.memberId);
+                    if (method != nullptr && (method->name == type.name || method->name == "~" + type.name)) {
+                        error = "rename the class to rename its constructors and destructor";
+                        return false;
+                    }
+                    if (method != nullptr) {
+                        for (const auto& member : virtualFamily(*context.classes, type, *method)) {
+                            ids.push_back(member.second->id);
+                        }
+                    } else {
+                        ids.push_back(request.memberId);
+                    }
+                    renamed.insert(ids.begin(), ids.end());
+                    // The name taken in the class, its bases or the classes derived from it (a hidden or overriding
+                    // member would change what the code calls).
+                    std::vector<const classmodel::Type*> scope{ &type };
+                    for (const std::string& id : type.baseIds) {
+                        if (const classmodel::Type* b = context.classes->find(id)) {
+                            scope.push_back(b);
+                        }
+                    }
+                    for (const classmodel::Type* d : derivedFrom(*context.classes, type.id)) {
+                        scope.push_back(d);
+                    }
+                    for (const classmodel::Type* t : scope) {
+                        if (hasMember(*t, newName, renamed)) {
+                            error = t == &type ? type.name + " already has a member named '" + newName + "'"
+                                               : t->name + " already has a member named '" + newName + "' (" +
+                                                     (std::find(type.baseIds.begin(), type.baseIds.end(), t->id) != type.baseIds.end()
+                                                          ? "a base of " : "derived from ") +
+                                                     type.name + ")";
+                            return false;
+                        }
+                    }
+                    rowId = type.id;
+                }
+                refreshFor(reading, ids);
+                const std::vector<cg::NameSite> sites = sitesOf(reading, ids, true, true);
+                const cg::ProjectEditResult result = cg::planRename(reading.texts, sites, oldName, newName);
+                if (!result.ok) {
+                    error = result.error;
+                    return false;
+                }
+                texts = reading.texts;
+                apply(texts, result);
+                addLeftovers(leftovers, reading, result.unreached);
+                for (const cg::NameSite& site : sites) {
+                    alsoRead.push_back(site.file);   // a use it couldn't change (in a macro) breaks there
+                }
+                // Files the index doesn't read may use it too: listed, not changed.
+                if (context.unindexedFiles) {
+                    std::size_t listed = 0;
+                    for (const std::string& file : context.unindexedFiles()) {
+                        if (listed >= CppClassEditBackend::kMaxUnindexedListed) {
+                            break;
+                        }
+                        if (reading.texts.count(file) != 0) {
+                            continue;
+                        }
+                        std::ifstream in(fs::u8path(file), std::ios::binary);
+                        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                        for (const auto& at : wordIn(text, oldName, CppClassEditBackend::kMaxUnindexedListed - listed)) {
+                            Leftover l;
+                            l.file = file;
+                            l.line = at.first;
+                            l.column = at.second;
+                            l.lineText = trimmed(lineAt(text, at.first));
+                            l.message = "not renamed: " + fs::u8path(file).filename().u8string() + ":" + std::to_string(at.first) +
+                                        " isn't in the index (it may use '" + oldName + "')";
+                            leftovers.push_back(std::move(l));
+                            ++listed;
+                        }
+                    }
+                }
+                word = oldName;
+                cap = CppClassEditBackend::kMaxRenameCompileFiles;
+                edit.label = "Rename " + oldName + " to " + newName;
+            } else if (request.op == MemberEditRequest::Op::FieldType) {
+                const std::string newType = trimmed(request.text);
+                const std::string oldType = cg::fieldTypeOf(files.header, member);
+                if (oldType.empty()) {
+                    error = "the type of '" + member.name + "' wasn't found";
+                    return false;
+                }
+                refreshFor(reading, { request.memberId });
+                texts = reading.texts;
+                std::vector<cg::NameSite> uses = sitesOf(reading, { request.memberId }, false, true);
+                for (const cg::NameSite& use : uses) {
+                    alsoRead.push_back(use.file);
+                }
+                texts = reading.texts;
+                if (cg::arrowType(oldType) != cg::arrowType(newType)) {
+                    const cg::ProjectEditResult access = cg::planMemberAccess(reading.texts, uses, member.name, cg::arrowType(newType));
+                    apply(texts, access);
+                    addLeftovers(leftovers, reading, access.unreached);
+                }
+                cg::MemberEditFiles now = files;
+                now.header = texts[files.headerPath];
+                const cg::MemberEditResult declared = cg::planFieldType(now, member, newType);
+                if (!declared.ok) {
+                    error = declared.error;
+                    return false;
+                }
+                std::string header = declared.header;
+                // What the new type names: its header included, or a forward declaration when a pointer or reference is
+                // all it needs.
+                for (const std::string& name : cg::namesIn(newType)) {
+                    const std::size_t colon = name.rfind("::");
+                    const std::string last = colon == std::string::npos ? name : name.substr(colon + 2);
+                    const classmodel::Type* named = nullptr;
+                    for (const auto& entry : context.classes->types) {
+                        if (entry.second->qualifiedName == name || (named == nullptr && entry.second->name == last)) {
+                            named = entry.second.get();
+                        }
+                    }
+                    if (named == nullptr || named->id == type.id || sameFile(headerOf(*named), files.headerPath) ||
+                        index->reaches(files.headerPath, headerOf(*named))) {
+                        continue;
+                    }
+                    header = cg::needsDefinition(newType, named->name)
+                                 ? cg::withInclude(header, spelledInclude(files.headerPath, headerOf(*named)))
+                                 : cg::withForwardDeclaration(header, named->qualifiedName, named->kind == classmodel::TypeKind::Struct);
+                }
+                texts[files.headerPath] = header;
+                word = std::string();
+                rowId = request.memberId;
+                edit.label = "Make " + member.name + " " + newType;
+            } else {
+                const classmodel::Method* method = methodOf(type, request.memberId);
+                if (method == nullptr) {
+                    error = "'" + member.name + "' is not a method";
+                    return false;
+                }
+                const auto family = virtualFamily(*context.classes, type, *method);
+                std::vector<std::string> ids;
+                for (const auto& m : family) {
+                    ids.push_back(m.second->id);
+                }
+                refreshFor(reading, ids);
+                const std::vector<cg::NameSite> calls = sitesOf(reading, ids, false, true);
+                std::vector<cg::CallArgument> arguments;
+                std::vector<cg::SignatureParameter> parameters;
+                for (const MemberEditParameter& p : request.parameters) {
+                    cg::CallArgument a;
+                    a.from = p.from;
+                    a.value = p.from < 0 ? trimmed(p.valueAtCalls) : std::string();
+                    if (p.from < 0 && a.value.empty() && trimmed(p.defaultValue).empty()) {
+                        error = "the new parameter '" + trimmed(p.declaration) + "' needs a default value or a value to pass at the calls";
+                        return false;
+                    }
+                    arguments.push_back(a);
+                    cg::SignatureParameter sp;
+                    sp.from = p.from;
+                    sp.declaration = p.declaration;
+                    sp.defaultValue = p.defaultValue;
+                    parameters.push_back(sp);
+                }
+                const cg::ProjectEditResult called = cg::planCallSites(reading.texts, calls, member.name, arguments);
+                texts = reading.texts;
+                apply(texts, called);
+                addLeftovers(leftovers, reading, called.unreached);
+                // The declarations and definitions: this method's and its overrides', each in its own class's files.
+                for (const auto& m : family) {
+                    cg::MemberEditFiles f;
+                    f.headerPath = headerOf(*m.first);
+                    f.sourcePath = CppClassEditBackend::sourceFileOf(*m.first, context);
+                    f.header = texts.count(f.headerPath) != 0 ? texts[f.headerPath] : reading.text(f.headerPath);
+                    if (!f.sourcePath.empty()) {
+                        f.source = texts.count(f.sourcePath) != 0 ? texts[f.sourcePath] : reading.text(f.sourcePath);
+                    }
+                    cg::MemberTarget target;
+                    memberTarget(*m.first, m.second->id, f.sourcePath, target);
+                    const cg::MemberEditResult declared = cg::planSignature(f, target, parameters);
+                    if (!declared.ok) {
+                        error = m.first == &type ? declared.error : m.first->name + "::" + m.second->name + ": " + declared.error;
+                        return false;
+                    }
+                    texts[f.headerPath] = declared.header;
+                    if (!f.sourcePath.empty()) {
+                        texts[f.sourcePath] = declared.source;
+                    }
+                }
+                for (const cg::NameSite& call : calls) {
+                    alsoRead.push_back(call.file);
+                }
+                word = member.name;
+                rowId = type.id;   // the method's id names its parameters: it changes
+                edit.label = "Change the signature of " + member.name;
+            }
+
+            std::vector<cg::FileText> changed;
+            for (const auto& entry : texts) {
+                reading.text(entry.first);
+            }
+            fill(edit, reading.texts, texts, changed);
+            if (edit.files.empty()) {
+                error = "nothing to change";
+                return false;
+            }
+            edit.subjects = { type.id };
+            if (!leftovers.empty()) {
+                edit.ownChecks.push_back([leftovers, word, rowId](const EditCheckInput& input) {
+                    return leftoverCheck(leftovers, word, rowId, input);
+                });
+                for (const Leftover& l : leftovers) {
+                    edit.reads.push_back(wide(l.file));
+                }
+            }
+            const Subject subject = projectSubject(type, request.memberId, rowId, changed, alsoRead, flags, cap);
+            edit.ownChecks.push_back([subject](const EditCheckInput& input) { return compileCheck(subject, input, {}); });
+            for (const std::string& file : subject.compileFiles) {
+                edit.reads.push_back(wide(file));
+            }
+            return true;
+        }
+    }
+
     std::string CppClassEditBackend::sourceFileOf(const classmodel::Type& type, const EditContext& context)
     {
         const std::string header = headerOf(type);
@@ -676,6 +1301,9 @@ namespace CodeToolsVsix
         for (const char* ext : { ".cpp", ".cc", ".cxx" }) {
             const fs::path candidate = fs::u8path(header).replace_extension(ext);
             std::error_code ignored;
+            if (sameFile(candidate.generic_u8string(), header)) {
+                continue;   // a class defined in a .cpp: that file is its header
+            }
             if (fs::exists(candidate, ignored) || (context.textOf && !context.textOf(candidate.wstring()).empty())) {
                 return candidate.generic_u8string();
             }
@@ -740,20 +1368,33 @@ namespace CodeToolsVsix
         return out;
     }
 
-    std::string CppClassEditBackend::commentOf(const std::string& classId, const std::string& memberId, const EditContext& context) const
+    std::string CppClassEditBackend::memberText(const std::string& classId, const std::string& memberId, MemberText what,
+                                                const EditContext& context) const
     {
         const classmodel::Type* type = context.classes != nullptr ? context.classes->find(classId) : nullptr;
         cg::MemberTarget target;
         if (type == nullptr || !context.textOf || !memberTarget(*type, memberId, std::string(), target)) {
             return std::string();
         }
-        return cg::docCommentOf(context.textOf(wide(headerOf(*type))), target);
+        const std::string header = context.textOf(wide(headerOf(*type)));
+        switch (what) {
+            case MemberText::Comment: return cg::docCommentOf(header, target);
+            case MemberText::FieldType: return cg::fieldTypeOf(header, target);
+            case MemberText::Parameters: {
+                std::string out;
+                for (const std::string& p : cg::parametersOf(header, target)) {
+                    out += (out.empty() ? "" : "\n") + p;
+                }
+                return out;
+            }
+        }
+        return std::string();
     }
 
     namespace
     {
         // How near `file` is to `header`: the same folder first, then the most path in common.
-        std::pair<int, std::size_t> distance(const std::string& header, const std::string& file)
+        std::pair<int, std::size_t> fileDistance(const std::string& header, const std::string& file)
         {
             const std::string a = key(header);
             const std::string b = key(file);
@@ -860,7 +1501,7 @@ namespace CodeToolsVsix
                 }
             }
             std::stable_sort(others.begin(), others.end(), [&s](const std::string& a, const std::string& b) {
-                return distance(s.header, a) < distance(s.header, b);
+                return fileDistance(s.header, a) < fileDistance(s.header, b);
             });
             std::vector<std::string> all;
             if (!source.empty()) {
@@ -1027,7 +1668,14 @@ namespace CodeToolsVsix
         if (!files.sourcePath.empty()) {
             files.source = context.textOf(wide(files.sourcePath));
         }
-        const std::string unsafe = crossCheck(*type, files.headerPath, files.header, context.index.get());
+        // The cross-check needs the index to have read the header as it is now: ask for that rather than skip it.
+        std::shared_ptr<const classmodel::CodeIndex> index = context.index;
+        if (index != nullptr && !index->readText(files.headerPath, files.header) && context.reindex) {
+            if (std::shared_ptr<const classmodel::CodeIndex> fresh = context.reindex(files.headerPath, files.header)) {
+                index = fresh;
+            }
+        }
+        const std::string unsafe = crossCheck(*type, files.headerPath, files.header, index.get());
         if (!unsafe.empty()) {
             error = unsafe;
             return false;
@@ -1037,7 +1685,8 @@ namespace CodeToolsVsix
         cg::MemberTarget member;
         const bool needsMember = request.op != MemberEditRequest::Op::AddField && request.op != MemberEditRequest::Op::AddMethod &&
                                  request.op != MemberEditRequest::Op::Override &&
-                                 !(request.op == MemberEditRequest::Op::Implement && request.memberId.empty());
+                                 !(request.op == MemberEditRequest::Op::Implement && request.memberId.empty()) &&
+                                 !(request.op == MemberEditRequest::Op::Rename && request.memberId.empty());
         if (needsMember) {
             if (!memberTarget(*type, request.memberId, files.sourcePath, member)) {
                 error = "that member isn't in " + type->name + " any more";
@@ -1048,6 +1697,10 @@ namespace CodeToolsVsix
                 error = "'" + member.name + "' can't be edited here: " + why;
                 return false;
             }
+        }
+        if (request.op == MemberEditRequest::Op::Rename || request.op == MemberEditRequest::Op::FieldType ||
+            request.op == MemberEditRequest::Op::Signature) {
+            return planProjectEdit(request, context, index, *type, files, member, flags_, edit, error);
         }
         cg::MemberEditResult result;
         std::string label;
@@ -1151,6 +1804,8 @@ namespace CodeToolsVsix
                                       : "Override " + std::to_string(bases.size()) + " methods in " + type->name;
             break;
         }
+        default:
+            break;
         }
         if (!result.ok) {
             error = result.error;

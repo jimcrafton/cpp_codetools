@@ -1,6 +1,7 @@
 #include "cpptools_codegen/memberedits.h"
 
 #include "cpptools_codegen/classbody.h"
+#include "cpptools_codegen/projectedits.h"
 
 #include <clang/Format/Format.h>
 #include <clang/Tooling/Core/Replacement.h>
@@ -1209,6 +1210,153 @@ MemberEditResult planAddMethod(const MemberEditFiles& files, const ClassTarget& 
     } else {
         std::string inlineBody = d.isVoid ? " {}" : " { return {}; }";
         insertInSection(files.header, body, access, -1, body.memberIndent + decl + inlineBody + body.newline, header);
+    }
+    return done(files, header, source);
+}
+
+namespace {
+
+// Where a field's type starts: past the specifiers and attributes in front of it.
+std::size_t typeStart(const std::string& h, const ClassItem& item) {
+    static const char* specifiers[] = { "static", "mutable", "inline", "constexpr", "thread_local" };
+    int brackets = 0;   // inside [[attributes]]
+    for (const SourceToken& t : codeTokens(h, item.start, item.nameBegin)) {
+        if (is(h, t, "[")) {
+            ++brackets;
+            continue;
+        }
+        if (is(h, t, "]")) {
+            --brackets;
+            continue;
+        }
+        bool specifier = false;
+        for (const char* s : specifiers) {
+            specifier = specifier || is(h, t, s);
+        }
+        if (brackets == 0 && !specifier) {
+            return t.begin;
+        }
+    }
+    return item.nameBegin;
+}
+
+}  // namespace
+
+std::string fieldTypeOf(const std::string& header, const MemberTarget& field) {
+    Found found;
+    std::string error;
+    if (field.isMethod || !findMember(header, field, found, error) || found.item().kind != ClassItem::Kind::Field) {
+        return std::string();
+    }
+    return trim(header.substr(typeStart(header, found.item()), found.item().nameBegin - typeStart(header, found.item())));
+}
+
+MemberEditResult planFieldType(const MemberEditFiles& files, const MemberTarget& field, const std::string& type) {
+    Found found;
+    std::string error;
+    if (field.isMethod) {
+        return failure(files, "'" + field.name + "' is not a field");
+    }
+    if (!findMember(files.header, field, found, error)) {
+        return failure(files, error);
+    }
+    const ClassItem& item = found.item();
+    if (item.kind != ClassItem::Kind::Field) {
+        return failure(files, "'" + field.name + "' is not a field");
+    }
+    if (item.names.size() > 1) {
+        return failure(files, "'" + field.name + "' is declared together with other fields: split the declaration first");
+    }
+    const std::string written = trim(type);
+    if (written.empty()) {
+        return failure(files, "the type can't be empty");
+    }
+    const std::size_t from = typeStart(files.header, item);
+    if (trim(files.header.substr(from, item.nameBegin - from)) == written) {
+        return failure(files, "'" + field.name + "' is already " + written);
+    }
+    TextEdits header(files.header);
+    TextEdits source(files.source);
+    header.replace(from, item.nameBegin - from, written + " ");
+    return done(files, header, source);
+}
+
+std::vector<std::string> parametersOf(const std::string& header, const MemberTarget& method) {
+    Found found;
+    std::string error;
+    if (!method.isMethod || !findMember(header, method, found, error) || found.item().parenClose <= found.item().parenOpen) {
+        return {};
+    }
+    const ClassItem& item = found.item();
+    std::vector<std::string> out = splitArguments(header.substr(item.parenOpen + 1, item.parenClose - item.parenOpen - 1));
+    if (out.size() == 1 && out[0] == "void") {
+        out.clear();
+    }
+    return out;
+}
+
+MemberEditResult planSignature(const MemberEditFiles& files, const MemberTarget& method, const std::vector<SignatureParameter>& parameters) {
+    Found found;
+    std::string error;
+    if (!method.isMethod) {
+        return failure(files, "'" + method.name + "' is not a method");
+    }
+    if (!findMember(files.header, method, found, error)) {
+        return failure(files, error);
+    }
+    const ClassItem& item = found.item();
+    if (item.parenClose <= item.parenOpen) {
+        return failure(files, "the parameters of '" + method.name + "' weren't found");
+    }
+    const std::vector<std::string> declared = parametersOf(files.header, method);
+    // Defaults must come last: a parameter without one after one with one doesn't compile.
+    bool defaulted = false;
+    for (const SignatureParameter& p : parameters) {
+        const bool has = p.from >= 0 ? (static_cast<std::size_t>(p.from) < declared.size() &&
+                                        declared[static_cast<std::size_t>(p.from)].find('=') != std::string::npos)
+                                     : !trim(p.defaultValue).empty();
+        if (defaulted && !has) {
+            return failure(files, "a parameter without a default value can't come after one with a default");
+        }
+        defaulted = defaulted || has;
+        if (p.from >= 0 && static_cast<std::size_t>(p.from) >= declared.size()) {
+            return failure(files, "'" + method.name + "' has no parameter " + std::to_string(p.from + 1));
+        }
+        if (p.from < 0 && trim(p.declaration).empty()) {
+            return failure(files, "a new parameter needs a type and a name");
+        }
+    }
+    const auto listText = [&parameters](const std::vector<std::string>& old, bool withDefaults) {
+        std::string out;
+        for (std::size_t i = 0; i < parameters.size(); ++i) {
+            const SignatureParameter& p = parameters[i];
+            std::string one = p.from >= 0 ? old[static_cast<std::size_t>(p.from)] : trim(p.declaration);
+            if (p.from < 0 && withDefaults && !trim(p.defaultValue).empty()) {
+                one += " = " + trim(p.defaultValue);
+            }
+            out += (i == 0 ? "" : ", ") + one;
+        }
+        return out;
+    };
+    TextEdits header(files.header);
+    TextEdits source(files.source);
+    const std::string newDeclared = listText(declared, true);
+    if (newDeclared == files.header.substr(item.parenOpen + 1, item.parenClose - item.parenOpen - 1)) {
+        return failure(files, "the parameters are the same");
+    }
+    header.replace(item.parenOpen + 1, item.parenClose - item.parenOpen - 1, newDeclared);
+    if (method.definitionLine > 0 && !item.hasBody) {
+        const FunctionDefinition def = findDefinition(files.source, method.name, method.definitionLine);
+        if (def.found && def.parenClose > def.parenOpen) {
+            std::vector<std::string> defined = splitArguments(files.source.substr(def.parenOpen + 1, def.parenClose - def.parenOpen - 1));
+            if (defined.size() == 1 && defined[0] == "void") {
+                defined.clear();
+            }
+            if (defined.size() != declared.size()) {
+                return failure(files, "the definition of '" + method.name + "' has a different number of parameters");
+            }
+            source.replace(def.parenOpen + 1, def.parenClose - def.parenOpen - 1, listText(defined, false));
+        }
     }
     return done(files, header, source);
 }

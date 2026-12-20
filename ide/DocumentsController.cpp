@@ -1,5 +1,6 @@
 #include "DocumentsController.h"
 
+#include "ClassEditReviewDialog.h"
 #include "CommandsController.h"
 
 #include <ClassDiagramEditor.h>
@@ -23,6 +24,9 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <set>
 
 using namespace CodeToolsVsix;
 
@@ -30,6 +34,11 @@ namespace codetools
 {
     namespace
     {
+        std::string fileName(const std::wstring& path)
+        {
+            return std::filesystem::path(path).filename().u8string();
+        }
+
         // A new editor in a child window of `parent`, built on the UI thread; its tab page sizes it once laid out.
         std::unique_ptr<NativeEditor> makeEditor(DocumentType type, HWND parent)
         {
@@ -164,9 +173,9 @@ namespace codetools
                     backend = classEdits_->backendFor(language);
                     return newui::SyncReturn::Handled;
                 });
-                connect(diagram->view()->onCommentWanted, [this](ClassDiagramView&, const std::string& classId, const std::string& memberId,
-                                                                 std::string& text) {
-                    text = classEdits_->commentOf(classId, memberId);
+                connect(diagram->view()->onMemberTextWanted, [this](ClassDiagramView&, const std::string& classId, const std::string& memberId,
+                                                                    MemberText what, std::string& text) {
+                    text = classEdits_->memberText(classId, memberId, what);
                     return newui::SyncReturn::Handled;
                 });
             }
@@ -203,6 +212,76 @@ namespace codetools
         tabs_->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
         tabs_->style().setBackgroundRole("WindowBackground");
         area.addChild(tabs_);
+        strip_ = area.findView<newui::SubView>("classEditStrip");
+        stripText_ = area.findView<newui::Label>("classEditStripText");
+        stripUndo_ = area.findView<newui::Button>("classEditUndo");
+        if (auto* saveAll = area.findView<newui::Button>("classEditSaveAll"))
+        {
+            connect(saveAll->onClick, [this](newui::Control&) {
+                newui::RunLoop::current().post(this, [this]() { saveHiddenBuffers(); });
+                return newui::SyncReturn::Handled;
+            });
+        }
+        if (auto* review = area.findView<newui::Button>("classEditReview"))
+        {
+            connect(review->onClick, [this](newui::Control&) {
+                newui::RunLoop::current().post(this, [this]() { reviewHiddenBuffers(); });
+                return newui::SyncReturn::Handled;
+            });
+        }
+        if (stripUndo_ != nullptr)
+        {
+            connect(stripUndo_->onClick, [this](newui::Control&) {
+                newui::RunLoop::current().post(this, [this]() { undoClassEdit(); });
+                return newui::SyncReturn::Handled;
+            });
+        }
+        connect(tabs_->onHiddenChanged, [this](DocumentTabs&) {
+            // Not inside the editor's own change: closing a clean one destroys it.
+            newui::RunLoop::current().post(this, [this]() {
+                closeCleanHidden();
+                refreshStrip();
+            });
+            return newui::SyncReturn::Handled;
+        });
+        connect(tabs_->onHiddenChangedOnDisk, [this](DocumentTabs&, const std::wstring& path, bool& reload) {
+            std::string from;
+            reload = classEdits_->reloadHidden(path, from);
+            if (reload && !from.empty() && context_ != nullptr && context_->status)
+            {
+                context_->status(fileName(path) + " changed on disk and was reloaded: \"" + from + "\" no longer changes it");
+            }
+            return newui::SyncReturn::Handled;
+        });
+        // The two questions about hidden buffers, as message boxes (one at a time).
+        connect(tabs_->onHiddenSettleAsked, [this](DocumentTabs&, const std::string& question, DocumentTabs::SettleAnswer& answer) {
+            if (asking_ || context_ == nullptr || context_->frame == nullptr)
+            {
+                return newui::SyncReturn(newui::SyncReturn::Ignored);
+            }
+            asking_ = true;
+            const newui::DialogResult result = newui::Dialog::showMessageBox(context_->frame->frameHandle(), question, "codetools",
+                                                                             newui::MessageBoxButtons::YesNoCancel, newui::MessageBoxIcon::Warning);
+            asking_ = false;
+            answer = result == newui::DialogResult::Yes  ? DocumentTabs::SettleAnswer::Save
+                     : result == newui::DialogResult::No ? DocumentTabs::SettleAnswer::Discard
+                                                         : DocumentTabs::SettleAnswer::Cancel;
+            return newui::SyncReturn(newui::SyncReturn::Handled);
+        });
+        connect(classEdits_->onReloadAsked, [this](ClassEdits&, const std::wstring& path, const std::string& label, bool& reload) {
+            if (asking_ || context_ == nullptr || context_->frame == nullptr)
+            {
+                return newui::SyncReturn(newui::SyncReturn::Ignored);
+            }
+            const std::string text = fileName(path) + " changed on disk.\n\nIt is one of the files \"" + label +
+                                     "\" changed without opening them, and it was edited since. Reload the files of this edit that "
+                                     "change on disk, and lose their unsaved text?";
+            asking_ = true;
+            reload = newui::Dialog::showMessageBox(context_->frame->frameHandle(), text, "codetools", newui::MessageBoxButtons::YesNo,
+                                                   newui::MessageBoxIcon::Warning) == newui::DialogResult::Yes;
+            asking_ = false;
+            return newui::SyncReturn(newui::SyncReturn::Handled);
+        });
         tabs_->setActiveSourceHandler([this](const std::wstring& path) {
             onActiveSourceChanged(*this, path);
         });
@@ -213,9 +292,9 @@ namespace codetools
         context_ = &context;
         classEdits_->setRunLoop(&newui::RunLoop::current());
         connect(classEdits_->onEditorWanted, [this](ClassEdits&, const std::wstring& path, bool& opened, NativeEditor*& editor) {
-            if (const std::optional<std::size_t> open = tabs_->find(path))
+            if (NativeEditor* buffer = tabs_->bufferFor(path))
             {
-                editor = tabs_->editorAt(*open);
+                editor = buffer;   // a tab, or a hidden buffer (left hidden)
                 return newui::SyncReturn::Handled;
             }
             editor = tabs_->openInBackground(path, typeFor(path));
@@ -223,8 +302,19 @@ namespace codetools
             return newui::SyncReturn::Handled;
         });
         connect(classEdits_->onOpenEditorWanted, [this](ClassEdits&, const std::wstring& path, NativeEditor*& editor) {
-            const std::optional<std::size_t> open = tabs_->find(path);
-            editor = open ? tabs_->editorAt(*open) : nullptr;
+            editor = tabs_->bufferFor(path);
+            return newui::SyncReturn::Handled;
+        });
+        connect(classEdits_->onHiddenEditorWanted, [this](ClassEdits&, const std::wstring& path, std::uint64_t id, const std::string& label,
+                                                         NativeEditor*& editor) {
+            editor = tabs_->openHidden(path, typeFor(path), id, label);
+            return newui::SyncReturn::Handled;
+        });
+        connect(classEdits_->onHiddenDone, [this](ClassEdits&, const std::wstring& path) {
+            if (const std::optional<std::size_t> hidden = tabs_->findHidden(path))
+            {
+                tabs_->closeHidden(*hidden);
+            }
             return newui::SyncReturn::Handled;
         });
         connect(classEdits_->onTabDone, [this](ClassEdits&, const std::wstring& path) {
@@ -237,6 +327,7 @@ namespace codetools
         connect(classEdits_->onChanged, [this](newui::Model&) {
             tabs_->refreshTitles();
             showEditDiagnostics();
+            refreshStrip();
             return newui::SyncReturn::Handled;
         });
         context.commands->add({"edit.undoClassEdit", [this]() { undoClassEdit(); }, [this]() { return classEdits_->canUndo(); }});
@@ -296,10 +387,13 @@ namespace codetools
             byFile[newui::utf8ToWide(newui::toLowerCase(newui::normalizePath(newui::wideToUtf8(d.path))))].push_back(BuildProblem{d.line, d.column, d.isError, d.message});
         }
         std::set<std::wstring> marked;
-        for (std::size_t i = 0; i < tabs_->count(); ++i)
+        // The tabs, then the hidden buffers (so a hidden one opened later shows them already).
+        for (std::size_t i = 0; i < tabs_->count() + tabs_->hiddenCount(); ++i)
         {
-            const std::wstring key = newui::utf8ToWide(newui::toLowerCase(newui::normalizePath(newui::wideToUtf8(tabs_->pathAt(i)))));
-            NativeEditor* editor = tabs_->editorAt(i);
+            const bool tab = i < tabs_->count();
+            const std::wstring path = tab ? tabs_->pathAt(i) : tabs_->hiddenPathAt(i - tabs_->count());
+            const std::wstring key = newui::utf8ToWide(newui::toLowerCase(newui::normalizePath(newui::wideToUtf8(path))));
+            NativeEditor* editor = tab ? tabs_->editorAt(i) : tabs_->hiddenEditorAt(i - tabs_->count());
             auto found = byFile.find(key);
             if (editor != nullptr && (found != byFile.end() || markedFiles_.count(key) != 0))
             {
@@ -428,7 +522,7 @@ namespace codetools
 
     bool DocumentsController::saveAll()
     {
-        bool ok = true;
+        bool ok = saveHiddenBuffers();
         for (std::size_t i = 0; i < tabs_->count(); ++i)
         {
             NativeEditor* editor = tabs_->editorAt(i);
@@ -553,7 +647,224 @@ namespace codetools
 
     bool DocumentsController::mayCloseAll()
     {
-        return saveOrDiscard(unsaved());
+        return settleHiddenBuffers() && saveOrDiscard(unsaved());
+    }
+
+    std::size_t DocumentsController::unsavedCount() const
+    {
+        std::size_t count = unsaved().size();
+        for (std::size_t i = 0; i < tabs_->hiddenCount(); ++i)
+        {
+            count += tabs_->hiddenEditorAt(i)->isDirty() ? 1 : 0;
+        }
+        return count;
+    }
+
+    namespace
+    {
+        std::wstring diskText(const std::wstring& path)
+        {
+            std::ifstream in(std::filesystem::path(path), std::ios::binary);
+            std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            if (bytes.compare(0, 3, "\xEF\xBB\xBF") == 0)
+            {
+                bytes.erase(0, 3);
+            }
+            return newui::utf8ToWide(bytes);
+        }
+
+    }
+
+    std::string DocumentsController::stripText() const
+    {
+        // The newest edit with unsaved hidden buffers, and how many more the older ones hold.
+        std::uint64_t newest = 0;
+        std::string label;
+        std::size_t files = 0;
+        std::size_t olderFiles = 0;
+        std::set<std::uint64_t> older;
+        for (std::size_t i = 0; i < tabs_->hiddenCount(); ++i)
+        {
+            if (!tabs_->hiddenEditorAt(i)->isDirty())
+            {
+                continue;
+            }
+            const std::uint64_t group = tabs_->hiddenGroupAt(i);
+            if (group > newest)
+            {
+                if (newest != 0)
+                {
+                    older.insert(newest);
+                    olderFiles += files;
+                }
+                newest = group;
+                label = tabs_->hiddenLabelAt(i);
+                files = 0;
+            }
+            if (group == newest)
+            {
+                ++files;
+            }
+            else
+            {
+                older.insert(group);
+                ++olderFiles;
+            }
+        }
+        if (newest == 0)
+        {
+            return std::string();
+        }
+        std::string text = label + ": " + std::to_string(files) + (files == 1 ? " file" : " files") + " changed, unsaved";
+        if (!older.empty())
+        {
+            text += " (and " + std::to_string(olderFiles) + " from " + std::to_string(older.size()) +
+                    (older.size() == 1 ? " earlier edit)" : " earlier edits)");
+        }
+        if (!classEdits_->hasEdit(newest))
+        {
+            text += "; too old to undo";
+        }
+        return text;
+    }
+
+    void DocumentsController::refreshStrip()
+    {
+        if (strip_ == nullptr)
+        {
+            return;
+        }
+        const std::string text = stripText();
+        if (stripText_ != nullptr)
+        {
+            stripText_->setText(text);
+        }
+        if (stripUndo_ != nullptr)
+        {
+            // Undo is Undo Last Class Edit: only while the newest edit is the strip's.
+            std::uint64_t newest = 0;
+            for (std::size_t i = 0; i < tabs_->hiddenCount(); ++i)
+            {
+                if (tabs_->hiddenEditorAt(i)->isDirty() && tabs_->hiddenGroupAt(i) > newest)
+                {
+                    newest = tabs_->hiddenGroupAt(i);
+                }
+            }
+            stripUndo_->setEnabled(newest != 0 && classEdits_->lastEditId() == newest);
+        }
+        if (strip_->isVisible() != !text.empty())
+        {
+            strip_->setVisible(!text.empty());
+            if (newui::View* area = strip_->parent())
+            {
+                area->updateLayout();
+            }
+        }
+    }
+
+    void DocumentsController::closeCleanHidden()
+    {
+        for (std::size_t i = tabs_->hiddenCount(); i > 0; --i)
+        {
+            NativeEditor* editor = tabs_->hiddenEditorAt(i - 1);
+            std::wstring text;
+            // Clean, or back to the file's text by hand (an undo in a tab that was hidden before).
+            if (!editor->isDirty() || (editor->documentText(text) && text == diskText(tabs_->hiddenPathAt(i - 1))))
+            {
+                tabs_->closeHidden(i - 1);
+            }
+        }
+    }
+
+    bool DocumentsController::saveHiddenBuffers()
+    {
+        std::vector<NativeEditor*> editors;
+        std::vector<std::wstring> paths;
+        std::set<std::uint64_t> groups;
+        for (std::size_t i = 0; i < tabs_->hiddenCount(); ++i)
+        {
+            if (tabs_->hiddenEditorAt(i)->isDirty())
+            {
+                editors.push_back(tabs_->hiddenEditorAt(i));
+                paths.push_back(tabs_->hiddenPathAt(i));
+                groups.insert(tabs_->hiddenGroupAt(i));
+            }
+        }
+        std::string failed;
+        std::size_t saved = 0;
+        for (std::size_t i = 0; i < editors.size(); ++i)
+        {
+            if (editors[i]->save(paths[i].c_str(), paths[i].size()))
+            {
+                tabs_->editorSaved(editors[i]);
+                ++saved;
+            }
+            else
+            {
+                failed += (failed.empty() ? "" : ", ") + fileName(paths[i]);
+            }
+        }
+        // The open tabs the same edits changed.
+        for (std::uint64_t group : groups)
+        {
+            for (const std::wstring& path : classEdits_->filesOf(group))
+            {
+                const std::optional<std::size_t> open = tabs_->find(path);
+                if (open && tabs_->editorAt(*open)->isDirty())
+                {
+                    if (save(*open))
+                    {
+                        ++saved;
+                    }
+                    else
+                    {
+                        failed += (failed.empty() ? "" : ", ") + fileName(path);
+                    }
+                }
+            }
+        }
+        if (context_ != nullptr && context_->status && (saved > 0 || !failed.empty()))
+        {
+            context_->status(failed.empty() ? "Saved " + std::to_string(saved) + (saved == 1 ? " file" : " files")
+                                            : "Couldn't save " + failed);
+        }
+        closeCleanHidden();
+        refreshStrip();
+        return failed.empty();
+    }
+
+    void DocumentsController::reviewHiddenBuffers()
+    {
+        std::vector<ClassEditReviewDialog::File> files;
+        for (std::size_t i = 0; i < tabs_->hiddenCount(); ++i)
+        {
+            NativeEditor* editor = tabs_->hiddenEditorAt(i);
+            ClassEditReviewDialog::File file;
+            file.path = tabs_->hiddenPathAt(i);
+            file.before = diskText(file.path);
+            if (editor->isDirty() && editor->documentText(file.after))
+            {
+                files.push_back(std::move(file));
+            }
+        }
+        if (files.empty() || context_ == nullptr)
+        {
+            return;
+        }
+        ClassEditReviewDialog dialog;
+        dialog.setFiles(stripText(), std::move(files));
+        dialog.showModal(context_->frame);
+        if (!dialog.chosen().empty())
+        {
+            open(dialog.chosen());   // the hidden buffer becomes the tab's document
+        }
+    }
+
+    bool DocumentsController::settleHiddenBuffers()
+    {
+        const bool settled = tabs_->settleHidden([this]() { return saveHiddenBuffers(); });
+        refreshStrip();
+        return settled;
     }
 
     bool DocumentsController::saveActive()

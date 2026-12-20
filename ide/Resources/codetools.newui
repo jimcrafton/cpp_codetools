@@ -244,7 +244,51 @@
                     visible: true,
                     name: "documentArea",
                     layout: { type: "FlexLayout", orientation: "Vertical" },
-                    style: { type: "ViewStyle", backgroundRole: "WindowBackground" }
+                    style: { type: "ViewStyle", backgroundRole: "WindowBackground" },
+                    childViews: [
+                      {
+                        // A class edit's files in hidden buffers (docs/class-view-plan.md CL-3c); DocumentsController shows it.
+                        type: "SubView",
+                        visible: false,
+                        name: "classEditStrip",
+                        layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6, padding: 4 },
+                        style: { type: "ViewStyle", backgroundRole: "WarningBackground" },
+                        desiredSize: { type: "Size", width: 0, height: 34 },
+                        desiredSizeOverride: true,
+                        childViews: [
+                          {
+                            type: "Label",
+                            name: "classEditStripText",
+                            text: "",
+                            style: { type: "LabelStyle", text: "", textAlignment: "Left", textColor: "WindowText" },
+                            layoutParams: { type: "FlexLayoutParams", weight: 1 },
+                            desiredSize: { type: "Size", width: 0, height: 22 },
+                            desiredSizeOverride: true
+                          },
+                          {
+                            type: "Button",
+                            name: "classEditSaveAll",
+                            text: "Save all",
+                            desiredSize: { type: "Size", width: 80, height: 24 },
+                            desiredSizeOverride: true
+                          },
+                          {
+                            type: "Button",
+                            name: "classEditReview",
+                            text: "Review...",
+                            desiredSize: { type: "Size", width: 80, height: 24 },
+                            desiredSizeOverride: true
+                          },
+                          {
+                            type: "Button",
+                            name: "classEditUndo",
+                            text: "Undo",
+                            desiredSize: { type: "Size", width: 80, height: 24 },
+                            desiredSizeOverride: true
+                          }
+                        ]
+                      }
+                    ]
                   },
                   {
                     type: "SubView",

@@ -330,6 +330,8 @@ add_library(cpptools_codegen STATIC
     include/cpptools_codegen/classbody.h
     src/codegen/memberedits.cpp
     include/cpptools_codegen/memberedits.h
+    src/codegen/projectedits.cpp
+    include/cpptools_codegen/projectedits.h
     src/codegen/accessmerge.cpp
     include/cpptools_codegen/classinsertion.h
     src/codegen/methodbuilder.cpp
@@ -671,6 +673,8 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/ClassEdits.cpp
     extension/NativeEditControls/CppClassEditBackend.cpp
     extension/NativeEditControls/MemberEditMenu.cpp
+    extension/NativeEditControls/ChangeSignatureDialog.cpp
+    extension/NativeEditControls/InlineEditField.cpp
     extension/NativeEditControls/ClassDiagramEditor.cpp
     extension/NativeEditControls/HeaderFlags.cpp
     extension/NativeEditControls/ExplorerItem.cpp
@@ -767,6 +771,7 @@ cpptools_copy_resources(testharness editor "${CMAKE_CURRENT_SOURCE_DIR}/extensio
 add_executable(codetools
     ide/main.cpp
     ide/BuildController.cpp
+    ide/ClassEditReviewDialog.cpp
     ide/ClaudeController.cpp
     ide/ClaudePanel.cpp
     ide/ClaudeLogView.cpp

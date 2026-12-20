@@ -18,6 +18,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <chrono>
 #include <thread>
 #include <vector>
 
@@ -46,6 +47,8 @@ namespace CodeToolsVsix
     // folder (setRoot) it reads the CMake build tree and indexes the project's files on a background thread,
     // refreshing the views as results arrive. It belongs on one thread (the edit thread) and talks to the
     // host only through the open handler - it knows nothing of VS.
+    class InlineEditField;
+
     class ProjectExplorer
     {
     public:
@@ -113,7 +116,8 @@ namespace CodeToolsVsix
         // Member edits (CL-3b), as in ClassDiagramCanvas: the request, the back end for a language, a member's comment.
         newui::Delegate<ProjectExplorer, const MemberEditRequest&> onMemberEdit;
         newui::Delegate<ProjectExplorer, const std::string&, const ClassEditBackend*&> onBackendWanted;
-        newui::Delegate<ProjectExplorer, const std::string&, const std::string&, std::string&> onCommentWanted;
+        newui::Delegate<ProjectExplorer, const std::string&, const std::string&, MemberText, std::string&> onMemberTextWanted;
+        InlineEditField* inlineEditor() const { return inline_; }   // F2's editor, null until first used
         std::vector<std::string> diagramFiles() const;   // the folder's .ctdiagram files, sorted
         const std::string& activeFile() const { return activeFile_; }
         // What Macros covers: the active file, or every file in its folder (the project folder with none open).
@@ -180,6 +184,11 @@ namespace CodeToolsVsix
         newui::TextControl* cardText() const { return cardText_; }
         newui::TextField* filterField() const { return filter_; }
         const cpptools::ProjectIndex& index() const { return *index_; }
+        // Has the index read `text` for `path` now (a class edit about to rely on its extents), waiting at most `wait`;
+        // false when it took longer (it finishes anyway, and the Symbols job catches up as usual).
+        bool indexNow(const std::string& path, const std::string& text, std::chrono::milliseconds wait);
+        // The folder's C and C++ files the index doesn't read (a rename lists their uses), at most `limit`.
+        std::vector<std::string> unindexedFiles(std::size_t limit) const;
         const cmakemodel::Model* cmake() const { return cmake_.get(); }
 
     private:
@@ -282,6 +291,10 @@ namespace CodeToolsVsix
         bool memberPlaceAt(const std::vector<std::size_t>& path, MemberMenuPlace& place) const;
         void runMemberAction(MemberEditAction action);
         bool memberKey(std::uint32_t keys, std::uint32_t vk);
+        // F2 and Change Type: edited over the selected row; false when that row isn't the action's.
+        bool beginInline(const MemberEditAction& action, const std::string& current);
+        InlineEditField* inline_ = nullptr;   // a child of tree_, made on first use
+        MemberEditRequest inlineRequest_;
         void dropMember(const std::wstring& text, const newui::Point& at, bool shift);
         static constexpr const char* kMemberDragPrefix = "codetools-member:";   // drag text: prefix, class id, newline, member id
         void selectAtCaret();
@@ -405,6 +418,7 @@ namespace CodeToolsVsix
         newui::ScopedConnection undoKeyConnection_;
         HoverTooltip rowTooltip_;   // a member row's problems
         static constexpr float kTooltipOffset = 18.0f;   // below the pointer
+        static constexpr float kInlineIndent = 16.0f;    // a tree level, for the in-place editor
         SymbolsOptions symbolsOptions_;
         bool followCaret_ = true;
         std::string caretPath_;

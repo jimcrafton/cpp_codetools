@@ -1,11 +1,14 @@
 #include "MemberEditMenu.h"
 
+#include "ChangeSignatureDialog.h"
 #include "ExplorerClasses.h"
 
 #include <newui/menus.h>
 #include <newui/textinputdialog.h>
 #include <newui/utils.h>
 
+#include <algorithm>
+#include <cctype>
 #include <utility>
 #include <vector>
 
@@ -95,6 +98,26 @@ namespace CodeToolsVsix
                 disabled("Not editable here: " + why);
                 return;
             }
+            const classmodel::Method* self = nullptr;
+            for (const classmodel::Method& m : type->methods) {
+                self = m.id == place.memberId ? &m : self;
+            }
+            const bool special = self != nullptr && (self->name == type->name || self->name == "~" + type->name);
+            if (!special) {
+                MemberEditAction renameIt = request(MemberEditRequest::Op::Rename);
+                renameIt.ask = MemberEditAction::Ask::Rename;
+                add(menu, "Re&name (F2)", renameIt);
+            }
+            if (self == nullptr) {
+                MemberEditAction typeIt = request(MemberEditRequest::Op::FieldType);
+                typeIt.ask = MemberEditAction::Ask::FieldType;
+                add(menu, "Change T&ype", typeIt);
+            } else if (!special) {
+                MemberEditAction signature = request(MemberEditRequest::Op::Signature);
+                signature.ask = MemberEditAction::Ask::Signature;
+                add(menu, "Change Si&gnature...", signature);
+            }
+            menu.addChild(new newui::MenuItem("-"))->setSeparator(true);
             for (classmodel::Access level : type->accessLevels) {
                 if (level == current) {
                     continue;
@@ -139,6 +162,12 @@ namespace CodeToolsVsix
             add(menu, "&Delete", request(MemberEditRequest::Op::Delete));
             return;
         }
+        if (!place.isBand) {
+            MemberEditAction renameIt = request(MemberEditRequest::Op::Rename);
+            renameIt.ask = MemberEditAction::Ask::Rename;
+            add(menu, "Re&name Class (F2)", renameIt);
+            menu.addChild(new newui::MenuItem("-"))->setSeparator(true);
+        }
         // A band adds in its access; the class in its first section (public for a struct or an empty class).
         const classmodel::Access access = place.isBand            ? place.band
                                         : type->accessLevels.empty() ? classmodel::Access::Public
@@ -178,7 +207,81 @@ namespace CodeToolsVsix
         }
     }
 
-    bool askMemberEditText(newui::View* owner, const ClassSnapshot& classes, MemberEditAction& action, const std::string& comment)
+    bool needsMemberText(const MemberEditAction& action, MemberText& what)
+    {
+        switch (action.ask) {
+            case MemberEditAction::Ask::Comment: what = MemberText::Comment; return true;
+            case MemberEditAction::Ask::FieldType: what = MemberText::FieldType; return true;
+            case MemberEditAction::Ask::Signature: what = MemberText::Parameters; return true;
+            default: return false;
+        }
+    }
+
+    std::string currentName(const ClassSnapshot& classes, const MemberEditRequest& request)
+    {
+        const classmodel::Type* type = classes.find(request.classId);
+        if (type == nullptr) {
+            return std::string();
+        }
+        if (request.memberId.empty()) {
+            return type->name;
+        }
+        for (const classmodel::Field& f : type->fields) {
+            if (f.id == request.memberId) {
+                return f.name;
+            }
+        }
+        for (const classmodel::Method& m : type->methods) {
+            if (m.id == request.memberId) {
+                return m.name;
+            }
+        }
+        return std::string();
+    }
+
+    std::vector<std::string> typeCompletions(const ClassSnapshot& classes, const std::string& typed, std::size_t limit)
+    {
+        // The word being typed: the last identifier ("std::vector<Sha" -> "Sha"), the rest kept as typed.
+        std::size_t start = typed.size();
+        while (start > 0 && (std::isalnum(static_cast<unsigned char>(typed[start - 1])) != 0 || typed[start - 1] == '_' ||
+                             typed[start - 1] == ':')) {
+            --start;
+        }
+        const std::string head = typed.substr(0, start);
+        const std::string word = newui::toLowerCase(typed.substr(start));
+        std::vector<std::string> prefixed;
+        std::vector<std::string> contained;
+        auto offer = [&](const std::string& name) {
+            const std::string lower = newui::toLowerCase(name);
+            if (word.empty() || lower == word) {
+                return;
+            }
+            if (lower.rfind(word, 0) == 0) {
+                prefixed.push_back(head + name);
+            } else if (word.size() >= 2 && lower.find(word) != std::string::npos) {
+                contained.push_back(head + name);
+            }
+        };
+        for (const auto& entry : classes.types) {
+            offer(entry.second->qualifiedName);
+        }
+        static const char* const builtins[] = { "bool", "char", "double", "float", "int", "long", "short", "unsigned",
+                                                "std::size_t", "std::string", "std::wstring", "std::vector", "std::map",
+                                                "std::unique_ptr", "std::shared_ptr", "std::optional", "std::uint32_t",
+                                                "std::uint64_t", "std::int64_t" };
+        for (const char* name : builtins) {
+            offer(name);
+        }
+        std::sort(prefixed.begin(), prefixed.end());
+        std::sort(contained.begin(), contained.end());
+        prefixed.insert(prefixed.end(), contained.begin(), contained.end());
+        if (prefixed.size() > limit) {
+            prefixed.resize(limit);
+        }
+        return prefixed;
+    }
+
+    bool askMemberEditText(newui::View* owner, const ClassSnapshot& classes, MemberEditAction& action, const std::string& current)
     {
         const classmodel::Type* type = classes.find(action.request.classId);
         if (type == nullptr) {
@@ -206,8 +309,34 @@ namespace CodeToolsVsix
                 return askText(owner, "Initializer", "The default value of " + name + " (empty for none):", r.text, false);
             }
             case MemberEditAction::Ask::Comment:
-                r.text = comment;
+                r.text = current;
                 return askText(owner, "Comment", "The comment above the declaration (empty for none):", r.text, true);
+            case MemberEditAction::Ask::Rename: {
+                const std::string name = currentName(classes, r);
+                r.text = name;
+                return askText(owner, "Rename", "A new name for " + name + ":", r.text, false) && !r.text.empty() && r.text != name;
+            }
+            case MemberEditAction::Ask::FieldType: {
+                r.text = current;
+                return askText(owner, "Change Type", "The type of " + currentName(classes, r) + ":", r.text, false) && !r.text.empty() &&
+                       r.text != current;
+            }
+            case MemberEditAction::Ask::Signature: {
+                std::vector<std::string> parameters;
+                std::size_t start = 0;
+                while (start < current.size()) {
+                    std::size_t end = current.find('\n', start);
+                    end = end == std::string::npos ? current.size() : end;
+                    parameters.push_back(current.substr(start, end - start));
+                    start = end + 1;
+                }
+                ChangeSignatureDialog dialog(currentName(classes, r), parameters);
+                if (dialog.showModal(owner) != newui::DialogResult::Ok) {
+                    return false;
+                }
+                r.parameters = dialog.parameters();
+                return true;
+            }
         }
         return false;
     }

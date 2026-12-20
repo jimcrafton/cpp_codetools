@@ -111,6 +111,24 @@ struct BaseMethod {
 MemberEditResult planOverride(const MemberEditFiles& files, const ClassTarget& owner, const std::vector<BaseMethod>& methods,
                               const DefinitionPlace& place = {});
 
+// A field's type (CL-3c): the declaration's type becomes `type` (specifiers such as static or mutable stay). Refused for a
+// field declared with others.
+MemberEditResult planFieldType(const MemberEditFiles& files, const MemberTarget& field, const std::string& type);
+// The field's type as written ("" if not found).
+std::string fieldTypeOf(const std::string& header, const MemberTarget& field);
+
+// Change Signature (CL-3c): the new parameter list, each from the old list (`from`) or new (`declaration`, "int width",
+// with `defaultValue` written in the class's declaration only). Declaration and definition; call sites are
+// planCallSites' (projectedits.h).
+struct SignatureParameter {
+    int from = -1;
+    std::string declaration;
+    std::string defaultValue;
+};
+MemberEditResult planSignature(const MemberEditFiles& files, const MemberTarget& method, const std::vector<SignatureParameter>& parameters);
+// The parameters as the class's declaration writes them ("int x", "int y = 0"); empty when none or not found.
+std::vector<std::string> parametersOf(const std::string& header, const MemberTarget& method);
+
 // A member's declaration as written (attributes and comments left out, no ';'), for BaseMethod; "" if not found.
 std::string memberDeclaration(const std::string& header, const MemberTarget& member);
 

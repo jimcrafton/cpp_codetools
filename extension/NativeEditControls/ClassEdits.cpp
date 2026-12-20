@@ -179,9 +179,13 @@ namespace CodeToolsVsix
         };
         std::vector<Planned> plan;
         std::vector<std::wstring> opened;
+        std::vector<std::wstring> hidden;
         const auto fail = [&](const std::string& why) {
             for (const std::wstring& path : opened) {
                 onTabDone(*this, path);   // nothing was changed in it
+            }
+            for (const std::wstring& path : hidden) {
+                onHiddenDone(*this, path);
             }
             error = why;
             return false;
@@ -189,6 +193,15 @@ namespace CodeToolsVsix
         if (edit.files.empty()) {
             return fail("the edit changes no file");
         }
+        // Many files that aren't open: hidden buffers, so the user's own tabs aren't buried.
+        std::size_t closed = 0;
+        for (const ClassEditFile& file : edit.files) {
+            NativeEditor* open = nullptr;
+            onOpenEditorWanted.syncCallFirst(*this, file.path, open);
+            closed += open == nullptr ? 1 : 0;
+        }
+        const bool useHidden = closed > kHiddenAfter && !onHiddenEditorWanted.empty();
+        const std::uint64_t id = nextEntry_ + 1;
         for (const ClassEditFile& file : edit.files) {
             for (const Planned& p : plan) {
                 if (newui::toLowerCase(newui::wideToUtf8(p.change.path)) == newui::toLowerCase(newui::wideToUtf8(file.path))) {
@@ -196,7 +209,19 @@ namespace CodeToolsVsix
                 }
             }
             bool openedNow = false;
-            NativeEditor* editor = editorFor(file.path, openedNow);
+            NativeEditor* editor = nullptr;
+            if (useHidden) {
+                onOpenEditorWanted.syncCallFirst(*this, file.path, editor);
+                if (editor == nullptr) {
+                    onHiddenEditorWanted.syncCallFirst(*this, file.path, id, edit.label, editor);
+                    if (editor != nullptr) {
+                        hidden.push_back(file.path);
+                    }
+                }
+            }
+            if (editor == nullptr) {
+                editor = editorFor(file.path, openedNow);
+            }
             if (openedNow) {
                 opened.push_back(file.path);
             }
@@ -239,6 +264,7 @@ namespace CodeToolsVsix
         entry.id = ++nextEntry_;
         entry.label = edit.label;
         entry.opened = opened;
+        entry.hidden = hidden;
         for (const Planned& p : plan) {
             entry.changes.push_back(p.change);
         }
@@ -329,6 +355,13 @@ namespace CodeToolsVsix
                 }
             }
         }
+        for (const std::wstring& path : entry.hidden) {
+            for (const FileChange& change : entry.changes) {
+                if (change.path == path && diskHas(path, change.before)) {
+                    onHiddenDone(*this, path);
+                }
+            }
+        }
         // Its diagnostics go with it.
         cancelJobs(entry.id);
         for (auto it = watched_.begin(); it != watched_.end(); ++it) {
@@ -342,6 +375,89 @@ namespace CodeToolsVsix
             onApplied(*this, reversed);
         }
         onChanged(*this);
+        return true;
+    }
+
+    bool ClassEdits::lastEditOf(const std::wstring& path, std::uint64_t& id, std::string& label, bool& untouched)
+    {
+        const std::string key = newui::toLowerCase(newui::normalizePath(newui::wideToUtf8(path)));
+        for (auto entry = history_.rbegin(); entry != history_.rend(); ++entry) {
+            for (const FileChange& change : entry->changes) {
+                if (newui::toLowerCase(newui::normalizePath(newui::wideToUtf8(change.path))) != key) {
+                    continue;
+                }
+                NativeEditor* editor = nullptr;
+                onOpenEditorWanted.syncCallFirst(*this, change.path, editor);
+                id = entry->id;
+                label = entry->label;
+                untouched = editor != nullptr && unchangedSince(*editor, change);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool ClassEdits::hasEdit(std::uint64_t id) const
+    {
+        for (const Entry& entry : history_) {
+            if (entry.id == id) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    std::vector<std::wstring> ClassEdits::filesOf(std::uint64_t id) const
+    {
+        std::vector<std::wstring> out;
+        for (const Entry& entry : history_) {
+            if (entry.id == id) {
+                for (const FileChange& change : entry.changes) {
+                    out.push_back(change.path);
+                }
+            }
+        }
+        return out;
+    }
+
+    void ClassEdits::dropFile(const std::wstring& path)
+    {
+        const std::string key = newui::toLowerCase(newui::normalizePath(newui::wideToUtf8(path)));
+        const auto same = [&key](const std::wstring& p) { return newui::toLowerCase(newui::normalizePath(newui::wideToUtf8(p))) == key; };
+        for (Entry& entry : history_) {
+            entry.changes.erase(std::remove_if(entry.changes.begin(), entry.changes.end(),
+                                               [&same](const FileChange& c) { return same(c.path); }),
+                                entry.changes.end());
+            entry.opened.erase(std::remove_if(entry.opened.begin(), entry.opened.end(), same), entry.opened.end());
+            entry.hidden.erase(std::remove_if(entry.hidden.begin(), entry.hidden.end(), same), entry.hidden.end());
+        }
+        onChanged(*this);
+    }
+
+    bool ClassEdits::reloadHidden(const std::wstring& path, std::string& reloadedFrom)
+    {
+        reloadedFrom.clear();
+        std::uint64_t id = 0;
+        std::string label;
+        bool untouched = false;
+        if (!lastEditOf(path, id, label, untouched)) {
+            return true;   // no edit holds anything in it: the file wins
+        }
+        if (!untouched) {
+            auto answer = reloadAnswers_.find(id);
+            if (answer == reloadAnswers_.end()) {
+                bool reload = false;
+                if (!onReloadAsked.syncCallFirst(*this, path, label, reload).handled()) {
+                    return false;
+                }
+                answer = reloadAnswers_.emplace(id, reload).first;
+            }
+            if (!answer->second) {
+                return false;
+            }
+        }
+        dropFile(path);
+        reloadedFrom = label;
         return true;
     }
 
@@ -375,6 +491,16 @@ namespace CodeToolsVsix
             return false;
         }
         context.textOf = [this](const std::wstring& path) { return textOf(path); };
+        context.reindex = [this](const std::string& file, const std::string& text) {
+            std::shared_ptr<const classmodel::CodeIndex> fresh;
+            onIndexRefreshWanted.syncCallFirst(*this, file, text, fresh);
+            return fresh;
+        };
+        context.unindexedFiles = [this]() {
+            std::vector<std::string> files;
+            onUnindexedFilesWanted.syncCallFirst(*this, files);
+            return files;
+        };
         ClassEdit edit;
         if (!backend->plan(request, context, edit, error)) {
             return false;
@@ -382,7 +508,7 @@ namespace CodeToolsVsix
         return apply(edit, error);
     }
 
-    std::string ClassEdits::commentOf(const std::string& classId, const std::string& memberId)
+    std::string ClassEdits::memberText(const std::string& classId, const std::string& memberId, MemberText what)
     {
         std::shared_ptr<const classmodel::CodeIndex> index;
         EditContext context;
@@ -393,7 +519,7 @@ namespace CodeToolsVsix
             return std::string();
         }
         context.textOf = [this](const std::wstring& path) { return textOf(path); };
-        return backend->commentOf(classId, memberId, context);
+        return backend->memberText(classId, memberId, what, context);
     }
 
     void ClassEdits::addCheck(const std::string& name, EditCheck check)

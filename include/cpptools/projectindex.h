@@ -203,6 +203,7 @@ public:
     std::vector<classmodel::CodeDeclaration> declarationsIn(const std::string& file) const override;
     bool sameAs(const classmodel::CodeIndex& other) const override;
     bool readText(const std::string& file, const std::string& text) const override;
+    bool reaches(const std::string& file, const std::string& header) const override;
     static classmodel::CodeDeclaration declarationOf(const IndexedSymbol& symbol);
 
 private:

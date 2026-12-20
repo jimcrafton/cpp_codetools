@@ -483,13 +483,11 @@ namespace codetools
         {
             return std::nullopt;
         }
-        const std::string key = newui::normalizePath(file.u8string());
-        CodeToolsVsix::DocumentTabs& tabs = context_->documents->tabs();
-        for (std::size_t i = 0; i < tabs.count(); ++i)
+        // An open tab's text, or a hidden buffer's (a class edit's file nobody opened).
+        if (CodeToolsVsix::NativeEditor* buffer = context_->documents->tabs().bufferFor(file.wstring()))
         {
             std::wstring text;
-            if (newui::normalizePath(newui::wideToUtf8(tabs.pathAt(i))) == key && tabs.editorAt(i) != nullptr &&
-                tabs.editorAt(i)->documentText(text))
+            if (buffer->documentText(text))
             {
                 return newui::wideToUtf8(text);
             }

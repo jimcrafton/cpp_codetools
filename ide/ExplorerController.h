@@ -7,6 +7,7 @@
 #include <newui/delegate.h>
 
 #include <memory>
+#include <chrono>
 #include <string>
 
 namespace CodeToolsVsix
@@ -25,6 +26,10 @@ namespace codetools
     class ExplorerController : public newui::Controller
     {
     public:
+        // How long a class edit waits for the index to read a header it is about to edit.
+        static constexpr std::chrono::milliseconds kIndexWait{ 250 };
+        static constexpr std::size_t kMaxUnindexedFiles = 2000;   // scanned for a rename's old name
+
         ExplorerController();
         ~ExplorerController() override;
 

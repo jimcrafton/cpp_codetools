@@ -7,6 +7,7 @@
 #include <newui/runloop.h>
 #include <newui/utils.h>
 
+#include <algorithm>
 #include <cwchar>
 #include <filesystem>
 
@@ -187,6 +188,12 @@ namespace CodeToolsVsix
                     break;
                 }
             }
+            for (Tab& tab : hidden_) {
+                if (samePath(tab.path, path)) {
+                    reactToDiskChange(tab);
+                    break;
+                }
+            }
         }
         applyingDiskChanges_ = false;
         refreshTitles();
@@ -201,6 +208,12 @@ namespace CodeToolsVsix
             tab.stamp = stampOf(tab.path);
             tab.state = DiskState::InSync;
         }
+        for (Tab& tab : hidden_) {
+            if (tab.editor.get() == editor) {
+                tab.stamp = stampOf(tab.path);
+                tab.state = DiskState::InSync;
+            }
+        }
         refreshTitles();
     }
 
@@ -213,7 +226,16 @@ namespace CodeToolsVsix
             tab.state = DiskState::Deleted;   // the text stays; saving writes it out again
             return;
         }
-        if (tab.editor->isDirty()) {
+        if (tab.page == nullptr) {
+            // A hidden buffer: whoever made it says (it holds an edit nobody has looked at).
+            bool reload = false;
+            onHiddenChangedOnDisk.syncCallFirst(*this, tab.path, reload);
+            if (!reload) {
+                tab.stamp = now;
+                tab.state = DiskState::Changed;
+                return;
+            }
+        } else if (tab.editor->isDirty()) {
             const bool reload = changedOnDiskHandler_ && changedOnDiskHandler_(tab.path);
             if (!reload) {
                 tab.stamp = now;
@@ -257,6 +279,11 @@ namespace CodeToolsVsix
             }
             return tabs_[*open].editor.get();
         }
+        if (const std::optional<std::size_t> hidden = findHidden(path)) {
+            NativeEditor* editor = hidden_[*hidden].editor.get();
+            showHidden(*hidden, select);
+            return editor;
+        }
 
         newui::RootView* root = rootView();
         std::unique_ptr<NativeEditor> editor = factory_(type, root != nullptr ? root->windowHandle() : nullptr);
@@ -289,6 +316,153 @@ namespace CodeToolsVsix
             notifyActiveSource();
         }
         return raw;
+    }
+
+    NativeEditor* DocumentTabs::openHidden(const std::wstring& path, DocumentType type, std::uint64_t group, const std::string& label)
+    {
+        if (path.empty()) {
+            return nullptr;
+        }
+        if (const std::optional<std::size_t> open = find(path)) {
+            return tabs_[*open].editor.get();
+        }
+        if (const std::optional<std::size_t> hidden = findHidden(path)) {
+            return hidden_[*hidden].editor.get();
+        }
+        newui::RootView* root = rootView();
+        std::unique_ptr<NativeEditor> editor = factory_(type, root != nullptr ? root->windowHandle() : nullptr);
+        if (!editor) {
+            return nullptr;
+        }
+        if (editor->windowHandle() != nullptr) {
+            ::ShowWindow(editor->windowHandle(), SW_HIDE);   // a new child window starts visible
+        }
+        NativeEditor* raw = editor.get();
+        if (!raw->load(path.c_str(), path.size())) {
+            return nullptr;
+        }
+        raw->setStateChangedHandler([this]() { refreshTitles(); });
+        Tab tab{ path, type, std::move(editor), nullptr };
+        tab.group = group;
+        tab.label = label;
+        tab.stamp = stampOf(path);
+        hidden_.push_back(std::move(tab));
+        watchTab(hidden_.back());
+        onHiddenChanged(*this);
+        return raw;
+    }
+
+    std::optional<std::size_t> DocumentTabs::findHidden(const std::wstring& path) const
+    {
+        for (std::size_t i = 0; i < hidden_.size(); ++i) {
+            if (samePath(hidden_[i].path, path)) {
+                return i;
+            }
+        }
+        return std::nullopt;
+    }
+
+    NativeEditor* DocumentTabs::hiddenEditorAt(std::size_t index) const
+    {
+        return index < hidden_.size() ? hidden_[index].editor.get() : nullptr;
+    }
+
+    std::wstring DocumentTabs::hiddenPathAt(std::size_t index) const
+    {
+        return index < hidden_.size() ? hidden_[index].path : std::wstring();
+    }
+
+    std::uint64_t DocumentTabs::hiddenGroupAt(std::size_t index) const
+    {
+        return index < hidden_.size() ? hidden_[index].group : 0;
+    }
+
+    std::string DocumentTabs::hiddenLabelAt(std::size_t index) const
+    {
+        return index < hidden_.size() ? hidden_[index].label : std::string();
+    }
+
+    bool DocumentTabs::settleHidden(const std::function<bool()>& saveAll)
+    {
+        std::vector<std::string> labels;
+        std::size_t count = 0;
+        for (const Tab& tab : hidden_) {
+            if (!tab.editor->isDirty()) {
+                continue;
+            }
+            ++count;
+            if (std::find(labels.begin(), labels.end(), tab.label) == labels.end()) {
+                labels.push_back(tab.label);
+            }
+        }
+        if (count == 0) {
+            return true;
+        }
+        std::sort(labels.begin(), labels.end());
+        std::string names;
+        for (const std::string& label : labels) {
+            names += (names.empty() ? "\"" : ", \"") + label + "\"";
+        }
+        const std::string question = names + " changed " + std::to_string(count) + (count == 1 ? " file" : " files") +
+                                     " that aren't open, and they aren't saved.\n\nSave them?";
+        SettleAnswer answer = SettleAnswer::Cancel;
+        if (!onHiddenSettleAsked.syncCallFirst(*this, question, answer).handled() || answer == SettleAnswer::Cancel) {
+            return false;
+        }
+        if (answer == SettleAnswer::Save && !saveAll()) {
+            return false;
+        }
+        while (!hidden_.empty()) {
+            closeHidden(hidden_.size() - 1);
+        }
+        return true;
+    }
+
+    bool DocumentTabs::closeHidden(std::size_t index)
+    {
+        if (index >= hidden_.size()) {
+            return false;
+        }
+        unwatchTab(hidden_[index]);
+        std::unique_ptr<NativeEditor> editor = std::move(hidden_[index].editor);
+        hidden_.erase(hidden_.begin() + static_cast<std::ptrdiff_t>(index));
+        editor.reset();
+        onHiddenChanged(*this);
+        return true;
+    }
+
+    NativeEditor* DocumentTabs::bufferFor(const std::wstring& path) const
+    {
+        if (const std::optional<std::size_t> open = find(path)) {
+            return tabs_[*open].editor.get();
+        }
+        if (const std::optional<std::size_t> hidden = findHidden(path)) {
+            return hidden_[*hidden].editor.get();
+        }
+        return nullptr;
+    }
+
+    void DocumentTabs::showHidden(std::size_t index, bool select)
+    {
+        Tab tab = std::move(hidden_[index]);
+        hidden_.erase(hidden_.begin() + static_cast<std::ptrdiff_t>(index));
+        const bool dirty = tab.editor->isDirty();
+        auto* page = new EditorPage();
+        page->setTitle(titleFor(tab.path, dirty, tab.state));
+        page->attach(tab.editor.get());
+        tab.page = page;
+        tab.group = 0;
+        tab.label.clear();
+        tabs_.push_back(std::move(tab));
+        tabControl_->addTab(titleFor(tabs_.back().path, dirty, tabs_.back().state), page);
+        if (select) {
+            tabControl_->selectTab(tabs_.size() - 1);
+        }
+        refreshTitles();
+        if (select) {
+            notifyActiveSource();
+        }
+        onHiddenChanged(*this);
     }
 
     NativeEditor* DocumentTabs::openNew(const std::wstring& path, DocumentType type, const NewDocumentFill& fill)
@@ -400,6 +574,9 @@ namespace CodeToolsVsix
         while (!tabs_.empty()) {
             close(tabs_.size() - 1);
         }
+        while (!hidden_.empty()) {
+            closeHidden(hidden_.size() - 1);
+        }
     }
 
     void DocumentTabs::automationItems(std::vector<newui::AutomationItem>& out) const
@@ -441,6 +618,19 @@ namespace CodeToolsVsix
             }
             tab.wasDirty = dirty;
             tab.page->setTitle(titleFor(tab.path, dirty, tab.state));
+        }
+        bool hiddenChanged = false;
+        for (Tab& tab : hidden_) {
+            const bool dirty = tab.editor != nullptr && tab.editor->isDirty();
+            if (tab.wasDirty && !dirty) {
+                tab.stamp = stampOf(tab.path);
+                tab.state = DiskState::InSync;
+            }
+            hiddenChanged = hiddenChanged || tab.wasDirty != dirty;
+            tab.wasDirty = dirty;
+        }
+        if (hiddenChanged) {
+            onHiddenChanged(*this);
         }
     }
 

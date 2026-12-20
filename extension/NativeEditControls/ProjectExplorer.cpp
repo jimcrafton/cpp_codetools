@@ -4,6 +4,7 @@
 #include <Windows.h>
 
 #include "ExplorerItem.h"
+#include "InlineEditField.h"
 #include "IncludeGraphPopup.h"
 #include "Logging.h"
 #include "Settings.h"
@@ -34,6 +35,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <set>
 
@@ -1155,6 +1157,48 @@ namespace CodeToolsVsix
         return nullptr;
     }
 
+    std::vector<std::string> ProjectExplorer::unindexedFiles(std::size_t limit) const
+    {
+        std::vector<std::string> out;
+        if (root_.empty() || index_ == nullptr) {
+            return out;
+        }
+        std::error_code ec;
+        fs::recursive_directory_iterator it(fs::u8path(root_), fs::directory_options::skip_permission_denied, ec);
+        for (; !ec && it != fs::recursive_directory_iterator() && out.size() < limit; it.increment(ec)) {
+            const std::string name = it->path().filename().u8string();
+            if (it->is_directory(ec)) {
+                if (isSkippedExplorerFolder(name) || (!name.empty() && name[0] == '.')) {
+                    it.disable_recursion_pending();
+                }
+                continue;
+            }
+            const std::string extension = newui::toLowerCase(it->path().extension().u8string());
+            static const char* const kinds[] = { ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl" };
+            bool source = false;
+            for (const char* kind : kinds) {
+                source = source || extension == kind;
+            }
+            const std::string path = it->path().generic_u8string();
+            if (source && !index_->hasFile(path)) {
+                out.push_back(path);
+            }
+        }
+        return out;
+    }
+
+    bool ProjectExplorer::indexNow(const std::string& path, const std::string& text, std::chrono::milliseconds wait)
+    {
+        auto done = std::make_shared<std::promise<void>>();
+        std::future<void> ready = done->get_future();
+        // The thread keeps the index alive: the explorer may go first.
+        std::thread([index = index_, path, text, done]() {
+            index->updateFile(path, &text);
+            done->set_value();
+        }).detach();
+        return ready.wait_for(wait) == std::future_status::ready;
+    }
+
     ProjectExplorer::ClassInput ProjectExplorer::takeClassInput()
     {
         ClassInput input;
@@ -1520,25 +1564,82 @@ namespace CodeToolsVsix
 
     void ProjectExplorer::runMemberAction(MemberEditAction action)
     {
-        std::string comment;
-        if (action.ask == MemberEditAction::Ask::Comment) {
-            onCommentWanted.syncCallFirst(*this, action.request.classId, action.request.memberId, comment);
+        std::string current;
+        MemberText what = MemberText::Comment;
+        if (needsMemberText(action, what)) {
+            onMemberTextWanted.syncCallFirst(*this, action.request.classId, action.request.memberId, what, current);
         }
-        if (askMemberEditText(static_cast<newui::View*>(tree_), *classView_->snapshot(), action, comment)) {
+        if ((action.ask == MemberEditAction::Ask::Rename || action.ask == MemberEditAction::Ask::FieldType) && beginInline(action, current)) {
+            return;
+        }
+        if (askMemberEditText(static_cast<newui::View*>(tree_), *classView_->snapshot(), action, current)) {
             onMemberEdit(*this, action.request);
         }
+    }
+
+    bool ProjectExplorer::beginInline(const MemberEditAction& action, const std::string& current)
+    {
+        const std::optional<std::vector<std::size_t>> selected = tree_->selectedPath();
+        MemberMenuPlace place;
+        if (!selected.has_value() || !memberPlaceAt(*selected, place) || place.isBand || place.classId != action.request.classId ||
+            place.memberId != action.request.memberId) {
+            return false;
+        }
+        const std::optional<newui::Rect> row = tree_->rectForPath(*selected);
+        if (!row.has_value()) {
+            return false;
+        }
+        if (inline_ == nullptr) {
+            inline_ = new InlineEditField();
+            tree_->addChild(inline_);   // the tree owns it
+            inline_->onCommitted.add([this](InlineEditField&, const std::string& text) {
+                MemberEditRequest request = inlineRequest_;
+                request.text = text;
+                loop_->post(this, [this, request]() { onMemberEdit(*this, request); });   // the edit may open tabs
+                return newui::SyncReturn::Handled;
+            });
+            inline_->onCompletionsWanted.add([this](InlineEditField&, const std::string& typed, std::vector<std::string>& out) {
+                out = typeCompletions(*classView_->snapshot(), typed, InlineEditField::kMaxCompletions);
+                return newui::SyncReturn::Handled;
+            });
+        }
+        inlineRequest_ = action.request;
+        const bool type = action.ask == MemberEditAction::Ask::FieldType;
+        // Past the indent and icon: the name's column.
+        const float indent = static_cast<float>(selected->size()) * kInlineIndent;
+        const newui::Rect over(row->left() + indent, row->top(), row->width() - indent, row->height());
+        inline_->begin(over, type ? current : currentName(*classView_->snapshot(), action.request), type);
+        return true;
     }
 
     bool ProjectExplorer::memberKey(std::uint32_t keys, std::uint32_t vk)
     {
         const bool step = (keys & newui::kmAlt) != 0 && (vk == newui::vkUpArrow || vk == newui::vkDownArrow);
-        if (!step && !(vk == newui::vkDelete && keys == 0)) {
+        const bool rename = vk == newui::vkF2 && keys == 0;
+        if (!step && !rename && !(vk == newui::vkDelete && keys == 0)) {
             return false;
         }
         const std::optional<std::vector<std::size_t>> selected = tree_->selectedPath();
         MemberMenuPlace place;
-        if (!selected.has_value() || !memberPlaceAt(*selected, place) || place.memberId.empty()) {
-            return false;
+        if (rename && selected.has_value() && memberPlaceAt(*selected, place) && !place.isBand) {
+            const classmodel::Type* owner = classView_->snapshot()->find(place.classId);
+            const ClassEditBackend* backend = nullptr;
+            if (owner != nullptr) {
+                onBackendWanted.syncCallFirst(*this, owner->language, backend);
+            }
+            if (backend == nullptr || (!place.memberId.empty() && !backend->notEditable(*owner, place.memberId).empty())) {
+                return true;
+            }
+            MemberEditAction action;
+            action.request.op = MemberEditRequest::Op::Rename;
+            action.request.classId = place.classId;
+            action.request.memberId = place.memberId;
+            action.ask = MemberEditAction::Ask::Rename;
+            loop_->post(this, [this, action]() { runMemberAction(action); });
+            return true;
+        }
+        if (rename || !selected.has_value() || !memberPlaceAt(*selected, place) || place.memberId.empty()) {
+            return rename;
         }
         const classmodel::Type* type = classView_->snapshot()->find(place.classId);
         MemberEditRequest request;

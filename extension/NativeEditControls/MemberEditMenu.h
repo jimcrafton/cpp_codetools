@@ -7,8 +7,10 @@
 
 #include <classmodel/classmodel.h>
 
+#include <cstddef>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace newui
 {
@@ -23,7 +25,8 @@ namespace CodeToolsVsix
     // A chosen command: the request, and what to ask the user first.
     struct MemberEditAction
     {
-        enum class Ask { None, AddField, AddMethod, Initializer, Comment };
+        // Rename and FieldType edit in place where the view can (InlineEditField), else in a dialog.
+        enum class Ask { None, AddField, AddMethod, Initializer, Comment, Rename, FieldType, Signature };
         MemberEditRequest request;
         Ask ask = Ask::None;
     };
@@ -42,9 +45,17 @@ namespace CodeToolsVsix
     void addMemberEditItems(newui::MenuItem& menu, const ClassSnapshot& classes, const ClassEditBackend* backend,
                             const MemberMenuPlace& place, const std::function<void(const MemberEditAction&)>& chosen);
 
-    // Asks for what the action needs (a declaration, an initializer, the comment: `comment` is its current text).
-    // False when cancelled or left empty where text is needed.
-    bool askMemberEditText(newui::View* owner, const ClassSnapshot& classes, MemberEditAction& action, const std::string& comment);
+    // What the action asks the host for first (the comment, a field's type, the parameters), or none.
+    bool needsMemberText(const MemberEditAction& action, MemberText& what);
+    // The current name a rename starts from.
+    std::string currentName(const ClassSnapshot& classes, const MemberEditRequest& request);
+
+    // Asks for what the action needs (a declaration, an initializer, a name, a type, the parameters). `current` is
+    // the member's text needsMemberText named (parameters one a line). False when cancelled or left empty.
+    bool askMemberEditText(newui::View* owner, const ClassSnapshot& classes, MemberEditAction& action, const std::string& current);
+
+    // Type names for a field's type as typed so far: the project's classes and the built-in types, best first.
+    std::vector<std::string> typeCompletions(const ClassSnapshot& classes, const std::string& typed, std::size_t limit);
 
     // Alt+Up/Down: the member to the next access level (step -1 toward public). False at the end, or not a member.
     bool accessStep(const classmodel::Type& type, const std::string& memberId, int step, MemberEditRequest& request);

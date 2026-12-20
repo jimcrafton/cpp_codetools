@@ -19,6 +19,7 @@ namespace newui { class MenuItem; }
 
 namespace CodeToolsVsix
 {
+    class InlineEditField;
     struct MemberEditAction;
 
     // Base: newui::SubView. Owner: the view it is added to (ClassDiagramView's canvas host, addChild). It owns its
@@ -42,7 +43,9 @@ namespace CodeToolsVsix
         // The back end for a language (what a member offers, why it can't be edited); null when there is none.
         newui::Delegate<ClassDiagramCanvas, const std::string&, const ClassEditBackend*&> onBackendWanted;
         // The comment above a member (class id, member id, text), to edit it.
-        newui::Delegate<ClassDiagramCanvas, const std::string&, const std::string&, std::string&> onCommentWanted;
+        newui::Delegate<ClassDiagramCanvas, const std::string&, const std::string&, MemberText, std::string&> onMemberTextWanted;
+        // The in-place editor of F2 and Change Type (null until first used).
+        InlineEditField* inlineEditor() const { return inline_; }
 
         void setFollowsCaret(bool follow) { followsCaret_ = follow; }
 
@@ -99,6 +102,11 @@ namespace CodeToolsVsix
         void requestEdit(MemberEditRequest request);
         void addMemberItems(newui::MenuItem& menu, const Hit& hit);
         void runAction(MemberEditAction action);
+        // F2 and Change Type: the name or type edited over its row; false when the row isn't shown.
+        bool beginInline(const MemberEditAction& action, const std::string& current);
+        void renameSelected();
+        InlineEditField* inline_ = nullptr;   // a child, made on first use
+        MemberEditRequest inlineRequest_;
         void stepSelected(bool order, int step);   // Alt(+Shift)+Up/Down; -1: up
         void deleteSelectedRow();
         bool onPlus(const ClassDiagramModel::Band& band, const newui::Point& diagram) const;

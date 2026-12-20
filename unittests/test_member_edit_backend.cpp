@@ -7,6 +7,8 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <optional>
 #include <iterator>
 #include <memory>
 
@@ -39,7 +41,15 @@ public:
         clearDirty();
         return true;
     }
-    bool save(const wchar_t*, std::size_t) override { return true; }
+    bool save(const wchar_t* path, std::size_t length) override {
+        std::ofstream out(fs::path(std::wstring(path, length)), std::ios::binary);
+        out << newui::wideToUtf8(text_);
+        if (!out) {
+            return false;
+        }
+        clearDirty();
+        return true;
+    }
     bool execCommand(EditorCommand, std::uint32_t, const EditorCommandArgs*) override { return false; }
     bool documentText(std::wstring& out) const override {
         out = text_;
@@ -184,6 +194,13 @@ struct Harness {
     std::shared_ptr<const classmodel::CodeIndex> codeIndex = index;   // what the checks read (a real index in some tests)
     std::shared_ptr<ClassSnapshot> classes = std::make_shared<ClassSnapshot>();
     cpptools::ProjectIndex real;
+    std::size_t reindexed = 0;   // times an edit asked for the index to read a file again
+    std::function<std::shared_ptr<const classmodel::CodeIndex>(const std::string&, const std::string&)> refresh;
+    std::vector<std::string> unindexed;   // what onUnindexedFilesWanted answers
+    // onReloadAsked: how it answers (unset: not at all), how often it was asked, and the label it named.
+    std::optional<bool> reloadAnswer;
+    std::size_t reloadAsks = 0;
+    std::string reloadAskedFor;
 
     Harness() {
         fs::create_directories(dir);
@@ -244,8 +261,8 @@ struct Harness {
         backend->setFlagsProvider([](const std::string&) { return std::vector<std::string>{ "-std=c++17", "-xc++" }; });
         edits->addBackend(std::move(cpp));
         edits->onEditorWanted.add([this](ClassEdits&, const std::wstring& path, bool& opened, NativeEditor*& editor) {
-            if (const auto open = tabs->find(path)) {
-                editor = tabs->editorAt(*open);
+            if (NativeEditor* buffer = tabs->bufferFor(path)) {
+                editor = buffer;
             } else {
                 editor = tabs->openInBackground(path, DocumentType::CppSource);
                 opened = editor != nullptr;
@@ -253,8 +270,45 @@ struct Harness {
             return newui::SyncReturn::Handled;
         });
         edits->onOpenEditorWanted.add([this](ClassEdits&, const std::wstring& path, NativeEditor*& editor) {
-            const auto open = tabs->find(path);
-            editor = open ? tabs->editorAt(*open) : nullptr;
+            editor = tabs->bufferFor(path);
+            return newui::SyncReturn::Handled;
+        });
+        edits->onHiddenEditorWanted.add([this](ClassEdits&, const std::wstring& path, std::uint64_t id, const std::string& label,
+                                               NativeEditor*& editor) {
+            editor = tabs->openHidden(path, DocumentType::CppSource, id, label);
+            return newui::SyncReturn::Handled;
+        });
+        edits->onHiddenDone.add([this](ClassEdits&, const std::wstring& path) {
+            if (const auto hidden = tabs->findHidden(path)) {
+                tabs->closeHidden(*hidden);
+            }
+            return newui::SyncReturn::Handled;
+        });
+        edits->onIndexRefreshWanted.add([this](ClassEdits&, const std::string& file, const std::string& text,
+                                               std::shared_ptr<const classmodel::CodeIndex>& fresh) {
+            ++reindexed;
+            if (refresh) {
+                fresh = refresh(file, text);
+            }
+            return newui::SyncReturn::Handled;
+        });
+        // A hidden buffer's file changed on disk: the rule the IDE uses (DocumentsController), the question answered here.
+        tabs->onHiddenChangedOnDisk.add([this](DocumentTabs&, const std::wstring& path, bool& reload) {
+            std::string from;
+            reload = edits->reloadHidden(path, from);
+            return newui::SyncReturn::Handled;
+        });
+        edits->onReloadAsked.add([this](ClassEdits&, const std::wstring&, const std::string& label, bool& reload) {
+            ++reloadAsks;
+            reloadAskedFor = label;
+            if (!reloadAnswer.has_value()) {
+                return newui::SyncReturn::Ignored;
+            }
+            reload = *reloadAnswer;
+            return newui::SyncReturn::Handled;
+        });
+        edits->onUnindexedFilesWanted.add([this](ClassEdits&, std::vector<std::string>& files) {
+            files = unindexed;
             return newui::SyncReturn::Handled;
         });
         edits->onTabDone.add([this](ClassEdits&, const std::wstring& path) {
@@ -287,6 +341,15 @@ struct Harness {
         tabs->editorAt(*open)->documentText(t);
         return newui::wideToUtf8(t);
     }
+    // The buffer's text: a tab's or a hidden buffer's, else the disk's.
+    std::string buffer(const std::string& name) const {
+        if (NativeEditor* editor = tabs->bufferFor(path(name))) {
+            std::wstring t;
+            editor->documentText(t);
+            return newui::wideToUtf8(t);
+        }
+        return text(name);
+    }
     bool request(MemberEditRequest r, std::string* error = nullptr) {
         std::string why;
         const bool ok = edits->request(r, why);
@@ -316,6 +379,10 @@ struct Harness {
         real.setFlagsProvider([](const std::string&) { return std::vector<std::string>{ "-std=c++17", "-xc++" }; });
         real.indexFiles(paths, {}, 2);
         codeIndex = real.snapshot();
+        refresh = [this](const std::string& file, const std::string& text) {
+            real.updateFile(file, &text);
+            return std::shared_ptr<const classmodel::CodeIndex>(real.snapshot());
+        };
         cpptools::CppClassProvider provider(real);
         classes->types.clear();
         for (classmodel::Type& t : provider.typesOfIndexed(paths)) {
@@ -756,4 +823,552 @@ TEST(MemberEditBackend, IfLinesBetweenMembersEditOrRefuse) {
     editsOrRefuses("class Canvas {\npublic:\n#if 1\n    int a_ = 0;\n#else\n    int a_ = 1;\n#endif\n    int b_ = 0;\n};\n",
                    "b_", "int b_ = 0;", classmodel::Access::Private,
                    "class Canvas {\npublic:\n#if 1\n    int a_ = 0;\n#else\n    int a_ = 1;\n#endif\nprivate:\n    int b_ = 0;\n};\n");
+}
+
+// CL-3c: project-wide edits (rename, a field's type, Change Signature) and hidden buffers.
+
+namespace {
+
+const char* kGeoH =
+    "#pragma once\n"
+    "#define DRAW_ALL(s) (s).shapeAt(0, 0)\n"
+    "class Shape {\n"
+    "public:\n"
+    "    Shape();\n"
+    "    virtual ~Shape();\n"
+    "    Shape* shapeAt(int x, int y);\n"
+    "    virtual void move(int dx, int dy = 0);\n"
+    "    int size_ = 0;\n"
+    "    int count_ = 0;\n"
+    "};\n";
+const char* kGeoCpp =
+    "#include \"geo.h\"\n"
+    "Shape::Shape() {}\n"
+    "Shape::~Shape() {}\n"
+    "Shape* Shape::shapeAt(int x, int y)\n"
+    "{\n"
+    "    return size_ > x + y ? this : nullptr;\n"
+    "}\n"
+    "void Shape::move(int dx, int dy)\n"
+    "{\n"
+    "    size_ += dx + dy;\n"
+    "}\n";
+const char* kUserCpp =
+    "#include \"geo.h\"\n"
+    "int useIt(Shape& s)\n"
+    "{\n"
+    "    s.move(1, 2);\n"
+    "    return s.shapeAt(1, 2) != nullptr;\n"
+    "}\n";
+const char* kCircleCpp =
+    "#include \"geo.h\"\n"
+    "struct Circle : Shape {\n"
+    "    void move(int dx, int dy) override { Shape::move(dx, dy); }\n"
+    "    void draw() { shapeAt(0, 0); }\n"
+    "};\n";
+
+std::vector<std::pair<std::string, std::string>> geoProject() {
+    return { { "geo.h", kGeoH }, { "geo.cpp", kGeoCpp }, { "user.cpp", kUserCpp }, { "circle.cpp", kCircleCpp } };
+}
+
+MemberEditRequest rename(const std::string& classId, const std::string& member, const std::string& to) {
+    MemberEditRequest r;
+    r.op = MemberEditRequest::Op::Rename;
+    r.classId = classId;
+    r.memberId = member;
+    r.text = to;
+    return r;
+}
+
+std::string replaced(std::string text, const std::string& from, const std::string& to) {
+    for (std::size_t at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size())) {
+        text.replace(at, from.size(), to);
+    }
+    return text;
+}
+
+}  // namespace
+
+TEST(MemberEditBackend, RenameChangesEveryUseInEveryFileAndOneUndoRestoresThem) {
+    Harness h;
+    h.useRealCode(geoProject());
+    const std::string shape = h.classNamed("Shape")->id;
+    std::string error;
+    ASSERT_TRUE(h.request(rename(shape, h.member("Shape", "shapeAt"), "cellAt"), &error)) << error;
+    EXPECT_EQ(h.edits->undoLabel(), "Rename shapeAt to cellAt");
+    // DRAW_ALL isn't used here, so nothing is reported about its body.
+    EXPECT_EQ(h.buffer("geo.h"), replaced(kGeoH, "Shape* shapeAt(", "Shape* cellAt("));
+    EXPECT_EQ(h.buffer("geo.cpp"), replaced(kGeoCpp, "Shape::shapeAt", "Shape::cellAt"));
+    EXPECT_EQ(h.buffer("user.cpp"), replaced(kUserCpp, "shapeAt", "cellAt"));
+    EXPECT_EQ(h.buffer("circle.cpp"), replaced(kCircleCpp, "shapeAt", "cellAt"));
+    EXPECT_TRUE(h.messages(true).empty()) << h.all();
+    ASSERT_TRUE(h.edits->undo(error)) << error;
+    EXPECT_EQ(h.buffer("geo.h"), kGeoH);
+    EXPECT_EQ(h.buffer("geo.cpp"), kGeoCpp);
+    EXPECT_EQ(h.buffer("user.cpp"), kUserCpp);
+    EXPECT_EQ(h.buffer("circle.cpp"), kCircleCpp);
+}
+
+TEST(MemberEditBackend, ARenameTouchingAMacroBodyReportsItAndTheCompileCheckSeesTheBreak) {
+    Harness h;
+    auto files = geoProject();
+    files[2].second = "#include \"geo.h\"\nint useIt(Shape& s)\n{\n    DRAW_ALL(s);\n    return 0;\n}\n";
+    h.useRealCode(files);
+    std::string error;
+    ASSERT_TRUE(h.request(rename(h.classNamed("Shape")->id, h.member("Shape", "shapeAt"), "cellAt"), &error)) << error;
+    const std::vector<std::string> notes = h.messages(false);
+    bool reported = false;
+    for (const std::string& n : notes) {
+        reported = reported || n == "not renamed: inside macro DRAW_ALL, user.cpp:4";
+    }
+    EXPECT_TRUE(reported) << h.all();
+    EXPECT_NE(h.buffer("geo.h").find("(s).shapeAt(0, 0)"), std::string::npos) << "the macro's text isn't changed";
+    // The compile check: clang places the break in the macro's body, where the old name is spelled.
+    EXPECT_TRUE(hasLine(h.errorsIn("geo.h"), 2, "no member named 'shapeAt'")) << h.all();
+}
+
+TEST(MemberEditBackend, RenameRefusesANameAlreadyTakenInTheClassItsBasesOrItsDerivedClasses) {
+    Harness h;
+    h.useRealCode(geoProject());
+    const std::string shape = h.classNamed("Shape")->id;
+    std::string error;
+    EXPECT_FALSE(h.request(rename(shape, h.member("Shape", "shapeAt"), "size_"), &error));
+    EXPECT_EQ(error, "Shape already has a member named 'size_'");
+    EXPECT_FALSE(h.request(rename(shape, h.member("Shape", "shapeAt"), "draw"), &error));
+    EXPECT_EQ(error, "Circle already has a member named 'draw' (derived from Shape)");
+    EXPECT_FALSE(h.request(rename(shape, std::string(), "Circle"), &error));
+    EXPECT_EQ(error, "there is already a class Circle");
+    EXPECT_FALSE(h.request(rename(shape, h.member("Shape", "shapeAt"), "not a name"), &error));
+    EXPECT_EQ(error, "' ' can't be in a name");
+    EXPECT_FALSE(h.edits->canUndo());
+}
+
+TEST(MemberEditBackend, RenamingAVirtualMethodRenamesItsOverrides) {
+    Harness h;
+    h.useRealCode(geoProject());
+    std::string error;
+    ASSERT_TRUE(h.request(rename(h.classNamed("Shape")->id, h.member("Shape", "move"), "shift"), &error)) << error;
+    EXPECT_EQ(h.buffer("circle.cpp"), replaced(kCircleCpp, "move", "shift"));
+    EXPECT_EQ(h.buffer("user.cpp"), replaced(kUserCpp, "move", "shift"));
+    EXPECT_NE(h.buffer("geo.cpp").find("void Shape::shift(int dx, int dy)"), std::string::npos);
+}
+
+TEST(MemberEditBackend, RenamingAClassTakesItsConstructorsDestructorAndUses) {
+    Harness h;
+    h.useRealCode(geoProject());
+    std::string error;
+    ASSERT_TRUE(h.request(rename(h.classNamed("Shape")->id, std::string(), "Figure"), &error)) << error;
+    EXPECT_NE(h.buffer("geo.h").find("class Figure {\npublic:\n    Figure();\n    virtual ~Figure();\n    Figure* shapeAt"), std::string::npos)
+        << h.buffer("geo.h");
+    EXPECT_NE(h.buffer("geo.cpp").find("Figure::Figure() {}\nFigure::~Figure() {}\nFigure* Figure::shapeAt"), std::string::npos)
+        << h.buffer("geo.cpp");
+    EXPECT_EQ(h.buffer("user.cpp"), replaced(kUserCpp, "Shape", "Figure"));
+    EXPECT_EQ(h.buffer("circle.cpp"), replaced(kCircleCpp, "Shape", "Figure"));
+    EXPECT_TRUE(h.messages(true).empty()) << h.all();
+}
+
+TEST(MemberEditBackend, ARenameListsTheOldNameInFilesTheIndexDoesntRead) {
+    Harness h;
+    h.useRealCode(geoProject());
+    h.write("tool.cpp", "// not built\nvoid t(Shape& s) { s.shapeAt(1, 1); }\nint shapeAtX = 0;\n");
+    h.unindexed = { (h.dir / "tool.cpp").generic_u8string() };
+    std::string error;
+    ASSERT_TRUE(h.request(rename(h.classNamed("Shape")->id, h.member("Shape", "shapeAt"), "cellAt"), &error)) << error;
+    EXPECT_EQ(h.messages(false), (std::vector<std::string>{ "not renamed: tool.cpp:2 isn't in the index (it may use 'shapeAt')" }));
+    EXPECT_NE(h.text("tool.cpp").find("s.shapeAt(1, 1)"), std::string::npos);
+}
+
+TEST(MemberEditBackend, ARenameOfManyFilesThatArentOpenUsesHiddenBuffers) {
+    Harness h;
+    auto files = geoProject();
+    for (std::size_t i = 0; i < 6; ++i) {
+        files.push_back({ "use" + std::to_string(i) + ".cpp",
+                          "#include \"geo.h\"\nint use" + std::to_string(i) + "(Shape& s) { return s.shapeAt(" + std::to_string(i) + ", 0) != nullptr; }\n" });
+    }
+    h.useRealCode(files);
+    std::string error;
+    ASSERT_TRUE(h.request(rename(h.classNamed("Shape")->id, h.member("Shape", "shapeAt"), "cellAt"), &error)) << error;
+    EXPECT_EQ(h.tabs->count(), 0u) << "no tab opened";
+    EXPECT_EQ(h.tabs->hiddenCount(), 10u) << "geo.h, geo.cpp, user.cpp, circle.cpp and use0..5";
+    EXPECT_EQ(h.tabs->hiddenLabelAt(0), "Rename shapeAt to cellAt");
+    EXPECT_EQ(h.tabs->hiddenGroupAt(0), h.edits->lastEditId());
+    EXPECT_EQ(h.text("use3.cpp").find("cellAt"), std::string::npos) << "the disk isn't written";
+    EXPECT_NE(h.buffer("use3.cpp").find("s.cellAt(3, 0)"), std::string::npos);
+    EXPECT_TRUE(h.tabs->hiddenEditorAt(0)->isDirty());
+
+    // Opening one makes its buffer the tab's document, the edit kept.
+    ASSERT_NE(h.tabs->open(h.path("use3.cpp"), DocumentType::CppSource), nullptr);
+    EXPECT_EQ(h.tabs->count(), 1u);
+    EXPECT_EQ(h.tabs->hiddenCount(), 9u);
+    EXPECT_NE(h.text("use3.cpp").find("s.cellAt(3, 0)"), std::string::npos);
+
+    // Undo restores every file, and the hidden buffers go (their text is the file's again).
+    ASSERT_TRUE(h.edits->undo(error)) << error;
+    EXPECT_EQ(h.tabs->hiddenCount(), 0u);
+    EXPECT_EQ(h.text("use3.cpp"), files[7].second);
+    EXPECT_EQ(h.buffer("geo.h"), kGeoH);
+}
+
+TEST(MemberEditBackend, AFewFilesThatArentOpenStillGetBackgroundTabs) {
+    Harness h;
+    h.useRealCode(geoProject());
+    std::string error;
+    ASSERT_TRUE(h.request(rename(h.classNamed("Shape")->id, h.member("Shape", "shapeAt"), "cellAt"), &error)) << error;
+    EXPECT_EQ(h.tabs->count(), 4u);
+    EXPECT_EQ(h.tabs->hiddenCount(), 0u);
+}
+
+TEST(MemberEditBackend, AValueFieldMadeAPointerRewritesItsUsesAndForwardDeclaresTheClass) {
+    Harness h;
+    h.useRealCode({ { "path.h", "#pragma once\nclass Path {\npublic:\n    int size() const { return 0; }\n};\n" },
+                    { "canvas.h", "#pragma once\n#include <cstddef>\n\nclass Path;\nclass Canvas {\npublic:\n    int width() const;\n    int length_ = 0;\n};\n" },
+                    { "canvas.cpp", "#include \"canvas.h\"\nint Canvas::width() const { return length_ + 1; }\n" },
+                    { "shape.h", "#pragma once\nclass Shape {\npublic:\n    int box_ = 0;\n};\n" },
+                    { "user.cpp", "#include \"shape.h\"\nint f(Shape& s) { return s.box_ + 1; }\n" } });
+    // int box_ -> Path* box_: Path isn't known in shape.h: a forward declaration.
+    MemberEditRequest r;
+    r.op = MemberEditRequest::Op::FieldType;
+    r.classId = h.classNamed("Shape")->id;
+    r.memberId = h.member("Shape", "box_");
+    r.text = "Path*";
+    std::string error;
+    ASSERT_TRUE(h.request(r, &error)) << error;
+    EXPECT_EQ(h.buffer("shape.h"), "#pragma once\n\nclass Path;\nclass Shape {\npublic:\n    Path* box_ = 0;\n};\n");
+    ASSERT_TRUE(h.edits->undo(error)) << error;
+
+    // A value: the header is included.
+    r.text = "Path";
+    ASSERT_TRUE(h.request(r, &error)) << error;
+    EXPECT_EQ(h.buffer("shape.h"), "#pragma once\n#include \"path.h\"\n\nclass Shape {\npublic:\n    Path box_ = 0;\n};\n");
+}
+
+TEST(MemberEditBackend, AFieldTurnedPointerRewritesTheDotAtItsUses) {
+    Harness h;
+    h.useRealCode({ { "path.h", "#pragma once\nclass Path {\npublic:\n    int size() const { return 0; }\n};\n" },
+                    { "shape.h", "#pragma once\n#include \"path.h\"\nclass Shape {\npublic:\n    int length() const;\n    Path path_;\n};\n" },
+                    { "shape.cpp", "#include \"shape.h\"\nint Shape::length() const { return path_.size(); }\n" },
+                    { "user.cpp", "#include \"shape.h\"\nint f(Shape& s) { return s.path_.size(); }\n" } });
+    MemberEditRequest r;
+    r.op = MemberEditRequest::Op::FieldType;
+    r.classId = h.classNamed("Shape")->id;
+    r.memberId = h.member("Shape", "path_");
+    r.text = "Path*";
+    std::string error;
+    ASSERT_TRUE(h.request(r, &error)) << error;
+    EXPECT_NE(h.buffer("shape.h").find("    Path* path_;\n"), std::string::npos) << h.buffer("shape.h");
+    EXPECT_EQ(h.buffer("shape.cpp"), "#include \"shape.h\"\nint Shape::length() const { return path_->size(); }\n");
+    EXPECT_EQ(h.buffer("user.cpp"), "#include \"shape.h\"\nint f(Shape& s) { return s.path_->size(); }\n");
+    EXPECT_EQ(h.edits->undoLabel(), "Make path_ Path*");
+    EXPECT_TRUE(h.messages(true).empty()) << h.all();
+    ASSERT_TRUE(h.edits->undo(error)) << error;
+    EXPECT_EQ(h.buffer("user.cpp"), "#include \"shape.h\"\nint f(Shape& s) { return s.path_.size(); }\n");
+}
+
+TEST(MemberEditBackend, ChangeSignatureRewritesTheDeclarationDefinitionOverridesAndCalls) {
+    Harness h;
+    h.useRealCode(geoProject());
+    MemberEditRequest r;
+    r.op = MemberEditRequest::Op::Signature;
+    r.classId = h.classNamed("Shape")->id;
+    r.memberId = h.member("Shape", "move");
+    // move(int dx, int dy = 0) -> move(int dx, int dy = 0, bool snap = false), callers pass true.
+    r.parameters.resize(3);
+    r.parameters[0].from = 0;
+    r.parameters[1].from = 1;
+    r.parameters[2].declaration = "bool snap";
+    r.parameters[2].defaultValue = "false";
+    r.parameters[2].valueAtCalls = "true";
+    std::string error;
+    ASSERT_TRUE(h.request(r, &error)) << error;
+    EXPECT_NE(h.buffer("geo.h").find("    virtual void move(int dx, int dy = 0, bool snap = false);\n"), std::string::npos) << h.buffer("geo.h");
+    EXPECT_NE(h.buffer("geo.cpp").find("void Shape::move(int dx, int dy, bool snap)\n"), std::string::npos) << h.buffer("geo.cpp");
+    EXPECT_NE(h.buffer("user.cpp").find("    s.move(1, 2, true);\n"), std::string::npos) << h.buffer("user.cpp");
+    EXPECT_NE(h.buffer("circle.cpp").find("void move(int dx, int dy, bool snap = false) override { Shape::move(dx, dy, true); }"),
+              std::string::npos)
+        << h.buffer("circle.cpp");
+    EXPECT_TRUE(h.messages(true).empty()) << h.all();
+    ASSERT_TRUE(h.edits->undo(error)) << error;
+
+    // Remove dy: calls drop their second argument.
+    r.parameters.resize(1);
+    ASSERT_TRUE(h.request(r, &error)) << error;
+    EXPECT_NE(h.buffer("user.cpp").find("    s.move(1);\n"), std::string::npos) << h.buffer("user.cpp");
+    EXPECT_NE(h.buffer("circle.cpp").find("void move(int dx) override { Shape::move(dx); }"), std::string::npos) << h.buffer("circle.cpp");
+    // The definition's body still uses dy: the compile check says so.
+    EXPECT_EQ(h.errorsIn("geo.cpp"), (std::vector<std::string>{ "10: use of undeclared identifier 'dy'" })) << h.all();
+}
+
+TEST(MemberEditBackend, ChangeSignatureReordersAndRefusesANewParameterWithNothingToPass) {
+    Harness h;
+    h.useRealCode(geoProject());
+    MemberEditRequest r;
+    r.op = MemberEditRequest::Op::Signature;
+    r.classId = h.classNamed("Shape")->id;
+    r.memberId = h.member("Shape", "shapeAt");
+    r.parameters.resize(2);
+    r.parameters[0].from = 1;
+    r.parameters[1].from = 0;
+    std::string error;
+    ASSERT_TRUE(h.request(r, &error)) << error;
+    EXPECT_NE(h.buffer("geo.h").find("Shape* shapeAt(int y, int x);"), std::string::npos);
+    EXPECT_NE(h.buffer("user.cpp").find("s.shapeAt(2, 1)"), std::string::npos);
+    ASSERT_TRUE(h.edits->undo(error)) << error;
+    r.parameters.resize(3);
+    r.parameters[2].declaration = "int z";
+    EXPECT_FALSE(h.request(r, &error));
+    EXPECT_EQ(error, "the new parameter 'int z' needs a default value or a value to pass at the calls");
+}
+
+TEST(MemberEditBackend, TheCrossCheckAsksForTheIndexToReadTheHeaderInsteadOfSkipping) {
+    Harness h;
+    // The fake index read some other text; asked again, it has read this one (and its extents disagree).
+    auto fresh = std::make_shared<FakeIndex>(*h.index);
+    fresh->readsHeader = true;
+    const std::string header = kHeader;
+    classmodel::CodeDeclaration area = FakeIndex::decl(kArea, "area", "Shape::area", classmodel::DeclarationKind::Method, kShape,
+                                                       header.find("int size_"), header.find("int size_") + 10);
+    area.line = 7;
+    fresh->headerDecls = { area };
+    h.refresh = [fresh](const std::string&, const std::string&) { return std::shared_ptr<const classmodel::CodeIndex>(fresh); };
+    std::string error;
+    EXPECT_FALSE(h.request(access(kCount, classmodel::Access::Public), &error));
+    EXPECT_EQ(h.reindexed, 1u);
+    EXPECT_EQ(error, "can't edit Shape safely: the class body didn't read as the index says, near line 7");
+}
+
+// CL-3c: the hidden buffers' disk-change rule and the question before closing.
+
+namespace {
+
+// `count` files that aren't open, each "int fN = N;\n", changed by one edit (a comment line on top): past
+// ClassEdits::kHiddenAfter they go to hidden buffers.
+void hiddenEdit(Harness& h, std::size_t count, const std::string& label, const std::string& prefix = "f") {
+    ClassEdit edit;
+    edit.label = label;
+    for (std::size_t i = 0; i < count; ++i) {
+        const std::string name = prefix + std::to_string(i) + ".cpp";
+        h.write(name, "int " + prefix + std::to_string(i) + " = " + std::to_string(i) + ";\n");
+        ClassEditFile file;
+        file.path = h.path(name);
+        file.edits.push_back(ByteEdit{ 0, 0, "// " + label + "\n" });
+        edit.files.push_back(file);
+    }
+    std::string error;
+    if (!h.edits->apply(edit, error)) {
+        throw std::runtime_error("hiddenEdit: " + error);
+    }
+}
+
+// The file written behind the buffer's back, and the watcher reporting it.
+void changeOnDisk(Harness& h, const std::string& name, const std::string& text) {
+    h.write(name, text);
+    newui::FileWatcher::Change change;
+    change.action = newui::FileWatcher::Action::Modified;
+    change.path = newui::wideToUtf8(h.path(name));
+    h.tabs->applyDiskChanges({ change });
+}
+
+// Typed into a buffer after the edit: a line at its end.
+void typeInto(Harness& h, const std::string& name, const std::string& line) {
+    NativeEditor* editor = h.tabs->bufferFor(h.path(name));
+    std::wstring now;
+    ASSERT_NE(editor, nullptr);
+    ASSERT_TRUE(editor->documentText(now));
+    ASSERT_TRUE(editor->replaceDocumentText(now.size(), 0, newui::utf8ToWide(line)));
+}
+
+std::string original(std::size_t i, const std::string& prefix = "f") {
+    return "int " + prefix + std::to_string(i) + " = " + std::to_string(i) + ";\n";
+}
+
+}  // namespace
+
+TEST(HiddenBufferDiskRule, AnUntouchedBufferReloadsWithoutAskingAndTheEditLetsTheFileBe) {
+    Harness h;
+    hiddenEdit(h, 6, "Rename f to g");
+    ASSERT_EQ(h.tabs->hiddenCount(), 6u);
+    changeOnDisk(h, "f2.cpp", "int f2 = 22;   // changed elsewhere\n");
+    EXPECT_EQ(h.reloadAsks, 0u);
+    EXPECT_EQ(h.buffer("f2.cpp"), "int f2 = 22;   // changed elsewhere\n") << "reloaded: the disk's text";
+    EXPECT_EQ(h.buffer("f3.cpp"), "// Rename f to g\n" + original(3)) << "the others keep the edit";
+
+    // The undo puts the other files back and leaves the reloaded one as the disk has it.
+    std::string error;
+    ASSERT_TRUE(h.edits->undo(error)) << error;
+    EXPECT_EQ(h.buffer("f2.cpp"), "int f2 = 22;   // changed elsewhere\n");
+    EXPECT_EQ(h.buffer("f3.cpp"), original(3));
+}
+
+TEST(HiddenBufferDiskRule, ABufferTypedInSinceIsAskedAboutOncePerEditAndKeptOnNo) {
+    Harness h;
+    hiddenEdit(h, 6, "Rename f to g");
+    typeInto(h, "f1.cpp", "int mine = 1;\n");
+    typeInto(h, "f4.cpp", "int mine = 4;\n");
+    h.reloadAnswer = false;
+
+    changeOnDisk(h, "f1.cpp", "int f1 = 11;\n");
+    EXPECT_EQ(h.reloadAsks, 1u);
+    EXPECT_EQ(h.reloadAskedFor, "Rename f to g");
+    EXPECT_EQ(h.buffer("f1.cpp"), "// Rename f to g\n" + original(1) + "int mine = 1;\n") << "kept";
+    EXPECT_EQ(h.tabs->hiddenCount(), 6u);
+
+    // Another file of the same edit: the answer stands, no second question.
+    changeOnDisk(h, "f4.cpp", "int f4 = 44;\n");
+    EXPECT_EQ(h.reloadAsks, 1u);
+    EXPECT_EQ(h.buffer("f4.cpp"), "// Rename f to g\n" + original(4) + "int mine = 4;\n");
+
+    // An untouched file of that edit still reloads without asking.
+    changeOnDisk(h, "f5.cpp", "int f5 = 55;\n");
+    EXPECT_EQ(h.reloadAsks, 1u);
+    EXPECT_EQ(h.buffer("f5.cpp"), "int f5 = 55;\n");
+}
+
+TEST(HiddenBufferDiskRule, YesReloadsThisAndTheEditsOtherTouchedFilesWithoutAskingAgain) {
+    Harness h;
+    hiddenEdit(h, 6, "Rename f to g");
+    typeInto(h, "f1.cpp", "int mine = 1;\n");
+    typeInto(h, "f4.cpp", "int mine = 4;\n");
+    h.reloadAnswer = true;
+    changeOnDisk(h, "f1.cpp", "int f1 = 11;\n");
+    EXPECT_EQ(h.buffer("f1.cpp"), "int f1 = 11;\n");
+    changeOnDisk(h, "f4.cpp", "int f4 = 44;\n");
+    EXPECT_EQ(h.buffer("f4.cpp"), "int f4 = 44;\n");
+    EXPECT_EQ(h.reloadAsks, 1u);
+}
+
+TEST(HiddenBufferDiskRule, EachEditIsAskedAboutOnItsOwn) {
+    Harness h;
+    hiddenEdit(h, 6, "Rename f to g");
+    hiddenEdit(h, 6, "Rename h to k", "h");
+    typeInto(h, "f0.cpp", "int mine = 0;\n");
+    typeInto(h, "h0.cpp", "int mine = 0;\n");
+    h.reloadAnswer = false;
+    changeOnDisk(h, "f0.cpp", "int f0 = 10;\n");
+    EXPECT_EQ(h.reloadAskedFor, "Rename f to g");
+    changeOnDisk(h, "h0.cpp", "int h0 = 10;\n");
+    EXPECT_EQ(h.reloadAsks, 2u);
+    EXPECT_EQ(h.reloadAskedFor, "Rename h to k");
+}
+
+TEST(HiddenBufferDiskRule, AnUnansweredQuestionKeepsTheBufferAndAsksAgainNextTime) {
+    Harness h;
+    hiddenEdit(h, 6, "Rename f to g");
+    typeInto(h, "f1.cpp", "int mine = 1;\n");
+    changeOnDisk(h, "f1.cpp", "int f1 = 11;\n");
+    EXPECT_EQ(h.reloadAsks, 1u);
+    EXPECT_EQ(h.buffer("f1.cpp"), "// Rename f to g\n" + original(1) + "int mine = 1;\n");
+    h.reloadAnswer = true;
+    changeOnDisk(h, "f1.cpp", "int f1 = 111;\n");
+    EXPECT_EQ(h.reloadAsks, 2u);
+    EXPECT_EQ(h.buffer("f1.cpp"), "int f1 = 111;\n");
+}
+
+namespace {
+
+// Answers settleHidden's question; counts it and keeps its text.
+struct SettleAnswers {
+    explicit SettleAnswers(Harness& h) {
+        h.tabs->onHiddenSettleAsked.add([this](DocumentTabs&, const std::string& text, DocumentTabs::SettleAnswer& out) {
+            ++asked;
+            question = text;
+            if (!answer.has_value()) {
+                return newui::SyncReturn::Ignored;
+            }
+            out = *answer;
+            return newui::SyncReturn::Handled;
+        });
+    }
+    std::optional<DocumentTabs::SettleAnswer> answer;
+    std::size_t asked = 0;
+    std::string question;
+};
+
+// Saves every hidden buffer, as the IDE's Save all does for them.
+bool saveHidden(Harness& h) {
+    for (std::size_t i = 0; i < h.tabs->hiddenCount(); ++i) {
+        const std::wstring path = h.tabs->hiddenPathAt(i);
+        NativeEditor* editor = h.tabs->hiddenEditorAt(i);
+        if (!editor->save(path.c_str(), path.size())) {
+            return false;
+        }
+        h.tabs->editorSaved(editor);
+    }
+    return true;
+}
+
+}  // namespace
+
+TEST(HiddenBufferClosePrompt, NothingUnsavedIsNotAskedAbout) {
+    Harness h;
+    SettleAnswers answers(h);
+    bool saved = false;
+    EXPECT_TRUE(h.tabs->settleHidden([&]() { return saved = true; }));
+    EXPECT_EQ(answers.asked, 0u);
+    EXPECT_FALSE(saved);
+}
+
+TEST(HiddenBufferClosePrompt, TheQuestionNamesTheEditsOnceAndCancelKeepsEverything) {
+    Harness h;
+    SettleAnswers answers(h);
+    hiddenEdit(h, 6, "Rename h to k", "h");
+    hiddenEdit(h, 7, "Rename f to g");
+    answers.answer = DocumentTabs::SettleAnswer::Cancel;
+    bool saved = false;
+    EXPECT_FALSE(h.tabs->settleHidden([&]() { return saved = true; }));
+    EXPECT_EQ(answers.asked, 1u);
+    EXPECT_EQ(answers.question, "\"Rename f to g\", \"Rename h to k\" changed 13 files that aren't open, and they aren't saved.\n\nSave them?");
+    EXPECT_FALSE(saved);
+    EXPECT_EQ(h.tabs->hiddenCount(), 13u);
+}
+
+TEST(HiddenBufferClosePrompt, DiscardClosesThemWithoutWriting) {
+    Harness h;
+    SettleAnswers answers(h);
+    hiddenEdit(h, 6, "Rename f to g");
+    answers.answer = DocumentTabs::SettleAnswer::Discard;
+    bool saved = false;
+    EXPECT_TRUE(h.tabs->settleHidden([&]() { return saved = true; }));
+    EXPECT_FALSE(saved);
+    EXPECT_EQ(h.tabs->hiddenCount(), 0u);
+    EXPECT_EQ(h.text("f3.cpp"), original(3));
+}
+
+TEST(HiddenBufferClosePrompt, SaveSavesThenClosesAndAFailedSaveKeepsThem) {
+    Harness h;
+    SettleAnswers answers(h);
+    hiddenEdit(h, 6, "Rename f to g");
+    answers.answer = DocumentTabs::SettleAnswer::Save;
+    EXPECT_FALSE(h.tabs->settleHidden([]() { return false; }));
+    EXPECT_EQ(h.tabs->hiddenCount(), 6u) << "the save failed: nothing closes";
+
+    EXPECT_TRUE(h.tabs->settleHidden([&]() { return saveHidden(h); }));
+    EXPECT_EQ(h.tabs->hiddenCount(), 0u);
+    EXPECT_EQ(h.text("f3.cpp"), "// Rename f to g\n" + original(3));
+    EXPECT_EQ(answers.asked, 2u);
+}
+
+TEST(HiddenBufferClosePrompt, UnansweredCountsAsCancel) {
+    Harness h;
+    SettleAnswers answers(h);
+    hiddenEdit(h, 6, "Rename f to g");
+    EXPECT_FALSE(h.tabs->settleHidden([]() { return true; }));
+    EXPECT_EQ(answers.asked, 1u);
+    EXPECT_EQ(h.tabs->hiddenCount(), 6u);
+}
+
+TEST(HiddenBufferClosePrompt, OnlyUnsavedBuffersAreCountedAndTheSavedOnesCloseToo) {
+    Harness h;
+    SettleAnswers answers(h);
+    hiddenEdit(h, 6, "Rename f to g");
+    for (std::size_t i = 1; i < 6; ++i) {
+        const std::wstring path = h.path("f" + std::to_string(i) + ".cpp");
+        NativeEditor* editor = h.tabs->bufferFor(path);
+        ASSERT_NE(editor, nullptr);
+        ASSERT_TRUE(editor->save(path.c_str(), path.size()));
+        h.tabs->editorSaved(editor);
+    }
+    answers.answer = DocumentTabs::SettleAnswer::Discard;
+    EXPECT_TRUE(h.tabs->settleHidden([]() { return true; }));
+    EXPECT_EQ(answers.question, "\"Rename f to g\" changed 1 file that aren't open, and they aren't saved.\n\nSave them?");
+    EXPECT_EQ(h.tabs->hiddenCount(), 0u);
 }

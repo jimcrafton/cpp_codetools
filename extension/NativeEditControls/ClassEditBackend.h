@@ -19,6 +19,17 @@ namespace CodeToolsVsix
 {
     struct ClassSnapshot;
 
+    // One parameter of a method's new list (Change Signature): from the old list (`from`, its index) or new
+    // (`declaration` "bool snap", written with `defaultValue` in the class; `valueAtCalls` is what each call passes,
+    // "" passes nothing and leans on the default).
+    struct MemberEditParameter
+    {
+        int from = -1;
+        std::string declaration;
+        std::string defaultValue;
+        std::string valueAtCalls;
+    };
+
     // An edit a view asks for.
     struct MemberEditRequest
     {
@@ -34,6 +45,9 @@ namespace CodeToolsVsix
             Delete,        // memberId, declaration and definition
             Implement,     // memberId, or every declared-but-undefined method when memberId is ""
             Override,      // baseMethodIds (methods of the bases), in classId
+            Rename,        // memberId (or the class when "") to `text`, at every use (CL-3c)
+            FieldType,     // a field's type to `text`; `.` / `->` at its uses when it changes between value and pointer
+            Signature,     // a method's parameters to `parameters`: declaration, definition, overrides, call sites
         };
         enum class Toggle { Virtual, Const, Static, Override, Pure };
 
@@ -48,6 +62,7 @@ namespace CodeToolsVsix
         bool on = true;
         std::string text;
         std::vector<std::string> baseMethodIds;
+        std::vector<MemberEditParameter> parameters;
     };
 
     // What planning reads: the class model, and a file's text as an edit would see it (its open buffer, else the disk).
@@ -56,6 +71,11 @@ namespace CodeToolsVsix
         std::shared_ptr<const classmodel::CodeIndex> index;   // null: none (some checks and cross-checks are skipped)
         std::shared_ptr<const ClassSnapshot> classes;
         std::function<std::string(const std::wstring&)> textOf;
+        // The index after it has read `text` for `file` (asked of whoever keeps the index; it waits briefly). Null result
+        // or no function: it couldn't.
+        std::function<std::shared_ptr<const classmodel::CodeIndex>(const std::string& file, const std::string& text)> reindex;
+        // The project's C/C++ files the index doesn't read (a rename looks for the old name in them); none when unset.
+        std::function<std::vector<std::string>()> unindexedFiles;
     };
 
     class ClassEditBackend
@@ -69,8 +89,10 @@ namespace CodeToolsVsix
         // The bases' virtual methods `classId` doesn't override yet: (method id, label), nearest base first.
         virtual std::vector<std::pair<std::string, std::string>> overridable(const ClassSnapshot& classes,
                                                                              const std::string& classId) const = 0;
-        // The comment above a member's declaration, as text without its markers ("" for none).
-        virtual std::string commentOf(const std::string& classId, const std::string& memberId, const EditContext& context) const = 0;
+        // A member's text as it is now: the comment above it (without its markers), a field's type, or a method's
+        // parameters as written, one a line (defaults kept). "" when there is none.
+        virtual std::string memberText(const std::string& classId, const std::string& memberId, MemberText what,
+                                       const EditContext& context) const = 0;
         // The checks to run after the edit (its parameters captured), from what the model says before it.
         virtual std::vector<EditCheck> checksFor(const MemberEditRequest& request, const EditContext& context) const = 0;
         // The edit, its label, subjects and checksFor(). False and `error` (for the status bar) when it can't be made.

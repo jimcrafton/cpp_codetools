@@ -2042,6 +2042,23 @@ std::vector<classmodel::CodeDeclaration> IndexSnapshot::declarationsIn(const std
     return out;
 }
 
+bool IndexSnapshot::reaches(const std::string& path, const std::string& header) const {
+    const std::string target = keyOf(ProjectIndex::normalizePath(header));
+    std::vector<std::string> pending{ keyOf(ProjectIndex::normalizePath(path)) };
+    std::set<std::string> seen;
+    for (std::size_t i = 0; i < pending.size(); ++i) {
+        if (!seen.insert(pending[i]).second) continue;
+        auto it = files_.find(pending[i]);
+        if (it == files_.end()) continue;
+        for (const IncludeEdge& edge : it->second->includes) {
+            const std::string included = keyOf(edge.included);
+            if (included == target) return true;
+            pending.push_back(included);
+        }
+    }
+    return false;
+}
+
 bool IndexSnapshot::readText(const std::string& path, const std::string& text) const {
     const IndexedFile* found = file(path);
     if (found == nullptr) return false;

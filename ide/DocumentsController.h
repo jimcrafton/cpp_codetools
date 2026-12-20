@@ -10,12 +10,15 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
 
 namespace newui
 {
+    class Button;
+    class Label;
     class SubView;
 }
 
@@ -64,16 +67,27 @@ namespace codetools
         // Tints lines (a jump target) in an open C++ editor; "line:column:endLine:endColumn" when both columns are known.
         static void highlight(CodeToolsVsix::NativeEditor& editor, std::size_t line, std::size_t endLine, std::size_t column = 0, std::size_t endColumn = 0);
         bool saveActive();
-        // Saves every tab with unsaved edits; false when any could not be saved.
+        // Saves every tab and hidden buffer with unsaved edits; false when any could not be saved.
         bool saveAll();
         // Closes the selected tab, asking first (save, don't save, cancel) when it has unsaved edits. False when it stays.
         bool closeActive();
         // Asks the same about every tab with unsaved edits, before the window closes; closes nothing. False to stay open.
         bool mayCloseAll();
         // How many tabs have unsaved edits.
-        std::size_t unsavedCount() const { return unsaved().size(); }
+        std::size_t unsavedCount() const;
         // Closes every tab without asking; the editors' windows are children of the frame's, so this runs while those still exist.
         void closeAll();
+
+        // Hidden buffers (CL-3c): a class edit's files past the first few that weren't open, and the strip above the editors
+        // that says so. Save all writes them (and the open tabs those edits changed); false when one couldn't be written.
+        bool saveHiddenBuffers();
+        // The strip's Review: the files with their diffs; one picked opens as a tab, its buffer kept.
+        void reviewHiddenBuffers();
+        // Asks once about every hidden buffer, naming the edits (save, discard, cancel); saved or discarded, they close.
+        // False on cancel. Before the window or the folder closes.
+        bool settleHiddenBuffers();
+        // What the strip says ("" when it is hidden).
+        std::string stripText() const;
 
         // A right press in a C++ editor's text (posted, after the press): shows the editor's context menu.
         std::function<void(CodeToolsVsix::CppEditor& editor)> onEditorContextMenu;
@@ -100,6 +114,11 @@ namespace codetools
 
         // The class edits' latest diagnostics in the open editors.
         void showEditDiagnostics();
+        void refreshStrip();
+        void closeCleanHidden();   // a hidden buffer whose text is the file's again (saved, reloaded, undone by hand)
+        newui::SubView* strip_ = nullptr;   // in the area's tree (codetools.newui)
+        newui::Label* stripText_ = nullptr;
+        newui::Button* stripUndo_ = nullptr;
         CodeToolsVsix::ClassEdits* classEdits_ = nullptr;   // owned (createOwned)
         std::uint64_t markedRun_ = 0;
         std::set<std::wstring> markedFiles_;   // lower case: the editors that show some

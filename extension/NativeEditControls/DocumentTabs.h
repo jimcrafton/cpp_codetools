@@ -3,6 +3,7 @@
 #include "NativeEditor.h"
 
 #include <newui/controls.h>
+#include <newui/delegate.h>
 #include <newui/filewatcher.h>
 #include <newui/subview.h>
 
@@ -49,6 +50,34 @@ namespace CodeToolsVsix
         NativeEditor* openInBackground(const std::wstring& path, DocumentType type);
         // The tab showing `path` (any case or spelling of it).
         std::optional<std::size_t> find(const std::wstring& path) const;
+
+        // Hidden buffers (CL-3c): an editor with no tab and its window never shown, for the files of a class edit past
+        // the first few that weren't open. They are buffers like any tab's (their editors publish their unsaved text
+        // the same way). Opening the file (open(), openAt(), openInBackground()) makes it a tab, text and undo kept.
+        // `group` and `label` say which edit made it (the strip above the editors reads them).
+        NativeEditor* openHidden(const std::wstring& path, DocumentType type, std::uint64_t group, const std::string& label);
+        std::optional<std::size_t> findHidden(const std::wstring& path) const;
+        std::size_t hiddenCount() const { return hidden_.size(); }
+        NativeEditor* hiddenEditorAt(std::size_t index) const;
+        std::wstring hiddenPathAt(std::size_t index) const;
+        std::uint64_t hiddenGroupAt(std::size_t index) const;
+        std::string hiddenLabelAt(std::size_t index) const;
+        bool closeHidden(std::size_t index);
+        // A tab's or a hidden buffer's editor for `path`; null when neither.
+        NativeEditor* bufferFor(const std::wstring& path) const;
+        // Query (path, reload): a hidden buffer's file changed on disk; reload says whether to load it (its text is lost).
+        // Unanswered: kept.
+        newui::Delegate<DocumentTabs, const std::wstring&, bool&> onHiddenChangedOnDisk;
+        // A hidden buffer came or went, was saved, or its text changed state (dirty or not).
+        newui::Delegate<DocumentTabs> onHiddenChanged;
+
+        // Before the window or folder closes: the unsaved hidden buffers are asked about once (onHiddenSettleAsked,
+        // naming their edits), then all hidden buffers close. Save runs `saveAll` (false: nothing closes). False when
+        // cancelled, unanswered or the save failed; true at once when none is unsaved (the clean ones stay).
+        enum class SettleAnswer { Save, Discard, Cancel };
+        bool settleHidden(const std::function<bool()>& saveAll);
+        // Query (question, answer): what settleHidden asks. Unanswered (not Handled): cancelled.
+        newui::Delegate<DocumentTabs, const std::string&, SettleAnswer&> onHiddenSettleAsked;
 
         // A new tab for a document not on disk yet, named `path`: `fill` gives the editor its content in place of
         // load(). Null (and no tab) when the editor couldn't be made or `fill` failed.
@@ -126,6 +155,8 @@ namespace CodeToolsVsix
             DiskStamp stamp;              // the file as the editor last loaded or saved it
             DiskState state = DiskState::InSync;
             bool wasDirty = false;
+            std::uint64_t group = 0;      // hidden: the edit that made it
+            std::string label;
         };
 
         NativeEditor* openTab(const std::wstring& path, DocumentType type, bool select);
@@ -146,5 +177,7 @@ namespace CodeToolsVsix
         bool applyingDiskChanges_ = false;              // a prompt is up: its own events are not nested inside it
         newui::TabControl* tabControl_ = nullptr;
         std::vector<Tab> tabs_;   // index-aligned with tabControl_'s tabs
+        std::vector<Tab> hidden_;   // hidden buffers: no page
+        void showHidden(std::size_t index, bool select);   // a hidden buffer becomes a tab
     };
 }

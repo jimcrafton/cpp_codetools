@@ -396,7 +396,7 @@ edit tools standard). The panel's tool rows: "Added field shapes_ (has many Shap
 | CL-2 Diagrams (**built 2026-12-20**, see below the table) | `.ctdiagram` documents: boxes with folding access bands, edges (colour, style, badge), focused "Show in New Diagram", layout by meaning, semantic zoom, add from the Symbols view, add related, drag, save/restore, live update both ways, missing classes greyed. | GUI test: a diagram of three fixture classes shows the right edge kinds; typing a field in the header adds a row and an edge without moving boxes; reopen restores positions and folded bands. |
 | CL-3a Editing foundations (**built 2026-12-20**, see below the table) | Nothing new to click yet; what every edit needs. (1) **Every open buffer**: `WorkspaceInfo` holds the unsaved text of every modified editor (path → text), not only the active one; the index and the model take each. (2) **Declaration extents**: the index keeps where each declaration and definition ends as well as starts (Follow caret uses it too). (3) **Find-references**: the index keeps each reference's location (file, range, and whether it reads, writes, calls or names a type), not only a count per file; `referencesTo(usr)`; unsaved buffers included. (4) **The class edit**: one edit spanning several files, applied to the open buffers (opening a tab in the background where a file isn't open, never saving), one undo step across all of them, reported to the MCP edit observer; "Undo last class edit" with the "changed since" check from "Undo this turn". (5) **Edit diagnostics**: checks that run in the background after an edit and publish diagnostics to the editors, Problems, and the member's row (error count, messages on hover). | Unit tests: references to a method from three files, one an unsaved buffer, with the right ranges and kinds; extents of declarations and out-of-line definitions; a class edit over two buffers and a closed file applies, undoes to identical bytes, and refuses its undo after a later hand edit; two edited tabs both reach the model. |
 | CL-3b Member edits (**built 2026-12-20**, see below the table) | The §5.1 edits that change one member's declaration (and its definition): access by dragging between bands, the band menu and Alt+↑/↓ (§5.2, fields keep their place with labels around them, Shift moves them); order within a band; the virtual / const / static / override / `= 0` toggles; default initializer; doc comment; add field / method (with an empty definition) from a band's `+`; delete member (declaration and definition); Implement and Override. In the diagram and the Symbols view alike. Diagnostics: uses that lose access (from CL-3a's references), the layout note, the override note. | Golden tests for every operation (fixture in, expected text out) and apply + undo = identical bytes; GUI test: drag `shapeAt` to private in a diagram, its row shows its errors and the editors and Problems list them, Ctrl+Z, errors gone; the same drag in the Symbols view. |
-| CL-3c Project-wide edits | Rename a class or member (F2 inline in the diagram and the Symbols view) through find-references; a field's type inline with the text editor's completion, rewriting `.` / `->` at uses when it changes between value and pointer; Change Signature (declaration, definition and call sites: add a parameter with a default, remove one, reorder). Anything references can't reach (macro bodies, files outside the index) is listed as diagnostics rather than skipped silently. | GUI test: rename a member used in three files from the diagram; every use changes, one undo restores all three; a value field made a pointer rewrites its uses; a rename touching a macro body reports it. |
+| CL-3c Project-wide edits (**built 2026-12-20**, see below the table) | Rename a class or member (F2 inline in the diagram and the Symbols view) through find-references; a field's type inline with the text editor's completion, rewriting `.` / `->` at uses when it changes between value and pointer; Change Signature (declaration, definition and call sites: add a parameter with a default, remove one, reorder). Anything references can't reach (macro bodies, files outside the index) is listed as diagnostics rather than skipped silently. | GUI test: rename a member used in three files from the diagram; every use changes, one undo restores all three; a value field made a pointer rewrites its uses; a rename touching a macro body reports it. |
 | CL-4 Relationships | Draw a relationship (§4); the ownership and multiplicity menu (§5.3); cross-class drag (§5.4); project rule table in `.codetools/classview.json5`. | GUI tests: "Has many (owned)" from Canvas to Shape writes `std::vector<std::unique_ptr<Shape>> shapes_;` and the include; owns → shares rewrites `make_unique`; moving `path_` from Canvas to Document adds the relationship and rewrites its uses. |
 | CL-5 Claude tools | §6 tools, policy, path table, edit observer, panel rows. | Fake sidecar: `class_edit` add_relation is one undo group, returns its diagnostics and appears in the turn summary; live: "Give Canvas a list of shapes it owns". |
 | CL-6 bob | bob provider, access levels, rule table and codegen (after B-3). | A bob fixture's classes in the Symbols view and a diagram, with `array of:` shown as Many; an access drag on a bob class writes bob code. |
@@ -409,7 +409,7 @@ uses. CL-3c is the edits whose correctness depends on finding every use (rename,
 find-references has to be right, so it comes last and is tested hardest. CL-4 builds on CL-3c (moving a member
 between classes rewrites its uses; changing ownership rewrites `make_unique`).
 
-**CL-3c proposal (not built): edits that touch many files that aren't open.** CL-3a opens a background tab for each
+**CL-3c proposal (built in CL-3c, see "CL-3c as built"): edits that touch many files that aren't open.** CL-3a opens a background tab for each
 file an edit changes that isn't open. That's fine for a few files; a rename used in 60 files would bury the user's own
 tabs. Instead:
 - Past a threshold (say 5 files not open), an edit changes those files in hidden buffers: the same text model and undo
@@ -423,7 +423,9 @@ tabs. Instead:
 - A file changed on disk under a hidden buffer gets the open tab's rule (reload if untouched since the edit, else ask),
   but asked once for the edit.
 - Open question: whether a hidden buffer outlives the edit's undo history (kMaxUndo), or the strip forces a choice
-  first.
+  first. **Decided (CL-3c):** it outlives it. The buffer stays hidden and unsaved under the strip, the strip adds
+  "; too old to undo" and its Undo is disabled (Undo is only for the newest edit). Save all and Review still work. A
+  choice forced at the moment the edit leaves the history would interrupt an unrelated edit.
 
 CL-0 as built: `classmodel` (std + lex: `include/classmodel/classmodel.h`, `rules.h`), `onChanged` a std-only
 `classmodel::Signal` (the library doesn't link newui; CL-1's view-side model re-fires it as a Delegate).
@@ -664,6 +666,75 @@ CL-3b follow-ups as built.
   name (members from a macro or an `#if` branch are skipped). Otherwise: "can't edit Canvas safely: the class body
   didn't read as the index says, near line N", and nothing changes. A nested class with its own labels, a lambda in a
   default initializer, an enum class in the body and `#if` lines between members all edit correctly (tests).
+
+CL-3c as built.
+- **Index refresh before the scanner check (CL-3b follow-up).** When the index hasn't read the header's current text,
+  `EditContext::reindex` asks the Symbols job to read that file now (`ProjectExplorer::indexNow`, on its own thread)
+  and waits up to 250 ms (`ExplorerController::kIndexWait`). The check is skipped only when that times out. Project-wide
+  edits do the same for every file that declares or uses what they change.
+- **Hidden buffers.** Past 5 files not open (`ClassEdits::kHiddenAfter`), an edit changes them in hidden buffers. A
+  hidden buffer is an editor made by the tabs' factory whose window is never shown (`DocumentTabs::openHidden`). It
+  publishes its unsaved text like any editor, so the index, the class model, Problems and the "changed since" check see
+  it unchanged. The strip above the editors reads "<label>: N files changed, unsaved", plus "(and M from K earlier
+  edits)" and "; too old to undo" when those apply, and has Save all, Review... and Undo. Review is a modal dialog
+  (`classeditreview.newui`) listing the files with a +/- line diff (TextDiff hunks). Opening a file makes its buffer
+  that tab's document with its undo kept, which is what opening it any other way (explorer, MCP, Claude) does too.
+  Save all also saves the open tabs those edits changed. A buffer whose text matches the disk again (after an undo or
+  a save) closes itself. Closing the window, or opening another folder, asks once (Yes/No/Cancel), naming the edits. A
+  file changed on disk under a hidden buffer is reloaded when untouched since the edit (and dropped from that edit's
+  undo); otherwise the user is asked, once per edit.
+- **Rename** (F2 in the diagram and the Symbols view, or "Rename (F2)" / "Rename Class (F2)" on the menu; an
+  `InlineEditField` over the row, where Enter or clicking away commits and Escape cancels). It renames every
+  declaration and reference `CodeIndex` has for the member. For a virtual method that includes its whole override
+  family (the topmost base's slot and every override below it). For a class it also renames its constructors and
+  destructor (`~` kept). Constructors and destructors can't be renamed on their own ("rename the class..."). File names
+  are not renamed (the order's "only if asked" option isn't built). Refused, with the reason: a name that isn't an
+  identifier or is a keyword; the same name; a member of that name in the class, a base or a derived class ("Circle
+  already has a member named 'draw' (derived from Shape)"); a class of that name in the same scope. Listed as warnings
+  and never changed: references inside a macro body ("not renamed: inside macro DRAW_ALL, geo.h:40"); a reference
+  whose text no longer says the old name; and whole-word uses in the folder's C/C++ files the index doesn't read ("not
+  renamed: tool.cpp:2 isn't in the index (it may use 'shapeAt')"; at most 20 listed, scanning at most 2000 files). A
+  warning lasts while its line still holds the old name.
+- **A field's type** ("Change Type" on a field, edited in place). Completion offers the project's classes and a fixed
+  list of built-in and std types, matching the word being typed. This is not the text editor's libclang completion
+  (see "Changed from the plan"). The declaration keeps `static`/`mutable`/attributes and the initializer. Between
+  value and pointer, `.` becomes `->` (or back) at every use, with uses in macros listed. A class the new type names
+  that the header can't see gets a forward declaration when a pointer or reference is all it needs, else an
+  `#include` (`CodeIndex::reaches` walks the index's include graph; written after `#pragma once` / the includes).
+- **Change Signature** (`changesignature.newui`: add, remove, move up/down; per parameter its declaration, default
+  value and, for a new one, a value every call passes). It rewrites the declaration (defaults there only), the
+  definition and every override's declaration and definition. At each call site a removed argument is dropped,
+  arguments are reordered, and a new parameter's call value is inserted. A call that leaves out a defaulted argument
+  an earlier kept one now comes after is listed, not changed. Refused: a new parameter with neither a default nor a
+  call value; a parameter without a default after one with a default; a definition whose parameter count differs
+  from the declaration's.
+- **Compile check.** All three run CL-3b's compile check over the files they changed and the files with uses
+  (sources nearest the header first). A rename reads up to 60 (`kMaxRenameCompileFiles`), type and signature up to
+  20, with the capped note as before. Errors go on the class's row (the renamed class's new id for a class rename).
+  Anything the edit couldn't reach shows as an error. For example, a body that still uses a removed parameter gives
+  "use of undeclared identifier 'dy'", and a macro body that still says the old name gives "no member named
+  'shapeAt'", placed in the macro where clang places it.
+- **The planners** are `cpptools_codegen/projectedits.h` (rename sites, member access, call sites, includes and
+  forward declarations) and `planFieldType` / `planSignature` in `memberedits.h`. The back end's `memberText` (which
+  replaced `commentOf`) gives the views a member's comment, a field's type or a method's parameters as written.
+- **Tests.** Golden tests: `ProjectEdits.*` (12). Through the back end on a real index:
+  `MemberEditBackend.*` (14 new): rename across files with one undo; macro report and compile check; collisions;
+  override family; class rename with constructors and destructor; unindexed files; hidden buffers for 10 closed files
+  (promote on open, undo closes them); background tabs at 4; value made pointer, with forward declaration or include;
+  `.` to `->`; signature add/remove/reorder; and the index refresh. GUI: `ProjectEditGui.*` (4), the exit test: F2
+  rename across three files from the diagram and one Ctrl+Z; Change Type to a pointer rewriting uses; the macro
+  report in Problems; and a rename touching 11 files that aren't open, with the strip, its Undo, then Save all
+  writing them.
+- **Changed from the plan.**
+  - Type completion is a class-name list, not the text editor's libclang completion. The editor's completion needs
+    a translation unit and a caret in a file, and a type typed over a diagram row has neither.
+  - "Rename the files too" isn't built.
+  - Review shows a text diff, not the Claude panel's diff rows.
+  - The exit test's Undo runs from the strip before Save all, not after it.
+  - Not GUI-tested: Review, the close prompt and the disk-change rule. The last two are unit-tested instead:
+    the rule is `ClassEdits::reloadHidden` (its question is the `onReloadAsked` query), and the close flow is
+    `DocumentTabs::settleHidden` (`onHiddenSettleAsked`). `DocumentsController` answers both queries with message
+    boxes. Tests: `HiddenBufferDiskRule.*` (5) and `HiddenBufferClosePrompt.*` (6).
 
 ## 9. Open questions
 

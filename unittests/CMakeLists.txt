@@ -44,6 +44,7 @@ add_executable(cpptools_codegen_tests
     test_methodinsertion.cpp
     test_accessmerge.cpp
     test_memberedits.cpp
+    test_projectedits.cpp
     test_delegatewiring.cpp
     test_fieldinsertion.cpp
     test_controllerwiring.cpp

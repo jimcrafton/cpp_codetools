@@ -1,5 +1,6 @@
 #include "ClassDiagramCanvas.h"
 
+#include "InlineEditField.h"
 #include "MemberEditMenu.h"
 #include "PaintUtils.h"
 
@@ -261,6 +262,9 @@ namespace CodeToolsVsix
 
     void ClassDiagramCanvas::setZoom(float zoom, const newui::Point& anchor)
     {
+        if (inline_ != nullptr) {
+            inline_->cancel();   // it would sit over the wrong place
+        }
         const float z = zoom < kMinZoom ? kMinZoom : zoom > kMaxZoom ? kMaxZoom : zoom;
         const newui::Point d = toDiagram(anchor);
         classmodel::DiagramView view = model_->document().view;
@@ -273,6 +277,9 @@ namespace CodeToolsVsix
 
     void ClassDiagramCanvas::scrollBy(float dx, float dy)
     {
+        if (inline_ != nullptr && (dx != 0.0f || dy != 0.0f)) {
+            inline_->cancel();
+        }
         classmodel::DiagramView view = model_->document().view;
         view.scrollX += dx;
         view.scrollY += dy;
@@ -530,6 +537,10 @@ namespace CodeToolsVsix
             deleteSelectedRow();
             return newui::SyncReturn::Handled;
         }
+        if (vk == newui::vkF2 && keys == 0) {
+            renameSelected();
+            return newui::SyncReturn::Handled;
+        }
         if (model_->boxes().empty()) {
             return newui::SyncReturn::Ignored;
         }
@@ -740,13 +751,88 @@ namespace CodeToolsVsix
 
     void ClassDiagramCanvas::runAction(MemberEditAction action)
     {
-        std::string comment;
-        if (action.ask == MemberEditAction::Ask::Comment) {
-            onCommentWanted.syncCallFirst(*this, action.request.classId, action.request.memberId, comment);
+        std::string current;
+        MemberText what = MemberText::Comment;
+        if (needsMemberText(action, what)) {
+            onMemberTextWanted.syncCallFirst(*this, action.request.classId, action.request.memberId, what, current);
         }
-        if (askMemberEditText(static_cast<newui::View*>(this), model_->snapshot(), action, comment)) {
+        if ((action.ask == MemberEditAction::Ask::Rename || action.ask == MemberEditAction::Ask::FieldType) && beginInline(action, current)) {
+            return;
+        }
+        if (askMemberEditText(static_cast<newui::View*>(this), model_->snapshot(), action, current)) {
             onMemberEdit(*this, action.request);
         }
+    }
+
+    bool ClassDiagramCanvas::beginInline(const MemberEditAction& action, const std::string& current)
+    {
+        const Box* box = model_->box(action.request.classId);
+        if (box == nullptr) {
+            return false;
+        }
+        newui::Rect over = box->header;
+        if (!action.request.memberId.empty()) {
+            const Row* found = nullptr;
+            for (const ClassDiagramModel::Band& band : box->bands) {
+                for (const Row& row : band.rows) {
+                    found = !band.folded && row.node.symbolId == action.request.memberId ? &row : found;
+                }
+            }
+            if (found == nullptr) {
+                return false;
+            }
+            over = found->bounds;
+        }
+        if (inline_ == nullptr) {
+            inline_ = new InlineEditField();
+            addChild(inline_);
+            connect(inline_->onCommitted, [this](InlineEditField&, const std::string& text) {
+                MemberEditRequest request = inlineRequest_;
+                request.text = text;
+                requestEdit(request);
+                return newui::SyncReturn::Handled;
+            });
+            connect(inline_->onCompletionsWanted, [this](InlineEditField&, const std::string& typed, std::vector<std::string>& out) {
+                out = typeCompletions(model_->snapshot(), typed, InlineEditField::kMaxCompletions);
+                return newui::SyncReturn::Handled;
+            });
+        }
+        inlineRequest_ = action.request;
+        const bool type = action.ask == MemberEditAction::Ask::FieldType;
+        reveal(over);
+        inline_->begin(toLocal(over), type ? current : currentName(model_->snapshot(), action.request), type);
+        return true;
+    }
+
+    void ClassDiagramCanvas::renameSelected()
+    {
+        if (selectedId_.empty()) {
+            return;
+        }
+        MemberEditAction action;
+        action.request.op = MemberEditRequest::Op::Rename;
+        action.request.classId = selectedId_;
+        action.ask = MemberEditAction::Ask::Rename;
+        if (selectedBand_ != npos) {
+            const Row* row = rowAt(selectedId_, selectedBand_, selectedRow_);
+            if (row == nullptr || row->node.symbolId.empty() || row->node.muted) {
+                return;
+            }
+            action.request.memberId = row->node.symbolId;
+        }
+        const ClassEditBackend* backend = backendFor(selectedId_);
+        const classmodel::Type* type = model_->snapshot().find(selectedId_);
+        if (backend == nullptr || type == nullptr) {
+            return;
+        }
+        if (!action.request.memberId.empty()) {
+            classmodel::Access access = classmodel::Access::None;
+            bool isField = false;
+            if (!memberAccess(*type, action.request.memberId, access, isField) || !backend->notEditable(*type, action.request.memberId).empty()) {
+                return;
+            }
+        }
+        runAction(action);
     }
 
     void ClassDiagramCanvas::stepSelected(bool order, int step)

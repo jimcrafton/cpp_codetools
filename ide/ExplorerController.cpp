@@ -91,8 +91,9 @@ namespace codetools
             backend = context_->documents->classEdits().backendFor(language);
             return newui::SyncReturn::Handled;
         });
-        connect(explorer_->onCommentWanted, [this](ProjectExplorer&, const std::string& classId, const std::string& memberId, std::string& text) {
-            text = context_->documents->classEdits().commentOf(classId, memberId);
+        connect(explorer_->onMemberTextWanted, [this](ProjectExplorer&, const std::string& classId, const std::string& memberId, MemberText what,
+                                                      std::string& text) {
+            text = context_->documents->classEdits().memberText(classId, memberId, what);
             return newui::SyncReturn::Handled;
         });
         connect(explorer_->onClassEditUndoLabel, [this](ProjectExplorer&, std::string& label) {
@@ -112,6 +113,21 @@ namespace codetools
             if (explorer_ && explorer_->classView() != nullptr)
             {
                 classes = explorer_->classView()->snapshot();
+            }
+            return newui::SyncReturn::Handled;
+        });
+        connect(classEdits.onIndexRefreshWanted, [this](CodeToolsVsix::ClassEdits&, const std::string& file, const std::string& text,
+                                                        std::shared_ptr<const classmodel::CodeIndex>& index) {
+            if (explorer_ && explorer_->indexNow(file, text, kIndexWait))
+            {
+                index = explorer_->index().snapshot();
+            }
+            return newui::SyncReturn::Handled;
+        });
+        connect(classEdits.onUnindexedFilesWanted, [this](CodeToolsVsix::ClassEdits&, std::vector<std::string>& files) {
+            if (explorer_)
+            {
+                files = explorer_->unindexedFiles(kMaxUnindexedFiles);
             }
             return newui::SyncReturn::Handled;
         });
@@ -160,6 +176,11 @@ namespace codetools
     void ExplorerController::openFolder(const std::string& folder)
     {
         if (!explorer_ || folder.empty())
+        {
+            return;
+        }
+        // A class edit's unsaved hidden buffers belong to this folder: asked about once, by edit.
+        if (context_ != nullptr && context_->documents != nullptr && !context_->documents->settleHiddenBuffers())
         {
             return;
         }

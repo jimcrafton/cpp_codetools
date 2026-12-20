@@ -75,9 +75,9 @@ namespace CodeToolsVsix
             onBackendWanted.syncCallFirst(*this, language, backend);
             return newui::SyncReturn::Handled;
         });
-        connect(canvas_->onCommentWanted, [this](ClassDiagramCanvas&, const std::string& classId, const std::string& memberId,
-                                                 std::string& text) {
-            onCommentWanted.syncCallFirst(*this, classId, memberId, text);
+        connect(canvas_->onMemberTextWanted, [this](ClassDiagramCanvas&, const std::string& classId, const std::string& memberId,
+                                                    MemberText what, std::string& text) {
+            onMemberTextWanted.syncCallFirst(*this, classId, memberId, what, text);
             return newui::SyncReturn::Handled;
         });
         connect(canvas_->onFindByName, [this](ClassDiagramCanvas&, const std::string& id) {

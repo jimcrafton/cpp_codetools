@@ -31,6 +31,8 @@ namespace CodeToolsVsix
     class NativeEditor;
     struct ClassSnapshot;
     class ClassEditBackend;
+    // What onMemberTextWanted asks for (ClassEditBackend::memberText).
+    enum class MemberText { Comment, FieldType, Parameters };
     struct MemberEditRequest;
 
     // One replacement in a file, in UTF-8 bytes into the text it was planned on (the planners' unit).
@@ -113,6 +115,8 @@ namespace CodeToolsVsix
     {
     public:
         static constexpr std::size_t kMaxUndo = 50;
+        // Past this many files that aren't open, an edit puts those files in hidden buffers instead of background tabs.
+        static constexpr std::size_t kHiddenAfter = 5;
         // The pause after a change before the outstanding checks run again.
         static constexpr std::chrono::milliseconds kRecheckDelay{ 250 };
         // The check that tests use: every line holding kTestMarker is an error about the edit's first subject.
@@ -131,8 +135,23 @@ namespace CodeToolsVsix
         // What checks read besides the files: the index and the class model now (either may stay null).
         newui::Delegate<ClassEdits, std::shared_ptr<const classmodel::CodeIndex>&, std::shared_ptr<const ClassSnapshot>&>
             onContextWanted;
+        // Query (file, text, index): the index once it has read `text` for `file`, waiting briefly; left null when it
+        // couldn't in time. What an edit asks before it relies on the index's extents for a file.
+        newui::Delegate<ClassEdits, const std::string&, const std::string&, std::shared_ptr<const classmodel::CodeIndex>&>
+            onIndexRefreshWanted;
+        // Query (files): the project's C/C++ files the index doesn't read (a rename lists the old name found in them).
+        newui::Delegate<ClassEdits, std::vector<std::string>&> onUnindexedFilesWanted;
+        // Query (path, edit id, edit label, editor): a hidden buffer for a file that isn't open (CL-3c), made for the edit
+        // with that id. Unanswered: the file opens as onEditorWanted says.
+        newui::Delegate<ClassEdits, const std::wstring&, std::uint64_t, const std::string&, NativeEditor*&> onHiddenEditorWanted;
+        // An undo put back a file the edit had put in a hidden buffer, and its text is the file's again: it can go.
+        newui::Delegate<ClassEdits, const std::wstring&> onHiddenDone;
         // An undo put back a file whose tab the edit had opened, and its text is the file's again: the tab can close.
         newui::Delegate<ClassEdits, const std::wstring&> onTabDone;
+        // Query (path, edit label, reload): a hidden buffer's file changed on disk and the buffer was edited since the
+        // edit: reload the edit's files that change on disk (their unsaved text is lost)? Asked once per edit; unanswered
+        // (not Handled): kept this time, asked again next time.
+        newui::Delegate<ClassEdits, const std::wstring&, const std::string&, bool&> onReloadAsked;
 
         // Checks run on a worker and post their results to `loop`; without one they run before apply() returns.
         void setRunLoop(newui::RunLoop* loop);
@@ -142,6 +161,18 @@ namespace CodeToolsVsix
         bool apply(const ClassEdit& edit, std::string& error);
 
         bool canUndo() const { return !history_.empty(); }
+        std::uint64_t lastEditId() const { return history_.empty() ? 0 : history_.back().id; }
+        bool hasEdit(std::uint64_t id) const;   // still in the undo history
+        std::vector<std::wstring> filesOf(std::uint64_t id) const;   // the files that edit changed
+        // The newest edit that changed `path` and whether the buffer still holds what it left there (nobody has typed in
+        // it since): false when no edit in the history changed it.
+        bool lastEditOf(const std::wstring& path, std::uint64_t& id, std::string& label, bool& untouched);
+        // The file's buffer was reloaded from disk: the edits no longer hold anything in it, and their undo leaves it be.
+        void dropFile(const std::wstring& path);
+        // A hidden buffer's file changed on disk: whether to load it. Yes when no edit holds anything in it, or the buffer
+        // is untouched since the edit; else onReloadAsked, once per edit. On yes the edits drop the file, and
+        // `reloadedFrom` is the label of the edit that no longer changes it ("" when none did).
+        bool reloadHidden(const std::wstring& path, std::string& reloadedFrom);
         std::string undoLabel() const { return history_.empty() ? std::string() : history_.back().label; }
         // Undoes the last class edit in every file it touched (a tab it opened, and nobody saved since, closes again). A
         // file already back to its text before the edit (undone in its own editor) counts as undone. A file changed in any
@@ -158,7 +189,7 @@ namespace CodeToolsVsix
         const ClassEditBackend* backendFor(const std::string& language) const;
         bool request(const MemberEditRequest& request, std::string& error);
         // The comment above a member, from its class's back end ("" for none).
-        std::string commentOf(const std::string& classId, const std::string& memberId);
+        std::string memberText(const std::string& classId, const std::string& memberId, MemberText what);
 
         // Checks by name (registered once; they run on the worker).
         void addCheck(const std::string& name, EditCheck check);
@@ -183,6 +214,7 @@ namespace CodeToolsVsix
             std::string label;
             std::vector<FileChange> changes;
             std::vector<std::wstring> opened;   // the files it opened a tab for
+            std::vector<std::wstring> hidden;   // the files it put in hidden buffers
         };
         // An applied edit whose checks are running or found something.
         struct Watched
@@ -221,6 +253,7 @@ namespace CodeToolsVsix
 
         newui::RunLoop* loop_ = nullptr;
         std::vector<Entry> history_;
+        std::map<std::uint64_t, bool> reloadAnswers_;   // onReloadAsked's answer, by edit id
         std::uint64_t nextEntry_ = 0;
         std::map<std::string, EditCheck> checks_;
         std::map<std::string, std::unique_ptr<ClassEditBackend>> backends_;   // by language
