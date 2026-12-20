@@ -3882,6 +3882,7 @@ namespace CodeToolsVsix
             legacyController_.reset();
             convertLegacyController(legacy);
             verifyControllerBindings();
+            setDelegateStatusMessage("Converted from the old controller format; undo to keep it as it was");
         }
         notifyStateChanged();
         return loaded;

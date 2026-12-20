@@ -1728,6 +1728,7 @@ TEST_F(DesignerEditorFileFixture, AnOldFormatFileIsConvertedAsOneUndoableStep)
     EXPECT_EQ(controller->name, "saveDialogController");
     EXPECT_EQ(controller->header, "dialogs/SaveDialogController.h") << "the old key's header is kept";
     EXPECT_TRUE(editor.isDirty()) << "converted, not yet saved";
+    EXPECT_EQ(editor.delegateStatusMessage(), "Converted from the old controller format; undo to keep it as it was");
     EXPECT_TRUE(editor.undoStack().canUndo());
 
     std::string text = editor.documentText();

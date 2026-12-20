@@ -4,6 +4,7 @@
 
 #include "clangutil.h"
 
+#include <algorithm>
 #include <deque>
 #include <memory>
 #include <set>
@@ -260,6 +261,9 @@ std::string classDefinitionFile(const ProjectIndex& index, const std::string& cl
     }
     std::vector<std::string> shortMatches;
     for (const IndexedSymbol& cls : index.findClasses(className)) {
+        if (!cls.templateArgs.empty()) {
+            continue;   // an explicit specialization (Box<bool>) is not another class of that name
+        }
         if (cls.qualifiedName == className) {
             const std::string file = definitionFileOf(index, cls);
             if (!file.empty()) {
@@ -268,8 +272,8 @@ std::string classDefinitionFile(const ProjectIndex& index, const std::string& cl
         }
         if (cls.name == className) {
             const std::string file = definitionFileOf(index, cls);
-            if (!file.empty()) {
-                shortMatches.push_back(file);
+            if (!file.empty() && std::find(shortMatches.begin(), shortMatches.end(), file) == shortMatches.end()) {
+                shortMatches.push_back(file);   // a file once, however many matches it defines
             }
         }
     }

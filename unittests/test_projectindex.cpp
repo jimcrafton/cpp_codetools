@@ -664,6 +664,20 @@ TEST_F(ProjectIndexTest, AClassIsFoundByQualifiedNameThenUniqueNameThenTheCloses
     EXPECT_EQ(classDefinitionFile(index_, "Nowhere", path("app/form.newui")), "");
 }
 
+// An explicit specialization beside its template is the same class, not a second one that ties with it.
+TEST_F(ProjectIndexTest, ASpecializationIsNotASecondClassOfThatName) {
+    fs::create_directories(dir_ / "app");
+    write("app/Box.h",
+          "#pragma once\n"
+          "template <typename T> struct Box { T value; };\n"
+          "template <> struct Box<bool> { bool value; };\n");
+    index_.indexFiles({ path("app/Box.h") }, {}, 2);
+    EXPECT_EQ(ProjectIndex::normalizePath(classDefinitionFile(index_, "Box", path("app/form.newui"))),
+              ProjectIndex::normalizePath(path("app/Box.h")));
+    EXPECT_EQ(ProjectIndex::normalizePath(classDefinitionFile(index_, "Box", path("elsewhere/form.newui"))),
+              ProjectIndex::normalizePath(path("app/Box.h"))) << "the only class of that name, wherever the document is";
+}
+
 // A base the index doesn't hold (outside the folder) sends the caller to the parse, which follows the #include.
 TEST_F(ProjectIndexTest, ABaseOutsideTheIndexIsFoundByParsingTheHeader) {
     write("window.h", kBaseHeader);

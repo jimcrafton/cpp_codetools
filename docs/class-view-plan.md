@@ -6,20 +6,37 @@ Status (2026-12-19): planning only. To start after C-6 (Designer tools for Claud
 - **C++ first, on a language-neutral model**, so bob plugs in later through its own provider (after milestone 3's
   B-3, `bobc --serve`).
 - bob editing goes ahead separately as B-0 to B-2 (`ide-bob-plan.md`), then B-3.
+- **The diagram is a first-class code editor**, as accurate and as rich as the text editor, not a drawing tool that
+  generates code on the side (§1, §5.1).
+- **No confirmations.** A diagram edit is applied straight away like a text edit; its consequences show as
+  diagnostics, and undo is the way back (§1).
+- Class boxes have **access sections as labelled bands that fold** (§3.2), and members are moved between them by
+  dragging (§5.2).
+
+Mockups: the "Class view mockups" design canvas: Symbols view, class diagram, drawing a relationship, override
+dialog, and five interactive access-section variations ("A + C · Bands that fold" is the chosen one).
 
 Phase ids are **CL-n**, to stay clear of the `CV-nn` ids in `c++code-viz-plan.md`.
 
 ## 1. Principles
 
 1. **The code is the source of truth.** The class model is rebuilt from the code; nothing about a class is stored
-   anywhere else. A diagram file stores only *which* classes it shows and where, never their members.
-2. **Every edit is a code edit**, made by the existing codegen planners (`cpptools_codegen`: class, field and method
-   insertion, method builder) into the open editors, so it is visible, undoable, and goes through the same MCP edit
-   observer as any other edit (turn summary, "Undo this turn").
-3. **Relationships are derived from member types**, by a per-language, per-project rule table. Drawing a
+   anywhere else. A diagram file stores only *which* classes it shows and where, never their members. There is no
+   separate model to "synchronise" with the code, which is where most UML tools go wrong.
+2. **The diagram is an editor, with the text editor's standards.** Anything the diagram shows can be edited where it
+   is shown, every edit is exact (it writes the code a careful person would have typed), and the diagram is never
+   behind the text. §5.1 is the bar.
+3. **Every edit is a code edit**, made by the existing codegen planners (`cpptools_codegen`) into the open editors'
+   buffers, so it is visible, undoable, and goes through the same MCP edit observer as any other edit (turn
+   summary, "Undo this turn").
+4. **No approval step.** Text editing doesn't ask "are you sure?" before a change that breaks a caller, and neither
+   does the diagram. The edit applies at once; what it breaks shows up as ordinary diagnostics (on the member's row,
+   in the editors, in Problems); undo reverses it. The only dialogs are choosers that ask what an ambiguous gesture
+   *means* (§5.4), never whether to go ahead.
+5. **Relationships are derived from member types**, by a per-language, per-project rule table. Drawing a
    relationship in a diagram is a way of *adding a member*, using the same table backwards.
-4. **One model, three views:** the class browser panel, diagram documents, and the Claude tools all read and edit
-   the same `classmodel`, so they can't disagree.
+6. **One model, three views:** the explorer's Symbols view, diagram documents, and the Claude tools all read and
+   edit the same `classmodel`, so they can't disagree.
 
 ## 2. The model (`classmodel` library: std only, no views)
 
@@ -36,12 +53,20 @@ struct TypeRef {                          // a type as a member uses it
     std::vector<std::string> wrappers;    // outermost first: {"std::vector", "std::unique_ptr"}
 };
 
-struct Field  { std::string name; TypeRef type; Access access; bool isStatic = false; SourceRange decl; };
+enum class Origin { Source, Macro, Conditional, Generated };   // §5.1: where a member came from
+
+struct Field  {
+    std::string name; TypeRef type; Access access; bool isStatic = false;
+    std::optional<std::string> initializer;   // default member initializer, as written
+    Origin origin = Origin::Source;
+    SourceRange decl;
+};
 struct Method {
     std::string name, signature;          // "draw(Canvas &) const"
     TypeRef returns;
     Access access;
-    bool isStatic = false, isVirtual = false, isPure = false, isOverride = false;
+    bool isStatic = false, isVirtual = false, isPure = false, isOverride = false, isConst = false;
+    Origin origin = Origin::Source;
     SourceRange decl;
     std::optional<SourceRange> definition;   // missing: declared, never defined
 };
@@ -51,10 +76,11 @@ struct Type {
     std::string name, qualifiedName;
     TypeKind kind;
     std::string language;                 // "c++", later "bob"
+    std::vector<Access> accessLevels;     // the sections a box shows, in order (C++: public, protected, private)
     std::vector<std::string> templateParams;
     std::vector<std::string> baseIds;     // resolved bases; unresolved ones kept as text in baseSpellings
     std::vector<std::string> baseSpellings;
-    std::vector<Field> fields;
+    std::vector<Field> fields;            // in declaration order (= layout order for C++)
     std::vector<Method> methods;
     SourceRange decl;
     std::optional<SourceRange> definition;
@@ -68,11 +94,13 @@ enum class RelationKind {
     Weak,          // weak_ptr, bob @[weak]/@[unowned]
 };
 enum class Multiplicity { One, Optional, Many, Keyed /* map */ };
+enum class Certainty { Declared, Inferred, Unknown };   // §5.3: how sure the ownership is
 
 struct Relation {
     std::string fromId, toId;
     RelationKind kind;
     Multiplicity multiplicity;
+    Certainty certainty = Certainty::Declared;
     std::string viaMember;                // the field that makes it ("" for inheritance)
     std::string container;                // "std::vector", "std::map", "array of:" ...
 };
@@ -98,54 +126,90 @@ public:
 
 **What the C++ provider needs that `projectindex` doesn't have yet:** `IndexedSymbol` has classes, bases and
 locations, but not members with their types. CL-0 extends the indexer (it already walks each file with libclang):
-per field, the type spelling, the canonical type and, for each template argument, the USR of the class it names;
-per method, its signature, access, `virtual`/pure/`override`/static, and declaration and definition locations.
+per field, the type spelling, the canonical type, the default initializer and, for each template argument, the USR
+of the class it names; per method, its signature, access, `virtual`/pure/`override`/static/const, and declaration
+and definition locations; for every member, whether it came from a macro expansion or sits inside an `#if` branch.
 The index cache format gets a version bump. Template classes show their parameters; members typed by a template
 parameter have no `targetId`.
 
+**The model follows the editor buffers, not the saved files.** Open, unsaved editors are parsed from their buffers
+(the same unsaved-files path the libclang features already use), so typing in the text updates the diagram and a
+diagram edit shows in the text at once.
+
 ## 3. Views
 
-### 3.1 Class browser (a panel, left dock beside the explorer)
-- Tree: namespaces → classes → *Bases*, *Derived* (lazy), *Fields*, *Methods*. Icons show access, static, virtual,
-  pure, override; a method without a definition is marked (projectindex already finds these orphans).
-- Filter box (name, with the explorer's fuzzy matching), and toggles: show inherited members, show non-public,
-  only classes in the open folder (not system or third-party headers).
-- Click: go to the declaration; Alt+click (or the context menu): the definition. "Find derived classes",
-  "Show in diagram", "Add to diagram".
-- Follows the editor: the class at the caret is selected (setting, on by default).
+### 3.1 The class browser is the explorer's Symbols view, extended
+Decided 2026-12-19: no new panel. The project explorer's Symbols view (`buildSymbolsTree` in
+`ExplorerModel.cpp`) is already a namespace → class → member tree from the same index, with one entry per
+symbol, forward-declared classes marked and stand-in parents for members whose class wasn't indexed. A second
+tree over the same data would drift from it, so the class browser is that view with these additions:
+- Under each class: the access sections, as in the diagram boxes (§3.2), then *Bases* and *Derived* nodes (derived
+  loaded when expanded).
+- On fields: the relationship badge from §4 (`owns ✱`, `refers 0..1`, `weak`), once the index has member types
+  (CL-0). On methods: icons for static, virtual, pure and override, and a "no definition" mark (projectindex
+  already finds these orphans). On any member: an error count when it has diagnostics.
+- Filter chips: **Classes only** (hides free functions and variables, with one line saying how many are hidden),
+  **Non-public**, **Inherited** (shows inherited members, greyed), **Follow caret** (selects the class or member at
+  the editor's caret; on by default).
+- Context menu, beside the existing go-to actions: Go to Definition, Find Derived Classes, Add to Diagram (with a
+  submenu of the folder's diagrams), Show in New Diagram, the §5 edits and Ask Claude about the class.
+- Classes drag from it onto a diagram; members drag between its access sections and onto other classes, with the
+  same behaviour as the diagram (§5.2, §5.4).
 
 ### 3.2 Class diagrams (documents)
-- File > New > Class Diagram creates `<name>.classdiagram.json5` in the folder; it opens in a canvas tab (newui
-  views, like the Designer's canvas). It holds only the classes shown (by id and qualified name, so a renamed class
-  can be found again), their positions and collapsed state, and the view (zoom, scroll). It's an ordinary project
-  file, meant to be committed, like a `.newui`.
-- Boxes: name and stereotype (`«struct»`, `«interface»`), then fields and methods, each section collapsible; access
-  marks (`+ - #`), and types as written, shortened (`vector<unique_ptr<Shape>>`).
-- Edges, UML notation: inheritance (hollow triangle), composition (filled diamond at the owner), shared (hollow
-  diamond), reference (open arrow), weak (dashed open arrow). Multiplicity at the far end (`1`, `0..1`, `*`, `key → *`),
-  and the member name on the edge.
-- Adding classes: drag from the class browser, or "Add related" on a box (bases, derived, everything it uses).
-  Layout: a layered automatic layout (inheritance flows up), then free dragging; "Re-layout" on demand.
+- File > New > Class Diagram creates `<name>.ctdiagram` (json5 inside, like `.newui`; named so it can't be mistaken
+  for Visual Studio's `.cd` and `.classdiagram` files) in the folder; it opens in a canvas tab (newui views, like the
+  Designer's canvas). It holds only the classes shown (by id and qualified name, so a renamed class can be found
+  again), their positions, folded sections, and the view (zoom, scroll). It's an ordinary project file, meant to be
+  committed, like a `.newui`.
+- **Boxes** keep the shape people know (a class name, then its members) but not UML's small marks:
+  - Header: the class icon and name; `«abstract»`, `«struct»`, `«interface»` above it where they apply.
+  - **One labelled band per access level**, in the order public, protected, private, each with its member count and
+    a chevron that folds it. Private starts folded on classes other than the one the diagram was opened for. Empty
+    sections are hidden, and appear while a member is being dragged so it can be dropped there.
+  - Inside a band, fields first, a hairline, then methods. Each row: the Symbols view's icon, the name, the type in a
+    smaller monospace face (shortened: `vector<unique_ptr<Shape>>`), then badges: relationship (§4), "no
+    definition", and an error count when the member has diagnostics.
+  - The language's provider supplies the access levels (`Type::accessLevels`), so bob gets its own bands.
+- **Edges** say what they are three ways, never by an end symbol alone: colour, line style and a worded badge
+  (`owns ✱`, `shares`, `refers 0..1`, `weak`), with the field's icon and name on the edge. Inheritance keeps UML's
+  hollow triangle and ownership the filled diamond, the two marks people reliably recognise; **no hollow
+  diamond** (it has no agreed meaning).
+- **Focused by default.** "Show in New Diagram" opens the class plus one level of relationships, not a namespace.
+  The status bar says when a diagram passes about 50 elements and offers to split it.
+- **Layout by meaning:** inheritance flows upward, ownership left to right, namespaces or CMake targets as labelled
+  bands. The automatic layout places new boxes; boxes the user moved stay where they are (spatial memory is much of
+  the value). "Re-layout" on demand.
+- **Semantic zoom:** far out, class names and edges; middle, the bands and rows; close in, the rows plus each
+  member's code under it.
+- Adding classes: drag from the Symbols view, or "Add related" on a box (bases, derived, everything it uses).
 - When the code changes, the diagram updates live. A class that disappeared is shown greyed with "not found" and can
   be removed or re-pointed. A member edit in the code moves nothing on the diagram.
+
+The research behind these choices is in §10.
 
 ## 4. Relationships: the rule table
 
 One table per language and per project, in `.codetools/classview.json5` (shared: it describes the project's coding
 style, not a permission), with built-in defaults. It is read both ways: **classify** a member type into a relation,
-and **generate** a member type for a relation the user draws.
+and **generate** a member type for a relation the user draws or picks from the ownership menu (§5.3).
 
 Default C++ rules (first match wins, applied to the wrappers from the outside in):
 
-| Member type | Relation | Multiplicity |
-|---|---|---|
-| `T` (by value), `std::optional<T>` | Composes | One / Optional |
-| `std::unique_ptr<T>` | Composes | One (Optional when it may be null) |
-| `std::shared_ptr<T>` | Shares | One |
-| `std::weak_ptr<T>` | Weak | One |
-| `T*`, `T&`, `const T&` | RefersTo | One (pointer: Optional) |
-| `std::vector<X>`, `std::list<X>`, `std::deque<X>`, `std::array<X,N>`, `std::set<X>` | as X | Many |
-| `std::map<K,X>`, `std::unordered_map<K,X>` | as X | Keyed |
+| Member type | Relation | Multiplicity | Certainty |
+|---|---|---|---|
+| `T` (by value), `std::optional<T>` | Composes | One / Optional | Declared |
+| `std::unique_ptr<T>` | Composes | One (Optional when it may be null) | Declared |
+| `std::shared_ptr<T>` | Shares | One | Declared |
+| `std::weak_ptr<T>` | Weak | One | Declared |
+| `gsl::owner<T*>` | Composes | Optional | Declared |
+| `T*` that the class `delete`s (destructor or a method) | Composes, badge "owns (raw)?" | Optional | Inferred |
+| `T*`, `T&`, `const T&`, `std::span<T>`, `std::reference_wrapper<T>` | RefersTo | One (pointer: Optional) | Inferred |
+| `std::vector<X>`, `std::list<X>`, `std::deque<X>`, `std::array<X,N>`, `std::set<X>` | as X | Many | as X |
+| `std::map<K,X>`, `std::unordered_map<K,X>` | as X | Keyed | as X |
+
+A raw pointer can't be proven non-owning, so RefersTo from a `T*` is Inferred, and a `T*` the class deletes is
+shown as "owns (raw)?" with a quick fix to make it a `unique_ptr`.
 
 **Project rules on top of the defaults**, so the diagram tells the truth about this code base's conventions
 (`CLAUDE.md`, "UI classes are views"; `docs/component-ownership-audit.md`):
@@ -155,8 +219,8 @@ Default C++ rules (first match wins, applied to the wrappers from the outside in
   "ownership unknown". (The ownership work in `cppowners.py`, bob repo, is the model for doing this properly later.)
 - `newui::Delegate<...>` fields are events, shown in their own section, not as relations.
 
-**Drawing a relationship** (drag from one box to another) asks which kind, with the field name pre-filled from the
-target's name. The choices and what each writes, with the default table:
+**Drawing a relationship** (drag from one box's edge, or its header, to another box) opens a chooser of kinds, with
+the field name pre-filled from the target's name. The choices and what each writes, with the default table:
 
 | Choice | C++ member written |
 |---|---|
@@ -167,15 +231,110 @@ target's name. The choices and what each writes, with the default table:
 | Keyed collection | `std::map<Key, std::unique_ptr<T>> names_;` (asks for the key type) |
 | Refers to one / many | `T* name_ = nullptr;` / `std::vector<T*> names_;` |
 | Shares | `std::shared_ptr<T> name_;` |
+| Weak | `std::weak_ptr<T> name_;` |
 | Inherits from | adds a base (asks for access, default public) |
 
 Each choice also adds the needed `#include` (or a forward declaration where a pointer is enough), using
 `includeanalysis` to avoid a duplicate. The table can change any of these (for example a project that prefers
 `QList`), and a choice can be hidden per project.
 
-## 5. Editing from the browser and the diagram
+## 5. Editing from the Symbols view and the diagram
 
-All through the planners, opening and editing the `.h`/`.cpp` in tabs, never saving on its own:
+### 5.1 The bar: as good as editing the text
+
+**Everything shown is editable in place**, by mouse and by keyboard:
+
+| What | Edit | Code change |
+|---|---|---|
+| Class or member name | inline, F2 | Rename across the project (needs find-references) |
+| Field type | inline, with the text editor's completion | the declaration, plus `.`/`->` at uses when it changes between value and pointer |
+| Ownership, multiplicity | the badge's menu (§5.3) | the declaration's type and its uses |
+| Access | drag between bands; "Make public/protected/private"; Alt+↑/↓ | §5.2 |
+| Order | drag within a band; Alt+Shift+↑/↓ | declarations reordered (fields: layout warning) |
+| Method signature | inline on the row | Change Signature: declaration, definition and call sites |
+| `virtual`, `const`, `static`, `override`, `= 0` | toggles on the row's menu | declaration and definition |
+| Default member initializer | inline after the field's type | `= value` / `{value}` on the declaration |
+| Doc comment | the row's hover card, editable | the comment above the declaration |
+| Member to another class | drag onto the other box | §5.4 |
+| Add / delete member, class, base | `+` on a band; Delete; drawing (§4) | §5.5 |
+
+**Exact, the way a careful person would type it:**
+- Edits go into the open buffers (opening a tab when needed), never straight to disk, and never save on their own.
+- Comments, attributes and macros attached to a declaration move with it. Only the touched lines are formatted, with
+  the project's `.clang-format`; nothing else in the file changes.
+- A member that comes from a macro expansion, a conditional `#if` branch or generated code is shown (marked with
+  where it came from) but not edited from the diagram; its row says why, and "Go to" opens the macro or the branch.
+- Code that doesn't parse cleanly still shows what was understood; the affected class is marked, never hidden.
+
+**Live both ways.** Typing in a header updates its box as the index catches up; a diagram edit appears in the text in
+the same frame. The caret and the diagram follow each other: selecting a row puts the caret on its declaration (with
+Follow caret on), moving the caret selects the row.
+
+**Diagnostics are the text editor's.** A diagram edit's consequences are reported as diagnostics: on the member's
+row (an error count, the messages on hover), in the editors as squiggles, and in Problems. Quick fixes available in
+the text (the lightbulb) are available on the row too. The cross-project checks below (uses that lose access, copies
+of a pointer) run in the background after the edit is applied, like the compiler, and their results arrive the same
+way.
+
+**Undo.** One diagram edit is one undo step, however many files it touched. Ctrl+Z in the diagram undoes the whole
+edit in every file; Ctrl+Z in a text editor undoes that file's part. The "Undo last class edit" command (Edit menu
+and the Symbols view's context menu) is the same whole-edit undo, with the "changed since" check from the panel's
+"Undo this turn" (reuse that code).
+
+**Tests that hold it to this bar** (CL-3 onward): every operation has golden tests (fixture header in, expected
+text out); applying an operation and then undoing it gives back the identical bytes; an operation on a buffer with
+unsaved changes keeps them.
+
+### 5.2 Access sections
+
+Dropping a member on another band (or "Move here" on a band, or the keyboard commands) changes its access at once:
+- **Methods** move to the end of the target section in the class. If there is no such section, one is created. The
+  definition in the `.cpp` doesn't change, since it doesn't repeat the access level.
+- **Fields** stay where they are in the class, and access labels are put around them (`public:` before, the old
+  level after), because declaration order is layout order: moving a field would change the class's size, padding,
+  ABI and initialization order. **Shift while dropping** moves the field in the class instead; the edit then carries
+  a note that the layout changed. The diagram shows the field in its new band either way.
+- **Uses that lose access** (outside the class, or in derived classes when a member becomes private, friends
+  excepted) become errors on the member's row and at each use.
+- Making a data member public adds a note on the row. Changing an override's access adds a note naming the base
+  method.
+
+### 5.3 Ownership and multiplicity
+
+The relationship badge on a field (and on its edge) opens a menu: **owns by value, owns (`unique_ptr`), shares,
+weak, refers**, and separately **one, optional, many, keyed**. Each item shows the type it would write (from the
+rule table, so project conventions apply). Picking one rewrites the declaration and fixes up the uses it can:
+
+| Change | What changes | Diagnostics after |
+|---|---|---|
+| owns → shares | type; `make_unique` → `make_shared` | none |
+| shares → owns | type; `make_shared` → `make_unique` | errors at every copy of the pointer |
+| shares → weak | type; each use gets `.lock()` | a warning if nothing else holds a `shared_ptr` to the object |
+| owns → refers | type; the `make_*` at the creation site is left alone and flagged | an error at the creation site: nothing would own the object |
+| refers → owns | type | a warning at any other `delete` of the object (double delete) |
+| by value ↔ pointer | type; `.` ↔ `->` at uses; `#include` ↔ forward declaration | the layout note, as in §5.2 |
+| one ↔ many | type, wrapped or unwrapped in the container from the table | errors at uses that need rewriting by hand |
+
+"owns (raw)?" fields (§4) get a quick fix: make it `unique_ptr` and remove the `delete`s.
+
+### 5.4 Dragging a member to another class
+
+Dropping a field or method on another box opens a small chooser at the drop point, listing only the meanings that
+fit those two classes, the most likely first (Enter takes it):
+1. **Pull up / push down**, when one class derives from the other.
+2. **Move.** The member leaves its class. If the source class already reaches the target (it has a field of that
+   type), uses are rewritten through it (`path_` becomes `document_->path_`). If it doesn't, the chooser's second
+   step asks what kind of relationship to add (the §5.3 menu) and adds that field too, so moving a member is also how
+   a relationship gets created from a member.
+3. **Copy**, which duplicates the declaration only.
+
+The chooser asks what the gesture meant, not whether to go ahead (principle 4). The drop target is highlighted
+while dragging, and a drop that lands on nothing does nothing. Dragging a class's header onto another box is
+"Draw a relationship" (§4).
+
+### 5.5 The other operations
+
+All through the planners, as above:
 - **Add class**: name, namespace, base, folder; creates the `.h`/`.cpp` pair (classbuilder/classinsertion) and adds
   the `.cpp` to its CMake target (`cmakemodel/editor.h`'s `cmake_add_source` path, with its refusal rules).
 - **Add field** (name, type, access; or by drawing a relationship, §4).
@@ -183,13 +342,10 @@ All through the planners, opening and editing the `.h`/`.cpp` in tabs, never sav
 - **Override**: pick from the bases' virtual methods not yet overridden; writes `override` declarations and
   definitions that call the base where it isn't pure.
 - **Implement**: for declared-but-undefined methods, write the empty definitions (one, or all of a class).
-- **Delete member**: declaration and definition, after showing both.
-- **Rename** (class or member) needs find-references (the "code navigation" item under Later in `ide-plan.md`);
-  it waits for that.
-
-**Undo across files.** One class edit often changes two files (and a CMakeLists). Each editor gets its own undo
-step; also add "Undo last class edit", which reverts all files of the last edit together, with the same
-"changed since" check as the panel's "Undo this turn" (reuse that code).
+- **Delete member**: declaration and definition, at once; uses become errors; undo restores both.
+- **Rename** (class or member) and **Change Signature** need find-references (the "code navigation" item under Later
+  in `ide-plan.md`). They are part of the bar in §5.1, so find-references is a dependency of CL-3, not a later
+  extra.
 
 ## 6. Claude tools (IDE MCP server)
 
@@ -199,7 +355,8 @@ edit observer, and listed in the turn summary.
 - `class_info` {class, inherited?}: one class: bases, derived, fields, methods with locations, relations.
 - `class_relations` {class, depth}: the relation graph around a class (for "how does X connect to Y").
 - `class_edit` {operations[]}: add_class, add_field, add_method, override, implement, add_base,
-  add_relation {from, to, choice, name}; one call = one "Undo last class edit" group; all or nothing.
+  add_relation {from, to, choice, name}, set_access, set_ownership, move_member, rename; one call = one undo group;
+  all or nothing. Returns the diagnostics the edit produced, so Claude sees what it broke.
 - `diagram_edit` {path, operations[]}: add/remove classes on a diagram, re-layout. (Positions are layout, not code;
   Claude rarely needs to set them by hand.)
 Add each to the path-argument table and McpPolicy (`class_find`/`class_info`/`class_relations` read-only, the
@@ -207,13 +364,14 @@ edit tools standard). The panel's tool rows: "Added field shapes_ (has many Shap
 
 ## 7. bob readiness
 
-- The model and views are language-neutral; only the `Provider`, the rule table and the codegen behind the edit
-  operations are per language.
+- The model and views are language-neutral; only the `Provider`, the rule table, the access levels and the codegen
+  behind the edit operations are per language.
 - **bob provider** (CL-6): from `bobc --serve` (B-3) outline requests, extended with member types. bob's kinds map
   onto `TypeKind` (class, record, protocol → Interface, enum).
 - **bob rules**: `T` field of a record type → Composes; a class reference → Composes by default (ARC owns it);
   `@[weak]`/`@[unowned]` → Weak; `array of: T` → Many; `hashtable` → Keyed; `T?` → Optional;
-  `implements` → Implements. Drawing writes the bob forms (`items: array of: Shape;`, `@[weak] parent: View?;`).
+  `implements` → Implements. Ownership in bob is declared, so every bob relation is Certainty::Declared. Drawing
+  writes the bob forms (`items: array of: Shape;`, `@[weak] parent: View?;`).
 - **bob codegen**: needs bob planners (insert a field, a `msg` declaration, a class) on the bobc server's
   outline, the same work the Designer needs for bob (`ide-bob-plan.md` §7). Share it.
 
@@ -221,19 +379,43 @@ edit tools standard). The panel's tool rows: "Added field shapes_ (has many Shap
 
 | Phase | Deliverable | Exit test |
 |---|---|---|
-| CL-0 Model | `classmodel` library; projectindex extended with members and their types (cache version bump); the C++ provider; the rule table with defaults and the project rules; relations computed. | Unit tests on fixture headers: each row of §4's table, templates, nested classes, forward-declared targets, a newui component owned via `createOwned`; incremental update after one file changes. |
-| CL-1 Browser | The class browser panel (§3.1): tree, filter, toggles, go to declaration/definition, derived classes, follow the caret. | GUI test on this repo: find `DesignerView`, see its bases, jump to a method's definition. |
-| CL-2 Diagrams | `.classdiagram.json5` documents: boxes, UML edges with multiplicity, add from browser, add related, layered layout, drag, save/restore, live update, missing classes greyed. | GUI test: a diagram of three fixture classes shows the right edge kinds; a field added in the code adds an edge without moving boxes; reopen restores positions. |
-| CL-3 Editing | §5 from the browser and diagram boxes: add class (with CMake), field, method, override, implement, delete member; "Undo last class edit". | GUI test: add a method with a definition, then undo the edit in both files at once. |
-| CL-4 Relationships | Draw a relationship in a diagram (§4 choices) → member + include; project rule table in `.codetools/classview.json5`. | GUI test: "Has many (owned)" from Canvas to Shape writes `std::vector<std::unique_ptr<Shape>> shapes_;` and the include; the diagram shows a composition edge with `*`. |
-| CL-5 Claude tools | §6 tools, policy, path table, edit observer, panel rows. | Fake sidecar: `class_edit` add_relation is one undo group and appears in the turn summary; live: "Give Canvas a list of shapes it owns". |
-| CL-6 bob | bob provider, rule table and codegen (after B-3). | A bob fixture's classes in the browser and a diagram, with `array of:` shown as Many. |
+| CL-0 Model | `classmodel` library; projectindex extended with members, their types, initializers and origins (cache version bump); parsing from unsaved buffers; the C++ provider; the rule table with defaults, certainty and the project rules; relations computed. | Unit tests on fixture headers: each row of §4's table, a raw pointer the class deletes, templates, nested classes, forward-declared targets, a macro-generated member, a newui component owned via `createOwned`; incremental update after one buffer changes. |
+| CL-1 Symbols view | The Symbols view extended (§3.1): access sections, Bases/Derived nodes, member icons and badges, "no definition" marks, the filter chips, follow caret, the context menu's go-to and diagram items. | GUI test on this repo: with Classes only, find `DesignerView`, see its bases, jump to a method's definition; a field shows its relationship badge. |
+| CL-2 Diagrams | `.ctdiagram` documents: boxes with folding access bands, edges (colour, style, badge), focused "Show in New Diagram", layout by meaning, semantic zoom, add from the Symbols view, add related, drag, save/restore, live update both ways, missing classes greyed. | GUI test: a diagram of three fixture classes shows the right edge kinds; typing a field in the header adds a row and an edge without moving boxes; reopen restores positions and folded bands. |
+| CL-3 Editing | §5.1's table except ownership and cross-class moves: inline rename and type, access (§5.2), order, signature, toggles, initializers, doc comments, add/delete; diagnostics on rows; whole-edit undo; find-references (dependency). | Golden tests for every operation; apply + undo gives identical bytes; GUI test: drag `shapeAt` to private, see the errors on its row and at its uses, Ctrl+Z, errors gone. |
+| CL-4 Relationships | Draw a relationship (§4); the ownership and multiplicity menu (§5.3); cross-class drag (§5.4); project rule table in `.codetools/classview.json5`. | GUI tests: "Has many (owned)" from Canvas to Shape writes `std::vector<std::unique_ptr<Shape>> shapes_;` and the include; owns → shares rewrites `make_unique`; moving `path_` from Canvas to Document adds the relationship and rewrites its uses. |
+| CL-5 Claude tools | §6 tools, policy, path table, edit observer, panel rows. | Fake sidecar: `class_edit` add_relation is one undo group, returns its diagnostics and appears in the turn summary; live: "Give Canvas a list of shapes it owns". |
+| CL-6 bob | bob provider, access levels, rule table and codegen (after B-3). | A bob fixture's classes in the Symbols view and a diagram, with `array of:` shown as Many; an access drag on a bob class writes bob code. |
 
 ## 9. Open questions
 
-1. Whether the browser and diagrams include classes from outside the open folder (system and third-party headers):
+1. Whether the Symbols view and diagrams include classes from outside the open folder (system and third-party headers):
    proposed as an off-by-default toggle, shown read-only.
 2. The project ownership rule for newui components (§4): how far the planner's same-file check goes before
    `cppowners.py`-style analysis is needed.
 3. Diagram layout algorithm: a simple layered (Sugiyama-style) layout first; whether to keep a library for it.
-4. Where "Undo last class edit" lives in the UI (Edit menu, the browser's context menu, both).
+4. How fast the background checks after an edit (uses that lose access, copies of a pointer) are on this repo, and
+   whether they need the index's reference data (find-references) to be warm first.
+5. Whether "owns (raw)?" inference should look beyond the class's own `delete`s (helpers that delete, custom
+   deleters) before CL-4.
+
+## 10. Research behind the notation
+
+- UML's visual symbols were chosen by expert consensus rather than evidence, and an analysis against
+  evidence-based notation principles found serious flaws, mainly symbols that differ too little to tell apart
+  (Moody and van Hillegersberg, 2009). Hence edges coded three ways (§3.2).
+- UML's hollow diamond (aggregation) has no semantics beyond a plain association; Rumbaugh called it a "modeling
+  placebo" (Fowler). Hence no hollow diamond.
+- Diagram size hurts comprehension more than layout quality does, and layout matters more as diagrams grow; about
+  20 to 60 elements is a practical limit (Störrle, 2014). Hence focused diagrams and the 50-element warning.
+- Layouts based on design meaning beat layouts based only on graph aesthetics (Andriyevska et al., 2005; Yusuf et
+  al., 2007). Hence layout by meaning.
+- Developers mostly draw informal boxes and arrows, rarely UML; Microsoft's Code Canvas work found developers formed
+  a reliable spatial memory of a code map, and used semantic zoom (DeLine et al., CACM). Hence stable positions and
+  semantic zoom.
+- Drag-and-drop refactoring was about 3× faster to configure than menus and dialogs, up to 9× for Move Method, and
+  preferred by participants; wrong drop targets and gestures with several meanings were its problems (Lee, Chen and
+  Johnson, ICSE 2013). Hence the cross-class drag, the drop highlighting, and the chooser for ambiguous drops.
+- Refactoring tools are seldom used (11% by Eclipse developers, 9% by Mylyn developers), and fear of breaking code is a
+  main reason (Murphy-Hill, Parnin and Black; Kim et al.). Hence edits that apply at once, show their consequences
+  as diagnostics and undo cleanly, rather than dialogs.
