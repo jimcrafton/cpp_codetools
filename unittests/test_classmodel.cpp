@@ -36,11 +36,19 @@ Field fieldOf(TypeRef type) {
     return f;
 }
 
+// What a base lookup answers in these tests: newui's Button chain.
+std::vector<std::string> knownBases(const std::string& id) {
+    if (id == "c:@N@newui@S@Button") {
+        return { "newui::Control", "newui::SubView", "newui::View", "newui::Component" };
+    }
+    return {};
+}
+
 Classification classify(const TypeRef& type, bool deleted = false, bool createdOwned = false) {
     Field f = fieldOf(type);
     f.deletedByClass = deleted;
     f.createdOwnedByClass = createdOwned;
-    return RuleTable::cppDefaults().classify(f);
+    return RuleTable::cppDefaults().classify(f, knownBases);
 }
 
 void expectRelation(const Classification& c, RelationKind kind, Multiplicity multiplicity, Certainty certainty,
@@ -81,14 +89,16 @@ TEST(RuleTable, EveryDefaultRow) {
     expectRelation(classify(named("std::reference_wrapper", { shape() })), RelationKind::RefersTo, Multiplicity::One,
                    Certainty::Inferred, "reference_wrapper<T>");
 
-    for (const char* many : { "std::vector", "std::list", "std::deque", "std::array", "std::set" }) {
+    for (const char* many : { "std::vector", "std::list", "std::deque", "std::array", "std::set", "std::unordered_set",
+                              "std::multiset", "std::unordered_multiset", "std::forward_list", "std::flat_set" }) {
         expectRelation(classify(named(many, { named("std::unique_ptr", { shape() }) })), RelationKind::Composes,
                        Multiplicity::Many, Certainty::Declared, many);
         EXPECT_EQ(classify(named(many, { shape() })).container, many);
     }
     expectRelation(classify(named("std::vector", { wrap(TypeRef::Kind::Pointer, shape()) })), RelationKind::RefersTo,
                    Multiplicity::Many, Certainty::Inferred, "vector<T*>");
-    for (const char* keyed : { "std::map", "std::unordered_map" }) {
+    for (const char* keyed : { "std::map", "std::unordered_map", "std::multimap", "std::unordered_multimap",
+                               "std::flat_map" }) {
         const Classification c = classify(named(keyed, { named("std::basic_string"), named("std::shared_ptr", { shape() }) }));
         expectRelation(c, RelationKind::Shares, Multiplicity::Keyed, Certainty::Declared, keyed);
         EXPECT_EQ(c.wrappers, (std::vector<std::string>{ keyed, "std::shared_ptr" }));
@@ -108,8 +118,7 @@ TEST(RuleTable, NoRelationWithoutOneOfOurClasses) {
 // newui's rules: a component the class creates with itself as owner is composed; any other is "ownership unknown";
 // a Delegate is an event.
 TEST(RuleTable, TheProjectsNewuiRules) {
-    TypeRef button = named("newui::Button", {}, "c:@N@newui@S@Button");
-    button.bases = { "newui::Control", "newui::SubView", "newui::View", "newui::Component" };
+    TypeRef button = named("newui::Button", {}, "c:@N@newui@S@Button");   // its bases come from knownBases()
     Classification owned = classify(wrap(TypeRef::Kind::Pointer, button), false, /*createdOwned=*/true);
     EXPECT_EQ(owned.kind, RelationKind::Composes);
     EXPECT_EQ(owned.certainty, Certainty::Inferred);

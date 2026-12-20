@@ -24,6 +24,8 @@ public:
     // they define, define members of, or whose fields their code deletes or creates.
     std::vector<classmodel::Type> types(const std::vector<std::string>& files) override;
     std::string fileKey(const std::string& path) const override;
+    // From the class's definition in the index.
+    bool basesOf(const std::string& id, Bases& out) override;
 
 private:
     ProjectIndex& index_;   // the explorer's index; it outlives the provider

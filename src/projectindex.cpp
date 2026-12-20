@@ -193,35 +193,6 @@ std::string typeNameOf(CXCursor cursor) {
     return qualified;
 }
 
-// Every base of `cls`, transitively, by qualified name (a template's name for a specialization).
-void collectBaseNames(CXCursor cls, std::vector<std::string>& out, int depth) {
-    CXCursor definition = clang_getCursorDefinition(cls);
-    if (clang_Cursor_isNull(definition) || depth > 16 || out.size() > 64) {
-        return;
-    }
-    struct Visit {
-        std::vector<std::string>* out;
-        int depth;
-    } visit{ &out, depth };
-    clang_visitChildren(definition, [](CXCursor child, CXCursor, CXClientData data) {
-        auto* v = static_cast<Visit*>(data);
-        if (clang_getCursorKind(child) != CXCursor_CXXBaseSpecifier) {
-            return CXChildVisit_Continue;
-        }
-        CXCursor base = clang_getCursorReferenced(child);
-        if (clang_Cursor_isNull(base)) {
-            return CXChildVisit_Continue;
-        }
-        CXCursor named = clang_getSpecializedCursorTemplate(base);
-        const std::string name = typeNameOf(clang_Cursor_isNull(named) ? base : named);
-        if (std::find(v->out->begin(), v->out->end(), name) == v->out->end()) {
-            v->out->push_back(name);
-            collectBaseNames(base, *v->out, v->depth + 1);
-        }
-        return CXChildVisit_Continue;
-    }, &visit);
-}
-
 bool isBuiltin(CXTypeKind kind) {
     return kind >= CXType_FirstBuiltin && kind <= CXType_LastBuiltin;
 }
@@ -310,9 +281,6 @@ IndexedType typeOf(const ExtractContext& context, CXType type, int depth) {
     node.name = typeNameOf(nameCursor);
     node.usr = toStdString(clang_getCursorUSR(nameCursor));
     node.project = referenceIsProject(context, nameCursor);
-    if (node.project && declarationKind != CXCursor_EnumDecl && declarationKind != CXCursor_TypeAliasTemplateDecl) {
-        collectBaseNames(declaration, node.bases, 0);
-    }
     const int count = clang_Type_getNumTemplateArguments(type);
     for (int i = 0; i < count; ++i) {
         CXType argument = clang_Type_getTemplateArgumentAsType(type, static_cast<unsigned>(i));
@@ -962,7 +930,7 @@ IndexedFile indexOne(CXIndex index, const std::string& path, const std::vector<s
 // --- persistence helpers -------------------------------------------------------------------------
 
 constexpr char kMagic[8] = { 'C', 'P', 'T', 'O', 'O', 'L', 'I', 'X' };
-constexpr std::uint32_t kFormatVersion = 10;   // 10: members for the class model (types as trees, initializers, method flags, origins, base USRs, template parameters, member facts); 9: member access and function signatures; 8: an explicit instantiation is no symbol; 7: a use of a template specialization counts for the template; 6: content hash; 2: per-file error and warning counts; 3: and unresolved includes; 4: those counted through headers; 5: sample diagnostics
+constexpr std::uint32_t kFormatVersion = 11;   // 11: a member's type no longer copies its class's bases (they are read from the class at classify time); 10: members for the class model (types as trees, initializers, method flags, origins, base USRs, template parameters, member facts); 9: member access and function signatures; 8: an explicit instantiation is no symbol; 7: a use of a template specialization counts for the template; 6: content hash; 2: per-file error and warning counts; 3: and unresolved includes; 4: those counted through headers; 5: sample diagnostics
 
 void put(std::ostream& out, std::uint64_t value) { out.write(reinterpret_cast<const char*>(&value), sizeof value); }
 void put(std::ostream& out, const std::string& text) {
@@ -976,8 +944,6 @@ void put(std::ostream& out, const IndexedType& type) {
     put(out, type.name);
     put(out, type.usr);
     put(out, static_cast<std::uint64_t>((type.project ? 1u : 0u) | (type.isConst ? 2u : 0u)));
-    put(out, static_cast<std::uint64_t>(type.bases.size()));
-    for (const std::string& base : type.bases) put(out, base);
     put(out, static_cast<std::uint64_t>(type.arguments.size()));
     for (const IndexedType& argument : type.arguments) put(out, argument);
 }
@@ -1000,8 +966,6 @@ struct Reader {
         const std::uint64_t bits = number();
         t.project = (bits & 1u) != 0;
         t.isConst = (bits & 2u) != 0;
-        const std::uint64_t bases = number();
-        for (std::uint64_t i = 0; i < bases && good; ++i) t.bases.push_back(text());
         const std::uint64_t arguments = number();
         for (std::uint64_t i = 0; i < arguments && good; ++i) t.arguments.push_back(type(depth + 1));
         return t;

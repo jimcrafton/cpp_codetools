@@ -5,6 +5,7 @@
 // classifies types; nothing in it grants a permission or names a file or a command.
 
 #include <cstddef>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -47,6 +48,12 @@ struct Classification {
     std::string container;                // the first collection on the way ("std::vector"), "" when none
     std::string badge;
     std::vector<std::string> wrappers;    // what the walk went through, outermost first
+
+    bool operator==(const Classification& o) const {
+        return role == o.role && kind == o.kind && multiplicity == o.multiplicity && certainty == o.certainty &&
+               targetId == o.targetId && container == o.container && badge == o.badge && wrappers == o.wrappers;
+    }
+    bool operator!=(const Classification& o) const { return !(*this == o); }
 };
 
 class RuleTable {
@@ -70,7 +77,9 @@ public:
     // The same from a file; the defaults when it doesn't exist (no error then).
     static RuleTable fromFile(const std::string& path, std::string* error = nullptr);
 
-    Classification classify(const Field& field) const;
+    // A class's bases, transitively, by qualified name, from its own record at the time of asking (Model::allBaseNames).
+    using BaseLookup = std::function<std::vector<std::string>(const std::string& id)>;
+    Classification classify(const Field& field, const BaseLookup& bases = {}) const;
 
     static const char* name(RelationKind kind);
     static const char* name(Multiplicity multiplicity);
@@ -78,7 +87,7 @@ public:
 
 private:
     const Rule* ruleFor(const std::string& type) const;
-    bool isEvent(const TypeRef& type) const;
+    bool isEvent(const TypeRef& type, const BaseLookup& bases) const;
 };
 
 } // namespace classmodel

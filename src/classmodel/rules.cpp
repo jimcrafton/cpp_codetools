@@ -169,14 +169,17 @@ bool readTable(const ASTNode& cpp, RuleTable& table, std::string& error) {
     return true;
 }
 
-bool derivesFrom(const TypeRef& type, const std::string& base) {
+bool derivesFrom(const TypeRef& type, const std::string& base, const RuleTable::BaseLookup& bases) {
     if (base.empty()) {
         return false;
     }
     if (type.name == base) {
         return true;
     }
-    for (const std::string& b : type.bases) {
+    if (!bases || type.id.empty()) {
+        return false;
+    }
+    for (const std::string& b : bases(type.id)) {
         if (b == base) {
             return true;
         }
@@ -203,9 +206,17 @@ RuleTable RuleTable::cppDefaults() {
         collection("std::deque", Multiplicity::Many),
         collection("std::array", Multiplicity::Many),
         collection("std::set", Multiplicity::Many),
+        collection("std::unordered_set", Multiplicity::Many),
+        collection("std::multiset", Multiplicity::Many),
+        collection("std::unordered_multiset", Multiplicity::Many),
+        collection("std::forward_list", Multiplicity::Many),
+        collection("std::flat_set", Multiplicity::Many),
         collection("[]", Multiplicity::Many),
         collection("std::map", Multiplicity::Keyed, 1),
         collection("std::unordered_map", Multiplicity::Keyed, 1),
+        collection("std::multimap", Multiplicity::Keyed, 1),
+        collection("std::unordered_multimap", Multiplicity::Keyed, 1),
+        collection("std::flat_map", Multiplicity::Keyed, 1),
     };
     t.value = rule("", RelationKind::Composes, Multiplicity::One, Certainty::Declared);
     t.deletedPointer = rule("*", RelationKind::Composes, Multiplicity::Optional, Certainty::Inferred, 0, "owns (raw)?");
@@ -258,21 +269,21 @@ const Rule* RuleTable::ruleFor(const std::string& type) const {
     return nullptr;
 }
 
-bool RuleTable::isEvent(const TypeRef& type) const {
+bool RuleTable::isEvent(const TypeRef& type, const BaseLookup& bases) const {
     if (type.kind != TypeRef::Kind::Named) {
         return false;
     }
     for (const std::string& event : events) {
-        if (derivesFrom(type, event)) {
+        if (derivesFrom(type, event, bases)) {
             return true;
         }
     }
     return false;
 }
 
-Classification RuleTable::classify(const Field& field) const {
+Classification RuleTable::classify(const Field& field, const BaseLookup& bases) const {
     Classification result;
-    if (isEvent(field.type)) {
+    if (isEvent(field.type, bases)) {
         result.role = Classification::Role::Event;
         return result;
     }
@@ -318,7 +329,7 @@ Classification RuleTable::classify(const Field& field) const {
                 target = &target->arguments.front();   // gsl::owner<T*> holds a T
             }
             if (key == "*" && target != nullptr) {
-                if (!componentBase.empty() && derivesFrom(*target, componentBase)) {
+                if (!componentBase.empty() && derivesFrom(*target, componentBase, bases)) {
                     chosen = field.createdOwnedByClass ? &ownedComponent : &unknownComponent;
                 } else if (field.deletedByClass) {
                     chosen = &deletedPointer;

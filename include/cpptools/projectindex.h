@@ -24,10 +24,10 @@ struct IndexedType {
     Kind kind = Kind::Other;
     std::string spelling;              // this part, canonical where a typedef was looked through
     std::string name;                  // Named: the class, enum or template, qualified ("std::vector")
-    std::string usr;                   // Named: its declaration (the template's, for a specialization)
+    std::string usr;                   // Named: its declaration (the template's, for a specialization); its bases are
+                                       // read from the class's own record when needed, never copied here
     bool project = false;              // Named: declared inside the project roots
     bool isConst = false;
-    std::vector<std::string> bases;    // Named, project: every base class, transitively, qualified
     std::vector<IndexedType> arguments;   // template arguments (a non-type one is Other), or the pointee / element
 };
 

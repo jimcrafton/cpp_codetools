@@ -23,6 +23,9 @@ namespace {
 const char* kShapes = R"(#pragma once
 #include <array>
 #include <deque>
+#include <flat_map>
+#include <flat_set>
+#include <forward_list>
 #include <functional>
 #include <list>
 #include <map>
@@ -32,6 +35,7 @@ const char* kShapes = R"(#pragma once
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace gsl { template <class T> using owner = T; }
@@ -89,6 +93,14 @@ private:
     std::set<Shape*> set_;
     std::map<std::string, std::unique_ptr<Shape>> map_;
     std::unordered_map<int, Shape*> unorderedMap_;
+    std::unordered_set<Shape*> unorderedSet_;
+    std::multiset<Shape*> multiset_;
+    std::unordered_multiset<Shape*> unorderedMultiset_;
+    std::forward_list<Circle> forwardList_;
+    std::flat_set<Shape*> flatSet_;
+    std::multimap<int, std::unique_ptr<Shape>> multimap_;
+    std::unordered_multimap<int, Shape*> unorderedMultimap_;
+    std::flat_map<int, Circle> flatMap_;
     Palette* palette_ = nullptr;
     Nowhere* nowhere_ = nullptr;
     std::string name_ = "canvas";
@@ -187,7 +199,7 @@ protected:
             std::vector<std::string> args = defaultCompileArgs();
             for (std::string& arg : args) {
                 if (arg == "-std=c++17") {
-                    arg = "-std=c++20";   // std::span
+                    arg = "-std=c++23";   // std::span, std::flat_map, std::flat_set
                 }
             }
             args.push_back(include);
@@ -288,6 +300,14 @@ TEST_F(ClassProviderTest, EveryRowOfTheRuleTableFromRealMembers) {
     expectRelation(relations, "set_", RelationKind::RefersTo, Multiplicity::Many, Certainty::Inferred, shape);
     expectRelation(relations, "map_", RelationKind::Composes, Multiplicity::Keyed, Certainty::Declared, shape);
     expectRelation(relations, "unorderedMap_", RelationKind::RefersTo, Multiplicity::Keyed, Certainty::Inferred, shape);
+    expectRelation(relations, "unorderedSet_", RelationKind::RefersTo, Multiplicity::Many, Certainty::Inferred, shape);
+    expectRelation(relations, "multiset_", RelationKind::RefersTo, Multiplicity::Many, Certainty::Inferred, shape);
+    expectRelation(relations, "unorderedMultiset_", RelationKind::RefersTo, Multiplicity::Many, Certainty::Inferred, shape);
+    expectRelation(relations, "forwardList_", RelationKind::Composes, Multiplicity::Many, Certainty::Declared, circle);
+    expectRelation(relations, "flatSet_", RelationKind::RefersTo, Multiplicity::Many, Certainty::Inferred, shape);
+    expectRelation(relations, "multimap_", RelationKind::Composes, Multiplicity::Keyed, Certainty::Declared, shape);
+    expectRelation(relations, "unorderedMultimap_", RelationKind::RefersTo, Multiplicity::Keyed, Certainty::Inferred, shape);
+    expectRelation(relations, "flatMap_", RelationKind::Composes, Multiplicity::Keyed, Certainty::Declared, circle);
     EXPECT_EQ(relations.at("vector_").container, "std::vector");
     EXPECT_EQ(relations.count("name_"), 0u) << "std::string leads to no class of ours";
     EXPECT_EQ(relations.count("instances_"), 0u) << "a static member makes no relation";
@@ -450,4 +470,48 @@ TEST_F(ClassProviderTest, TheCacheKeepsEverythingTheModelReads) {
         ASSERT_NE(other, nullptr) << t->qualifiedName;
         EXPECT_TRUE(*t == *other) << t->qualifiedName;
     }
+}
+
+// A class gaining or losing newui::Component as a base changes what fields of its type in other files are, without
+// those files being parsed again: the rules read bases from the class's own record.
+TEST_F(ClassProviderTest, ABaseChangeInOneHeaderReclassifiesFieldsElsewhere) {
+    write("component.h", "#pragma once\nnamespace newui { class Component {}; }\n");
+    const char* plain = "#pragma once\n#include \"component.h\"\nclass Panel {};\n";
+    const char* component = "#pragma once\n#include \"component.h\"\nclass Panel : public newui::Component {};\n";
+    write("panel.h", plain);
+    write("window.h", "#pragma once\nclass Panel;\nclass Window {\n    Panel* panel_ = nullptr;\n};\n");
+    const std::vector<std::string> files{ path("component.h"), path("panel.h"), path("window.h") };
+    index_.indexFiles(files, {}, 2);
+    std::map<std::string, std::string> buffers;
+    CppClassProvider provider(index_, [&buffers](const std::string& file, std::string& text) {
+        auto it = buffers.find(ProjectIndex::normalizePath(file));
+        if (it == buffers.end()) {
+            return false;
+        }
+        text = it->second;
+        return true;
+    });
+    classmodel::Model model;
+    model.update(provider, files);
+    const std::string window = type(model, "Window").id;
+    const std::string panel = type(model, "Panel").id;
+    expectRelation(byMember(model, window), "panel_", RelationKind::RefersTo, Multiplicity::Optional,
+                   Certainty::Inferred, panel);
+
+    std::vector<std::vector<std::string>> fired;
+    model.onChanged.connect([&fired](const std::vector<std::string>& ids) { fired.push_back(ids); });
+
+    buffers[path("panel.h")] = component;
+    model.update(provider, { path("panel.h") });   // only panel.h is parsed again
+    ASSERT_EQ(fired.size(), 1u);
+    EXPECT_EQ(fired[0], (std::vector<std::string>{ panel, window }));
+    expectRelation(byMember(model, window), "panel_", RelationKind::RefersTo, Multiplicity::Optional,
+                   Certainty::Unknown, panel, "ownership unknown");
+
+    buffers[path("panel.h")] = plain;   // and back
+    model.update(provider, { path("panel.h") });
+    ASSERT_EQ(fired.size(), 2u);
+    EXPECT_EQ(fired[1], (std::vector<std::string>{ panel, window }));
+    expectRelation(byMember(model, window), "panel_", RelationKind::RefersTo, Multiplicity::Optional,
+                   Certainty::Inferred, panel);
 }

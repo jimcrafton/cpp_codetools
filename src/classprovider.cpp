@@ -70,7 +70,6 @@ classmodel::TypeRef typeRefOf(const IndexedType& type) {
     ref.spelling = type.spelling;
     ref.name = type.name;
     ref.id = type.project ? type.usr : std::string();
-    ref.bases = type.bases;
     ref.isConst = type.isConst;
     for (const IndexedType& argument : type.arguments) {
         ref.arguments.push_back(typeRefOf(argument));
@@ -125,6 +124,7 @@ classmodel::Type build(const Snapshot& snapshot, const IndexedSymbol& cls) {
         const std::string usr = i < cls.baseUsrs.size() ? cls.baseUsrs[i] : std::string();
         if (!usr.empty()) {
             type.baseIds.push_back(usr);
+            type.baseNames.push_back(cls.bases[i]);
         } else {
             type.baseSpellings.push_back(cls.bases[i]);
         }
@@ -215,6 +215,23 @@ classmodel::Type build(const Snapshot& snapshot, const IndexedSymbol& cls) {
 
 CppClassProvider::CppClassProvider(ProjectIndex& index, UnsavedText unsaved)
     : index_(index), unsaved_(std::move(unsaved)) {}
+
+bool CppClassProvider::basesOf(const std::string& id, Bases& out) {
+    for (const IndexedSymbol& symbol : index_.declarationsOf(id)) {
+        if (!isClass(symbol.kind) || !symbol.isDefinition) {
+            continue;
+        }
+        out = Bases();
+        for (std::size_t i = 0; i < symbol.bases.size() && i < symbol.baseUsrs.size(); ++i) {
+            if (!symbol.baseUsrs[i].empty()) {
+                out.ids.push_back(symbol.baseUsrs[i]);
+                out.names.push_back(symbol.bases[i]);
+            }
+        }
+        return true;
+    }
+    return false;
+}
 
 std::string CppClassProvider::fileKey(const std::string& path) const {
     return lowered(ProjectIndex::normalizePath(path));

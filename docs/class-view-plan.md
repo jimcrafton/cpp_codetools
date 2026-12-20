@@ -391,14 +391,28 @@ CL-0 as built: `classmodel` (std + lex: `include/classmodel/classmodel.h`, `rule
 `classmodel::Signal` (the library doesn't link newui; CL-1's view-side model re-fires it as a Delegate).
 `TypeRef` is a tree (Named / pointer / reference / array / template parameter, with arguments) rather than a flat
 wrapper list, since the rules need to know which argument is the element (`std::map<K, X>`); `wrappers` and `targetId`
-are what the rules followed. `projectindex` format 10 adds, per member, the type tree (with, for our classes, every base
-transitively), spelling and canonical type, initializer as written, method flags, origin (Macro: the declaration is
+are what the rules followed. `projectindex` format 10 adds, per member, the type tree (format 11: with the USR of each class of ours), spelling and canonical type, initializer as written, method flags, origin (Macro: the declaration is
 spelled in a macro expansion; Conditional: inside an `#if` span, found by lexing the file's directives, include guards
 left out), base USRs, template parameters, and per file the member facts (`delete field_`, `field_ = createOwned<T>()`,
 `addComponent`/`addChild(field_)` in the class's own methods; function bodies are already parsed, nothing skips them).
 A macro-made member is now indexed (it used to be dropped: its name is spelled in clang's scratch buffer). The C++
 provider is `cpptools::CppClassProvider`. The rule table: `RuleTable::cppDefaults()` (newui rules included) or
 `.codetools/classview.json5`, whose `cpp` keys replace the defaults' one by one.
+
+Follow-ups (format 11): a member's type keeps only the USR of a project class, not a copy of its bases; the rules
+read bases from the class's own record when they classify (`Model::allBaseNames`, and `Provider::basesOf` for
+classes the model doesn't hold), the result is kept on the field, and when an update changes a class's bases the
+types whose fields lead to it (or to a class derived from it) are classified again and reported in `onChanged` if
+that changed them. The defaults gained `unordered_set`, `multiset`, `unordered_multiset`, `forward_list`, `flat_set`
+(many) and `multimap`, `unordered_multimap`, `flat_map` (keyed on argument 1).
+
+Cost on this repo (2026-12-19; 498 files under src, include, ide, extension, unittests, tools; a from-scratch index
+on all but one of 24 logical cores; Debug libraries with `projectindex.cpp` built /O2; two runs each, alternating):
+
+| | format 9 (before CL-0) | format 11 (now) |
+|---|---|---|
+| full index | 32.8 s, 34.3 s | 36.0 s, 34.9 s (about +5%) |
+| cache file | 8.60 MB | 11.41 MB (+33%) |
 
 ## 9. Open questions
 

@@ -8,6 +8,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -38,7 +39,6 @@ struct TypeRef {
     std::string spelling;                 // as written for a member's own type; the canonical spelling below it
     std::string name;                     // Named: the class or template, qualified ("std::vector", "shapes::Shape")
     std::string id;                       // Named: the declaration's id, when it is one of ours ("" otherwise)
-    std::vector<std::string> bases;       // Named, ours: every base class, transitively, qualified
     std::vector<TypeRef> arguments;       // template arguments; the pointee or element for the others
     bool isConst = false;
 
@@ -63,6 +63,8 @@ struct Field {
     // What the class's own code does with it (C++): `delete`s it, or creates it with itself as owner.
     bool deletedByClass = false;
     bool createdOwnedByClass = false;
+    // What the rule table made of it, as of the last update (Model fills it; relations() reads it).
+    Classification classification;
 
     bool operator==(const Field& other) const;
     bool operator!=(const Field& other) const { return !(*this == other); }
@@ -96,6 +98,7 @@ struct Type {
     std::vector<Access> accessLevels;     // the sections a box shows, in order
     std::vector<std::string> templateParams;
     std::vector<std::string> baseIds;     // resolved bases
+    std::vector<std::string> baseNames;   // their qualified names, parallel to baseIds
     std::vector<std::string> baseSpellings;   // bases that could not be resolved, as written
     std::vector<Field> fields;            // in declaration order (= layout order for C++)
     std::vector<Method> methods;
@@ -128,6 +131,14 @@ public:
     // How the provider compares file names (C++ on Windows: normalized, any case), so the model can tell which of its
     // types came from a changed file.
     virtual std::string fileKey(const std::string& path) const { return path; }
+
+    // The direct bases of a class the model may not hold (declared outside the files it was given): ids and qualified
+    // names, parallel. False when the provider doesn't know the class.
+    struct Bases {
+        std::vector<std::string> ids;
+        std::vector<std::string> names;
+    };
+    virtual bool basesOf(const std::string& id, Bases& out) { (void)id; (void)out; return false; }
 };
 
 // A std-only event: handlers called in the order they were connected.
@@ -161,7 +172,9 @@ public:
     const RuleTable& rules() const { return rules_; }
 
     // Rebuilds what changedFiles contribute to: their types are replaced, a type whose file no longer defines it is
-    // removed, and onChanged fires once with the ids that changed (added, removed or different), if any.
+    // removed, and onChanged fires once with the ids that changed (added, removed or different), if any. When a
+    // type's bases changed, the types with a field leading to it (or to a class derived from it) are classified
+    // again and are among the ids too: the rules read bases (newui::Component) at classify time.
     void update(Provider& provider, const std::vector<std::string>& changedFiles);
 
     const Type* find(const std::string& id) const;
@@ -173,14 +186,20 @@ public:
     // fields make none.
     std::vector<Relation> relations(const std::string& id) const;
     // What the rule table makes of one field.
-    Classification classify(const Field& field) const { return rules_.classify(field); }
+    Classification classify(const Field& field) const;
+    // Every base of a class, transitively, by qualified name: from the model's own types, else from what the provider
+    // said at the last update about classes the model doesn't hold.
+    std::vector<std::string> allBaseNames(const std::string& id) const;
 
     Signal<const std::vector<std::string>&> onChanged;   // the ids that changed
 
 private:
     void applyRules(Type& type) const;
+    void learnOutside(Provider& provider, const Type& type);
+    bool leadsTo(const Type& type, const std::set<std::string>& ids) const;
 
     std::map<std::string, Type> types_;
+    std::map<std::string, Provider::Bases> outside_;   // classes the model doesn't hold: their direct bases
     std::map<std::string, std::string> fileOf_;   // id -> the provider's key of the file that defines it
     RuleTable rules_ = RuleTable::cppDefaults();
 };
