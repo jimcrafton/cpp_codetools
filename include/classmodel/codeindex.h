@@ -54,6 +54,8 @@ public:
     virtual std::vector<CodeDeclaration> declarationsIn(const std::string& file) const = 0;
     // Whether two views saw the same code (a check run on one needn't run again on the other).
     virtual bool sameAs(const CodeIndex& other) const = 0;
+    // Whether what it holds for `file` (declarations, extents) was read from exactly `text`; false when it can't tell.
+    virtual bool readText(const std::string& file, const std::string& text) const { (void)file; (void)text; return false; }
 
     // The innermost declaration whose extent in `file` holds `offset` and whose kind is one of Type, Method or Function
     // (what code at that place belongs to); empty id when none.

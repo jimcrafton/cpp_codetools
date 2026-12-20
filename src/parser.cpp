@@ -350,6 +350,25 @@ ParseResult Parser::parseBuffer(const std::string& filePath, const std::string& 
     return readTranslationUnit(tu.get());
 }
 
+std::vector<Diagnostic> Parser::diagnose(const std::string& filePath, const std::vector<UnsavedFile>& buffers,
+                                         const std::vector<std::string>& compileArgs) {
+    std::vector<CXUnsavedFile> unsaved;
+    unsaved.reserve(buffers.size());
+    for (const UnsavedFile& b : buffers) {
+        unsaved.push_back(unsavedFileFor(b.path, b.text));
+    }
+    std::vector<const char*> args = toCStrings(compileArgs);
+    CXTranslationUnit raw = nullptr;
+    const CXErrorCode error = clang_parseTranslationUnit2(index_.get(), filePath.c_str(), args.data(), static_cast<int>(args.size()),
+                                                          unsaved.empty() ? nullptr : unsaved.data(),
+                                                          static_cast<unsigned>(unsaved.size()), CXTranslationUnit_KeepGoing, &raw);
+    if (error != CXError_Success || raw == nullptr) {
+        return failedParse(filePath, static_cast<int>(error)).diagnostics;
+    }
+    UniqueTranslationUnit tu(raw);
+    return collectDiagnostics(tu.get());
+}
+
 Session::Session() = default;
 
 ParseResult Session::update(const std::string& filePath, const std::string& content,

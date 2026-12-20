@@ -643,6 +643,28 @@ CL-3b as built.
   tab with `\`; a diagram row's problems tip stayed up after the pointer left the canvas; the document tabs' test
   items had no position (a test clicking a tab always clicked the first). The GUI driver's drags take a Shift flag.
 
+CL-3b follow-ups as built.
+- **Delete check.** The uses of the deleted member outside its own declaration and definition (from `CodeIndex`,
+  read when the edit is planned, with each use's line text) are errors at the use and on the class's row: "'shapeAt'
+  was deleted from Shape: used in useIt". A use is found again by its line text (nearest its old line), so lines
+  added above it move the error; a use whose line changed is gone. They last until the uses are gone, the class
+  declares the member again, or the undo. `ClassEdit::reads` names the files the checks read besides the edited ones.
+- **Compile check (C++).** For delete and the toggles that break callers (const off, static on, `= 0` on): libclang
+  parses, with function bodies and the buffers as unsaved files (`Parser::diagnose`), the source file, the files that
+  use the member (for `= 0`, those that name the class), nearest the header first, and the header; at most 20
+  (`kMaxCompileFiles`), with a note when capped ("the compile check read 20 of 24 files (those nearest geo.h)"). The
+  errors before the edit (the same files, the edited ones' old text, parsed once on the first run) are the baseline;
+  an error is new when its file, message and line text weren't there before (counted, so a second copy counts). New
+  ones are errors at their place and on the member's row (the class's for a delete, where a line the delete check
+  already reports is left to it). Flags: `compileFlagsFor`, or the back end's flags provider (tests). CL-3c uses it
+  for rename, type and signature.
+- **Scanner vs index.** Before planning, when the index read exactly the header's current text
+  (`CodeIndex::readText`: the index keeps a hash of the text it parsed, buffer or file), each of the class's fields,
+  methods and nested types the index places in the body must lie inside one scanner item of the same kind and
+  name (members from a macro or an `#if` branch are skipped). Otherwise: "can't edit Canvas safely: the class body
+  didn't read as the index says, near line N", and nothing changes. A nested class with its own labels, a lambda in a
+  default initializer, an enum class in the body and `#if` lines between members all edit correctly (tests).
+
 ## 9. Open questions
 
 1. Whether the Symbols view and diagrams include classes from outside the open folder (system and third-party headers):

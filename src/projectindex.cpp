@@ -63,6 +63,13 @@ std::uint64_t hashFile(const std::string& path) {
     return hash == 0 ? 1 : hash;
 }
 
+// The same hash of text in memory.
+std::uint64_t hashText(const std::string& text) {
+    std::uint64_t hash = 1469598103934665603ull;
+    for (unsigned char c : text) hash = (hash ^ c) * 1099511628211ull;
+    return hash == 0 ? 1 : hash;
+}
+
 bool statFile(const std::string& path, std::int64_t& modified, std::uint64_t& size) {
     std::error_code ec;
     const auto time = fs::last_write_time(path, ec);
@@ -1191,6 +1198,7 @@ IndexedFile indexOne(CXIndex index, const std::string& path, const std::vector<s
     file.flagsHash = hashArgs(args);
     statFile(path, file.modified, file.size);
     if (content == nullptr) file.contentHash = hashFile(path);
+    file.textHash = content != nullptr ? hashText(*content) : file.contentHash;
 
     std::vector<const char*> argv;
     argv.reserve(args.size());
@@ -2032,6 +2040,13 @@ std::vector<classmodel::CodeDeclaration> IndexSnapshot::declarationsIn(const std
         out.push_back(declarationOf(s));
     }
     return out;
+}
+
+bool IndexSnapshot::readText(const std::string& path, const std::string& text) const {
+    const IndexedFile* found = file(path);
+    if (found == nullptr) return false;
+    const std::uint64_t read = found->textHash != 0 ? found->textHash : found->contentHash;
+    return read != 0 && read == hashText(text);
 }
 
 bool IndexSnapshot::sameAs(const classmodel::CodeIndex& other) const {

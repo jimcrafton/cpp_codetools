@@ -151,6 +151,7 @@ struct IndexedFile {
     std::uint64_t size = 0;
     std::uint64_t flagsHash = 0; // of the compile flags it was parsed with
     std::uint64_t contentHash = 0;   // of the file's bytes when it was parsed; 0: unknown (a buffer, not the file)
+    std::uint64_t textHash = 0;      // of the text parsed, file or buffer (not saved: after a cache load, contentHash)
     bool parsed = false;         // false: libclang produced nothing (see `error`)
     std::string error;
     // Diagnostics libclang reported in this file itself (not in a header it includes): errors include fatal ones,
@@ -201,6 +202,7 @@ public:
     std::vector<classmodel::CodeDeclaration> membersOf(const std::string& classId) const override;
     std::vector<classmodel::CodeDeclaration> declarationsIn(const std::string& file) const override;
     bool sameAs(const classmodel::CodeIndex& other) const override;
+    bool readText(const std::string& file, const std::string& text) const override;
     static classmodel::CodeDeclaration declarationOf(const IndexedSymbol& symbol);
 
 private:

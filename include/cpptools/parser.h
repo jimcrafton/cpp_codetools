@@ -22,6 +22,12 @@ struct TranslationUnitDeleter {
     void operator()(CXTranslationUnitImpl* tu) const;
 };
 
+// A buffer standing in for a file (its unsaved text).
+struct UnsavedFile {
+    std::string path;
+    std::string text;
+};
+
 struct ParseResult {
     std::vector<Symbol> symbols;
     std::vector<Diagnostic> diagnostics;
@@ -77,6 +83,11 @@ public:
     // in-memory buffer without touching disk, e.g. a live editor buffer that hasn't been saved.
     ParseResult parseBuffer(const std::string& filePath, const std::string& content,
                              const std::vector<std::string>& compileArgs = defaultCompileArgs());
+
+    // Only the diagnostics of filePath, with `buffers` standing in for their files (filePath's own among them, or it is
+    // read from disk), function bodies included: what a compile would say about the code as the editors have it.
+    std::vector<Diagnostic> diagnose(const std::string& filePath, const std::vector<UnsavedFile>& buffers,
+                                     const std::vector<std::string>& compileArgs = defaultCompileArgs());
 
 private:
     ClangIndex index_;

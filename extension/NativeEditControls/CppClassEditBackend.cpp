@@ -3,6 +3,8 @@
 #include "ExplorerClasses.h"
 
 #include <classmodel/codeindex.h>
+#include <cpptools/compileflags.h>
+#include <cpptools/parser.h>
 #include <cpptools_codegen/classbody.h>
 #include <cpptools_codegen/memberedits.h>
 
@@ -191,6 +193,22 @@ namespace CodeToolsVsix
             return out;
         }
 
+        // A use of a member, as it was when the edit was planned (a deleted member's uses outlive its index entry).
+        struct Use
+        {
+            std::string file;
+            std::size_t line = 0;
+            std::string lineText;   // the line as it was, trimmed ("" unknown: reported where it was)
+            std::string where;      // the function or class it is in
+        };
+
+        // The compile check's errors before the edit, once worked out (on the worker), by key (file, message, line text).
+        struct CompileBaseline
+        {
+            bool ready = false;
+            std::map<std::string, std::size_t> errors;
+        };
+
         // What the checks of one edit know about the member, captured when it is planned.
         struct Subject
         {
@@ -205,6 +223,13 @@ namespace CodeToolsVsix
             std::vector<std::string> fieldsBefore;   // the class's field order before the edit
             std::string overridden;                  // the base method it overrides ("Shape::draw"), if any
             Access overriddenAccess = Access::None;
+            std::vector<Use> uses;                   // a deleted member's uses outside its own declaration and definition
+            std::vector<std::string> compileFiles;   // what the compile check parses, nearest first (capped)
+            std::size_t compileCandidates = 0;       // how many it would have parsed uncapped
+            std::map<std::string, std::string> textsBefore;   // the edited files' text before the edit, by key()
+            std::function<std::vector<std::string>(const std::string&)> flags;
+            std::shared_ptr<CompileBaseline> baseline;
+            bool deleted = false;                    // the edit deletes it: errors go on the class's row
         };
 
         EditDiagnostic note(const Subject& s, std::size_t line, std::string message)
@@ -353,6 +378,196 @@ namespace CodeToolsVsix
                 }
                 out.push_back(note(s, lineNow(*header, s), "'" + s.target.name + "' is no longer virtual, but " + list +
                                                                (overriders.size() == 1 ? " overrides it" : " override it")));
+            }
+            return out;
+        }
+
+        std::string trimmed(const std::string& text)
+        {
+            const std::size_t a = text.find_first_not_of(" \t\r\n");
+            if (a == std::string::npos) {
+                return std::string();
+            }
+            const std::size_t b = text.find_last_not_of(" \t\r\n");
+            return text.substr(a, b - a + 1);
+        }
+
+        // Line `line` (1-based) of text, without its line break; "" past the end.
+        std::string lineAt(const std::string& text, std::size_t line)
+        {
+            std::size_t at = 0;
+            for (std::size_t n = 1; n < line; ++n) {
+                at = text.find('\n', at);
+                if (at == std::string::npos) {
+                    return std::string();
+                }
+                ++at;
+            }
+            const std::size_t end = text.find('\n', at);
+            return text.substr(at, end == std::string::npos ? std::string::npos : end - at);
+        }
+
+        // The line nearest `line` whose trimmed text is `wanted`; 0 when none.
+        std::size_t findLine(const std::string& text, const std::string& wanted, std::size_t line)
+        {
+            std::size_t best = 0;
+            std::size_t bestDistance = 0;
+            std::size_t n = 1;
+            std::size_t at = 0;
+            while (at <= text.size()) {
+                const std::size_t end = text.find('\n', at);
+                const std::string candidate = text.substr(at, end == std::string::npos ? std::string::npos : end - at);
+                if (trimmed(candidate) == wanted) {
+                    const std::size_t distance = n > line ? n - line : line - n;
+                    if (best == 0 || distance < bestDistance) {
+                        best = n;
+                        bestDistance = distance;
+                    }
+                }
+                if (end == std::string::npos) {
+                    break;
+                }
+                at = end + 1;
+                ++n;
+            }
+            return best;
+        }
+
+        // Each use of a deleted member that is still in the code: an error at the use and on the class's row. None while the
+        // class declares the member again.
+        std::vector<EditDiagnostic> deleteCheck(const Subject& s, const EditCheckInput& input)
+        {
+            std::vector<EditDiagnostic> out;
+            const std::string* header = textIn(input, s.header);
+            if (header != nullptr && lineNow(*header, s) != 0) {
+                return out;
+            }
+            for (const Use& u : s.uses) {
+                if (input.cancelled()) {
+                    return {};
+                }
+                std::size_t line = u.line;
+                std::size_t column = 0;
+                const std::string* text = textIn(input, u.file);
+                if (text != nullptr && !u.lineText.empty()) {
+                    line = findLine(*text, u.lineText, u.line);
+                    if (line == 0) {
+                        continue;   // that line changed: the use is gone (the compile check sees what is left)
+                    }
+                    const std::size_t name = lineAt(*text, line).find(s.target.name);
+                    column = name == std::string::npos ? 0 : name + 1;
+                }
+                EditDiagnostic d;
+                d.path = wide(u.file);
+                d.line = line;
+                d.column = column;
+                d.isError = true;
+                d.message = "'" + s.target.name + "' was deleted from " + s.className + (u.where.empty() ? std::string() : ": used in " + u.where);
+                d.symbolId = s.classId;
+                out.push_back(std::move(d));
+            }
+            return out;
+        }
+
+        // Errors a compile reports in `files` with `buffers` standing in for their files, by key, with one diagnostic each.
+        struct CompileError
+        {
+            std::string key;
+            cpptools::Diagnostic diagnostic;
+        };
+
+        std::vector<CompileError> compileErrors(const Subject& s, const std::vector<cpptools::UnsavedFile>& buffers,
+                                                const EditCheckInput& input, bool& cancelled)
+        {
+            std::vector<CompileError> out;
+            std::set<std::string> seen;   // file, line, message: a header's error comes once, however many files include it
+            cpptools::Parser parser;
+            for (const std::string& file : s.compileFiles) {
+                if (input.cancelled()) {
+                    cancelled = true;
+                    return {};
+                }
+                const std::vector<std::string> args = s.flags ? s.flags(file) : cpptools::compileFlagsFor(file).args;
+                for (const cpptools::Diagnostic& d : parser.diagnose(fs::u8path(file).make_preferred().u8string(), buffers, args)) {
+                    if (d.severity != cpptools::Severity::Error && d.severity != cpptools::Severity::Fatal) {
+                        continue;
+                    }
+                    if (!seen.insert(key(d.location.file) + "\n" + std::to_string(d.location.line) + "\n" + d.message).second) {
+                        continue;
+                    }
+                    std::string text;
+                    for (const cpptools::UnsavedFile& b : buffers) {
+                        if (sameFile(b.path, d.location.file)) {
+                            text = lineAt(b.text, d.location.line);
+                        }
+                    }
+                    out.push_back(CompileError{ key(d.location.file) + "\n" + d.message + "\n" + trimmed(text), d });
+                }
+            }
+            return out;
+        }
+
+        // What a compile says now that it didn't say before the edit: each new error at its place and on the member's row
+        // (the class's, for a deleted member). `skip`: lines another check of this edit already reports (file key, line).
+        std::vector<EditDiagnostic> compileCheck(const Subject& s, const EditCheckInput& input, const std::set<std::pair<std::string, std::size_t>>& skip)
+        {
+            std::vector<EditDiagnostic> out;
+            if (s.compileFiles.empty() || s.baseline == nullptr) {
+                return out;
+            }
+            std::vector<cpptools::UnsavedFile> now;
+            for (const auto& file : input.files) {
+                now.push_back(cpptools::UnsavedFile{ fs::path(file.first).make_preferred().u8string(), file.second });
+            }
+            bool cancelled = false;
+            if (!s.baseline->ready) {
+                // Before: the same files, the edited ones as they were.
+                std::vector<cpptools::UnsavedFile> before = now;
+                for (cpptools::UnsavedFile& b : before) {
+                    auto old = s.textsBefore.find(key(b.path));
+                    if (old != s.textsBefore.end()) {
+                        b.text = old->second;
+                    }
+                }
+                std::map<std::string, std::size_t> counts;
+                for (const CompileError& e : compileErrors(s, before, input, cancelled)) {
+                    ++counts[e.key];
+                }
+                if (cancelled) {
+                    return {};
+                }
+                s.baseline->errors = std::move(counts);
+                s.baseline->ready = true;
+            }
+            std::map<std::string, std::size_t> left = s.baseline->errors;
+            const std::string row = s.deleted ? s.classId : s.memberId;
+            for (const CompileError& e : compileErrors(s, now, input, cancelled)) {
+                auto known = left.find(e.key);
+                if (known != left.end() && known->second > 0) {
+                    --known->second;
+                    continue;
+                }
+                if (skip.count({ key(e.diagnostic.location.file), e.diagnostic.location.line }) != 0) {
+                    continue;
+                }
+                EditDiagnostic d;
+                d.path = wide(e.diagnostic.location.file);
+                d.line = e.diagnostic.location.line;
+                d.column = e.diagnostic.location.column;
+                d.isError = true;
+                d.message = e.diagnostic.message;
+                d.symbolId = row;
+                out.push_back(std::move(d));
+            }
+            if (cancelled) {
+                return {};
+            }
+            if (s.compileCandidates > s.compileFiles.size()) {
+                EditDiagnostic d = note(s, s.target.owner.line, "the compile check read " + std::to_string(s.compileFiles.size()) +
+                                                                  " of " + std::to_string(s.compileCandidates) +
+                                                                  " files (those nearest " + fs::u8path(s.header).filename().u8string() + ")");
+                d.symbolId = row;
+                out.push_back(std::move(d));
             }
             return out;
         }
@@ -535,58 +750,266 @@ namespace CodeToolsVsix
         return cg::docCommentOf(context.textOf(wide(headerOf(*type))), target);
     }
 
+    namespace
+    {
+        // How near `file` is to `header`: the same folder first, then the most path in common.
+        std::pair<int, std::size_t> distance(const std::string& header, const std::string& file)
+        {
+            const std::string a = key(header);
+            const std::string b = key(file);
+            std::size_t common = 0;
+            while (common < a.size() && common < b.size() && a[common] == b[common]) {
+                ++common;
+            }
+            const bool sameFolder = key(fs::u8path(header).parent_path().u8string()) == key(fs::u8path(file).parent_path().u8string());
+            return { sameFolder ? 0 : 1, ~common };
+        }
+
+        bool compiles(const MemberEditRequest& request)
+        {
+            if (request.op == MemberEditRequest::Op::Delete) {
+                return true;
+            }
+            if (request.op != MemberEditRequest::Op::Toggle) {
+                return false;
+            }
+            return (request.toggle == MemberEditRequest::Toggle::Const && !request.on) ||
+                   (request.toggle == MemberEditRequest::Toggle::Static && request.on) ||
+                   (request.toggle == MemberEditRequest::Toggle::Pure && request.on);
+        }
+
+        // Everything the checks of `request` need, read now (before the edit); false when the member isn't in the class.
+        bool makeSubject(const MemberEditRequest& request, const EditContext& context,
+                         const CppClassEditBackend::FlagsProvider& flags, Subject& s)
+        {
+            const classmodel::Type* type = context.classes != nullptr ? context.classes->find(request.classId) : nullptr;
+            if (type == nullptr) {
+                return false;
+            }
+            s.classId = type->id;
+            s.className = type->name;
+            s.qualifiedName = type->qualifiedName;
+            s.header = headerOf(*type);
+            s.memberId = request.memberId;
+            const std::string source = CppClassEditBackend::sourceFileOf(*type, context);
+            if (!memberTarget(*type, request.memberId, source, s.target)) {
+                return false;
+            }
+            s.isField = !s.target.isMethod;
+            if (const classmodel::Field* f = fieldOf(*type, request.memberId)) {
+                s.before = f->access;
+            } else if (const classmodel::Method* m = methodOf(*type, request.memberId)) {
+                s.before = m->access;
+                const classmodel::Type* base = nullptr;
+                if (const classmodel::Method* o = overriddenBy(*context.classes, *type, *m, &base)) {
+                    s.overridden = base->name + "::" + o->name;
+                    s.overriddenAccess = o->access;
+                }
+            }
+            if (context.textOf) {
+                s.fieldsBefore = cg::fieldOrder(context.textOf(wide(s.header)), s.target.owner);
+            }
+            s.deleted = request.op == MemberEditRequest::Op::Delete;
+            if (!compiles(request) || context.index == nullptr) {
+                return true;
+            }
+            // The uses, outside the member's own declaration and definition.
+            const std::vector<classmodel::CodeDeclaration> own = context.index->declarationsOf(request.memberId);
+            std::vector<std::string> useFiles;
+            for (const classmodel::CodeReference& ref : context.index->referencesTo(request.memberId)) {
+                bool inside = false;
+                for (const classmodel::CodeDeclaration& d : own) {
+                    inside = inside || (sameFile(d.file, ref.file) && d.startOffset <= ref.offset && ref.offset < d.endOffset);
+                }
+                if (inside) {
+                    continue;
+                }
+                bool known = false;
+                for (const std::string& f : useFiles) {
+                    known = known || sameFile(f, ref.file);
+                }
+                if (!known) {
+                    useFiles.push_back(ref.file);
+                }
+                if (s.deleted) {
+                    Use u;
+                    u.file = ref.file;
+                    u.line = ref.line;
+                    u.lineText = context.textOf ? trimmed(lineAt(context.textOf(wide(ref.file)), ref.line)) : std::string();
+                    u.where = context.index->enclosing(ref.file, ref.offset).qualifiedName;
+                    s.uses.push_back(std::move(u));
+                }
+            }
+            // = 0 breaks code that creates the class (`new Shape`): the files that name the class too.
+            if (request.op == MemberEditRequest::Op::Toggle && request.toggle == MemberEditRequest::Toggle::Pure) {
+                for (const classmodel::CodeReference& ref : context.index->referencesTo(request.classId)) {
+                    bool known = false;
+                    for (const std::string& f : useFiles) {
+                        known = known || sameFile(f, ref.file);
+                    }
+                    if (!known) {
+                        useFiles.push_back(ref.file);
+                    }
+                }
+            }
+            // What the compile check parses: the source file, the uses' files nearest first, the header; capped.
+            std::vector<std::string> others;
+            for (const std::string& f : useFiles) {
+                if (!sameFile(f, s.header) && !sameFile(f, source)) {
+                    others.push_back(f);
+                }
+            }
+            std::stable_sort(others.begin(), others.end(), [&s](const std::string& a, const std::string& b) {
+                return distance(s.header, a) < distance(s.header, b);
+            });
+            std::vector<std::string> all;
+            if (!source.empty()) {
+                all.push_back(source);
+            }
+            all.insert(all.end(), others.begin(), others.end());
+            s.compileCandidates = all.size() + 1;
+            if (all.size() + 1 > CppClassEditBackend::kMaxCompileFiles) {
+                all.resize(CppClassEditBackend::kMaxCompileFiles - 1);
+            }
+            all.push_back(s.header);
+            s.compileFiles = std::move(all);
+            if (context.textOf) {
+                s.textsBefore[key(s.header)] = context.textOf(wide(s.header));
+                if (!source.empty()) {
+                    s.textsBefore[key(source)] = context.textOf(wide(source));
+                }
+            }
+            s.flags = flags;
+            s.baseline = std::make_shared<CompileBaseline>();
+            return true;
+        }
+
+        std::vector<EditCheck> checksOf(const MemberEditRequest& request, const Subject& s)
+        {
+            std::vector<EditCheck> checks;
+            switch (request.op) {
+            case MemberEditRequest::Op::Access:
+                checks.push_back([s](const EditCheckInput& input) { return accessCheck(s, input); });
+                checks.push_back([s](const EditCheckInput& input) { return accessNotes(s, input); });
+                if (s.isField && request.moveField) {
+                    checks.push_back([s](const EditCheckInput& input) { return layoutNote(s, input); });
+                }
+                break;
+            case MemberEditRequest::Op::Move:
+                if (s.isField) {
+                    checks.push_back([s](const EditCheckInput& input) { return layoutNote(s, input); });
+                }
+                break;
+            case MemberEditRequest::Op::Toggle:
+                if (request.toggle == MemberEditRequest::Toggle::Virtual && !request.on) {
+                    checks.push_back([s](const EditCheckInput& input) { return virtualNote(s, input); });
+                }
+                break;
+            case MemberEditRequest::Op::Delete:
+                checks.push_back([s](const EditCheckInput& input) { return deleteCheck(s, input); });
+                break;
+            default:
+                break;
+            }
+            if (!s.compileFiles.empty()) {
+                // The compile's errors where the delete check already reports a use are left to it.
+                checks.push_back([s](const EditCheckInput& input) {
+                    std::set<std::pair<std::string, std::size_t>> skip;
+                    if (s.deleted) {
+                        for (const EditDiagnostic& d : deleteCheck(s, input)) {
+                            skip.insert({ key(newui::wideToUtf8(d.path)), d.line });
+                        }
+                    }
+                    return compileCheck(s, input, skip);
+                });
+            }
+            return checks;
+        }
+    }
+
     std::vector<EditCheck> CppClassEditBackend::checksFor(const MemberEditRequest& request, const EditContext& context) const
     {
-        std::vector<EditCheck> checks;
-        const classmodel::Type* type = context.classes != nullptr ? context.classes->find(request.classId) : nullptr;
-        if (type == nullptr) {
-            return checks;
-        }
         Subject s;
-        s.classId = type->id;
-        s.className = type->name;
-        s.qualifiedName = type->qualifiedName;
-        s.header = headerOf(*type);
-        s.memberId = request.memberId;
-        if (!memberTarget(*type, request.memberId, sourceFileOf(*type, context), s.target)) {
-            return checks;
+        if (!makeSubject(request, context, flags_, s)) {
+            return {};
         }
-        s.isField = !s.target.isMethod;
-        if (const classmodel::Field* f = fieldOf(*type, request.memberId)) {
-            s.before = f->access;
-        } else if (const classmodel::Method* m = methodOf(*type, request.memberId)) {
-            s.before = m->access;
-            const classmodel::Type* base = nullptr;
-            if (const classmodel::Method* o = overriddenBy(*context.classes, *type, *m, &base)) {
-                s.overridden = base->name + "::" + o->name;
-                s.overriddenAccess = o->access;
+        return checksOf(request, s);
+    }
+
+    std::string CppClassEditBackend::crossCheck(const classmodel::Type& type, const std::string& header, const std::string& headerText,
+                                                const classmodel::CodeIndex* index)
+    {
+        if (index == nullptr || !index->readText(header, headerText)) {
+            return std::string();
+        }
+        const cg::ClassBody body = cg::scanClass(headerText, type.name, type.definition ? type.definition->line : type.decl.line);
+        if (!body.found) {
+            return std::string();   // the planners refuse on their own
+        }
+        auto refuse = [&type](std::size_t line) {
+            return "can't edit " + type.name + " safely: the class body didn't read as the index says, near line " + std::to_string(line);
+        };
+        for (const classmodel::CodeDeclaration& d : index->declarationsIn(header)) {
+            if (d.parentId != type.id || d.endOffset <= d.startOffset || d.startOffset < body.open || d.endOffset > body.close) {
+                continue;   // another class's, or written outside the body
+            }
+            const bool member = d.kind == classmodel::DeclarationKind::Field || d.kind == classmodel::DeclarationKind::Method;
+            const bool nested = d.kind == classmodel::DeclarationKind::Type;
+            if (!member && !nested) {
+                continue;
+            }
+            if (member) {
+                const classmodel::Field* f = fieldOf(type, d.id);
+                const classmodel::Method* m = methodOf(type, d.id);
+                const classmodel::Origin origin = f != nullptr ? f->origin : m != nullptr ? m->origin : classmodel::Origin::Source;
+                if (origin != classmodel::Origin::Source) {
+                    continue;   // from a macro or an #if branch: the scanner doesn't claim to know it
+                }
+            }
+            // The scanner's item that holds the index's extent.
+            const cg::ClassItem* holder = nullptr;
+            for (const cg::ClassItem& item : body.items) {
+                if (item.kind != cg::ClassItem::Kind::Access && item.kind != cg::ClassItem::Kind::Directive && item.start <= d.startOffset &&
+                    d.endOffset <= item.end) {
+                    holder = &item;
+                }
+            }
+            if (nested) {
+                if (holder == nullptr || holder->kind != cg::ClassItem::Kind::Other) {
+                    return refuse(d.line);
+                }
+                continue;
+            }
+            const bool isMethod = d.kind == classmodel::DeclarationKind::Method;
+            const int found = body.find(d.name, d.line, isMethod);
+            if (found < 0) {
+                // Unknown to the scanner: fine unless it read the member as part of another one.
+                if (holder != nullptr && (holder->kind == cg::ClassItem::Kind::Field || holder->kind == cg::ClassItem::Kind::Method)) {
+                    bool named = false;
+                    for (const std::string& n : holder->names) {
+                        named = named || n == d.name;
+                    }
+                    if (!named && holder->name != d.name) {
+                        return refuse(d.line);
+                    }
+                }
+                continue;
+            }
+            const cg::ClassItem& item = body.items[static_cast<std::size_t>(found)];
+            if (&item != holder && !(holder != nullptr && holder->start == item.start)) {
+                return refuse(d.line);
+            }
+            if (item.line != d.line && d.line != 0) {
+                bool named = false;
+                for (const std::string& n : item.names) {
+                    named = named || n == d.name;
+                }
+                if (!named) {
+                    return refuse(d.line);
+                }
             }
         }
-        if (context.textOf) {
-            s.fieldsBefore = cg::fieldOrder(context.textOf(wide(s.header)), s.target.owner);
-        }
-        switch (request.op) {
-        case MemberEditRequest::Op::Access:
-            checks.push_back([s](const EditCheckInput& input) { return accessCheck(s, input); });
-            checks.push_back([s](const EditCheckInput& input) { return accessNotes(s, input); });
-            if (s.isField && request.moveField) {
-                checks.push_back([s](const EditCheckInput& input) { return layoutNote(s, input); });
-            }
-            break;
-        case MemberEditRequest::Op::Move:
-            if (s.isField) {
-                checks.push_back([s](const EditCheckInput& input) { return layoutNote(s, input); });
-            }
-            break;
-        case MemberEditRequest::Op::Toggle:
-            if (request.toggle == MemberEditRequest::Toggle::Virtual && !request.on) {
-                checks.push_back([s](const EditCheckInput& input) { return virtualNote(s, input); });
-            }
-            break;
-        default:
-            break;
-        }
-        return checks;
+        return std::string();
     }
 
     bool CppClassEditBackend::plan(const MemberEditRequest& request, const EditContext& context, ClassEdit& edit,
@@ -603,6 +1026,11 @@ namespace CodeToolsVsix
         files.sourcePath = sourceFileOf(*type, context);
         if (!files.sourcePath.empty()) {
             files.source = context.textOf(wide(files.sourcePath));
+        }
+        const std::string unsafe = crossCheck(*type, files.headerPath, files.header, context.index.get());
+        if (!unsafe.empty()) {
+            error = unsafe;
+            return false;
         }
         const cg::ClassTarget owner = classTarget(*type);
         const cg::DefinitionPlace place = placeIn(*type, files.sourcePath);
@@ -747,7 +1175,16 @@ namespace CodeToolsVsix
             error = "nothing to change";
             return false;
         }
-        edit.ownChecks = checksFor(request, context);
+        Subject subject;
+        if (makeSubject(request, context, flags_, subject)) {
+            edit.ownChecks = checksOf(request, subject);
+            for (const std::string& file : subject.compileFiles) {
+                edit.reads.push_back(wide(file));
+            }
+            for (const Use& u : subject.uses) {
+                edit.reads.push_back(wide(u.file));
+            }
+        }
         return true;
     }
 }

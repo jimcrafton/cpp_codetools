@@ -264,6 +264,16 @@ namespace CodeToolsVsix
         for (const FileChange& change : entry.changes) {
             watch.files.push_back(change.path);
         }
+        for (const std::wstring& path : edit.reads) {
+            bool known = false;
+            for (const std::wstring& p : watch.files) {
+                known = known || newui::toLowerCase(newui::normalizePath(newui::wideToUtf8(p))) ==
+                                     newui::toLowerCase(newui::normalizePath(newui::wideToUtf8(path)));
+            }
+            if (!known) {
+                watch.files.push_back(path);
+            }
+        }
         if (!watch.checks.empty()) {
             requeueRunning();
             watched_.push_back(std::move(watch));
@@ -352,9 +362,8 @@ namespace CodeToolsVsix
 
     bool ClassEdits::request(const MemberEditRequest& request, std::string& error)
     {
-        std::shared_ptr<const classmodel::CodeIndex> index;
         EditContext context;
-        onContextWanted.syncCallFirst(*this, index, context.classes);
+        onContextWanted.syncCallFirst(*this, context.index, context.classes);
         const classmodel::Type* type = context.classes != nullptr ? context.classes->find(request.classId) : nullptr;
         if (type == nullptr) {
             error = "the class isn't in the class model yet";

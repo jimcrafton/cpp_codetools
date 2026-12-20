@@ -85,7 +85,8 @@ namespace CodeToolsVsix
     {
         std::string label;
         std::vector<std::string> subjects;
-        // The edited files and the files its last diagnostics were in, as the buffers (or the disk) have them now (UTF-8).
+        // The edited files, the files the edit says its checks read and the files its last diagnostics were in, as the
+        // buffers (or the disk) have them now (UTF-8).
         std::vector<std::pair<std::wstring, std::string>> files;
         std::shared_ptr<const classmodel::CodeIndex> index;   // null: no index (tests)
         std::shared_ptr<const ClassSnapshot> classes;           // null: no class model
@@ -104,6 +105,7 @@ namespace CodeToolsVsix
         std::vector<std::string> checks;     // names of registered checks to run once it is applied
         // Checks made for this edit by its language's back end (what they need captured); run with the named ones.
         std::vector<EditCheck> ownChecks;
+        std::vector<std::wstring> reads;     // files its checks read besides the edited ones (the uses of a member)
     };
 
     // The class edits made in one window: the undo history, and each edit's diagnostics while its checks find problems.
@@ -189,7 +191,7 @@ namespace CodeToolsVsix
             std::string label;
             std::vector<std::string> subjects;
             std::vector<EditCheck> checks;
-            std::vector<std::wstring> files;   // the files it edited
+            std::vector<std::wstring> files;   // the files it edited, then the other files its checks read
             std::vector<EditDiagnostic> found;
             std::uint64_t job = 0;             // the run whose results are wanted
             // What that run read: a recheck with the same inputs is skipped.

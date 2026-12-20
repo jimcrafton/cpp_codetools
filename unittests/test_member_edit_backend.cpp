@@ -20,6 +20,9 @@
 #include "../extension/NativeEditControls/DocumentTabs.h"
 #include "../extension/NativeEditControls/ExplorerClasses.h"
 
+#include <cpptools/classprovider.h>
+#include <cpptools/projectindex.h>
+
 using namespace CodeToolsVsix;
 namespace fs = std::filesystem;
 
@@ -94,6 +97,9 @@ public:
     std::string geo;      // geo.cpp
     std::string user;     // user.cpp
     std::string circle;   // circle.cpp
+    std::string header;   // geo.h, for the cross-check
+    std::vector<classmodel::CodeDeclaration> headerDecls;
+    bool readsHeader = false;   // readText says it read exactly the header's text
 
     std::vector<classmodel::CodeReference> referencesTo(const std::string& id) const override {
         std::vector<classmodel::CodeReference> out;
@@ -117,6 +123,9 @@ public:
     std::vector<classmodel::CodeDeclaration> membersOf(const std::string&) const override { return {}; }
     std::vector<classmodel::CodeDeclaration> declarationsIn(const std::string& file) const override {
         std::vector<classmodel::CodeDeclaration> out;
+        if (file == header) {
+            return headerDecls;
+        }
         if (file == geo) {
             out.push_back(decl(kArea, "area", "Shape::area", classmodel::DeclarationKind::Method, kShape, 30, 90));
         } else if (file == user) {
@@ -127,18 +136,8 @@ public:
         return out;
     }
     bool sameAs(const classmodel::CodeIndex& other) const override { return &other == this; }
+    bool readText(const std::string& file, const std::string&) const override { return readsHeader && file == header; }
 
-private:
-    static classmodel::CodeReference ref(const std::string& file, std::size_t line, std::size_t offset) {
-        classmodel::CodeReference r;
-        r.file = file;
-        r.line = line;
-        r.column = 12;
-        r.offset = offset;
-        r.endOffset = offset + 7;
-        r.use = classmodel::ReferenceUse::Call;
-        return r;
-    }
     static classmodel::CodeDeclaration decl(const std::string& id, const std::string& name, const std::string& qualified,
                                             classmodel::DeclarationKind kind, const std::string& parent, std::size_t start,
                                             std::size_t end) {
@@ -151,6 +150,18 @@ private:
         d.startOffset = start;
         d.endOffset = end;
         return d;
+    }
+
+private:
+    static classmodel::CodeReference ref(const std::string& file, std::size_t line, std::size_t offset) {
+        classmodel::CodeReference r;
+        r.file = file;
+        r.line = line;
+        r.column = 12;
+        r.offset = offset;
+        r.endOffset = offset + 7;
+        r.use = classmodel::ReferenceUse::Call;
+        return r;
     }
 };
 
@@ -168,8 +179,11 @@ struct Harness {
     DocumentTabs* tabs = nullptr;
     TestOwner owner;
     ClassEdits* edits = nullptr;
+    CppClassEditBackend* backend = nullptr;
     std::shared_ptr<FakeIndex> index = std::make_shared<FakeIndex>();
+    std::shared_ptr<const classmodel::CodeIndex> codeIndex = index;   // what the checks read (a real index in some tests)
     std::shared_ptr<ClassSnapshot> classes = std::make_shared<ClassSnapshot>();
+    cpptools::ProjectIndex real;
 
     Harness() {
         fs::create_directories(dir);
@@ -178,6 +192,7 @@ struct Harness {
         index->geo = (dir / "geo.cpp").generic_u8string();
         index->user = (dir / "user.cpp").generic_u8string();
         index->circle = (dir / "circle.cpp").generic_u8string();
+        index->header = (dir / "geo.h").generic_u8string();
 
         auto shape = std::make_shared<classmodel::Type>();
         shape->id = kShape;
@@ -224,7 +239,10 @@ struct Harness {
         root.addChild(tabs);
         tabs->setBounds(newui::Rect(0, 0, 800, 600));
         edits = owner.make<ClassEdits>();
-        edits->addBackend(std::make_unique<CppClassEditBackend>());
+        auto cpp = std::make_unique<CppClassEditBackend>();
+        backend = cpp.get();
+        backend->setFlagsProvider([](const std::string&) { return std::vector<std::string>{ "-std=c++17", "-xc++" }; });
+        edits->addBackend(std::move(cpp));
         edits->onEditorWanted.add([this](ClassEdits&, const std::wstring& path, bool& opened, NativeEditor*& editor) {
             if (const auto open = tabs->find(path)) {
                 editor = tabs->editorAt(*open);
@@ -247,7 +265,7 @@ struct Harness {
         });
         edits->onContextWanted.add([this](ClassEdits&, std::shared_ptr<const classmodel::CodeIndex>& i,
                                           std::shared_ptr<const ClassSnapshot>& c) {
-            i = index;
+            i = codeIndex;
             c = classes;
             return newui::SyncReturn::Handled;
         });
@@ -276,6 +294,77 @@ struct Harness {
             *error = why;
         }
         return ok;
+    }
+    void write(const std::string& name, const std::string& text) const { std::ofstream(dir / name, std::ios::binary) << text; }
+    // Replaces a file's text in its open buffer (as typing would) and lets the checks run again.
+    void type(const std::string& name, const std::string& text) {
+        bool opened = false;
+        NativeEditor* editor = nullptr;
+        edits->onEditorWanted.syncCallFirst(*edits, path(name), opened, editor);
+        std::wstring now;
+        editor->documentText(now);
+        editor->replaceDocumentText(0, now.size(), newui::utf8ToWide(text));
+        edits->recheck();
+    }
+    // The checks read a real index and class model of `files` (written first) instead of the fakes.
+    void useRealCode(const std::vector<std::pair<std::string, std::string>>& files) {
+        std::vector<std::string> paths;
+        for (const auto& f : files) {
+            write(f.first, f.second);
+            paths.push_back((dir / f.first).generic_u8string());
+        }
+        real.setFlagsProvider([](const std::string&) { return std::vector<std::string>{ "-std=c++17", "-xc++" }; });
+        real.indexFiles(paths, {}, 2);
+        codeIndex = real.snapshot();
+        cpptools::CppClassProvider provider(real);
+        classes->types.clear();
+        for (classmodel::Type& t : provider.typesOfIndexed(paths)) {
+            const std::string id = t.id;
+            classes->types[id] = std::make_shared<classmodel::Type>(std::move(t));
+        }
+    }
+    const classmodel::Type* classNamed(const std::string& name) const {
+        for (const auto& t : classes->types) {
+            if (t.second->name == name) {
+                return t.second.get();
+            }
+        }
+        return nullptr;
+    }
+    std::string member(const std::string& className, const std::string& name) const {
+        const classmodel::Type* t = classNamed(className);
+        if (t == nullptr) {
+            return std::string();
+        }
+        for (const classmodel::Method& m : t->methods) {
+            if (m.name == name) {
+                return m.id;
+            }
+        }
+        for (const classmodel::Field& f : t->fields) {
+            if (f.name == name) {
+                return f.id;
+            }
+        }
+        return std::string();
+    }
+    // The errors in `file` (by name), each "line: message".
+    std::vector<std::string> errorsIn(const std::string& name) const {
+        std::vector<std::string> out;
+        for (const EditDiagnostic& d : edits->diagnostics()) {
+            if (d.isError && newui::toLowerCase(newui::normalizePath(newui::wideToUtf8(d.path))) ==
+                                 newui::toLowerCase(newui::normalizePath(newui::wideToUtf8(path(name))))) {
+                out.push_back(std::to_string(d.line) + ": " + d.message);
+            }
+        }
+        return out;
+    }
+    std::string all() const {
+        std::string out;
+        for (const EditDiagnostic& d : edits->diagnostics()) {
+            out += newui::wideToUtf8(d.path) + ":" + std::to_string(d.line) + ": " + d.message + "\n";
+        }
+        return out;
     }
     std::vector<std::string> messages(bool errors) const {
         std::vector<std::string> out;
@@ -418,4 +507,253 @@ TEST(MemberEditBackend, ToggleAddAndDeleteGoThroughTheBackEnd) {
     ASSERT_TRUE(h.edits->undo(error)) << error;
     EXPECT_EQ(h.text("geo.h"), kHeader);
     EXPECT_EQ(h.text("geo.cpp"), kSource);
+}
+
+// CL-3b follow-ups: delete, compile and cross-checks.
+
+namespace {
+
+// The uses of shapeAt that FakeIndex reports, as files.
+void writeUses(Harness& h) {
+    h.write("user.cpp", "#include \"geo.h\"\n\nint useIt(Shape& s) { return s.shapeAt(1, 2) != nullptr; }\n");
+    h.write("circle.cpp", "#include \"geo.h\"\nstruct Circle : Shape {\n    void draw()\n    { shapeAt(0, 0); }\n};\n");
+}
+
+MemberEditRequest deletion(const std::string& classId, const std::string& member) {
+    MemberEditRequest r;
+    r.op = MemberEditRequest::Op::Delete;
+    r.classId = classId;
+    r.memberId = member;
+    return r;
+}
+
+MemberEditRequest toggle(const std::string& classId, const std::string& member, MemberEditRequest::Toggle which, bool on) {
+    MemberEditRequest r;
+    r.op = MemberEditRequest::Op::Toggle;
+    r.classId = classId;
+    r.memberId = member;
+    r.toggle = which;
+    r.on = on;
+    return r;
+}
+
+bool hasLine(const std::vector<std::string>& errors, std::size_t line, const std::string& part) {
+    for (const std::string& e : errors) {
+        if (e.rfind(std::to_string(line) + ": ", 0) == 0 && e.find(part) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+TEST(MemberEditBackend, DeletingAMemberStillUsedIsAnErrorAtEachUseUntilTheUsesAreGone) {
+    Harness h;
+    writeUses(h);
+    std::string error;
+    ASSERT_TRUE(h.request(deletion(kShape, kShapeAt), &error)) << error;
+    const std::vector<EditDiagnostic> found = h.edits->diagnostics();
+    ASSERT_EQ(found.size(), 3u) << h.all();
+    EXPECT_EQ(found[0].message, "'shapeAt' was deleted from Shape: used in Shape::area");
+    EXPECT_EQ(found[0].path, h.path("geo.cpp"));
+    EXPECT_EQ(found[0].line, 5u);
+    EXPECT_EQ(found[0].symbolId, kShape) << "on the class's row: the member's is gone";
+    EXPECT_EQ(found[1].message, "'shapeAt' was deleted from Shape: used in useIt");
+    EXPECT_EQ(found[1].path, h.path("user.cpp"));
+    EXPECT_EQ(found[1].line, 3u);
+    EXPECT_EQ(found[1].column, 32u);
+    EXPECT_EQ(found[2].message, "'shapeAt' was deleted from Shape: used in Circle::draw");
+
+    // A use taken out stops being reported; a line added above another moves its error with it.
+    h.type("user.cpp", "#include \"geo.h\"\n\nint useIt(Shape& s) { return 0; }\n");
+    h.type("circle.cpp", "#include \"geo.h\"\n// moved\nstruct Circle : Shape {\n    void draw()\n    { shapeAt(0, 0); }\n};\n");
+    std::vector<std::string> left = h.messages(true);
+    ASSERT_EQ(left.size(), 2u) << h.all();
+    EXPECT_EQ(h.errorsIn("circle.cpp"), (std::vector<std::string>{ "5: 'shapeAt' was deleted from Shape: used in Circle::draw" }));
+
+    ASSERT_TRUE(h.edits->undo(error)) << error;
+    EXPECT_TRUE(h.edits->diagnostics().empty()) << h.all();
+}
+
+TEST(MemberEditBackend, DeleteErrorsGoWhenTheLastUseGoes) {
+    Harness h;
+    writeUses(h);
+    std::string error;
+    ASSERT_TRUE(h.request(deletion(kShape, kShapeAt), &error)) << error;
+    ASSERT_EQ(h.messages(true).size(), 3u) << h.all();
+    h.type("geo.cpp", "#include \"geo.h\"\n\nint Shape::area() const\n{\n    return 0;\n}\n");
+    h.type("user.cpp", "#include \"geo.h\"\n");
+    h.type("circle.cpp", "#include \"geo.h\"\n");
+    EXPECT_TRUE(h.edits->diagnostics().empty()) << h.all();
+    EXPECT_TRUE(h.edits->canUndo());
+}
+
+TEST(MemberEditBackend, CompileCheckConstRemovedBreaksACallOnAConstObject) {
+    Harness h;
+    h.useRealCode({ { "geo.h", "class Shape {\npublic:\n    int area() const;\n    int size_ = 0;\n};\n" },
+                    { "geo.cpp", "#include \"geo.h\"\nint Shape::area() const { return size_; }\n" },
+                    { "user.cpp", "#include \"geo.h\"\nint measure(const Shape& s)\n{\n    return s.area();\n}\n" } });
+    const std::string shape = h.classNamed("Shape") != nullptr ? h.classNamed("Shape")->id : std::string();
+    const std::string area = h.member("Shape", "area");
+    ASSERT_FALSE(area.empty());
+    std::string error;
+    ASSERT_TRUE(h.request(toggle(shape, area, MemberEditRequest::Toggle::Const, false), &error)) << error;
+    const std::vector<std::string> errors = h.errorsIn("user.cpp");
+    EXPECT_TRUE(hasLine(errors, 4, "not marked const")) << h.all();
+    EXPECT_TRUE(h.errorsIn("geo.cpp").empty()) << "the definition changed with it: " << h.all();
+    for (const EditDiagnostic& d : h.edits->diagnostics()) {
+        EXPECT_EQ(d.symbolId, area) << "on the member's row";
+    }
+    ASSERT_TRUE(h.edits->undo(error)) << error;
+    EXPECT_TRUE(h.edits->diagnostics().empty()) << h.all();
+}
+
+TEST(MemberEditBackend, CompileCheckPureAddedBreaksNewShape) {
+    Harness h;
+    h.useRealCode({ { "geo.h", "class Shape {\npublic:\n    virtual int area() const;\n};\n" },
+                    { "geo.cpp", "#include \"geo.h\"\nint Shape::area() const { return 0; }\n" },
+                    { "user.cpp", "#include \"geo.h\"\nShape* make()\n{\n    return new Shape;\n}\n" } });
+    const std::string shape = h.classNamed("Shape") != nullptr ? h.classNamed("Shape")->id : std::string();
+    const std::string area = h.member("Shape", "area");
+    ASSERT_FALSE(area.empty());
+    std::string error;
+    ASSERT_TRUE(h.request(toggle(shape, area, MemberEditRequest::Toggle::Pure, true), &error)) << error;
+    EXPECT_TRUE(hasLine(h.errorsIn("user.cpp"), 4, "abstract class")) << h.all();
+}
+
+TEST(MemberEditBackend, CompileCheckStaticAddedBreaksABodyUsingAField) {
+    Harness h;
+    h.useRealCode({ { "geo.h", "class Shape {\npublic:\n    int grow();\n    int size_ = 0;\n};\n" },
+                    { "geo.cpp", "#include \"geo.h\"\nint Shape::grow()\n{\n    return size_ + 1;\n}\n" } });
+    const std::string shape = h.classNamed("Shape") != nullptr ? h.classNamed("Shape")->id : std::string();
+    const std::string grow = h.member("Shape", "grow");
+    ASSERT_FALSE(grow.empty());
+    std::string error;
+    ASSERT_TRUE(h.request(toggle(shape, grow, MemberEditRequest::Toggle::Static, true), &error)) << error;
+    EXPECT_TRUE(hasLine(h.errorsIn("geo.cpp"), 4, "size_")) << h.all();
+    // Fixed by hand: the error goes.
+    h.type("geo.cpp", "#include \"geo.h\"\nint Shape::grow()\n{\n    return 1;\n}\n");
+    EXPECT_TRUE(h.edits->diagnostics().empty()) << h.all();
+}
+
+TEST(MemberEditBackend, TheCompileCheckSaysWhenItWasCapped) {
+    Harness h;
+    std::vector<std::pair<std::string, std::string>> files = {
+        { "geo.h", "class Shape {\npublic:\n    int area() const;\n};\n" },
+        { "geo.cpp", "#include \"geo.h\"\nint Shape::area() const { return 0; }\n" } };
+    for (std::size_t i = 0; i < CppClassEditBackend::kMaxCompileFiles + 2; ++i) {
+        files.push_back({ "use" + std::to_string(i) + ".cpp",
+                          "#include \"geo.h\"\nint use" + std::to_string(i) + "(const Shape& s) { return s.area(); }\n" });
+    }
+    h.useRealCode(files);
+    const std::string shape = h.classNamed("Shape") != nullptr ? h.classNamed("Shape")->id : std::string();
+    std::string error;
+    ASSERT_TRUE(h.request(toggle(shape, h.member("Shape", "area"), MemberEditRequest::Toggle::Const, false), &error)) << error;
+    const std::vector<std::string> notes = h.messages(false);
+    ASSERT_EQ(notes.size(), 1u) << h.all();
+    EXPECT_EQ(notes[0], "the compile check read 20 of 24 files (those nearest geo.h)");
+    EXPECT_EQ(h.messages(true).size(), 18u) << "the uses in the files it read: " << h.all();
+}
+
+TEST(MemberEditBackend, AClassBodyThatDisagreesWithTheIndexIsRefused) {
+    Harness h;
+    // The index says area spans size_'s line: the scanner and the index read the class differently.
+    const std::string header = kHeader;
+    const std::size_t size = header.find("int size_");
+    classmodel::CodeDeclaration area = FakeIndex::decl(kArea, "area", "Shape::area", classmodel::DeclarationKind::Method, kShape,
+                                                       size, size + 10);
+    area.line = 7;
+    h.index->headerDecls = { area };
+    h.index->readsHeader = true;
+    std::string error;
+    EXPECT_FALSE(h.request(access(kCount, classmodel::Access::Public), &error));
+    EXPECT_EQ(error, "can't edit Shape safely: the class body didn't read as the index says, near line 7");
+    EXPECT_EQ(h.text("geo.h"), kHeader);
+
+    // When the index read other text it can't tell, and the edit goes ahead.
+    h.index->readsHeader = false;
+    EXPECT_TRUE(h.request(access(kCount, classmodel::Access::Public), &error)) << error;
+}
+
+namespace {
+
+std::vector<std::string> linesOf(const std::string& text, const std::string& leaveOut) {
+    std::vector<std::string> out;
+    std::size_t at = 0;
+    while (at < text.size()) {
+        std::size_t end = text.find('\n', at);
+        if (end == std::string::npos) {
+            end = text.size();
+        }
+        std::string line = text.substr(at, end - at);
+        const std::size_t a = line.find_first_not_of(" \t");
+        const std::string t = a == std::string::npos ? std::string() : line.substr(a);
+        if (t != leaveOut && t != "public:" && t != "private:" && t != "protected:") {
+            out.push_back(line);
+        }
+        at = end + 1;
+    }
+    return out;
+}
+
+// A hard class body: the edit either gives `expected`, moving only `memberLine` (and labels), or is refused with the
+// cross-check's reason.
+void editsOrRefuses(const std::string& header, const std::string& memberName, const std::string& memberLine,
+                    classmodel::Access to, const std::string& expected) {
+    Harness h;
+    h.useRealCode({ { "canvas.h", header } });
+    const classmodel::Type* canvas = h.classNamed("Canvas");
+    ASSERT_NE(canvas, nullptr);
+    ASSERT_TRUE(h.codeIndex->readText((h.dir / "canvas.h").generic_u8string(), header)) << "the cross-check runs";
+    const std::string id = h.member("Canvas", memberName);
+    ASSERT_FALSE(id.empty()) << memberName;
+    MemberEditRequest r;
+    r.op = MemberEditRequest::Op::Access;
+    r.classId = canvas->id;
+    r.memberId = id;
+    r.access = to;
+    std::string error;
+    if (!h.request(r, &error)) {
+        EXPECT_EQ(error.rfind("can't edit Canvas safely: the class body didn't read as the index says, near line ", 0), 0u) << error;
+        EXPECT_EQ(h.text("canvas.h"), header);
+        return;
+    }
+    const std::string after = h.text("canvas.h");
+    EXPECT_EQ(after, expected);
+    EXPECT_EQ(linesOf(after, memberLine), linesOf(header, memberLine)) << after;
+    std::size_t count = 0;
+    for (std::size_t at = after.find(memberLine); at != std::string::npos; at = after.find(memberLine, at + 1)) {
+        ++count;
+    }
+    EXPECT_EQ(count, 1u) << after;
+}
+
+}  // namespace
+
+TEST(MemberEditBackend, ANestedClassWithItsOwnLabelsEditsOrRefuses) {
+    editsOrRefuses("class Canvas {\npublic:\n    struct Inner {\n    private:\n        int hidden_ = 0;\n    public:\n"
+                   "        int shown() const { return hidden_; }\n    };\n    int width() const;\nprivate:\n    int w_ = 0;\n};\n",
+                   "width", "int width() const;", classmodel::Access::Private,
+                   "class Canvas {\npublic:\n    struct Inner {\n    private:\n        int hidden_ = 0;\n    public:\n"
+                   "        int shown() const { return hidden_; }\n    };\nprivate:\n    int w_ = 0;\n    int width() const;\n};\n");
+}
+
+TEST(MemberEditBackend, ALambdaInADefaultInitializerEditsOrRefuses) {
+    editsOrRefuses("class Canvas {\npublic:\n    int (*f_)() = [] { int x = 1; return x; };\nprivate:\n    int after_ = 0;\n};\n",
+                   "after_", "int after_ = 0;", classmodel::Access::Public,
+                   "class Canvas {\npublic:\n    int (*f_)() = [] { int x = 1; return x; };\n    int after_ = 0;\n};\n");
+}
+
+TEST(MemberEditBackend, AnEnumClassInTheBodyEditsOrRefuses) {
+    editsOrRefuses("class Canvas {\npublic:\n    enum class Mode { A, B };\n    Mode mode_ = Mode::A;\n    int other_ = 0;\n};\n",
+                   "mode_", "Mode mode_ = Mode::A;", classmodel::Access::Private,
+                   "class Canvas {\npublic:\n    enum class Mode { A, B };\nprivate:\n    Mode mode_ = Mode::A;\npublic:\n"
+                   "    int other_ = 0;\n};\n");
+}
+
+TEST(MemberEditBackend, IfLinesBetweenMembersEditOrRefuse) {
+    editsOrRefuses("class Canvas {\npublic:\n#if 1\n    int a_ = 0;\n#else\n    int a_ = 1;\n#endif\n    int b_ = 0;\n};\n",
+                   "b_", "int b_ = 0;", classmodel::Access::Private,
+                   "class Canvas {\npublic:\n#if 1\n    int a_ = 0;\n#else\n    int a_ = 1;\n#endif\nprivate:\n    int b_ = 0;\n};\n");
 }

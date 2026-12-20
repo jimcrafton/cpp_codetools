@@ -53,6 +53,7 @@ namespace CodeToolsVsix
     // What planning reads: the class model, and a file's text as an edit would see it (its open buffer, else the disk).
     struct EditContext
     {
+        std::shared_ptr<const classmodel::CodeIndex> index;   // null: none (some checks and cross-checks are skipped)
         std::shared_ptr<const ClassSnapshot> classes;
         std::function<std::string(const std::wstring&)> textOf;
     };

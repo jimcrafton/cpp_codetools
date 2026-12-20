@@ -23,5 +23,19 @@ namespace CodeToolsVsix
         // Where a class's methods are defined: the file most of them are defined in other than its header, else the
         // .cpp beside the header (when it exists); "" for none. Paths as the model writes them.
         static std::string sourceFileOf(const classmodel::Type& type, const EditContext& context);
+
+        // The compile check's flags for a file (default: cpptools::compileFlagsFor). Called on the checks' worker.
+        using FlagsProvider = std::function<std::vector<std::string>(const std::string& file)>;
+        void setFlagsProvider(FlagsProvider provider) { flags_ = std::move(provider); }
+        // The compile check parses at most this many files: the edited ones, then the uses' files nearest the header.
+        static constexpr std::size_t kMaxCompileFiles = 20;
+
+        // Why the class body can't be edited safely: the scanner's members and nested types don't sit where the index's
+        // extents say. "" when they agree, or when the index didn't read exactly `headerText` (it can't tell).
+        static std::string crossCheck(const classmodel::Type& type, const std::string& header, const std::string& headerText,
+                                      const classmodel::CodeIndex* index);
+
+    private:
+        FlagsProvider flags_;
     };
 }
