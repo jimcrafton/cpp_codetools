@@ -193,6 +193,35 @@ std::string typeNameOf(CXCursor cursor) {
     return qualified;
 }
 
+// Every base of `cls`, transitively, by qualified name (a template's name for a specialization).
+void collectBaseNames(CXCursor cls, std::vector<std::string>& out, int depth) {
+    CXCursor definition = clang_getCursorDefinition(cls);
+    if (clang_Cursor_isNull(definition) || depth > 16 || out.size() > 64) {
+        return;
+    }
+    struct Visit {
+        std::vector<std::string>* out;
+        int depth;
+    } visit{ &out, depth };
+    clang_visitChildren(definition, [](CXCursor child, CXCursor, CXClientData data) {
+        auto* v = static_cast<Visit*>(data);
+        if (clang_getCursorKind(child) != CXCursor_CXXBaseSpecifier) {
+            return CXChildVisit_Continue;
+        }
+        CXCursor base = clang_getCursorReferenced(child);
+        if (clang_Cursor_isNull(base)) {
+            return CXChildVisit_Continue;
+        }
+        CXCursor named = clang_getSpecializedCursorTemplate(base);
+        const std::string name = typeNameOf(clang_Cursor_isNull(named) ? base : named);
+        if (std::find(v->out->begin(), v->out->end(), name) == v->out->end()) {
+            v->out->push_back(name);
+            collectBaseNames(base, *v->out, v->depth + 1);
+        }
+        return CXChildVisit_Continue;
+    }, &visit);
+}
+
 bool isBuiltin(CXTypeKind kind) {
     return kind >= CXType_FirstBuiltin && kind <= CXType_LastBuiltin;
 }
@@ -280,7 +309,12 @@ IndexedType typeOf(const ExtractContext& context, CXType type, int depth) {
     node.kind = IndexedType::Kind::Named;
     node.name = typeNameOf(nameCursor);
     node.usr = toStdString(clang_getCursorUSR(nameCursor));
-    node.project = referenceIsProject(context, nameCursor);
+    // Judged by the definition when it is visible: a project header may forward-declare a framework class.
+    const CXCursor definition = clang_getCursorDefinition(nameCursor);
+    node.project = referenceIsProject(context, clang_Cursor_isNull(definition) ? nameCursor : definition);
+    if (!node.project && isClassLike(declarationKind) && node.name.compare(0, 5, "std::") != 0) {
+        collectBaseNames(declaration, node.bases, 0);   // outside the project: it can't change, record its chain
+    }
     const int count = clang_Type_getNumTemplateArguments(type);
     for (int i = 0; i < count; ++i) {
         CXType argument = clang_Type_getTemplateArgumentAsType(type, static_cast<unsigned>(i));
@@ -759,11 +793,29 @@ CXChildVisitResult collectSymbols(CXCursor cursor, CXCursor /*parent*/, CXClient
             }, &symbol.templateParams);
         }
         if (symbolKind == SymbolKind::Class || symbolKind == SymbolKind::Struct || symbolKind == SymbolKind::ClassTemplate) {
+            struct BaseVisit {
+                IndexedSymbol* symbol;
+                ExtractContext* context;
+            } baseVisit{ &symbol, context };
             clang_visitChildren(cursor, [](CXCursor child, CXCursor, CXClientData data) {
                 if (clang_getCursorKind(child) == CXCursor_CXXBaseSpecifier) {
                     // The base's own declaration gives its qualified name; a base that is not a plain
                     // class (Base<int>, a dependent type) is kept as written.
-                    auto* s = static_cast<IndexedSymbol*>(data);
+                    auto* visit = static_cast<BaseVisit*>(data);
+                    IndexedSymbol* s = visit->symbol;
+                    // A base outside the project: record it and everything it derives from, now.
+                    CXCursor baseClass = clang_getTypeDeclaration(clang_getCanonicalType(clang_getCursorType(child)));
+                    if (!clang_Cursor_isNull(baseClass)) {
+                        CXCursor templ = clang_getSpecializedCursorTemplate(baseClass);
+                        CXCursor named = clang_Cursor_isNull(templ) ? baseClass : templ;
+                        if (!referenceIsProject(*visit->context, named)) {
+                            const std::string name = typeNameOf(named);
+                            if (std::find(s->outsideBases.begin(), s->outsideBases.end(), name) == s->outsideBases.end()) {
+                                s->outsideBases.push_back(name);
+                            }
+                            collectBaseNames(baseClass, s->outsideBases, 0);
+                        }
+                    }
                     CXCursor declaration = clang_getCursorReferenced(child);
                     const bool plain = !clang_Cursor_isNull(declaration) && isScope(clang_getCursorKind(declaration));
                     s->bases.push_back(plain
@@ -772,7 +824,7 @@ CXChildVisitResult collectSymbols(CXCursor cursor, CXCursor /*parent*/, CXClient
                     s->baseUsrs.push_back(plain ? toStdString(clang_getCursorUSR(declaration)) : std::string());
                 }
                 return CXChildVisit_Continue;
-            }, &symbol);
+            }, &baseVisit);
         }
         context->file->symbols.push_back(std::move(symbol));
     }
@@ -780,6 +832,26 @@ CXChildVisitResult collectSymbols(CXCursor cursor, CXCursor /*parent*/, CXClient
     // Namespaces and types hold more declarations; nothing else is worth entering (a function's body has
     // no declarations anyone looks up).
     return (isScope(kind) && kind != CXCursor_EnumDecl) || name.empty() ? CXChildVisit_Recurse : CXChildVisit_Continue;
+}
+
+// A class named in the main file whose definition is visible and outside the project: its chain, once per file.
+void recordOutsideClass(ExtractContext& context, CXCursor referenced) {
+    CXCursor definition = clang_getCursorDefinition(referenced);
+    if (clang_Cursor_isNull(definition) || !isClassLike(clang_getCursorKind(definition)) ||
+        referenceIsProject(context, definition)) {
+        return;
+    }
+    const std::string usr = toStdString(clang_getCursorUSR(definition));
+    if (usr.empty() || context.file->outsideClasses.count(usr) != 0) {
+        return;
+    }
+    OutsideClass outside;
+    outside.name = typeNameOf(definition);
+    if (outside.name.compare(0, 5, "std::") == 0) {
+        return;
+    }
+    collectBaseNames(definition, outside.bases, 0);
+    context.file->outsideClasses.emplace(usr, std::move(outside));
 }
 
 CXChildVisitResult collectReferences(CXCursor cursor, CXCursor /*parent*/, CXClientData data) {
@@ -797,6 +869,9 @@ CXChildVisitResult collectReferences(CXCursor cursor, CXCursor /*parent*/, CXCli
         if (!clang_Cursor_isNull(referenced) && referenceIsProject(*context, referenced)) {
             const std::string usr = toStdString(clang_getCursorUSR(referenced));
             if (!usr.empty()) ++context->file->references[usr];
+        }
+        if ((kind == CXCursor_TypeRef || kind == CXCursor_TemplateRef) && !clang_Cursor_isNull(referenced)) {
+            recordOutsideClass(*context, referenced);
         }
     }
     return CXChildVisit_Recurse;
@@ -930,7 +1005,7 @@ IndexedFile indexOne(CXIndex index, const std::string& path, const std::vector<s
 // --- persistence helpers -------------------------------------------------------------------------
 
 constexpr char kMagic[8] = { 'C', 'P', 'T', 'O', 'O', 'L', 'I', 'X' };
-constexpr std::uint32_t kFormatVersion = 11;   // 11: a member's type no longer copies its class's bases (they are read from the class at classify time); 10: members for the class model (types as trees, initializers, method flags, origins, base USRs, template parameters, member facts); 9: member access and function signatures; 8: an explicit instantiation is no symbol; 7: a use of a template specialization counts for the template; 6: content hash; 2: per-file error and warning counts; 3: and unresolved includes; 4: those counted through headers; 5: sample diagnostics
+constexpr std::uint32_t kFormatVersion = 12;   // 12: bases recorded for classes outside the project (a class's outsideBases, a member type's chain, each file's outsideClasses: the ones its code names), which can't change while the project is edited; 11: a member's type no longer copies its class's bases (they are read from the class at classify time); 10: members for the class model (types as trees, initializers, method flags, origins, base USRs, template parameters, member facts); 9: member access and function signatures; 8: an explicit instantiation is no symbol; 7: a use of a template specialization counts for the template; 6: content hash; 2: per-file error and warning counts; 3: and unresolved includes; 4: those counted through headers; 5: sample diagnostics
 
 void put(std::ostream& out, std::uint64_t value) { out.write(reinterpret_cast<const char*>(&value), sizeof value); }
 void put(std::ostream& out, const std::string& text) {
@@ -944,6 +1019,8 @@ void put(std::ostream& out, const IndexedType& type) {
     put(out, type.name);
     put(out, type.usr);
     put(out, static_cast<std::uint64_t>((type.project ? 1u : 0u) | (type.isConst ? 2u : 0u)));
+    put(out, static_cast<std::uint64_t>(type.bases.size()));
+    for (const std::string& base : type.bases) put(out, base);
     put(out, static_cast<std::uint64_t>(type.arguments.size()));
     for (const IndexedType& argument : type.arguments) put(out, argument);
 }
@@ -966,6 +1043,8 @@ struct Reader {
         const std::uint64_t bits = number();
         t.project = (bits & 1u) != 0;
         t.isConst = (bits & 2u) != 0;
+        const std::uint64_t bases = number();
+        for (std::uint64_t i = 0; i < bases && good; ++i) t.bases.push_back(text());
         const std::uint64_t arguments = number();
         for (std::uint64_t i = 0; i < arguments && good; ++i) t.arguments.push_back(type(depth + 1));
         return t;
@@ -1293,6 +1372,17 @@ std::map<std::string, std::uint32_t> ProjectIndex::memberFacts() const {
     return facts;
 }
 
+std::map<std::string, OutsideClass> ProjectIndex::outsideClasses() const {
+    std::map<std::string, OutsideClass> all;
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    for (const auto& entry : impl_->files) {
+        for (const auto& cls : entry.second.outsideClasses) {
+            all.emplace(cls.first, cls.second);
+        }
+    }
+    return all;
+}
+
 std::vector<MemberFact> ProjectIndex::memberFactsIn(const std::string& path) const {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     auto it = impl_->files.find(keyOf(normalizePath(path)));
@@ -1405,6 +1495,8 @@ bool ProjectIndex::write(const std::string& cachePath) const {
             for (const std::string& base : s.baseUsrs) put(out, base);
             put(out, static_cast<std::uint64_t>(s.templateParams.size()));
             for (const std::string& param : s.templateParams) put(out, param);
+            put(out, static_cast<std::uint64_t>(s.outsideBases.size()));
+            for (const std::string& base : s.outsideBases) put(out, base);
             put(out, s.type);
             put(out, s.typeSpelling);
             put(out, s.canonicalType);
@@ -1429,6 +1521,13 @@ bool ProjectIndex::write(const std::string& cachePath) const {
         for (const MemberFact& fact : file.memberFacts) {
             put(out, fact.fieldUsr);
             put(out, static_cast<std::uint64_t>(fact.kind));
+        }
+        put(out, static_cast<std::uint64_t>(file.outsideClasses.size()));
+        for (const auto& entry : file.outsideClasses) {
+            put(out, entry.first);
+            put(out, entry.second.name);
+            put(out, static_cast<std::uint64_t>(entry.second.bases.size()));
+            for (const std::string& base : entry.second.bases) put(out, base);
         }
     }
     return static_cast<bool>(out);
@@ -1488,6 +1587,8 @@ bool ProjectIndex::load(const std::string& cachePath) {
             for (std::uint64_t b = 0; b < baseUsrs && reader.good; ++b) s.baseUsrs.push_back(reader.text());
             const std::uint64_t params = reader.number();
             for (std::uint64_t p = 0; p < params && reader.good; ++p) s.templateParams.push_back(reader.text());
+            const std::uint64_t outside = reader.number();
+            for (std::uint64_t b = 0; b < outside && reader.good; ++b) s.outsideBases.push_back(reader.text());
             s.type = reader.type();
             s.typeSpelling = reader.text();
             s.canonicalType = reader.text();
@@ -1519,6 +1620,15 @@ bool ProjectIndex::load(const std::string& cachePath) {
             fact.fieldUsr = reader.text();
             fact.kind = static_cast<MemberFactKind>(reader.number());
             file.memberFacts.push_back(std::move(fact));
+        }
+        const std::uint64_t outside = reader.number();
+        for (std::uint64_t i = 0; i < outside && reader.good; ++i) {
+            std::string usr = reader.text();
+            OutsideClass cls;
+            cls.name = reader.text();
+            const std::uint64_t bases = reader.number();
+            for (std::uint64_t b = 0; b < bases && reader.good; ++b) cls.bases.push_back(reader.text());
+            file.outsideClasses[usr] = std::move(cls);
         }
         loaded[keyOf(file.path)] = std::move(file);
     }

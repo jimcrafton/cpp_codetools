@@ -406,13 +406,24 @@ types whose fields lead to it (or to a class derived from it) are classified aga
 that changed them. The defaults gained `unordered_set`, `multiset`, `unordered_multiset`, `forward_list`, `flat_set`
 (many) and `multimap`, `unordered_multimap`, `flat_map` (keyed on argument 1).
 
+Format 12, split by whether a class can change while the user edits. Project classes keep the live lookup above.
+Classes outside the roots (newui in `3rdparty/`, which isn't indexed) can't change, so their bases are recorded from
+libclang at index time: a project class's `outsideBases` (everything reached through a non-project base: `Form :
+newui::View` gives `newui::View, newui::Component`), a member type's chain when the class is outside, and per file the
+outside classes its code names with their definition visible (`IndexedFile::outsideClasses`). The last one matters on
+real code: the IDE's headers forward-declare `namespace newui { class Button; }`, so the header's own parse can't see
+Button's bases (and the forward declaration sits inside the project); the provider takes a class with no project
+definition but an outside record as outside, with that record's chain. A framework class is a relation target only
+when a project rule picks it out (the component rules); other outside classes (`std::string`, a library's `Foo*`)
+still lead to no relation.
+
 Cost on this repo (2026-12-19; 498 files under src, include, ide, extension, unittests, tools; a from-scratch index
 on all but one of 24 logical cores; Debug libraries with `projectindex.cpp` built /O2; two runs each, alternating):
 
-| | format 9 (before CL-0) | format 11 (now) |
-|---|---|---|
-| full index | 32.8 s, 34.3 s | 36.0 s, 34.9 s (about +5%) |
-| cache file | 8.60 MB | 11.41 MB (+33%) |
+| | format 9 (before CL-0) | format 11 | format 12 (now) |
+|---|---|---|---|
+| full index | 32.4 to 34.3 s (4 runs) | 34.9 to 36.0 s | 33.5 to 34.1 s (about +3%) |
+| cache file | 8.60 MB | 11.41 MB (+33%) | 11.73 MB (+36%) |
 
 ## 9. Open questions
 

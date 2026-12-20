@@ -11,7 +11,7 @@ bool SourceRange::operator==(const SourceRange& o) const {
 }
 
 bool TypeRef::operator==(const TypeRef& o) const {
-    return kind == o.kind && spelling == o.spelling && name == o.name && id == o.id && arguments == o.arguments && isConst == o.isConst && wrappers == o.wrappers && targetId == o.targetId;
+    return kind == o.kind && spelling == o.spelling && name == o.name && id == o.id && bases == o.bases && outsideId == o.outsideId && arguments == o.arguments && isConst == o.isConst && wrappers == o.wrappers && targetId == o.targetId;
 }
 
 bool Field::operator==(const Field& o) const {
@@ -29,7 +29,7 @@ bool Method::operator==(const Method& o) const {
 bool Type::operator==(const Type& o) const {
     return id == o.id && name == o.name && qualifiedName == o.qualifiedName && kind == o.kind && language == o.language &&
            accessLevels == o.accessLevels && templateParams == o.templateParams && baseIds == o.baseIds &&
-           baseNames == o.baseNames &&
+           baseNames == o.baseNames && outsideBases == o.outsideBases &&
            baseSpellings == o.baseSpellings && fields == o.fields && methods == o.methods && decl == o.decl &&
            definition == o.definition;
 }
@@ -88,9 +88,11 @@ std::vector<std::string> Model::allBaseNames(const std::string& id) const {
             for (const std::string& spelled : type->baseSpellings) {
                 names.push_back(spelled);
             }
+            names.insert(names.end(), type->outsideBases.begin(), type->outsideBases.end());
         } else if (auto it = outside_.find(current); it != outside_.end()) {
             ids = &it->second.ids;
             baseNames = &it->second.names;
+            names.insert(names.end(), it->second.outside.begin(), it->second.outside.end());
         }
         if (ids == nullptr) {
             continue;
@@ -188,7 +190,7 @@ void Model::update(Provider& provider, const std::vector<std::string>& changedFi
         } else if (it->second != type) {
             changed.insert(type.id);
             if (it->second.baseIds != type.baseIds || it->second.baseNames != type.baseNames ||
-                it->second.baseSpellings != type.baseSpellings) {
+                it->second.baseSpellings != type.baseSpellings || it->second.outsideBases != type.outsideBases) {
                 basesChanged.insert(type.id);
             }
             it->second = std::move(type);

@@ -55,7 +55,16 @@ classmodel::SourceRange rangeOf(const SourceLocation& location) {
     return range;
 }
 
-classmodel::TypeRef typeRefOf(const IndexedType& type) {
+// The whole index at one moment, arranged for building types.
+struct Snapshot {
+    std::map<std::string, IndexedSymbol> classes;                  // USR -> its definition
+    std::map<std::string, std::vector<IndexedSymbol>> members;     // parent USR -> its members' declarations
+    std::map<std::string, std::string> parentOf;                   // member USR -> its class
+    std::map<std::string, std::uint32_t> facts;                    // field USR -> MemberFactKind bits
+    std::map<std::string, OutsideClass> outside;                   // classes outside the project files name
+};
+
+classmodel::TypeRef typeRefOf(const Snapshot& snapshot, const IndexedType& type) {
     classmodel::TypeRef ref;
     switch (type.kind) {
     case IndexedType::Kind::Named: ref.kind = classmodel::TypeRef::Kind::Named; break;
@@ -70,20 +79,28 @@ classmodel::TypeRef typeRefOf(const IndexedType& type) {
     ref.spelling = type.spelling;
     ref.name = type.name;
     ref.id = type.project ? type.usr : std::string();
+    ref.bases = type.bases;   // recorded only for a class outside the project
+    if (type.kind == IndexedType::Kind::Named) {
+        // Only forward-declared where the member is (a project header's `namespace newui { class Button; }`), but
+        // defined outside the project as another file's parse saw it: a framework class, with that file's chain.
+        auto outside = snapshot.outside.find(type.usr);
+        const bool definedOutside = outside != snapshot.outside.end() && snapshot.classes.count(type.usr) == 0;
+        if (type.project && definedOutside) {
+            ref.id.clear();
+        }
+        if (!type.project || definedOutside) {
+            ref.outsideId = type.usr;
+            if (ref.bases.empty() && outside != snapshot.outside.end()) {
+                ref.bases = outside->second.bases;
+            }
+        }
+    }
     ref.isConst = type.isConst;
     for (const IndexedType& argument : type.arguments) {
-        ref.arguments.push_back(typeRefOf(argument));
+        ref.arguments.push_back(typeRefOf(snapshot, argument));
     }
     return ref;
 }
-
-// The whole index at one moment, arranged for building types.
-struct Snapshot {
-    std::map<std::string, IndexedSymbol> classes;                  // USR -> its definition
-    std::map<std::string, std::vector<IndexedSymbol>> members;     // parent USR -> its members' declarations
-    std::map<std::string, std::string> parentOf;                   // member USR -> its class
-    std::map<std::string, std::uint32_t> facts;                    // field USR -> MemberFactKind bits
-};
 
 Snapshot snapshotOf(const ProjectIndex& index) {
     Snapshot snapshot;
@@ -101,6 +118,7 @@ Snapshot snapshotOf(const ProjectIndex& index) {
         }
     }
     snapshot.facts = index.memberFacts();
+    snapshot.outside = index.outsideClasses();
     return snapshot;
 }
 
@@ -129,6 +147,7 @@ classmodel::Type build(const Snapshot& snapshot, const IndexedSymbol& cls) {
             type.baseSpellings.push_back(cls.bases[i]);
         }
     }
+    type.outsideBases = cls.outsideBases;
     type.decl = rangeOf(cls.location);
     type.definition = type.decl;
 
@@ -162,7 +181,7 @@ classmodel::Type build(const Snapshot& snapshot, const IndexedSymbol& cls) {
             classmodel::Field field;
             field.id = s->usr;
             field.name = s->name;
-            field.type = typeRefOf(s->type);
+            field.type = typeRefOf(snapshot, s->type);
             field.type.spelling = s->typeSpelling;
             field.access = accessOf(s->access);
             field.isStatic = (s->flags & MemberStatic) != 0;
@@ -192,7 +211,7 @@ classmodel::Type build(const Snapshot& snapshot, const IndexedSymbol& cls) {
         method.id = s->usr;
         method.name = s->name;
         method.signature = s->signature;
-        method.returns = typeRefOf(s->type);
+        method.returns = typeRefOf(snapshot, s->type);
         method.returns.spelling = s->typeSpelling;
         method.access = accessOf(s->access);
         method.isStatic = (s->flags & MemberStatic) != 0;
@@ -228,6 +247,7 @@ bool CppClassProvider::basesOf(const std::string& id, Bases& out) {
                 out.names.push_back(symbol.bases[i]);
             }
         }
+        out.outside = symbol.outsideBases;
         return true;
     }
     return false;

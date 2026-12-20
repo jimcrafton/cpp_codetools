@@ -24,10 +24,13 @@ struct IndexedType {
     Kind kind = Kind::Other;
     std::string spelling;              // this part, canonical where a typedef was looked through
     std::string name;                  // Named: the class, enum or template, qualified ("std::vector")
-    std::string usr;                   // Named: its declaration (the template's, for a specialization); its bases are
-                                       // read from the class's own record when needed, never copied here
+    std::string usr;                   // Named: its declaration (the template's, for a specialization). A project
+                                       // class's bases are read from its own record when needed, never copied here
     bool project = false;              // Named: declared inside the project roots
     bool isConst = false;
+    // Named, a class outside the project and not std::: every base, transitively, qualified. Such a class can't change
+    // while the project is edited, so this is recorded once, from libclang (newui::Button -> ... newui::Component).
+    std::vector<std::string> bases;
     std::vector<IndexedType> arguments;   // template arguments (a non-type one is Other), or the pointee / element
 };
 
@@ -54,6 +57,15 @@ struct MemberFact {
     MemberFactKind kind = FieldDeleted;
 };
 
+// A class outside the project roots (a framework's) that a file's code names, as that file's parse saw it. A project
+// header often only forward-declares one (`namespace newui { class Button; }`); a file that includes its definition
+// records its chain here, so the class model can classify the header's fields. It can't change while the project is
+// edited, so recording it once is enough.
+struct OutsideClass {
+    std::string name;                  // qualified
+    std::vector<std::string> bases;    // every base, transitively, qualified
+};
+
 // A declaration found by the index: a class, a function, a field, ... Identified across files by its
 // USR (libclang's Unified Symbol Resolution string), so a method declared in a header and defined in a
 // .cpp is one symbol seen from two files.
@@ -71,6 +83,9 @@ struct IndexedSymbol {
     std::string signature;            // for a function or method: "bool close(int code) const"; else empty
     std::vector<std::string> baseUsrs;   // for a class: parallel to bases; empty where a base is not a plain class
     std::vector<std::string> templateParams;   // for a class template: its parameters' names
+    // For a class: every class reached through its bases outside the project, transitively, qualified (Form : newui::View
+    // gives newui::View, newui::Component). Bases inside the project are left to their own records.
+    std::vector<std::string> outsideBases;
     // For a field or variable: its type; for a function or method: its return type.
     IndexedType type;
     std::string typeSpelling;         // as written
@@ -118,6 +133,8 @@ struct IndexedFile {
     std::map<std::string, std::uint32_t> references;
     // What the methods defined in this file do with their own class's fields.
     std::vector<MemberFact> memberFacts;
+    // USR -> the classes outside the project (not std::) that this file's own code names, with their definitions visible.
+    std::map<std::string, OutsideClass> outsideClasses;
 };
 
 struct IndexProgress {
@@ -197,6 +214,8 @@ public:
     // Field USR -> what its class's code does with it (MemberFactKind bits), from every file.
     std::map<std::string, std::uint32_t> memberFacts() const;
     std::vector<MemberFact> memberFactsIn(const std::string& path) const;
+    // Every file's outsideClasses, merged (USR -> the class).
+    std::map<std::string, OutsideClass> outsideClasses() const;
 
     // The files that include `path`, directly, or through other files too when `transitive`.
     std::vector<std::string> includers(const std::string& path, bool transitive = false) const;

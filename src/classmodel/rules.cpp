@@ -176,6 +176,11 @@ bool derivesFrom(const TypeRef& type, const std::string& base, const RuleTable::
     if (type.name == base) {
         return true;
     }
+    for (const std::string& recorded : type.bases) {   // a class outside the project: its chain as recorded
+        if (recorded == base) {
+            return true;
+        }
+    }
     if (!bases || type.id.empty()) {
         return false;
     }
@@ -338,7 +343,12 @@ Classification RuleTable::classify(const Field& field, const BaseLookup& bases) 
         } else {
             chosen = &value;
         }
-        if (target == nullptr || target->kind != TypeRef::Kind::Named || target->id.empty() || !chosen->relation) {
+        if (target == nullptr || target->kind != TypeRef::Kind::Named || !chosen->relation) {
+            return result;
+        }
+        const bool component = chosen == &ownedComponent || chosen == &unknownComponent;
+        const std::string& targetId = !target->id.empty() ? target->id : (component ? target->outsideId : target->id);
+        if (targetId.empty()) {
             return result;
         }
         result.role = Classification::Role::Relation;
@@ -346,7 +356,7 @@ Classification RuleTable::classify(const Field& field, const BaseLookup& bases) 
         result.certainty = chosen->certainty;
         result.badge = chosen->badge;
         result.multiplicity = multiplicity != Multiplicity::One ? multiplicity : chosen->multiplicity;
-        result.targetId = target->id;
+        result.targetId = targetId;
         return result;
     }
     return result;

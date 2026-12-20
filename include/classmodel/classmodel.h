@@ -39,6 +39,12 @@ struct TypeRef {
     std::string spelling;                 // as written for a member's own type; the canonical spelling below it
     std::string name;                     // Named: the class or template, qualified ("std::vector", "shapes::Shape")
     std::string id;                       // Named: the declaration's id, when it is one of ours ("" otherwise)
+    // Named, a class outside the project (a framework's): every base, transitively, as recorded when the member was
+    // read. One of ours has none here: its bases are looked up live (Model::allBaseNames).
+    std::vector<std::string> bases;
+    // Named, a class outside the project: its declaration's id. Only a project rule that picks such a class out (a
+    // newui component) makes it a relation target; other outside classes lead to no relation.
+    std::string outsideId;
     std::vector<TypeRef> arguments;       // template arguments; the pointee or element for the others
     bool isConst = false;
 
@@ -100,6 +106,9 @@ struct Type {
     std::vector<std::string> baseIds;     // resolved bases
     std::vector<std::string> baseNames;   // their qualified names, parallel to baseIds
     std::vector<std::string> baseSpellings;   // bases that could not be resolved, as written
+    // Every class reached through bases outside the project, transitively (Form : newui::View gives newui::View,
+    // newui::Component): those can't change while the project is edited, so they're recorded, not looked up.
+    std::vector<std::string> outsideBases;
     std::vector<Field> fields;            // in declaration order (= layout order for C++)
     std::vector<Method> methods;
     SourceRange decl;
@@ -137,6 +146,7 @@ public:
     struct Bases {
         std::vector<std::string> ids;
         std::vector<std::string> names;
+        std::vector<std::string> outside;   // as Type::outsideBases
     };
     virtual bool basesOf(const std::string& id, Bases& out) { (void)id; (void)out; return false; }
 };

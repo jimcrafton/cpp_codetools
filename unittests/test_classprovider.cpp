@@ -149,8 +149,10 @@ public:
 } // namespace geo
 )";
 
-// A stand-in for newui with the shapes the project rules look for.
-const char* kForm = R"(#pragma once
+// A stand-in for newui with the shapes the project rules look for. Like the real one, it is outside the project's roots
+// (a folder reached with -I), so the index has no records of its classes: only what libclang says when a project
+// file uses them.
+const char* kNewuiComponent = R"(#pragma once
 namespace newui {
 class Component {
 public:
@@ -158,10 +160,39 @@ public:
     void addComponent(Component* child);
 };
 class View : public Component {};
-class Button : public View {};
 template <typename S, typename... A> class Delegate {};
 }
+)";
+const char* kNewuiButton = R"(#pragma once
+#include <newui/component.h>
+namespace newui {
+class Control : public View {};
+class Button : public Control {};
+}
+)";
+const char* kNewui = "#pragma once\n#include <newui/component.h>\n#include <newui/button.h>\n";
 
+// As the IDE's own headers do: Button only forward-declared in the header, its definition seen by the .cpp.
+const char* kToolbar = R"(#pragma once
+#include <newui/component.h>
+namespace newui { class Button; }
+class Toolbar : public newui::View {
+public:
+    Toolbar();
+private:
+    newui::Button* run_ = nullptr;
+    newui::Button* borrowed_ = nullptr;
+};
+)";
+const char* kToolbarCpp = R"(#include "toolbar.h"
+#include <newui/button.h>
+Toolbar::Toolbar() { run_ = createOwned<newui::Button>(); }
+)";
+
+const char* kForm = R"(#pragma once
+#include <newui/newui.h>
+
+// A project class that is a component only through a framework base.
 class Form : public newui::View {
 public:
     Form() : ok_(createOwned<newui::Button>()) {
@@ -176,6 +207,21 @@ private:
     newui::Button* extra_ = nullptr;
     newui::Button* borrowed_ = nullptr;
 };
+
+// Derives from the framework through a project class.
+class SubForm : public Form {};
+
+class MainWindow : public newui::View {
+public:
+    MainWindow() {
+        form_ = createOwned<Form>();
+        sub_ = createOwned<SubForm>();
+    }
+private:
+    Form* form_ = nullptr;
+    SubForm* sub_ = nullptr;
+    Form* shown_ = nullptr;
+};
 )";
 
 class ClassProviderTest : public ::testing::Test {
@@ -185,17 +231,26 @@ protected:
         dir_ = fs::temp_directory_path() / ("cpptools_classprovider_" + std::to_string(++counter) + "_" +
                 std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         fs::create_directories(dir_);
+        framework_ = fs::path(dir_.string() + "_framework");
+        fs::create_directories(framework_ / "newui");
+        std::ofstream(framework_ / "newui" / "newui.h", std::ios::binary | std::ios::trunc) << kNewui;
+        std::ofstream(framework_ / "newui" / "component.h", std::ios::binary | std::ios::trunc) << kNewuiComponent;
+        std::ofstream(framework_ / "newui" / "button.h", std::ios::binary | std::ios::trunc) << kNewuiButton;
+        write("toolbar.h", kToolbar);
+        write("toolbar.cpp", kToolbarCpp);
         write("shapes.h", kShapes);
         write("canvas.cpp", kCanvasCpp);
         write("palette.h", kPalette);
         write("form.h", kForm);
         configure(index_);
-        files_ = { path("shapes.h"), path("canvas.cpp"), path("palette.h"), path("form.h") };
+        files_ = { path("shapes.h"), path("canvas.cpp"), path("palette.h"), path("form.h"), path("toolbar.h"),
+                   path("toolbar.cpp") };
     }
     void configure(ProjectIndex& index) {
         index.setRoots({ dir_.string() });
         const std::string include = "-I" + dir_.string();
-        index.setFlagsProvider([include](const std::string&) {
+        const std::string framework = "-I" + framework_.string();
+        index.setFlagsProvider([include, framework](const std::string&) {
             std::vector<std::string> args = defaultCompileArgs();
             for (std::string& arg : args) {
                 if (arg == "-std=c++17") {
@@ -203,12 +258,14 @@ protected:
                 }
             }
             args.push_back(include);
+            args.push_back(framework);
             return args;
         });
     }
     void TearDown() override {
         std::error_code ec;
         fs::remove_all(dir_, ec);
+        fs::remove_all(framework_, ec);
     }
     void write(const std::string& name, const std::string& text) {
         std::ofstream(dir_ / name, std::ios::binary | std::ios::trunc) << text;
@@ -250,6 +307,7 @@ protected:
     }
 
     fs::path dir_;
+    fs::path framework_;   // outside the roots
     ProjectIndex index_;
     std::vector<std::string> files_;
 };
@@ -404,7 +462,8 @@ TEST_F(ClassProviderTest, NewuiComponentsTheClassCreatesAsOwnerAreComposedAndDel
     model.update(provider, files_);
     const classmodel::Type& form = type(model, "Form");
     const auto relations = byMember(model, form.id);
-    const std::string button = type(model, "newui::Button").id;
+    EXPECT_TRUE(model.findByName("newui::").empty()) << "the framework is not in the model";
+    const std::string button = "c:@N@newui@S@Button";   // a framework class: a target the model doesn't hold
 
     expectRelation(relations, "ok_", RelationKind::Composes, Multiplicity::Optional, Certainty::Inferred, button);
     expectRelation(relations, "cancel_", RelationKind::Composes, Multiplicity::Optional, Certainty::Inferred, button);
@@ -414,6 +473,26 @@ TEST_F(ClassProviderTest, NewuiComponentsTheClassCreatesAsOwnerAreComposedAndDel
     EXPECT_EQ(relations.count("onClose"), 0u);
     ASSERT_NE(field(form, "onClose"), nullptr);
     EXPECT_EQ(model.classify(*field(form, "onClose")).role, classmodel::Classification::Role::Event);
+    EXPECT_EQ(form.outsideBases, (std::vector<std::string>{ "newui::View", "newui::Component" }));
+    EXPECT_EQ(field(form, "ok_")->type.arguments.at(0).bases,
+              (std::vector<std::string>{ "newui::Control", "newui::View", "newui::Component" }));
+
+    // Project classes that are components through a framework base, directly or through another project class.
+    const classmodel::Type& window = type(model, "MainWindow");
+    const auto held = byMember(model, window.id);
+    expectRelation(held, "form_", RelationKind::Composes, Multiplicity::Optional, Certainty::Inferred, form.id);
+    expectRelation(held, "sub_", RelationKind::Composes, Multiplicity::Optional, Certainty::Inferred,
+                   type(model, "SubForm").id);
+    expectRelation(held, "shown_", RelationKind::RefersTo, Multiplicity::Optional, Certainty::Unknown, form.id,
+                   "ownership unknown");
+    EXPECT_EQ(byMember(model, type(model, "geo::Canvas").id).count("name_"), 0u)
+        << "other classes outside the project still lead to no relation";
+
+    // A framework class the header only forward-declares: its chain comes from the .cpp that includes it.
+    const auto toolbar = byMember(model, type(model, "Toolbar").id);
+    expectRelation(toolbar, "run_", RelationKind::Composes, Multiplicity::Optional, Certainty::Inferred, button);
+    expectRelation(toolbar, "borrowed_", RelationKind::RefersTo, Multiplicity::Optional, Certainty::Unknown, button,
+                   "ownership unknown");
 }
 
 TEST_F(ClassProviderTest, AnEditedBufferUpdatesOnlyItsClass) {
@@ -475,12 +554,11 @@ TEST_F(ClassProviderTest, TheCacheKeepsEverythingTheModelReads) {
 // A class gaining or losing newui::Component as a base changes what fields of its type in other files are, without
 // those files being parsed again: the rules read bases from the class's own record.
 TEST_F(ClassProviderTest, ABaseChangeInOneHeaderReclassifiesFieldsElsewhere) {
-    write("component.h", "#pragma once\nnamespace newui { class Component {}; }\n");
-    const char* plain = "#pragma once\n#include \"component.h\"\nclass Panel {};\n";
-    const char* component = "#pragma once\n#include \"component.h\"\nclass Panel : public newui::Component {};\n";
+    const char* plain = "#pragma once\n#include <newui/newui.h>\nclass Panel {};\n";
+    const char* component = "#pragma once\n#include <newui/newui.h>\nclass Panel : public newui::View {};\n";
     write("panel.h", plain);
     write("window.h", "#pragma once\nclass Panel;\nclass Window {\n    Panel* panel_ = nullptr;\n};\n");
-    const std::vector<std::string> files{ path("component.h"), path("panel.h"), path("window.h") };
+    const std::vector<std::string> files{ path("panel.h"), path("window.h") };
     index_.indexFiles(files, {}, 2);
     std::map<std::string, std::string> buffers;
     CppClassProvider provider(index_, [&buffers](const std::string& file, std::string& text) {
