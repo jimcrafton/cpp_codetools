@@ -24,12 +24,14 @@
 #include <vector>
 
 namespace newui { class RunLoop; }
-namespace cpptools { class IndexSnapshot; }
+namespace classmodel { class CodeIndex; }
 
 namespace CodeToolsVsix
 {
     class NativeEditor;
     struct ClassSnapshot;
+    class ClassEditBackend;
+    struct MemberEditRequest;
 
     // One replacement in a file, in UTF-8 bytes into the text it was planned on (the planners' unit).
     struct ByteEdit
@@ -45,13 +47,6 @@ namespace CodeToolsVsix
         std::vector<ByteEdit> edits;   // into the file's text as the buffer has it now; not overlapping
     };
 
-    struct ClassEdit
-    {
-        std::string label;                   // what it did ("Make shapeAt private"); Undo says it
-        std::vector<ClassEditFile> files;
-        std::vector<std::string> subjects;   // the classes and members it is about (ids): their rows get its diagnostics
-        std::vector<std::string> checks;     // names of the checks to run once it is applied
-    };
 
     // A file's text before and after an edit.
     struct FileChange
@@ -92,7 +87,7 @@ namespace CodeToolsVsix
         std::vector<std::string> subjects;
         // The edited files and the files its last diagnostics were in, as the buffers (or the disk) have them now (UTF-8).
         std::vector<std::pair<std::wstring, std::string>> files;
-        std::shared_ptr<const cpptools::IndexSnapshot> index;   // null: no index (tests)
+        std::shared_ptr<const classmodel::CodeIndex> index;   // null: no index (tests)
         std::shared_ptr<const ClassSnapshot> classes;           // null: no class model
         std::shared_ptr<const std::atomic<bool>> cancel;
 
@@ -100,6 +95,16 @@ namespace CodeToolsVsix
         bool cancelled() const { return cancel && cancel->load(); }
     };
     using EditCheck = std::function<std::vector<EditDiagnostic>(const EditCheckInput&)>;
+
+    struct ClassEdit
+    {
+        std::string label;                   // what it did ("Make shapeAt private"); Undo says it
+        std::vector<ClassEditFile> files;
+        std::vector<std::string> subjects;   // the classes and members it is about (ids): their rows get its diagnostics
+        std::vector<std::string> checks;     // names of registered checks to run once it is applied
+        // Checks made for this edit by its language's back end (what they need captured); run with the named ones.
+        std::vector<EditCheck> ownChecks;
+    };
 
     // The class edits made in one window: the undo history, and each edit's diagnostics while its checks find problems.
     class ClassEdits : public newui::Model
@@ -113,7 +118,8 @@ namespace CodeToolsVsix
         static constexpr const char* kTestMarker = "CLASS_EDIT_TEST_ERROR";
         static std::vector<EditDiagnostic> testMarkerCheck(const EditCheckInput& input);
 
-        ClassEdits() = default;
+        ClassEdits();
+        ~ClassEdits() override;
 
         // Where the buffers are: a query for the editor showing a file (path, opened, editor), answered by whoever owns
         // the tabs; it opens a background tab when the file isn't open (and says so in `opened`). Null: it can't.
@@ -121,7 +127,7 @@ namespace CodeToolsVsix
         // The editor showing a file if one is open; never opens one (null: read the disk).
         newui::Delegate<ClassEdits, const std::wstring&, NativeEditor*&> onOpenEditorWanted;
         // What checks read besides the files: the index and the class model now (either may stay null).
-        newui::Delegate<ClassEdits, std::shared_ptr<const cpptools::IndexSnapshot>&, std::shared_ptr<const ClassSnapshot>&>
+        newui::Delegate<ClassEdits, std::shared_ptr<const classmodel::CodeIndex>&, std::shared_ptr<const ClassSnapshot>&>
             onContextWanted;
         // An undo put back a file whose tab the edit had opened, and its text is the file's again: the tab can close.
         newui::Delegate<ClassEdits, const std::wstring&> onTabDone;
@@ -139,6 +145,18 @@ namespace CodeToolsVsix
         // file already back to its text before the edit (undone in its own editor) counts as undone. A file changed in any
         // other way refuses the whole undo: false, nothing changes, and `error` names the files.
         bool undo(std::string& error);
+
+        // A file's text as an edit would see it: the open buffer's, else the disk's (UTF-8; "" when neither).
+        std::string textOf(const std::wstring& path);
+
+        // The member edits' back ends, one per language (docs/class-view-plan.md §7). The views ask for an edit by ids;
+        // the back end for the class's language plans it (with the classes from onContextWanted and the buffers), and
+        // it is applied. False and `error` when it can't be planned or applied.
+        void addBackend(std::unique_ptr<ClassEditBackend> backend);
+        const ClassEditBackend* backendFor(const std::string& language) const;
+        bool request(const MemberEditRequest& request, std::string& error);
+        // The comment above a member, from its class's back end ("" for none).
+        std::string commentOf(const std::string& classId, const std::string& memberId);
 
         // Checks by name (registered once; they run on the worker).
         void addCheck(const std::string& name, EditCheck check);
@@ -170,13 +188,13 @@ namespace CodeToolsVsix
             std::uint64_t id = 0;   // its Entry's
             std::string label;
             std::vector<std::string> subjects;
-            std::vector<std::string> checks;
+            std::vector<EditCheck> checks;
             std::vector<std::wstring> files;   // the files it edited
             std::vector<EditDiagnostic> found;
             std::uint64_t job = 0;             // the run whose results are wanted
             // What that run read: a recheck with the same inputs is skipped.
             std::vector<std::pair<std::wstring, std::string>> read;
-            std::shared_ptr<const cpptools::IndexSnapshot> index;
+            std::shared_ptr<const classmodel::CodeIndex> index;
             std::shared_ptr<const ClassSnapshot> classes;
         };
         struct Job
@@ -189,7 +207,6 @@ namespace CodeToolsVsix
         };
 
         NativeEditor* editorFor(const std::wstring& path, bool& opened);
-        std::string textOf(const std::wstring& path);   // the open buffer's, else the disk's (UTF-8)
         Watched* watched(std::uint64_t entry);
         void queueChecks(Watched& edit, bool first);   // first: ahead of the queue (a new edit)
         void cancelJobs(std::uint64_t entry);
@@ -204,6 +221,7 @@ namespace CodeToolsVsix
         std::vector<Entry> history_;
         std::uint64_t nextEntry_ = 0;
         std::map<std::string, EditCheck> checks_;
+        std::map<std::string, std::unique_ptr<ClassEditBackend>> backends_;   // by language
         std::vector<Watched> watched_;   // oldest first
         std::vector<EditDiagnostic> diagnostics_;
         std::uint64_t run_ = 0;

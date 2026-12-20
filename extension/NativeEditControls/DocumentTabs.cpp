@@ -411,6 +411,13 @@ namespace CodeToolsVsix
             item.text = tabs_[i].page != nullptr ? tabs_[i].page->title() : std::string();
             item.detail = newui::wideToUtf8(tabs_[i].path);
             item.selected = i == shown;
+            // Where its button is, in this view's coordinates (a driver clicks it).
+            if (newui::SubView* button = tabControl_ != nullptr ? tabControl_->tabButton(i) : nullptr) {
+                const newui::Point origin = localToScreen(newui::Point(0.0f, 0.0f));
+                const newui::Point at = button->localToScreen(newui::Point(0.0f, 0.0f));
+                const newui::Rect b = button->getClientBounds();
+                item.bounds = newui::Rect(at.x - origin.x, at.y - origin.y, b.width(), b.height());
+            }
             out.push_back(std::move(item));
         }
     }

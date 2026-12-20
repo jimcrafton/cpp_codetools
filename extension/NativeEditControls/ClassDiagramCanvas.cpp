@@ -1,5 +1,6 @@
 #include "ClassDiagramCanvas.h"
 
+#include "MemberEditMenu.h"
 #include "PaintUtils.h"
 
 #include <newui/dragndrop.h>
@@ -211,6 +212,11 @@ namespace CodeToolsVsix
         onMouseDblClick.add(this, &ClassDiagramCanvas::handleDoubleClick);
         onMouseWheel.add(this, &ClassDiagramCanvas::handleWheel);
         onKeyDown.add(this, &ClassDiagramCanvas::handleKeyDown);
+        // The row's problems tip goes when the pointer leaves (it is a topmost window; another tab would keep it up).
+        onMouseLeft.add([this](newui::View&, const newui::Point&, std::uint32_t, std::uint32_t) {
+            rowTooltip_.hide();
+            return newui::SyncReturn::Ignored;
+        });
 
         // A class dragged from the Symbols view: its qualified name, dropped where its box's corner goes.
         auto target = std::make_unique<newui::DropTarget>();
@@ -346,6 +352,7 @@ namespace CodeToolsVsix
 
     newui::SyncReturn ClassDiagramCanvas::handleMouseDown(newui::View&, const newui::Point& point, std::uint32_t buttons, std::uint32_t)
     {
+        rowTooltip_.hide();
         if (newui::RootView* root = rootView()) {
             root->setFocusedSubView(this);
         }
@@ -372,15 +379,30 @@ namespace CodeToolsVsix
             case Hit::Kind::Band: {
                 const Box* box = model_->box(hit.id);
                 select(hit.id);
+                if (box->state == State::Class && onPlus(box->bands[hit.band], toDiagram(point))) {
+                    newui::RunLoop::current().post(this, [this, hit]() { showContextMenu(hit); });   // the band's add items
+                    break;
+                }
                 model_->setFolded(hit.id, box->bands[hit.band].access, !box->bands[hit.band].folded);
                 break;
             }
-            case Hit::Kind::Row:
+            case Hit::Kind::Row: {
                 select(hit.id, hit.band, hit.row);
                 if (followsCaret_) {
                     openSelection(false);
                 }
+                const Box* box = model_->box(hit.id);
+                const Row* row = rowAt(hit.id, hit.band, hit.row);
+                if (box != nullptr && box->state == State::Class && row != nullptr && !row->node.symbolId.empty() && !row->node.muted) {
+                    drag_ = Drag::Row;
+                    rowDrag_ = RowDrag();
+                    rowDrag_.box = hit.id;
+                    rowDrag_.member = row->node.symbolId;
+                    rowDrag_.isField = row->isField;
+                    rowDrag_.access = box->bands[hit.band].access;
+                }
                 break;
+            }
             case Hit::Kind::Header: {
                 select(hit.id);
                 drag_ = Drag::Box;
@@ -405,6 +427,16 @@ namespace CodeToolsVsix
         }
         const float dx = point.x - dragStart_.x;
         const float dy = point.y - dragStart_.y;
+        if (drag_ == Drag::Row) {
+            if (!rowDrag_.started && dx * dx + dy * dy >= kRowDragStart) {
+                rowDrag_.started = true;
+                model_->showEmptyBands(rowDrag_.box);
+            }
+            if (rowDrag_.started) {
+                updateDrop(point);
+            }
+            return newui::SyncReturn::Handled;
+        }
         if (drag_ == Drag::Pan) {
             classmodel::DiagramView view = model_->document().view;
             view.scrollX = dragOrigin_.x - dx;
@@ -432,8 +464,17 @@ namespace CodeToolsVsix
         rowTooltip_.show(rootView()->windowHandle(), long(screen.x), long(screen.y), newui::utf8ToWide(*problems));
     }
 
-    newui::SyncReturn ClassDiagramCanvas::handleMouseUp(newui::View&, const newui::Point&, std::uint32_t, std::uint32_t)
+    newui::SyncReturn ClassDiagramCanvas::handleMouseUp(newui::View&, const newui::Point& point, std::uint32_t, std::uint32_t keys)
     {
+        if (drag_ == Drag::Row) {
+            drag_ = Drag::None;
+            if (rowDrag_.started) {
+                updateDrop(point);
+                finishRowDrag((keys & newui::kmShift) != 0 || ::GetKeyState(VK_SHIFT) < 0);
+            }
+            endRowDrag();
+            return newui::SyncReturn::Handled;
+        }
         const bool dragging = drag_ != Drag::None;
         drag_ = Drag::None;
         return dragging ? newui::SyncReturn::Handled : newui::SyncReturn::Ignored;
@@ -472,6 +513,21 @@ namespace CodeToolsVsix
     {
         if (vk == newui::vkLetterZ && (keys & newui::kmCtrl) != 0 && (keys & newui::kmShift) == 0) {
             onUndoWanted(*this);
+            return newui::SyncReturn::Handled;
+        }
+        if (vk == newui::vkEscape && drag_ == Drag::Row) {
+            drag_ = Drag::None;
+            endRowDrag();
+            return newui::SyncReturn::Handled;
+        }
+        // Alt+Up/Down: access; Alt+Shift+Up/Down: order in the band; Delete: the member.
+        if ((keys & newui::kmAlt) != 0 && (vk == newui::vkUpArrow || vk == newui::vkDownArrow)) {
+            const int step = vk == newui::vkUpArrow ? -1 : 1;
+            stepSelected((keys & newui::kmShift) != 0, step);
+            return newui::SyncReturn::Handled;
+        }
+        if (vk == newui::vkDelete && selectedBand_ != npos) {
+            deleteSelectedRow();
             return newui::SyncReturn::Handled;
         }
         if (model_->boxes().empty()) {
@@ -612,6 +668,10 @@ namespace CodeToolsVsix
         const Box* box = hit.kind == Hit::Kind::None ? nullptr : model_->box(hit.id);
         const std::string id = hit.id;
         if (box != nullptr && box->state == State::Class) {
+            addMemberItems(*menu, hit);
+            if (!menu->children().empty()) {
+                menu->addChild(new newui::MenuItem("-"))->setSeparator(true);
+            }
             add("Go to &Declaration", [this]() { openSelection(true); });
             add("Add &Related", [this, id]() { model_->addRelated(id); });
         }
@@ -629,6 +689,176 @@ namespace CodeToolsVsix
         newui::ContextMenu contextMenu;
         contextMenu.show(root->windowHandle(), *menu, at.x, at.y);
         menu->free();
+    }
+
+    // --- member edits (CL-3b) -------------------------------------------------------------------------------------------
+
+    const ClassDiagramModel::Row* ClassDiagramCanvas::rowAt(const std::string& id, std::size_t band, std::size_t row) const
+    {
+        const Box* box = model_->box(id);
+        if (box == nullptr || band >= box->bands.size() || row >= box->bands[band].rows.size()) {
+            return nullptr;
+        }
+        return &box->bands[band].rows[row];
+    }
+
+    const ClassEditBackend* ClassDiagramCanvas::backendFor(const std::string& id) const
+    {
+        const classmodel::Type* type = model_->snapshot().find(id);
+        const ClassEditBackend* backend = nullptr;
+        if (type != nullptr) {
+            const_cast<ClassDiagramCanvas*>(this)->onBackendWanted.syncCallFirst(*const_cast<ClassDiagramCanvas*>(this),
+                                                                                  type->language, backend);
+        }
+        return backend;
+    }
+
+    void ClassDiagramCanvas::requestEdit(MemberEditRequest request)
+    {
+        // Not from inside the gesture: the edit may open tabs.
+        newui::RunLoop::current().post(this, [this, request]() { onMemberEdit(*this, request); });
+    }
+
+    void ClassDiagramCanvas::addMemberItems(newui::MenuItem& menu, const Hit& hit)
+    {
+        MemberMenuPlace place;
+        place.classId = hit.id;
+        if (hit.kind == Hit::Kind::Row) {
+            const Row* row = rowAt(hit.id, hit.band, hit.row);
+            if (row == nullptr || row->node.symbolId.empty() || row->node.muted) {
+                return;
+            }
+            place.memberId = row->node.symbolId;
+        } else if (hit.kind == Hit::Kind::Band) {
+            place.isBand = true;
+            place.band = model_->box(hit.id)->bands[hit.band].access;
+        }
+        addMemberEditItems(menu, model_->snapshot(), backendFor(hit.id), place, [this](const MemberEditAction& action) {
+            newui::RunLoop::current().post(this, [this, action]() { runAction(action); });   // after the menu has closed
+        });
+    }
+
+    void ClassDiagramCanvas::runAction(MemberEditAction action)
+    {
+        std::string comment;
+        if (action.ask == MemberEditAction::Ask::Comment) {
+            onCommentWanted.syncCallFirst(*this, action.request.classId, action.request.memberId, comment);
+        }
+        if (askMemberEditText(static_cast<newui::View*>(this), model_->snapshot(), action, comment)) {
+            onMemberEdit(*this, action.request);
+        }
+    }
+
+    void ClassDiagramCanvas::stepSelected(bool order, int step)
+    {
+        const Row* row = rowAt(selectedId_, selectedBand_, selectedRow_);
+        const classmodel::Type* type = model_->snapshot().find(selectedId_);
+        if (row == nullptr || type == nullptr || row->node.symbolId.empty() || row->node.muted) {
+            return;
+        }
+        MemberEditRequest r;
+        if (order ? orderStep(*type, row->node.symbolId, step, r) : accessStep(*type, row->node.symbolId, step, r)) {
+            requestEdit(r);
+        }
+    }
+
+    void ClassDiagramCanvas::deleteSelectedRow()
+    {
+        const Row* row = rowAt(selectedId_, selectedBand_, selectedRow_);
+        if (row == nullptr || row->node.symbolId.empty() || row->node.muted) {
+            return;
+        }
+        MemberEditRequest r;
+        r.op = MemberEditRequest::Op::Delete;
+        r.classId = selectedId_;
+        r.memberId = row->node.symbolId;
+        requestEdit(r);
+    }
+
+    bool ClassDiagramCanvas::onPlus(const Band& band, const newui::Point& diagram) const
+    {
+        return diagram.x >= band.header.right() - kPlusWidth;
+    }
+
+    void ClassDiagramCanvas::updateDrop(const newui::Point& local)
+    {
+        dropAt_ = DropAt();
+        const Hit hit = hitTest(local);
+        if (hit.id == rowDrag_.box && (hit.kind == Hit::Kind::Band || hit.kind == Hit::Kind::Row)) {
+            dropAt_.band = hit.band;
+            if (hit.kind == Hit::Kind::Row) {
+                dropAt_.row = hit.row;
+                const newui::Rect r = toLocal(model_->box(hit.id)->bands[hit.band].rows[hit.row].bounds);
+                dropAt_.after = local.y > r.top() + r.height() * 0.5f;
+            }
+        }
+        repaint();
+    }
+
+    void ClassDiagramCanvas::finishRowDrag(bool shift)
+    {
+        const Box* box = model_->box(rowDrag_.box);
+        if (box == nullptr || dropAt_.band >= box->bands.size()) {
+            return;
+        }
+        const Band& band = box->bands[dropAt_.band];
+        MemberEditRequest r;
+        r.classId = rowDrag_.box;
+        r.memberId = rowDrag_.member;
+        if (band.access != rowDrag_.access) {
+            r.op = MemberEditRequest::Op::Access;
+            r.access = band.access;
+            r.moveField = shift && rowDrag_.isField;
+            requestEdit(r);
+            return;
+        }
+        if (dropAt_.row >= band.rows.size()) {
+            return;
+        }
+        const Row& target = band.rows[dropAt_.row];
+        if (target.node.symbolId == rowDrag_.member || target.isField != rowDrag_.isField || target.node.muted) {
+            return;
+        }
+        r.op = MemberEditRequest::Op::Move;
+        r.anchorId = target.node.symbolId;
+        r.after = dropAt_.after;
+        requestEdit(r);
+    }
+
+    void ClassDiagramCanvas::endRowDrag()
+    {
+        rowDrag_ = RowDrag();
+        dropAt_ = DropAt();
+        model_->showEmptyBands(std::string());
+        repaint();
+    }
+
+    void ClassDiagramCanvas::paintDrop(BLContext& ctx) const
+    {
+        if (drag_ != Drag::Row || !rowDrag_.started) {
+            return;
+        }
+        const Box* box = model_->box(rowDrag_.box);
+        if (box == nullptr || dropAt_.band >= box->bands.size()) {
+            return;
+        }
+        const Band& band = box->bands[dropAt_.band];
+        const BLRgba32 accent = role(UIColorRole::HighlightBackground);   // the selection colour marks the target
+        ctx.set_stroke_style(accent);
+        if (band.access != rowDrag_.access || dropAt_.row >= band.rows.size()) {
+            // Another band: the band is the target.
+            float bottom = band.header.bottom();
+            if (!band.folded && !band.rows.empty()) {
+                bottom = band.rows.back().bounds.bottom();
+            }
+            ctx.set_stroke_width(2.0);
+            ctx.stroke_rect(BLRect(band.header.left() + 1.0, band.header.top() + 1.0, band.header.width() - 2.0, bottom - band.header.top() - 2.0));
+            return;
+        }
+        const newui::Rect& r = band.rows[dropAt_.row].bounds;
+        const double y = dropAt_.after ? r.bottom() : r.top();
+        ctx.set_stroke_width(2.0);
+        ctx.stroke_line(r.left() + 4.0, y, r.right() - 4.0, y);
     }
 
     // --- painting -----------------------------------------------------------------------------------------------------
@@ -659,6 +889,7 @@ namespace CodeToolsVsix
         for (const Box& box : model_->boxes()) {
             paintBox(ctx, box, namesOnly);
         }
+        paintDrop(ctx);
         ctx.restore();
 
         if (model_->boxes().empty()) {
@@ -874,6 +1105,14 @@ namespace CodeToolsVsix
             text(ctx, smallFont, bh.left() + 20.0, baselineIn(smallFont, bh.top(), bh.height()), label, muted);
             text(ctx, smallFont, bh.left() + 26.0 + width(smallFont, label), baselineIn(smallFont, bh.top(), bh.height()),
                  std::to_string(band.count), muted);
+            if (box.state == State::Class) {
+                // "+": add a field or method in this band.
+                const double px = bh.right() - kPlusWidth * 0.5;
+                ctx.set_stroke_style(muted);
+                ctx.set_stroke_width(1.2);
+                ctx.stroke_line(px - 4.0, cy, px + 4.0, cy);
+                ctx.stroke_line(px, cy - 4.0, px, cy + 4.0);
+            }
             if (band.folded) {
                 continue;
             }

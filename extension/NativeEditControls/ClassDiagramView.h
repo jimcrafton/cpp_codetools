@@ -47,6 +47,10 @@ namespace CodeToolsVsix
         newui::Delegate<ClassDiagramView> onViewChanged;
         // Ctrl+Z on the canvas: undo the last class edit.
         newui::Delegate<ClassDiagramView> onUndoWanted;
+        // Member edits (CL-3b), as the canvas asks for them (see ClassDiagramCanvas).
+        newui::Delegate<ClassDiagramView, const MemberEditRequest&> onMemberEdit;
+        newui::Delegate<ClassDiagramView, const std::string&, const ClassEditBackend*&> onBackendWanted;
+        newui::Delegate<ClassDiagramView, const std::string&, const std::string&, std::string&> onCommentWanted;
 
     protected:
         void beforeDestruction() override;

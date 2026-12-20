@@ -55,7 +55,13 @@ const SourceRange& home(const Type& type) {
 
 } // namespace
 
-void Model::setRules(RuleTable rules) {
+void Model::setRules(RuleTable cppRules) {
+    RuleTables tables = rules_;
+    tables.set("c++", std::move(cppRules));
+    setRules(std::move(tables));
+}
+
+void Model::setRules(RuleTables rules) {
     rules_ = std::move(rules);
     std::vector<std::string> changed;
     for (auto& entry : types_) {
@@ -70,8 +76,8 @@ void Model::setRules(RuleTable rules) {
     }
 }
 
-Classification Model::classify(const Field& field) const {
-    return rules_.classify(field, [this](const std::string& id) { return allBaseNames(id); });
+Classification Model::classify(const Field& field, const std::string& language) const {
+    return rules_.forLanguage(language).classify(field, [this](const std::string& id) { return allBaseNames(id); });
 }
 
 std::vector<std::string> Model::allBaseNames(const std::string& id) const {
@@ -163,7 +169,7 @@ bool Model::leadsTo(const Type& type, const std::set<std::string>& ids) const {
 
 void Model::applyRules(Type& type) const {
     for (Field& field : type.fields) {
-        field.classification = classify(field);
+        field.classification = classify(field, type.language.empty() ? std::string("c++") : type.language);
         field.type.wrappers = field.classification.wrappers;
         field.type.targetId = field.classification.targetId;
     }

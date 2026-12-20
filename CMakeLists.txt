@@ -282,6 +282,8 @@ add_library(classmodel STATIC
     src/classmodel/model.cpp
     src/classmodel/rules.cpp
     src/classmodel/diagram.cpp
+    src/classmodel/codeindex.cpp
+    include/classmodel/codeindex.h
     include/classmodel/classmodel.h
     include/classmodel/diagram.h
     include/classmodel/rules.h)
@@ -324,6 +326,10 @@ add_dependencies(cpptools cpptools_version)
 # (Fluent Builder) work starts.
 add_library(cpptools_codegen STATIC
     src/codegen/classinsertion.cpp
+    src/codegen/classbody.cpp
+    include/cpptools_codegen/classbody.h
+    src/codegen/memberedits.cpp
+    include/cpptools_codegen/memberedits.h
     src/codegen/accessmerge.cpp
     include/cpptools_codegen/classinsertion.h
     src/codegen/methodbuilder.cpp
@@ -663,6 +669,8 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/ClassDiagramCanvas.cpp
     extension/NativeEditControls/ClassDiagramView.cpp
     extension/NativeEditControls/ClassEdits.cpp
+    extension/NativeEditControls/CppClassEditBackend.cpp
+    extension/NativeEditControls/MemberEditMenu.cpp
     extension/NativeEditControls/ClassDiagramEditor.cpp
     extension/NativeEditControls/HeaderFlags.cpp
     extension/NativeEditControls/ExplorerItem.cpp

@@ -376,6 +376,16 @@ edit tools standard). The panel's tool rows: "Added field shapes_ (has many Shap
   writes the bob forms (`items: array of: Shape;`, `@[weak] parent: View?;`).
 - **bob codegen**: needs bob planners (insert a field, a `msg` declaration, a class) on the bobc server's
   outline, the same work the Designer needs for bob (`ide-bob-plan.md` §7). Share it.
+- **bob checks come from bobc.** The checks after an edit (uses that lose access, layout, overrides) are the
+  compiler's knowledge: bob's back end asks bobc for them rather than writing them again in the IDE.
+- **The seams (built in CL-3b).** Checks read a language-neutral `classmodel::CodeIndex` (references to an id,
+  declarations of an id, members of a class, declarations in a file, extents, the innermost declaration around an
+  offset); `cpptools::IndexSnapshot` is the C++ one. `classmodel::RuleTables` holds one rule table per language,
+  chosen by `Type::language`; `.codetools/classview.json5` gives a section per language (`"c++"` or `cpp`, `bob`),
+  and rule keys at its top level are read as C++'s (the old format). Edit planning and checks sit behind a
+  `ClassEditBackend` per language (plan a request into a `ClassEdit`, list its checks, say why a member can't be
+  edited, list what can be overridden, read a member's comment); `ClassEdits::request` picks it by the type's
+  language. The views never call a language's planners. C++ is `CppClassEditBackend`; bob's plugs in at CL-6.
 
 ## 8. Phases
 
@@ -385,7 +395,7 @@ edit tools standard). The panel's tool rows: "Added field shapes_ (has many Shap
 | CL-1 Symbols view (**built 2026-12-20**, see below the table) | The Symbols view extended (§3.1): access sections, Bases/Derived nodes, member icons and badges, "no definition" marks, the filter chips, follow caret, the context menu's go-to and diagram items. | GUI test on this repo: with Classes only, find `DesignerView`, see its bases, jump to a method's definition; a field shows its relationship badge. |
 | CL-2 Diagrams (**built 2026-12-20**, see below the table) | `.ctdiagram` documents: boxes with folding access bands, edges (colour, style, badge), focused "Show in New Diagram", layout by meaning, semantic zoom, add from the Symbols view, add related, drag, save/restore, live update both ways, missing classes greyed. | GUI test: a diagram of three fixture classes shows the right edge kinds; typing a field in the header adds a row and an edge without moving boxes; reopen restores positions and folded bands. |
 | CL-3a Editing foundations (**built 2026-12-20**, see below the table) | Nothing new to click yet; what every edit needs. (1) **Every open buffer**: `WorkspaceInfo` holds the unsaved text of every modified editor (path → text), not only the active one; the index and the model take each. (2) **Declaration extents**: the index keeps where each declaration and definition ends as well as starts (Follow caret uses it too). (3) **Find-references**: the index keeps each reference's location (file, range, and whether it reads, writes, calls or names a type), not only a count per file; `referencesTo(usr)`; unsaved buffers included. (4) **The class edit**: one edit spanning several files, applied to the open buffers (opening a tab in the background where a file isn't open, never saving), one undo step across all of them, reported to the MCP edit observer; "Undo last class edit" with the "changed since" check from "Undo this turn". (5) **Edit diagnostics**: checks that run in the background after an edit and publish diagnostics to the editors, Problems, and the member's row (error count, messages on hover). | Unit tests: references to a method from three files, one an unsaved buffer, with the right ranges and kinds; extents of declarations and out-of-line definitions; a class edit over two buffers and a closed file applies, undoes to identical bytes, and refuses its undo after a later hand edit; two edited tabs both reach the model. |
-| CL-3b Member edits | The §5.1 edits that change one member's declaration (and its definition): access by dragging between bands, the band menu and Alt+↑/↓ (§5.2, fields keep their place with labels around them, Shift moves them); order within a band; the virtual / const / static / override / `= 0` toggles; default initializer; doc comment; add field / method (with an empty definition) from a band's `+`; delete member (declaration and definition); Implement and Override. In the diagram and the Symbols view alike. Diagnostics: uses that lose access (from CL-3a's references), the layout note, the override note. | Golden tests for every operation (fixture in, expected text out) and apply + undo = identical bytes; GUI test: drag `shapeAt` to private in a diagram, its row shows its errors and the editors and Problems list them, Ctrl+Z, errors gone; the same drag in the Symbols view. |
+| CL-3b Member edits (**built 2026-12-20**, see below the table) | The §5.1 edits that change one member's declaration (and its definition): access by dragging between bands, the band menu and Alt+↑/↓ (§5.2, fields keep their place with labels around them, Shift moves them); order within a band; the virtual / const / static / override / `= 0` toggles; default initializer; doc comment; add field / method (with an empty definition) from a band's `+`; delete member (declaration and definition); Implement and Override. In the diagram and the Symbols view alike. Diagnostics: uses that lose access (from CL-3a's references), the layout note, the override note. | Golden tests for every operation (fixture in, expected text out) and apply + undo = identical bytes; GUI test: drag `shapeAt` to private in a diagram, its row shows its errors and the editors and Problems list them, Ctrl+Z, errors gone; the same drag in the Symbols view. |
 | CL-3c Project-wide edits | Rename a class or member (F2 inline in the diagram and the Symbols view) through find-references; a field's type inline with the text editor's completion, rewriting `.` / `->` at uses when it changes between value and pointer; Change Signature (declaration, definition and call sites: add a parameter with a default, remove one, reorder). Anything references can't reach (macro bodies, files outside the index) is listed as diagnostics rather than skipped silently. | GUI test: rename a member used in three files from the diagram; every use changes, one undo restores all three; a value field made a pointer rewrites its uses; a rename touching a macro body reports it. |
 | CL-4 Relationships | Draw a relationship (§4); the ownership and multiplicity menu (§5.3); cross-class drag (§5.4); project rule table in `.codetools/classview.json5`. | GUI tests: "Has many (owned)" from Canvas to Shape writes `std::vector<std::unique_ptr<Shape>> shapes_;` and the include; owns → shares rewrites `make_unique`; moving `path_` from Canvas to Document adds the relationship and rewrites its uses. |
 | CL-5 Claude tools | §6 tools, policy, path table, edit observer, panel rows. | Fake sidecar: `class_edit` add_relation is one undo group, returns its diagnostics and appears in the turn summary; live: "Give Canvas a list of shapes it owns". |
@@ -583,6 +593,55 @@ CL-3a as built.
 - **Test trigger.** Nothing in the UI makes a class edit before CL-3b: `--test-class-edit <json5>` (tests only)
   adds Edit > Apply Test Class Edit, which applies the edit the file describes with the test check registered.
 - The document tabs expose their tabs to GUI tests (`items` on `documentTabs`: title, path, shown).
+
+CL-3b as built.
+- **Requests and back ends.** A view asks for an edit by ids (`MemberEditRequest`: access, move, toggle,
+  initializer, comment, add field, add method, delete, implement, override). `ClassEdits::request` finds the type,
+  picks the back end for its language (a type in a language with none: "classes in X can't be edited here yet"),
+  has it plan the edit and applies it: one undo step, the edit observer, its checks. The seams are in §7.
+- **C++ planners** (`cpptools_codegen`: `classbody.h`, `memberedits.h`). A token scanner over the class body (no
+  clang parse: an isolated header loses members whose types it can't resolve) finds the labels, the members with
+  the comments, attributes and macro lines above them, and trailing comments; out-of-line definitions are found by
+  their qualified name. The planners return the files' new text; the back end makes one byte edit per changed file
+  (common prefix and suffix dropped). Only the touched lines are formatted, with the file's `.clang-format`
+  (`clang::format::reformat`, nothing when there is none or it says `DisableFormat`).
+  - Access: a method moves to the end of the last section with that access, or a new one before `}`; its definition
+    doesn't change. A field keeps its place with labels around it, as few as it needs (a label above it is reused, a
+    label left with nothing under it goes, with its blank line); with Shift it moves like a method. Refused: "already
+    public", a field declared with others (`int a, b;`).
+  - Order: before or after a member of the same kind and access.
+  - Toggles on the declaration and the definition (const on both; static drops const and `override`; virtual can't
+    be static; `= 0` adds `virtual` when there is neither it nor `override`, and taken off it adds an empty
+    definition). Refusals say why ("'draw' is pure (= 0): turn that off first").
+  - Initializer: `0` is written ` = 0`, `{..}` and `= ..` as given, empty removes it. Comment: `// ` lines above the
+    declaration (empty removes them).
+  - Add field / method: in the band's access; a method gets an empty definition after the class's last one, in its
+    style (or at the end of the file), `return {};` when it returns something; no source file: an inline body.
+  - Delete: the declaration and the definition. Implement: one method, or every declared, undefined, non-pure
+    one. Override: `override` declarations in the base method's access, definitions that call the base unless pure
+    (unnamed parameters get names).
+  - The source file is the one most of the class's methods are defined in, else a `.cpp`/`.cc`/`.cxx` beside the
+    header.
+- **Checks** (on the worker). Uses that lose access: each reference outside the class, its nested classes and its
+  friends (in derived classes too when it went private), one error at the use and on the member's row: "'shapeAt'
+  is private in Shape: used in useIt". Notes (warnings): a data member made public, the layout changed (a field
+  moved or reordered: only when the field order really changed), an override's access now differs from the base
+  method's, `virtual` removed while derived classes declare the method. A note lasts while it is true (or until the
+  undo), like the errors.
+- **Diagram.** Drag a member row onto another band (access; Shift: the field moves), or onto a row of its band
+  (order, before or after by the half of the row it lands on). While dragging, the class's empty access levels show
+  as bands at the end of the box (at the end, so nothing under the pointer moves). The row menu: Make public /
+  protected / private, the five toggles (checked when on), Implement, Initializer..., Comment..., Delete; the band
+  menu and its `+`: Add Field... / Add Method...; the class menu adds Implement All and Override (each base virtual
+  method not yet overridden, or all of them). Keys: Alt+Up/Down (access, through public, protected, private, adding
+  a section when needed), Alt+Shift+Up/Down (order), Delete. A member from a macro or an `#if` branch shows why in
+  place of the menu ("Not editable here: it comes from a macro expansion: edit the macro").
+- **Symbols view.** The same menu items (one shared builder, `MemberEditMenu`) and keys. A member row drags onto a
+  section row (access; Shift moves a field) or a member row (order). Inherited rows aren't edited.
+- **Fixed on the way.** Problems showed the class edits' diagnostics only after a build (its poll skipped them when
+  the build hadn't changed); an editor's edit squiggles never showed when the index wrote the path with `/` and the
+  tab with `\`; a diagram row's problems tip stayed up after the pointer left the canvas; the document tabs' test
+  items had no position (a test clicking a tab always clicked the first). The GUI driver's drags take a Shift flag.
 
 ## 9. Open questions
 

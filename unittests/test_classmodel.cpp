@@ -156,6 +156,34 @@ TEST(RuleTable, AProjectFileReplacesWhatItNames) {
     EXPECT_EQ(error, "") << "no file: the defaults, quietly";
 }
 
+TEST(RuleTables, OneTablePerLanguage) {
+    std::string error;
+    // Rule keys at the top level are C++'s (the old format); any other key is a language's section.
+    const RuleTables tables = RuleTables::fromJson5(R"({
+        events: ["Signal"],
+        bob: { events: ["Event"] },
+    })", &error);
+    EXPECT_EQ(error, "");
+    EXPECT_EQ(tables.forLanguage("c++").classify(fieldOf(named("Signal"))).role, Classification::Role::Event);
+    EXPECT_EQ(tables.forLanguage("cpp").classify(fieldOf(named("Signal"))).role, Classification::Role::Event) << "cpp is c++";
+    EXPECT_NE(tables.forLanguage("c++").classify(fieldOf(named("Event"))).role, Classification::Role::Event);
+    EXPECT_EQ(tables.forLanguage("bob").classify(fieldOf(named("Event"))).role, Classification::Role::Event);
+    EXPECT_NE(tables.forLanguage("bob").classify(fieldOf(named("Signal"))).role, Classification::Role::Event);
+    EXPECT_TRUE(tables.forLanguage("other").rules.empty()) << "a language with no table: nothing is a relation";
+    EXPECT_EQ(RuleTables::defaults().forLanguage("c++").rules.size(), RuleTable::cppDefaults().rules.size());
+}
+
+TEST(RuleTables, TheModelClassifiesByTheTypesLanguage) {
+    RuleTables tables = RuleTables::defaults();
+    RuleTable bob;
+    bob.events = { "Event" };
+    tables.set("bob", bob);
+    Model model;
+    model.setRules(tables);
+    EXPECT_EQ(model.classify(fieldOf(named("Event")), "bob").role, Classification::Role::Event);
+    EXPECT_NE(model.classify(fieldOf(named("Event")), "c++").role, Classification::Role::Event);
+}
+
 namespace {
 
 // Types per file, as a provider would build them.

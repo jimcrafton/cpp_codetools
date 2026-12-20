@@ -27,6 +27,7 @@ namespace CodeToolsVsix
 {
     class ClassViewModel;
     class ClassEdits;
+    struct MemberEditRequest;
     class CppEditor;
 }
 
@@ -46,6 +47,9 @@ namespace codetools
         CodeToolsVsix::ClassEdits& classEdits() { return *classEdits_; }
         // Undo Last Class Edit (Edit menu, Ctrl+Z in a diagram or the Symbols view): the status bar says what happened.
         bool undoClassEdit();
+        // A member edit from a diagram or the Symbols view (CL-3b), planned by the class's language back end. The status
+        // bar says why when it can't be made.
+        bool requestMemberEdit(const CodeToolsVsix::MemberEditRequest& request);
 
         static ::DocumentType typeFor(const std::wstring& path);
         // Where class diagram tabs read their classes (the explorer's); set once, before any diagram opens.

@@ -524,6 +524,9 @@ namespace CodeToolsVsix
             return newui::SyncReturn::Ignored;
         });
         undoKeyConnection_ = tree_->onKeyDown.add([this](newui::View&, std::uint32_t keys, int, int, std::uint32_t vk) {
+            if (mode_ == ExplorerMode::Symbols && memberKey(keys, vk)) {
+                return newui::SyncReturn::Handled;
+            }
             if (mode_ != ExplorerMode::Symbols || vk != newui::vkLetterZ || (keys & newui::kmCtrl) == 0 || (keys & newui::kmShift) != 0) {
                 return newui::SyncReturn::Ignored;
             }
@@ -541,12 +544,39 @@ namespace CodeToolsVsix
             const ExplorerNode* node = selected.has_value() && mode_ == ExplorerMode::Symbols ? model_->nodeAt(*selected) : nullptr;
             const bool classRow = node != nullptr && !node->symbolId.empty() &&
                                   (node->kind == ExplorerNode::Kind::Class || node->kind == ExplorerNode::Kind::Struct);
+            // A member row: its class and its id, for a drop on another section or member (an edit).
+            MemberMenuPlace place;
+            if (!classRow && node != nullptr && memberPlaceAt(*selected, place) && !place.memberId.empty()) {
+                text = utf8ToWide(std::string(kMemberDragPrefix) + place.classId + "\n" + place.memberId);
+                return newui::SyncReturn::Handled;
+            }
             const classmodel::Type* type = classRow ? classView_->snapshot()->find(node->symbolId) : nullptr;
             if (type == nullptr) return newui::SyncReturn::Ignored;
             text = utf8ToWide(type->qualifiedName);
             return newui::SyncReturn::Handled;
         });
         tree_->setDragSource(std::move(dragSource));
+        auto dropTarget = std::make_unique<newui::DropTarget>();
+        dropTarget->onTextDragOver.add([this](newui::DropTarget&, const std::wstring& text, const newui::Point& at, newui::DropEffect& effect) {
+            const std::string dragged = wideToUtf8(text);
+            const newui::TreeController& rows = tree_->controller();
+            const std::size_t row = at.y >= 0.0f ? rows.indexAt(at.y) : rows.visibleCount();
+            MemberMenuPlace place;
+            const bool member = mode_ == ExplorerMode::Symbols && dragged.rfind(kMemberDragPrefix, 0) == 0;
+            if (!member || row >= rows.visibleCount() || !memberPlaceAt(rows.pathAt(row), place) ||
+                dragged.find(place.classId + "\n") != std::string(kMemberDragPrefix).size()) {
+                effect = newui::DropEffect::None;
+            } else {
+                effect = newui::DropEffect::Move;
+            }
+            return newui::SyncReturn::Handled;
+        });
+        dropTarget->onTextDroppedAt.add([this](newui::DropTarget&, const std::wstring& text, const newui::Point& at) {
+            const bool shift = ::GetKeyState(VK_SHIFT) < 0;
+            loop_->post(this, [this, text, at, shift]() { dropMember(text, at, shift); });   // after the OLE drag returns
+            return newui::SyncReturn::Handled;
+        });
+        tree_->setDropTarget(std::move(dropTarget));
         symbolsChips_ = sub->findView("symbolsChips");
         chipClassesOnly_ = dynamic_cast<newui::Button*>(sub->findView("chipClassesOnly"));
         chipNonPublic_ = dynamic_cast<newui::Button*>(sub->findView("chipNonPublic"));
@@ -589,6 +619,9 @@ namespace CodeToolsVsix
         if (loop_ != nullptr && caretTimer_ != newui::RunLoop::kInvalidTimerHandle) loop_->cancelDelayed(caretTimer_);
         if (loop_ != nullptr && bufferTimer_ != newui::RunLoop::kInvalidTimerHandle) loop_->cancelDelayed(bufferTimer_);
         if (tree_ != nullptr) tree_->setDragSource(nullptr);   // its handler reads this explorer
+        if (tree_ != nullptr) {
+            tree_->setDropTarget(nullptr);
+        }
         wantedConnection_ = newui::ScopedConnection();
         problemsConnection_ = newui::ScopedConnection();
         hoverConnection_ = newui::ScopedConnection();
@@ -1174,7 +1207,7 @@ namespace CodeToolsVsix
         if (!root_.empty()) {
             // Classification only: nothing in the file grants anything (docs/ide-mcp-security.md).
             std::string error;
-            classWork_->model.setRules(classmodel::RuleTable::fromFile(
+            classWork_->model.setRules(classmodel::RuleTables::fromFile(
                 (fs::path(root_) / ".codetools" / "classview.json5").string(), &error));
             if (!error.empty()) logToDebugOut(L"ProjectExplorer: .codetools/classview.json5: " + utf8ToWide(error));
         }
@@ -1409,6 +1442,20 @@ namespace CodeToolsVsix
                 }
             }
         }
+        MemberMenuPlace place;
+        if (mode_ == ExplorerMode::Symbols && memberPlaceAt(path, place)) {
+            const classmodel::Type* type = classView_->snapshot()->find(place.classId);
+            const ClassEditBackend* backend = nullptr;
+            if (type != nullptr) {
+                onBackendWanted.syncCallFirst(*this, type->language, backend);
+            }
+            if (!menu->children().empty()) {
+                menu->addChild(new newui::MenuItem("-"))->setSeparator(true);
+            }
+            addMemberEditItems(*menu, *classView_->snapshot(), backend, place, [this](const MemberEditAction& action) {
+                loop_->post(this, [this, action]() { runMemberAction(action); });   // after the menu has closed
+            });
+        }
         std::string undoLabel;
         if (mode_ == ExplorerMode::Symbols) {
             onClassEditUndoLabel.syncCallFirst(*this, undoLabel);
@@ -1423,6 +1470,135 @@ namespace CodeToolsVsix
             contextMenu.show(rootView->windowHandle(), *menu, at.x, at.y);
         }
         menu->free();
+    }
+
+    bool ProjectExplorer::memberPlaceAt(const std::vector<std::size_t>& path, MemberMenuPlace& place) const
+    {
+        if (model_ == nullptr || classView_ == nullptr || classView_->snapshot() == nullptr) {
+            return false;
+        }
+        // The nearest class row above (or at) the path; the rows between say a section and a member.
+        place = MemberMenuPlace();
+        for (std::size_t n = path.size(); n > 0; --n) {
+            const std::vector<std::size_t> up(path.begin(), path.begin() + static_cast<std::ptrdiff_t>(n));
+            const ExplorerNode* node = model_->nodeAt(up);
+            if (node == nullptr) {
+                return false;
+            }
+            const bool classRow = !node->symbolId.empty() && (node->kind == ExplorerNode::Kind::Class || node->kind == ExplorerNode::Kind::Struct);
+            if (!classRow) {
+                continue;
+            }
+            const classmodel::Type* type = classView_->snapshot()->find(node->symbolId);
+            if (type == nullptr) {
+                return false;
+            }
+            place.classId = type->id;
+            if (n == path.size()) {
+                return true;
+            }
+            const ExplorerNode* section = model_->nodeAt(std::vector<std::size_t>(path.begin(), path.begin() + static_cast<std::ptrdiff_t>(n + 1)));
+            const std::string& word = section->text;
+            const bool isSection = word == "public" || word == "protected" || word == "private";
+            if (!isSection) {
+                return false;   // the derived list, nested classes...
+            }
+            place.band = word == "public" ? classmodel::Access::Public : word == "protected" ? classmodel::Access::Protected : classmodel::Access::Private;
+            if (n + 1 == path.size()) {
+                place.isBand = true;
+                return true;
+            }
+            const ExplorerNode* row = model_->nodeAt(path);
+            if (n + 2 != path.size() || row->symbolId.empty() || row->muted) {
+                return false;   // an inherited member edits in its own class
+            }
+            place.memberId = row->symbolId;
+            return true;
+        }
+        return false;
+    }
+
+    void ProjectExplorer::runMemberAction(MemberEditAction action)
+    {
+        std::string comment;
+        if (action.ask == MemberEditAction::Ask::Comment) {
+            onCommentWanted.syncCallFirst(*this, action.request.classId, action.request.memberId, comment);
+        }
+        if (askMemberEditText(static_cast<newui::View*>(tree_), *classView_->snapshot(), action, comment)) {
+            onMemberEdit(*this, action.request);
+        }
+    }
+
+    bool ProjectExplorer::memberKey(std::uint32_t keys, std::uint32_t vk)
+    {
+        const bool step = (keys & newui::kmAlt) != 0 && (vk == newui::vkUpArrow || vk == newui::vkDownArrow);
+        if (!step && !(vk == newui::vkDelete && keys == 0)) {
+            return false;
+        }
+        const std::optional<std::vector<std::size_t>> selected = tree_->selectedPath();
+        MemberMenuPlace place;
+        if (!selected.has_value() || !memberPlaceAt(*selected, place) || place.memberId.empty()) {
+            return false;
+        }
+        const classmodel::Type* type = classView_->snapshot()->find(place.classId);
+        MemberEditRequest request;
+        if (vk == newui::vkDelete) {
+            request.op = MemberEditRequest::Op::Delete;
+            request.classId = place.classId;
+            request.memberId = place.memberId;
+        } else {
+            const int dir = vk == newui::vkUpArrow ? -1 : 1;
+            const bool ok = (keys & newui::kmShift) != 0 ? orderStep(*type, place.memberId, dir, request) : accessStep(*type, place.memberId, dir, request);
+            if (!ok) {
+                return true;
+            }
+        }
+        loop_->post(this, [this, request]() { onMemberEdit(*this, request); });   // the edit may open tabs
+        return true;
+    }
+
+    void ProjectExplorer::dropMember(const std::wstring& text, const newui::Point& at, bool shift)
+    {
+        const std::string dragged = wideToUtf8(text);
+        const std::size_t prefix = std::string(kMemberDragPrefix).size();
+        const std::size_t newline = dragged.find('\n');
+        if (dragged.rfind(kMemberDragPrefix, 0) != 0 || newline == std::string::npos || tree_ == nullptr) {
+            return;
+        }
+        const std::string classId = dragged.substr(prefix, newline - prefix);
+        const std::string memberId = dragged.substr(newline + 1);
+        const newui::TreeController& rows = tree_->controller();
+        const std::size_t row = at.y >= 0.0f ? rows.indexAt(at.y) : rows.visibleCount();
+        MemberMenuPlace place;
+        if (row >= rows.visibleCount() || !memberPlaceAt(rows.pathAt(row), place) || place.classId != classId || place.memberId == memberId) {
+            return;
+        }
+        const classmodel::Type* type = classView_->snapshot()->find(classId);
+        classmodel::Access current = classmodel::Access::None;
+        bool isField = false;
+        if (type == nullptr || !memberAccess(*type, memberId, current, isField) || (place.memberId.empty() && !place.isBand)) {
+            return;
+        }
+        MemberEditRequest request;
+        request.classId = classId;
+        request.memberId = memberId;
+        if (place.band != current) {
+            request.op = MemberEditRequest::Op::Access;
+            request.access = place.band;
+            request.moveField = shift && isField;
+        } else {
+            // Same section: before the member it lands on (after it in the row's lower half), same kind only.
+            classmodel::Access anchorAccess = classmodel::Access::None;
+            bool anchorField = false;
+            if (place.memberId.empty() || !memberAccess(*type, place.memberId, anchorAccess, anchorField) || anchorField != isField) {
+                return;
+            }
+            const std::optional<newui::Rect> r = tree_->rectForPath(rows.pathAt(row));
+            request.op = MemberEditRequest::Op::Move;
+            request.anchorId = place.memberId;
+            request.after = r.has_value() && at.y > r->top() + r->height() * 0.5f;
+        }
+        onMemberEdit(*this, request);
     }
 
     bool ProjectExplorer::goToDeclaration(const std::vector<std::size_t>& path)

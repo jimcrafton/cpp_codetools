@@ -67,6 +67,19 @@ namespace CodeToolsVsix
             onUndoWanted(*this);
             return newui::SyncReturn::Handled;
         });
+        connect(canvas_->onMemberEdit, [this](ClassDiagramCanvas&, const MemberEditRequest& request) {
+            onMemberEdit(*this, request);
+            return newui::SyncReturn::Handled;
+        });
+        connect(canvas_->onBackendWanted, [this](ClassDiagramCanvas&, const std::string& language, const ClassEditBackend*& backend) {
+            onBackendWanted.syncCallFirst(*this, language, backend);
+            return newui::SyncReturn::Handled;
+        });
+        connect(canvas_->onCommentWanted, [this](ClassDiagramCanvas&, const std::string& classId, const std::string& memberId,
+                                                 std::string& text) {
+            onCommentWanted.syncCallFirst(*this, classId, memberId, text);
+            return newui::SyncReturn::Handled;
+        });
         connect(canvas_->onFindByName, [this](ClassDiagramCanvas&, const std::string& id) {
             // The dialog runs its own loop: not from inside the click that asked for it.
             newui::RunLoop::current().post(this, [this, id]() { findByName(id); });

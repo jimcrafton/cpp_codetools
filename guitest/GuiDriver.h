@@ -225,10 +225,11 @@ public:
     // them in one batch, which Windows folds into a single message with a repeat count.
     void holdKey(WORD virtualKey, int repeats, int intervalMs = 40);
     void wheel(const std::string& name, int notches);          // positive = up
-    void drag(POINT from, POINT to);
+    // shift: Shift held for the drop (pressed before the button goes up, released after).
+    void drag(POINT from, POINT to, bool shift = false);
     void drag(const std::string& name, int dx, int dy);        // from the view's center
     // A drag that starts an OLE drag-and-drop (its own modal loop, which `idle` can't answer in): paced with sleeps.
-    void dragAndDrop(POINT from, POINT to);
+    void dragAndDrop(POINT from, POINT to, bool shift = false);
 
     bool running() const;
     // Asks the app's main window to close, as its X does, and waits for the process to end. False if it is still running

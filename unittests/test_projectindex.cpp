@@ -884,9 +884,11 @@ TEST_F(ProjectIndexReferencesTest, ExtentsCoverDeclarationsAndOutOfLineDefinitio
 TEST_F(ProjectIndexReferencesTest, ASnapshotKeepsAnsweringAsTheIndexWasWhenItWasTaken) {
     const std::string area = usrOf("geo.h", "Shape::area", SymbolKind::Method);
     const std::shared_ptr<const IndexSnapshot> before = index_.snapshot();
-    EXPECT_EQ(describe(before->referencesTo(area)), describe(index_.referencesTo(area)));
+    EXPECT_EQ(describe(before->referenceSitesTo(area)), describe(index_.referencesTo(area)));
     EXPECT_EQ(before->symbolsIn(path("geo.cpp")).size(), index_.symbolsIn(path("geo.cpp")).size());
-    EXPECT_FALSE(before->declarationsOf(area).empty());
+    EXPECT_FALSE(before->symbolsOf(area).empty());
+    EXPECT_EQ(before->declarationsOf(area).size(), before->symbolsOf(area).size()) << "the CodeIndex view";
+    EXPECT_EQ(before->referencesTo(area).size(), index_.referencesTo(area).size());
     EXPECT_TRUE(before->sameAs(*index_.snapshot())) << "nothing changed in between";
 
     // use3.cpp's buffer drops its call: the index changes, the snapshot doesn't.
@@ -900,7 +902,7 @@ TEST_F(ProjectIndexReferencesTest, ASnapshotKeepsAnsweringAsTheIndexWasWhenItWas
         return n;
     };
     EXPECT_EQ(inUse3(index_.referencesTo(area)), 0u);
-    EXPECT_EQ(inUse3(before->referencesTo(area)), 1u);
+    EXPECT_EQ(inUse3(before->referenceSitesTo(area)), 1u);
     EXPECT_FALSE(before->sameAs(*index_.snapshot()));
     ASSERT_NE(before->file(path("use3.cpp")), nullptr);
     EXPECT_NE(index_.snapshot()->file(path("use3.cpp")), before->file(path("use3.cpp"))) << "a new version, not changed in place";

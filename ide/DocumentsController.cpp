@@ -4,6 +4,7 @@
 
 #include <ClassDiagramEditor.h>
 #include <ClassEdits.h>
+#include <CppClassEditBackend.h>
 #include <ProblemList.h>
 #include <CppEditor.h>
 #include <DesignerEditor.h>
@@ -89,6 +90,7 @@ namespace codetools
     DocumentsController::DocumentsController(newui::SubView& area)
     {
         classEdits_ = createOwned<ClassEdits>();
+        classEdits_->addBackend(std::make_unique<CppClassEditBackend>());
         tabs_ = new DocumentTabs([this](DocumentType type, HWND parent) {
             std::unique_ptr<NativeEditor> editor = makeEditor(type, parent);
 #ifdef CPPTOOLS_GUI_AUTOMATION
@@ -152,6 +154,19 @@ namespace codetools
                 connect(diagram->view()->onUndoWanted, [this](ClassDiagramView&) {
                     // Not from inside the key press: the undo may close tabs.
                     newui::RunLoop::current().post(this, [this]() { undoClassEdit(); });
+                    return newui::SyncReturn::Handled;
+                });
+                connect(diagram->view()->onMemberEdit, [this](ClassDiagramView&, const MemberEditRequest& request) {
+                    requestMemberEdit(request);
+                    return newui::SyncReturn::Handled;
+                });
+                connect(diagram->view()->onBackendWanted, [this](ClassDiagramView&, const std::string& language, const ClassEditBackend*& backend) {
+                    backend = classEdits_->backendFor(language);
+                    return newui::SyncReturn::Handled;
+                });
+                connect(diagram->view()->onCommentWanted, [this](ClassDiagramView&, const std::string& classId, const std::string& memberId,
+                                                                 std::string& text) {
+                    text = classEdits_->commentOf(classId, memberId);
                     return newui::SyncReturn::Handled;
                 });
             }
@@ -256,6 +271,17 @@ namespace codetools
         return undone;
     }
 
+    bool DocumentsController::requestMemberEdit(const MemberEditRequest& request)
+    {
+        std::string error;
+        const bool applied = classEdits_->request(request, error);
+        if (!applied && context_ != nullptr && context_->status)
+        {
+            context_->status(error);
+        }
+        return applied;
+    }
+
     void DocumentsController::showEditDiagnostics()
     {
         if (classEdits_->diagnosticsRun() == markedRun_)
@@ -267,12 +293,12 @@ namespace codetools
         std::map<std::wstring, std::vector<BuildProblem>> byFile;
         for (const EditDiagnostic& d : classEdits_->diagnostics())
         {
-            byFile[newui::utf8ToWide(newui::toLowerCase(newui::wideToUtf8(d.path)))].push_back(BuildProblem{d.line, d.column, d.isError, d.message});
+            byFile[newui::utf8ToWide(newui::toLowerCase(newui::normalizePath(newui::wideToUtf8(d.path))))].push_back(BuildProblem{d.line, d.column, d.isError, d.message});
         }
         std::set<std::wstring> marked;
         for (std::size_t i = 0; i < tabs_->count(); ++i)
         {
-            const std::wstring key = newui::utf8ToWide(newui::toLowerCase(newui::wideToUtf8(tabs_->pathAt(i))));
+            const std::wstring key = newui::utf8ToWide(newui::toLowerCase(newui::normalizePath(newui::wideToUtf8(tabs_->pathAt(i)))));
             NativeEditor* editor = tabs_->editorAt(i);
             auto found = byFile.find(key);
             if (editor != nullptr && (found != byFile.end() || markedFiles_.count(key) != 0))

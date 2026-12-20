@@ -133,6 +133,7 @@ namespace codetools
             {
                 editProblems_ = std::move(found);
                 seenProblems_ = static_cast<std::size_t>(-1);   // the next poll shows them
+                seenVersion_ = kNoVersion;                      // even with no build since
             }
             return newui::SyncReturn::Handled;
         });

@@ -31,6 +31,7 @@ struct StoredConversation {
     std::string folder;      // Workspace::identity of its folder
     std::time_t created = 0;
     std::time_t updated = 0;
+    std::int64_t updatedMs = 0;   // the same to the millisecond (orders saves within one second); 0: updated * 1000
     std::string sessionId;   // the engine's, from its last turn; empty: it never ran
     std::string model;       // empty: the engine's default
     ConversationUsage usage;

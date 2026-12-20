@@ -185,8 +185,10 @@ public:
     Model(const Model&) = delete;
     Model& operator=(const Model&) = delete;
 
-    void setRules(RuleTable rules);
-    const RuleTable& rules() const { return rules_; }
+    // One table per language: a type is classified by the table for its `language`.
+    void setRules(RuleTables rules);
+    void setRules(RuleTable cppRules);   // C++'s only; the others keep theirs
+    const RuleTable& rules(const std::string& language = "c++") const { return rules_.forLanguage(language); }
 
     // Rebuilds what changedFiles contribute to: their types are replaced, a type whose file no longer defines it is
     // removed, and onChanged fires once with the ids that changed (added, removed or different), if any. When a
@@ -202,8 +204,8 @@ public:
     // Outgoing relations of one type, from the rule table: its bases, then its fields in order. Events and static
     // fields make none.
     std::vector<Relation> relations(const std::string& id) const;
-    // What the rule table makes of one field.
-    Classification classify(const Field& field) const;
+    // What the language's rule table makes of one field.
+    Classification classify(const Field& field, const std::string& language = "c++") const;
     // Every base of a class, transitively, by qualified name: from the model's own types, else from what the provider
     // said at the last update about classes the model doesn't hold.
     std::vector<std::string> allBaseNames(const std::string& id) const;
@@ -218,7 +220,7 @@ private:
     std::map<std::string, Type> types_;
     std::map<std::string, Provider::Bases> outside_;   // classes the model doesn't hold: their direct bases
     std::map<std::string, std::string> fileOf_;   // id -> the provider's key of the file that defines it
-    RuleTable rules_ = RuleTable::cppDefaults();
+    RuleTables rules_ = RuleTables::defaults();
 };
 
 } // namespace classmodel

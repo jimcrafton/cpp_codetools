@@ -75,6 +75,27 @@ TEST_F(ClaudeStore, ASavedConversationLoadsBackTheSame) {
     EXPECT_FALSE(fs::exists(dir_ / "00ab.json.tmp"));
 }
 
+// Two saved within one second: the milliseconds order them, whatever their ids; a file without them uses `updated`.
+TEST_F(ClaudeStore, TheMillisecondsOrderSavesWithinOneSecond) {
+    store_ = ConversationStore(dir_, "d:/code/project");
+    std::string error;
+    StoredConversation older = sample("ff01", 1765000100);
+    older.updatedMs = 1765000100200;
+    StoredConversation newer = sample("0001", 1765000100);
+    newer.updatedMs = 1765000100700;
+    StoredConversation old = sample("aa00", 1765000099);   // as a file from before updatedMs
+    ASSERT_TRUE(store_.save(older, error)) << error;
+    ASSERT_TRUE(store_.save(newer, error)) << error;
+    ASSERT_TRUE(store_.save(old, error)) << error;
+    std::vector<std::string> notes;
+    const std::vector<StoredConversation> all = store_.list(notes);
+    ASSERT_EQ(all.size(), 3u);
+    EXPECT_EQ(all[0].id, "0001");
+    EXPECT_EQ(all[1].id, "ff01");
+    EXPECT_EQ(all[2].id, "aa00");
+    EXPECT_EQ(all[0].updatedMs, 1765000100700);
+}
+
 TEST_F(ClaudeStore, TheListIsNewestFirstAndSkipsACorruptFileWithANote) {
     store_ = ConversationStore(dir_, "d:/code/project");
     std::string error;

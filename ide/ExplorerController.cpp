@@ -83,6 +83,18 @@ namespace codetools
             context_->documents->undoClassEdit();
             return newui::SyncReturn::Handled;
         });
+        connect(explorer_->onMemberEdit, [this](ProjectExplorer&, const CodeToolsVsix::MemberEditRequest& request) {
+            context_->documents->requestMemberEdit(request);
+            return newui::SyncReturn::Handled;
+        });
+        connect(explorer_->onBackendWanted, [this](ProjectExplorer&, const std::string& language, const CodeToolsVsix::ClassEditBackend*& backend) {
+            backend = context_->documents->classEdits().backendFor(language);
+            return newui::SyncReturn::Handled;
+        });
+        connect(explorer_->onCommentWanted, [this](ProjectExplorer&, const std::string& classId, const std::string& memberId, std::string& text) {
+            text = context_->documents->classEdits().commentOf(classId, memberId);
+            return newui::SyncReturn::Handled;
+        });
         connect(explorer_->onClassEditUndoLabel, [this](ProjectExplorer&, std::string& label) {
             const CodeToolsVsix::ClassEdits& edits = context_->documents->classEdits();
             label = edits.canUndo() ? edits.undoLabel() : std::string();
@@ -91,7 +103,7 @@ namespace codetools
         // What checks read besides the files, and when they read again: a buffer changed, or the index (the classes are
         // published after each index update, a file changed on disk included).
         CodeToolsVsix::ClassEdits& classEdits = context.documents->classEdits();
-        connect(classEdits.onContextWanted, [this](CodeToolsVsix::ClassEdits&, std::shared_ptr<const cpptools::IndexSnapshot>& index,
+        connect(classEdits.onContextWanted, [this](CodeToolsVsix::ClassEdits&, std::shared_ptr<const classmodel::CodeIndex>& index,
                                                   std::shared_ptr<const ClassSnapshot>& classes) {
             if (const cpptools::ProjectIndex* projectIndex = this->index())
             {

@@ -115,6 +115,7 @@ namespace codetools
         std::filesystem::path compileRoot_;
         std::vector<std::string> targetNames_;   // the target list's rows; "" = all
         std::uint64_t seenVersion_ = 0;
+        static constexpr std::uint64_t kNoVersion = ~std::uint64_t(0);   // poll() reads the session again
         std::size_t nextLine_ = 0;
         std::size_t shownRun_ = 0;   // Status::firstLine of the run the output shows
         std::size_t seenProblems_ = static_cast<std::size_t>(-1);

@@ -30,6 +30,8 @@
 #include <newui/textinputdialog.h>
 #include <newui/utils.h>
 
+#include <chrono>
+
 #include <windows.h>
 #include <shellapi.h>
 
@@ -1155,6 +1157,7 @@ namespace codetools
             return;
         }
         current_.updated = std::time(nullptr);
+        current_.updatedMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
         current_.usage = usageOf(usage_.conversation());
         current_.blocksJson = panel_->conversationJson();
         std::string error;

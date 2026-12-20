@@ -24,6 +24,7 @@
 #include "ExplorerAnalysis.h"
 #include "ExplorerClasses.h"
 #include "ExplorerModel.h"
+#include "MemberEditMenu.h"
 
 namespace cmakemodel { struct Model; }
 namespace cpptools { class ProjectIndex; class IncludeGraph; }
@@ -109,6 +110,10 @@ namespace CodeToolsVsix
         // the query says what that is ("" for none, so no menu entry).
         newui::Delegate<ProjectExplorer> onUndoClassEdit;
         newui::Delegate<ProjectExplorer, std::string&> onClassEditUndoLabel;
+        // Member edits (CL-3b), as in ClassDiagramCanvas: the request, the back end for a language, a member's comment.
+        newui::Delegate<ProjectExplorer, const MemberEditRequest&> onMemberEdit;
+        newui::Delegate<ProjectExplorer, const std::string&, const ClassEditBackend*&> onBackendWanted;
+        newui::Delegate<ProjectExplorer, const std::string&, const std::string&, std::string&> onCommentWanted;
         std::vector<std::string> diagramFiles() const;   // the folder's .ctdiagram files, sorted
         const std::string& activeFile() const { return activeFile_; }
         // What Macros covers: the active file, or every file in its folder (the project folder with none open).
@@ -273,6 +278,12 @@ namespace CodeToolsVsix
         newui::SyncReturn handleChip(newui::Button& sender);
         newui::SyncReturn handleTreeMouseDown(newui::View& sender, const newui::Point& pt, std::uint32_t buttons, std::uint32_t keys);
         void showContextMenu();
+        // Member edits: what the Symbols row at `path` is (a member, a section, a class); false for anything else.
+        bool memberPlaceAt(const std::vector<std::size_t>& path, MemberMenuPlace& place) const;
+        void runMemberAction(MemberEditAction action);
+        bool memberKey(std::uint32_t keys, std::uint32_t vk);
+        void dropMember(const std::wstring& text, const newui::Point& at, bool shift);
+        static constexpr const char* kMemberDragPrefix = "codetools-member:";   // drag text: prefix, class id, newline, member id
         void selectAtCaret();
         // Outside the Symbols view, a diagram still wants the snapshot current: the same job, without showing its tree.
         void refreshClassesIfWanted();

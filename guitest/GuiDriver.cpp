@@ -1219,7 +1219,7 @@ void App::wheel(const std::string& name, int notches) {
     waitIdle();
 }
 
-void App::drag(POINT from, POINT to) {
+void App::drag(POINT from, POINT to, bool shift) {
     bringToFront();
     requireVisibleAt(from);
     moveTo(from);
@@ -1240,14 +1240,26 @@ void App::drag(POINT from, POINT to) {
         ::SendInput(1, &release, sizeof(INPUT));
         throw;
     }
+    INPUT shiftKey = {};
+    shiftKey.type = INPUT_KEYBOARD;
+    shiftKey.ki.wVk = VK_SHIFT;
+    if (shift) {
+        send(&shiftKey, 1);
+        ::Sleep(60);
+    }
     INPUT up = {};
     up.type = INPUT_MOUSE;
     up.mi.dwFlags = MOUSEEVENTF_LEFTUP;
     send(&up, 1);
+    if (shift) {
+        ::Sleep(60);
+        shiftKey.ki.dwFlags = KEYEVENTF_KEYUP;
+        send(&shiftKey, 1);
+    }
     waitIdle();
 }
 
-void App::dragAndDrop(POINT from, POINT to) {
+void App::dragAndDrop(POINT from, POINT to, bool shift) {
     bringToFront();
     requireVisibleAt(from);
     moveTo(from);
@@ -1269,10 +1281,22 @@ void App::dragAndDrop(POINT from, POINT to) {
         ::SendInput(1, &release, sizeof(INPUT));
         throw;
     }
+    INPUT shiftKey = {};
+    shiftKey.type = INPUT_KEYBOARD;
+    shiftKey.ki.wVk = VK_SHIFT;
+    if (shift) {
+        send(&shiftKey, 1);
+        ::Sleep(60);
+    }
     INPUT up = {};
     up.type = INPUT_MOUSE;
     up.mi.dwFlags = MOUSEEVENTF_LEFTUP;
     send(&up, 1);
+    if (shift) {
+        ::Sleep(60);
+        shiftKey.ki.dwFlags = KEYEVENTF_KEYUP;
+        send(&shiftKey, 1);
+    }
     ::Sleep(200);
     waitIdle();
 }

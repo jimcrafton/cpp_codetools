@@ -11,6 +11,8 @@
 
 #include "cpptools/symbol.h"
 
+#include <classmodel/codeindex.h>
+
 namespace cpptools {
 
 // A class member's access; None for anything not in a class.
@@ -181,16 +183,25 @@ struct IndexProgress {
 
 // The index at one moment, read-only: what edit checks read on a worker while the index goes on changing. Cheap to
 // take (it shares the files; the index never changes one in place) and never changes after.
-class IndexSnapshot {
+// It is the C++ classmodel::CodeIndex that edit checks read (ids are USRs).
+class IndexSnapshot : public classmodel::CodeIndex {
 public:
     std::vector<std::string> files() const;
     const IndexedFile* file(const std::string& path) const;   // null: not indexed
     std::vector<IndexedSymbol> symbolsIn(const std::string& path) const;
-    std::vector<IndexedSymbol> declarationsOf(const std::string& usr) const;
-    std::vector<IndexedSymbol> membersOf(const std::string& parentUsr) const;
-    std::vector<Reference> referencesTo(const std::string& usr) const;
+    std::vector<IndexedSymbol> symbolsOf(const std::string& usr) const;          // its declarations
+    std::vector<IndexedSymbol> memberSymbolsOf(const std::string& parentUsr) const;
+    std::vector<Reference> referenceSitesTo(const std::string& usr) const;
     // Whether both saw the same index (the same version of every file).
     bool sameAs(const IndexSnapshot& other) const { return files_ == other.files_; }
+
+    // classmodel::CodeIndex
+    std::vector<classmodel::CodeReference> referencesTo(const std::string& id) const override;
+    std::vector<classmodel::CodeDeclaration> declarationsOf(const std::string& id) const override;
+    std::vector<classmodel::CodeDeclaration> membersOf(const std::string& classId) const override;
+    std::vector<classmodel::CodeDeclaration> declarationsIn(const std::string& file) const override;
+    bool sameAs(const classmodel::CodeIndex& other) const override;
+    static classmodel::CodeDeclaration declarationOf(const IndexedSymbol& symbol);
 
 private:
     friend class ProjectIndex;

@@ -233,32 +233,81 @@ RuleTable RuleTable::cppDefaults() {
 }
 
 RuleTable RuleTable::fromJson5(const std::string& text, std::string* error) {
-    RuleTable table = cppDefaults();
+    return RuleTables::fromJson5(text, error).forLanguage("c++");
+}
+
+RuleTable RuleTable::fromFile(const std::string& path, std::string* error) {
+    return RuleTables::fromFile(path, error).forLanguage("c++");
+}
+
+RuleTables RuleTables::defaults() {
+    RuleTables tables;
+    tables.set("c++", RuleTable::cppDefaults());
+    return tables;
+}
+
+std::string RuleTables::canonical(const std::string& language) {
+    return language == "cpp" ? std::string("c++") : language;
+}
+
+const RuleTable& RuleTables::forLanguage(const std::string& language) const {
+    static const RuleTable none;
+    const auto it = tables_.find(canonical(language));
+    return it != tables_.end() ? it->second : none;
+}
+
+RuleTables RuleTables::fromJson5(const std::string& text, std::string* error) {
+    RuleTables tables = defaults();
     const lex::json5::ParseResult parsed = lex::json5::parse(lex::utf8ToWide(text));
     std::string why;
     if (!parsed.ok() || parsed.root->type != ASTNodeType::Object) {
         why = "not a JSON5 object";
-    } else if (const ASTNode* cpp = member(*parsed.root, L"cpp")) {
-        RuleTable read = table;
-        if (cpp->type != ASTNodeType::Object) {
-            why = "cpp must be an object";
-        } else if (readTable(*cpp, read, why)) {
-            table = std::move(read);
+    } else {
+        // The older form: rule keys at the top level are C++'s.
+        RuleTable cpp = tables.forLanguage("c++");
+        if (readTable(*parsed.root, cpp, why)) {
+            tables.set("c++", std::move(cpp));
+        }
+        static const wchar_t* const ruleKeys[] = { L"rules", L"value", L"deletedPointer", L"events", L"components" };
+        for (const auto& child : parsed.root->children()) {
+            if (!why.empty()) {
+                break;
+            }
+            if (!child || child->type != ASTNodeType::Property) {
+                continue;
+            }
+            bool isRuleKey = false;
+            for (const wchar_t* key : ruleKeys) {
+                isRuleKey = isRuleKey || child->key == key;
+            }
+            if (isRuleKey) {
+                continue;
+            }
+            const std::string language = canonical(lex::wideToUtf8(child->key));
+            const ASTNode* section = child->valueNode();
+            if (section == nullptr || section->type != ASTNodeType::Object) {
+                why = language + " must be an object";
+                break;
+            }
+            RuleTable read = tables.forLanguage(language);
+            if (readTable(*section, read, why)) {
+                tables.set(language, std::move(read));
+            }
         }
     }
     if (error != nullptr) {
         *error = why;
     }
-    return why.empty() ? table : cppDefaults();
+    return why.empty() ? tables : defaults();
 }
 
-RuleTable RuleTable::fromFile(const std::string& path, std::string* error) {
+RuleTables RuleTables::fromFile(const std::string& path, std::string* error) {
     std::ifstream in(path, std::ios::binary);
     if (!in) {
         if (error != nullptr) {
             error->clear();
         }
-        return cppDefaults();
+        return defaults();
     }
     std::ostringstream text;
     text << in.rdbuf();

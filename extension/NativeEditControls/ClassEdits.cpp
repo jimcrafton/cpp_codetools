@@ -1,8 +1,10 @@
 #include "ClassEdits.h"
 
+#include "ClassEditBackend.h"
+#include "ExplorerClasses.h"
 #include "NativeEditor.h"
 
-#include <cpptools/projectindex.h>
+#include <classmodel/codeindex.h>
 
 #include <newui/runloop.h>
 #include <newui/utils.h>
@@ -253,8 +255,11 @@ namespace CodeToolsVsix
         watch.subjects = edit.subjects;
         for (const std::string& name : edit.checks) {
             if (checks_.count(name) != 0) {
-                watch.checks.push_back(name);
+                watch.checks.push_back(checks_.at(name));
             }
+        }
+        for (const EditCheck& check : edit.ownChecks) {
+            watch.checks.push_back(check);
         }
         for (const FileChange& change : entry.changes) {
             watch.files.push_back(change.path);
@@ -330,6 +335,58 @@ namespace CodeToolsVsix
         return true;
     }
 
+    ClassEdits::ClassEdits() = default;
+    ClassEdits::~ClassEdits() = default;
+
+    void ClassEdits::addBackend(std::unique_ptr<ClassEditBackend> backend)
+    {
+        const std::string language = backend->language();
+        backends_[language] = std::move(backend);
+    }
+
+    const ClassEditBackend* ClassEdits::backendFor(const std::string& language) const
+    {
+        const auto it = backends_.find(language);
+        return it != backends_.end() ? it->second.get() : nullptr;
+    }
+
+    bool ClassEdits::request(const MemberEditRequest& request, std::string& error)
+    {
+        std::shared_ptr<const classmodel::CodeIndex> index;
+        EditContext context;
+        onContextWanted.syncCallFirst(*this, index, context.classes);
+        const classmodel::Type* type = context.classes != nullptr ? context.classes->find(request.classId) : nullptr;
+        if (type == nullptr) {
+            error = "the class isn't in the class model yet";
+            return false;
+        }
+        const ClassEditBackend* backend = backendFor(type->language);
+        if (backend == nullptr) {
+            error = "classes in " + type->language + " can't be edited here yet";
+            return false;
+        }
+        context.textOf = [this](const std::wstring& path) { return textOf(path); };
+        ClassEdit edit;
+        if (!backend->plan(request, context, edit, error)) {
+            return false;
+        }
+        return apply(edit, error);
+    }
+
+    std::string ClassEdits::commentOf(const std::string& classId, const std::string& memberId)
+    {
+        std::shared_ptr<const classmodel::CodeIndex> index;
+        EditContext context;
+        onContextWanted.syncCallFirst(*this, index, context.classes);
+        const classmodel::Type* type = context.classes != nullptr ? context.classes->find(classId) : nullptr;
+        const ClassEditBackend* backend = type != nullptr ? backendFor(type->language) : nullptr;
+        if (backend == nullptr) {
+            return std::string();
+        }
+        context.textOf = [this](const std::wstring& path) { return textOf(path); };
+        return backend->commentOf(classId, memberId, context);
+    }
+
     void ClassEdits::addCheck(const std::string& name, EditCheck check)
     {
         checks_[name] = std::move(check);
@@ -350,15 +407,13 @@ namespace CodeToolsVsix
         Job job;
         job.entry = edit.id;
         job.id = ++nextJob_;
-        for (const std::string& name : edit.checks) {
-            job.checks.push_back(checks_.at(name));
-        }
+        job.checks = edit.checks;
         // What it reads: the edited files and the files its diagnostics are in, as they are now.
         std::vector<std::wstring> paths = edit.files;
         for (const EditDiagnostic& d : edit.found) {
             bool known = false;
             for (const std::wstring& p : paths) {
-                known = known || newui::toLowerCase(newui::wideToUtf8(p)) == newui::toLowerCase(newui::wideToUtf8(d.path));
+                known = known || newui::toLowerCase(newui::normalizePath(newui::wideToUtf8(p))) == newui::toLowerCase(newui::normalizePath(newui::wideToUtf8(d.path)));
             }
             if (!known) {
                 paths.push_back(d.path);
@@ -441,7 +496,7 @@ namespace CodeToolsVsix
 
     void ClassEdits::runRecheck()
     {
-        std::shared_ptr<const cpptools::IndexSnapshot> index;
+        std::shared_ptr<const classmodel::CodeIndex> index;
         std::shared_ptr<const ClassSnapshot> classes;
         onContextWanted.syncCallFirst(*this, index, classes);
         // By index: queueChecks may answer at once (no run loop) and drop an entry.

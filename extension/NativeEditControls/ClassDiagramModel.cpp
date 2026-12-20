@@ -238,6 +238,16 @@ namespace CodeToolsVsix
         edited();
     }
 
+    void ClassDiagramModel::showEmptyBands(const std::string& id)
+    {
+        if (emptyBandsFor_ == id) {
+            return;
+        }
+        emptyBandsFor_ = id;
+        rebuild();
+        changed(false);
+    }
+
     void ClassDiagramModel::relayout()
     {
         for (classmodel::DiagramEntry& entry : document_.classes) {
@@ -309,7 +319,22 @@ namespace CodeToolsVsix
         box.line = type->decl.line;
 
         float width = textWidth(box.name, kCharWidth) + kIconWidth + 30.0f;
-        for (Access access : type->accessLevels) {
+        // While one of its members is dragged, the empty levels show too, after the others (nothing aimed at moves).
+        std::vector<Access> levels = type->accessLevels;
+        const bool dragging = entry.id == emptyBandsFor_;
+        if (dragging) {
+            for (Access access : { Access::Public, Access::Protected, Access::Private }) {
+                bool listed = false;
+                for (Access a : type->accessLevels) {
+                    listed = listed || a == access;
+                }
+                if (!listed) {
+                    levels.push_back(access);
+                }
+            }
+        }
+        std::vector<Band> empties;
+        for (Access access : levels) {
             Band band;
             band.access = access;
             band.folded = entry.isFolded(access);
@@ -328,6 +353,10 @@ namespace CodeToolsVsix
             }
             band.count = band.rows.size();
             if (band.count == 0) {
+                if (dragging) {
+                    band.folded = false;
+                    empties.push_back(std::move(band));
+                }
                 continue;
             }
             for (const Row& row : band.rows) {
@@ -337,6 +366,9 @@ namespace CodeToolsVsix
                 }
                 width = need > width ? need : width;
             }
+            box.bands.push_back(std::move(band));
+        }
+        for (Band& band : empties) {
             box.bands.push_back(std::move(band));
         }
         const float w = width < kMinWidth ? kMinWidth : width > kMaxWidth ? kMaxWidth : width;

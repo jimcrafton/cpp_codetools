@@ -4,6 +4,7 @@
 // with worded badges, zoom and scroll, selection, keyboard, drag and drop from the Symbols view.
 
 #include "ClassDiagramModel.h"
+#include "ClassEditBackend.h"
 #include "HoverTooltip.h"
 
 #include <newui/delegate.h>
@@ -14,8 +15,12 @@
 #include <string>
 #include <vector>
 
+namespace newui { class MenuItem; }
+
 namespace CodeToolsVsix
 {
+    struct MemberEditAction;
+
     // Base: newui::SubView. Owner: the view it is added to (ClassDiagramView's canvas host, addChild). It owns its
     // model (createOwned).
     class ClassDiagramCanvas : public newui::SubView
@@ -32,6 +37,12 @@ namespace CodeToolsVsix
         newui::Delegate<ClassDiagramCanvas, const std::string&> onFindByName;
         // Ctrl+Z: undo the last class edit (CL-3a).
         newui::Delegate<ClassDiagramCanvas> onUndoWanted;
+        // Member edits (CL-3b): what the user asked for, by ids; the host plans it with the class's language back end.
+        newui::Delegate<ClassDiagramCanvas, const MemberEditRequest&> onMemberEdit;
+        // The back end for a language (what a member offers, why it can't be edited); null when there is none.
+        newui::Delegate<ClassDiagramCanvas, const std::string&, const ClassEditBackend*&> onBackendWanted;
+        // The comment above a member (class id, member id, text), to edit it.
+        newui::Delegate<ClassDiagramCanvas, const std::string&, const std::string&, std::string&> onCommentWanted;
 
         void setFollowsCaret(bool follow) { followsCaret_ = follow; }
 
@@ -82,6 +93,20 @@ namespace CodeToolsVsix
         newui::SyncReturn handleModelChanged(newui::Model&);
 
         void showContextMenu(const Hit& hit);
+        // Member edits.
+        const ClassDiagramModel::Row* rowAt(const std::string& id, std::size_t band, std::size_t row) const;
+        const ClassEditBackend* backendFor(const std::string& id) const;
+        void requestEdit(MemberEditRequest request);
+        void addMemberItems(newui::MenuItem& menu, const Hit& hit);
+        void runAction(MemberEditAction action);
+        void stepSelected(bool order, int step);   // Alt(+Shift)+Up/Down; -1: up
+        void deleteSelectedRow();
+        bool onPlus(const ClassDiagramModel::Band& band, const newui::Point& diagram) const;
+        void updateDrop(const newui::Point& local);
+        void finishRowDrag(bool shift);
+        void endRowDrag();
+        void paintDrop(BLContext& ctx) const;
+        static constexpr float kPlusWidth = 20.0f;   // the band header's "+" (diagram units, at its right end)
         void openSelection(bool activate);
         void moveBetweenBoxes(int dx, int dy);
         void moveWithinBox(int step);
@@ -101,8 +126,26 @@ namespace CodeToolsVsix
         std::size_t selectedBand_ = npos;
         std::size_t selectedRow_ = npos;
 
-        enum class Drag { None, Box, Pan };
+        enum class Drag { None, Box, Pan, Row };
         Drag drag_ = Drag::None;
+        // A member row being dragged to another band (access) or place (order), and where it would land.
+        struct RowDrag
+        {
+            std::string box;
+            std::string member;
+            bool isField = false;
+            classmodel::Access access = classmodel::Access::Public;
+            bool started = false;
+        };
+        RowDrag rowDrag_;
+        struct DropAt
+        {
+            std::size_t band = npos;
+            std::size_t row = npos;   // npos: the band as a whole
+            bool after = false;
+        };
+        DropAt dropAt_;
+        static constexpr float kRowDragStart = 16.0f;   // squared pixels moved before a press on a row drags it
         newui::Point dragStart_;
         newui::Point dragOrigin_;   // the box's top-left (Box) or the scroll (Pan) when the drag started
 

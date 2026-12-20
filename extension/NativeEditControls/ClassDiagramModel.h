@@ -108,6 +108,9 @@ namespace CodeToolsVsix
         void repoint(const std::string& id, const std::string& newId);   // a missing box to a class found by name
         void moveBox(const std::string& id, float x, float y);
         void setFolded(const std::string& id, classmodel::Access access, bool folded);
+        // While a member of this box is dragged, its empty bands show too (somewhere to drop it); "" for none. Not an
+        // edit.
+        void showEmptyBands(const std::string& id);
         void relayout();
         // Zoom and scroll: not in the file (the workspace keeps them, see onViewChanged), never a reason to save.
         void setView(const classmodel::DiagramView& view);
@@ -132,6 +135,7 @@ namespace CodeToolsVsix
         std::vector<Edge> edges_;
         std::string savedText_;   // the file as last read or written: rewriting it keeps its comments
         bool dirty_ = false;
+        std::string emptyBandsFor_;
         std::size_t edits_ = 0;
     };
 }

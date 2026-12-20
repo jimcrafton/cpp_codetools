@@ -83,6 +83,7 @@ std::string ConversationStore::toJson(const StoredConversation& c) {
     out += "  \"folder\": " + jsonQuote(c.folder) + ",\n";
     out += "  \"created\": " + std::to_string(static_cast<long long>(c.created)) + ",\n";
     out += "  \"updated\": " + std::to_string(static_cast<long long>(c.updated)) + ",\n";
+    out += "  \"updatedMs\": " + std::to_string(static_cast<long long>(c.updatedMs)) + ",\n";
     out += "  \"sessionId\": " + jsonQuote(c.sessionId) + ",\n";
     out += "  \"model\": " + jsonQuote(c.model) + ",\n";
     out += "  \"usage\": {\"turns\": " + std::to_string(c.usage.turns) + ", \"input\": " + std::to_string(c.usage.input) +
@@ -115,6 +116,7 @@ std::optional<StoredConversation> ConversationStore::fromJson(const std::string&
     c.folder = str(root, "folder");
     c.created = static_cast<std::time_t>(num(root, "created"));
     c.updated = static_cast<std::time_t>(num(root, "updated"));
+    c.updatedMs = static_cast<std::int64_t>(num(root, "updatedMs"));   // missing in older files: 0
     c.sessionId = str(root, "sessionId");
     c.model = str(root, "model");
     const json5::value usage = mcp::jget(root, "usage");
@@ -192,7 +194,9 @@ std::vector<StoredConversation> ConversationStore::list(std::vector<std::string>
         }
     }
     std::stable_sort(found.begin(), found.end(), [](const StoredConversation& a, const StoredConversation& b) {
-        return a.updated != b.updated ? a.updated > b.updated : a.created > b.created;
+        const std::int64_t at = a.updatedMs != 0 ? a.updatedMs : static_cast<std::int64_t>(a.updated) * 1000;
+        const std::int64_t bt = b.updatedMs != 0 ? b.updatedMs : static_cast<std::int64_t>(b.updated) * 1000;
+        return at != bt ? at > bt : a.created > b.created;
     });
     return found;
 }

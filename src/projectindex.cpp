@@ -1904,7 +1904,7 @@ std::vector<IndexedSymbol> IndexSnapshot::symbolsIn(const std::string& path) con
     return found != nullptr ? found->symbols : std::vector<IndexedSymbol>();
 }
 
-std::vector<IndexedSymbol> IndexSnapshot::declarationsOf(const std::string& usr) const {
+std::vector<IndexedSymbol> IndexSnapshot::symbolsOf(const std::string& usr) const {
     std::vector<IndexedSymbol> found;
     for (const auto& entry : files_) {   // every file: a snapshot keeps no lookups
         for (const IndexedSymbol& symbol : entry.second->symbols) {
@@ -1916,7 +1916,7 @@ std::vector<IndexedSymbol> IndexSnapshot::declarationsOf(const std::string& usr)
     return found;
 }
 
-std::vector<IndexedSymbol> IndexSnapshot::membersOf(const std::string& parentUsr) const {
+std::vector<IndexedSymbol> IndexSnapshot::memberSymbolsOf(const std::string& parentUsr) const {
     std::vector<IndexedSymbol> found;
     for (const auto& entry : files_) {
         for (const IndexedSymbol& symbol : entry.second->symbols) {
@@ -1928,7 +1928,7 @@ std::vector<IndexedSymbol> IndexSnapshot::membersOf(const std::string& parentUsr
     return found;
 }
 
-std::vector<Reference> IndexSnapshot::referencesTo(const std::string& usr) const {
+std::vector<Reference> IndexSnapshot::referenceSitesTo(const std::string& usr) const {
     std::vector<Reference> found;
     for (const auto& entry : files_) {
         auto it = entry.second->referenceSites.find(usr);
@@ -1940,6 +1940,103 @@ std::vector<Reference> IndexSnapshot::referencesTo(const std::string& usr) const
         }
     }
     return found;
+}
+
+classmodel::CodeDeclaration IndexSnapshot::declarationOf(const IndexedSymbol& symbol) {
+    classmodel::CodeDeclaration d;
+    d.id = symbol.usr;
+    d.name = symbol.name;
+    d.qualifiedName = symbol.qualifiedName;
+    switch (symbol.kind) {
+    case SymbolKind::Class:
+    case SymbolKind::Struct:
+    case SymbolKind::Union:
+    case SymbolKind::Enum:
+    case SymbolKind::ClassTemplate:
+        d.kind = classmodel::DeclarationKind::Type;
+        break;
+    case SymbolKind::Method:
+    case SymbolKind::Constructor:
+    case SymbolKind::Destructor:
+        d.kind = classmodel::DeclarationKind::Method;
+        break;
+    case SymbolKind::Function:
+        d.kind = classmodel::DeclarationKind::Function;
+        break;
+    case SymbolKind::Field:
+        d.kind = classmodel::DeclarationKind::Field;
+        break;
+    case SymbolKind::Variable:
+        d.kind = classmodel::DeclarationKind::Variable;
+        break;
+    case SymbolKind::Namespace:
+        d.kind = classmodel::DeclarationKind::Namespace;
+        break;
+    default:
+        d.kind = classmodel::DeclarationKind::Other;
+        break;
+    }
+    d.parentId = symbol.parentUsr;
+    d.file = symbol.location.file;
+    d.line = symbol.location.line;
+    d.column = symbol.location.column;
+    d.startLine = symbol.extentStart.line;
+    d.startOffset = symbol.extentStart.offset;
+    d.endLine = symbol.extentEnd.line;
+    d.endOffset = symbol.extentEnd.offset;
+    d.isDefinition = symbol.isDefinition;
+    return d;
+}
+
+std::vector<classmodel::CodeReference> IndexSnapshot::referencesTo(const std::string& id) const {
+    std::vector<classmodel::CodeReference> out;
+    for (const Reference& r : referenceSitesTo(id)) {
+        classmodel::CodeReference c;
+        c.file = r.file;
+        c.line = r.site.line;
+        c.column = r.site.column;
+        c.offset = r.site.offset;
+        c.endOffset = r.site.endOffset;
+        switch (r.site.kind) {
+        case ReferenceKind::Read: c.use = classmodel::ReferenceUse::Read; break;
+        case ReferenceKind::Write: c.use = classmodel::ReferenceUse::Write; break;
+        case ReferenceKind::Call: c.use = classmodel::ReferenceUse::Call; break;
+        case ReferenceKind::Type: c.use = classmodel::ReferenceUse::Type; break;
+        default: c.use = classmodel::ReferenceUse::Other; break;
+        }
+        c.inMacro = r.site.inMacro;
+        out.push_back(std::move(c));
+    }
+    return out;
+}
+
+std::vector<classmodel::CodeDeclaration> IndexSnapshot::declarationsOf(const std::string& id) const {
+    std::vector<classmodel::CodeDeclaration> out;
+    for (const IndexedSymbol& s : symbolsOf(id)) {
+        out.push_back(declarationOf(s));
+    }
+    return out;
+}
+
+std::vector<classmodel::CodeDeclaration> IndexSnapshot::membersOf(const std::string& classId) const {
+    std::vector<classmodel::CodeDeclaration> out;
+    for (const IndexedSymbol& s : memberSymbolsOf(classId)) {
+        out.push_back(declarationOf(s));
+    }
+    return out;
+}
+
+std::vector<classmodel::CodeDeclaration> IndexSnapshot::declarationsIn(const std::string& file) const {
+    std::vector<classmodel::CodeDeclaration> out;
+    for (const IndexedSymbol& s : symbolsIn(file)) {
+        out.push_back(declarationOf(s));
+    }
+    return out;
+}
+
+bool IndexSnapshot::sameAs(const classmodel::CodeIndex& other) const {
+    const IndexSnapshot* cpp = dynamic_cast<const IndexSnapshot*>(&other);
+    return cpp != nullptr && sameAs(*cpp);
 }
 
 std::size_t ProjectIndex::referencingFileCount(const std::string& usr) const {

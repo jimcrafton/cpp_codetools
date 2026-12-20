@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -88,6 +89,26 @@ public:
 private:
     const Rule* ruleFor(const std::string& type) const;
     bool isEvent(const TypeRef& type, const BaseLookup& bases) const;
+};
+
+// One RuleTable per language (Type::language: "c++", later "bob"). `.codetools/classview.json5` has a section per
+// language, keyed by the language ("c++", or "cpp"); rule keys at the top level are read as "c++" (the older form).
+class RuleTables {
+public:
+    // "c++" -> RuleTable::cppDefaults(); no other language has defaults yet.
+    static RuleTables defaults();
+    // A section's keys replace that language's defaults' one by one. On a parse error, the defaults and the reason.
+    static RuleTables fromJson5(const std::string& text, std::string* error = nullptr);
+    static RuleTables fromFile(const std::string& path, std::string* error = nullptr);
+
+    // The language's table; an empty one (no rules: nothing is a relation) for a language with none.
+    const RuleTable& forLanguage(const std::string& language) const;
+    void set(const std::string& language, RuleTable table) { tables_[canonical(language)] = std::move(table); }
+    // "cpp" -> "c++"; others as given.
+    static std::string canonical(const std::string& language);
+
+private:
+    std::map<std::string, RuleTable> tables_;
 };
 
 } // namespace classmodel
