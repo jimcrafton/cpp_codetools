@@ -1,0 +1,46 @@
+// A class diagram tab (docs/class-view-plan.md, CL-2). ClassDiagramView loads it and puts its canvas in canvasHost.
+{
+  meta: { author: "", date: "2026-12-20", copyright: "", version: "0.1.0.1" },
+  type: "SubView",
+  visible: true,
+  name: "classDiagram",
+  layout: { type: "FlexLayout", orientation: "Vertical", spacing: 0, padding: 0, crossAxisAlignment: "Stretch" },
+  style: { type: "ViewStyle", backgroundFill: { type: "Fill", kind: "Color", color: "ContentBackground" } },
+  childViews: [
+    {
+      type: "SubView",
+      visible: true,
+      name: "canvasHost",
+      layout: { type: "FlexLayout", orientation: "Vertical", spacing: 0, padding: 0, crossAxisAlignment: "Stretch" },
+      layoutParams: { type: "FlexLayoutParams", weight: 1 }
+    },
+    {
+      type: "SubView",
+      visible: true,
+      name: "diagramStatus",
+      layout: { type: "FlexLayout", orientation: "Horizontal", spacing: 16, padding: 4, crossAxisAlignment: "Center" },
+      style: { type: "ViewStyle", backgroundFill: { type: "Fill", kind: "Color", color: "WindowBackground" } },
+      desiredSize: { type: "Size", width: 0, height: 24 },
+      desiredSizeOverride: true,
+      childViews: [
+        {
+          type: "Label",
+          name: "diagramCount",
+          text: "",
+          style: { type: "LabelStyle", text: "", textColor: "WindowText" },
+          desiredSize: { type: "Size", width: 220, height: 18 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Label",
+          name: "diagramNote",
+          text: "",
+          style: { type: "LabelStyle", text: "", textColor: "DisabledText" },
+          layoutParams: { type: "FlexLayoutParams", weight: 1 },
+          desiredSize: { type: "Size", width: 0, height: 18 },
+          desiredSizeOverride: true
+        }
+      ]
+    }
+  ]
+}
