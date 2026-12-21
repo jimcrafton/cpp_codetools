@@ -29,7 +29,9 @@ namespace codetools
             std::shared_ptr<const cmakemodel::Model> model = cmake ? cmake->model() : nullptr;
             if (cmake == nullptr)
             {
-                error = "the folder is not built with CMake";
+                const std::shared_ptr<build::Backend> backend = build.session().backend();
+                error = "the folder is not built with CMake" +
+                        (backend ? " (it builds with " + backend->kind() + "; see build_presets)" : std::string(" (see build_presets)"));
             }
             else if (model == nullptr)
             {

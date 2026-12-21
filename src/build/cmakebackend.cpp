@@ -302,6 +302,14 @@ std::vector<std::string> CMakeBackend::buildCommand(const std::string& choice, A
     return args;
 }
 
+bool CMakeBackend::buildSteps(const std::string& choice, Action action, const std::string& target, std::vector<BuildStep>& steps,
+                              std::string& /*error*/) {
+    BuildStep step;
+    step.command = buildCommand(choice, action, target);
+    steps.push_back(std::move(step));
+    return true;
+}
+
 std::unique_ptr<OutputParser> CMakeBackend::parser(const std::string& choice) const {
     return std::make_unique<DiagnosticParser>(folder_, buildDir(choice));
 }

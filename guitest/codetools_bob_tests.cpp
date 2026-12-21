@@ -183,3 +183,102 @@ TEST(CodetoolsBobGui, ABobProgramIsHighlightedFoldedAndOutlinedAndTypingKeepsIts
     app.key('S', true);   // saved, so closing does not ask
     ASSERT_TRUE(app.closeWindow());
 }
+
+// B-2's exit test: a bob project made here (a module and a program importing it, with bob.json5), built with the real bobc.
+// An error in the module fails the build before the program; its problem opens the line; fixed with keys, the build compiles
+// the module first, then the program, and Ctrl+F5 shows what it prints.
+TEST(CodetoolsBobGui, ABobProjectBuildsModulesFirstShowsItsProblemsAndRuns) {
+    fs::path bobc;
+    for (const char* build : { "x64-release", "x64-debug" }) {
+        const fs::path candidate = fs::path(BOB_TEST_ROOT) / "out" / "build" / build / "bin" / "bobc.exe";
+        if (bobc.empty() && fs::exists(candidate)) {
+            bobc = candidate;
+        }
+    }
+    if (bobc.empty()) {
+        GTEST_SKIP() << "no built bobc under " << BOB_TEST_ROOT;
+    }
+    TempFolder folder;
+    const auto write = [&](const std::string& name, const std::string& text) {
+        fs::create_directories((folder.project() / name).parent_path());
+        std::ofstream(folder.project() / name, std::ios::binary) << text;
+    };
+    write("bob.json5", "{\n  bobc: \"" + bobc.generic_string() + "\",\n  modules: [\"lib\"],\n  targets: [{ name: \"hello\", main: \"hello.bob\" }],\n}\n");
+    write("lib/greet.bob", "module greet, 1.0.0\n{\n    interface {\n        msg twice: (n: int64) -> int64 { return n * tw0; }\n    }\n}\n");
+    write("hello.bob", "program hello, 0.1.0\nimport greet, 1.0;\n{\n    msg main: (args: array) -> int32 {\n"
+                       "        Console printLine: \"twice 21 is \" + (greet twice: 21) printString;\n        return 0;\n    }\n}\n");
+    guitest::App app(CODETOOLS_EXE, { folder.project().string(), "--session", folder.session().string(), "--no-mcp" });
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("buildPreset").find("debug") != std::string::npos; }))
+        << "the profiles are the choices: " << app.textOf("buildPreset");
+
+    app.key('B', true, true);   // Ctrl+Shift+B
+    ASSERT_TRUE(waitFor(std::chrono::minutes(2), [&]() { return app.property("buildStatus", "text").find("failed") != std::string::npos; }))
+        << app.property("buildStatus", "text") << "\n" << app.textOf("buildOutput");
+    const std::string failedOutput = app.textOf("buildOutput");
+    EXPECT_NE(failedOutput.find("greet.lib"), std::string::npos) << failedOutput;
+    EXPECT_EQ(failedOutput.find("hello.exe"), std::string::npos) << "the program waits for its module:\n" << failedOutput;
+    guitest::Reply problems = app.table("problemsTable");
+    ASSERT_EQ(1, static_cast<int>(problems.number("rowCount"))) << problems.raw();
+    const std::string row = problems.objects("rows").front().text("text");
+    EXPECT_NE(row.find("sema.undeclared"), std::string::npos) << row;
+    EXPECT_NE(row.find("undeclared identifier 'tw0'"), std::string::npos) << "the code is not left in the message: " << row;
+    EXPECT_EQ(row.find("[sema.undeclared]"), std::string::npos) << row;
+    EXPECT_NE(row.find("greet.bob"), std::string::npos) << row;
+
+    // The problem opens the module at the error: line 4, on tw0.
+    app.clickTableRow("problemsTable", "sema.undeclared");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("cppEditorText").find("module greet") != std::string::npos; }));
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return static_cast<int>(app.caret("cppEditorText").number("line")) == 4; }))
+        << "caret line " << app.caret("cppEditorText").number("line");
+    app.click("cppEditorText");   // focus (the click moves the caret): to line 4 again
+    app.key(VK_HOME, true);
+    for (int i = 1; i < 4; ++i) {
+        app.key(VK_DOWN);
+    }
+    app.key(VK_END);
+    for (int i = 0; i < 3; ++i) {   // the line ends "* tw0; }": to just after tw0
+        app.key(VK_LEFT);
+    }
+    app.key(VK_BACK);
+    app.key(VK_BACK);
+    app.key(VK_BACK);
+    app.type(L"2");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.textOf("cppEditorText").find("return n * 2; }") != std::string::npos; }))
+        << app.textOf("cppEditorText");
+
+    app.key('B', true, true);   // saves, then builds
+    ASSERT_TRUE(waitFor(std::chrono::minutes(2), [&]() { return app.property("buildStatus", "text").find("succeeded") != std::string::npos; }))
+        << app.property("buildStatus", "text") << "\n" << app.textOf("buildOutput");
+    const std::string output = app.textOf("buildOutput");
+    const std::size_t module = output.find("greet.lib");
+    const std::size_t program = output.find("hello.exe");
+    ASSERT_NE(module, std::string::npos) << output;
+    ASSERT_NE(program, std::string::npos) << output;
+    EXPECT_LT(module, program) << "modules first:\n" << output;
+    EXPECT_EQ(0, static_cast<int>(app.table("problemsTable").number("rowCount")));
+    EXPECT_TRUE(fs::exists(folder.project() / "out" / "debug" / "greet.bobi"));
+
+    app.key(VK_F5, true);   // Ctrl+F5: up to date, then runs
+    ASSERT_TRUE(waitFor(std::chrono::minutes(1), [&]() { return app.textOf("programText").find("exited with code 0") != std::string::npos; }))
+        << app.textOf("programText") << "\n" << app.textOf("outputText");
+    EXPECT_NE(app.textOf("programText").find("twice 21 is 42"), std::string::npos) << app.textOf("programText");
+    EXPECT_NE(app.textOf("buildOutput").find("Everything is up to date."), std::string::npos) << app.textOf("buildOutput");
+}
+
+// A folder of bob files without bob.json5: the build area says so, and "Create bob.json5" opens a draft, unsaved.
+TEST(CodetoolsBobGui, CreateBobJson5DraftsOneAsAnUnsavedTab) {
+    TempFolder folder;
+    std::ofstream(folder.project() / "hello.bob", std::ios::binary) << "program hello, 0.1.0\n{\n    msg main: (args: array) -> int32 { return 0; }\n}\n";
+    guitest::App app(CODETOOLS_EXE, { folder.project().string(), "--session", folder.session().string(), "--no-mcp" });
+    app.chooseMenuItem("menuBar", "View", "Build");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.find("buildCreateBobButton").visible; }));
+    EXPECT_NE(app.property("buildStatus", "text").find("no bob.json5"), std::string::npos) << app.property("buildStatus", "text");
+    app.click("buildCreateBobButton");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.textOf("cppEditorText").find("name: \"hello\", main: \"hello.bob\"") != std::string::npos; }))
+        << app.textOf("cppEditorText");
+    EXPECT_FALSE(fs::exists(folder.project() / "bob.json5")) << "nothing written until it is saved";
+    app.key('S', true);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return fs::exists(folder.project() / "bob.json5"); }));
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return !app.find("buildCreateBobButton").visible; })) << "saved: a bob project now";
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.textOf("buildPreset").find("debug") != std::string::npos; }));
+}

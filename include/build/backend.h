@@ -39,6 +39,14 @@ struct TargetInfo {
     bool operator==(const TargetInfo& o) const { return name == o.name && type == o.type && kind == o.kind && artifact == o.artifact; }
 };
 
+// One step of a run: a child process (`command`), or work done in the IDE's process (`work`: bob's Clean deletes
+// files); `note` goes to the output first. A run stops at the first step that fails.
+struct BuildStep {
+    std::string note;
+    std::vector<std::string> command;
+    std::function<bool(const std::function<void(const std::string&)>& say, std::string& error)> work;
+};
+
 // Thread-safe: the session calls it from the UI thread, the MCP pipe and its worker.
 class Backend {
 public:
@@ -50,6 +58,8 @@ public:
     virtual void reload() = 0;
     // Visible choices, in picker order.
     virtual std::vector<Choice> choices() const = 0;
+    // Why choices() is empty, when it is (bob.json5's errors); "" otherwise.
+    virtual std::string problem() const { return {}; }
     // A choice's build folder ("" when it has none).
     virtual std::filesystem::path buildDir(const std::string& choice) const = 0;
 
@@ -72,10 +82,12 @@ public:
                          std::string& error) = 0;
     // A build has to configure first (CMake: not configured yet; bob: never).
     virtual bool needsConfigure(const std::string& choice) const = 0;
-    // Also makes the build folder ready for it.
+    // Also makes the build folder ready for it. Empty: nothing to configure (bob).
     virtual std::vector<std::string> configureCommand(const std::string& choice) = 0;
-    // action is Build, Rebuild or Clean; target "" = all.
-    virtual std::vector<std::string> buildCommand(const std::string& choice, Action action, const std::string& target) = 0;
+    // The steps of an action (Build, Rebuild or Clean; target "" = all), in order; none when there is nothing to do.
+    // False, with `error`, when it can't be planned (bob: a module that can't be found, an import cycle).
+    virtual bool buildSteps(const std::string& choice, Action action, const std::string& target, std::vector<BuildStep>& steps,
+                            std::string& error) = 0;
     // What reads the problems in its tools' output.
     virtual std::unique_ptr<OutputParser> parser(const std::string& choice) const = 0;
 };

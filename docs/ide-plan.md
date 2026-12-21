@@ -6,7 +6,7 @@ configure and build with problems marked in the editors (I-3/I-4), run and debug
 panel C-0 to C-6 done (C-6 tried live through the MCP pipe), C-7 open. Each section below has its own status.
 
 Related plans: [MCP pipe and tool safety](ide-mcp-security.md) (complete: §1–§5 and the paths gate),
-[the Claude panel](ide-claude-panel-plan.md) (C-0 to C-5 done), [bob support](ide-bob-plan.md) (B-0 and B-1 built).
+[the Claude panel](ide-claude-panel-plan.md) (C-0 to C-5 done), [bob support](ide-bob-plan.md) (B-0 to B-2 built).
 
 ## Why
 
@@ -411,7 +411,9 @@ The bob language as a second project type. Plan: [ide-bob-plan.md](ide-bob-plan.
 - B-0 to B-2 need nothing new from bobc beyond its diagnostics format; B-3 onwards needs bobc work.
 - Status: B-0 built 2026-12-20 (the CMake build behind `build::Backend` / `CMakeBackend`, `detectBackend`;
   see "B-0 as built" in ide-bob-plan.md). B-1 built 2026-12-20 (bob lexer, highlighting, folding, lexer outline and
-  breadcrumb; Ctrl+/ and auto-indent for every lexer language; see "B-1 as built"). Next: B-2.
+  breadcrumb; Ctrl+/ and auto-indent for every lexer language; see "B-1 as built"). B-2 built 2026-12-20 (bob.json5,
+  `BobBackend` with modules in import order and up-to-date skipping, bobc problems with fix-its, Create bob.json5, run
+  and QEMU for uefi; see "B-2 as built"). Next: B-3.
 
 ## C++ language features beyond clangd
 

@@ -1,8 +1,9 @@
 # codetools++ IDE: bob support
 
 Status (2026-12-20): B-0 (the build backend interface) built and committed; B-1 (editing: bob lexer, highlighting,
-folding, lexer outline and breadcrumb) built, see "B-1 as built"; B-2 onwards is planning. bob is the user's statically typed, Smalltalk-style systems language (`bobc`,
-LLVM back end, PE output with PDBs). Decided 2026-12-15: the IDE opens and builds **CMake** projects first and
+folding, lexer outline and breadcrumb) built, see "B-1 as built"; B-2 (build and run: `bob.json5`, `BobBackend`, bobc's
+problems, run, QEMU for uefi) built, see "B-2 as built"; B-3 onwards is planning. bob is the user's statically typed,
+Smalltalk-style systems language (`bobc`, LLVM back end, PE output; checked 2026-12-20: no PDBs or debug info yet). Decided 2026-12-15: the IDE opens and builds **CMake** projects first and
 **bob** projects next; `.sln` is lower priority. This doc covers bob. Items once marked **[check bobc]** (checked 2026-12-20, noted where they were) depend on how
 `bobc` works today and need checking against the bob repo before building.
 
@@ -63,30 +64,51 @@ std::shared_ptr<Backend> detectBackend(const std::filesystem::path& folder, std:
     `.lib`.
 - So the backend runs one bobc per module, in import order: the modules first, then the program.
 
-So propose a minimal one (`bob.json5` at the project root, read with the IDE's json5):
+**`bob.json5`** (decided and built in B-2) is the IDE's project file, at the folder's root, read with the IDE's json5.
+Its keys are what bobc's command line takes; nothing in it is IDE-only except where bobc, QEMU and OVMF are:
 ```json5
 {
-  name: "kernel",
-  targets: [
-    { name: "kernel",   kind: "uefi",   main: "src/kernel.bob" },
-    { name: "tally",    kind: "dll",    main: "src/tally.bob" },
-    { name: "tests",    kind: "exe",    main: "tests/main.bob", test: true },
-  ],
-  modulePaths: ["src", "lib"],
-  profiles: {
-    debug:   { flags: ["-g", "-O0"] },
-    release: { flags: ["-g", "-O2"] },
+  bobc: "C:/bob/out/build/x64-release/bin/bobc.exe",   // optional, see below
+  modules: ["lib", "C:/shared/bob"],    // --module-path=; module / lib sources are looked for here, not in subfolders
+  output: "out/${profile}",             // default; every .lib / .bobi / .exe of a profile goes here
+  profiles: {                           // default: debug ["-O0"], release ["-O2"]
+    debug:   { flags: ["-O0"] },
+    release: { flags: ["-O2", "--contracts=off"] },
   },
-  outputDir: "out/${profile}",
+  targets: [
+    { name: "hello",  main: "src/hello.bob" },                         // kind exe is the default
+    { name: "editor", main: "src/editor.bob", kind: "windows" },       // --subsystem=windows
+    { name: "boot",   main: "src/boot.bob",   kind: "uefi" },          // --profile=uefi, writes boot.efi
+    { name: "kernel", main: "src/kernel.bob", kind: "freestanding", entry: "kernelStart" },  // --profile=freestanding --entry=
+    { name: "shapes", main: "lib/shapes.bob", kind: "lib" },           // a module / lib unit: .lib + .bobi
+    { name: "tally",  main: "lib/tally.bob",  kind: "dll" },           // --dll: C dll + .lib + .h
+    { name: "geo",    main: "lib/geo.bob",    kind: "bobdll", flags: ["--cpu=v3"] },  // --dll=bob; per-target flags last
+  ],
+  qemu: "C:/Program Files/qemu/qemu-system-x86_64.exe",   // optional, for uefi runs
+  ovmf: "C:/Program Files/qemu/share/edk2-x86_64-code.fd",
 }
 ```
-Profiles appear in the IDE's preset picker, targets in the target picker. A `bob new` command (or a File → New
-Project template) writes one.
+- **Kinds** are bobc's: a `program` unit is `exe`, `windows`, `uefi` or `freestanding` (with `entry`); a `module` /
+  `lib` unit is `lib`, `dll` or `bobdll`. The main file's unit kind must match.
+- **Paths** are relative to bob.json5. Unknown keys, a target without name or main, an unknown kind, two targets with
+  one name and freestanding without entry are errors, listed in the build area (and `build_presets`' `errors`).
+- **Profiles** are the IDE's choices (the preset picker), targets its target list. Nothing to configure.
+- **Modules are compiled the same for every target kind** (no `--profile`; bob's own freestanding tests build the
+  kernel's modules for Windows), so all targets share the output folder's `.lib` / `.bobi`.
+- **Where bobc is:** bob.json5 `bobc`, else the IDE option **Build > bob > bob root** (`out/build/x64-release/bin`,
+  then `x64-debug`), else the `BOB_ROOT` environment variable (the same two places), else `PATH`. A failed lookup names
+  every place it looked.
+- **QEMU:** bob.json5 `qemu`, the option Build > bob > QEMU, `PATH`, `C:\Program Files\qemu`. **OVMF:** bob.json5
+  `ovmf`, the option, `share\edk2-x86_64-code.fd` beside QEMU.
+- **No bob.json5** in a folder with `.bob` files: the build area says so and shows **Create bob.json5**. It opens a
+  draft as an unsaved tab (nothing written until saved): a target per `program` unit (named by the unit, `-2` on a
+  clash), and `modules` from the folders holding `module` / `lib` units. Build output, `.`-folders and `node_modules`
+  are not scanned.
 
 ## 3. Building
 
-- `BobBackend::buildCommand` runs `bobc` through `build::Process`, so cancel, low priority and output streaming work
-  as for CMake.
+- `BobBackend::buildSteps` (B-2) gives one `bobc` step per unit, which the session runs through `build::Process`, so
+  cancel, low priority and output streaming work as for CMake.
 - **Diagnostics.** Add a bobc format to `DiagnosticParser`. Better: ask bobc for machine-readable output
   (`--diagnostics=json`, one object per line: file, line, column, end line/column, severity, id such as
   `sema.platformHosted`, message, notes with their own locations, fix-its).
@@ -145,8 +167,9 @@ Things a plain editor can't show, and that bob's design makes cheap. Each is a b
 
 ## 6. Debugging
 
-`cppdebug` already debugs bob programs as native code: bobc writes PDBs, so breakpoints, stepping and locals work
-at the level CodeView describes them. Everything bob-specific is in `bob-proposal-debugging.md` §6 (Natvis loading,
+`cppdebug` can launch bob programs as native code, but checked 2026-12-20 bobc writes **no PDB or debug info** (no
+`-g`, no `/debug` to lld-link), so there are no source breakpoints, stepping by line or locals yet; B-2's Start
+Debugging launches the exe without symbols and says so. Debug info is bobc work before B-6. Everything bob-specific is in `bob-proposal-debugging.md` §6 (Natvis loading,
 frame names from the sidecar, `bob_*` MCP tools, the bob expression evaluator). Nothing extra is needed in the IDE
 beyond those.
 
@@ -163,7 +186,7 @@ planners use libclang. Later than everything above.
 |---|---|---|
 | B-0 Backend interface (**built and committed 2026-12-20**, see "B-0 as built") | `build::Backend`; the CMake code moved behind it; no behaviour change. | All `cppbuild_tests` and `codetools_guitests` pass unchanged. |
 | B-1 Editing (**built 2026-12-20**, see "B-1 as built") | `lex` bob lexer and language; highlighting, folding, lexer outline. | `lex_tests` over bob's own `tests/programs`; open a `.bob` file and see it highlighted. |
-| B-2 Build and run | Project detection, `bob.json5` (or bobc's own format), `BobBackend`, bobc diagnostics in Problems, run configurations (exe, and QEMU for UEFI). | Build a bob example with an error; click the problem; fix; build; run. |
+| B-2 Build and run (**built 2026-12-20**, see "B-2 as built") | Project detection, `bob.json5` (or bobc's own format), `BobBackend`, bobc diagnostics in Problems, run configurations (exe, and QEMU for UEFI). | Build a bob example with an error; click the problem; fix; build; run. |
 | B-3 bobc server | `bobc --serve`: diagnostics while typing, outline, definition, hover. | Typing an error shows a squiggle within a second; F12 on a selector opens its declaration. |
 | B-4 Navigation and refactoring | References, rename, completion after a send. | Rename a selector across modules as one undo step. |
 | B-5 bob views | Dispatch, effects, ownership, layout (§5). | Each view on the bob test programs. |
@@ -229,8 +252,8 @@ B-0 as built (2026-12-20).
     sample needing CMake, and the VS-hosted test).
 
 B-1 as built (2026-12-20; bob `abc8ef9`, read only).
-- **Open after B-1:** the `}` outdent matches braces by count, so a brace inside a string or comment can misplace it;
-  the breadcrumb and outline are lexer-only (B-3 replaces them with bobc's); no bob icon (`.bob` uses the source icon).
+- **Open after B-1:** ~~the `}` outdent matches braces by count~~ (fixed with B-2: it matches with the language's
+  lexer tokens, C++, CMake and bob); the breadcrumb and outline are lexer-only (B-3 replaces them with bobc's); no bob icon (`.bob` uses the source icon).
 - **The lexer** (`include/lex/bob_lexer.h`, `src/lex/bob_lexer.cpp`, `lex::BobLexer`): bobSyntax's rules
   (`src/syntax/lexer/lexer.cpp`, `literals.cpp`), not the plan's examples.
   - Token kinds as bob's: identifier, keywordSelector (`at:`; the colon is part of it, never before `=`, never after a
@@ -305,10 +328,137 @@ B-1 as built (2026-12-20; bob `abc8ef9`, read only).
   - `.bobi` interfaces are written by the compiler (from a `module` / `lib` unit), not by hand. (`bob.json5` in §2 is
     this plan's own proposal for a project file, since bob has none; it is a B-2 decision, not a bob fact.)
 
+B-2 as built (2026-12-20; bob `abc8ef9`, read only).
+- **Follow-up from B-1:** the typed `}` outdent (`EditorTyping::outdentClosingBrace`) takes the editor's language
+  (C++, CMake or bob) and matches braces with its lexer's tokens: a brace in a string, a comment or a bob `#{ }#`
+  doesn't count, and a `}` typed inside one changes nothing. Test: `EditorTyping.BracesInStringsAndCommentsDoNot...`.
+- **`bob.json5`** as in §2 (`include/build/bobproject.h`, `src/build/bobproject.cpp`, namespace `build::bob`):
+  - `parseProject` / `readProject`;
+  - `unitOf` / `readUnit`: a file's unit kind, name and imports from the B-1 lexer outline (cppbuild now links `lex`);
+  - `buildOrder` and `bobcCommand`, described below;
+  - `findBobc`;
+  - `hasSourcesWithoutProject` and `draftProject` ("Create bob.json5");
+  - `planUefiRun`.
+- **The import order** follows bobc's lookup. Each import is looked for in the importer's folder first, then in each
+  `modules` folder, never in subfolders.
+  - A `.bob` whose unit is a module or lib with that name (not its file name) is compiled, before whatever imports it.
+  - A `.bobi` with no source is taken as prebuilt and skipped.
+  - A missing module is an error naming the importer and the folders searched.
+  - A cycle is an error naming it: `import cycle: a -> b -> c -> a`.
+- **The bobc command line** for each unit, in this order:
+  - `bobc <file> -o <output>`;
+  - for the target's main file only, its kind's flags;
+  - `--module-path=<output folder>`, then each `modules` folder;
+  - the profile's flags, then the target's.
+  - A module's `-o` is `<output>/<name>.lib`, and bobc writes the `.bobi` beside it.
+- **The `Backend` interface changed:** `buildCommand` became
+  `buildSteps(choice, action, target, steps, error)`, which returns a list of `BuildStep`s. Each step is a command, or
+  in-process `work` (bob's Clean).
+  - A failed plan is an error before anything runs.
+  - No steps means "Everything is up to date.", and an empty `configureCommand` means "Nothing to configure."
+  - The session stops at the first step that fails.
+  - New `problem()`: why there are no choices (bob.json5's errors).
+  - `CMakeBackend` returns its one `cmake --build` step.
+- **`build::BobBackend`** (`bobbackend.h/.cpp`). `detectBackend` picks it when there is a bob.json5 and no CMake
+  files; CMake wins when both are there.
+  - The choices are the profiles. `needsConfigure` is false. The targets come from bob.json5 (exe / uefi / library;
+    artifact = `outputOf`).
+  - `prepare` finds bobc (the error lists where it looked).
+  - **Build of a target:** its modules in import order, then its main file. A module two targets share is compiled
+    once per run.
+  - **Up-to-date skipping is done** (on Build; Rebuild compiles everything). A module is skipped when its `.lib` and
+    `.bobi` exist and are newer than:
+    - its source;
+    - bob.json5;
+    - the `.bobi` of each module it imports.
+    - A module this run recompiles counts as changed for everything that imports it.
+    - A program also has to be newer than every module `.lib`.
+    - Times only: bobc's interface fingerprints are not read. A changed implementation with the same interface still
+      rebuilds the importers, which is safe but more than needed.
+  - **Clean** deletes the files the build writes for each unit, and nothing else in the folder: the exe / efi / dll /
+    lib, the `.bobi`, and a dll's `.lib`, `.h` and `.exp`.
+  - **Tool paths** come from `build::setBobToolOptions`. BuildController feeds it from the IDE's settings before each
+    run: `CodeTools.bob.root`, `.qemu` and `.ovmf`, under Options > Build > bob.
+- **`BobOutputParser`** (diagnostics.h) reads bobc's output:
+  - `path:line:col: severity: message [code]`: the code goes on `Diagnostic::code` and is taken off the message.
+    Relative paths are resolved against the folder.
+  - The source and caret lines are skipped.
+  - `    fix: replace 'X' with 'Y'` attaches to the diagnostic before it. `Diagnostic` gained
+    `std::vector<FixIt> fixes`: the Problems description shows "(fix: replace 'X' with 'Y')", and MCP's problems
+    have `fixes: [{replace, with}]`.
+  - Driver errors (`bobc: error: ...`) and lld-link's are file-less problems. "2 errors" and other lines are ignored.
+  - Problems click to their place as CMake's do.
+- **IDE:**
+  - **The build toolbar** has a **Create bob.json5** button, shown only for a folder with `.bob` files and no
+    bob.json5, with "This folder has .bob files but no bob.json5." in the status. It opens the draft as an unsaved tab
+    (`DocumentsController::openNewText`).
+  - **bob.json5 is watched:** the poll compares its timestamp. Made, edited or removed, the backend is detected
+    again, so saving the draft turns the folder into a bob project with no reopen.
+  - **The build status** shows bob.json5's errors when there are no profiles.
+  - **Run:**
+    - An exe target runs like a CMake one.
+    - A uefi target (`EFI application`) runs under QEMU (bob's docs/boot.md command line, `-serial stdio`, output in
+      the Program tab). Its `.efi` is copied to `<output>/<target>.esp/EFI/BOOT/BOOTX64.EFI`.
+    - Without QEMU or OVMF, the message names what is missing and where it looked.
+  - **Start Debugging:** on a bob exe it launches it under the debugger, saying that bobc writes no debug info yet and
+    bob-aware debugging is B-6. On a uefi target it runs under QEMU and says it can't be debugged yet.
+- **MCP:**
+  - `build_presets` has `kind` (cmake / bob) and the profiles as choices, plus bob.json5's errors in `errors` and a
+    note when there is no bob.json5.
+  - `build_select` and `build_run` work unchanged.
+  - The `cmake_*` tools say "the folder is not built with CMake (it builds with bob; see build_presets)".
+  - New command `build.createBobProject`.
+- **Tests:**
+  - `unittests/test_bob_build.cpp` (in cppbuild_tests, 14 tests):
+    - bob.json5 reading and each error;
+    - units from the outline;
+    - the import order, including a unit found by name, a prebuilt `.bobi`, a missing module, a wrong main kind and
+      a cycle;
+    - the bobc command lines per profile and kind;
+    - the bobc lookup order;
+    - the parser on bobc output captured from real runs (`unittests/fixtures/bob`: syntaxError, notYet, setterFix,
+      importNotFound, lintWarning, driverError);
+    - Create bob.json5 on a folder;
+    - detection and the choices;
+    - the build steps, covering modules first, shared modules once, up to date, a changed module, Clean, and a missing
+      module;
+    - the no-project message;
+    - the uefi plan;
+    - a real build with bobc (an error in the module, fixed, the run prints "twice 21 is 42", then up to date).
+  - GUI (`guitest/codetools_bob_tests.cpp`):
+    - `ABobProjectBuildsModulesFirstShowsItsProblemsAndRuns` is the exit test. The build fails in the module, before
+      the program; the problem opens line 4; it is fixed with keys; the next build compiles the module before the
+      program; Ctrl+F5 prints "twice 21 is 42".
+    - `CreateBobJson5DraftsOneAsAnUnsavedTab`: the button, the draft, nothing on disk until Ctrl+S, then a bob
+      project.
+- **Results:**
+  - cppbuild 50, nativeeditcontrols 1273, lex 96, newui 2153, cpptools 120, codegen 162, ide 28, claudepanel 116,
+    classmodel 17, analysis 35, cppdebug 77; checkViewOwnership clean.
+  - codetools_guitests 96/96; guitest_tests 30 passed and 2 skipped (Templates code size, VS-hosted).
+- **Open after B-2:**
+  - no QEMU run was tried for real (no QEMU here); the command line is bob's docs/boot.md one;
+  - no PDBs (bobc);
+  - fingerprints aren't read;
+  - `.json5` files open as plain text;
+  - bob.json5's `modules` folders are not recursive;
+  - the explorer's Products view doesn't show bob targets yet.
+- **bobc changes that would have made this easier:**
+  - **JSON diagnostics** (`--diagnostics=json`). Fix-its carry no location (only the text to replace), and the
+    message is UTF-8 with no stated encoding.
+  - **A `--deps` / `--imports` query.** Then the IDE wouldn't need its own lexer outline to find imports and wouldn't
+    have to repeat bobc's lookup order.
+  - **The importer's folder is searched before `--module-path`.** So a stale `name.bobi` beside the sources shadows the
+    one the build just wrote. The IDE can't stop this, only avoid writing there.
+  - **No rebuild of stale importers.** bobc names them; a `--rebuild-stale` (or a fingerprint query) would let the
+    IDE skip work by interface rather than by time.
+  - **Debug info** (`-g` and lld-link `/debug`), needed for any source-level debugging.
+  - The driver's errors (`bobc: error: input file ... not found`) carry no code.
+
 ## 9. Open questions
 
-1. bob's project format (§2), and whether `bobc` or a separate tool reads it.
+1. ~~bob's project format (§2)~~ Decided in B-2: `bob.json5`, read by the IDE only. Whether bobc should read it too
+   (`bobc build`) stays open.
 2. ~~bobc's LLVM version, and whether its front end is usable as a library (§4).~~ Checked 2026-12-20: LLVM 23.1.2,
    the same as ours, and the front end (`bobSyntax`, `bobSemantic`) has no LLVM. Still open: in process or `--serve`.
 3. Whether the bobc server lives in the bob repo (likely: it is bobc) with the IDE only as a client.
-4. QEMU and firmware paths for UEFI targets: per user (settings) or per project.
+4. ~~QEMU and firmware paths for UEFI targets~~ Both (B-2): bob.json5 first, then the IDE's options.

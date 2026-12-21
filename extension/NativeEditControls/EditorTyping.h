@@ -5,6 +5,8 @@
 
 // What the editor's typing helpers do to the text, as plain functions over a string: Ctrl+/ comment toggling, Enter
 // keeping the indent, a typed } outdenting. CppEditor applies the result; the language gives the comment prefix.
+namespace lex { class Language; }
+
 namespace CodeToolsVsix
 {
     // Replace `length` characters at `start` with `replacement`, then select anchor..caret.
@@ -35,6 +37,7 @@ namespace CodeToolsVsix
     TypingEdit newlineWithIndent(const std::wstring& text, std::size_t selStart, std::size_t selEnd);
 
     // A } just typed at `offset`: when only whitespace is before it on its line, that indent becomes the indent of
-    // the line its { is on (braces matched by count, back from it), or one level less when there is no {.
-    TypingEdit outdentClosingBrace(const std::wstring& text, std::size_t offset);
+    // the line its { is on, or one level less when there is no {. With a language, braces are matched by its tokens
+    // (one in a string or comment doesn't count, and a typed } that is in one changes nothing); without, by count.
+    TypingEdit outdentClosingBrace(const std::wstring& text, std::size_t offset, const lex::Language* language = nullptr);
 }

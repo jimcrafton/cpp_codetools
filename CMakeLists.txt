@@ -514,8 +514,12 @@ add_library(cppbuild STATIC
     src/build/devenv.cpp
     src/build/backend.cpp
     src/build/cmakebackend.cpp
+    src/build/bobproject.cpp
+    src/build/bobbackend.cpp
     src/build/session.cpp
     include/build/backend.h
+    include/build/bobproject.h
+    include/build/bobbackend.h
     include/build/cmakebackend.h
     include/build/presets.h
     include/build/diagnostics.h
@@ -523,8 +527,8 @@ add_library(cppbuild STATIC
     include/build/devenv.h
     include/build/session.h)
 target_include_directories(cppbuild PUBLIC include PRIVATE "${newui_SOURCE_DIR}/3rdparty/json5/include")
-# cmakemodel reads the File API reply: the targets the build panel offers.
-target_link_libraries(cppbuild PUBLIC cmakemodel)
+# cmakemodel reads the File API reply: the targets the build panel offers. lex: bob's units and imports (its outline).
+target_link_libraries(cppbuild PUBLIC cmakemodel PRIVATE lex)
 if(MSVC)
     target_compile_options(cppbuild PRIVATE /utf-8)
 endif()

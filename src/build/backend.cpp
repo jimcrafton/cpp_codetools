@@ -1,5 +1,6 @@
 #include "build/backend.h"
 
+#include "build/bobbackend.h"
 #include "build/cmakebackend.h"
 
 namespace build {
@@ -28,7 +29,9 @@ std::shared_ptr<Backend> detectBackend(const std::filesystem::path& folder, std:
     if (has("CMakeLists.txt") || has("CMakePresets.json") || has("CMakeUserPresets.json")) {
         return std::make_shared<CMakeBackend>(folder, std::move(devEnv));
     }
-    // B-2: a bob project file -> BobBackend.
+    if (has(bob::Project::kFile)) {
+        return std::make_shared<BobBackend>(folder);
+    }
     return nullptr;
 }
 

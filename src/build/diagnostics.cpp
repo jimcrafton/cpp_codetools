@@ -199,4 +199,65 @@ std::vector<Diagnostic> DiagnosticParser::finish() {
     return out;
 }
 
+BobOutputParser::BobOutputParser(std::filesystem::path folder) : folder_(std::move(folder)) {}
+
+std::vector<Diagnostic> BobOutputParser::feed(const std::string& rawLine) {
+    // path:line:col: severity: message [code]
+    static const std::regex header(R"(^(.+?):(\d+):(\d+): (error|warning|note): (.*?)(?: \[([A-Za-z][\w.]*)\])?$)");
+    // "    fix: replace 'old' with 'new'" (the texts may hold quotes: the last "' with '" splits them)
+    static const std::regex fix(R"(^    fix: replace '(.*)' with '(.*)'$)");
+    static const std::regex tool(R"(^(bobc|lld-link): (error|warning): (.*)$)");
+    std::string line = rawLine;
+    while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) {
+        line.pop_back();
+    }
+    std::vector<Diagnostic> out;
+    std::smatch m;
+    if (std::regex_match(line, m, fix)) {
+        if (pending_) {
+            pending_->fixes.push_back({m[1].str(), m[2].str()});
+        }
+        return out;
+    }
+    if (!line.empty() && line[0] == ' ') {
+        return out;   // the source line and the caret under it
+    }
+    if (std::regex_match(line, m, header)) {
+        out = finish();
+        Diagnostic d;
+        std::filesystem::path file = std::filesystem::u8path(m[1].str());
+        if (file.is_relative()) {
+            file = folder_ / file;
+        }
+        d.file = file.lexically_normal().make_preferred();
+        d.line = static_cast<std::uint32_t>(std::stoul(m[2].str()));
+        d.column = static_cast<std::uint32_t>(std::stoul(m[3].str()));
+        d.severity = severityOf(m[4].str());
+        d.message = m[5].str();
+        d.code = m[6].matched ? m[6].str() : std::string();
+        d.tool = "bobc";
+        pending_ = std::move(d);
+        return out;
+    }
+    if (std::regex_match(line, m, tool)) {
+        out = finish();
+        Diagnostic d;
+        d.severity = severityOf(m[2].str());
+        d.message = m[3].str();
+        d.tool = m[1].str() == "bobc" ? "bobc" : "linker";
+        out.push_back(std::move(d));
+        return out;
+    }
+    return out;   // "2 errors", "bobc: wrote ...", program output
+}
+
+std::vector<Diagnostic> BobOutputParser::finish() {
+    std::vector<Diagnostic> out;
+    if (pending_) {
+        out.push_back(std::move(*pending_));
+        pending_.reset();
+    }
+    return out;
+}
+
 } // namespace build

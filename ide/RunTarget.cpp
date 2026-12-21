@@ -53,7 +53,8 @@ namespace codetools
 
     std::optional<build::TargetInfo> pickRunTarget(const std::vector<build::TargetInfo>& targets, const std::string& selected, std::string& error)
     {
-        const auto runnable = [](const build::TargetInfo& t) { return t.type == "executable" && !t.artifact.empty(); };
+        // A bob uefi target runs under QEMU (RunController).
+        const auto runnable = [](const build::TargetInfo& t) { return (t.type == "executable" || t.type == "EFI application") && !t.artifact.empty(); };
         if (!selected.empty() && selected != "all")
         {
             const auto found = std::find_if(targets.begin(), targets.end(), [&selected](const build::TargetInfo& t) { return t.name == selected; });

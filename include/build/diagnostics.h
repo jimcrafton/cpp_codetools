@@ -15,6 +15,15 @@ namespace build {
 
 enum class Severity { Error, Warning, Note };
 
+// A replacement a tool suggests (bobc's "fix: replace 'count:' with 'count :='"): the text to replace, at the
+// diagnostic's place, and what to put there.
+struct FixIt {
+    std::string replace;
+    std::string with;
+
+    bool operator==(const FixIt& o) const { return replace == o.replace && with == o.with; }
+};
+
 const char* severityName(Severity severity);
 
 struct Diagnostic {
@@ -24,7 +33,8 @@ struct Diagnostic {
     std::uint32_t column = 0;
     std::string code;             // "C2065", "LNK2019", "" when none
     std::string message;
-    std::string tool;             // compiler | linker | cmake | ninja
+    std::string tool;             // compiler | linker | cmake | ninja | bobc
+    std::vector<FixIt> fixes;     // what the tool suggests (bobc)
 
     bool operator==(const Diagnostic& o) const {
         return std::tie(severity, file, line, column, code, message) == std::tie(o.severity, o.file, o.line, o.column, o.code, o.message);
@@ -62,6 +72,22 @@ private:
     std::optional<Diagnostic> cmake_;   // a CMake message still collecting its lines
     bool cmakeHasText_ = false;
     std::set<std::string> seen_;
+};
+
+// The bob backend's: bobc's "path:line:col: severity: message [code]" (the code kept apart), its source and caret
+// lines skipped, its "fix: replace '...' with '...'" lines attached to the diagnostic before them; "bobc: error: ..."
+// (the driver's own) and "lld-link: error: ..." too. A diagnostic completes on the next one or finish().
+class BobOutputParser : public OutputParser {
+public:
+    // Relative paths are resolved against folder (bobc runs there).
+    explicit BobOutputParser(std::filesystem::path folder);
+
+    std::vector<Diagnostic> feed(const std::string& line) override;
+    std::vector<Diagnostic> finish() override;
+
+private:
+    std::filesystem::path folder_;
+    std::optional<Diagnostic> pending_;
 };
 
 } // namespace build

@@ -1,5 +1,6 @@
 #include "build/session.h"
 
+#include "build/bobproject.h"
 #include "build/cmakebackend.h"
 
 #include <algorithm>
@@ -44,6 +45,11 @@ void BuildSession::setFolder(const std::filesystem::path& folder) {
         current->reload();   // same folder, same kind: keep its targets and read its project files again
         found = current;
     }
+    const bool bobWithoutProject = !found && bob::hasSourcesWithoutProject(folder);
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        bobWithoutProject_ = bobWithoutProject;
+    }
     setFolder(folder, std::move(found));
 }
 
@@ -72,6 +78,11 @@ void BuildSession::setFolder(const std::filesystem::path& folder, std::shared_pt
         backend->watch(selected);
         backend->refreshTargets();
     }
+}
+
+bool BuildSession::bobSourcesWithoutProject() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return bobWithoutProject_ && !backend_;
 }
 
 std::filesystem::path BuildSession::folder() const {
@@ -188,8 +199,15 @@ bool BuildSession::start(Action action, const std::string& target, std::string& 
         }
     }
     if (!choice) {
-        // B-2 adds bob's project file to the list.
-        error = folder_.empty() ? "no folder is open" : "the folder has nothing to build (no CMakeLists.txt or CMakePresets.json)";
+        if (folder_.empty()) {
+            error = "no folder is open";
+        } else if (backend_ && !backend_->problem().empty()) {
+            error = backend_->problem();
+        } else if (bobWithoutProject_) {
+            error = "the folder has .bob files but no bob.json5 (Create bob.json5 in the Build panel writes one)";
+        } else {
+            error = "the folder has nothing to build (no CMakeLists.txt, CMakePresets.json or bob.json5)";
+        }
         return false;
     }
     if (worker_.joinable()) {
@@ -330,10 +348,37 @@ void BuildSession::run(Action action, std::shared_ptr<Backend> backend, Choice c
         fail(error);
     }
     if (ok && (action == Action::Configure || backend->needsConfigure(choice.id))) {
-        ok = step(*backend, choice.id, backend->configureCommand(choice.id), env, exitCode);
+        const std::vector<std::string> configure = backend->configureCommand(choice.id);
+        if (configure.empty()) {
+            line("Nothing to configure.");
+        } else {
+            ok = step(*backend, choice.id, configure, env, exitCode);
+        }
     }
     if (ok && action != Action::Configure) {
-        ok = step(*backend, choice.id, backend->buildCommand(choice.id, action, target), env, exitCode);
+        std::vector<BuildStep> steps;
+        ok = backend->buildSteps(choice.id, action, target, steps, error);
+        if (!ok) {
+            fail(error);
+        } else if (steps.empty()) {
+            line("Everything is up to date.");
+        }
+        for (std::size_t i = 0; ok && i < steps.size(); ++i) {
+            if (!steps[i].note.empty()) {
+                line(steps[i].note);
+            }
+            if (steps[i].work) {
+                error.clear();
+                ok = steps[i].work([this](const std::string& text) { line(text); }, error);
+                if (!ok) {
+                    fail(error);
+                }
+            } else if (!steps[i].command.empty()) {
+                ok = step(*backend, choice.id, steps[i].command, env, exitCode);
+            }
+            std::lock_guard<std::mutex> lock(mutex_);
+            ok = ok && !cancelRequested_;
+        }
     }
     backend->readTargetsNow(choice.id);
     const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();

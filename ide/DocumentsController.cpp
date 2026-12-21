@@ -467,6 +467,20 @@ namespace codetools
         }
     }
 
+    NativeEditor* DocumentsController::openNewText(const std::wstring& path, const std::wstring& text)
+    {
+        if (tabs_->find(path))
+        {
+            return tabs_->open(path, typeFor(path));   // selects it
+        }
+        NativeEditor* editor = tabs_->openNew(path, typeFor(path), [&path, &text](NativeEditor& made) { return made.loadNew(path, text); });
+        if (editor == nullptr && context_ != nullptr && context_->status)
+        {
+            context_->status("Couldn't make " + newui::wideToUtf8(path));
+        }
+        return editor;
+    }
+
     NativeEditor* DocumentsController::openNewDiagram(const std::wstring& path, const std::string& text, bool askName)
     {
         NativeEditor* editor = tabs_->openNew(path, DocumentType::ClassDiagram, [&text, &path](NativeEditor& made) {

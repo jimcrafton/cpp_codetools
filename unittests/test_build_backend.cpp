@@ -103,11 +103,15 @@ public:
         configured_ = true;
         return {"cmd.exe", "/d", "/c", "echo configured"};
     }
-    std::vector<std::string> buildCommand(const std::string&, Action action, const std::string& target) override {
+    bool buildSteps(const std::string&, Action action, const std::string& target, std::vector<BuildStep>& steps, std::string&) override {
+        BuildStep step;
         if (action == Action::Rebuild) {
-            return {"cmd.exe", "/d", "/c", "echo waiting& ping -n 60 127.0.0.1 >nul"};
+            step.command = {"cmd.exe", "/d", "/c", "echo waiting& ping -n 60 127.0.0.1 >nul"};
+        } else {
+            step.command = {"cmd.exe", "/d", "/c", "echo env=%FAKE_BACKEND% target=" + target + "& echo FAKE-ERROR src\\shape.bob:7: no such selector& exit /b 1"};
         }
-        return {"cmd.exe", "/d", "/c", "echo env=%FAKE_BACKEND% target=" + target + "& echo FAKE-ERROR src\\shape.bob:7: no such selector& exit /b 1"};
+        steps.push_back(std::move(step));
+        return true;
     }
     std::unique_ptr<OutputParser> parser(const std::string&) const override { return std::make_unique<FakeParser>(folder_); }
 

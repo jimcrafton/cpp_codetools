@@ -58,6 +58,8 @@ public:
     // The same with a given backend (null: nothing to build).
     void setFolder(const std::filesystem::path& folder, std::shared_ptr<Backend> backend);
     std::filesystem::path folder() const;
+    // No backend, and .bob files with no bob.json5 (as of the last setFolder): "Create bob.json5" is offered.
+    bool bobSourcesWithoutProject() const;
     std::shared_ptr<Backend> backend() const;
     // The backend when it is CMake's (presets, the File API model, cmake.exe), else null.
     std::shared_ptr<CMakeBackend> cmakeBackend() const;
@@ -111,6 +113,7 @@ private:
     std::atomic<std::uint64_t> version_{1};   // plus the backend's
     std::filesystem::path folder_;
     std::shared_ptr<Backend> backend_;
+    bool bobWithoutProject_ = false;
     std::string selected_;
     Status status_;
     std::deque<std::string> output_;

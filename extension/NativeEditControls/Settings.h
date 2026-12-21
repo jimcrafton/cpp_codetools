@@ -43,6 +43,12 @@ namespace CodeToolsVsix
         // Project explorer
         static constexpr Def kExplorerDefaultView{ "CodeTools.explorer.defaultView", "Symbols" };
 
+        // bob (codetools IDE, B-2): a bob checkout whose out/build/x64-release (or x64-debug)/bin has bobc.exe, used when
+        // bob.json5 names no bobc (then BOB_ROOT, then PATH); QEMU and OVMF firmware for running uefi targets.
+        static constexpr Def kBobRoot{ "CodeTools.bob.root", "" };
+        static constexpr Def kBobQemu{ "CodeTools.bob.qemu", "" };
+        static constexpr Def kBobOvmf{ "CodeTools.bob.ovmf", "" };
+
         // GUI test automation. Only a DLL built with CPPTOOLS_VS_AUTOMATION acts on it; empty = off.
         static constexpr Def kAutomationPipe{ "CodeTools.automation.pipe", "" };
 

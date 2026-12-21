@@ -3,6 +3,9 @@
 
 #include "../extension/NativeEditControls/EditorTyping.h"
 
+#include <lex/bob_language.h>
+#include <lex/cpp_language.h>
+
 #include <gtest/gtest.h>
 
 using namespace CodeToolsVsix;
@@ -103,4 +106,25 @@ TEST(EditorTyping, ATypedClosingBraceLinesUpWithItsOpeningLine) {
     EXPECT_FALSE(outdentClosingBrace(L"{\n}", 2).changes);
     EXPECT_FALSE(outdentClosingBrace(L"}", 0).changes);
     EXPECT_EQ(applyEdit(L"x\n    }", outdentClosingBrace(L"x\n    }", 6)), L"x\n}");
+}
+
+TEST(EditorTyping, BracesInStringsAndCommentsDoNotCountWithTheLanguagesTokens) {
+    // C++: a { in a string and one in a comment, between the real one and the typed }.
+    const std::wstring cpp = L"void f() {\n    s = \"{\";  // {\n    /* { */\n        }";
+    TypingEdit edit = outdentClosingBrace(cpp, cpp.size() - 1, &lex::cppLanguage());
+    EXPECT_EQ(applyEdit(cpp, edit), L"void f() {\n    s = \"{\";  // {\n    /* { */\n}");
+    // Counting every brace gets it wrong: that is what the tokens fix.
+    EXPECT_NE(applyEdit(cpp, outdentClosingBrace(cpp, cpp.size() - 1)), applyEdit(cpp, edit));
+
+    // bob: # and #{ }# comments, a string, an interpolation.
+    const std::wstring bob = L"class A {\n    msg f {\n        s := \"{ \\(x) }\"; # }\n        #{ } }#\n        }";
+    edit = outdentClosingBrace(bob, bob.size() - 1, &lex::bobLanguage());
+    EXPECT_EQ(applyEdit(bob, edit), L"class A {\n    msg f {\n        s := \"{ \\(x) }\"; # }\n        #{ } }#\n    }");
+
+    // A } typed inside a comment changes nothing (counting would outdent it).
+    const std::wstring inComment = L"{\n#{\n    }";
+    EXPECT_FALSE(outdentClosingBrace(inComment, inComment.size() - 1, &lex::bobLanguage()).changes);
+    EXPECT_TRUE(outdentClosingBrace(inComment, inComment.size() - 1).changes);
+    const std::wstring inCppComment = L"{\n/*\n    }";
+    EXPECT_FALSE(outdentClosingBrace(inCppComment, inCppComment.size() - 1, &lex::cppLanguage()).changes);
 }

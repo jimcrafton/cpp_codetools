@@ -53,6 +53,9 @@ namespace codetools
         void buildFinished(const build::Status& status);
         void launch(Mode mode, const LaunchPlan& plan);
         void runProgram(const LaunchPlan& plan);
+        // A bob uefi target: under QEMU with OVMF, or why not.
+        void runUefi(Mode mode, const std::string& target);
+        bool bobFolder() const;
         void stop();
         bool busy() const;
         void editSettings();

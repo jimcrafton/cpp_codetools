@@ -62,6 +62,9 @@ namespace codetools
         // A new class diagram that isn't on disk yet, named `path` (marked modified), from .ctdiagram text. Its first save
         // writes it: at `path`, or where the user picks (Save As) when `askName`. Closed untouched, it leaves nothing.
         CodeToolsVsix::NativeEditor* openNewDiagram(const std::wstring& path, const std::string& text, bool askName);
+        // A new text document that isn't on disk yet, named `path` (marked modified); its first save writes it there.
+        // The tab already showing `path`, when there is one, instead.
+        CodeToolsVsix::NativeEditor* openNewText(const std::wstring& path, const std::wstring& text);
         // open(), with the caret at line:column (1-based).
         CodeToolsVsix::NativeEditor* openAt(const std::wstring& path, std::size_t line, std::size_t column);
         // Tints lines (a jump target) in an open C++ editor; "line:column:endLine:endColumn" when both columns are known.

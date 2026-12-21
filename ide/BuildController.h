@@ -96,6 +96,9 @@ namespace codetools
 
     private:
         void poll();
+        void watchBobProject();
+        // "Create bob.json5": a draft from the folder's bob files, as an unsaved tab.
+        void createBobProject();
         void syncPresets();
         void syncTargets();
         void appendOutput(const std::vector<std::string>& lines);
@@ -113,6 +116,9 @@ namespace codetools
         std::string preferredTarget_;
         std::filesystem::path compileDatabase_;   // what cpptools::setProjectCompileDatabase was last told
         std::filesystem::path compileRoot_;
+        // bob.json5 as last seen (B-2): made, edited or removed, the folder's backend is found again.
+        std::filesystem::path bobProjectFolder_;
+        std::optional<std::filesystem::file_time_type> bobProjectStamp_;
         std::vector<std::string> targetNames_;   // the target list's rows; "" = all
         std::uint64_t seenVersion_ = 0;
         static constexpr std::uint64_t kNoVersion = ~std::uint64_t(0);   // poll() reads the session again
@@ -143,6 +149,7 @@ namespace codetools
         newui::Label* problemsSummary_ = nullptr;
         newui::TableView* problemsView_ = nullptr;
         ProblemsTableModel* problemsModel_ = nullptr;
+        newui::Button* createBobButton_ = nullptr;
         newui::Button* fixButton_ = nullptr;
         newui::Button* fixAllButton_ = nullptr;
         std::vector<std::pair<newui::Button*, std::string>> buttons_;   // button, command id

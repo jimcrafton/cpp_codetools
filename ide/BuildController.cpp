@@ -5,6 +5,9 @@
 #include "OutputController.h"
 
 #include <ClassEdits.h>
+#include <Settings.h>
+
+#include <build/bobbackend.h>
 
 #include <cpptools/compileflags.h>
 
@@ -95,7 +98,15 @@ namespace codetools
         {
         case 0: return std::string(build::severityName(d.severity));
         case 1: return d.code;
-        case 2: return d.message;
+        case 2:
+        {
+            std::string text = d.message;
+            for (const build::FixIt& fix : d.fixes)
+            {
+                text += "  (fix: replace '" + fix.replace + "' with '" + fix.with + "')";
+            }
+            return text;
+        }
         case 3: return d.file.empty() ? std::string() : newui::wideToUtf8(d.file.filename().wstring());
         case 4: return d.line > 0 ? std::to_string(d.line) : std::string();
         }
@@ -149,6 +160,14 @@ namespace codetools
             presetList_ = buildBody->findView<newui::DropDownList>("buildPreset");
             targetList_ = buildBody->findView<newui::DropDownList>("buildTarget");
             statusLabel_ = buildBody->findView<newui::Label>("buildStatus");
+            createBobButton_ = buildBody->findView<newui::Button>("buildCreateBobButton");
+            if (createBobButton_ != nullptr)
+            {
+                createBobButton_->onClick.add([this](newui::Control&) {
+                    context_->commands->run("build.createBobProject");
+                    return newui::SyncReturn::Handled;
+                });
+            }
             output_ = buildBody->findView<newui::TextControl>("buildOutput");
             if (auto* scroll = buildBody->findView<newui::ScrollView>("buildOutputScroll"))
             {
@@ -263,6 +282,7 @@ namespace codetools
         commands.add(mcpSafe({"build.rebuild", start(build::Action::Rebuild), idle}));
         commands.add(mcpSafe({"build.clean", start(build::Action::Clean), idle}));
         commands.add(mcpSafe({"build.cancel", [this]() { session_.cancel(); }, [this]() { return session_.status().running; }}));
+        commands.add(mcpSafe({"build.createBobProject", [this]() { createBobProject(); }, [this]() { return !session_.folder().empty(); }}));
         commands.add(mcpSafe({"view.build", [this]() { context_->docks->showPanel("build"); }}));
         commands.add(mcpSafe({"view.problems", [this]() { context_->docks->showPanel("problems"); }}));
         updateButtons(false);
@@ -290,6 +310,7 @@ namespace codetools
         targetList_ = nullptr;
         targetModel_ = nullptr;
         statusLabel_ = nullptr;
+        createBobButton_ = nullptr;
         output_ = nullptr;
         problemsSummary_ = nullptr;
         problemsView_ = nullptr;
@@ -352,6 +373,9 @@ namespace codetools
             return false;
         }
         context_->documents->saveAll();
+        using Settings = CodeToolsVsix::Settings;
+        const auto path = [](const Settings::Def& def) { return std::filesystem::path(Settings::instance().getString(def)); };
+        build::setBobToolOptions({path(Settings::kBobRoot), path(Settings::kBobQemu), path(Settings::kBobOvmf)});
         session_.setFolder(session_.folder());   // its project files (CMakePresets.json, ...) may have changed
         if (!preferred_.empty())
         {
@@ -429,6 +453,7 @@ namespace codetools
     void BuildController::poll()
     {
         showMarks();   // also in a tab opened since
+        watchBobProject();
         const std::uint64_t version = session_.version();
         if (version == seenVersion_)
         {
@@ -471,9 +496,24 @@ namespace codetools
         nextLine_ = next;
         appendOutput(lines);
 
+        const bool bobWithoutProject = session_.bobSourcesWithoutProject();
+        if (createBobButton_ != nullptr && createBobButton_->isVisible() != bobWithoutProject)
+        {
+            createBobButton_->setVisible(bobWithoutProject);   // re-lays the toolbar out
+        }
         if (statusLabel_ != nullptr)
         {
-            statusLabel_->setText(status.summary);
+            std::string text = status.summary;
+            if (text.empty() && bobWithoutProject)
+            {
+                text = "This folder has .bob files but no bob.json5.";
+            }
+            else if (text.empty())
+            {
+                const std::shared_ptr<build::Backend> backend = session_.backend();
+                text = backend ? backend->problem() : std::string();
+            }
+            statusLabel_->setText(text);
         }
         updateButtons(status.running);
 
@@ -517,6 +557,57 @@ namespace codetools
                 context_->docks->showPanel("problems");
             }
             onRunFinished(*this, status);
+        }
+    }
+
+    void BuildController::watchBobProject()
+    {
+        const std::filesystem::path folder = session_.folder();
+        const std::shared_ptr<build::Backend> backend = session_.backend();
+        const bool bob = backend ? backend->kind() == build::BobBackend::kKind : session_.bobSourcesWithoutProject();
+        if (folder.empty() || !bob || session_.status().running)
+        {
+            bobProjectFolder_.clear();
+            return;
+        }
+        std::error_code ec;
+        const std::filesystem::file_time_type t = std::filesystem::last_write_time(folder / build::bob::Project::kFile, ec);
+        const std::optional<std::filesystem::file_time_type> stamp = ec ? std::nullopt : std::optional<std::filesystem::file_time_type>(t);
+        if (bobProjectFolder_ != folder)
+        {
+            bobProjectFolder_ = folder;
+            bobProjectStamp_ = stamp;
+            return;
+        }
+        if (stamp != bobProjectStamp_)
+        {
+            bobProjectStamp_ = stamp;
+            session_.setFolder(folder);   // made: a bob backend; edited: its profiles and targets again
+            if (!preferred_.empty())
+            {
+                session_.select(preferred_);
+            }
+        }
+    }
+
+    void BuildController::createBobProject()
+    {
+        const std::filesystem::path folder = session_.folder();
+        if (folder.empty())
+        {
+            context_->status("Open a folder first.");
+            return;
+        }
+        const std::filesystem::path file = folder / build::bob::Project::kFile;
+        std::error_code ec;
+        if (std::filesystem::exists(file, ec))
+        {
+            context_->documents->open(file.wstring());
+            return;
+        }
+        if (context_->documents->openNewText(file.wstring(), newui::utf8ToWide(build::bob::draftProject(folder))) != nullptr)
+        {
+            context_->status("A draft bob.json5 from the folder's .bob files: check it, then save it to build.");
         }
     }
 

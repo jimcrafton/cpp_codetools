@@ -4,6 +4,10 @@
 #include <filesystem>
 #include "CppDiagnostics.h"
 #include "CppHighlight.h"
+
+#include <lex/bob_language.h>
+#include <lex/cmake_language.h>
+#include <lex/cpp_language.h>
 #include "TextEncoding.h"
 #include "Logging.h"
 
@@ -690,7 +694,9 @@ namespace CodeToolsVsix
         }
         const std::size_t caret = textControl_->controller().cursors().front().caret;
         if (caret > 0) {
-            applyTyping(outdentClosingBrace(textControl_->model().text(), caret - 1));
+            const lex::Language* language = fileKind_ == FileKind::Cpp ? &lex::cppLanguage()
+                                          : fileKind_ == FileKind::CMake ? &lex::cmakeLanguage() : &lex::bobLanguage();
+            applyTyping(outdentClosingBrace(textControl_->model().text(), caret - 1, language));
         }
         return newui::SyncReturn::Ignored;
     }

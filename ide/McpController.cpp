@@ -1467,7 +1467,17 @@ namespace codetools
                 {
                     b.str("file", d.file.u8string()).num("line", d.line).num("column", d.column);
                 }
-                b.str("code", d.code).str("message", d.message).str("tool", d.tool).end();
+                b.str("code", d.code).str("message", d.message).str("tool", d.tool);
+                if (!d.fixes.empty())
+                {
+                    b.beginArray("fixes");
+                    for (const build::FixIt& fix : d.fixes)
+                    {
+                        b.beginObject().str("replace", fix.replace).str("with", fix.with).end();   // at line:column
+                    }
+                    b.end();
+                }
+                b.end();
             }
             b.end();
         }
@@ -1566,8 +1576,13 @@ namespace codetools
             const std::shared_ptr<build::CMakeBackend> cmake = session.cmakeBackend();
             const build::Presets presets = cmake ? cmake->presets() : build::Presets{};
             const std::string selected = session.selected();
+            const std::shared_ptr<build::Backend> backend = session.backend();
             mcp::ResultBuilder b;
-            b.str("folder", session.folder().u8string()).str("selected", selected);
+            b.str("folder", session.folder().u8string()).str("kind", backend ? backend->kind() : std::string()).str("selected", selected);
+            if (session.bobSourcesWithoutProject())
+            {
+                b.str("note", "the folder has .bob files but no bob.json5 (the build.createBobProject command drafts one, unsaved)");
+            }
             b.beginArray("presets");
             if (cmake)
             {
@@ -1602,10 +1617,15 @@ namespace codetools
                 b.beginObject().str("name", t.name).str("type", t.type).str("kind", t.kind).str("artifact", t.artifact).end();
             }
             b.end();
-            if (!presets.errors.empty())
+            std::vector<std::string> errors = presets.errors;
+            if (!cmake && backend && !backend->problem().empty())
+            {
+                errors.push_back(backend->problem());
+            }
+            if (!errors.empty())
             {
                 b.beginArray("errors");
-                for (const std::string& e : presets.errors)
+                for (const std::string& e : errors)
                 {
                     b.str("", e);
                 }

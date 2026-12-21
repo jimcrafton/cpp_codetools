@@ -1,5 +1,7 @@
 #include "EditorTyping.h"
 
+#include <lex/highlight.h>
+
 #include <vector>
 
 namespace CodeToolsVsix
@@ -174,7 +176,7 @@ namespace CodeToolsVsix
         return edit;
     }
 
-    TypingEdit outdentClosingBrace(const std::wstring& text, std::size_t offset)
+    TypingEdit outdentClosingBrace(const std::wstring& text, std::size_t offset, const lex::Language* language)
     {
         TypingEdit edit;
         if (offset >= text.size() || text[offset] != L'}') {
@@ -184,20 +186,44 @@ namespace CodeToolsVsix
         if (indentEnd(text, start, offset) != offset) {
             return edit;   // something else is before it on its line
         }
+        // The braces before it that are code: by the language's tokens (not in strings or comments), else every one.
+        std::vector<std::size_t> braces;
+        bool typedIsCode = language == nullptr;
+        if (language != nullptr) {
+            const std::unique_ptr<lex::LexerBase> lexer = language->createLexer(text, lex::LexerOptions{});
+            for (lex::Token t = lexer->next(); !t.isEof() && t.offset <= offset; t = lexer->next()) {
+                const bool code = t.cls == lex::TokenClass::Punctuation || t.cls == lex::TokenClass::Operator;
+                if (!code || t.length != 1 || (text[t.offset] != L'{' && text[t.offset] != L'}')) {
+                    continue;
+                }
+                if (t.offset == offset) {
+                    typedIsCode = true;
+                } else {
+                    braces.push_back(t.offset);
+                }
+            }
+        } else {
+            for (std::size_t i = 0; i < offset; ++i) {
+                if (text[i] == L'{' || text[i] == L'}') {
+                    braces.push_back(i);
+                }
+            }
+        }
+        if (!typedIsCode) {
+            return edit;   // a } in a string or comment
+        }
         std::wstring target;
         std::size_t depth = 0;
         std::size_t open = offset;
         bool found = false;
-        while (open > 0 && !found) {
-            --open;
+        for (std::size_t i = braces.size(); i > 0 && !found; --i) {
+            open = braces[i - 1];
             if (text[open] == L'}') {
                 ++depth;
-            } else if (text[open] == L'{') {
-                if (depth == 0) {
-                    found = true;
-                } else {
-                    --depth;
-                }
+            } else if (depth == 0) {
+                found = true;
+            } else {
+                --depth;
             }
         }
         const std::wstring current = text.substr(start, offset - start);

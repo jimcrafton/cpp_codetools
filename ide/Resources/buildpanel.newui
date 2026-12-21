@@ -66,6 +66,14 @@
           desiredSizeOverride: true
         },
         {
+          type: "Button",
+          name: "buildCreateBobButton",
+          text: "Create bob.json5",
+          visible: false,
+          desiredSize: { type: "Size", width: 120, height: 26 },
+          desiredSizeOverride: true
+        },
+        {
           type: "Label",
           name: "buildStatus",
           text: "",

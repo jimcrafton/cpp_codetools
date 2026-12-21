@@ -185,15 +185,16 @@ namespace codetools
             tool("run_command", "Runs an IDE command by id (list_commands). Commands that open a dialog wait for the user.",
                  {{"id", "string", "Command id, e.g. view.output."}}, {"id"}),
             tool("read_output", "The end of the Output panel.", {{"maxChars", "integer", "How much (default 20000)."}}),
-            tool("build_presets", "The open folder's CMake presets the IDE can build (CMakePresets.json / CMakeUserPresets.json, or "
-                                  "built-in Ninja Debug/Release when it has none), the selected one, and its targets (listed after a configure)."),
+            tool("build_presets", "What the open folder builds with (kind: cmake or bob) and its choices: CMake presets (CMakePresets.json / "
+                                  "CMakeUserPresets.json, or built-in Ninja Debug/Release when it has none), or bob.json5's profiles; the "
+                                  "selected one, and its targets (CMake: listed after a configure)."),
             tool("build_select", "Selects the preset and/or the target builds use (from build_presets).",
                  {{"preset", "string", "Preset id."}, {"target", "string", "Target name, or \"all\"."}}),
-            tool("build_configure", "Runs CMake configure for the selected preset (saves open documents first).",
+            tool("build_configure", "Runs CMake configure for the selected preset (saves open documents first); bob has nothing to configure.",
                  {{"preset", "string", "Select this preset first."}, {"wait", "boolean", "Wait for the end (default true)."},
                   {"timeoutSeconds", "integer", "How long to wait (default 600)."}}),
-            tool("build_run", "Builds the selected preset (configures first when needed; saves open documents first). Returns the result "
-                              "and the first problems when it waits.",
+            tool("build_run", "Builds the selected preset or bob profile (configures first when needed; saves open documents first; bob: "
+                              "one bobc per imported module, then the target). Returns the result and the first problems when it waits.",
                  {{"preset", "string", "Select this preset first."}, {"target", "string", "One target, or \"all\" (default: the selected target)."},
                   {"action", "string", "build (default), rebuild or clean."}, {"wait", "boolean", "Wait for the end (default true)."},
                   {"timeoutSeconds", "integer", "How long to wait (default 600)."}}),

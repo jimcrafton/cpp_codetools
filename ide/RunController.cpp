@@ -7,6 +7,10 @@
 #include "OutputController.h"
 #include "WorkspaceController.h"
 
+#include <Settings.h>
+
+#include <build/bobbackend.h>
+
 #include <newui/dockcontroller.h>
 #include <newui/frame.h>
 
@@ -124,6 +128,11 @@ namespace codetools
         std::optional<LaunchPlan> plan;
         if (const std::optional<build::TargetInfo> target = pickRunTarget(build_->session().targets(), pending.target, error))
         {
+            if (target->type == "EFI application")
+            {
+                runUefi(pending.mode, target->name);
+                return;
+            }
             plan = makeLaunchPlan(*target, workspace_->launchSettings(target->name), build_->session().folder(), error);
         }
         if (!plan)
@@ -173,6 +182,10 @@ namespace codetools
             runProgram(plan);
             return;
         }
+        if (bobFolder())
+        {
+            say("debugging " + plan.exe.filename().u8string() + " without symbols: bobc writes no debug info yet, and bob-aware debugging comes in B-6");
+        }
         dbg::LaunchOptions options;
         options.exe = plan.exe;
         options.args = plan.args;
@@ -216,6 +229,53 @@ namespace codetools
             return;
         }
         context_->status(programName_ + " started");
+    }
+
+    bool RunController::bobFolder() const
+    {
+        const std::shared_ptr<build::Backend> backend = build_->session().backend();
+        return backend && backend->kind() == build::BobBackend::kKind;
+    }
+
+    void RunController::runUefi(Mode mode, const std::string& target)
+    {
+        const auto backend = std::dynamic_pointer_cast<build::BobBackend>(build_->session().backend());
+        const build::bob::Project project = backend ? backend->project() : build::bob::Project{};
+        const build::bob::Target* found = project.target(target);
+        if (found == nullptr)
+        {
+            say(target + " is not a target in bob.json5");
+            return;
+        }
+        using Settings = CodeToolsVsix::Settings;
+        build::bob::UefiRun run;
+        std::string error;
+        if (!build::bob::planUefiRun(project, build_->session().selected(), *found, std::filesystem::path(Settings::instance().getString(Settings::kBobQemu)),
+                                     std::filesystem::path(Settings::instance().getString(Settings::kBobOvmf)), run, error))
+        {
+            say(error);
+            return;
+        }
+        std::error_code ec;
+        std::filesystem::create_directories(run.bootFile.parent_path(), ec);
+        if (!ec)
+        {
+            std::filesystem::copy_file(run.efi, run.bootFile, std::filesystem::copy_options::overwrite_existing, ec);
+        }
+        if (ec)
+        {
+            say("can't put " + run.efi.filename().u8string() + " in " + run.esp.u8string() + ": " + ec.message());
+            return;
+        }
+        if (mode == Mode::Debug)
+        {
+            say("uefi targets can't be debugged yet (B-6): running " + target + " under QEMU");
+        }
+        LaunchPlan plan;
+        plan.exe = run.qemu;
+        plan.args = build::commandLine(run.args);
+        plan.cwd = run.esp.parent_path();
+        runProgram(plan);
     }
 
     void RunController::stop()

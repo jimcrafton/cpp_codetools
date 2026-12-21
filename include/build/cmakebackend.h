@@ -41,7 +41,10 @@ public:
                  std::string& error) override;
     bool needsConfigure(const std::string& choice) const override;
     std::vector<std::string> configureCommand(const std::string& choice) override;
-    std::vector<std::string> buildCommand(const std::string& choice, Action action, const std::string& target) override;
+    bool buildSteps(const std::string& choice, Action action, const std::string& target, std::vector<BuildStep>& steps,
+                    std::string& error) override;
+    // The one step's command: cmake --build.
+    std::vector<std::string> buildCommand(const std::string& choice, Action action, const std::string& target);
     std::unique_ptr<OutputParser> parser(const std::string& choice) const override;
 
     // Only CMake has these.
