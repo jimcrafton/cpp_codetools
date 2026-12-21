@@ -1,5 +1,7 @@
 #include "CppHighlight.h"
 
+#include <lex/bob_language.h>
+#include <lex/bob_lexer.h>
 #include <lex/cmake_language.h>
 #include <lex/cmake_parser.h>
 #include <lex/cpp_language.h>
@@ -137,6 +139,82 @@ namespace CodeToolsVsix
             }
         }
         return folds;
+    }
+
+    std::vector<newui::text::TextFold> bobFoldsFor(const std::wstring& text)
+    {
+        std::vector<newui::text::TextFold> folds;
+        auto add = [&](std::size_t start, std::size_t end) {
+            if (end > start) {
+                newui::text::TextFold fold;
+                fold.start = start;
+                fold.length = end - start;
+                fold.placeholder = L"...";
+                folds.push_back(fold);
+            }
+        };
+        std::vector<Open> braces;
+        // The current run of comment-only lines: where its first comment ends, and its last line and end.
+        std::size_t runStart = 0;
+        std::size_t runEnd = 0;
+        std::uint32_t runFirst = 0;
+        std::uint32_t runLast = 0;
+        bool inRun = false;
+        bool lineHasCode = false;   // something other than whitespace before the token on its line
+        std::uint32_t currentLine = 0;
+        auto closeRun = [&]() {
+            if (inRun && runLast > runFirst) {
+                add(runStart, runEnd);
+            }
+            inRun = false;
+        };
+        lex::BobLexer lexer(text);
+        for (lex::Token t = lexer.next(); !t.isEof(); t = lexer.next()) {
+            if (t.line != currentLine) {
+                currentLine = t.line;
+                lineHasCode = false;
+            }
+            if (t.kind == lex::kind::Whitespace || t.kind == lex::kind::Newline) {
+                continue;
+            }
+            if (t.kind == lex::kind::LineComment && !lineHasCode) {
+                if (inRun && t.line == runLast + 1) {
+                    runLast = t.line;
+                    runEnd = t.end();
+                } else {
+                    closeRun();
+                    inRun = true;
+                    runFirst = runLast = t.line;
+                    runStart = runEnd = t.end();
+                }
+                continue;
+            }
+            lineHasCode = true;
+            if (inRun && t.line > runLast) {
+                closeRun();
+            }
+            if (t.kind == lex::bob::LBrace) {
+                braces.push_back({ t.end(), t.line });
+            } else if (t.kind == lex::bob::RBrace && !braces.empty()) {
+                const Open open = braces.back();
+                braces.pop_back();
+                if (t.line > open.line) {
+                    add(open.offset, t.offset);
+                }
+            } else if (t.kind == lex::kind::BlockComment && t.endLine > t.line) {
+                add(t.offset + 2, t.has(lex::TokenFlag_Unterminated) ? t.end() : t.end() - 2);
+            }
+        }
+        closeRun();
+        return folds;
+    }
+
+    HighlightResult analyzeBob(const std::wstring& text)
+    {
+        HighlightResult result;
+        appendStyleRanges(lex::bobLanguage(), text, result.ranges);
+        result.folds = bobFoldsFor(text);
+        return result;
     }
 
     HighlightResult analyzeCMake(const std::wstring& text)

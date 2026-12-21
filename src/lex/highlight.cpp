@@ -54,6 +54,8 @@ Theme Theme::light() {
     setStyle(t, StyleId::Identifier,   0xFF001080);
     setStyle(t, StyleId::PropertyName, 0xFF0451A5);
     setStyle(t, StyleId::Error,        0xFFE51400);
+    setStyle(t, StyleId::Type,         0xFF267F99);
+    setStyle(t, StyleId::Function,     0xFF795E26);
     return t;
 }
 
@@ -73,6 +75,8 @@ Theme Theme::dark() {
     setStyle(t, StyleId::Identifier,   0xFF9CDCFE);
     setStyle(t, StyleId::PropertyName, 0xFF9CDCFE);
     setStyle(t, StyleId::Error,        0xFFF44747);
+    setStyle(t, StyleId::Type,         0xFF4EC9B0);
+    setStyle(t, StyleId::Function,     0xFFDCDCAA);
     return t;
 }
 

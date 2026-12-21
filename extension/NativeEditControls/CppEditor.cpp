@@ -16,6 +16,8 @@
 
 #include <newui/keyboard_constants.h>
 #include <newui/layout.h>
+#include <newui/menus.h>
+#include <newui/runloop.h>
 #include <newui/rootview.h>
 #include <newui/texthistory.h>
 #include <newui/uicolormanager.h>
@@ -276,6 +278,19 @@ namespace CodeToolsVsix
         rootLayout->setPadding(0.0f);
         host->setLayout(std::move(rootLayout));
 
+        // A bob file's breadcrumb, above the text (hidden for other files; see breadcrumb()).
+        auto* breadcrumb = new newui::Label();
+        breadcrumb->setName("cppEditorBreadcrumb");
+        breadcrumb->setVisible(false);
+        breadcrumb->setDesiredSize(newui::Size(0.0f, kBreadcrumbHeight));
+        breadcrumb->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(0.0f));
+        breadcrumb->setTextAlignment(newui::TextAlignment::Left);
+        breadcrumb->style().setBackgroundColor(newui::UIColorManager::colorFor(newui::UIColorRole::TitleBackground));
+        breadcrumb->setTextColor(newui::UIColorManager::colorFor(newui::UIColorRole::ControlText).toBLRgba32());
+        host->addChild(breadcrumb);
+        breadcrumb_ = breadcrumb;
+        breadcrumbConnection_ = breadcrumb->onMouseUp.add(this, &CppEditor::handleBreadcrumbClicked);
+
         // The source is hosted by a ScrollView, which scrolls it (a TextControl has no scrollbar of its own).
         auto* scrollView = new newui::ScrollView();
         scrollView->setName("cppEditorScroll");
@@ -321,6 +336,8 @@ namespace CodeToolsVsix
         scrollView_ = scrollView;
         textControl_ = textControl;
         mouseMoveConnection_ = textControl->onMouseMove.add(this, &CppEditor::handleMouseMove);
+        typingKeyConnection_ = textControl->onKeyDownFirst.add(this, &CppEditor::handleTypingKey);
+        charTypedConnection_ = textControl->onCharTyped.add(this, &CppEditor::handleCharTyped);
         mouseLeftConnection_ = textControl->onMouseLeft.add(this, &CppEditor::handleMouseLeft);
         textControl->foldingController()->onMarginClicked.add([this](newui::TextFoldingController&, std::size_t line) {
             if (marginClicked_)
@@ -358,6 +375,7 @@ namespace CodeToolsVsix
             publishUnsavedText();
         });
         highlight_->setOnApplied([this](HighlightResult&) {
+            refreshOutline();
             if (status_ != nullptr) {
                 status_->refresh();   // the colors pass republishes the overlay's squiggles, moved along
             }
@@ -406,6 +424,10 @@ namespace CodeToolsVsix
             root->style().setBackgroundColor(newui::UIColorManager::colorFor(newui::UIColorRole::WindowBackground));
         }
         if (status_ != nullptr) status_->applyTheme();
+        if (breadcrumb_ != nullptr) {
+            breadcrumb_->style().setBackgroundColor(newui::UIColorManager::colorFor(newui::UIColorRole::TitleBackground));
+            breadcrumb_->setTextColor(newui::UIColorManager::colorFor(newui::UIColorRole::ControlText).toBLRgba32());
+        }
         if (find_ != nullptr) find_->applyTheme();
         if (highlight_ != nullptr) highlight_->refreshTheme();
         if (host_ != nullptr) host_->redraw();
@@ -436,6 +458,9 @@ namespace CodeToolsVsix
         if (name == L"cmakelists.txt" || endsWith(L".cmake")) {
             return FileKind::CMake;
         }
+        if (endsWith(L".bob") || endsWith(L".bobi")) {
+            return FileKind::Bob;
+        }
         for (const wchar_t* ext : { L".c", L".cc", L".cpp", L".cxx", L".c++", L".h", L".hh", L".hpp", L".hxx", L".h++",
                                     L".inl", L".ipp", L".tpp", L".ixx", L".cppm" }) {
             if (endsWith(ext)) {
@@ -445,9 +470,29 @@ namespace CodeToolsVsix
         return FileKind::Plain;
     }
 
+    std::wstring CppEditor::lineCommentFor(FileKind kind)
+    {
+        switch (kind) {
+            case FileKind::Cpp: return L"//";
+            case FileKind::CMake:
+            case FileKind::Bob: return L"#";
+            case FileKind::Plain: break;
+        }
+        return std::wstring();
+    }
+
     void CppEditor::applyFileKind(FileKind kind)
     {
         fileKind_ = kind;
+        if (breadcrumb_ != nullptr && breadcrumb_->isVisible() != (kind == FileKind::Bob)) {
+            breadcrumb_->setVisible(kind == FileKind::Bob);
+            if (host_ != nullptr) {
+                host_->updateLayout();
+            }
+        }
+        if (kind != FileKind::Bob) {
+            outline_.clear();
+        }
         if (find_ != nullptr) {
             find_->setFunctionRanges({});   // the next C++ parse brings this file's own
         }
@@ -463,6 +508,10 @@ namespace CodeToolsVsix
                 break;
             case FileKind::CMake:
                 highlight_->setAnalyzer(&analyzeCMake);
+                highlight_->clearOverlayAnalyzer();
+                break;
+            case FileKind::Bob:
+                highlight_->setAnalyzer(&analyzeBob);
                 highlight_->clearOverlayAnalyzer();
                 break;
             case FileKind::Plain:
@@ -549,8 +598,19 @@ namespace CodeToolsVsix
         {
             getRootView()->onKeyDown.remove(keyConnection_);
         }
+        newui::RunLoop& postLoop = newui::RunLoop::current();
+        if (postLoop)
+        {
+            postLoop.cancelPosts(this);   // a breadcrumb menu or jump not run yet
+        }
+        if (breadcrumb_ != nullptr)
+        {
+            breadcrumb_->onMouseUp.remove(breadcrumbConnection_);
+        }
         if (textControl_ != nullptr)
         {
+            textControl_->onKeyDownFirst.remove(typingKeyConnection_);
+            textControl_->onCharTyped.remove(charTypedConnection_);
             textControl_->caret().onPositionChanged.remove(caretConnection_);
             textControl_->onMouseMove.remove(mouseMoveConnection_);
             textControl_->onMouseLeft.remove(mouseLeftConnection_);
@@ -571,6 +631,7 @@ namespace CodeToolsVsix
         {
             status_->caretMoved();
         }
+        refreshBreadcrumb();
         if (highlight_ == nullptr || textControl_ == nullptr || document_ == nullptr)
         {
             return newui::SyncReturn::Ignored;
@@ -602,6 +663,137 @@ namespace CodeToolsVsix
             return symbolOccurrencesAt(text, offset, document);
         });
         return newui::SyncReturn::Ignored;
+    }
+
+    newui::SyncReturn CppEditor::handleTypingKey(newui::TextControl& /*sender*/, std::uint32_t keyMask, std::uint32_t key)
+    {
+        if (fileKind_ == FileKind::Plain || textControl_ == nullptr || textControl_->controller().hasExtraCursors()) {
+            return newui::SyncReturn::Ignored;
+        }
+        const std::uint32_t modifiers = keyMask & (newui::kmShift | newui::kmCtrl | newui::kmAlt);
+        const newui::text::TextCursor cursor = textControl_->controller().cursors().front();
+        if (key == newui::vkForwardSlash && modifiers == newui::kmCtrl) {
+            applyTyping(toggleLineComment(textControl_->model().text(), cursor.start(), cursor.end(), lineCommentFor(fileKind_)));
+            return newui::SyncReturn::Handled;
+        }
+        if (key == newui::vkReturn && modifiers == 0) {
+            applyTyping(newlineWithIndent(textControl_->model().text(), cursor.start(), cursor.end()));
+            return newui::SyncReturn::Handled;
+        }
+        return newui::SyncReturn::Ignored;
+    }
+
+    newui::SyncReturn CppEditor::handleCharTyped(newui::TextControl& /*sender*/, wchar_t ch)
+    {
+        if (ch != L'}' || fileKind_ == FileKind::Plain || textControl_ == nullptr || textControl_->controller().hasExtraCursors()) {
+            return newui::SyncReturn::Ignored;
+        }
+        const std::size_t caret = textControl_->controller().cursors().front().caret;
+        if (caret > 0) {
+            applyTyping(outdentClosingBrace(textControl_->model().text(), caret - 1));
+        }
+        return newui::SyncReturn::Ignored;
+    }
+
+    void CppEditor::applyTyping(const TypingEdit& edit)
+    {
+        if (!edit.changes || textControl_ == nullptr) {
+            return;
+        }
+        newui::text::TextModel& model = textControl_->model();
+        const std::size_t before = model.length();
+        model.breakCoalescing();
+        model.beginGroup();
+        model.replace(newui::text::TextRange(edit.start, edit.length), edit.replacement);
+        model.endGroup();
+        model.breakCoalescing();
+        if (model.length() + edit.length != before + edit.replacement.size()) {
+            return;   // refused (read-only)
+        }
+        textControl_->controller().setCursors({ newui::text::TextCursor{ edit.anchor, edit.caret } });
+    }
+
+    void CppEditor::refreshOutline()
+    {
+        if (fileKind_ != FileKind::Bob || textControl_ == nullptr) {
+            return;
+        }
+        outline_ = lex::bob::outline(textControl_->model().text());
+        refreshBreadcrumb();
+    }
+
+    void CppEditor::refreshBreadcrumb()
+    {
+        if (breadcrumb_ == nullptr || fileKind_ != FileKind::Bob || textControl_ == nullptr) {
+            return;
+        }
+        const std::size_t caret = textControl_->controller().cursors().front().caret;
+        const std::size_t line = textControl_->model().storage().lineOfOffset(caret);
+        std::wstring path;
+        const std::vector<lex::bob::OutlineItem>* level = &outline_;
+        while (level != nullptr) {
+            const lex::bob::OutlineItem* hit = nullptr;
+            for (const lex::bob::OutlineItem& item : *level) {
+                if (item.line <= line && line <= item.endLine) {
+                    hit = &item;
+                }
+            }
+            if (hit == nullptr) {
+                break;
+            }
+            path += (path.empty() ? L"" : L" > ") + hit->name;
+            level = &hit->children;
+        }
+        if (path.empty() && !outline_.empty()) {
+            path = outline_.front().name;
+        }
+        breadcrumb_->setText(wideToUtf8(L"  " + path));
+    }
+
+    newui::SyncReturn CppEditor::handleBreadcrumbClicked(newui::View& /*sender*/, const newui::Point& /*point*/, std::uint32_t /*buttons*/, std::uint32_t /*keys*/)
+    {
+        newui::RunLoop::current().post(this, [this]() { showOutlineMenu(); });   // after the click
+        return newui::SyncReturn::Handled;
+    }
+
+    void CppEditor::showOutlineMenu()
+    {
+        const newui::RootView* root = getRootView();
+        if (root == nullptr || breadcrumb_ == nullptr || outline_.empty()) {
+            return;
+        }
+        auto* menu = breadcrumb_->createOwned<newui::MenuItem>();
+        std::vector<std::pair<const lex::bob::OutlineItem*, std::size_t>> work;
+        for (auto it = outline_.rbegin(); it != outline_.rend(); ++it) {
+            work.push_back({ &*it, 0 });
+        }
+        while (!work.empty()) {
+            const auto [item, depth] = work.back();
+            work.pop_back();
+            std::string label(depth * 4, ' ');
+            label += std::string(lex::bob::outlineKindName(item->kind)) + " ";
+            for (const char c : wideToUtf8(item->name)) {
+                label += c == '&' ? std::string("&&") : std::string(1, c);
+            }
+            const std::uint32_t line = item->line;
+            newui::MenuItem* entry = menu->addChild(new newui::MenuItem(label));
+            entry->onClick.add([this, line](newui::MenuItem&) {
+                newui::RunLoop::current().post(this, [this, line]() {
+                    if (find_ != nullptr) {
+                        find_->goToLine(std::to_wstring(line + 1));
+                    }
+                });   // after the menu has closed
+                return newui::SyncReturn::Handled;
+            });
+            for (auto child = item->children.rbegin(); child != item->children.rend(); ++child) {
+                work.push_back({ &*child, depth + 1 });
+            }
+        }
+        POINT at{};
+        ::GetCursorPos(&at);
+        newui::ContextMenu contextMenu;
+        contextMenu.show(root->windowHandle(), *menu, at.x, at.y);
+        menu->free();
     }
 
     newui::SyncReturn CppEditor::handleKeyDown(newui::View& /*sender*/, std::uint32_t keyMask,

@@ -23,7 +23,8 @@ add_executable(codetools_guitests codetools_tests.cpp codetools_mcp_tests.cpp co
     codetools_memberedit_tests.cpp
     codetools_projectedit_tests.cpp
     codetools_cl3d_tests.cpp
-    codetools_cl4_tests.cpp)
+    codetools_cl4_tests.cpp
+    codetools_bob_tests.cpp)
 # mcp: the MCP tests talk to the IDE over its pipe as a client would.
 target_link_libraries(codetools_guitests PRIVATE guitest_driver GTest::gtest_main mcp)
 add_dependencies(codetools_guitests codetools cppdebug_fixture cppdebug_fixture_dll fake_sidecar)
@@ -35,4 +36,6 @@ target_compile_definitions(codetools_guitests PRIVATE CODETOOLS_EXE="$<TARGET_FI
     # the debugger tests launch the fixture (its "dll" mode loads the DLL) and set breakpoints in both sources
     DEBUG_FIXTURE_EXE="$<TARGET_FILE:cppdebug_fixture>"
     DEBUG_FIXTURE_SOURCE="${CMAKE_SOURCE_DIR}/unittests/fixtures/debug_target/target.cpp"
-    DEBUG_FIXTURE_DLL_SOURCE="${CMAKE_SOURCE_DIR}/unittests/fixtures/debug_target/dll.cpp")
+    DEBUG_FIXTURE_DLL_SOURCE="${CMAKE_SOURCE_DIR}/unittests/fixtures/debug_target/dll.cpp"
+    # the bob test opens one of bob's own test programs (skipped without a checkout)
+    BOB_TEST_ROOT="${CPPCODETOOLS_BOB_ROOT}")

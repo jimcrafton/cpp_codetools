@@ -392,6 +392,9 @@ add_library(lex STATIC
     src/lex/json5_language.cpp
     src/lex/cpp_lexer.cpp
     src/lex/cpp_language.cpp
+    src/lex/bob_lexer.cpp
+    src/lex/bob_language.cpp
+    src/lex/bob_outline.cpp
     src/lex/cmake_lexer.cpp
     src/lex/cmake_parser.cpp
     src/lex/cmake_language.cpp
@@ -409,6 +412,9 @@ add_library(lex STATIC
     include/lex/json5_language.h
     include/lex/cpp_lexer.h
     include/lex/cpp_language.h
+    include/lex/bob_lexer.h
+    include/lex/bob_language.h
+    include/lex/bob_outline.h
     include/lex/cmake_lexer.h
     include/lex/cmake_parser.h
     include/lex/cmake_language.h)
@@ -632,6 +638,7 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/FindReplaceController.cpp
     extension/NativeEditControls/MinimapStrip.cpp
     extension/NativeEditControls/CppHighlight.cpp
+    extension/NativeEditControls/EditorTyping.cpp
     extension/NativeEditControls/CppDiagnostics.cpp
     extension/NativeEditControls/DesignerClipboard.cpp
     extension/NativeEditControls/DesignerScript.cpp

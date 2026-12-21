@@ -27,6 +27,15 @@ namespace CodeToolsVsix
     // cmakeFoldsFor(). No parse by libclang - it is not C++. Thread-safe.
     HighlightResult analyzeCMake(const std::wstring& text);
 
+    // Folds for a bob text, none collapsed: every multi-line { } block (between the braces), multi-line #{ }# comment
+    // (between the delimiters), and run of two or more lines that hold only a # comment (from the end of the first to
+    // the end of the last, so the first stays visible). Thread-safe.
+    std::vector<newui::text::TextFold> bobFoldsFor(const std::wstring& text);
+
+    // What HighlightController runs for a .bob / .bobi file: lex's bob colors, squiggles for what bob's lexer reports,
+    // and bobFoldsFor(). Thread-safe.
+    HighlightResult analyzeBob(const std::wstring& text);
+
     // For any other text: no colors, no folds.
     HighlightResult analyzePlainText(const std::wstring& text);
 }

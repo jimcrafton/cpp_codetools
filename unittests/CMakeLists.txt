@@ -83,10 +83,14 @@ add_executable(lex_tests
     lex/json5_presentation_tests.cpp
     lex/highlight_tests.cpp
     lex/cmake_lexer_tests.cpp
-    lex/cmake_parser_tests.cpp)
+    lex/cmake_parser_tests.cpp
+    lex/bob_lexer_tests.cpp)
 target_link_libraries(lex_tests PRIVATE lex GTest::gtest_main Threads::Threads)
 # The CMake tests read this repo's own CMakeLists.txt.
 target_compile_definitions(lex_tests PRIVATE CMAKE_LEXER_TEST_ROOT="${CMAKE_SOURCE_DIR}")
+# The bob tests read bob's own programs from its checkout (skipped when there is none) and compare with its bobc.
+set(CPPCODETOOLS_BOB_ROOT "D:/code/bob" CACHE PATH "A bob checkout, for lex_tests' bob tests")
+target_compile_definitions(lex_tests PRIVATE BOB_TEST_ROOT="${CPPCODETOOLS_BOB_ROOT}")
 if(MSVC)
     target_compile_options(lex_tests PRIVATE /utf-8)
 endif()
@@ -188,6 +192,7 @@ add_executable(nativeeditcontrols_tests
     test_project_explorer.cpp
     test_header_flags.cpp
     test_editor_file_kinds.cpp
+    test_editor_typing.cpp
     test_host_services.cpp
     test_problem_list.cpp
     test_cpp_editor.cpp

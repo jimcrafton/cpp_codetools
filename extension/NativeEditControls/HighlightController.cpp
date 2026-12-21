@@ -33,6 +33,8 @@ namespace CodeToolsVsix
         case lex::StyleId::Identifier: return "identifier";
         case lex::StyleId::PropertyName: return "propertyName";
         case lex::StyleId::Error: return "error";
+        case lex::StyleId::Type: return "type";
+        case lex::StyleId::Function: return "function";
         default: return nullptr;   // Default and Count: the control's own look
         }
     }

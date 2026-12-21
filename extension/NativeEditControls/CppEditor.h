@@ -10,8 +10,10 @@
 #include <string>
 #include <vector>
 
+#include <lex/bob_outline.h>
 #include "CppDiagnostics.h"
 #include "DocumentEditService.h"
+#include "EditorTyping.h"
 #include "EditorStatusBar.h"
 #include "FindReplaceController.h"
 #include "HighlightController.h"
@@ -57,10 +59,12 @@ namespace CodeToolsVsix
         ~CppEditor() override;
 
         // What a file is, which decides how its text is analyzed: C++ is colored, folded and parsed by libclang
-        // for problems; CMake is colored and folded; anything else is plain text.
-        enum class FileKind { Cpp, CMake, Plain };
+        // for problems; CMake and bob (.bob, .bobi) are colored and folded; anything else is plain text.
+        enum class FileKind { Cpp, CMake, Bob, Plain };
         static FileKind fileKindFor(const std::wstring& path);
         FileKind fileKind() const { return fileKind_; }
+        // The line comment Ctrl+/ toggles: "//" for C++, "#" for CMake and bob, none (no toggle) for plain text.
+        static std::wstring lineCommentFor(FileKind kind);
 
         // Reads filePath (UTF-8) into the source TextControl; the parse for problems follows in the
         // background. Returns false only on I/O failure.
@@ -98,6 +102,10 @@ namespace CodeToolsVsix
         // Find / Replace / Go to line (null if construction failed) - for tests.
         FindReplaceController* findReplace() const { return find_.get(); }
         EditorStatusBar* statusBar() const { return status_.get(); }
+        // The bar above a bob file's text with the path to the caret ("shapes > Rectangle > public > width"); hidden
+        // for other files. Clicking it lists the whole outline; picking an entry goes to its line.
+        newui::Label* breadcrumb() const { return breadcrumb_; }
+        const std::vector<lex::bob::OutlineItem>& outline() const { return outline_; }
     private:
         static constexpr float kFirstLineSlack = 1.0f;   // a first line cut by less than this still counts as the first
         std::uint64_t editVersion_ = 1;
@@ -194,5 +202,22 @@ namespace CodeToolsVsix
         // with no edit at all (e.g. arrow keys, clicking around).
         newui::SyncReturn handleCaretMoved(newui::text::Caret& sender);
         newui::Connection caretConnection_;
+
+        // Ctrl+/ and Enter (EditorTyping.h) in a file with a lexer; a typed } outdents.
+        newui::SyncReturn handleTypingKey(newui::TextControl& sender, std::uint32_t keyMask, std::uint32_t key);
+        newui::SyncReturn handleCharTyped(newui::TextControl& sender, wchar_t ch);
+        void applyTyping(const TypingEdit& edit);
+        newui::Connection typingKeyConnection_;
+        newui::Connection charTypedConnection_;
+
+        // The bob breadcrumb (breadcrumb()): the outline, rebuilt when the colors pass lands, and the path at the caret.
+        static constexpr float kBreadcrumbHeight = 22.0f;
+        newui::Label* breadcrumb_ = nullptr;
+        std::vector<lex::bob::OutlineItem> outline_;
+        void refreshOutline();
+        void refreshBreadcrumb();
+        void showOutlineMenu();
+        newui::SyncReturn handleBreadcrumbClicked(newui::View& sender, const newui::Point& point, std::uint32_t buttons, std::uint32_t keys);
+        newui::Connection breadcrumbConnection_;
     };
 }

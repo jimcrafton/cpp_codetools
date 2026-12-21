@@ -48,6 +48,8 @@ enum class StyleId : std::uint8_t {
     Identifier,
     PropertyName,  // object keys (JSON5); a language may refine other things too
     Error,
+    Type,          // a type name, where the lexer can tell (bob: after class, record, ->)
+    Function,      // a function or selector name (bob: at:, a message's selector)
     Count
 };
 

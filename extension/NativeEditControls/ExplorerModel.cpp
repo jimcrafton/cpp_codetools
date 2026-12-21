@@ -68,12 +68,12 @@ namespace CodeToolsVsix
             return digits;
         }
 
-        // Files whose line count means something to a C++ developer: source, headers, CMake.
+        // Files whose line count means something to a C++ developer: source, headers, CMake, bob.
         bool countsLines(const std::string& name)
         {
             const std::string lower = lowered(name);
             if (lower == "cmakelists.txt") return true;
-            static const std::set<std::string> kExt = { ".h", ".hpp", ".hh", ".hxx", ".inl", ".c", ".cc", ".cpp", ".cxx", ".cmake" };
+            static const std::set<std::string> kExt = { ".h", ".hpp", ".hh", ".hxx", ".inl", ".c", ".cc", ".cpp", ".cxx", ".cmake", ".bob", ".bobi" };
             return kExt.count(lowered(fs::path(name).extension().string())) != 0;
         }
 
@@ -271,7 +271,8 @@ namespace CodeToolsVsix
                 const std::string ext = lowered(fs::path(node.text).extension().string());
                 if (name == "cmakelists.txt" || ext == ".cmake") return themed("files/cmake");
                 if (ext == ".h" || ext == ".hpp" || ext == ".hh" || ext == ".hxx" || ext == ".inl") return themed("files-actions/header");
-                if (ext == ".cpp" || ext == ".cc" || ext == ".cxx" || ext == ".c") return themed("files-actions/source");
+                if (ext == ".cpp" || ext == ".cc" || ext == ".cxx" || ext == ".c" || ext == ".bob") return themed("files-actions/source");
+                if (ext == ".bobi") return themed("files-actions/header");   // bob's interface file
                 if (ext == ".json") return themed("files/json");
                 if (ext == ".md") return themed("files/markdown");
                 if (ext == ".newui") return themed("files/newui");

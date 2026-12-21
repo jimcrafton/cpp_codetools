@@ -163,6 +163,9 @@ public:
     Reply caret(const std::string& name);
     // Where character `offset` of a text editor is on screen: x, y (top of its line) and h.
     POINT textPoint(const std::string& name, std::size_t offset);
+    // A TextControl's styled ranges (objects("ranges"): start, length, style) and folds (objects("folds"): start, length,
+    // collapsed).
+    Reply textStyles(const std::string& name);
 
     // A TreeView's visible rows: count, and rows (see Reply::rowTexts) - the first `limit`.
     Reply tree(const std::string& name, int limit = 50);

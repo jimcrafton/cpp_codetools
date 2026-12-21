@@ -109,8 +109,8 @@ Project template) writes one.
 
 | Feature | How | Phase |
 |---|---|---|
-| Highlighting, folding, brackets | A bob lexer in `lex` (`bob_lexer`, `bob_language`), next to the C++, CMake and JSON5 ones. Lossless, like them. Keywords, `@[attributes]`, selectors (keyword parts like `at:put:` coloured as one), `#symbols`, string and character literals, comments. | B-1 |
-| Outline and breadcrumbs | From the lexer at first (classes, records, enums, `msg` declarations, `extends`); later from bobc. | B-1 |
+| Highlighting, folding, brackets | A bob lexer in `lex` (`bob_lexer`, `bob_language`), next to the C++, CMake and JSON5 ones. Lossless, like them. Reserved words, `@[attributes]`, keyword selector parts (`at:`, `put:`), string (with `\(` interpolation) and character literals, `#` and `#{ }#` comments. (bob has no `#symbols`: `#` always starts a comment.) | B-1 (built) |
+| Outline and breadcrumbs | From the lexer at first (unit, imports, classes, protocols, records, enums, sections, fields, `msg` declarations, `extends`); later from bobc. | B-1 (built) |
 | Diagnostics while typing | From bobc's front end (below). | B-3 |
 | Go to definition, find references, rename, hover types, completion after a send | From bobc's front end (below). | B-3/B-4 |
 
@@ -161,7 +161,7 @@ planners use libclang. Later than everything above.
 | Phase | Deliverable | Exit test |
 |---|---|---|
 | B-0 Backend interface (**built 2026-12-20**, see "B-0 as built") | `build::Backend`; the CMake code moved behind it; no behaviour change. | All `cppbuild_tests` and `codetools_guitests` pass unchanged. |
-| B-1 Editing | `lex` bob lexer and language; highlighting, folding, lexer outline. | `lex_tests` over bob's own `tests/programs`; open a `.bob` file and see it highlighted. |
+| B-1 Editing (**built 2026-12-20**, see "B-1 as built") | `lex` bob lexer and language; highlighting, folding, lexer outline. | `lex_tests` over bob's own `tests/programs`; open a `.bob` file and see it highlighted. |
 | B-2 Build and run | Project detection, `bob.json5` (or bobc's own format), `BobBackend`, bobc diagnostics in Problems, run configurations (exe, and QEMU for UEFI). | Build a bob example with an error; click the problem; fix; build; run. |
 | B-3 bobc server | `bobc --serve`: diagnostics while typing, outline, definition, hover. | Typing an error shows a squiggle within a second; F12 on a selector opens its declaration. |
 | B-4 Navigation and refactoring | References, rename, completion after a send. | Rename a selector across modules as one undo step. |
@@ -226,6 +226,81 @@ B-0 as built (2026-12-20).
   - ide 28, claudepanel 116, cppdebug 77, nativeeditcontrols 1265; checkViewOwnership clean.
   - The full GUI suites: codetools_guitests 93/93; guitest_tests 30 passed and 2 skipped, the same 2 as before (a
     sample needing CMake, and the VS-hosted test).
+
+B-1 as built (2026-12-20; bob `abc8ef9`, read only).
+- **The lexer** (`include/lex/bob_lexer.h`, `src/lex/bob_lexer.cpp`, `lex::BobLexer`): bobSyntax's rules
+  (`src/syntax/lexer/lexer.cpp`, `literals.cpp`), not the plan's examples.
+  - Token kinds as bob's: identifier, keywordSelector (`at:`; the colon is part of it, never before `=`, never after a
+    reserved word), the 22 reserved words, integer / real / version literals, string, stringHead / stringMiddle /
+    stringTail (`"a \(x) b"`), char, binary operators, `:=`, `->`, punctuation and `@[`.
+  - Numbers: decimal, `0x`, `0b`, `_` separators, reals with exponents, suffixes `i8`..`i128`, `u8`..`u128`, `r32`,
+    `r64` (an integer with an `r` suffix is a real), versions (three or more dotted integers). What bob's
+    `decodeNumber` rejects (unknown suffix, no digits, hex or binary real, integer suffix on a real, over 64 bits) is
+    flagged invalid.
+  - Strings and chars: one line, escapes `\n \t \r \0 \\ \" \' \u{...}` checked as bob does; interpolation nests,
+    with the paren count per level in the lexer state, and never crosses a line end.
+  - Comments: `#` to the line end, `#{ ... }#` over lines (not nested), carried across lines in split mode.
+  - Invalid as in bob: `~`, `@` without `[`, non-ASCII outside strings and comments.
+  - Lossless and incremental like the C++ lexer (relexing from a line start; the block comment and interpolation
+    state is saved per line).
+  - `bob::dumpName` gives bob's own token names, for the comparison below.
+- **Highlighting** (`bob_language.h/.cpp`, `bobLanguage()`), with two new theme roles in `lex`, `Type` and `Function`
+  (light and dark colours; HighlightController maps them to `type` / `function` styles):
+  - reserved words keyword, `nil` / `true` / `false` constant; keyword selector parts function;
+  - `@[`, each attribute name and the closing `]` preprocessor;
+  - the contextual words (`program lib module import use class record extends enum type namespace public private
+    interface implementation inherits implements msg unsafe error pre post cFunction`) are keywords only where they
+    declare, else plain names;
+  - class names as types after `class` / `record` / `extends` / `enum` / `type` / `inherits` / `implements`, after `->`,
+    a field's type, and a parameter's type on a `msg` line; the selector after `msg` as a function.
+- **The outline** (`bob_outline.h/.cpp`, `lex::bob::outline`): unit (kind and version), imports and uses, namespaces,
+  interface / implementation sections, classes (a class with `@[protocol]` is a protocol), records, enums, `type`
+  aliases, `extends`, `public { }` / `private { }` sections, fields (with their type), messages by selector (`frame`,
+  `at:put:`, `count:=`, `+`, with `-> T`; also the `at :` and old `at: i:T` forms), and unit-level globals; each with
+  its first and last line.
+- **The editor** (CppEditor):
+  - `.bob` and `.bobi` are `FileKind::Bob`: `analyzeBob` colours them and folds every multi-line `{ }`, multi-line
+    `#{ }#`, and run of two or more comment-only `#` lines. No libclang pass. The explorer counts their lines; `.bob`
+    has the source icon, `.bobi` the header one.
+  - The breadcrumb: a Label above a bob file's text with the path to the caret (`setters > Box > public > frame`);
+    clicking it opens the whole outline as a menu, and an entry goes to its line. Rebuilt when the colours pass lands.
+  - For every language with a lexer (C++, CMake, bob), new: Ctrl+/ toggles the line comment (`//`, `#`, `#`) over the
+    selected lines at their common indent; Enter keeps the indent and the file's line break, one level more after a
+    `{`, and between `{` and `}` puts the `}` on its own line; a typed `}` alone on its line lines up with its `{`
+    line. The text transforms are plain functions (`EditorTyping.h`).
+  - newui: `TextControl::onCharTyped` (a character was typed), `VK_OEM_2` maps to `vkForwardSlash`, and an automation
+    query `textStyles` (a TextControl's styled ranges and folds; the GUI driver's `App::textStyles`).
+- **Tests:**
+  - lex_tests (11 new, 96 in all): golden tokens for every literal and comment form, interpolation, selectors and
+    `:=`, operators and invalid characters; relexing after an edit; highlighting; outline goldens (a module with
+    imports, sections, fields and messages; a protocol, record, enum, type alias, extends, global and namespace;
+    setters).
+  - On bob's own 152 programs (`tests/programs` and `examples`; `CPPCODETOOLS_BOB_ROOT`, default `D:/code/bob`,
+    skipped without a checkout): each round-trips byte for byte, split and unsplit; **every token matches
+    `bobc --dump-tokens`** (kind, line and text, on all 152, none with lex errors); and **the outline finds exactly
+    the declarations `bobc --dump-ast=json` has** (1830: units, imports, namespaces, classes, records, enums, type
+    aliases, fields and messages, by name or selector and line).
+  - nativeeditcontrols_tests: EditorTyping (5) and EditorFileKinds (bob kind, bob folds, the breadcrumb shown only for
+    bob).
+  - codetools_guitests `CodetoolsBobGui`: opens bob's `tests/programs/run/setters.bob` from the explorer; checks the
+    styles (comment, keyword, type, number, preprocessor, function, string), the folds (a class body, the leading
+    comment run, none for a one-line block), the breadcrumb at a field, the outline menu and a jump from it, Ctrl+/
+    on and off, and Enter / `}` keeping a CRLF file's shape.
+- **Results:** lex 96, nativeeditcontrols 1272, newui 2153 and the other suites pass; checkViewOwnership clean;
+  codetools_guitests 94/94; guitest_tests 29 passed and 3 skipped (two monitors at 100% for the DPI test, a sample
+  needing CMake, and the VS-hosted test).
+- **Differences from bob found:** none left in tokens or declarations. Two quirks, not in the test programs: bob's
+  lexer lets a backslash at a line end swallow the line break inside a string (ours stops the string at the line
+  end, as the editor needs), and a keyword part written `toString : (t: T)` (space before the colon) is one selector
+  part to bob, which the outline now reads the same way.
+- **The plan's examples got wrong:**
+  - no `#symbols`: `#` always starts a comment, and comments are `#` and `#{ }#`, never `//`;
+  - no `protocol` keyword: a protocol is `@[protocol] class X { msg ...; }`;
+  - `class`, `record`, `program`, `module`, `import`, `public`, `msg` and the rest are contextual words, plain names
+    elsewhere; only 22 words are reserved;
+  - a setter is declared `msg count := (n: T)` (selector `count:=`), and a parameter is `(name: Type)`;
+  - no `bob.json5`: bobc takes its settings on the command line (`--profile`), and `.bobi` interfaces are written by
+    the compiler, not by hand.
 
 ## 9. Open questions
 

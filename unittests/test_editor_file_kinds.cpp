@@ -29,6 +29,12 @@ TEST(EditorFileKinds, TheNameDecidesWhetherAFileIsCppCMakeOrPlain) {
     EXPECT_EQ(CppEditor::fileKindFor(L"README.md"), CppEditor::FileKind::Plain);
     EXPECT_EQ(CppEditor::fileKindFor(L"Makefile"), CppEditor::FileKind::Plain);
     EXPECT_EQ(CppEditor::fileKindFor(L""), CppEditor::FileKind::Plain);
+    EXPECT_EQ(CppEditor::fileKindFor(L"D:\\bob\\tests\\setters.bob"), CppEditor::FileKind::Bob);
+    EXPECT_EQ(CppEditor::fileKindFor(L"out/shapes.BOBI"), CppEditor::FileKind::Bob);
+    EXPECT_EQ(CppEditor::lineCommentFor(CppEditor::FileKind::Cpp), L"//");
+    EXPECT_EQ(CppEditor::lineCommentFor(CppEditor::FileKind::CMake), L"#");
+    EXPECT_EQ(CppEditor::lineCommentFor(CppEditor::FileKind::Bob), L"#");
+    EXPECT_EQ(CppEditor::lineCommentFor(CppEditor::FileKind::Plain), L"");
 }
 
 TEST(EditorFileKinds, CMakeTextGetsColorsAndPlainTextGetsNone) {
@@ -110,6 +116,53 @@ TEST(EditorFileKinds, ACMakeFileLoadsWithoutBeingParsedAsCpp) {
     EXPECT_EQ(editor.fileKind(), CppEditor::FileKind::CMake);
     ASSERT_NE(editor.statusBar(), nullptr);
     EXPECT_TRUE(editor.statusBar()->problems().empty()) << "libclang must not have judged it";
+}
+
+TEST(EditorFileKinds, BobFoldsItsBlocksBlockCommentsAndRunsOfLineComments) {
+    const std::wstring text =
+        L"# one\n"                 // 0
+        L"# two\n"                 // 1
+        L"# three\n"               // 2
+        L"class A {\n"             // 3
+        L"    x: int32; # alone\n" // 4
+        L"    #{ a\n"              // 5
+        L"       b }#\n"           // 6
+        L"    msg f { }\n"         // 7
+        L"}\n"                     // 8
+        L"# single\n";             // 9
+    const auto result = CodeToolsVsix::analyzeBob(text);
+    EXPECT_FALSE(result.ranges.empty());
+    std::vector<std::wstring> folded;
+    for (const auto& fold : result.folds) {
+        folded.push_back(text.substr(fold.start, fold.length));
+    }
+    std::sort(folded.begin(), folded.end());
+    std::vector<std::wstring> expected = {
+        L"\n# two\n# three",
+        L"\n    x: int32; # alone\n    #{ a\n       b }#\n    msg f { }\n",
+        L" a\n       b ",
+    };
+    std::sort(expected.begin(), expected.end());
+    EXPECT_EQ(folded, expected);
+}
+
+TEST(EditorFileKinds, ABobFileShowsTheBreadcrumbAndOthersDoNot) {
+    TempFile bobFile("shapes.bob", "lib shapes\n{\n    class Rectangle { public { width: int32; } }\n}\n");
+    auto* root = new newui::RootView(nullptr, newui::Rect(0, 0, 900, 700), "bobKindRoot");
+    CppEditor editor(root);
+    ASSERT_NE(editor.breadcrumb(), nullptr);
+    EXPECT_FALSE(editor.breadcrumb()->isVisible());
+    const std::wstring path = bobFile.path.wstring();
+    ASSERT_TRUE(editor.load(path.c_str(), path.size()));
+    EXPECT_EQ(editor.fileKind(), CppEditor::FileKind::Bob);
+    EXPECT_TRUE(editor.breadcrumb()->isVisible());
+    EXPECT_TRUE(editor.statusBar()->problems().empty());
+
+    TempFile cmakeFile("CMakeLists.txt", "project(x)\n");
+    const std::wstring cmakePath = cmakeFile.path.wstring();
+    ASSERT_TRUE(editor.load(cmakePath.c_str(), cmakePath.size()));
+    EXPECT_FALSE(editor.breadcrumb()->isVisible());
+    EXPECT_TRUE(editor.outline().empty());
 }
 
 TEST(EditorFileKinds, APlainTextFileHasNoProblems) {

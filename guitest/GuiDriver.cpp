@@ -449,6 +449,14 @@ Reply App::caret(const std::string& name) {
     return reply;
 }
 
+Reply App::textStyles(const std::string& name) {
+    Reply reply = ask("{\"cmd\":\"textStyles\",\"name\":" + quoteJson(name) + "}");
+    if (!reply.ok()) {
+        throw std::runtime_error(reply.error());
+    }
+    return reply;
+}
+
 std::string App::property(const std::string& name, const std::string& property) {
     Reply reply = ask("{\"cmd\":\"get\",\"name\":" + quoteJson(name) + ",\"property\":" + quoteJson(property) + "}");
     if (!reply.ok()) {
