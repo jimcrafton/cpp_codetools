@@ -38,6 +38,8 @@ struct MemberTarget {
     bool isMethod = false;
     // Methods: where it is defined outside the class (the line naming it in `source`); 0: not there.
     std::size_t definitionLine = 0;
+    // Or (a template's) after the class in the header: the line naming it there; 0: not there.
+    std::size_t headerDefinitionLine = 0;
 };
 
 // Where new definitions go in `source`: after the definition named here (the class's last), else at the end.
@@ -53,6 +55,8 @@ struct MemberEditResult {
     std::string source;
     bool headerChanged = false;
     bool sourceChanged = false;
+    // The .cpp is left with only includes, comments and namespace braces (a class made a template): it can go.
+    bool sourceEmptied = false;
 };
 
 // One replacement that turns `before` into `after` (the common start and end left out).
@@ -118,7 +122,8 @@ MemberEditResult planFieldType(const MemberEditFiles& files, const MemberTarget&
 std::string fieldTypeOf(const std::string& header, const MemberTarget& field);
 
 // Change Signature (CL-3c): the new parameter list, each from the old list (`from`) or new (`declaration`, "int width",
-// with `defaultValue` written in the class's declaration only). Declaration and definition; call sites are
+// with `defaultValue` written in the class's declaration only). One from the old list with a `declaration` is that
+// parameter retyped (its default kept unless `defaultValue` is given; the calls keep passing it). Declaration and definition; call sites are
 // planCallSites' (projectedits.h).
 struct SignatureParameter {
     int from = -1;
@@ -135,7 +140,75 @@ std::string memberDeclaration(const std::string& header, const MemberTarget& mem
 // A member's access as the text says now; false if it isn't found. Friends of the class, by the name they give.
 bool memberAccessNow(const std::string& header, const MemberTarget& member, MemberAccess& access);
 std::vector<std::string> friendsOf(const std::string& header, const ClassTarget& owner);
+// A base as the class's base list writes it, template arguments included ("Holder<T>" for a base named Holder, which
+// is how a class template has to call it); "" if the list doesn't name it. `baseName` may be qualified ("geo::Holder").
+std::string baseAsWritten(const std::string& header, const ClassTarget& owner, const std::string& baseName);
 // The class's field names in declaration order.
 std::vector<std::string> fieldOrder(const std::string& header, const ClassTarget& owner);
+
+// --- CL-3d ---
+
+// A name the user typed as a C++ identifier (not a keyword).
+bool isCppIdentifier(const std::string& name);
+// "LineSegment" -> "line_segment", "HTTPServer" -> "http_server".
+std::string snakeCase(const std::string& name);
+// A new class's file name (no extension), named as a neighbouring class's file is: "Circle" when Shape is in Shape.h,
+// "circle" when in shape.h, else snake_case.
+std::string fileStemFor(const std::string& className, const std::string& neighbourStem, const std::string& neighbourClass);
+
+// A new class's files: an empty class in `scope` ("geo", "geo::shapes"; "" global), a template when it has parameters
+// ("typename T"; then there is no source). Formatted with the .clang-format above each path.
+struct NewClassRequest {
+    std::string name;
+    std::string scope;
+    std::vector<std::string> templateParams;
+    std::string headerPath;
+    std::string sourcePath;
+    std::string include;          // how the source includes the header ("geo/circle.h")
+    std::string newline = "\n";
+};
+struct NewClassFiles {
+    std::string header;
+    std::string source;           // "" for a template
+};
+NewClassFiles newClassFiles(const NewClassRequest& request);
+
+// Makes a class a template: `template <parameter>` before it, and its definitions in `source` moved after it in the
+// header (with the head and `Box<T>::`), with the source's includes the header lacks. sourceEmptied says when what is
+// left of the .cpp can go.
+MemberEditResult planMakeTemplate(const MemberEditFiles& files, const ClassTarget& owner, const std::string& parameter);
+// Another parameter ("int N"): the class's head, and the heads and qualifiers of its definitions after it. A class that
+// isn't a template becomes one (planMakeTemplate).
+MemberEditResult planAddTemplateParameter(const MemberEditFiles& files, const ClassTarget& owner, const std::string& parameter);
+// A parameter renamed in the class and its definitions after it. Refused when the new name is used there already.
+MemberEditResult planRenameTemplateParameter(const MemberEditFiles& files, const ClassTarget& owner, const std::string& from,
+                                             const std::string& to);
+// Not a template: the head goes and the definitions after the class move to `source` (made when empty: it includes
+// `include`, and wraps them in `scope`). Refused while the members use the parameters.
+MemberEditResult planRemoveTemplate(const MemberEditFiles& files, const ClassTarget& owner, const std::string& include,
+                                    const std::string& scope);
+// A method made a member template (`template <parameter>` on its declaration and definition; one in the .cpp moves to
+// the header), or back (refused while it uses the parameter; a definition after a class that isn't a template goes
+// back to the .cpp at `place`, or is made inline when there is none).
+MemberEditResult planMemberTemplate(const MemberEditFiles& files, const MemberTarget& method, bool on, const std::string& parameter,
+                                    const DefinitionPlace& place = {});
+// The member template's head as written ("template <typename U>"); "" for a method that isn't one.
+std::string memberTemplateHeadOf(const std::string& header, const MemberTarget& method);
+// A method's return type, in its declaration and definition.
+MemberEditResult planReturnType(const MemberEditFiles& files, const MemberTarget& method, const std::string& type);
+std::string returnTypeOf(const std::string& header, const MemberTarget& method);
+// A parameter renamed (by index) in the declaration, the definition and the body's uses of it; an unnamed one gets the
+// name. Refused when another parameter has the name or the body uses it.
+MemberEditResult planRenameParameter(const MemberEditFiles& files, const MemberTarget& method, std::size_t index,
+                                     const std::string& newName);
+// The parameters' names as the declaration writes them ("" for an unnamed one).
+std::vector<std::string> parameterNamesOf(const std::string& header, const MemberTarget& method);
+
+// Moves class `className` from namespace `oldScope` to `newScope` ("" for the global one) in its header and source: a
+// block holding only the class (and its definitions) is renamed; in a shared block the class gets its own block, the
+// old one closed and reopened around it. `old::Name` qualifiers in the two files change too. Uses elsewhere are the
+// caller's (references).
+MemberEditResult planMoveNamespace(const MemberEditFiles& files, const std::string& className, const std::string& oldScope,
+                                   const std::string& newScope);
 
 } // namespace cpptools_codegen

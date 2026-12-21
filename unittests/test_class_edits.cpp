@@ -57,6 +57,11 @@ public:
         markDirty();
         return true;
     }
+    bool loadNew(const std::wstring&, const std::wstring& text) override {
+        text_ = text;
+        markDirty();
+        return true;
+    }
     // The editor's own undo (what Ctrl+Z in it does): one step.
     void undoOnce() {
         text_ = undo_.back();
@@ -94,6 +99,10 @@ struct Harness {
         edits->onOpenEditorWanted.add([this](ClassEdits&, const std::wstring& path, NativeEditor*& editor) {
             const auto open = tabs->find(path);
             editor = open ? tabs->editorAt(*open) : nullptr;
+            return newui::SyncReturn::Handled;
+        });
+        edits->onNewEditorWanted.add([this](ClassEdits&, const std::wstring& path, const std::wstring& text, NativeEditor*& editor) {
+            editor = tabs->openNew(path, DocumentType::CppSource, [&](NativeEditor& made) { return made.loadNew(path, text); }, false);
             return newui::SyncReturn::Handled;
         });
         edits->onTabDone.add([this](ClassEdits&, const std::wstring& path) {
@@ -427,4 +436,59 @@ TEST(ClassEditsWorker, ASecondEditReturnsAtOnceAndOnlyItsResultsArrive) {
     onLoop(loop, [&]() { owner.reset(); });   // stops the worker: the slow check sees its cancel flag
     loop.quit();
     loopThread.thread.join();
+}
+
+// CL-3d: an edit that makes and deletes files.
+TEST(ClassEditFiles, ANewFileIsAnUnsavedTabAndUndoTakesItAway) {
+    Harness h;
+    ClassEdit edit;
+    edit.label = "Add class Polygon";
+    edit.files.push_back(ClassEditFile{ h.path("polygon.h"), { ByteEdit{ 0, 0, "class Polygon {};\n" } }, ClassEditFile::Kind::Create });
+    const std::string header = h.disk("shape.h");
+    edit.files.push_back(ClassEditFile{ h.path("shape.h"), { ByteEdit{ 0, 0, "#include \"polygon.h\"\n" } } });
+    std::string error;
+    ASSERT_TRUE(h.edits->apply(edit, error)) << error;
+    EXPECT_EQ(h.text("polygon.h"), "class Polygon {};\n");
+    EXPECT_TRUE(h.editor("polygon.h")->isDirty());
+    EXPECT_FALSE(fs::exists(h.dir / "polygon.h")) << "nothing is saved";
+    ASSERT_EQ(h.reported.size(), 1u);
+    EXPECT_EQ(h.reported[0][0].kind, FileChange::Kind::Created);
+
+    // A second edit making it again is refused, and changes nothing.
+    EXPECT_FALSE(h.edits->apply(edit, error));
+    EXPECT_EQ(error, "polygon.h already exists");
+
+    ASSERT_TRUE(h.edits->undo(error)) << error;
+    EXPECT_EQ(h.text("polygon.h"), "<not open>");
+    EXPECT_EQ(h.text("shape.h"), "<not open>") << "the tab it opened closes again";
+    EXPECT_EQ(h.disk("shape.h"), header);
+    ASSERT_EQ(h.reported.back().size(), 2u);
+    EXPECT_EQ(h.reported.back()[1].kind, FileChange::Kind::Removed);
+}
+
+TEST(ClassEditFiles, ANewFileTypedInSinceIsntUndone) {
+    Harness h;
+    ClassEdit edit;
+    edit.label = "Add class Polygon";
+    edit.files.push_back(ClassEditFile{ h.path("polygon.h"), { ByteEdit{ 0, 0, "class Polygon {};\n" } }, ClassEditFile::Kind::Create });
+    std::string error;
+    ASSERT_TRUE(h.edits->apply(edit, error)) << error;
+    h.editor("polygon.h")->replaceDocumentText(0, 0, L"// mine\n");
+    EXPECT_FALSE(h.edits->undo(error));
+    EXPECT_NE(error.find("polygon.h"), std::string::npos) << error;
+}
+
+TEST(ClassEditFiles, ARemovedFileIsDeletedAndUndoWritesItBack) {
+    Harness h;
+    const std::string before = h.disk("shape.cpp");
+    ClassEdit edit;
+    edit.label = "Make Shape a template";
+    edit.files.push_back(ClassEditFile{ h.path("shape.cpp"), {}, ClassEditFile::Kind::Remove });
+    edit.files.push_back(ClassEditFile{ h.path("shape.h"), { ByteEdit{ 0, 0, "template <typename T>\n" } } });
+    std::string error;
+    ASSERT_TRUE(h.edits->apply(edit, error)) << error;
+    EXPECT_FALSE(fs::exists(h.dir / "shape.cpp"));
+    ASSERT_TRUE(h.edits->undo(error)) << error;
+    EXPECT_EQ(h.disk("shape.cpp"), before);
+    EXPECT_EQ(h.text("shape.h"), "<not open>") << "the tab the edit opened closes again";
 }

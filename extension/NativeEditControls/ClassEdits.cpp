@@ -208,6 +208,37 @@ namespace CodeToolsVsix
                     return fail(nameOf(file.path) + " is in the edit twice");
                 }
             }
+            if (file.kind == ClassEditFile::Kind::Remove) {
+                Planned p;
+                p.change.path = file.path;
+                p.change.before = newui::utf8ToWide(textOf(file.path));
+                p.change.kind = FileChange::Kind::Removed;
+                std::error_code ec;
+                p.change.onDisk = std::filesystem::exists(std::filesystem::path(file.path), ec);
+                plan.push_back(std::move(p));
+                continue;
+            }
+            if (file.kind == ClassEditFile::Kind::Create) {
+                NativeEditor* open = nullptr;
+                onOpenEditorWanted.syncCallFirst(*this, file.path, open);
+                std::error_code ec;
+                if (open != nullptr || std::filesystem::exists(std::filesystem::path(file.path), ec)) {
+                    return fail(nameOf(file.path) + " already exists");
+                }
+                Planned p;
+                p.change.path = file.path;
+                p.change.kind = FileChange::Kind::Created;
+                std::string text;
+                for (const ByteEdit& e : file.edits) {
+                    if (e.offset != 0 || e.length != 0) {
+                        return fail("a new file's text is one insert at its start");
+                    }
+                    text += e.text;
+                }
+                p.change.after = newui::utf8ToWide(text);
+                plan.push_back(std::move(p));
+                continue;
+            }
             bool openedNow = false;
             NativeEditor* editor = nullptr;
             if (useHidden) {
@@ -250,14 +281,47 @@ namespace CodeToolsVsix
             plan.push_back(std::move(p));
         }
 
-        // Every file checked: now change them, each as one undo step in its editor.
+        // Every file checked: the new files first (an unsaved tab each), then the edits, each as one undo step in its
+        // editor, then the files it deletes.
+        std::vector<std::wstring> created;
+        const auto unmake = [&]() {
+            for (const std::wstring& path : created) {
+                onTabDone(*this, path);
+            }
+        };
+        for (const Planned& p : plan) {
+            if (p.change.kind != FileChange::Kind::Created) {
+                continue;
+            }
+            NativeEditor* made = nullptr;
+            onNewEditorWanted.syncCallFirst(*this, p.change.path, p.change.after, made);
+            if (made == nullptr) {
+                unmake();
+                return fail(nameOf(p.change.path) + " couldn't be made");
+            }
+            created.push_back(p.change.path);
+        }
         for (std::size_t i = 0; i < plan.size(); ++i) {
+            if (plan[i].change.kind != FileChange::Kind::Edit) {
+                continue;
+            }
             if (!plan[i].editor->replaceDocumentEdits(plan[i].edits) || !unchangedSince(*plan[i].editor, plan[i].change)) {
                 for (std::size_t k = 0; k <= i; ++k) {
-                    restoreBefore(*plan[k].editor, plan[k].change);
+                    if (plan[k].change.kind == FileChange::Kind::Edit) {
+                        restoreBefore(*plan[k].editor, plan[k].change);
+                    }
                 }
+                unmake();
                 return fail(nameOf(plan[i].change.path) + " refused the edit (read-only?)");
             }
+        }
+        for (const Planned& p : plan) {
+            if (p.change.kind != FileChange::Kind::Removed) {
+                continue;
+            }
+            onTabDone(*this, p.change.path);
+            std::error_code ec;
+            std::filesystem::remove(std::filesystem::path(p.change.path), ec);
         }
 
         Entry entry;
@@ -321,6 +385,31 @@ namespace CodeToolsVsix
         std::vector<bool> restore;
         std::string changed;
         for (const FileChange& change : entry.changes) {
+            if (change.kind == FileChange::Kind::Created) {
+                // Its buffer (or, saved and closed, the file) still as the edit made it.
+                NativeEditor* open = nullptr;
+                onOpenEditorWanted.syncCallFirst(*this, change.path, open);
+                std::wstring now;
+                const bool asLeft = open != nullptr ? open->documentText(now) && comparable(now) == comparable(change.after)
+                                                    : diskHas(change.path, change.after);
+                if (!asLeft) {
+                    changed += (changed.empty() ? "" : ", ") + nameOf(change.path);
+                }
+                editors.push_back(nullptr);
+                restore.push_back(false);
+                continue;
+            }
+            if (change.kind == FileChange::Kind::Removed) {
+                std::error_code ec;
+                NativeEditor* open = nullptr;
+                onOpenEditorWanted.syncCallFirst(*this, change.path, open);
+                if (open != nullptr || std::filesystem::exists(std::filesystem::path(change.path), ec)) {
+                    changed += (changed.empty() ? "" : ", ") + nameOf(change.path) + " (made again)";
+                }
+                editors.push_back(nullptr);
+                restore.push_back(false);
+                continue;
+            }
             bool opened = false;
             NativeEditor* editor = editorFor(change.path, opened);
             std::wstring now;
@@ -346,6 +435,26 @@ namespace CodeToolsVsix
                 throw std::runtime_error("ClassEdits::undo: an editor that took the edit refused its undo");
             }
             reversed.push_back(FileChange{ entry.changes[i].path, entry.changes[i].after, entry.changes[i].before });
+        }
+        for (const FileChange& change : entry.changes) {
+            if (change.kind == FileChange::Kind::Created) {
+                onTabDone(*this, change.path);
+                std::error_code ec;
+                if (diskHas(change.path, change.after)) {
+                    std::filesystem::remove(std::filesystem::path(change.path), ec);   // saved since: the file goes too
+                }
+                reversed.push_back(FileChange{ change.path, change.after, std::wstring(), FileChange::Kind::Removed });
+            } else if (change.kind == FileChange::Kind::Removed && !change.onDisk) {
+                NativeEditor* made = nullptr;
+                onNewEditorWanted.syncCallFirst(*this, change.path, change.before, made);   // the unsaved buffer again
+                reversed.push_back(FileChange{ change.path, std::wstring(), change.before, FileChange::Kind::Created });
+            } else if (change.kind == FileChange::Kind::Removed) {
+                std::error_code ec;
+                std::filesystem::create_directories(std::filesystem::path(change.path).parent_path(), ec);
+                std::ofstream out(std::filesystem::path(change.path), std::ios::binary);
+                out << newui::wideToUtf8(change.before);
+                reversed.push_back(FileChange{ change.path, std::wstring(), change.before, FileChange::Kind::Created });
+            }
         }
         history_.pop_back();
         for (const std::wstring& path : entry.opened) {
@@ -480,14 +589,17 @@ namespace CodeToolsVsix
     {
         EditContext context;
         onContextWanted.syncCallFirst(*this, context.index, context.classes);
+        onProjectWanted.syncCallFirst(*this, context.cmake, context.projectRoot);
         const classmodel::Type* type = context.classes != nullptr ? context.classes->find(request.classId) : nullptr;
-        if (type == nullptr) {
+        const bool newClass = request.op == MemberEditRequest::Op::NewClass;
+        if (type == nullptr && !newClass) {
             error = "the class isn't in the class model yet";
             return false;
         }
-        const ClassEditBackend* backend = backendFor(type->language);
+        const std::string language = newClass ? request.language : type->language;
+        const ClassEditBackend* backend = backendFor(language);
         if (backend == nullptr) {
-            error = "classes in " + type->language + " can't be edited here yet";
+            error = "classes in " + language + " can't be edited here yet";
             return false;
         }
         context.textOf = [this](const std::wstring& path) { return textOf(path); };

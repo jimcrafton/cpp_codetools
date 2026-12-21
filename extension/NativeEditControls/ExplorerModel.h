@@ -68,7 +68,7 @@ namespace CodeToolsVsix
 
         // How a piece of secondary text is colored. Good / Warn / Bad are for measurements (a quick step, a
         // folder that is most of the project); the rest are the theme's own colors.
-        enum class Tone { Normal, Muted, Accent, Good, Warn, Bad };
+        enum class Tone { Normal, Muted, Accent, Good, Warn, Bad, Template /* a template parameter (CL-3d) */ };
 
         // A mark on the icon. One per row, in this order of importance.
         enum class Badge { None, Error, Warning, NotBuilt, Unreferenced };
@@ -76,6 +76,7 @@ namespace CodeToolsVsix
         Kind kind = Kind::Note;
         Badge badge = Badge::None;
         std::string text;        // the name
+        std::string nameSuffix;  // drawn right after the name in the Template tone: a class template's "<T, N>"
         std::string detail;      // muted text after it ("parser.h", "1.2 KB", "static library")
         Tone detailTone = Tone::Muted;
         // Instead of `detail`: values drawn in right-aligned columns at the row's right edge (the last cell
@@ -168,6 +169,13 @@ namespace CodeToolsVsix
     // A categorical color (ARGB) for tying a row to the part of a text it stands for; the index wraps. These hues are
     // fixed (the theme has no categorical palette), a lighter variant on a dark theme.
     std::uint32_t explorerSwatchColor(int index, bool dark);
+
+    // Template parameters' color (Tone::Template): fixed, like the swatches (the theme has no role for it).
+    std::uint32_t explorerTemplateColor(bool dark);
+    // "<T, N>" from parameter names; "" for none.
+    std::string templateArgumentsText(const std::vector<std::string>& params);
+    // Whether a type as written names one of `params` as a whole word ("const T&", "std::vector<T>").
+    bool usesTemplateParameter(const std::string& spelling, const std::vector<std::string>& params);
 
     // The icon for a row, from its kind, a file's extension, and what a product is.
     ExplorerIcon explorerIconFor(const ExplorerNode& node);

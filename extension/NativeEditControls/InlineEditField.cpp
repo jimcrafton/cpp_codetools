@@ -21,6 +21,12 @@ namespace CodeToolsVsix
         list_->setRowHeight(kRowHeight);
         list_->setVisible(false);
         addChild(list_);
+        error_ = new newui::Label();
+        error_->setName("inlineEditError");
+        error_->setTextRole("ErrorText");
+        error_->style().setBackgroundRole("ControlBackground");
+        error_->setVisible(false);
+        addChild(error_);
 
         field_->onReturnPressed.add([this](newui::TextField&) {
             if (list_->isVisible() && list_->selectedIndex().has_value()) {
@@ -29,7 +35,8 @@ namespace CodeToolsVsix
             commit();
             return newui::SyncReturn::Handled;
         });
-        field_->onKeyDown.add([this](newui::View&, std::uint32_t, int, int, std::uint32_t vk) {
+        // Before the field's own keys: Up/Down would move its caret.
+        field_->onKeyPreview.add([this](newui::TextField&, std::uint32_t, int, int, std::uint32_t vk) {
             if (!editing_) {
                 return newui::SyncReturn::Ignored;
             }
@@ -39,6 +46,7 @@ namespace CodeToolsVsix
                     place();
                 } else {
                     cancel();
+                    onCancelled(*this);
                 }
                 return newui::SyncReturn::Handled;
             }
@@ -53,6 +61,9 @@ namespace CodeToolsVsix
             return newui::SyncReturn::Ignored;
         });
         field_->model().onChanged.add([this](newui::Model&) {
+            if (editing_ && !filling_ && error_->isVisible()) {
+                showError(std::string());
+            }
             if (editing_ && completes_ && !filling_) {
                 refreshCompletions();
             }
@@ -84,8 +95,11 @@ namespace CodeToolsVsix
         newui::SubView::beforeDestruction();
     }
 
-    void InlineEditField::begin(const newui::Rect& rect, const std::string& text, bool completes)
+    void InlineEditField::begin(const newui::Rect& rect, const std::string& text, bool completes, bool commitsUnchanged)
     {
+        commitsUnchanged_ = commitsUnchanged;
+        error_->setText(std::string());
+        error_->setVisible(false);
         over_ = rect;
         if (over_.size().width < kMinWidth) {
             over_ = newui::Rect(over_.left(), over_.top(), kMinWidth, over_.size().height);
@@ -97,6 +111,9 @@ namespace CodeToolsVsix
         field_->setText(newui::utf8ToWide(text));
         filling_ = false;
         editing_ = true;
+        if (completes_) {
+            refreshCompletions();
+        }
         place();
         setVisible(true);
         field_->setVisible(true);
@@ -107,13 +124,29 @@ namespace CodeToolsVsix
         redraw();
     }
 
+    void InlineEditField::showError(const std::string& message)
+    {
+        error_->setText(message);
+        error_->setVisible(!message.empty());
+        place();
+    }
+
+    std::string InlineEditField::error() const
+    {
+        return error_->isVisible() ? error_->text() : std::string();
+    }
+
     void InlineEditField::place()
     {
         const float rows = static_cast<float>(offered_.size());
-        const float height = over_.size().height + (offered_.empty() ? 0.0f : rows * kRowHeight + 4.0f);
-        setBounds(newui::Rect(over_.left(), over_.top(), over_.size().width, height));
+        const float errorHeight = error_->isVisible() ? kRowHeight : 0.0f;
+        const float height = over_.size().height + errorHeight + (offered_.empty() ? 0.0f : rows * kRowHeight + 4.0f);
+        const float errorWidth = static_cast<float>(error_->text().size()) * kErrorCharWidth + 8.0f;
+        const float width = error_->isVisible() && errorWidth > over_.size().width ? errorWidth : over_.size().width;
+        setBounds(newui::Rect(over_.left(), over_.top(), width, height));
         field_->setBounds(newui::Rect(0.0f, 0.0f, over_.size().width, over_.size().height));
-        list_->setBounds(newui::Rect(0.0f, over_.size().height, over_.size().width, height - over_.size().height));
+        error_->setBounds(newui::Rect(0.0f, over_.size().height, width, errorHeight));
+        list_->setBounds(newui::Rect(0.0f, over_.size().height + errorHeight, over_.size().width, height - over_.size().height - errorHeight));
         list_->setVisible(!offered_.empty());
         if (newui::View* parentView = parent()) {
             parentView->redraw();
@@ -175,7 +208,7 @@ namespace CodeToolsVsix
         }
         const std::string text = newui::wideToUtf8(field_->text());
         end();   // before the edit, which can move focus again
-        if (!text.empty() && text != original_) {
+        if (!text.empty() && (text != original_ || commitsUnchanged_)) {
             onCommitted(*this, text);
         }
     }
@@ -194,6 +227,7 @@ namespace CodeToolsVsix
         setVisible(false);
         field_->setVisible(false);
         list_->setVisible(false);
+        error_->setVisible(false);
         newui::RootView* root = rootView();
         if (root != nullptr && (root->focusedSubView() == field_ || root->focusedSubView() == list_)) {
             root->setFocusedSubView(parent() != nullptr ? dynamic_cast<newui::SubView*>(parent()) : nullptr);

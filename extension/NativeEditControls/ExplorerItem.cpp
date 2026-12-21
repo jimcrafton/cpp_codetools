@@ -31,6 +31,7 @@ namespace CodeToolsVsix
                 case Tone::Good: return dark ? BLRgba32(0xFF6CC47Fu) : BLRgba32(0xFF1E7B34u);
                 case Tone::Warn: return dark ? BLRgba32(0xFFE3B341u) : BLRgba32(0xFF9A6700u);
                 case Tone::Bad: return dark ? BLRgba32(0xFFF47067u) : BLRgba32(0xFFC62828u);
+                case Tone::Template: return BLRgba32(explorerTemplateColor(dark));
                 case Tone::Normal: break;
             }
             return UIColorManager::colorFor(UIColorRole::ControlText).toBLRgba32();
@@ -207,8 +208,14 @@ namespace CodeToolsVsix
         } else {
             const std::string name = fitText(*font, node->text, limit - x);
             drawText(ctx, *font, x, row, name, nameColor);
+            double nameEnd = x + textWidth(*font, name);
+            if (!node->nameSuffix.empty() && name == node->text && nameEnd < limit) {
+                const std::string suffix = fitText(*font, node->nameSuffix, limit - nameEnd);
+                drawText(ctx, *font, nameEnd, row, suffix, toneColor(Tone::Template, selected));
+                nameEnd += textWidth(*font, suffix);
+            }
             if (!node->detail.empty() && name == node->text) {   // a shortened name leaves no room for its detail
-                const double detailX = x + textWidth(*font, name) + kNameGap;
+                const double detailX = nameEnd + kNameGap;
                 const double room = limit - detailX;
                 if (room >= kMinDetailWidth) {   // what does not fit ends in an ellipsis, like the name
                     drawText(ctx, *font, detailX, row, fitText(*font, node->detail, room), toneColor(node->detailTone, selected));

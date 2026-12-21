@@ -87,6 +87,9 @@ namespace CodeToolsVsix
         virtual bool isNewDocument() const { return false; }
         // A new document nobody changed since it was made: closing it loses nothing, so nothing is asked.
         virtual bool isUntouchedNewDocument() const { return false; }
+        // A new text document named `path` holding `text`, not on disk yet (a class edit's new file, CL-3d): dirty, and
+        // isNewDocument() until its first save. False for an editor that isn't plain text.
+        virtual bool loadNew(const std::wstring& path, const std::wstring& text) { (void)path; (void)text; return false; }
         virtual bool execCommand(EditorCommand command, std::uint32_t flags, const EditorCommandArgs* args) = 0;
 
         // The file this editor currently shows - it can change under the host (a Save As) - or empty

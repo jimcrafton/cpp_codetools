@@ -11,6 +11,7 @@
 
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -41,8 +42,10 @@ namespace CodeToolsVsix
         {
             std::string id;
             std::string name;          // qualified
+            std::string templateArguments;   // a class template's "<T, N>", drawn after the name in its own color
             std::string stereotype;    // "abstract", "struct", "interface" or ""
             State state = State::Class;
+            bool pending = false;      // Missing: a class just added here (CL-3d), not read by the index yet
             ExplorerNode::Kind kind = ExplorerNode::Kind::Class;
             std::string path;          // declaration
             std::size_t line = 0;
@@ -106,6 +109,11 @@ namespace CodeToolsVsix
         std::size_t addRelated(const std::string& id);   // how many boxes were added
         void remove(const std::string& id);
         void repoint(const std::string& id, const std::string& newId);   // a missing box to a class found by name
+        // A class just made here (Add Class, CL-3d): its box at `at` before the index has read it; it fills in when the
+        // snapshot has the id (or the qualified name).
+        void addPending(const std::string& id, const std::string& qualifiedName, const newui::Point& at);
+        // A class moved to another namespace: the box waits for it under its new name (found by name when read).
+        void follow(const std::string& id, const std::string& qualifiedName);
         void moveBox(const std::string& id, float x, float y);
         void setFolded(const std::string& id, classmodel::Access access, bool folded);
         // While a member of this box is dragged, its empty bands show too (somewhere to drop it); "" for none. Not an
@@ -136,6 +144,7 @@ namespace CodeToolsVsix
         std::string savedText_;   // the file as last read or written: rewriting it keeps its comments
         bool dirty_ = false;
         std::string emptyBandsFor_;
+        std::set<std::string> pending_;   // addPending() ids not in the snapshot yet
         std::size_t edits_ = 0;
     };
 }

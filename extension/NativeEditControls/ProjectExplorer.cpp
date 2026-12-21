@@ -651,9 +651,16 @@ namespace CodeToolsVsix
         // that changed). When a buffer is saved or closed its file is read again.
         const std::map<std::string, std::shared_ptr<const std::string>> buffers = WorkspaceInfo::instance().unsavedTexts();
         bool classesChanged = false;
+        // A C++ file made in the folder and not saved yet (Add Class, CL-3d) is read from its buffer too.
+        const auto newFile = [this](const std::string& path) {
+            std::error_code ec;
+            const std::string folder = lowered(fs::u8path(root_).generic_u8string()) + "/";
+            return !root_.empty() && isIndexedExtension(extensionOf(path)) && lowered(fs::u8path(path).generic_u8string()).rfind(folder, 0) == 0 &&
+                   !fs::exists(fs::u8path(path), ec);
+        };
         for (const auto& buffer : buffers) {
             auto was = lastBuffers_.find(buffer.first);
-            if ((was == lastBuffers_.end() || was->second != buffer.second) && index_->hasFile(buffer.first)) {
+            if ((was == lastBuffers_.end() || was->second != buffer.second) && (index_->hasFile(buffer.first) || newFile(buffer.first))) {
                 classBuffers_[buffer.first] = buffer.second;
                 classesChanged = true;
             }
@@ -1219,6 +1226,8 @@ namespace CodeToolsVsix
             // A buffer as it is being typed, or (null) the file again once it is saved or closed.
             if (buffer.second != nullptr) {
                 work.index->updateFile(buffer.first, buffer.second.get());
+            } else if (std::error_code ec; !fs::exists(fs::u8path(buffer.first), ec)) {
+                work.index->removeFile(buffer.first);   // a new file closed without saving
             } else {
                 work.index->updateFile(buffer.first);
             }
@@ -1486,6 +1495,12 @@ namespace CodeToolsVsix
                 }
             }
         }
+        // Add Class in a namespace or a folder (CL-3d): a name field over the row.
+        if (mode_ == ExplorerMode::Symbols && (node->kind == ExplorerNode::Kind::Namespace || node->kind == ExplorerNode::Kind::Folder)) {
+            const std::string scope = namespaceAt(path);
+            const std::string folder = node->kind == ExplorerNode::Kind::Folder ? node->path : std::string();
+            add("Add &Class", [this, path, scope, folder]() { beginAddClass(path, scope, folder); });
+        }
         MemberMenuPlace place;
         if (mode_ == ExplorerMode::Symbols && memberPlaceAt(path, place)) {
             const classmodel::Type* type = classView_->snapshot()->find(place.classId);
@@ -1589,20 +1604,7 @@ namespace CodeToolsVsix
         if (!row.has_value()) {
             return false;
         }
-        if (inline_ == nullptr) {
-            inline_ = new InlineEditField();
-            tree_->addChild(inline_);   // the tree owns it
-            inline_->onCommitted.add([this](InlineEditField&, const std::string& text) {
-                MemberEditRequest request = inlineRequest_;
-                request.text = text;
-                loop_->post(this, [this, request]() { onMemberEdit(*this, request); });   // the edit may open tabs
-                return newui::SyncReturn::Handled;
-            });
-            inline_->onCompletionsWanted.add([this](InlineEditField&, const std::string& typed, std::vector<std::string>& out) {
-                out = typeCompletions(*classView_->snapshot(), typed, InlineEditField::kMaxCompletions);
-                return newui::SyncReturn::Handled;
-            });
-        }
+        ensureInline();
         inlineRequest_ = action.request;
         const bool type = action.ask == MemberEditAction::Ask::FieldType;
         // Past the indent and icon: the name's column.
@@ -1610,6 +1612,67 @@ namespace CodeToolsVsix
         const newui::Rect over(row->left() + indent, row->top(), row->width() - indent, row->height());
         inline_->begin(over, type ? current : currentName(*classView_->snapshot(), action.request), type);
         return true;
+    }
+
+    void ProjectExplorer::ensureInline()
+    {
+        if (inline_ != nullptr) {
+            return;
+        }
+        inline_ = new InlineEditField();
+        tree_->addChild(inline_);   // the tree owns it
+        inline_->onCommitted.add([this](InlineEditField&, const std::string& text) {
+            MemberEditRequest request = inlineRequest_;
+            request.text = text;
+            if (request.op != MemberEditRequest::Op::NewClass || onMemberEditNow.empty()) {
+                loop_->post(this, [this, request]() { onMemberEdit(*this, request); });   // the edit may open tabs
+                return newui::SyncReturn::Handled;
+            }
+            loop_->post(this, [this, request]() {
+                std::string error;
+                onMemberEditNow.syncCallFirst(*this, request, error);
+                if (!error.empty()) {
+                    inlineRequest_ = request;
+                    inline_->begin(inlineOver_, request.text, false, true);
+                    inline_->showError(error);
+                }
+            });
+            return newui::SyncReturn::Handled;
+        });
+        inline_->onCompletionsWanted.add([this](InlineEditField&, const std::string& typed, std::vector<std::string>& out) {
+            out = typeCompletions(*classView_->snapshot(), typed, InlineEditField::kMaxCompletions);
+            return newui::SyncReturn::Handled;
+        });
+    }
+
+    std::string ProjectExplorer::namespaceAt(const std::vector<std::size_t>& path) const
+    {
+        std::string scope;
+        for (std::size_t n = 1; n <= path.size(); ++n) {
+            const ExplorerNode* node = model_->nodeAt(std::vector<std::size_t>(path.begin(), path.begin() + static_cast<std::ptrdiff_t>(n)));
+            if (node != nullptr && node->kind == ExplorerNode::Kind::Namespace) {
+                const std::string& name = node->text;
+                // A row may already say the whole name ("geo::detail").
+                scope = name.find("::") != std::string::npos || scope.empty() ? name : scope + "::" + name;
+            }
+        }
+        return scope;
+    }
+
+    void ProjectExplorer::beginAddClass(const std::vector<std::size_t>& path, const std::string& scope, const std::string& folder)
+    {
+        const std::optional<newui::Rect> row = tree_->rectForPath(path);
+        if (!row.has_value()) {
+            return;
+        }
+        ensureInline();
+        inlineRequest_ = MemberEditRequest();
+        inlineRequest_.op = MemberEditRequest::Op::NewClass;
+        inlineRequest_.scope = scope;
+        inlineRequest_.folder = folder;
+        const float indent = static_cast<float>(path.size() + 1) * kInlineIndent;
+        inlineOver_ = newui::Rect(row->left() + indent, row->top(), row->width() - indent, row->height());
+        inline_->begin(inlineOver_, "NewClass", false, true);
     }
 
     bool ProjectExplorer::memberKey(std::uint32_t keys, std::uint32_t vk)

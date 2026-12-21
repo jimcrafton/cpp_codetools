@@ -25,6 +25,7 @@
 #include "../extension/NativeEditControls/ProblemList.h"
 #include "../extension/NativeEditControls/WorkspaceInfo.h"
 
+#include <cmakemodel/model.h>
 #include <cpptools/classprovider.h>
 #include <cpptools/projectindex.h>
 
@@ -54,6 +55,11 @@ public:
         return true;
     }
     bool execCommand(EditorCommand, std::uint32_t, const EditorCommandArgs*) override { return false; }
+    bool loadNew(const std::wstring&, const std::wstring& text) override {
+        text_ = text;
+        markDirty();
+        return true;
+    }
     bool documentText(std::wstring& out) const override {
         out = text_;
         return true;
@@ -1487,4 +1493,359 @@ TEST(HiddenBufferText, PublishesItsTextAndOpeningReplaysItsEditsIntoTheEditor) {
     answers.answer = DocumentTabs::SettleAnswer::Discard;
     EXPECT_TRUE(h.tabs->settleHidden([]() { return true; }));
     EXPECT_EQ(published("f2.cpp"), "(none)");
+}
+
+// --- CL-3d: new classes and templates through the back end: applied, then undone to the same bytes ---
+
+namespace {
+
+struct ProjectHarness : Harness {
+    std::shared_ptr<cmakemodel::Model> cmake = std::make_shared<cmakemodel::Model>();
+    std::map<std::string, std::string> before;   // every file's text before the edit
+
+    ProjectHarness() {
+        edits->onNewEditorWanted.add([this](ClassEdits&, const std::wstring& path, const std::wstring& text, NativeEditor*& editor) {
+            editor = tabs->openNew(path, DocumentType::CppSource, [&](NativeEditor& made) { return made.loadNew(path, text); }, false);
+            return newui::SyncReturn::Handled;
+        });
+        edits->onProjectWanted.add([this](ClassEdits&, std::shared_ptr<const cmakemodel::Model>& m, std::string& root) {
+            m = cmake;
+            root = dir.generic_u8string();
+            return newui::SyncReturn::Handled;
+        });
+        cmake->sourceDir = dir.generic_u8string();
+    }
+    // A target "geo" in CMakeLists.txt listing `sources`.
+    void target(const std::vector<std::string>& sources) {
+        std::string text = "add_library(geo STATIC";
+        cmakemodel::Target t;
+        t.name = "geo";
+        t.kind = cmakemodel::ProductKind::Library;
+        t.type = cmakemodel::TargetType::StaticLibrary;
+        t.defined = { "CMakeLists.txt", 1, "add_library" };
+        for (const std::string& s : sources) {
+            text += "\n    " + s;
+            t.sources.push_back({ s, false, "Source Files", "", t.defined });
+        }
+        write("CMakeLists.txt", text + ")\n");
+        cmake->targets.push_back(t);
+    }
+    void remember(const std::vector<std::string>& names) {
+        for (const std::string& n : names) {
+            before[n] = buffer(n);
+        }
+    }
+    // Undo, then every remembered file is back to its bytes (and new files are gone).
+    void undoToSameBytes(const std::vector<std::string>& made = {}) {
+        std::string error;
+        ASSERT_TRUE(edits->undo(error)) << error;
+        for (const auto& entry : before) {
+            EXPECT_EQ(buffer(entry.first), entry.second) << entry.first;
+        }
+        for (const std::string& n : made) {
+            EXPECT_EQ(tabs->bufferFor(path(n)), nullptr) << n;
+            EXPECT_FALSE(fs::exists(dir / n)) << n;
+        }
+    }
+    std::string id(const std::string& className) const {
+        const classmodel::Type* t = classNamed(className);
+        return t != nullptr ? t->id : std::string();
+    }
+    // Unsaved buffers read by the index, as the explorer reads a new file's (CL-3d).
+    void indexBuffers(const std::vector<std::string>& names) {
+        std::vector<std::string> paths = real.files();
+        for (const std::string& n : names) {
+            const std::string p = (dir / n).generic_u8string();
+            const std::string text = buffer(n);
+            real.updateFile(p, &text);
+            paths.push_back(p);
+        }
+        codeIndex = real.snapshot();
+        cpptools::CppClassProvider provider(real);
+        classes->types.clear();
+        for (classmodel::Type& t : provider.typesOfIndexed(paths)) {
+            const std::string typeId = t.id;
+            classes->types[typeId] = std::make_shared<classmodel::Type>(std::move(t));
+        }
+    }
+};
+
+const char* kPlainHeader = "#pragma once\n\nclass Box {\npublic:\n    int get() const;\n};\n";
+const char* kPlainSource = "#include \"box.h\"\n\nint Box::get() const\n{\n    return 1;\n}\n";
+
+}  // namespace
+
+TEST(ClassEditsCl3d, AddClassMakesTheHeaderAndCppAsUnsavedTabsAndListsTheCpp) {
+    ProjectHarness h;
+    h.useRealCode({ { "box.h", kPlainHeader }, { "box.cpp", kPlainSource } });
+    h.target({ "box.cpp" });
+    h.remember({ "CMakeLists.txt" });
+    MemberEditRequest r;
+    r.op = MemberEditRequest::Op::NewClass;
+    r.text = "LineSegment";
+    r.nearClassId = h.id("Box");
+    std::string error;
+    ASSERT_TRUE(h.request(r, &error)) << error;
+    EXPECT_EQ(h.buffer("line_segment.h"), "#pragma once\n\nclass LineSegment {\npublic:\n};\n");
+    EXPECT_EQ(h.buffer("line_segment.cpp"), "#include \"line_segment.h\"\n");
+    EXPECT_FALSE(fs::exists(h.dir / "line_segment.h")) << "nothing is saved";
+    EXPECT_EQ(h.buffer("CMakeLists.txt"), "add_library(geo STATIC\n    box.cpp\n    line_segment.cpp)\n");
+    EXPECT_EQ(h.edits->undoLabel(), "Add class LineSegment");
+    h.undoToSameBytes({ "line_segment.h", "line_segment.cpp" });
+}
+
+TEST(ClassEditsCl3d, AddClassRefusesANameThatIsntOneOrIsTaken) {
+    ProjectHarness h;
+    h.useRealCode({ { "box.h", kPlainHeader }, { "box.cpp", kPlainSource } });
+    h.target({ "box.cpp" });
+    MemberEditRequest r;
+    r.op = MemberEditRequest::Op::NewClass;
+    r.nearClassId = h.id("Box");
+    std::string error;
+    r.text = "2d";
+    EXPECT_FALSE(h.request(r, &error));
+    EXPECT_EQ(error, "'2d' isn't a C++ name.");
+    r.text = "Box";
+    EXPECT_FALSE(h.request(r, &error));
+    EXPECT_EQ(error, "The project already has a class named Box.");
+    EXPECT_FALSE(h.edits->canUndo());
+}
+
+TEST(ClassEditsCl3d, AnAddedClassTemplateIsAHeaderOnly) {
+    ProjectHarness h;
+    h.useRealCode({ { "box.h", kPlainHeader }, { "box.cpp", kPlainSource } });
+    h.target({ "box.cpp" });
+    h.remember({ "CMakeLists.txt" });
+    MemberEditRequest r;
+    r.op = MemberEditRequest::Op::NewClass;
+    r.text = "Grid";
+    r.scope = "geo";
+    r.text2 = "typename T";
+    r.nearClassId = h.id("Box");
+    std::string error;
+    ASSERT_TRUE(h.request(r, &error)) << error;
+    EXPECT_EQ(h.buffer("grid.h"), "#pragma once\n\nnamespace geo {\n\ntemplate <typename T>\nclass Grid {\npublic:\n};\n\n}  // namespace geo\n");
+    EXPECT_EQ(h.tabs->bufferFor(h.path("grid.cpp")), nullptr);
+    EXPECT_EQ(h.buffer("CMakeLists.txt"), h.before["CMakeLists.txt"]);
+    EXPECT_EQ(CppClassEditBackend::newClassId("geo", "Grid", "typename T"), "c:@N@geo@ST>1#T@Grid");
+    h.undoToSameBytes({ "grid.h" });
+}
+
+TEST(ClassEditsCl3d, MakingAClassATemplateDeletesItsEmptiedCppAndTakesItOutOfTheBuild) {
+    ProjectHarness h;
+    h.useRealCode({ { "box.h", kPlainHeader }, { "box.cpp", kPlainSource } });
+    h.target({ "box.cpp" });
+    h.remember({ "box.h", "box.cpp", "CMakeLists.txt" });
+    MemberEditRequest r;
+    r.op = MemberEditRequest::Op::TemplateParameter;
+    r.classId = h.id("Box");
+    r.text = "typename T";
+    std::string error;
+    ASSERT_TRUE(h.request(r, &error)) << error;
+    EXPECT_EQ(h.buffer("box.h"),
+              "#pragma once\n\ntemplate <typename T>\nclass Box {\npublic:\n    int get() const;\n};\n\n"
+              "template <typename T>\nint Box<T>::get() const\n{\n    return 1;\n}\n");
+    EXPECT_FALSE(fs::exists(h.dir / "box.cpp"));
+    EXPECT_EQ(h.buffer("CMakeLists.txt"), "add_library(geo STATIC)\n");
+    EXPECT_EQ(h.edits->undoLabel(), "Make Box a template");
+    h.undoToSameBytes();
+    EXPECT_TRUE(fs::exists(h.dir / "box.cpp"));
+}
+
+TEST(ClassEditsCl3d, NotATemplateMakesACppBesideTheHeaderAndListsIt) {
+    ProjectHarness h;
+    const char* header = "#pragma once\n\ntemplate <typename T>\nclass Box {\npublic:\n    int get() const;\n};\n\n"
+                         "template <typename T>\nint Box<T>::get() const\n{\n    return 1;\n}\n";
+    h.useRealCode({ { "box.h", header }, { "other.cpp", "#include \"box.h\"\n" } });
+    h.target({ "other.cpp" });
+    h.remember({ "box.h", "CMakeLists.txt" });
+    MemberEditRequest r;
+    r.op = MemberEditRequest::Op::NotTemplate;
+    r.classId = h.id("Box");
+    std::string error;
+    ASSERT_TRUE(h.request(r, &error)) << error;
+    EXPECT_EQ(h.buffer("box.h"), kPlainHeader);
+    EXPECT_EQ(h.buffer("box.cpp"), kPlainSource);
+    EXPECT_EQ(h.buffer("CMakeLists.txt"), "add_library(geo STATIC\n    other.cpp\n    box.cpp)\n");
+    h.undoToSameBytes({ "box.cpp" });
+}
+
+TEST(ClassEditsCl3d, TemplateParametersAreAddedAndRenamed) {
+    ProjectHarness h;
+    const char* header = "#pragma once\n\ntemplate <typename T>\nclass Box {\npublic:\n    T get() const;\n};\n\n"
+                         "template <typename T>\nT Box<T>::get() const\n{\n    return T();\n}\n";
+    h.useRealCode({ { "box.h", header }, { "use.cpp", "#include \"box.h\"\n" } });
+    h.remember({ "box.h" });
+    MemberEditRequest add;
+    add.op = MemberEditRequest::Op::TemplateParameter;
+    add.classId = h.id("Box");
+    add.text = "int N";
+    std::string error;
+    ASSERT_TRUE(h.request(add, &error)) << error;
+    EXPECT_EQ(h.buffer("box.h"), "#pragma once\n\ntemplate <typename T, int N>\nclass Box {\npublic:\n    T get() const;\n};\n\n"
+                                 "template <typename T, int N>\nT Box<T, N>::get() const\n{\n    return T();\n}\n");
+    h.undoToSameBytes();
+
+    MemberEditRequest rename;
+    rename.op = MemberEditRequest::Op::RenameTemplateParameter;
+    rename.classId = h.id("Box");
+    rename.text2 = "T";
+    rename.text = "Item";
+    ASSERT_TRUE(h.request(rename, &error)) << error;
+    EXPECT_EQ(h.buffer("box.h"), "#pragma once\n\ntemplate <typename Item>\nclass Box {\npublic:\n    Item get() const;\n};\n\n"
+                                 "template <typename Item>\nItem Box<Item>::get() const\n{\n    return Item();\n}\n");
+    h.undoToSameBytes();
+}
+
+TEST(ClassEditsCl3d, AMethodBecomesAMemberTemplateAndItsReturnTypeANewClassParameter) {
+    ProjectHarness h;
+    h.useRealCode({ { "box.h", kPlainHeader }, { "box.cpp", kPlainSource } });
+    h.target({ "box.cpp" });
+    h.remember({ "box.h", "box.cpp", "CMakeLists.txt" });
+    MemberEditRequest t;
+    t.op = MemberEditRequest::Op::MemberTemplate;
+    t.classId = h.id("Box");
+    t.memberId = h.member("Box", "get");
+    t.on = true;
+    t.text = "typename U";
+    std::string error;
+    ASSERT_TRUE(h.request(t, &error)) << error;
+    EXPECT_EQ(h.buffer("box.h"), "#pragma once\n\nclass Box {\npublic:\n    template <typename U>\n    int get() const;\n};\n\n"
+                                 "template <typename U>\nint Box::get() const\n{\n    return 1;\n}\n");
+    EXPECT_FALSE(fs::exists(h.dir / "box.cpp")) << "nothing left in it";
+    h.undoToSameBytes();
+
+    MemberEditRequest type;
+    type.op = MemberEditRequest::Op::ReturnType;
+    type.classId = h.id("Box");
+    type.memberId = h.member("Box", "get");
+    type.text = "X";
+    type.addTemplateParameter = "typename X";
+    ASSERT_TRUE(h.request(type, &error)) << error;
+    EXPECT_EQ(h.buffer("box.h"), "#pragma once\n\ntemplate <typename X>\nclass Box {\npublic:\n    X get() const;\n};\n\n"
+                                 "template <typename X>\nX Box<X>::get() const\n{\n    return 1;\n}\n");
+    EXPECT_EQ(h.buffer("CMakeLists.txt"), "add_library(geo STATIC)\n");
+    h.undoToSameBytes();
+}
+
+TEST(ClassEditsCl3d, AParameterIsRenamedAndANewOneWithoutADefaultLeavesTheCallsToTheCheck) {
+    ProjectHarness h;
+    const char* header = "#pragma once\n\nclass Box {\npublic:\n    void scale(double factor);\n};\n";
+    const char* source = "#include \"box.h\"\n\nvoid Box::scale(double factor)\n{\n    (void)factor;\n}\n";
+    h.useRealCode({ { "box.h", header }, { "box.cpp", source } });
+    h.remember({ "box.h", "box.cpp" });
+    MemberEditRequest rename;
+    rename.op = MemberEditRequest::Op::RenameParameter;
+    rename.classId = h.id("Box");
+    rename.memberId = h.member("Box", "scale");
+    rename.index = 0;
+    rename.text = "by";
+    std::string error;
+    ASSERT_TRUE(h.request(rename, &error)) << error;
+    EXPECT_EQ(h.buffer("box.h"), "#pragma once\n\nclass Box {\npublic:\n    void scale(double by);\n};\n");
+    EXPECT_EQ(h.buffer("box.cpp"), "#include \"box.h\"\n\nvoid Box::scale(double by)\n{\n    (void)by;\n}\n");
+    EXPECT_EQ(h.edits->undoLabel(), "Rename factor to by in scale");
+    h.undoToSameBytes();
+
+    MemberEditRequest add;
+    add.op = MemberEditRequest::Op::Signature;
+    add.classId = h.id("Box");
+    add.memberId = h.member("Box", "scale");
+    MemberEditParameter kept;
+    kept.from = 0;
+    MemberEditParameter added;
+    added.declaration = "bool snap";
+    add.parameters = { kept, added };
+    EXPECT_FALSE(h.request(add, &error)) << "the dialog's rule: a value for the calls or a default";
+    add.callsMayFail = true;
+    ASSERT_TRUE(h.request(add, &error)) << error;
+    EXPECT_EQ(h.buffer("box.h"), "#pragma once\n\nclass Box {\npublic:\n    void scale(double factor, bool snap);\n};\n");
+    h.undoToSameBytes();
+}
+
+TEST(ClassEditsCl3d, MoveToNamespaceRenamesTheBlockAndQualifiedUses) {
+    ProjectHarness h;
+    const char* header = "#pragma once\n\nnamespace geo {\n\nclass Box {\npublic:\n    int get() const;\n};\n\n}  // namespace geo\n";
+    const char* source = "#include \"box.h\"\n\nnamespace geo {\n\nint Box::get() const\n{\n    return 1;\n}\n\n}  // namespace geo\n";
+    const char* user = "#include \"box.h\"\n\nint use()\n{\n    geo::Box b;\n    return b.get();\n}\n";
+    h.useRealCode({ { "box.h", header }, { "box.cpp", source }, { "use.cpp", user } });
+    h.remember({ "box.h", "box.cpp", "use.cpp" });
+    MemberEditRequest r;
+    r.op = MemberEditRequest::Op::MoveNamespace;
+    r.classId = h.id("Box");
+    r.text = "shapes";
+    std::string error;
+    ASSERT_TRUE(h.request(r, &error)) << error;
+    EXPECT_EQ(h.buffer("box.h"), "#pragma once\n\nnamespace shapes {\n\nclass Box {\npublic:\n    int get() const;\n};\n\n}  // namespace shapes\n");
+    EXPECT_EQ(h.buffer("box.cpp"), "#include \"box.h\"\n\nnamespace shapes {\n\nint Box::get() const\n{\n    return 1;\n}\n\n}  // namespace shapes\n");
+    EXPECT_EQ(h.buffer("use.cpp"), "#include \"box.h\"\n\nint use()\n{\n    shapes::Box b;\n    return b.get();\n}\n");
+    EXPECT_EQ(h.edits->undoLabel(), "Move Box to shapes");
+    h.undoToSameBytes();
+}
+
+TEST(ClassEditsCl3d, RenamingANewClassBeforeItIsSavedRenamesItsFiles) {
+    ProjectHarness h;
+    h.useRealCode({ { "box.h", kPlainHeader }, { "box.cpp", kPlainSource } });
+    h.target({ "box.cpp" });
+    MemberEditRequest add;
+    add.op = MemberEditRequest::Op::NewClass;
+    add.text = "LineSegment";
+    add.nearClassId = h.id("Box");
+    std::string error;
+    ASSERT_TRUE(h.request(add, &error)) << error;
+    h.indexBuffers({ "line_segment.h", "line_segment.cpp" });
+    ASSERT_FALSE(h.id("LineSegment").empty());
+    h.remember({ "line_segment.h", "line_segment.cpp", "CMakeLists.txt" });
+    MemberEditRequest rename;
+    rename.op = MemberEditRequest::Op::Rename;
+    rename.classId = h.id("LineSegment");
+    rename.text = "Segment";
+    ASSERT_TRUE(h.request(rename, &error)) << error;
+    EXPECT_EQ(h.tabs->bufferFor(h.path("line_segment.h")), nullptr);
+    EXPECT_EQ(h.buffer("segment.h"), "#pragma once\n\nclass Segment {\npublic:\n};\n");
+    EXPECT_EQ(h.buffer("segment.cpp"), "#include \"segment.h\"\n");
+    EXPECT_EQ(h.buffer("CMakeLists.txt"), "add_library(geo STATIC\n    box.cpp\n    segment.cpp)\n");
+    h.undoToSameBytes({ "segment.h", "segment.cpp" });
+}
+
+TEST(ClassEditsCl3d, AddClassFromAFolderPutsItsFilesThere) {
+    ProjectHarness h;
+    h.useRealCode({ { "box.h", kPlainHeader }, { "box.cpp", kPlainSource } });
+    h.target({ "box.cpp" });
+    fs::create_directories(h.dir / "parts");
+    MemberEditRequest r;
+    r.op = MemberEditRequest::Op::NewClass;
+    r.text = "Wheel";
+    r.scope = "parts";
+    r.folder = (h.dir / "parts").generic_u8string();
+    std::string error;
+    ASSERT_TRUE(h.request(r, &error)) << error;
+    EXPECT_EQ(h.buffer("parts/wheel.h"), "#pragma once\n\nnamespace parts {\n\nclass Wheel {\npublic:\n};\n\n}  // namespace parts\n");
+    EXPECT_NE(h.buffer("CMakeLists.txt").find("parts/wheel.cpp"), std::string::npos) << h.buffer("CMakeLists.txt");
+    h.undoToSameBytes({ "parts/wheel.h", "parts/wheel.cpp" });
+}
+
+TEST(ClassEditsCl3d, AParameterRetypedToANewTemplateParameterMakesTheClassATemplate) {
+    ProjectHarness h;
+    const char* header = "#pragma once\n\nclass Box {\npublic:\n    void put(int item);\n};\n";
+    const char* source = "#include \"box.h\"\n\nvoid Box::put(int item)\n{\n    (void)item;\n}\n";
+    h.useRealCode({ { "box.h", header }, { "box.cpp", source } });
+    h.target({ "box.cpp" });
+    h.remember({ "box.h", "box.cpp", "CMakeLists.txt" });
+    MemberEditRequest r;
+    r.op = MemberEditRequest::Op::Signature;
+    r.classId = h.id("Box");
+    r.memberId = h.member("Box", "put");
+    MemberEditParameter p;
+    p.from = 0;
+    p.declaration = "T item";
+    r.parameters = { p };
+    r.addTemplateParameter = "typename T";
+    std::string error;
+    ASSERT_TRUE(h.request(r, &error)) << error;
+    EXPECT_EQ(h.buffer("box.h"), "#pragma once\n\ntemplate <typename T>\nclass Box {\npublic:\n    void put(T item);\n};\n\n"
+                                 "template <typename T>\nvoid Box<T>::put(T item)\n{\n    (void)item;\n}\n");
+    EXPECT_FALSE(fs::exists(h.dir / "box.cpp"));
+    EXPECT_EQ(h.buffer("CMakeLists.txt"), "add_library(geo STATIC)\n");
+    h.undoToSameBytes();
 }

@@ -642,7 +642,27 @@ namespace CodeToolsVsix
             CodeToolsVsix::log(cpptools::Severity::Error, "CppEditorControl::load: readFileUtf8 failed for " + wideToUtf8(path.c_str(), path.size()));
             return false;
         }
+        newDocument_ = false;
+        return loadContent(path, contentUtf8);
+    }
 
+    bool CppEditor::loadNew(const std::wstring& path, const std::wstring& text)
+    {
+        if (!textControl_ || path.empty())
+        {
+            return false;
+        }
+        newDocument_ = true;
+        if (!loadContent(path, std::string()))
+        {
+            return false;
+        }
+        // Typed in, as it were: dirty, and its unsaved text published so the index reads it.
+        return text.empty() || replaceDocumentText(0, 0, text);
+    }
+
+    bool CppEditor::loadContent(const std::wstring& path, const std::string& contentUtf8)
+    {
         // What kind of file this is decides what analyzes it: libclang must not parse a CMakeLists.txt.
         const FileKind kind = fileKindFor(path);
         applyFileKind(kind);
@@ -842,11 +862,14 @@ namespace CodeToolsVsix
             return false;
         }
 
+        std::error_code ec;
+        std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);   // a new file's folder
         if (!writeFileUtf8(path, wideToUtf8(textControl_->text().c_str(), textControl_->text().size())))
         {
             return false;
         }
 
+        newDocument_ = false;
         clearDirty();
         registerForEdits(path);
         publishUnsavedText();   // saved: the disk has it now

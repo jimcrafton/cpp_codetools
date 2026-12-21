@@ -339,6 +339,7 @@ while dragging, and a drop that lands on nothing does nothing. Dragging a class'
 All through the planners, as above:
 - **Add class**: name, namespace, base, folder; creates the `.h`/`.cpp` pair (classbuilder/classinsertion) and adds
   the `.cpp` to its CMake target (`cmakemodel/editor.h`'s `cmake_add_source` path, with its refusal rules).
+  (CL-3d replaced the dialog with a box named in place on the diagram, see "CL-3d as built".)
 - **Add field** (name, type, access; or by drawing a relationship, §4).
 - **Add method** (signature, access, static/virtual/const), with an empty definition in the `.cpp`.
 - **Override**: pick from the bases' virtual methods not yet overridden; writes `override` declarations and
@@ -397,6 +398,7 @@ edit tools standard). The panel's tool rows: "Added field shapes_ (has many Shap
 | CL-3a Editing foundations (**built 2026-12-20**, see below the table) | Nothing new to click yet; what every edit needs. (1) **Every open buffer**: `WorkspaceInfo` holds the unsaved text of every modified editor (path → text), not only the active one; the index and the model take each. (2) **Declaration extents**: the index keeps where each declaration and definition ends as well as starts (Follow caret uses it too). (3) **Find-references**: the index keeps each reference's location (file, range, and whether it reads, writes, calls or names a type), not only a count per file; `referencesTo(usr)`; unsaved buffers included. (4) **The class edit**: one edit spanning several files, applied to the open buffers (opening a tab in the background where a file isn't open, never saving), one undo step across all of them, reported to the MCP edit observer; "Undo last class edit" with the "changed since" check from "Undo this turn". (5) **Edit diagnostics**: checks that run in the background after an edit and publish diagnostics to the editors, Problems, and the member's row (error count, messages on hover). | Unit tests: references to a method from three files, one an unsaved buffer, with the right ranges and kinds; extents of declarations and out-of-line definitions; a class edit over two buffers and a closed file applies, undoes to identical bytes, and refuses its undo after a later hand edit; two edited tabs both reach the model. |
 | CL-3b Member edits (**built 2026-12-20**, see below the table) | The §5.1 edits that change one member's declaration (and its definition): access by dragging between bands, the band menu and Alt+↑/↓ (§5.2, fields keep their place with labels around them, Shift moves them); order within a band; the virtual / const / static / override / `= 0` toggles; default initializer; doc comment; add field / method (with an empty definition) from a band's `+`; delete member (declaration and definition); Implement and Override. In the diagram and the Symbols view alike. Diagnostics: uses that lose access (from CL-3a's references), the layout note, the override note. | Golden tests for every operation (fixture in, expected text out) and apply + undo = identical bytes; GUI test: drag `shapeAt` to private in a diagram, its row shows its errors and the editors and Problems list them, Ctrl+Z, errors gone; the same drag in the Symbols view. |
 | CL-3c Project-wide edits (**built 2026-12-20**, committed 818ce0f; follow-ups built 2026-12-20, see "CL-3c follow-ups") | Rename a class or member (F2 inline in the diagram and the Symbols view) through find-references; a field's type inline with the text editor's completion, rewriting `.` / `->` at uses when it changes between value and pointer; Change Signature (declaration, definition and call sites: add a parameter with a default, remove one, reorder). Anything references can't reach (macro bodies, files outside the index) is listed as diagnostics rather than skipped silently. | GUI test: rename a member used in three files from the diagram; every use changes, one undo restores all three; a value field made a pointer rewrites its uses; a rename touching a macro body reports it. |
+| CL-3d Classes, templates and inline types (**built 2026-12-20**, see "CL-3d as built") | Template definitions placed in the header (the `sourceFileOf` bug); template parameters shown in the Symbols view and the diagram (`Box<T>`, types using them, `visit<U>` with a "template" badge); Add Class in place (a dashed box, a name typed, Enter writes the `.h`/`.cpp` and the CMake line; a template is header only), its namespace click-to-edit (Move to Namespace), file names following the class until first saved; the header's `<>` menu (add a type or value parameter, Not a template, moving definitions between the `.cpp` and the header and the `.cpp` in or out of the build); a method's `<>` (member template); a field's or return type's inline editor with the template parameters and "New template parameter X" first; the selected method's parameter chips (retype, rename, remove, add). | Golden tests for the template placement and each operation (apply and undo = identical bytes); GUI test on the diagram: Add Class, a name, Enter (files and CMake line written), `<>` makes it a template (header only, the `.cpp` out of the build), a method from the band's `+`, a parameter's type to the template parameter from the list, a parameter renamed, one added with a default, one removed, the method made a member template; the header matches a golden file and Ctrl+Z steps back through each edit. |
 | CL-4 Relationships | Draw a relationship (§4); the ownership and multiplicity menu (§5.3); cross-class drag (§5.4); project rule table in `.codetools/classview.json5`. | GUI tests: "Has many (owned)" from Canvas to Shape writes `std::vector<std::unique_ptr<Shape>> shapes_;` and the include; owns → shares rewrites `make_unique`; moving `path_` from Canvas to Document adds the relationship and rewrites its uses. |
 | CL-5 Claude tools | §6 tools, policy, path table, edit observer, panel rows. | Fake sidecar: `class_edit` add_relation is one undo group, returns its diagnostics and appears in the turn summary; live: "Give Canvas a list of shapes it owns". |
 | CL-6 bob | bob provider, access levels, rule table and codegen (after B-3). | A bob fixture's classes in the Symbols view and a diagram, with `array of:` shown as Many; an access drag on a bob class writes bob code. |
@@ -781,6 +783,128 @@ CL-3c follow-ups (after 818ce0f).
   `ProjectEditGui.EightFiles...` now waits for the diagram row after Undo: the faster strip closes before the index
   re-reads the restored files. All unit suites pass (nativeeditcontrols 1231 + 2 skipped, cpptools_codegen 119); full GUI
   suites pass (codetools_guitests 89/89, guitest_tests 30 + 2 skipped).
+
+
+CL-3d as built.
+Everything below is a `ClassEdit` through `CppClassEditBackend`: applied at once, one undo step, the compile check
+afterwards. It works the same in the diagram and in the Symbols view wherever that view has the element.
+- **Template definitions in the header (bug fix).** `sourceFileOf` ignored templates, so Add Method, Implement, Override
+  and "= 0 off" wrote a class template's (or a member template's) definition into the `.cpp`. The planners now decide
+  placement themselves (`definedInHeader` / `definedInClass` in memberedits.cpp):
+  - A class template, or a member template in any class, gets its definitions in the header: after the class, where
+    its existing out-of-line definitions are (the `template <...>` lines, both of them for a member template in a class
+    template, and the `Box<T>::` qualifier).
+  - If the class has no out-of-line definitions yet, the body goes inside the class.
+  - `MemberTarget::headerDefinitionLine` marks a definition after the class, so Change Signature, the toggles and
+    Delete edit it in the header.
+  - Override in a class template that derives from a template base names the base as written (`Base<T>::`).
+- **Template parameters shown.**
+  - `Box<T>` / `Grid<T, N>` appear in the Symbols view's class rows and the diagram's box header, the parameters in the
+    template colour (`explorerTemplateColor`: #7b3fbf light / #BC8CFF dark, from the mockup; no theme role fits).
+  - A field or return type that uses a parameter takes that colour too (`usesTemplateParameter`).
+  - A member template reads `visit<U>()` with a "template" badge.
+  - `classmodel::Method::templateParams` comes from the index (cache format 16).
+- **Add Class in place** (replaces Â§5.5's dialog). Started from four places:
+  - the diagram's **Add Class** button;
+  - **Add Class** (N) on the diagram's background menu;
+  - a double-click on empty space, or N;
+  - **Add Class** on the Symbols view's namespace and folder rows (a name field over the row; a folder row puts the
+    files in that folder).
+
+  What happens:
+  - The diagram shows a dashed box with `NewClass` selected and the namespace small above it: that of the nearest
+    class, and clicking it changes it.
+  - Enter or clicking away writes it. An ordinary class gets a `.h`/`.cpp` pair, as unsaved background tabs written
+    on save, named after the neighbour's files (snake_case otherwise). Its `.cpp` is added to the CMake target through
+    `cmakemodel::planAddSource`, and a refusal comes back as "CMake: <reason>". A class template gets the header only.
+  - Escape on a box never named removes it and writes nothing.
+  - A name that isn't an identifier, or is already taken in the namespace, keeps the field open with the reason under
+    it ("'2d' isn't a C++ name.", "geo already has a class named Box.").
+  - Until the index reads the new header, the box says "being added...".
+  - **Move to Namespace.** The namespace of an existing box is edited by clicking the `geo::` prefix of its name.
+    `cg::planMoveNamespace` renames the class's namespace block when the class is alone in it. In a shared block, the
+    class gets a block of its own, with the old one closed and reopened around it. `old::Name` is rewritten to
+    `new::Name` at the class's references. Unqualified uses outside the old namespace are left for the compile check
+    to report.
+  - **File names follow the class name until the files are first saved.** Renaming the class then moves each unsaved
+    file named after it: the old buffer is removed and the new one created, in the same undo step, together with the
+    `.cpp`'s include of the header and its CMake line. Once saved, the files keep their names (CL-3c's rename).
+- **Template parameters from the box.** A `<>` at the top right of the header opens a menu: Add type parameter
+  (`typename T`, the next free letter), Add value parameter (`int N`), Not a template.
+  - A new parameter's name field opens over it. Clicking a parameter renames it, with its uses in the class.
+  - Making a class a template moves its out-of-line definitions from the `.cpp` into the header. If that leaves the
+    `.cpp` with nothing but scaffolding, the same edit takes it out of the build and deletes it.
+  - Not a template does the reverse: the definitions go to a new `.cpp` beside the header, which is added to CMake.
+    It is refused while the members use the parameters.
+- **Member templates.** A `<>` on each method row toggles `template <typename U>`, on the declaration and the
+  definition, placed as above. It is refused while the method uses U. U is then offered in that member's type lists.
+- **Inline type editing.** Clicking a field's type, or a method's return type, edits it in place. The list offers, in
+  order:
+  1. the class's parameters;
+  2. the member template's own;
+  3. "New template parameter X", which adds X to the class (making it a template under the rules above) and uses it,
+     all in one edit;
+  4. the project's classes and common types.
+
+  The list narrows to what is typed. A field's type goes through CL-3c's Change Type, a return type through the new
+  `ReturnType` op. The type is part of the row, so a press on it still selects, drags and F2s the row. It opens for
+  editing on a slow second click on the selected row, as Explorer's rename does: a key, another click or a
+  double-click within the double-click time cancels it. The first full GUI run caught this, when five existing
+  tests' row presses opened the type editor.
+- **Inline parameter editing.** The selected method shows its parameters as chips, `( type name = default x ... + )`:
+  - click a type to change it (the same list; Change Signature with the parameter retyped and its default kept);
+  - click a name to rename it (declaration, definition and uses in the body; a name already taken is refused);
+  - x removes a parameter (its argument is dropped at every call);
+  - + adds one, typed as `double scale = 1.0`. After a parameter with a default, a default is required. Adding one
+    without a default applies at once, and each call that doesn't pass it is left for the compile check to report.
+  - The Change Signature dialog stays, for reordering and for giving a value to pass at every call.
+- **Changed from the mockups.**
+  - The chips show only under the **selected** method row, as a strip over the rows below it. Rows keep `name()` and
+    the signature detail.
+  - The diagram had no toolbar, so **Add Class** is a button in the diagram's status strip.
+  - The namespace of an existing box is its name's `geo::` prefix, not a separate label.
+  - "binds T = Shape" edge labels aren't built.
+  - Changing a return type doesn't update overrides; the compile check lists them. A parameter type change does
+    update overrides.
+  - A class with no members shows an empty public band, so its `+` can add the first one.
+  - Undoing Add Class after its files were saved deletes them (they must be unchanged since).
+- **Also fixed on the way.**
+  - Up/Down never reached an `InlineEditField`'s completion list: arrow keys go to the focused view through
+    `syncCallFirst`, and the TextField's own handler took them first. newui's `TextField` gained `onKeyPreview`,
+    which runs before the field's own handling, and the field's Up/Down/Tab/Escape use it.
+  - `ProjectExplorer` now indexes an unsaved C++ buffer for a file that isn't on disk yet, and drops the file when it
+    is closed unsaved.
+- **New plumbing.**
+  - `ClassEditFile::Kind` {Edit, Create, Remove}, applied in the order creations, edits, removals. Undo closes created
+    tabs, and recreates a removed file on disk (or as an unsaved buffer if it was never saved).
+  - `ClassEdits::onNewEditorWanted` (`DocumentTabs::openNew`, unselected) and `onProjectWanted` (the CMake model and
+    the root, from the explorer).
+  - `onMemberEditNow` on the canvas, the diagram view and the explorer: a query that applies the edit and returns the
+    refusal, so in-place fields can stay open with the reason.
+  - `MemberEditRequest` gained `scope`, `folder`, `nearClassId`, `text2`, `index`, `addTemplateParameter` and
+    `callsMayFail`.
+- **Tests.**
+  - Golden (cpptools_codegen):
+    - `TemplateDefinitions.*`
+    - `TemplateEdits.*`: make a template, add or rename a parameter, Not a template and its refusal, member template
+      on/off and its refusal, return type, parameter rename, retype keeping the default, Move to Namespace (alone,
+      global and back, shared block, qualified definitions)
+    - `NewClass.*`
+  - Back end, apply and undo = identical bytes (nativeeditcontrols): `ClassEditsCl3d.*` (13). They cover Add Class,
+    its refusals, a template, a folder, the CMake line, the emptied `.cpp` deleted and out of the build, Not a
+    template, parameters added and renamed, member template plus return type to a new parameter, parameter rename
+    and add without a default, parameter retyped to a new template parameter, Move to Namespace with a qualified use
+    elsewhere, and renaming a new class before it is saved.
+  - Also: `ClassEditFiles.*` (created and removed files), `ExplorerClassTemplates.*` and the classprovider asserts.
+  - GUI: `Cl3dGui.AddClassTemplatesAndParametersFromTheDiagramAndCtrlZStepsBack`, on a real configured CMake project.
+    Add Class, Widget, Enter (files and CMake line written and saved); `<>` Add type parameter (header only, the
+    `.cpp` gone from disk and CMake); Add Method from the band's `+`; the first parameter's type set to T from the list
+    (Down, Enter); a parameter renamed; `double scale = 1.0` added; one removed; the method made a member template.
+    Then a slow click on the selected row's type opens it with `void`, and Escape writes nothing. The header matches
+    the golden text, and each Ctrl+Z steps back to the previous header, the last one removing the class and its
+    files.
+  - All unit suites pass: nativeeditcontrols 1247 + 2 skipped, cpptools_codegen 148, cpptools 120, newui 2153.
+    Full GUI suites pass: codetools_guitests 90/90, guitest_tests 30 + 2 skipped.
 
 ## 9. Open questions
 

@@ -88,7 +88,7 @@ struct IndexedSymbol {
     Access access = Access::None;     // for a class member
     std::string signature;            // for a function or method: "bool close(int code) const"; else empty
     std::vector<std::string> baseUsrs;   // for a class: parallel to bases; empty where a base is not a plain class
-    std::vector<std::string> templateParams;   // for a class template: its parameters' names
+    std::vector<std::string> templateParams;   // for a class or function template: its parameters' names
     // For a class: every class reached through its bases outside the project, transitively, qualified (Form : newui::View
     // gives newui::View, newui::Component). Bases inside the project are left to their own records.
     std::vector<std::string> outsideBases;

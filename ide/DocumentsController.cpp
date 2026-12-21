@@ -169,6 +169,13 @@ namespace codetools
                     requestMemberEdit(request);
                     return newui::SyncReturn::Handled;
                 });
+                connect(diagram->view()->onMemberEditNow, [this](ClassDiagramView&, const MemberEditRequest& request, std::string& error) {
+                    if (!classEdits_->request(request, error) && error.empty())
+                    {
+                        error = "couldn't make the change";
+                    }
+                    return newui::SyncReturn::Handled;
+                });
                 connect(diagram->view()->onBackendWanted, [this](ClassDiagramView&, const std::string& language, const ClassEditBackend*& backend) {
                     backend = classEdits_->backendFor(language);
                     return newui::SyncReturn::Handled;
@@ -308,6 +315,11 @@ namespace codetools
         connect(classEdits_->onHiddenEditorWanted, [this](ClassEdits&, const std::wstring& path, std::uint64_t id, const std::string& label,
                                                          NativeEditor*& editor) {
             editor = tabs_->openHidden(path, typeFor(path), id, label);
+            return newui::SyncReturn::Handled;
+        });
+        connect(classEdits_->onNewEditorWanted, [this](ClassEdits&, const std::wstring& path, const std::wstring& text,
+                                                      NativeEditor*& editor) {
+            editor = tabs_->openNew(path, typeFor(path), [&path, &text](NativeEditor& made) { return made.loadNew(path, text); }, false);
             return newui::SyncReturn::Handled;
         });
         connect(classEdits_->onHiddenDone, [this](ClassEdits&, const std::wstring& path) {
@@ -526,8 +538,9 @@ namespace codetools
         for (std::size_t i = 0; i < tabs_->count(); ++i)
         {
             NativeEditor* editor = tabs_->editorAt(i);
-            // A new document is written only when it is saved itself (it may have no name yet).
-            if (editor != nullptr && editor->isDirty() && !editor->isNewDocument() && !tabs_->pathAt(i).empty() && !save(i))
+            // A new document without a name yet is written only when it is saved itself; a class edit's new files have one.
+            const bool unnamed = std::find(unnamed_.begin(), unnamed_.end(), tabs_->pathAt(i)) != unnamed_.end();
+            if (editor != nullptr && editor->isDirty() && !(editor->isNewDocument() && unnamed) && !tabs_->pathAt(i).empty() && !save(i))
             {
                 ok = false;
             }

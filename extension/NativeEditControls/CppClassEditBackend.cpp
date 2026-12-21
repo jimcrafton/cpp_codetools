@@ -8,6 +8,7 @@
 #include <cpptools_codegen/classbody.h>
 #include <cpptools_codegen/memberedits.h>
 #include <cpptools_codegen/projectedits.h>
+#include <cmakemodel/editor.h>
 
 #include <newui/utils.h>
 
@@ -17,6 +18,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <set>
 
 namespace CodeToolsVsix
@@ -119,6 +121,11 @@ namespace CodeToolsVsix
                 out.line = m->decl.line;
                 out.isMethod = true;
                 out.definitionLine = m->definition && sameFile(m->definition->file, source) ? m->definition->line : 0;
+                // A template's definition after the class in the header (not one written in the class).
+                out.headerDefinitionLine = m->definition && out.definitionLine == 0 && sameFile(m->definition->file, headerOf(type)) &&
+                                                   m->definition->line != m->decl.line
+                                               ? m->definition->line
+                                               : 0;
                 return true;
             }
             return false;
@@ -1165,6 +1172,62 @@ namespace CodeToolsVsix
                 word = oldName;
                 cap = CppClassEditBackend::kMaxRenameCompileFiles;
                 edit.label = "Rename " + oldName + " to " + newName;
+            } else if (request.op == MemberEditRequest::Op::MoveNamespace) {
+                // The class's block (or its own block) in its files, and `old::Name` written elsewhere.
+                std::string newScope = trimmed(request.text);
+                while (newScope.size() >= 2 && newScope.compare(0, 2, "::") == 0) {
+                    newScope = newScope.substr(2);
+                }
+                const std::size_t colon = type.qualifiedName.rfind("::");
+                const std::string oldScope = colon == std::string::npos ? std::string() : type.qualifiedName.substr(0, colon);
+                const std::string wanted = newScope.empty() ? type.name : newScope + "::" + type.name;
+                for (const auto& entry : context.classes->types) {
+                    if (entry.second->qualifiedName == wanted && entry.second->id != type.id) {
+                        error = (newScope.empty() ? std::string("The global namespace") : newScope) + " already has a class named " + type.name + ".";
+                        return false;
+                    }
+                }
+                std::vector<std::string> ids{ type.id };
+                refreshFor(reading, ids);
+                const std::vector<cg::NameSite> sites = sitesOf(reading, ids, true, true);
+                texts = reading.texts;
+                cg::MemberEditFiles now = files;
+                const cg::MemberEditResult moved = cg::planMoveNamespace(now, type.name, oldScope, newScope);
+                if (!moved.ok) {
+                    error = moved.error;
+                    return false;
+                }
+                texts[files.headerPath] = moved.header;
+                if (!files.sourcePath.empty()) {
+                    texts[files.sourcePath] = moved.source;
+                }
+                // Elsewhere: `old::Name` becomes `new::Name`; an unqualified use outside the old namespace is the
+                // compile check's to report.
+                if (!oldScope.empty()) {
+                    std::map<std::string, std::vector<std::size_t>> byFile;
+                    for (const cg::NameSite& site : sites) {
+                        if (!sameFile(site.file, files.headerPath) && (files.sourcePath.empty() || !sameFile(site.file, files.sourcePath))) {
+                            byFile[site.file].push_back(site.offset);
+                        }
+                        alsoRead.push_back(site.file);
+                    }
+                    const std::string qualifier = oldScope + "::";
+                    for (auto& entry : byFile) {
+                        std::string text = texts.count(entry.first) != 0 ? texts[entry.first] : reading.text(entry.first);
+                        std::sort(entry.second.begin(), entry.second.end());
+                        entry.second.erase(std::unique(entry.second.begin(), entry.second.end()), entry.second.end());
+                        for (std::size_t k = entry.second.size(); k-- > 0;) {
+                            const std::size_t at = entry.second[k];
+                            if (at >= qualifier.size() && text.compare(at - qualifier.size(), qualifier.size(), qualifier) == 0) {
+                                text.replace(at - qualifier.size(), qualifier.size(), newScope.empty() ? std::string() : newScope + "::");
+                            }
+                        }
+                        texts[entry.first] = text;
+                    }
+                }
+                word = std::string();
+                rowId = CppClassEditBackend::newClassId(newScope, type.name, std::string());
+                edit.label = "Move " + type.name + " to " + (newScope.empty() ? std::string("the global namespace") : newScope);
             } else if (request.op == MemberEditRequest::Op::FieldType) {
                 const std::string newType = trimmed(request.text);
                 const std::string oldType = cg::fieldTypeOf(files.header, member);
@@ -1234,7 +1297,7 @@ namespace CodeToolsVsix
                     cg::CallArgument a;
                     a.from = p.from;
                     a.value = p.from < 0 ? trimmed(p.valueAtCalls) : std::string();
-                    if (p.from < 0 && a.value.empty() && trimmed(p.defaultValue).empty()) {
+                    if (p.from < 0 && a.value.empty() && trimmed(p.defaultValue).empty() && !request.callsMayFail) {
                         error = "the new parameter '" + trimmed(p.declaration) + "' needs a default value or a value to pass at the calls";
                         return false;
                     }
@@ -1337,6 +1400,16 @@ namespace CodeToolsVsix
                 return candidate.generic_u8string();
             }
         }
+        // include/geo/box.h with src/geo/box.cpp.
+        std::string mirrored = fs::u8path(header).replace_extension(".cpp").generic_u8string();
+        const std::size_t include = newui::toLowerCase(mirrored).rfind("/include/");
+        if (include != std::string::npos) {
+            mirrored.replace(include, 9, "/src/");
+            std::error_code ignored;
+            if (fs::exists(fs::u8path(mirrored), ignored) || (context.textOf && !context.textOf(wide(mirrored)).empty())) {
+                return mirrored;
+            }
+        }
         return std::string();
     }
 
@@ -1409,6 +1482,8 @@ namespace CodeToolsVsix
         switch (what) {
             case MemberText::Comment: return cg::docCommentOf(header, target);
             case MemberText::FieldType: return cg::fieldTypeOf(header, target);
+            case MemberText::ReturnType: return cg::returnTypeOf(header, target);
+            case MemberText::TemplateHead: return cg::memberTemplateHeadOf(header, target);
             case MemberText::Parameters: {
                 std::string out;
                 for (const std::string& p : cg::parametersOf(header, target)) {
@@ -1682,9 +1757,482 @@ namespace CodeToolsVsix
         return std::string();
     }
 
+    // --- CL-3d: new classes, templates, files in and out of the build ---------------------------------------------------
+
+    namespace
+    {
+        std::string absoluteIn(const cmakemodel::Model& model, const std::string& path)
+        {
+            fs::path p = fs::u8path(path);
+            if (p.is_relative()) {
+                p = fs::u8path(model.sourceDir) / p;
+            }
+            return p.lexically_normal().generic_u8string();
+        }
+
+        // The target building a file in `path`'s folder (else in the nearest folder above it); "" when none.
+        std::string targetNear(const cmakemodel::Model& model, const std::string& path)
+        {
+            fs::path folder = fs::u8path(path).parent_path();
+            for (int up = 0; up < 8 && !folder.empty(); ++up) {
+                for (const cmakemodel::Target& t : model.targets) {
+                    for (const cmakemodel::SourceFile& s : t.sources) {
+                        if (!s.via.empty() || s.generated) {
+                            continue;
+                        }
+                        if (sameFile(fs::u8path(absoluteIn(model, s.path)).parent_path().generic_u8string(), folder.generic_u8string()) &&
+                            isSourceFile(s.path)) {
+                            return t.name;
+                        }
+                    }
+                }
+                const fs::path parent = folder.parent_path();
+                if (parent == folder) {
+                    break;
+                }
+                folder = parent;
+            }
+            return std::string();
+        }
+
+        cmakemodel::ReadText cmakeReader(const EditContext& context)
+        {
+            return [&context](const fs::path& p) -> std::optional<std::wstring> {
+                const std::string text = context.textOf(p.wstring());
+                if (text.empty()) {
+                    return std::nullopt;
+                }
+                return newui::utf8ToWide(text);
+            };
+        }
+
+        // The CMake file's edit as a ClassEditFile (UTF-8 bytes against its text now).
+        void addCMakeFile(const EditContext& context, const cmakemodel::FileEditPlan& plan, ClassEdit& edit)
+        {
+            const std::string before = context.textOf(plan.file.wstring());
+            std::wstring text = newui::utf8ToWide(before);
+            cmakemodel::applyEdits(text, plan.plan.edits);
+            const cg::TextReplacement r = cg::replacementBetween(before, newui::wideToUtf8(text));
+            ClassEditFile file;
+            file.path = plan.file.wstring();
+            file.edits.push_back(ByteEdit{ r.offset, r.length, r.text });
+            edit.files.push_back(std::move(file));
+        }
+
+        // `source` listed in `target`; false and `error` when CMake can't take it (CMakeEditService's refusals).
+        bool addToBuild(const EditContext& context, const std::string& target, const std::string& source, ClassEdit& edit, std::string& error)
+        {
+            if (context.cmake == nullptr) {
+                return true;   // no CMake project: nothing lists sources
+            }
+            if (target.empty()) {
+                error = "no CMake target builds the files beside " + fs::u8path(source).filename().u8string();
+                return false;
+            }
+            const cmakemodel::FileEditPlan plan = cmakemodel::planAddSource(*context.cmake, target, fs::u8path(source), cmakeReader(context));
+            if (plan.plan.status == cmakemodel::EditStatus::Refused) {
+                error = "CMake: " + newui::wideToUtf8(plan.plan.reason);
+                return false;
+            }
+            if (plan.plan.status == cmakemodel::EditStatus::Changed) {
+                addCMakeFile(context, plan, edit);
+            }
+            return true;
+        }
+
+        // `source` taken out of whichever target lists it (none: nothing to do).
+        bool removeFromBuild(const EditContext& context, const std::string& source, ClassEdit& edit, std::string& error)
+        {
+            if (context.cmake == nullptr) {
+                return true;
+            }
+            for (const cmakemodel::Target& t : context.cmake->targets) {
+                if (t.type == cmakemodel::TargetType::Utility || t.kind == cmakemodel::ProductKind::Generated) {
+                    continue;
+                }
+                const cmakemodel::FileEditPlan plan = cmakemodel::planRemoveSource(*context.cmake, t.name, fs::u8path(source), cmakeReader(context));
+                if (plan.plan.status == cmakemodel::EditStatus::Changed) {
+                    addCMakeFile(context, plan, edit);
+                    return true;
+                }
+            }
+            (void)error;
+            return true;
+        }
+
+        // `oldSource` renamed `newSource` in whichever target lists it, as one edit of its CMake file.
+        bool renameInBuild(const EditContext& context, const std::string& oldSource, const std::string& newSource, ClassEdit& edit, std::string& error)
+        {
+            if (context.cmake == nullptr) {
+                return true;
+            }
+            const cmakemodel::ReadText read = cmakeReader(context);
+            for (const cmakemodel::Target& t : context.cmake->targets) {
+                if (t.type == cmakemodel::TargetType::Utility || t.kind == cmakemodel::ProductKind::Generated) {
+                    continue;
+                }
+                const cmakemodel::FileEditPlan removed = cmakemodel::planRemoveSource(*context.cmake, t.name, fs::u8path(oldSource), read);
+                if (removed.plan.status != cmakemodel::EditStatus::Changed) {
+                    continue;
+                }
+                const std::string before = context.textOf(removed.file.wstring());
+                std::wstring text = newui::utf8ToWide(before);
+                cmakemodel::applyEdits(text, removed.plan.edits);
+                const fs::path cmakeFile = removed.file;
+                const cmakemodel::ReadText readRemoved = [&](const fs::path& p) -> std::optional<std::wstring> {
+                    return p == cmakeFile ? std::optional<std::wstring>(text) : read(p);
+                };
+                const cmakemodel::FileEditPlan added = cmakemodel::planAddSource(*context.cmake, t.name, fs::u8path(newSource), readRemoved);
+                if (added.plan.status == cmakemodel::EditStatus::Refused) {
+                    error = "CMake: " + newui::wideToUtf8(added.plan.reason);
+                    return false;
+                }
+                if (added.plan.status == cmakemodel::EditStatus::Changed) {
+                    cmakemodel::applyEdits(text, added.plan.edits);
+                }
+                const cg::TextReplacement r = cg::replacementBetween(before, newui::wideToUtf8(text));
+                ClassEditFile file;
+                file.path = cmakeFile.wstring();
+                file.edits.push_back(ByteEdit{ r.offset, r.length, r.text });
+                edit.files.push_back(std::move(file));
+                return true;
+            }
+            (void)error;
+            return true;
+        }
+
+        std::string scopeOf(const std::string& qualifiedName)
+        {
+            const std::size_t colon = qualifiedName.rfind("::");
+            return colon == std::string::npos ? std::string() : qualifiedName.substr(0, colon);
+        }
+
+        // How `source` should include `header`: as the neighbour's .cpp includes its own header (its folder prefix kept),
+        // else relative to the .cpp.
+        std::string includeFor(const EditContext& context, const std::string& header, const std::string& source,
+                               const std::string& neighbourHeader, const std::string& neighbourSource)
+        {
+            if (!neighbourSource.empty()) {
+                const std::string text = context.textOf(wide(neighbourSource));
+                const std::string own = fs::u8path(neighbourHeader).filename().u8string();
+                for (std::size_t at = text.find("#include \""); at != std::string::npos; at = text.find("#include \"", at + 1)) {
+                    const std::size_t open = at + 10;
+                    const std::size_t close = text.find('"', open);
+                    if (close == std::string::npos) {
+                        break;
+                    }
+                    const std::string spelled = text.substr(open, close - open);
+                    const std::size_t slash = spelled.rfind('/');
+                    if ((slash == std::string::npos ? spelled : spelled.substr(slash + 1)) == own &&
+                        fs::u8path(header).parent_path() == fs::u8path(neighbourHeader).parent_path()) {
+                        return (slash == std::string::npos ? std::string() : spelled.substr(0, slash + 1)) +
+                               fs::u8path(header).filename().u8string();
+                    }
+                }
+            }
+            return spelledInclude(source, header);
+        }
+
+        bool validScope(const std::string& scope)
+        {
+            if (scope.empty()) {
+                return true;
+            }
+            std::size_t from = 0;
+            while (true) {
+                const std::size_t colon = scope.find("::", from);
+                const std::string part = scope.substr(from, colon == std::string::npos ? std::string::npos : colon - from);
+                if (!cg::isCppIdentifier(part)) {
+                    return false;
+                }
+                if (colon == std::string::npos) {
+                    return true;
+                }
+                from = colon + 2;
+            }
+        }
+
+        // The files of a planner's result: a changed text is an edit, an emptied .cpp is deleted and taken out of the build.
+        bool addResult(const EditContext& context, const cg::MemberEditFiles& files, const cg::MemberEditResult& result, bool sourceIsNew,
+                       ClassEdit& edit, std::string& error)
+        {
+            auto addFile = [&edit](const std::string& path, const std::string& before, const std::string& after, ClassEditFile::Kind kind) {
+                const cg::TextReplacement r = cg::replacementBetween(before, after);
+                ClassEditFile file;
+                file.path = wide(path);
+                file.kind = kind;
+                if (kind != ClassEditFile::Kind::Remove) {
+                    file.edits.push_back(ByteEdit{ r.offset, r.length, r.text });
+                }
+                edit.files.push_back(std::move(file));
+            };
+            if (result.headerChanged) {
+                addFile(files.headerPath, files.header, result.header, ClassEditFile::Kind::Edit);
+            }
+            if (result.sourceEmptied && !files.sourcePath.empty()) {
+                addFile(files.sourcePath, files.source, std::string(), ClassEditFile::Kind::Remove);
+                return removeFromBuild(context, files.sourcePath, edit, error);
+            }
+            if (result.sourceChanged) {
+                addFile(files.sourcePath, sourceIsNew ? std::string() : files.source, result.source,
+                        sourceIsNew ? ClassEditFile::Kind::Create : ClassEditFile::Kind::Edit);
+            }
+            return true;
+        }
+
+        // Folds a later header/source text into an edit planned on the files' text before (one replacement per file).
+        void replaceTexts(ClassEdit& edit, const cg::MemberEditFiles& before, const cg::MemberEditResult& after)
+        {
+            const auto set = [&edit](const std::string& path, const std::string& from, const std::string& to) {
+                for (auto it = edit.files.begin(); it != edit.files.end(); ++it) {
+                    if (sameFile(newui::wideToUtf8(it->path), path)) {
+                        edit.files.erase(it);
+                        break;
+                    }
+                }
+                if (from == to) {
+                    return;
+                }
+                const cg::TextReplacement r = cg::replacementBetween(from, to);
+                ClassEditFile file;
+                file.path = wide(path);
+                file.edits.push_back(ByteEdit{ r.offset, r.length, r.text });
+                edit.files.push_back(std::move(file));
+            };
+            set(before.headerPath, before.header, after.header);
+            if (!before.sourcePath.empty()) {
+                set(before.sourcePath, before.source, after.source);
+            }
+        }
+
+        // A file's text after the edit's replacement for it (the text before when the edit doesn't touch it).
+        std::string textAfter(const ClassEdit& edit, const std::string& path, const std::string& before)
+        {
+            for (const ClassEditFile& f : edit.files) {
+                if (!sameFile(newui::wideToUtf8(f.path), path)) {
+                    continue;
+                }
+                std::string out = before;
+                std::vector<ByteEdit> sorted = f.edits;
+                std::sort(sorted.begin(), sorted.end(), [](const ByteEdit& a, const ByteEdit& b) { return a.offset > b.offset; });
+                for (const ByteEdit& e : sorted) {
+                    out.replace(e.offset, e.length, e.text);
+                }
+                return out;
+            }
+            return before;
+        }
+
+        // A class renamed before its files were first saved: files named after it follow the new name (the .cpp's
+        // include of the header and its CMake line with them). Once saved, the files keep their names.
+        bool followFileNames(const std::string& oldName, const std::string& newName, const cg::MemberEditFiles& files,
+                             const EditContext& context, ClassEdit& edit, std::string& error)
+        {
+            std::error_code ec;
+            if (files.headerPath.empty() || fs::exists(fs::u8path(files.headerPath), ec)) {
+                return true;
+            }
+            const fs::path header = fs::u8path(files.headerPath);
+            const std::string oldStem = header.stem().u8string();
+            std::string newStem;
+            if (oldStem == oldName) {
+                newStem = newName;
+            } else if (oldStem == cg::snakeCase(oldName)) {
+                newStem = cg::snakeCase(newName);
+            } else if (oldStem == newui::toLowerCase(oldName)) {
+                newStem = newui::toLowerCase(newName);
+            } else {
+                return true;   // named otherwise: left as it is
+            }
+            if (newStem == oldStem) {
+                return true;
+            }
+            // Each unsaved file named so: taken away, and made again under the new name with its text after the edit.
+            const auto move = [&](const std::string& path, const std::string& before, std::string& movedTo) {
+                const fs::path p = fs::u8path(path);
+                if (path.empty() || p.stem().u8string() != oldStem || fs::exists(p, ec)) {
+                    return true;
+                }
+                movedTo = (p.parent_path() / fs::u8path(newStem + p.extension().u8string())).generic_u8string();
+                if (fs::exists(fs::u8path(movedTo), ec) || !context.textOf(wide(movedTo)).empty()) {
+                    error = fs::u8path(movedTo).filename().u8string() + " already exists";
+                    return false;
+                }
+                std::string text = textAfter(edit, path, before);
+                if (path == files.sourcePath) {
+                    // Its include of the header, as written ("line_segment.h" or "geo/line_segment.h").
+                    const std::string oldFile = oldStem + header.extension().u8string();
+                    const std::string newFile = newStem + header.extension().u8string();
+                    for (const char* lead : { "\"", "/" }) {
+                        const std::size_t at = text.find(std::string(lead) + oldFile + "\"");
+                        if (at != std::string::npos) {
+                            text.replace(at + 1, oldFile.size(), newFile);
+                            break;
+                        }
+                    }
+                }
+                for (auto it = edit.files.begin(); it != edit.files.end(); ++it) {
+                    if (sameFile(newui::wideToUtf8(it->path), path)) {
+                        edit.files.erase(it);
+                        break;
+                    }
+                }
+                edit.files.push_back(ClassEditFile{ wide(path), {}, ClassEditFile::Kind::Remove });
+                edit.files.push_back(ClassEditFile{ wide(movedTo), { ByteEdit{ 0, 0, text } }, ClassEditFile::Kind::Create });
+                return true;
+            };
+            std::string headerTo;
+            std::string sourceTo;
+            if (!move(files.headerPath, files.header, headerTo) || !move(files.sourcePath, files.source, sourceTo)) {
+                return false;
+            }
+            return sourceTo.empty() || renameInBuild(context, files.sourcePath, sourceTo, edit, error);
+        }
+    }
+
+    std::string CppClassEditBackend::newClassId(const std::string& scope, const std::string& name, const std::string& templateParameter)
+    {
+        std::string id = "c:";
+        std::size_t from = 0;
+        while (!scope.empty()) {
+            const std::size_t colon = scope.find("::", from);
+            id += "@N@" + scope.substr(from, colon == std::string::npos ? std::string::npos : colon - from);
+            if (colon == std::string::npos) {
+                break;
+            }
+            from = colon + 2;
+        }
+        if (templateParameter.empty()) {
+            return id + "@S@" + name;
+        }
+        return id + "@ST>1#" + (templateParameter.rfind("typename", 0) == 0 || templateParameter.rfind("class", 0) == 0 ? "T" : "NI") +
+               "@" + name;
+    }
+
+    bool CppClassEditBackend::planNewClass(const MemberEditRequest& request, const EditContext& context, ClassEdit& edit,
+                                           std::string& error) const
+    {
+        const std::string name = trimmed(request.text);
+        const std::string scope = trimmed(request.scope);
+        if (!cg::isCppIdentifier(name)) {
+            error = "'" + name + "' isn't a C++ name.";
+            return false;
+        }
+        if (!validScope(scope)) {
+            error = "'" + scope + "' isn't a namespace name.";
+            return false;
+        }
+        const std::string qualified = scope.empty() ? name : scope + "::" + name;
+        const classmodel::Type* neighbour = nullptr;
+        if (context.classes != nullptr) {
+            for (const auto& entry : context.classes->types) {
+                if (entry.second->qualifiedName == qualified) {
+                    error = (scope.empty() ? std::string("The project") : scope) + " already has a class named " + name + ".";
+                    return false;
+                }
+            }
+            neighbour = context.classes->find(request.nearClassId);
+            const std::string folder = trimmed(request.folder);
+            for (const auto& entry : context.classes->types) {
+                // In the folder asked for, else in the same namespace.
+                if (neighbour == nullptr && !folder.empty() && !headerOf(*entry.second).empty() &&
+                    sameFile(fs::u8path(headerOf(*entry.second)).parent_path().generic_u8string(), folder)) {
+                    neighbour = entry.second.get();
+                }
+            }
+            for (const auto& entry : context.classes->types) {
+                if (neighbour == nullptr && folder.empty() && scopeOf(entry.second->qualifiedName) == scope && !headerOf(*entry.second).empty()) {
+                    neighbour = entry.second.get();
+                }
+            }
+        }
+        // Beside the neighbour, named as its files are; else in the project's include/ and src/ (or its root).
+        std::string headerDir;
+        std::string sourceDir;
+        std::string neighbourHeader;
+        std::string neighbourSource;
+        std::string stem;
+        std::string headerExt = ".h";
+        if (neighbour != nullptr) {
+            neighbourHeader = headerOf(*neighbour);
+            neighbourSource = sourceFileOf(*neighbour, context);
+            headerDir = fs::u8path(neighbourHeader).parent_path().generic_u8string();
+            sourceDir = neighbourSource.empty() ? headerDir : fs::u8path(neighbourSource).parent_path().generic_u8string();
+            const std::string ext = fs::u8path(neighbourHeader).extension().u8string();
+            headerExt = ext == ".hpp" || ext == ".hh" || ext == ".hxx" ? ext : ".h";
+            stem = cg::fileStemFor(name, fs::u8path(neighbourHeader).stem().u8string(), neighbour->name);
+        } else {
+            const fs::path root = fs::u8path(context.projectRoot);
+            if (root.empty()) {
+                error = "there is no folder open to put " + name + " in";
+                return false;
+            }
+            std::string nsPath;
+            for (char c : scope) {
+                nsPath += c == ':' ? '/' : c;
+            }
+            for (std::size_t at = nsPath.find("//"); at != std::string::npos; at = nsPath.find("//")) {
+                nsPath.erase(at, 1);
+            }
+            std::error_code ec;
+            const bool split = fs::is_directory(root / "include", ec) && fs::is_directory(root / "src", ec);
+            headerDir = (split ? root / "include" / fs::u8path(nsPath) : root / fs::u8path(nsPath)).lexically_normal().generic_u8string();
+            sourceDir = (split ? root / "src" / fs::u8path(nsPath) : root / fs::u8path(nsPath)).lexically_normal().generic_u8string();
+            stem = cg::snakeCase(name);
+        }
+        if (!trimmed(request.folder).empty()) {
+            headerDir = fs::u8path(trimmed(request.folder)).generic_u8string();
+            if (neighbour == nullptr || !sameFile(fs::u8path(neighbourHeader).parent_path().generic_u8string(), headerDir)) {
+                sourceDir = headerDir;
+                stem = cg::snakeCase(name);
+            }
+        }
+        const bool isTemplate = !trimmed(request.text2).empty();
+        cg::NewClassRequest r;
+        r.name = name;
+        r.scope = scope;
+        if (isTemplate) {
+            r.templateParams.push_back(trimmed(request.text2));
+        }
+        r.headerPath = (fs::u8path(headerDir) / fs::u8path(stem + headerExt)).generic_u8string();
+        r.sourcePath = (fs::u8path(sourceDir) / fs::u8path(stem + ".cpp")).generic_u8string();
+        for (const std::string& path : { r.headerPath, r.sourcePath }) {
+            std::error_code ec;
+            if (fs::exists(fs::u8path(path), ec) || !context.textOf(wide(path)).empty()) {
+                if (path == r.sourcePath && isTemplate) {
+                    continue;
+                }
+                error = fs::u8path(path).filename().u8string() + " already exists.";
+                return false;
+            }
+        }
+        r.include = includeFor(context, r.headerPath, r.sourcePath, neighbourHeader, neighbourSource);
+        const std::string sample = neighbourHeader.empty() ? std::string() : context.textOf(wide(neighbourHeader));
+        r.newline = sample.empty() ? "\n" : cg::newlineOf(sample);
+        const cg::NewClassFiles made = cg::newClassFiles(r);
+        edit.label = "Add class " + qualified;
+        edit.subjects = { newClassId(scope, name, request.text2) };
+        edit.files.push_back(ClassEditFile{ wide(r.headerPath), { ByteEdit{ 0, 0, made.header } }, ClassEditFile::Kind::Create });
+        if (!isTemplate) {
+            edit.files.push_back(ClassEditFile{ wide(r.sourcePath), { ByteEdit{ 0, 0, made.source } }, ClassEditFile::Kind::Create });
+            const std::string besideSource = neighbourSource.empty() ? r.sourcePath : neighbourSource;
+            std::string target = context.cmake != nullptr ? targetNear(*context.cmake, besideSource) : std::string();
+            if (context.cmake != nullptr && target.empty()) {
+                target = targetNear(*context.cmake, r.sourcePath);
+            }
+            if (!addToBuild(context, target, r.sourcePath, edit, error)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     bool CppClassEditBackend::plan(const MemberEditRequest& request, const EditContext& context, ClassEdit& edit,
                                    std::string& error) const
     {
+        if (request.op == MemberEditRequest::Op::NewClass) {
+            return planNewClass(request, context, edit, error);
+        }
         const classmodel::Type* type = context.classes != nullptr ? context.classes->find(request.classId) : nullptr;
         if (type == nullptr) {
             error = "the class isn't in the class model yet";
@@ -1715,7 +2263,10 @@ namespace CodeToolsVsix
         const bool needsMember = request.op != MemberEditRequest::Op::AddField && request.op != MemberEditRequest::Op::AddMethod &&
                                  request.op != MemberEditRequest::Op::Override &&
                                  !(request.op == MemberEditRequest::Op::Implement && request.memberId.empty()) &&
-                                 !(request.op == MemberEditRequest::Op::Rename && request.memberId.empty());
+                                 !(request.op == MemberEditRequest::Op::Rename && request.memberId.empty()) &&
+                                 request.op != MemberEditRequest::Op::TemplateParameter &&
+                                 request.op != MemberEditRequest::Op::RenameTemplateParameter &&
+                                 request.op != MemberEditRequest::Op::NotTemplate && request.op != MemberEditRequest::Op::MoveNamespace;
         if (needsMember) {
             if (!memberTarget(*type, request.memberId, files.sourcePath, member)) {
                 error = "that member isn't in " + type->name + " any more";
@@ -1728,11 +2279,45 @@ namespace CodeToolsVsix
             }
         }
         if (request.op == MemberEditRequest::Op::Rename || request.op == MemberEditRequest::Op::FieldType ||
-            request.op == MemberEditRequest::Op::Signature) {
-            return planProjectEdit(request, context, index, *type, files, member, flags_, edit, error);
+            request.op == MemberEditRequest::Op::Signature || request.op == MemberEditRequest::Op::MoveNamespace) {
+            if (!planProjectEdit(request, context, index, *type, files, member, flags_, edit, error)) {
+                return false;
+            }
+            if (request.op == MemberEditRequest::Op::Rename && request.memberId.empty() &&
+                !followFileNames(type->name, trimmed(request.text), files, context, edit, error)) {
+                return false;
+            }
+            if ((request.op == MemberEditRequest::Op::FieldType || request.op == MemberEditRequest::Op::Signature) &&
+                !trimmed(request.addTemplateParameter).empty()) {
+                // "New template parameter X": the class gets X (a template if it wasn't) in the same edit.
+                cg::MemberEditFiles now = files;
+                now.header = textAfter(edit, files.headerPath, files.header);
+                now.source = files.sourcePath.empty() ? std::string() : textAfter(edit, files.sourcePath, files.source);
+                const cg::MemberEditResult added = cg::planAddTemplateParameter(now, owner, request.addTemplateParameter);
+                if (!added.ok) {
+                    error = added.error;
+                    return false;
+                }
+                replaceTexts(edit, files, added);
+                if (added.sourceEmptied && !files.sourcePath.empty()) {
+                    for (auto it = edit.files.begin(); it != edit.files.end(); ++it) {
+                        if (sameFile(newui::wideToUtf8(it->path), files.sourcePath)) {
+                            edit.files.erase(it);
+                            break;
+                        }
+                    }
+                    edit.files.push_back(ClassEditFile{ wide(files.sourcePath), {}, ClassEditFile::Kind::Remove });
+                    if (!removeFromBuild(context, files.sourcePath, edit, error)) {
+                        return false;
+                    }
+                }
+                edit.label += " (" + type->name + " gets " + trimmed(request.addTemplateParameter) + ")";
+            }
+            return true;
         }
         cg::MemberEditResult result;
         std::string label;
+        bool sourceIsNew = false;
         switch (request.op) {
         case MemberEditRequest::Op::Access:
             result = cg::planChangeAccess(files, member, toCodegen(request.access), request.moveField);
@@ -1814,7 +2399,11 @@ namespace CodeToolsVsix
                     if (b.declaration.empty()) {
                         b.declaration = "virtual " + m->signature;
                     }
-                    b.baseQualifier = entry.second->qualifiedName;
+                    // As the class's base list writes it: a template base needs its arguments (Holder<T>::reset).
+                    b.baseQualifier = cg::baseAsWritten(files.header, owner, entry.second->qualifiedName);
+                    if (b.baseQualifier.empty()) {
+                        b.baseQualifier = entry.second->qualifiedName;
+                    }
                     b.isPure = m->isPure;
                     b.access = toCodegen(m->access);
                     bases.push_back(b);
@@ -1833,6 +2422,52 @@ namespace CodeToolsVsix
                                       : "Override " + std::to_string(bases.size()) + " methods in " + type->name;
             break;
         }
+        case MemberEditRequest::Op::TemplateParameter:
+            result = cg::planAddTemplateParameter(files, owner, request.text);
+            label = type->templateParams.empty() ? "Make " + type->name + " a template" : "Add " + trimmed(request.text) + " to " + type->name;
+            break;
+        case MemberEditRequest::Op::RenameTemplateParameter:
+            result = cg::planRenameTemplateParameter(files, owner, request.text2, request.text);
+            label = "Rename " + request.text2 + " to " + trimmed(request.text) + " in " + type->name;
+            break;
+        case MemberEditRequest::Op::NotTemplate: {
+            // Its definitions go to a .cpp beside the header, put in the build with the header's neighbours.
+            if (files.sourcePath.empty()) {
+                files.sourcePath = fs::u8path(files.headerPath).replace_extension(".cpp").generic_u8string();
+                std::error_code ec;
+                sourceIsNew = !fs::exists(fs::u8path(files.sourcePath), ec);
+                files.source = sourceIsNew ? std::string() : context.textOf(wide(files.sourcePath));
+            }
+            result = cg::planRemoveTemplate(files, owner, fs::u8path(files.headerPath).filename().u8string(), scopeOf(type->qualifiedName));
+            label = "Make " + type->name + " not a template";
+            break;
+        }
+        case MemberEditRequest::Op::MemberTemplate:
+            result = cg::planMemberTemplate(files, member, request.on, request.on ? request.text : std::string(), place);
+            label = request.on ? "Make " + member.name + " a member template" : "Make " + member.name + " not a member template";
+            break;
+        case MemberEditRequest::Op::ReturnType: {
+            result = cg::planReturnType(files, member, request.text);
+            if (result.ok && !trimmed(request.addTemplateParameter).empty()) {
+                cg::MemberEditFiles now = files;
+                now.header = result.header;
+                now.source = result.source;
+                cg::MemberEditResult added = cg::planAddTemplateParameter(now, owner, request.addTemplateParameter);
+                added.headerChanged = added.header != files.header;
+                added.sourceChanged = added.source != files.source;
+                result = added;
+            }
+            label = "Make " + member.name + " return " + trimmed(request.text);
+            break;
+        }
+        case MemberEditRequest::Op::RenameParameter: {
+            const std::vector<std::string> names = cg::parameterNamesOf(files.header, member);
+            const std::string was = request.index < names.size() ? names[request.index] : std::string();
+            result = cg::planRenameParameter(files, member, request.index, request.text);
+            label = was.empty() ? "Name " + member.name + "'s parameter " + trimmed(request.text)
+                                : "Rename " + was + " to " + trimmed(request.text) + " in " + member.name;
+            break;
+        }
         default:
             break;
         }
@@ -1842,18 +2477,12 @@ namespace CodeToolsVsix
         }
         edit.label = label;
         edit.subjects = { request.memberId.empty() ? type->id : request.memberId };
-        auto addFile = [&edit](const std::string& path, const std::string& before, const std::string& after) {
-            const cg::TextReplacement r = cg::replacementBetween(before, after);
-            ClassEditFile file;
-            file.path = wide(path);
-            file.edits.push_back(ByteEdit{ r.offset, r.length, r.text });
-            edit.files.push_back(std::move(file));
-        };
-        if (result.headerChanged) {
-            addFile(files.headerPath, files.header, result.header);
+        if (!addResult(context, files, result, sourceIsNew, edit, error)) {
+            return false;
         }
-        if (result.sourceChanged) {
-            addFile(files.sourcePath, files.source, result.source);
+        if (sourceIsNew && result.sourceChanged && context.cmake != nullptr &&
+            !addToBuild(context, targetNear(*context.cmake, files.headerPath), files.sourcePath, edit, error)) {
+            return false;
         }
         if (edit.files.empty()) {
             error = "nothing to change";

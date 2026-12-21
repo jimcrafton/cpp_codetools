@@ -2,6 +2,7 @@
 // from a folder on disk, a ProjectIndex and a cmakemodel::Model. No UI.
 
 #include "../extension/NativeEditControls/ExplorerAnalysis.h"
+#include "../extension/NativeEditControls/ExplorerClasses.h"
 #include "../extension/NativeEditControls/ExplorerModel.h"
 
 #include <cmakemodel/model.h>
@@ -964,4 +965,44 @@ TEST(ExplorerTemplates, NoCodeSizeMessageWithoutABuildSystem) {
     const ExplorerNode top = buildTemplateTree({ file }, "C:/p", false);
     EXPECT_EQ(top.children.at(0).detail.find("code size"), std::string::npos) << top.children.at(0).detail;
     EXPECT_EQ(top.children.at(0).children.at(0).card->body.find("Code size"), std::string::npos);
+}
+
+// CL-3d item 2: template parameters in the class view's rows.
+TEST(ExplorerClassTemplates, ParametersAreNamedAndTypesUsingThemTakeTheirColor) {
+    EXPECT_EQ(templateArgumentsText({ "T", "N" }), "<T, N>");
+    EXPECT_EQ(templateArgumentsText({}), "");
+    EXPECT_TRUE(usesTemplateParameter("const T&", { "T" }));
+    EXPECT_TRUE(usesTemplateParameter("std::vector<T>", { "U", "T" }));
+    EXPECT_FALSE(usesTemplateParameter("Tile", { "T" }));
+    EXPECT_FALSE(usesTemplateParameter("int", { "T" }));
+
+    classmodel::Type box;
+    box.id = "c:@ST>1#T@Box";
+    box.name = box.qualifiedName = "Box";
+    box.templateParams = { "T" };
+    classmodel::Field value;
+    value.name = "value_";
+    value.type.spelling = "T";
+    classmodel::Field count;
+    count.name = "count_";
+    count.type.spelling = "int";
+    classmodel::Method get;
+    get.name = "get";
+    get.signature = "const T& get() const";
+    get.returns.spelling = "const T&";
+    classmodel::Method visit;
+    visit.name = "visit";
+    visit.signature = "void visit(U& u)";
+    visit.returns.spelling = "void";
+    visit.templateParams = { "U" };
+
+    EXPECT_EQ(memberRow(box, value).detailTone, ExplorerNode::Tone::Template);
+    EXPECT_EQ(memberRow(box, count).detailTone, ExplorerNode::Tone::Muted);
+    EXPECT_EQ(memberRow(box, get).detailTone, ExplorerNode::Tone::Template);
+    const ExplorerNode visitRow = memberRow(box, visit);
+    EXPECT_EQ(visitRow.text, "visit<U>()");
+    EXPECT_EQ(visitRow.detailTone, ExplorerNode::Tone::Muted) << "returns void";
+    ASSERT_FALSE(visitRow.cells.empty());
+    EXPECT_EQ(visitRow.cells.front(), "template");
+    EXPECT_EQ(visitRow.cellTones.front(), ExplorerNode::Tone::Template);
 }

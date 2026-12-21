@@ -518,7 +518,7 @@ namespace CodeToolsVsix
         return raw;
     }
 
-    NativeEditor* DocumentTabs::openNew(const std::wstring& path, DocumentType type, const NewDocumentFill& fill)
+    NativeEditor* DocumentTabs::openNew(const std::wstring& path, DocumentType type, const NewDocumentFill& fill, bool select)
     {
         if (path.empty()) {
             return nullptr;
@@ -540,7 +540,9 @@ namespace CodeToolsVsix
         raw->setStateChangedHandler([this]() { refreshTitles(); });
         tabs_.push_back(Tab{ path, type, std::move(editor), page });
         tabControl_->addTab(titleFor(path, true), page);
-        tabControl_->selectTab(tabs_.size() - 1);
+        if (select) {
+            tabControl_->selectTab(tabs_.size() - 1);
+        }
         if (!fill(*raw)) {
             close(tabs_.size() - 1);
             return nullptr;
@@ -548,7 +550,9 @@ namespace CodeToolsVsix
         tabs_.back().stamp = stampOf(path);   // nothing there yet: the first save makes it
         watchTab(tabs_.back());
         refreshTitles();
-        notifyActiveSource();
+        if (select) {
+            notifyActiveSource();
+        }
         return raw;
     }
 

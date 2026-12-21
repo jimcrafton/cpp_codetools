@@ -15,6 +15,8 @@
 #include <utility>
 #include <vector>
 
+namespace cmakemodel { struct Model; }
+
 namespace CodeToolsVsix
 {
     struct ClassSnapshot;
@@ -48,6 +50,16 @@ namespace CodeToolsVsix
             Rename,        // memberId (or the class when "") to `text`, at every use (CL-3c)
             FieldType,     // a field's type to `text`; `.` / `->` at its uses when it changes between value and pointer
             Signature,     // a method's parameters to `parameters`: declaration, definition, overrides, call sites
+            // CL-3d
+            NewClass,      // a class `text` in `scope`: its files (a template, header only, when `text2` names a
+                           // parameter), and its .cpp in the CMake target; classId "" (`nearClassId`: where it goes)
+            TemplateParameter,       // add `text` ("typename T", "int N"), making the class a template if it isn't
+            RenameTemplateParameter, // `text2` to `text`
+            NotTemplate,             // the class stops being a template
+            MemberTemplate,          // memberId gets (`on`) or loses `template <text>`
+            ReturnType,              // a method's return type to `text`
+            RenameParameter,         // memberId's parameter `index` to `text`
+            MoveNamespace,           // the class to namespace `text` ("" global), its uses with it
         };
         enum class Toggle { Virtual, Const, Static, Override, Pure };
 
@@ -63,6 +75,18 @@ namespace CodeToolsVsix
         std::string text;
         std::vector<std::string> baseMethodIds;
         std::vector<MemberEditParameter> parameters;
+        // CL-3d
+        std::string text2;                // NewClass: a template parameter ("typename T"), or ""; RenameTemplateParameter: the old name
+        std::string scope;                // NewClass: its namespace ("geo::shapes"; "" global)
+        std::string nearClassId;          // NewClass: a class beside it (its folder, file naming and target)
+        std::string folder;               // NewClass: the folder its files go in (a Symbols folder row); "" beside nearClassId
+        std::string language = "c++";     // NewClass: the back end that makes it
+        std::size_t index = 0;            // RenameParameter
+        // FieldType, ReturnType: a parameter to add to the class first ("typename X"; it becomes a template if it isn't).
+        std::string addTemplateParameter;
+        // Signature: a new parameter without a default needs no value at the calls (each call is then an error until it
+        // passes one).
+        bool callsMayFail = false;
     };
 
     // What planning reads: the class model, and a file's text as an edit would see it (its open buffer, else the disk).
@@ -76,6 +100,9 @@ namespace CodeToolsVsix
         std::function<std::shared_ptr<const classmodel::CodeIndex>(const std::string& file, const std::string& text)> reindex;
         // The project's C/C++ files the index doesn't read (a rename looks for the old name in them); none when unset.
         std::function<std::vector<std::string>()> unindexedFiles;
+        // The CMake project (CL-3d): a new .cpp goes in a target, a removed one comes out. Null: no CMake.
+        std::shared_ptr<const cmakemodel::Model> cmake;
+        std::string projectRoot;
     };
 
     class ClassEditBackend

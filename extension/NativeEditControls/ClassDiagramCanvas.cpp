@@ -1,4 +1,5 @@
 #include "ClassDiagramCanvas.h"
+#include "CppClassEditBackend.h"
 
 #include "InlineEditField.h"
 #include "MemberEditMenu.h"
@@ -19,6 +20,8 @@
 
 #include <cmath>
 #include <functional>
+#include <algorithm>
+#include <cctype>
 
 namespace CodeToolsVsix
 {
@@ -49,6 +52,7 @@ namespace CodeToolsVsix
                 case ExplorerNode::Tone::Muted: return role(UIColorRole::DisabledText);
                 case ExplorerNode::Tone::Accent: return role(UIColorRole::LinkText);
                 case ExplorerNode::Tone::Warn: return warnColor();
+                case ExplorerNode::Tone::Template: return BLRgba32(explorerTemplateColor(UIColorManager::isDarkMode()));
                 default: return role(UIColorRole::ControlText);
             }
         }
@@ -299,6 +303,7 @@ namespace CodeToolsVsix
         selectedId_ = id;
         selectedBand_ = band;
         selectedRow_ = row;
+        readChips();
         repaint();
     }
 
@@ -313,6 +318,7 @@ namespace CodeToolsVsix
                                              box->bands[selectedBand_].folded)) {
             selectedBand_ = selectedRow_ = npos;
         }
+        readChips();
         repaint();
         return newui::SyncReturn::Handled;
     }
@@ -359,12 +365,14 @@ namespace CodeToolsVsix
 
     newui::SyncReturn ClassDiagramCanvas::handleMouseDown(newui::View&, const newui::Point& point, std::uint32_t buttons, std::uint32_t)
     {
+        cancelTypeClick();
         rowTooltip_.hide();
         if (newui::RootView* root = rootView()) {
             root->setFocusedSubView(this);
         }
         const Hit hit = hitTest(point);
         if ((buttons & newui::mbmRightButton) != 0) {
+            lastMenuAt_ = toDiagram(point);
             if (hit.kind != Hit::Kind::None) {
                 select(hit.id, hit.kind == Hit::Kind::Row ? hit.band : npos, hit.row);
             }
@@ -373,6 +381,9 @@ namespace CodeToolsVsix
         }
         if ((buttons & newui::mbmLeftButton) == 0) {
             return newui::SyncReturn::Ignored;
+        }
+        if (clickSpot(point)) {
+            return newui::SyncReturn::Handled;
         }
         dragStart_ = point;
         switch (hit.kind) {
@@ -475,13 +486,26 @@ namespace CodeToolsVsix
     {
         if (drag_ == Drag::Row) {
             drag_ = Drag::None;
-            if (rowDrag_.started) {
+            const bool moved = rowDrag_.started;
+            if (moved) {
                 updateDrop(point);
                 finishRowDrag((keys & newui::kmShift) != 0 || ::GetKeyState(VK_SHIFT) < 0);
             }
             endRowDrag();
+            if (!moved && pendingTypeSet_) {
+                // A slow second click (as Explorer's rename): a key, another click or a double-click first cancels it.
+                pendingTypeSet_ = false;
+                const Spot s = pendingType_;
+                cancelTypeClick();
+                typeTimer_ = newui::RunLoop::current().postDelayed(this, std::chrono::milliseconds(::GetDoubleClickTime()), [this, s]() {
+                    typeTimer_ = newui::RunLoop::kInvalidTimerHandle;
+                    activateSpot(s);
+                    return true;
+                });
+            }
             return newui::SyncReturn::Handled;
         }
+        pendingTypeSet_ = false;
         const bool dragging = drag_ != Drag::None;
         drag_ = Drag::None;
         return dragging ? newui::SyncReturn::Handled : newui::SyncReturn::Ignored;
@@ -489,7 +513,14 @@ namespace CodeToolsVsix
 
     newui::SyncReturn ClassDiagramCanvas::handleDoubleClick(newui::View&, const newui::Point& point, std::uint32_t, std::uint32_t)
     {
+        cancelTypeClick();
         const Hit hit = hitTest(point);
+        if (hit.kind == Hit::Kind::None && !draft_.active) {
+            drag_ = Drag::None;
+            const newui::Point d = toDiagram(point);
+            beginAddClass(newui::Point(d.x - kDraftWidth * 0.5f, d.y - kDraftHeight * 0.5f));
+            return newui::SyncReturn::Handled;
+        }
         if (hit.kind == Hit::Kind::None || hit.kind == Hit::Kind::Band) {
             return newui::SyncReturn::Ignored;
         }
@@ -518,6 +549,7 @@ namespace CodeToolsVsix
 
     newui::SyncReturn ClassDiagramCanvas::handleKeyDown(newui::View&, std::uint32_t keys, int, int, std::uint32_t vk)
     {
+        cancelTypeClick();
         if (vk == newui::vkLetterZ && (keys & newui::kmCtrl) != 0 && (keys & newui::kmShift) == 0) {
             onUndoWanted(*this);
             return newui::SyncReturn::Handled;
@@ -539,6 +571,10 @@ namespace CodeToolsVsix
         }
         if (vk == newui::vkF2 && keys == 0) {
             renameSelected();
+            return newui::SyncReturn::Handled;
+        }
+        if (vk == newui::vkLetterN && keys == 0) {
+            beginAddClass();
             return newui::SyncReturn::Handled;
         }
         if (model_->boxes().empty()) {
@@ -693,6 +729,8 @@ namespace CodeToolsVsix
             add("Re&move from Diagram", [this, id]() { model_->remove(id); });
         }
         if (box == nullptr) {
+            const newui::Point at = lastMenuAt_;
+            add("Add &Class\tN", [this, at]() { beginAddClass(newui::Point(at.x - kDraftWidth * 0.5f, at.y - kDraftHeight * 0.5f)); });
             add("Re-&layout", [this]() { model_->relayout(); });
         }
         POINT at{};
@@ -783,20 +821,8 @@ namespace CodeToolsVsix
             }
             over = found->bounds;
         }
-        if (inline_ == nullptr) {
-            inline_ = new InlineEditField();
-            addChild(inline_);
-            connect(inline_->onCommitted, [this](InlineEditField&, const std::string& text) {
-                MemberEditRequest request = inlineRequest_;
-                request.text = text;
-                requestEdit(request);
-                return newui::SyncReturn::Handled;
-            });
-            connect(inline_->onCompletionsWanted, [this](InlineEditField&, const std::string& typed, std::vector<std::string>& out) {
-                out = typeCompletions(model_->snapshot(), typed, InlineEditField::kMaxCompletions);
-                return newui::SyncReturn::Handled;
-            });
-        }
+        ensureInline();
+        inlineKind_ = Inline::Member;
         inlineRequest_ = action.request;
         const bool type = action.ask == MemberEditAction::Ask::FieldType;
         reveal(over);
@@ -971,12 +997,34 @@ namespace CodeToolsVsix
         ctx.clip_to_rect(BLRect(0, 0, bounds.width(), bounds.height()));
         ctx.translate(-view.scrollX, -view.scrollY);
         ctx.scale(view.zoom);
+        spots_.clear();
         paintEdges(ctx);
         for (const Box& box : model_->boxes()) {
             paintBox(ctx, box, namesOnly);
         }
+        if (!namesOnly) {
+            paintChips(ctx);
+        }
+        paintDraft(ctx);
         paintDrop(ctx);
         ctx.restore();
+
+        // A template parameter just added: its name is selected for typing once its box shows it.
+        if (!pendingParameter_.empty()) {
+            for (const Spot& s : spots_) {
+                const Box* owner = model_->box(s.box);
+                if (s.kind == Spot::Kind::TemplateParameter && s.text == pendingParameter_ && owner != nullptr && owner->name == pendingBox_) {
+                    pendingParameter_.clear();
+                    const Spot found = s;
+                    newui::RunLoop::current().post(this, [this, found]() {
+                        inlineBox_ = found.box;
+                        inlineText_ = found.text;
+                        beginInlineAt(Inline::TemplateParameter, found.rect, found.text, false);
+                    });
+                    break;
+                }
+            }
+        }
 
         if (model_->boxes().empty()) {
             BLFont* font = uiFont_.blFont();
@@ -1138,9 +1186,10 @@ namespace CodeToolsVsix
             if (two && !namesOnly) {
                 BLFont* smallFont = smallFont_.blFont();
                 const std::string note = box.state == State::Outside ? "outside the project"
+                                       : box.pending ? "being added..."
                                        : model_->ready() ? "not found" : "reading the project...";
                 text(ctx, smallFont, r.left() + 30.0, baselineIn(smallFont, top + lineHeight, 14.0), note,
-                     box.state == State::Missing && model_->ready() ? warnColor() : muted);
+                     box.state == State::Missing && model_->ready() && !box.pending ? warnColor() : muted);
             }
             return;
         }
@@ -1164,10 +1213,43 @@ namespace CodeToolsVsix
             nameTop += ClassDiagramModel::kStereotypeHeight;
         }
         const double nameHeight = ClassDiagramModel::kHeaderHeight;
-        const std::string name = fit(bold, box.name, h.width() - 40.0);
-        const double nameX = h.left() + (h.width() - width(bold, name)) * 0.5;
+        const std::string name = fit(bold, box.name, h.width() - 40.0 - width(bold, box.templateArguments));
+        const double argsWidth = name == box.name ? width(bold, box.templateArguments) : 0.0;
+        const double nameX = h.left() + (h.width() - width(bold, name) - argsWidth) * 0.5;
         paintIcon(nameX - 22.0 > h.left() + 4.0 ? nameX - 22.0 : h.left() + 4.0, nameTop + nameHeight * 0.5, 16.0f, headerText);
         text(ctx, bold, nameX, baselineIn(bold, nameTop, nameHeight), name, headerText);
+        if (argsWidth > 0.0) {
+            text(ctx, bold, nameX + width(bold, name), baselineIn(bold, nameTop, nameHeight), box.templateArguments,
+                 boxSelected ? headerText : toneColor(ExplorerNode::Tone::Template));
+        }
+        const bool canEdit = editable(box.id);
+        const classmodel::Type* type = canEdit ? model_->snapshot().find(box.id) : nullptr;
+        if (type != nullptr) {
+            // Each parameter: click to rename it (positions measured along "<T, N>").
+            if (argsWidth > 0.0) {
+                double px = nameX + width(bold, name) + width(bold, "<");
+                for (std::size_t i = 0; i < type->templateParams.size(); ++i) {
+                    const std::string& param = type->templateParams[i];
+                    const double w = width(bold, param);
+                    addSpot(Spot::Kind::TemplateParameter, newui::Rect(static_cast<float>(px), nameTop + 4.0f, static_cast<float>(w), nameHeight - 8.0f),
+                            box.id, std::string(), param, i);
+                    px += w + width(bold, ", ");
+                }
+            }
+            // "<>": the template menu.
+            const newui::Rect button(h.right() - kButtonWidth - 4.0f, nameTop + (nameHeight - 18.0f) * 0.5f, kButtonWidth, 18.0f);
+            const BLRgba32 buttonColor = type->templateParams.empty() ? muted : toneColor(ExplorerNode::Tone::Template);
+            text(ctx, smallFont, button.left() + (button.width() - width(smallFont, "<>")) * 0.5, baselineIn(smallFont, button.top(), button.height()), "<>",
+                 boxSelected ? headerText : buttonColor);
+            addSpot(Spot::Kind::TemplateButton, button, box.id, std::string(), std::string());
+            // The namespace: click the name's prefix to move the class.
+            const std::size_t colon = box.name.rfind("::");
+            if (colon != std::string::npos && name == box.name) {
+                const std::string prefix = box.name.substr(0, colon + 2);
+                addSpot(Spot::Kind::Scope, newui::Rect(static_cast<float>(nameX), nameTop + 4.0f, static_cast<float>(width(bold, prefix)), nameHeight - 8.0f),
+                        box.id, std::string(), box.name.substr(0, colon));
+            }
+        }
 
         for (std::size_t b = 0; b < box.bands.size(); ++b) {
             const Band& band = box.bands[b];
@@ -1229,6 +1311,21 @@ namespace CodeToolsVsix
                 x += 18.0;
                 // Badges from the right edge, then the name and the type in what is left.
                 double right = rr.right() - 6.0;
+                const classmodel::Method* method = nullptr;
+                if (type != nullptr && !row.isField && !row.node.muted) {
+                    for (const classmodel::Method& m : type->methods) {
+                        method = m.id == row.node.symbolId ? &m : method;
+                    }
+                }
+                if (method != nullptr) {
+                    // "<>": template <typename U> on the method, or off.
+                    const bool isTemplate = !method->templateParams.empty();
+                    const newui::Rect toggle(static_cast<float>(right) - kButtonWidth, rr.top(), kButtonWidth, rr.height());
+                    text(ctx, smallFont, toggle.left() + (toggle.width() - width(smallFont, "<>")) * 0.5, baselineIn(smallFont, rr.top(), rr.height()), "<>",
+                         rowSelected ? nameColor : isTemplate ? toneColor(ExplorerNode::Tone::Template) : muted);
+                    addSpot(Spot::Kind::MemberTemplate, toggle, box.id, method->id, isTemplate ? "on" : "");
+                    right -= kButtonWidth + 2.0;
+                }
                 for (std::size_t c = row.node.cells.size(); c-- > 0;) {
                     const std::string& cell = row.node.cells[c];
                     const double w = width(smallFont, cell);
@@ -1244,9 +1341,769 @@ namespace CodeToolsVsix
                 text(ctx, ui, x, baselineIn(ui, rr.top(), rr.height()), rowName, nameColor);
                 x += width(ui, rowName) + 8.0;
                 if (!row.node.detail.empty() && right - x > 20.0) {
-                    text(ctx, mono, x, baselineIn(mono, rr.top(), rr.height()), fit(mono, row.node.detail, right - x),
-                         rowSelected ? nameColor : muted);
+                    const std::string detail = fit(mono, row.node.detail, right - x);
+                    text(ctx, mono, x, baselineIn(mono, rr.top(), rr.height()), detail,
+                         rowSelected ? nameColor : row.node.detailTone == ExplorerNode::Tone::Template ? toneColor(row.node.detailTone) : muted);
+                    if (type != nullptr && !row.node.muted && (row.isField || method != nullptr)) {
+                        // The type (a method's: its return type): click to change it.
+                        addSpot(Spot::Kind::Type, newui::Rect(static_cast<float>(x), rr.top(), static_cast<float>(width(mono, detail)), rr.height()),
+                                box.id, row.node.symbolId, row.node.detail, 0, row.isField);
+                    }
                 }
+            }
+        }
+    }
+
+
+    // --- CL-3d: Add Class in place, templates, types and parameters ---------------------------------------------------
+
+    void ClassDiagramCanvas::addSpot(Spot::Kind kind, const newui::Rect& rect, const std::string& box, const std::string& member,
+                                     const std::string& text, std::size_t index, bool isField) const
+    {
+        Spot s;
+        s.kind = kind;
+        s.rect = rect;
+        s.box = box;
+        s.member = member;
+        s.text = text;
+        s.index = index;
+        s.isField = isField;
+        spots_.push_back(s);
+    }
+
+    const char* ClassDiagramCanvas::spotWord(Spot::Kind kind)
+    {
+        switch (kind) {
+            case Spot::Kind::TemplateButton: return "template button";
+            case Spot::Kind::TemplateParameter: return "template parameter";
+            case Spot::Kind::MemberTemplate: return "member template";
+            case Spot::Kind::Type: return "type";
+            case Spot::Kind::ChipType: return "parameter type";
+            case Spot::Kind::ChipName: return "parameter name";
+            case Spot::Kind::ChipRemove: return "remove parameter";
+            case Spot::Kind::ChipAdd: return "add parameter";
+            case Spot::Kind::Scope: return "namespace";
+        }
+        return "";
+    }
+
+    bool ClassDiagramCanvas::editable(const std::string& boxId) const
+    {
+        const Box* box = model_->box(boxId);
+        return box != nullptr && box->state == State::Class && backendFor(boxId) != nullptr;
+    }
+
+    bool ClassDiagramCanvas::clickSpot(const newui::Point& local)
+    {
+        pendingType_ = Spot();
+        pendingTypeSet_ = false;
+        const newui::Point d = toDiagram(local);
+        for (std::size_t i = spots_.size(); i-- > 0;) {
+            const Spot s = spots_[i];
+            if (!inside(s.rect, d)) {
+                continue;
+            }
+            if (s.kind == Spot::Kind::Type) {
+                // A type is the row's own press (select, drag, F2); clicked again on the selected row, it edits.
+                const Row* row = selectedBand_ == npos ? nullptr : rowAt(selectedId_, selectedBand_, selectedRow_);
+                if (row != nullptr && selectedId_ == s.box && row->node.symbolId == s.member) {
+                    pendingType_ = s;
+                    pendingTypeSet_ = true;
+                }
+                return false;
+            }
+            return activateSpot(s);
+        }
+        return false;
+    }
+
+    void ClassDiagramCanvas::cancelTypeClick()
+    {
+        if (typeTimer_ != newui::RunLoop::kInvalidTimerHandle) {
+            newui::RunLoop::current().cancelDelayed(typeTimer_);
+            typeTimer_ = newui::RunLoop::kInvalidTimerHandle;
+        }
+    }
+
+    bool ClassDiagramCanvas::activateSpot(const Spot& s)
+    {
+        {
+            switch (s.kind) {
+                case Spot::Kind::TemplateButton:
+                    select(s.box);
+                    newui::RunLoop::current().post(this, [this, s]() { showTemplateMenu(s.box); });   // after the press
+                    return true;
+                case Spot::Kind::TemplateParameter:
+                    select(s.box);
+                    inlineBox_ = s.box;
+                    inlineText_ = s.text;
+                    beginInlineAt(Inline::TemplateParameter, s.rect, s.text, false);
+                    return true;
+                case Spot::Kind::MemberTemplate: {
+                    MemberEditRequest r;
+                    r.op = MemberEditRequest::Op::MemberTemplate;
+                    r.classId = s.box;
+                    r.memberId = s.member;
+                    r.on = s.text.empty();
+                    r.text = "typename " + freeLetter(s.box, false, s.member);
+                    requestEdit(r);
+                    return true;
+                }
+                case Spot::Kind::Type: {
+                    inlineBox_ = s.box;
+                    inlineMember_ = s.member;
+                    inlineIndex_ = s.isField ? 1 : 0;   // 1: a field's type, 0: a method's return type
+                    std::string current;
+                    onMemberTextWanted.syncCallFirst(*this, s.box, s.member, s.isField ? MemberText::FieldType : MemberText::ReturnType, current);
+                    if (current.empty()) {
+                        return false;   // no return type (a constructor): the row's own click
+                    }
+                    inlineText_ = current;
+                    beginInlineAt(Inline::Type, s.rect, current, true);
+                    return true;
+                }
+                case Spot::Kind::ChipType:
+                case Spot::Kind::ChipName:
+                    inlineBox_ = s.box;
+                    inlineMember_ = s.member;
+                    inlineIndex_ = s.index;
+                    inlineText_ = s.text;
+                    beginInlineAt(s.kind == Spot::Kind::ChipType ? Inline::ParameterType : Inline::ParameterName, s.rect, s.text,
+                                  s.kind == Spot::Kind::ChipType);
+                    return true;
+                case Spot::Kind::ChipRemove: {
+                    MemberEditRequest r;
+                    r.op = MemberEditRequest::Op::Signature;
+                    r.classId = s.box;
+                    r.memberId = s.member;
+                    for (std::size_t k = 0; k < chips_.size(); ++k) {
+                        if (k != s.index) {
+                            MemberEditParameter p;
+                            p.from = static_cast<int>(k);
+                            r.parameters.push_back(p);
+                        }
+                    }
+                    requestEdit(r);
+                    return true;
+                }
+                case Spot::Kind::ChipAdd:
+                    inlineBox_ = s.box;
+                    inlineMember_ = s.member;
+                    beginInlineAt(Inline::ParameterAdd, newui::Rect(s.rect.left(), s.rect.top(), 180.0f, s.rect.height()), std::string(), false);
+                    return true;
+                case Spot::Kind::Scope:
+                    inlineBox_ = s.box;
+                    inlineText_ = s.text;
+                    if (s.box.empty()) {
+                        // The draft's: it is chosen, then the name is typed again.
+                        beginInlineAt(Inline::DraftScope, newui::Rect(s.rect.left(), s.rect.top(), 160.0f, s.rect.height()), s.text, false, true);
+                    } else {
+                        beginInlineAt(Inline::Scope, s.rect, s.text, false);
+                    }
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    std::string ClassDiagramCanvas::freeLetter(const std::string& boxId, bool value, const std::string& memberId) const
+    {
+        std::vector<std::string> taken;
+        if (const classmodel::Type* type = model_->snapshot().find(boxId)) {
+            taken = type->templateParams;
+            for (const classmodel::Method& m : type->methods) {
+                if (m.id == memberId) {
+                    taken.insert(taken.end(), m.templateParams.begin(), m.templateParams.end());
+                }
+            }
+        }
+        const char* letters = value ? "NMKLPQ" : (memberId.empty() ? "TUVWXYZ" : "UVWXYZT");
+        for (const char* c = letters; *c != '\0'; ++c) {
+            const std::string name(1, *c);
+            if (std::find(taken.begin(), taken.end(), name) == taken.end()) {
+                return name;
+            }
+        }
+        return value ? "N" + std::to_string(taken.size()) : "T" + std::to_string(taken.size());
+    }
+
+    void ClassDiagramCanvas::showTemplateMenu(const std::string& boxId)
+    {
+        const newui::RootView* root = rootView();
+        const classmodel::Type* type = model_->snapshot().find(boxId);
+        if (root == nullptr || type == nullptr) {
+            return;
+        }
+        auto* menu = createOwned<newui::MenuItem>();
+        const std::string name = type->qualifiedName;
+        auto add = [this, menu](const std::string& label, bool enabled, std::function<void()> command) {
+            newui::MenuItem* entry = menu->addChild(new newui::MenuItem(label));
+            entry->state().setEnabled(enabled);
+            entry->onClick.add([this, command](newui::MenuItem&) {
+                newui::RunLoop::current().post(this, command);   // after the menu has closed
+                return newui::SyncReturn::Handled;
+            });
+        };
+        const auto addParameter = [this, boxId, name](bool value) {
+            const std::string letter = freeLetter(boxId, value);
+            MemberEditRequest r;
+            r.op = MemberEditRequest::Op::TemplateParameter;
+            r.classId = boxId;
+            r.text = (value ? "int " : "typename ") + letter;
+            std::string error;
+            onMemberEditNow.syncCallFirst(*this, r, error);
+            if (error.empty()) {
+                pendingBox_ = name;        // its name is selected for typing once the box shows it
+                pendingParameter_ = letter;
+            }
+        };
+        add("Add &type parameter\ttypename " + freeLetter(boxId, false), true, [addParameter]() { addParameter(false); });
+        add("Add &value parameter\tint " + freeLetter(boxId, true), true, [addParameter]() { addParameter(true); });
+        menu->addChild(new newui::MenuItem("-"))->setSeparator(true);
+        add("&Not a template", !type->templateParams.empty(), [this, boxId]() {
+            MemberEditRequest r;
+            r.op = MemberEditRequest::Op::NotTemplate;
+            r.classId = boxId;
+            requestEdit(r);
+        });
+        POINT at{};
+        ::GetCursorPos(&at);
+        newui::ContextMenu contextMenu;
+        contextMenu.show(root->windowHandle(), *menu, at.x, at.y);
+        menu->free();
+    }
+
+    // --- the in-place editor --------------------------------------------------------------------------------------------
+
+    void ClassDiagramCanvas::ensureInline()
+    {
+        if (inline_ != nullptr) {
+            return;
+        }
+        inline_ = new InlineEditField();
+        addChild(inline_);
+        connect(inline_->onCommitted, [this](InlineEditField&, const std::string& text) {
+            inlineCommitted(text);
+            return newui::SyncReturn::Handled;
+        });
+        connect(inline_->onCancelled, [this](InlineEditField&) {
+            inlineCancelled();
+            return newui::SyncReturn::Handled;
+        });
+        connect(inline_->onCompletionsWanted, [this](InlineEditField&, const std::string& typed, std::vector<std::string>& out) {
+            out = inlineKind_ == Inline::Member ? typeCompletions(model_->snapshot(), typed, InlineEditField::kMaxCompletions) : typeOffers(typed);
+            return newui::SyncReturn::Handled;
+        });
+    }
+
+    void ClassDiagramCanvas::beginInlineAt(Inline kind, const newui::Rect& over, const std::string& text, bool completes, bool commitsUnchanged)
+    {
+        ensureInline();
+        inlineKind_ = kind;
+        inlineOver_ = over;
+        reveal(over);
+        newui::Rect local = toLocal(over);
+        const float minHeight = InlineEditField::kRowHeight + 2.0f;
+        if (local.height() < minHeight) {
+            local = newui::Rect(local.left(), local.top() - (minHeight - local.height()) * 0.5f, local.width(), minHeight);
+        }
+        inline_->begin(local, text, completes, commitsUnchanged);
+    }
+
+    void ClassDiagramCanvas::inlineCancelled()
+    {
+        if (inlineKind_ == Inline::DraftName || inlineKind_ == Inline::DraftScope) {
+            cancelDraft();   // never named: it goes, and nothing is written
+        }
+    }
+
+    void ClassDiagramCanvas::tryEdit(const MemberEditRequest& request, const std::string& text)
+    {
+        const Inline kind = inlineKind_;
+        const newui::Rect over = inlineOver_;
+        // Not from inside the key press: the edit may open tabs.
+        newui::RunLoop::current().post(this, [this, request, text, kind, over]() {
+            std::string error;
+            if (onMemberEditNow.empty()) {
+                onMemberEdit(*this, request);
+                return;
+            }
+            onMemberEditNow.syncCallFirst(*this, request, error);
+            if (!error.empty()) {
+                beginInlineAt(kind, over, text, kind == Inline::Type || kind == Inline::ParameterType);
+                inline_->showError(error);
+                return;
+            }
+            if (request.op == MemberEditRequest::Op::MoveNamespace) {
+                // The box follows the class to its new name.
+                if (const Box* box = model_->box(request.classId)) {
+                    const std::size_t colon = box->name.rfind("::");
+                    const std::string last = colon == std::string::npos ? box->name : box->name.substr(colon + 2);
+                    model_->follow(request.classId, request.text.empty() ? last : request.text + "::" + last);
+                }
+            }
+        });
+    }
+
+    namespace
+    {
+        const char* const kNewParameter = "New template parameter ";
+
+        // "New template parameter X" taken from the list: X; else "".
+        std::string newParameterIn(const std::string& text)
+        {
+            const std::string prefix = kNewParameter;
+            return text.rfind(prefix, 0) == 0 ? text.substr(prefix.size()) : std::string();
+        }
+
+        std::string trimmedText(const std::string& s)
+        {
+            std::size_t a = 0;
+            std::size_t b = s.size();
+            while (a < b && (s[a] == ' ' || s[a] == '\t')) {
+                ++a;
+            }
+            while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t')) {
+                --b;
+            }
+            return s.substr(a, b - a);
+        }
+
+        bool identifierText(const std::string& s)
+        {
+            if (s.empty() || !(std::isalpha(static_cast<unsigned char>(s[0])) != 0 || s[0] == '_')) {
+                return false;
+            }
+            for (char c : s) {
+                if (std::isalnum(static_cast<unsigned char>(c)) == 0 && c != '_') {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+
+    void ClassDiagramCanvas::inlineCommitted(const std::string& typed)
+    {
+        const std::string text = trimmedText(typed);
+        switch (inlineKind_) {
+            case Inline::Member: {
+                MemberEditRequest request = inlineRequest_;
+                request.text = typed;
+                requestEdit(request);
+                return;
+            }
+            case Inline::DraftName: {
+                MemberEditRequest r;
+                r.op = MemberEditRequest::Op::NewClass;
+                r.text = text;
+                r.scope = draft_.scope;
+                r.nearClassId = draft_.besideId;
+                const Inline kind = inlineKind_;
+                const newui::Rect over = inlineOver_;
+                newui::RunLoop::current().post(this, [this, r, text, kind, over]() {
+                    std::string error;
+                    onMemberEditNow.syncCallFirst(*this, r, error);
+                    if (!error.empty() || onMemberEditNow.empty()) {
+                        beginInlineAt(kind, over, text, false, true);
+                        inline_->showError(onMemberEditNow.empty() ? std::string("classes can't be added here") : error);
+                        return;
+                    }
+                    const std::string qualified = r.scope.empty() ? r.text : r.scope + "::" + r.text;
+                    const std::string id = CppClassEditBackend::newClassId(r.scope, r.text, std::string());
+                    const newui::Point at = draft_.at;
+                    draft_ = Draft();
+                    model_->addPending(id, qualified, at);
+                    select(id);
+                });
+                return;
+            }
+            case Inline::DraftScope:
+                draft_.scope = text == "(global)" ? std::string() : text;
+                newui::RunLoop::current().post(this, [this]() {
+                    if (draft_.active) {
+                        beginInlineAt(Inline::DraftName, draftName(), "NewClass", false, true);
+                    }
+                });
+                return;
+            case Inline::TemplateParameter: {
+                MemberEditRequest r;
+                r.op = MemberEditRequest::Op::RenameTemplateParameter;
+                r.classId = inlineBox_;
+                r.text2 = inlineText_;
+                r.text = text;
+                tryEdit(r, text);
+                return;
+            }
+            case Inline::Type: {
+                MemberEditRequest r;
+                r.op = inlineIndex_ == 1 ? MemberEditRequest::Op::FieldType : MemberEditRequest::Op::ReturnType;
+                r.classId = inlineBox_;
+                r.memberId = inlineMember_;
+                const std::string added = newParameterIn(text);
+                r.text = added.empty() ? text : added;
+                r.addTemplateParameter = added.empty() ? std::string() : "typename " + added;
+                tryEdit(r, text);
+                return;
+            }
+            case Inline::ParameterType:
+            case Inline::ParameterName: {
+                if (inlineIndex_ >= chips_.size()) {
+                    return;
+                }
+                MemberEditRequest r;
+                r.classId = inlineBox_;
+                r.memberId = inlineMember_;
+                if (inlineKind_ == Inline::ParameterName) {
+                    r.op = MemberEditRequest::Op::RenameParameter;
+                    r.index = inlineIndex_;
+                    r.text = text;
+                } else {
+                    r.op = MemberEditRequest::Op::Signature;
+                    const std::string added = newParameterIn(text);
+                    const std::string type = added.empty() ? text : added;
+                    r.addTemplateParameter = added.empty() ? std::string() : "typename " + added;
+                    for (std::size_t k = 0; k < chips_.size(); ++k) {
+                        MemberEditParameter p;
+                        p.from = static_cast<int>(k);
+                        if (k == inlineIndex_) {
+                            p.declaration = type + (chips_[k].name.empty() ? std::string() : " " + chips_[k].name);
+                        }
+                        r.parameters.push_back(p);
+                    }
+                }
+                tryEdit(r, text);
+                return;
+            }
+            case Inline::ParameterAdd: {
+                const Parameter p = splitParameter(text);
+                const newui::Rect over = inlineOver_;
+                const auto refuse = [this, over, text](const std::string& why) {
+                    newui::RunLoop::current().post(this, [this, over, text, why]() {
+                        beginInlineAt(Inline::ParameterAdd, over, text, false);
+                        inline_->showError(why);
+                    });
+                };
+                if (p.type.empty() || p.name.empty()) {
+                    refuse("Type a parameter: double scale = 1.0");
+                    return;
+                }
+                if (!chips_.empty() && !chips_.back().defaultValue.empty() && p.defaultValue.empty()) {
+                    refuse("It comes after a parameter with a default, so it needs one too.");
+                    return;
+                }
+                MemberEditRequest r;
+                r.op = MemberEditRequest::Op::Signature;
+                r.classId = inlineBox_;
+                r.memberId = inlineMember_;
+                r.callsMayFail = true;
+                for (std::size_t k = 0; k < chips_.size(); ++k) {
+                    MemberEditParameter kept;
+                    kept.from = static_cast<int>(k);
+                    r.parameters.push_back(kept);
+                }
+                MemberEditParameter added;
+                added.declaration = p.type + " " + p.name;
+                added.defaultValue = p.defaultValue;
+                r.parameters.push_back(added);
+                tryEdit(r, text);
+                return;
+            }
+            case Inline::Scope: {
+                MemberEditRequest r;
+                r.op = MemberEditRequest::Op::MoveNamespace;
+                r.classId = inlineBox_;
+                r.text = text == "(global)" ? std::string() : text;
+                tryEdit(r, text);
+                return;
+            }
+        }
+    }
+
+    std::vector<std::string> ClassDiagramCanvas::typeOffers(const std::string& typed) const
+    {
+        // The class's template parameters, the member template's own, a new one, then the project's classes and the
+        // common types: narrowed by what is typed.
+        std::vector<std::string> out;
+        const classmodel::Type* type = model_->snapshot().find(inlineBox_);
+        // The type as it was (nothing typed yet) offers everything.
+        const std::string name = trimmedText(typed) == trimmedText(inlineText_) ? std::string() : trimmedText(typed);
+        const std::string word = newui::toLowerCase(name);
+        const auto matches = [&word](const std::string& name) {
+            return word.empty() || newui::toLowerCase(name).rfind(word, 0) == 0;
+        };
+        std::vector<std::string> known;
+        if (type != nullptr) {
+            for (const std::string& p : type->templateParams) {
+                known.push_back(p);
+                if (matches(p)) {
+                    out.push_back(p);
+                }
+            }
+            for (const classmodel::Method& m : type->methods) {
+                if (m.id != inlineMember_) {
+                    continue;
+                }
+                for (const std::string& p : m.templateParams) {
+                    known.push_back(p);
+                    if (matches(p)) {
+                        out.push_back(p);
+                    }
+                }
+            }
+        }
+        if (name.empty()) {
+            out.push_back(kNewParameter + freeLetter(inlineBox_, false));
+        } else if (identifierText(name) && std::find(known.begin(), known.end(), name) == known.end() &&
+                   model_->snapshot().findByName(name) == nullptr) {
+            out.push_back(kNewParameter + name);
+        }
+        if (name.empty()) {
+            for (const char* common : { "int", "double", "bool", "std::size_t", "std::string" }) {
+                out.push_back(common);
+            }
+        } else {
+            for (const std::string& t : typeCompletions(model_->snapshot(), typed, InlineEditField::kMaxCompletions)) {
+                out.push_back(t);
+            }
+        }
+        if (out.size() > InlineEditField::kMaxCompletions) {
+            out.resize(InlineEditField::kMaxCompletions);
+        }
+        return out;
+    }
+
+    // --- Add Class ------------------------------------------------------------------------------------------------------
+
+    std::string ClassDiagramCanvas::scopeNear(const newui::Point& at, std::string& nearId) const
+    {
+        float best = -1.0f;
+        std::string scope;
+        for (const Box& box : model_->boxes()) {
+            if (box.state != State::Class) {
+                continue;
+            }
+            const newui::Point c = centerOf(box.bounds);
+            const float d = (c.x - at.x) * (c.x - at.x) + (c.y - at.y) * (c.y - at.y);
+            if (best < 0.0f || d < best) {
+                best = d;
+                nearId = box.id;
+                const std::size_t colon = box.name.rfind("::");
+                scope = colon == std::string::npos ? std::string() : box.name.substr(0, colon);
+            }
+        }
+        return scope;
+    }
+
+    void ClassDiagramCanvas::beginAddClass(std::optional<newui::Point> at)
+    {
+        newui::Point where;
+        if (at.has_value()) {
+            where = *at;
+        } else if (const Box* box = selectedId_.empty() ? nullptr : model_->box(selectedId_)) {
+            where = newui::Point(box->bounds.right() + 40.0f, box->bounds.top());
+        } else {
+            const newui::Rect bounds = getClientBounds();
+            const newui::Point middle = toDiagram(newui::Point(bounds.width() * 0.5f, bounds.height() * 0.5f));
+            where = newui::Point(middle.x - kDraftWidth * 0.5f, middle.y - kDraftHeight * 0.5f);
+        }
+        draft_ = Draft();
+        draft_.active = true;
+        draft_.at = newui::Point(std::round(where.x), std::round(where.y));
+        draft_.scope = scopeNear(centerOf(draftBounds()), draft_.besideId);
+        select(std::string());
+        beginInlineAt(Inline::DraftName, draftName(), "NewClass", false, true);
+        repaint();
+    }
+
+    void ClassDiagramCanvas::cancelDraft()
+    {
+        draft_ = Draft();
+        repaint();
+    }
+
+    newui::Rect ClassDiagramCanvas::draftBounds() const
+    {
+        return newui::Rect(draft_.at.x, draft_.at.y, kDraftWidth, kDraftHeight);
+    }
+
+    newui::Rect ClassDiagramCanvas::draftScope() const
+    {
+        return newui::Rect(draft_.at.x + 12.0f, draft_.at.y + 6.0f, kDraftWidth - 24.0f, kScopeHeight);
+    }
+
+    newui::Rect ClassDiagramCanvas::draftName() const
+    {
+        return newui::Rect(draft_.at.x + 12.0f, draft_.at.y + 8.0f + kScopeHeight, kDraftWidth - 24.0f, 22.0f);
+    }
+
+    void ClassDiagramCanvas::paintDraft(BLContext& ctx) const
+    {
+        if (!draft_.active) {
+            return;
+        }
+        const newui::Rect r = draftBounds();
+        ctx.set_fill_style(role(UIColorRole::ControlBackground));
+        ctx.fill_round_rect(BLRoundRect(r.left(), r.top(), r.width(), r.height(), 6.0, 6.0));
+        ctx.set_stroke_style(role(UIColorRole::LinkText));
+        ctx.set_stroke_width(1.4);
+        const newui::Point corners[4] = { newui::Point(r.left(), r.top()), newui::Point(r.right(), r.top()),
+                                          newui::Point(r.right(), r.bottom()), newui::Point(r.left(), r.bottom()) };
+        for (int i = 0; i < 4; ++i) {
+            strokeLine(ctx, corners[i], corners[(i + 1) % 4], true);
+        }
+        BLFont* tiny = smallFont_.blFont();
+        const newui::Rect s = draftScope();
+        const std::string label = draft_.scope.empty() ? "(global)" : draft_.scope + "::";
+        text(ctx, tiny, s.left(), baselineIn(tiny, s.top(), s.height()), label, role(UIColorRole::DisabledText));
+        addSpot(Spot::Kind::Scope, newui::Rect(s.left(), s.top(), static_cast<float>(width(tiny, label)) + 4.0f, s.height()),
+                std::string(), std::string(), draft_.scope.empty() ? "(global)" : draft_.scope);
+    }
+
+    // --- parameter chips ------------------------------------------------------------------------------------------------
+
+    ClassDiagramCanvas::Parameter ClassDiagramCanvas::splitParameter(const std::string& written)
+    {
+        Parameter p;
+        p.written = trimmedText(written);
+        std::string decl = p.written;
+        int depth = 0;
+        for (std::size_t i = 0; i < decl.size(); ++i) {
+            const char c = decl[i];
+            if (c == '<' || c == '(' || c == '[' || c == '{') {
+                ++depth;
+            } else if (c == '>' || c == ')' || c == ']' || c == '}') {
+                --depth;
+            } else if (c == '=' && depth == 0) {
+                p.defaultValue = trimmedText(decl.substr(i + 1));
+                decl = trimmedText(decl.substr(0, i));
+                break;
+            }
+        }
+        std::size_t end = decl.size();
+        std::size_t start = end;
+        while (start > 0 && (std::isalnum(static_cast<unsigned char>(decl[start - 1])) != 0 || decl[start - 1] == '_')) {
+            --start;
+        }
+        const std::string last = decl.substr(start, end - start);
+        const std::string rest = trimmedText(decl.substr(0, start));
+        static const char* const words[] = { "int", "double", "float", "bool", "char", "long", "short", "unsigned", "signed", "void", "auto" };
+        bool keyword = false;
+        for (const char* w : words) {
+            keyword = keyword || last == w;
+        }
+        const bool qualified = start >= 2 && decl.compare(start - 2, 2, "::") == 0;
+        if (!rest.empty() && identifierText(last) && !keyword && !qualified) {
+            p.name = last;
+            p.type = rest;
+        } else {
+            p.type = decl;
+        }
+        return p;
+    }
+
+    void ClassDiagramCanvas::readChips()
+    {
+        const Row* row = selectedBand_ == npos ? nullptr : rowAt(selectedId_, selectedBand_, selectedRow_);
+        const std::string member = row != nullptr && !row->isField && !row->node.muted ? row->node.symbolId : std::string();
+        chips_.clear();
+        chipsFor_ = member;
+        if (member.empty() || !editable(selectedId_)) {
+            return;
+        }
+        std::string written;
+        onMemberTextWanted.syncCallFirst(*this, selectedId_, member, MemberText::Parameters, written);
+        std::size_t from = 0;
+        while (from < written.size()) {
+            std::size_t to = written.find('\n', from);
+            if (to == std::string::npos) {
+                to = written.size();
+            }
+            if (to > from) {
+                chips_.push_back(splitParameter(written.substr(from, to - from)));
+            }
+            from = to + 1;
+        }
+    }
+
+    void ClassDiagramCanvas::paintChips(BLContext& ctx) const
+    {
+        const Row* row = chipsFor_.empty() ? nullptr : rowAt(selectedId_, selectedBand_, selectedRow_);
+        if (row == nullptr || row->node.symbolId != chipsFor_) {
+            return;
+        }
+        BLFont* mono = monoFont_.blFont();
+        BLFont* ui = uiFont_.blFont();
+        const BLRgba32 textColor = role(UIColorRole::ControlText);
+        const BLRgba32 muted = role(UIColorRole::DisabledText);
+        const BLRgba32 border = role(UIColorRole::ControlBorder);
+        const double top = row->bounds.bottom() + 1.0;
+        const double h = kChipsHeight - 2.0;
+        const double left = row->bounds.left() + 26.0;
+        // Laid out first, to size the strip.
+        struct Part
+        {
+            double x;
+            double w;
+            std::string text;
+            Spot::Kind kind;
+            std::size_t index;
+            bool spot;
+        };
+        std::vector<Part> parts;
+        double x = left + 6.0;
+        const auto put = [&](const std::string& s, BLFont* font, Spot::Kind kind, std::size_t index, bool spot, double after) {
+            const double w = width(font, s);
+            parts.push_back(Part{ x, w, s, kind, index, spot });
+            x += w + after;
+        };
+        put("(", ui, Spot::Kind::Type, 0, false, 4.0);
+        for (std::size_t i = 0; i < chips_.size(); ++i) {
+            const Parameter& p = chips_[i];
+            put(p.type, mono, Spot::Kind::ChipType, i, true, 5.0);
+            if (!p.name.empty()) {
+                put(p.name, mono, Spot::Kind::ChipName, i, true, 4.0);
+            }
+            if (!p.defaultValue.empty()) {
+                put("= " + p.defaultValue, mono, Spot::Kind::Type, i, false, 4.0);
+            }
+            put("x", ui, Spot::Kind::ChipRemove, i, true, 10.0);
+        }
+        put("+", ui, Spot::Kind::ChipAdd, 0, true, 4.0);
+        put(")", ui, Spot::Kind::Type, 0, false, 0.0);
+        const double right = x + 6.0;
+        ctx.set_fill_style(role(UIColorRole::ControlBackground));
+        ctx.fill_round_rect(BLRoundRect(left, top, right - left, h, 4.0, 4.0));
+        ctx.set_stroke_style(role(UIColorRole::LinkText));
+        ctx.set_stroke_width(1.0);
+        ctx.stroke_round_rect(BLRoundRect(left, top, right - left, h, 4.0, 4.0));
+        for (const Part& part : parts) {
+            BLFont* font = part.kind == Spot::Kind::ChipType || part.kind == Spot::Kind::ChipName || part.text.rfind("= ", 0) == 0 ? mono : ui;
+            BLRgba32 color = part.kind == Spot::Kind::ChipRemove || part.kind == Spot::Kind::ChipAdd || !part.spot ? muted : textColor;
+            if (part.kind == Spot::Kind::ChipType) {
+                const classmodel::Type* type = model_->snapshot().find(selectedId_);
+                std::vector<std::string> params = type != nullptr ? type->templateParams : std::vector<std::string>();
+                if (type != nullptr) {
+                    for (const classmodel::Method& m : type->methods) {
+                        if (m.id == chipsFor_) {
+                            params.insert(params.end(), m.templateParams.begin(), m.templateParams.end());
+                        }
+                    }
+                }
+                color = usesTemplateParameter(part.text, params) ? toneColor(ExplorerNode::Tone::Template) : textColor;
+                // A dotted underline: click to change it.
+                ctx.set_stroke_style(border);
+                strokeLine(ctx, newui::Point(static_cast<float>(part.x), static_cast<float>(top + h - 4.0)),
+                           newui::Point(static_cast<float>(part.x + part.w), static_cast<float>(top + h - 4.0)), true);
+            }
+            text(ctx, font, part.x, baselineIn(font, top, h), part.text, color);
+            if (part.spot) {
+                addSpot(part.kind, newui::Rect(static_cast<float>(part.x - 2.0), static_cast<float>(top), static_cast<float>(part.w + 4.0),
+                                               static_cast<float>(h)),
+                        selectedId_, chipsFor_, part.kind == Spot::Kind::ChipType ? chips_[part.index].type
+                                              : part.kind == Spot::Kind::ChipName ? chips_[part.index].name
+                                                                                  : std::string(),
+                        part.index);
             }
         }
     }
@@ -1260,7 +2117,8 @@ namespace CodeToolsVsix
             item.kind = "box";
             item.text = box.name;
             item.detail = box.state == State::Outside ? "outside the project"
-                        : box.state == State::Missing ? "not found" : box.stereotype;
+                        : box.state == State::Missing ? "not found"
+                        : box.templateArguments + (box.templateArguments.empty() || box.stereotype.empty() ? "" : " ") + box.stereotype;
             item.selected = box.id == selectedId_ && selectedBand_ == npos;
             item.muted = box.state != State::Class;
             item.bounds = toLocal(box.bounds);
@@ -1309,6 +2167,24 @@ namespace CodeToolsVsix
                           (edge.member.empty() ? std::string() : " | " + edge.member);
             const newui::Rect label = edgeLabel(i);
             item.bounds = label.width() > 0.0f ? toLocal(label) : toLocal(newui::Rect(centerOf(to->bounds).x, to->bounds.top(), 1.0f, 1.0f));
+            out.push_back(item);
+        }
+        // CL-3d: the clickable parts (the <> buttons, parameters, types, chips) and a box being added.
+        for (const Spot& s : spots_) {
+            newui::AutomationItem item;
+            item.kind = "spot";
+            item.text = spotWord(s.kind);
+            item.detail = s.text;
+            const Box* owner = model_->box(s.box);
+            item.parent = owner != nullptr ? owner->name : std::string();
+            item.bounds = toLocal(s.rect);
+            out.push_back(item);
+        }
+        if (draft_.active) {
+            newui::AutomationItem item;
+            item.kind = "draft";
+            item.text = draft_.scope;
+            item.bounds = toLocal(draftBounds());
             out.push_back(item);
         }
     }

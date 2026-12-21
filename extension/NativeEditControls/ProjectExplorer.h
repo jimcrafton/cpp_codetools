@@ -115,6 +115,9 @@ namespace CodeToolsVsix
         newui::Delegate<ProjectExplorer, std::string&> onClassEditUndoLabel;
         // Member edits (CL-3b), as in ClassDiagramCanvas: the request, the back end for a language, a member's comment.
         newui::Delegate<ProjectExplorer, const MemberEditRequest&> onMemberEdit;
+        // Query (request, error): the edit made now, its refusal in `error` (Add Class from a namespace or folder row
+        // keeps its name field open with the reason, CL-3d).
+        newui::Delegate<ProjectExplorer, const MemberEditRequest&, std::string&> onMemberEditNow;
         newui::Delegate<ProjectExplorer, const std::string&, const ClassEditBackend*&> onBackendWanted;
         newui::Delegate<ProjectExplorer, const std::string&, const std::string&, MemberText, std::string&> onMemberTextWanted;
         InlineEditField* inlineEditor() const { return inline_; }   // F2's editor, null until first used
@@ -190,6 +193,7 @@ namespace CodeToolsVsix
         // The folder's C and C++ files the index doesn't read (a rename lists their uses), at most `limit`.
         std::vector<std::string> unindexedFiles(std::size_t limit) const;
         const cmakemodel::Model* cmake() const { return cmake_.get(); }
+        std::shared_ptr<const cmakemodel::Model> cmakeShared() const { return cmake_; }
 
     private:
         struct Alive;
@@ -293,6 +297,11 @@ namespace CodeToolsVsix
         bool memberKey(std::uint32_t keys, std::uint32_t vk);
         // F2 and Change Type: edited over the selected row; false when that row isn't the action's.
         bool beginInline(const MemberEditAction& action, const std::string& current);
+        void ensureInline();
+        // Add Class from a namespace or folder row: a name field over the row (CL-3d).
+        void beginAddClass(const std::vector<std::size_t>& path, const std::string& scope, const std::string& folder);
+        std::string namespaceAt(const std::vector<std::size_t>& path) const;
+        newui::Rect inlineOver_;
         InlineEditField* inline_ = nullptr;   // a child of tree_, made on first use
         MemberEditRequest inlineRequest_;
         void dropMember(const std::wstring& text, const newui::Point& at, bool shift);

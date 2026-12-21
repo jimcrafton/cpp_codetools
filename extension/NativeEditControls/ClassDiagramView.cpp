@@ -1,6 +1,7 @@
 #include "ClassDiagramView.h"
 
 #include <newui/bundle.h>
+#include <newui/controls.h>
 #include <newui/layout.h>
 #include <newui/runloop.h>
 #include <newui/utils.h>
@@ -51,6 +52,12 @@ namespace CodeToolsVsix
         canvas_ = new ClassDiagramCanvas();
         host->addChild(canvas_);
         canvas_->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
+        if (auto* addClass = dynamic_cast<newui::Control*>(content->findView("addClassButton"))) {
+            connect(addClass->onClick, [this](newui::Control&) {
+                newui::RunLoop::current().post(this, [this]() { canvas_->beginAddClass(); });   // after the click
+                return newui::SyncReturn::Handled;
+            });
+        }
 
         connect(model().onChanged, [this](newui::Model& sender) { return handleModelChanged(sender); });
         connect(model().onViewChanged, [this](ClassDiagramModel&) {
@@ -69,6 +76,13 @@ namespace CodeToolsVsix
         });
         connect(canvas_->onMemberEdit, [this](ClassDiagramCanvas&, const MemberEditRequest& request) {
             onMemberEdit(*this, request);
+            return newui::SyncReturn::Handled;
+        });
+        connect(canvas_->onMemberEditNow, [this](ClassDiagramCanvas&, const MemberEditRequest& request, std::string& error) {
+            if (onMemberEditNow.empty()) {
+                return newui::SyncReturn::Ignored;
+            }
+            onMemberEditNow.syncCallFirst(*this, request, error);
             return newui::SyncReturn::Handled;
         });
         connect(canvas_->onBackendWanted, [this](ClassDiagramCanvas&, const std::string& language, const ClassEditBackend*& backend) {

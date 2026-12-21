@@ -345,6 +345,41 @@ namespace CodeToolsVsix
         return dark ? kDark[i] : kLight[i];
     }
 
+    std::uint32_t explorerTemplateColor(bool dark)
+    {
+        return dark ? 0xFFBC8CFFu : 0xFF7B3FBFu;
+    }
+
+    std::string templateArgumentsText(const std::vector<std::string>& params)
+    {
+        if (params.empty()) {
+            return std::string();
+        }
+        std::string out = "<";
+        for (std::size_t i = 0; i < params.size(); ++i) {
+            out += (i > 0 ? ", " : "") + params[i];
+        }
+        return out + ">";
+    }
+
+    bool usesTemplateParameter(const std::string& spelling, const std::vector<std::string>& params)
+    {
+        auto wordChar = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_'; };
+        for (const std::string& p : params) {
+            if (p.empty()) {
+                continue;
+            }
+            for (std::size_t at = spelling.find(p); at != std::string::npos; at = spelling.find(p, at + 1)) {
+                const bool before = at > 0 && wordChar(spelling[at - 1]);
+                const bool after = at + p.size() < spelling.size() && wordChar(spelling[at + p.size()]);
+                if (!before && !after) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     std::string explorerIconPath(const ExplorerIcon& icon, bool dark)
     {
         if (icon.empty() || !icon.themed) return icon.name;
@@ -494,6 +529,9 @@ namespace CodeToolsVsix
             node.kind = nodeKindOf(symbol.kind);
             node.text = node.kind == ExplorerNode::Kind::Function ? symbol.name + "()" : symbol.name + symbol.templateArgs;
             node.templated = symbol.kind == cpptools::SymbolKind::ClassTemplate;
+            if (node.templated && !symbol.templateParams.empty()) {
+                node.nameSuffix = templateArgumentsText(symbol.templateParams);
+            }
             // A namespace is declared all over the project: a double-click on it just expands it.
             if (symbol.kind != cpptools::SymbolKind::Namespace) {
                 node.path = symbol.location.file;

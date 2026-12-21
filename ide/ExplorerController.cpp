@@ -87,6 +87,13 @@ namespace codetools
             context_->documents->requestMemberEdit(request);
             return newui::SyncReturn::Handled;
         });
+        connect(explorer_->onMemberEditNow, [this](ProjectExplorer&, const CodeToolsVsix::MemberEditRequest& request, std::string& error) {
+            if (!context_->documents->classEdits().request(request, error) && error.empty())
+            {
+                error = "couldn't make the change";
+            }
+            return newui::SyncReturn::Handled;
+        });
         connect(explorer_->onBackendWanted, [this](ProjectExplorer&, const std::string& language, const CodeToolsVsix::ClassEditBackend*& backend) {
             backend = context_->documents->classEdits().backendFor(language);
             return newui::SyncReturn::Handled;
@@ -121,6 +128,15 @@ namespace codetools
             if (explorer_ && explorer_->indexNow(file, text, kIndexWait))
             {
                 index = explorer_->index().snapshot();
+            }
+            return newui::SyncReturn::Handled;
+        });
+        // Add Class and the template edits add and take .cpp files from the build (CL-3d).
+        connect(classEdits.onProjectWanted, [this](CodeToolsVsix::ClassEdits&, std::shared_ptr<const cmakemodel::Model>& cmake, std::string& root) {
+            if (explorer_)
+            {
+                cmake = explorer_->cmakeShared();
+                root = explorer_->rootPath();
             }
             return newui::SyncReturn::Handled;
         });

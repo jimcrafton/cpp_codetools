@@ -840,7 +840,7 @@ CXChildVisitResult collectSymbols(CXCursor cursor, CXCursor /*parent*/, CXClient
             (symbolKind == SymbolKind::Function && symbol.access != Access::None)) {
             describeMember(*context, cursor, symbolKind, symbol);
         }
-        if (symbolKind == SymbolKind::ClassTemplate) {
+        if (symbolKind == SymbolKind::ClassTemplate || clang_getCursorKind(cursor) == CXCursor_FunctionTemplate) {
             clang_visitChildren(cursor, [](CXCursor child, CXCursor, CXClientData params) {
                 const CXCursorKind k = clang_getCursorKind(child);
                 if (k == CXCursor_TemplateTypeParameter || k == CXCursor_NonTypeTemplateParameter ||
@@ -1286,7 +1286,7 @@ IndexedFile indexOne(CXIndex index, const std::string& path, const std::vector<s
 // --- persistence helpers -------------------------------------------------------------------------
 
 constexpr char kMagic[8] = { 'C', 'P', 'T', 'O', 'O', 'L', 'I', 'X' };
-constexpr std::uint32_t kFormatVersion = 15;   // 15: declaration extents, and each reference's place and kind; 14: `= default` / `= delete` members are definitions; 13: folders under a root can be left out of the project (the explorer leaves out 3rdparty/, build output), so what counts as the project changed; 12: bases recorded for classes outside the project (a class's outsideBases, a member type's chain, each file's outsideClasses: the ones its code names), which can't change while the project is edited; 11: a member's type no longer copies its class's bases (they are read from the class at classify time); 10: members for the class model (types as trees, initializers, method flags, origins, base USRs, template parameters, member facts); 9: member access and function signatures; 8: an explicit instantiation is no symbol; 7: a use of a template specialization counts for the template; 6: content hash; 2: per-file error and warning counts; 3: and unresolved includes; 4: those counted through headers; 5: sample diagnostics
+constexpr std::uint32_t kFormatVersion = 16;   // 16: a function template's parameters (member templates); 15: declaration extents, and each reference's place and kind; 14: `= default` / `= delete` members are definitions; 13: folders under a root can be left out of the project (the explorer leaves out 3rdparty/, build output), so what counts as the project changed; 12: bases recorded for classes outside the project (a class's outsideBases, a member type's chain, each file's outsideClasses: the ones its code names), which can't change while the project is edited; 11: a member's type no longer copies its class's bases (they are read from the class at classify time); 10: members for the class model (types as trees, initializers, method flags, origins, base USRs, template parameters, member facts); 9: member access and function signatures; 8: an explicit instantiation is no symbol; 7: a use of a template specialization counts for the template; 6: content hash; 2: per-file error and warning counts; 3: and unresolved includes; 4: those counted through headers; 5: sample diagnostics
 
 void put(std::ostream& out, std::uint64_t value) { out.write(reinterpret_cast<const char*>(&value), sizeof value); }
 void put(std::ostream& out, const std::string& text) {

@@ -80,9 +80,9 @@ namespace CodeToolsVsix
         newui::Delegate<DocumentTabs, const std::string&, SettleAnswer&> onHiddenSettleAsked;
 
         // A new tab for a document not on disk yet, named `path`: `fill` gives the editor its content in place of
-        // load(). Null (and no tab) when the editor couldn't be made or `fill` failed.
+        // load(). Null (and no tab) when the editor couldn't be made or `fill` failed. `select` false: behind the one shown.
         using NewDocumentFill = std::function<bool(NativeEditor& editor)>;
-        NativeEditor* openNew(const std::wstring& path, DocumentType type, const NewDocumentFill& fill);
+        NativeEditor* openNew(const std::wstring& path, DocumentType type, const NewDocumentFill& fill, bool select = true);
 
         std::size_t count() const { return tabs_.size(); }
         // The selected tab's editor/type/path - null / nullopt / empty when no tab is open.

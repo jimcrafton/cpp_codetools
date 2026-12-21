@@ -23,6 +23,7 @@
       desiredSize: { type: "Size", width: 0, height: 24 },
       desiredSizeOverride: true,
       childViews: [
+        { type: "Button", name: "addClassButton", text: "Add Class", desiredSize: { type: "Size", width: 76, height: 20 }, desiredSizeOverride: true },
         {
           type: "Label",
           name: "diagramCount",

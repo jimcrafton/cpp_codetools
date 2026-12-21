@@ -90,6 +90,7 @@ struct Method {
     bool isPure = false;
     bool isOverride = false;              // it overrides a base class method
     bool isConst = false;
+    std::vector<std::string> templateParams;   // a member template's own parameters ("U"); empty for others
     Origin origin = Origin::Source;
     SourceRange decl;
     std::optional<SourceRange> definition;   // missing: declared, never defined

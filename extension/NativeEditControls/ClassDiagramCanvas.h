@@ -9,9 +9,11 @@
 
 #include <newui/delegate.h>
 #include <newui/font.h>
+#include <newui/runloop.h>
 #include <newui/subview.h>
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -47,6 +49,21 @@ namespace CodeToolsVsix
         // The in-place editor of F2 and Change Type (null until first used).
         InlineEditField* inlineEditor() const { return inline_; }
 
+        // CL-3d. Add Class in place: a dashed box at `at` (diagram units; none: beside the selection, else in view) with
+        // its name selected for typing, in the namespace of the classes around it. Enter or clicking away writes it;
+        // Escape on a box never named removes it.
+        void beginAddClass(std::optional<newui::Point> at = std::nullopt);
+        bool drafting() const { return draft_.active; }
+        // Query (request, error): the edit made now; `error` stays "" when it was applied. What the in-place editors use,
+        // so a refusal leaves them open with the reason under them. Unanswered: onMemberEdit, and they close.
+        newui::Delegate<ClassDiagramCanvas, const MemberEditRequest&, std::string&> onMemberEditNow;
+        // Draft and template geometry (diagram units).
+        static constexpr float kDraftWidth = 200.0f;
+        static constexpr float kDraftHeight = 58.0f;
+        static constexpr float kScopeHeight = 16.0f;
+        static constexpr float kButtonWidth = 22.0f;   // the <> buttons
+        static constexpr float kChipsHeight = 22.0f;   // the selected method's parameter strip
+
         void setFollowsCaret(bool follow) { followsCaret_ = follow; }
 
         // Selection: a box, or one of its rows (band and row index); npos for the header.
@@ -74,6 +91,82 @@ namespace CodeToolsVsix
         void beforeDestruction() override;
 
     private:
+        // Where something clickable was painted (diagram units), rebuilt every paint: the <> buttons, a template
+        // parameter, a type, a parameter chip's parts, a namespace.
+        struct Spot
+        {
+            enum class Kind { TemplateButton, TemplateParameter, MemberTemplate, Type, ChipType, ChipName, ChipRemove, ChipAdd, Scope };
+            Kind kind = Kind::Type;
+            newui::Rect rect;
+            std::string box;
+            std::string member;
+            std::string text;     // the parameter's name, the type, the namespace
+            std::size_t index = 0;
+            bool isField = false;
+        };
+        mutable std::vector<Spot> spots_;
+        void addSpot(Spot::Kind kind, const newui::Rect& rect, const std::string& box, const std::string& member,
+                     const std::string& text, std::size_t index = 0, bool isField = false) const;
+        static const char* spotWord(Spot::Kind kind);
+        bool clickSpot(const newui::Point& local);
+        bool activateSpot(const Spot& s);
+        Spot pendingType_;            // a type pressed on the selected row: edited if the press ends without a drag
+        bool pendingTypeSet_ = false;
+        newui::RunLoop::TimerHandle typeTimer_ = newui::RunLoop::kInvalidTimerHandle;
+        void cancelTypeClick();
+        bool editable(const std::string& boxId) const;   // a class whose language has a back end
+
+        // Add Class in place.
+        struct Draft
+        {
+            bool active = false;
+            newui::Point at;
+            std::string scope;
+            std::string besideId;   // the class it was made beside (its folder, naming and target)
+        };
+        Draft draft_;
+        newui::Rect draftBounds() const;
+        newui::Rect draftName() const;
+        newui::Rect draftScope() const;
+        std::string scopeNear(const newui::Point& at, std::string& nearId) const;
+        void paintDraft(BLContext& ctx) const;
+        void cancelDraft();
+
+        // The selected method's parameters (its chips), as the header writes them.
+        struct Parameter
+        {
+            std::string type;
+            std::string name;
+            std::string defaultValue;
+            std::string written;
+        };
+        std::vector<Parameter> chips_;
+        std::string chipsFor_;   // the method they were read for
+        void readChips();
+        void paintChips(BLContext& ctx) const;
+        static Parameter splitParameter(const std::string& written);
+
+        // The in-place edits: what the editor is for, and where, so a refusal can show it again.
+        enum class Inline { Member, DraftName, DraftScope, TemplateParameter, Type, ParameterType, ParameterName, ParameterAdd, Scope };
+        Inline inlineKind_ = Inline::Member;
+        std::string inlineBox_;
+        std::string inlineMember_;
+        std::string inlineText_;   // the template parameter renamed; the type edited
+        std::size_t inlineIndex_ = 0;
+        newui::Rect inlineOver_;   // diagram units
+        void ensureInline();
+        void beginInlineAt(Inline kind, const newui::Rect& over, const std::string& text, bool completes, bool commitsUnchanged = false);
+        void inlineCommitted(const std::string& text);
+        void inlineCancelled();
+        // The edit made now (onMemberEditNow); a refusal opens the editor again with `text` and the reason.
+        void tryEdit(const MemberEditRequest& request, const std::string& text);
+        std::vector<std::string> typeOffers(const std::string& typed) const;
+        void showTemplateMenu(const std::string& boxId);
+        std::string pendingParameter_;   // a template parameter just added: its name is edited once it shows
+        std::string pendingBox_;         // in that class (qualified name: the id changes)
+        std::string freeLetter(const std::string& boxId, bool value, const std::string& memberId = std::string()) const;
+        newui::Point lastMenuAt_;        // where the background menu was asked for (diagram units)
+
         struct Hit
         {
             enum class Kind { None, Header, Band, Row } kind = Kind::None;

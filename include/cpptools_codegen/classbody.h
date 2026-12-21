@@ -67,6 +67,12 @@ struct ClassBody {
     std::string labelIndent;         // an access label's, as the class writes them
     std::string memberIndent;        // a member's, as the class writes them
     std::vector<ClassItem> items;
+    // A class template: `template <typename T, int N>` as written before the keyword (one line, blanks collapsed), where
+    // it starts, and its parameters as a qualifier names them ("<T, N>"). Not a template: "" (and templateStart ==
+    // keyword).
+    std::string templateHead;
+    std::size_t templateStart = 0;
+    std::string templateArguments;
 
     MemberAccess implicitAccess() const { return isStruct ? MemberAccess::Public : MemberAccess::Private; }
     // The member called `name` nearest to `line` (0: the first); `methods` picks functions or data. -1 for none.
@@ -91,6 +97,17 @@ struct FunctionDefinition {
     std::size_t bodyOpen = 0;
 };
 FunctionDefinition findDefinition(const std::string& text, const std::string& name, std::size_t line);
+
+// The last of the class's members defined outside it after the class (`template <typename T> T Box<T>::get() const
+// { ... }`, a member template's `Shape::visit`), searched from the class's `}` on. `found` false when there is none.
+FunctionDefinition lastDefinitionAfter(const std::string& text, const ClassBody& body, const std::string& className);
+
+// Every member of the class defined outside it in text[from, end), in order (each once).
+std::vector<FunctionDefinition> definitionsOf(const std::string& text, const std::string& className, std::size_t from = 0);
+
+// A `template <...>` head's parameter names, as a qualifier writes them: "template <typename T, int N = 4>" gives
+// "<T, N>", a pack "<Ts...>". "" for an empty or unreadable head.
+std::string templateArgumentsOf(const std::string& head);
 
 // The file's line break: "\r\n" when its first one is, else "\n".
 std::string newlineOf(const std::string& text);

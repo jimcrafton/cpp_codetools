@@ -249,6 +249,7 @@ classmodel::Type build(Lookup& lookup, const IndexedSymbol& cls) {
         method.isPure = (s->flags & MemberPure) != 0;
         method.isOverride = (s->flags & MemberOverride) != 0;
         method.isConst = (s->flags & MemberConst) != 0;
+        method.templateParams = s->templateParams;
         method.origin = originOf(s->origin);
         method.decl = rangeOf(*s);
         if (s->isDefinition) {

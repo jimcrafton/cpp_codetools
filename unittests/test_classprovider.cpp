@@ -111,6 +111,8 @@ private:
 template <typename T>
 class Holder {
 public:
+    const T& get() const { return value_; }
+    template <typename U> void visit(U& u) const {}
     T value_;
     std::vector<T> values_;
     Shape* shape_ = nullptr;
@@ -405,6 +407,20 @@ TEST_F(ClassProviderTest, ForwardDeclaredTargetsNestedClassesAndTemplates) {
     EXPECT_EQ(held.count("shape_"), 1u);
     ASSERT_NE(field(holder, "value_"), nullptr);
     EXPECT_EQ(field(holder, "value_")->type.kind, classmodel::TypeRef::Kind::TemplateParameter);
+    // A member template knows its own parameters (CL-3d); an ordinary method of a class template has none.
+    const classmodel::Method* visit = nullptr;
+    const classmodel::Method* get = nullptr;
+    for (const classmodel::Method& m : holder.methods) {
+        visit = m.name == "visit" ? &m : visit;
+        get = m.name == "get" ? &m : get;
+    }
+    ASSERT_NE(visit, nullptr);
+    ASSERT_NE(get, nullptr);
+    EXPECT_EQ(visit->templateParams, (std::vector<std::string>{ "U" }));
+    EXPECT_TRUE(get->templateParams.empty());
+    EXPECT_TRUE(get->definition.has_value()) << "a body in a class template is a definition";
+    EXPECT_TRUE(visit->definition.has_value());
+    EXPECT_NE(get->returns.spelling.find('T'), std::string::npos) << get->returns.spelling;
 
     const classmodel::Type& circle = type(model, "geo::Circle");
     EXPECT_EQ(circle.baseIds, (std::vector<std::string>{ type(model, "geo::Shape").id }));

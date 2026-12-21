@@ -49,6 +49,8 @@ namespace CodeToolsVsix
         newui::Delegate<ClassDiagramView> onUndoWanted;
         // Member edits (CL-3b), as the canvas asks for them (see ClassDiagramCanvas).
         newui::Delegate<ClassDiagramView, const MemberEditRequest&> onMemberEdit;
+        // Query (request, error): the edit made now, its refusal in `error` (CL-3d's in-place edits).
+        newui::Delegate<ClassDiagramView, const MemberEditRequest&, std::string&> onMemberEditNow;
         newui::Delegate<ClassDiagramView, const std::string&, const ClassEditBackend*&> onBackendWanted;
         newui::Delegate<ClassDiagramView, const std::string&, const std::string&, MemberText, std::string&> onMemberTextWanted;
 

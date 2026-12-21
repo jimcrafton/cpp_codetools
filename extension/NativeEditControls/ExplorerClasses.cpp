@@ -68,6 +68,9 @@ namespace CodeToolsVsix
             row.kind = K::Field;
             row.text = field.name;
             row.detail = shortType(field.type.spelling) + (from.empty() ? std::string() : "   from " + from);
+            if (usesTemplateParameter(field.type.spelling, owner.templateParams)) {
+                row.detailTone = Tone::Template;
+            }
             row.path = field.decl.file;
             row.line = field.decl.line;
             row.spanFirst = field.decl.firstLine;
@@ -94,9 +97,14 @@ namespace CodeToolsVsix
         {
             ExplorerNode row;
             row.kind = K::Function;
-            row.text = method.name + "()";
+            row.text = method.name + templateArgumentsText(method.templateParams) + "()";
             row.iconHint = method.name == owner.name ? "ctor" : (!method.name.empty() && method.name.front() == '~') ? "dtor" : "method";
             row.detail = shortType(method.signature) + (from.empty() ? std::string() : "   from " + from);
+            std::vector<std::string> params = owner.templateParams;
+            params.insert(params.end(), method.templateParams.begin(), method.templateParams.end());
+            if (usesTemplateParameter(method.returns.spelling, params)) {
+                row.detailTone = Tone::Template;
+            }
             row.path = method.decl.file;
             row.line = method.decl.line;
             row.spanFirst = method.decl.firstLine;
@@ -110,6 +118,9 @@ namespace CodeToolsVsix
             row.symbolId = method.id;
             row.search = lowered(owner.qualifiedName + "::" + method.name);
             addOrigin(row, method.origin);
+            if (!method.templateParams.empty()) {
+                addBadge(row, "template", Tone::Template);
+            }
             if (method.isStatic) {
                 addBadge(row, "static", Tone::Muted);
             }

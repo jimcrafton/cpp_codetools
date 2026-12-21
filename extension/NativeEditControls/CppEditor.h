@@ -65,6 +65,8 @@ namespace CodeToolsVsix
         // Reads filePath (UTF-8) into the source TextControl; the parse for problems follows in the
         // background. Returns false only on I/O failure.
         bool load(const wchar_t* filePath, std::size_t filePathLength) override;
+        bool loadNew(const std::wstring& path, const std::wstring& text) override;
+        bool isNewDocument() const override { return newDocument_; }
 
         // Writes the source TextControl's current text to filePath (UTF-8). Returns false on I/O failure.
         bool save(const wchar_t* filePath, std::size_t filePathLength) override;
@@ -100,6 +102,8 @@ namespace CodeToolsVsix
         static constexpr float kFirstLineSlack = 1.0f;   // a first line cut by less than this still counts as the first
         std::uint64_t editVersion_ = 1;
         std::filesystem::path registeredPath_;
+        bool newDocument_ = false;   // loadNew(): not on disk until saved
+        bool loadContent(const std::wstring& path, const std::string& contentUtf8);
         void registerForEdits(const std::wstring& path);
         // Gives the explorer's analyses this editor's text while it differs from the file on disk (WorkspaceInfo), and
         // takes it back once it is saved, reloaded or closed.

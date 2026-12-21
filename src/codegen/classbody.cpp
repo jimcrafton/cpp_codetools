@@ -1,5 +1,7 @@
 #include "cpptools_codegen/classbody.h"
 
+#include <algorithm>
+
 #include <cstdlib>
 
 namespace cpptools_codegen {
@@ -712,6 +714,49 @@ ClassBody scanClass(const std::string& text, const std::string& className, std::
     body.close = tokens[closeIndex].begin;
     body.closeLineStart = onlyBlanksBefore(text, body.close) ? lineStartOf(text, body.close) : body.close;
     body.classIndent = leadingBlanks(text, body.keyword);
+    body.templateStart = body.keyword;
+    {
+        std::size_t k = bestKeyword;
+        while (k > 0 && tokens[k - 1].kind == SourceToken::Kind::Comment) {
+            --k;
+        }
+        if (k > 0 && (is(text, tokens[k - 1], ">") || is(text, tokens[k - 1], ">>"))) {
+            int depth = 0;
+            std::size_t m = k - 1;
+            while (true) {
+                if (is(text, tokens[m], ">")) {
+                    ++depth;
+                } else if (is(text, tokens[m], ">>")) {
+                    depth += 2;
+                } else if (is(text, tokens[m], "<")) {
+                    --depth;
+                }
+                if (depth <= 0 || m == 0) {
+                    break;
+                }
+                --m;
+            }
+            if (depth <= 0 && m > 0 && is(text, tokens[m - 1], "template")) {
+                body.templateStart = tokens[m - 1].begin;
+                std::string head;
+                bool blank = false;
+                for (std::size_t i = body.templateStart; i < tokens[k - 1].end; ++i) {
+                    const char c = text[i];
+                    if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+                        blank = true;
+                        continue;
+                    }
+                    if (blank && !head.empty()) {
+                        head += ' ';
+                    }
+                    blank = false;
+                    head += c;
+                }
+                body.templateHead = head;
+                body.templateArguments = templateArgumentsOf(head);
+            }
+        }
+    }
 
     MemberAccess access = body.implicitAccess();
     std::size_t t = bestOpen + 1;
@@ -895,6 +940,126 @@ ClassBody scanClass(const std::string& text, const std::string& className, std::
         body.memberIndent = body.classIndent + "    ";
     }
     return body;
+}
+
+std::string templateArgumentsOf(const std::string& head) {
+    const std::vector<SourceToken> tokens = tokenizeCpp(head);
+    std::size_t open = tokens.size();
+    for (std::size_t i = 0; i + 1 < tokens.size(); ++i) {
+        if (is(head, tokens[i], "template") && is(head, tokens[i + 1], "<")) {
+            open = i + 1;
+            break;
+        }
+    }
+    if (open >= tokens.size()) {
+        return std::string();
+    }
+    const std::size_t close = matchingAngle(head, tokens, open);
+    if (close >= tokens.size()) {
+        return std::string();
+    }
+    std::vector<std::string> names;
+    std::string name;
+    bool pack = false;
+    bool inDefault = false;
+    int depth = 0;
+    auto finish = [&]() {
+        if (!name.empty()) {
+            names.push_back(name + (pack ? "..." : ""));
+        }
+        name.clear();
+        pack = false;
+        inDefault = false;
+    };
+    for (std::size_t i = open + 1; i < close; ++i) {
+        const SourceToken& t = tokens[i];
+        if (is(head, t, "<") || is(head, t, "(") || is(head, t, "[")) {
+            ++depth;
+        } else if (is(head, t, ">") || is(head, t, ")") || is(head, t, "]")) {
+            --depth;
+        } else if (is(head, t, ">>")) {
+            depth -= 2;
+        }
+        if (depth == 0 && is(head, t, ",")) {
+            finish();
+            continue;
+        }
+        if (depth == 0 && is(head, t, "=")) {
+            inDefault = true;
+        }
+        if (inDefault || depth != 0) {
+            continue;
+        }
+        if (textOf(head, t).find("...") != std::string::npos) {
+            pack = true;
+        } else if (t.kind == SourceToken::Kind::Identifier && !is(head, t, "typename") && !is(head, t, "class")) {
+            name = textOf(head, t);
+        }
+    }
+    finish();
+    if (names.empty()) {
+        return std::string();
+    }
+    std::string out = "<";
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        out += (i > 0 ? ", " : "") + names[i];
+    }
+    return out + ">";
+}
+
+std::vector<FunctionDefinition> definitionsOf(const std::string& text, const std::string& className, std::size_t from) {
+    std::vector<FunctionDefinition> out;
+    const std::vector<SourceToken> tokens = tokenizeCpp(text, from);
+    for (std::size_t k = 0; k < tokens.size(); ++k) {
+        if (tokens[k].kind != SourceToken::Kind::Identifier || !is(text, tokens[k], className.c_str())) {
+            continue;
+        }
+        std::size_t j = k + 1;
+        if (j < tokens.size() && is(text, tokens[j], "<")) {
+            j = matchingAngle(text, tokens, j) + 1;
+        }
+        if (j + 1 >= tokens.size() || !is(text, tokens[j], "::")) {
+            continue;
+        }
+        ++j;
+        std::string name;
+        if (is(text, tokens[j], "~") && j + 1 < tokens.size()) {
+            name = "~" + textOf(text, tokens[j + 1]);
+        } else if (is(text, tokens[j], "operator")) {
+            for (std::size_t m = j; m < tokens.size() && m < j + 6; ++m) {
+                if (is(text, tokens[m], "(") && m > j + 1) {
+                    break;
+                }
+                name += textOf(text, tokens[m]);
+            }
+        } else if (tokens[j].kind == SourceToken::Kind::Identifier) {
+            name = textOf(text, tokens[j]);
+        }
+        if (name.empty()) {
+            continue;
+        }
+        const FunctionDefinition d = findDefinition(text, name, tokens[j].line);
+        if (!d.found || d.start < from || d.nameBegin < tokens[j].begin || d.nameBegin > tokens[name[0] == '~' ? j + 1 : j].begin) {
+            continue;
+        }
+        bool seen = false;
+        for (const FunctionDefinition& o : out) {
+            seen = seen || o.start == d.start;
+        }
+        if (!seen) {
+            out.push_back(d);
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const FunctionDefinition& a, const FunctionDefinition& b) { return a.start < b.start; });
+    return out;
+}
+
+FunctionDefinition lastDefinitionAfter(const std::string& text, const ClassBody& body, const std::string& className) {
+    if (!body.found) {
+        return FunctionDefinition();
+    }
+    const std::vector<FunctionDefinition> all = definitionsOf(text, className, body.close);
+    return all.empty() ? FunctionDefinition() : all.back();
 }
 
 FunctionDefinition findDefinition(const std::string& text, const std::string& name, std::size_t line) {

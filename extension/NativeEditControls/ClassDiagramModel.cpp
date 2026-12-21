@@ -121,6 +121,7 @@ namespace CodeToolsVsix
                     continue;
                 }
                 if (const classmodel::Type* type = snapshot_->find(entry.id)) {
+                    pending_.erase(entry.id);
                     if (type->qualifiedName != entry.name) {
                         entry.name = type->qualifiedName;
                         moved = true;
@@ -130,6 +131,7 @@ namespace CodeToolsVsix
                 // Gone by id (a template now, or re-declared): the same qualified name is the same class.
                 const classmodel::Type* byName = snapshot_->findByName(entry.name);
                 if (byName != nullptr && document_.find(byName->id) == nullptr) {
+                    pending_.erase(entry.id);
                     if (document_.focus == entry.id) {
                         document_.focus = byName->id;
                     }
@@ -197,6 +199,35 @@ namespace CodeToolsVsix
             rebuild();
             edited();
         }
+    }
+
+    void ClassDiagramModel::addPending(const std::string& id, const std::string& qualifiedName, const newui::Point& at)
+    {
+        if (document_.find(id) != nullptr) {
+            return;
+        }
+        classmodel::DiagramEntry& entry = document_.add(id, qualifiedName, false);
+        entry.placed = true;
+        entry.x = at.x;
+        entry.y = at.y;
+        if (snapshot_->find(id) == nullptr) {
+            pending_.insert(id);
+        }
+        rebuild();
+        edited();
+    }
+
+    void ClassDiagramModel::follow(const std::string& id, const std::string& qualifiedName)
+    {
+        classmodel::DiagramEntry* entry = document_.find(id);
+        if (entry == nullptr) {
+            return;
+        }
+        entry->name = qualifiedName;
+        pending_.insert(id);
+        resolve();
+        rebuild();
+        edited();
     }
 
     void ClassDiagramModel::repoint(const std::string& id, const std::string& newId)
@@ -306,6 +337,7 @@ namespace CodeToolsVsix
         if (type == nullptr) {
             // Outside the project, or not found: a name and one line under it.
             box.state = entry.outside ? State::Outside : State::Missing;
+            box.pending = pending_.count(entry.id) != 0;
             const float width = textWidth(box.name, kCharWidth) + kIconWidth + 28.0f;
             const float w = width < kMinWidth * 0.75f ? kMinWidth * 0.75f : width > kMaxWidth ? kMaxWidth : width;
             box.bounds = newui::Rect(x, y, w, kHeaderHeight + 14.0f);
@@ -313,14 +345,19 @@ namespace CodeToolsVsix
             return box;
         }
         box.name = type->qualifiedName;
+        box.templateArguments = templateArgumentsText(type->templateParams);
         box.kind = type->kind == classmodel::TypeKind::Struct ? ExplorerNode::Kind::Struct : ExplorerNode::Kind::Class;
         box.stereotype = stereotypeOf(*type);
         box.path = type->decl.file;
         box.line = type->decl.line;
 
-        float width = textWidth(box.name, kCharWidth) + kIconWidth + 30.0f;
+        float width = textWidth(box.name + box.templateArguments, kCharWidth) + kIconWidth + 30.0f;
         // While one of its members is dragged, the empty levels show too, after the others (nothing aimed at moves).
         std::vector<Access> levels = type->accessLevels;
+        const bool noMembers = type->fields.empty() && type->methods.empty();
+        if (noMembers && levels.empty()) {
+            levels.push_back(Access::Public);   // a class with no members yet (just added): its band's + adds the first
+        }
         const bool dragging = entry.id == emptyBandsFor_;
         if (dragging) {
             for (Access access : { Access::Public, Access::Protected, Access::Private }) {
@@ -353,7 +390,10 @@ namespace CodeToolsVsix
             }
             band.count = band.rows.size();
             if (band.count == 0) {
-                if (dragging) {
+                if (noMembers) {
+                    band.folded = false;
+                    box.bands.push_back(std::move(band));
+                } else if (dragging) {
                     band.folded = false;
                     empties.push_back(std::move(band));
                 }

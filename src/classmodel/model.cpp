@@ -24,7 +24,8 @@ bool Field::operator==(const Field& o) const {
 bool Method::operator==(const Method& o) const {
     return id == o.id && name == o.name && signature == o.signature && returns == o.returns && access == o.access &&
            isStatic == o.isStatic && isVirtual == o.isVirtual && isPure == o.isPure && isOverride == o.isOverride &&
-           isConst == o.isConst && origin == o.origin && decl == o.decl && definition == o.definition;
+           isConst == o.isConst && templateParams == o.templateParams && origin == o.origin && decl == o.decl &&
+           definition == o.definition;
 }
 
 bool Type::operator==(const Type& o) const {

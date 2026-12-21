@@ -13,6 +13,7 @@
 
 namespace newui
 {
+    class Label;
     class ListView;
     class TextField;
 }
@@ -26,8 +27,13 @@ namespace CodeToolsVsix
     public:
         InlineEditField();
 
-        // Shows over `rect` (the parent's coordinates) with `text` selected and takes the keyboard.
-        void begin(const newui::Rect& rect, const std::string& text, bool completes);
+        // Shows over `rect` (the parent's coordinates) with `text` selected and takes the keyboard. `commitsUnchanged`:
+        // Enter or clicking away commits the text as it is too (a name offered for a new class). With completions on,
+        // the list shows at once.
+        void begin(const newui::Rect& rect, const std::string& text, bool completes, bool commitsUnchanged = false);
+        // A refusal under the field (CL-3d): the edit stays open; typing clears it. "" hides it.
+        void showError(const std::string& message);
+        std::string error() const;
         void cancel();
         bool editing() const { return editing_; }
         newui::TextField* field() const { return field_; }
@@ -37,10 +43,13 @@ namespace CodeToolsVsix
         newui::Delegate<InlineEditField, const std::string&> onCommitted;
         // What to offer for the text typed so far (filled into the vector).
         newui::Delegate<InlineEditField, const std::string&, std::vector<std::string>&> onCompletionsWanted;
+        // Escape ended it (nothing committed).
+        newui::Delegate<InlineEditField> onCancelled;
 
         static constexpr std::size_t kMaxCompletions = 8;
         static constexpr float kRowHeight = 20.0f;
         static constexpr float kMinWidth = 140.0f;
+        static constexpr float kErrorCharWidth = 6.5f;   // the error line's width estimate
 
     protected:
         void beforeDestruction() override;
@@ -55,11 +64,13 @@ namespace CodeToolsVsix
 
         newui::TextField* field_ = nullptr;
         newui::ListView* list_ = nullptr;
+        newui::Label* error_ = nullptr;   // a child: the refusal under the field
         newui::Rect over_;
         std::string original_;
         std::vector<std::string> offered_;
         bool editing_ = false;
         bool completes_ = false;
         bool filling_ = false;   // setting the text from a completion
+        bool commitsUnchanged_ = false;
     };
 }

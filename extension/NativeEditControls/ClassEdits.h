@@ -25,6 +25,7 @@
 
 namespace newui { class RunLoop; }
 namespace classmodel { class CodeIndex; }
+namespace cmakemodel { struct Model; }
 
 namespace CodeToolsVsix
 {
@@ -32,7 +33,8 @@ namespace CodeToolsVsix
     struct ClassSnapshot;
     class ClassEditBackend;
     // What onMemberTextWanted asks for (ClassEditBackend::memberText).
-    enum class MemberText { Comment, FieldType, Parameters };
+    // CL-3d: a method's return type, and its member template head ("template <typename U>", "" for none).
+    enum class MemberText { Comment, FieldType, Parameters, ReturnType, TemplateHead };
     struct MemberEditRequest;
 
     // One replacement in a file, in UTF-8 bytes into the text it was planned on (the planners' unit).
@@ -47,6 +49,10 @@ namespace CodeToolsVsix
     {
         std::wstring path;
         std::vector<ByteEdit> edits;   // into the file's text as the buffer has it now; not overlapping
+        // Create (CL-3d): a new file, its text the edits applied to "" (an unsaved buffer; the first save writes it).
+        // Remove: the file is deleted (its tab closes); undo writes it back.
+        enum class Kind { Edit, Create, Remove };
+        Kind kind = Kind::Edit;
     };
 
 
@@ -56,6 +62,9 @@ namespace CodeToolsVsix
         std::wstring path;
         std::wstring before;
         std::wstring after;
+        enum class Kind { Edit, Created, Removed };   // Created: `before` is "" (no file); Removed: `after` is
+        Kind kind = Kind::Edit;
+        bool onDisk = true;   // Removed: it was a file (else an unsaved new buffer: undo makes the buffer again)
     };
 
     // The "changed since" check (shared with the Claude panel's Undo this turn): whether an editor's text is still what
@@ -139,11 +148,16 @@ namespace CodeToolsVsix
         // couldn't in time. What an edit asks before it relies on the index's extents for a file.
         newui::Delegate<ClassEdits, const std::string&, const std::string&, std::shared_ptr<const classmodel::CodeIndex>&>
             onIndexRefreshWanted;
+        // Query (cmake, root): the CMake project and the folder open (either may stay empty).
+        newui::Delegate<ClassEdits, std::shared_ptr<const cmakemodel::Model>&, std::string&> onProjectWanted;
         // Query (files): the project's C/C++ files the index doesn't read (a rename lists the old name found in them).
         newui::Delegate<ClassEdits, std::vector<std::string>&> onUnindexedFilesWanted;
         // Query (path, edit id, edit label, editor): a hidden buffer for a file that isn't open (CL-3c), made for the edit
         // with that id. Unanswered: the file opens as onEditorWanted says.
         newui::Delegate<ClassEdits, const std::wstring&, std::uint64_t, const std::string&, NativeEditor*&> onHiddenEditorWanted;
+        // Query (path, text, editor): a new unsaved buffer named `path` holding `text`, for a file an edit creates (a
+        // background tab). Null: it can't, and the edit fails.
+        newui::Delegate<ClassEdits, const std::wstring&, const std::wstring&, NativeEditor*&> onNewEditorWanted;
         // An undo put back a file the edit had put in a hidden buffer, and its text is the file's again: it can go.
         newui::Delegate<ClassEdits, const std::wstring&> onHiddenDone;
         // An undo put back a file whose tab the edit had opened, and its text is the file's again: the tab can close.
