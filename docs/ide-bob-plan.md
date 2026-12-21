@@ -1,6 +1,7 @@
 # codetools++ IDE: bob support
 
-Status (2026-12-20): B-0 (the build backend interface) built; the rest is planning. bob is the user's statically typed, Smalltalk-style systems language (`bobc`,
+Status (2026-12-20): B-0 (the build backend interface) built and committed; B-1 (editing: bob lexer, highlighting,
+folding, lexer outline and breadcrumb) built, see "B-1 as built"; B-2 onwards is planning. bob is the user's statically typed, Smalltalk-style systems language (`bobc`,
 LLVM back end, PE output with PDBs). Decided 2026-12-15: the IDE opens and builds **CMake** projects first and
 **bob** projects next; `.sln` is lower priority. This doc covers bob. Items once marked **[check bobc]** (checked 2026-12-20, noted where they were) depend on how
 `bobc` works today and need checking against the bob repo before building.
@@ -160,7 +161,7 @@ planners use libclang. Later than everything above.
 
 | Phase | Deliverable | Exit test |
 |---|---|---|
-| B-0 Backend interface (**built 2026-12-20**, see "B-0 as built") | `build::Backend`; the CMake code moved behind it; no behaviour change. | All `cppbuild_tests` and `codetools_guitests` pass unchanged. |
+| B-0 Backend interface (**built and committed 2026-12-20**, see "B-0 as built") | `build::Backend`; the CMake code moved behind it; no behaviour change. | All `cppbuild_tests` and `codetools_guitests` pass unchanged. |
 | B-1 Editing (**built 2026-12-20**, see "B-1 as built") | `lex` bob lexer and language; highlighting, folding, lexer outline. | `lex_tests` over bob's own `tests/programs`; open a `.bob` file and see it highlighted. |
 | B-2 Build and run | Project detection, `bob.json5` (or bobc's own format), `BobBackend`, bobc diagnostics in Problems, run configurations (exe, and QEMU for UEFI). | Build a bob example with an error; click the problem; fix; build; run. |
 | B-3 bobc server | `bobc --serve`: diagnostics while typing, outline, definition, hover. | Typing an error shows a squiggle within a second; F12 on a selector opens its declaration. |
@@ -168,7 +169,7 @@ planners use libclang. Later than everything above.
 | B-5 bob views | Dispatch, effects, ownership, layout (§5). | Each view on the bob test programs. |
 | B-6 Debugging | `bob-proposal-debugging.md` §6 inside the IDE. | Break in a bob method and see `Window>>draw:` in the call stack. |
 
-B-1 and B-2 are small and independent of bobc changes beyond the diagnostics format. B-3 onwards needs bobc work,
+B-1 (built) and B-2 are small and independent of bobc changes beyond the diagnostics format. B-3 onwards needs bobc work,
 so its order follows the bob roadmap.
 
 B-0 as built (2026-12-20).
@@ -228,6 +229,8 @@ B-0 as built (2026-12-20).
     sample needing CMake, and the VS-hosted test).
 
 B-1 as built (2026-12-20; bob `abc8ef9`, read only).
+- **Open after B-1:** the `}` outdent matches braces by count, so a brace inside a string or comment can misplace it;
+  the breadcrumb and outline are lexer-only (B-3 replaces them with bobc's); no bob icon (`.bob` uses the source icon).
 - **The lexer** (`include/lex/bob_lexer.h`, `src/lex/bob_lexer.cpp`, `lex::BobLexer`): bobSyntax's rules
   (`src/syntax/lexer/lexer.cpp`, `literals.cpp`), not the plan's examples.
   - Token kinds as bob's: identifier, keywordSelector (`at:`; the colon is part of it, never before `=`, never after a
@@ -299,8 +302,8 @@ B-1 as built (2026-12-20; bob `abc8ef9`, read only).
   - `class`, `record`, `program`, `module`, `import`, `public`, `msg` and the rest are contextual words, plain names
     elsewhere; only 22 words are reserved;
   - a setter is declared `msg count := (n: T)` (selector `count:=`), and a parameter is `(name: Type)`;
-  - no `bob.json5`: bobc takes its settings on the command line (`--profile`), and `.bobi` interfaces are written by
-    the compiler, not by hand.
+  - `.bobi` interfaces are written by the compiler (from a `module` / `lib` unit), not by hand. (`bob.json5` in §2 is
+    this plan's own proposal for a project file, since bob has none; it is a B-2 decision, not a bob fact.)
 
 ## 9. Open questions
 
