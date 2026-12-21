@@ -1023,7 +1023,8 @@ namespace CodeToolsVsix
         }
 
         // The header with what `typeText` names: each class's header included, or a forward declaration when a pointer or
-        // reference is all it needs (not for the class itself or a header already reached).
+        // reference is all it needs (not for the class itself or a header already reached), and the standard headers it
+        // needs that the file doesn't include itself.
         std::string withHeadersFor(const EditContext& context, const classmodel::CodeIndex& index, const classmodel::Type& type,
                                    const std::string& headerPath, std::string header, const std::string& typeText, bool definitionNeeded)
         {
@@ -1043,6 +1044,9 @@ namespace CodeToolsVsix
                 header = definitionNeeded || cg::needsDefinition(typeText, named->name)
                              ? cg::withInclude(header, spelledInclude(headerPath, headerOf(*named)))
                              : cg::withForwardDeclaration(header, named->qualifiedName, named->kind == classmodel::TypeKind::Struct);
+            }
+            for (const std::string& standard : cg::standardHeadersFor(typeText)) {
+                header = cg::withSystemInclude(header, standard);
             }
             return header;
         }
@@ -1534,7 +1538,10 @@ namespace CodeToolsVsix
                     error = placed.error;
                     return false;
                 }
-                keep(to, placed);
+                // What the member's declaration names comes with it to the target's header.
+                cg::MemberEditResult withNeeds = placed;
+                withNeeds.header = withHeadersFor(context, *index, *target, to.headerPath, placed.header, cg::memberDeclaration(files.header, member), false);
+                keep(to, withNeeds);
                 alsoRead.push_back(to.headerPath);
                 word = member.name;
                 rowId = target->id;

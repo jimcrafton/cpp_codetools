@@ -190,6 +190,9 @@ namespace CodeToolsVsix
         // Has the index read `text` for `path` now (a class edit about to rely on its extents), waiting at most `wait`;
         // false when it took longer (it finishes anyway, and the Symbols job catches up as usual).
         bool indexNow(const std::string& path, const std::string& text, std::chrono::milliseconds wait);
+        // The class model brought up to date here (UI thread), with `buffers` (path, text) read as they are now: what the
+        // class tools read between the operations of one call (CL-5). Null while the folder is still loading.
+        std::shared_ptr<const ClassSnapshot> classesNow(const std::vector<std::pair<std::string, std::string>>& buffers);
         // The folder's C and C++ files the index doesn't read (a rename lists their uses), at most `limit`.
         std::vector<std::string> unindexedFiles(std::size_t limit) const;
         const cmakemodel::Model* cmake() const { return cmake_.get(); }

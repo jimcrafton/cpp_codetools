@@ -531,6 +531,20 @@ namespace CodeToolsVsix
         return true;
     }
 
+    bool ClassDiagramModel::restoreText(const std::string& text, std::string& error)
+    {
+        classmodel::DiagramDocument document;
+        if (!classmodel::parseDiagram(text, document, &error)) {
+            return false;
+        }
+        document_ = std::move(document);
+        resolve();
+        rebuild();
+        dirty_ = savedText_ != this->text();
+        onChanged(*this);
+        return true;
+    }
+
     void ClassDiagramModel::changed(bool dirty)
     {
         if (dirty) {

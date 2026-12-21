@@ -99,6 +99,62 @@ namespace codetools
         }
     }
 
+    namespace
+    {
+        // CL-5: the class model (the explorer's index of the open folder), and class edits through the class views' back end.
+        std::vector<mcp::ToolInfo> classTools()
+        {
+            const mcp::ParamInfo cls{"class", "string", "A class: its qualified name (\"geo::Shape\"), or its plain name when only one class has it."};
+            return {
+                {"class_find", "Classes of the open folder whose qualified name contains filter (any case): name, kind, file:line, "
+                               "template parameters.",
+                 {{"filter", "string", "Part of the name (default: every class)."}, {"limit", "integer", "At most this many (default 50)."}}},
+                {"class_info",
+                 "One class: bases, derived classes, access sections, fields (type, relationship with its kind, multiplicity and "
+                 "certainty, origin) and methods (signature, flags, template parameters, declaration and definition, or \"no "
+                 "definition\"), each with file:line; problems the last class edits' checks found.",
+                 {cls, {"inherited", "boolean", "Also the non-private members of its project bases (inheritedFrom says whose)."}},
+                 {"class"}},
+                {"class_relations",
+                 "The relation graph around a class, depth steps out in both directions: the classes reached, and each edge (from, to, "
+                 "kind inherits/owns/shares/refers/weak, multiplicity, the field it comes from, the container).",
+                 {cls, {"depth", "integer", "Steps out (default 1, at most 4)."}},
+                 {"class"}},
+                {"class_edit",
+                 "Changes classes as the class views do: exact edits of the declarations, definitions and every use, applied at once "
+                 "in the editors (not saved) as ONE undo step; all or nothing (if an operation is refused, none is applied and the "
+                 "error says which and why). Each operation plans on the result of the ones before it. operations, each with \"op\" "
+                 "and \"class\" (and \"member\": a field or method name, plus \"signature\" for an overloaded method): "
+                 "add_class {name, namespace?, template? (\"typename T\"), near? (a class whose folder and target it joins)}; "
+                 "add_field {declaration (\"int count_ = 0\"), access? (default private)}; add_method {declaration, access? (default "
+                 "public)} (with an empty definition); delete; set_access {access, moveField?}; move {anchor, after?} (within its "
+                 "band); toggle {flag virtual|const|static|override|pure, on}; initializer {text (\"= 0\", \"\" removes)}; "
+                 "doc_comment {text}; implement (a method, or every undefined one without member); override {methods: [names of "
+                 "the bases' virtual methods]}; rename {name} (a member, or the class without member; every use); change_type "
+                 "{type, removeDeletes?}; change_return_type {type} (overrides follow); change_signature {parameters: [{from? (old "
+                 "index), declaration, default?, valueAtCalls?}], callsMayFail?}; rename_parameter {index, name}; "
+                 "add_template_parameter / make_template {parameter}; rename_template_parameter {from, to}; not_template (also "
+                 "remove_template_parameter of its only parameter); member_template {parameters (\"typename U\"), on}; "
+                 "move_namespace {namespace (\"\" global)}; add_relationship {to, choice has-one-owned|has-one-value|has-many-owned|"
+                 "has-many-value|keyed|refers-one|refers-many|shares|weak|inherits, name? (default from the target), key? (keyed)}; "
+                 "set_ownership {member, ownership? value|unique|shared|weak|refers, count? one|optional|many|keyed} (the uses "
+                 "follow: make_unique/make_shared, .lock(), . and ->); add_base {base, access?}; transfer_member {member, to, kind "
+                 "pull|push|move|copy, throughField? (a move with no field to reach the target: the field to add, "
+                 "\"std::unique_ptr<Document> document_\")}. Answers what each operation did, the files changed, and the "
+                 "diagnostics the edit's checks found (it waits for them).",
+                 {{"operations", "array", "The operations (see above)."},
+                  {"waitSeconds", "integer", "How long to wait for the edit's checks (default 30, at most 120)."}},
+                 {"operations"}},
+                {"diagram_edit",
+                 "Changes a class diagram (.ctdiagram, opened in a tab, not saved): operations, each with \"op\": add {class}; "
+                 "add_related {class} (it and the classes it relates to); remove {class}; fold {class, band public|protected|private, "
+                 "folded?}; move {class, x, y} (positions are layout: rarely needed); relayout. All or nothing.",
+                 {{"path", "string", "The .ctdiagram's absolute path."}, {"operations", "array", "The operations (see above)."}},
+                 {"path", "operations"}},
+            };
+        }
+    }
+
     std::vector<mcp::ToolInfo> ideTools()
     {
         const mcp::ParamInfo path{"path", "string", "Absolute file path."};
@@ -154,6 +210,10 @@ namespace codetools
             result.push_back(std::move(t));
         }
         for (mcp::ToolInfo& t : designerTools())
+        {
+            result.push_back(std::move(t));
+        }
+        for (mcp::ToolInfo& t : classTools())
         {
             result.push_back(std::move(t));
         }

@@ -60,18 +60,17 @@ namespace CodeToolsVsix
         return false;
     }
 
-    bool addOwnershipItems(newui::MenuItem& menu, const ClassSnapshot& classes, const MemberMenuPlace& place,
-                           const std::function<void(const MemberEditAction&)>& chosen)
+    bool fieldShape(const ClassSnapshot& classes, const std::string& classId, const std::string& memberId,
+                    cpptools_codegen::RelationShape& now, bool& raw)
     {
         namespace cg = cpptools_codegen;
-        const classmodel::Type* type = classes.find(place.classId);
+        const classmodel::Type* type = classes.find(classId);
         const classmodel::Field* field = nullptr;
         if (type != nullptr) {
             for (const classmodel::Field& f : type->fields) {
-                field = f.id == place.memberId ? &f : field;
+                field = f.id == memberId ? &f : field;
             }
         }
-        cg::RelationShape now;
         if (field == nullptr || field->isStatic || !cg::relationShapeOf(field->type.spelling, now)) {
             return false;
         }
@@ -79,13 +78,46 @@ namespace CodeToolsVsix
         const bool holdsClass = (c.role == classmodel::Classification::Role::Relation && c.kind != classmodel::RelationKind::Inherits) ||
                                 classes.findByName(now.target) != nullptr;
         if (!holdsClass) {
-            return false;
+            // The target as written may be unqualified: any class of that name.
+            bool named = false;
+            for (const auto& t : classes.types) {
+                named = named || t.second->name == now.target;
+            }
+            if (!named) {
+                return false;
+            }
         }
-        const bool raw = c.badge == "owns (raw)?";
+        raw = c.badge == "owns (raw)?";
         // A newui component it owns is a plain pointer: owned stays `T*`.
         if (c.kind == classmodel::RelationKind::Composes && now.ownership == cg::Ownership::Refers && !raw) {
             now.ownership = cg::Ownership::Unique;
             now.component = true;
+        }
+        return true;
+    }
+
+    cpptools_codegen::RelationShape withOwnership(const cpptools_codegen::RelationShape& now, cpptools_codegen::Ownership ownership)
+    {
+        namespace cg = cpptools_codegen;
+        cg::RelationShape s = now;
+        s.ownership = ownership;
+        if (ownership == cg::Ownership::Refers) {
+            s.component = false;
+        }
+        if (ownership == cg::Ownership::Value && s.count == cg::Count::Optional && now.ownership != cg::Ownership::Value) {
+            s.count = cg::Count::One;
+        }
+        return s;
+    }
+
+    bool addOwnershipItems(newui::MenuItem& menu, const ClassSnapshot& classes, const MemberMenuPlace& place,
+                           const std::function<void(const MemberEditAction&)>& chosen)
+    {
+        namespace cg = cpptools_codegen;
+        cg::RelationShape now;
+        bool raw = false;
+        if (!fieldShape(classes, place.classId, place.memberId, now, raw)) {
+            return false;
         }
         const std::string current = cg::relationType(now);
         auto item = [&menu, &chosen, &place](const std::string& label, const std::string& typeText, bool checked, bool enabled, bool removeDeletes) {
@@ -108,15 +140,7 @@ namespace CodeToolsVsix
             { "&Weak", cg::Ownership::Weak }, { "&Refers", cg::Ownership::Refers },
         };
         for (const auto& o : owners) {
-            cg::RelationShape s = now;
-            s.ownership = o.second;
-            if (o.second == cg::Ownership::Refers) {
-                s.component = false;
-            }
-            if (o.second == cg::Ownership::Value && s.count == cg::Count::Optional && now.ownership != cg::Ownership::Value) {
-                s.count = cg::Count::One;
-            }
-            const std::string t = cg::relationType(s);
+            const std::string t = cg::relationType(withOwnership(now, o.second));
             const bool checked = now.ownership == o.second && !raw;
             item(o.first, t, checked, t != current, false);
         }

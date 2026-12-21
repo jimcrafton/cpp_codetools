@@ -232,6 +232,11 @@ namespace codetools
             return newui::SyncReturn::Handled;
         });
         debugger_.onAskClaudeWhy = [this]() { askWhy(); };
+        // A tab change shows at once, not at the next tick: a chip turning up later moves the panel under the pointer.
+        connect(context.documents->onActiveSourceChanged, [this](DocumentsController&, const std::wstring&) {
+            refreshChips();
+            return newui::SyncReturn::Handled;
+        });
         tickChips();
         commands.add({"claude.fixProblem", [this]() { fixProblem(); }});
         commands.add({"claude.fixBuildErrors", [this]() { fixBuildErrors(); }});
@@ -1484,6 +1489,7 @@ namespace codetools
             undoable_ = std::move(turnEdits_);
             turnEdits_.clear();
         }
+        refreshChips();   // the turn's files may have changed the active tab: settle the layout with the turn row
         showTurnChanges();
         showNextApproval();
         if (panel_)

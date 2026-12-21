@@ -554,6 +554,92 @@ std::string withInclude(const std::string& text, const std::string& spelled) {
     return directive + newline + text;
 }
 
+std::vector<std::string> standardHeadersFor(const std::string& type) {
+    static const std::pair<const char*, const char*> known[] = {
+        { "unique_ptr", "memory" }, { "shared_ptr", "memory" }, { "weak_ptr", "memory" }, { "make_unique", "memory" },
+        { "make_shared", "memory" }, { "vector", "vector" }, { "map", "map" }, { "multimap", "map" },
+        { "unordered_map", "unordered_map" }, { "list", "list" }, { "deque", "deque" }, { "set", "set" }, { "multiset", "set" },
+        { "unordered_set", "unordered_set" }, { "optional", "optional" }, { "string", "string" }, { "wstring", "string" },
+        { "string_view", "string_view" }, { "array", "array" }, { "function", "functional" }, { "variant", "variant" },
+        { "pair", "utility" }, { "tuple", "tuple" }, { "size_t", "cstddef" }, { "int64_t", "cstdint" }, { "uint64_t", "cstdint" },
+        { "int32_t", "cstdint" }, { "uint32_t", "cstdint" }, { "uint8_t", "cstdint" },
+    };
+    std::set<std::string> out;
+    for (const std::string& name : namesIn(type)) {
+        if (name.compare(0, 5, "std::") != 0) {
+            continue;
+        }
+        const std::string last = name.substr(5);
+        for (const auto& k : known) {
+            if (last == k.first) {
+                out.insert(k.second);
+            }
+        }
+    }
+    return std::vector<std::string>(out.begin(), out.end());
+}
+
+std::string withSystemInclude(const std::string& text, const std::string& header) {
+    const std::string newline = text.find("\r\n") != std::string::npos ? "\r\n" : "\n";
+    const std::string directive = "#include <" + header + ">" + newline;
+    std::size_t blockStart = std::string::npos;   // the first system include's line
+    std::size_t blockEnd = std::string::npos;     // past the block's last line
+    bool blockDone = false;
+    std::size_t sortedAt = std::string::npos;     // the first line in the block that sorts after `header`
+    std::size_t lastInclude = std::string::npos;
+    std::size_t pragmaOnce = std::string::npos;
+    std::size_t at = 0;
+    while (at < text.size()) {
+        const std::size_t end = text.find('\n', at);
+        const std::size_t next = end == std::string::npos ? text.size() : end + 1;
+        const std::string line = trimmed(text.substr(at, next - at));
+        if (line.rfind("#include", 0) == 0) {
+            const std::string target = trimmed(line.substr(8));
+            if (target == "<" + header + ">" || target == "\"" + header + "\"") {
+                return text;
+            }
+            const bool system = !target.empty() && target[0] == '<';
+            if (system && !blockDone) {
+                if (blockStart == std::string::npos) {
+                    blockStart = at;
+                }
+                blockEnd = next;
+                const std::size_t close = target.find('>');
+                if (sortedAt == std::string::npos && target.substr(1, close == std::string::npos ? std::string::npos : close - 1) > header) {
+                    sortedAt = at;
+                }
+            } else if (blockStart != std::string::npos) {
+                blockDone = true;
+            }
+            lastInclude = next;
+        } else if (line == "#pragma once") {
+            pragmaOnce = next;
+        } else if (blockStart != std::string::npos && !line.empty()) {
+            blockDone = true;
+        }
+        at = next;
+    }
+    std::string out = text;
+    if (blockStart != std::string::npos) {
+        const std::size_t where = sortedAt != std::string::npos ? sortedAt : blockEnd;
+        if (where > 0 && out[where - 1] != '\n') {
+            return out.insert(where, newline + directive.substr(0, directive.size() - newline.size()));
+        }
+        return out.insert(where, directive);
+    }
+    const std::size_t after = pragmaOnce != std::string::npos ? pragmaOnce : lastInclude;
+    if (after == std::string::npos) {
+        return directive + newline + text;
+    }
+    std::string prefix = after > 0 && out[after - 1] != '\n' ? newline : std::string();
+    const bool blankNext = out.compare(after, newline.size(), newline) == 0 || after >= out.size();
+    if (pragmaOnce == std::string::npos) {
+        // After the last #include: a blank line before the new block.
+        return out.insert(after, prefix + newline + directive);
+    }
+    return out.insert(after, prefix + directive + (blankNext ? std::string() : newline));
+}
+
 std::string withForwardDeclaration(const std::string& text, const std::string& qualifiedName, bool isStruct) {
     const std::size_t colon = qualifiedName.rfind("::");
     const std::string name = colon == std::string::npos ? qualifiedName : qualifiedName.substr(colon + 2);

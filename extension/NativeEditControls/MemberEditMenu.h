@@ -6,6 +6,7 @@
 #include "ClassEditBackend.h"
 
 #include <classmodel/classmodel.h>
+#include <cpptools_codegen/projectedits.h>
 
 #include <cstddef>
 #include <functional>
@@ -49,6 +50,12 @@ namespace CodeToolsVsix
     // shares, weak, refers; one, optional, many, keyed. Each item shows the type it writes and is a FieldType edit; an
     // "owns (raw)?" field also gets the fix (unique_ptr, its deletes removed). False (nothing added) for a field that
     // holds no class.
+    // A field's relationship shape as the menu reads it (a component's owned `T*` is Unique), and whether it is
+    // "owns (raw)?". False for a field that holds no class.
+    bool fieldShape(const ClassSnapshot& classes, const std::string& classId, const std::string& memberId,
+                    cpptools_codegen::RelationShape& now, bool& raw);
+    // `now` with another ownership, as the menu writes it (refers is never a component's; owns by value isn't optional).
+    cpptools_codegen::RelationShape withOwnership(const cpptools_codegen::RelationShape& now, cpptools_codegen::Ownership ownership);
     bool addOwnershipItems(newui::MenuItem& menu, const ClassSnapshot& classes, const MemberMenuPlace& place,
                            const std::function<void(const MemberEditAction&)>& chosen);
 

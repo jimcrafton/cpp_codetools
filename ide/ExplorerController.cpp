@@ -257,6 +257,20 @@ namespace codetools
         return openNewDiagram(type->name, classmodel::writeDiagram(document), false);
     }
 
+    std::shared_ptr<const CodeToolsVsix::ClassSnapshot> ExplorerController::classesNow(const std::vector<std::pair<std::wstring, std::wstring>>& files)
+    {
+        if (!explorer_)
+        {
+            return nullptr;
+        }
+        std::vector<std::pair<std::string, std::string>> buffers;
+        for (const auto& f : files)
+        {
+            buffers.emplace_back(newui::wideToUtf8(f.first), newui::wideToUtf8(f.second));
+        }
+        return explorer_->classesNow(buffers);
+    }
+
     bool ExplorerController::addToDiagram(const std::string& classId, const std::string& diagramPath)
     {
         auto* editor = dynamic_cast<ClassDiagramEditor*>(context_->documents->open(newui::utf8ToWide(diagramPath)));

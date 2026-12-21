@@ -83,6 +83,8 @@ namespace CodeToolsVsix
         bool load(const std::string& path, std::string& error);
         // A document not on disk yet (a new diagram): dirty until saved.
         bool loadText(const std::string& text, std::string& error);
+        // The document as `text` says, keeping what was saved (Undo this turn): dirty unless it matches the file.
+        bool restoreText(const std::string& text, std::string& error);
         bool save(const std::string& path, std::string& error);
         std::string text() const;   // what save() writes
         bool isDirty() const { return dirty_; }

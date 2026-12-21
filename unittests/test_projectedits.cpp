@@ -484,3 +484,30 @@ TEST(Relationships, ValueToPointerAndBackSwapsTheAccess) {
     const std::string decl = "class Canvas {\n    std::shared_ptr<Shape> shape_;\n};\n";
     EXPECT_EQ(owned(decl, "std::shared_ptr<Shape>", "std::weak_ptr<Shape>", false), decl);
 }
+
+// --- CL-4 follow-ups: standard headers ---
+
+TEST(StandardHeaders, ATypeNamesItsHeaders) {
+    EXPECT_EQ(standardHeadersFor("std::vector<std::unique_ptr<Shape>>"), (std::vector<std::string>{ "memory", "vector" }));
+    EXPECT_EQ(standardHeadersFor("std::map<std::string, std::weak_ptr<Shape>>"), (std::vector<std::string>{ "map", "memory", "string" }));
+    EXPECT_EQ(standardHeadersFor("std::optional<Shape>"), (std::vector<std::string>{ "optional" }));
+    EXPECT_EQ(standardHeadersFor("Shape*"), (std::vector<std::string>{}));
+    EXPECT_EQ(standardHeadersFor("void draw(const std::list<Shape>& shapes)"), (std::vector<std::string>{ "list" }));
+}
+
+TEST(StandardHeaders, SortedIntoTheSystemBlock) {
+    const std::string text = "#pragma once\n#include <map>\n#include <vector>\n\n#include \"shape.h\"\n\nclass Canvas {};\n";
+    EXPECT_EQ(withSystemInclude(text, "memory"), "#pragma once\n#include <map>\n#include <memory>\n#include <vector>\n\n#include \"shape.h\"\n\nclass Canvas {};\n");
+    EXPECT_EQ(withSystemInclude(text, "algorithm"), "#pragma once\n#include <algorithm>\n#include <map>\n#include <vector>\n\n#include \"shape.h\"\n\nclass Canvas {};\n");
+    EXPECT_EQ(withSystemInclude(text, "vector"), text) << "there already";
+    // Last in the block.
+    EXPECT_EQ(withSystemInclude("#include <map>\n#include <set>\nint x;\n", "string"), "#include <map>\n#include <set>\n#include <string>\nint x;\n");
+}
+
+TEST(StandardHeaders, ANewBlockAfterPragmaOnce) {
+    EXPECT_EQ(withSystemInclude("#pragma once\n\nclass Canvas {};\n", "memory"), "#pragma once\n#include <memory>\n\nclass Canvas {};\n");
+    EXPECT_EQ(withSystemInclude("#pragma once\n#include \"shape.h\"\n\nclass Canvas {};\n", "memory"),
+              "#pragma once\n#include <memory>\n\n#include \"shape.h\"\n\nclass Canvas {};\n");
+    EXPECT_EQ(withSystemInclude("#include \"canvas.h\"\n\nvoid f() {}\n", "vector"), "#include \"canvas.h\"\n\n#include <vector>\n\nvoid f() {}\n");
+    EXPECT_EQ(withSystemInclude("int x;\n", "vector"), "#include <vector>\n\nint x;\n");
+}

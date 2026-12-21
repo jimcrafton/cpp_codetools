@@ -1786,3 +1786,91 @@ TEST(CodetoolsClaudeGui, TheDesignersStateListsWhatTheControllerInherits) {
               std::string::npos) << state;
     EXPECT_EQ(state.find("secret"), std::string::npos) << "private methods are not callable from the controller";
 }
+
+// CL-5: class_edit from a turn is one undo step, answers with its diagnostics, is listed in the turn summary and in words
+// on its row, and Undo this turn reverts it; a call with a refused operation changes nothing and names it; the read tools
+// give the model.
+TEST(CodetoolsClaudeGui, AClassEditIsOneUndoStepInTheTurnAndUndoThisTurnRevertsIt) {
+    ClaudeFolder folder;
+    const fs::path shapeH = folder.project() / "shape.h";
+    const fs::path canvasH = folder.project() / "canvas.h";
+    const std::string shapeText = "#pragma once\n\nclass Shape {\npublic:\n    double area() const;\n};\n";
+    const std::string canvasText = "#pragma once\n\nclass Canvas {\npublic:\n    void draw();\n\nprivate:\n    int count_ = 0;\n};\n";
+    std::ofstream(shapeH, std::ios::binary) << shapeText;
+    std::ofstream(folder.project() / "shape.cpp", std::ios::binary) << "#include \"shape.h\"\n\ndouble Shape::area() const\n{\n    return 0.0;\n}\n";
+    std::ofstream(canvasH, std::ios::binary) << canvasText;
+    std::ofstream(folder.project() / "canvas.cpp", std::ios::binary) << "#include \"canvas.h\"\n\nvoid Canvas::draw()\n{\n    count_ = 1;\n}\n";
+    const std::string pipe = uniquePipe("classes");
+    guitest::App app = launchWithFake(folder, "classes", {}, pipe);
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    guitest::McpClient client(pipe);
+    const auto json = [](const fs::path& file) {
+        std::string path = "\"";
+        for (char c : file.string()) {
+            path += c == '\\' ? std::string("\\\\") : std::string(1, c);
+        }
+        return path + "\"";
+    };
+    const auto text = [&](const fs::path& file) {
+        mcp::JsonReply reply = client.call("read_document", R"({"path":)" + json(file) + "}");
+        return std::string(reply["text"].get_c_str("<no text>"));
+    };
+    const auto idle = [&app]() {
+        return waitFor(std::chrono::seconds(30), [&]() { return claudeStatus(app).find("working") == std::string::npos; });
+    };
+
+    // The read tools give the model once the folder is indexed.
+    std::string found;
+    ASSERT_TRUE(waitFor(std::chrono::seconds(60), [&]() {
+        found = mcp::toJsonText(client.call("class_find", R"({"filter":"canvas"})"));
+        return found.find(R"("name":"Canvas")") != std::string::npos;
+    })) << found;
+    const std::string info = mcp::toJsonText(client.call("class_info", R"({"class":"Canvas"})"));
+    EXPECT_NE(info.find(R"({"name":"count_","type":"int","access":"private","initializer":"= 0")"), std::string::npos) << info;
+    EXPECT_NE(info.find(R"("definition":")"), std::string::npos) << info;
+
+    // A list of shapes Canvas owns and a virtual area: one call, two files, the turn summary, the row in words.
+    send(app, L"give Canvas a list of shapes it owns, then make Shape::area virtual");
+    ASSERT_TRUE(idle());
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return shown(app, "claudeTurnRow"); })) << conversation(app) << output(app);
+    EXPECT_EQ(labelText(app, "claudeTurnText"), "Changed 2 files");
+    ASSERT_TRUE(conversationShows(app, "Added field shapes_ (has many Shape, owned) to Canvas; Made Shape::area virtual")) << conversation(app);
+    const std::string canvasAfter = text(canvasH);
+    EXPECT_NE(canvasAfter.find("#include <memory>\n#include <vector>\n"), std::string::npos) << canvasAfter;
+    EXPECT_NE(canvasAfter.find("    std::vector<std::unique_ptr<Shape>> shapes_;\n"), std::string::npos) << canvasAfter;
+    EXPECT_NE(text(shapeH).find("    virtual double area() const;\n"), std::string::npos) << text(shapeH);
+    // The answer, on the row: its one undo step and the diagnostics its checks found.
+    {
+        const std::string shown = conversation(app);
+        clickConversationAt(app, shown, shown.find("Added field shapes_") + 2);
+        ASSERT_TRUE(conversationShows(app, R"(\"undo\":\"Claude: Added field shapes_ (has many Shape, owned) to Canvas; Made Shape::area virtual\")"))
+            << conversation(app);
+        EXPECT_TRUE(conversationShows(app, R"(\"diagnostics\":[)")) << conversation(app);
+    }
+    // Undo this turn takes both files back.
+    app.click("claudeUndoTurnButton");
+    ASSERT_TRUE(conversationShows(app, "[Undid the last turn: restored ")) << conversation(app);
+    EXPECT_EQ(text(canvasH), canvasText);
+    EXPECT_EQ(text(shapeH), shapeText);
+
+    // Again; this time Edit > Undo Last Class Edit takes back the whole call in one step.
+    send(app, L"once more");
+    ASSERT_TRUE(idle());
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return text(canvasH).find("shapes_") != std::string::npos; })) << output(app);
+    app.chooseMenuItem("menuBar", "Edit", "Undo Last Class Edit");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return text(canvasH) == canvasText && text(shapeH) == shapeText; }))
+        << text(canvasH) << text(shapeH);
+
+    // A call with a refused operation changes nothing and says which and why.
+    send(app, L"refuse: add a field, then rename a member that isn't there");
+    ASSERT_TRUE(idle());
+    ASSERT_TRUE(conversationShows(app, "failed")) << conversation(app);
+    {
+        const std::string shown = conversation(app);
+        clickConversationAt(app, shown, shown.rfind("Added field int total_") + 2);
+        EXPECT_TRUE(conversationShows(app, "operation 2 (rename): Shape has no member perimeter; the operations before it were taken back; nothing was changed"))
+            << conversation(app);
+    }
+    EXPECT_EQ(text(canvasH), canvasText);
+}

@@ -171,6 +171,34 @@ TEST_F(ClaudeConversation, ToolSummaries) {
               "Aligned a, b and c left");
     EXPECT_EQ(Cv::toolSummary("mcp__codetools__designer_state", "{}", file, line), "Read the design");
     EXPECT_EQ(Cv::toolSummary("mcp__codetools__designer_classes", R"({"class":"Button"})", file, line), "Looked up Button");
+    // CL-5: the class tools.
+    EXPECT_EQ(Cv::toolSummary("mcp__codetools__class_info", R"({"class":"geo::Shape"})", file, line), "Read class geo::Shape");
+    EXPECT_EQ(Cv::toolSummary("mcp__codetools__class_find", R"({"filter":"shape"})", file, line), "Found classes matching \"shape\"");
+    EXPECT_EQ(Cv::toolSummary("mcp__codetools__class_relations", R"({"class":"Canvas"})", file, line), "Read the relations of Canvas");
+    EXPECT_EQ(Cv::toolSummary("mcp__codetools__class_edit",
+                              R"({"operations":[{"op":"rename","class":"Shape","member":"area","name":"surfaceArea"}]})", file, line),
+              "Renamed Shape::area to surfaceArea");
+}
+
+// A class_edit row says what its answer says it did, once it is done: the sidecar passes the answer on as content blocks.
+TEST_F(ClaudeConversation, AClassEditRowTakesItsAnswersWords) {
+    const std::size_t rowStart = cv.text().size();
+    cv.toolStarted("c1", "mcp__codetools__class_edit",
+                   R"({"operations":[{"op":"add_relationship","class":"Canvas","to":"Shape","choice":"has-many-owned"}]})");
+    EXPECT_EQ(cv.text().substr(rowStart), row(L"Added a field for Shape to Canvas ") + Cv::kRunning + L"\n");
+    const std::string answer = R"({"ok":true,"summary":"Added field shapes_ (has many Shape, owned) to Canvas","files":[]})";
+    std::string blocks = R"([{"type": "text", "text": ")";
+    for (char c : answer) {
+        blocks += c == '"' ? std::string("\\\"") : std::string(1, c);
+    }
+    blocks += R"("}])";
+    cv.toolFinished("c1", blocks, false);
+    EXPECT_EQ(cv.text().substr(rowStart, cv.text().find(L'\n', rowStart) - rowStart), row(L"Added field shapes_ (has many Shape, owned) to Canvas"));
+    // Cut short (the sidecar keeps 2000 characters), the words are still found.
+    cv.toolStarted("c2", "mcp__codetools__class_edit", R"({"operations":[{"op":"rename","class":"Shape","member":"area","name":"surfaceArea"}]})");
+    const std::size_t second = cv.text().rfind(Cv::kCollapsed);
+    cv.toolFinished("c2", R"([{"type": "text", "text": "{\"ok\":true,\"summary\":\"Renamed Shape::area to surfaceArea (5 files)\",\"undo\":\"Cla... (3000 chars))", false);
+    EXPECT_EQ(cv.text().substr(second, cv.text().find(L'\n', second) - second), row(L"Renamed Shape::area to surfaceArea (5 files)"));
 }
 
 TEST_F(ClaudeConversation, CodeBlocksAreHighlightedForKnownLanguages) {

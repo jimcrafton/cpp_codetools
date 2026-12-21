@@ -15,6 +15,7 @@ const std::vector<PathArgument>& pathArguments() {
         {"debug_set_breakpoint", "file"}, {"debug_run_to", "file"},
         {"designer_state", "path"},     {"designer_classes", "path"},    {"designer_edit", "path"},
         {"designer_wire", "path"},      {"designer_create_controller", "path"}, {"designer_create_controller", "header"},
+        {"diagram_edit", "path"},
     };
     return table;
 }

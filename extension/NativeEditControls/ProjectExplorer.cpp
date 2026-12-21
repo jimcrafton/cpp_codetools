@@ -1206,6 +1206,29 @@ namespace CodeToolsVsix
         return ready.wait_for(wait) == std::future_status::ready;
     }
 
+    std::shared_ptr<const ClassSnapshot> ProjectExplorer::classesNow(const std::vector<std::pair<std::string, std::string>>& buffers)
+    {
+        if (loading_ || classWork_ == nullptr) {
+            return nullptr;
+        }
+        for (const auto& buffer : buffers) {
+            if (isIndexedExtension(extensionOf(buffer.first))) {
+                classBuffers_[cpptools::ProjectIndex::normalizePath(fs::u8path(buffer.first).generic_u8string())] =
+                    std::make_shared<const std::string>(buffer.second);
+            }
+        }
+        std::vector<std::string> changed;
+        std::shared_ptr<const ClassSnapshot> snapshot = updateClasses(*classWork_, takeClassInput(), changed);
+        for (auto it = treeCache_.begin(); it != treeCache_.end();) {
+            it = it->first.rfind("symbols|", 0) == 0 ? treeCache_.erase(it) : std::next(it);
+        }
+        if (classView_ != nullptr) {
+            classView_->publish(snapshot, changed);
+            return classView_->snapshot();
+        }
+        return snapshot;
+    }
+
     ProjectExplorer::ClassInput ProjectExplorer::takeClassInput()
     {
         ClassInput input;

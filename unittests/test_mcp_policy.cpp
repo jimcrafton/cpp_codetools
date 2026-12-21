@@ -55,6 +55,20 @@ TEST(McpPolicy, DesignerToolsReadOrEditLikeDocuments) {
     }
 }
 
+// CL-5: the class model is read-only to read; class and diagram edits are standard. class_edit changes only the open
+// folder's classes (no question); diagram_edit names a file, so the file-change rules apply.
+TEST(McpPolicy, ClassToolsReadOrEditLikeDocuments) {
+    for (const char* tool : {"class_find", "class_info", "class_relations"}) {
+        EXPECT_EQ(McpPolicy::levelOf(tool), PolicyLevel::ReadOnly) << tool;
+        EXPECT_FALSE(McpPolicy::asksFirst(tool)) << tool;
+    }
+    EXPECT_EQ(McpPolicy::levelOf("class_edit"), PolicyLevel::Standard);
+    EXPECT_FALSE(McpPolicy::asksFirst("class_edit"));
+    EXPECT_EQ(McpPolicy::levelOf("diagram_edit"), PolicyLevel::Standard);
+    EXPECT_TRUE(McpPolicy::asksFirst("diagram_edit"));
+    EXPECT_FALSE(McpPolicy::allows("class_edit", PolicyLevel::ReadOnly));
+}
+
 // cppdebug calls launching and stepping read-only (no memory writes); in the IDE they need standard.
 TEST(McpPolicy, DebuggerRunControlNeedsStandard) {
     for (const char* tool : {"debug_launch", "debug_attach", "debug_open_dump", "debug_continue", "debug_step_over", "debug_step_into",

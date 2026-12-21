@@ -31,6 +31,8 @@ namespace CodeToolsVsix
         // A new diagram at `path` (not written until saved), from .ctdiagram text.
         bool loadNew(const std::wstring& path, const std::string& text);
         bool documentText(std::wstring& out) const override;
+        // The diagram's text with one part replaced (how Undo this turn restores it).
+        bool replaceDocumentText(std::size_t offset, std::size_t length, const std::wstring& text) override;
 
         static constexpr const wchar_t* kExtension = L".ctdiagram";
 

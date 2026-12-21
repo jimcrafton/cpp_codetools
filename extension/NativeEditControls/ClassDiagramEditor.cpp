@@ -96,6 +96,17 @@ namespace CodeToolsVsix
         return v != nullptr ? v->path() : std::wstring();
     }
 
+    bool ClassDiagramEditor::replaceDocumentText(std::size_t offset, std::size_t length, const std::wstring& text)
+    {
+        std::wstring now;
+        if (!documentText(now) || offset > now.size() || length > now.size() - offset) {
+            return false;
+        }
+        now.replace(offset, length, text);
+        std::string error;
+        return view()->model().restoreText(newui::wideToUtf8(now), error);
+    }
+
     bool ClassDiagramEditor::documentText(std::wstring& out) const
     {
         ClassDiagramView* v = view();

@@ -51,6 +51,12 @@ namespace codetools
         static constexpr int kCallTimeoutMs = 120000;   // a modal dialog holds the UI thread until it closes
         static constexpr std::size_t kDefaultOutputChars = 20000;
         static constexpr std::size_t kMaxDesignerChangedLines = 60;   // per designer_* answer's changed-lines preview
+        // class_* (CL-5)
+        static constexpr long long kDefaultClassFindLimit = 50;
+        static constexpr std::size_t kMaxRelationDepth = 4;
+        static constexpr long long kClassEditWaitSeconds = 30;      // class_edit waits this long for the edit's checks
+        static constexpr long long kMaxClassEditWaitSeconds = 120;
+        static constexpr int kClassEditPollMs = 100;
 
         static constexpr int kDefaultBuildWaitSeconds = 600;
         // How long a tool waits for the user's answer on the request bar before it counts as Deny.
@@ -225,6 +231,12 @@ namespace codetools
         mcp::JsonReply designerEdit(const json5::value& args);
         mcp::JsonReply designerWire(const json5::value& args);
         mcp::JsonReply designerCreateController(const json5::value& args);
+        // class_* and diagram_edit (McpClassTools.cpp, CL-5). classRead and classEdit and diagramEdit run on the UI thread;
+        // callClassEdit, on the pipe thread, applies through classEdit and then waits for the edit's checks.
+        mcp::JsonReply classRead(const std::string& name, const json5::value& args);
+        mcp::JsonReply classEdit(const json5::value& args);
+        mcp::JsonReply callClassEdit(const json5::value& args);
+        mcp::JsonReply diagramEdit(const json5::value& args);
         // The Designer tab of args' path (default: the active tab); path gets the file. Null, with why, when there is none.
         CodeToolsVsix::DesignerEditor* designerFor(const json5::value& args, std::string& path, std::string& error);
         // The file a designer_* edit would change that is not approved yet, else the .newui; empty when unknown.

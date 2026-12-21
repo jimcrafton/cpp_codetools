@@ -9,10 +9,13 @@
 #include <memory>
 #include <chrono>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace CodeToolsVsix
 {
     class ProjectExplorer;
+    struct ClassSnapshot;
 }
 
 namespace cpptools
@@ -52,6 +55,8 @@ namespace codetools
         std::string newClassDiagram();
         std::string showInNewDiagram(const std::string& classId);
         bool addToDiagram(const std::string& classId, const std::string& diagramPath);
+        // The class model up to date now, these files read as (path, text) (the class tools, CL-5). Null while loading.
+        std::shared_ptr<const CodeToolsVsix::ClassSnapshot> classesNow(const std::vector<std::pair<std::wstring, std::wstring>>& files);
 
         // openFolder() is about to show this folder; folder() is still the old one.
         newui::Delegate<ExplorerController, const std::string&> onFolderChanging;

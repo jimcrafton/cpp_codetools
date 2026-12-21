@@ -344,6 +344,10 @@ namespace codetools
         {
             path = designerFileToChange(name, args);
         }
+        else if (name == "diagram_edit")
+        {
+            path = argString(args, "path");
+        }
         return !path.empty() && std::filesystem::path(newui::utf8ToWide(path)).is_absolute() ? path : std::string();
     }
 
@@ -874,6 +878,10 @@ namespace codetools
         {
             return withControllerApi(runOnUi(name, args));
         }
+        if (name == "class_edit")
+        {
+            return callClassEdit(args);
+        }
         return runOnUi(name, args);
     }
 
@@ -1007,6 +1015,18 @@ namespace codetools
             if (name == "build_select")
             {
                 return selectPreset(args);
+            }
+            if (name == "class_find" || name == "class_info" || name == "class_relations")
+            {
+                return classRead(name, args);
+            }
+            if (name == "class_edit")
+            {
+                return classEdit(args);
+            }
+            if (name == "diagram_edit")
+            {
+                return diagramEdit(args);
             }
             if (name == "cmake_target")
             {

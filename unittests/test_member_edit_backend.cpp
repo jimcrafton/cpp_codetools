@@ -19,6 +19,7 @@
 
 #include "../3rdparty/newui/unittests/testowner.h"
 #include "../extension/NativeEditControls/ClassEdits.h"
+#include "../extension/NativeEditControls/ClassTools.h"
 #include "../extension/NativeEditControls/CppClassEditBackend.h"
 #include "../extension/NativeEditControls/DocumentTabs.h"
 #include "../extension/NativeEditControls/ExplorerClasses.h"
@@ -1939,7 +1940,7 @@ TEST(ClassEditsCl4, HasManyOwnedWritesTheFieldAndTheInclude) {
     h.remember({ "canvas.h", "canvas.cpp", "shape.h" });
     std::string error;
     ASSERT_TRUE(h.request(relate(h, "Canvas", "Shape", "has-many-owned"), &error)) << error;
-    EXPECT_EQ(h.buffer("canvas.h"), "#pragma once\n#include \"shape.h\"\n\nclass Canvas {\npublic:\n    Canvas();\n    void add();\n\n"
+    EXPECT_EQ(h.buffer("canvas.h"), "#pragma once\n#include <memory>\n#include <vector>\n\n#include \"shape.h\"\n\nclass Canvas {\npublic:\n    Canvas();\n    void add();\n\n"
                                     "private:\n    int count_ = 0;\n    std::vector<std::unique_ptr<Shape>> shapes_;\n};\n");
     EXPECT_EQ(h.edits->undoLabel(), "Add shapes_ to Canvas (has many, owned)");
     h.undoToSameBytes();
@@ -2045,10 +2046,10 @@ TEST(ClassEditsCl4, MovingAFieldWithNoWayThereAddsTheRelationshipAndReachesThrou
     EXPECT_EQ(error, "no field of Canvas reaches Document: choose a relationship to add");
     r.text2 = "std::unique_ptr<Document> document_";
     ASSERT_TRUE(h.request(r, &error)) << error;
-    EXPECT_EQ(h.buffer("canvas.h"), "#pragma once\n#include <string>\n#include \"document.h\"\n\nclass Canvas {\npublic:\n    void save();\n\n"
+    EXPECT_EQ(h.buffer("canvas.h"), "#pragma once\n#include <memory>\n#include <string>\n#include \"document.h\"\n\nclass Canvas {\npublic:\n    void save();\n\n"
                                     "private:\n    std::unique_ptr<Document> document_;\n};\n");
     EXPECT_EQ(h.buffer("canvas.cpp"), "#include \"canvas.h\"\n\nvoid Canvas::save()\n{\n    document_->path_.clear();\n}\n");
-    EXPECT_EQ(h.buffer("document.h"), "#pragma once\n\nclass Document {\npublic:\n    void open();\nprivate:\n    std::string path_;\n};\n");
+    EXPECT_EQ(h.buffer("document.h"), "#pragma once\n#include <string>\n\nclass Document {\npublic:\n    void open();\nprivate:\n    std::string path_;\n};\n");
     EXPECT_EQ(h.edits->undoLabel(), "Move path_ to Document");
     h.undoToSameBytes();
 }
@@ -2124,4 +2125,208 @@ TEST(ClassEditsCl4, PullUpPushDownAndCopy) {
         EXPECT_EQ(h.edits->undoLabel(), "Copy id_ to Circle");
         h.undoToSameBytes();
     }
+}
+
+// --- CL-4 follow-ups ---
+
+TEST(ClassEditsCl4, AMovedMemberBringsWhatItsTypeNeeds) {
+    ProjectHarness h;
+    const char* canvas = "#pragma once\n#include <memory>\n#include \"shape.h\"\n\nclass Canvas {\nprivate:\n    std::unique_ptr<Shape> owned_;\n    Shape* current_ = nullptr;\n};\n";
+    const char* document = "#pragma once\n\nclass Document {\npublic:\n    void open();\n};\n";
+    h.useRealCode({ { "shape.h", kShapeH }, { "canvas.h", canvas }, { "document.h", document },
+                    { "document.cpp", "#include \"document.h\"\n\nvoid Document::open()\n{\n}\n" } });
+    h.remember({ "canvas.h", "document.h" });
+    MemberEditRequest r;
+    r.op = MemberEditRequest::Op::TransferMember;
+    r.classId = h.id("Canvas");
+    r.nearClassId = h.id("Document");
+    r.text = "copy";
+    std::string error;
+    // A pointer: a forward declaration is enough.
+    r.memberId = h.member("Canvas", "current_");
+    ASSERT_TRUE(h.request(r, &error)) << error;
+    EXPECT_EQ(h.buffer("document.h"), "#pragma once\n\nclass Shape;\n\nclass Document {\npublic:\n    void open();\nprivate:\n    Shape* current_ = nullptr;\n};\n");
+    h.undoToSameBytes();
+    // Owned: the project header and <memory>.
+    r.memberId = h.member("Canvas", "owned_");
+    ASSERT_TRUE(h.request(r, &error)) << error;
+    EXPECT_EQ(h.buffer("document.h"), "#pragma once\n#include <memory>\n\n#include \"shape.h\"\n\nclass Document {\npublic:\n    void open();\nprivate:\n"
+                                      "    std::unique_ptr<Shape> owned_;\n};\n");
+    h.undoToSameBytes();
+}
+
+TEST(ClassEditsCl4, ChangeTypeAddsTheStandardHeaderItNeeds) {
+    ProjectHarness h;
+    const char* header = "#pragma once\n#include <string>\n\nclass Shape {\n};\n\nclass Canvas {\nprivate:\n    Shape shape_;\n};\n";
+    h.useRealCode({ { "canvas.h", header } });
+    h.remember({ "canvas.h" });
+    MemberEditRequest r;
+    r.op = MemberEditRequest::Op::FieldType;
+    r.classId = h.id("Canvas");
+    r.memberId = h.member("Canvas", "shape_");
+    r.text = "std::optional<Shape>";
+    std::string error;
+    ASSERT_TRUE(h.request(r, &error)) << error;
+    EXPECT_EQ(h.buffer("canvas.h"), "#pragma once\n#include <optional>\n#include <string>\n\nclass Shape {\n};\n\nclass Canvas {\nprivate:\n    std::optional<Shape> shape_;\n};\n");
+    h.undoToSameBytes();
+}
+
+// --- CL-5: the class tools ---
+
+namespace {
+
+const char* kToolShapeH = "#pragma once\n\nclass Shape {\npublic:\n    double area() const;\n};\n";
+const char* kToolShapeCpp = "#include \"shape.h\"\n\ndouble Shape::area() const\n{\n    return 0.0;\n}\n";
+const char* kToolCanvasH = "#pragma once\n\nclass Canvas {\npublic:\n    void draw();\n\nprivate:\n    int count_ = 0;\n};\n";
+const char* kToolCanvasCpp = "#include \"canvas.h\"\n\nvoid Canvas::draw()\n{\n    count_ = 1;\n}\n";
+
+// A harness whose class model follows the buffers (as the explorer's classesNow does), classified by the C++ rules.
+struct ToolHarness : ProjectHarness {
+    std::size_t applied = 0;   // onApplied reports
+    std::vector<FileChange> lastApplied;
+    ToolHarness() {
+        useRealCode({ { "shape.h", kToolShapeH }, { "shape.cpp", kToolShapeCpp }, { "canvas.h", kToolCanvasH }, { "canvas.cpp", kToolCanvasCpp } });
+        classify();
+        remember({ "shape.h", "shape.cpp", "canvas.h", "canvas.cpp" });
+        edits->onApplied.add([this](ClassEdits&, const std::vector<FileChange>& changes) {
+            ++applied;
+            lastApplied = changes;
+            return newui::SyncReturn::Handled;
+        });
+    }
+    void classify() {
+        const classmodel::RuleTable rules = classmodel::RuleTable::cppDefaults();
+        for (auto& t : classes->types) {
+            auto copy = std::make_shared<classmodel::Type>(*t.second);
+            for (classmodel::Field& f : copy->fields) {
+                f.classification = rules.classify(f);
+            }
+            t.second = copy;
+        }
+    }
+    ClassesNow now() {
+        return [this](const std::vector<std::pair<std::wstring, std::wstring>>& files) {
+            std::vector<std::string> paths = real.files();
+            for (const auto& f : files) {
+                const std::string p = cpptools::ProjectIndex::normalizePath(fs::path(f.first).generic_u8string());
+                const std::string text = newui::wideToUtf8(f.second);
+                real.updateFile(p, &text);
+                paths.push_back(p);
+            }
+            codeIndex = real.snapshot();
+            cpptools::CppClassProvider provider(real);
+            classes->types.clear();
+            for (classmodel::Type& t : provider.typesOfIndexed(paths)) {
+                const std::string typeId = t.id;
+                classes->types[typeId] = std::make_shared<classmodel::Type>(std::move(t));
+            }
+            classify();
+            return std::shared_ptr<const ClassSnapshot>(classes);
+        };
+    }
+    ClassToolEdit run(const std::string& operations) {
+        json5::document doc;
+        EXPECT_FALSE(json5::from_string(operations, doc)) << operations;
+        return runClassEdit(*edits, doc, now());
+    }
+};
+
+}  // namespace
+
+TEST(ClassTools, AListOfShapesAndAVirtualAreaAreOneUndoStepReportedOnce) {
+    ToolHarness h;
+    const ClassToolEdit done = h.run(R"([{"op":"add_relationship","class":"Canvas","to":"Shape","choice":"has-many-owned"},
+                                         {"op":"toggle","class":"Shape","member":"area","flag":"virtual","on":true}])");
+    ASSERT_TRUE(done.ok) << done.error;
+    EXPECT_EQ(done.done, (std::vector<std::string>{ "Added field shapes_ (has many Shape, owned) to Canvas", "Made Shape::area virtual" }));
+    EXPECT_EQ(done.undo, "Claude: Added field shapes_ (has many Shape, owned) to Canvas; Made Shape::area virtual");
+    EXPECT_EQ(h.edits->undoLabel(), done.undo);
+    EXPECT_EQ(h.edits->lastEditId(), done.id);
+    EXPECT_EQ(done.files.size(), 2u);
+    EXPECT_EQ(h.buffer("canvas.h"), "#pragma once\n#include <memory>\n#include <vector>\n\n#include \"shape.h\"\n\nclass Canvas {\npublic:\n    void draw();\n\n"
+                                    "private:\n    int count_ = 0;\n    std::vector<std::unique_ptr<Shape>> shapes_;\n};\n");
+    EXPECT_EQ(h.buffer("shape.h"), "#pragma once\n\nclass Shape {\npublic:\n    virtual double area() const;\n};\n");
+    // One report, one change a file.
+    EXPECT_EQ(h.applied, 1u);
+    EXPECT_EQ(h.lastApplied.size(), 2u);
+    // One undo takes back both.
+    h.undoToSameBytes();
+    EXPECT_FALSE(h.edits->canUndo());
+}
+
+TEST(ClassTools, ARefusedOperationChangesNothingAndSaysWhichAndWhy) {
+    ToolHarness h;
+    const ClassToolEdit done = h.run(R"([{"op":"add_field","class":"Canvas","declaration":"int total_ = 0"},
+                                         {"op":"rename","class":"Shape","member":"perimeter","name":"edge"}])");
+    EXPECT_FALSE(done.ok);
+    EXPECT_EQ(done.error, "operation 2 (rename): Shape has no member perimeter; the operations before it were taken back; nothing was changed");
+    for (const auto& entry : h.before) {
+        EXPECT_EQ(h.buffer(entry.first), entry.second) << entry.first;
+    }
+    EXPECT_FALSE(h.edits->canUndo());
+    EXPECT_EQ(h.applied, 0u) << "nothing reported";
+    // A planner's own refusal is named the same way.
+    const ClassToolEdit refused = h.run(R"([{"op":"add_relationship","class":"Canvas","to":"Shape","choice":"inherits"},
+                                            {"op":"add_base","class":"Shape","base":"Canvas"}])");
+    EXPECT_FALSE(refused.ok);
+    EXPECT_EQ(refused.error.rfind("operation 2 (add_base): ", 0), 0u) << refused.error;
+    EXPECT_EQ(h.buffer("canvas.h"), h.before["canvas.h"]);
+    EXPECT_FALSE(h.edits->canUndo());
+}
+
+TEST(ClassTools, AnOperationPlansOnTheOnesBeforeIt) {
+    ToolHarness h;
+    // The field the first adds is renamed by the second, and its use by the third's method.
+    const ClassToolEdit done = h.run(R"([{"op":"add_field","class":"Canvas","declaration":"int total_ = 0"},
+                                         {"op":"rename","class":"Canvas","member":"total_","name":"sum_"},
+                                         {"op":"rename","class":"Canvas","member":"count_","name":"items_"}])");
+    ASSERT_TRUE(done.ok) << done.error;
+    EXPECT_EQ(h.buffer("canvas.h"), "#pragma once\n\nclass Canvas {\npublic:\n    void draw();\n\nprivate:\n    int items_ = 0;\n    int sum_ = 0;\n};\n");
+    EXPECT_EQ(h.buffer("canvas.cpp"), "#include \"canvas.h\"\n\nvoid Canvas::draw()\n{\n    items_ = 1;\n}\n");
+    EXPECT_EQ(done.done.back(), "Renamed Canvas::count_ to items_ (2 files)");
+    h.undoToSameBytes();
+}
+
+TEST(ClassTools, SetOwnershipWritesWhatTheMenuWrites) {
+    ToolHarness h;
+    ASSERT_TRUE(h.run(R"([{"op":"add_relationship","class":"Canvas","to":"Shape","choice":"has-many-owned"}])").ok);
+    const ClassToolEdit done = h.run(R"([{"op":"set_ownership","class":"Canvas","member":"shapes_","ownership":"shared"}])");
+    ASSERT_TRUE(done.ok) << done.error;
+    EXPECT_NE(h.buffer("canvas.h").find("    std::vector<std::shared_ptr<Shape>> shapes_;\n"), std::string::npos) << h.buffer("canvas.h");
+    EXPECT_EQ(done.done.front(), "Changed Canvas::shapes_ to std::vector<std::shared_ptr<Shape>>");
+}
+
+TEST(ClassTools, TheReadToolsGiveTheModel) {
+    ToolHarness h;
+    ASSERT_TRUE(h.run(R"([{"op":"add_relationship","class":"Canvas","to":"Shape","choice":"has-many-owned"}])").ok);
+    const auto text = [](mcp::ResultBuilder& b) { return mcp::toJsonText(b.finish()); };
+    {
+        mcp::ResultBuilder b;
+        findClasses(b, *h.classes, "sha", 10);
+        const std::string json = text(b);
+        EXPECT_NE(json.find(R"("name":"Shape","kind":"class","at":")"), std::string::npos) << json;
+        EXPECT_EQ(json.find("Canvas"), std::string::npos) << json;
+    }
+    {
+        mcp::ResultBuilder b;
+        std::string error;
+        ASSERT_TRUE(describeClass(b, *h.classes, "Canvas", false, error)) << error;
+        const std::string json = text(b);
+        EXPECT_NE(json.find(R"("name":"shapes_","type":"std::vector<std::unique_ptr<Shape>>","access":"private","relationship":{"kind":"owns","multiplicity":"many","certainty":"declared","target":"Shape")"),
+                  std::string::npos) << json;
+        EXPECT_NE(json.find(R"j("name":"draw","signature":"void draw()","access":"public")j"), std::string::npos) << json;
+        EXPECT_NE(json.find(R"(canvas.cpp:3")"), std::string::npos) << "draw's definition: " << json;
+    }
+    {
+        mcp::ResultBuilder b;
+        std::string error;
+        ASSERT_TRUE(describeRelations(b, *h.classes, "Shape", 1, error)) << error;
+        const std::string json = text(b);
+        EXPECT_NE(json.find(R"({"from":"Canvas","to":"Shape","kind":"owns","multiplicity":"many","certainty":"declared","via":"shapes_","container":"std::vector"})"),
+                  std::string::npos) << json;
+    }
+    mcp::ResultBuilder b;
+    std::string error;
+    EXPECT_FALSE(describeClass(b, *h.classes, "Nothing", false, error));
+    EXPECT_EQ(error, "no class Nothing in the class model (class_find lists them)");
 }

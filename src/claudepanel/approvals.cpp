@@ -35,7 +35,8 @@ Approvals::Decision Approvals::decide(const Request& request) {
                      "debug_threads", "debug_modules", "debug_registers", "debug_source", "debug_disassemble",
                      "debug_read_memory", "debug_list_breakpoints", "debug_output", "debug_select_frame",
                      "debug_select_thread", "designer_state", "designer_classes", "designer_edit", "designer_wire",
-                     "designer_create_controller"})) {
+                     "designer_create_controller", "class_find", "class_info", "class_relations", "class_edit",
+                     "diagram_edit"})) {
         return {Rule::Allow, {}, {}};
     }
     if (among(tool, {"build_select", "build_configure", "build_run"})) {

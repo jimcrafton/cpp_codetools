@@ -29,6 +29,10 @@
 //                   <cwd>\other.cpp ("b" -> "B"), each with its tool event, then normal
 //   fixes           prompt -> if it names main.cpp:3, edit_document over the IDE's pipe on <cwd>\main.cpp
 //                   ("missing" -> "0"), with its tool event; then normal
+//   classes         prompt -> class_edit over the IDE's pipe: Canvas gets "has many Shape, owned" and Shape::area becomes
+//                   virtual (one call); a prompt naming "refuse" instead sends a field to add and a rename of a member
+//                   that isn't there; a prompt naming "read" sends class_info of Canvas. Each with its tool event, and the
+//                   answer passed back as the real sidecar does (the content blocks as JSON text); then normal
 //   designs         prompt -> designer_edit over the IDE's pipe on <cwd>\form.newui (adds Buttons okButton "OK" and
 //                   cancelButton "Cancel" anchored Right|Bottom), each with its tool event; a prompt naming "wire" then
 //                   also designer_wire okButton.onClick to onOkClick; then normal
@@ -44,6 +48,7 @@
 //   readShare       prompt -> checkPath for a \\127.0.0.1 share file, <cwd>\inside.cpp and C:\Windows\win.ini (as Read
 //                   would); the host's pathCheck is echoed as {"type":"pathCheckSeen","answer":...}, then, as the real
 //                   sidecar does for a path that is not local, pathDenied and the end of the turn
+#include <mcp/json.h>
 #include <mcp/pipe.h>
 
 #include <windows.h>
@@ -155,7 +160,8 @@ std::string rawString(const std::string& line, const std::string& key) {
 // What the callsTool scenario does on a prompt: one tools/call, its answer read and dropped. False when the IDE's
 // pipe is not there.
 // One tools/call over the IDE's pipe, as the engine's bridge makes it; waits for the reply. argsJson: JSON-escaped already.
-bool callIdeTool(const std::string& pipe, const std::string& tool = "ide_status", const std::string& argsJson = "{}") {
+bool callIdeTool(const std::string& pipe, const std::string& tool = "ide_status", const std::string& argsJson = "{}",
+                 std::string* answer = nullptr) {
     mcp::PipeClient client;
     if (!client.connect(std::wstring(pipe.begin(), pipe.end()), 10000)) {
         return false;
@@ -181,8 +187,46 @@ bool callIdeTool(const std::string& pipe, const std::string& tool = "ide_status"
             std::fprintf(stderr, "fake: %s answered %s", tool.c_str(), reply.c_str());   // shown in the IDE's Output
             std::fflush(stderr);
         }
+        if (answer != nullptr) {
+            *answer = reply;
+        }
     }
     return true;
+}
+
+// `text` as a JSON string, quotes included.
+std::string jsonString(const std::string& text) {
+    std::string out = "\"";
+    for (char c : text) {
+        if (c == '"' || c == '\\') {
+            out += '\\';
+            out += c;
+        } else if (c == '\n') {
+            out += "\\n";
+        } else if (static_cast<unsigned char>(c) < 0x20) {
+            char escaped[8];
+            std::snprintf(escaped, sizeof(escaped), "\\u%04x", static_cast<unsigned>(static_cast<unsigned char>(c)));
+            out += escaped;
+        } else {
+            out += c;
+        }
+    }
+    return out + "\"";
+}
+
+// Calls an IDE tool with its tool events around it, the answer passed on as the real sidecar passes it (its content
+// blocks as JSON text, failed when the IDE said ok:false).
+void toolWithEvents(const std::string& pipe, const std::string& use, const std::string& tool, const std::string& args) {
+    send(R"({"type":"tool","conversationId":"c1","toolUseId":")" + use + R"(","name":"mcp__codetools__)" + tool + R"(","input":)" + args + "}");
+    std::string reply;
+    const bool reached = callIdeTool(pipe, tool, args, &reply);
+    mcp::JsonReply parsed;
+    json5::from_string(reply, parsed.doc());
+    const json5::value content = mcp::jget(mcp::jget(parsed.doc(), "result"), "content");
+    const std::string blocks = content.is_array() ? mcp::valueText(content) : std::string("[]");
+    const bool failed = !reached || reply.find(R"(\"ok\":false)") != std::string::npos;
+    send(R"({"type":"tool","conversationId":"c1","toolUseId":")" + use + R"(","result":)" + jsonString(blocks) + R"(,"isError":)" +
+         (failed ? "true" : "false") + "}");
 }
 
 // "\\\\.\\pipe\\x" (JSON-escaped, as rawString gives it) -> \\.\pipe\x
@@ -370,6 +414,21 @@ int main(int argc, char** argv) {
                     const bool ok = callIdeTool(pipe, "edit_document", args);
                     send(std::string(R"({"type":"tool","conversationId":"c1","toolUseId":"f1","result":"edited","isError":)") +
                          (ok ? "false" : "true") + "}");
+                }
+                if (scenario == "classes") {
+                    std::string ops;
+                    if (line.find("refuse") != std::string::npos) {
+                        ops = R"([{"op":"add_field","class":"Canvas","declaration":"int total_ = 0"},)"
+                              R"({"op":"rename","class":"Shape","member":"perimeter","name":"edge"}])";
+                    } else if (line.find("read") == std::string::npos) {
+                        ops = R"([{"op":"add_relationship","class":"Canvas","to":"Shape","choice":"has-many-owned"},)"
+                              R"({"op":"toggle","class":"Shape","member":"area","flag":"virtual","on":true}])";
+                    }
+                    if (ops.empty()) {
+                        toolWithEvents(pipe, "k1", "class_info", R"({"class":"Canvas"})");
+                    } else {
+                        toolWithEvents(pipe, "k1", "class_edit", R"({"operations":)" + ops + "}");
+                    }
                 }
                 if (scenario == "designs") {
                     const std::string path = R"("path":")" + cwd + R"(\\form.newui")";

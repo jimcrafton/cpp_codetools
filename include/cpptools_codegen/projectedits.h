@@ -94,6 +94,14 @@ std::vector<std::string> namesIn(const std::string& type);
 // The text with `#include "spelled"` after its last #include (else after #pragma once and a leading comment); as it was
 // when it includes that already.
 std::string withInclude(const std::string& text, const std::string& spelled);
+// The standard headers what a type (or a declaration) names needs: "std::vector<std::unique_ptr<Shape>>" gives <memory>
+// and <vector> (sorted, each once).
+std::vector<std::string> standardHeadersFor(const std::string& type);
+// The text with `#include <header>`, sorted into its system-include block (the first run of `#include <...>` lines); with
+// none, a new block after #pragma once (else after the last #include, else at the top), a blank line after it. As it
+// was when it includes the header already.
+std::string withSystemInclude(const std::string& text, const std::string& header);
+
 // The text with a forward declaration (`class Shape;`, inside `namespace ns { }` for ns::Shape) at file scope after its
 // #includes; as it was when the text declares it already.
 std::string withForwardDeclaration(const std::string& text, const std::string& qualifiedName, bool isStruct);

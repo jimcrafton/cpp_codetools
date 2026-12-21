@@ -400,7 +400,7 @@ edit tools standard). The panel's tool rows: "Added field shapes_ (has many Shap
 | CL-3c Project-wide edits (**built 2026-12-20**, committed 818ce0f; follow-ups built 2026-12-20, see "CL-3c follow-ups") | Rename a class or member (F2 inline in the diagram and the Symbols view) through find-references; a field's type inline with the text editor's completion, rewriting `.` / `->` at uses when it changes between value and pointer; Change Signature (declaration, definition and call sites: add a parameter with a default, remove one, reorder). Anything references can't reach (macro bodies, files outside the index) is listed as diagnostics rather than skipped silently. | GUI test: rename a member used in three files from the diagram; every use changes, one undo restores all three; a value field made a pointer rewrites its uses; a rename touching a macro body reports it. |
 | CL-3d Classes, templates and inline types (**built 2026-12-20**, see "CL-3d as built") | Template definitions placed in the header (the `sourceFileOf` bug); template parameters shown in the Symbols view and the diagram (`Box<T>`, types using them, `visit<U>` with a "template" badge); Add Class in place (a dashed box, a name typed, Enter writes the `.h`/`.cpp` and the CMake line; a template is header only), its namespace click-to-edit (Move to Namespace), file names following the class until first saved; the header's `<>` menu (add a type or value parameter, Not a template, moving definitions between the `.cpp` and the header and the `.cpp` in or out of the build); a method's `<>` (member template); a field's or return type's inline editor with the template parameters and "New template parameter X" first; the selected method's parameter chips (retype, rename, remove, add). | Golden tests for the template placement and each operation (apply and undo = identical bytes); GUI test on the diagram: Add Class, a name, Enter (files and CMake line written), `<>` makes it a template (header only, the `.cpp` out of the build), a method from the band's `+`, a parameter's type to the template parameter from the list, a parameter renamed, one added with a default, one removed, the method made a member template; the header matches a golden file and Ctrl+Z steps back through each edit. |
 | CL-4 Relationships (**built 2026-12-20**, see "CL-4 as built") | Draw a relationship (§4); the ownership and multiplicity menu (§5.3); cross-class drag (§5.4); project rule table in `.codetools/classview.json5`. | GUI tests: "Has many (owned)" from Canvas to Shape writes `std::vector<std::unique_ptr<Shape>> shapes_;` and the include; owns → shares rewrites `make_unique`; moving `path_` from Canvas to Document adds the relationship and rewrites its uses. |
-| CL-5 Claude tools | §6 tools, policy, path table, edit observer, panel rows. | Fake sidecar: `class_edit` add_relation is one undo group, returns its diagnostics and appears in the turn summary; live: "Give Canvas a list of shapes it owns". |
+| CL-5 Claude tools (**built 2026-12-20**, see "CL-5 as built") | §6 tools, policy, path table, edit observer, panel rows. | Fake sidecar: `class_edit` add_relation is one undo group, returns its diagnostics and appears in the turn summary; live: "Give Canvas a list of shapes it owns". |
 | CL-6 bob | bob provider, access levels, rule table and codegen (after B-3). | A bob fixture's classes in the Symbols view and a diagram, with `array of:` shown as Many; an access drag on a bob class writes bob code. |
 
 **Why CL-3 is three phases.** Each one rests on the one before and ends with something you can use. CL-3a is the
@@ -1016,6 +1016,105 @@ from the diagram and, where it has the element, the Symbols view.
     own.
   - Not GUI-tested: the Symbols badge click, a drop to empty space, a header dropped on a box, Keyed's key field,
     pull up / push down from the diagram.
+
+CL-4 follow-ups (after 438bd8d).
+- **Standard headers.** Relationship edits, Change Type and the ownership changes add the standard headers their types
+  need (`cg::standardHeadersFor`: `<memory>` for unique_ptr/shared_ptr/weak_ptr, `<vector>`, `<map>`, `<list>`,
+  `<optional>`, `<string>`, `<unordered_map>`, `<set>`, `<array>`, `<functional>`, `<variant>`, `<cstdint>`...) when
+  the file doesn't include them itself. `cg::withSystemInclude` sorts each into the file's first block of
+  `#include <...>` lines. With no such block, a new one goes right under `#pragma once` (else after the last
+  `#include`, else at the top), with a blank line before the project includes.
+- **A moved or copied member brings what its type needs** to the target's header: the project include, a forward
+  declaration where a pointer or reference is enough, or the standard header (`withHeadersFor` on the declaration).
+- **The flaky Claude-panel test** (`CodetoolsClaudeGui.ATurnThatChangedFilesSaysWhichAndCanBeUndone`). The cause:
+  - The panel's context chips were refreshed by a 700 ms poll.
+  - When a turn's edit opened a file, its chip turned up at the next tick, which could come after the turn row. The
+    input area grew and the Undo button moved.
+  - In the failing runs the click landed on `claudeChip.document`. A temporary log of root-view presses showed it; it
+    happened about 2 times in 15, also with the test run alone.
+  - The fix: the chips refresh when the active tab changes (`onActiveSourceChanged`) and when a turn ends, so the
+    layout settles with the turn row. The test passed 20 out of 20 alone, and two full runs follow below.
+- Tests: `StandardHeaders.*` (3, cpptools_codegen); `ClassEditsCl4.AMovedMemberBringsWhatItsTypeNeeds`,
+  `ChangeTypeAddsTheStandardHeaderItNeeds`; the CL-4 goldens updated for the headers.
+
+CL-5 as built.
+The tools are on the IDE's MCP server and go through the same `ClassEdits` and back end as the views. A call's edits
+are exact, applied at once (not saved), one undo step a call, reported to the edit observer (so they are in the turn
+summary and Undo this turn reverts them) and named on the panel's row.
+- **`ClassTools.h/.cpp`** (nativeeditcontrols_core, which now links `mcp`). These are plain functions over a
+  `ClassSnapshot`, unit-tested with the real back end and index.
+  - `findClasses`, `describeClass` and `describeRelations` are the read tools.
+  - `runClassEdit` turns each operation into a `MemberEditRequest`, applies it, and reads the model again before the
+    next operation. A class is found by its qualified name, or by its plain name when only one class has it. A member
+    is found by name, plus `signature` for an overload.
+- **One undo step a call.** `ClassEdits::beginGroup` / `endGroup(label)` / `cancelGroup`:
+  - Each operation is applied as usual, so the next one plans on its result, but nothing is reported.
+  - `endGroup` merges them into one history entry (each file keeps its first `before` and last `after`), runs their
+    checks together on the result, and reports once (`onApplied`).
+  - `cancelGroup` undoes them, unreported.
+  - The undo label is "Claude: " followed by each operation in words.
+- **Reading the model between operations.** `ProjectExplorer::classesNow(buffers)` brings the class model up to date
+  on the UI thread, with the operation's changed files read from the edit itself. The unsaved texts would come later:
+  the editor publishes them after its background highlight pass.
+- **The tools** (`ide/McpClassTools.cpp`):
+  - `class_find {filter, limit}`, `class_info {class, inherited?}`, `class_relations {class, depth}` as the order
+    describes; class_info also lists the problems the last edit's checks found.
+  - `class_edit {operations[], waitSeconds?}` has every operation the UI has, with the names in its tool description.
+    It is applied on the UI thread; the pipe thread then waits (default 30 s, at most 120) for the edit's checks.
+  - The answer: `summary`, `undo`, the operations in words, the files, and `diagnostics` (file, line, column,
+    severity, message). When the checks are still running it adds `checksRunning: true` and says so.
+  - A refusal: "operation 2 (rename): Shape has no member perimeter; the operations before it were taken back;
+    nothing was changed".
+  - `diagram_edit {path, operations[]}`: add, add_related, remove, fold, move, relayout. All are checked before any is
+    applied. The diagram change goes to the edit observer, and `ClassDiagramEditor::replaceDocumentText` (new) lets
+    Undo this turn restore it.
+- **Policy, path table, approvals:**
+  - class_find, class_info and class_relations are read-only; class_edit and diagram_edit are standard.
+  - diagram_edit has a `path` (in `mcp::pathArguments` and `fileToChange`, so the outside-folder question applies).
+    class_edit names no file: it changes only the folder's classes.
+  - The panel allows all five without a card, like designer_edit.
+- **Panel rows.** While a call runs, the row says what its input asks for. Once it is done, the answer's `summary`
+  ("Added field shapes_ (has many Shape, owned) to Canvas; Made Shape::area virtual", "Renamed Canvas::count_ to
+  items_ (2 files)"). It is read from the content blocks the sidecar passes on, and still found when the sidecar cut
+  the answer short.
+- **The bob seam.** Each operation goes to the back end for its type's language (`ClassEdits::request`). A language
+  with none gets "classes in bob can't be edited here yet", named as that operation's refusal.
+- **Changed from the plan:**
+  - The tool rows' words come from the answer, so the row shows the field's real name and "(N files)".
+  - `remove_template_parameter` removes only a class's only parameter (as Not a template). Removing one of several is
+    refused with that reason: the back end has no such edit yet.
+  - add_relationship writes a private field, as the diagram does.
+  - class_edit asks no question: its files are the open folder's classes, and the path gate has no path to check.
+  - The class model is brought up to date on the UI thread for each operation. That is quick for a folder whose
+    classes are already read, but the first read of a large folder blocks for a moment.
+  - `fieldShape` / `withOwnership` were moved out of the Ownership menu, so set_ownership writes exactly what the menu
+    writes. A field whose target is written unqualified now counts as holding a class too.
+- **Fixes along the way:**
+  - add_relationship through a request with no access wrote a public field. The tools set private; the views always
+    did.
+- **Tests:**
+  - nativeeditcontrols, the real back end and index: `ClassTools.*` (5):
+    - two operations make one undo step, reported once, and one undo restores the bytes;
+    - a refused operation (missing member, then a planner's cycle refusal) changes nothing and is named;
+    - an operation plans on the ones before it (add a field, rename it, rename another across 2 files);
+    - set_ownership;
+    - the read tools' JSON.
+  - claudepanel: the class rows' words, and a class_edit row taking its answer's words (whole, and cut short).
+  - cppdebug_tests: `McpPolicy.ClassToolsReadOrEditLikeDocuments`; the path table test covers diagram_edit.
+  - GUI, fake sidecar (`classes` scenario), real IDE: `CodetoolsClaudeGui.AClassEditIsOneUndoStepInTheTurnAndUndoThisTurnRevertsIt`:
+    - class_find and class_info return the model once the folder is indexed;
+    - a call adding "has many Shape, owned" to Canvas and making Shape::area virtual changes 2 files (turn summary),
+      writes the field with `<memory>` and `<vector>`, and its row says it in words;
+    - the answer on the row carries one undo label for both operations and its diagnostics;
+    - Undo this turn restores both files;
+    - the same call again is taken back whole by one Edit > Undo Last Class Edit;
+    - a call whose second operation is refused changes nothing and its row names operation 2 and why.
+  - All unit suites pass: nativeeditcontrols 1265 + 2 skipped, cpptools_codegen 162, cpptools 120, newui 2153,
+    claudepanel 116, cppdebug 77 + 1 skipped, the rest unchanged; checkViewOwnership clean.
+  - Full GUI suites, run twice as asked: codetools_guitests 93/93 both times (the formerly flaky test included);
+    guitest_tests 29 + 3 skipped. The third skip is the two-monitor DPI test, which needs two monitors at 100%.
+  - Live with the real Claude: not run here, because a real turn uses the user's Claude subscription (never billed by
+    accident). The prompt to try is "Give Canvas a list of shapes it owns, then make Shape::area virtual".
 
 ## 9. Open questions
 

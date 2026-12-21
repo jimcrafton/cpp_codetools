@@ -673,6 +673,7 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/ClassEdits.cpp
     extension/NativeEditControls/CppClassEditBackend.cpp
     extension/NativeEditControls/MemberEditMenu.cpp
+    extension/NativeEditControls/ClassTools.cpp
     extension/NativeEditControls/ChangeSignatureDialog.cpp
     extension/NativeEditControls/InlineEditField.cpp
     extension/NativeEditControls/HiddenBuffer.cpp
@@ -699,7 +700,7 @@ target_compile_definitions(nativeeditcontrols_core PUBLIC
 
 set(VSEXT_INCLUDES "C:/Program Files/Microsoft Visual Studio/18/Community/VSSDK/VisualStudioIntegration/Common/Inc")
 target_include_directories(nativeeditcontrols_core PUBLIC include ${VSEXT_INCLUDES})
-target_link_libraries(nativeeditcontrols_core PUBLIC cpptools cpptools_codegen cpptools_analysis cmakemodel newui lex cppdebug user32.lib gdi32.lib comdlg32.lib)
+target_link_libraries(nativeeditcontrols_core PUBLIC cpptools cpptools_codegen cpptools_analysis cmakemodel newui lex cppdebug mcp user32.lib gdi32.lib comdlg32.lib)
 add_dependencies(nativeeditcontrols_core cpptools_version)
 
 # newui ownership rules (CLAUDE.md, "UI classes are views"): fails the build on a new finding.
@@ -784,6 +785,7 @@ add_executable(codetools
     ide/McpController.cpp
     ide/McpCMakeTools.cpp
     ide/McpDesignerTools.cpp
+    ide/McpClassTools.cpp
     ide/McpPolicy.cpp
     ide/McpTools.cpp
     ide/LaunchSettingsDialog.cpp

@@ -112,6 +112,84 @@ std::string designerOperation(const json5::value& op) {
     return kind;
 }
 
+// The last part of a qualified name.
+std::string lastPart(const std::string& qualified) {
+    const std::size_t colon = qualified.rfind("::");
+    return colon == std::string::npos ? qualified : qualified.substr(colon + 2);
+}
+
+// class_* calls in words, from the input: what a class_edit row says until its result has the exact words.
+std::string classSummary(const std::string& tool, const json5::value& in) {
+    const std::string cls = str(in, "class");
+    if (tool == "class_find") {
+        const std::string filter = str(in, "filter");
+        return filter.empty() ? "Listed the classes" : "Found classes matching \"" + cut(filter, Conversation::kMaxInputSummaryChars) + "\"";
+    }
+    if (tool == "class_info") {
+        return "Read class " + cls;
+    }
+    if (tool == "class_relations") {
+        return "Read the relations of " + cls;
+    }
+    if (tool == "diagram_edit") {
+        return "Edited the diagram";
+    }
+    std::string out;
+    for (const json5::value& op : json5::array_view(mcp::jget(in, "operations"))) {
+        const std::string kind = str(op, "op");
+        const std::string owner = lastPart(str(op, "class"));
+        const std::string member = str(op, "member");
+        std::string words;
+        if (kind == "add_relationship") {
+            const std::string target = lastPart(str(op, "to"));
+            const std::string choice = str(op, "choice");
+            words = choice == "inherits" ? "Made " + owner + " derive from " + target : "Added a field for " + target + " to " + owner;
+        } else if (kind == "rename") {
+            words = "Renamed " + (member.empty() ? owner : owner + "::" + member) + " to " + str(op, "name");
+        } else if (kind == "add_field" || kind == "add_method") {
+            words = std::string(kind == "add_field" ? "Added field " : "Added method ") + str(op, "declaration") + " to " + owner;
+        } else if (kind == "add_class") {
+            words = "Added class " + str(op, "name");
+        } else {
+            words = kind + (owner.empty() ? "" : " " + owner) + (member.empty() ? "" : "::" + member);
+        }
+        out += (out.empty() ? "" : "; ") + words;
+    }
+    return out.empty() ? "Edited classes" : out;
+}
+
+// The "summary" a tool's answer carries, as the sidecar passes it on (the answer's JSON, or its content blocks, maybe cut
+// short); "" when it has none.
+std::string resultSummary(const std::string& result) {
+    mcp::JsonReply parsed;
+    if (!json5::from_string(result, parsed.doc())) {
+        json5::value v = parsed.doc();
+        if (v.is_array()) {
+            for (const json5::value& block : json5::array_view(v)) {
+                const std::string text = str(block, "text");
+                if (!text.empty()) {
+                    return resultSummary(text);
+                }
+            }
+        }
+        return v.is_object() ? str(v, "summary") : std::string();
+    }
+    // Cut short: the key, plain or escaped inside the content's text.
+    for (const std::string quote : {std::string("\""), std::string("\\\"")}) {
+        const std::string key = quote + "summary" + quote + ":" + quote;
+        const std::size_t at = result.find(key);
+        if (at == std::string::npos) {
+            continue;
+        }
+        const std::size_t start = at + key.size();
+        const std::size_t end = result.find(quote, start);
+        if (end != std::string::npos) {
+            return result.substr(start, end - start);
+        }
+    }
+    return std::string();
+}
+
 // designer_* calls in words ("Added Button okButton to buttonPanel"); empty for any other tool.
 std::string designerSummary(const std::string& tool, const json5::value& in) {
     if (tool == "designer_edit") {
@@ -177,6 +255,9 @@ std::string Conversation::toolSummary(const std::string& name, const std::string
             return std::string(v.verb) + " " + shown;
         }
     }
+    if (parsed && (tool.rfind("class_", 0) == 0 || tool == "diagram_edit")) {
+        return cut(classSummary(tool, in), kMaxInputSummaryChars * 2);
+    }
     if (parsed && tool.rfind("designer_", 0) == 0) {
         const std::string summary = designerSummary(tool, in);
         if (!summary.empty()) {
@@ -198,7 +279,14 @@ std::string Conversation::toolSummary(const std::string& name, const std::string
 void Conversation::renderTool(Block& b) const {
     std::string file;
     int line = 0;
-    const std::string summary = toolSummary(b.name, b.input, file, line);
+    std::string summary = toolSummary(b.name, b.input, file, line);
+    // class_edit: once it is done, its answer's words ("Renamed Shape::area to surfaceArea (5 files)").
+    if (b.finished && !b.failed && !b.denied && b.name.size() >= 10 && b.name.compare(b.name.size() - 10, 10, "class_edit") == 0) {
+        const std::string exact = resultSummary(b.result);
+        if (!exact.empty()) {
+            summary = cut(exact, kMaxInputSummaryChars * 4);
+        }
+    }
     std::wstring header(1, b.expanded ? kExpanded : kCollapsed);
     header += L' ';
     header += newui::utf8ToWide(summary);

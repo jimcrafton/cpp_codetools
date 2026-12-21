@@ -218,6 +218,19 @@ namespace CodeToolsVsix
         // Each applied edit, and each undo, file by file: for the MCP edit observer.
         newui::Delegate<ClassEdits, const std::vector<FileChange>&> onApplied;
 
+        // CL-5: several edits as one. Between beginGroup and endGroup each edit is applied as usual (the next one plans on
+        // its result) but nothing is reported; endGroup makes them one undo step called `label`, its checks the edits'
+        // together, and reports it once (onApplied); cancelGroup takes them all back unreported. Returns the step's id
+        // (0: the group made no edit).
+        void beginGroup();
+        std::uint64_t endGroup(const std::string& label);
+        void cancelGroup();
+        bool grouping() const { return grouping_; }
+        // The files an edit changed so far as (path, text now), and whether its checks are still running; its diagnostics.
+        std::vector<std::pair<std::wstring, std::wstring>> changesOf(std::uint64_t id) const;
+        bool checking(std::uint64_t id) const;
+        std::vector<EditDiagnostic> diagnosticsOf(std::uint64_t id) const;
+
     protected:
         void beforeDestruction() override;
 
@@ -244,6 +257,7 @@ namespace CodeToolsVsix
             std::vector<std::pair<std::wstring, std::string>> read;
             std::shared_ptr<const classmodel::CodeIndex> index;
             std::shared_ptr<const ClassSnapshot> classes;
+            bool delivered = false;            // the wanted run came back
         };
         struct Job
         {
@@ -276,6 +290,8 @@ namespace CodeToolsVsix
         std::uint64_t run_ = 0;
         std::uint64_t nextJob_ = 0;
         std::uintptr_t recheckTimer_ = 0;   // a postDelayed handle; 0 none
+        bool grouping_ = false;
+        std::uint64_t groupFirst_ = 0;      // the first entry id the group may hold
 
         // The worker: one thread for the window's life, taking jobs in order.
         std::thread worker_;

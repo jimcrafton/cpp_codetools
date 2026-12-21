@@ -369,9 +369,171 @@ namespace CodeToolsVsix
             watched_.push_back(std::move(watch));
             queueChecks(watched_.back(), true);
         }
-        onApplied(*this, entry.changes);
+        if (!grouping_) {
+            onApplied(*this, entry.changes);
+        }
         onChanged(*this);
         return true;
+    }
+
+    void ClassEdits::beginGroup()
+    {
+        if (grouping_) {
+            throw std::runtime_error("ClassEdits::beginGroup: a group is open already");
+        }
+        grouping_ = true;
+        groupFirst_ = nextEntry_ + 1;
+    }
+
+    void ClassEdits::cancelGroup()
+    {
+        if (!grouping_) {
+            throw std::runtime_error("ClassEdits::cancelGroup: no group is open");
+        }
+        while (!history_.empty() && history_.back().id >= groupFirst_) {
+            std::string error;
+            if (!undo(error)) {
+                throw std::runtime_error("ClassEdits::cancelGroup: " + error);
+            }
+        }
+        grouping_ = false;
+    }
+
+    std::uint64_t ClassEdits::endGroup(const std::string& label)
+    {
+        if (!grouping_) {
+            throw std::runtime_error("ClassEdits::endGroup: no group is open");
+        }
+        grouping_ = false;
+        std::size_t first = history_.size();
+        while (first > 0 && history_[first - 1].id >= groupFirst_) {
+            --first;
+        }
+        if (first == history_.size()) {
+            return 0;
+        }
+        const auto key = [](const std::wstring& path) { return newui::toLowerCase(newui::normalizePath(newui::wideToUtf8(path))); };
+        const auto addOnce = [&key](std::vector<std::wstring>& to, const std::wstring& path) {
+            for (const std::wstring& p : to) {
+                if (key(p) == key(path)) {
+                    return;
+                }
+            }
+            to.push_back(path);
+        };
+        // One change a file: its first `before`, its last `after`.
+        Entry merged;
+        merged.id = ++nextEntry_;
+        merged.label = label;
+        std::vector<bool> gone;
+        for (std::size_t i = first; i < history_.size(); ++i) {
+            for (const FileChange& change : history_[i].changes) {
+                std::size_t at = merged.changes.size();
+                for (std::size_t k = 0; k < merged.changes.size(); ++k) {
+                    if (key(merged.changes[k].path) == key(change.path)) {
+                        at = k;
+                    }
+                }
+                if (at == merged.changes.size()) {
+                    merged.changes.push_back(change);
+                    gone.push_back(false);
+                    continue;
+                }
+                FileChange& m = merged.changes[at];
+                m.after = change.after;
+                if (change.kind == FileChange::Kind::Removed) {
+                    gone[at] = m.kind == FileChange::Kind::Created;   // made and taken away again: nothing to undo
+                    m.kind = FileChange::Kind::Removed;
+                    m.onDisk = change.onDisk;
+                } else if (change.kind == FileChange::Kind::Created && m.kind == FileChange::Kind::Removed) {
+                    m.kind = FileChange::Kind::Edit;
+                    gone[at] = false;
+                }
+            }
+            for (const std::wstring& p : history_[i].opened) {
+                addOnce(merged.opened, p);
+            }
+            for (const std::wstring& p : history_[i].hidden) {
+                addOnce(merged.hidden, p);
+            }
+        }
+        std::vector<FileChange> kept;
+        for (std::size_t k = 0; k < merged.changes.size(); ++k) {
+            const FileChange& m = merged.changes[k];
+            if (!gone[k] && !(m.kind == FileChange::Kind::Edit && m.before == m.after)) {
+                kept.push_back(m);
+            }
+        }
+        merged.changes = std::move(kept);
+        // The edits' checks run together, on the result.
+        Watched watch;
+        watch.id = merged.id;
+        watch.label = label;
+        for (std::size_t i = first; i < history_.size(); ++i) {
+            const std::uint64_t id = history_[i].id;
+            cancelJobs(id);
+            for (auto it = watched_.begin(); it != watched_.end();) {
+                if (it->id != id) {
+                    ++it;
+                    continue;
+                }
+                watch.subjects.insert(watch.subjects.end(), it->subjects.begin(), it->subjects.end());
+                watch.checks.insert(watch.checks.end(), it->checks.begin(), it->checks.end());
+                for (const std::wstring& p : it->files) {
+                    addOnce(watch.files, p);
+                }
+                it = watched_.erase(it);
+            }
+        }
+        history_.erase(history_.begin() + static_cast<std::ptrdiff_t>(first), history_.end());
+        history_.push_back(merged);
+        if (history_.size() > kMaxUndo) {
+            history_.erase(history_.begin());
+        }
+        if (!watch.checks.empty()) {
+            requeueRunning();
+            watched_.push_back(std::move(watch));
+            queueChecks(watched_.back(), true);
+        }
+        publish();
+        if (!merged.changes.empty()) {
+            onApplied(*this, merged.changes);
+        }
+        onChanged(*this);
+        return merged.id;
+    }
+
+    std::vector<std::pair<std::wstring, std::wstring>> ClassEdits::changesOf(std::uint64_t id) const
+    {
+        std::vector<std::pair<std::wstring, std::wstring>> out;
+        for (const Entry& e : history_) {
+            if (e.id == id) {
+                for (const FileChange& c : e.changes) {
+                    out.emplace_back(c.path, c.after);
+                }
+            }
+        }
+        return out;
+    }
+
+    bool ClassEdits::checking(std::uint64_t id) const
+    {
+        for (const Watched& w : watched_) {
+            if (w.id == id) {
+                return !w.delivered;
+            }
+        }
+        return false;
+    }
+
+    std::vector<EditDiagnostic> ClassEdits::diagnosticsOf(std::uint64_t id) const
+    {
+        for (const Watched& w : watched_) {
+            if (w.id == id) {
+                return w.found;
+            }
+        }
+        return {};
     }
 
     bool ClassEdits::undo(std::string& error)
@@ -480,7 +642,7 @@ namespace CodeToolsVsix
             }
         }
         publish();
-        if (!reversed.empty()) {
+        if (!reversed.empty() && !grouping_) {
             onApplied(*this, reversed);
         }
         onChanged(*this);
@@ -675,6 +837,7 @@ namespace CodeToolsVsix
         job.cancel = std::make_shared<std::atomic<bool>>(false);
         job.input.cancel = job.cancel;
         edit.job = job.id;
+        edit.delivered = false;
         edit.read = job.input.files;
         edit.index = job.input.index;
         edit.classes = job.input.classes;
@@ -815,6 +978,7 @@ namespace CodeToolsVsix
         if (w == nullptr || w->job != job) {
             return;   // undone, or a newer run is wanted
         }
+        w->delivered = true;
         if (found.empty()) {
             // Nothing (left) to report: it stops being watched.
             for (auto it = watched_.begin(); it != watched_.end(); ++it) {
