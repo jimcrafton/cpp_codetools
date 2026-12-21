@@ -1,0 +1,4 @@
+D:\code\bob\tests\programs\notYet.bob:1:9: error: program 'notYet' has no entry point; add 'msg main: (args: array) -> int32 { ... }' [sema.noMain]
+    program notYet, 0.1.0
+            ^~~~~~
+1 error

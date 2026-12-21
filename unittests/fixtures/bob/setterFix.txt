@@ -1,0 +1,8 @@
+setter.bob:6:11: error: write the setter as 'count := …'; 'count:' would be an ordinary keyword message [sema.setterSyntax]
+            c count: 5;
+              ^~~~~~
+    fix: replace 'count:' with 'count :='
+setter.bob:7:14: error: undeclared identifier 'undefinedThing' [sema.undeclared]
+            x := undefinedThing + 1;
+                 ^~~~~~~~~~~~~~
+2 errors

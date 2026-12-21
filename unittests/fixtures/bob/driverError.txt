@@ -1,0 +1,1 @@
+bobc: error: input file 'missing.bob' not found

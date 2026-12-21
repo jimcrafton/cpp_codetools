@@ -1,0 +1,335 @@
+#include "build/bobbackend.h"
+
+#include <algorithm>
+#include <set>
+
+namespace build {
+
+namespace {
+
+std::mutex& toolOptionsMutex() {
+    static std::mutex m;
+    return m;
+}
+
+BobToolOptions& toolOptions() {
+    static BobToolOptions options;
+    return options;
+}
+
+std::filesystem::file_time_type modified(const std::filesystem::path& file, bool& exists) {
+    std::error_code ec;
+    const std::filesystem::file_time_type t = std::filesystem::last_write_time(file, ec);
+    exists = !ec;
+    return t;
+}
+
+std::string typeOf(bob::TargetKind kind) {
+    switch (kind) {
+    case bob::TargetKind::Uefi: return "EFI application";
+    case bob::TargetKind::Lib: return "static library";
+    case bob::TargetKind::Dll:
+    case bob::TargetKind::BobDll: return "shared library";
+    default: return "executable";
+    }
+}
+
+// What bobc writes for one unit of a target: its output and the files beside it.
+std::vector<std::filesystem::path> writtenFiles(const bob::Project& project, const bob::Profile& profile, const bob::Target& target,
+                                                const bob::BuildUnit& unit) {
+    const std::filesystem::path out = bob::unitOutput(project, profile, target, unit);
+    std::vector<std::filesystem::path> files{out};
+    const auto beside = [&](const char* extension) {
+        std::filesystem::path p = out;
+        files.push_back(p.replace_extension(extension));
+    };
+    if (!unit.isMain || target.kind == bob::TargetKind::Lib) {
+        beside(".bobi");
+    } else if (target.kind == bob::TargetKind::Dll) {
+        beside(".lib");
+        beside(".h");
+        beside(".exp");
+    } else if (target.kind == bob::TargetKind::BobDll) {
+        beside(".lib");
+        beside(".bobi");
+        beside(".exp");
+    }
+    return files;
+}
+
+} // namespace
+
+void setBobToolOptions(const BobToolOptions& options) {
+    std::lock_guard<std::mutex> lock(toolOptionsMutex());
+    toolOptions() = options;
+}
+
+BobToolOptions bobToolOptions() {
+    std::lock_guard<std::mutex> lock(toolOptionsMutex());
+    return toolOptions();
+}
+
+BobBackend::BobBackend(std::filesystem::path folder) : folder_(std::move(folder)) {
+    reload();
+}
+
+void BobBackend::reload() {
+    bob::Project project;
+    std::vector<std::string> errors;
+    bob::readProject(folder_, project, errors);
+    std::lock_guard<std::mutex> lock(mutex_);
+    project_ = std::move(project);
+    errors_ = std::move(errors);
+    bump();
+}
+
+std::vector<Choice> BobBackend::choices() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<Choice> out;
+    if (!errors_.empty()) {
+        return out;
+    }
+    for (const bob::Profile& p : project_.profiles) {
+        out.push_back({p.name, p.name});
+    }
+    return out;
+}
+
+std::string BobBackend::problem() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::string out;
+    for (const std::string& e : errors_) {
+        out += (out.empty() ? "" : "; ") + e;
+    }
+    return out;
+}
+
+std::filesystem::path BobBackend::buildDir(const std::string& choice) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return errors_.empty() && project_.profile(choice) != nullptr ? project_.outputDir(choice) : std::filesystem::path();
+}
+
+void BobBackend::watch(const std::string& choice) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (watched_ != choice) {
+        watched_ = choice;
+        bump();
+    }
+}
+
+void BobBackend::readTargetsNow(const std::string& /*choice*/) {
+    bump();   // a run may have written the outputs the targets name
+}
+
+std::vector<TargetInfo> BobBackend::targets() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<TargetInfo> out;
+    if (!errors_.empty()) {
+        return out;
+    }
+    for (const bob::Target& t : project_.targets) {
+        TargetInfo info;
+        info.name = t.name;
+        info.type = typeOf(t.kind);
+        info.kind = bob::isProgramKind(t.kind) ? "application" : "library";
+        info.artifact = watched_.empty() ? std::string() : project_.outputOf(watched_, t).u8string();
+        out.push_back(std::move(info));
+    }
+    std::stable_sort(out.begin(), out.end(), [](const TargetInfo& a, const TargetInfo& b) {
+        if ((a.kind == "application") != (b.kind == "application")) {
+            return a.kind == "application";
+        }
+        return a.name < b.name;
+    });
+    return out;
+}
+
+std::filesystem::path BobBackend::outputOf(const std::string& choice, const std::string& target) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const bob::Target* t = project_.target(target);
+    return errors_.empty() && t != nullptr && project_.profile(choice) != nullptr ? project_.outputOf(choice, *t) : std::filesystem::path();
+}
+
+bool BobBackend::prepare(const std::string& /*choice*/, Environment& env, const std::function<void(const std::string&)>& /*say*/,
+                         std::string& error) {
+    bob::Project project;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        project = project_;
+    }
+    std::string looked;
+    const std::filesystem::path bobc = bob::findBobc(project, bobToolOptions().bobRoot, looked);
+    std::error_code ec;
+    if (bobc.empty() || !std::filesystem::exists(bobc, ec)) {
+        error = "bobc.exe was not found (looked in " + looked +
+                "); set \"bobc\" in bob.json5 or the bob root in Options";
+        return false;
+    }
+    env = currentEnvironment();
+    std::lock_guard<std::mutex> lock(mutex_);
+    bobc_ = bobc;
+    return true;
+}
+
+bool BobBackend::upToDate(const bob::Project& project, const bob::Profile& profile, const bob::Target& target,
+                          const std::vector<bob::BuildUnit>& order, std::size_t index, const std::set<std::string>& rebuilt) {
+    const bob::BuildUnit& unit = order[index];
+    bool exists = false;
+    const auto built = modified(bob::unitOutput(project, profile, target, unit), exists);
+    if (!exists) {
+        return false;
+    }
+    if (!unit.isMain) {
+        std::filesystem::path bobi = bob::unitOutput(project, profile, target, unit);
+        modified(bobi.replace_extension(".bobi"), exists);
+        if (!exists) {
+            return false;
+        }
+    }
+    bool has = false;
+    if (modified(unit.unit.file, has) > built || !has) {
+        return false;
+    }
+    if (modified(project.folder / bob::Project::kFile, has) > built) {
+        return false;   // the flags may have changed
+    }
+    // What it imports (a program: every module before it, as it links them all).
+    for (std::size_t i = 0; i < index; ++i) {
+        const bob::BuildUnit& before = order[i];
+        const bool imported = unit.isMain || std::find(unit.unit.imports.begin(), unit.unit.imports.end(), before.unit.name) != unit.unit.imports.end();
+        if (!imported) {
+            continue;
+        }
+        if (rebuilt.count(before.unit.name) != 0) {
+            return false;
+        }
+        std::filesystem::path bobi = bob::unitOutput(project, profile, target, before);
+        if (modified(bobi.replace_extension(".bobi"), has) > built) {
+            return false;
+        }
+        if (unit.isMain && modified(bob::unitOutput(project, profile, target, before), has) > built) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool BobBackend::buildSteps(const std::string& choice, Action action, const std::string& target, std::vector<BuildStep>& steps,
+                            std::string& error) {
+    bob::Project project;
+    std::filesystem::path bobc;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!errors_.empty()) {
+            for (const std::string& e : errors_) {
+                error += (error.empty() ? "" : "; ") + e;
+            }
+            return false;
+        }
+        project = project_;
+        bobc = bobc_;
+    }
+    const bob::Profile* profile = project.profile(choice);
+    if (profile == nullptr) {
+        error = "bob.json5 has no profile '" + choice + "'";
+        return false;
+    }
+    std::vector<const bob::Target*> targets;
+    if (target.empty()) {
+        for (const bob::Target& t : project.targets) {
+            targets.push_back(&t);
+        }
+    } else if (const bob::Target* t = project.target(target)) {
+        targets.push_back(t);
+    } else {
+        error = "bob.json5 has no target '" + target + "'";
+        return false;
+    }
+
+    if (action == Action::Clean) {
+        std::vector<std::filesystem::path> files;
+        for (const bob::Target* t : targets) {
+            std::vector<bob::BuildUnit> order;
+            std::string ignored;
+            if (!bob::buildOrder(project, *t, order, ignored)) {
+                order = {bob::BuildUnit{bob::Unit{t->main, "", t->name, {}}, true}};   // the main output at least
+            }
+            for (const bob::BuildUnit& unit : order) {
+                const std::vector<std::filesystem::path> written = writtenFiles(project, *profile, *t, unit);
+                files.insert(files.end(), written.begin(), written.end());
+            }
+        }
+        BuildStep step;
+        step.work = [files](const std::function<void(const std::string&)>& say, std::string& failure) {
+            std::size_t removed = 0;
+            for (const std::filesystem::path& file : files) {
+                std::error_code ec;
+                if (std::filesystem::remove(file, ec)) {
+                    ++removed;
+                } else if (ec) {
+                    failure = "can't remove " + file.u8string() + ": " + ec.message();
+                    return false;
+                }
+            }
+            say("Removed " + std::to_string(removed) + (removed == 1 ? " file." : " files."));
+            return true;
+        };
+        steps.push_back(std::move(step));
+        return true;
+    }
+
+    std::error_code ec;
+    std::filesystem::create_directories(project.moduleDir(profile->name), ec);
+    std::set<std::filesystem::path> planned;   // outputs this run already builds (a module two targets share)
+    std::set<std::string> rebuilt;             // modules this run compiles
+    for (const bob::Target* t : targets) {
+        std::vector<bob::BuildUnit> order;
+        if (!bob::buildOrder(project, *t, order, error)) {
+            return false;
+        }
+        for (std::size_t i = 0; i < order.size(); ++i) {
+            const std::filesystem::path out = bob::unitOutput(project, *profile, *t, order[i]);
+            if (planned.count(out) != 0) {
+                continue;
+            }
+            planned.insert(out);
+            if (action == Action::Build && upToDate(project, *profile, *t, order, i, rebuilt)) {
+                continue;
+            }
+            if (!order[i].isMain) {
+                rebuilt.insert(order[i].unit.name);
+            }
+            BuildStep step;
+            step.command = bob::bobcCommand(project, bobc, *profile, *t, order[i]);
+            steps.push_back(std::move(step));
+        }
+    }
+    return true;
+}
+
+std::unique_ptr<OutputParser> BobBackend::parser(const std::string& /*choice*/) const {
+    return std::make_unique<BobOutputParser>(folder_);
+}
+
+bob::Project BobBackend::project() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return project_;
+}
+
+bool BobBackend::projectOk() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return errors_.empty();
+}
+
+std::filesystem::path BobBackend::bobc() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return bobc_;
+}
+
+std::optional<bob::TargetKind> BobBackend::targetKind(const std::string& target) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const bob::Target* t = project_.target(target);
+    return t != nullptr ? std::optional<bob::TargetKind>(t->kind) : std::nullopt;
+}
+
+} // namespace build

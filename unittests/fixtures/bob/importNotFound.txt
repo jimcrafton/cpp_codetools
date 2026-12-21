@@ -1,0 +1,7 @@
+src/hello.bob:2:8: error: can't find module 'greet': no greet.bobi in src, nowhere (compile it with 'bobc', or add its directory with --module-path=) [sema.importNotFound]
+    import greet, 1.0;
+           ^~~~~
+src/hello.bob:5:46: error: undeclared identifier 'greet' [sema.undeclared]
+            Console printLine: "twice 21 is " + (greet twice: 21) printString;
+                                                 ^~~~~
+2 errors

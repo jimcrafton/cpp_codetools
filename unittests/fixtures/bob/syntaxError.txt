@@ -1,0 +1,7 @@
+D:\code\bob\tests\programs\syntaxError.bob:4:34: error: expected an expression, found ';' [parse.expected]
+            msg increment { count := ; }
+                                     ^
+D:\code\bob\tests\programs\syntaxError.bob:7:11: error: expected ';' after the statement, found 'y' [parse.expectedSemicolon]
+        x := 1
+              ^
+2 errors
