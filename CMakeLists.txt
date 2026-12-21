@@ -497,8 +497,8 @@ endfunction()
 
 cppdebug_copy_dbgeng(cppdebug_mcp)
 
-# cppbuild - the IDE's builds: CMake presets, the VS build environment, child processes in a job object, and the
-# problems parsed from their output. std + Win32 + json5 only. See docs/ide-plan.md, I-3/I-4.
+# cppbuild - the IDE's builds: a backend per kind of project (CMake: presets, configure, the File API), the VS build
+# environment, child processes in a job object, and the problems parsed from their output. std + Win32 + json5 only. See docs/ide-plan.md, I-3/I-4.
 add_library(cppbuild STATIC
     src/build/text.cpp
     src/build/text.h
@@ -506,7 +506,11 @@ add_library(cppbuild STATIC
     src/build/diagnostics.cpp
     src/build/process.cpp
     src/build/devenv.cpp
+    src/build/backend.cpp
+    src/build/cmakebackend.cpp
     src/build/session.cpp
+    include/build/backend.h
+    include/build/cmakebackend.h
     include/build/presets.h
     include/build/diagnostics.h
     include/build/process.h

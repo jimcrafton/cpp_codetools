@@ -93,7 +93,7 @@ endif()
 
 # cppbuild_tests - presets, problem parsing, the process runner, and a real Ninja build of a tiny project (skipped
 # when no Visual Studio with the C++ tools is installed).
-add_executable(cppbuild_tests test_build.cpp)
+add_executable(cppbuild_tests test_build.cpp test_build_backend.cpp)
 target_link_libraries(cppbuild_tests PRIVATE cppbuild GTest::gtest_main)
 if(MSVC)
     target_compile_options(cppbuild_tests PRIVATE /utf-8)

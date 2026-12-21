@@ -357,13 +357,23 @@ edit observer, and listed in the turn summary.
 - `class_find` {filter, limit}: matching classes, compact.
 - `class_info` {class, inherited?}: one class: bases, derived, fields, methods with locations, relations.
 - `class_relations` {class, depth}: the relation graph around a class (for "how does X connect to Y").
-- `class_edit` {operations[]}: add_class, add_field, add_method, override, implement, add_base,
-  add_relation {from, to, choice, name}, set_access, set_ownership, move_member, rename; one call = one undo group;
-  all or nothing. Returns the diagnostics the edit produced, so Claude sees what it broke.
-- `diagram_edit` {path, operations[]}: add/remove classes on a diagram, re-layout. (Positions are layout, not code;
-  Claude rarely needs to set them by hand.)
+- `class_edit` {operations[], waitSeconds?}: every operation the views have. Each operation is an object with "op",
+  "class" and, where it applies, "member" (plus "signature" for an overload):
+  - add_class, add_field, add_method, delete, set_access, move (within its band);
+  - toggle, initializer, doc_comment, implement, override, rename;
+  - change_type, change_return_type, change_signature, rename_parameter;
+  - add_template_parameter / make_template, rename_template_parameter, not_template / remove_template_parameter,
+    member_template, move_namespace;
+  - add_relationship {to, choice, name?, key?}, set_ownership {ownership?, count?}, add_base {base, access?},
+    transfer_member {to, kind pull|push|move|copy, throughField?}.
+
+  One call = one undo group; all or nothing (a refusal names the operation and why). Each operation plans on the
+  ones before it. It waits for the edit's checks and returns their diagnostics, so Claude sees what it broke.
+- `diagram_edit` {path, operations[]}: add, add_related, remove, fold, move, relayout on a diagram. (Positions are
+  layout, not code; Claude rarely needs to set them by hand.)
 Add each to the path-argument table and McpPolicy (`class_find`/`class_info`/`class_relations` read-only, the
-edit tools standard). The panel's tool rows: "Added field shapes_ (has many Shape) to Canvas".
+edit tools standard). The panel's tool rows use the call's answer once it is done: "Added field shapes_ (has many
+Shape, owned) to Canvas", "Renamed Shape::area to surfaceArea (5 files)". Built in CL-5: see "CL-5 as built".
 
 ## 7. bob readiness
 

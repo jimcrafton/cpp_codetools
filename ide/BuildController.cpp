@@ -352,7 +352,7 @@ namespace codetools
             return false;
         }
         context_->documents->saveAll();
-        session_.setFolder(session_.folder());   // CMakePresets.json may have changed
+        session_.setFolder(session_.folder());   // its project files (CMakePresets.json, ...) may have changed
         if (!preferred_.empty())
         {
             session_.select(preferred_);
@@ -526,9 +526,9 @@ namespace codetools
         {
             return;
         }
-        const std::vector<build::BuildChoice> choices = session_.choices();
+        const std::vector<build::Choice> choices = session_.choices();
         std::vector<std::string> ids;
-        for (const build::BuildChoice& c : choices)
+        for (const build::Choice& c : choices)
         {
             ids.push_back(c.id);
         }
@@ -537,7 +537,7 @@ namespace codetools
         {
             choiceIds_ = ids;
             presetModel_->clear();
-            for (const build::BuildChoice& c : choices)
+            for (const build::Choice& c : choices)
             {
                 presetModel_->addItem(c.displayName);
             }

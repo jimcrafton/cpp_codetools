@@ -135,4 +135,17 @@ std::optional<DevEnvironment> captureDevEnvironment(const std::filesystem::path&
     return env;
 }
 
+bool DevEnvironmentSource::captured() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return env_.has_value();
+}
+
+std::optional<DevEnvironment> DevEnvironmentSource::get(std::string& error) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!env_) {
+        env_ = captureDevEnvironment(cacheFile_, error);
+    }
+    return env_;
+}
+
 } // namespace build

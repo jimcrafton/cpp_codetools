@@ -1,6 +1,6 @@
 # codetools++ IDE: bob support
 
-Status (2026-12-15): planning only. bob is the user's statically typed, Smalltalk-style systems language (`bobc`,
+Status (2026-12-20): B-0 (the build backend interface) built; the rest is planning. bob is the user's statically typed, Smalltalk-style systems language (`bobc`,
 LLVM back end, PE output with PDBs). Decided 2026-12-15: the IDE opens and builds **CMake** projects first and
 **bob** projects next; `.sln` is lower priority. This doc covers bob. Items marked **[check bobc]** depend on how
 `bobc` works today and need checking against the bob repo before building.
@@ -10,25 +10,40 @@ same loop as CMake in milestone 1. Then bob-specific views that a generic editor
 
 ## 1. A build backend interface
 
-Today `build::BuildSession` and `ide/BuildController` assume CMake: presets, configure, `cmake --build`, the File API
-for targets. Before bob, split that into an interface the IDE talks to:
+`build::BuildSession` used to assume CMake: presets, configure, `cmake --build`, the File API for targets. B-0 split
+that into an interface the session talks to (`include/build/backend.h`, built 2026-12-20):
 
 ```cpp
 namespace build {
-class Backend {                                   // one per open folder
+class Backend {                                   // one per open folder; thread-safe
 public:
     virtual std::string kind() const = 0;         // "cmake", "bob"
-    virtual std::vector<Preset> presets() = 0;    // CMake: presets; bob: profiles (debug, release, freestanding, ...)
-    virtual std::vector<Target> targets() = 0;    // what can be built and run
-    virtual bool needsConfigure() const = 0;      // bob: false
-    virtual Command configureCommand(const Preset&) = 0;
-    virtual Command buildCommand(const Preset&, const Target*, BuildKind kind) = 0;   // build / rebuild / clean
-    virtual std::filesystem::path outputOf(const Preset&, const Target&) = 0;         // for Run and Debug
+    virtual std::filesystem::path folder() const = 0;
+    virtual void reload() = 0;                    // read the project files again
+    virtual std::vector<Choice> choices() const = 0;   // {id, displayName}: CMake presets; bob profiles
+    virtual std::filesystem::path buildDir(const std::string& choice) const = 0;
+    // Targets of the watched choice; refreshTargets reads them in the background, readTargetsNow after a run.
+    virtual void watch(const std::string& choice) = 0;
+    virtual void refreshTargets() = 0;
+    virtual void readTargetsNow(const std::string& choice) = 0;
+    virtual std::vector<TargetInfo> targets() const = 0;
+    virtual std::filesystem::path outputOf(const std::string& choice, const std::string& target) const = 0;
+    virtual std::uint64_t version() const = 0;    // changes with choices or targets
+    // A run, on the session's worker: the environment, then configure if needed, then the build.
+    virtual bool prepare(const std::string& choice, Environment& env, const std::function<void(const std::string&)>& say,
+                         std::string& error) = 0;
+    virtual bool needsConfigure(const std::string& choice) const = 0;   // bob: false
+    virtual std::vector<std::string> configureCommand(const std::string& choice) = 0;
+    virtual std::vector<std::string> buildCommand(const std::string& choice, Action action, const std::string& target) = 0;
+    virtual std::unique_ptr<OutputParser> parser(const std::string& choice) const = 0;   // reads its tools' problems
 };
-std::unique_ptr<Backend> detectBackend(const std::filesystem::path& folder);
+std::shared_ptr<Backend> detectBackend(const std::filesystem::path& folder, std::shared_ptr<DevEnvironmentSource> devEnv = nullptr);
 }
 ```
-- `BuildSession` keeps the process, cancel, streaming and diagnostics; it asks the backend what to run.
+- `BuildSession` keeps the process, worker thread, cancel, streaming, diagnostics, status, the selected choice and
+  target, and `version()`; it asks the backend what to run, with what environment, and how to read the output.
+- What only CMake has (presets, the File API model, cmake.exe) is on `CMakeBackend`, reached with
+  `session.cmakeBackend()` (null for other kinds).
 - `detectBackend`: a `CMakeLists.txt` → CMake; a bob project file (§2) → bob. Both present (a CMake project that
   builds bob code through custom commands): CMake wins, and bob sources still get bob editing.
 - MCP needs no change: `build_presets`, `build_select`, `build_run` already speak presets and targets.
@@ -127,7 +142,7 @@ planners use libclang. Later than everything above.
 
 | Phase | Deliverable | Exit test |
 |---|---|---|
-| B-0 Backend interface | `build::Backend`; the CMake code moved behind it; no behaviour change. | All `cppbuild_tests` and `codetools_guitests` pass unchanged. |
+| B-0 Backend interface (**built 2026-12-20**, see "B-0 as built") | `build::Backend`; the CMake code moved behind it; no behaviour change. | All `cppbuild_tests` and `codetools_guitests` pass unchanged. |
 | B-1 Editing | `lex` bob lexer and language; highlighting, folding, lexer outline. | `lex_tests` over bob's own `tests/programs`; open a `.bob` file and see it highlighted. |
 | B-2 Build and run | Project detection, `bob.json5` (or bobc's own format), `BobBackend`, bobc diagnostics in Problems, run configurations (exe, and QEMU for UEFI). | Build a bob example with an error; click the problem; fix; build; run. |
 | B-3 bobc server | `bobc --serve`: diagnostics while typing, outline, definition, hover. | Typing an error shows a squiggle within a second; F12 on a selector opens its declaration. |
@@ -137,6 +152,62 @@ planners use libclang. Later than everything above.
 
 B-1 and B-2 are small and independent of bobc changes beyond the diagnostics format. B-3 onwards needs bobc work,
 so its order follows the bob roadmap.
+
+B-0 as built (2026-12-20).
+- **`include/build/backend.h`**: `Backend`, `Choice`, `TargetInfo` and `Action` (moved from session.h), and
+  `detectBackend`.
+  - A `CMakeLists.txt`, `CMakePresets.json` or `CMakeUserPresets.json` gives `CMakeBackend`; anything else gives none.
+  - The bob check (B-2) goes after CMake's, with a comment that CMake wins when both are present.
+- **`build::CMakeBackend`** (`cmakebackend.h/.cpp`): today's CMake code, moved.
+  - It reads the presets, and the File API on a loader thread of its own, sequenced so a later read wins.
+  - `prepare` captures the VS environment through `DevEnvironmentSource` and finds cmake.exe.
+  - `needsConfigure` is the old "configured" check: a cache, a File API reply, and compile_commands.json where the
+    generator writes one.
+  - The configure command requests the File API queries first. The build command is unchanged (`--preset`,
+    `--target`, `--clean-first`, `--parallel` for Ninja).
+  - Its parser is the existing `DiagnosticParser`.
+  - CMake-only accessors: `presets()`, `model()`, `cmakeExe()`.
+- **`DevEnvironmentSource`** (devenv.h) is the captured VS environment, shared by every backend the session makes. A
+  folder switch doesn't capture it again, as before, and a failed capture is tried again next time.
+- **`OutputParser`** (diagnostics.h) is the parser interface; `DiagnosticParser` implements it.
+- **`BuildSession`**:
+  - Its public API is today's, except: `choices()` returns `Choice` (id, display name), and `presets()` and
+    `cmakeExe()` moved to `cmakeBackend()`.
+  - New: `backend()`, `cmakeBackend()`, `outputOf(target)`, and `setFolder(folder, backend)` for a given backend.
+  - `model()` stays as a forward to the CMake backend's model, because the unchanged cppbuild tests use it.
+  - `setFolder` on the same folder keeps the backend when its kind is the same, and re-reads its project files.
+  - `version()` is the session's counter plus the backend's. When the backend is replaced, the old one's count is
+    added in, so it never goes back.
+  - The "nothing to build" message is unchanged; it lists what it recognises.
+- **Callers changed:**
+  - BuildController: `build::Choice`.
+  - `build_presets`: the same output for CMake through `cmakeBackend()`; for other kinds, `{id, name, buildDir}` per
+    choice.
+  - The `cmake_*` tools reach the model through `cmakeBackend()`, and say "the folder is not built with CMake" for
+    another kind.
+  - RunController's "no CMake project" became "the folder has nothing to build".
+  - ExplorerController, WorkspaceController, RunTarget, IdeWindowController and the other MCP build tools are
+    unchanged.
+- **Not through the session, as before:**
+  - The class edits' CMake line (`cmakemodel::planAddSource`) uses the explorer's own File API model
+    (`ProjectExplorer::cmakeShared`), not the build's.
+  - The explorer's own configure (`ProjectExplorer` runs cmake when the reply is missing) is left as it is.
+  - Both are CMake-only by nature; bob's equivalents come with B-2.
+- **`outputOf`** is on the interface and the session. Run and Debug still read `TargetInfo::artifact`, which the CMake
+  backend fills from the same File API data.
+- **Tests** (`unittests/test_build_backend.cpp`, in cppbuild_tests; test_build.cpp unchanged):
+  - detectBackend: CMakeLists, presets only, nothing;
+  - the session keeps its backend for the same folder, and its version only rises across a backend swap;
+  - a fake backend's build: configures first, runs in the environment `prepare` gave, streams the fake compiler error,
+    reads it with the backend's parser, reports "Build failed: 1 error" and the targets it left, and doesn't configure
+    a second time;
+  - cancel stops a fake backend's run ("Rebuild cancelled");
+  - a failed `prepare` is a problem, and nothing runs.
+- **Results:**
+  - cppbuild_tests 36/36: the 31 existing, with real Ninja builds, plus the 5 new.
+  - ide 28, claudepanel 116, cppdebug 77, nativeeditcontrols 1265; checkViewOwnership clean.
+  - The full GUI suites: codetools_guitests 93/93; guitest_tests 30 passed and 2 skipped, the same 2 as before (a
+    sample needing CMake, and the VS-hosted test).
 
 ## 9. Open questions
 

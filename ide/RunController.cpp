@@ -145,7 +145,7 @@ namespace codetools
             }
             else
             {
-                say("nothing to run: the folder has no CMake project, and no program was picked with Start Debugging... yet");
+                say("nothing to run: the folder has nothing to build, and no program was picked with Start Debugging... yet");
             }
             return;
         }

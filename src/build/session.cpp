@@ -1,12 +1,10 @@
 #include "build/session.h"
 
-#include "text.h"
-
-#include <cmakemodel/fileapi.h>
+#include "build/cmakebackend.h"
 
 #include <algorithm>
-
 #include <cstdio>
+#include <optional>
 
 namespace build {
 
@@ -24,163 +22,114 @@ std::string plural(std::size_t n, const char* word) {
 
 } // namespace
 
-const char* actionName(Action action) {
-    switch (action) {
-    case Action::Configure:
-        return "Configure";
-    case Action::Build:
-        return "Build";
-    case Action::Rebuild:
-        return "Rebuild";
-    case Action::Clean:
-        return "Clean";
-    }
-    return "";
-}
-
-BuildSession::BuildSession(std::filesystem::path devEnvCache) : devEnvCache_(std::move(devEnvCache)) {
-    loader_ = std::thread(&BuildSession::loaderMain, this);
-}
+BuildSession::BuildSession(std::filesystem::path devEnvCache) : devEnv_(std::make_shared<DevEnvironmentSource>(std::move(devEnvCache))) {}
 
 BuildSession::~BuildSession() {
     cancel();
     if (worker_.joinable()) {
         worker_.join();
     }
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        loaderStop_ = true;
-    }
-    loaderWake_.notify_all();
-    loader_.join();
-}
-
-void BuildSession::loadTargetsLater(const BuildChoice& choice) {
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        loaderWanted_ = choice;
-    }
-    loaderWake_.notify_all();
-}
-
-void BuildSession::loaderMain() {
-    std::unique_lock<std::mutex> lock(mutex_);
-    for (;;) {
-        loaderWake_.wait(lock, [this]() { return loaderStop_ || loaderWanted_.has_value(); });
-        if (loaderStop_) {
-            return;
-        }
-        const BuildChoice choice = *loaderWanted_;
-        loaderWanted_.reset();
-        lock.unlock();
-        loadTargets(choice);
-        lock.lock();
-    }
 }
 
 void BuildSession::setFolder(const std::filesystem::path& folder) {
-    readFolder(folder);
-    refreshTargets();
-}
-
-void BuildSession::readFolder(const std::filesystem::path& folder) {
-    Presets presets = folder.empty() ? Presets{} : loadPresets(folder);
-    std::lock_guard<std::mutex> lock(mutex_);
-    const bool sameFolder = folder == folder_;
-    folder_ = folder;
-    presets_ = std::move(presets);
-    const std::vector<BuildChoice> choices = presets_.choices();
-    if (!presets_.choice(selected_)) {
-        selected_ = choices.empty() ? "" : choices.front().id;
-    }
-    if (!sameFolder && !status_.running) {
-        status_ = Status{};
-        diagnostics_.clear();
-    }
-    bump();
-}
-
-void BuildSession::refreshTargets() {
-    std::optional<BuildChoice> choice;
+    std::shared_ptr<Backend> found = detectBackend(folder, devEnv_);
+    std::shared_ptr<Backend> current;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        choice = presets_.choice(selected_);
+        if (folder == folder_) {
+            current = backend_;
+        }
     }
-    if (choice) {
-        loadTargetsLater(*choice);
-    } else {
+    if (current && found && current->kind() == found->kind()) {
+        current->reload();   // same folder, same kind: keep its targets and read its project files again
+        found = current;
+    }
+    setFolder(folder, std::move(found));
+}
+
+void BuildSession::setFolder(const std::filesystem::path& folder, std::shared_ptr<Backend> backend) {
+    std::string selected;
+    {
         std::lock_guard<std::mutex> lock(mutex_);
-        targets_.clear();
-        model_.reset();
+        const bool sameFolder = folder == folder_;
+        folder_ = folder;
+        if (backend_ != backend) {
+            version_ += backend_ ? backend_->version() + 1 : 1;   // version() stays increasing across backends
+            backend_ = backend;
+        }
+        const std::vector<Choice> choices = backend_ ? backend_->choices() : std::vector<Choice>{};
+        if (std::none_of(choices.begin(), choices.end(), [this](const Choice& c) { return c.id == selected_; })) {
+            selected_ = choices.empty() ? "" : choices.front().id;
+        }
+        if (!sameFolder && !status_.running) {
+            status_ = Status{};
+            diagnostics_.clear();
+        }
+        selected = selected_;
         bump();
+    }
+    if (backend) {
+        backend->watch(selected);
+        backend->refreshTargets();
     }
 }
 
-void BuildSession::loadTargets(const BuildChoice& choice) {
-    std::filesystem::path buildDir;
-    std::string configuration;
-    std::uint64_t read = 0;
+std::filesystem::path BuildSession::folder() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return folder_;
+}
+
+std::shared_ptr<Backend> BuildSession::backend() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return backend_;
+}
+
+std::shared_ptr<CMakeBackend> BuildSession::cmakeBackend() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!backend_ || backend_->kind() != CMakeBackend::kKind) {
+        return nullptr;
+    }
+    return std::static_pointer_cast<CMakeBackend>(backend_);
+}
+
+std::vector<Choice> BuildSession::choices() const {
+    const std::shared_ptr<Backend> b = backend();
+    return b ? b->choices() : std::vector<Choice>{};
+}
+
+std::string BuildSession::selected() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return selected_;
+}
+
+bool BuildSession::select(const std::string& id) {
+    std::shared_ptr<Backend> b;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        read = ++targetReads_;
-        const ConfigurePreset* c = presets_.findConfigure(choice.configurePreset);
-        const BuildPreset* b = presets_.findBuild(choice.buildPreset);
-        if (c != nullptr) {
-            buildDir = c->binaryDir;
-            auto type = c->cacheVariables.find("CMAKE_BUILD_TYPE");
-            configuration = type != c->cacheVariables.end() ? type->second : "";
+        const std::vector<Choice> choices = backend_ ? backend_->choices() : std::vector<Choice>{};
+        if (std::none_of(choices.begin(), choices.end(), [&](const Choice& c) { return c.id == id; })) {
+            return false;
         }
-        if (b != nullptr && !b->configuration.empty()) {
-            configuration = b->configuration;
+        if (selected_ == id) {
+            return true;
         }
-    }
-    std::vector<TargetInfo> targets;
-    std::shared_ptr<const cmakemodel::Model> model;
-    if (!buildDir.empty()) {
-        const cmakemodel::LoadResult loaded = cmakemodel::loadFileApi(buildDir.u8string(), configuration.empty() ? "Debug" : configuration);
-        if (loaded.ok()) {
-            model = std::make_shared<const cmakemodel::Model>(loaded.model);
-        }
-        for (const cmakemodel::Target& t : loaded.model.targets) {
-            if (t.kind == cmakemodel::ProductKind::Generated || t.type == cmakemodel::TargetType::InterfaceLibrary) {
-                continue;
-            }
-            TargetInfo info;
-            info.name = t.name;
-            info.type = text::lower(cmakemodel::toString(t.type));
-            info.kind = text::lower(cmakemodel::toString(t.kind));
-            if (!t.artifacts.empty()) {
-                const std::filesystem::path a = std::filesystem::u8path(t.artifacts.front());
-                info.artifact = (a.is_absolute() ? a : buildDir / a).lexically_normal().u8string();
-            }
-            targets.push_back(std::move(info));
-        }
-        std::stable_sort(targets.begin(), targets.end(), [](const TargetInfo& a, const TargetInfo& b) {
-            const bool appA = a.kind == "application";
-            const bool appB = b.kind == "application";
-            return appA != appB ? appA : a.name < b.name;
-        });
-    }
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (selected_ != choice.id || read < targetsFrom_) {
-        return;   // the selection moved on, or a later read already stored its result
-    }
-    targetsFrom_ = read;
-    model_ = std::move(model);
-    if (targets != targets_) {
-        targets_ = std::move(targets);
+        selected_ = id;
+        b = backend_;
         bump();
     }
+    b->watch(id);
+    b->refreshTargets();
+    return true;
+}
+
+std::filesystem::path BuildSession::binaryDir() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return backend_ ? backend_->buildDir(selected_) : std::filesystem::path();
 }
 
 std::vector<TargetInfo> BuildSession::targets() const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return targets_;
-}
-
-std::shared_ptr<const cmakemodel::Model> BuildSession::model() const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return model_;
+    const std::shared_ptr<Backend> b = backend();
+    return b ? b->targets() : std::vector<TargetInfo>{};
 }
 
 std::string BuildSession::selectedTarget() const {
@@ -189,10 +138,11 @@ std::string BuildSession::selectedTarget() const {
 }
 
 bool BuildSession::selectTarget(const std::string& name) {
+    const std::vector<TargetInfo> targets = this->targets();
     std::lock_guard<std::mutex> lock(mutex_);
     const std::string wanted = name == "all" ? "" : name;
-    if (!wanted.empty() && !targets_.empty() &&
-        std::none_of(targets_.begin(), targets_.end(), [&](const TargetInfo& t) { return t.name == wanted; })) {
+    if (!wanted.empty() && !targets.empty() &&
+        std::none_of(targets.begin(), targets.end(), [&](const TargetInfo& t) { return t.name == wanted; })) {
         return false;
     }
     if (selectedTarget_ != wanted) {
@@ -202,56 +152,25 @@ bool BuildSession::selectTarget(const std::string& name) {
     return true;
 }
 
-std::filesystem::path BuildSession::folder() const {
+std::filesystem::path BuildSession::outputOf(const std::string& target) const {
     std::lock_guard<std::mutex> lock(mutex_);
-    return folder_;
+    return backend_ ? backend_->outputOf(selected_, target) : std::filesystem::path();
 }
 
-Presets BuildSession::presets() const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return presets_;
+std::shared_ptr<const cmakemodel::Model> BuildSession::model() const {
+    const std::shared_ptr<CMakeBackend> cmake = cmakeBackend();
+    return cmake ? cmake->model() : nullptr;
 }
 
-std::vector<BuildChoice> BuildSession::choices() const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return presets_.choices();
-}
-
-std::string BuildSession::selected() const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return selected_;
-}
-
-bool BuildSession::select(const std::string& id) {
-    std::optional<BuildChoice> choice;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        choice = presets_.choice(id);
-        if (!choice) {
-            return false;
-        }
-        if (selected_ == id) {
-            return true;
-        }
-        selected_ = id;
-        targets_.clear();
-        model_.reset();
-        bump();
+void BuildSession::refreshTargets() {
+    if (const std::shared_ptr<Backend> b = backend()) {
+        b->refreshTargets();
     }
-    loadTargetsLater(*choice);
-    return true;
 }
 
-std::filesystem::path BuildSession::binaryDir() const {
+std::uint64_t BuildSession::version() const {
     std::lock_guard<std::mutex> lock(mutex_);
-    const std::optional<BuildChoice> choice = presets_.choice(selected_);
-    const ConfigurePreset* preset = choice ? presets_.findConfigure(choice->configurePreset) : nullptr;
-    return preset != nullptr ? preset->binaryDir : std::filesystem::path();
-}
-
-std::filesystem::path BuildSession::cmakeExe() const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return cmake_;
+    return version_.load() + (backend_ ? backend_->version() : 0);
 }
 
 bool BuildSession::start(Action action, const std::string& target, std::string& error) {
@@ -260,8 +179,16 @@ bool BuildSession::start(Action action, const std::string& target, std::string& 
         error = std::string(actionName(status_.action)) + " is already running";
         return false;
     }
-    const std::optional<BuildChoice> choice = presets_.choice(selected_);
+    std::optional<Choice> choice;
+    if (backend_) {
+        for (const Choice& c : backend_->choices()) {
+            if (c.id == selected_) {
+                choice = c;
+            }
+        }
+    }
     if (!choice) {
+        // B-2 adds bob's project file to the list.
         error = folder_.empty() ? "no folder is open" : "the folder has nothing to build (no CMakeLists.txt or CMakePresets.json)";
         return false;
     }
@@ -280,7 +207,7 @@ bool BuildSession::start(Action action, const std::string& target, std::string& 
     diagnostics_.clear();
     cancelRequested_ = false;
     bump();
-    worker_ = std::thread(&BuildSession::run, this, action, *choice, resolvedTarget);
+    worker_ = std::thread(&BuildSession::run, this, action, backend_, *choice, resolvedTarget);
     return true;
 }
 
@@ -308,7 +235,7 @@ Status BuildSession::status() const {
 std::vector<std::string> BuildSession::output(std::size_t from, std::size_t& next) const {
     std::lock_guard<std::mutex> lock(mutex_);
     std::vector<std::string> lines;
-    const std::size_t begin = (std::max)(from, firstLine_);
+    const std::size_t begin = from > firstLine_ ? from : firstLine_;
     for (std::size_t i = begin; i < firstLine_ + output_.size(); ++i) {
         lines.push_back(output_[i - firstLine_]);
     }
@@ -342,53 +269,16 @@ void BuildSession::fail(const std::string& message) {
     bump();
 }
 
-bool BuildSession::prepareEnvironment(const ConfigurePreset& preset) {
-    if (env_ && !cmake_.empty()) {
-        return true;
-    }
-    Environment env = currentEnvironment();
-    if (!devEnv_) {
-        line("Finding the Visual Studio build environment...");
-        std::string error;
-        devEnv_ = captureDevEnvironment(devEnvCache_, error);
-        if (!devEnv_ && preset.needsDevEnvironment()) {
-            fail(error);
-            return false;
-        }
-    }
-    if (devEnv_) {
-        env = devEnv_->apply(env);
-    }
-    env["VSLANG"] = "1033";   // English messages, which the problem parser reads
-    std::filesystem::path cmake = findOnPath("cmake", env);
-    if (cmake.empty() && devEnv_) {
-        const std::filesystem::path bundled = devEnv_->installPath / "Common7" / "IDE" / "CommonExtensions" / "Microsoft" / "CMake" / "CMake" / "bin" / "cmake.exe";
-        std::error_code ec;
-        if (std::filesystem::exists(bundled, ec)) {
-            cmake = bundled;
-        }
-    }
-    if (cmake.empty()) {
-        fail("cmake.exe was not found (not on PATH, not in Visual Studio)");
-        return false;
-    }
-    std::lock_guard<std::mutex> lock(mutex_);
-    env_ = std::move(env);
-    cmake_ = cmake;
-    return true;
-}
-
-bool BuildSession::step(const std::vector<std::string>& args, const std::filesystem::path& buildDir, int& exitCode) {
-    std::filesystem::path folder;
+bool BuildSession::step(Backend& backend, const std::string& choice, const std::vector<std::string>& args, const Environment& env,
+                        int& exitCode) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (cancelRequested_) {
             return false;
         }
-        folder = folder_;
     }
     line("> " + commandLine(args));
-    DiagnosticParser parser(folder, buildDir);
+    const std::unique_ptr<OutputParser> parser = backend.parser(choice);
     const auto addDiagnostics = [this](std::vector<Diagnostic> found) {
         if (found.empty()) {
             return;
@@ -406,13 +296,13 @@ bool BuildSession::step(const std::vector<std::string>& args, const std::filesys
     };
     ProcessOptions options;
     options.args = args;
-    options.cwd = folder;
-    options.env = env_;
+    options.cwd = backend.folder();
+    options.env = env;
     std::string error;
     exitCode = -1;
     if (!process_.start(options, [&](const std::string& text) {
             line(text);
-            addDiagnostics(parser.feed(text));
+            addDiagnostics(parser->feed(text));
         }, [&](int code) { exitCode = code; }, error)) {
         fail(error);
         return false;
@@ -425,74 +315,27 @@ bool BuildSession::step(const std::vector<std::string>& args, const std::filesys
         }
     }
     process_.wait();
-    addDiagnostics(parser.finish());
+    addDiagnostics(parser->finish());
     return exitCode == 0;
 }
 
-void BuildSession::run(Action action, BuildChoice choice, std::string target) {
+void BuildSession::run(Action action, std::shared_ptr<Backend> backend, Choice choice, std::string target) {
     const auto started = std::chrono::steady_clock::now();
-    ConfigurePreset configure;
-    std::optional<BuildPreset> buildPreset;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (const ConfigurePreset* c = presets_.findConfigure(choice.configurePreset)) {
-            configure = *c;
-        }
-        if (const BuildPreset* b = presets_.findBuild(choice.buildPreset)) {
-            buildPreset = *b;
-        }
-    }
     line("== " + std::string(actionName(action)) + " " + choice.displayName + " ==");
     int exitCode = 0;
-    bool ok = prepareEnvironment(configure);
-    const std::string cmake = cmake_.u8string();
-    std::error_code ec;
-    // Configured, and with a File API reply to list the targets from (a folder configured outside the IDE may have none).
-    // And, for a generator that writes one, with the compile_commands.json the editor reads its flags from.
-    const bool configured = !configure.binaryDir.empty() && std::filesystem::exists(configure.binaryDir / "CMakeCache.txt", ec) &&
-                            std::filesystem::exists(configure.binaryDir / ".cmake" / "api" / "v1" / "reply", ec) &&
-                            (!configure.writesCompileCommands() || std::filesystem::exists(configure.binaryDir / "compile_commands.json", ec));
-    if (ok && (action == Action::Configure || !configured)) {
-        // The File API reply (targets, for the picker and the explorer) is written by the configure that follows.
-        std::filesystem::create_directories(configure.binaryDir, ec);
-        cmakemodel::requestQueries(configure.binaryDir.u8string());
-        std::vector<std::string> args{cmake};
-        if (configure.builtIn) {
-            args.insert(args.end(), {"-S", folder().u8string(), "-B", configure.binaryDir.u8string(), "-G",
-                                     configure.generator});
-            for (const auto& [name, value] : configure.cacheVariables) {
-                args.push_back("-D" + name + "=" + value);
-            }
-        } else {
-            args.insert(args.end(), {"--preset", configure.name});
-        }
-        // The editor's flags (cpptools::compileFlagsFor); a preset that sets this itself is left alone.
-        if (configure.cacheVariables.count("CMAKE_EXPORT_COMPILE_COMMANDS") == 0) {
-            args.push_back("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON");
-        }
-        ok = step(args, configure.binaryDir, exitCode);
+    Environment env;
+    std::string error;
+    bool ok = backend->prepare(choice.id, env, [this](const std::string& text) { line(text); }, error);
+    if (!ok) {
+        fail(error);
+    }
+    if (ok && (action == Action::Configure || backend->needsConfigure(choice.id))) {
+        ok = step(*backend, choice.id, backend->configureCommand(choice.id), env, exitCode);
     }
     if (ok && action != Action::Configure) {
-        std::vector<std::string> args{cmake, "--build"};
-        if (buildPreset) {
-            args.insert(args.end(), {"--preset", buildPreset->name});
-        } else {
-            args.push_back(configure.binaryDir.u8string());
-        }
-        if (action == Action::Clean) {
-            args.insert(args.end(), {"--target", "clean"});
-        } else if (!target.empty()) {
-            args.insert(args.end(), {"--target", target});
-        }
-        if (action == Action::Rebuild) {
-            args.push_back("--clean-first");
-        }
-        if (!configure.needsDevEnvironment()) {
-            args.push_back("--parallel");   // MSBuild builds one project at a time without it; Ninja is parallel anyway
-        }
-        ok = step(args, configure.binaryDir, exitCode);
+        ok = step(*backend, choice.id, backend->buildCommand(choice.id, action, target), env, exitCode);
     }
-    loadTargets(choice);
+    backend->readTargetsNow(choice.id);
     const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     std::string summary;
     {

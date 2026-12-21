@@ -12,6 +12,8 @@
 #include "McpTools.h"
 #include "OutputController.h"
 
+#include <build/cmakebackend.h>
+
 #include <DesignerEditor.h>
 #include <DocumentTabs.h>
 #include <NativeEditor.h>
@@ -1561,21 +1563,36 @@ namespace codetools
         }
         if (name == "build_presets")
         {
-            const build::Presets presets = session.presets();
+            const std::shared_ptr<build::CMakeBackend> cmake = session.cmakeBackend();
+            const build::Presets presets = cmake ? cmake->presets() : build::Presets{};
             const std::string selected = session.selected();
             mcp::ResultBuilder b;
             b.str("folder", session.folder().u8string()).str("selected", selected);
             b.beginArray("presets");
-            for (const build::BuildChoice& c : presets.choices())
+            if (cmake)
             {
-                const build::ConfigurePreset* configure = presets.findConfigure(c.configurePreset);
-                b.beginObject().str("id", c.id).str("name", c.displayName).str("configurePreset", c.configurePreset);
-                b.str("buildPreset", c.buildPreset).boolean("builtIn", configure != nullptr && configure->builtIn);
-                if (configure != nullptr)
+                for (const build::BuildChoice& c : presets.choices())
                 {
-                    b.str("generator", configure->generator).str("buildDir", configure->binaryDir.u8string());
+                    const build::ConfigurePreset* configure = presets.findConfigure(c.configurePreset);
+                    b.beginObject().str("id", c.id).str("name", c.displayName).str("configurePreset", c.configurePreset);
+                    b.str("buildPreset", c.buildPreset).boolean("builtIn", configure != nullptr && configure->builtIn);
+                    if (configure != nullptr)
+                    {
+                        b.str("generator", configure->generator).str("buildDir", configure->binaryDir.u8string());
+                    }
+                    b.end();
                 }
-                b.end();
+            }
+            else
+            {
+                // Another kind's choices (bob's profiles, B-2): what every backend has.
+                if (const std::shared_ptr<build::Backend> backend = session.backend())
+                {
+                    for (const build::Choice& c : backend->choices())
+                    {
+                        b.beginObject().str("id", c.id).str("name", c.displayName).str("buildDir", backend->buildDir(c.id).u8string()).end();
+                    }
+                }
             }
             b.end();
             b.str("selectedTarget", session.selectedTarget());

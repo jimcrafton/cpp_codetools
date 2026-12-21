@@ -31,14 +31,25 @@ struct Diagnostic {
     }
 };
 
-class DiagnosticParser {
+// Reads problems from a tool's output a line at a time; each backend names the one its tools need.
+class OutputParser {
+public:
+    virtual ~OutputParser() = default;
+    // One line of output (no line end). Returns what it completed.
+    virtual std::vector<Diagnostic> feed(const std::string& line) = 0;
+    // What was still collecting when the output ended.
+    virtual std::vector<Diagnostic> finish() = 0;
+};
+
+// The CMake backend's: MSVC, clang, the linker, CMake and ninja.
+class DiagnosticParser : public OutputParser {
 public:
     // Relative paths in compiler output are resolved against buildDir (ninja runs there), CMake's against sourceDir.
     DiagnosticParser(std::filesystem::path sourceDir, std::filesystem::path buildDir);
 
-    // One line of output (no line end). Returns what it completed; a CMake message completes on a later line or finish().
-    std::vector<Diagnostic> feed(const std::string& line);
-    std::vector<Diagnostic> finish();
+    // A CMake message completes on a later line or finish().
+    std::vector<Diagnostic> feed(const std::string& line) override;
+    std::vector<Diagnostic> finish() override;
 
 private:
     std::optional<Diagnostic> parseCompiler(const std::string& line) const;

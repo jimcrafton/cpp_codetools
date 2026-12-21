@@ -7,6 +7,8 @@
 #include "DocumentsController.h"
 #include "McpArgs.h"
 
+#include <build/cmakebackend.h>
+
 #include <CMakeEditService.h>
 #include <DocumentTabs.h>
 
@@ -20,6 +22,22 @@ namespace codetools
 {
     namespace
     {
+        // The build's File API model when the folder builds with CMake; null with `error` otherwise.
+        std::shared_ptr<const cmakemodel::Model> cmakeModel(BuildController& build, std::string& error)
+        {
+            const std::shared_ptr<build::CMakeBackend> cmake = build.session().cmakeBackend();
+            std::shared_ptr<const cmakemodel::Model> model = cmake ? cmake->model() : nullptr;
+            if (cmake == nullptr)
+            {
+                error = "the folder is not built with CMake";
+            }
+            else if (model == nullptr)
+            {
+                error = "no CMake model yet for " + build.selectedPreset() + ": build_configure first";
+            }
+            return model;
+        }
+
         std::vector<std::wstring> linesOf(const std::wstring& text)
         {
             std::vector<std::wstring> lines;
@@ -91,10 +109,11 @@ namespace codetools
 
     mcp::JsonReply McpController::cmakeTarget(const json5::value& args)
     {
-        const std::shared_ptr<const cmakemodel::Model> model = build_.session().model();
+        std::string missing;
+        const std::shared_ptr<const cmakemodel::Model> model = cmakeModel(build_, missing);
         if (model == nullptr)
         {
-            return mcp::errorResult("no CMake model yet for " + build_.selectedPreset() + ": build_configure first");
+            return mcp::errorResult(missing);
         }
         const std::string name = argString(args, "target");
         const cmakemodel::Target* t = model->find(name);
@@ -141,9 +160,9 @@ namespace codetools
 
     std::string McpController::cmakeEditFile(const std::string& name, const json5::value& args)
     {
-        const std::shared_ptr<const cmakemodel::Model> model = build_.session().model();
-        CMakeEditRequest request;
         std::string error;
+        const std::shared_ptr<const cmakemodel::Model> model = cmakeModel(build_, error);
+        CMakeEditRequest request;
         if (model == nullptr || !cmakeRequest(name, args, request, error))
         {
             return {};
@@ -191,10 +210,11 @@ namespace codetools
 
     mcp::JsonReply McpController::cmakeEdit(const std::string& name, const json5::value& args)
     {
-        const std::shared_ptr<const cmakemodel::Model> model = build_.session().model();
+        std::string missing;
+        const std::shared_ptr<const cmakemodel::Model> model = cmakeModel(build_, missing);
         if (model == nullptr)
         {
-            return mcp::errorResult("no CMake model yet for " + build_.selectedPreset() + ": build_configure first");
+            return mcp::errorResult(missing);
         }
         CMakeEditRequest request;
         std::string error;
