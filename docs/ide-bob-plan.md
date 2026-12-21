@@ -2,7 +2,7 @@
 
 Status (2026-12-20): B-0 (the build backend interface) built; the rest is planning. bob is the user's statically typed, Smalltalk-style systems language (`bobc`,
 LLVM back end, PE output with PDBs). Decided 2026-12-15: the IDE opens and builds **CMake** projects first and
-**bob** projects next; `.sln` is lower priority. This doc covers bob. Items marked **[check bobc]** depend on how
+**bob** projects next; `.sln` is lower priority. This doc covers bob. Items once marked **[check bobc]** (checked 2026-12-20, noted where they were) depend on how
 `bobc` works today and need checking against the bob repo before building.
 
 Goal: open a bob project, edit with highlighting and an outline, build with clickable problems, run, and debug, the
@@ -52,10 +52,17 @@ std::shared_ptr<Backend> detectBackend(const std::filesystem::path& folder, std:
 
 ## 2. What a bob project is
 
-**[check bobc]** Whether bob has a project or package file today, and how a multi-module program is built (one
-`bobc` call with every module, or a module search path, `.bobi` interface files and separate compiles).
+**Checked 2026-12-20** (bob `abc8ef9`, read only):
+- **No project or package file.** bobc takes exactly one `.bob` input per call, plus `.obj`/`.lib`/`.def` link
+  inputs.
+- **Multi-module programs are separate compiles.**
+  - A unit declared `module name, 1.0.0` or `lib` compiles to `name.lib` (`-c`: `name.obj`) plus `name.bobi`, its
+    interface in bob syntax; `--dll=bob` makes a DLL.
+  - An importer finds `name.bobi` beside its source or on `--module-path=<dir>` (repeatable), and links the module's
+    `.lib`.
+- So the backend runs one bobc per module, in import order: the modules first, then the program.
 
-If there is none, propose a minimal one (`bob.json5` at the project root, read with the IDE's json5):
+So propose a minimal one (`bob.json5` at the project root, read with the IDE's json5):
 ```json5
 {
   name: "kernel",
@@ -81,11 +88,20 @@ Project template) writes one.
   as for CMake.
 - **Diagnostics.** Add a bobc format to `DiagnosticParser`. Better: ask bobc for machine-readable output
   (`--diagnostics=json`, one object per line: file, line, column, end line/column, severity, id such as
-  `sema.platformHosted`, message, notes with their own locations, fix-its). **[check bobc]** whether something like
-  this exists; if not, it is a small bobc change that pays for itself (the IDE, MCP and the Claude panel all read
+  `sema.platformHosted`, message, notes with their own locations, fix-its).
+  - Checked 2026-12-20: there is no such mode. The text form is `path:line:col: severity: message [code]`, then the
+    source line, a caret line, and `fix: replace '...' with '...'` lines.
+  - Its first line is the clang shape `DiagnosticParser` already reads. A bob `OutputParser` (B-0) only has to take
+    the `[code]` off the end and skip the caret and `fix:` lines.
+  - JSON is still the better end: it is a small bobc change that pays for itself (the IDE, MCP and the Claude panel all read
   problems). The problem id shows in the Problems list and links to the diagnostic's documentation.
-- **Incremental builds.** **[check bobc]** whether bobc skips unchanged modules (interface fingerprints and `.bobi`
-  files suggest it can). If not, the backend rebuilds everything at first, which is fine for now.
+- **Incremental builds.** Checked 2026-12-20: bobc does not skip anything itself.
+  - Each `.bobi` carries a fingerprint and records those of the interfaces it was compiled against.
+  - A changed implementation keeps the fingerprint: rebuild that module and relink.
+  - A changed interface makes bobc name the stale importers ("'shapes' was compiled against a different interface of
+    'geometry'"), but it does not rebuild them.
+  - So the backend decides what to rebuild: a module whose source is newer than its `.lib`, then the importers whose
+    recorded fingerprints no longer match. Rebuilding everything is fine at first.
 - **Run and debug** use `outputOf()`. UEFI and freestanding targets run under QEMU: a run configuration per target
   (QEMU command line, firmware path, serial output to the Output pane, the isa-debug-exit code as the exit code).
 
@@ -99,7 +115,9 @@ Project template) writes one.
 | Go to definition, find references, rename, hover types, completion after a send | From bobc's front end (below). | B-3/B-4 |
 
 **bobc as a language server, out of process.** cpp_codetools links LLVM 23's libclang and LibTooling (`D:/code/LLVM-23.1.2`). bobc links
-its own LLVM. **[check bobc]** its LLVM version. Linking both into one process risks two LLVM versions in one
+its own LLVM. Checked 2026-12-20: bob's presets use the same LLVM 23.1.2 roots (`BOB_LLVM_ROOT`; 22.1 or later
+works), and `bobSyntax` and `bobSemantic` (the front end) don't use LLVM at all. In-process use of the front end is
+therefore possible later. Linking both into one process risks two LLVM versions in one
 address space, so run bobc's front end as a child process instead: `bobc --serve`, newline-delimited JSON (the same
 shape as the MCP server and the Claude sidecar), with requests:
 - `open`/`change`/`close` (document text from the editor, unsaved edits included);
@@ -212,6 +230,7 @@ B-0 as built (2026-12-20).
 ## 9. Open questions
 
 1. bob's project format (§2), and whether `bobc` or a separate tool reads it.
-2. bobc's LLVM version, and whether its front end is usable as a library (§4).
+2. ~~bobc's LLVM version, and whether its front end is usable as a library (§4).~~ Checked 2026-12-20: LLVM 23.1.2,
+   the same as ours, and the front end (`bobSyntax`, `bobSemantic`) has no LLVM. Still open: in process or `--serve`.
 3. Whether the bobc server lives in the bob repo (likely: it is bobc) with the IDE only as a client.
 4. QEMU and firmware paths for UEFI targets: per user (settings) or per project.

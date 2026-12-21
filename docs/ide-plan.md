@@ -6,7 +6,7 @@ configure and build with problems marked in the editors (I-3/I-4), run and debug
 panel C-0 to C-6 done (C-6 tried live through the MCP pipe), C-7 open. Each section below has its own status.
 
 Related plans: [MCP pipe and tool safety](ide-mcp-security.md) (complete: §1–§5 and the paths gate),
-[the Claude panel](ide-claude-panel-plan.md) (C-0 to C-5 done), [bob support](ide-bob-plan.md) (not started).
+[the Claude panel](ide-claude-panel-plan.md) (C-0 to C-5 done), [bob support](ide-bob-plan.md) (B-0 built).
 
 ## Why
 
@@ -346,7 +346,8 @@ keyword section of a same-level call (conditional calls don't count), keep a pla
 alone on it, drops an emptied keyword section, and removes an emptied `target_sources`/`target_link_libraries`.
 `declaredAt` (the File API line) picks one of several declarations. Tests: `cmakemodel_tests` (CMakeEditor.*, 33,
 including add-then-remove round trips over every declaration in this repo's CMakeLists.txt).
-Later 2026-12-15: the IDE side. `BuildSession::model()` keeps the File API model the targets came from (null before a
+Later 2026-12-15: the IDE side. `BuildSession::model()` (since B-0: `CMakeBackend::model()`, through
+`session.cmakeBackend()`) keeps the File API model the targets came from (null before a
 configure or after the preset changes). `CMakeEditService` (extension/NativeEditControls) plans against the live text
 through `documentEditService()` and applies there: an open CMake file gets one undoable edit (unsaved changes kept,
 disk untouched), a closed one is rewritten with its BOM and line endings; a file that changed between read and write is
@@ -408,7 +409,8 @@ The bob language as a second project type. Plan: [ide-bob-plan.md](ide-bob-plan.
   B-2 build and run (`BobBackend`, bobc diagnostics in Problems), B-3 `bobc --serve` (diagnostics while typing,
   definition, hover), B-4 navigation and refactoring, B-5 bob views, B-6 debugging.
 - B-0 to B-2 need nothing new from bobc beyond its diagnostics format; B-3 onwards needs bobc work.
-- Status: not started.
+- Status: B-0 built 2026-12-20 (the CMake build behind `build::Backend` / `CMakeBackend`, `detectBackend`;
+  see "B-0 as built" in ide-bob-plan.md). Next: B-1 / B-2.
 
 ## C++ language features beyond clangd
 
