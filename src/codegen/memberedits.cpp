@@ -2887,4 +2887,217 @@ MemberEditResult planMoveNamespace(const MemberEditFiles& files, const std::stri
     return r;
 }
 
+MemberEditResult planAddBase(const MemberEditFiles& files, const ClassTarget& owner, const std::string& base, MemberAccess access) {
+    const ClassBody body = scanClass(files.header, owner.name, owner.line);
+    if (!body.found) {
+        return failure(files, "class " + owner.name + " was not found in the header");
+    }
+    const std::string b = trim(base);
+    if (b.empty() || b == owner.name || b == owner.qualifiedName) {
+        return failure(files, owner.name + " can't derive from itself");
+    }
+    if (!baseAsWritten(files.header, owner, b).empty()) {
+        return failure(files, owner.name + " derives from " + b + " already");
+    }
+    const std::vector<SourceToken> tokens = codeTokens(files.header, body.keyword, body.open);
+    bool hasBases = false;
+    for (const SourceToken& t : tokens) {
+        hasBases = hasBases || is(files.header, t, ":");
+    }
+    std::size_t end = body.open;
+    while (end > body.keyword && std::isspace(static_cast<unsigned char>(files.header[end - 1])) != 0) {
+        --end;
+    }
+    TextEdits header(files.header);
+    TextEdits source(files.source);
+    header.insert(end, std::string(hasBases ? ", " : " : ") + accessKeyword(access) + " " + b);
+    return done(files, header, source);
+}
+
+MemberCopy copyOfMember(const MemberEditFiles& files, const MemberTarget& member) {
+    MemberCopy out;
+    Found found;
+    if (!findMember(files.header, member, found, out.error)) {
+        return out;
+    }
+    const ClassBody& body = found.body;
+    const ClassItem& item = found.item();
+    if (item.kind == ClassItem::Kind::Field && item.names.size() > 1) {
+        out.error = "'" + member.name + "' is declared together with other fields: split the declaration first";
+        return out;
+    }
+    out.name = member.name;
+    out.isMethod = item.kind == ClassItem::Kind::Method;
+    out.access = item.access;
+    // Each line without the class's member indent.
+    const std::string text = files.header.substr(item.lineStart, item.lineEnd - item.lineStart);
+    std::size_t at = 0;
+    while (at < text.size()) {
+        std::size_t end = text.find('\n', at);
+        end = end == std::string::npos ? text.size() : end + 1;
+        std::string line = text.substr(at, end - at);
+        if (line.compare(0, body.memberIndent.size(), body.memberIndent) == 0) {
+            line = line.substr(body.memberIndent.size());
+        }
+        out.lines += line;
+        at = end;
+    }
+    if (out.isMethod && !item.hasBody) {
+        if (member.headerDefinitionLine > 0 && member.definitionLine == 0) {
+            out.error = "'" + member.name + "' is defined after a template's class body: move it by hand";
+            return out;
+        }
+        if (member.definitionLine > 0) {
+            const FunctionDefinition def = findDefinition(files.source, member.name, member.definitionLine);
+            if (def.found) {
+                out.definitionHead = files.source.substr(def.lineStart, def.qualifierBegin - def.lineStart);
+                out.definitionTail = files.source.substr(def.nameBegin, def.end - def.nameBegin);
+            }
+        }
+    }
+    out.ok = true;
+    return out;
+}
+
+MemberEditResult planPutMember(const MemberEditFiles& files, const ClassTarget& owner, const MemberCopy& member,
+                               const DefinitionPlace& place) {
+    const ClassBody body = scanClass(files.header, owner.name, owner.line);
+    if (!body.found) {
+        return failure(files, "class " + owner.name + " was not found in the header");
+    }
+    for (const ClassItem& item : body.items) {
+        if ((item.kind == ClassItem::Kind::Field || item.kind == ClassItem::Kind::Method) && item.name == member.name) {
+            return failure(files, owner.name + " already has a member called '" + member.name + "'");
+        }
+    }
+    const bool defines = !member.definitionTail.empty();
+    if (defines && (!hasSource(files) || !body.templateHead.empty())) {
+        return failure(files, owner.name + (body.templateHead.empty() ? " has no .cpp for the definition of '" : " is a template: move '") +
+                                  member.name + (body.templateHead.empty() ? "'" : "' by hand"));
+    }
+    std::string lines;
+    std::size_t at = 0;
+    while (at < member.lines.size()) {
+        std::size_t end = member.lines.find('\n', at);
+        end = end == std::string::npos ? member.lines.size() : end + 1;
+        const std::string line = member.lines.substr(at, end - at);
+        lines += (trim(line).empty() ? std::string() : body.memberIndent) + line;
+        at = end;
+    }
+    if (!lines.empty() && lines.back() != '\n') {
+        lines += body.newline;
+    }
+    TextEdits header(files.header);
+    TextEdits source(files.source);
+    insertInSection(files.header, body, member.access, -1, lines, header);
+    if (defines) {
+        const std::string nl = newlineOf(files.source.empty() ? files.header : files.source);
+        FunctionDefinition after;
+        if (!place.afterName.empty()) {
+            after = findDefinition(files.source, place.afterName, place.afterLine);
+        }
+        std::string qualifier = (owner.qualifiedName.empty() ? owner.name : owner.qualifiedName) + "::";
+        std::size_t offset = files.source.size();
+        std::string prefix;
+        if (after.found) {
+            qualifier = files.source.substr(after.qualifierBegin, after.nameBegin - after.qualifierBegin);
+            offset = after.lineEnd;
+            if (offset > 0 && files.source[offset - 1] != '\n') {
+                prefix = nl;
+            }
+        } else if (!files.source.empty() && files.source.back() != '\n') {
+            prefix = nl;
+        }
+        source.insert(offset, prefix + nl + member.definitionHead + qualifier + member.definitionTail + nl);
+    }
+    return done(files, header, source);
+}
+
+namespace {
+
+// `using <scope>::<name>;` or `using namespace <scope>;` anywhere before `before` (blanks allowed between tokens).
+bool usingBefore(const std::string& s, std::size_t before, const std::string& scope, const std::string& name) {
+    const std::vector<SourceToken> tokens = tokenizeCpp(s, 0, before);
+    for (std::size_t k = 0; k + 1 < tokens.size(); ++k) {
+        if (!is(s, tokens[k], "using")) {
+            continue;
+        }
+        std::string spelled;
+        std::size_t j = k + 1;
+        for (; j < tokens.size() && !is(s, tokens[j], ";"); ++j) {
+            spelled += s.substr(tokens[j].begin, tokens[j].end - tokens[j].begin);
+        }
+        if (j < tokens.size() && (spelled == "namespace" + scope || spelled == scope + "::" + name || spelled == "::" + scope + "::" + name)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+MoveUsesResult moveUsesInFile(const std::string& text, const std::vector<std::size_t>& offsets, const std::string& className,
+                              const std::string& oldScope, const std::string& newScope) {
+    MoveUsesResult out;
+    std::vector<std::size_t> sorted = offsets;
+    std::sort(sorted.begin(), sorted.end());
+    sorted.erase(std::unique(sorted.begin(), sorted.end()), sorted.end());
+    const std::string qualifier = oldScope + "::";
+    const std::vector<NamespaceBlock> blocks = namespaceBlocks(text);
+    TextEdits edits(text);
+    // `using old::Name;` (the index gives it no reference site): found in the text.
+    if (!oldScope.empty()) {
+        const std::vector<SourceToken> tokens = tokenizeCpp(text);
+        for (std::size_t k = 0; k + 1 < tokens.size(); ++k) {
+            if (!is(text, tokens[k], "using")) {
+                continue;
+            }
+            std::size_t j = k + 1;
+            std::string spelled;
+            for (; j < tokens.size() && !is(text, tokens[j], ";"); ++j) {
+                spelled += text.substr(tokens[j].begin, tokens[j].end - tokens[j].begin);
+            }
+            const std::string wanted = oldScope + "::" + className;
+            if (j < tokens.size() && (spelled == wanted || spelled == "::" + wanted)) {
+                const std::size_t nameAt = tokens[j - 1].begin;
+                if (std::find(sorted.begin(), sorted.end(), nameAt) == sorted.end()) {
+                    sorted.push_back(nameAt);
+                }
+            }
+        }
+        std::sort(sorted.begin(), sorted.end());
+    }
+    for (std::size_t at : sorted) {
+        if (at + className.size() > text.size() || text.compare(at, className.size(), className) != 0) {
+            continue;
+        }
+        if (!oldScope.empty() && at >= qualifier.size() && text.compare(at - qualifier.size(), qualifier.size(), qualifier) == 0) {
+            // `old::Name`, a using-declaration's included; a global target keeps a using-declaration valid with `::`.
+            std::size_t lineStart = lineStartAt(text, at);
+            const std::string before = trim(text.substr(lineStart, at - qualifier.size() - lineStart));
+            const bool usingDecl = before == "using" || (before.size() > 5 && before.compare(before.size() - 5, 5, "using") == 0);
+            edits.replace(at - qualifier.size(), qualifier.size(), newScope.empty() ? (usingDecl ? "::" : "") : newScope + "::");
+            continue;
+        }
+        if (at >= 2 && text.compare(at - 2, 2, "::") == 0) {
+            continue;   // qualified some other way (an alias, the global scope)
+        }
+        if (newScope.empty() || oldScope.empty()) {
+            continue;   // to the global namespace a bare name still resolves; from it, the class's own files say
+        }
+        bool inside = false;
+        for (const NamespaceBlock& b : blocks) {
+            inside = inside || (b.name == oldScope && b.open < at && at < b.close);
+        }
+        if (inside || usingBefore(text, at, oldScope, className)) {
+            edits.insert(at, newScope + "::");
+        } else {
+            out.left.push_back(at);   // through a using-directive the file doesn't hold (from a header)
+        }
+    }
+    std::vector<std::pair<std::size_t, std::size_t>> written;
+    out.text = edits.apply(written);
+    return out;
+}
+
 } // namespace cpptools_codegen

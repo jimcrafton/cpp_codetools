@@ -821,6 +821,50 @@ void App::chooseContextMenuItem(POINT screen, const std::string& item) {
     choosePopupItem(item);
 }
 
+void App::chooseContextSubmenuItem(POINT screen, const std::string& item, const std::string& entry) {
+    bringToFront();
+    requireVisibleAt(screen);
+    moveTo(screen);
+    INPUT inputs[2] = {};
+    inputs[0].type = INPUT_MOUSE;
+    inputs[0].mi.dwFlags = MOUSEEVENTF_RIGHTDOWN;
+    inputs[1].type = INPUT_MOUSE;
+    inputs[1].mi.dwFlags = MOUSEEVENTF_RIGHTUP;
+    send(inputs, 2);
+    std::vector<MenuEntry> outer;
+    for (int i = 0; i < 100 && outer.empty(); ++i) {
+        ::Sleep(50);
+        outer = popupEntries();
+    }
+    for (const MenuEntry& e : outer) {
+        std::string text = e.text;
+        text.erase(std::remove(text.begin(), text.end(), '&'), text.end());
+        if (text != item || !e.hasSubmenu) {
+            continue;
+        }
+        clickAt(e.box.center(), false, false);
+        for (int i = 0; i < 100; ++i) {
+            const std::vector<MenuEntry> inner = popupEntries();   // the submenu is above its parent
+            if (!inner.empty() && (inner.size() != outer.size() || inner.front().text != outer.front().text)) {
+                for (const MenuEntry& in : inner) {
+                    if (!in.separator && in.text == entry && in.enabled) {
+                        clickAt(in.box.center(), false, false);
+                        waitIdle();
+                        return;
+                    }
+                }
+                closeMenu(2);
+                throw std::runtime_error("no item '" + entry + "' in the submenu '" + item + "'");
+            }
+            ::Sleep(50);
+        }
+        closeMenu(2);
+        throw std::runtime_error("the submenu '" + item + "' did not open");
+    }
+    closeMenu();
+    throw std::runtime_error("no submenu '" + item + "' in the context menu");
+}
+
 std::vector<MenuEntry> App::openPopupBy(const std::string& name) {
     const ScreenRect box = find(name);
     bringToFront();
@@ -1238,7 +1282,7 @@ void App::wheel(const std::string& name, int notches) {
     waitIdle();
 }
 
-void App::drag(POINT from, POINT to, bool shift) {
+void App::drag(POINT from, POINT to, bool shift, bool settle) {
     bringToFront();
     requireVisibleAt(from);
     moveTo(from);
@@ -1275,7 +1319,9 @@ void App::drag(POINT from, POINT to, bool shift) {
         shiftKey.ki.dwFlags = KEYEVENTF_KEYUP;
         send(&shiftKey, 1);
     }
-    waitIdle();
+    if (settle) {
+        waitIdle();
+    }
 }
 
 void App::dragAndDrop(POINT from, POINT to, bool shift) {

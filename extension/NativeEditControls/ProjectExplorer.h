@@ -291,6 +291,7 @@ namespace CodeToolsVsix
         newui::SyncReturn handleChip(newui::Button& sender);
         newui::SyncReturn handleTreeMouseDown(newui::View& sender, const newui::Point& pt, std::uint32_t buttons, std::uint32_t keys);
         void showContextMenu();
+        void showOwnershipMenu(const std::vector<std::size_t>& path);   // a field's relationship badge clicked (CL-4)
         // Member edits: what the Symbols row at `path` is (a member, a section, a class); false for anything else.
         bool memberPlaceAt(const std::vector<std::size_t>& path, MemberMenuPlace& place) const;
         void runMemberAction(MemberEditAction action);

@@ -1446,14 +1446,49 @@ namespace CodeToolsVsix
         return newui::SyncReturn::Ignored;
     }
 
-    newui::SyncReturn ProjectExplorer::handleTreeMouseDown(newui::View&, const newui::Point&, std::uint32_t buttons, std::uint32_t)
+    newui::SyncReturn ProjectExplorer::handleTreeMouseDown(newui::View&, const newui::Point& point, std::uint32_t buttons, std::uint32_t)
     {
+        if ((buttons & newui::mbmLeftButton) != 0 && loop_ != nullptr && mode_ == ExplorerMode::Symbols) {
+            // A field's relationship badge (its last cell) opens the ownership menu.
+            const std::optional<std::vector<std::size_t>> selected = tree_->selectedPath();
+            const ExplorerNode* node = selected.has_value() ? model_->nodeAt(*selected) : nullptr;
+            const std::optional<newui::Rect> r = selected.has_value() ? tree_->rectForPath(*selected) : std::nullopt;
+            if (node != nullptr && r.has_value() && node->kind == ExplorerNode::Kind::Field && !node->cells.empty()) {
+                const float cellWidth = node->cellWidth > 0.0f ? node->cellWidth : ExplorerItem::kCellWidth;
+                const float right = r->right() - ExplorerItem::kEdgePad;
+                if (point.x >= right - cellWidth && point.x <= right) {
+                    const std::vector<std::size_t> path = *selected;
+                    loop_->post(this, [this, path]() { showOwnershipMenu(path); });
+                    return newui::SyncReturn::Handled;
+                }
+            }
+        }
         // The tree has selected the row under the press already; the menu comes after the press.
         if ((buttons & newui::mbmRightButton) == 0 || loop_ == nullptr || mode_ != ExplorerMode::Symbols) {
             return newui::SyncReturn::Ignored;
         }
         loop_->post(this, [this]() { showContextMenu(); });
         return newui::SyncReturn::Handled;
+    }
+
+    void ProjectExplorer::showOwnershipMenu(const std::vector<std::size_t>& path)
+    {
+        MemberMenuPlace place;
+        const newui::RootView* rootView = tree_->rootView();
+        if (!memberPlaceAt(path, place) || place.memberId.empty() || rootView == nullptr || !classView_->snapshot()) {
+            return;
+        }
+        auto* menu = view_->createOwned<newui::MenuItem>();
+        const bool any = addOwnershipItems(*menu, *classView_->snapshot(), place, [this](const MemberEditAction& action) {
+            loop_->post(this, [this, action]() { runMemberAction(action); });   // after the menu has closed
+        });
+        if (any) {
+            POINT at{};
+            ::GetCursorPos(&at);
+            newui::ContextMenu contextMenu;
+            contextMenu.show(rootView->windowHandle(), *menu, at.x, at.y);
+        }
+        menu->free();
     }
 
     void ProjectExplorer::showContextMenu()

@@ -896,6 +896,7 @@ namespace CodeToolsVsix
             std::size_t column = 0;
             std::string lineText;   // trimmed, as it was
             std::string message;
+            bool isError = false;
         };
 
         std::vector<EditDiagnostic> leftoverCheck(const std::vector<Leftover>& leftovers, const std::string& word,
@@ -914,7 +915,7 @@ namespace CodeToolsVsix
                 d.path = wide(l.file);
                 d.line = line;
                 d.column = l.column;
-                d.isError = false;
+                d.isError = l.isError;
                 d.message = l.message;
                 d.symbolId = row;
                 out.push_back(std::move(d));
@@ -992,6 +993,7 @@ namespace CodeToolsVsix
                 l.column = u.column;
                 l.lineText = trimmed(lineAt(reading.text(u.file), u.line));
                 l.message = u.message;
+                l.isError = u.isError;
                 out.push_back(std::move(l));
             }
         }
@@ -1018,6 +1020,108 @@ namespace CodeToolsVsix
             for (const cg::FileText& f : result.files) {
                 texts[f.path] = f.after;
             }
+        }
+
+        // The header with what `typeText` names: each class's header included, or a forward declaration when a pointer or
+        // reference is all it needs (not for the class itself or a header already reached).
+        std::string withHeadersFor(const EditContext& context, const classmodel::CodeIndex& index, const classmodel::Type& type,
+                                   const std::string& headerPath, std::string header, const std::string& typeText, bool definitionNeeded)
+        {
+            for (const std::string& name : cg::namesIn(typeText)) {
+                const std::size_t colon = name.rfind("::");
+                const std::string last = colon == std::string::npos ? name : name.substr(colon + 2);
+                const classmodel::Type* named = nullptr;
+                for (const auto& entry : context.classes->types) {
+                    if (entry.second->qualifiedName == name || (named == nullptr && entry.second->name == last)) {
+                        named = entry.second.get();
+                    }
+                }
+                if (named == nullptr || named->id == type.id || sameFile(headerOf(*named), headerPath) ||
+                    index.reaches(headerPath, headerOf(*named))) {
+                    continue;
+                }
+                header = definitionNeeded || cg::needsDefinition(typeText, named->name)
+                             ? cg::withInclude(header, spelledInclude(headerPath, headerOf(*named)))
+                             : cg::withForwardDeclaration(header, named->qualifiedName, named->kind == classmodel::TypeKind::Struct);
+            }
+            return header;
+        }
+
+        std::string scopeOf(const std::string& qualifiedName);
+
+        // How `holder`'s code names `target`: its qualified name less the namespaces they share.
+        std::string spelledFrom(const classmodel::Type& holder, const classmodel::Type& target)
+        {
+            const std::string scope = scopeOf(holder.qualifiedName);
+            std::string name = target.qualifiedName;
+            for (std::string s = scope; !s.empty();) {
+                if (name.compare(0, s.size() + 2, s + "::") == 0) {
+                    return name.substr(s.size() + 2);
+                }
+                const std::size_t colon = s.rfind("::");
+                s = colon == std::string::npos ? std::string() : s.substr(0, colon);
+            }
+            return name;
+        }
+
+        // Whether a class is a newui component (its owner frees it): newui::Component among its bases outside the project.
+        bool isComponent(const ClassSnapshot& classes, const classmodel::Type& type)
+        {
+            std::vector<const classmodel::Type*> pending{ &type };
+            std::set<std::string> seen;
+            for (std::size_t i = 0; i < pending.size(); ++i) {
+                if (!seen.insert(pending[i]->id).second) {
+                    continue;
+                }
+                for (const std::string& b : pending[i]->outsideBases) {
+                    if (b == "newui::Component") {
+                        return true;
+                    }
+                }
+                for (const std::string& id : pending[i]->baseIds) {
+                    if (const classmodel::Type* base = classes.find(id)) {
+                        pending.push_back(base);
+                    }
+                }
+            }
+            return false;
+        }
+
+        // Whether `derived` reaches `base` through its bases.
+        bool derivesFrom(const ClassSnapshot& classes, const classmodel::Type& derived, const classmodel::Type& base)
+        {
+            std::vector<std::string> pending(derived.baseIds.begin(), derived.baseIds.end());
+            std::set<std::string> seen;
+            for (std::size_t i = 0; i < pending.size(); ++i) {
+                if (pending[i] == base.id) {
+                    return true;
+                }
+                if (!seen.insert(pending[i]).second) {
+                    continue;
+                }
+                if (const classmodel::Type* t = classes.find(pending[i])) {
+                    pending.insert(pending.end(), t->baseIds.begin(), t->baseIds.end());
+                }
+            }
+            return false;
+        }
+
+        bool relationChoiceOf(const std::string& word, cg::RelationChoice& out)
+        {
+            static const std::pair<const char*, cg::RelationChoice> words[] = {
+                { "has-one-owned", cg::RelationChoice::HasOneOwned }, { "has-one-value", cg::RelationChoice::HasOneValue },
+                { "has-many-owned", cg::RelationChoice::HasManyOwned }, { "has-many-value", cg::RelationChoice::HasManyValue },
+                { "keyed", cg::RelationChoice::Keyed }, { "refers-one", cg::RelationChoice::RefersOne },
+                { "refers-many", cg::RelationChoice::RefersMany }, { "shares", cg::RelationChoice::Shares },
+                { "weak", cg::RelationChoice::Weak },
+            };
+            for (const auto& w : words) {
+                if (word == w.first) {
+                    out = w.second;
+                    return true;
+                }
+            }
+            return false;
         }
 
         bool planProjectEdit(const MemberEditRequest& request, const EditContext& context, std::shared_ptr<const classmodel::CodeIndex> index,
@@ -1211,23 +1315,231 @@ namespace CodeToolsVsix
                         }
                         alsoRead.push_back(site.file);
                     }
-                    const std::string qualifier = oldScope + "::";
+                    std::vector<cg::Unreached> left;
                     for (auto& entry : byFile) {
-                        std::string text = texts.count(entry.first) != 0 ? texts[entry.first] : reading.text(entry.first);
-                        std::sort(entry.second.begin(), entry.second.end());
-                        entry.second.erase(std::unique(entry.second.begin(), entry.second.end()), entry.second.end());
-                        for (std::size_t k = entry.second.size(); k-- > 0;) {
-                            const std::size_t at = entry.second[k];
-                            if (at >= qualifier.size() && text.compare(at - qualifier.size(), qualifier.size(), qualifier) == 0) {
-                                text.replace(at - qualifier.size(), qualifier.size(), newScope.empty() ? std::string() : newScope + "::");
-                            }
+                        const std::string text = texts.count(entry.first) != 0 ? texts[entry.first] : reading.text(entry.first);
+                        const cg::MoveUsesResult moved = cg::moveUsesInFile(text, entry.second, type.name, oldScope, newScope);
+                        texts[entry.first] = moved.text;
+                        for (std::size_t at : moved.left) {
+                            cg::Unreached u;
+                            u.file = entry.first;
+                            u.line = cg::lineOf(text, at);
+                            const std::size_t lineStart = at == 0 ? std::string::npos : text.rfind('\n', at - 1);
+                            u.column = at - (lineStart == std::string::npos ? 0 : lineStart + 1) + 1;
+                            u.message = "not changed: " + fs::u8path(entry.first).filename().u8string() + ":" + std::to_string(u.line) +
+                                        " names " + type.name + " through a 'using namespace " + oldScope + "' it doesn't hold: it needs " +
+                                        (newScope.empty() ? type.name : newScope + "::" + type.name);
+                            left.push_back(u);
                         }
-                        texts[entry.first] = text;
                     }
+                    addLeftovers(leftovers, reading, left);
+                    word = type.name;
                 }
-                word = std::string();
                 rowId = CppClassEditBackend::newClassId(newScope, type.name, std::string());
                 edit.label = "Move " + type.name + " to " + (newScope.empty() ? std::string("the global namespace") : newScope);
+            } else if (request.op == MemberEditRequest::Op::AddRelationship || request.op == MemberEditRequest::Op::AddBase) {
+                const classmodel::Type* target = context.classes->find(request.nearClassId);
+                if (target == nullptr) {
+                    error = "the class to relate " + type.name + " to isn't in the class model";
+                    return false;
+                }
+                texts = reading.texts;
+                const std::string spelled = spelledFrom(type, *target);
+                const cg::ClassTarget owner = classTarget(type);
+                cg::MemberEditFiles now = files;
+                rowId = type.id;
+                if (request.op == MemberEditRequest::Op::AddBase) {
+                    if (derivesFrom(*context.classes, *target, type)) {
+                        error = target->name + " derives from " + type.name + ": " + type.name + " can't derive from it";
+                        return false;
+                    }
+                    const cg::MemberEditResult r = cg::planAddBase(now, owner, spelled, toCodegen(request.access));
+                    if (!r.ok) {
+                        error = r.error;
+                        return false;
+                    }
+                    texts[files.headerPath] = withHeadersFor(context, *index, type, files.headerPath, r.header, spelled, true);
+                    edit.label = "Make " + type.name + " derive from " + target->name;
+                } else {
+                    cg::RelationChoice choice;
+                    if (!relationChoiceOf(trimmed(request.text), choice)) {
+                        error = "'" + request.text + "' isn't a kind of relationship";
+                        return false;
+                    }
+                    const bool component = isComponent(*context.classes, *target);
+                    const cg::RelationShape shape = cg::shapeForChoice(choice, spelled, trimmed(request.scope), component);
+                    const std::string typeText = cg::relationType(shape);
+                    const bool many = shape.count == cg::Count::Many || shape.count == cg::Count::Keyed;
+                    const std::string name = trimmed(request.text2).empty() ? cg::relationFieldName(spelled, many) : trimmed(request.text2);
+                    const std::string problem = cg::identifierProblem(name);
+                    if (!problem.empty()) {
+                        error = problem;
+                        return false;
+                    }
+                    const bool pointer = !many && typeText.back() == '*';
+                    // A newui component it owns: made with createOwned, in the constructor when the class defines one.
+                    const bool created = component && shape.ownership == cg::Ownership::Unique && !many;
+                    const classmodel::Method* constructor = nullptr;
+                    for (const classmodel::Method& m : type.methods) {
+                        if (m.name == type.name && m.definition && !files.sourcePath.empty() && sameFile(m.definition->file, files.sourcePath) &&
+                            constructor == nullptr) {
+                            constructor = &m;
+                        }
+                    }
+                    const std::string make = "createOwned<" + spelled + ">()";
+                    const std::string initializer = created && constructor == nullptr ? " = " + make : (pointer ? " = nullptr" : "");
+                    const cg::MemberEditResult r = cg::planAddField(now, owner, toCodegen(request.access), typeText + " " + name + initializer);
+                    if (!r.ok) {
+                        error = r.error;
+                        return false;
+                    }
+                    texts[files.headerPath] = withHeadersFor(context, *index, type, files.headerPath, r.header, typeText, false);
+                    if (created && constructor != nullptr) {
+                        std::string& source = texts[files.sourcePath];
+                        const cg::FunctionDefinition def = cg::findDefinition(source, type.name, constructor->definition->line);
+                        if (def.found) {
+                            const std::size_t lineEnd = source.find('\n', def.bodyOpen);
+                            const std::string nl = cg::newlineOf(source);
+                            const std::size_t at = lineEnd == std::string::npos ? source.size() : lineEnd + 1;
+                            source.insert(at, "    " + name + " = " + make + ";" + nl);
+                        }
+                    }
+                    static const char* const words[] = { "has one, owned", "has one, by value", "has many, owned", "has many, by value",
+                                                         "keyed", "refers to one", "refers to many", "shares", "weak", "" };
+                    edit.label = "Add " + name + " to " + type.name + " (" + words[static_cast<int>(choice)] + ")";
+                }
+            } else if (request.op == MemberEditRequest::Op::TransferMember) {
+                const classmodel::Type* target = context.classes->find(request.nearClassId);
+                if (target == nullptr || target->id == type.id) {
+                    error = "drop it on another class";
+                    return false;
+                }
+                const std::string how = trimmed(request.text);
+                if (how == "pull" && !derivesFrom(*context.classes, type, *target)) {
+                    error = type.name + " doesn't derive from " + target->name + ": nothing to pull up to";
+                    return false;
+                }
+                if (how == "push" && !derivesFrom(*context.classes, *target, type)) {
+                    error = target->name + " doesn't derive from " + type.name + ": nothing to push down to";
+                    return false;
+                }
+                if (how != "pull" && how != "push" && how != "move" && how != "copy") {
+                    error = "'" + how + "' isn't a way to move a member";
+                    return false;
+                }
+                texts = reading.texts;
+                const cg::MemberCopy copy = cg::copyOfMember(files, member);
+                if (!copy.ok) {
+                    error = copy.error;
+                    return false;
+                }
+                const auto filesNow = [&texts, &reading](const std::string& headerPath, const std::string& sourcePath) {
+                    cg::MemberEditFiles f;
+                    f.headerPath = headerPath;
+                    f.header = texts.count(headerPath) != 0 ? texts[headerPath] : reading.text(headerPath);
+                    f.sourcePath = sourcePath;
+                    if (!sourcePath.empty()) {
+                        f.source = texts.count(sourcePath) != 0 ? texts[sourcePath] : reading.text(sourcePath);
+                    }
+                    return f;
+                };
+                const auto keep = [&texts](const cg::MemberEditFiles& f, const cg::MemberEditResult& r) {
+                    texts[f.headerPath] = r.header;
+                    if (!f.sourcePath.empty()) {
+                        texts[f.sourcePath] = r.source;
+                    }
+                };
+                if (how == "move") {
+                    std::string via;
+                    bool arrow = false;
+                    const std::string declaration = trimmed(request.text2);
+                    if (!declaration.empty()) {
+                        // The relationship the move adds: the field, then its uses through it.
+                        std::size_t nameBegin = declaration.size();
+                        while (nameBegin > 0 && (std::isalnum(static_cast<unsigned char>(declaration[nameBegin - 1])) != 0 ||
+                                                 declaration[nameBegin - 1] == '_')) {
+                            --nameBegin;
+                        }
+                        via = declaration.substr(nameBegin);
+                        const std::string fieldType = trimmed(declaration.substr(0, nameBegin));
+                        arrow = cg::arrowType(fieldType);
+                        cg::MemberEditFiles f = filesNow(files.headerPath, files.sourcePath);
+                        const cg::MemberEditResult added = cg::planAddField(f, classTarget(type), cg::MemberAccess::Private,
+                                                                            declaration + (fieldType.back() == '*' ? " = nullptr" : ""));
+                        if (!added.ok) {
+                            error = added.error;
+                            return false;
+                        }
+                        cg::MemberEditResult withHeaders = added;
+                        withHeaders.header = withHeadersFor(context, *index, type, files.headerPath, added.header, fieldType, false);
+                        keep(f, withHeaders);
+                    } else {
+                        // A field holding one of the target (by the rule table's reading, else by its type).
+                        for (const classmodel::Field& field : type.fields) {
+                            cg::MemberTarget ft;
+                            if (!via.empty() || field.isStatic || !memberTarget(type, field.id, files.sourcePath, ft)) {
+                                continue;
+                            }
+                            const std::string fieldType = cg::fieldTypeOf(files.header, ft);
+                            const classmodel::Classification& c = field.classification;
+                            cg::RelationShape shape;
+                            const bool classified = c.role == classmodel::Classification::Role::Relation && c.targetId == target->id &&
+                                                    (c.multiplicity == classmodel::Multiplicity::One || c.multiplicity == classmodel::Multiplicity::Optional);
+                            const bool typed = cg::relationShapeOf(fieldType, shape) && (shape.count == cg::Count::One || shape.count == cg::Count::Optional) &&
+                                               shape.ownership != cg::Ownership::Weak &&
+                                               (shape.target == target->name || shape.target == target->qualifiedName || shape.target == spelledFrom(type, *target));
+                            if (classified || typed) {
+                                via = field.name;
+                                arrow = cg::arrowType(fieldType);
+                            }
+                        }
+                    }
+                    if (via.empty()) {
+                        error = "no field of " + type.name + " reaches " + target->name + ": choose a relationship to add";
+                        return false;
+                    }
+                    if (via == member.name) {
+                        error = "the field to reach " + target->name + " through can't be '" + member.name + "' itself";
+                        return false;
+                    }
+                    refreshFor(reading, { request.memberId });
+                    const std::vector<cg::NameSite> uses = sitesOf(reading, { request.memberId }, false, true);
+                    for (const cg::NameSite& use : uses) {
+                        alsoRead.push_back(use.file);
+                        if (texts.count(use.file) == 0) {
+                            texts[use.file] = reading.text(use.file);
+                        }
+                    }
+                    const cg::ProjectEditResult through = cg::planUsesThrough(texts, uses, member.name, via, arrow);
+                    apply(texts, through);
+                    addLeftovers(leftovers, reading, through.unreached);
+                }
+                if (how != "copy") {
+                    cg::MemberEditFiles f = filesNow(files.headerPath, files.sourcePath);
+                    const cg::MemberEditResult removed = cg::planDeleteMember(f, member);
+                    if (!removed.ok) {
+                        error = removed.error;
+                        return false;
+                    }
+                    keep(f, removed);
+                }
+                cg::MemberEditFiles to = filesNow(headerOf(*target), CppClassEditBackend::sourceFileOf(*target, context));
+                cg::MemberCopy put = copy;
+                if (how == "copy") {
+                    put.definitionHead.clear();
+                    put.definitionTail.clear();
+                }
+                const cg::MemberEditResult placed = cg::planPutMember(to, classTarget(*target), put, placeIn(*target, to.sourcePath));
+                if (!placed.ok) {
+                    error = placed.error;
+                    return false;
+                }
+                keep(to, placed);
+                alsoRead.push_back(to.headerPath);
+                word = member.name;
+                rowId = target->id;
+                edit.label = (how == "pull" ? "Pull " + member.name + " up to " : how == "push" ? "Push " + member.name + " down to "
+                              : how == "move" ? "Move " + member.name + " to " : "Copy " + member.name + " to ") + target->name;
             } else if (request.op == MemberEditRequest::Op::FieldType) {
                 const std::string newType = trimmed(request.text);
                 const std::string oldType = cg::fieldTypeOf(files.header, member);
@@ -1236,16 +1548,61 @@ namespace CodeToolsVsix
                     return false;
                 }
                 refreshFor(reading, { request.memberId });
+                // The class's own .cpp read again: a field added since it was last read has no uses there yet.
+                if (!files.sourcePath.empty() && context.reindex) {
+                    if (std::shared_ptr<const classmodel::CodeIndex> fresh = context.reindex(files.sourcePath, reading.text(files.sourcePath))) {
+                        reading.index = fresh;
+                    }
+                }
                 texts = reading.texts;
                 std::vector<cg::NameSite> uses = sitesOf(reading, { request.memberId }, false, true);
+                // In the class's own files, a use the index hasn't linked yet (a field added since they were read) counts.
+                std::vector<std::string> own{ files.headerPath };
+                if (!files.sourcePath.empty()) {
+                    own.push_back(files.sourcePath);
+                }
+                for (const cg::Unreached& u : cg::uncoveredUses(reading.texts, own, uses, member.name)) {
+                    if (u.message.find("(in a template?)") == std::string::npos) {
+                        continue;
+                    }
+                    cg::NameSite s;
+                    s.file = u.file;
+                    s.line = u.line;
+                    s.column = u.column;
+                    s.offset = cg::offsetOf(reading.texts[u.file], u.line, u.column);
+                    if (s.offset != std::string::npos) {
+                        uses.push_back(s);
+                    }
+                }
                 for (const cg::NameSite& use : uses) {
                     alsoRead.push_back(use.file);
                 }
                 texts = reading.texts;
-                if (cg::arrowType(oldType) != cg::arrowType(newType)) {
-                    const cg::ProjectEditResult access = cg::planMemberAccess(reading.texts, uses, member.name, cg::arrowType(newType));
-                    apply(texts, access);
-                    addLeftovers(leftovers, reading, access.unreached);
+                const cg::ProjectEditResult access = cg::planOwnershipUses(reading.texts, uses, member.name, oldType, newType, request.removeDeletes);
+                apply(texts, access);
+                addLeftovers(leftovers, reading, access.unreached);
+                // shares -> weak: something else must hold the object.
+                cg::RelationShape was;
+                cg::RelationShape becomes;
+                if (cg::relationShapeOf(oldType, was) && cg::relationShapeOf(newType, becomes) && becomes.ownership == cg::Ownership::Weak &&
+                    was.ownership != cg::Ownership::Weak) {
+                    const classmodel::Field* field = fieldOf(type, request.memberId);
+                    const std::string targetId = field != nullptr ? field->classification.targetId : std::string();
+                    bool held = false;
+                    for (const auto& entry : context.classes->types) {
+                        for (const classmodel::Field& f : entry.second->fields) {
+                            held = held || (f.id != request.memberId && f.classification.targetId == targetId && !targetId.empty() &&
+                                            f.classification.kind == classmodel::RelationKind::Shares);
+                        }
+                    }
+                    if (!held) {
+                        cg::Unreached u;
+                        u.file = files.headerPath;
+                        u.line = member.line;
+                        u.column = 1;
+                        u.message = "nothing else holds a shared_ptr to what '" + member.name + "' points at: it is gone as soon as it is made";
+                        addLeftovers(leftovers, reading, { u });
+                    }
                 }
                 cg::MemberEditFiles now = files;
                 now.header = texts[files.headerPath];
@@ -1254,27 +1611,7 @@ namespace CodeToolsVsix
                     error = declared.error;
                     return false;
                 }
-                std::string header = declared.header;
-                // What the new type names: its header included, or a forward declaration when a pointer or reference is
-                // all it needs.
-                for (const std::string& name : cg::namesIn(newType)) {
-                    const std::size_t colon = name.rfind("::");
-                    const std::string last = colon == std::string::npos ? name : name.substr(colon + 2);
-                    const classmodel::Type* named = nullptr;
-                    for (const auto& entry : context.classes->types) {
-                        if (entry.second->qualifiedName == name || (named == nullptr && entry.second->name == last)) {
-                            named = entry.second.get();
-                        }
-                    }
-                    if (named == nullptr || named->id == type.id || sameFile(headerOf(*named), files.headerPath) ||
-                        index->reaches(files.headerPath, headerOf(*named))) {
-                        continue;
-                    }
-                    header = cg::needsDefinition(newType, named->name)
-                                 ? cg::withInclude(header, spelledInclude(files.headerPath, headerOf(*named)))
-                                 : cg::withForwardDeclaration(header, named->qualifiedName, named->kind == classmodel::TypeKind::Struct);
-                }
-                texts[files.headerPath] = header;
+                texts[files.headerPath] = withHeadersFor(context, *index, type, files.headerPath, declared.header, newType, false);
                 word = std::string();
                 rowId = request.memberId;
                 edit.label = "Make " + member.name + " " + newType;
@@ -2090,6 +2427,79 @@ namespace CodeToolsVsix
         }
     }
 
+    // A return type changed on a virtual: every override (and the slot above) changes with it, each in its own class's
+    // files. Refused where one returns something else now (a covariant type wouldn't follow).
+    static bool planOverridesReturn(const EditContext& context, const classmodel::Type& type, const MemberEditRequest& request,
+                                    const cg::MemberEditFiles& files, const cg::MemberTarget& member, ClassEdit& edit, std::string& error)
+    {
+        const classmodel::Method* method = methodOf(type, request.memberId);
+        if (method == nullptr || context.classes == nullptr) {
+            return true;
+        }
+        const auto collapse = [](const std::string& s) {
+            std::string out;
+            for (char c : s) {
+                if (c != ' ' && c != '\t') {
+                    out += c;
+                }
+            }
+            return out;
+        };
+        const std::string was = collapse(cg::returnTypeOf(files.header, member));
+        const std::string wanted = trimmed(request.text);
+        for (const auto& m : virtualFamily(*context.classes, type, *method)) {
+            if (m.second == method) {
+                continue;
+            }
+            cg::MemberEditFiles f;
+            f.headerPath = headerOf(*m.first);
+            f.sourcePath = CppClassEditBackend::sourceFileOf(*m.first, context);
+            const std::string headerBefore = context.textOf(wide(f.headerPath));
+            const std::string sourceBefore = f.sourcePath.empty() ? std::string() : context.textOf(wide(f.sourcePath));
+            f.header = textAfter(edit, f.headerPath, headerBefore);
+            f.source = f.sourcePath.empty() ? std::string() : textAfter(edit, f.sourcePath, sourceBefore);
+            cg::MemberTarget target;
+            if (!memberTarget(*m.first, m.second->id, f.sourcePath, target)) {
+                error = m.first->name + "::" + m.second->name + " wasn't found";
+                return false;
+            }
+            const std::string theirs = cg::returnTypeOf(f.header, target);
+            if (collapse(theirs) != was) {
+                error = m.first->name + "::" + m.second->name + " returns " + theirs + " (covariant): it wouldn't follow '" + wanted + "'";
+                return false;
+            }
+            const cg::MemberEditResult r = cg::planReturnType(f, target, wanted);
+            if (!r.ok) {
+                error = m.first->name + "::" + m.second->name + ": " + r.error;
+                return false;
+            }
+            cg::MemberEditFiles before = f;
+            before.header = headerBefore;
+            before.source = sourceBefore;
+            cg::MemberEditResult after = r;
+            if (!r.sourceChanged) {
+                after.source = f.source;
+            }
+            replaceTexts(edit, before, after);
+        }
+        return true;
+    }
+
+    std::string CppClassEditBackend::spelledName(const classmodel::Type& holder, const classmodel::Type& target)
+    {
+        return spelledFrom(holder, target);
+    }
+
+    bool CppClassEditBackend::componentClass(const ClassSnapshot& classes, const classmodel::Type& type)
+    {
+        return isComponent(classes, type);
+    }
+
+    bool CppClassEditBackend::derives(const ClassSnapshot& classes, const classmodel::Type& derived, const classmodel::Type& base)
+    {
+        return derivesFrom(classes, derived, base);
+    }
+
     std::string CppClassEditBackend::newClassId(const std::string& scope, const std::string& name, const std::string& templateParameter)
     {
         std::string id = "c:";
@@ -2266,7 +2676,8 @@ namespace CodeToolsVsix
                                  !(request.op == MemberEditRequest::Op::Rename && request.memberId.empty()) &&
                                  request.op != MemberEditRequest::Op::TemplateParameter &&
                                  request.op != MemberEditRequest::Op::RenameTemplateParameter &&
-                                 request.op != MemberEditRequest::Op::NotTemplate && request.op != MemberEditRequest::Op::MoveNamespace;
+                                 request.op != MemberEditRequest::Op::NotTemplate && request.op != MemberEditRequest::Op::MoveNamespace &&
+                                 request.op != MemberEditRequest::Op::AddRelationship && request.op != MemberEditRequest::Op::AddBase;
         if (needsMember) {
             if (!memberTarget(*type, request.memberId, files.sourcePath, member)) {
                 error = "that member isn't in " + type->name + " any more";
@@ -2279,7 +2690,9 @@ namespace CodeToolsVsix
             }
         }
         if (request.op == MemberEditRequest::Op::Rename || request.op == MemberEditRequest::Op::FieldType ||
-            request.op == MemberEditRequest::Op::Signature || request.op == MemberEditRequest::Op::MoveNamespace) {
+            request.op == MemberEditRequest::Op::Signature || request.op == MemberEditRequest::Op::MoveNamespace ||
+            request.op == MemberEditRequest::Op::AddRelationship || request.op == MemberEditRequest::Op::AddBase ||
+            request.op == MemberEditRequest::Op::TransferMember) {
             if (!planProjectEdit(request, context, index, *type, files, member, flags_, edit, error)) {
                 return false;
             }
@@ -2478,6 +2891,9 @@ namespace CodeToolsVsix
         edit.label = label;
         edit.subjects = { request.memberId.empty() ? type->id : request.memberId };
         if (!addResult(context, files, result, sourceIsNew, edit, error)) {
+            return false;
+        }
+        if (request.op == MemberEditRequest::Op::ReturnType && !planOverridesReturn(context, *type, request, files, member, edit, error)) {
             return false;
         }
         if (sourceIsNew && result.sourceChanged && context.cmake != nullptr &&

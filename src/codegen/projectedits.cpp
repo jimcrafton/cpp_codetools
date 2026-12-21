@@ -588,4 +588,484 @@ std::string withForwardDeclaration(const std::string& text, const std::string& q
     return std::string(text).insert(before, newline + line + newline);
 }
 
+namespace {
+
+// "std::vector<X>" with prefix "std::vector" (or "vector"): the arguments; false when it isn't that template.
+bool templateOf(const std::string& type, const char* const* names, std::size_t count, std::string& which, std::vector<std::string>& arguments) {
+    const std::string t = trimmed(type);
+    for (std::size_t i = 0; i < count; ++i) {
+        for (const std::string& name : { std::string(names[i]), std::string(names[i]).substr(5) }) {
+            if (t.size() > name.size() + 1 && t.compare(0, name.size(), name) == 0 && t.back() == '>') {
+                std::size_t open = name.size();
+                skipSpace(t, open);
+                if (open < t.size() && t[open] == '<') {
+                    which = name;
+                    arguments = splitArguments(t.substr(open + 1, t.size() - open - 2));
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+bool isManyContainer(const std::string& c) {
+    for (const char* name : { "std::vector", "std::list", "std::deque", "std::set", "vector", "list", "deque", "set" }) {
+        if (c == name) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool isKeyedContainer(const std::string& c) {
+    for (const char* name : { "std::map", "std::unordered_map", "map", "unordered_map" }) {
+        if (c == name) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool isOwning(Ownership o) {
+    return o == Ownership::Unique || o == Ownership::Shared;
+}
+
+// The keyword or identifier ending just before `at` (spaces skipped); "" when the text before isn't one.
+std::string wordBefore(const std::string& t, std::size_t at) {
+    std::size_t end = at;
+    while (end > 0 && std::isspace(static_cast<unsigned char>(t[end - 1])) != 0) {
+        --end;
+    }
+    std::size_t begin = end;
+    while (begin > 0 && identChar(t[begin - 1])) {
+        --begin;
+    }
+    return t.substr(begin, end - begin);
+}
+
+// The character before `at`, spaces skipped (0 at the start).
+char charBefore(const std::string& t, std::size_t at) {
+    while (at > 0 && std::isspace(static_cast<unsigned char>(t[at - 1])) != 0) {
+        --at;
+    }
+    return at == 0 ? '\0' : t[at - 1];
+}
+
+// The name at `at` is a declaration's (`std::shared_ptr<Shape> shape_;`): a type is written right before it.
+bool declaresHere(const std::string& t, std::size_t at) {
+    const char c = charBefore(t, at);
+    if (c == '>' || c == '*' || c == '&') {
+        // `a > b`, `x * y` aside: a declaration is followed by ; = { or (
+        std::size_t next = at;
+        while (next < t.size() && identChar(t[next])) {
+            ++next;
+        }
+        skipSpace(t, next);
+        return next < t.size() && (t[next] == ';' || t[next] == '=' || t[next] == '{');
+    }
+    const std::string w = wordBefore(t, at);
+    if (w.empty() || std::isdigit(static_cast<unsigned char>(w[0])) != 0) {
+        return false;
+    }
+    for (const char* keyword : { "return", "delete", "throw", "co_return", "case", "sizeof", "else", "do", "co_await", "co_yield" }) {
+        if (w == keyword) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Where `name` (ending at `next`) is assigned or handed what makes it: `= std::make_unique<T>(`, `(std::make_shared<T>()`,
+// `.push_back(new T)`, `[key] = std::make_unique<T>()`. The offset of `make_unique` / `make_shared` / `new` (npos: none),
+// and where `std::` starts before it.
+std::size_t creationAfter(const std::string& t, std::size_t next, std::size_t& qualified) {
+    skipSpace(t, next);
+    if (next < t.size() && t[next] == '[') {
+        int depth = 0;
+        for (; next < t.size(); ++next) {
+            if (t[next] == '[') {
+                ++depth;
+            } else if (t[next] == ']' && --depth == 0) {
+                ++next;
+                break;
+            }
+        }
+        skipSpace(t, next);
+    }
+    if (next < t.size() && t[next] == '=' && (next + 1 >= t.size() || t[next + 1] != '=')) {
+        ++next;
+    } else if (next < t.size() && (t[next] == '(' || t[next] == '{')) {
+        ++next;
+    } else if (next < t.size() && t[next] == '.') {
+        std::size_t word = next + 1;
+        std::size_t end = word;
+        while (end < t.size() && identChar(t[end])) {
+            ++end;
+        }
+        const std::string call = t.substr(word, end - word);
+        skipSpace(t, end);
+        if ((call != "push_back" && call != "emplace_back" && call != "push_front" && call != "reset") || end >= t.size() || t[end] != '(') {
+            return std::string::npos;
+        }
+        next = end + 1;
+    } else {
+        return std::string::npos;
+    }
+    skipSpace(t, next);
+    qualified = next;
+    if (t.compare(next, 5, "std::") == 0) {
+        next += 5;
+    }
+    for (const char* maker : { "make_unique", "make_shared", "new" }) {
+        const std::size_t n = std::string(maker).size();
+        if (t.compare(next, n, maker) == 0 && (next + n >= t.size() || !identChar(t[next + n]))) {
+            if (std::string(maker) == "new") {
+                qualified = next;
+            }
+            return next;
+        }
+    }
+    return std::string::npos;
+}
+
+bool isMember(const std::string& t, std::size_t dot, const char* const* names, std::size_t count) {
+    std::size_t word = dot + 1;
+    std::size_t end = word;
+    while (end < t.size() && identChar(t[end])) {
+        ++end;
+    }
+    const std::string w = t.substr(word, end - word);
+    for (std::size_t i = 0; i < count; ++i) {
+        if (w == names[i]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+std::string relationType(const RelationShape& s) {
+    std::string element;
+    switch (s.ownership) {
+    case Ownership::Value:
+        element = s.count == Count::Optional ? "std::optional<" + s.target + ">" : s.target;
+        break;
+    case Ownership::Unique:
+        element = s.component ? s.target + "*" : "std::unique_ptr<" + s.target + ">";
+        break;
+    case Ownership::Shared:
+        element = "std::shared_ptr<" + s.target + ">";
+        break;
+    case Ownership::Weak:
+        element = "std::weak_ptr<" + s.target + ">";
+        break;
+    case Ownership::Refers:
+        element = s.target + "*";
+        break;
+    }
+    if (s.count == Count::Many) {
+        return (isManyContainer(s.container) ? s.container : std::string("std::vector")) + "<" + element + ">";
+    }
+    if (s.count == Count::Keyed) {
+        return (isKeyedContainer(s.container) ? s.container : std::string("std::map")) + "<" +
+               (trimmed(s.key).empty() ? std::string("std::string") : trimmed(s.key)) + ", " + element + ">";
+    }
+    return element;
+}
+
+bool relationShapeOf(const std::string& type, RelationShape& shape) {
+    shape = RelationShape();
+    std::string t = trimmed(type);
+    static const char* const many[] = { "std::vector", "std::list", "std::deque", "std::set", "std::array" };
+    static const char* const keyed[] = { "std::map", "std::unordered_map" };
+    std::string which;
+    std::vector<std::string> arguments;
+    if (templateOf(t, many, 5, which, arguments) && !arguments.empty()) {
+        shape.count = Count::Many;
+        shape.container = which;
+        t = arguments[0];
+    } else if (templateOf(t, keyed, 2, which, arguments) && arguments.size() >= 2) {
+        shape.count = Count::Keyed;
+        shape.container = which;
+        shape.key = arguments[0];
+        t = arguments[1];
+    }
+    static const char* const optional[] = { "std::optional" };
+    static const char* const unique[] = { "std::unique_ptr" };
+    static const char* const shared[] = { "std::shared_ptr" };
+    static const char* const weak[] = { "std::weak_ptr" };
+    if (templateOf(t, optional, 1, which, arguments) && !arguments.empty()) {
+        shape.ownership = Ownership::Value;
+        if (shape.count == Count::One) {
+            shape.count = Count::Optional;
+        }
+        t = arguments[0];
+    } else if (templateOf(t, unique, 1, which, arguments) && !arguments.empty()) {
+        shape.ownership = Ownership::Unique;
+        t = arguments[0];
+    } else if (templateOf(t, shared, 1, which, arguments) && !arguments.empty()) {
+        shape.ownership = Ownership::Shared;
+        t = arguments[0];
+    } else if (templateOf(t, weak, 1, which, arguments) && !arguments.empty()) {
+        shape.ownership = Ownership::Weak;
+        t = arguments[0];
+    } else if (!t.empty() && (t.back() == '*' || t.back() == '&')) {
+        shape.ownership = Ownership::Refers;
+        t = trimmed(t.substr(0, t.size() - 1));
+        if (t.compare(0, 6, "const ") == 0) {
+            t = trimmed(t.substr(6));
+        }
+    }
+    shape.target = trimmed(t);
+    return !shape.target.empty() && shape.target.find("...") == std::string::npos;
+}
+
+std::string relationFieldName(const std::string& target, bool many) {
+    std::string name = trimmed(target);
+    const std::size_t colon = name.rfind("::");
+    if (colon != std::string::npos) {
+        name = name.substr(colon + 2);
+    }
+    const std::size_t angle = name.find('<');
+    if (angle != std::string::npos) {
+        name = trimmed(name.substr(0, angle));
+    }
+    if (name.empty()) {
+        return "item_";
+    }
+    name[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(name[0])));
+    if (many) {
+        const char last = name.back();
+        const bool vowelBefore = name.size() >= 2 && std::string("aeiou").find(name[name.size() - 2]) != std::string::npos;
+        if (last == 's' || last == 'x' || (name.size() >= 2 && (name.compare(name.size() - 2, 2, "ch") == 0 || name.compare(name.size() - 2, 2, "sh") == 0))) {
+            name += "es";
+        } else if (last == 'y' && !vowelBefore) {
+            name = name.substr(0, name.size() - 1) + "ies";
+        } else {
+            name += "s";
+        }
+    }
+    return name + "_";
+}
+
+RelationShape shapeForChoice(RelationChoice choice, const std::string& target, const std::string& key, bool component) {
+    RelationShape s;
+    s.target = target;
+    s.component = component;
+    switch (choice) {
+    case RelationChoice::HasOneOwned:
+        s.ownership = Ownership::Unique;
+        break;
+    case RelationChoice::HasOneValue:
+        s.ownership = Ownership::Value;
+        break;
+    case RelationChoice::HasManyOwned:
+        s.ownership = Ownership::Unique;
+        s.count = Count::Many;
+        break;
+    case RelationChoice::HasManyValue:
+        s.ownership = Ownership::Value;
+        s.count = Count::Many;
+        break;
+    case RelationChoice::Keyed:
+        s.ownership = Ownership::Unique;
+        s.count = Count::Keyed;
+        s.key = key;
+        break;
+    case RelationChoice::RefersOne:
+        s.ownership = Ownership::Refers;
+        s.component = false;
+        break;
+    case RelationChoice::RefersMany:
+        s.ownership = Ownership::Refers;
+        s.count = Count::Many;
+        s.component = false;
+        break;
+    case RelationChoice::Shares:
+        s.ownership = Ownership::Shared;
+        break;
+    case RelationChoice::Weak:
+        s.ownership = Ownership::Weak;
+        break;
+    case RelationChoice::Inherits:
+        break;
+    }
+    return s;
+}
+
+ProjectEditResult planUsesThrough(const FileTexts& texts, const std::vector<NameSite>& uses, const std::string& name,
+                                  const std::string& via, bool arrow) {
+    ProjectEditResult result;
+    for (const auto& entry : byFile(uses)) {
+        const auto text = texts.find(entry.first);
+        if (text == texts.end()) {
+            continue;
+        }
+        const std::string& t = text->second;
+        std::vector<Change> changes;
+        std::set<std::size_t> seen;
+        for (const NameSite& s : entry.second) {
+            const std::size_t at = nameAt(t, s.offset, name);
+            if (at == std::string::npos || !seen.insert(at).second || declaresHere(t, at)) {
+                continue;
+            }
+            if (s.inMacro) {
+                result.unreached.push_back({ s.file, s.line, s.column, "not changed: " + macroReason(t, s) });
+                continue;
+            }
+            if (at >= 2 && t.compare(at - 2, 2, "::") == 0) {
+                result.unreached.push_back({ s.file, s.line, s.column, "not changed: '" + name + "' is named through its old class here" });
+                continue;
+            }
+            changes.push_back({ at, 0, via + (arrow ? "->" : ".") });
+        }
+        if (!changes.empty()) {
+            result.files.push_back({ entry.first, t, applied(t, changes) });
+        }
+    }
+    result.ok = true;
+    return result;
+}
+
+ProjectEditResult planOwnershipUses(const FileTexts& texts, const std::vector<NameSite>& uses, const std::string& name,
+                                    const std::string& fromType, const std::string& toType, bool removeDeletes) {
+    ProjectEditResult result;
+    RelationShape from;
+    RelationShape to;
+    const bool shaped = relationShapeOf(fromType, from) && relationShapeOf(toType, to);
+    const bool toWeak = shaped && to.ownership == Ownership::Weak && from.ownership != Ownership::Weak && to.count == Count::One;
+    const bool fromWeak = shaped && from.ownership == Ownership::Weak && to.ownership != Ownership::Weak && from.count == Count::One;
+    const bool arrowChange = !toWeak && !fromWeak && arrowType(fromType) != arrowType(toType);
+    const bool toPointer = arrowType(toType);
+    static const char* const weakMembers[] = { "reset", "swap", "expired", "use_count", "lock", "owner_before" };
+    for (const auto& entry : byFile(uses)) {
+        const auto text = texts.find(entry.first);
+        if (text == texts.end()) {
+            continue;
+        }
+        const std::string& t = text->second;
+        std::vector<Change> changes;
+        std::set<std::size_t> seen;
+        for (const NameSite& s : entry.second) {
+            const std::size_t at = nameAt(t, s.offset, name);
+            if (at == std::string::npos || !seen.insert(at).second) {
+                continue;
+            }
+            const bool declared = declaresHere(t, at);
+            if (s.inMacro) {
+                result.unreached.push_back({ s.file, s.line, s.column, "not changed: " + macroReason(t, s) });
+                continue;
+            }
+            std::size_t next = at + name.size();
+            skipSpace(t, next);
+            // delete name_
+            if (wordBefore(t, at) == "delete" || (charBefore(t, at) == ']' && t.rfind("delete", at) != std::string::npos &&
+                                                  wordBefore(t, t.rfind('[', at)) == "delete")) {
+                if (shaped && to.ownership != Ownership::Refers && to.ownership != Ownership::Value && from.ownership == Ownership::Refers) {
+                    const std::size_t del = t.rfind("delete", at);
+                    std::size_t end = next;
+                    if (end < t.size() && t[end] == ';') {
+                        ++end;
+                    }
+                    if (removeDeletes && end > next) {
+                        // The whole line when the statement is all of it.
+                        std::size_t lineStart = del;
+                        while (lineStart > 0 && (t[lineStart - 1] == ' ' || t[lineStart - 1] == '\t')) {
+                            --lineStart;
+                        }
+                        std::size_t lineEnd = end;
+                        while (lineEnd < t.size() && (t[lineEnd] == ' ' || t[lineEnd] == '\t' || t[lineEnd] == '\r')) {
+                            ++lineEnd;
+                        }
+                        if ((lineStart == 0 || t[lineStart - 1] == '\n') && (lineEnd >= t.size() || t[lineEnd] == '\n')) {
+                            changes.push_back({ lineStart, (lineEnd < t.size() ? lineEnd + 1 : lineEnd) - lineStart, std::string() });
+                        } else {
+                            changes.push_back({ del, end - del, std::string() });
+                        }
+                    } else {
+                        Unreached u{ s.file, s.line, s.column, "deletes the object '" + name + "' now owns: a double delete" };
+                        result.unreached.push_back(u);
+                    }
+                }
+                continue;
+            }
+            // How it is made.
+            std::size_t qualified = 0;
+            const std::size_t maker = shaped ? creationAfter(t, at + name.size(), qualified) : std::string::npos;
+            if (maker != std::string::npos) {
+                const bool isNew = t.compare(maker, 3, "new") == 0;
+                if (to.ownership == Ownership::Refers && isOwning(from.ownership) && !isNew) {
+                    result.unreached.push_back({ s.file, s.line, s.column,
+                                                 "nothing owns what is made here now that '" + name + "' only refers to it", true });
+                } else if (from.ownership == Ownership::Unique && to.ownership == Ownership::Shared && t.compare(maker, 11, "make_unique") == 0) {
+                    changes.push_back({ maker, 11, "make_shared" });
+                } else if (from.ownership == Ownership::Shared && to.ownership == Ownership::Unique && !to.component &&
+                           t.compare(maker, 11, "make_shared") == 0) {
+                    changes.push_back({ maker, 11, "make_unique" });
+                } else if (isNew && from.ownership == Ownership::Refers && isOwning(to.ownership) && !to.component) {
+                    // new T(args) -> std::make_unique<T>(args)
+                    std::size_t typeBegin = maker + 3;
+                    skipSpace(t, typeBegin);
+                    std::size_t typeEnd = typeBegin;
+                    int angle = 0;
+                    while (typeEnd < t.size() && (identChar(t[typeEnd]) || t[typeEnd] == ':' || t[typeEnd] == '<' || t[typeEnd] == '>' ||
+                                                  (angle > 0 && t[typeEnd] != ';'))) {
+                        angle += t[typeEnd] == '<' ? 1 : (t[typeEnd] == '>' ? -1 : 0);
+                        ++typeEnd;
+                    }
+                    const std::string spelled = trimmed(t.substr(typeBegin, typeEnd - typeBegin));
+                    std::size_t after = typeEnd;
+                    skipSpace(t, after);
+                    const std::string make = std::string(to.ownership == Ownership::Shared ? "std::make_shared<" : "std::make_unique<") + spelled + ">";
+                    if (!spelled.empty() && after < t.size() && t[after] == '(') {
+                        changes.push_back({ maker, after - maker, make });
+                    } else if (!spelled.empty() && after < t.size() && t[after] == '{') {
+                        const std::size_t close = t.find('}', after);
+                        if (close != std::string::npos) {
+                            changes.push_back({ maker, close + 1 - maker, make + "(" + t.substr(after + 1, close - after - 1) + ")" });
+                        }
+                    } else if (!spelled.empty()) {
+                        changes.push_back({ maker, typeEnd - maker, make + "()" });
+                    }
+                }
+                continue;
+            }
+            if (declared) {
+                continue;
+            }
+            if (toWeak) {
+                const bool assigned = next < t.size() && t[next] == '=' && (next + 1 >= t.size() || t[next + 1] != '=');
+                const bool constructed = next < t.size() && (t[next] == '(' || t[next] == '{') && charBefore(t, at) != '!' &&
+                                         (charBefore(t, at) == ':' || charBefore(t, at) == ',');
+                const bool weakCall = next < t.size() && t[next] == '.' && isMember(t, next, weakMembers, 6);
+                if (!assigned && !constructed && !weakCall) {
+                    changes.push_back({ at + name.size(), 0, ".lock()" });
+                }
+                continue;
+            }
+            if (fromWeak) {
+                if (t.compare(next, 7, ".lock()") == 0) {
+                    changes.push_back({ next, 7, std::string() });
+                }
+                continue;
+            }
+            if (arrowChange) {
+                if (toPointer && next < t.size() && t[next] == '.' && (next + 1 >= t.size() || (t[next + 1] != '.' && t[next + 1] != '*' &&
+                                                                                                std::isdigit(static_cast<unsigned char>(t[next + 1])) == 0))) {
+                    changes.push_back({ next, 1, "->" });
+                } else if (!toPointer && t.compare(next, 2, "->") == 0 && (next + 2 >= t.size() || t[next + 2] != '*')) {
+                    changes.push_back({ next, 2, "." });
+                }
+            }
+        }
+        if (!changes.empty()) {
+            result.files.push_back({ entry.first, t, applied(t, changes) });
+        }
+    }
+    result.ok = true;
+    return result;
+}
+
 }  // namespace cpptools_codegen

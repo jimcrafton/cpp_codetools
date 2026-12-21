@@ -38,6 +38,7 @@ struct Unreached {
     std::size_t line = 0;
     std::size_t column = 0;
     std::string message;
+    bool isError = false;   // an error the edit causes there (a warning when false)
 };
 
 struct ProjectEditResult {
@@ -96,6 +97,42 @@ std::string withInclude(const std::string& text, const std::string& spelled);
 // The text with a forward declaration (`class Shape;`, inside `namespace ns { }` for ns::Shape) at file scope after its
 // #includes; as it was when the text declares it already.
 std::string withForwardDeclaration(const std::string& text, const std::string& qualifiedName, bool isStruct);
+
+// Relationships (CL-4, docs/class-view-plan.md §4, §5.3): what a field holds, read from its type and written back.
+enum class Ownership { Value, Unique, Shared, Weak, Refers };
+enum class Count { One, Optional, Many, Keyed };
+struct RelationShape {
+    Ownership ownership = Ownership::Value;
+    Count count = Count::One;
+    std::string target;      // the class as written ("Shape", "geo::Shape")
+    std::string key;         // Keyed: the key type ("" writes std::string)
+    std::string container;   // Many / Keyed: as written ("std::vector", "std::map"); "" writes those
+    bool component = false;  // a newui component: owned is `T*` (its owner frees it)
+};
+// The type a shape writes: "std::vector<std::unique_ptr<Shape>>", "std::optional<Shape>", "Shape*".
+std::string relationType(const RelationShape& shape);
+// The shape a type has; false when it names nothing (a template parameter pack, an empty type). `T*` reads as Refers.
+bool relationShapeOf(const std::string& type, RelationShape& shape);
+// A field's name for a target: "Shape" gives shape_ (many: shapes_); a qualified name's last part.
+std::string relationFieldName(const std::string& target, bool many);
+
+// The choices of drawing a relationship (§4), each with the shape it writes (Inherits writes a base, no field).
+enum class RelationChoice { HasOneOwned, HasOneValue, HasManyOwned, HasManyValue, Keyed, RefersOne, RefersMany, Shares, Weak, Inherits };
+RelationShape shapeForChoice(RelationChoice choice, const std::string& target, const std::string& key, bool component);
+
+// A field's uses after its type changes from `fromType` to `toType` (§5.3's table): `.` <-> `->` between value and
+// pointer; make_unique <-> make_shared where it is created; `new T(...)` becomes make_unique/make_shared when a raw
+// pointer becomes owning; `.lock()` added (shares -> weak) or dropped (weak -> shares). Listed (`unreached`): a creation
+// left with nothing owning it (owns -> refers, an error), a `delete` of an object the field now owns (a warning; with
+// `removeDeletes`, the `delete` statement goes instead: the "owns (raw)?" fix). The field's declaration isn't a use.
+ProjectEditResult planOwnershipUses(const FileTexts& texts, const std::vector<NameSite>& uses, const std::string& name,
+                                    const std::string& fromType, const std::string& toType, bool removeDeletes);
+
+// The uses of a member moved to another class, reached through the field `via` (CL-4, §5.4): `path_` becomes
+// `document_->path_` (`document_.path_` when !arrow), `canvas.path_` becomes `canvas.document_->path_`. Declarations
+// aren't uses; a qualified use (`Canvas::path_`) or one in a macro is listed.
+ProjectEditResult planUsesThrough(const FileTexts& texts, const std::vector<NameSite>& uses, const std::string& name,
+                                  const std::string& via, bool arrow);
 
 // The top-level pieces of a parenthesized list's inside (commas inside (), [], {} or <> of a template don't split),
 // trimmed; an empty list gives none.

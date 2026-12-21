@@ -1009,3 +1009,190 @@ TEST(TemplateEdits, InASharedBlockTheClassGetsItsOwn) {
     ASSERT_TRUE(q.ok) << q.error;
     EXPECT_EQ(q.source, replacedAll(qualified, "geo::", "shapes::"));
 }
+
+namespace {
+
+std::vector<std::size_t> offsetsOf(const std::string& text, const std::string& word) {
+    std::vector<std::size_t> out;
+    for (std::size_t at = text.find(word); at != std::string::npos; at = text.find(word, at + 1)) {
+        out.push_back(at);
+    }
+    return out;
+}
+
+} // namespace
+
+TEST(TemplateEdits, MovedUsesFollowUsingDeclarationsAndDirectivesTheFileHolds) {
+    const std::string decl = "#include \"box.h\"\nusing geo::Box;\nint f() { Box b; return 0; }\n";
+    MoveUsesResult r = moveUsesInFile(decl, offsetsOf(decl, "Box"), "Box", "geo", "shapes");
+    EXPECT_EQ(r.text, "#include \"box.h\"\nusing shapes::Box;\nint f() { shapes::Box b; return 0; }\n");
+    EXPECT_TRUE(r.left.empty());
+
+    const std::string directive = "#include \"box.h\"\nusing namespace geo;\nint f() { Box b; return 0; }\n";
+    r = moveUsesInFile(directive, offsetsOf(directive, "Box"), "Box", "geo", "shapes");
+    EXPECT_EQ(r.text, "#include \"box.h\"\nusing namespace geo;\nint f() { shapes::Box b; return 0; }\n");
+
+    const std::string inside = "namespace geo {\nint f() { Box b; return 0; }\n}\n";
+    r = moveUsesInFile(inside, offsetsOf(inside, "Box"), "Box", "geo", "shapes");
+    EXPECT_EQ(r.text, "namespace geo {\nint f() { shapes::Box b; return 0; }\n}\n");
+
+    // A directive from a header: left, listed.
+    const std::string unseen = "#include \"all.h\"\nint f() { Box b; return 0; }\n";
+    r = moveUsesInFile(unseen, offsetsOf(unseen, "Box"), "Box", "geo", "shapes");
+    EXPECT_EQ(r.text, unseen);
+    ASSERT_EQ(r.left.size(), 1u);
+    EXPECT_EQ(r.left[0], unseen.find("Box"));
+
+    // To the global namespace: a using-declaration keeps `::`.
+    r = moveUsesInFile(decl, offsetsOf(decl, "Box"), "Box", "geo", "");
+    EXPECT_EQ(r.text, "#include \"box.h\"\nusing ::Box;\nint f() { Box b; return 0; }\n");
+}
+
+// --- CL-4: bases, members to another class ---
+
+namespace {
+
+const char* kTwo =
+    "#pragma once\n"
+    "\n"
+    "class Canvas {\n"
+    "public:\n"
+    "    void save();\n"
+    "\n"
+    "private:\n"
+    "    // Where it is saved.\n"
+    "    std::string path_;\n"
+    "};\n"
+    "\n"
+    "class Document {\n"
+    "public:\n"
+    "    void open();\n"
+    "};\n";
+
+const char* kTwoSource =
+    "#include \"two.h\"\n"
+    "\n"
+    "void Canvas::save()\n"
+    "{\n"
+    "    write(path_);\n"
+    "}\n"
+    "\n"
+    "void Document::open()\n"
+    "{\n"
+    "}\n";
+
+ClassTarget named(const std::string& name, std::size_t line) {
+    ClassTarget c;
+    c.name = name;
+    c.line = line;
+    c.qualifiedName = name;
+    return c;
+}
+
+MemberEditFiles two(const std::string& header = kTwo, const std::string& source = kTwoSource) {
+    MemberEditFiles f;
+    f.headerPath = "two.h";
+    f.header = header;
+    f.sourcePath = "two.cpp";
+    f.source = source;
+    return f;
+}
+
+// copy, then (move) delete from the source, the result's texts carried between.
+MemberEditResult transfer(const MemberTarget& m, const ClassTarget& to, bool keep) {
+    MemberEditFiles f = two();
+    const MemberCopy copy = copyOfMember(f, m);
+    EXPECT_TRUE(copy.ok) << copy.error;
+    MemberEditResult r;
+    r.ok = true;
+    r.header = f.header;
+    r.source = f.source;
+    if (!keep) {
+        r = planDeleteMember(f, m);
+        EXPECT_TRUE(r.ok) << r.error;
+        f.header = r.header;
+        f.source = r.source;
+    }
+    MemberCopy put = copy;
+    if (keep) {
+        put.definitionHead.clear();
+        put.definitionTail.clear();
+    }
+    return planPutMember(f, to, put);
+}
+
+} // namespace
+
+TEST(RelationEdits, AddBaseWritesTheBaseList) {
+    MemberEditResult r = planAddBase(two(), named("Document", 12), "Canvas", MemberAccess::Public);
+    ASSERT_TRUE(r.ok) << r.error;
+    EXPECT_NE(r.header.find("class Document : public Canvas {\n"), std::string::npos) << r.header;
+    MemberEditFiles again = two(r.header);
+    r = planAddBase(again, named("Document", 12), "Shape", MemberAccess::Protected);
+    ASSERT_TRUE(r.ok);
+    EXPECT_NE(r.header.find("class Document : public Canvas, protected Shape {\n"), std::string::npos) << r.header;
+    EXPECT_FALSE(planAddBase(two(r.header), named("Document", 12), "Canvas", MemberAccess::Public).ok);
+    EXPECT_FALSE(planAddBase(two(), named("Document", 12), "Document", MemberAccess::Public).ok);
+}
+
+TEST(RelationEdits, AFieldMovesWithItsComment) {
+    MemberTarget path;
+    path.owner = named("Canvas", 3);
+    path.name = "path_";
+    path.line = 9;
+    const MemberEditResult r = transfer(path, named("Document", 12), false);
+    ASSERT_TRUE(r.ok) << r.error;
+    EXPECT_EQ(r.header,
+              "#pragma once\n"
+              "\n"
+              "class Canvas {\n"
+              "public:\n"
+              "    void save();\n"
+              "};\n"
+              "\n"
+              "class Document {\n"
+              "public:\n"
+              "    void open();\n"
+              "private:\n"
+              "    // Where it is saved.\n"
+              "    std::string path_;\n"
+              "};\n");
+}
+
+TEST(RelationEdits, AMethodMovesWithItsDefinitionAndCopyTakesTheDeclarationOnly) {
+    MemberTarget save;
+    save.owner = named("Canvas", 3);
+    save.name = "save";
+    save.line = 5;
+    save.isMethod = true;
+    save.definitionLine = 3;
+    MemberEditResult r = transfer(save, named("Document", 12), false);
+    ASSERT_TRUE(r.ok) << r.error;
+    EXPECT_NE(r.header.find("class Document {\npublic:\n    void open();\n    void save();\n};"), std::string::npos) << r.header;
+    EXPECT_EQ(r.header.find("class Canvas {\npublic:\n    void save();"), std::string::npos);
+    EXPECT_EQ(r.source,
+              "#include \"two.h\"\n"
+              "\n"
+              "void Document::open()\n"
+              "{\n"
+              "}\n"
+              "\n"
+              "void Document::save()\n"
+              "{\n"
+              "    write(path_);\n"
+              "}\n");
+
+    r = transfer(save, named("Document", 12), true);
+    ASSERT_TRUE(r.ok) << r.error;
+    EXPECT_NE(r.header.find("class Canvas {\npublic:\n    void save();"), std::string::npos);
+    EXPECT_NE(r.header.find("    void open();\n    void save();\n};"), std::string::npos);
+    EXPECT_EQ(r.source, kTwoSource);
+
+    // A class that has the name already refuses.
+    MemberTarget open = save;
+    open.owner = named("Document", 12);
+    open.name = "open";
+    open.line = 14;
+    open.definitionLine = 8;
+    EXPECT_FALSE(transfer(open, named("Document", 12), true).ok);
+}

@@ -60,6 +60,13 @@ namespace CodeToolsVsix
             ReturnType,              // a method's return type to `text`
             RenameParameter,         // memberId's parameter `index` to `text`
             MoveNamespace,           // the class to namespace `text` ("" global), its uses with it
+            // CL-4
+            AddRelationship,         // a field in classId for nearClassId: `text` the choice ("has-many-owned", ...),
+                                     // `text2` its name ("" from the target's), `scope` a Keyed key type
+            AddBase,                 // classId derives from nearClassId with `access`
+            TransferMember,          // memberId to nearClassId: `text` "pull", "push", "move" or "copy"; a move reaches
+                                     // it through classId's field of that type, or one added from `text2`
+                                     // ("std::unique_ptr<Document> document_")
         };
         enum class Toggle { Virtual, Const, Static, Override, Pure };
 
@@ -87,6 +94,8 @@ namespace CodeToolsVsix
         // Signature: a new parameter without a default needs no value at the calls (each call is then an error until it
         // passes one).
         bool callsMayFail = false;
+        // FieldType from a raw pointer to unique_ptr: the `delete`s of it go (the "owns (raw)?" fix).
+        bool removeDeletes = false;
     };
 
     // What planning reads: the class model, and a file's text as an edit would see it (its open buffer, else the disk).

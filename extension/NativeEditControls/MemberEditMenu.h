@@ -45,6 +45,13 @@ namespace CodeToolsVsix
     void addMemberEditItems(newui::MenuItem& menu, const ClassSnapshot& classes, const ClassEditBackend* backend,
                             const MemberMenuPlace& place, const std::function<void(const MemberEditAction&)>& chosen);
 
+    // The ownership and multiplicity of a field that holds a class (§5.3, CL-4): owns by value, owns (unique_ptr),
+    // shares, weak, refers; one, optional, many, keyed. Each item shows the type it writes and is a FieldType edit; an
+    // "owns (raw)?" field also gets the fix (unique_ptr, its deletes removed). False (nothing added) for a field that
+    // holds no class.
+    bool addOwnershipItems(newui::MenuItem& menu, const ClassSnapshot& classes, const MemberMenuPlace& place,
+                           const std::function<void(const MemberEditAction&)>& chosen);
+
     // What the action asks the host for first (the comment, a field's type, the parameters), or none.
     bool needsMemberText(const MemberEditAction& action, MemberText& what);
     // The current name a rename starts from.

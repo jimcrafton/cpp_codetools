@@ -5,6 +5,8 @@
 #include "MemberEditMenu.h"
 #include "PaintUtils.h"
 
+#include <cpptools_codegen/projectedits.h>
+
 #include <newui/dragndrop.h>
 #include <newui/fontmanager.h>
 #include <newui/items.h>
@@ -382,10 +384,25 @@ namespace CodeToolsVsix
         if ((buttons & newui::mbmLeftButton) == 0) {
             return newui::SyncReturn::Ignored;
         }
+        if (inside(addButton(), point)) {
+            rowTooltip_.hide();
+            beginAddClass();
+            return newui::SyncReturn::Handled;
+        }
         if (clickSpot(point)) {
             return newui::SyncReturn::Handled;
         }
         dragStart_ = point;
+        linkOver_.clear();
+        std::string edgeOf;
+        if (hit.kind == Hit::Kind::None && onEdge(point, edgeOf)) {
+            // Just outside a class's outline: draw a relationship from it.
+            select(edgeOf);
+            drag_ = Drag::Link;
+            linkFrom_ = edgeOf;
+            linkAt_ = point;
+            return newui::SyncReturn::Handled;
+        }
         switch (hit.kind) {
             case Hit::Kind::None: {
                 select(std::string());
@@ -435,6 +452,16 @@ namespace CodeToolsVsix
     newui::SyncReturn ClassDiagramCanvas::handleMouseMove(newui::View&, const newui::Point& point, std::uint32_t buttons, std::uint32_t)
     {
         if (drag_ == Drag::None) {
+            const bool hover = inside(addButton(), point);
+            if (hover != addHover_) {
+                addHover_ = hover;
+                repaint();
+            }
+            if (hover && rootView() != nullptr) {
+                const newui::Point screen = localToScreen(newui::Point(point.x, point.y + kTooltipOffset));
+                rowTooltip_.show(rootView()->windowHandle(), long(screen.x), long(screen.y), L"Add Class (N)");
+                return newui::SyncReturn::Handled;
+            }
             showRowProblems(point);
             return newui::SyncReturn::Ignored;
         }
@@ -455,6 +482,12 @@ namespace CodeToolsVsix
             }
             return newui::SyncReturn::Handled;
         }
+        if (drag_ == Drag::Link) {
+            linkAt_ = point;
+            linkOver_ = boxUnder(point, linkFrom_);
+            repaint();
+            return newui::SyncReturn::Handled;
+        }
         if (drag_ == Drag::Pan) {
             classmodel::DiagramView view = model_->document().view;
             view.scrollX = dragOrigin_.x - dx;
@@ -463,6 +496,12 @@ namespace CodeToolsVsix
             repaint();
         } else if (dx * dx + dy * dy >= 9.0f) {
             model_->moveBox(selectedId_, std::round(dragOrigin_.x + dx / zoom()), std::round(dragOrigin_.y + dy / zoom()));
+            // A header dropped on another class draws a relationship (§5.4): that class is the target.
+            const std::string over = boxUnder(point, selectedId_);
+            if (over != linkOver_) {
+                linkOver_ = over;
+                repaint();
+            }
         }
         return newui::SyncReturn::Handled;
     }
@@ -506,6 +545,35 @@ namespace CodeToolsVsix
             return newui::SyncReturn::Handled;
         }
         pendingTypeSet_ = false;
+        if (drag_ == Drag::Link) {
+            drag_ = Drag::None;
+            const std::string from = linkFrom_;
+            const std::string over = boxUnder(point, from);
+            linkFrom_.clear();
+            linkOver_.clear();
+            dropPoint_ = toDiagram(point);
+            repaint();
+            if (!over.empty()) {
+                newui::RunLoop::current().post(this, [this, from, over]() { showRelationChooser(from, over); });
+            } else if (hitTest(point).kind == Hit::Kind::None && editable(from)) {
+                // To empty space: Add Class in place first; the chooser follows once the class shows.
+                pendingLinkFrom_ = from;
+                pendingLinkTo_.clear();
+                beginAddClass(newui::Point(dropPoint_.x - kDraftWidth * 0.5f, dropPoint_.y - kDraftHeight * 0.5f));
+            }
+            return newui::SyncReturn::Handled;
+        }
+        if (drag_ == Drag::Box && !linkOver_.empty()) {
+            // Back where it was: the drop meant a relationship.
+            const std::string from = selectedId_;
+            const std::string over = linkOver_;
+            linkOver_.clear();
+            drag_ = Drag::None;
+            model_->moveBox(from, dragOrigin_.x, dragOrigin_.y);
+            dropPoint_ = toDiagram(point);
+            newui::RunLoop::current().post(this, [this, from, over]() { showRelationChooser(from, over); });
+            return newui::SyncReturn::Handled;
+        }
         const bool dragging = drag_ != Drag::None;
         drag_ = Drag::None;
         return dragging ? newui::SyncReturn::Handled : newui::SyncReturn::Ignored;
@@ -557,6 +625,13 @@ namespace CodeToolsVsix
         if (vk == newui::vkEscape && drag_ == Drag::Row) {
             drag_ = Drag::None;
             endRowDrag();
+            return newui::SyncReturn::Handled;
+        }
+        if (vk == newui::vkEscape && drag_ == Drag::Link) {
+            drag_ = Drag::None;
+            linkFrom_.clear();
+            linkOver_.clear();
+            repaint();
             return newui::SyncReturn::Handled;
         }
         // Alt+Up/Down: access; Alt+Shift+Up/Down: order in the band; Delete: the member.
@@ -895,6 +970,7 @@ namespace CodeToolsVsix
     void ClassDiagramCanvas::updateDrop(const newui::Point& local)
     {
         dropAt_ = DropAt();
+        dropBox_ = boxUnder(local, rowDrag_.box);
         const Hit hit = hitTest(local);
         if (hit.id == rowDrag_.box && (hit.kind == Hit::Kind::Band || hit.kind == Hit::Kind::Row)) {
             dropAt_.band = hit.band;
@@ -909,6 +985,14 @@ namespace CodeToolsVsix
 
     void ClassDiagramCanvas::finishRowDrag(bool shift)
     {
+        if (!dropBox_.empty()) {
+            // On another class: what it means is asked at the drop.
+            const std::string from = rowDrag_.box;
+            const std::string member = rowDrag_.member;
+            const std::string to = dropBox_;
+            newui::RunLoop::current().post(this, [this, from, member, to]() { showTransferChooser(from, member, to); });
+            return;
+        }
         const Box* box = model_->box(rowDrag_.box);
         if (box == nullptr || dropAt_.band >= box->bands.size()) {
             return;
@@ -941,6 +1025,7 @@ namespace CodeToolsVsix
     {
         rowDrag_ = RowDrag();
         dropAt_ = DropAt();
+        dropBox_.clear();
         model_->showEmptyBands(std::string());
         repaint();
     }
@@ -948,6 +1033,16 @@ namespace CodeToolsVsix
     void ClassDiagramCanvas::paintDrop(BLContext& ctx) const
     {
         if (drag_ != Drag::Row || !rowDrag_.started) {
+            return;
+        }
+        if (!dropBox_.empty()) {
+            // Another class: the whole box is the target.
+            if (const Box* target = model_->box(dropBox_)) {
+                ctx.set_stroke_style(role(UIColorRole::HighlightBackground));
+                ctx.set_stroke_width(2.5);
+                ctx.stroke_rect(BLRect(target->bounds.left() - 2.0, target->bounds.top() - 2.0, target->bounds.width() + 4.0,
+                                       target->bounds.height() + 4.0));
+            }
             return;
         }
         const Box* box = model_->box(rowDrag_.box);
@@ -1007,7 +1102,20 @@ namespace CodeToolsVsix
         }
         paintDraft(ctx);
         paintDrop(ctx);
+        paintLink(ctx);
         ctx.restore();
+        paintAddButton(ctx);
+
+        // A relationship drawn to empty space: the new class gets the chooser once the index has it.
+        if (!pendingLinkTo_.empty() && model_->snapshot().find(pendingLinkTo_) != nullptr && model_->box(pendingLinkTo_) != nullptr &&
+            !model_->box(pendingLinkTo_)->pending) {
+            const std::string from = pendingLinkFrom_;
+            const std::string to = pendingLinkTo_;
+            pendingLinkFrom_.clear();
+            pendingLinkTo_.clear();
+            dropPoint_ = newui::Point(model_->box(to)->bounds.left(), model_->box(to)->bounds.bottom() + 4.0f);
+            newui::RunLoop::current().post(this, [this, from, to]() { showRelationChooser(from, to); });
+        }
 
         // A template parameter just added: its name is selected for typing once its box shows it.
         if (!pendingParameter_.empty()) {
@@ -1100,8 +1208,15 @@ namespace CodeToolsVsix
             }
             drawHead(ctx, b, a, Head::Arrow, color, color);
 
-            // The worded badge, then the field's icon and name.
+            // The worded badge, then the field's icon and name; the label opens the field's ownership menu.
             const newui::Rect label = edgeLabel(i);
+            if (const classmodel::Type* holder = model_->snapshot().find(edge.from)) {
+                for (const classmodel::Field& field : holder->fields) {
+                    if (field.name == edge.member && from->state == State::Class) {
+                        addSpot(Spot::Kind::Badge, label, edge.from, field.id, edge.badge);
+                    }
+                }
+            }
             ctx.set_fill_style(background);
             ctx.fill_round_rect(BLRoundRect(label.left(), label.top(), label.width(), label.height(), 4.0, 4.0));
             ctx.set_stroke_style(color);
@@ -1335,6 +1450,16 @@ namespace CodeToolsVsix
                     right -= w;
                     const ExplorerNode::Tone tone = c < row.node.cellTones.size() ? row.node.cellTones[c] : ExplorerNode::Tone::Normal;
                     text(ctx, smallFont, right, baselineIn(smallFont, rr.top(), rr.height()), cell, rowSelected ? nameColor : toneColor(tone));
+                    if (row.isField && c + 1 == row.node.cells.size() && box.state == State::Class) {
+                        // The relationship badge opens the ownership menu.
+                        if (const classmodel::Type* type = model_->snapshot().find(box.id)) {
+                            for (const classmodel::Field& field : type->fields) {
+                                if (field.id == row.node.symbolId && relationBadge(field.classification) == cell) {
+                                    addSpot(Spot::Kind::Badge, newui::Rect(float(right - 2.0), rr.top(), float(w + 4.0), rr.height()), box.id, field.id, cell);
+                                }
+                            }
+                        }
+                    }
                     right -= 8.0;
                 }
                 const std::string rowName = fit(ui, row.node.text, right - x);
@@ -1383,6 +1508,7 @@ namespace CodeToolsVsix
             case Spot::Kind::ChipRemove: return "remove parameter";
             case Spot::Kind::ChipAdd: return "add parameter";
             case Spot::Kind::Scope: return "namespace";
+            case Spot::Kind::Badge: return "badge";
         }
         return "";
     }
@@ -1432,6 +1558,9 @@ namespace CodeToolsVsix
                 case Spot::Kind::TemplateButton:
                     select(s.box);
                     newui::RunLoop::current().post(this, [this, s]() { showTemplateMenu(s.box); });   // after the press
+                    return true;
+                case Spot::Kind::Badge:
+                    newui::RunLoop::current().post(this, [this, s]() { showOwnershipMenu(s.box, s.member); });
                     return true;
                 case Spot::Kind::TemplateParameter:
                     select(s.box);
@@ -1504,6 +1633,291 @@ namespace CodeToolsVsix
             }
         }
         return false;
+    }
+
+    // --- relationships (CL-4) --------------------------------------------------------------------------------------------
+
+    bool ClassDiagramCanvas::onEdge(const newui::Point& local, std::string& boxId) const
+    {
+        const newui::Point d = toDiagram(local);
+        const std::vector<Box>& boxes = model_->boxes();
+        for (std::size_t i = boxes.size(); i-- > 0;) {
+            const newui::Rect& b = boxes[i].bounds;
+            const newui::Rect grip(b.left() - kEdgeGrip, b.top() - kEdgeGrip, b.width() + kEdgeGrip * 2.0f, b.height() + kEdgeGrip * 2.0f);
+            if (inside(grip, d) && !inside(b, d) && boxes[i].state == State::Class && editable(boxes[i].id)) {
+                boxId = boxes[i].id;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    std::string ClassDiagramCanvas::boxUnder(const newui::Point& local, const std::string& except) const
+    {
+        const newui::Point d = toDiagram(local);
+        const std::vector<Box>& boxes = model_->boxes();
+        for (std::size_t i = boxes.size(); i-- > 0;) {
+            if (boxes[i].id != except && inside(boxes[i].bounds, d) && boxes[i].state == State::Class && !boxes[i].pending) {
+                return boxes[i].id;
+            }
+        }
+        return std::string();
+    }
+
+    void ClassDiagramCanvas::paintLink(BLContext& ctx) const
+    {
+        const Box* target = linkOver_.empty() ? nullptr : model_->box(linkOver_);
+        if (target != nullptr && (drag_ == Drag::Link || drag_ == Drag::Box)) {
+            ctx.set_stroke_style(role(UIColorRole::HighlightBackground));
+            ctx.set_stroke_width(2.5);
+            ctx.stroke_rect(BLRect(target->bounds.left() - 2.0, target->bounds.top() - 2.0, target->bounds.width() + 4.0, target->bounds.height() + 4.0));
+        }
+        const Box* from = linkFrom_.empty() ? nullptr : model_->box(linkFrom_);
+        if (drag_ != Drag::Link || from == nullptr) {
+            return;
+        }
+        const newui::Point to = target != nullptr ? edgeEnd(*target, centerOf(from->bounds)) : toDiagram(linkAt_);
+        const newui::Point a = edgeEnd(*from, to);
+        const BLRgba32 accent = role(UIColorRole::HighlightBackground);   // the selection colour: what is being drawn
+        ctx.set_stroke_style(accent);
+        ctx.set_stroke_width(1.6);
+        strokeLine(ctx, a, to, true);
+        drawHead(ctx, to, a, Head::Arrow, accent, accent);
+    }
+
+    newui::Rect ClassDiagramCanvas::addButton() const
+    {
+        const newui::Rect bounds = getClientBounds();
+        return newui::Rect(bounds.width() - kAddButtonMargin - kAddButtonSize, kAddButtonMargin, kAddButtonSize, kAddButtonSize);
+    }
+
+    void ClassDiagramCanvas::paintAddButton(BLContext& ctx) const
+    {
+        const newui::Rect r = addButton();
+        const double cx = r.left() + r.width() * 0.5;
+        const double cy = r.top() + r.height() * 0.5;
+        const double radius = r.width() * 0.5;
+        ctx.set_fill_style(role(addHover_ ? UIColorRole::HighlightBackground : UIColorRole::ControlBackground));
+        ctx.fill_circle(BLCircle(cx, cy, radius));
+        ctx.set_stroke_style(role(UIColorRole::ControlBorder));
+        ctx.set_stroke_width(1.0);
+        ctx.stroke_circle(BLCircle(cx, cy, radius - 0.5));
+        const double arm = radius * 0.45;
+        ctx.set_stroke_style(role(addHover_ ? UIColorRole::HighlightText : UIColorRole::ControlText));
+        ctx.set_stroke_width(2.0);
+        ctx.stroke_line(cx - arm, cy, cx + arm, cy);
+        ctx.stroke_line(cx, cy - arm, cx, cy + arm);
+    }
+
+    newui::Rect ClassDiagramCanvas::choiceRect() const
+    {
+        return newui::Rect(dropPoint_.x, dropPoint_.y, 170.0f, 18.0f);
+    }
+
+    std::string ClassDiagramCanvas::relationDefaultName() const
+    {
+        const classmodel::Type* to = model_->snapshot().find(relationTo_);
+        if (to == nullptr) {
+            return std::string();
+        }
+        const bool many = relationKind_ == "has-many-owned" || relationKind_ == "has-many-value" || relationKind_ == "refers-many" ||
+                          relationKind_ == "keyed";
+        return cpptools_codegen::relationFieldName(to->name, many);
+    }
+
+    bool ClassDiagramCanvas::showMenu(newui::MenuItem& menu, bool firstHighlighted)
+    {
+        const newui::RootView* root = rootView();
+        if (root == nullptr) {
+            return false;
+        }
+        POINT at{};
+        ::GetCursorPos(&at);
+        newui::ContextMenu contextMenu;
+        contextMenu.setFirstHighlighted(firstHighlighted);
+        return contextMenu.show(root->windowHandle(), menu, at.x, at.y);
+    }
+
+    void ClassDiagramCanvas::showRelationChooser(const std::string& fromId, const std::string& toId)
+    {
+        namespace cg = cpptools_codegen;
+        const classmodel::Type* from = model_->snapshot().find(fromId);
+        const classmodel::Type* to = model_->snapshot().find(toId);
+        if (from == nullptr || to == nullptr || !editable(fromId)) {
+            return;
+        }
+        const std::string spelled = CppClassEditBackend::spelledName(*from, *to);
+        const bool component = CppClassEditBackend::componentClass(model_->snapshot(), *to);
+        auto* menu = createOwned<newui::MenuItem>();
+        struct Choice
+        {
+            const char* label;
+            const char* kind;
+            cg::RelationChoice choice;
+        };
+        static const Choice choices[] = {
+            { "Has one (&owned)", "has-one-owned", cg::RelationChoice::HasOneOwned },
+            { "Has one (by &value)", "has-one-value", cg::RelationChoice::HasOneValue },
+            { "Has &many (owned)", "has-many-owned", cg::RelationChoice::HasManyOwned },
+            { "Has many (b&y value)", "has-many-value", cg::RelationChoice::HasManyValue },
+            { "&Keyed collection", "keyed", cg::RelationChoice::Keyed },
+            { "&Refers to one", "refers-one", cg::RelationChoice::RefersOne },
+            { "Refers to ma&ny", "refers-many", cg::RelationChoice::RefersMany },
+            { "&Shares", "shares", cg::RelationChoice::Shares },
+            { "&Weak", "weak", cg::RelationChoice::Weak },
+            { "&Inherits from", "inherits", cg::RelationChoice::Inherits },
+        };
+        for (const Choice& c : choices) {
+            std::string shows;
+            if (c.choice == cg::RelationChoice::Inherits) {
+                shows = ": public " + spelled;
+            } else {
+                const cg::RelationShape shape = cg::shapeForChoice(c.choice, spelled, c.choice == cg::RelationChoice::Keyed ? "Key" : "", component);
+                const bool many = shape.count == cg::Count::Many || shape.count == cg::Count::Keyed;
+                shows = cg::relationType(shape) + " " + cg::relationFieldName(spelled, many);
+            }
+            newui::MenuItem* entry = menu->addChild(new newui::MenuItem(std::string(c.label) + "\t" + shows));
+            const std::string kind = c.kind;
+            entry->onClick.add([this, kind, fromId, toId](newui::MenuItem&) {
+                newui::RunLoop::current().post(this, [this, kind, fromId, toId]() {
+                    relationFrom_ = fromId;
+                    relationTo_ = toId;
+                    relationKind_ = kind;
+                    relationKey_.clear();
+                    if (kind == "inherits") {
+                        MemberEditRequest r;
+                        r.op = MemberEditRequest::Op::AddBase;
+                        r.classId = fromId;
+                        r.nearClassId = toId;
+                        r.access = classmodel::Access::Public;
+                        requestEdit(r);
+                    } else if (kind == "keyed") {
+                        beginInlineAt(Inline::RelationKey, choiceRect(), "std::string", false, true);
+                    } else {
+                        beginInlineAt(Inline::RelationName, choiceRect(), relationDefaultName(), false, true);
+                    }
+                });
+                return newui::SyncReturn::Handled;
+            });
+        }
+        showMenu(*menu, true);
+        menu->free();
+    }
+
+    void ClassDiagramCanvas::showTransferChooser(const std::string& fromId, const std::string& memberId, const std::string& toId)
+    {
+        namespace cg = cpptools_codegen;
+        const ClassSnapshot& classes = model_->snapshot();
+        const classmodel::Type* from = classes.find(fromId);
+        const classmodel::Type* to = classes.find(toId);
+        if (from == nullptr || to == nullptr || !editable(fromId)) {
+            return;
+        }
+        std::string name;
+        for (const classmodel::Field& f : from->fields) {
+            name = f.id == memberId ? f.name : name;
+        }
+        for (const classmodel::Method& m : from->methods) {
+            name = m.id == memberId ? m.name : name;
+        }
+        const std::string spelled = CppClassEditBackend::spelledName(*from, *to);
+        // A field of `from` holding one `to` (the rule table's reading, else its type): a move reaches it through that.
+        std::string via;
+        for (const classmodel::Field& f : from->fields) {
+            cg::RelationShape shape;
+            const classmodel::Classification& c = f.classification;
+            const bool classified = c.role == classmodel::Classification::Role::Relation && c.targetId == to->id &&
+                                    (c.multiplicity == classmodel::Multiplicity::One || c.multiplicity == classmodel::Multiplicity::Optional);
+            const bool typed = cg::relationShapeOf(f.type.spelling, shape) && (shape.count == cg::Count::One || shape.count == cg::Count::Optional) &&
+                               shape.ownership != cg::Ownership::Weak && (shape.target == to->name || shape.target == spelled);
+            if (via.empty() && !f.isStatic && f.id != memberId && (classified || typed)) {
+                via = f.name;
+            }
+        }
+        auto* menu = createOwned<newui::MenuItem>();
+        auto add = [this, menu, fromId, memberId, toId](const std::string& label, const std::string& how) {
+            newui::MenuItem* entry = menu->addChild(new newui::MenuItem(label));
+            entry->onClick.add([this, how, fromId, memberId, toId](newui::MenuItem&) {
+                MemberEditRequest r;
+                r.op = MemberEditRequest::Op::TransferMember;
+                r.classId = fromId;
+                r.memberId = memberId;
+                r.nearClassId = toId;
+                r.text = how;
+                requestEdit(r);
+                return newui::SyncReturn::Handled;
+            });
+        };
+        if (CppClassEditBackend::derives(classes, *from, *to)) {
+            add("Pull &up to " + to->name, "pull");
+        }
+        if (CppClassEditBackend::derives(classes, *to, *from)) {
+            add("Push &down to " + to->name, "push");
+        }
+        if (!via.empty()) {
+            add("&Move to " + to->name + "\tuses become " + via + "->" + name, "move");
+        } else {
+            // No way there yet: the second step asks what relationship to add (§5.3's kinds), and adds that field too.
+            newui::MenuItem* step = menu->addChild(new newui::MenuItem("&Move to " + to->name + "...\tadds a field to reach it"));
+            step->onClick.add([this, fromId, memberId, toId, spelled](newui::MenuItem&) {
+                newui::RunLoop::current().post(this, [this, fromId, memberId, toId, spelled]() {
+                    const classmodel::Type* target = model_->snapshot().find(toId);
+                    if (target == nullptr) {
+                        return;
+                    }
+                    auto* second = createOwned<newui::MenuItem>();
+                    second->addChild(new newui::MenuItem("Reach " + target->name + " through:"))->state().setEnabled(false);
+                    const std::pair<const char*, cg::Ownership> owners[] = {
+                        { "Owns by &value", cg::Ownership::Value }, { "&Owns (unique_ptr)", cg::Ownership::Unique },
+                        { "&Shares", cg::Ownership::Shared }, { "&Refers", cg::Ownership::Refers },
+                    };
+                    const bool component = CppClassEditBackend::componentClass(model_->snapshot(), *target);
+                    for (const auto& o : owners) {
+                        cg::RelationShape shape;
+                        shape.target = spelled;
+                        shape.ownership = o.second;
+                        shape.component = component && o.second == cg::Ownership::Unique;
+                        const std::string declaration = cg::relationType(shape) + " " + cg::relationFieldName(spelled, false);
+                        newui::MenuItem* entry = second->addChild(new newui::MenuItem(std::string(o.first) + "\t" + declaration));
+                        entry->onClick.add([this, declaration, fromId, memberId, toId](newui::MenuItem&) {
+                            MemberEditRequest r;
+                            r.op = MemberEditRequest::Op::TransferMember;
+                            r.classId = fromId;
+                            r.memberId = memberId;
+                            r.nearClassId = toId;
+                            r.text = "move";
+                            r.text2 = declaration;
+                            requestEdit(r);
+                            return newui::SyncReturn::Handled;
+                        });
+                    }
+                    showMenu(*second, false);
+                    second->free();
+                });
+                return newui::SyncReturn::Handled;
+            });
+        }
+        add("&Copy to " + to->name, "copy");
+        showMenu(*menu, true);
+        menu->free();
+    }
+
+    void ClassDiagramCanvas::showOwnershipMenu(const std::string& boxId, const std::string& memberId)
+    {
+        if (!editable(boxId)) {
+            return;
+        }
+        MemberMenuPlace place;
+        place.classId = boxId;
+        place.memberId = memberId;
+        auto* menu = createOwned<newui::MenuItem>();
+        const bool any = addOwnershipItems(*menu, model_->snapshot(), place, [this](const MemberEditAction& action) {
+            newui::RunLoop::current().post(this, [this, action]() { runAction(action); });   // after the menu has closed
+        });
+        if (any) {
+            showMenu(*menu, false);
+        }
+        menu->free();
     }
 
     std::string ClassDiagramCanvas::freeLetter(const std::string& boxId, bool value, const std::string& memberId) const
@@ -1614,6 +2028,10 @@ namespace CodeToolsVsix
     {
         if (inlineKind_ == Inline::DraftName || inlineKind_ == Inline::DraftScope) {
             cancelDraft();   // never named: it goes, and nothing is written
+            pendingLinkFrom_.clear();
+        }
+        if (inlineKind_ == Inline::RelationKey || inlineKind_ == Inline::RelationName) {
+            relationKind_.clear();
         }
     }
 
@@ -1715,7 +2133,28 @@ namespace CodeToolsVsix
                     draft_ = Draft();
                     model_->addPending(id, qualified, at);
                     select(id);
+                    if (!pendingLinkFrom_.empty()) {
+                        pendingLinkTo_ = id;   // drawn to here: the chooser once it shows
+                    }
                 });
+                return;
+            }
+            case Inline::RelationKey: {
+                relationKey_ = text.empty() ? std::string("std::string") : text;
+                const std::string name = relationDefaultName();
+                newui::RunLoop::current().post(this, [this, name]() { beginInlineAt(Inline::RelationName, choiceRect(), name, false, true); });
+                return;
+            }
+            case Inline::RelationName: {
+                MemberEditRequest r;
+                r.op = MemberEditRequest::Op::AddRelationship;
+                r.classId = relationFrom_;
+                r.nearClassId = relationTo_;
+                r.text = relationKind_;
+                r.text2 = text;
+                r.scope = relationKey_;
+                r.access = classmodel::Access::Private;
+                tryEdit(r, text);
                 return;
             }
             case Inline::DraftScope:
@@ -2178,6 +2617,13 @@ namespace CodeToolsVsix
             const Box* owner = model_->box(s.box);
             item.parent = owner != nullptr ? owner->name : std::string();
             item.bounds = toLocal(s.rect);
+            out.push_back(item);
+        }
+        {
+            newui::AutomationItem item;
+            item.kind = "button";
+            item.text = "add class";
+            item.bounds = addButton();
             out.push_back(item);
         }
         if (draft_.active) {

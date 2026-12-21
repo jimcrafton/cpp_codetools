@@ -95,7 +95,7 @@ namespace CodeToolsVsix
         // parameter, a type, a parameter chip's parts, a namespace.
         struct Spot
         {
-            enum class Kind { TemplateButton, TemplateParameter, MemberTemplate, Type, ChipType, ChipName, ChipRemove, ChipAdd, Scope };
+            enum class Kind { TemplateButton, TemplateParameter, MemberTemplate, Type, ChipType, ChipName, ChipRemove, ChipAdd, Scope, Badge };
             Kind kind = Kind::Type;
             newui::Rect rect;
             std::string box;
@@ -147,7 +147,8 @@ namespace CodeToolsVsix
         static Parameter splitParameter(const std::string& written);
 
         // The in-place edits: what the editor is for, and where, so a refusal can show it again.
-        enum class Inline { Member, DraftName, DraftScope, TemplateParameter, Type, ParameterType, ParameterName, ParameterAdd, Scope };
+        enum class Inline { Member, DraftName, DraftScope, TemplateParameter, Type, ParameterType, ParameterName, ParameterAdd, Scope,
+                            RelationKey, RelationName };
         Inline inlineKind_ = Inline::Member;
         std::string inlineBox_;
         std::string inlineMember_;
@@ -227,7 +228,37 @@ namespace CodeToolsVsix
         std::size_t selectedBand_ = npos;
         std::size_t selectedRow_ = npos;
 
-        enum class Drag { None, Box, Pan, Row };
+        // Relationships (CL-4): drawn from a box's edge (or its header dropped on another box), a member dropped on
+        // another class, a field's badge (in its row or on its edge) opening the ownership menu.
+        bool onEdge(const newui::Point& local, std::string& boxId) const;
+        std::string boxUnder(const newui::Point& local, const std::string& except) const;   // a class box, "" for none
+        void showRelationChooser(const std::string& from, const std::string& to);
+        void showTransferChooser(const std::string& from, const std::string& member, const std::string& to);
+        void showOwnershipMenu(const std::string& box, const std::string& member);
+        bool showMenu(newui::MenuItem& menu, bool firstHighlighted);
+        void paintLink(BLContext& ctx) const;
+        // The "+" at the top-right corner (Add Class), in local units: it stays put while the diagram scrolls and zooms.
+        newui::Rect addButton() const;
+        void paintAddButton(BLContext& ctx) const;
+        bool addHover_ = false;
+        static constexpr float kAddButtonSize = 28.0f;
+        static constexpr float kAddButtonMargin = 12.0f;
+        newui::Rect choiceRect() const;   // where a chooser's name field opens: at the drop (diagram units)
+        std::string relationDefaultName() const;   // the chosen relationship's field name, from the target's
+        static constexpr float kEdgeGrip = 7.0f;   // diagram units outside a box's outline that start a relationship
+        std::string linkFrom_;
+        newui::Point linkAt_;                      // the pointer while drawing (local)
+        std::string linkOver_;                     // the class box it would land on (or the dragged box's target)
+        std::string dropBox_;                      // a member row dragged onto another class
+        newui::Point dropPoint_;                   // where the last chooser was asked for (diagram units)
+        std::string relationFrom_;                 // the chosen relationship being named
+        std::string relationTo_;
+        std::string relationKind_;
+        std::string relationKey_;
+        std::string pendingLinkFrom_;              // drawn to empty space: the new class gets the chooser once it shows
+        std::string pendingLinkTo_;
+
+        enum class Drag { None, Box, Pan, Row, Link };
         Drag drag_ = Drag::None;
         // A member row being dragged to another band (access) or place (order), and where it would land.
         struct RowDrag

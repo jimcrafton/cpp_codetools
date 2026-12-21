@@ -26,6 +26,11 @@ namespace CodeToolsVsix
         static std::string sourceFileOf(const classmodel::Type& type, const EditContext& context);
         // The id a new class will have once indexed (its USR): "c:@N@geo@S@Polygon", a template's "c:@N@geo@ST>1#T@Box".
         static std::string newClassId(const std::string& scope, const std::string& name, const std::string& templateParameter);
+        // CL-4: how `holder`'s code names `target` (the namespaces they share left off); whether a class is a newui
+        // component (owned ones are plain pointers); whether `derived` reaches `base` through its bases.
+        static std::string spelledName(const classmodel::Type& holder, const classmodel::Type& target);
+        static bool componentClass(const ClassSnapshot& classes, const classmodel::Type& type);
+        static bool derives(const ClassSnapshot& classes, const classmodel::Type& derived, const classmodel::Type& base);
 
         // The compile check's flags for a file (default: cpptools::compileFlagsFor). Called on the checks' worker.
         using FlagsProvider = std::function<std::vector<std::string>(const std::string& file)>;

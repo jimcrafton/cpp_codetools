@@ -3,6 +3,8 @@
 #include "ChangeSignatureDialog.h"
 #include "ExplorerClasses.h"
 
+#include <cpptools_codegen/projectedits.h>
+
 #include <newui/menus.h>
 #include <newui/textinputdialog.h>
 #include <newui/utils.h>
@@ -56,6 +58,84 @@ namespace CodeToolsVsix
             }
         }
         return false;
+    }
+
+    bool addOwnershipItems(newui::MenuItem& menu, const ClassSnapshot& classes, const MemberMenuPlace& place,
+                           const std::function<void(const MemberEditAction&)>& chosen)
+    {
+        namespace cg = cpptools_codegen;
+        const classmodel::Type* type = classes.find(place.classId);
+        const classmodel::Field* field = nullptr;
+        if (type != nullptr) {
+            for (const classmodel::Field& f : type->fields) {
+                field = f.id == place.memberId ? &f : field;
+            }
+        }
+        cg::RelationShape now;
+        if (field == nullptr || field->isStatic || !cg::relationShapeOf(field->type.spelling, now)) {
+            return false;
+        }
+        const classmodel::Classification& c = field->classification;
+        const bool holdsClass = (c.role == classmodel::Classification::Role::Relation && c.kind != classmodel::RelationKind::Inherits) ||
+                                classes.findByName(now.target) != nullptr;
+        if (!holdsClass) {
+            return false;
+        }
+        const bool raw = c.badge == "owns (raw)?";
+        // A newui component it owns is a plain pointer: owned stays `T*`.
+        if (c.kind == classmodel::RelationKind::Composes && now.ownership == cg::Ownership::Refers && !raw) {
+            now.ownership = cg::Ownership::Unique;
+            now.component = true;
+        }
+        const std::string current = cg::relationType(now);
+        auto item = [&menu, &chosen, &place](const std::string& label, const std::string& typeText, bool checked, bool enabled, bool removeDeletes) {
+            newui::MenuItem* entry = menu.addChild(new newui::MenuItem(label + "\t" + typeText));
+            entry->setChecked(checked);
+            entry->state().setEnabled(enabled);
+            MemberEditAction action;
+            action.request.op = MemberEditRequest::Op::FieldType;
+            action.request.classId = place.classId;
+            action.request.memberId = place.memberId;
+            action.request.text = typeText;
+            action.request.removeDeletes = removeDeletes;
+            entry->onClick.add([chosen, action](newui::MenuItem&) {
+                chosen(action);
+                return newui::SyncReturn::Handled;
+            });
+        };
+        const std::pair<const char*, cg::Ownership> owners[] = {
+            { "Owns by &value", cg::Ownership::Value }, { "&Owns (unique_ptr)", cg::Ownership::Unique }, { "&Shares", cg::Ownership::Shared },
+            { "&Weak", cg::Ownership::Weak }, { "&Refers", cg::Ownership::Refers },
+        };
+        for (const auto& o : owners) {
+            cg::RelationShape s = now;
+            s.ownership = o.second;
+            if (o.second == cg::Ownership::Refers) {
+                s.component = false;
+            }
+            if (o.second == cg::Ownership::Value && s.count == cg::Count::Optional && now.ownership != cg::Ownership::Value) {
+                s.count = cg::Count::One;
+            }
+            const std::string t = cg::relationType(s);
+            const bool checked = now.ownership == o.second && !raw;
+            item(o.first, t, checked, t != current, false);
+        }
+        if (raw) {
+            cg::RelationShape s = now;
+            s.ownership = cg::Ownership::Unique;
+            item("Make it unique_ptr and remove the &deletes", cg::relationType(s), false, true, true);
+        }
+        menu.addChild(new newui::MenuItem("-"))->setSeparator(true);
+        const std::pair<const char*, cg::Count> counts[] = {
+            { "O&ne", cg::Count::One }, { "Op&tional", cg::Count::Optional }, { "&Many", cg::Count::Many }, { "&Keyed", cg::Count::Keyed },
+        };
+        for (const auto& k : counts) {
+            cg::RelationShape s = now;
+            s.count = k.second;
+            const std::string t = cg::relationType(s);
+            item(k.first, t, now.count == k.second, t != current, false);
+        }
+        return true;
     }
 
     void addMemberEditItems(newui::MenuItem& menu, const ClassSnapshot& classes, const ClassEditBackend* backend,
@@ -112,6 +192,12 @@ namespace CodeToolsVsix
                 MemberEditAction typeIt = request(MemberEditRequest::Op::FieldType);
                 typeIt.ask = MemberEditAction::Ask::FieldType;
                 add(menu, "Change T&ype", typeIt);
+                newui::MenuItem* ownership = new newui::MenuItem("O&wnership");
+                if (addOwnershipItems(*ownership, classes, place, chosen)) {
+                    menu.addChild(ownership);
+                } else {
+                    ownership->free();
+                }
             } else if (!special) {
                 MemberEditAction signature = request(MemberEditRequest::Op::Signature);
                 signature.ask = MemberEditAction::Ask::Signature;

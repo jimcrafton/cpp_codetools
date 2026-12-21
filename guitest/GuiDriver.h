@@ -195,6 +195,8 @@ public:
     void clickAt(POINT screen, bool toFront = true, bool settle = true);
     // Right-clicks at `screen`, waits for the context menu and clicks `item` (its text without '&').
     void chooseContextMenuItem(POINT screen, const std::string& item);
+    // Right-clicks at `screen`, opens the submenu `item` and clicks `entry` in it.
+    void chooseContextSubmenuItem(POINT screen, const std::string& item, const std::string& entry);
     // Clicks the view `name` (a button that pops up a menu) and returns the menu's items; the menu stays open for
     // choosePopupItem() or closeMenu().
     std::vector<MenuEntry> openPopupBy(const std::string& name);
@@ -226,7 +228,8 @@ public:
     void holdKey(WORD virtualKey, int repeats, int intervalMs = 40);
     void wheel(const std::string& name, int notches);          // positive = up
     // shift: Shift held for the drop (pressed before the button goes up, released after).
-    void drag(POINT from, POINT to, bool shift = false);
+    // settle=false when the drop opens a modal loop (a menu) that idle cannot answer in.
+    void drag(POINT from, POINT to, bool shift = false, bool settle = true);
     void drag(const std::string& name, int dx, int dy);        // from the view's center
     // A drag that starts an OLE drag-and-drop (its own modal loop, which `idle` can't answer in): paced with sleeps.
     void dragAndDrop(POINT from, POINT to, bool shift = false);

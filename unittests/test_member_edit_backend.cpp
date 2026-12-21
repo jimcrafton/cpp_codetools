@@ -1849,3 +1849,279 @@ TEST(ClassEditsCl3d, AParameterRetypedToANewTemplateParameterMakesTheClassATempl
     EXPECT_EQ(h.buffer("CMakeLists.txt"), "add_library(geo STATIC)\n");
     h.undoToSameBytes();
 }
+
+// --- CL-3d follow-ups ---
+
+TEST(ClassEditsCl3d, AReturnTypeChangesInEveryOverride) {
+    ProjectHarness h;
+    const char* header = "#pragma once\n\nclass Shape {\npublic:\n    virtual int area() const;\n};\n\n"
+                         "class Circle : public Shape {\npublic:\n    int area() const override;\n};\n";
+    const char* source = "#include \"geo.h\"\n\nint Shape::area() const\n{\n    return 0;\n}\n\nint Circle::area() const\n{\n    return 1;\n}\n";
+    h.useRealCode({ { "geo.h", header }, { "geo.cpp", source } });
+    h.remember({ "geo.h", "geo.cpp" });
+    MemberEditRequest r;
+    r.op = MemberEditRequest::Op::ReturnType;
+    r.classId = h.id("Shape");
+    r.memberId = h.member("Shape", "area");
+    r.text = "double";
+    std::string error;
+    ASSERT_TRUE(h.request(r, &error)) << error;
+    EXPECT_EQ(h.buffer("geo.h"), "#pragma once\n\nclass Shape {\npublic:\n    virtual double area() const;\n};\n\n"
+                                 "class Circle : public Shape {\npublic:\n    double area() const override;\n};\n");
+    EXPECT_EQ(h.buffer("geo.cpp"), "#include \"geo.h\"\n\ndouble Shape::area() const\n{\n    return 0;\n}\n\ndouble Circle::area() const\n{\n    return 1;\n}\n");
+    h.undoToSameBytes();
+}
+
+TEST(ClassEditsCl3d, AReturnTypeIsRefusedWhereAnOverrideIsCovariant) {
+    ProjectHarness h;
+    const char* header = "#pragma once\n\nclass Shape {\npublic:\n    virtual Shape* clone() const;\n};\n\n"
+                         "class Circle : public Shape {\npublic:\n    Circle* clone() const override;\n};\n";
+    h.useRealCode({ { "geo.h", header } });
+    MemberEditRequest r;
+    r.op = MemberEditRequest::Op::ReturnType;
+    r.classId = h.id("Shape");
+    r.memberId = h.member("Shape", "clone");
+    r.text = "const Shape*";
+    std::string error;
+    EXPECT_FALSE(h.request(r, &error));
+    EXPECT_EQ(error, "Circle::clone returns Circle* (covariant): it wouldn't follow 'const Shape*'");
+    EXPECT_FALSE(h.edits->canUndo());
+}
+
+TEST(ClassEditsCl3d, MoveToNamespaceFollowsUsingsAndListsWhatAHeadersDirectiveHides) {
+    ProjectHarness h;
+    const char* header = "#pragma once\n\nnamespace geo {\n\nclass Box {\npublic:\n    int get() const { return 1; }\n};\n\n}  // namespace geo\n";
+    const char* all = "#pragma once\n#include \"box.h\"\nusing namespace geo;\n";
+    const char* decl = "#include \"box.h\"\nusing geo::Box;\nint a() { Box b; return b.get(); }\n";
+    const char* directive = "#include \"box.h\"\nusing namespace geo;\nint c() { Box b; return b.get(); }\n";
+    const char* unseen = "#include \"all.h\"\nint d() { Box b; return b.get(); }\n";
+    h.useRealCode({ { "box.h", header }, { "all.h", all }, { "decl.cpp", decl }, { "directive.cpp", directive }, { "unseen.cpp", unseen } });
+    h.remember({ "box.h", "decl.cpp", "directive.cpp", "unseen.cpp" });
+    MemberEditRequest r;
+    r.op = MemberEditRequest::Op::MoveNamespace;
+    r.classId = h.id("Box");
+    r.text = "shapes";
+    std::string error;
+    ASSERT_TRUE(h.request(r, &error)) << error;
+    EXPECT_EQ(h.buffer("decl.cpp"), "#include \"box.h\"\nusing shapes::Box;\nint a() { shapes::Box b; return b.get(); }\n");
+    EXPECT_EQ(h.buffer("directive.cpp"), "#include \"box.h\"\nusing namespace geo;\nint c() { shapes::Box b; return b.get(); }\n");
+    EXPECT_EQ(h.buffer("unseen.cpp"), unseen) << "left for the compile check";
+    const std::vector<std::string> notes = h.messages(false);
+    EXPECT_NE(std::find(notes.begin(), notes.end(),
+                        "not changed: unseen.cpp:2 names Box through a 'using namespace geo' it doesn't hold: it needs shapes::Box"),
+              notes.end()) << h.all();
+    h.undoToSameBytes();
+}
+
+// --- CL-4: relationships ---
+
+namespace {
+
+const char* kCanvasH = "#pragma once\n\nclass Canvas {\npublic:\n    Canvas();\n    void add();\n\nprivate:\n    int count_ = 0;\n};\n";
+const char* kCanvasCpp = "#include \"canvas.h\"\n\nCanvas::Canvas()\n{\n}\n\nvoid Canvas::add()\n{\n    ++count_;\n}\n";
+const char* kShapeH = "#pragma once\n\nclass Shape {\npublic:\n    virtual ~Shape() = default;\n};\n";
+
+MemberEditRequest relate(ProjectHarness& h, const std::string& from, const std::string& to, const std::string& kind) {
+    MemberEditRequest r;
+    r.op = kind == "inherits" ? MemberEditRequest::Op::AddBase : MemberEditRequest::Op::AddRelationship;
+    r.classId = h.id(from);
+    r.nearClassId = h.id(to);
+    r.text = kind;
+    r.access = kind == "inherits" ? classmodel::Access::Public : classmodel::Access::Private;
+    return r;
+}
+
+} // namespace
+
+TEST(ClassEditsCl4, HasManyOwnedWritesTheFieldAndTheInclude) {
+    ProjectHarness h;
+    h.useRealCode({ { "canvas.h", kCanvasH }, { "canvas.cpp", kCanvasCpp }, { "shape.h", kShapeH } });
+    h.remember({ "canvas.h", "canvas.cpp", "shape.h" });
+    std::string error;
+    ASSERT_TRUE(h.request(relate(h, "Canvas", "Shape", "has-many-owned"), &error)) << error;
+    EXPECT_EQ(h.buffer("canvas.h"), "#pragma once\n#include \"shape.h\"\n\nclass Canvas {\npublic:\n    Canvas();\n    void add();\n\n"
+                                    "private:\n    int count_ = 0;\n    std::vector<std::unique_ptr<Shape>> shapes_;\n};\n");
+    EXPECT_EQ(h.edits->undoLabel(), "Add shapes_ to Canvas (has many, owned)");
+    h.undoToSameBytes();
+}
+
+TEST(ClassEditsCl4, EachKindWritesItsMember) {
+    const std::vector<std::pair<std::string, std::string>> kinds = {
+        { "has-one-owned", "    std::unique_ptr<Shape> shape_;\n" },
+        { "has-one-value", "    Shape shape_;\n" },
+        { "has-many-value", "    std::vector<Shape> shapes_;\n" },
+        { "keyed", "    std::map<int, std::unique_ptr<Shape>> shapes_;\n" },
+        { "refers-one", "    Shape* shape_ = nullptr;\n" },
+        { "refers-many", "    std::vector<Shape*> shapes_;\n" },
+        { "shares", "    std::shared_ptr<Shape> shape_;\n" },
+        { "weak", "    std::weak_ptr<Shape> shape_;\n" },
+    };
+    for (const auto& kind : kinds) {
+        ProjectHarness h;
+        h.useRealCode({ { "canvas.h", kCanvasH }, { "canvas.cpp", kCanvasCpp }, { "shape.h", kShapeH } });
+        h.remember({ "canvas.h" });
+        MemberEditRequest r = relate(h, "Canvas", "Shape", kind.first);
+        r.scope = "int";
+        std::string error;
+        ASSERT_TRUE(h.request(r, &error)) << kind.first << ": " << error;
+        EXPECT_NE(h.buffer("canvas.h").find("    int count_ = 0;\n" + kind.second + "};\n"), std::string::npos) << kind.first << "\n" << h.buffer("canvas.h");
+        // A pointer or reference needs only a declaration.
+        const bool declared = kind.first == "refers-one" || kind.first == "refers-many";
+        EXPECT_EQ(h.buffer("canvas.h").find(declared ? "class Shape;\n" : "#include \"shape.h\"\n") != std::string::npos, true) << kind.first;
+        h.undoToSameBytes();
+    }
+}
+
+TEST(ClassEditsCl4, InheritsFromAddsTheBaseAndRefusesACycle) {
+    ProjectHarness h;
+    h.useRealCode({ { "canvas.h", kCanvasH }, { "canvas.cpp", kCanvasCpp }, { "shape.h", kShapeH } });
+    h.remember({ "canvas.h" });
+    std::string error;
+    ASSERT_TRUE(h.request(relate(h, "Canvas", "Shape", "inherits"), &error)) << error;
+    EXPECT_NE(h.buffer("canvas.h").find("#include \"shape.h\"\n\nclass Canvas : public Shape {\n"), std::string::npos) << h.buffer("canvas.h");
+    h.undoToSameBytes();
+    // The relationship's other way round, when Shape derives from Canvas already.
+    ProjectHarness g;
+    g.useRealCode({ { "canvas.h", kCanvasH }, { "shape.h", "#pragma once\n#include \"canvas.h\"\n\nclass Shape : public Canvas {\n};\n" } });
+    EXPECT_FALSE(g.request(relate(g, "Canvas", "Shape", "inherits"), &error));
+    EXPECT_EQ(error, "Shape derives from Canvas: Canvas can't derive from it");
+}
+
+TEST(ClassEditsCl4, OwnsToSharesRewritesMakeUnique) {
+    ProjectHarness h;
+    const char* header = "#pragma once\n#include <memory>\n#include <vector>\n\nclass Shape {\n};\n\nclass Canvas {\npublic:\n    void add();\n\n"
+                         "private:\n    std::vector<std::unique_ptr<Shape>> shapes_;\n};\n";
+    const char* source = "#include \"canvas.h\"\n\nvoid Canvas::add()\n{\n    shapes_.push_back(std::make_unique<Shape>());\n}\n";
+    h.useRealCode({ { "canvas.h", header }, { "canvas.cpp", source } });
+    h.remember({ "canvas.h", "canvas.cpp" });
+    MemberEditRequest r;
+    r.op = MemberEditRequest::Op::FieldType;
+    r.classId = h.id("Canvas");
+    r.memberId = h.member("Canvas", "shapes_");
+    r.text = "std::vector<std::shared_ptr<Shape>>";
+    std::string error;
+    ASSERT_TRUE(h.request(r, &error)) << error;
+    EXPECT_NE(h.buffer("canvas.h").find("    std::vector<std::shared_ptr<Shape>> shapes_;\n"), std::string::npos);
+    EXPECT_EQ(h.buffer("canvas.cpp"), "#include \"canvas.h\"\n\nvoid Canvas::add()\n{\n    shapes_.push_back(std::make_shared<Shape>());\n}\n");
+    h.undoToSameBytes();
+}
+
+TEST(ClassEditsCl4, TheOwnsRawFixMakesItUniqueAndRemovesTheDeletes) {
+    ProjectHarness h;
+    const char* header = "#pragma once\n#include <memory>\n\nclass Shape {\n};\n\nclass Canvas {\npublic:\n    Canvas();\n    ~Canvas();\n\n"
+                         "private:\n    Shape* shape_ = nullptr;\n};\n";
+    const char* source = "#include \"canvas.h\"\n\nCanvas::Canvas()\n{\n    shape_ = new Shape();\n}\n\nCanvas::~Canvas()\n{\n    delete shape_;\n}\n";
+    h.useRealCode({ { "canvas.h", header }, { "canvas.cpp", source } });
+    h.remember({ "canvas.h", "canvas.cpp" });
+    MemberEditRequest r;
+    r.op = MemberEditRequest::Op::FieldType;
+    r.classId = h.id("Canvas");
+    r.memberId = h.member("Canvas", "shape_");
+    r.text = "std::unique_ptr<Shape>";
+    r.removeDeletes = true;
+    std::string error;
+    ASSERT_TRUE(h.request(r, &error)) << error;
+    EXPECT_NE(h.buffer("canvas.h").find("    std::unique_ptr<Shape> shape_ = nullptr;\n"), std::string::npos) << h.buffer("canvas.h");
+    EXPECT_EQ(h.buffer("canvas.cpp"), "#include \"canvas.h\"\n\nCanvas::Canvas()\n{\n    shape_ = std::make_unique<Shape>();\n}\n\nCanvas::~Canvas()\n{\n}\n");
+    h.undoToSameBytes();
+}
+
+TEST(ClassEditsCl4, MovingAFieldWithNoWayThereAddsTheRelationshipAndReachesThroughIt) {
+    ProjectHarness h;
+    const char* canvas = "#pragma once\n#include <string>\n\nclass Canvas {\npublic:\n    void save();\n\nprivate:\n    std::string path_;\n};\n";
+    const char* canvasCpp = "#include \"canvas.h\"\n\nvoid Canvas::save()\n{\n    path_.clear();\n}\n";
+    const char* document = "#pragma once\n\nclass Document {\npublic:\n    void open();\n};\n";
+    const char* documentCpp = "#include \"document.h\"\n\nvoid Document::open()\n{\n}\n";
+    h.useRealCode({ { "canvas.h", canvas }, { "canvas.cpp", canvasCpp }, { "document.h", document }, { "document.cpp", documentCpp } });
+    h.remember({ "canvas.h", "canvas.cpp", "document.h", "document.cpp" });
+    MemberEditRequest r;
+    r.op = MemberEditRequest::Op::TransferMember;
+    r.classId = h.id("Canvas");
+    r.memberId = h.member("Canvas", "path_");
+    r.nearClassId = h.id("Document");
+    r.text = "move";
+    std::string error;
+    EXPECT_FALSE(h.request(r, &error));
+    EXPECT_EQ(error, "no field of Canvas reaches Document: choose a relationship to add");
+    r.text2 = "std::unique_ptr<Document> document_";
+    ASSERT_TRUE(h.request(r, &error)) << error;
+    EXPECT_EQ(h.buffer("canvas.h"), "#pragma once\n#include <string>\n#include \"document.h\"\n\nclass Canvas {\npublic:\n    void save();\n\n"
+                                    "private:\n    std::unique_ptr<Document> document_;\n};\n");
+    EXPECT_EQ(h.buffer("canvas.cpp"), "#include \"canvas.h\"\n\nvoid Canvas::save()\n{\n    document_->path_.clear();\n}\n");
+    EXPECT_EQ(h.buffer("document.h"), "#pragma once\n\nclass Document {\npublic:\n    void open();\nprivate:\n    std::string path_;\n};\n");
+    EXPECT_EQ(h.edits->undoLabel(), "Move path_ to Document");
+    h.undoToSameBytes();
+}
+
+TEST(ClassEditsCl4, MovingAMethodThroughAnExistingFieldRewritesItsCalls) {
+    ProjectHarness h;
+    const char* header = "#pragma once\n\nclass Document {\npublic:\n    void open();\n};\n\nclass Canvas {\npublic:\n    void save();\n    void run();\n\n"
+                         "private:\n    Document document_;\n};\n";
+    const char* source = "#include \"two.h\"\n\nvoid Document::open()\n{\n}\n\nvoid Canvas::save()\n{\n}\n\nvoid Canvas::run()\n{\n    save();\n}\n";
+    h.useRealCode({ { "two.h", header }, { "two.cpp", source } });
+    h.remember({ "two.h", "two.cpp" });
+    MemberEditRequest r;
+    r.op = MemberEditRequest::Op::TransferMember;
+    r.classId = h.id("Canvas");
+    r.memberId = h.member("Canvas", "save");
+    r.nearClassId = h.id("Document");
+    r.text = "move";
+    std::string error;
+    ASSERT_TRUE(h.request(r, &error)) << error;
+    EXPECT_EQ(h.buffer("two.h"), "#pragma once\n\nclass Document {\npublic:\n    void open();\n    void save();\n};\n\nclass Canvas {\npublic:\n    void run();\n\n"
+                                 "private:\n    Document document_;\n};\n");
+    EXPECT_EQ(h.buffer("two.cpp"), "#include \"two.h\"\n\nvoid Document::open()\n{\n}\n\nvoid Document::save()\n{\n}\n\nvoid Canvas::run()\n{\n    document_.save();\n}\n");
+    h.undoToSameBytes();
+}
+
+TEST(ClassEditsCl4, PullUpPushDownAndCopy) {
+    const char* header = "#pragma once\n\nclass Shape {\npublic:\n    virtual ~Shape();\n};\n\nclass Circle : public Shape {\npublic:\n    double radius() const;\n\n"
+                         "protected:\n    double radius_ = 0;\n};\n";
+    const char* source = "#include \"geo.h\"\n\nShape::~Shape()\n{\n}\n\ndouble Circle::radius() const\n{\n    return radius_;\n}\n";
+    {
+        ProjectHarness h;
+        h.useRealCode({ { "geo.h", header }, { "geo.cpp", source } });
+        h.remember({ "geo.h", "geo.cpp" });
+        MemberEditRequest r;
+        r.op = MemberEditRequest::Op::TransferMember;
+        r.classId = h.id("Circle");
+        r.memberId = h.member("Circle", "radius");
+        r.nearClassId = h.id("Shape");
+        r.text = "pull";
+        std::string error;
+        ASSERT_TRUE(h.request(r, &error)) << error;
+        EXPECT_EQ(h.buffer("geo.h"), "#pragma once\n\nclass Shape {\npublic:\n    virtual ~Shape();\n    double radius() const;\n};\n\n"
+                                     "class Circle : public Shape {\n\nprotected:\n    double radius_ = 0;\n};\n");
+        EXPECT_EQ(h.buffer("geo.cpp"), "#include \"geo.h\"\n\nShape::~Shape()\n{\n}\n\ndouble Shape::radius() const\n{\n    return radius_;\n}\n");
+        EXPECT_EQ(h.edits->undoLabel(), "Pull radius up to Shape");
+        h.undoToSameBytes();
+        // Pushing down from the class that isn't the base is refused.
+        r.text = "push";
+        EXPECT_FALSE(h.request(r, &error));
+        EXPECT_EQ(error, "Shape doesn't derive from Circle: nothing to push down to");
+    }
+    {
+        ProjectHarness h;
+        const char* base = "#pragma once\n\nclass Shape {\npublic:\n    virtual ~Shape();\n\nprotected:\n    int id_ = 0;\n};\n\n"
+                           "class Circle : public Shape {\npublic:\n    double radius() const;\n};\n";
+        h.useRealCode({ { "geo.h", base }, { "geo.cpp", source } });
+        h.remember({ "geo.h", "geo.cpp" });
+        MemberEditRequest r;
+        r.op = MemberEditRequest::Op::TransferMember;
+        r.classId = h.id("Shape");
+        r.memberId = h.member("Shape", "id_");
+        r.nearClassId = h.id("Circle");
+        r.text = "push";
+        std::string error;
+        ASSERT_TRUE(h.request(r, &error)) << error;
+        EXPECT_EQ(h.buffer("geo.h"), "#pragma once\n\nclass Shape {\npublic:\n    virtual ~Shape();\n};\n\n"
+                                     "class Circle : public Shape {\npublic:\n    double radius() const;\nprotected:\n    int id_ = 0;\n};\n");
+        h.undoToSameBytes();
+        r.text = "copy";
+        ASSERT_TRUE(h.request(r, &error)) << error;
+        EXPECT_NE(h.buffer("geo.h").find("protected:\n    int id_ = 0;\n};\n\nclass Circle"), std::string::npos) << "kept";
+        EXPECT_NE(h.buffer("geo.h").find("    double radius() const;\nprotected:\n    int id_ = 0;\n};\n"), std::string::npos) << h.buffer("geo.h");
+        EXPECT_EQ(h.edits->undoLabel(), "Copy id_ to Circle");
+        h.undoToSameBytes();
+    }
+}

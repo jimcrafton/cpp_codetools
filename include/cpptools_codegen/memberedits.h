@@ -211,4 +211,38 @@ std::vector<std::string> parameterNamesOf(const std::string& header, const Membe
 MemberEditResult planMoveNamespace(const MemberEditFiles& files, const std::string& className, const std::string& oldScope,
                                    const std::string& newScope);
 
+// Inherits from (CL-4, §4): `base` ("geo::Shape") added to the class's bases with `access`: ` : public Shape` or
+// `, public Shape` after the others. Refused when the class names it already, or is the base itself.
+MemberEditResult planAddBase(const MemberEditFiles& files, const ClassTarget& owner, const std::string& base, MemberAccess access);
+
+// A member as written, to move or copy it to another class (CL-4, §5.4).
+struct MemberCopy {
+    bool ok = false;
+    std::string error;
+    std::string name;
+    bool isMethod = false;
+    MemberAccess access = MemberAccess::Public;
+    std::string lines;              // its declaration lines (the comment above included), the class's member indent taken off
+    std::string definitionHead;     // its definition outside the class: what comes before the qualifier ("void ")
+    std::string definitionTail;     // and from the name on ("draw() const\n{\n...\n}"); both "" when it has none
+};
+// Refused for a member defined after a class template's body (move it by hand).
+MemberCopy copyOfMember(const MemberEditFiles& files, const MemberTarget& member);
+// Puts a copied member in the class: its lines at the end of its access's section (reindented), its definition, qualified
+// for this class, at the place in the .cpp. Refused when the class has a member of that name, or no .cpp for a
+// definition.
+MemberEditResult planPutMember(const MemberEditFiles& files, const ClassTarget& owner, const MemberCopy& member,
+                               const DefinitionPlace& place = {});
+
+// The class's uses elsewhere (`offsets`: where its name is written in `text`) after Move to Namespace: `old::Name`
+// becomes `new::Name` (`using old::Name;` with it); a bare use the file itself makes visible (inside `namespace old`,
+// or after its own `using old::Name;` / `using namespace old;`) becomes `new::Name`. A bare use that depends on a
+// using-directive the file doesn't hold (from a header) is left: listed in `left`.
+struct MoveUsesResult {
+    std::string text;
+    std::vector<std::size_t> left;
+};
+MoveUsesResult moveUsesInFile(const std::string& text, const std::vector<std::size_t>& offsets, const std::string& className,
+                              const std::string& oldScope, const std::string& newScope);
+
 } // namespace cpptools_codegen

@@ -399,7 +399,7 @@ edit tools standard). The panel's tool rows: "Added field shapes_ (has many Shap
 | CL-3b Member edits (**built 2026-12-20**, see below the table) | The §5.1 edits that change one member's declaration (and its definition): access by dragging between bands, the band menu and Alt+↑/↓ (§5.2, fields keep their place with labels around them, Shift moves them); order within a band; the virtual / const / static / override / `= 0` toggles; default initializer; doc comment; add field / method (with an empty definition) from a band's `+`; delete member (declaration and definition); Implement and Override. In the diagram and the Symbols view alike. Diagnostics: uses that lose access (from CL-3a's references), the layout note, the override note. | Golden tests for every operation (fixture in, expected text out) and apply + undo = identical bytes; GUI test: drag `shapeAt` to private in a diagram, its row shows its errors and the editors and Problems list them, Ctrl+Z, errors gone; the same drag in the Symbols view. |
 | CL-3c Project-wide edits (**built 2026-12-20**, committed 818ce0f; follow-ups built 2026-12-20, see "CL-3c follow-ups") | Rename a class or member (F2 inline in the diagram and the Symbols view) through find-references; a field's type inline with the text editor's completion, rewriting `.` / `->` at uses when it changes between value and pointer; Change Signature (declaration, definition and call sites: add a parameter with a default, remove one, reorder). Anything references can't reach (macro bodies, files outside the index) is listed as diagnostics rather than skipped silently. | GUI test: rename a member used in three files from the diagram; every use changes, one undo restores all three; a value field made a pointer rewrites its uses; a rename touching a macro body reports it. |
 | CL-3d Classes, templates and inline types (**built 2026-12-20**, see "CL-3d as built") | Template definitions placed in the header (the `sourceFileOf` bug); template parameters shown in the Symbols view and the diagram (`Box<T>`, types using them, `visit<U>` with a "template" badge); Add Class in place (a dashed box, a name typed, Enter writes the `.h`/`.cpp` and the CMake line; a template is header only), its namespace click-to-edit (Move to Namespace), file names following the class until first saved; the header's `<>` menu (add a type or value parameter, Not a template, moving definitions between the `.cpp` and the header and the `.cpp` in or out of the build); a method's `<>` (member template); a field's or return type's inline editor with the template parameters and "New template parameter X" first; the selected method's parameter chips (retype, rename, remove, add). | Golden tests for the template placement and each operation (apply and undo = identical bytes); GUI test on the diagram: Add Class, a name, Enter (files and CMake line written), `<>` makes it a template (header only, the `.cpp` out of the build), a method from the band's `+`, a parameter's type to the template parameter from the list, a parameter renamed, one added with a default, one removed, the method made a member template; the header matches a golden file and Ctrl+Z steps back through each edit. |
-| CL-4 Relationships | Draw a relationship (§4); the ownership and multiplicity menu (§5.3); cross-class drag (§5.4); project rule table in `.codetools/classview.json5`. | GUI tests: "Has many (owned)" from Canvas to Shape writes `std::vector<std::unique_ptr<Shape>> shapes_;` and the include; owns → shares rewrites `make_unique`; moving `path_` from Canvas to Document adds the relationship and rewrites its uses. |
+| CL-4 Relationships (**built 2026-12-20**, see "CL-4 as built") | Draw a relationship (§4); the ownership and multiplicity menu (§5.3); cross-class drag (§5.4); project rule table in `.codetools/classview.json5`. | GUI tests: "Has many (owned)" from Canvas to Shape writes `std::vector<std::unique_ptr<Shape>> shapes_;` and the include; owns → shares rewrites `make_unique`; moving `path_` from Canvas to Document adds the relationship and rewrites its uses. |
 | CL-5 Claude tools | §6 tools, policy, path table, edit observer, panel rows. | Fake sidecar: `class_edit` add_relation is one undo group, returns its diagnostics and appears in the turn summary; live: "Give Canvas a list of shapes it owns". |
 | CL-6 bob | bob provider, access levels, rule table and codegen (after B-3). | A bob fixture's classes in the Symbols view and a diagram, with `array of:` shown as Many; an access drag on a bob class writes bob code. |
 
@@ -905,6 +905,117 @@ afterwards. It works the same in the diagram and in the Symbols view wherever th
     files.
   - All unit suites pass: nativeeditcontrols 1247 + 2 skipped, cpptools_codegen 148, cpptools 120, newui 2153.
     Full GUI suites pass: codetools_guitests 90/90, guitest_tests 30 + 2 skipped.
+
+CL-3d follow-ups (after 9cf1f47).
+- **A return type changes in every override.** ReturnType goes through the virtual family, as a parameter type change
+  does: the slot above and each override, in their own classes' files, in the one edit. An override that returns
+  something else now (a covariant `Circle* clone()`) refuses the edit with the reason ("Circle::clone returns Circle*
+  (covariant): it wouldn't follow 'const Shape*'").
+- **Move to Namespace follows usings** (`moveUsesInFile`, memberedits.h):
+  - `using old::Name;` becomes `using new::Name;` (`using ::Name;` to the global namespace). The index gives a
+    using-declaration no reference site, so these are found in the text.
+  - A bare use that the file itself makes visible becomes `new::Name`: inside `namespace old { }`, or after the file's
+    own `using old::Name;` or `using namespace old;`.
+  - A bare use that depends on a `using namespace old;` the file doesn't hold (one in a header it includes) is left
+    for the compile check. It is listed as a warning at the edit: "not changed: unseen.cpp:2 names Box through a
+    'using namespace geo' it doesn't hold: it needs shapes::Box".
+  - The `using namespace old;` line itself stays.
+- Tests: `TemplateEdits.MovedUsesFollowUsingDeclarationsAndDirectivesTheFileHolds`;
+  `ClassEditsCl3d.AReturnTypeChangesInEveryOverride`, `AReturnTypeIsRefusedWhereAnOverrideIsCovariant`,
+  `MoveToNamespaceFollowsUsingsAndListsWhatAHeadersDirectiveHides`.
+
+CL-4 as built.
+Everything is a `ClassEdit` through `CppClassEditBackend` (applied at once, one undo step, the compile check after),
+from the diagram and, where it has the element, the Symbols view.
+- **Code generation** (std only, cpptools_codegen):
+  - `RelationShape` (ownership Value / Unique / Shared / Weak / Refers; count One / Optional / Many / Keyed; target;
+    key; container; component). `relationType` writes a shape, `relationShapeOf` reads a type back (changing one part
+    keeps the others: a `std::list` stays a list), and `relationFieldName` gives `shape_` / `shapes_` / `boxes_` /
+    `entries_`.
+  - `shapeForChoice` maps the §4 choices to shapes. A newui component owned is `T*`, many of them `std::vector<T*>`.
+  - `planOwnershipUses` is §5.3's table at the uses:
+    - `.` <-> `->` between value and pointer;
+    - make_unique <-> make_shared where it is created (`=`, a constructor's `(` / `{`, `.push_back(`,
+      `.emplace_back(`, `.reset(`, `[key] =`);
+    - `new T(args)` becomes `std::make_unique<T>(args)` when a raw pointer becomes owning;
+    - `.lock()` added for shares -> weak (not on assignment, construction or a weak_ptr member call) and dropped for
+      weak -> shares;
+    - an error at a creation that owns -> refers leaves unowned;
+    - a warning at a `delete` of what the field now owns, or, with `removeDeletes` (the "owns (raw)?" fix), the
+      `delete` statement goes.
+  - `planUsesThrough` rewrites a moved member's uses through a field: `path_` -> `document_->path_`,
+    `c.path_` -> `c.document_->path_`. A use qualified through the old class, or one in a macro, is listed.
+  - `planAddBase`; `copyOfMember` + `planPutMember` (the declaration lines with their comment, reindented; the
+    definition requalified at the target's place in its `.cpp`).
+- **Back end**, three new ops:
+  - `AddRelationship` writes the field (private), plus the include, or a forward declaration where a pointer is
+    enough (`withHeadersFor`, factored out of Change Type). A component gets `T* name_` plus
+    `name_ = createOwned<T>();` at the top of the class's constructor, or `= createOwned<T>()` on the declaration when
+    the class defines no constructor in its `.cpp`.
+  - `AddBase` adds the base and its include. It is refused when the base derives from the class.
+  - `TransferMember` does `pull`, `push`, `move` or `copy`. Pull and push are refused without the inheritance. A move
+    reaches the target through a field of the source that holds one of it (the rule table's reading, else the field's
+    type), or adds the field named in `text2` first.
+  - Change Type now runs the ownership rewrite, so every ownership or multiplicity change is a Change Type: the menu
+    is only the way to pick the type. Shares -> weak warns when no other field holds a `shared_ptr` to the target.
+- **The diagram:**
+  - Pressing within 7 units outside a box's outline and dragging draws a relationship. A dashed arrow follows the
+    pointer, and the box under it is outlined in the selection colour.
+  - A header dragged onto another box does the same: the box goes back where it was and the chooser opens.
+  - To empty space, Add Class in place opens there first, and the chooser follows once the new class is indexed.
+  - The chooser (opened with its first item highlighted, so Enter takes it) lists each kind with the member it
+    writes. The name field then opens with the name offered; Keyed asks for the key type (`std::string` offered)
+    first.
+  - A field row's relationship badge and an edge's label open the §5.3 menu.
+  - A member row dragged onto another box outlines that box. The drop opens a chooser with only what fits: Pull up or
+    Push down (when related by inheritance), Move, Copy.
+  - Move with no field to go through is "Move to X...". Its second menu asks how to reach X (owns by value,
+    owns (unique_ptr), shares, refers), each showing the field it adds.
+- **Add Class "+" (asked for after CL-4):** a round "+" at the canvas's top-right corner, fixed while the diagram
+  scrolls and zooms (tooltip "Add Class (N)"), starts Add Class in place like the status-strip button. GUI test
+  `Cl4Gui.ThePlusAtTheCanvasCornerStartsAddClass`.
+- **The Symbols view:** a field's row menu has an Ownership submenu (the same items), and a click on the badge cell
+  opens it.
+- **Changed from the plan:**
+  - Inherits from doesn't ask for the access (public).
+  - The §5.3 menu's Keyed writes `std::map<std::string, ...>`; the type can be edited afterwards.
+  - Move's second step leaves out weak (nothing can be reached through a `weak_ptr` without `.lock()`), and its field
+    name isn't editable.
+  - No standard headers are added (`<memory>`, `<vector>`, `<map>`), only the project's.
+  - The generating side uses the built-in rules: `.codetools/classview.json5` still only changes classification, so
+    a project that prefers `QList` can't change what is written yet.
+  - Value <-> pointer doesn't add §5.2's layout note.
+  - Shares -> owns (copies of a `unique_ptr`) and one <-> many (uses to rewrite by hand) rely on the compile check
+    rather than checks of their own.
+  - Moving a member doesn't carry the includes its type needs, and a section left empty keeps its blank line
+    (Delete's behaviour).
+  - A member defined after a class template's body, or a method moved to a class with no `.cpp`, is refused.
+- **Fixes along the way:**
+  - Change Type reads the class's own `.cpp` again and counts whole-word uses there that the index hasn't linked yet.
+    A field drawn a moment ago had no uses in the index, so its `make_unique` wasn't rewritten.
+  - newui `ContextMenu::setFirstHighlighted` (posts a Down before the menu's loop starts).
+  - guitest: `drag(..., settle)` for a drop that opens a menu, and `chooseContextSubmenuItem`.
+- **Tests:**
+  - cpptools_codegen: `Relationships.*` (7: every choice's type, types read back, owns <-> shares, shares <-> weak,
+    owns -> refers, refers -> owns and the raw fix, value <-> pointer) and `RelationEdits.*` (3: add base, a field
+    moved with its comment, a method moved with its definition and copied as a declaration).
+  - nativeeditcontrols, apply and undo = identical bytes: `ClassEditsCl4.*` (8: has many owned with its include,
+    every other kind, inherits and its refusal, owns -> shares through Change Type, the raw fix, a move adding a
+    relationship, a move through an existing field rewriting calls, pull up / push down / copy).
+  - GUI: `Cl4Gui.DrawARelationshipChangeItsOwnershipMoveAMemberAndUndoEach`, on a real configured CMake project:
+    - Has many (owned) drawn from Canvas's edge to Shape writes `std::vector<std::unique_ptr<Shape>> shapes_;`,
+      `#include "shape.h"`, and the edge appears;
+    - Shares from the field's badge rewrites `make_unique` in `canvas.cpp`;
+    - `path_` dropped on Document, "Move to Document...", Owns (unique_ptr) adds `std::unique_ptr<Document> document_;`
+      and rewrites the use as `document_->path_`;
+    - each Ctrl+Z undoes one edit.
+  - All unit suites pass: nativeeditcontrols 1258 + 2 skipped, cpptools_codegen 159, cpptools 120, newui 2153, and
+    the rest unchanged.
+  - Full GUI suites: codetools_guitests 90 of 91, guitest_tests 30 + 2 skipped. The one failure,
+    `CodetoolsClaudeGui.ATurnThatChangedFilesSaysWhichAndCanBeUndone` (Claude panel, fake sidecar), passed run on its
+    own.
+  - Not GUI-tested: the Symbols badge click, a drop to empty space, a header dropped on a box, Keyed's key field,
+    pull up / push down from the diagram.
 
 ## 9. Open questions
 
