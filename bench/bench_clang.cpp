@@ -63,6 +63,8 @@ struct CompletionRun {
     double firstMs = 0.0;       // first completion request
     double againMs = 0.0;       // median of the next ones
     std::size_t results = 0;
+    double afterEditMs = 0.0;   // a line typed just before the completion point, then a request with no reparse first
+    double afterEditAgainMs = 0.0;
 };
 
 // Parses `path` on its own index with `options`, reparses once with an edit at the end, then completes at
@@ -110,6 +112,31 @@ CompletionRun completeAt(const std::string& path, const std::string& content, co
         }
     }
     run.againMs = summarize(again).median;
+
+    // What a completion translation unit that was not refreshed since the last edit would cost: the text changes just
+    // before the completion point, and the request carries it (libclang reparses inside codeCompleteAt).
+    const std::string typed = "int benchTyped = 0;\n";
+    std::string afterEdit = edited;
+    afterEdit.insert(offset, typed);
+    CXUnsavedFile afterEditFile = { path.c_str(), afterEdit.c_str(), static_cast<unsigned long>(afterEdit.size()) };
+    unsigned editLine = 0;
+    unsigned editColumn = 0;
+    lineColumnOf(afterEdit, offset + typed.size(), editLine, editColumn);
+    for (std::size_t attempt = 0; attempt < 2; ++attempt) {
+        CXCodeCompleteResults* results = nullptr;
+        const double ms = timeMs([&]() {
+            results = clang_codeCompleteAt(unit, path.c_str(), editLine, editColumn, &afterEditFile, 1,
+                                           clang_defaultCodeCompleteOptions());
+        });
+        if (attempt == 0) {
+            run.afterEditMs = ms;
+        } else {
+            run.afterEditAgainMs = ms;
+        }
+        if (results != nullptr) {
+            clang_disposeCodeCompleteResults(results);
+        }
+    }
     run.done = true;
     clang_disposeTranslationUnit(unit);
     clang_disposeIndex(index);
@@ -124,6 +151,8 @@ void writeCompletion(Json& out, const std::string& key, const CompletionRun& run
     out.value("firstCompletionMs", run.firstMs);
     out.value("nextCompletionMs", run.againMs);
     out.value("results", run.results);
+    out.value("afterEditMs", run.afterEditMs);
+    out.value("afterEditAgainMs", run.afterEditAgainMs);
     out.endObject();
 }
 
@@ -243,6 +272,8 @@ void runClangPhase(const Options& options, Json& out) {
     std::vector<double> cachedReparseMs;
     std::vector<double> cachedCompleteFirstMs;
     std::vector<double> cachedCompleteAgainMs;
+    std::vector<double> completeAfterEditMs;
+    std::vector<double> cachedCompleteAfterEditMs;
     std::size_t filesWithErrors = 0;
 
     out.beginArray("files");
@@ -292,6 +323,13 @@ void runClangPhase(const Options& options, Json& out) {
                 }
             }
         }
+        // No function body found (macro-heavy code such as gtest's TEST() or asmjit hides them): complete at the end of
+        // the file instead, at namespace scope.
+        std::string completionPoint = "function body";
+        if (offset == std::string::npos) {
+            offset = content.size();
+            completionPoint = "end of file";
+        }
         // (functionDefinitions() is in the text update() saw last: `content` with a comment line after it.)
         const double preamble = timeMs([&]() { session.update(path, "#include <cstddef>\n" + content, flags.args); });
 
@@ -309,12 +347,14 @@ void runClangPhase(const Options& options, Json& out) {
         if (plain.done) {
             completeFirstMs.push_back(plain.firstMs);
             completeAgainMs.push_back(plain.againMs);
+            completeAfterEditMs.push_back(plain.afterEditMs);
         }
         if (cached.done) {
             cachedParseMs.push_back(cached.parseMs);
             cachedReparseMs.push_back(cached.reparseMs);
             cachedCompleteFirstMs.push_back(cached.firstMs);
             cachedCompleteAgainMs.push_back(cached.againMs);
+            cachedCompleteAfterEditMs.push_back(cached.afterEditMs);
         }
 
         out.beginObject();
@@ -327,15 +367,17 @@ void runClangPhase(const Options& options, Json& out) {
         out.value("reparseReusedSession", reusedPreamble);
         out.value("includeEditReparseMs", preamble);
         out.value("mainFileErrors", errors);
+        out.value("completionPoint", completionPoint);
         writeCompletion(out, "completion", plain);
         writeCompletion(out, "completionWithCache", cached);
         out.memory("memoryAfter", memoryUse());
         out.endObject();
 
         std::printf("clang: %s: parse %.0f ms, reparse %.0f ms, include edit %.0f ms, complete %.0f/%.0f ms (%zu results), "
-                    "cached complete %.0f/%.0f ms%s\n",
+                    "cached complete %.0f/%.0f ms, after an edit %.0f ms%s\n",
                     pathText(file.filename()).c_str(), first, reparse, preamble, plain.firstMs, plain.againMs,
-                    plain.results, cached.firstMs, cached.againMs, errors != 0 ? "  [errors: check the flags]" : "");
+                    plain.results, cached.firstMs, cached.againMs, cached.afterEditMs,
+                    errors != 0 ? "  [errors: check the flags]" : "");
     }
     out.endArray();
 
@@ -353,6 +395,8 @@ void runClangPhase(const Options& options, Json& out) {
     out.stats("cachedReparseMs", summarize(cachedReparseMs));
     out.stats("cachedCompletionFirstMs", summarize(cachedCompleteFirstMs));
     out.stats("cachedCompletionNextMs", summarize(cachedCompleteAgainMs));
+    out.stats("completionAfterEditMs", summarize(completeAfterEditMs));
+    out.stats("cachedCompletionAfterEditMs", summarize(cachedCompleteAfterEditMs));
     out.memory("memory", memoryUse());
     out.endObject();
     out.endObject();
@@ -361,10 +405,13 @@ void runClangPhase(const Options& options, Json& out) {
     const Stats reparse = summarize(reparseMs);
     const Stats complete = summarize(completeAgainMs);
     const Stats cachedComplete = summarize(cachedCompleteAgainMs);
+    const Stats cachedAfterEdit = summarize(cachedCompleteAfterEditMs);
     std::printf("clang: parse median %.0f ms (p95 %.0f); reparse median %.0f ms (p95 %.0f); completion median %.0f ms "
-                "(p95 %.0f), with cache %.0f ms (p95 %.0f); %zu of %zu files had errors\n",
+                "(p95 %.0f), with cache %.0f ms (p95 %.0f), with cache after an edit %.0f ms (p95 %.0f); %zu of %zu files had "
+                "errors\n",
                 parse.median, parse.p95, reparse.median, reparse.p95, complete.median, complete.p95,
-                cachedComplete.median, cachedComplete.p95, filesWithErrors, firstMs.size());
+                cachedComplete.median, cachedComplete.p95, cachedAfterEdit.median, cachedAfterEdit.p95, filesWithErrors,
+                firstMs.size());
 }
 
 } // namespace bench

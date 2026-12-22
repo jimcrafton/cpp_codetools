@@ -60,7 +60,7 @@ All on the existing libclang session and project index. No new dependency.
 |---|---|---|---|
 | 20 | Go to definition / declaration (F12, Ctrl+click), switch header/source | `clang_getCursorDefinition` on the open session; the index for other files; declaration extents (CL-3a) pair `.h`/`.cpp` | New (explorer has it) |
 | 21 | Find references in the editor (Shift+F12), with the kind filter | `ProjectIndex::referencesTo(usr)` (CL-3a) + a results panel; this is most of feature 10 | New UI, data built |
-| 22 | Code completion and signature help | `clang_codeCompleteAt` on the session (its preamble makes it fast); must be measured on LLVM | New |
+| 22 | Code completion and signature help | `clang_codeCompleteAt` on a **separate completion translation unit** per active editor, with `CacheCompletionResults`, refreshed when idle; not on the diagnostics session (benchmark baseline, below) | New |
 | 23 | Hover info: type, doc comment, size/alignment, constant value | cursor type + `clang_Cursor_getRawCommentText`; folds in feature 14 | New |
 | 24 | Go to symbol in file / workspace (Ctrl+Shift+O / Ctrl+T) | the outline and the index | New |
 | 25 | Find in files | Find bar's UI over the folder; editable multibuffer (CCE-24) later | New |
@@ -244,7 +244,11 @@ On Linux/macOS (feature 36) it rides on the same runtime approach curvy will nee
 
 ### 1. Never block a keystroke; layer semantics asynchronously — *Partly built*
 - Lexical highlighting on a worker: built (a whole-document pass each time). Keeping one `lex::SyntaxHighlighter` per
-  document (CCE-11): only if the benchmark needs it.
+  document (CCE-11): **stays parked** after the 2026-12-21 baseline (whole-document pass median 0.16 ms, 9.2 ms for
+  the largest own file; over 10 ms only on 6,000+-line generated or vendored files). Revisit for 10,000+-line files.
+- **Opening a large file costs about 1 s on the UI side** (4,153 lines: 1,082 ms; a 20-line file: 110 ms; target
+  500 ms), while typing in it costs no more than in a small file. Something runs over the whole file at open
+  (highlight application, folds, layout or measuring, the C++ editor's setup): profile it, then fix.
 - Semantic tokens from the libclang session, overlaid when ready, keyed by document version so stale results are
   dropped: **to build** (feature 26).
 - Preamble reuse: built in libclang (CCE-17). Persisting preambles to disk: `storage-and-caching.md` C1.
@@ -287,6 +291,15 @@ On Linux/macOS (feature 36) it rides on the same runtime approach curvy will nee
 - Built: `projectindex` with per-root cache, unsaved buffers, members and references.
 - To build: two-tier index (dynamic + sharded background), memory cap, visible "indexing N of M". SQLite
   persistence is parked (SE-23). Caching detail: `storage-and-caching.md` Part 1.
+- **Benchmark baseline (2026-12-21/22):** the index scales well across workers (4 → 8 threads ×1.90, 8 → 15 ×1.40 on 8
+  cores; keep the default of all threads but one), but each file costs about 5 s on one worker, twice the editor's
+  first parse, because it parses with `CXTranslationUnit_KeepGoing` only and so compiles every inline function body
+  in every header. This repo's 832 files: 645 s cold, 686 MB after, 3.5 GB peak (140–220 MB per worker).
+- **Next step:** skip function bodies in included headers, with a preamble as the session does
+  (`SkipFunctionBodies | LimitSkipFunctionBodiesToPreamble`); expected to roughly halve the cost per file. Keep
+  references made inside inline functions of the project's own headers by indexing each project header once on its
+  own, with bodies (the "headers indexed once" goal above). Headers outside the roots (STL, Windows, Clang) are always
+  skipped.
 
 ### 9. Call and type hierarchies — *Planned*
 - Incoming/outgoing calls (the index's call references); override chains (CL-0 has bases/derived).
@@ -485,7 +498,11 @@ opaque macros, index memory.
 - Owning what clangd solves: TU scheduling, cancellation, memory. Study clangd before designing feature 1's scheduler.
 - Async results must be version-stamped against the text.
 - Headers with no primary TU are the hardest case for features 1, 2 and 22.
-- Completion latency on LLVM is the riskiest number in M4; measure it in the first week.
+- Completion latency on LLVM is the riskiest number in M4; measure it in the first week. On this repo (2026-12-21):
+  461 ms median with the session's options (target 100 ms); 47 ms with `CacheCompletionResults`, which makes every
+  reparse 4.3× slower. Hence feature 22's separate completion translation unit. Measured 2026-12-22: a request right
+  after an edit, with no reparse, costs the same (46 ms median), so that unit answers at once and refreshes only when
+  idle. Open: `templateanalysis.cpp` still takes 250 ms with the cache.
 - Benchmarks: `bench/` (`cpptools_bench`, `codetools_bench_gui`) and `tools/bench/run_bench.ps1`, described with
   proposed targets in [benchmarks.md](benchmarks.md) (2026-12-21). Run them before and after each M4 feature.
 

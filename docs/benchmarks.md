@@ -79,8 +79,9 @@ Per translation unit (spread over the compile database), with the flags the IDE 
 | `firstParseMs` | `cpptools::Session::update()`, first time: builds the preamble |
 | `reparseMs` | Median of five reparses after an edit below the includes (preamble reused): what diagnostics cost while typing |
 | `includeEditReparseMs` | A reparse after adding an `#include` at the top: the preamble is rebuilt |
-| `completion` | `clang_codeCompleteAt` just inside the largest function's body (everything in scope, the expensive case), with the Session's parse options: first request, then the median of three more, and the result count |
+| `completion` | `clang_codeCompleteAt` just inside the largest function's body (everything in scope, the expensive case), with the Session's parse options: first request, then the median of three more, and the result count. `afterEditMs`: a line typed just before the point, then a request with no reparse first (libclang reparses inside the request) |
 | `completionWithCache` | The same with `CXTranslationUnit_CacheCompletionResults` added, plus what that does to parse and reparse times |
+| `completionPoint` | `function body`, or `end of file` when no function body was found (macro-heavy code such as gtest's `TEST()` or asmjit hides them) |
 | `mainFileErrors` | Errors in the file itself: above 0 usually means wrong or incomplete flags, and the file's numbers are suspect |
 
 ### Project index (`index`)
@@ -101,7 +102,7 @@ first as the control. Every step is timed from the input to the IDE being idle a
 | Field | Meaning |
 |---|---|
 | `idleRoundTripMs` | The driver's own overhead: an idle request with nothing to do |
-| `launchToIdleMs`, `openToIdleMs` | Start the IDE; open the file from the explorer |
+| `launchToIdleMs`, `explorerReadyMs`, `openToIdleMs` | Start the IDE; the explorer listing the folder; open the file from the explorer (until the editor shows its text and the IDE is idle) |
 | `keystrokeMs`, `enterMs`, `backspaceMs`, `pageDownMs` | Per key; `netMedian`/`netP95` subtract the idle round trip's median |
 | `ctrlEndMs`, `ctrlHomeMs` | Jumps to the end and back |
 | `processAfterOpen`, `processAtEnd` | The IDE's memory, handles, USER and GDI objects, after background work settled |
@@ -123,6 +124,75 @@ Proposals, to be adjusted once real numbers are in.
 | Completion | median ≤ 100 ms, p95 ≤ 300 ms | Compare with `completionWithCache`; if it fixes completion at an acceptable reparse cost, add the flag to the session |
 | Open a large file to idle | ≤ 500 ms | |
 | Index | Report files/s and MB per 1000 translation units | The two-tier index (feature 8) |
+
+## Baseline (2026-12-21/22)
+
+**Machine:** Lenovo 21M5001CGQ laptop, AMD Ryzen 7 7735HS (8 cores, 16 threads, boost to about 4.75 GHz), 63 GB RAM,
+WD Green SN3000 NVMe SSD, Windows 11 Pro 23H2 (22631), on AC, Balanced power plan. `C:\code` excluded from Defender.
+LLVM 23.1.2 from source (Release, `/MD`). cpp_codetools at `b258072` plus the benchmark patch, `laptop-ninja-release`.
+**Corpus:** this repo, 832 translation units in the compile database (newui and its third-party code included).
+
+| Measure | Result | Target | |
+|---|---|---|---|
+| Keystroke, page down, Enter, Backspace: large file (4,153 lines) vs the control | The same as the control, within one frame | net ≤ 8 / 16 ms, close to the control | ✓ |
+| Whole-document lex pass (2,001 files) | median 0.16 ms, p95 1.7 ms; largest own file (5,534 lines) 9.2 ms; worst 29–46 ms (asmjit's 18,074-line test) | ≤ 10 ms | ✓ for real code |
+| Kept highlighter, per keystroke (five largest files) | 0.04–0.13 ms; exactly one line re-lexed per keystroke | | ✓ |
+| Reparse while typing (20 files) | median 122 ms, p95 536 ms | ≤ 200 / 500 ms | ✓ / just over |
+| First parse (time to first squiggles) | median 2.5 s, p95 7.6 s (files including Clang's AST headers) | | |
+| Edit to an `#include` (preamble rebuilt) | median 2.4 s | | |
+| **Completion**, Session options | median **461 ms**, p95 **747 ms** | ≤ 100 / 300 ms | ✗ |
+| Completion with `CacheCompletionResults` | median 47 ms, p95 252 ms; but reparse median 528 ms, p95 1,148 ms (×4.3) | | ✓ completion, ✗ reparse |
+| **Open a 4,153-line file** to idle | **1,082 ms** (20-line control: 110 ms) | ≤ 500 ms | ✗ |
+| Index, cold (832 files, 15 workers) | 645 s, 1.3 files/s, 0 failed; working set 686 MB after, 3.5 GB peak | | slow per file |
+| Index cache | 110 MB; save 0.7 s, load 1.6 s; warm check 99 ms | | ✓ |
+| Index queries | find references 1 ms, symbol search 44 ms, all classes (5,486) 48 ms | | ✓ |
+| libclang memory | peak 502 MB per process (one TU at a time) | | |
+
+**Index thread sweep** (the same 100 files, cold):
+
+| Threads | Time | Files/s | vs the row above | Peak memory |
+|---|---|---|---|---|
+| 4 | 122.6 s | 0.82 | | 0.9 GB |
+| 8 | 64.5 s | 1.55 | ×1.90 (ideal ×2.0) | 1.4 GB |
+| 15 | 46.1 s | 2.17 | ×1.40 (hyperthreading on 8 cores) | 2.1 GB |
+
+**What the baseline says:**
+- **Lexing is not a problem; CCE-11 stays parked.** The whole-document pass exceeds 10 ms only on 6,000+-line files,
+  mostly generated or vendored, and it runs on a worker after a 50 ms pause: it delays colours, never typing.
+- **Typing and scrolling don't depend on file size**, below this benchmark's resolution (the driver's idle answer comes
+  once a frame, about 16 ms). Sub-frame numbers need the IDE to time its own edit and paint work.
+- **Completion needs `CacheCompletionResults`, but not on the diagnostics session:** it makes completion about 10×
+  faster and every reparse about 4× slower. Feature 22 uses a separate completion translation unit (see the roadmap).
+  The second run (below) shows the cached completion costs the same right after an edit, so that unit needs no
+  reparse before each request.
+- **Opening a large file costs about 1 s on the UI side** (libclang's parse is in the background): something done over
+  the whole file at open. Profile opening `DesignerView.cpp` in `codetools.exe`.
+- **The index scales well across workers; each file is the cost:** about 5 s per file on one worker, twice the
+  editor's first parse, because the index compiles every inline function body in every header (it parses with
+  `CXTranslationUnit_KeepGoing` only). The full run's 1.3 files/s against the sweep's 2.2 is sustained-load clock
+  throttling plus a heavier file mix. See feature 8 in the roadmap. Memory is about 140–220 MB per worker at peak.
+- **Completion was skipped on 3 of 20 files** with no visible function body (`a64assembler.cpp`, `virtmem.cpp`,
+  `test_dialogs.cpp`); the benchmark now completes at the end of the file there (`completionPoint`).
+
+**Second libclang run (2026-12-22, same 20 files, with the after-edit case and the fallback):**
+
+| Measure | Median | p95 |
+|---|---|---|
+| Completion, Session options | 482 ms | 808 ms |
+| Completion right after an edit, no reparse | 479 ms | 774 ms |
+| Completion with `CacheCompletionResults` | 48 ms | 251 ms |
+| **The same, right after an edit, no reparse** | **46 ms** | **250 ms** |
+| Reparse with the cache (vs 127 ms without) | 548 ms | 1,183 ms |
+
+- **An edit doesn't cost the cache anything.** Typing a line at the completion point and asking again, with no
+  reparse, costs the same as asking without the edit (46 vs 48 ms median), on every file. The completion translation
+  unit (feature 22) can answer straight after each keystroke and refresh only when idle.
+- **All 20 files now complete**, the 3 at the end of the file. The medians are slightly higher than the first run's
+  because those 3 are included.
+- **One outlier:** `src/analysis/templateanalysis.cpp` takes 250 ms with the cache (461 ms without), the only file the
+  cache helps by less than 5×; it alone sets the p95. Its first parse is also the slowest (7.5 s, Clang's AST headers).
+  Look at where its time goes before tuning feature 22 further.
+- First parse, reparse and memory match the first run (first parse median 2.6 s, reparse 127 ms, 503 MB peak).
 
 ## Smoke run (not comparable)
 
