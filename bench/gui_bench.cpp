@@ -23,6 +23,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -33,7 +34,7 @@ namespace fs = std::filesystem;
 
 struct GuiOptions {
     fs::path file;
-    fs::path small;
+    fs::path control;
     fs::path flags;
     std::size_t keystrokes = 100;
     std::size_t pages = 40;
@@ -92,6 +93,42 @@ private:
 
 double ms(std::chrono::steady_clock::time_point start) {
     return bench::msSince(start);
+}
+
+// Polls `done` every 100 ms until it is true or `timeout` passes; exceptions count as "not yet" (as in the GUI tests).
+template <typename F>
+bool waitFor(std::chrono::milliseconds timeout, F&& done) {
+    const auto end = std::chrono::steady_clock::now() + timeout;
+    while (std::chrono::steady_clock::now() < end) {
+        try {
+            if (done()) {
+                return true;
+            }
+        } catch (const std::exception&) {
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    return false;
+}
+
+// The first non-blank line of `text` (without its line end), at most 60 bytes: what to look for in the editor.
+std::string firstLine(const std::string& text) {
+    std::size_t start = 0;
+    while (start < text.size()) {
+        std::size_t end = text.find('\n', start);
+        if (end == std::string::npos) {
+            end = text.size();
+        }
+        std::string line = text.substr(start, end - start);
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        if (line.find_first_not_of(" \t") != std::string::npos) {
+            return line.size() > 60 ? line.substr(0, 60) : line;
+        }
+        start = end + 1;
+    }
+    return std::string();
 }
 
 template <typename F>
@@ -165,8 +202,22 @@ void benchFile(const GuiOptions& options, const std::string& role, const fs::pat
     const double idleMedian = bench::summarize(idle).median;
     out.stats("idleRoundTripMs", bench::summarize(idle));
 
+    // The explorer on Files (a fresh session can start in another of its modes), which it lists in the background.
+    app.clickSegment("explorerModes", 0);
+    app.waitIdle();
+    start = std::chrono::steady_clock::now();
+    if (!waitFor(std::chrono::seconds(30), [&]() { app.findRow("explorerTree", name); return true; })) {
+        throw std::runtime_error("no row for " + name + " in the explorer after 30 s");
+    }
+    out.value("explorerReadyMs", ms(start));
+
+    // Open: from the double-click until the editor holds the file's text and the app is idle.
+    const std::string expected = firstLine(text);
     start = std::chrono::steady_clock::now();
     app.doubleClickRow("explorerTree", name);
+    if (!waitFor(std::chrono::seconds(60), [&]() { return app.textOf("cppEditorText").find(expected) != std::string::npos; })) {
+        throw std::runtime_error("the editor did not show " + name + " within 60 s");
+    }
     app.waitIdle();
     const double openMs = ms(start);
     out.value("openToIdleMs", openMs);
@@ -225,7 +276,7 @@ int main(int argc, char** argv) {
             if (arg == "--file" && hasValue) {
                 options.file = fs::u8path(argv[++i]);
             } else if (arg == "--small" && hasValue) {
-                options.small = fs::u8path(argv[++i]);
+                options.control = fs::u8path(argv[++i]);
             } else if (arg == "--flags" && hasValue) {
                 options.flags = fs::u8path(argv[++i]);
             } else if (arg == "--keystrokes" && hasValue) {
@@ -260,15 +311,15 @@ int main(int argc, char** argv) {
         std::cerr << "cannot read " << bench::pathText(options.file) << "\n";
         return 1;
     }
-    std::string small = kSmallSource;
+    std::string controlText = kSmallSource;
     fs::path smallPath = fs::u8path("small_bench.cpp");
-    if (!options.small.empty()) {
-        small = bench::readFile(options.small, ok);
+    if (!options.control.empty()) {
+        controlText = bench::readFile(options.control, ok);
         if (!ok) {
-            std::cerr << "cannot read " << bench::pathText(options.small) << "\n";
+            std::cerr << "cannot read " << bench::pathText(options.control) << "\n";
             return 1;
         }
-        smallPath = options.small;
+        smallPath = options.control;
     }
 
 #ifndef NDEBUG
@@ -285,7 +336,7 @@ int main(int argc, char** argv) {
     json.value("flags", !options.flags.empty());
     json.beginArray("files");
     try {
-        benchFile(options, "control", smallPath, small, json);
+        benchFile(options, "control", smallPath, controlText, json);
         benchFile(options, "large", options.file, large, json);
     } catch (const std::exception& e) {
         std::cerr << "codetools_bench_gui: " << e.what() << "\n";
