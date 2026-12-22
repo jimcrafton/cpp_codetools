@@ -5,7 +5,7 @@
 
 Companion docs: `ide-plan.md` (the IDE's milestones), `storage-and-caching.md` (caches), `nextgen-editor-plan.md`
 (struct layout, CFG ribbon, ownership tracing), `bluesky/bluesky.md` (feasibility of the visualization ideas),
-`class-view-plan.md`, `ide-bob-plan.md`, `ide-claude-panel-plan.md`, `debugger-plan.md`.
+`class-view-plan.md`, `ide-bob-plan.md`, `ide-claude-panel-plan.md`, `debugger-plan.md`, `msi-tool-plan.md` (feature 40).
 
 ## Thesis
 
@@ -60,7 +60,7 @@ All on the existing libclang session and project index. No new dependency.
 |---|---|---|---|
 | 20 | Go to definition / declaration (F12, Ctrl+click), switch header/source | `clang_getCursorDefinition` on the open session; the index for other files; declaration extents (CL-3a) pair `.h`/`.cpp` | New (explorer has it) |
 | 21 | Find references in the editor (Shift+F12), with the kind filter | `ProjectIndex::referencesTo(usr)` (CL-3a) + a results panel; this is most of feature 10 | New UI, data built |
-| 22 | Code completion and signature help | `clang_codeCompleteAt` on the session (its preamble makes it fast); must be measured on LLVM | New |
+| 22 | Code completion and signature help | `clang_codeCompleteAt` on a **separate completion translation unit** per active editor, with `CacheCompletionResults`, refreshed when idle; not on the diagnostics session (benchmark baseline, below) | New |
 | 23 | Hover info: type, doc comment, size/alignment, constant value | cursor type + `clang_Cursor_getRawCommentText`; folds in feature 14 | New |
 | 24 | Go to symbol in file / workspace (Ctrl+Shift+O / Ctrl+T) | the outline and the index | New |
 | 25 | Find in files | Find bar's UI over the folder; editable multibuffer (CCE-24) later | New |
@@ -414,9 +414,35 @@ Viability: Now.
 - Shares menu and command registration with every lane, so its conflicts are small and frequent: land TB-0 quickly.
 - TB-1's preset and target drop-downs are the Build panel's existing controls moved, not new code.
 
+### 40. Build Installer (Windows) — *New* (2026-12-21)
+
+A GUI app usually needs an installer. The IDE drives existing packagers and our own small MSI tool; no installer engine
+or visual installer designer in the IDE.
+
+**Outputs:** Inno Setup (default), plain zip, and MSI through our own tool. Velopack if a project wants self-updating;
+MSIX only for the Microsoft Store. **WiX is ruled out** (user's decision: too hard to use, poorly documented).
+
+- **Templates (with feature 34):** app projects get `install()` rules, runtime DLL collection, icon, version info and a
+  CPack block.
+- **Build Installer command:** build Release, run `cpack` through `build::Process`, errors in Problems, show the file.
+  MCP tool after PY-1.
+- **Inno Setup 7:** CMake 4.3's CPack looks only in the Inno Setup 5 and 6 folders or on PATH. Find it and set
+  `CPACK_INNOSETUP_EXECUTABLE`, or offer the winget install.
+- **VC++ runtime:** we build with `/MD`, so the installer must carry it (`InstallRequiredSystemLibraries`).
+- **Settings page:** name, publisher, version, icon, shortcuts, file types, scope; saved through the CMake edit service.
+- **Signing:** optional. Sign binaries before packing and the installer after; no credentials in project files.
+- **MSI tool (`winstaller`):** a standalone command-line tool, a folder plus a short JSON5 config in, an MSI out. Fixed subset including
+  COM/shell handlers and services; no custom actions or drivers. Design, signing options, milestones MS-0 to MS-4:
+  `msi-tool-plan.md`.
+- First test case: cpp_codetools itself (libclang, bundled Python, templates).
+
 ### 1. Never block a keystroke; layer semantics asynchronously — *Partly built*
 - Lexical highlighting on a worker: built (a whole-document pass each time). Keeping one `lex::SyntaxHighlighter` per
-  document (CCE-11): only if the benchmark needs it.
+  document (CCE-11): **stays parked** after the 2026-12-21 baseline (whole-document pass median 0.16 ms, 9.2 ms for
+  the largest own file; over 10 ms only on 6,000+-line generated or vendored files). Revisit for 10,000+-line files.
+- **Opening a large file costs about 1 s on the UI side** (4,153 lines: 1,082 ms; a 20-line file: 110 ms; target
+  500 ms), while typing in it costs no more than in a small file. Something runs over the whole file at open
+  (highlight application, folds, layout or measuring, the C++ editor's setup): profile it, then fix.
 - Semantic tokens from the libclang session, overlaid when ready, keyed by document version so stale results are
   dropped: **to build** (feature 26).
 - Preamble reuse: built in libclang (CCE-17). Persisting preambles to disk: `storage-and-caching.md` C1.
@@ -566,6 +592,15 @@ captures everything already). BI-4's MSBuild binary log needs its reader (a docu
 - Built: `projectindex` with per-root cache, unsaved buffers, members and references.
 - To build: two-tier index (dynamic + sharded background), memory cap, visible "indexing N of M". SQLite
   persistence is parked (SE-23). Caching detail: `storage-and-caching.md` Part 1.
+- **Benchmark baseline (2026-12-21/22):** the index scales well across workers (4 → 8 threads ×1.90, 8 → 15 ×1.40 on 8
+  cores; keep the default of all threads but one), but each file costs about 5 s on one worker, twice the editor's
+  first parse, because it parses with `CXTranslationUnit_KeepGoing` only and so compiles every inline function body
+  in every header. This repo's 832 files: 645 s cold, 686 MB after, 3.5 GB peak (140–220 MB per worker).
+- **Next step:** skip function bodies in included headers, with a preamble as the session does
+  (`SkipFunctionBodies | LimitSkipFunctionBodiesToPreamble`); expected to roughly halve the cost per file. Keep
+  references made inside inline functions of the project's own headers by indexing each project header once on its
+  own, with bodies (the "headers indexed once" goal above). Headers outside the roots (STL, Windows, Clang) are always
+  skipped.
 
 ### 9. Call and type hierarchies — *Planned*
 - Incoming/outgoing calls (the index's call references); override chains (CL-0 has bases/derived).
@@ -693,6 +728,8 @@ milestone 4 on 2026-12-15, since those views land better in an editor people alr
 | Terminal, soon | 38: TM-0 to TM-2 any time; TM-3 (Claude's shell) after PY-1 | Unblocks Claude running tests and scripts in view; the user's shell in the IDE |
 | Git, after 35a | 35b (diff view, changes panel, blame, branches/push/pull, commit message), then 35c (conflicts, merge editor, history) | 35b alongside M4/M5; 35c on demand |
 | Ports (Linux, then macOS) | 36: newui branch merge, headless Linux, editors into the view tree, IDE window, LLDB backend, GUI driver | Steps 1–3 can run alongside M4; editors into the view tree helps Windows too |
+| Installers | 40: template install rules with 34, then the Build Installer command (Inno, zip); settings page later | Small once 34 exists |
+| `winstaller`, the MSI tool (own repo, any time) | 40: MS-0 to MS-3 in `msi-tool-plan.md`; MS-4 connects it to the IDE | Independent of the IDE until MS-4 |
 | Research, demand-driven | 18, 19, the register's Research rows | Spike first |
 
 ### Parallel work (2026-12-21)
@@ -767,7 +804,11 @@ opaque macros, index memory.
 - Owning what clangd solves: TU scheduling, cancellation, memory. Study clangd before designing feature 1's scheduler.
 - Async results must be version-stamped against the text.
 - Headers with no primary TU are the hardest case for features 1, 2 and 22.
-- Completion latency on LLVM is the riskiest number in M4; measure it in the first week.
+- Completion latency on LLVM is the riskiest number in M4; measure it in the first week. On this repo (2026-12-21):
+  461 ms median with the session's options (target 100 ms); 47 ms with `CacheCompletionResults`, which makes every
+  reparse 4.3× slower. Hence feature 22's separate completion translation unit. Measured 2026-12-22: a request right
+  after an edit, with no reparse, costs the same (46 ms median), so that unit answers at once and refreshes only when
+  idle. Open: `templateanalysis.cpp` still takes 250 ms with the cache.
 - Benchmarks: `bench/` (`cpptools_bench`, `codetools_bench_gui`) and `tools/bench/run_bench.ps1`, described with
   proposed targets in [benchmarks.md](benchmarks.md) (2026-12-21). Run them before and after each M4 feature.
 
@@ -780,7 +821,7 @@ Not fixed here; listed so they get fixed.
 - `bluesky/project-tracker.xlsx` (Summary snapshot 2026-09-19) is behind the plan docs: BOB-02 says Not Started (B-2
   built); BOB-01 In Progress (B-1 built); F-05 and KG-10 are superseded by CCE-16 and the project index; CCE-18 was
   decided 2026-12-15; SE-06/07/08/10 predate the IDE explorer and the CMake edit service; no rows for marking menus,
-  the Figma compiler, the JSON5 diff visualizer, features 20–37, or the 2026-12-21 new ideas.
+  the Figma compiler, the JSON5 diff visualizer, features 20–40, or the 2026-12-21 new ideas.
 - `ide-plan.md` open question 3 (editors in the view tree) was to be decided during I-0 and is still open; the unified
   `.h`/`.cpp` view, inline peek and the Linux/macOS ports (feature 36) depend on it.
 - Duplicates: `Next-Generation C++ Code Visualization Editor-plan.md` and `c++code-viz-plan.md` are in both `docs/`
