@@ -894,3 +894,6 @@ add_subdirectory(unittests)
 if(CPPTOOLS_GUI_AUTOMATION)
     add_subdirectory(guitest)
 endif()
+
+# Benchmarks (docs/benchmarks.md); after guitest, whose driver the GUI benchmark uses.
+add_subdirectory(bench)
