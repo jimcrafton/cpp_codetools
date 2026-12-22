@@ -2,7 +2,7 @@
 
 Status (2026-12-20): B-0 (the build backend interface) built and committed; B-1 (editing: bob lexer, highlighting,
 folding, lexer outline and breadcrumb) built, see "B-1 as built"; B-2 (build and run: `bob.json5`, `BobBackend`, bobc's
-problems, run, QEMU for uefi) built, see "B-2 as built"; B-3 onwards is planning. bob is the user's statically typed,
+problems, run, QEMU for uefi) built, see "B-2 as built"; B-3's first slice (`bobc --serve`: squiggles while typing, F12) built, see "B-3 as built"; the rest is planning. bob is the user's statically typed,
 Smalltalk-style systems language (`bobc`, LLVM back end, PE output; checked 2026-12-20: no PDBs or debug info yet). Decided 2026-12-15: the IDE opens and builds **CMake** projects first and
 **bob** projects next; `.sln` is lower priority. This doc covers bob. Items once marked **[check bobc]** (checked 2026-12-20, noted where they were) depend on how
 `bobc` works today and need checking against the bob repo before building.
@@ -187,7 +187,7 @@ planners use libclang. Later than everything above.
 | B-0 Backend interface (**built and committed 2026-12-20**, see "B-0 as built") | `build::Backend`; the CMake code moved behind it; no behaviour change. | All `cppbuild_tests` and `codetools_guitests` pass unchanged. |
 | B-1 Editing (**built 2026-12-20**, see "B-1 as built") | `lex` bob lexer and language; highlighting, folding, lexer outline. | `lex_tests` over bob's own `tests/programs`; open a `.bob` file and see it highlighted. |
 | B-2 Build and run (**built 2026-12-20**, see "B-2 as built") | Project detection, `bob.json5` (or bobc's own format), `BobBackend`, bobc diagnostics in Problems, run configurations (exe, and QEMU for UEFI). | Build a bob example with an error; click the problem; fix; build; run. |
-| B-3 bobc server | `bobc --serve`: diagnostics while typing, outline, definition, hover. | Typing an error shows a squiggle within a second; F12 on a selector opens its declaration. |
+| B-3 bobc server (**first slice built 2026-12-21**, see "B-3 as built") | `bobc --serve`: diagnostics while typing, outline, definition, hover. | Typing an error shows a squiggle within a second; F12 on a selector opens its declaration. |
 | B-4 Navigation and refactoring | References, rename, completion after a send. | Rename a selector across modules as one undo step. |
 | B-5 bob views | Dispatch, effects, ownership, layout (§5). | Each view on the bob test programs. |
 | B-6 Debugging | `bob-proposal-debugging.md` §6 inside the IDE. | Break in a bob method and see `Window>>draw:` in the call stack. |
@@ -454,11 +454,79 @@ B-2 as built (2026-12-20; bob `abc8ef9`, read only).
   - **Debug info** (`-g` and lld-link `/debug`), needed for any source-level debugging.
   - The driver's errors (`bobc: error: input file ... not found`) carry no code.
 
+B-3 as built, first slice (2026-12-21). Decided at the start: `bobc --serve` lives in the bob repo (§9 q2-3), and the IDE
+is only a client.
+- **In bob** (`src/serve`, library `bobServe`, no LLVM; bob's `docs/serve.md` is the protocol):
+  - `serve::Workspace` holds the open documents and answers with plain structs: diagnostics (with codes and fix-its
+    that have ranges), outline, definition, hover. It wraps `query::Session`, so analysis is exactly bobc's front end,
+    minus compile-time evaluation.
+  - `serve::Server` is the JSON-lines loop. A reader thread queues lines; a `change` with a newer one for the same
+    document queued is stored but not analyzed, so fast typing analyzes only the latest text.
+  - `bobc --serve` takes `--module-path`, `--profile`, `--entry`, `--reflect-max` and `--contracts` as defaults;
+    `open` can override them per document.
+  - Tests: `tests/serveTests.cpp` (12). They cover the JSON, each answer, an imported module's interface, the
+    protocol's errors and the queued-change coalescing. A sweep asks for definition and hover at every word of
+    bob's `tests/programs/run` programs: no crash, and every in-file definition lands on a name. bobTests stays
+    541/541.
+- **In the IDE:**
+  - `build::BobServer` (`include/build/bobserve.h`): the child process (`build::Process` with a stdin pipe),
+    requests with handlers on its worker thread, diagnostics as `BobDiagnostics`. `jsonQuote` moved from
+    claudepanel to `mcp/json.h` so both use it.
+  - **Shared with C++ (added 2026-12-21, after the first slice):** `codetools::LanguageController` (`ide/LanguageController.*`)
+    is the base of a language's editor tooling. It polls the tabs every 200 ms (paths, `editVersion()`, plus the
+    subclass's `pollKey()`), hooks each editor of its language (`CppEditor::onPointerRest` after 500 ms of rest, plus
+    whatever `connectEditor()` adds; dropped with the editor), calls `documentsChanged()`, and opens what Go to
+    Definition finds (`definitionFound()`, or "no declaration found"). `LanguageCommandsController` owns F12 and routes
+    it to the language of the selected tab. Subclasses, all owned by the window's root:
+    - `BobLanguageController`: below.
+    - `CppLanguageController`: the editor's own libclang parse. New `cpptools::Session::describeAt` (hover text: "local
+      int total", "method int Item::cost() const", "struct Item" plus its `///` brief comment) and `definitionAt` (the
+      definition, or from a definition its first declaration; headers too). `CppEditor::describeAt` / `goToDefinition`
+      run them on a worker (`HighlightController::requestLookup`) and answer with `onDescribed` / `onDefinitionFound`.
+      Macros aren't seen (no preprocessing record); columns are libclang's bytes.
+  - `codetools::BobLanguageController` (`ide/BobLanguageController.*`, a `LanguageController`):
+    - On a change it opens, changes and closes the server's documents to match the bob tabs.
+    - The server is started with the first bob tab and stopped with the last. It is restarted when bobc or the
+      module folders change (bob.json5's `modules` plus the selected profile's output). After a failed start it
+      isn't retried until they change.
+    - A uefi or freestanding target's main file opens with that profile.
+  - Diagnostics are squiggles through `showBuildProblems` on their own layer ("bobc --serve"), with the code after
+    the message. Ones for an older version than the last sent are dropped.
+  - **Edit > Go to Definition (F12)** on a bob tab: the caret's line and column (code points) go to `definition`, and
+    the answer opens with `openAt`. A declaration in an imported module opens its `.bobi` interface.
+  - **Hover:** resting the pointer on a name asks the server (`hover`) and shows its answer in the editor's tooltip
+    (`CppEditor::showHover`; dropped if the pointer moved or the text changed). Problems still win: a squiggle's message
+    shows instead. The tooltip hides on a key, a click or an edit, and once the pointer is off the editor's window (a
+    100 ms watch while it shows: no mouse-leave comes when the pointer goes to another tab or a dialog; a tooltip left
+    up broke the class diagram test's Find by Name). C++ hover reparses first when the kept parse lags the text
+    (`Session::holds`), so it never describes the name that used to be there.
+  - The server's start, and why it couldn't start or stopped, go to the Output pane and the status bar.
+- **Tests:**
+  - `unittests/test_bob_serve.cpp` (cppbuild_tests): it parses diagnostics lines, and a request with no server
+    answers at once. Against the real bobc it covers diagnostics, an error appearing and its version, definition and
+    hover, an error answer, and stop, with a non-ASCII path. It is skipped without a bobc that has `--serve`.
+  - GUI `CodetoolsBobGui.TypingAnErrorShowsBobcsSquiggleF12GoesToTheDeclarationAndHoverSaysWhatANameIs`, the exit
+    test. `price` becomes `pricey` and the squiggle shows (159 ms in the first run). Backspace clears it, F12 on `cost`
+    in `item cost` puts the caret on line 5, and hover says "local total: int64" and "msg Item>>cost ...".
+  - C++: `SessionHoverTest` / `SessionDefinitionTest` (cpptools_tests, 3) and GUI
+    `CodetoolsGui.HoverSaysWhatACppNameIsAndF12OpensItsDefinition` (hover on a local, a struct with its doc comment and
+    a method; F12 on a call opens `item.h` at the definition).
+- **Found on the way:**
+  - `CppEditor::publishUnsavedText` publishes C++ files only, so bob edits never reach WorkspaceInfo. The controller
+    reads `CppEditor::editVersion()` (new, read-only) instead.
+  - `showBuildProblems` with the same run number and fewer problems returns early. A live source that replaces its
+    marks needs a new run number on every call.
+- **Not in this slice:**
+  - The outline from the server (the B-1 lexer outline is still what the breadcrumb uses).
+  - Mapping a `.bobi` location back to the module's source.
+  - An imported module's unsaved text: importers see its last built `.bobi`.
+  - Diagnostics in the Problems panel (they are squiggles and the editor's status count only).
+
 ## 9. Open questions
 
 1. ~~bob's project format (§2)~~ Decided in B-2: `bob.json5`, read by the IDE only. Whether bobc should read it too
    (`bobc build`) stays open.
 2. ~~bobc's LLVM version, and whether its front end is usable as a library (§4).~~ Checked 2026-12-20: LLVM 23.1.2,
-   the same as ours, and the front end (`bobSyntax`, `bobSemantic`) has no LLVM. Still open: in process or `--serve`.
-3. Whether the bobc server lives in the bob repo (likely: it is bobc) with the IDE only as a client.
+   the same as ours, and the front end (`bobSyntax`, `bobSemantic`) has no LLVM. Decided 2026-12-21: `bobc --serve`, out of process (B-3).
+3. ~~Whether the bobc server lives in the bob repo~~ Decided 2026-12-21: it does (`src/serve`, bob's docs/serve.md); the IDE is only a client.
 4. ~~QEMU and firmware paths for UEFI targets~~ Both (B-2): bob.json5 first, then the IDE's options.

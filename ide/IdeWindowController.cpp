@@ -1,5 +1,8 @@
 #include "IdeWindowController.h"
 
+#include "BobLanguageController.h"
+#include "CppLanguageController.h"
+#include "LanguageCommandsController.h"
 #include "BuildController.h"
 #include "ClaudeController.h"
 #include "CommandsController.h"
@@ -87,6 +90,7 @@ namespace codetools
             {"File/Close Tab", "file.closeTab"},
             {"File/Exit", "file.exit"},
             {"Edit/Undo Last Class Edit", "edit.undoClassEdit"},
+            {"Edit/Go to Definition", "edit.goToDefinition"},
             {"View/Explorer", "view.explorer"},
             {"View/Output", "view.output"},
             {"View/Debug", "view.debug"},
@@ -177,6 +181,9 @@ namespace codetools
         claude_ = root.createOwned<ClaudeController>(*mcp_, *explorer_, *build_, *debugger_);
         workspace_ = root.createOwned<WorkspaceController>(session_, sessionPath_);
         run_ = root.createOwned<RunController>();
+        bob_ = root.createOwned<BobLanguageController>();
+        cpp_ = root.createOwned<CppLanguageController>();
+        languageCommands_ = root.createOwned<LanguageCommandsController>();
         context_.output = output_;
         if (!options_.claudeSidecar.empty())
         {
@@ -211,6 +218,9 @@ namespace codetools
         parts.claude = claude_;
         workspace_->bind(context_, parts);
         run_->bind(context_, *build_, *debugger_, *workspace_);
+        bob_->bind(context_, *build_);
+        cpp_->bind(context_);
+        languageCommands_->bind(context_, { bob_, cpp_ });
         // A Designer's controller is a component of the application's own class: its header is where the index
         // finds that class defined.
         connect(context_.documents->onFindClassHeader, [this](DocumentsController&, const std::string& documentPath,
@@ -262,6 +272,8 @@ namespace codetools
         newui::RunLoop::current().post(this, [this, folder, maximized]() {
             output_->start();
             build_->start();
+            bob_->start();
+            cpp_->start();
             debugger_->start();
             watchSettings();
             if (options_.mcp)
@@ -489,6 +501,8 @@ namespace codetools
         // The debugger first: ending the session wakes debug_* calls waiting for a stop, so the pipe's threads can be joined.
         debugger_->shutdown();
         run_->shutdown();
+        bob_->shutdown();
+        cpp_->shutdown();
         mcp_->shutdown();
         build_->shutdown();
         explorer_->shutdown();

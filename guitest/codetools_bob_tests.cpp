@@ -8,7 +8,9 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <cstdio>
 #include <functional>
+#include <iostream>
 #include <string>
 #include <vector>
 
@@ -281,4 +283,98 @@ TEST(CodetoolsBobGui, CreateBobJson5DraftsOneAsAnUnsavedTab) {
     ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return fs::exists(folder.project() / "bob.json5"); }));
     EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return !app.find("buildCreateBobButton").visible; })) << "saved: a bob project now";
     EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.textOf("buildPreset").find("debug") != std::string::npos; }));
+}
+
+// B-3's exit test: with a bobc that has --serve, an error typed into a bob tab gets a squiggle from bobc's front end within a
+// second or so (and loses it when undone), F12 on a send's selector goes to the message's declaration, and resting the
+// pointer on a name shows bobc's hover for it.
+TEST(CodetoolsBobGui, TypingAnErrorShowsBobcsSquiggleF12GoesToTheDeclarationAndHoverSaysWhatANameIs) {
+    fs::path bobc;
+    for (const char* build : { "x64-release", "x64-debug" }) {
+        const fs::path candidate = fs::path(BOB_TEST_ROOT) / "out" / "build" / build / "bin" / "bobc.exe";
+        if (bobc.empty() && fs::exists(candidate)) {
+            const std::wstring command = L"\"" + candidate.wstring() + L"\" --help";
+            FILE* pipe = ::_wpopen(command.c_str(), L"r");
+            std::string help;
+            for (char buffer[512]; pipe != nullptr && std::fgets(buffer, sizeof buffer, pipe) != nullptr;) {
+                help += buffer;
+            }
+            if (pipe != nullptr) {
+                ::_pclose(pipe);
+            }
+            if (help.find("--serve") != std::string::npos) {
+                bobc = candidate;
+            }
+        }
+    }
+    if (bobc.empty()) {
+        GTEST_SKIP() << "no bobc with --serve under " << BOB_TEST_ROOT;
+    }
+    TempFolder folder;
+    const auto write = [&](const std::string& name, const std::string& text) {
+        std::ofstream(folder.project() / name, std::ios::binary) << text;
+    };
+    write("bob.json5", "{\n  bobc: \"" + bobc.generic_string() + "\",\n  targets: [{ name: \"shop\", main: \"shop.bob\" }],\n}\n");
+    write("shop.bob", "program shop, 1.0.0\n"
+                      "{\n"
+                      "    class Item {\n"
+                      "        public { price: int64 := 0; }\n"
+                      "        msg cost -> int64 { return price * 2; }\n"
+                      "    }\n"
+                      "    msg main: (args: array) -> int32 { item: Item; total := item cost; return total asInt32; }\n"
+                      "}\n");
+    guitest::App app(CODETOOLS_EXE, { folder.project().string(), "--session", folder.session().string(), "--no-mcp" });
+    app.clickSegment("explorerModes", 0);   // Files
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.findRow("explorerTree", "shop.bob"); return true; }));
+    app.doubleClickRow("explorerTree", "shop.bob");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return editorText(app).find(L"program shop") != std::wstring::npos; }));
+    const std::wstring text = editorText(app);
+    const std::size_t priceAt = text.find(L"price * 2");
+    ASSERT_NE(priceAt, std::wstring::npos);
+    // The colors pass first, so the click lands on laid-out text.
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return styleAt(app.textStyles("cppEditorText"), text.find(L"class")) == "keyword"; }));
+    EXPECT_NE(styleAt(app.textStyles("cppEditorText"), priceAt), "problem");
+
+    // "price" -> "pricey": undeclared.
+    app.clickAt(app.textPoint("cppEditorText", priceAt + 5));
+    const auto typed = std::chrono::steady_clock::now();
+    app.type(L"y");
+    const auto around = [&]() {
+        std::string out = "status: " + app.property("statusMessage", "text") + "\noutput: " + app.textOf("outputText") + "\nranges near:";
+        for (const guitest::Reply& range : app.textStyles("cppEditorText").objects("ranges")) {
+            const auto start = static_cast<std::size_t>(range.number("start"));
+            if (start + 40 > priceAt && start < priceAt + 40) {
+                out += " " + std::to_string(start) + "+" + std::to_string(static_cast<int>(range.number("length"))) + ":" + range.text("style");
+            }
+        }
+        return out;
+    };
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return styleAt(app.textStyles("cppEditorText"), priceAt + 2) == "problem"; }))
+        << "no squiggle on pricey\n" << around();
+    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - typed);
+    std::cout << "squiggle after " << took.count() << " ms" << std::endl;
+    EXPECT_LT(took.count(), 2000) << "B-3 asks for about a second";
+
+    app.key(VK_BACK);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return styleAt(app.textStyles("cppEditorText"), priceAt + 2) != "problem"; }))
+        << "the squiggle stays after the fix";
+
+    // F12 on `cost` in `item cost`: the caret goes to `msg cost` (line 5).
+    const std::size_t sendAt = text.find(L"item cost") + 6;
+    app.clickAt(app.textPoint("cppEditorText", sendAt));
+    app.key(VK_F12);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return caretLine(app) == 5; })) << "caret line " << caretLine(app);
+
+    // Resting the pointer on `total` in `return total`: bobc's hover in the tooltip.
+    const std::size_t totalAt = editorText(app).find(L"return total") + 8;
+    app.hoverText("cppEditorText", totalAt);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.tooltipText() == "local total: int64"; }))
+        << "tooltip: '" << app.tooltipText() << "'";
+    // On `cost` in `item cost`: the message, with how the send dispatches.
+    app.hoverText("cppEditorText", sendAt + 1);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.tooltipText().rfind("msg Item>>cost", 0) == 0; }))
+        << "tooltip: '" << app.tooltipText() << "'";
+
+    app.key('S', true);   // saved, so closing does not ask
+    ASSERT_TRUE(app.closeWindow());
 }

@@ -1,5 +1,7 @@
 #include "OptionsDialog.h"
 
+#include "FontsColorsPage.h"
+
 #include <newui/bundle.h>
 #include <newui/models.h>
 #include <newui/utils.h>
@@ -38,6 +40,18 @@ namespace codetools
         }
         scroll_->vBar()->useFluentStyle(true);
         scroll_->hBar()->useFluentStyle(true);
+        if (auto* page = rootView().findView<newui::SubView>("optionsPage"))
+        {
+            fontsColors_ = new FontsColorsPage();
+            fontsColors_->setVisible(false);
+            fontsColors_->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
+            page->addChild(fontsColors_);
+            fontsColors_->model().onChanged.add([this](newui::Model&) {
+                message_.clear();
+                updateStatus();
+                return newui::SyncReturn::Handled;
+            });
+        }
         scroll_->onSizeChanged.add([this](newui::View&, const newui::Size&) {
             fitRows();
             return newui::SyncReturn::Ignored;
@@ -72,6 +86,7 @@ namespace codetools
                 showGroup(group_);
                 return newui::SyncReturn::Handled;
             }
+            showPage(false);
             const std::vector<const OptionDef*> found = OptionsCatalog::search(query);
             title_->setText("Search results");
             subtitle_->setText(found.empty() ? "No option matches \"" + query + "\"." : std::to_string(found.size()) + " matching options");
@@ -158,6 +173,22 @@ namespace codetools
         title_->setText(group->title);
         subtitle_->setText(group->description);
         showRows(OptionsCatalog::inGroup(path), false);
+        showPage(path == OptionsCatalog::kFontsAndColors);
+    }
+
+    void OptionsDialog::showPage(bool fontsAndColors)
+    {
+        if (fontsColors_ == nullptr)
+        {
+            return;
+        }
+        fontsColors_->setVisible(fontsAndColors);
+        scroll_->setVisible(!fontsAndColors);
+        if (newui::View* page = fontsColors_->parent())
+        {
+            page->updateLayout();
+            page->redraw();
+        }
     }
 
     void OptionsDialog::clearRows()
@@ -411,6 +442,7 @@ namespace codetools
     void OptionsDialog::updateStatus()
     {
         const std::vector<OptionChange> pending = changes();
+        const std::size_t looks = fontsColors_ != nullptr ? fontsColors_->model().changes().size() : 0;
         for (const OptionChange& change : pending)
         {
             const std::string problem = OptionsCatalog::check(*change.first, change.second);
@@ -421,10 +453,11 @@ namespace codetools
                 return;
             }
         }
-        applyButton_->setEnabled(!pending.empty());
-        if (!pending.empty())
+        const std::size_t count = pending.size() + looks;
+        applyButton_->setEnabled(count > 0);
+        if (count > 0)
         {
-            status_->setText(std::to_string(pending.size()) + (pending.size() == 1 ? " change" : " changes") + " not applied");
+            status_->setText(std::to_string(count) + (count == 1 ? " change" : " changes") + " not applied");
         }
         else
         {
@@ -435,11 +468,12 @@ namespace codetools
     bool OptionsDialog::apply()
     {
         const std::vector<OptionChange> pending = changes();
-        if (pending.empty())
+        const std::vector<KeyChange> looks = fontsColors_ != nullptr ? fontsColors_->model().changes() : std::vector<KeyChange>();
+        if (pending.empty() && looks.empty())
         {
             return true;
         }
-        const std::string problem = OptionsCatalog::writeChanges(path_, pending);
+        const std::string problem = OptionsCatalog::writeChanges(path_, pending, looks);
         if (!problem.empty())
         {
             message_.clear();
@@ -451,6 +485,10 @@ namespace codetools
             onApplied();   // Settings now hold the new values
         }
         edits_.clear();
+        if (fontsColors_ != nullptr)
+        {
+            fontsColors_->model().markSaved();
+        }
         message_ = "Saved. Comments and layout in the file are kept.";
         for (Row& row : rows_)
         {

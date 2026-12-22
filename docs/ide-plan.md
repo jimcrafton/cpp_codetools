@@ -358,7 +358,8 @@ of removed/added lines. Tests: nativeeditcontrols_tests CMakeEditService.* (5), 
 over MCP on a scratch project: dry run, add source (disk), duplicate add (unchanged), add link + configure + build,
 removals into an open unsaved editor.
 Next: explorer "Add to target" / "Remove from target" (and new files from the Designer/codegen) on the same service;
-then add target, definitions/include dirs, rename.
+then add target, definitions/include dirs, rename. Add target is also what New Project builds on (proposed
+2026-12-21: [feature-roadmap.md](feature-roadmap.md) feature 34).
 
 - Built from what exists: `lex::cmake::parse` (every command and argument with its exact source range,
   tolerant of half-edited files) finds where to edit; `cmakemodel` (File API) says which file/line/command
@@ -375,7 +376,10 @@ then add target, definitions/include dirs, rename.
 
 ## Scripting (future: Python)
 
-Not needed yet, but planned: embedded Python, as in curvy (`D:\code\curvy`, see `docs/py_scripting_plan.md`
+**Scheduled 2026-12-21: first in milestone 4, at the user's request.** Steps PY-0 to PY-4, and what is reused from
+curvy, are in [feature-roadmap.md](feature-roadmap.md) feature 37.
+
+Planned: embedded Python, as in curvy (`D:\code\curvy`, see `docs/py_scripting_plan.md`
 and `docs/architecture.md` there), where it has been very useful. Design for it now so it is a binding job later, not a
 rewrite:
 
@@ -437,10 +441,18 @@ doesn't give.
 Milestone 4, "C++ analysis views", is a proposal (2026-12-15), not yet decided: after milestone 1, alongside or
 after the Claude panel. Its order follows nextgen-editor-plan.md (struct layout → CFG ribbon → ownership tracing).
 
+**Proposed 2026-12-21, not yet decided:** put a "C++ language core" milestone first and move the analysis views to
+milestone 5. The editor still has no go to definition, find references, completion, hover, symbol search, find in files,
+format document or quick fixes (the explorer has go to definition; the index already has typed references since CL-3a).
+All of them run on the existing libclang session and project index. The full list, statuses, the proposed order and a
+register of every next-gen idea with its viability are in [feature-roadmap.md](feature-roadmap.md).
+
 ## Later (after milestone 1)
 
-Docking and floating panes, find in files, a terminal pane, git status, debugger data tips, code
-navigation (go to definition, find references), deeper Designer integration, deleting the VS glue.
+Docking and floating panes, a terminal pane, debugger data tips, deeper Designer integration, deleting
+the VS glue. (Find in files and code navigation moved to the proposed C++ language core milestone, 2026-12-21:
+[feature-roadmap.md](feature-roadmap.md) features 20–28. Git status moved to feature 35, git integration, the same
+day.)
 Visual Studio solutions (`.sln`/`.vcxproj`) as a project type: lower priority than CMake and bob, through the same
 `build::Backend` (decided 2026-12-15). Ports to other platforms (decided 2026-12-15: Windows first).
 
@@ -451,4 +463,6 @@ Visual Studio solutions (`.sln`/`.vcxproj`) as a project type: lower priority th
    permissions kept outside it (I-2).
 3. Whether to keep `DocumentTabs`' one-child-window-per-tab model. It was needed to host editors the
    way VS does; the IDE could put every editor in the frame's own view tree. That decision is
-   foundational, so make it during I-0, not later.
+   foundational, so make it during I-0, not later. (Still open 2026-12-21. The unified `.h`/`.cpp` view and inline
+   peek in feature-roadmap.md's ideas register depend on it, and the Linux/macOS ports require it: newui's ports
+   have one native surface per window, and Wayland has no child windows. See feature-roadmap.md feature 36.)

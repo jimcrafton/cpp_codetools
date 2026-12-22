@@ -408,8 +408,8 @@ std::size_t Session::reparseCount() const {
 
 namespace {
 
-// The declaration the symbol spelled at byte `offset` stands for, or a null cursor when the offset isn't on a renamable one.
-CXCursor renamableTargetAt(CXTranslationUnit unit, const std::string& path, std::size_t offset) {
+// The declaration the name spelled at byte `offset` stands for (or is), or a null cursor when the offset isn't on a name.
+CXCursor referencedAt(CXTranslationUnit unit, const std::string& path, std::size_t offset) {
     const CXCursor none = clang_getNullCursor();
     CXFile file = clang_getFile(unit, path.c_str());
     if (file == nullptr) {
@@ -433,10 +433,140 @@ CXCursor renamableTargetAt(CXTranslationUnit unit, const std::string& path, std:
         return none;
     }
     CXCursor referenced = resolveReferenced(cursor);
-    if (clang_Cursor_isNull(referenced) || !isRenamableCursorKind(clang_getCursorKind(referenced))) {
+    if (clang_Cursor_isNull(referenced) || clang_isInvalid(clang_getCursorKind(referenced))) {
         return none;
     }
     return referenced;
+}
+
+// The same, for a symbol a rename can change; a null cursor otherwise.
+CXCursor renamableTargetAt(CXTranslationUnit unit, const std::string& path, std::size_t offset) {
+    const CXCursor referenced = referencedAt(unit, path, offset);
+    if (clang_Cursor_isNull(referenced) || !isRenamableCursorKind(clang_getCursorKind(referenced))) {
+        return clang_getNullCursor();
+    }
+    return referenced;
+}
+
+bool isScopeKind(CXCursorKind kind) {
+    return kind == CXCursor_Namespace || kind == CXCursor_ClassDecl || kind == CXCursor_StructDecl ||
+           kind == CXCursor_UnionDecl || kind == CXCursor_EnumDecl || kind == CXCursor_ClassTemplate ||
+           kind == CXCursor_ClassTemplatePartialSpecialization;
+}
+
+// "ns::Outer::" for a declaration inside those scopes; "" at file scope or inside a function.
+std::string scopePrefixOf(CXCursor cursor) {
+    std::string prefix;
+    for (CXCursor parent = clang_getCursorSemanticParent(cursor);
+         !clang_Cursor_isNull(parent) && isScopeKind(clang_getCursorKind(parent));
+         parent = clang_getCursorSemanticParent(parent)) {
+        std::string name = toStdString(clang_getCursorSpelling(parent));
+        if (name.empty()) {
+            name = "(anonymous)";
+        }
+        prefix = name + "::" + prefix;
+    }
+    return prefix;
+}
+
+bool isInFunction(CXCursor cursor) {
+    const CXCursorKind parent = clang_getCursorKind(clang_getCursorSemanticParent(cursor));
+    return parent == CXCursor_FunctionDecl || parent == CXCursor_CXXMethod || parent == CXCursor_Constructor ||
+           parent == CXCursor_Destructor || parent == CXCursor_FunctionTemplate || parent == CXCursor_ConversionFunction ||
+           parent == CXCursor_LambdaExpr;
+}
+
+std::string typeOf(CXCursor cursor) {
+    return toStdString(clang_getTypeSpelling(clang_getCursorType(cursor)));
+}
+
+std::string describe(CXCursor cursor) {
+    const CXCursorKind kind = clang_getCursorKind(cursor);
+    const std::string name = toStdString(clang_getCursorSpelling(cursor));
+    const std::string qualified = scopePrefixOf(cursor) + name;
+    std::string text;
+    switch (kind) {
+        case CXCursor_VarDecl:
+            text = (isInFunction(cursor) ? "local " : "variable ") + typeOf(cursor) + " " + (isInFunction(cursor) ? name : qualified);
+            break;
+        case CXCursor_ParmDecl:
+            text = "parameter " + typeOf(cursor) + " " + name;
+            break;
+        case CXCursor_FieldDecl:
+            text = "field " + typeOf(cursor) + " " + qualified;
+            break;
+        case CXCursor_EnumConstantDecl:
+            text = "enumerator " + qualified + " = " + std::to_string(clang_getEnumConstantDeclValue(cursor));
+            break;
+        case CXCursor_FunctionDecl:
+        case CXCursor_CXXMethod:
+        case CXCursor_FunctionTemplate:
+        case CXCursor_ConversionFunction: {
+            const std::string result = toStdString(clang_getTypeSpelling(clang_getCursorResultType(cursor)));
+            const bool member = kind == CXCursor_CXXMethod || kind == CXCursor_ConversionFunction ||
+                                (kind == CXCursor_FunctionTemplate && isScopeKind(clang_getCursorKind(clang_getCursorSemanticParent(cursor))) &&
+                                 clang_getCursorKind(clang_getCursorSemanticParent(cursor)) != CXCursor_Namespace);
+            text = std::string(clang_CXXMethod_isStatic(cursor) ? "static " : "") + (member ? "method " : "function ") +
+                   (result.empty() ? "" : result + " ") + scopePrefixOf(cursor) + toStdString(clang_getCursorDisplayName(cursor)) +
+                   (clang_CXXMethod_isConst(cursor) ? " const" : "");
+            break;
+        }
+        case CXCursor_Constructor:
+        case CXCursor_Destructor:
+            text = std::string(kind == CXCursor_Constructor ? "constructor " : "destructor ") + scopePrefixOf(cursor) +
+                   toStdString(clang_getCursorDisplayName(cursor));
+            break;
+        case CXCursor_ClassDecl:
+        case CXCursor_ClassTemplate:
+            text = "class " + qualified;
+            break;
+        case CXCursor_StructDecl:
+            text = "struct " + qualified;
+            break;
+        case CXCursor_UnionDecl:
+            text = "union " + qualified;
+            break;
+        case CXCursor_EnumDecl:
+            text = std::string(clang_EnumDecl_isScoped(cursor) ? "enum class " : "enum ") + qualified;
+            break;
+        case CXCursor_TypedefDecl:
+        case CXCursor_TypeAliasDecl:
+            text = "type " + qualified + " = " + toStdString(clang_getTypeSpelling(clang_getTypedefDeclUnderlyingType(cursor)));
+            break;
+        case CXCursor_Namespace:
+            text = "namespace " + qualified;
+            break;
+        case CXCursor_TemplateTypeParameter:
+            text = "template parameter " + name;
+            break;
+        default:
+            if (name.empty()) {
+                return std::string();
+            }
+            text = qualified;
+            break;
+    }
+    const std::string brief = toStdString(clang_Cursor_getBriefCommentText(cursor));
+    if (!brief.empty()) {
+        text += "\n" + brief;
+    }
+    return text;
+}
+
+bool locationOf(CXCursor cursor, SymbolLocation& out) {
+    CXFile file = nullptr;
+    unsigned line = 0;
+    unsigned column = 0;
+    unsigned offset = 0;
+    clang_getSpellingLocation(clang_getCursorLocation(cursor), &file, &line, &column, &offset);
+    if (file == nullptr || line == 0) {
+        return false;
+    }
+    out.path = toStdString(clang_getFileName(file));
+    out.line = line;
+    out.column = column;
+    out.offset = offset;
+    return true;
 }
 
 bool isFunctionLike(CXCursorKind kind) {
@@ -784,6 +914,53 @@ std::string Session::renameConflict(std::size_t offset, const std::string& newNa
         return "\"" + newName + "\" already exists" + where;
     }
     return std::string();
+}
+
+std::string Session::describeAt(std::size_t offset) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!unit_) {
+        return std::string();
+    }
+    const CXCursor referenced = referencedAt(unit_.get(), path_, offset);
+    return clang_Cursor_isNull(referenced) ? std::string() : describe(referenced);
+}
+
+bool Session::holds(const std::string& content) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!unit_) {
+        return false;
+    }
+    CXFile file = clang_getFile(unit_.get(), path_.c_str());
+    std::size_t size = 0;
+    const char* text = file != nullptr ? clang_getFileContents(unit_.get(), file, &size) : nullptr;
+    return text != nullptr && std::string_view(text, size) == content;
+}
+
+bool Session::definitionAt(std::size_t offset, SymbolLocation& out) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!unit_) {
+        return false;
+    }
+    const CXCursor referenced = referencedAt(unit_.get(), path_, offset);
+    if (clang_Cursor_isNull(referenced)) {
+        return false;
+    }
+    const CXCursor definition = clang_getCursorDefinition(referenced);
+    SymbolLocation target;
+    if (!locationOf(clang_Cursor_isNull(definition) ? referenced : definition, target)) {
+        return false;
+    }
+    // Already on the definition's name: go to the first declaration instead, when that is somewhere else.
+    if (target.offset <= offset && offset < target.offset + toStdString(clang_getCursorSpelling(referenced)).size() &&
+        clang_File_isEqual(clang_getFile(unit_.get(), target.path.c_str()), clang_getFile(unit_.get(), path_.c_str()))) {
+        SymbolLocation declaration;
+        if (locationOf(clang_getCanonicalCursor(referenced), declaration) &&
+            (declaration.path != target.path || declaration.offset != target.offset)) {
+            target = declaration;
+        }
+    }
+    out = target;
+    return true;
 }
 
 std::vector<Occurrence> Session::findOccurrences(std::size_t offset) const {

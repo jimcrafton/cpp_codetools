@@ -32,6 +32,9 @@ namespace codetools
     class McpController;
     class OutputController;
     class RunController;
+    class BobLanguageController;
+    class CppLanguageController;
+    class LanguageCommandsController;
     class WorkspaceController;
 
     // What the command line asked for.
@@ -104,6 +107,9 @@ namespace codetools
         ClaudeController* claude_ = nullptr;
         WorkspaceController* workspace_ = nullptr;
         RunController* run_ = nullptr;
+        BobLanguageController* bob_ = nullptr;   // owned (createOwned)
+        CppLanguageController* cpp_ = nullptr;   // owned (createOwned)
+        LanguageCommandsController* languageCommands_ = nullptr;   // owned (createOwned)
         newui::StatusPane* statusMessage_ = nullptr;
         newui::StatusPane* statusDebug_ = nullptr;
         newui::StatusPane* statusFolder_ = nullptr;

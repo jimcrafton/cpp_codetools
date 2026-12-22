@@ -204,6 +204,8 @@ namespace codetools
         bool busy_ = false;
         claudepanel::Conversation model_;
         newui::Connection themeConnection_;
+        newui::Connection settingsConnection_;   // the code blocks follow Fonts and Colors (All languages)
+        bool stylesPosted_ = false;
         Scheme scheme_ = Scheme::Normal;
     };
 }

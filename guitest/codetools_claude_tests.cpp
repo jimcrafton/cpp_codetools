@@ -10,6 +10,8 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -264,6 +266,71 @@ TEST(CodetoolsClaudeGui, RepliesShowMarkdownAndAToolRowExpandsAndOpensItsFile) {
     EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return static_cast<int>(app.caret("cppEditorText").number("line")) == 2; }))
         << "caret line " << app.caret("cppEditorText").number("line");
     EXPECT_EQ(conversation(app).find("input:"), std::string::npos) << "opening the file does not toggle the row";
+}
+
+// Pixels of the main window (newui's own buffer, so nothing covering it matters) within `tolerance` of rgb.
+std::size_t pixelsLike(guitest::App& app, const fs::path& bmp, unsigned rgb, int tolerance) {
+    const std::string path = bmp.string();
+    std::string escaped;
+    for (const char c : path) {
+        escaped += c == '\\' ? std::string("\\\\") : std::string(1, c);
+    }
+    if (!app.ask("{\"cmd\":\"screenshot\",\"name\":\"rootview\",\"path\":\"" + escaped + "\"}").ok()) {
+        return 0;
+    }
+    std::ifstream in(bmp, std::ios::binary);
+    const std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const auto u32 = [&data](std::size_t at) {
+        return static_cast<std::uint32_t>(static_cast<unsigned char>(data[at])) | (static_cast<std::uint32_t>(static_cast<unsigned char>(data[at + 1])) << 8) |
+               (static_cast<std::uint32_t>(static_cast<unsigned char>(data[at + 2])) << 16) | (static_cast<std::uint32_t>(static_cast<unsigned char>(data[at + 3])) << 24);
+    };
+    if (data.size() < 54 || data[0] != 'B' || data[1] != 'M') {
+        return 0;
+    }
+    const std::size_t offset = u32(10);
+    const std::size_t width = u32(18);
+    const std::int32_t rawHeight = static_cast<std::int32_t>(u32(22));
+    const std::size_t height = static_cast<std::size_t>(rawHeight < 0 ? -rawHeight : rawHeight);
+    const std::size_t bytes = static_cast<unsigned char>(data[28]) / 8;
+    const std::size_t stride = (width * bytes + 3) / 4 * 4;
+    std::size_t count = 0;
+    for (std::size_t y = 0; y < height; ++y) {
+        for (std::size_t x = 0; x < width; ++x) {
+            const std::size_t at = offset + y * stride + x * bytes;
+            if (at + 3 > data.size()) {
+                return count;
+            }
+            const int b = static_cast<unsigned char>(data[at]);
+            const int g = static_cast<unsigned char>(data[at + 1]);
+            const int r = static_cast<unsigned char>(data[at + 2]);
+            if (std::abs(r - static_cast<int>((rgb >> 16) & 0xFF)) <= tolerance && std::abs(g - static_cast<int>((rgb >> 8) & 0xFF)) <= tolerance &&
+                std::abs(b - static_cast<int>(rgb & 0xFF)) <= tolerance) {
+                ++count;
+            }
+        }
+    }
+    return count;
+}
+
+// Code blocks take Fonts and Colors' All languages look, and follow a change to it while the panel is open.
+TEST(CodetoolsClaudeGui, CodeBlocksUseTheFontsAndColorsOfAllLanguages) {
+    ClaudeFolder folder;
+    guitest::App app = launchWithFake(folder, "markdown");
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    send(app, L"show me");
+    ASSERT_TRUE(conversationShows(app, "All done.")) << conversation(app) << "\n" << output(app);
+    const fs::path shot = folder.project().parent_path() / "panel.bmp";
+    constexpr unsigned kRed = 0xC81E1E;
+    EXPECT_EQ(pixelsLike(app, shot, kRed, 2), 0u);
+
+    std::ofstream(folder.settings(), std::ios::binary)
+        << "{\n  appearance: { all: {\n    dark: { background: \"#C81E1E\" },\n    light: { background: \"#C81E1E\" },\n  } },\n}\n";
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return pixelsLike(app, shot, kRed, 2) > 500; }))
+        << "the code block's lines take the background: " << pixelsLike(app, shot, kRed, 2) << " red pixels";
+
+    std::ofstream(folder.settings(), std::ios::binary) << "{\n}\n";
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return pixelsLike(app, shot, kRed, 2) == 0; })) << "and go back";
 }
 
 // Waits for the approval card asking `title`.

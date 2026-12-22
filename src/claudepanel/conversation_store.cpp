@@ -1,6 +1,8 @@
 #include "claudepanel/conversation_store.h"
 
-#include "claudepanel/sidecar_host.h"   // jsonQuote
+#include "claudepanel/sidecar_host.h"
+
+#include <mcp/json.h>
 
 #include <mcp/json.h>
 
@@ -78,14 +80,14 @@ std::string ConversationStore::title(const std::string& prompt) {
 std::string ConversationStore::toJson(const StoredConversation& c) {
     std::string out = "{\n";
     out += "  \"version\": " + std::to_string(kVersion) + ",\n";
-    out += "  \"id\": " + jsonQuote(c.id) + ",\n";
-    out += "  \"title\": " + jsonQuote(c.title) + ",\n";
-    out += "  \"folder\": " + jsonQuote(c.folder) + ",\n";
+    out += "  \"id\": " + mcp::jsonQuote(c.id) + ",\n";
+    out += "  \"title\": " + mcp::jsonQuote(c.title) + ",\n";
+    out += "  \"folder\": " + mcp::jsonQuote(c.folder) + ",\n";
     out += "  \"created\": " + std::to_string(static_cast<long long>(c.created)) + ",\n";
     out += "  \"updated\": " + std::to_string(static_cast<long long>(c.updated)) + ",\n";
     out += "  \"updatedMs\": " + std::to_string(static_cast<long long>(c.updatedMs)) + ",\n";
-    out += "  \"sessionId\": " + jsonQuote(c.sessionId) + ",\n";
-    out += "  \"model\": " + jsonQuote(c.model) + ",\n";
+    out += "  \"sessionId\": " + mcp::jsonQuote(c.sessionId) + ",\n";
+    out += "  \"model\": " + mcp::jsonQuote(c.model) + ",\n";
     out += "  \"usage\": {\"turns\": " + std::to_string(c.usage.turns) + ", \"input\": " + std::to_string(c.usage.input) +
            ", \"output\": " + std::to_string(c.usage.output) + ", \"cacheRead\": " + std::to_string(c.usage.cacheRead) +
            ", \"cacheCreation\": " + std::to_string(c.usage.cacheCreation) + ", \"costUsd\": " + number(c.usage.costUsd) + "},\n";

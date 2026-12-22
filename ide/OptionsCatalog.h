@@ -47,12 +47,16 @@ namespace codetools
 
     // A change the dialog makes: the option and its new value, as Settings stores it ("true", "40", "full").
     using OptionChange = std::pair<const OptionDef*, std::wstring>;
+    // A change by settings key ("CodeTools.appearance.cpp.dark.keyword") with its JSON5 value; nullopt removes the key.
+    using KeyChange = std::pair<std::string, std::optional<std::wstring>>;
 
     // What the Options dialog offers and how a change reaches the settings file (docs/ide-plan.md I-1).
     class OptionsCatalog
     {
     public:
         static constexpr std::size_t kMaxTextChars = 400;
+        // A group with a page of its own (FontsColorsPage) in place of option rows.
+        static constexpr const char* kFontsAndColors = "Text Editor/Fonts and Colors";
 
         // Tree order: each group after its parent.
         static const std::vector<OptionGroup>& groups();
@@ -74,7 +78,10 @@ namespace codetools
         // source with the changes made: a default value removes its key, anything else is set. Comments, layout and other keys
         // stay. nullopt: source has errors (or a key's parent is not an object).
         static std::optional<std::wstring> applyChanges(std::wstring_view source, const std::vector<OptionChange>& changes);
-        // applyChanges on the file at path (missing = empty). Returns the problem, empty on success.
+        static std::optional<std::wstring> applyKeyChanges(std::wstring_view source, const std::vector<KeyChange>& changes);
+        // applyChanges and applyKeyChanges on the file at path (missing = empty). Returns the problem, empty on success.
+        static std::string writeChanges(const std::filesystem::path& path, const std::vector<OptionChange>& changes,
+                                        const std::vector<KeyChange>& keyChanges);
         static std::string writeChanges(const std::filesystem::path& path, const std::vector<OptionChange>& changes);
     };
 }

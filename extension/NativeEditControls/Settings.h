@@ -79,6 +79,8 @@ namespace CodeToolsVsix
         // Clamped to [minValue, maxValue]; an unparsable value reads as the default.
         int getInt(const Def& def, int minValue, int maxValue) const;
         bool getBool(const Def& def) const;
+        // Every set key that starts with prefix, with its value.
+        std::map<std::string, std::wstring> valuesWithPrefix(const std::string& prefix) const;
 
     private:
         std::wstring valueOrDefault(const Def& def) const;

@@ -638,3 +638,78 @@ TEST(SessionOccurrencesTest, UpdatesFromSeveralThreadsAreSerializedNotCorrupting
     EXPECT_EQ(withoutErrors.load(), 20);
     EXPECT_EQ(session.parseCount() + session.reparseCount(), 20u);
 }
+
+// ---- Session::describeAt / definitionAt: hover and Go to Definition ----------------------------
+
+namespace {
+    const std::string kShopCode =
+        "namespace shop {\n"
+        "/// One thing for sale.\n"
+        "struct Item {\n"
+        "    int price = 0;\n"
+        "    int cost() const;\n"
+        "};\n"
+        "int Item::cost() const { return price * 2; }\n"
+        "}\n"
+        "int total(const shop::Item& item, int count) { int sum = item.cost() * count; return sum; }\n";
+
+    std::size_t nth(const std::string& text, const std::string& word, std::size_t n) {
+        std::size_t at = text.find(word);
+        for (std::size_t i = 0; i < n && at != std::string::npos; ++i) {
+            at = text.find(word, at + 1);
+        }
+        return at;
+    }
+}
+
+TEST(SessionHoverTest, SaysWhatEachKindOfNameIs) {
+    cpptools::Session session;
+    session.update("hover.cpp", kShopCode);
+    EXPECT_EQ(session.describeAt(nth(kShopCode, "sum", 1)), "local int sum");
+    EXPECT_EQ(session.describeAt(nth(kShopCode, "count", 1)), "parameter int count");
+    EXPECT_EQ(session.describeAt(nth(kShopCode, "price", 1)), "field int shop::Item::price");
+    EXPECT_EQ(session.describeAt(nth(kShopCode, "cost", 2)), "method int shop::Item::cost() const");
+    EXPECT_EQ(session.describeAt(kShopCode.find("Item&")), "struct shop::Item\nOne thing for sale.");
+    EXPECT_EQ(session.describeAt(kShopCode.find("total")), "function int total(const shop::Item &, int)");
+    EXPECT_EQ(session.describeAt(kShopCode.find("shop::Item&")), "namespace shop");
+    EXPECT_EQ(session.describeAt(kShopCode.find("return price")), "");   // a keyword
+    EXPECT_EQ(session.describeAt(kShopCode.find("* 2")), "");
+}
+
+TEST(SessionDefinitionTest, GoesFromAUseToTheDefinitionAndFromTheDefinitionToTheDeclaration) {
+    cpptools::Session session;
+    session.update("definition.cpp", kShopCode);
+    cpptools::SymbolLocation at;
+
+    ASSERT_TRUE(session.definitionAt(nth(kShopCode, "cost", 2), at));   // the call: its definition (line 7)
+    EXPECT_EQ(at.line, 7u);
+    EXPECT_EQ(at.offset, nth(kShopCode, "cost", 1));
+    EXPECT_EQ(at.column, at.offset - kShopCode.rfind('\n', at.offset));
+
+    ASSERT_TRUE(session.definitionAt(nth(kShopCode, "cost", 1), at));   // on the definition: the declaration (line 5)
+    EXPECT_EQ(at.line, 5u);
+
+    ASSERT_TRUE(session.definitionAt(nth(kShopCode, "sum", 1), at));   // a local: where it is declared
+    EXPECT_EQ(at.offset, kShopCode.find("sum"));
+
+    EXPECT_FALSE(session.definitionAt(kShopCode.find("return"), at));
+}
+
+TEST(SessionDefinitionTest, ADeclarationInAHeaderIsInThatFile) {
+    const fs::path folder = fs::temp_directory_path() / "cpptools_definition_header";
+    fs::create_directories(folder);
+    {
+        std::ofstream(folder / "item.h") << "#pragma once\nint twice(int n);\n";
+    }
+    const std::string code = "#include \"item.h\"\nint main() { return twice(21); }\n";
+    cpptools::Session session;
+    session.update((folder / "main.cpp").string(), code);
+    cpptools::SymbolLocation at;
+    ASSERT_TRUE(session.definitionAt(code.find("twice"), at));
+    EXPECT_EQ(fs::path(at.path).filename(), "item.h");
+    EXPECT_EQ(at.line, 2u);
+    EXPECT_EQ(at.column, 5u);
+    EXPECT_EQ(session.describeAt(code.find("twice")), "function int twice(int)");
+    std::error_code ignored;
+    fs::remove_all(folder, ignored);
+}

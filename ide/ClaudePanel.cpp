@@ -1,6 +1,7 @@
 #include "ClaudePanel.h"
 
 #include <HighlightController.h>
+#include <Settings.h>
 #include <ThemeEvents.h>
 
 #include <newui/controls.h>
@@ -179,6 +180,18 @@ namespace codetools
                 applyStyles();
                 return newui::SyncReturn::Handled;
             });
+            // Several appearance keys change at once when the Options dialog applies: restyle once, after them.
+            settingsConnection_ = CodeToolsVsix::Settings::instance().onChanged.add([this](CodeToolsVsix::Settings&, std::string key) {
+                if (key.rfind(CodeToolsVsix::EditorAppearance::kKeyPrefix, 0) == 0 && !stylesPosted_ && newui::RunLoop::current())
+                {
+                    stylesPosted_ = true;
+                    newui::RunLoop::current().post(this, [this]() {
+                        stylesPosted_ = false;
+                        applyStyles();
+                    });
+                }
+                return newui::SyncReturn::Ignored;
+            });
         }
         chips_ = body.findView<newui::SubView>("claudeChips");
         atList_ = body.findView<newui::ListView>("claudeAtList");
@@ -296,6 +309,7 @@ namespace codetools
     ClaudePanel::~ClaudePanel()
     {
         themeConnection_.disconnect();
+        settingsConnection_.disconnect();
         if (newui::RunLoop::current())
         {
             newui::RunLoop::current().cancelPosts(this);
@@ -500,21 +514,33 @@ namespace codetools
             return;
         }
         using Role = newui::UIColorRole;
+        using Item = CodeToolsVsix::EditorAppearance::Item;
         const bool dark = newui::UIColorManager::isDarkMode();
-        newui::TextStyleSheet* sheet = CodeToolsVsix::highlightStyleSheet(dark ? lex::Theme::dark() : lex::Theme::light()).release();
+        // Code blocks mix languages, so they take Fonts and Colors' All languages look (its font family, not its size).
+        const CodeToolsVsix::EditorAppearance::Resolved look =
+            CodeToolsVsix::EditorAppearance::fromSettings(CodeToolsVsix::Settings::instance()).resolved(CodeToolsVsix::EditorAppearance::kAll, dark);
+        newui::TextStyleSheet* sheet = CodeToolsVsix::highlightStyleSheet(look).release();
         auto add = [sheet](const char* name) { return sheet->addStyle(new newui::TextStyle(name)); };
         const newui::Color muted = newui::UIColorManager::colorFor(Role::MutedText);
         const newui::Color link = newui::UIColorManager::colorFor(Role::LinkText);
-        const newui::Color codeBack = newui::UIColorManager::colorFor(Role::TitleBackground);   // closest fit for a code panel
+        const auto part = [&look](Item item, const newui::Color& otherwise) {
+            const auto it = look.parts.find(item);
+            return it == look.parts.end() ? otherwise : CodeToolsVsix::colorFromArgb(it->second.color);
+        };
+        const newui::Color codeBack = part(Item::Background, newui::UIColorManager::colorFor(Role::TitleBackground));   // closest fit for a code panel
+        const newui::Color codeText = part(Item::Text, newui::Color::null());
+        const std::string codeFont = look.family.empty() ? std::string(kCodeFont) : look.family;
 
         add(newui::Markdown::kBoldStyle)->setBold(true);
         add(newui::Markdown::kItalicStyle)->setItalic(true);
         newui::TextStyle* code = add(newui::Markdown::kCodeStyle);
-        code->setFontName(kCodeFont);
+        code->setFontName(codeFont);
         code->setBackgroundColor(codeBack);
+        code->setColor(codeText);
         newui::TextStyle* block = add(newui::Markdown::kCodeBlockStyle);
-        block->setFontName(kCodeFont);
+        block->setFontName(codeFont);
         block->setLineBackgroundColor(codeBack);
+        block->setColor(codeText);
         newui::TextStyle* heading = add(newui::Markdown::kHeadingStyle);
         heading->setBold(true);
         newui::TextStyle* mdLink = add(newui::Markdown::kLinkStyle);
@@ -535,15 +561,15 @@ namespace codetools
         add(claudepanel::Conversation::kToolStyle)->setColor(muted);
         add(claudepanel::Conversation::kToolFailedStyle)->setColor(newui::UIColorManager::colorFor(Role::ErrorText));
         newui::TextStyle* detail = add(claudepanel::Conversation::kToolDetailStyle);
-        detail->setFontName(kCodeFont);
+        detail->setFontName(codeFont);
         detail->setColor(muted);
         newui::TextStyle* same = add(claudepanel::Conversation::kDiffSameStyle);
-        same->setFontName(kCodeFont);
+        same->setFontName(codeFont);
         newui::TextStyle* added = add(claudepanel::Conversation::kDiffAddedStyle);
-        added->setFontName(kCodeFont);
+        added->setFontName(codeFont);
         added->setLineBackgroundColor(newui::UIColorManager::colorFor(Role::DiffAddedBackground));
         newui::TextStyle* removed = add(claudepanel::Conversation::kDiffRemovedStyle);
-        removed->setFontName(kCodeFont);
+        removed->setFontName(codeFont);
         removed->setLineBackgroundColor(newui::UIColorManager::colorFor(Role::DiffRemovedBackground));
         newui::TextStyle* gap = add(claudepanel::Conversation::kDiffGapStyle);
         gap->setItalic(true);

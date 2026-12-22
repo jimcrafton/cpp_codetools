@@ -93,4 +93,15 @@ namespace CodeToolsVsix
         std::transform(value.begin(), value.end(), value.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
         return value == L"true" || value == L"1" || value == L"on";
     }
+
+    std::map<std::string, std::wstring> Settings::valuesWithPrefix(const std::string& prefix) const
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        std::map<std::string, std::wstring> out;
+        for (auto it = values_.lower_bound(prefix); it != values_.end() && it->first.compare(0, prefix.size(), prefix) == 0; ++it)
+        {
+            out.insert(*it);
+        }
+        return out;
+    }
 }

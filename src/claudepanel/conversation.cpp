@@ -650,11 +650,11 @@ const char* kindName(int kind) {
 }
 
 std::string quoted(const std::string& s) {
-    return claudepanel::jsonQuote(s);
+    return mcp::jsonQuote(s);
 }
 
 std::string quotedWide(const std::wstring& s) {
-    return claudepanel::jsonQuote(newui::wideToUtf8(s));
+    return mcp::jsonQuote(newui::wideToUtf8(s));
 }
 
 std::string numberText(double value) {

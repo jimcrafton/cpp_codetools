@@ -149,3 +149,57 @@ TEST(CodetoolsGui, AFolderWithoutPresetsBuildsWithTheBuiltInDefault) {
         << "build status: " << buildStatus(app);
     EXPECT_TRUE(fs::exists(folder.project() / "out" / "build" / "default-debug" / "tiny.exe"));
 }
+
+// Hover and Go to Definition in a C++ file come from the editor's own libclang parse: resting the pointer on a name
+// shows what it is, F12 on a call opens the header with the definition.
+TEST(CodetoolsGui, HoverSaysWhatACppNameIsAndF12OpensItsDefinition) {
+    TempFolder folder("codetools_gui_cpp_hover_");
+    folder.write("CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\nproject(shop CXX)\nadd_executable(shop main.cpp)\n");
+    folder.write("item.h", "#pragma once\n"
+                           "/// One thing for sale.\n"
+                           "struct Item\n"
+                           "{\n"
+                           "    int price = 0;\n"
+                           "    int cost() const { return price * 2; }\n"
+                           "};\n");
+    folder.write("main.cpp", "#include \"item.h\"\n"
+                             "int main()\n"
+                             "{\n"
+                             "    Item item;\n"
+                             "    int total = item.cost();\n"
+                             "    return total;\n"
+                             "}\n");
+    guitest::App app = launchCodetools(folder);
+    app.clickSegment("explorerModes", 0);   // Files
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.findRow("explorerTree", "main.cpp"); return true; }));
+    app.doubleClickRow("explorerTree", "main.cpp");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("cppEditorText").find("item.cost") != std::string::npos; }));
+    const std::string text = app.textOf("cppEditorText");
+
+    // The parse may still be running: rest again (off the name, then on it) until the tooltip says it.
+    const auto hoverSays = [&](std::size_t at, const std::string& expected) {
+        return waitFor(std::chrono::seconds(30), [&]() {
+            app.hoverText("cppEditorText", text.find("int main"));
+            ::Sleep(100);
+            app.hoverText("cppEditorText", at);
+            const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+            while (std::chrono::steady_clock::now() < end) {
+                if (app.tooltipText() == expected) {
+                    return true;
+                }
+                ::Sleep(100);
+            }
+            return false;
+        });
+    };
+    EXPECT_TRUE(hoverSays(text.find("total;") + 1, "local int total")) << "tooltip: '" << app.tooltipText() << "'";
+    EXPECT_TRUE(hoverSays(text.find("Item item") + 1, "struct Item\nOne thing for sale.")) << "tooltip: '" << app.tooltipText() << "'";
+    EXPECT_TRUE(hoverSays(text.find("cost") + 1, "method int Item::cost() const")) << "tooltip: '" << app.tooltipText() << "'";
+
+    app.clickAt(app.textPoint("cppEditorText", text.find("cost") + 1));
+    app.key(VK_F12);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("cppEditorText").find("struct Item") != std::string::npos; }))
+        << "item.h didn't open";
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return static_cast<int>(app.caret("cppEditorText").number("line")) == 6; }))
+        << "caret line " << app.caret("cppEditorText").number("line");
+}

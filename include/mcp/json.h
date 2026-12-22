@@ -41,6 +41,9 @@ inline std::string toJsonText(const JsonReply& reply) {
 // One value as compact JSON text (to hand arguments to another thread, which parses its own copy).
 std::string valueText(const json5::value& value);
 
+// s as a JSON string literal (UTF-8 sanitized).
+std::string jsonQuote(std::string_view s);
+
 // The json5 writer neither escapes control characters nor checks UTF-8: replaces invalid UTF-8, NULs and
 // control characters (except \n \r \t) with U+FFFD.
 std::string sanitizeUtf8(std::string_view s);

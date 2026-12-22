@@ -91,6 +91,8 @@ namespace codetools
         static const std::vector<OptionGroup> kGroups = {
             { "Text Editor", "Text Editor", "How the code editors behave." },
             { "Text Editor/C++", "C++", "The C++ editor. Changes apply to open editors." },
+            { kFontsAndColors, "Fonts and Colors",
+              "Each language's font and colors, light and dark. A language takes what it doesn't set from All languages." },
             { "Designer", "Designer", "The .newui designer. Pane widths apply to designers opened afterward." },
             { "Project Explorer", "Project Explorer", "The explorer pane." },
             { "Build", "Build", "Building and running the open folder." },
@@ -289,7 +291,30 @@ namespace codetools
         return text;
     }
 
+    std::optional<std::wstring> OptionsCatalog::applyKeyChanges(std::wstring_view source, const std::vector<KeyChange>& changes)
+    {
+        std::wstring text(source);
+        for (const KeyChange& change : changes)
+        {
+            const std::vector<std::wstring> path = keyPath(change.first);
+            const std::optional<std::wstring> next = change.second ? lex::json5::setValue(text, path, *change.second)
+                                                                   : lex::json5::removeValue(text, path);
+            if (!next)
+            {
+                return std::nullopt;
+            }
+            text = *next;
+        }
+        return text;
+    }
+
     std::string OptionsCatalog::writeChanges(const std::filesystem::path& path, const std::vector<OptionChange>& changes)
+    {
+        return writeChanges(path, changes, std::vector<KeyChange>());
+    }
+
+    std::string OptionsCatalog::writeChanges(const std::filesystem::path& path, const std::vector<OptionChange>& changes,
+                                             const std::vector<KeyChange>& keyChanges)
     {
         if (path.empty())
         {
@@ -309,7 +334,11 @@ namespace codetools
         {
             return "cannot read " + path.u8string();
         }
-        const std::optional<std::wstring> next = applyChanges(newui::utf8ToWide(text), changes);
+        std::optional<std::wstring> next = applyChanges(newui::utf8ToWide(text), changes);
+        if (next)
+        {
+            next = applyKeyChanges(*next, keyChanges);
+        }
         if (!next)
         {
             return path.filename().u8string() + " has errors; open it and fix them first";

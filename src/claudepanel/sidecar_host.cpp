@@ -61,50 +61,22 @@ build::Environment sidecarEnvironment(const build::Environment& base, const std:
     return env;
 }
 
-std::string jsonQuote(std::string_view s) {
-    const std::string clean = mcp::sanitizeUtf8(s);
-    std::string out = "\"";
-    for (char c : clean) {
-        switch (c) {
-        case '"':
-            out += "\\\"";
-            break;
-        case '\\':
-            out += "\\\\";
-            break;
-        case '\n':
-            out += "\\n";
-            break;
-        case '\r':
-            out += "\\r";
-            break;
-        case '\t':
-            out += "\\t";
-            break;
-        default:
-            out += c;
-        }
-    }
-    out += '"';
-    return out;
-}
-
-Message::Message(std::string_view type) : type_(type), body_("{\"type\":" + jsonQuote(type)) {}
+Message::Message(std::string_view type) : type_(type), body_("{\"type\":" + mcp::jsonQuote(type)) {}
 
 Message& Message::str(std::string_view key, std::string_view value) {
-    body_ += "," + jsonQuote(key) + ":" + jsonQuote(value);
+    body_ += "," + mcp::jsonQuote(key) + ":" + mcp::jsonQuote(value);
     return *this;
 }
 
 Message& Message::num(std::string_view key, double value) {
     char buffer[64];
     std::snprintf(buffer, sizeof(buffer), "%.17g", value);
-    body_ += "," + jsonQuote(key) + ":" + buffer;
+    body_ += "," + mcp::jsonQuote(key) + ":" + buffer;
     return *this;
 }
 
 Message& Message::boolean(std::string_view key, bool value) {
-    body_ += "," + jsonQuote(key) + ":" + (value ? "true" : "false");
+    body_ += "," + mcp::jsonQuote(key) + ":" + (value ? "true" : "false");
     return *this;
 }
 
@@ -204,7 +176,7 @@ bool SidecarHost::start(const SidecarConfig& config, std::string& error) {
             std::lock_guard<std::mutex> lock(mutex_);
             ++protocolErrors_;
         }
-        hostEvent("host.protocolError", ",\"text\":" + jsonQuote("a line of " + std::to_string(bytes) + " bytes was dropped"));
+        hostEvent("host.protocolError", ",\"text\":" + mcp::jsonQuote("a line of " + std::to_string(bytes) + " bytes was dropped"));
     };
     if (!process_.start(options, [this](const std::string& line) { onLine(line); }, [this](int code) { onExit(code); }, error)) {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -329,7 +301,7 @@ void SidecarHost::onLine(const std::string& line) {
         }
         const std::string excerpt = line.size() > 200 ? line.substr(0, 200) + "..." : line;
         hostEvent("host.protocolError", ",\"text\":\"not a protocol message\",\"count\":" + std::to_string(count) +
-                                            ",\"line\":" + jsonQuote(excerpt));
+                                            ",\"line\":" + mcp::jsonQuote(excerpt));
         return;
     }
     const std::string kind = type.get_c_str();
@@ -365,7 +337,7 @@ void SidecarHost::answerCheckPath(const mcp::JsonReply& request) {
     }
     const json5::value id = mcp::jget(request.doc(), "requestId");
     const json5::value list = mcp::jget(request.doc(), "paths");
-    std::string answer = "{\"type\":\"pathCheck\",\"requestId\":" + jsonQuote(id.is_string() ? id.get_c_str() : "") + ",\"paths\":[";
+    std::string answer = "{\"type\":\"pathCheck\",\"requestId\":" + mcp::jsonQuote(id.is_string() ? id.get_c_str() : "") + ",\"paths\":[";
     if (list.is_array()) {
         // The folder is checked like the paths: where it really leads, links read and never followed.
         const paths::CheckedPath folder = paths::CheckedPath::check(std::filesystem::u8path(folderText).wstring());
@@ -376,12 +348,12 @@ void SidecarHost::answerCheckPath(const mcp::JsonReply& request) {
             }
             const std::string text = item.is_string() ? item.get_c_str() : "";
             const paths::CheckedPath path = paths::CheckedPath::check(std::filesystem::u8path(text).wstring());
-            answer += std::string(count > 1 ? "," : "") + "{\"path\":" + jsonQuote(text) + ",\"kind\":" +
-                      jsonQuote(paths::kindName(path.kind())) + ",\"local\":" + (path.isLocal() ? "true" : "false") +
+            answer += std::string(count > 1 ? "," : "") + "{\"path\":" + mcp::jsonQuote(text) + ",\"kind\":" +
+                      mcp::jsonQuote(paths::kindName(path.kind())) + ",\"local\":" + (path.isLocal() ? "true" : "false") +
                       ",\"underFolder\":" + (path.isLocal() && !folderText.empty() && paths::isUnder(path, folder) ? "true" : "false") + "}";
         }
     }
-    answer += "],\"folder\":" + jsonQuote(folderText) + "}";
+    answer += "],\"folder\":" + mcp::jsonQuote(folderText) + "}";
     if (write(answer) == Refusal::None) {
         emit({"host.sent", answer, nullptr});
     }
@@ -411,7 +383,7 @@ void SidecarHost::onExit(int code) {
             crashes_.push_back(std::chrono::steady_clock::now());
         }
         for (const std::string& l : stderr_) {
-            tail += (tail.empty() ? "" : ",") + jsonQuote(l);
+            tail += (tail.empty() ? "" : ",") + mcp::jsonQuote(l);
         }
     }
     changed_.notify_all();
@@ -420,7 +392,7 @@ void SidecarHost::onExit(int code) {
 }
 
 void SidecarHost::hostEvent(const std::string& type, const std::string& jsonFields) {
-    const std::string line = "{\"type\":" + jsonQuote(type) + jsonFields + "}";
+    const std::string line = "{\"type\":" + mcp::jsonQuote(type) + jsonFields + "}";
     auto message = std::make_shared<mcp::JsonReply>();
     json5::from_string(line, message->doc());
     emit({type, line, message});

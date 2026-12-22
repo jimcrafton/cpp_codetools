@@ -165,4 +165,32 @@ JsonReply errorResult(std::string_view message) {
     return b.finish();
 }
 
+std::string jsonQuote(std::string_view s) {
+    const std::string clean = sanitizeUtf8(s);
+    std::string out = "\"";
+    for (char c : clean) {
+        switch (c) {
+        case '"':
+            out += "\\\"";
+            break;
+        case '\\':
+            out += "\\\\";
+            break;
+        case '\n':
+            out += "\\n";
+            break;
+        case '\r':
+            out += "\\r";
+            break;
+        case '\t':
+            out += "\\t";
+            break;
+        default:
+            out += c;
+        }
+    }
+    out += '"';
+    return out;
+}
+
 } // namespace mcp

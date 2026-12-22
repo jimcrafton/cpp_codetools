@@ -1,6 +1,10 @@
 #include "HighlightController.h"
 
+#include "Settings.h"
+
+#include <newui/fontmanager.h>
 #include <newui/uicolormanager.h>
+#include <newui/viewstyle.h>
 
 #include <algorithm>
 #include <map>
@@ -9,14 +13,19 @@
 
 namespace CodeToolsVsix
 {
-    namespace
+    newui::Color colorFromArgb(std::uint32_t argb)
     {
-        // lex's colors are 0xAARRGGBB.
-        newui::Color colorFromArgb(std::uint32_t argb)
-        {
-            return newui::Color(((argb >> 16) & 0xFF) / 255.0f, ((argb >> 8) & 0xFF) / 255.0f,
-                (argb & 0xFF) / 255.0f, ((argb >> 24) & 0xFF) / 255.0f);
-        }
+        return newui::Color(((argb >> 16) & 0xFF) / 255.0f, ((argb >> 8) & 0xFF) / 255.0f,
+            (argb & 0xFF) / 255.0f, ((argb >> 24) & 0xFF) / 255.0f);
+    }
+
+    std::uint32_t argbFromColor(const newui::Color& color)
+    {
+        const auto byte = [](float value) {
+            const float clamped = value < 0.0f ? 0.0f : (value > 1.0f ? 1.0f : value);
+            return static_cast<std::uint32_t>(clamped * 255.0f + 0.5f);
+        };
+        return (byte(color.a) << 24) | (byte(color.r) << 16) | (byte(color.g) << 8) | byte(color.b);
     }
 
     const char* highlightStyleName(lex::StyleId style)
@@ -39,8 +48,54 @@ namespace CodeToolsVsix
         }
     }
 
+    void applyEditorLook(newui::TextFoldingControl& control, const EditorAppearance::Resolved& look)
+    {
+        const auto part = [&look](EditorAppearance::Item item) {
+            const auto it = look.parts.find(item);
+            return it == look.parts.end() ? newui::Color::null() : colorFromArgb(it->second.color);
+        };
+        constexpr float kPixelsPerPoint = 96.0f / 72.0f;
+        constexpr float kDefaultPixels = 14.0f;
+        const float pixels = look.size > 0.0 ? static_cast<float>(look.size) * kPixelsPerPoint : kDefaultPixels;
+        if (!look.family.empty() && newui::FontManager::isAvailable(look.family)) {
+            control.setFont(newui::Font(look.family, pixels));
+        }
+        else {
+            control.setFont(newui::FontManager::monospaceFont(pixels));
+        }
+        const newui::Color text = part(EditorAppearance::Item::Text);
+        if (text.isNull()) {
+            control.controller().setTextRole("");   // back to the theme's text color
+        }
+        else {
+            control.controller().setTextColor(text);
+            control.caret().setColor(text);
+        }
+        if (auto* style = dynamic_cast<newui::ThemedEditStyle*>(&control.style())) {
+            style->setCodeBackground(part(EditorAppearance::Item::Background));
+            style->setSelectionColor(part(EditorAppearance::Item::Selection));
+            style->setCurrentLineColor(part(EditorAppearance::Item::CurrentLine));
+            style->setLineNumberColor(part(EditorAppearance::Item::LineNumbers));
+            style->markDirty();
+        }
+        control.redraw();
+    }
+
     std::unique_ptr<newui::TextStyleSheet> highlightStyleSheet(const lex::Theme& theme, int fadeStrength)
     {
+        EditorAppearance::Resolved look;
+        look.theme = theme;
+        return highlightStyleSheet(look, fadeStrength);
+    }
+
+    std::unique_ptr<newui::TextStyleSheet> highlightStyleSheet(const EditorAppearance::Resolved& look, int fadeStrength)
+    {
+        using Item = EditorAppearance::Item;
+        const lex::Theme& theme = look.theme;
+        const auto part = [&look](Item item) -> const EditorAppearance::Look* {
+            const auto it = look.parts.find(item);
+            return it == look.parts.end() ? nullptr : &it->second;
+        };
         auto sheet = std::make_unique<newui::TextStyleSheet>();
         for (std::size_t i = 0; i < lex::kStyleCount; ++i) {
             const lex::StyleId id = static_cast<lex::StyleId>(i);
@@ -48,15 +103,15 @@ namespace CodeToolsVsix
             if (name == nullptr) {
                 continue;
             }
-            const lex::TextStyle& look = theme.style(id);
+            const lex::TextStyle& token = theme.style(id);
             auto* style = new newui::TextStyle(name);
-            style->setColor(colorFromArgb(look.foreground));
-            if ((look.background >> 24) != 0) {
-                style->setBackgroundColor(colorFromArgb(look.background));
+            style->setColor(colorFromArgb(token.foreground));
+            if ((token.background >> 24) != 0) {
+                style->setBackgroundColor(colorFromArgb(token.background));
             }
-            style->setBold((look.font & lex::FontFlag_Bold) != 0);
-            style->setItalic((look.font & lex::FontFlag_Italic) != 0);
-            style->setUnderline((look.font & lex::FontFlag_Underline) != 0);
+            style->setBold((token.font & lex::FontFlag_Bold) != 0);
+            style->setItalic((token.font & lex::FontFlag_Italic) != 0);
+            style->setUnderline((token.font & lex::FontFlag_Underline) != 0);
             sheet->addStyle(style);
         }
         // The squiggle's own color, translucent, behind the whole line - where the problems are.
@@ -72,10 +127,12 @@ namespace CodeToolsVsix
         // Green, a shade that reads on the theme's background.
         const std::uint32_t background = theme.background;
         const unsigned brightness = (((background >> 16) & 0xFF) + ((background >> 8) & 0xFF) + (background & 0xFF)) / 3;
+        const std::uint32_t warningColor = part(Item::WarningSquiggle) != nullptr ? part(Item::WarningSquiggle)->color
+                                                                                  : (brightness < 128 ? 0xFF6CC070u : 0xFF2E8B2Eu);
         auto* warning = new newui::TextStyle(kWarningStyleName);
         warning->setDecoration(newui::text::TextDecorationKind::Squiggle);
-        warning->setDecorationColor(colorFromArgb(brightness < 128 ? 0xFF6CC070u : 0xFF2E8B2Eu));
-        newui::Color warningTint = colorFromArgb(brightness < 128 ? 0xFF6CC070u : 0xFF2E8B2Eu);
+        warning->setDecorationColor(colorFromArgb(warningColor));
+        newui::Color warningTint = colorFromArgb(warningColor);
         warningTint.a = kProblemLineTint;
         warning->setLineBackgroundColor(warningTint);
         sheet->addStyle(warning);
@@ -108,6 +165,9 @@ namespace CodeToolsVsix
         // opacity), so only the hue differs, distinguishing it from Find's own neutral tint.
         newui::Color occurrenceColor = newui::UIColorManager::colorFor(newui::UIColorRole::HighlightBackground);
         occurrenceColor.a = dark ? 0.16f : 0.12f;
+        if (part(Item::Occurrence) != nullptr) {
+            occurrenceColor = colorFromArgb(part(Item::Occurrence)->color);
+        }
         auto* occurrence = new newui::TextStyle(kOccurrenceStyleName);
         occurrence->setBackgroundColor(occurrenceColor);
         sheet->addStyle(occurrence);
@@ -126,7 +186,8 @@ namespace CodeToolsVsix
 
         // Code the preprocessor skipped: a faint tint over the whole line.
         auto* inactive = new newui::TextStyle(kInactiveStyleName);
-        inactive->setLineBackgroundColor(dark ? newui::Color(1.0f, 1.0f, 1.0f, 0.07f) : newui::Color(0.0f, 0.0f, 0.0f, 0.06f));
+        inactive->setLineBackgroundColor(part(Item::Inactive) != nullptr ? colorFromArgb(part(Item::Inactive)->color)
+                                                                         : (dark ? newui::Color(1.0f, 1.0f, 1.0f, 0.07f) : newui::Color(0.0f, 0.0f, 0.0f, 0.06f)));
         // the note after the line is drawn in the decoration color (no decoration is set): a muted one
         inactive->setDecorationColor(newui::UIColorManager::colorFor(newui::UIColorRole::DisabledText));
         sheet->addStyle(inactive);
@@ -416,21 +477,31 @@ namespace CodeToolsVsix
         return out;
     }
 
-    // lex's light and dark themes as style sheets, one of each per fade strength in use; which follows the system.
-    // Shared by every editor, so owned by a holder that is never freed: a control only uses a sheet owned
-    // elsewhere (it would adopt an unowned one and free it when it moved on to another).
+    // The language's look (EditorAppearance: built in, All languages, the language) in the system's theme, one sheet per
+    // look and fade strength in use. Shared by every editor, so owned by a holder that is never freed: a control only
+    // uses a sheet owned elsewhere (it would adopt an unowned one and free it when it moved on to another).
     newui::TextStyleSheet* HighlightController::currentSheet() const
     {
         static newui::Component* const holder = new newui::Component();
-        static std::map<std::pair<bool, int>, newui::TextStyleSheet*> sheets;   // UI thread only
+        static std::map<std::pair<std::string, int>, newui::TextStyleSheet*> sheets;   // UI thread only
         const bool dark = newui::UIColorManager::isDarkMode();
-        auto found = sheets.find({ dark, fadeStrength_ });
+        const EditorAppearance appearance = EditorAppearance::fromSettings(Settings::instance());
+        const std::pair<std::string, int> key(appearance.signature(language_, dark), fadeStrength_);
+        auto found = sheets.find(key);
         if (found == sheets.end()) {
-            newui::TextStyleSheet* sheet = highlightStyleSheet(dark ? lex::Theme::dark() : lex::Theme::light(), fadeStrength_).release();
+            newui::TextStyleSheet* sheet = highlightStyleSheet(appearance.resolved(language_, dark), fadeStrength_).release();
             holder->addComponent(sheet);
-            found = sheets.emplace(std::make_pair(dark, fadeStrength_), sheet).first;
+            found = sheets.emplace(key, sheet).first;
         }
         return found->second;
+    }
+
+    void HighlightController::setLanguage(const std::string& language)
+    {
+        if (language != language_) {
+            language_ = language;
+            refreshTheme();
+        }
     }
 
     void HighlightController::refreshTheme()
@@ -508,6 +579,33 @@ namespace CodeToolsVsix
             });
         }).detach();
         pendingOccurrence_ = nullptr;
+    }
+
+    void HighlightController::requestLookup(Lookup lookup)
+    {
+        newui::RunLoop& loop = newui::RunLoop::current();
+        if (!loop) {
+            if (std::function<void()> apply = lookup(control_.text())) {
+                apply();
+            }
+            return;
+        }
+        const std::size_t generation = state_->generation;
+        std::thread([state = state_, loop = &loop, lookup = std::move(lookup), snapshot = control_.model().snapshot(), generation]() {
+            std::function<void()> apply = lookup(snapshot.str());
+            if (!apply) {
+                return;
+            }
+            std::lock_guard<std::mutex> lock(state->mutex);   // see postIfAlive() in startPass()
+            if (!state->alive) {
+                return;
+            }
+            loop->post([state, apply = std::move(apply), generation]() {
+                if (state->alive && generation == state->generation) {
+                    apply();
+                }
+            });
+        }).detach();
     }
 
     void HighlightController::setTargetRanges(std::vector<newui::text::TextStyleRange> ranges)

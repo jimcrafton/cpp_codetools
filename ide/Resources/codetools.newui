@@ -62,7 +62,9 @@
             type: "MenuItem",
             text: "Edit",
             children: [
-              { type: "MenuItem", text: "Undo Last Class Edit" }
+              { type: "MenuItem", text: "Undo Last Class Edit" },
+              { type: "MenuItem", text: "", separator: true },
+              { type: "MenuItem", text: "Go to Definition", shortcutText: "F12" }
             ]
           },
           {

@@ -1,5 +1,6 @@
 #include "CppEditor.h"
 
+#include <functional>
 #include <algorithm>
 #include <filesystem>
 #include "CppDiagnostics.h"
@@ -18,6 +19,7 @@
 #include <cpptools/symbol.h>
 #include <cpptools/log.h>
 
+#include <newui/fontmanager.h>
 #include <newui/keyboard_constants.h>
 #include <newui/layout.h>
 #include <newui/menus.h>
@@ -332,6 +334,7 @@ namespace CodeToolsVsix
 
         textControl->model().onChanged.add([this](newui::Model&) {
             ++editVersion_;
+            hideHover();   // what it said may no longer hold
             markDirty();
             return newui::SyncReturn::Handled;
             });
@@ -343,6 +346,7 @@ namespace CodeToolsVsix
         typingKeyConnection_ = textControl->onKeyDownFirst.add(this, &CppEditor::handleTypingKey);
         charTypedConnection_ = textControl->onCharTyped.add(this, &CppEditor::handleCharTyped);
         mouseLeftConnection_ = textControl->onMouseLeft.add(this, &CppEditor::handleMouseLeft);
+        mouseDownConnection_ = textControl->onMouseDown.add(this, &CppEditor::handleMouseDown);
         textControl->foldingController()->onMarginClicked.add([this](newui::TextFoldingController&, std::size_t line) {
             if (marginClicked_)
             {
@@ -433,13 +437,17 @@ namespace CodeToolsVsix
             breadcrumb_->setTextColor(newui::UIColorManager::colorFor(newui::UIColorRole::ControlText).toBLRgba32());
         }
         if (find_ != nullptr) find_->applyTheme();
-        if (highlight_ != nullptr) highlight_->refreshTheme();
+        applyAppearance();   // restyles the highlight too
         if (host_ != nullptr) host_->redraw();
         return newui::SyncReturn::Ignored;
     }
 
     newui::SyncReturn CppEditor::handleSettingChanged(Settings&, std::string key)
     {
+        if (key.rfind(EditorAppearance::kKeyPrefix, 0) == 0 && !appearancePending_) {
+            appearancePending_ = true;
+            newui::RunLoop::current().post(this, [this]() { applyAppearance(); });
+        }
         if (key.rfind("CodeTools.editor.", 0) == 0) {
             applySettings();
         }
@@ -522,6 +530,35 @@ namespace CodeToolsVsix
                 highlight_->setAnalyzer(&analyzePlainText);
                 highlight_->clearOverlayAnalyzer();
                 break;
+        }
+        applyAppearance();
+    }
+
+    const char* CppEditor::appearanceLanguage(FileKind kind)
+    {
+        switch (kind) {
+            case FileKind::Cpp:
+                return "cpp";
+            case FileKind::CMake:
+                return "cmake";
+            case FileKind::Bob:
+                return "bob";
+            default:
+                return "text";
+        }
+    }
+
+    void CppEditor::applyAppearance()
+    {
+        appearancePending_ = false;
+        if (textControl_ == nullptr) {
+            return;
+        }
+        const std::string language = appearanceLanguage(fileKind_);
+        applyEditorLook(*textControl_, EditorAppearance::fromSettings(Settings::instance()).resolved(language, newui::UIColorManager::isDarkMode()));
+        if (highlight_ != nullptr) {
+            highlight_->setLanguage(language);
+            highlight_->refreshTheme();
         }
     }
 
@@ -618,6 +655,7 @@ namespace CodeToolsVsix
             textControl_->caret().onPositionChanged.remove(caretConnection_);
             textControl_->onMouseMove.remove(mouseMoveConnection_);
             textControl_->onMouseLeft.remove(mouseLeftConnection_);
+            textControl_->onMouseDown.remove(mouseDownConnection_);
         }
         if (loadingProgressTimer_ != newui::RunLoop::kInvalidTimerHandle)
         {
@@ -671,6 +709,7 @@ namespace CodeToolsVsix
 
     newui::SyncReturn CppEditor::handleTypingKey(newui::TextControl& /*sender*/, std::uint32_t keyMask, std::uint32_t key)
     {
+        hideHover();
         if (fileKind_ == FileKind::Plain || textControl_ == nullptr || textControl_->controller().hasExtraCursors()) {
             return newui::SyncReturn::Ignored;
         }
@@ -947,23 +986,171 @@ namespace CodeToolsVsix
         {
             message = controller.lineAnnotations()[annotation].text;   // the text after the line is cut at the window's edge
         }
-        else if (const std::size_t offset = controller.characterAt(point); offset != newui::TextController::npos)
-        {
-            message = problemsAt(offset);
-        }
+        std::size_t offset = newui::TextController::npos;
         if (message.empty())
         {
-            problemTooltip_.hide();
-            return newui::SyncReturn::Ignored;
+            offset = controller.characterAt(point);
+            if (offset != newui::TextController::npos)
+            {
+                message = problemsAt(offset);
+            }
         }
         const newui::Point screen = textControl_->localToScreen(newui::Point(point.x, point.y + kTooltipOffset));
-        problemTooltip_.show(windowHandle(), long(screen.x), long(screen.y), utf8ToWide(message));
+        if (!message.empty())
+        {
+            stopHoverTimer();
+            showTooltip(screen, message);
+            return newui::SyncReturn::Ignored;
+        }
+        if (offset != hoverOffset_)
+        {
+            problemTooltip_.hide();
+            restartHoverTimer(offset, screen);
+        }
+        return newui::SyncReturn::Ignored;
+    }
+
+    void CppEditor::restartHoverTimer(std::size_t offset, const newui::Point& screen)
+    {
+        stopHoverTimer();
+        hoverOffset_ = offset;
+        hoverScreen_ = screen;
+        newui::RunLoop& loop = newui::RunLoop::current();
+        if (offset == newui::TextController::npos || !loop)
+        {
+            return;
+        }
+        hoverTimer_ = loop.postDelayed(this, kHoverDelay, [this, offset]() {
+            hoverTimer_ = newui::RunLoop::kInvalidTimerHandle;
+            onPointerRest(*this, offset);
+            return true;   // once
+        });
+    }
+
+    bool CppEditor::describeAt(std::size_t offset)
+    {
+        if (fileKind_ != FileKind::Cpp || document_ == nullptr || highlight_ == nullptr)
+        {
+            return false;
+        }
+        const std::uint64_t version = editVersion_;
+        highlight_->requestLookup([this, document = document_, offset, version](const std::wstring& text) -> std::function<void()> {
+            std::string answer;
+            try
+            {
+                const std::string utf8 = wideToUtf8(text);
+                if (!document->session().holds(utf8))
+                {
+                    document->session().update(document->path(), utf8, document->flags().args);   // the parse lags an edit
+                }
+                answer = document->session().describeAt(utf8LengthOf(text, offset));
+            }
+            catch (...)
+            {
+                return nullptr;
+            }
+            if (answer.empty())
+            {
+                return nullptr;
+            }
+            return [this, offset, version, answer]() { onDescribed(*this, Description{ offset, version, answer }); };
+        });
+        return true;
+    }
+
+    bool CppEditor::goToDefinition()
+    {
+        if (fileKind_ != FileKind::Cpp || document_ == nullptr || highlight_ == nullptr || textControl_ == nullptr)
+        {
+            return false;
+        }
+        const std::size_t caret = textControl_->controller().cursors().front().caret;
+        highlight_->requestLookup([this, document = document_, caret](const std::wstring& text) -> std::function<void()> {
+            DefinitionTarget target;
+            try
+            {
+                document->session().update(document->path(), wideToUtf8(text), document->flags().args);
+                cpptools::SymbolLocation at;
+                if (document->session().definitionAt(utf8LengthOf(text, caret), at))
+                {
+                    target.path = utf8ToWide(at.path);
+                    target.line = at.line;
+                    target.column = at.column;
+                }
+            }
+            catch (...)
+            {
+                // a failed parse: nothing found
+            }
+            return [this, target]() { onDefinitionFound(*this, target); };
+        });
+        return true;
+    }
+
+    void CppEditor::stopHoverTimer()
+    {
+        if (hoverTimer_ != newui::RunLoop::kInvalidTimerHandle)
+        {
+            newui::RunLoop& loop = newui::RunLoop::current();
+            if (loop)
+            {
+                loop.cancelDelayed(hoverTimer_);
+            }
+            hoverTimer_ = newui::RunLoop::kInvalidTimerHandle;
+        }
+        hoverOffset_ = newui::TextController::npos;
+    }
+
+    void CppEditor::showHover(std::size_t offset, std::uint64_t version, const std::string& text)
+    {
+        if (text.empty() || offset != hoverOffset_ || version != editVersion_ || textControl_ == nullptr || !pointerIsOver())
+        {
+            return;
+        }
+        showTooltip(hoverScreen_, text);
+    }
+
+    void CppEditor::showTooltip(const newui::Point& screen, const std::string& text)
+    {
+        problemTooltip_.show(windowHandle(), long(screen.x), long(screen.y), utf8ToWide(text));
+        newui::RunLoop& loop = newui::RunLoop::current();
+        if (tooltipWatch_ != newui::RunLoop::kInvalidTimerHandle || !loop)
+        {
+            return;
+        }
+        // No mouse-leave comes when the pointer goes to another window (a tab, a dialog): watch for it.
+        tooltipWatch_ = loop.postDelayed(this, kTooltipWatch, [this]() {
+            if (problemTooltip_.visible() && pointerIsOver())
+            {
+                return false;   // again
+            }
+            tooltipWatch_ = newui::RunLoop::kInvalidTimerHandle;
+            hideHover();
+            return true;
+        });
+    }
+
+    bool CppEditor::pointerIsOver() const
+    {
+        POINT cursor{};
+        return ::GetCursorPos(&cursor) && windowHandle() != nullptr && ::WindowFromPoint(cursor) == windowHandle();
+    }
+
+    void CppEditor::hideHover()
+    {
+        stopHoverTimer();
+        problemTooltip_.hide();
+    }
+
+    newui::SyncReturn CppEditor::handleMouseDown(newui::View& /*sender*/, const newui::Point& /*point*/, std::uint32_t /*buttons*/, std::uint32_t /*keys*/)
+    {
+        hideHover();
         return newui::SyncReturn::Ignored;
     }
 
     newui::SyncReturn CppEditor::handleMouseLeft(newui::View& /*sender*/, const newui::Point& /*point*/, std::uint32_t /*buttons*/, std::uint32_t /*keys*/)
     {
-        problemTooltip_.hide();
+        hideHover();
         return newui::SyncReturn::Ignored;
     }
 

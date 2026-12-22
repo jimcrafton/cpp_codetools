@@ -1,9 +1,11 @@
 #pragma once
 #include <Windows.h>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 
 #include <newui/controls.h>
+#include <newui/runloop.h>
 #include <newui/textfolding.h>
 
 #include <memory>
@@ -78,6 +80,8 @@ namespace CodeToolsVsix
         bool replaceDocumentText(std::size_t offset, std::size_t length, const std::wstring& text) override;
         bool replaceDocumentEdits(const std::vector<TextEdit>& edits) override;
         bool viewPosition(ViewPosition& out) const override;
+        // Changes with every change to the text (what snapshot() reports, without copying the text).
+        std::uint64_t editVersion() const { return editVersion_; }
         bool restoreViewPosition(const ViewPosition& position) override;
 
         // Editing commands act on the source pane (false when there is nothing to undo / redo / copy /
@@ -134,6 +138,39 @@ namespace CodeToolsVsix
         void showBuildProblems(const std::string& source, std::uint64_t run, const std::vector<BuildProblem>& problems) override;
         // The messages of the problems at an offset, as the tooltip shows them.
         std::string problemsAt(std::size_t offset) const;
+
+        // The pointer has rested kHoverDelay on the character at this UTF-16 offset, with no problem to show there. A
+        // listener that knows what the name there is answers with showHover().
+        newui::Delegate<CppEditor, std::size_t> onPointerRest;
+        // Shows `text` (UTF-8) under the pointer, if it is still on `offset` and the text hasn't changed since
+        // `version` (editVersion()). Dropped otherwise.
+        void showHover(std::size_t offset, std::uint64_t version, const std::string& text);
+        static constexpr std::chrono::milliseconds kHoverDelay{ 500 };
+
+        // Where Go to Definition found a name's definition: 1-based line, column in bytes (libclang's). An empty path:
+        // the caret isn't on a name.
+        struct DefinitionTarget
+        {
+            std::wstring path;
+            std::size_t line = 0;
+            std::size_t column = 0;
+        };
+        // Go to Definition in a C++ file: reparses, looks up the name at the caret on a worker, then fires
+        // onDefinitionFound (unless the text changed meanwhile). False for other kinds of file.
+        bool goToDefinition();
+        newui::Delegate<CppEditor, const DefinitionTarget&> onDefinitionFound;
+
+        // What the name at a UTF-16 offset is, in a C++ file: looked up on a worker in the parse the squiggles keep
+        // (no reparse), then onDescribed, unless the text changed meanwhile or the offset isn't on a name. False for
+        // other kinds of file.
+        struct Description
+        {
+            std::size_t offset = 0;
+            std::uint64_t version = 0;   // editVersion() when asked: for showHover()
+            std::string text;            // UTF-8, as cpptools::Session::describeAt() says it
+        };
+        bool describeAt(std::size_t offset);
+        newui::Delegate<CppEditor, const Description&> onDescribed;
     private:
         // Each source of build problems has its own style layer (HighlightController::kBuildLayer + its index here).
         struct BuildMarks
@@ -147,10 +184,25 @@ namespace CodeToolsVsix
         // A problem's message while the pointer is on its squiggle or on the text after its line.
         newui::SyncReturn handleMouseMove(newui::View& sender, const newui::Point& point, std::uint32_t buttons, std::uint32_t keys);
         newui::SyncReturn handleMouseLeft(newui::View& sender, const newui::Point& point, std::uint32_t buttons, std::uint32_t keys);
+        newui::SyncReturn handleMouseDown(newui::View& sender, const newui::Point& point, std::uint32_t buttons, std::uint32_t keys);
+        // Hides the tooltip and drops a hover not answered yet: a key, a click, an edit.
+        void hideHover();
+        // Whether the pointer is on this editor's window (not another tab's, a dialog or another app).
+        bool pointerIsOver() const;
+        // Shows the tooltip under the pointer, and hides it once the pointer leaves the window.
+        void showTooltip(const newui::Point& screen, const std::string& text);
+        static constexpr std::chrono::milliseconds kTooltipWatch{ 100 };
+        newui::RunLoop::TimerHandle tooltipWatch_ = newui::RunLoop::kInvalidTimerHandle;
         static constexpr float kTooltipOffset = 18.0f;   // below the pointer
-        HoverTooltip problemTooltip_;
+        HoverTooltip problemTooltip_;   // problems first; showHover() answers when there are none
+        void restartHoverTimer(std::size_t offset, const newui::Point& screen);
+        void stopHoverTimer();
+        newui::RunLoop::TimerHandle hoverTimer_ = newui::RunLoop::kInvalidTimerHandle;
+        std::size_t hoverOffset_ = newui::TextController::npos;   // the character the pointer is on, while no problem shows
+        newui::Point hoverScreen_;
         newui::Connection mouseMoveConnection_;
         newui::Connection mouseLeftConnection_;
+        newui::Connection mouseDownConnection_;
         std::shared_ptr<CppDocument> document_;   // what the parse thinks the text is (its path), shared with the worker
 
         // Points the highlight passes at what kind of file is loaded (see FileKind).
@@ -161,6 +213,12 @@ namespace CodeToolsVsix
         void applySettings();
         newui::SyncReturn handleSettingChanged(Settings& settings, std::string key);
         newui::Connection settingsConnection_;
+
+        // The language's font and colors (EditorAppearance) in the current theme. A change of several appearance
+        // settings at once is applied once, after them.
+        void applyAppearance();
+        static const char* appearanceLanguage(FileKind kind);
+        bool appearancePending_ = false;
 
         // The host's theme changed: take the colors that were set when this editor was built again.
         newui::SyncReturn handleThemeChanged(ThemeEvents& events);

@@ -25,6 +25,7 @@ public:
         fs::remove_all(root_, ignored);
     }
     fs::path settings() const { return root_ / "settings.json5"; }
+    fs::path project() const { return root_ / "project"; }
     std::vector<std::string> arguments() const {
         return { (root_ / "project").string(), "--session", (root_ / "session.json5").string(), "--settings", settings().string(), "--no-mcp" };
     }
@@ -138,6 +139,63 @@ TEST(CodetoolsOptionsGui, ChangesAreWrittenIntoTheSettingsFileKeepingWhatTheUser
     EXPECT_EQ(textProperty(app, "optionReset.editor.wordWrap"), "Reset") << "word wrap is on, not the default";
     app.click("optionsCancel");
     ASSERT_TRUE(gone(app, "optionsCancel"));
+    EXPECT_TRUE(app.closeWindow());
+}
+
+// Fonts and Colors: a C++ color set in the page reaches the file and an open C++ editor; Reset takes it out again.
+TEST(CodetoolsOptionsGui, FontsAndColorsSetsACppColorThatTheEditorDraws) {
+    OptionsFolder folder;
+    std::ofstream(folder.project() / "main.cpp", std::ios::binary) << "int main()\n{\n    return 0;\n}\n";
+    guitest::App app(CODETOOLS_EXE, folder.arguments());
+    app.clickSegment("explorerModes", 0);   // Files
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.findRow("explorerTree", "main.cpp"); return true; }));
+    app.doubleClickRow("explorerTree", "main.cpp");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("cppEditorText").find("return 0") != std::string::npos; }));
+    const auto reddish = [](unsigned rgb) { return ((rgb >> 16) & 0xFF) > 0xA0 && ((rgb >> 8) & 0xFF) < 0x40; };
+    EXPECT_FALSE(reddish(app.colorOf("cppEditorText")));
+
+    openOptions(app);
+    ASSERT_FALSE(HasFatalFailure());
+    app.clickRow("optionsTree", "Fonts and Colors");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.find("fcLanguages").visible; }));
+    EXPECT_FALSE(app.find("optionsScroll").visible) << "the page stands in for the option rows";
+    const std::string theme = app.segment("fcTheme", 0).number("selected", -1.0) == 0.0 ? "dark" : "light";
+
+    app.clickSegment("fcLanguages", 1);   // C++
+    app.clickRow("fcItems", "Background");
+    EXPECT_EQ(textProperty(app, "fcItemSource"), "Built in");
+    app.click("fcHex");
+    app.key('A', true);
+    app.type(L"#C81E1E");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return textProperty(app, "fcItemSource") == "Set for C++"; }));
+    EXPECT_EQ(textProperty(app, "optionsStatus"), "1 change not applied");
+    EXPECT_TRUE(reddish(app.colorOf("fcPreview"))) << "the preview shows it before it is applied";
+
+    app.clickRow("fcItems", "Keyword");
+    app.click("fcBold");
+    EXPECT_EQ(textProperty(app, "optionsStatus"), "2 changes not applied");
+
+    app.click("optionsOk");
+    ASSERT_TRUE(gone(app, "optionsOk"));
+    const std::string text = folder.text();
+    EXPECT_NE(text.find("background: \"#C81E1E\""), std::string::npos) << text;
+    EXPECT_NE(text.find(" bold\""), std::string::npos) << text;
+    EXPECT_NE(text.find(theme + ": {"), std::string::npos) << text;
+    EXPECT_NE(text.find("// keep"), std::string::npos) << text;
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return reddish(app.colorOf("cppEditorText")); })) << "the open editor follows";
+
+    // Reset C++ to All languages: the keys go, and the editor goes back.
+    openOptions(app);
+    ASSERT_FALSE(HasFatalFailure());
+    app.clickRow("optionsTree", "Fonts and Colors");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.find("fcLanguages").visible; }));
+    app.clickSegment("fcLanguages", 1);
+    EXPECT_EQ(textProperty(app, "fcResetLanguage"), "Reset C++ to All languages");
+    app.click("fcResetLanguage");
+    app.click("optionsOk");
+    ASSERT_TRUE(gone(app, "optionsOk"));
+    EXPECT_EQ(folder.text().find("appearance"), std::string::npos) << folder.text();
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return !reddish(app.colorOf("cppEditorText")); }));
     EXPECT_TRUE(app.closeWindow());
 }
 

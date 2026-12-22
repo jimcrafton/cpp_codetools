@@ -44,9 +44,6 @@ private:
     std::string body_;
 };
 
-// s as a JSON string literal (UTF-8 sanitized).
-std::string jsonQuote(std::string_view s);
-
 struct SidecarConfig {
     std::filesystem::path python;    // the bundled python.exe; empty: run `script` itself (a test's fake sidecar)
     std::filesystem::path script;    // claude_panel.py

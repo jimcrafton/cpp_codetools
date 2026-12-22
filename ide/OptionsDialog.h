@@ -2,6 +2,8 @@
 
 #include "OptionsCatalog.h"
 
+#include <newui/delegate.h>
+
 #include <newui/controls.h>
 #include <newui/dialogs.h>
 
@@ -16,6 +18,8 @@ namespace codetools
     // Tools > Options (docs/ide-plan.md I-1). A tree of OptionsCatalog groups, one row per setting; Apply and OK write the
     // changes into the settings file, keeping what the user wrote there. The chrome is Resources/options.newui, each row
     // Resources/optionrow.newui.
+    class FontsColorsPage;
+
     class OptionsDialog : public newui::Dialog
     {
     public:
@@ -47,6 +51,8 @@ namespace codetools
 
         void fillTree();
         void showGroup(const std::string& path);
+        // The option rows, or the Fonts and Colors page in their place.
+        void showPage(bool fontsAndColors);
         void showRows(const std::vector<const OptionDef*>& options, bool headings);
         void clearRows();
         Row makeRow(const OptionDef& option, bool heading);
@@ -79,5 +85,6 @@ namespace codetools
         newui::SubView* rowsView_ = nullptr;
         newui::Label* status_ = nullptr;
         newui::Button* applyButton_ = nullptr;
+        FontsColorsPage* fontsColors_ = nullptr;
     };
 }

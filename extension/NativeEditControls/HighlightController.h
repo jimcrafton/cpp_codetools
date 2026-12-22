@@ -4,6 +4,8 @@
 #include <newui/textfolding.h>
 #include <newui/textstyle.h>
 
+#include "EditorAppearance.h"
+
 #include <lex/highlight.h>
 
 #include <any>
@@ -17,6 +19,10 @@
 namespace CodeToolsVsix
 {
     // ---- the lex -> newui bridge, shared by every highlighted editor -------------------------------
+
+    // lex's (and EditorAppearance's) colors are 0xAARRGGBB.
+    newui::Color colorFromArgb(std::uint32_t argb);
+    std::uint32_t argbFromColor(const newui::Color& color);
 
     // The TextStyleSheet style name for a lex style (nullptr: drawn in the control's own look).
     const char* highlightStyleName(lex::StyleId style);
@@ -58,6 +64,11 @@ namespace CodeToolsVsix
     // `fadeStrength` (percent) is how far kInactiveFadedStyleName moves the text's colors toward the theme's background.
     constexpr int kDefaultFadeStrength = 70;
     std::unique_ptr<newui::TextStyleSheet> highlightStyleSheet(const lex::Theme& theme, int fadeStrength = kDefaultFadeStrength);
+    // A code control's font, text color and parts (background, gutter, selection, current line) from `look`; what it doesn't
+    // set goes back to the control's defaults. The token colors are the style sheet's (below).
+    void applyEditorLook(newui::TextFoldingControl& control, const EditorAppearance::Resolved& look);
+    // The same with the editor parts a user set (Options > Fonts and Colors).
+    std::unique_ptr<newui::TextStyleSheet> highlightStyleSheet(const EditorAppearance::Resolved& look, int fadeStrength = kDefaultFadeStrength);
 
     // A squiggle (kProblemStyleName, or kWarningStyleName) over [start, start + length) of a text
     // textSize long - at least one character, so a zero-length problem (say "unexpected end of
@@ -141,8 +152,10 @@ namespace CodeToolsVsix
         void clearOverlayAnalyzer();
         // Runs the second pass again on the text as it is (a setting it reads changed), after its usual pause.
         void rerunOverlay();
-        // The theme (dark/light) changed: restyle with the matching sheet.
+        // The theme (dark/light) or the appearance settings changed: restyle with the matching sheet.
         void refreshTheme();
+        // The EditorAppearance language whose colors the sheet uses (EditorAppearance::kAll by default).
+        void setLanguage(const std::string& language);
         // Whether skipped code (the overlay's kInactiveStyleName lines) shows its colors faded; on by default.
         void setFadeInactive(bool fade);
         // How strong the fade is, 0 to 100 percent (clamped); restyles the control.
@@ -175,6 +188,12 @@ namespace CodeToolsVsix
         // came meanwhile. One worker at a time; requests made while it runs collapse into the
         // latest. With no run loop running (tests) it runs now. UI thread.
         void requestOccurrenceRanges(OccurrenceQuery query);
+
+        // Runs `lookup` on a worker with the text as it is now; what it returns runs on the UI thread, unless the
+        // text changed meanwhile or this is gone. Lookups don't wait for each other. With no run loop (tests) both
+        // run now. UI thread.
+        using Lookup = std::function<std::function<void()>(const std::wstring& text)>;
+        void requestLookup(Lookup lookup);
 
         // The jump-target tint (kTargetStyleName). Kept until the text is next edited, or replaced by
         // the next call. UI thread.
@@ -235,6 +254,7 @@ namespace CodeToolsVsix
 
         bool fadeInactive_ = true;
         int fadeStrength_ = kDefaultFadeStrength;
+        std::string language_ = EditorAppearance::kAll;
         newui::TextStyleSheet* currentSheet() const;
     };
 }

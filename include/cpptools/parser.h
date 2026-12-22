@@ -39,6 +39,14 @@ struct Occurrence {
     std::size_t length = 0;
 };
 
+// Where a declaration is written: 1-based line and column (bytes), and the byte offset, in `path`.
+struct SymbolLocation {
+    std::string path;
+    std::size_t line = 0;
+    std::size_t column = 0;
+    std::size_t offset = 0;
+};
+
 // A function definition's whole extent, byte range [start, end) in the file a Session is holding.
 struct FunctionExtent {
     std::string name;   // "Widget::paint" for a member
@@ -134,6 +142,17 @@ public:
 
     // Whether the symbol at byte `offset` is a local variable or parameter of a function.
     bool isLocalAt(std::size_t offset) const;
+
+    // What the name at byte `offset` is, for a tooltip: its kind and declaration ("local int total",
+    // "method int Item::cost() const", "class Item"), then its brief doc comment on the next line if it has one.
+    // Empty when the offset isn't on a name (or nothing is parsed). Macros aren't seen (no preprocessing record).
+    std::string describeAt(std::size_t offset) const;
+    // Whether the last update() parsed exactly `content` (else offsets into it may point elsewhere).
+    bool holds(const std::string& content) const;
+
+    // Where the name at byte `offset` is defined: its definition when the translation unit has it, else its
+    // declaration; on a definition itself, its first declaration if that is elsewhere. False when not on a name.
+    bool definitionAt(std::size_t offset, SymbolLocation& out) const;
 
 private:
     static bool isReservedWord(const std::string& name);

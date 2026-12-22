@@ -71,7 +71,7 @@ namespace CodeToolsVsix
             ::SendMessageW(tip_, TTM_SETMAXTIPWIDTH, 0, 400);   // also enables multi-line text
             text_ = L" ";
             TOOLINFOW info = toolInfo();
-            info.uFlags = TTF_TRACK | TTF_ABSOLUTE;
+            info.uFlags = TTF_TRACK | TTF_ABSOLUTE | TTF_TRANSPARENT;   // clicks go to what is under it
             info.lpszText = const_cast<wchar_t*>(text_.c_str());
             ::SendMessageW(tip_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&info));
             return true;
@@ -81,7 +81,7 @@ namespace CodeToolsVsix
         {
             TOOLINFOW info{};
             info.cbSize = sizeof(info);
-            info.uFlags = TTF_TRACK | TTF_ABSOLUTE;
+            info.uFlags = TTF_TRACK | TTF_ABSOLUTE | TTF_TRANSPARENT;   // clicks go to what is under it
             info.hwnd = owner_;
             info.uId = kToolId;
             return info;

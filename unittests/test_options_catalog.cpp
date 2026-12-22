@@ -105,6 +105,20 @@ TEST(OptionsCatalog, AChangeIsSetInPlaceAndADefaultRemovesItsKey)
     EXPECT_EQ(*out, L"// mine\n{\n  editor: {\n    // I like it\n  },\n  mcp: { policy: \"full\" },\n  claude: { maxTurns: 80 },\n}\n");
 }
 
+TEST(OptionsCatalog, AKeyChangeSetsOrRemovesItsNestedKey)
+{
+    const std::wstring source = L"{\n  appearance: { cpp: { dark: { keyword: \"#112233\" } } },\n}\n";
+    const std::vector<codetools::KeyChange> changes = {
+        {"CodeTools.appearance.cpp.dark.keyword", std::nullopt},
+        {"CodeTools.appearance.all.light.selection", std::wstring(L"\"#FF000040\"")},
+    };
+    const std::optional<std::wstring> out = OptionsCatalog::applyKeyChanges(source, changes);
+    ASSERT_TRUE(out);
+    EXPECT_EQ(out->find(L"cpp"), std::wstring::npos) << "the emptied objects go too";
+    EXPECT_NE(out->find(L"selection: \"#FF000040\""), std::wstring::npos);
+    EXPECT_EQ(out->find(L"appearance"), out->rfind(L"appearance")) << "added to the object that is there";
+}
+
 TEST(OptionsCatalog, ABrokenFileIsNotWritten)
 {
     EXPECT_FALSE(OptionsCatalog::applyChanges(L"{ editor: ", {{&optionFor(S::kWordWrap), L"true"}}));

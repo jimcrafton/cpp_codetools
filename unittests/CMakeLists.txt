@@ -97,7 +97,7 @@ endif()
 
 # cppbuild_tests - presets, problem parsing, the process runner, and a real Ninja build of a tiny project (skipped
 # when no Visual Studio with the C++ tools is installed).
-add_executable(cppbuild_tests test_build.cpp test_build_backend.cpp test_bob_build.cpp)
+add_executable(cppbuild_tests test_build.cpp test_build_backend.cpp test_bob_build.cpp test_bob_serve.cpp)
 target_link_libraries(cppbuild_tests PRIVATE cppbuild GTest::gtest_main)
 # The bob tests read bobc output captured from real runs, and build with a real bobc when the bob checkout has one.
 target_compile_definitions(cppbuild_tests PRIVATE BOB_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/bob" BOB_TEST_ROOT="${CPPCODETOOLS_BOB_ROOT}")
@@ -189,6 +189,7 @@ add_executable(nativeeditcontrols_tests
     test_fonts_model.cpp
     test_host_location_opener.cpp
     test_settings.cpp
+    test_editor_appearance.cpp
     test_explorer_model.cpp
     test_object_lookup.cpp
     test_project_explorer.cpp
