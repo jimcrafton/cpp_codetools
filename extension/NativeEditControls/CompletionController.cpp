@@ -1,0 +1,647 @@
+#include "CompletionController.h"
+
+#include "HighlightController.h"
+#include "PaintUtils.h"
+
+#include <newui/controls.h>
+#include <newui/font.h>
+#include <newui/items.h>
+#include <newui/popupframe.h>
+#include <newui/rootview.h>
+#include <newui/texthistory.h>
+#include <newui/uicolormanager.h>
+#include <newui/utils.h>
+
+#include <algorithm>
+#include <cwctype>
+#include <functional>
+#include <map>
+
+namespace CodeToolsVsix
+{
+    CompletionList::CompletionList()
+    {
+        setName("completionList");
+        setVisible(true);
+        onMouseDown.add(this, &CompletionList::handleMouseDown);
+        onMouseWheel.add(this, &CompletionList::handleMouseWheel);
+    }
+
+    void CompletionList::setRows(std::vector<CompletionItem> rows, std::size_t selected)
+    {
+        rows_ = std::move(rows);
+        selected_ = selected < rows_.size() ? selected : 0;
+        first_ = 0;
+        scrollToSelection();
+        style().markDirty();
+    }
+
+    void CompletionList::moveSelection(long delta)
+    {
+        if (rows_.empty()) {
+            return;
+        }
+        const long last = static_cast<long>(rows_.size()) - 1;
+        long next = static_cast<long>(selected_) + delta;
+        if (next < 0) {
+            next = 0;
+        }
+        if (next > last) {
+            next = last;
+        }
+        selected_ = static_cast<std::size_t>(next);
+        scrollToSelection();
+        style().markDirty();
+    }
+
+    void CompletionList::scrollToSelection()
+    {
+        if (selected_ < first_) {
+            first_ = selected_;
+        }
+        else if (selected_ >= first_ + kVisibleRows) {
+            first_ = selected_ + 1 - kVisibleRows;
+        }
+    }
+
+    float CompletionList::rowHeight() const
+    {
+        return kRowHeight.toPixelsY(displayMetrics());
+    }
+
+    float CompletionList::preferredWidth() const
+    {
+        const newui::DisplayMetrics metrics = displayMetrics();
+        newui::Font font = newui::FontManager::getSystemFont(newui::SystemUIFont::Message);
+        BLFont* blFont = font.blFont();
+        double widest = 0.0;
+        if (blFont != nullptr && blFont->is_valid()) {
+            for (const CompletionItem& row : rows_) {
+                double width = measureTextWidth(*blFont, row.name);
+                if (!row.detail.empty()) {
+                    width += kGap.toPixelsX(metrics) + measureTextWidth(*blFont, row.detail);
+                }
+                if (width > widest) {
+                    widest = width;
+                }
+            }
+        }
+        const float chrome = kInset.toPixelsX(metrics) * 3.0f + kIconSize.toPixelsX(metrics) + 2.0f;
+        float width = static_cast<float>(widest) + chrome;
+        const float least = kMinWidth.toPixelsX(metrics);
+        const float most = kMaxWidth.toPixelsX(metrics);
+        if (width < least) {
+            width = least;
+        }
+        if (width > most) {
+            width = most;
+        }
+        return width;
+    }
+
+    std::string CompletionList::iconFor(const std::string& kind)
+    {
+        const char* name = nullptr;
+        if (kind == "method" || kind == "message" || kind == "constructor") {
+            name = kind == "constructor" ? "symbols/ctor" : "symbols/method";
+        }
+        else if (kind == "function") {
+            name = "symbols/function";
+        }
+        else if (kind == "field") {
+            name = "symbols/field";
+        }
+        else if (kind == "variable" || kind == "local" || kind == "parameter" || kind == "self" || kind == "super") {
+            name = "symbols/variable";
+        }
+        else if (kind == "class" || kind == "protocol") {
+            name = "symbols/class";
+        }
+        else if (kind == "record") {
+            name = "symbols/struct";
+        }
+        else if (kind == "enum" || kind == "member") {
+            name = "symbols/enum";
+        }
+        else if (kind == "namespace" || kind == "module") {
+            name = "symbols/namespace";
+        }
+        else if (kind == "type") {
+            name = "symbols/typedef";
+        }
+        else if (kind == "macro") {
+            name = "symbols/macro";
+        }
+        if (name == nullptr) {
+            return std::string();
+        }
+        return std::string("Images/icons/cpp-symbol-icons-32/") + (newui::UIColorManager::isDarkMode() ? "dark/" : "light/") + name + ".svg";
+    }
+
+    void CompletionList::paint(BLContext& ctx)
+    {
+        const newui::Size size = bounds().size();
+        if (size.width <= 0.0f || size.height <= 0.0f) {
+            return;
+        }
+        const newui::DisplayMetrics metrics = displayMetrics();
+        const float height = rowHeight();
+        const float inset = kInset.toPixelsX(metrics);
+        const float iconSize = kIconSize.toPixelsX(metrics);
+        const float gap = kGap.toPixelsX(metrics);
+
+        ctx.set_fill_style(newui::UIColorManager::colorFor(newui::UIColorRole::ControlBackground).toBLRgba32());
+        ctx.fill_rect(BLRect(0.0, 0.0, size.width, size.height));
+
+        newui::Font font = newui::FontManager::getSystemFont(newui::SystemUIFont::Message);
+        BLFont* blFont = font.blFont();
+        for (std::size_t i = first_; i < rows_.size() && i < first_ + kVisibleRows; ++i) {
+            const CompletionItem& row = rows_[i];
+            const float top = static_cast<float>(i - first_) * height + 1.0f;
+            const bool selected = i == selected_;
+            if (selected) {
+                ctx.set_fill_style(newui::UIColorManager::colorFor(newui::UIColorRole::HighlightBackground).toBLRgba32());
+                ctx.fill_rect(BLRect(1.0, top, size.width - 2.0, height));
+            }
+            const newui::Color text = newui::UIColorManager::colorFor(selected ? newui::UIColorRole::HighlightText : newui::UIColorRole::ControlText);
+            const newui::Color dim = selected ? text : newui::UIColorManager::colorFor(newui::UIColorRole::MutedText);
+            float x = inset;
+            const std::string icon = iconFor(row.kind);
+            if (!icon.empty()) {
+                newui::Item::paintItemIcon(ctx, x, top + height * 0.5f, icon, iconSize, 0.0f);
+            }
+            x += iconSize + inset;
+            const double nameWidth = blFont != nullptr && blFont->is_valid() ? measureTextWidth(*blFont, row.name) : 0.0;
+            const float right = size.width - inset;
+            paintText(ctx, newui::Rect(x, top, right - x, height), row.name, text);
+            const float detailLeft = x + static_cast<float>(nameWidth) + gap;
+            if (!row.detail.empty() && detailLeft < right) {
+                paintText(ctx, newui::Rect(detailLeft, top, right - detailLeft, height), row.detail, dim);
+            }
+        }
+
+        ctx.set_stroke_style(newui::UIColorManager::colorFor(newui::UIColorRole::ControlBorder).toBLRgba32());
+        ctx.set_stroke_width(1.0);
+        ctx.stroke_rect(BLRect(0.5, 0.5, size.width - 1.0, size.height - 1.0));
+    }
+
+    void CompletionList::automationItems(std::vector<newui::AutomationItem>& out) const
+    {
+        const float height = rowHeight();
+        for (std::size_t i = first_; i < rows_.size() && i < first_ + kVisibleRows; ++i) {
+            newui::AutomationItem item;
+            item.kind = rows_[i].kind;
+            item.text = rows_[i].name;
+            item.detail = rows_[i].detail;
+            item.selected = i == selected_;
+            item.bounds = newui::Rect(0.0f, static_cast<float>(i - first_) * height + 1.0f, bounds().size().width, height);
+            out.push_back(item);
+        }
+    }
+
+    newui::SyncReturn CompletionList::handleMouseDown(newui::View&, const newui::Point& pt, std::uint32_t, std::uint32_t)
+    {
+        const float height = rowHeight();
+        if (height <= 0.0f || pt.y < 1.0f) {
+            return newui::SyncReturn::Handled;
+        }
+        const std::size_t row = first_ + static_cast<std::size_t>((pt.y - 1.0f) / height);
+        if (row < rows_.size()) {
+            selected_ = row;
+            style().markDirty();
+            onChosen(*this, row);
+        }
+        return newui::SyncReturn::Handled;
+    }
+
+    newui::SyncReturn CompletionList::handleMouseWheel(newui::View&, const newui::Point&, float delta)
+    {
+        if (rows_.size() <= kVisibleRows) {
+            return newui::SyncReturn::Handled;
+        }
+        const std::size_t most = rows_.size() - kVisibleRows;
+        if (delta > 0.0f) {
+            first_ = first_ >= 3 ? first_ - 3 : 0;
+        }
+        else {
+            first_ = first_ + 3 < most ? first_ + 3 : most;
+        }
+        style().markDirty();
+        return newui::SyncReturn::Handled;
+    }
+
+    CompletionController::CompletionController(newui::TextControl& text)
+        : text_(text)
+    {
+        connect(text_.onKeyDownFirst, [this](auto&&... a) { return handleKey(std::forward<decltype(a)>(a)...); });
+        connect(text_.onCharTyped, [this](auto&&... a) { return handleChar(std::forward<decltype(a)>(a)...); });
+        connect(text_.onMouseDown, [this](newui::View&, const newui::Point&, std::uint32_t, std::uint32_t) {
+            close();   // the caret is going somewhere else
+            return newui::SyncReturn::Ignored;
+        });
+        connect(text_.onLostFocus, [this](newui::View&) {
+            close();
+            return newui::SyncReturn::Ignored;
+        });
+    }
+
+    void CompletionController::beforeDestruction()
+    {
+        newui::RunLoop::current().cancelPosts(this);
+        newui::Controller::beforeDestruction();
+    }
+
+    bool CompletionController::isWordChar(wchar_t c)
+    {
+        return c == L'_' || c == L':' || std::iswalnum(c) != 0;
+    }
+
+    std::size_t CompletionController::wordStart(const std::wstring& text, std::size_t caret)
+    {
+        std::size_t at = caret <= text.size() ? caret : text.size();
+        while (at > 0 && isWordChar(text[at - 1]) && text[at - 1] != L':') {
+            --at;
+        }
+        return at;
+    }
+
+    bool CompletionController::inCommentOrString(const newui::TextControl& text, const std::wstring& all, std::size_t offset)
+    {
+        const bool lineStart = offset == 0 || offset > all.size() || all[offset - 1] == L'\n' || all[offset - 1] == L'\r';
+        const std::vector<newui::text::TextStyleRange>& colors = text.styleLayer(HighlightController::kColorsLayer);
+        for (const newui::text::TextStyleRange& range : colors) {
+            if (range.style != "comment" && range.style != "string") {
+                continue;
+            }
+            const bool covers = range.start <= offset && offset < range.start + range.length;
+            const bool coversBefore = !lineStart && range.start <= offset - 1 && offset - 1 < range.start + range.length;
+            if (covers || coversBefore) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    std::vector<CompletionItem> CompletionController::mergedByName(std::vector<CompletionItem> items)
+    {
+        std::vector<CompletionItem> out;
+        std::vector<std::size_t> more;   // per row of out: how many more had its name
+        std::map<std::string, std::size_t> rowOf;
+        for (CompletionItem& item : items) {
+            const auto found = rowOf.find(item.name);
+            if (found != rowOf.end()) {
+                ++more[found->second];
+                continue;
+            }
+            rowOf[item.name] = out.size();
+            out.push_back(std::move(item));
+            more.push_back(0);
+        }
+        for (std::size_t i = 0; i < out.size(); ++i) {
+            if (more[i] > 0) {
+                out[i].detail += (out[i].detail.empty() ? "" : "  ") + std::string("(+") + std::to_string(more[i]) +
+                                 (more[i] == 1 ? " overload)" : " overloads)");
+            }
+        }
+        return out;
+    }
+
+    bool CompletionController::spellsWordStarts(const std::string& name, const std::string& lowerName, const std::string& lowerTyped)
+    {
+        const auto isUpper = [](char c) { return c >= 'A' && c <= 'Z'; };
+        const auto isLower = [](char c) { return c >= 'a' && c <= 'z'; };
+        const std::size_t n = name.size();
+        const std::size_t m = lowerTyped.size();
+        // known[(i * (m + 1) + j) * 2 + follows]: 0 not worked out, 1 fails, 2 matches - for "the typed characters from j
+        // on can be found from name position i", `follows` meaning the previous typed one was name[i - 1].
+        std::vector<char> known((n + 1) * (m + 1) * 2, 0);
+        std::function<bool(std::size_t, std::size_t, bool)> from = [&](std::size_t i, std::size_t j, bool follows) -> bool {
+            if (j == m) {
+                return true;
+            }
+            if (i == n) {
+                return false;
+            }
+            char& memo = known[(i * (m + 1) + j) * 2 + (follows ? 1 : 0)];
+            if (memo != 0) {
+                return memo == 2;
+            }
+            const bool wordStart = i == 0 || (isUpper(name[i]) && isLower(name[i - 1])) || name[i - 1] == '_' || name[i - 1] == ':';
+            bool found = lowerName[i] == lowerTyped[j] && (wordStart || follows) && from(i + 1, j + 1, true);
+            if (!found) {
+                found = from(i + 1, j, false);
+            }
+            memo = found ? 2 : 1;
+            return found;
+        };
+        return from(0, 0, false);
+    }
+
+    int CompletionController::fit(const std::string& name, const std::string& typed)
+    {
+        if (typed.empty()) {
+            return 1;
+        }
+        const std::string lowerName = newui::toLowerCase(name);
+        const std::string lowerTyped = newui::toLowerCase(typed);
+        if (name == typed) {
+            return 1;
+        }
+        if (lowerName == lowerTyped) {
+            return 2;
+        }
+        if (name.compare(0, typed.size(), typed) == 0) {
+            return 3;
+        }
+        if (lowerName.compare(0, lowerTyped.size(), lowerTyped) == 0) {
+            return 4;
+        }
+        // Word starts: the first character, a capital after a small letter, and what follows _ or :. A typed character
+        // matches one of those, or the character right after the last one matched.
+        if (spellsWordStarts(name, lowerName, lowerTyped)) {
+            return 5;
+        }
+        if (lowerName.find(lowerTyped) != std::string::npos) {
+            return 6;
+        }
+        std::size_t at = 0;
+        for (char c : lowerName) {
+            if (at < lowerTyped.size() && c == lowerTyped[at]) {
+                ++at;
+            }
+        }
+        return at == lowerTyped.size() ? 7 : 0;
+    }
+
+    std::vector<std::size_t> CompletionController::matching(const std::vector<CompletionItem>& items, const std::wstring& typed)
+    {
+        struct Ranked {
+            int fit = 0;
+            std::size_t length = 0;
+            std::size_t index = 0;
+        };
+        const std::string utf8 = newui::wideToUtf8(typed);
+        std::vector<Ranked> ranked;
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            const int how = fit(items[i].name, utf8);
+            if (how != 0) {
+                // Length breaks ties only where the rest of the name is what's left to type.
+                const bool lengthCounts = how >= 3 && how <= 5;
+                ranked.push_back(Ranked{ how, lengthCounts ? items[i].name.size() : 0, i });
+            }
+        }
+        std::stable_sort(ranked.begin(), ranked.end(), [](const Ranked& a, const Ranked& b) {
+            if (a.fit != b.fit) {
+                return a.fit < b.fit;
+            }
+            return a.length < b.length;
+        });
+        std::vector<std::size_t> out;
+        out.reserve(ranked.size());
+        for (const Ranked& entry : ranked) {
+            out.push_back(entry.index);
+        }
+        return out;
+    }
+
+    bool CompletionController::ensurePopup()
+    {
+        if (popup_ != nullptr && list_ != nullptr) {
+            return true;
+        }
+        newui::RootView* root = text_.rootView();
+        HWND owner = root != nullptr && root->windowHandle() != nullptr ? ::GetAncestor(root->windowHandle(), GA_ROOT) : nullptr;
+        if (owner == nullptr) {
+            return false;
+        }
+        if (popup_ != nullptr) {
+            popup_->free();   // its views went with the window that owned it
+            popup_ = nullptr;
+        }
+        popup_ = createOwned<newui::PopupFrame>();
+        popup_->setSwallowsOutsideClick(false);   // a click elsewhere closes the list and does what it does
+        connect(popup_->onDismissed, [this](newui::PopupFrame&) {
+            open_ = false;   // a click outside it
+            return newui::SyncReturn::Ignored;
+        });
+        list_ = new CompletionList();
+        connect(list_->onFreeing(), [this](newui::Component&) {
+            list_ = nullptr;
+            return newui::SyncReturn::Ignored;
+        });
+        connect(list_->onChosen, [this](CompletionList&, std::size_t) {
+            newui::RunLoop::current().post(this, [this]() { accept(); });   // not inside the popup's own click
+            return newui::SyncReturn::Handled;
+        });
+        auto layout = std::make_unique<newui::FlexLayout>(newui::Orientation::Vertical);
+        layout->setSpacing(0.0f);
+        layout->setPadding(0.0f);
+        popup_->rootView().setLayout(std::move(layout));
+        list_->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
+        popup_->rootView().addChild(list_);
+        popup_->setBounds(newui::Rect(0.0f, 0.0f, 10.0f, 10.0f));
+        if (!popup_->initialize(owner)) {
+            popup_->free();
+            popup_ = nullptr;
+            list_ = nullptr;
+            return false;
+        }
+        return true;
+    }
+
+    void CompletionController::show(std::size_t start, std::vector<CompletionItem> items)
+    {
+        const bool ready = !items.empty() && ensurePopup();   // first: building the popup may move the focus about
+        items_ = mergedByName(std::move(items));
+        start_ = start;
+        anchorX_ = text_.controller().caretDocumentRect().left();
+        open_ = ready;
+        refresh();
+    }
+
+    void CompletionController::refresh()
+    {
+        if (!open_ || list_ == nullptr || text_.controller().cursors().size() != 1) {
+            close();
+            return;
+        }
+        const std::wstring text = text_.model().text();
+        const std::size_t caret = text_.controller().cursors().front().caret;
+        if (caret < start_ || caret > text.size()) {
+            close();
+            return;
+        }
+        const std::wstring typed = text.substr(start_, caret - start_);
+        for (wchar_t c : typed) {
+            if (!isWordChar(c)) {
+                close();
+                return;
+            }
+        }
+        shown_ = matching(items_, typed);
+        if (shown_.empty()) {
+            close();
+            return;
+        }
+        const std::size_t selected = 0;   // the best fit
+        std::vector<CompletionItem> rows;
+        rows.reserve(shown_.size());
+        for (std::size_t index : shown_) {
+            rows.push_back(items_[index]);
+        }
+        list_->setRows(std::move(rows), selected);
+        place();
+    }
+
+    void CompletionController::place()
+    {
+        const newui::Rect caret = text_.controller().caretDocumentRect();
+        const newui::Rect area = text_.controller().textArea();
+        const float lineHeight = caret.size().height > 0.0f ? caret.size().height : 16.0f;
+        // Where the caret was when the list opened: it stays put while the word is typed.
+        const newui::Point local(area.left() + anchorX_ - text_.controller().scrollOffsetX(),
+                                 area.top() + caret.top() - text_.controller().scrollOffsetY());
+        const newui::Point below = text_.localToScreen(newui::Point(local.x, local.y + lineHeight));
+        const newui::Point above = text_.localToScreen(local);
+        const std::size_t rows = list_->rows().size() < CompletionList::kVisibleRows ? list_->rows().size() : CompletionList::kVisibleRows;
+        const float height = static_cast<float>(rows) * list_->rowHeight() + 2.0f;
+        const float width = list_->preferredWidth();
+        float top = below.y;
+        HMONITOR monitor = ::MonitorFromPoint(POINT{ static_cast<LONG>(below.x), static_cast<LONG>(below.y) }, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO info = {};
+        info.cbSize = sizeof(info);
+        float left = below.x;
+        if (monitor != nullptr && ::GetMonitorInfo(monitor, &info)) {
+            if (top + height > static_cast<float>(info.rcWork.bottom) && above.y - height >= static_cast<float>(info.rcWork.top)) {
+                top = above.y - height;
+            }
+            if (left + width > static_cast<float>(info.rcWork.right)) {
+                left = static_cast<float>(info.rcWork.right) - width;
+            }
+        }
+        popup_->moveTo(newui::Rect(left, top, width, height));
+        if (!popup_->isVisible()) {
+            popup_->show();
+        }
+        list_->style().markDirty();
+    }
+
+    void CompletionController::close()
+    {
+        open_ = false;
+        items_.clear();
+        shown_.clear();
+        if (popup_ != nullptr && popup_->isVisible()) {
+            popup_->hide();
+        }
+    }
+
+    bool CompletionController::isOpen() const
+    {
+        return open_ && popup_ != nullptr && popup_->isVisible();
+    }
+
+    bool CompletionController::accept()
+    {
+        if (!isOpen() || list_ == nullptr || list_->rows().empty()) {
+            return false;
+        }
+        const CompletionItem chosen = list_->rows()[list_->selected()];
+        close();
+        const std::wstring text = text_.model().text();
+        const std::size_t caret = text_.controller().cursors().front().caret;
+        if (caret < start_ || caret > text.size()) {
+            return false;
+        }
+        const std::size_t end = caret;   // what follows the caret stays
+        const std::wstring inserted = newui::utf8ToWide(chosen.name);
+        auto* history = dynamic_cast<newui::text::HistoryTextModel*>(&text_.model());
+        if (history != nullptr) {
+            history->beginGroup();
+        }
+        text_.model().replace(newui::text::TextRange(start_, end - start_), inserted);
+        if (history != nullptr) {
+            history->endGroup();
+        }
+        const std::size_t after = start_ + inserted.size();
+        text_.controller().setCursors({ newui::text::TextCursor{ after, after } });
+        onAccepted(*this, chosen);
+        return true;
+    }
+
+    std::vector<std::string> CompletionController::listedNames() const
+    {
+        std::vector<std::string> out;
+        if (isOpen() && list_ != nullptr) {
+            for (const CompletionItem& row : list_->rows()) {
+                out.push_back(row.name);
+            }
+        }
+        return out;
+    }
+
+    std::size_t CompletionController::selectedIndex() const
+    {
+        return list_ != nullptr ? list_->selected() : 0;
+    }
+
+    newui::SyncReturn CompletionController::handleKey(newui::TextControl&, std::uint32_t keyMask, std::uint32_t key)
+    {
+        if (!isOpen()) {
+            return newui::SyncReturn::Ignored;
+        }
+        const std::uint32_t modifiers = keyMask & (newui::kmShift | newui::kmCtrl | newui::kmAlt);
+        if (modifiers == 0) {
+            switch (key) {
+            case newui::vkUpArrow:
+                list_->moveSelection(-1);
+                return newui::SyncReturn::Handled;
+            case newui::vkDownArrow:
+                list_->moveSelection(1);
+                return newui::SyncReturn::Handled;
+            case newui::vkPgUp:
+                list_->moveSelection(-static_cast<long>(CompletionList::kVisibleRows));
+                return newui::SyncReturn::Handled;
+            case newui::vkPgDown:
+                list_->moveSelection(static_cast<long>(CompletionList::kVisibleRows));
+                return newui::SyncReturn::Handled;
+            case newui::vkReturn: {
+                // A word already typed out in full: Enter is a new line, not a choice.
+                const std::wstring all = text_.model().text();
+                const std::size_t caret = text_.controller().cursors().front().caret;
+                const std::wstring typed = caret >= start_ && caret <= all.size() ? all.substr(start_, caret - start_) : std::wstring();
+                if (!list_->rows().empty() && newui::utf8ToWide(list_->rows()[list_->selected()].name) == typed) {
+                    close();
+                    return newui::SyncReturn::Ignored;
+                }
+                accept();
+                return newui::SyncReturn::Handled;
+            }
+            case newui::vkTab:
+                accept();
+                return newui::SyncReturn::Handled;
+            case newui::vkEscape:
+                close();
+                return newui::SyncReturn::Handled;
+            default:
+                break;
+            }
+        }
+        if (key == newui::vkLeftArrow || key == newui::vkRightArrow || key == newui::vkBackSpace || key == newui::vkDelete) {
+            newui::RunLoop::current().post(this, [this]() { refresh(); });   // after the control has moved the caret
+            return newui::SyncReturn::Ignored;
+        }
+        if (key == newui::vkHome || key == newui::vkEnd || (modifiers & (newui::kmCtrl | newui::kmAlt)) != 0) {
+            close();
+        }
+        return newui::SyncReturn::Ignored;
+    }
+
+    newui::SyncReturn CompletionController::handleChar(newui::TextControl&, wchar_t)
+    {
+        if (open_) {
+            refresh();
+        }
+        return newui::SyncReturn::Ignored;
+    }
+}

@@ -1,0 +1,3 @@
+{"path":"setter.bob","range":{"line":6,"column":11,"endLine":6,"endColumn":17,"offset":182,"endOffset":188},"severity":"error","code":"sema.setterSyntax","message":"write the setter as 'count := …'; 'count:' would be an ordinary keyword message","fixes":[{"range":{"line":6,"column":11,"endLine":6,"endColumn":17,"offset":182,"endOffset":188},"text":"count :="}]}
+{"path":"setter.bob","range":{"line":7,"column":14,"endLine":7,"endColumn":28,"offset":206,"endOffset":220},"severity":"error","code":"sema.undeclared","message":"undeclared identifier 'undefinedThing'","fixes":[]}
+2 errors

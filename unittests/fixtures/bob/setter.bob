@@ -1,0 +1,10 @@
+program setter, 1.0.0
+{
+    class Counter { private { raw: int64; } msg count := (n: int64) { raw := n; } }
+    msg main: (args: array) -> int32 {
+        c: Counter;
+        c count: 5;
+        x := undefinedThing + 1;
+        return 0;
+    }
+}
