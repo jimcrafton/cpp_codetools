@@ -82,6 +82,16 @@ namespace codetools
         bool run(build::Action action, const std::string& target, std::string& error);
         build::BuildSession& session() { return session_; }
 
+        // Problems from a language's analysis of one open document as it is typed (bob: bobc --serve), listed after the
+        // class edits' and before the build's (a build problem the same as one of them is left out). Each call replaces
+        // that source's problems for the file; an empty list clears them.
+        void setLiveProblems(const std::string& source, const std::filesystem::path& file, std::vector<build::Diagnostic> problems);
+        // Applies a problem's fix that has a range in its file's editor (opened if need be), as one undo step. False, with
+        // `why`, when the fix has no range or the text there is no longer what it was reported against.
+        bool applyFix(const build::Diagnostic& problem, std::size_t fix, std::string& why);
+        // Edit > Quick Fix (Ctrl+.): the fixes of the problems on the active editor's caret line, as a menu.
+        void showQuickFixes();
+
         // What the Problems list was made from, notes included, and its selected row (counting errors and warnings only).
         std::vector<build::Diagnostic> shownDiagnostics() const;
         std::optional<std::size_t> selectedProblem() const;
@@ -108,7 +118,8 @@ namespace codetools
         void showMarks();
         static std::wstring markKey(const std::filesystem::path& file);
         void updateButtons(bool running);
-        void updateFixButtons();   // "Fix with Claude" needs a selected problem, "Fix build errors" an error
+        void updateFixButtons();   // "Fix with Claude" needs a selected problem, "Fix build errors" an error, "Apply fix" a fix
+        static std::optional<std::size_t> rangedFix(const build::Diagnostic& problem);   // its first fix with a range
 
         IdeContext* context_ = nullptr;
         build::BuildSession session_;
@@ -126,6 +137,7 @@ namespace codetools
         std::size_t shownRun_ = 0;   // Status::firstLine of the run the output shows
         std::size_t seenProblems_ = static_cast<std::size_t>(-1);
         std::vector<build::Diagnostic> editProblems_;   // the class edits' checks found these (listed first)
+        std::map<std::pair<std::string, std::wstring>, std::vector<build::Diagnostic>> live_;   // by source and markKey()
         std::vector<std::string> choiceIds_;
         struct PresetMarks
         {
@@ -152,6 +164,7 @@ namespace codetools
         newui::Button* createBobButton_ = nullptr;
         newui::Button* fixButton_ = nullptr;
         newui::Button* fixAllButton_ = nullptr;
+        newui::Button* applyFixButton_ = nullptr;
         std::vector<std::pair<newui::Button*, std::string>> buttons_;   // button, command id
     };
 }

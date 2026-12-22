@@ -2,6 +2,7 @@
 // process, spoken to in JSON lines. Answers arrive as plain data on the process's worker thread.
 #pragma once
 
+#include "build/diagnostics.h"
 #include "build/process.h"
 
 #include <cstddef>
@@ -49,10 +50,34 @@ struct BobLocation {
     BobRange range;
 };
 
+// One of bobc's declarations (docs/serve.md "Outline items"). kind: unit, import, namespace, class, protocol, record,
+// enum, member, type, extends, field, message, section.
+struct BobOutlineItem {
+    std::string kind;
+    std::string name;
+    std::string detail;
+    BobRange range;
+    BobRange nameRange;
+    std::vector<BobOutlineItem> children;
+};
+
+// What `complete` offers at a position (docs/serve.md): `range` is the word typed so far, which a chosen name replaces.
+struct BobCompletion {
+    std::string name;
+    std::string kind;     // message, local, parameter, field, class, protocol, record, enum, member, type, module
+    std::string detail;
+};
+
 struct BobHover {
     BobRange range;
     std::string text;
 };
+
+// The UTF-8 text a range covers in `text` ("" when the text doesn't have it).
+std::string textInRange(const std::string& text, const BobRange& range);
+// A problem as the build and Problems list it (tool "bobc"); `text` is the file's text the problem was found in, for
+// what each fix replaces.
+Diagnostic toDiagnostic(const std::filesystem::path& file, const BobProblem& problem, const std::string& text);
 
 // What --module-path / --profile / --entry say for a bobc that builds the documents.
 struct BobServeOptions {
@@ -67,6 +92,11 @@ public:
     using ExitHandler = std::function<void(int exitCode)>;                                // worker thread
     using DefinitionHandler = std::function<void(bool ok, const std::vector<BobLocation>& locations)>;
     using HoverHandler = std::function<void(bool ok, const std::optional<BobHover>& hover)>;
+    // version: the document version the outline describes.
+    using OutlineHandler = std::function<void(bool ok, std::int64_t version, const std::vector<BobOutlineItem>& items)>;
+    // `receiver`: the receiver's type when the items are its selectors, empty for the names in scope.
+    using CompleteHandler = std::function<void(bool ok, std::int64_t version, const BobRange& range, const std::string& receiver,
+                                               const std::vector<BobCompletion>& items)>;
 
     BobServer() = default;
     ~BobServer();   // stops the server
@@ -89,9 +119,13 @@ public:
     // Requests: the handler runs once, on the worker thread (or at once, with ok == false, when the server is gone).
     void definition(const std::string& path, std::size_t line, std::size_t column, DefinitionHandler handler);
     void hover(const std::string& path, std::size_t line, std::size_t column, HoverHandler handler);
+    void outline(const std::string& path, OutlineHandler handler);
+    void complete(const std::string& path, std::size_t line, std::size_t column, CompleteHandler handler);
 
     // Parsing what the server writes, for tests.
     static bool parseDiagnostics(const std::string& line, BobDiagnostics& out);
+    // One line of `bobc --diagnostics=json`: a problem and its file. False for anything else.
+    static bool parseProblemLine(const std::string& line, std::string& path, BobProblem& out);
 
 private:
     // ok == false (and an empty line) when the server ended or answered with an error.

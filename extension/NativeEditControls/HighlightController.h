@@ -191,9 +191,10 @@ namespace CodeToolsVsix
 
         // Runs `lookup` on a worker with the text as it is now; what it returns runs on the UI thread, unless the
         // text changed meanwhile or this is gone. Lookups don't wait for each other. With no run loop (tests) both
-        // run now. UI thread.
+        // run now. UI thread. `evenIfChanged`: the answer runs after an edit too (completion, still wanted while the word
+        // is typed on; the answer checks that itself).
         using Lookup = std::function<std::function<void()>(const std::wstring& text)>;
-        void requestLookup(Lookup lookup);
+        void requestLookup(Lookup lookup, bool evenIfChanged = false);
 
         // The jump-target tint (kTargetStyleName). Kept until the text is next edited, or replaced by
         // the next call. UI thread.

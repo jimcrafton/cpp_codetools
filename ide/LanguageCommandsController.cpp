@@ -14,6 +14,8 @@ namespace codetools
         languages_ = std::move(languages);
         context.commands->add(mcpSafe({"edit.goToDefinition", [this]() { goToDefinition(); },
                                        [this]() { return languageOf(activeEditor()) != nullptr; }, newui::vkF12}));
+        context.commands->add(mcpSafe({"edit.complete", [this]() { complete(); }, [this]() { return languageOf(activeEditor()) != nullptr; },
+                                       newui::vkSpaceBar, newui::kmCtrl}));
     }
 
     CodeToolsVsix::CppEditor* LanguageCommandsController::activeEditor() const
@@ -47,5 +49,16 @@ namespace codetools
             return false;
         }
         return language->goToDefinition(*editor, newui::wideToUtf8(context_->documents->tabs().activePath()));
+    }
+
+    bool LanguageCommandsController::complete()
+    {
+        CodeToolsVsix::CppEditor* editor = activeEditor();
+        LanguageController* language = languageOf(editor);
+        if (language == nullptr)
+        {
+            return false;
+        }
+        return language->complete(*editor, newui::wideToUtf8(context_->documents->tabs().activePath()));
     }
 }

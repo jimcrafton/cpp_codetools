@@ -203,6 +203,8 @@ public:
     // Clicks the view `name` (a button that pops up a menu) and returns the menu's items; the menu stays open for
     // choosePopupItem() or closeMenu().
     std::vector<MenuEntry> openPopupBy(const std::string& name);
+    // The same for a menu a key opens (Ctrl+. in an editor): presses it without waiting for idle, then reads the menu.
+    std::vector<MenuEntry> openPopupByKey(WORD virtualKey, bool ctrl = false, bool shift = false);
     // Clicks `item` (its text without '&') in the open popup menu; throws if it is missing or disabled. Pass
     // waitForIdle false when the item may raise a native message box: idle is never answered while one is up.
     void choosePopupItem(const std::string& item, bool waitForIdle = true);

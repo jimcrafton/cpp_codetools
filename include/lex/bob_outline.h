@@ -25,6 +25,7 @@ enum class OutlineKind {
     Field,       // name without the colon, detail: its type
     Message,     // name: the selector (x, at:put:, count:=, +); detail: "-> T" when it has a result
     Global,      // name := value; at unit or namespace level
+    Member,      // an enum member: only bobc's outline (bobc --serve) has them
 };
 
 const char* outlineKindName(OutlineKind kind);

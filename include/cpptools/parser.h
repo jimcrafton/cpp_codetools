@@ -47,6 +47,13 @@ struct SymbolLocation {
     std::size_t offset = 0;
 };
 
+// What code completion offers at a position (Session::completeAt).
+struct Completion {
+    std::string name;     // the text to type: the declaration's name, or a keyword
+    std::string kind;     // method, function, constructor, field, variable, class, enum, member, namespace, type, macro, keyword, name
+    std::string detail;   // its type and signature: "int cost() const"
+};
+
 // A function definition's whole extent, byte range [start, end) in the file a Session is holding.
 struct FunctionExtent {
     std::string name;   // "Widget::paint" for a member
@@ -149,6 +156,11 @@ public:
     std::string describeAt(std::size_t offset) const;
     // Whether the last update() parsed exactly `content` (else offsets into it may point elsewhere).
     bool holds(const std::string& content) const;
+
+    // libclang's code completion at byte `offset` of `content` (the file's whole text now, which may differ from the
+    // last update()): every name that fits there, best first (libclang's priority, then name). Empty before update().
+    // Inaccessible ones are left out.
+    std::vector<Completion> completeAt(const std::string& content, std::size_t offset) const;
 
     // Where the name at byte `offset` is defined: its definition when the translation unit has it, else its
     // declaration; on a definition itself, its first declaration if that is elsewhere. False when not on a name.

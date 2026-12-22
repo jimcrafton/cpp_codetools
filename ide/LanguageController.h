@@ -46,9 +46,62 @@ namespace codetools
         // Go to Definition at the editor's caret; the answer comes later, through definitionFound(). False when it
         // can't be asked (the reason already said).
         virtual bool goToDefinition(CodeToolsVsix::CppEditor& editor, const std::string& path) = 0;
+        // The UTF-16 offset of a 1-based line and column in code points (what the language servers say); npos when the
+        // text is shorter. lineColumnOf() the other way.
+        static std::size_t offsetOf(const std::wstring& text, std::size_t line, std::size_t column);
+        // What asked for completion: Edit > Complete, a character the language triggers on (after a receiver: only its
+        // selectors are wanted), or the first letter of a word typed outside a comment or string. Only Invoked says
+        // when there is nothing.
+        enum class CompletionTrigger
+        {
+            Invoked,
+            Character,
+            Word
+        };
+        // Completion at the editor's caret, in the editor's completion list (CompletionController: the keys, narrowing
+        // and inserting are the same for every language). False when it can't be asked.
+        bool complete(CodeToolsVsix::CppEditor& editor, const std::string& path, CompletionTrigger trigger = CompletionTrigger::Invoked);
 
     protected:
         void beforeDestruction() override;
+
+        // A completion request, for complete(): what was asked, handed back to completionsFound().
+        struct CompletionAsk
+        {
+            std::string path;
+            std::size_t caret = 0;          // UTF-16 offset
+            std::size_t start = 0;          // where the word being completed starts
+            std::uint64_t editVersion = 0;  // the editor's, when asked
+            std::wstring typed;             // the word from start to caret, when asked
+            CompletionTrigger trigger = CompletionTrigger::Invoked;
+            bool automatic() const { return trigger != CompletionTrigger::Invoked; }
+        };
+        // Asks the language what fits at ask.caret; it answers later with completionsFound(). False when it can't
+        // (the reason already said unless ask.automatic()).
+        virtual bool requestCompletions(CodeToolsVsix::CppEditor& editor, const CompletionAsk& ask)
+        {
+            (void)editor;
+            if (!ask.automatic())
+            {
+                say("No completion for this language yet");
+            }
+            return false;
+        }
+        // Whether typing `typed` (now just before `caret` in `text`) asks for completion on its own: C++ after . -> ::,
+        // bob after the space that follows a receiver.
+        virtual bool triggersCompletion(const std::wstring& text, std::size_t caret, wchar_t typed) const
+        {
+            (void)text;
+            (void)caret;
+            (void)typed;
+            return false;
+        }
+        // What starts a line comment ("//", "#"): a word typed after it on its line opens no list, even before the
+        // editor has colored the comment.
+        virtual std::wstring lineCommentStart() const { return std::wstring(); }
+        // The language's answer: shown in the editor's list, unless the tab is gone or its text changed since (other than
+        // the same word typed on, which the list narrows to).
+        void completionsFound(const CompletionAsk& ask, std::vector<CodeToolsVsix::CompletionItem> items);
 
         // The open tabs of this language changed: one opened or closed, or a text changed. Called from the poll, and
         // from sync().
@@ -87,13 +140,16 @@ namespace codetools
         struct Hooks
         {
             std::string path;
-            std::vector<newui::ScopedConnection> connections;   // [0] onPointerRest; cleared if the editor goes first
+            std::vector<newui::ScopedConnection> connections;   // [0] onPointerRest, [1] onCharTyped; cleared if the editor goes first
         };
         void poll();
         void hookEditors(const std::vector<OpenDocument>& documents);
+        // After a character is typed: what, if anything, it asks for.
+        void charTyped(const std::string& path, newui::TextControl& text, wchar_t typed);
 
         std::size_t pollHash_ = 0;   // the language's tabs, their texts' versions and pollKey()
         bool synced_ = false;
         std::map<CodeToolsVsix::CppEditor*, Hooks> hooks_;
+        std::map<CodeToolsVsix::CppEditor*, std::size_t> wordAsked_;   // where the last word asked about by typing starts
     };
 }

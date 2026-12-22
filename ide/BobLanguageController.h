@@ -3,6 +3,7 @@
 #include "LanguageController.h"
 
 #include <build/bobserve.h>
+#include <lex/bob_outline.h>
 
 #include <cstdint>
 #include <map>
@@ -27,6 +28,10 @@ namespace codetools
         bool goToDefinition(CodeToolsVsix::CppEditor& editor, const std::string& path) override;
 
     protected:
+        bool requestCompletions(CodeToolsVsix::CppEditor& editor, const CompletionAsk& ask) override;
+        // After a space that follows a name, a literal or a closing bracket: the receiver's selectors.
+        bool triggersCompletion(const std::wstring& text, std::size_t caret, wchar_t typed) const override;
+        std::wstring lineCommentStart() const override { return L"#"; }
         void documentsChanged(const std::vector<OpenDocument>& documents) override;
         std::size_t pollKey() const override;
         bool wantsSync() const override;
@@ -37,14 +42,21 @@ namespace codetools
         struct Document
         {
             std::int64_t version = 0;
+            std::uint64_t editVersion = 0;   // the editor's editVersion() for the text sent as `version`
             std::size_t hash = 0;
-            bool shown = false;   // its editor shows marks from the server
+            std::string text;     // as sent with `version` (what fixes replace)
+            bool shown = false;   // its editor shows marks, and Problems lists rows, from the server
         };
 
         // Starts (or restarts, when the folder's bobc or module folders changed) the server; false when none can run.
         bool ensureServer();
         void stopServer();
         void showDiagnostics(const build::BobDiagnostics& diagnostics);
+        // Asks for the document's outline; the editor takes it if its text is still the one sent.
+        void requestOutline(const std::string& path);
+        static std::vector<lex::bob::OutlineItem> toOutline(const std::vector<build::BobOutlineItem>& items);
+        // Takes the server's marks out of the editor and its rows out of Problems.
+        void clearShown(const std::string& path, Document& document);
         void clearMarks();
         // The options for a document that is a uefi or freestanding target's main file (null: the server's).
         bool optionsFor(const std::string& path, build::BobServeOptions& out) const;

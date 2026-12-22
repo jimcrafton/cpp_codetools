@@ -1,4 +1,5 @@
 #include "build/bobbackend.h"
+#include "build/process.h"
 
 #include <algorithm>
 #include <set>
@@ -166,8 +167,29 @@ bool BobBackend::prepare(const std::string& /*choice*/, Environment& env, const 
         return false;
     }
     env = currentEnvironment();
+    const auto stamp = std::filesystem::last_write_time(bobc, ec);
+    const std::string key = bobc.u8string() + "|" + std::to_string(ec ? 0 : stamp.time_since_epoch().count());
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (key == bobcJsonKey_) {
+            bobc_ = bobc;
+            return true;
+        }
+    }
+    ProcessOptions help;
+    help.args = {bobc.u8string(), "--help"};
+    std::vector<std::string> lines;
+    std::string helpError;
+    bool json = false;
+    if (runAndCapture(help, lines, helpError) >= 0) {
+        for (const std::string& line : lines) {
+            json = json || line.find("--diagnostics=json") != std::string::npos;
+        }
+    }
     std::lock_guard<std::mutex> lock(mutex_);
     bobc_ = bobc;
+    bobcJson_ = json;
+    bobcJsonKey_ = key;
     return true;
 }
 
@@ -218,6 +240,7 @@ bool BobBackend::buildSteps(const std::string& choice, Action action, const std:
                             std::string& error) {
     bob::Project project;
     std::filesystem::path bobc;
+    bool json = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!errors_.empty()) {
@@ -228,6 +251,7 @@ bool BobBackend::buildSteps(const std::string& choice, Action action, const std:
         }
         project = project_;
         bobc = bobc_;
+        json = bobcJson_;
     }
     const bob::Profile* profile = project.profile(choice);
     if (profile == nullptr) {
@@ -301,6 +325,9 @@ bool BobBackend::buildSteps(const std::string& choice, Action action, const std:
             }
             BuildStep step;
             step.command = bob::bobcCommand(project, bobc, *profile, *t, order[i]);
+            if (json) {
+                step.command.push_back("--diagnostics=json");   // ranges and ranged fixes (the text parser reads an older bobc)
+            }
             steps.push_back(std::move(step));
         }
     }

@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -257,7 +258,9 @@ TEST(CodetoolsBobGui, ABobProjectBuildsModulesFirstShowsItsProblemsAndRuns) {
     ASSERT_NE(module, std::string::npos) << output;
     ASSERT_NE(program, std::string::npos) << output;
     EXPECT_LT(module, program) << "modules first:\n" << output;
-    EXPECT_EQ(0, static_cast<int>(app.table("problemsTable").number("rowCount")));
+    // bobc --serve's rows for greet.bob follow the typing a poll later, so they can still be there as the build ends.
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.table("problemsTable").number("rowCount") == 0; }))
+        << app.table("problemsTable").raw();
     EXPECT_TRUE(fs::exists(folder.project() / "out" / "debug" / "greet.bobi"));
 
     app.key(VK_F5, true);   // Ctrl+F5: up to date, then runs
@@ -285,10 +288,8 @@ TEST(CodetoolsBobGui, CreateBobJson5DraftsOneAsAnUnsavedTab) {
     EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.textOf("buildPreset").find("debug") != std::string::npos; }));
 }
 
-// B-3's exit test: with a bobc that has --serve, an error typed into a bob tab gets a squiggle from bobc's front end within a
-// second or so (and loses it when undone), F12 on a send's selector goes to the message's declaration, and resting the
-// pointer on a name shows bobc's hover for it.
-TEST(CodetoolsBobGui, TypingAnErrorShowsBobcsSquiggleF12GoesToTheDeclarationAndHoverSaysWhatANameIs) {
+// The bob checkout's bobc that has --serve; empty when there is none.
+fs::path serveBobc() {
     fs::path bobc;
     for (const char* build : { "x64-release", "x64-debug" }) {
         const fs::path candidate = fs::path(BOB_TEST_ROOT) / "out" / "build" / build / "bin" / "bobc.exe";
@@ -307,6 +308,14 @@ TEST(CodetoolsBobGui, TypingAnErrorShowsBobcsSquiggleF12GoesToTheDeclarationAndH
             }
         }
     }
+    return bobc;
+}
+
+// B-3's exit test: with a bobc that has --serve, an error typed into a bob tab gets a squiggle from bobc's front end within a
+// second or so (and loses it when undone), F12 on a send's selector goes to the message's declaration, and resting the
+// pointer on a name shows bobc's hover for it.
+TEST(CodetoolsBobGui, TypingAnErrorShowsBobcsSquiggleF12GoesToTheDeclarationAndHoverSaysWhatANameIs) {
+    const fs::path bobc = serveBobc();
     if (bobc.empty()) {
         GTEST_SKIP() << "no bobc with --serve under " << BOB_TEST_ROOT;
     }
@@ -376,5 +385,326 @@ TEST(CodetoolsBobGui, TypingAnErrorShowsBobcsSquiggleF12GoesToTheDeclarationAndH
         << "tooltip: '" << app.tooltipText() << "'";
 
     app.key('S', true);   // saved, so closing does not ask
+    ASSERT_TRUE(app.closeWindow());
+}
+
+// Opens `name` from the Files view and waits for its text.
+void openBobFile(guitest::App& app, const std::string& name, const std::wstring& expect) {
+    app.clickSegment("explorerModes", 0);   // Files
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.findRow("explorerTree", name); return true; }));
+    app.doubleClickRow("explorerTree", name);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return editorText(app).find(expect) != std::wstring::npos; }));
+}
+
+// B-3: once bobc --serve has answered for the text, the breadcrumb and its menu show bobc's outline, which has what the
+// lexer's can't (an enum's members); after an edit the lexer's stands in until the server answers again.
+TEST(CodetoolsBobGui, TheBreadcrumbShowsBobcsOutline) {
+    const fs::path bobc = serveBobc();
+    if (bobc.empty()) {
+        GTEST_SKIP() << "no bobc with --serve under " << BOB_TEST_ROOT;
+    }
+    TempFolder folder;
+    std::ofstream(folder.project() / "bob.json5", std::ios::binary)
+        << "{\n  bobc: \"" + bobc.generic_string() + "\",\n  targets: [{ name: \"kinds\", main: \"kinds.bob\" }],\n}\n";
+    std::ofstream(folder.project() / "kinds.bob", std::ios::binary)
+        << "program kinds, 1.0.0\n{\n    enum Color { red; green; }\n    msg main: (args: array) -> int32 { return 0; }\n}\n";
+    guitest::App app(CODETOOLS_EXE, { folder.project().string(), "--session", folder.session().string(), "--no-mcp" });
+    openBobFile(app, "kinds.bob", L"enum Color");
+    ASSERT_FALSE(HasFatalFailure());
+    const std::wstring text = editorText(app);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return styleAt(app.textStyles("cppEditorText"), text.find(L"enum")) == "keyword"; }));
+
+    app.clickAt(app.textPoint("cppEditorText", text.find(L"green") + 2));
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() {
+        return app.property("cppEditorBreadcrumb", "text").find("kinds > Color > green") != std::string::npos;
+    })) << app.property("cppEditorBreadcrumb", "text");
+
+    std::vector<std::string> entries;
+    for (const guitest::MenuEntry& entry : app.openPopupBy("cppEditorBreadcrumb")) {
+        entries.push_back(entry.text);
+    }
+    EXPECT_NE(std::find(entries.begin(), entries.end(), "        member red"), entries.end()) << entries.size();
+    app.choosePopupItem("        member red");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return caretLine(app) == 3; })) << caretLine(app);
+
+    app.key('S', true);
+    ASSERT_TRUE(app.closeWindow());
+}
+
+namespace {
+
+// A program importing a module beside it, with bob.json5 naming the bobc that has --serve.
+const char* const kTilesModule = "module tiles, 1.0.0\n"
+                                 "{\n"
+                                 "    interface {\n"
+                                 "        class Tile {\n"
+                                 "            public { size: int32 := 1; }\n"
+                                 "            msg area -> int32 { return size * size; }\n"
+                                 "        }\n"
+                                 "    }\n"
+                                 "}\n";
+const char* const kTilesApp = "program app, 1.0.0\n"
+                              "import tiles, 1.0;\n"
+                              "{\n"
+                              "    msg main: (args: array) -> int32 { t: Tile; return t area; }\n"
+                              "}\n";
+
+void writeTilesProject(TempFolder& folder, const fs::path& bobc) {
+    std::ofstream(folder.project() / "bob.json5", std::ios::binary)
+        << "{\n  bobc: \"" + bobc.generic_string() + "\",\n  targets: [{ name: \"app\", main: \"app.bob\" }],\n}\n";
+    std::ofstream(folder.project() / "tiles.bob", std::ios::binary) << kTilesModule;
+    std::ofstream(folder.project() / "app.bob", std::ios::binary) << kTilesApp;
+}
+
+}
+
+// B-3: F12 on a message of an imported module goes to the module's source (the .bobi bobc wrote says where it came
+// from), at the declaration, not to the .bobi.
+TEST(CodetoolsBobGui, F12IntoAnImportedModuleOpensItsSource) {
+    const fs::path bobc = serveBobc();
+    if (bobc.empty()) {
+        GTEST_SKIP() << "no bobc with --serve under " << BOB_TEST_ROOT;
+    }
+    TempFolder folder;
+    writeTilesProject(folder, bobc);
+    guitest::App app(CODETOOLS_EXE, { folder.project().string(), "--session", folder.session().string(), "--no-mcp" });
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("buildPreset").find("debug") != std::string::npos; }));
+    app.key('B', true, true);   // the module's .bobi
+    ASSERT_TRUE(waitFor(std::chrono::minutes(2), [&]() { return app.property("buildStatus", "text").find("succeeded") != std::string::npos; }))
+        << app.property("buildStatus", "text") << "\n" << app.textOf("buildOutput");
+    std::ifstream bobi(folder.project() / "out" / "debug" / "tiles.bobi", std::ios::binary);
+    const std::string interfaceText((std::istreambuf_iterator<char>(bobi)), std::istreambuf_iterator<char>());
+    EXPECT_NE(interfaceText.find("source: "), std::string::npos) << interfaceText;
+
+    openBobFile(app, "app.bob", L"program app");
+    ASSERT_FALSE(HasFatalFailure());
+    const std::wstring text = editorText(app);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return styleAt(app.textStyles("cppEditorText"), text.find(L"import")) == "keyword"; }));
+    app.clickAt(app.textPoint("cppEditorText", text.find(L"t area") + 3));
+    app.key(VK_F12);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return editorText(app).find(L"module tiles") == 0; }))
+        << "the active tab: " << app.textOf("cppEditorText").substr(0, 80);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return caretLine(app) == 6; })) << "caret line " << caretLine(app);
+    ASSERT_TRUE(app.closeWindow());
+}
+
+// B-3: with the module open and edited (not saved, not built), the program importing it is checked against the module's
+// text: renaming `area` puts a squiggle on the send in app.bob, and renaming it back takes it away.
+TEST(CodetoolsBobGui, AnImportersSquiggleFollowsAnOpenModulesUnsavedText) {
+    const fs::path bobc = serveBobc();
+    if (bobc.empty()) {
+        GTEST_SKIP() << "no bobc with --serve under " << BOB_TEST_ROOT;
+    }
+    TempFolder folder;
+    writeTilesProject(folder, bobc);
+    guitest::App app(CODETOOLS_EXE, { folder.project().string(), "--session", folder.session().string(), "--no-mcp" });
+    // No build: no tiles.bobi anywhere, so app.bob only checks clean once tiles.bob is open.
+    openBobFile(app, "app.bob", L"program app");
+    ASSERT_FALSE(HasFatalFailure());
+    const std::wstring appText = editorText(app);
+    const std::size_t sendAt = appText.find(L"t area") + 2;
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return styleAt(app.textStyles("cppEditorText"), appText.find(L"tiles")) == "problem"; }))
+        << "no .bobi yet: the import can't be found";
+
+    openBobFile(app, "tiles.bob", L"module tiles");
+    ASSERT_FALSE(HasFatalFailure());
+    openBobFile(app, "app.bob", L"program app");
+    ASSERT_FALSE(HasFatalFailure());
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() {
+        const guitest::Reply styles = app.textStyles("cppEditorText");
+        return styleAt(styles, appText.find(L"tiles")) != "problem" && styleAt(styles, sendAt) != "problem";
+    })) << "the open module's text is the interface";
+
+    // tiles.bob: `area` -> `areas`, unsaved.
+    openBobFile(app, "tiles.bob", L"module tiles");
+    ASSERT_FALSE(HasFatalFailure());
+    const std::wstring tilesText = editorText(app);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return styleAt(app.textStyles("cppEditorText"), tilesText.find(L"class")) == "keyword"; }));
+    app.clickAt(app.textPoint("cppEditorText", tilesText.find(L"area ->") + 4));
+    app.type(L"s");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return editorText(app).find(L"msg areas ->") != std::wstring::npos; }));
+
+    openBobFile(app, "app.bob", L"program app");
+    ASSERT_FALSE(HasFatalFailure());
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return styleAt(app.textStyles("cppEditorText"), sendAt) == "problem"; }))
+        << "no squiggle on `area` in app.bob";
+
+    openBobFile(app, "tiles.bob", L"module tiles");
+    ASSERT_FALSE(HasFatalFailure());
+    app.clickAt(app.textPoint("cppEditorText", editorText(app).find(L"areas ->") + 5));   // the explorer had the keys
+    app.key(VK_BACK);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return editorText(app).find(L"msg area ->") != std::wstring::npos; }));
+    app.key('S', true);
+    openBobFile(app, "app.bob", L"program app");
+    ASSERT_FALSE(HasFatalFailure());
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return styleAt(app.textStyles("cppEditorText"), sendAt) != "problem"; }))
+        << "the squiggle stays after the rename back";
+    ASSERT_TRUE(app.closeWindow());
+}
+
+// B-3: bobc --serve's diagnostics are rows in Problems (beside the build's); a fix with a range is applied from Problems
+// ("Apply fix") and from the quick-fix menu (Ctrl+.), each one undo step.
+TEST(CodetoolsBobGui, AFixItIsAppliedFromProblemsAndFromTheQuickFixMenu) {
+    const fs::path bobc = serveBobc();
+    if (bobc.empty()) {
+        GTEST_SKIP() << "no bobc with --serve under " << BOB_TEST_ROOT;
+    }
+    TempFolder folder;
+    std::ofstream(folder.project() / "bob.json5", std::ios::binary)
+        << "{\n  bobc: \"" + bobc.generic_string() + "\",\n  targets: [{ name: \"setter\", main: \"setter.bob\" }],\n}\n";
+    std::ofstream(folder.project() / "setter.bob", std::ios::binary)
+        << "program setter, 1.0.0\n{\n    class Counter { private { raw: int64; } msg count := (n: int64) { raw := n; } }\n"
+           "    msg main: (args: array) -> int32 {\n        c: Counter;\n        c count: 5;\n        return 0;\n    }\n}\n";
+    guitest::App app(CODETOOLS_EXE, { folder.project().string(), "--session", folder.session().string(), "--no-mcp" });
+    app.chooseMenuItem("menuBar", "View", "Problems");
+    openBobFile(app, "setter.bob", L"program setter");
+    ASSERT_FALSE(HasFatalFailure());
+
+    // The row, with its fix, and nothing built.
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.table("problemsTable").number("rowCount") == 1; }))
+        << app.table("problemsTable").raw();
+    const std::string row = app.table("problemsTable").objects("rows").front().text("text");
+    EXPECT_NE(row.find("sema.setterSyntax"), std::string::npos) << row;
+    EXPECT_NE(row.find("fix: replace 'count:' with 'count :='"), std::string::npos) << row;
+
+    app.clickTableRow("problemsTable", "sema.setterSyntax");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.find("problemsApplyFixButton").enabled; }));
+    app.click("problemsApplyFixButton");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return editorText(app).find(L"c count := 5;") != std::wstring::npos; }))
+        << app.textOf("cppEditorText") << "\nstatus: " << app.property("statusMessage", "text");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.table("problemsTable").number("rowCount") == 0; }))
+        << "the server checked the fixed text: " << app.table("problemsTable").raw();
+
+    // One undo step takes it back, and the problem with it.
+    app.click("cppEditorText");
+    app.key('Z', true);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return editorText(app).find(L"c count: 5;") != std::wstring::npos; }))
+        << app.textOf("cppEditorText");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.table("problemsTable").number("rowCount") == 1; }));
+
+    // Ctrl+. on the line: the quick-fix menu.
+    const std::wstring text = editorText(app);
+    app.clickAt(app.textPoint("cppEditorText", text.find(L"c count:") + 3));
+    const std::vector<guitest::MenuEntry> entries = app.openPopupByKey(VK_OEM_PERIOD, true);
+    ASSERT_EQ(entries.size(), 1u);
+    EXPECT_EQ(entries[0].text, "Replace 'count:' with 'count :='");
+    app.choosePopupItem("Replace 'count:' with 'count :='");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return editorText(app).find(L"c count := 5;") != std::wstring::npos; }))
+        << app.textOf("cppEditorText");
+    app.key('Z', true);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return editorText(app).find(L"c count: 5;") != std::wstring::npos; }))
+        << "one undo step: " << app.textOf("cppEditorText");
+    app.key('S', true);
+    ASSERT_TRUE(app.closeWindow());
+}
+
+// B-3: Edit > Complete (Ctrl+Space) after a receiver and a space lists the selectors of its static type from bobc --serve,
+// filtered by what is typed; choosing one replaces the word as one undo step.
+namespace {
+
+// The names the completion list shows (empty when it is closed), and the selected one.
+std::vector<std::string> completionNames(guitest::App& app) {
+    std::vector<std::string> out;
+    try {
+        for (const guitest::DrawnItem& item : app.items("completionList")) {
+            out.push_back(item.text);
+        }
+    }
+    catch (const std::exception&) {
+        // closed: the popup isn't showing
+    }
+    return out;
+}
+
+std::string completionSelected(guitest::App& app) {
+    try {
+        for (const guitest::DrawnItem& item : app.items("completionList")) {
+            if (item.selected) {
+                return item.text;
+            }
+        }
+    }
+    catch (const std::exception&) {
+    }
+    return std::string();
+}
+
+std::string join(const std::vector<std::string>& names) {
+    std::string out;
+    for (const std::string& name : names) {
+        out += (out.empty() ? "" : ", ") + name;
+    }
+    return out;
+}
+
+}
+
+TEST(CodetoolsBobGui, CompleteListsTheReceiversSelectors) {
+    const fs::path bobc = serveBobc();
+    if (bobc.empty()) {
+        GTEST_SKIP() << "no bobc with --serve under " << BOB_TEST_ROOT;
+    }
+    TempFolder folder;
+    std::ofstream(folder.project() / "bob.json5", std::ios::binary)
+        << "{\n  bobc: \"" + bobc.generic_string() + "\",\n  targets: [{ name: \"shop\", main: \"shop.bob\" }],\n}\n";
+    std::ofstream(folder.project() / "shop.bob", std::ios::binary)
+        << "program shop, 1.0.0\n{\n    class Item {\n        public { price: int64 := 0; }\n"
+           "        msg cost -> int64 { return price * 2; }\n        msg costWithTax: (rate: int64) -> int64 { return price + rate; }\n    }\n"
+           "    msg main: (args: array) -> int32 { item: Item; total := item cost; return total asInt32; }\n}\n";
+    guitest::App app(CODETOOLS_EXE, { folder.project().string(), "--session", folder.session().string(), "--no-mcp" });
+    openBobFile(app, "shop.bob", L"program shop");
+    ASSERT_FALSE(HasFatalFailure());
+    const std::wstring text = editorText(app);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return styleAt(app.textStyles("cppEditorText"), text.find(L"class")) == "keyword"; }));
+
+    // "item cost" -> "item co|", then Ctrl+Space: the list under the caret.
+    const std::size_t costAt = text.find(L"item cost") + 5;
+    app.clickAt(app.textPoint("cppEditorText", costAt + 4));
+    app.key(VK_BACK);
+    app.key(VK_BACK);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return editorText(app).find(L"item co;") != std::wstring::npos; }));
+    app.key(VK_SPACE, true);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return completionNames(app) == std::vector<std::string>{ "copy", "cost", "costWithTax:" }; }))
+        << join(completionNames(app));
+    EXPECT_EQ(completionSelected(app), "copy");
+    app.key(VK_DOWN);
+    app.key(VK_DOWN);
+    EXPECT_EQ(completionSelected(app), "costWithTax:");
+    app.key(VK_RETURN);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return editorText(app).find(L"item costWithTax:;") != std::wstring::npos; }))
+        << app.textOf("cppEditorText");
+    EXPECT_TRUE(completionNames(app).empty());
+    app.key('Z', true);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return editorText(app).find(L"item co;") != std::wstring::npos; }))
+        << "one undo step: " << app.textOf("cppEditorText");
+
+    // A space after the receiver lists its selectors on its own; typing narrows them; Escape closes the list.
+    app.key(VK_BACK);
+    app.key(VK_BACK);
+    app.key(VK_BACK);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return editorText(app).find(L"item;") != std::wstring::npos; }));
+    app.type(L" ");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() {
+        const std::vector<std::string> names = completionNames(app);
+        return std::find(names.begin(), names.end(), "cost") != names.end();
+    })) << join(completionNames(app));
+    app.type(L"cos");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return completionNames(app) == std::vector<std::string>{ "cost", "costWithTax:" }; }))
+        << join(completionNames(app));
+    app.key(VK_ESCAPE);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return completionNames(app).empty(); }));
+    EXPECT_NE(editorText(app).find(L"item cos;"), std::wstring::npos);
+    // A space after a word that isn't a receiver (a keyword here) shows nothing.
+    app.clickAt(app.textPoint("cppEditorText", editorText(app).find(L"return total") + 6));
+    app.type(L" ");
+    ::Sleep(1500);
+    EXPECT_TRUE(completionNames(app).empty()) << join(completionNames(app));
+
+    // Typing a plain word lists the names in scope: "tot" after "return " lists the local `total`.
+    app.type(L"tot");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return completionNames(app) == std::vector<std::string>{ "total" }; }))
+        << join(completionNames(app));
+    app.key(VK_ESCAPE);
+    app.key('S', true);
     ASSERT_TRUE(app.closeWindow());
 }

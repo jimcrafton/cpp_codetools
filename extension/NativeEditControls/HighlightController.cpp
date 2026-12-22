@@ -581,7 +581,7 @@ namespace CodeToolsVsix
         pendingOccurrence_ = nullptr;
     }
 
-    void HighlightController::requestLookup(Lookup lookup)
+    void HighlightController::requestLookup(Lookup lookup, bool evenIfChanged)
     {
         newui::RunLoop& loop = newui::RunLoop::current();
         if (!loop) {
@@ -591,7 +591,7 @@ namespace CodeToolsVsix
             return;
         }
         const std::size_t generation = state_->generation;
-        std::thread([state = state_, loop = &loop, lookup = std::move(lookup), snapshot = control_.model().snapshot(), generation]() {
+        std::thread([state = state_, loop = &loop, lookup = std::move(lookup), snapshot = control_.model().snapshot(), generation, evenIfChanged]() {
             std::function<void()> apply = lookup(snapshot.str());
             if (!apply) {
                 return;
@@ -600,8 +600,8 @@ namespace CodeToolsVsix
             if (!state->alive) {
                 return;
             }
-            loop->post([state, apply = std::move(apply), generation]() {
-                if (state->alive && generation == state->generation) {
+            loop->post([state, apply = std::move(apply), generation, evenIfChanged]() {
+                if (state->alive && (evenIfChanged || generation == state->generation)) {
                     apply();
                 }
             });

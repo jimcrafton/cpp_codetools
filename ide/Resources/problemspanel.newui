@@ -28,6 +28,14 @@
           desiredSizeOverride: true
         },
         {
+          // The selected problem's fix (one with a place: bobc's), as one undo step.
+          type: "Button",
+          name: "problemsApplyFixButton",
+          text: "Apply fix",
+          desiredSize: { type: "Size", width: 80, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
           // The selected problem, with the lines around it, as a prompt.
           type: "Button",
           name: "problemsFixButton",

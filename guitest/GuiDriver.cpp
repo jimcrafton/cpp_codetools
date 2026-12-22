@@ -889,6 +889,19 @@ std::vector<MenuEntry> App::openPopupBy(const std::string& name) {
     return entries;
 }
 
+std::vector<MenuEntry> App::openPopupByKey(WORD virtualKey, bool ctrl, bool shift) {
+    pressKey(virtualKey, ctrl, shift, false);   // the menu's modal loop: no wait for idle
+    std::vector<MenuEntry> entries;
+    for (int i = 0; i < 100 && entries.empty(); ++i) {
+        ::Sleep(50);
+        entries = popupEntries();
+    }
+    if (entries.empty()) {
+        throw std::runtime_error("no menu opened by key " + std::to_string(virtualKey));
+    }
+    return entries;
+}
+
 void App::choosePopupItem(const std::string& item, bool waitForIdle) {
     std::vector<MenuEntry> entries;
     for (int i = 0; i < 100 && entries.empty(); ++i) {

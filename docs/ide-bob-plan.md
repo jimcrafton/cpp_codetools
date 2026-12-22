@@ -2,7 +2,7 @@
 
 Status (2026-12-20): B-0 (the build backend interface) built and committed; B-1 (editing: bob lexer, highlighting,
 folding, lexer outline and breadcrumb) built, see "B-1 as built"; B-2 (build and run: `bob.json5`, `BobBackend`, bobc's
-problems, run, QEMU for uefi) built, see "B-2 as built"; B-3's first slice (`bobc --serve`: squiggles while typing, F12) built, see "B-3 as built"; the rest is planning. bob is the user's statically typed,
+problems, run, QEMU for uefi) built, see "B-2 as built"; B-3 (`bobc --serve`: squiggles, hover, F12 into module sources, outline, Problems with fix-its, completion) built, see "B-3 as built"; the rest is planning. bob is the user's statically typed,
 Smalltalk-style systems language (`bobc`, LLVM back end, PE output; checked 2026-12-20: no PDBs or debug info yet). Decided 2026-12-15: the IDE opens and builds **CMake** projects first and
 **bob** projects next; `.sln` is lower priority. This doc covers bob. Items once marked **[check bobc]** (checked 2026-12-20, noted where they were) depend on how
 `bobc` works today and need checking against the bob repo before building.
@@ -187,7 +187,7 @@ planners use libclang. Later than everything above.
 | B-0 Backend interface (**built and committed 2026-12-20**, see "B-0 as built") | `build::Backend`; the CMake code moved behind it; no behaviour change. | All `cppbuild_tests` and `codetools_guitests` pass unchanged. |
 | B-1 Editing (**built 2026-12-20**, see "B-1 as built") | `lex` bob lexer and language; highlighting, folding, lexer outline. | `lex_tests` over bob's own `tests/programs`; open a `.bob` file and see it highlighted. |
 | B-2 Build and run (**built 2026-12-20**, see "B-2 as built") | Project detection, `bob.json5` (or bobc's own format), `BobBackend`, bobc diagnostics in Problems, run configurations (exe, and QEMU for UEFI). | Build a bob example with an error; click the problem; fix; build; run. |
-| B-3 bobc server (**first slice built 2026-12-21**, see "B-3 as built") | `bobc --serve`: diagnostics while typing, outline, definition, hover. | Typing an error shows a squiggle within a second; F12 on a selector opens its declaration. |
+| B-3 bobc server (**built 2026-12-21**, see "B-3 as built") | `bobc --serve`: diagnostics while typing, outline, definition, hover. | Typing an error shows a squiggle within a second; F12 on a selector opens its declaration. |
 | B-4 Navigation and refactoring | References, rename, completion after a send. | Rename a selector across modules as one undo step. |
 | B-5 bob views | Dispatch, effects, ownership, layout (§5). | Each view on the bob test programs. |
 | B-6 Debugging | `bob-proposal-debugging.md` §6 inside the IDE. | Break in a bob method and see `Window>>draw:` in the call stack. |
@@ -516,11 +516,138 @@ is only a client.
     reads `CppEditor::editVersion()` (new, read-only) instead.
   - `showBuildProblems` with the same run number and fewer problems returns early. A live source that replaces its
     marks needs a new run number on every call.
-- **Not in this slice:**
-  - The outline from the server (the B-1 lexer outline is still what the breadcrumb uses).
-  - Mapping a `.bobi` location back to the module's source.
-  - An imported module's unsaved text: importers see its last built `.bobi`.
-  - Diagnostics in the Problems panel (they are squiggles and the editor's status count only).
+- **Not in the first slice** (all built since, below): the outline from the server, `.bobi` to source, importers of an
+  open module's unsaved text, diagnostics in Problems.
+
+B-3 as built, the rest (2026-12-21). The repo is named for each change.
+- **The outline from the server.**
+  - bob: `outline` answers carry `version` (the text they describe), since queued changes coalesce.
+  - IDE: `BobServer::outline`. `BobLanguageController` asks after every open and change, and also when an edit is undone
+    back to the text the server has. It hands the answer to `CppEditor::setServerOutline(editVersion, items)` if the
+    text is still the one sent.
+  - `CppEditor::refreshOutline` uses the server's outline while its version is the editor's `editVersion()`, and the
+    lexer outline otherwise (while typing, and while the server starts).
+  - bobc's outline has enum members (`OutlineKind::Member`, new in `lex::bob`), which the lexer's doesn't.
+- **`.bobi` to source.**
+  - bob records where an interface came from: `writeInterface(..., sourcePath)` writes `source: "<absolute .bob>"` in
+    the `.bobi` header, after `depends:`. It is not part of the fingerprint. The driver passes the input file, made
+    absolute. `ModuleInfo::sourcePath` reads it back.
+  - The server's `definition` maps a declaration found in a `.bobi` to the module's source. It takes the declaration's
+    path of names in the interface (class, then message, sections skipped) and finds the same path in the source's
+    outline (an open document's current text, else the file).
+  - The source is the recorded one, else `<module>.bob` beside the importer or in a module path. The IDE passes
+    bob.json5's `modules` folders as module paths, so a `.bobi` without `source:` still finds a module kept there.
+  - The answer is the source location, with `interface: {path, range}` for the `.bobi` place. When no source is found
+    it is the `.bobi`, as before. The IDE opens whatever path comes back.
+- **Unsaved imported modules (bob).**
+  - `AnalyzeOptions::interfaces` (module name to `InterfaceText{path, text, source}`) is used before any `.bobi` on
+    disk.
+  - The workspace gives each analysis the interfaces of the other open modules. Each is written from its current text
+    with `writeInterface` and cached until that text changes. A module whose interface can't be written falls back to
+    the `.bobi`.
+  - `Workspace::importersOf(path)` finds the open documents whose analysis took that module, directly or through
+    another open module, and drops their analyses. It works from what each one's last analysis imported, and from its
+    `import` lines, so one whose import wasn't found yet still counts.
+  - The server pushes importers' diagnostics after an `open`, `change` or `close` of a module (on close they go back
+    to the `.bobi`). The IDE needed no change: those are ordinary `diagnostics` notifications.
+- **Problems panel.**
+  - `BuildController::setLiveProblems(source, file, problems)` takes a live source's problems per document; an empty
+    list clears them. They are listed after the class edits' and before the build's. A build problem equal to a live
+    one is left out, and the summary counts what is listed.
+  - `BobLanguageController` feeds it the server's diagnostics, as `build::Diagnostic` with tool "bobc --serve". It
+    clears a document's rows when the tab closes, or when the server stops (the stop handler used to forget the
+    documents before clearing their marks, leaving squiggles; fixed).
+  - `build::FixIt` has an optional range (line/column to endLine/endColumn, code points). `replace` is what the range
+    held when the problem was reported, taken from the text the server analyzed or from the file the build compiled.
+  - `BuildController::applyFix`: opens the file, checks that the range still holds `replace`, and replaces it in one
+    `HistoryTextModel` group. If the text has changed it says so and does nothing.
+  - Where a fix is applied from:
+    - Problems' new "Apply fix" button, enabled for a row with a ranged fix.
+    - **Edit > Quick Fix (Ctrl+.)**: the ranged fixes of the problems on the caret's line, as a menu at the pointer.
+  - newui: Ctrl+. never reached a command, because key-downs of `VK_OEM_PERIOD` / `VK_OEM_COMMA` became no key when
+    Ctrl typed no character. Both are now `vkPeriod` / `vkComma`, as the brackets and `/` already were (utils.cpp).
+- **`bobc --diagnostics=json` (bob).**
+  - One object per line on stderr: the server's diagnostic writer (`serve::problemsOf` + `serve::diagnosticLines`,
+    so bobCompiler now links bobServe) plus `path`. The "N errors" line stays. `--diagnostics=text` is the default.
+  - Notes are their own lines, with severity `note` and their location. bob reports a note as a diagnostic of its
+    own, never attached to an error, so there is no `notes` array to fill.
+  - IDE: `BobBackend::prepare` reads `bobc --help` once per bobc (path and timestamp) and passes `--diagnostics=json`
+    when it is listed. `BobOutputParser` reads JSON lines (via `BobServer::parseProblemLine` and `build::toDiagnostic`)
+    and keeps the text parser for an older bobc. Build problems from such a bobc carry ranged fixes, so Apply fix
+    works on them too.
+- **Completion.**
+  - bob: `complete` is a request handler. After a receiver and a space (`item |`, `item co|`) it lists the selectors
+    of the receiver's static type. That type is read from the expression types, a local's or field's type, or a type
+    name for its class side.
+  - The selectors are the class's messages, its superclasses' and protocols' (private ones left out), extensions, and
+    an enum's members on the type. Otherwise it lists the names in scope: the message's parameters, the locals declared
+    before the position, block locals, fields up the class chain, `self` / `super`, the program's messages, and the
+    unit's classes, records, enums and imported modules.
+  - Filtered by the word typed so far, whose range is in the answer.
+  - Not listed: built-in types' messages (`asInt32`, `printString`, ...), which the analyzer knows in code rather than
+    in tables.
+  - The answer has `receiver` (the receiver's type, empty for names in scope), so a client asking on its own after a
+    space shows only selectors.
+  - IDE (built 2026-12-22, shared by bob and C++):
+    - `CompletionController` (NativeEditControls, owned by each editor's text control) is the list under the caret:
+      icon, name and dimmed detail. It narrows as you type (prefix, any case; else contains). Up/Down/Page Up/Page Down
+      move, Enter/Tab/click insert (one undo step), Escape closes. It also closes when the caret leaves the word, a
+      character that can't be in a name is typed, or the text loses the focus.
+    - `LanguageController::complete()` (base) asks the language and shows the answer if the text hasn't changed
+      since. A language implements `requestCompletions()` and `triggersCompletion()`.
+    - bob: `BobServer::complete`; it triggers on a space after a name, literal or closing bracket, and shows only a
+      receiver's selectors when it asked on its own.
+    - C++: `cpptools::Session::completeAt` (libclang `clang_codeCompleteAt` against the editor's current text, on the
+      editor's lookup worker); it triggers after `.`, `->` and `::`.
+    - **Edit > Complete (Ctrl+Space)** asks at the caret in either language.
+    - newui: a `PopupFrame` answers `WM_MOUSEACTIVATE` with `MA_NOACTIVATE`, and a root view in a no-activate window
+      never takes the focus (created or clicked). Before, a popup took the keys from the editor; DropDownList restored
+      the focus by hand. Automation lists a showing popup's views like a dialog's.
+    - Typing a letter in a word not asked about yet also asks (both languages; so once per word: not again after Escape
+      or when nothing fitted), unless the caret is in a comment or string (the
+      editor's colors, and the language's line-comment marker for one not colored yet). An answer that comes after more
+      of the same word is typed is still shown, narrowed (`HighlightController::requestLookup(..., evenIfChanged)` for
+      C++). Enter on a word already typed out in full is a new line, not a choice.
+    - Rows with the same name are one row, "(+N overloads)" in the detail (a class and its constructors, overloads).
+    - A click elsewhere closes the list and still lands (newui `PopupFrame::setSwallowsOutsideClick(false)`; a dropdown
+      keeps swallowing it).
+    - Ranked by how well each name fits what is typed (`CompletionController::fit`): the same name, the same in another
+      case, a prefix, a prefix in another case, word starts (`cwt` for `costWithTax:`, `gfn` for `get_file_name`),
+      contained, letters in order. Then shorter names for a prefix or word starts, then the language's order. The best
+      is selected.
+- **Tests.**
+  - bob `serveTests` (18), and 561/561 for all of bobTests:
+    - the outline's version and enum members;
+    - `.bobi` to source by the recorded path and by name;
+    - in-memory interfaces, including an importer whose import wasn't found until the module opened;
+    - the server pushing importers' diagnostics;
+    - `complete` (selectors with prefix, inherited and generated `copy`, enum members, names in scope);
+    - the driver's `--diagnostics=json`.
+  - cppbuild_tests: JSON lines with ranged fixes (a real bobc capture, `unittests/fixtures/bob/setterFix.json.txt` with
+    `setter.bob`), and `textInRange` in code points.
+  - GUI (`codetools_bob_tests.cpp`), with the B-3 exit test still passing (squiggle in 165-287 ms):
+    - `TheBreadcrumbShowsBobcsOutline`
+    - `F12IntoAnImportedModuleOpensItsSource`
+    - `AnImportersSquiggleFollowsAnOpenModulesUnsavedText`
+    - `AFixItIsAppliedFromProblemsAndFromTheQuickFixMenu`
+    - `CompleteListsTheReceiversSelectors` (the list: Ctrl+Space, Down, Enter, undo; a space after a receiver; narrowing;
+      Escape; nothing after a keyword)
+    - `CodetoolsGui.CompletionListsACppObjectsMembersAfterADot` (`codetools_tests.cpp`: `item.`, narrowing, Enter, undo,
+      Ctrl+Space, a click on a row) and `CompletionOpensWhileTypingAPlainWord` (`it` lists `item` and `Item`; Enter on
+      `item` typed out is a new line; nothing in a `//` comment); the bob test types `tot` for the local `total`
+  - cpptools_tests `SessionCompleteTest` (2), nativeeditcontrols_tests `CompletionListTest` (7).
+  - The B-2 test waits for Problems to empty after its build: the live rows follow the typing a poll later.
+  - The GUI driver got `openPopupByKey` (a menu a key opens).
+- **Left before CL-6 (bob in the class view):**
+  - The server's outline has classes, fields with their declared type text, and messages with their return type text.
+  - It has no access: whether a member is in `private { }` or `public { }`, `isPrivate`, or `@[static]`.
+  - It has no resolved types (the field's `Type`, a message's parameters with labels and types).
+  - It has no superclass and protocols as resolved names (only the `detail` text).
+  - It has nothing for members inherited from other modules' classes.
+  - So CL-6 needs a `classes` request (or an outline flag) answering, per class: name, superclass, protocols, and
+    fields (name, type name, access). For messages: selector, parameters (label, name, type), return type, access,
+    instance or class side, and where each is declared. All of that is in `query::Session::classes()` / `ClassInfo`
+    already: a request handler and its JSON, not front-end work.
 
 ## 9. Open questions
 

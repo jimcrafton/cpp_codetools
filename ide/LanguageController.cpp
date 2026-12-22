@@ -6,6 +6,7 @@
 #include <newui/runloop.h>
 #include <newui/utils.h>
 
+#include <cwctype>
 #include <functional>
 #include <set>
 
@@ -124,11 +125,23 @@ namespace codetools
                     });
                     return newui::SyncReturn::Handled;
                 }));
+            if (document.editor->textControl() != nullptr)
+            {
+                hooks.connections.emplace_back(document.editor->textControl()->onCharTyped.add(
+                    [this, path = document.path](newui::TextControl& text, wchar_t typed) {
+                        charTyped(path, text, typed);
+                        return newui::SyncReturn::Ignored;
+                    }));
+            }
             connectEditor(*document.editor, hooks.connections);
         }
         for (auto it = hooks_.begin(); it != hooks_.end();)
         {
             it = open.count(it->first) == 0 ? hooks_.erase(it) : std::next(it);
+        }
+        for (auto it = wordAsked_.begin(); it != wordAsked_.end();)
+        {
+            it = open.count(it->first) == 0 ? wordAsked_.erase(it) : std::next(it);
         }
     }
 
@@ -142,6 +155,98 @@ namespace codetools
         context_->documents->openAt(target.path, target.line, target.column);
     }
 
+    bool LanguageController::complete(CodeToolsVsix::CppEditor& editor, const std::string& path, CompletionTrigger trigger)
+    {
+        if (editor.textControl() == nullptr || editor.completion() == nullptr || editor.textControl()->controller().cursors().size() != 1)
+        {
+            return false;
+        }
+        CompletionAsk ask;
+        ask.path = path;
+        ask.caret = editor.textControl()->controller().cursors().front().caret;
+        ask.start = CodeToolsVsix::CompletionController::wordStart(editor.textControl()->model().text(), ask.caret);
+        ask.editVersion = editor.editVersion();
+        ask.typed = editor.textControl()->model().text().substr(ask.start, ask.caret - ask.start);
+        ask.trigger = trigger;
+        return requestCompletions(editor, ask);
+    }
+
+    void LanguageController::charTyped(const std::string& path, newui::TextControl& text, wchar_t typed)
+    {
+        if (text.controller().cursors().size() != 1)
+        {
+            return;
+        }
+        const std::wstring all = text.model().text();
+        const std::size_t caret = text.controller().cursors().front().caret;
+        CompletionTrigger trigger = CompletionTrigger::Character;
+        if (!triggersCompletion(all, caret, typed))
+        {
+            // A letter in a word that starts with one and hasn't been asked about yet (so not again after Escape, or after
+            // nothing fitted), outside a comment or string, with no list open.
+            const bool letter = typed == L'_' || std::iswalpha(typed) != 0;
+            CodeToolsVsix::CppEditor* editor = editorFor(path);
+            const std::size_t start = CodeToolsVsix::CompletionController::wordStart(all, caret);
+            if (!letter || editor == nullptr || editor->completion() == nullptr || editor->completion()->isOpen() || start >= caret ||
+                (all[start] != L'_' && std::iswalpha(all[start]) == 0) ||
+                CodeToolsVsix::CompletionController::inCommentOrString(text, all, caret - 1))
+            {
+                return;
+            }
+            const auto asked = wordAsked_.find(editor);
+            if (asked != wordAsked_.end() && asked->second == start)
+            {
+                return;
+            }
+            wordAsked_[editor] = start;
+            const std::wstring marker = lineCommentStart();
+            const std::size_t lineStart = all.find_last_of(L"\r\n", caret - 1);
+            const std::size_t from = lineStart == std::wstring::npos ? 0 : lineStart + 1;
+            if (!marker.empty() && all.substr(from, caret - from).find(marker) != std::wstring::npos)
+            {
+                return;   // a comment not colored yet
+            }
+            trigger = CompletionTrigger::Word;
+        }
+        // After the edit has settled (the list closes on a trigger character first).
+        loop_->post(this, [this, path, trigger]() {
+            if (CodeToolsVsix::CppEditor* editor = editorFor(path))
+            {
+                complete(*editor, path, trigger);
+            }
+        });
+    }
+
+    void LanguageController::completionsFound(const CompletionAsk& ask, std::vector<CodeToolsVsix::CompletionItem> items)
+    {
+        CodeToolsVsix::CppEditor* editor = editorFor(ask.path);
+        if (editor == nullptr || editor->completion() == nullptr || editor->textControl() == nullptr)
+        {
+            return;   // closed
+        }
+        if (editor->editVersion() != ask.editVersion)
+        {
+            // Typed on since: still wanted while the caret is in the same word and it still starts as it did.
+            newui::TextControl& text = *editor->textControl();
+            const std::wstring now = text.model().text();
+            const std::size_t caret = text.controller().cursors().size() == 1 ? text.controller().cursors().front().caret : 0;
+            if (caret < ask.caret || caret > now.size() || CodeToolsVsix::CompletionController::wordStart(now, caret) != ask.start ||
+                now.compare(ask.start, ask.typed.size(), ask.typed) != 0)
+            {
+                return;
+            }
+        }
+        if (items.empty())
+        {
+            if (!ask.automatic())
+            {
+                say("No completions here");
+            }
+            return;
+        }
+        editor->completion()->show(ask.start, std::move(items));
+    }
+
     void LanguageController::say(const std::string& message)
     {
         OutputController::append(message);
@@ -149,6 +254,30 @@ namespace codetools
         {
             context_->status(message);
         }
+    }
+
+    std::size_t LanguageController::offsetOf(const std::wstring& text, std::size_t line, std::size_t column)
+    {
+        std::size_t at = 0;
+        for (std::size_t l = 1; l < line; ++l)
+        {
+            at = text.find(L'\n', at);
+            if (at == std::wstring::npos)
+            {
+                return std::wstring::npos;
+            }
+            ++at;
+        }
+        for (std::size_t c = 1; c < column; ++c)
+        {
+            if (at >= text.size() || text[at] == L'\n')
+            {
+                return std::wstring::npos;
+            }
+            const bool pair = text[at] >= 0xD800 && text[at] <= 0xDBFF && at + 1 < text.size();
+            at += pair ? 2 : 1;
+        }
+        return at;
     }
 
     void LanguageController::lineColumnOf(const std::wstring& text, std::size_t offset, std::size_t& line, std::size_t& column)

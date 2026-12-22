@@ -2,9 +2,11 @@
 
 #include "CommandsController.h"
 #include "DocumentsController.h"
+#include "LanguageController.h"
 #include "OutputController.h"
 
 #include <ClassEdits.h>
+#include <CppEditor.h>
 #include <Settings.h>
 
 #include <build/bobbackend.h>
@@ -16,7 +18,9 @@
 #include <newui/dockcontroller.h>
 #include <newui/fontmanager.h>
 #include <newui/layout.h>
+#include <newui/menus.h>
 #include <newui/runloop.h>
+#include <newui/texthistory.h>
 #include <newui/utils.h>
 
 #include <algorithm>
@@ -232,6 +236,27 @@ namespace codetools
             }
             fixButton_ = problemsBody->findView<newui::Button>("problemsFixButton");
             fixAllButton_ = problemsBody->findView<newui::Button>("problemsFixAllButton");
+            applyFixButton_ = problemsBody->findView<newui::Button>("problemsApplyFixButton");
+            if (applyFixButton_ != nullptr)
+            {
+                connect(applyFixButton_->onClick, [this](newui::Control&) {
+                    const std::optional<std::size_t> row = selectedProblem();
+                    if (!row)
+                    {
+                        return newui::SyncReturn::Ignored;
+                    }
+                    const build::Diagnostic problem = problemsModel_->rows()[*row];
+                    const std::optional<std::size_t> fix = rangedFix(problem);
+                    newui::RunLoop::current().post(this, [this, problem, fix]() {   // after the click
+                        std::string why;
+                        if (!fix || !applyFix(problem, *fix, why))
+                        {
+                            context_->status("Fix not applied: " + (fix ? why : std::string("this problem has no fix with a place")));
+                        }
+                    });
+                    return newui::SyncReturn::Handled;
+                });
+            }
             for (const auto& [button, command] : {std::make_pair(fixButton_, "claude.fixProblem"), std::make_pair(fixAllButton_, "claude.fixBuildErrors")})
             {
                 if (button != nullptr)
@@ -285,6 +310,9 @@ namespace codetools
         commands.add(mcpSafe({"build.createBobProject", [this]() { createBobProject(); }, [this]() { return !session_.folder().empty(); }}));
         commands.add(mcpSafe({"view.build", [this]() { context_->docks->showPanel("build"); }}));
         commands.add(mcpSafe({"view.problems", [this]() { context_->docks->showPanel("problems"); }}));
+        commands.add(mcpSafe({"edit.quickFix", [this]() { showQuickFixes(); },
+                              [this]() { return dynamic_cast<CodeToolsVsix::CppEditor*>(context_->documents->tabs().activeEditor()) != nullptr; },
+                              newui::vkPeriod, newui::kmCtrl}));
         updateButtons(false);
     }
 
@@ -317,6 +345,7 @@ namespace codetools
         problemsModel_ = nullptr;
         fixButton_ = nullptr;
         fixAllButton_ = nullptr;
+        applyFixButton_ = nullptr;
         buttons_.clear();
     }
 
@@ -527,12 +556,27 @@ namespace codetools
         {
             seenProblems_ = problems.size();
             std::vector<build::Diagnostic> shown = editProblems_;
-            shown.insert(shown.end(), problems.begin(), problems.end());
-            std::size_t errors = status.errors;
-            std::size_t warnings = status.warnings;
-            for (const build::Diagnostic& d : editProblems_)
+            std::vector<build::Diagnostic> live;
+            for (const auto& [key, list] : live_)
             {
-                ++(d.severity == build::Severity::Error ? errors : warnings);
+                live.insert(live.end(), list.begin(), list.end());
+            }
+            shown.insert(shown.end(), live.begin(), live.end());
+            for (const build::Diagnostic& d : problems)
+            {
+                if (std::find(live.begin(), live.end(), d) == live.end())
+                {
+                    shown.push_back(d);
+                }
+            }
+            std::size_t errors = 0;
+            std::size_t warnings = 0;
+            for (const build::Diagnostic& d : shown)
+            {
+                if (d.severity != build::Severity::Note)
+                {
+                    ++(d.severity == build::Severity::Error ? errors : warnings);
+                }
             }
             updating_ = true;
             problemsModel_->set(shown);
@@ -732,6 +776,152 @@ namespace codetools
             const build::Status status = session_.status();
             fixAllButton_->setEnabled(!status.running && status.errors > 0);
         }
+        if (applyFixButton_ != nullptr)
+        {
+            const std::optional<std::size_t> row = selectedProblem();
+            applyFixButton_->setEnabled(row.has_value() && rangedFix(problemsModel_->rows()[*row]).has_value());
+        }
+    }
+
+    void BuildController::setLiveProblems(const std::string& source, const std::filesystem::path& file, std::vector<build::Diagnostic> problems)
+    {
+        const auto key = std::make_pair(source, markKey(file));
+        const auto found = live_.find(key);
+        if (problems.empty() ? found == live_.end() : found != live_.end() && found->second == problems)
+        {
+            return;
+        }
+        if (problems.empty())
+        {
+            live_.erase(found);
+        }
+        else
+        {
+            live_[key] = std::move(problems);
+        }
+        seenProblems_ = static_cast<std::size_t>(-1);   // the next poll shows them
+        seenVersion_ = kNoVersion;
+    }
+
+    std::optional<std::size_t> BuildController::rangedFix(const build::Diagnostic& problem)
+    {
+        for (std::size_t i = 0; i < problem.fixes.size(); ++i)
+        {
+            if (problem.fixes[i].hasRange())
+            {
+                return i;
+            }
+        }
+        return std::nullopt;
+    }
+
+    bool BuildController::applyFix(const build::Diagnostic& problem, std::size_t index, std::string& why)
+    {
+        if (index >= problem.fixes.size() || !problem.fixes[index].hasRange())
+        {
+            why = "the fix doesn't say where it goes";
+            return false;
+        }
+        const build::FixIt& fix = problem.fixes[index];
+        auto* editor = dynamic_cast<CodeToolsVsix::CppEditor*>(context_->documents->openAt(problem.file.wstring(), fix.line, fix.column));
+        if (editor == nullptr || editor->textControl() == nullptr)
+        {
+            why = "can't open " + problem.file.u8string();
+            return false;
+        }
+        newui::TextFoldingControl& text = *editor->textControl();
+        const std::wstring all = text.model().text();
+        const std::size_t begin = LanguageController::offsetOf(all, fix.line, fix.column);
+        const std::size_t end = LanguageController::offsetOf(all, fix.endLine, fix.endColumn);
+        const std::string where = std::to_string(fix.line) + ":" + std::to_string(fix.column);
+        if (begin == std::wstring::npos || end == std::wstring::npos || end < begin || newui::wideToUtf8(all.substr(begin, end - begin)) != fix.replace)
+        {
+            why = "the text at " + where + " has changed since ('" + fix.replace + "' isn't there)";
+            return false;
+        }
+        auto* history = dynamic_cast<newui::text::HistoryTextModel*>(&text.model());
+        if (history != nullptr)
+        {
+            history->beginGroup();
+        }
+        text.model().replace(newui::text::TextRange(begin, end - begin), newui::utf8ToWide(fix.with));
+        if (history != nullptr)
+        {
+            history->endGroup();
+        }
+        context_->status("Fixed at " + where + ": '" + fix.replace + "' is now '" + fix.with + "'");
+        return true;
+    }
+
+    void BuildController::showQuickFixes()
+    {
+        auto* editor = dynamic_cast<CodeToolsVsix::CppEditor*>(context_->documents->tabs().activeEditor());
+        if (editor == nullptr || editor->textControl() == nullptr || editor->windowHandle() == nullptr)
+        {
+            return;
+        }
+        const std::wstring key = markKey(std::filesystem::path(context_->documents->tabs().activePath()));
+        const std::wstring text = editor->textControl()->model().text();
+        const std::size_t caret = editor->textControl()->controller().cursors().front().caret;
+        const std::size_t line = 1 + static_cast<std::size_t>(std::count(text.begin(), text.begin() + (caret < text.size() ? caret : text.size()), L'\n'));
+        struct Choice
+        {
+            build::Diagnostic problem;
+            std::size_t fix = 0;
+            std::string label;
+        };
+        std::vector<Choice> choices;
+        for (const build::Diagnostic& d : shownDiagnostics())
+        {
+            if (d.line != line || d.file.empty() || markKey(d.file) != key)
+            {
+                continue;
+            }
+            for (std::size_t i = 0; i < d.fixes.size(); ++i)
+            {
+                const build::FixIt& fix = d.fixes[i];
+                if (!fix.hasRange())
+                {
+                    continue;
+                }
+                const std::string label = fix.replace.empty() ? "Insert '" + fix.with + "'"
+                                          : fix.with.empty()  ? "Delete '" + fix.replace + "'"
+                                                              : "Replace '" + fix.replace + "' with '" + fix.with + "'";
+                const bool seen = std::any_of(choices.begin(), choices.end(), [&](const Choice& c) {
+                    const build::FixIt& other = c.problem.fixes[c.fix];
+                    return other.line == fix.line && other.column == fix.column && other.endLine == fix.endLine &&
+                           other.endColumn == fix.endColumn && other.with == fix.with;
+                });
+                if (!seen)
+                {
+                    choices.push_back({d, i, label});
+                }
+            }
+        }
+        if (choices.empty())
+        {
+            context_->status("No quick fixes on line " + std::to_string(line));
+            return;
+        }
+        newui::MenuItem menu;
+        for (const Choice& choice : choices)
+        {
+            newui::MenuItem* entry = menu.addChild(new newui::MenuItem(choice.label));
+            entry->onClick.add([this, choice](newui::MenuItem&) {
+                newui::RunLoop::current().post(this, [this, choice]() {   // after the menu has closed
+                    std::string why;
+                    if (!applyFix(choice.problem, choice.fix, why))
+                    {
+                        context_->status("Fix not applied: " + why);
+                    }
+                });
+                return newui::SyncReturn::Handled;
+            });
+        }
+        POINT at{};
+        ::GetCursorPos(&at);
+        newui::ContextMenu contextMenu;
+        contextMenu.show(editor->windowHandle(), menu, at.x, at.y);
     }
 
     std::vector<build::Diagnostic> BuildController::shownDiagnostics() const

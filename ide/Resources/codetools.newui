@@ -64,7 +64,9 @@
             children: [
               { type: "MenuItem", text: "Undo Last Class Edit" },
               { type: "MenuItem", text: "", separator: true },
-              { type: "MenuItem", text: "Go to Definition", shortcutText: "F12" }
+              { type: "MenuItem", text: "Go to Definition", shortcutText: "F12" },
+              { type: "MenuItem", text: "Quick Fix", shortcutText: "Ctrl+." },
+              { type: "MenuItem", text: "Complete", shortcutText: "Ctrl+Space" }
             ]
           },
           {

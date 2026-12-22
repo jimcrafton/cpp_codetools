@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -202,4 +203,138 @@ TEST(CodetoolsGui, HoverSaysWhatACppNameIsAndF12OpensItsDefinition) {
         << "item.h didn't open";
     EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return static_cast<int>(app.caret("cppEditorText").number("line")) == 6; }))
         << "caret line " << app.caret("cppEditorText").number("line");
+}
+
+// Typing a plain word opens the list too: "it" lists the local `item`; typed out in full, Enter is a new line, not a
+// choice; a word in a comment opens nothing.
+TEST(CodetoolsGui, CompletionOpensWhileTypingAPlainWord) {
+    TempFolder folder("codetools_gui_cpp_word_");
+    folder.write("CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\nproject(shop CXX)\nadd_executable(shop main.cpp)\n");
+    folder.write("main.cpp", "struct Item\n"
+                             "{\n"
+                             "    int price = 0;\n"
+                             "};\n"
+                             "int main()\n"
+                             "{\n"
+                             "    Item item;\n"
+                             "    return 0;\n"
+                             "}\n");
+    guitest::App app = launchCodetools(folder);
+    app.clickSegment("explorerModes", 0);   // Files
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.findRow("explorerTree", "main.cpp"); return true; }));
+    app.doubleClickRow("explorerTree", "main.cpp");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("cppEditorText").find("Item item;") != std::string::npos; }));
+    const auto listed = [&]() {
+        std::vector<std::string> names;
+        try {
+            for (const guitest::DrawnItem& item : app.items("completionList")) {
+                names.push_back(item.text);
+            }
+        }
+        catch (const std::exception&) {
+            // closed
+        }
+        return names;
+    };
+
+    const std::string text = app.textOf("cppEditorText");
+    app.clickAt(app.textPoint("cppEditorText", text.find("return 0")));
+    app.type(L"it");
+    const auto selected = [&]() {
+        try {
+            for (const guitest::DrawnItem& item : app.items("completionList")) {
+                if (item.selected) {
+                    return item.text;
+                }
+            }
+        }
+        catch (const std::exception&) {
+        }
+        return std::string();
+    };
+    // Best fit first: the local, then the class in another case (its constructors merged into its row); worse fits
+    // (`int`: the letters in order) after them. The best is selected.
+    const auto firstTwo = [&]() {
+        const std::vector<std::string> names = listed();
+        return names.size() >= 2 ? std::vector<std::string>{ names[0], names[1] } : names;
+    };
+    ASSERT_TRUE(waitFor(std::chrono::seconds(30), [&]() { return firstTwo() == std::vector<std::string>{ "item", "Item" }; }))
+        << [&]() { std::string all; for (const std::string& name : listed()) { all += name + ","; } return all; }();
+    EXPECT_EQ(selected(), "item");
+    app.type(L"em");
+    EXPECT_EQ(selected(), "item");
+    app.key(VK_RETURN);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.textOf("cppEditorText").find("    item\n    return 0;") != std::string::npos; }))
+        << app.textOf("cppEditorText");
+    EXPECT_TRUE(listed().empty());
+
+    // In a comment, typed at once (before the editor colors it): nothing opens.
+    app.type(L"// it is");
+    ::Sleep(1500);
+    EXPECT_TRUE(listed().empty()) << listed().size();
+    EXPECT_NE(app.textOf("cppEditorText").find("// it is"), std::string::npos);
+}
+
+// Completion in C++ (libclang, through the same list as bob): typing "item." lists Item's members; typing narrows them;
+// Enter inserts the selected one (one undo step); Ctrl+Space asks at a word.
+TEST(CodetoolsGui, CompletionListsACppObjectsMembersAfterADot) {
+    TempFolder folder("codetools_gui_cpp_complete_");
+    folder.write("CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\nproject(shop CXX)\nadd_executable(shop main.cpp)\n");
+    folder.write("main.cpp", "struct Item\n"
+                             "{\n"
+                             "    int price = 0;\n"
+                             "    int cost() const { return price * 2; }\n"
+                             "};\n"
+                             "int main()\n"
+                             "{\n"
+                             "    Item item;\n"
+                             "    return 0;\n"
+                             "}\n");
+    guitest::App app = launchCodetools(folder);
+    app.clickSegment("explorerModes", 0);   // Files
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.findRow("explorerTree", "main.cpp"); return true; }));
+    app.doubleClickRow("explorerTree", "main.cpp");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("cppEditorText").find("Item item;") != std::string::npos; }));
+    const auto listed = [&]() {
+        std::vector<std::string> names;
+        try {
+            for (const guitest::DrawnItem& item : app.items("completionList")) {
+                names.push_back(item.text);
+            }
+        }
+        catch (const std::exception&) {
+            // closed
+        }
+        return names;
+    };
+    const auto has = [](const std::vector<std::string>& names, const char* name) {
+        return std::find(names.begin(), names.end(), name) != names.end();
+    };
+
+    // At the start of "return 0;": type "item." there.
+    const std::string text = app.textOf("cppEditorText");
+    app.clickAt(app.textPoint("cppEditorText", text.find("return 0")));
+    app.type(L"item.");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(30), [&]() { const auto names = listed(); return has(names, "price") && has(names, "cost"); }))
+        << "listed " << listed().size();
+    app.type(L"pr");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return !listed().empty() && listed().front() == "price"; })) << listed().size();
+    app.key(VK_RETURN);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.textOf("cppEditorText").find("item.pricereturn 0;") != std::string::npos; }))
+        << app.textOf("cppEditorText");
+    EXPECT_TRUE(listed().empty());
+    app.key('Z', true);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.textOf("cppEditorText").find("item.prreturn 0;") != std::string::npos; }))
+        << "one undo step: " << app.textOf("cppEditorText");
+
+    // Ctrl+Space after "item.pr" asks again; clicking the row inserts it, and the keys still go to the text.
+    app.key(VK_SPACE, true);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(30), [&]() { return !listed().empty() && listed().front() == "price"; })) << listed().size();
+    app.clickAt(app.items("completionList").front().center(), false);   // not to the front: the popup never activates
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.textOf("cppEditorText").find("item.pricereturn 0;") != std::string::npos; }))
+        << app.textOf("cppEditorText");
+    EXPECT_TRUE(listed().empty());
+    app.type(L";");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.textOf("cppEditorText").find("item.price;return 0;") != std::string::npos; }))
+        << app.textOf("cppEditorText");
 }

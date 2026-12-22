@@ -342,6 +342,8 @@ namespace CodeToolsVsix
         
         scrollView_ = scrollView;
         textControl_ = textControl;
+        // First, so an open list takes Enter, Tab and the arrows before the editor's own typing keys.
+        completion_ = textControl->createOwned<CompletionController>(*textControl);
         mouseMoveConnection_ = textControl->onMouseMove.add(this, &CppEditor::handleMouseMove);
         typingKeyConnection_ = textControl->onKeyDownFirst.add(this, &CppEditor::handleTypingKey);
         charTypedConnection_ = textControl->onCharTyped.add(this, &CppEditor::handleCharTyped);
@@ -763,8 +765,19 @@ namespace CodeToolsVsix
         if (fileKind_ != FileKind::Bob || textControl_ == nullptr) {
             return;
         }
-        outline_ = lex::bob::outline(textControl_->model().text());
+        outlineFromServer_ = serverOutlineVersion_ == editVersion_;
+        outline_ = outlineFromServer_ ? serverOutline_ : lex::bob::outline(textControl_->model().text());
         refreshBreadcrumb();
+    }
+
+    void CppEditor::setServerOutline(std::uint64_t version, std::vector<lex::bob::OutlineItem> items)
+    {
+        if (version != editVersion_) {
+            return;   // for text that has changed since
+        }
+        serverOutline_ = std::move(items);
+        serverOutlineVersion_ = version;
+        refreshOutline();
     }
 
     void CppEditor::refreshBreadcrumb()
@@ -1055,6 +1068,39 @@ namespace CodeToolsVsix
             }
             return [this, offset, version, answer]() { onDescribed(*this, Description{ offset, version, answer }); };
         });
+        return true;
+    }
+
+    bool CppEditor::completeAt(std::size_t offset)
+    {
+        if (fileKind_ != FileKind::Cpp || document_ == nullptr || highlight_ == nullptr)
+        {
+            return false;
+        }
+        const std::uint64_t version = editVersion_;
+        highlight_->requestLookup([this, document = document_, offset, version](const std::wstring& text) -> std::function<void()> {
+            std::vector<cpptools::Completion> found;
+            try
+            {
+                const std::string utf8 = wideToUtf8(text);
+                if (!document->session().holds(utf8))
+                {
+                    document->session().update(document->path(), utf8, document->flags().args);   // needs a parse to complete in
+                }
+                found = document->session().completeAt(utf8, utf8LengthOf(text, offset));
+            }
+            catch (...)
+            {
+                return nullptr;
+            }
+            Completions answer{ offset, version, {} };
+            answer.items.reserve(found.size());
+            for (cpptools::Completion& item : found)
+            {
+                answer.items.push_back(CompletionItem{ std::move(item.name), std::move(item.kind), std::move(item.detail) });
+            }
+            return [this, answer = std::move(answer)]() { onCompleted(*this, answer); };
+        }, true);   // typed on meanwhile: the language decides whether it is still wanted
         return true;
     }
 

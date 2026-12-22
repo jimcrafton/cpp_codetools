@@ -13,6 +13,7 @@
 #include <vector>
 
 #include <lex/bob_outline.h>
+#include "CompletionController.h"
 #include "CppDiagnostics.h"
 #include "DocumentEditService.h"
 #include "EditorTyping.h"
@@ -110,6 +111,10 @@ namespace CodeToolsVsix
         // for other files. Clicking it lists the whole outline; picking an entry goes to its line.
         newui::Label* breadcrumb() const { return breadcrumb_; }
         const std::vector<lex::bob::OutlineItem>& outline() const { return outline_; }
+        // bobc's outline (bobc --serve) for the text at `version` (editVersion()). The breadcrumb and outline menu use
+        // it while the text is that version, and the lexer's outline otherwise.
+        void setServerOutline(std::uint64_t version, std::vector<lex::bob::OutlineItem> items);
+        bool outlineFromServer() const { return outlineFromServer_; }
     private:
         static constexpr float kFirstLineSlack = 1.0f;   // a first line cut by less than this still counts as the first
         std::uint64_t editVersion_ = 1;
@@ -124,6 +129,7 @@ namespace CodeToolsVsix
         // The source and the ScrollView that scrolls it, owned by the base's RootView child tree.
         newui::ScrollView* scrollView_ = nullptr;
         newui::TextFoldingControl* textControl_ = nullptr;   // editable source; keeps its edits for undo
+        CompletionController* completion_ = nullptr;         // owned by textControl_
         // Colors, folds and syntax-error squiggles for textControl_, computed off the UI thread.
         std::unique_ptr<HighlightController> highlight_;
         // EditorCommand::HighlightLines: args->text1 "first:last", 1-based and inclusive.
@@ -171,6 +177,21 @@ namespace CodeToolsVsix
         };
         bool describeAt(std::size_t offset);
         newui::Delegate<CppEditor, const Description&> onDescribed;
+
+        // libclang's completions at a UTF-16 offset, in a C++ file: on a worker (parsing first if the text has
+        // moved on), then onCompleted, even if the text changed meanwhile (the word typed on). False for other kinds
+        // of file.
+        struct Completions
+        {
+            std::size_t offset = 0;
+            std::uint64_t version = 0;   // editVersion() when asked
+            std::vector<CompletionItem> items;
+        };
+        bool completeAt(std::size_t offset);
+        newui::Delegate<CppEditor, const Completions&> onCompleted;
+
+        // The completion list under the caret; any language shows its answers in it.
+        CompletionController* completion() const { return completion_; }
     private:
         // Each source of build problems has its own style layer (HighlightController::kBuildLayer + its index here).
         struct BuildMarks
@@ -272,6 +293,9 @@ namespace CodeToolsVsix
         static constexpr float kBreadcrumbHeight = 22.0f;
         newui::Label* breadcrumb_ = nullptr;
         std::vector<lex::bob::OutlineItem> outline_;
+        std::vector<lex::bob::OutlineItem> serverOutline_;
+        std::uint64_t serverOutlineVersion_ = 0;   // 0: none
+        bool outlineFromServer_ = false;
         void refreshOutline();
         void refreshBreadcrumb();
         void showOutlineMenu();

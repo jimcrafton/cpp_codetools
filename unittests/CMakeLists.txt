@@ -196,6 +196,7 @@ add_executable(nativeeditcontrols_tests
     test_header_flags.cpp
     test_editor_file_kinds.cpp
     test_editor_typing.cpp
+    test_completion_list.cpp
     test_host_services.cpp
     test_problem_list.cpp
     test_cpp_editor.cpp

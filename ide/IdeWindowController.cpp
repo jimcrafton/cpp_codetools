@@ -91,6 +91,8 @@ namespace codetools
             {"File/Exit", "file.exit"},
             {"Edit/Undo Last Class Edit", "edit.undoClassEdit"},
             {"Edit/Go to Definition", "edit.goToDefinition"},
+            {"Edit/Quick Fix", "edit.quickFix"},
+            {"Edit/Complete", "edit.complete"},
             {"View/Explorer", "view.explorer"},
             {"View/Output", "view.output"},
             {"View/Debug", "view.debug"},

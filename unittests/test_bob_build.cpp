@@ -5,6 +5,7 @@
 #include <build/backend.h>
 #include <build/bobbackend.h>
 #include <build/bobproject.h>
+#include <build/bobserve.h>
 #include <build/process.h>
 #include <build/session.h>
 
@@ -352,6 +353,35 @@ TEST(BobOutputParser, ReadsRealBobcOutput) {
     ASSERT_EQ(d.size(), 1u);
     EXPECT_TRUE(d[0].file.empty());
     EXPECT_EQ(d[0].message, "input file 'missing.bob' not found");
+}
+
+// bobc --diagnostics=json (bobc ran in the fixtures folder, on setter.bob there): ranges, and fixes with what they replace
+// read from the file.
+TEST(BobOutputParser, ReadsBobcsJsonDiagnosticsWithRangedFixes) {
+    std::vector<Diagnostic> d = parseFixture("setterFix.json.txt", BOB_FIXTURES);
+    ASSERT_EQ(d.size(), 2u);
+    EXPECT_EQ(d[0].file, (fs::path(BOB_FIXTURES) / "setter.bob").lexically_normal().make_preferred());
+    EXPECT_EQ(d[0].line, 6u);
+    EXPECT_EQ(d[0].column, 11u);
+    EXPECT_EQ(d[0].code, "sema.setterSyntax");
+    EXPECT_EQ(d[0].severity, Severity::Error);
+    EXPECT_EQ(d[0].tool, "bobc");
+    ASSERT_EQ(d[0].fixes.size(), 1u);
+    EXPECT_TRUE(d[0].fixes[0].hasRange());
+    EXPECT_EQ(d[0].fixes[0].replace, "count:");
+    EXPECT_EQ(d[0].fixes[0].with, "count :=");
+    EXPECT_EQ(d[0].fixes[0].line, 6u);
+    EXPECT_EQ(d[0].fixes[0].column, 11u);
+    EXPECT_EQ(d[0].fixes[0].endColumn, 17u);
+    EXPECT_EQ(d[1].message, "undeclared identifier 'undefinedThing'");
+    EXPECT_TRUE(d[1].fixes.empty());
+}
+
+TEST(BobOutputParser, TextInARangeCountsColumnsInCodePoints) {
+    const std::string text = "ab\n\xC3\xA9t\xF0\x9F\x98\x80x\r\nend";
+    EXPECT_EQ(textInRange(text, BobRange{2, 2, 2, 4}), "t\xF0\x9F\x98\x80");
+    EXPECT_EQ(textInRange(text, BobRange{2, 5, 3, 2}), "\r\ne");
+    EXPECT_EQ(textInRange(text, BobRange{4, 1, 4, 2}), "");   // no such line
 }
 
 // ---- Create bob.json5 ----

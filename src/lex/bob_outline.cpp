@@ -20,6 +20,7 @@ const char* outlineKindName(OutlineKind kind) {
     case OutlineKind::Field: return "field";
     case OutlineKind::Message: return "msg";
     case OutlineKind::Global: return "global";
+    case OutlineKind::Member: return "member";
     }
     return "";
 }

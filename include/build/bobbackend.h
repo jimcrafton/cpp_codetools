@@ -70,6 +70,9 @@ private:
     std::vector<std::string> errors_;
     std::string watched_;
     std::filesystem::path bobc_;
+    // Whether bobc_ takes --diagnostics=json (its --help says so; an older one doesn't), and for which bobc and stamp.
+    bool bobcJson_ = false;
+    std::string bobcJsonKey_;
 };
 
 } // namespace build

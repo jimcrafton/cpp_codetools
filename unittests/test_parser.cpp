@@ -713,3 +713,48 @@ TEST(SessionDefinitionTest, ADeclarationInAHeaderIsInThatFile) {
     std::error_code ignored;
     fs::remove_all(folder, ignored);
 }
+
+// ---- Session::completeAt: code completion ------------------------------------------------------
+
+TEST(SessionCompleteTest, ListsTheMembersAfterADotInTextNewerThanTheParse) {
+    cpptools::Session session;
+    session.update("complete.cpp", kShopCode);
+    // The text has moved on since the parse: "item." typed in total's body.
+    std::string typed = kShopCode;
+    const std::string body = "int sum = ";
+    typed.insert(typed.find(body), "item.");
+    const std::size_t at = typed.find("item.") + 5;
+    const std::vector<cpptools::Completion> found = session.completeAt(typed, at);
+    std::vector<std::string> names;
+    for (const cpptools::Completion& completion : found) {
+        names.push_back(completion.name);
+    }
+    ASSERT_NE(std::find(names.begin(), names.end(), "price"), names.end());
+    ASSERT_NE(std::find(names.begin(), names.end(), "cost"), names.end());
+    for (const cpptools::Completion& completion : found) {
+        if (completion.name == "cost") {
+            EXPECT_EQ(completion.kind, "method");
+            EXPECT_EQ(completion.detail, "int cost() const");
+        }
+        if (completion.name == "price") {
+            EXPECT_EQ(completion.kind, "field");
+            EXPECT_EQ(completion.detail, "int price");
+        }
+    }
+}
+
+TEST(SessionCompleteTest, ListsTheNamesInScopeAtAWordAndNothingBeforeAParse) {
+    cpptools::Session none;
+    EXPECT_TRUE(none.completeAt(kShopCode, 0).empty());
+
+    cpptools::Session session;
+    session.update("complete.cpp", kShopCode);
+    const std::size_t at = kShopCode.find("sum = ") + 6;   // the start of the initializer
+    std::vector<std::string> names;
+    for (const cpptools::Completion& completion : session.completeAt(kShopCode, at)) {
+        names.push_back(completion.name);
+    }
+    for (const char* expected : {"count", "item", "total", "shop"}) {
+        EXPECT_NE(std::find(names.begin(), names.end(), expected), names.end()) << expected;
+    }
+}

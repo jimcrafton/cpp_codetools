@@ -8,6 +8,7 @@
 #include <cctype>
 #include <fstream>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
@@ -923,6 +924,109 @@ std::string Session::describeAt(std::size_t offset) const {
     }
     const CXCursor referenced = referencedAt(unit_.get(), path_, offset);
     return clang_Cursor_isNull(referenced) ? std::string() : describe(referenced);
+}
+
+namespace {
+
+const char* completionKind(CXCursorKind kind) {
+    switch (kind) {
+    case CXCursor_CXXMethod: return "method";
+    case CXCursor_FunctionDecl:
+    case CXCursor_FunctionTemplate: return "function";
+    case CXCursor_Constructor: return "constructor";
+    case CXCursor_FieldDecl: return "field";
+    case CXCursor_VarDecl:
+    case CXCursor_ParmDecl: return "variable";
+    case CXCursor_ClassDecl:
+    case CXCursor_StructDecl:
+    case CXCursor_UnionDecl:
+    case CXCursor_ClassTemplate: return "class";
+    case CXCursor_EnumDecl: return "enum";
+    case CXCursor_EnumConstantDecl: return "member";
+    case CXCursor_Namespace: return "namespace";
+    case CXCursor_TypedefDecl:
+    case CXCursor_TypeAliasDecl: return "type";
+    case CXCursor_MacroDefinition: return "macro";
+    case CXCursor_NotImplemented: return "keyword";
+    default: return "name";
+    }
+}
+
+} // namespace
+
+std::vector<Completion> Session::completeAt(const std::string& content, std::size_t offset) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<Completion> out;
+    if (!unit_) {
+        return out;
+    }
+    unsigned line = 1;
+    unsigned column = 1;
+    for (std::size_t i = 0; i < offset && i < content.size(); ++i) {
+        if (content[i] == '\n') {
+            ++line;
+            column = 1;
+        }
+        else {
+            ++column;
+        }
+    }
+    CXUnsavedFile unsaved{path_.c_str(), content.data(), static_cast<unsigned long>(content.size())};
+    CXCodeCompleteResults* results =
+        clang_codeCompleteAt(unit_.get(), path_.c_str(), line, column, &unsaved, 1, clang_defaultCodeCompleteOptions());
+    if (results == nullptr) {
+        return out;
+    }
+    struct Ranked {
+        unsigned priority = 0;
+        Completion completion;
+    };
+    std::vector<Ranked> ranked;
+    for (unsigned i = 0; i < results->NumResults; ++i) {
+        const CXCompletionResult& result = results->Results[i];
+        const CXCompletionString string = result.CompletionString;
+        if (clang_getCompletionAvailability(string) == CXAvailability_NotAvailable ||
+            clang_getCompletionAvailability(string) == CXAvailability_NotAccessible) {
+            continue;
+        }
+        Completion completion;
+        std::string type;
+        std::string signature;
+        const unsigned chunks = clang_getNumCompletionChunks(string);
+        for (unsigned c = 0; c < chunks; ++c) {
+            const CXCompletionChunkKind kind = clang_getCompletionChunkKind(string, c);
+            const std::string text = toStdString(clang_getCompletionChunkText(string, c));
+            if (kind == CXCompletionChunk_TypedText) {
+                completion.name = text;
+            }
+            if (kind == CXCompletionChunk_ResultType) {
+                type = text;
+            }
+            else if (kind == CXCompletionChunk_Comma) {
+                signature += ", ";
+            }
+            else if (kind != CXCompletionChunk_Optional) {
+                signature += text;   // name, parentheses, parameters, " const"
+            }
+        }
+        if (completion.name.empty()) {
+            continue;
+        }
+        completion.kind = completionKind(result.CursorKind);
+        completion.detail = type.empty() ? signature : type + " " + signature;
+        ranked.push_back({clang_getCompletionPriority(string), std::move(completion)});
+    }
+    clang_disposeCodeCompleteResults(results);
+    std::stable_sort(ranked.begin(), ranked.end(), [](const Ranked& a, const Ranked& b) {
+        return a.priority != b.priority ? a.priority < b.priority : a.completion.name < b.completion.name;
+    });
+    std::set<std::pair<std::string, std::string>> seen;
+    for (Ranked& entry : ranked) {
+        if (seen.insert({entry.completion.name, entry.completion.detail}).second) {
+            out.push_back(std::move(entry.completion));
+        }
+    }
+    return out;
 }
 
 bool Session::holds(const std::string& content) const {

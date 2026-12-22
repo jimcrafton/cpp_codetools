@@ -1,8 +1,11 @@
 #include "build/diagnostics.h"
+#include "build/bobserve.h"
 
 #include "text.h"
 
 #include <cctype>
+#include <fstream>
+#include <iterator>
 #include <regex>
 
 namespace build {
@@ -212,6 +215,28 @@ std::vector<Diagnostic> BobOutputParser::feed(const std::string& rawLine) {
         line.pop_back();
     }
     std::vector<Diagnostic> out;
+    std::string jsonPath;
+    BobProblem problem;
+    if (BobServer::parseProblemLine(line, jsonPath, problem)) {
+        out = finish();
+        std::filesystem::path file = std::filesystem::u8path(jsonPath);
+        if (file.is_relative()) {
+            file = folder_ / file;
+        }
+        file = file.lexically_normal().make_preferred();
+        static const std::string none;
+        const std::string* text = &none;
+        if (!problem.fixes.empty()) {
+            auto found = texts_.find(file);
+            if (found == texts_.end()) {
+                std::ifstream in(file, std::ios::binary);
+                found = texts_.emplace(file, std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>())).first;
+            }
+            text = &found->second;
+        }
+        out.push_back(toDiagnostic(file, problem, *text));
+        return out;
+    }
     std::smatch m;
     if (std::regex_match(line, m, fix)) {
         if (pending_) {

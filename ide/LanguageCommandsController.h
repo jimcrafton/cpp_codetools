@@ -23,6 +23,7 @@ namespace codetools
         void bind(IdeContext& context, std::vector<LanguageController*> languages);
         // False when no language handles the selected tab.
         bool goToDefinition();
+        bool complete();
 
     private:
         LanguageController* languageOf(const CodeToolsVsix::CppEditor* editor) const;

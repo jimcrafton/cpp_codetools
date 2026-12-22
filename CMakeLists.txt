@@ -612,6 +612,7 @@ add_subdirectory(tools/cppoutline)
 add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/NativeEditor.cpp
     extension/NativeEditControls/CppEditor.cpp
+    extension/NativeEditControls/CompletionController.cpp
     extension/NativeEditControls/EditorAppearance.cpp
     extension/NativeEditControls/DesignerEditor.cpp
     extension/NativeEditControls/DesignerView.cpp
