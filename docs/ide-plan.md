@@ -449,7 +449,8 @@ register of every next-gen idea with its viability are in [feature-roadmap.md](f
 
 ## Later (after milestone 1)
 
-Docking and floating panes, a terminal pane, debugger data tips, deeper Designer integration, deleting
+Docking and floating panes, a terminal pane (designed 2026-12-22 as feature 38 in
+[feature-roadmap.md](feature-roadmap.md), with Claude's shell running in it), debugger data tips, deeper Designer integration, deleting
 the VS glue. (Find in files and code navigation moved to the proposed C++ language core milestone, 2026-12-21:
 [feature-roadmap.md](feature-roadmap.md) features 20–28. Git status moved to feature 35, git integration, the same
 day.)

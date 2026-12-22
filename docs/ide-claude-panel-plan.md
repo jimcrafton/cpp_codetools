@@ -391,6 +391,7 @@ The panel's agent shares the MCP tools with outside clients, so savings help bot
 | C-5 Sessions and usage | Conversations listed per workspace, resumed by SDK session id; usage line; model picker. | Close and reopen the IDE; the conversation resumes. **Done (2026-12-17; checked live by the user).** One JSON file per conversation in `%LOCALAPPDATA%\codetools\workspaces\<key>\conversations\` (never `.codetools\`); the last one reopens on start and folder switch, shown but started only by a prompt (`resume` with the stored session id); an expired session stays readable with "Continue in a new conversation" (summary chip); list (newest first), rename, delete (also the engine's transcript when the pinned SDK finds it, else the confirmation says so); "Allow for this conversation" not restored; model picker from `claude.models` (applies next turn via `set_model`, stored per conversation); usage totals kept across restarts (header line and Usage panel). Unit tests (store, blocks JSON, usage), Python tests, 5 GUI tests. |
 | C-6 Designer | MCP tools for the Designer's model (selection, add controls, set properties, wire delegates through the existing codegen planners). Supersedes `integrate-claude-plan.md` §5's tool list. | "Add an OK and Cancel button bottom right" edits the open `.newui` as undoable steps. **Done (2026-12-19; GUI exit test passes; live try below).** `designer_state` (tree, non-default properties, selection, controller, delegates; capped), `designer_classes` (Toolbox, a class's properties/enums/defaults/delegates, layout note), `designer_edit` (add/set/delete/move/bounds/arrange/select as one undo step "Claude: <description>", all or nothing, answers added names and changed line ranges), `designer_wire`, `designer_create_controller` (through `wireDelegate`/`createController`, file-change rules on the header). Components addressed by unique name, else a `parent/child` path (`#i` for unnamed). Values are .newui json5 checked against the reflected type (enum errors list the names). DesignerEditor implements `documentText`/`replaceDocumentText`, so the turn summary diffs the `.newui` and "Undo this turn" restores it; `edit_document` refuses a `.newui` open in the Designer. Designer context menu "Ask Claude" adds a selection chip. Ctrl+Y redoes in the Designer. newui: `ObjectReader::readExisting`; a RootView no longer takes mouse capture when a handler's modal loop (a context menu) already ate the button-up (the next click went to the Designer). Unit tests (10 DesignerScript, MCP, policy, approvals, row text, chip) and 3 GUI tests. Live try (real engine, panel's system prompt, through `codetools_mcp`): "Add an OK and Cancel button bottom right" took designer_state, designer_classes, then one designer_edit (two Buttons, AnchorLayoutParams Right+Bottom, margins 20/108, 80x28), right first time; "wire OK to close the dialog" wired `okButton.onClick` to `onOkButtonClick` but left the body a TODO: it could not find how a RootController closes its window (no tool shows the controller's base API). Fixed from the try: a call without `path` uses the only open Designer tab when the active tab is another file (reading the header had activated it); an add's `layoutParams` replace the new-control defaults (stray margins and a 120x24 desired size were left). Follow-ups (after d16475d): every controller header path (wiring, create, verify, open handler, the tools) is a `paths::CheckedPath`; one not on this computer is never read or touched: the Designer shows it as a problem, the tools refuse with the gate's reason, `designer_create_controller`'s `header` is in the path-argument table. `designer_state` has `controllerApi`: the controller's base classes with their public and protected methods, from projectindex when it holds every base (the index now keeps access and signatures, format 9), else a libclang parse of the header with its compile flags (off the UI thread, cached). Live retry ("wire OK to close the dialog", newui headers resolved through `compile_flags.txt`): Claude read the API (RootController, Controller, Component), saw only `view()` leads toward closing, tried to read `RootView.h` outside the folder (the IDE asked; nobody answered in the headless run) and left the body a TODO again. Open: the classes the listed methods return (RootView, then Frame) are one step further; listing those too, or letting the user allow reading the framework's headers, would likely close the gap. Later follow-ups (28b4908 and after): the controller is an ordinary component of the root view (an entry of its `components`, a `newui::ComponentProxy` at design time when the Designer doesn't have the class; descriptors are `"<name>@<Class>.<method>"`), with no `controller:` key of its own. Its header is found from its class: the file the Designer created it in, else the IDE's index (`cpptools::classDefinitionFile`: the exact qualified name, else the only class of that short name, else the one under the `.newui`'s folder, closest first; explicit specializations are not counted as a second class; else nothing), else `<Class>.h` beside the document. Which component is the controller: the one recorded delegates name, else a RootController, else the only component of an application class; when several could be it there is none, and a Designer problem names them. A file in the old format (top-level `controller: { class, header }`, `"this@Class.method"`) is converted when the Designer opens it, as one undoable step (the component added, descriptors renamed, the key removed with `json5::removeValue`), with a status-bar note, leaving the file modified. newui's run-time loader reads neither form: a view's `delegates` are skipped outside design mode, and the controller's generated `internal_init` wires the handlers. The Designer's save and Source view keep the file's comments and layout (`lex::json5::rewriteAs`: the newly written document laid onto the last text read, applied or saved; unchanged values keep their text, members are matched by key, array elements by `type`/`name` or content, comments move with their member). |
 | C-7 Slash commands | Typing `/` at the start of the input opens a completion list, like `@`. Two kinds, marked in the list: **IDE commands**, handled by the panel and never sent to the engine, so they cost nothing: `/new`, `/model <name>`, `/usage`, `/clear` (empties the view only), `/rename <title>`, `/help`; and **engine commands**, passed through as the prompt text, listed from what the pinned engine reports when it connects (`get_server_info()` commands / the init message's `slash_commands`), never a hard-coded list. Until a conversation has connected, only the IDE commands are offered, with a note that the engine's appear once it starts. `setting_sources` stays `[]`, so the user's own custom commands are not loaded (open question: offer them from `~/.claude/commands` and the folder's `.claude/commands`, read by the IDE and shown as text first). An engine command that spends usage (`/compact`) goes through the same refusals as a prompt (limit, paid usage, turn running); an engine command bound to the terminal (`terminal_slash_commands`) is not offered. | Unit tests: the `/` query and filtering, IDE commands parsed with their arguments, terminal-only commands left out. GUI tests with the fake sidecar: `/model haiku` changes the picker and sends nothing; `/new` starts a new conversation; the list shows the fake's engine commands once connected; `/compact` is sent as typed and refused while a limit holds. **Not started.** |
+| C-8 Run tools | Running built programs and tests (GUI suites included) through IDE tools: §10. Claude's general shell is the terminal panel's `terminal_run` (`feature-roadmap.md` feature 38, TM-3), which comes first. | §10.5. **Proposed 2026-12-22, not started.** |
 
 ## 9. Open questions
 
@@ -407,3 +408,81 @@ The panel's agent shares the MCP tools with outside clients, so savings help bot
    the editor at the line, in the Problems rows, or in a command bar, and where the prompt, the edit and the approval
    show in each. The same for the errors listing itself (Problems panel): flat, grouped by file or by cause, notes under
    their error. Tracker CP-08 and CP-09.
+
+## 10. Running programs and tests (C-8, proposed 2026-12-22)
+
+**Why.** Asked to "run gui tests", the panel's Claude could build but not run anything: it has no shell, and no IDE
+tool runs a built program except `debug_launch`. A long gtest suite under the debugger works, but it is clumsy: the
+output has to be polled through `debug_output`, it can't easily be saved to a log, and it isn't what the user asked
+for. The user then asked what the IDE needs to support this.
+
+### 10.1 What blocks it today (all on purpose)
+
+| Where | What |
+|---|---|
+| `tools/claude_panel/claude_panel.py` | `BUILTIN_TOOLS` (the SDK's `tools` option) is only `Read`/`Grep`/`Glob`; `DISALLOWED_TOOLS` names `Bash`, `BashOutput`, `KillShell`. `PowerShell` is in neither list, so the engine never gets it, and `can_use_tool` denies any name it doesn't know ("This IDE does not let Claude use X."). |
+| `src/claudepanel/approvals.cpp` | `Approvals::decide`: a tool without the `mcp__codetools__` prefix → `Rule::Deny`. |
+| `ide/RunController.h` | F5 / Ctrl+F5 run programs, but "MCP cannot run them": `run.start` is not a command MCP may run. |
+| §2 decision 5 | Edits go through the IDE, never around it. A shell can write files, so it would get around that rule. |
+
+### 10.2 Proposal: IDE tools that run built programs, not a shell
+
+Don't turn on `Bash` or `PowerShell`. Add MCP tools on the IDE's side, in the same style as `build_*`:
+
+- **`run_program {target, args?, cwd?, timeoutSeconds?, wait?}`**: runs a target **of the selected preset by name**,
+  never a path. Only targets of type `executable` qualify (what `build_presets` lists), and its artifact must exist.
+  `cwd` must be under the open folder (default: the artifact's folder). The program runs as a `build::Process`, so it
+  sits in a job object and cancelling or closing the IDE ends the whole tree. Its stdout/stderr go to a new **Tests**
+  tab of the Output panel (or the Program tab) and to a log file under the build folder.
+  The answer: exit code, seconds, the last 40 lines and the log path. For a gtest program (`kind: test`) it also
+  gives the parsed summary: passed, failed and skipped counts and the names of the failed tests with their first
+  failure line.
+- **`run_status {waitSeconds?}`**, **`run_output {maxLines?, grep?}`**, **`run_cancel`**: the same pattern as
+  `build_status` / `build_output` / `build_cancel`, for runs longer than one tool call (a GUI suite takes minutes).
+- `args` is passed as a list (`["--gtest_filter=Codetools*"]`) and quoted by the IDE, never handed to a command
+  interpreter. No redirection, no pipes, no `cmd /c`.
+- One run at a time. A second `run_program` while one is running is refused with the running one's name.
+
+Why tools and not a shell: a target name can be checked, and a command line can't (§5b's path gate has nothing to
+classify in it). File edits still only go through `edit_document`. Outside MCP clients get the same tools.
+
+**Claude's shell: the terminal panel (feature 38 in `feature-roadmap.md`, decided 2026-12-22).** For everything these
+tools don't cover, Claude gets a shell through the IDE's terminal panel, not the engine's built-in `Bash`/`PowerShell`,
+which stay disallowed. `terminal_run` runs a command in a terminal tab marked "Claude", in view and stoppable, asked
+every time (or a per-folder Always-allow list of command prefixes). Files a command changes are reloaded and listed in
+the turn summary. Order: the terminal panel (TM-0 to TM-2), then `terminal_run` (TM-3), then C-8. The terminal alone
+already covers "run gui tests"; C-8 adds the structured gtest summary and ask-once runs by target name.
+
+### 10.3 Permissions
+
+- `Approvals::decide`: `run_program` → `Rule::AskOnce` in a new group `kRunGroup` ("run"). `run_status`,
+  `run_output` → `Allow`. `run_cancel` → `Allow` (it only stops what was started).
+- `Approvals::action` "run `<target>`", `Approvals::scope` "Covers running this folder's built programs and tests".
+  `setAlwaysAllowed` accepts `run`, so *Always allow* works per folder (`claudeAlwaysAllow` in private.json5).
+- `ide/McpPolicy.cpp`: `run_program` / `run_cancel` in `standardTools()`, `run_status` / `run_output` in
+  `readOnlyTools()`.
+- `claude_panel.py`: no change. MCP tools already reach `can_use_tool`, and `run_status` / `run_output` may join
+  `READ_ONLY_TOOLS` so they skip the card. `Bash` stays in `DISALLOWED_TOOLS`. Keep the Python test that asserts it.
+
+### 10.4 GUI tests specifically
+
+GUI suites (`guitest_tests`, `codetools_guitests`) need more than a plain run:
+- **They take the real mouse and keyboard.** The `run_program` card for a target under `guitest/` (or marked
+  `interactive` in the launch settings) says so: "This moves your mouse and types. Don't touch the computer until it
+  ends." The status bar shows "Claude: running GUI tests" with a Cancel button. `GuiDriver` already stops when it sees
+  input that isn't its own, so a run the user interrupts fails cleanly.
+- **The IDE must stay out of the foreground.** While such a run is going, the IDE doesn't raise itself, flash or
+  show cards that take focus. A run is either finished or cancelled before the next approval card can show.
+- **The running IDE is one of the artifacts.** `codetools_guitests` depends on `codetools`. When the IDE runs from
+  the build folder being built, linking fails with LNK1104 on `codetools.exe` (seen 2026-12-22). `build_run` should
+  check up front whether the target (or a dependency) writes the running IDE's own image. If so, it should refuse
+  with a clear reason ("this would replace the running codetools.exe; build into another preset") instead of
+  starting a build that can only fail. The tests themselves launch `CODETOOLS_EXE` as new instances, which is fine.
+  Practical setup: run the IDE from `ninja-release` and keep the GUI suites in `laptop-ninja-release` or another
+  folder, or have the build copy `codetools.exe` aside for the IDE to run from.
+
+### 10.5 Phase
+
+| Phase | Deliverable | Exit test |
+|---|---|---|
+| C-8 Run tools | `run_program` / `run_status` / `run_output` / `run_cancel` (McpTools, McpController, a run service that shares `build::Process` with RunController); the Tests output tab and log; gtest summary parsing; the `run` approval group; McpPolicy levels; the GUI-run warning and no focus steal; `build_run` refusing to overwrite the running IDE. | Unit tests: approvals (`run` group, Always allow), the gtest summary parser (pass, fail, skip, crash mid-run), argument quoting, refusals (unknown target, non-executable, `cwd` outside the folder, second run). GUI test with the fake sidecar: a `run_program` on a tiny gtest fixture asks once, shows its output in the Tests tab, and answers with "2 passed, 1 failed: Fixture.Fails"; Cancel ends the tree. Python test: `Bash` still disallowed. |

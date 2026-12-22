@@ -242,6 +242,69 @@ newui (it shouldn't depend on Python).
 Viability: Now. No new subsystem beyond what curvy already runs; PY-1's refactor is the main cost and pays off for MCP too.
 On Linux/macOS (feature 36) it rides on the same runtime approach curvy will need.
 
+### 38. Terminal panel, and Claude's shell in it — *New* (2026-12-22)
+
+A real shell in a dock panel: PowerShell, cmd, or a developer prompt. `ide-plan.md` "Later" has listed "a terminal pane"
+since the start, but nobody had designed it. It isn't feature 37's console, which is a Python REPL for scripting the IDE.
+Both can be tabs in the bottom dock.
+
+**Why now (user, 2026-12-22).** Asked to "run gui tests", the Claude panel could build but not run them. It has no
+shell, and the only way it can start a program is `debug_launch` (`ide-claude-panel-plan.md` §10). Claude Code in Visual
+Studio has a shell, but its commands run where nobody sees them, and a shell write gets around the VS diff gate. A
+terminal panel gives the user a shell in the IDE. It can also give Claude a shell whose commands you watch as they run
+and can stop, which keeps the Claude panel's "you see what Claude does" rule.
+
+**Design:**
+- **ConPTY** (`CreatePseudoConsole`, Windows 10 1809 and later), not just redirected pipes: colours, progress bars,
+  `cls`, cursor movement and interactive programs (gtest's colour output, `git add -p`) work. Windows only; on Linux and
+  macOS (feature 36) the same session class sits on `forkpty`.
+- **The shell runs under `build::Process`'s job object** (ConPTY's child attached to it). Closing a tab, the panel or
+  the IDE ends the whole tree it started.
+- **A VT parser and a character grid view.** VT/xterm sequences (SGR colours including 256 and truecolor, cursor
+  movement, erase, alternate screen, OSC title), into a grid with scrollback (10,000 lines by default), selection, copy
+  and paste, resize (`ResizePseudoConsole`), and find. This is most of the work. The view is a `newui::SubView` in the
+  IDE (`ide/`), not in NativeEditControls, since it isn't a text editor.
+- **Profiles** in settings (`terminal.profiles`): PowerShell, cmd, and **Developer PowerShell**, which runs the preset's
+  `vcvars64.bat` first (CLAUDE.md's build recipe in one tab). Every profile starts in the open folder. Several tabs, each
+  with its own shell. Opening another folder leaves running tabs alone and starts new ones in the new folder.
+- **Links in the output:** `file(line,col)`, `file:line:col` and gtest's `file(line): error` become clickable when
+  they name a file under the open folder. They use the same parser as the Problems list.
+- **Environment:** the IDE's environment, minus the credential variables the Claude sidecar strips
+  (`ide-claude-panel-plan.md` §5a), so a `claude` started in the terminal can't bill an API account by accident.
+
+**Claude's shell (after the panel works).** A new IDE tool `terminal_run {command, profile?, timeoutSeconds?, wait?}`.
+It runs the command in a terminal tab of its own, marked "Claude", where it shows as it runs, and answers with the exit
+code and the last lines of output (`terminal_output` / `terminal_cancel` for long runs). The engine's built-in
+`Bash`/`PowerShell` stay disallowed in the sidecar: Claude's shell is this tool, so it always runs in view and under the
+IDE's approvals.
+- **Approval:** asked every time by default; the card shows the full command. A per-folder *Always allow* list of
+  command prefixes (`cmake --build`, `out\...\*_tests.exe`) in `claudeAlwaysAllow` (private state, never the project's).
+- **Edits:** a shell command can write files the editor never sees. When a `terminal_run` ends, the IDE reloads the
+  open documents whose files changed (the disk-change rule), and lists the changed files under the folder in the turn
+  summary ("changed by a command", not undoable by "Undo this turn"). The card says so.
+- Outside MCP clients get the same tool at the standard policy level.
+- The C-8 run tools (`ide-claude-panel-plan.md` §10) remain the structured way to run tests (a gtest summary, a target
+  by name, ask once). The terminal covers everything else.
+
+**Steps:**
+
+| Step | Content |
+|---|---|
+| TM-0 | Spike: ConPTY + job object running `pwsh`, raw output into the Output panel; check gtest colour output, Ctrl+C, resize, and that closing ends the tree |
+| TM-1 | VT parser (pure, unit-tested on recorded output from PowerShell, cmd, cmake, ninja, gtest, git) and the grid model with scrollback |
+| TM-2 | Terminal panel: grid view, input (keys, paste, Ctrl+C), selection and copy, resize, tabs, profiles including Developer PowerShell, file links, find |
+| TM-3 | `terminal_run` / `terminal_output` / `terminal_cancel` (against PY-1's host interfaces), Claude tab, approval rule and Always-allow prefixes, changed-file reload and turn-summary rows |
+
+**Tests:** unit tests for the VT parser (each sequence; split reads; invalid input) and the grid (wrap, scroll, alternate
+screen, resize). GUI tests: open a terminal, type `echo hi`, see it; Ctrl+C stops `ping -t`; a `file(12,3)` link opens the
+file at that line; closing the tab ends a child it started. With the fake sidecar: `terminal_run` asks, runs in the Claude
+tab, answers the exit code; a command that writes a file under the folder reloads its open document and shows in the
+turn summary.
+
+Viability: Now. TM-0 to TM-2 touch no other lane's files (a new `ide/terminal/`, a menu item). TM-3 is a new MCP tool, so
+it waits for PY-1 (lane 1) or is written against its host interfaces. Risk: the grid view's text drawing goes through
+newui's text APIs, which lane 2 is changing; keep that layer thin.
+
 ### 1. Never block a keystroke; layer semantics asynchronously — *Partly built*
 - Lexical highlighting on a worker: built (a whole-document pass each time). Keeping one `lex::SyntaxHighlighter` per
   document (CCE-11): only if the benchmark needs it.
@@ -409,6 +472,7 @@ milestone 4 on 2026-12-15, since those views land better in an editor people alr
 | M6: project-scale | 5 (build impact, include-cleaner), 8 (two-tier index), 9, 15, 17, 13, 29 | Needs the index work and stable parsing |
 | M7: refactoring and search | 7 (tidy fixes), 16, 11, 30 | Builds on the class-edit path |
 | Quick wins, any time | 31 (assembly view), 32 (GoogleTest), 33 (live project checks), 35a (git status + gutter change bars) | Cheap, mostly independent of the milestones |
+| Terminal, soon | 38: TM-0 to TM-2 any time; TM-3 (Claude's shell) after PY-1 | Unblocks Claude running tests and scripts in view; the user's shell in the IDE |
 | Git, after 35a | 35b (diff view, changes panel, blame, branches/push/pull, commit message), then 35c (conflicts, merge editor, history) | 35b alongside M4/M5; 35c on demand |
 | Ports (Linux, then macOS) | 36: newui branch merge, headless Linux, editors into the view tree, IDE window, LLDB backend, GUI driver | Steps 1–3 can run alongside M4; editors into the view tree helps Windows too |
 | Research, demand-driven | 18, 19, the register's Research rows | Spike first |
