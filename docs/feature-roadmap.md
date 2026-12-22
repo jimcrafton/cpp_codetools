@@ -1,194 +1,507 @@
 # cpp_codetools — Feature Roadmap
 
-*Drafted 2026-12-17. Companion to the syntax-highlighting design plan.*
+*Drafted 2026-12-17. Updated 2026-12-21 against every plan in `docs/` and `bluesky/`, the research transcripts
+(`docs/*.docx`) and the code as of commit b258072 ("B2 done").*
+
+Companion docs: `ide-plan.md` (the IDE's milestones), `storage-and-caching.md` (caches), `nextgen-editor-plan.md`
+(struct layout, CFG ribbon, ownership tracing), `bluesky/bluesky.md` (feasibility of the visualization ideas),
+`class-view-plan.md`, `ide-bob-plan.md`, `ide-claude-panel-plan.md`, `debugger-plan.md`.
 
 ## Thesis
 
-Most C++ IDEs already run on Clang. Developers' frustration is less about missing features and more about tools that are **slow, opaque, and noisy**: typing lag, re-indexing, squiggles with no explanation, unreadable template errors, invisible macros. cpp_codetools should win on **responsiveness and transparency**, using clang libtooling directly for all language analysis.
+Most C++ IDEs already run on Clang. Developers' frustration is less about missing features and more about tools that
+are **slow, opaque, and noisy**: typing lag, re-indexing, squiggles with no explanation, unreadable template errors,
+invisible macros. cpp_codetools should win on **responsiveness and transparency**, using libclang and Clang's C++
+libraries directly for all language analysis.
 
-## Pain points we are targeting
+## Where we are (2026-12-21)
 
-**Ecosystem-level (from the isocpp.org annual surveys, 2023–2026):**
-- Third-party library management (top complaint, ~47% "major pain point" in 2023)
-- Build times (~43%)
-- CMake/project setup and dev-environment setup
-- Memory/lifetime safety, dangling references, "wrong defaults"
-- Migrating code to newer standards
+Milestone 1 (edit-build-run loop), the Claude panel (C-0 to C-6), the class view (CL-0 to CL-5) and bob B-0 to B-2 are
+built. For the C++ language itself, the editor today has:
 
-**IDE-level (recurring across CLion, Qt Creator, VS Code, Eclipse CDT reports):**
-- Keystroke lag and long/recurring indexing, worst in template-heavy code
-- Missing diagnostics (clangd suppresses some template-in-header diagnostics for performance)
-- False errors from wrong include paths/flags, with no way to see what the tool assumed
-- Template error walls; opaque macro expansions
-- High index memory usage
+| Have | Where |
+|---|---|
+| Lexical highlighting, folds, squiggles for bad tokens: the whole document, re-lexed on a worker after each edit | `CppHighlight`, `HighlightController`, `lex` |
+| libclang diagnostics from a persistent session with a precompiled preamble and `clang_reparseTranslationUnit` | `cpptools::Session` (`parser.cpp`), tracker CCE-17 |
+| Real compile flags from the selected preset's `compile_commands.json` | `compileflags.cpp`, I-4, CCE-16 |
+| Build errors marked in the editors next to libclang's | I-4 |
+| Project index: symbols, members, declaration extents, **typed references** (read, write, call, names a type) | `projectindex.cpp`, CL-0, CL-3a |
+| Rename, class edits across files with one undo step | CppEditor, CL-3a to CL-3d |
+| Macro analysis, inactive-code fade, template instantiations, COFF/COMDAT code size, include graph with header impact and prune hints | `cpptools_analysis`, `includeanalysis.h` |
+| `clangFormat` linked (used to format generated code) | `src/codegen/memberedits.cpp` |
+
+**What a user expects first and the editor still lacks** (checked in the code, not only the docs): no go to
+definition from the editor (only the explorer has it), no find references in the editor (the index has
+`referencesTo`, nothing shows it), no code completion, no hover info, no symbol search, no find in files, no
+format document, no quick fixes, no semantic highlighting. In `ide-plan.md` these sat under "Later" with no
+phase. They are features 20–28 below, and the proposed next milestone.
+
+### Corrections to the 2026-12-17 draft
+
+- Feature 1 said lexical highlighting "stays on the existing incremental CRTP lexer + `HighlightCache`". There is no
+  `HighlightCache`; `lex::SyntaxHighlighter` is the incremental highlighter (per-line states, lazy re-lex, stops when
+  states match), but the editor builds a new one over the whole document on each pass (HighlightController,
+  `appendStyleRanges`). Keeping one per document is tracker CCE-11, to do only if the benchmarks say so
+  ([benchmarks.md](benchmarks.md)).
+- Feature 1 said to add Clang `PrecompiledPreamble` through libtooling. libclang's session already keeps a preamble
+  (CCE-17). Semantic tokens can come from that same session (`clang_annotateTokens`, cursor kinds), so feature 1 does
+  not need libtooling. Use libtooling's preamble only if a libtooling-only feature needs a fast reparse.
+- Several features are partly or fully built; the status column below says which.
 
 ## Features
 
-### 1. Never block a keystroke; layer semantics asynchronously
-- Lexical highlighting stays on the existing incremental CRTP lexer + `HighlightCache` (instant, synchronous).
-- libtooling parse runs on a background worker; semantic tokens overlay lexical ones when ready, keyed by document version so stale results are discarded.
-- Use Clang `PrecompiledPreamble` for the `#include` prefix so reparses only process the file body.
-- **Resolves an open question:** rich semantic token kinds live in this async layer, not in `HighlightKind`.
+Status: **Built**, **Partly built** (what is left is named), **Planned** (a plan doc exists), **New** (this doc only).
 
-### 2. Transparency: "Why is this red?"
-- Per-file panel showing the exact compile command, include paths, defines, and standard in effect.
-- Headers/files without a compile_commands.json entry get a command via `tooling::inferMissingCompileCommands`, clearly labelled *inferred* along with its source file.
-- One-click copy of the command to reproduce on the command line.
+### Language basics (new 2026-12-21; table stakes)
 
-### 3. Readable diagnostics
-- Custom `DiagnosticConsumer` captures diagnostics + notes as a tree, not flat text.
-- Root cause first; instantiation stacks folded by default.
-- Template type mismatches rendered as a tree diff (à la `-fdiagnostics-show-template-tree`).
-- C++20 concepts: highlight the specific unsatisfied constraint.
+All on the existing libclang session and project index. No new dependency.
 
-### 4. See through macros and templates
-- `PPCallbacks::MacroExpands` → inline "peek expansion" for any macro use.
-- Template instantiation explorer: list instantiations actually present in the TU.
-- Inline hints for `auto`/deduced types and CTAD results.
+| # | Feature | How | Status |
+|---|---|---|---|
+| 20 | Go to definition / declaration (F12, Ctrl+click), switch header/source | `clang_getCursorDefinition` on the open session; the index for other files; declaration extents (CL-3a) pair `.h`/`.cpp` | New (explorer has it) |
+| 21 | Find references in the editor (Shift+F12), with the kind filter | `ProjectIndex::referencesTo(usr)` (CL-3a) + a results panel; this is most of feature 10 | New UI, data built |
+| 22 | Code completion and signature help | `clang_codeCompleteAt` on the session (its preamble makes it fast); must be measured on LLVM | New |
+| 23 | Hover info: type, doc comment, size/alignment, constant value | cursor type + `clang_Cursor_getRawCommentText`; folds in feature 14 | New |
+| 24 | Go to symbol in file / workspace (Ctrl+Shift+O / Ctrl+T) | the outline and the index | New |
+| 25 | Find in files | Find bar's UI over the folder; editable multibuffer (CCE-24) later | New |
+| 26 | Semantic highlighting | Feature 1's overlay | New |
+| 27 | Format document / selection / on save | `clangFormat`, already linked; `.clang-format` wins | New |
+| 28 | Quick fixes from diagnostics (Ctrl+.) | `clang_getDiagnosticFixIt`; bob's fix-its (B-2) use the same UI | New |
 
-### 5. Build-time insight
-- Include graph via `PPCallbacks::InclusionDirective`; per-header cost heatmap (transitive lines/time).
-- Import and visualize `-ftime-trace` output.
-- Include cleanup via the `clang-include-cleaner` library (unused / missing includes).
+### 34. New Project, New File, Add Target — *New* (2026-12-21)
 
-### 6. Safety by default
-- Enable `-Wdangling`, `lifetimebound`-related warnings and selected clang-tidy `bugprone-*` checks out of the box.
-- On-demand Clang Static Analyzer for the current function, with path visualization ending at the point the value dies.
+Today the IDE only opens a folder that already holds a project: no New Project, no New File (`build.createBobProject`
+only drafts a `bob.json5` from `.bob` files already there; the CMake edit service edits existing files; Add class
+needs an existing target).
 
-### 7. Safe modernization and refactoring
-- clang-tidy `modernize-*` fixes and libtooling `Replacements`/Transformer refactors.
-- Every change shown as a diff preview before applying; undoable as a single edit in the piece table.
+- **New Project** (File → New Project): template, name, empty folder. Writes `CMakeLists.txt`, `CMakePresets.json`
+  (the shape the preset picker reads), `src/main.cpp`, `.clang-format`, `.gitignore`; opens the folder and configures.
+- **Templates:** console app, static library, shared library (DLL), newui app, bob project; each can add a GoogleTest
+  target (feeds feature 32).
+- **Shared libraries (DLLs), C++ and bob.** Building them already works: CMake `add_library(... SHARED)` (the File API
+  model knows `SharedLibrary`), and bob.json5's `dll` (C-interface DLL + `.lib` + `.h`) and `bobdll` kinds (B-2).
+  Missing are the templates and a way to run one:
+  - **C++ shared library template:** an export header from CMake's `GenerateExportHeader` (dllexport/dllimport handled),
+    a small console app that uses the library and is the default to run, a post-build copy of the DLL next to the exe
+    (`$<TARGET_RUNTIME_DLLS>`), optional GoogleTest target.
+  - **bob templates:** a `dll` library with a bob program that calls it; the same for `bobdll`.
+  - **C++ app + bob DLL:** a CMake project that compiles the bob code with `bobc --dll` as a custom command and links
+    the result as an imported library (the bob plan: CMake wins when both are present, bob sources keep bob editing).
+  - **Host program in Launch Settings** (debugger track): today a DLL target selected for F5 gives "is not a program"
+    (`RunTarget.cpp`), and Launch Settings has no program field. Add one (VS's "Command"): start that exe, debug with
+    breakpoints in the DLL. Check that breakpoints in a DLL loaded later bind with the current debugger.
+  - bobc has no debug info yet, so a bob DLL steps at the instruction level only until it does.
+- **Templates are folders with placeholders** (`.codetools/templates` and the install folder), so a new template is
+  no code change. An MCP tool lets Claude use them too.
+- **Dependencies on our own libraries, both ways** (newui; later Blend2D or the GPU fork): copy cpp_codetools' own
+  pattern. `CMakeLists.txt` always declares a `FetchContent` pinned to a tag or commit, so a fresh clone builds
+  anywhere. A local checkout is a per-machine choice: New Project writes `FETCHCONTENT_SOURCE_DIR_<NAME>` into
+  `CMakeUserPresets.json` (gitignored). The dialog offers "use local checkout" (path filled in when one is found) or
+  "fetch" (branch or tag); switching later is one preset value and a reconfigure.
+- **newui template must carry:** the reflectgen venv bootstrap from cpp_codetools' `CMakeLists.txt` (newui's CMake
+  stops without it), and a pin to newui's main line, not the `cpptools` branch.
+- **New File** (Ctrl+N), and New File in the explorer that adds it to a target through the CMake edit service.
+- **Add Target:** the CMake edit service's planned next step (`ide-plan.md`, CMake project editing); New Project uses
+  it for the first target.
+- Viability: Now. No new dependency; most of the work is the templates and a small dialog.
 
-### 8. Predictable index
-- Persistent index sharded per translation unit; incremental updates on change only.
-- Hard memory cap with visible status ("indexing N of M TUs") — never silent background churn.
+### 35. Git integration — *New* (2026-12-21)
 
-## Additional features
+No git code in the IDE today (only the `.codetools\.gitignore` it writes). Replaces `ide-plan.md`'s "git status" (Later)
+and the "change marks against the last commit" idea.
 
-### Navigation and understanding
+**Approach: run the user's `git.exe`, don't link libgit2.** It is what the main IDEs converged on: VS Code spawns the
+system git; JetBrains requires an installed git; Visual Studio 2015 used libgit2 and switched to git.exe in VS2017;
+GitKraken moved from libgit2 to the git executable. The user's config, credentials, hooks, LFS and line-ending settings
+then behave as on the command line. Machine formats: `status --porcelain=v2 -z`, `blame --porcelain`, `diff`. Run
+through `build::Process`, async. Zed is the one hybrid (libgit2 for local index/blob reads, git for the rest); consider
+that only if profiling on LLVM shows spawning git is too slow for gutter diffs.
 
-#### 9. Call and type hierarchies
-- Incoming/outgoing call trees; full virtual override chain (what overrides this, what this overrides).
-- Built mostly on the existing index plus libclang cursor references.
+| Tier | Piece | Size | Built on |
+|---|---|---|---|
+| 35a | Branch in the status bar; modified/added/untracked badges in the explorer | Small | `status --porcelain=v2`, refresh on save, focus, `.git/index` change |
+| 35a | Gutter change bars against the last commit; per-hunk revert | Small–medium | Committed text once per file, diffed with `claudepanel::TextDiff`; revert through the document edit service (one undo) |
+| 35b | Diff view (file vs last commit or staging area) | Medium | Unified first (TextDiff rendering exists); side-by-side later |
+| 35b | Changes panel: stage/unstage files, message, commit; hunk staging | Medium | Hunks via a generated patch to `git apply --cached` |
+| 35b | Blame at the end of the current line; blame gutter | Small–medium | `blame --porcelain -L`; end-of-line text needs TextInlay (NF-43) |
+| 35b | Branches, fetch, pull, push | Medium | `GIT_TERMINAL_PROMPT=0`; credentials through `GIT_ASKPASS` into the IDE's own prompt (VS Code's approach); Git Credential Manager's own window also works |
+| 35b | "Write the commit message" button | Small | Claude panel (Zed ships the same) |
+| 35c | Merge conflicts: marker highlighting with keep mine / theirs / both | Small | Lexer-level |
+| 35c | Three-way merge editor | Large | |
+| 35c | File history, branch graph | Medium–large | |
 
-#### 10. Typed find-references
-- Tag every reference as read, write, call, or address-taken; filter by kind ("where is this field written?").
+Things to get right from the start:
+- **Line endings:** fetch the committed text with `git cat-file --filters`, so `core.autocrlf` doesn't mark every line
+  changed.
+- **Large repos:** run status in the background, debounced; use git's fsmonitor and untracked cache. Measure on LLVM.
+- **Outside changes:** git run in a terminal or by Claude changes the repo behind the IDE; watch `.git` and refresh.
+- **Submodules and worktrees:** `.git` can be a file pointing elsewhere; the "Claude in a git worktree" idea needs
+  worktrees handled.
+- **Deleted lines shown inline (newui question, decide before inline hunks):** Zed had to rebuild its text buffer
+  because its first version drew deleted hunks outside the editor's line coordinates. Decide whether TextInlay can
+  hold whole lines or the text control needs real "block" lines.
 
-#### 11. Structural search
-- Query panel backed by Clang AST matchers (the clang-query engine), e.g. "every `std::string` passed by value", "every `lock()` without a matching `unlock()` in scope".
-- Saved queries per project; results as a navigable list.
+### 36. Linux and macOS — *New* (2026-12-21)
 
-### Compiler-only insight
+Checked 2026-12-21 against newui's `linuxport` (75d4fb7) and `macport` (b4a8732), both last committed 2026-12-19.
 
-#### 12. Class layout view
-- Size, alignment, per-field offset, padding holes, vtable pointer, from `ASTRecordLayout`.
-- One-click "reorder fields to minimize padding" (as a previewed refactor, feature 7).
+**newui is far along.** `linuxport`: its plan's phases 0–3 and G1 (Wayland windows, popups, dialogs, clipboard,
+HarfBuzz/bidi text, IME, drag and drop, pen, pinch, GUI automation, Vulkan views); runs on GNOME. `macport`: phases
+0–3 and Metal (CoreText text, menus, dialogs, drag and drop, GUI testing, signed hardened-runtime bundle).
 
-#### 13. Code-bloat view
-- Use `analysis/coffobj.cpp` to read object-file symbols and map them back to the templates/inline functions that produced them.
-- Rank by emitted code size. Complements the header-cost heatmap (feature 5): compile cost vs. binary size.
+**But cpp_codetools builds against newui's `cpptools` branch**, which neither port has: about 24 commits (~8,900 lines)
+not in the ports, 140–190 in the ports not in it, and 48 of the 101 files `cpptools` changed are changed in the ports
+too (`text.h`/`text.cpp`, `controls`, `rootview`, `view`, `frame`). The ports rebuilt the text engine; `cpptools`
+added text folding on the old one. **Merging the three is step one and the riskiest step.**
 
-#### 14. Constant evaluation on hover
-- Show values of `constexpr` variables, `sizeof`/`alignof`, and `static_assert` pass/fail via Clang's expression evaluator, without building.
+**Already portable.** `lex`, `classmodel` and `cpptools` compile with g++ on Linux against libclang 18, and
+`cpptools_bench` runs all three phases there. `cmakemodel`, `cpptools_codegen` and `cpptools_analysis` have no Win32
+code, except the code-size view's COFF reader (`coffobj.cpp`): switch it to LLVM's object library, which reads ELF and
+Mach-O too.
 
-#### 15. Build-configuration switcher
-- Gray out inactive `#if` regions for the selected configuration.
-- Switch between configurations (Debug/Release, Windows/macOS, etc.) to see what each one compiles; re-highlight and re-diagnose accordingly.
-- Important for the cross-platform (Win32 / macOS / Linux) work.
+**Structural blocker: editors are native child windows.** Each `NativeEditor` (C++, Designer, class diagram, hidden
+buffer) owns a `RootView` and its own child window; `DocumentTabs` positions them with `ShowWindow`. The ports have one
+native surface per window (Wayland has no child windows, only subsurfaces), so `ide-plan.md` open question 3 becomes
+required: editors move into the frame's view tree. Medium–large (`NativeEditor` and subclasses, `DocumentTabs`, focus
+and keyboard routing, automation exposure); do it on Windows first. Also unblocks the unified `.h`/`.cpp` view and
+inline peek.
 
-### Editing
+| Piece | Today | Linux / macOS | Size |
+|---|---|---|---|
+| Processes (build, run, Claude sidecar) | `src/build/process.cpp`: `CreateProcess`, pipes, job objects | `posix_spawn`, pipes, process groups | Small–medium |
+| MCP server, `codetools_mcp` bridge | Named pipes (`src/mcp/pipe.cpp`) | Unix domain sockets | Small–medium |
+| Toolchain environment | VS developer environment capture (`devenv`) | Not needed; find gcc/clang, `xcrun` | Small |
+| Paths | Windows path rules (`paths`) | POSIX rules | Small |
+| Scattered Win32 calls | `GetKeyState`, `GetCursorPos`, `GetDoubleClickTime`, `ShellExecute`, `commdlg`, shutdown-block reason | newui equivalents (the ports have key state and dialogs), `xdg-open` / `NSWorkspace` | Small |
+| Claude usage lookup | WinHTTP (`account_usage.cpp`) | libcurl, or the Python sidecar | Small |
+| Text offsets | `lex`/`analyzeCpp` on `std::wstring` (32-bit `wchar_t` on both) | Make editor and `lex` offsets agree with newui's UTF-16 text | Small–medium |
+| Code-size view | COFF only | LLVM object library | Small–medium |
+| Debugger | `src/dbg/session.cpp` (~1,500 lines) on dbgeng + CodeView; `include/dbg/session.h` is std-only | A second backend on LLDB's SB API (launch, attach, breakpoints, stepping, variables, memory, core files); macOS signing/entitlements, Linux ptrace permission | Large |
+| GUI tests, GUI benchmark | `GuiDriver`: Win32 `SendInput` + named pipe | The ports' automation socket with in-app input injection; keeps the 20 GUI test files | Medium |
+| LLVM 23.1.2 per platform | From-source Windows build | The same version built per platform (libclang, libtooling, LLDB if used); distro/Homebrew LLVM won't match the C++ API | Build time |
+| VS extension | Frozen | Left out of non-Windows builds | — |
+| CMake | MSVC options (`/utf-8`, `/MD`, DLL copy helper) | Guard per platform | Small |
 
-#### 16. Declaration/definition sync
-- Changing a signature in a header updates the `.cpp` definition and callers (previewed).
-- "Generate missing definitions" for a class.
-- Builds on the existing `codegen/*` insertion tools (`methodinsertion.cpp` etc.).
+**Order:**
+1. Merge newui `cpptools` with `linuxport` and `macport`; Windows stays green.
+2. Headless cpp_codetools on Linux (WSL): libraries, unit tests, `cpptools_bench`; process and socket ports.
+3. Editors into the view tree, on Windows.
+4. The IDE window on Linux, then macOS (the platform glue above).
+5. The LLDB debugger backend.
+6. `GuiDriver` on the socket transport (GUI tests and benchmark).
 
-#### 17. Unified build + live diagnostics
-- Parse MSVC and Clang build output into the same problem list as live diagnostics.
-- Mark errors found only by the real build (and vice versa) — that gap reveals false squiggles and wrong compile commands (ties into feature 2).
+Linux first: the WSL loop already exists for newui, and the toolchain matches the smoke runs. Without the debugger,
+about one milestone; the debugger about another.
 
-### Later / research
+### 37. Python scripting — *New, scheduled early* (2026-12-21)
 
-#### 18. Overload resolution explainer
-- "Why was this overload chosen?" — candidate list with the reason each lost.
-- Hard: Sema exposes the candidate set mainly on failure; needs investigation.
+Embedded Python in the IDE, as `ide-plan.md`'s "Scripting (future: Python)" section designs it, reusing curvy's
+(`jimcrafton/curvy`, branch `v2`, checked 2026-12-21 at 8275781: about 6,000 lines in `src/scripting/`, 2,900 in
+`src/ui/scripting/`). **The user wants it sooner rather than later:** it goes first in M4, ahead of the language
+basics, and its host-interface step also tidies the MCP layer those features use.
 
-#### 19. C++20 modules
-- LLVM 23 supports them; defer until a target codebase needs them.
+**From curvy:**
 
-## Out of scope (for now)
-- **Package/library management** — a build-system/ecosystem problem. At most, show which dependency a header came from.
-- Debugger integration — separate track.
+| Piece | In cpp_codetools |
+|---|---|
+| Interpreter start: isolated `PyConfig` from a bundled folder, no PATH/registry/`PYTHONHOME`; `findPythonHome`, `executableDirectory` | As is (curvy's `PythonRuntime` lives in jitnodes: copy it out) |
+| `ScriptConsole` engine: persistent scope, run on the main thread or in the background with calls posted to the main thread, cancel/Escape, time limit, syntax check, output and traceback | Adapt: `run()` takes curvy's `SketchDocument`/`SelectionModel`; becomes an IDE context |
+| Host-interface pattern (`scriptmodule.h`) and main-thread guards | As is |
+| pybind11 (vendored); CMake that checks, copies and installs the bundled Python, pruned | As is, on the one shared runtime (below) |
+| API snapshot test (`curvyPythonApi.txt`, regenerated by an environment variable) | As is |
+| Python lexer (`python_lexer`, `python_language` in curvy's copy of `lex`) | Back into cpp_codetools' `lex`: `.py` highlighting in the IDE |
+| Console panel (`pyconsolepanel`, `scriptingcontroller`) | Adapt; scripts are edited in the IDE's own editor |
+| curvy's document, node, asset and timeline bindings | Not reused |
 
-## Risks and notes
-- Building directly on libtooling means owning what clangd already solves: TU scheduling, preamble invalidation, cancellation, memory. **Study clangd's `TUScheduler` and preamble code before designing ours** (see Decisions: reference, not dependency).
-- Async results must be version-stamped against the piece table to avoid painting stale tokens.
-- Header files without a primary TU are the hardest case for both features 1 and 2.
-- Caching strategy (persisted preambles, build-produced index data, prebuilt shards, per-declaration hashing) is in `claude/storage-and-caching.md`, Part 1.
+Code moves by copy, as `lex` already does between the two; a small shared library only if they keep diverging. Not in
+newui (it shouldn't depend on Python).
+
+**New here:**
+- **Host interfaces shared with MCP.** The ~50 MCP tools are JSON handlers in `ide/Mcp*.cpp`. Move each operation into a
+  plain C++ host interface (documents, build, CMake, class view and edits, Designer, debugger, problems/output,
+  commands by id); the MCP handler and the Python binding both call it. One API, two front ends.
+- **The `codetools` module** over those hosts, with its API snapshot test and a doc like curvy's `py-curvy-module.md`.
+- **Events:** file saved, build finished, debugger stopped, folder opened (curvy's asset events show the shape).
+- **Undo:** a script run is one undo step across every file it touched, through the class edits' multi-file undo path.
+- **One bundled Python.** The Claude panel ships python-build-standalone CPython 3.13.18 as its sidecar; curvy embeds
+  python-build-standalone 3.13 too. Use one runtime for both: it must carry the headers and import library for
+  embedding, and pybind11 is built against that exact version.
+- **Run a script:** a command (and MCP tool) to run a `.py` file from the folder, plus `.codetools/scripts/` for
+  project scripts shown in a menu.
+
+**Steps:**
+
+| Step | Content |
+|---|---|
+| PY-0 | Copy curvy's runtime start, `ScriptConsole` engine, pybind11 and Python CMake; one bundled Python shared with the Claude sidecar; a REPL panel that runs `print(1+1)`. Python lexer into `lex` |
+| PY-1 | Host interfaces for documents, commands by id, problems and output; MCP handlers moved onto them; the first `codetools` module (open, read, edit, save, run command); API snapshot test |
+| PY-2 | Hosts and bindings for build/configure/run, CMake edits, class view and class edits; one undo step per script run |
+| PY-3 | Events; run-script command and MCP tool; `.codetools/scripts/` menu |
+| PY-4 | Designer and debugger hosts and bindings |
+
+Viability: Now. No new subsystem beyond what curvy already runs; PY-1's refactor is the main cost and pays off for MCP too.
+On Linux/macOS (feature 36) it rides on the same runtime approach curvy will need.
+
+### 1. Never block a keystroke; layer semantics asynchronously — *Partly built*
+- Lexical highlighting on a worker: built (a whole-document pass each time). Keeping one `lex::SyntaxHighlighter` per
+  document (CCE-11): only if the benchmark needs it.
+- Semantic tokens from the libclang session, overlaid when ready, keyed by document version so stale results are
+  dropped: **to build** (feature 26).
+- Preamble reuse: built in libclang (CCE-17). Persisting preambles to disk: `storage-and-caching.md` C1.
+- Rich semantic token kinds live in this async layer, not in `HighlightKind`.
+
+### 2. Transparency: "Why is this red?" — *Planned*
+- Per-file panel: the exact compile command, include paths, defines and standard in effect, and which database or
+  fallback supplied it (the I-4 lookup order).
+- Files without an entry get an inferred command (`tooling::inferMissingCompileCommands`), labelled *inferred* with
+  its source file. One-click copy to reproduce on the command line.
+
+### 3. Readable diagnostics — *Planned*
+- Diagnostics and notes as a tree; root cause first; instantiation stacks folded.
+- Template type mismatches as a tree diff; C++20 concepts: the unsatisfied clause highlighted (the "constraints
+  matrix" and "template error prism" ideas; Clang already computes it, `bluesky.md` §10).
+- Decide the I-4 open question here: when libclang and the build flag the same line differently, show both.
+
+### 4. See through macros and templates — *Partly built*
+- Built: macro tree, macro bodies, inactive-code fade, template instantiation explorer.
+- To build: inline peek of a macro's expansion at the use; `if constexpr` dead branch faded; inline hints for
+  `auto`/deduced types and CTAD; resolved type of a template or `std::ranges` pipeline on hover (the "X-ray lens").
+
+### 5. Build-time insight — *Partly built*
+- Built: include graph, header impact ranking, unused-include prune hints (`IncludeGraph`).
+- To build: **build-impact gutter** (how many TUs an edit here recompiles, from `IncludeGraph::impactOf`; the
+  "blast radius" idea); `-ftime-trace` import; include cleanup and forward-declaration suggestions through the
+  `clang-include-cleaner` library.
+
+### 6. Safety by default — *Planned*
+- `-Wdangling` and `lifetimebound` warnings and selected `bugprone-*` checks on by default.
+- Static Analyzer on demand for the current function, path shown ending where the value dies. Same engine as the
+  ownership tracing in `nextgen-editor-plan.md` Phase 3 and `bluesky.md` §11–§13 (spikes verified).
+
+### 7. Safe modernization and refactoring — *Partly built*
+- Built: rename and the class edits (multi-file, one undo, review strip).
+- To build: clang-tidy `modernize-*` fixes and Transformer refactors through the same class-edit path (diff
+  preview, one undo).
+
+### 8. Predictable index — *Partly built*
+- Built: `projectindex` with per-root cache, unsaved buffers, members and references.
+- To build: two-tier index (dynamic + sharded background), memory cap, visible "indexing N of M". SQLite
+  persistence is parked (SE-23). Caching detail: `storage-and-caching.md` Part 1.
+
+### 9. Call and type hierarchies — *Planned*
+- Incoming/outgoing calls (the index's call references); override chains (CL-0 has bases/derived).
+
+### 10. Typed find-references — *Data built* (CL-3a). UI is feature 21.
+
+### 11. Structural search — *Deferred* (CCE-23)
+- Clang AST matchers (clang-query engine), saved queries per project. Revisit after features 20–28.
+
+### 12. Class layout view — *Planned* (`nextgen-editor-plan.md` Phase 1, SE-14, CV-02: one item, three names)
+- Size, alignment, offsets, padding holes, vptr, from `ASTRecordLayout`; "reorder to minimize padding" through the
+  class-edit path.
+- Add: the MS-ABI vtable layout (`MicrosoftVTableContext`, same library) and a static cache-line **"layout risk"**
+  flag (fields that straddle 64 bytes). Not real cache-miss data: see the register.
+
+### 13. Code-bloat view — *Partly built*
+- Built: COMDAT sizes per instantiation from the `.obj` files. To build: rank by emitted size across the target;
+  the config selector (ide-plan table: "still open").
+
+### 14. Constant evaluation on hover — *Planned*, part of feature 23.
+
+### 15. Build-configuration switcher — *Partly built*
+- Built: inactive `#if` fade for the current flags. To build: switch configuration (preset, Debug/Release, later
+  platform) and re-highlight and re-diagnose; matters for the Mac/iOS and Linux ports.
+
+### 16. Declaration/definition sync — *Partly built*
+- Built: Change Signature, add/delete member with definition, Implement/Override (CL-3b/3c).
+- To build: the same from a text edit of a signature in the header (offer the sync), "generate missing
+  definitions" for a class.
+
+### 17. Unified build + live diagnostics — *Partly built*
+- Built: build problems in the editors and Problems, per preset (I-4).
+- To build: mark problems found by only one side; that gap points at wrong compile commands (feature 2).
+
+### 18. Overload resolution explainer — *Research*
+### 19. C++20 modules — *Deferred* until a target codebase uses them (module lenses: see the register).
+
+## Next-gen ideas register
+
+Every idea from the vision and research docs, so none is lost. Sources: **VIS** `Next-Generation C++ Code
+Visualization Editor-plan.md` (and `c++code-viz-plan.md`), **BS** `bluesky/bluesky.md`, **NGE**
+`nextgen-editor-plan.md`, **UI** `nextgen-UI-design-C++-editor.docx`, **STO** `Storing C++ code.docx`, **DES**
+`bluesky/designer-plan.md`, **MM** `bluesky/marking-menu-design.md`.
+
+Viability: **Now** (current stack, no new subsystem), **Bigger** (current stack, whole-project or new consumer code),
+**Research** (a spike first), **Not as stated** (with the cheaper version that is kept).
+
+| Idea | Source | Viability | Lands in |
+|---|---|---|---|
+| Class / inheritance / collaboration diagrams | VIS 2.1 | Built | CL-2 |
+| Smart-pointer / ownership arrows between classes | VIS 2.1 | Built (relationship badges) | CL-4 |
+| Struct padding byte map + reorder action | VIS 2.5, NGE P1 | Now | Feature 12 |
+| VTable layout tree | VIS 2.5, BS §10 | Now | Feature 12 |
+| Cache-miss coloring | VIS 2.3 | Not as stated (needs VTune/PEBS, BS §9.3). Kept: static "layout risk" flag | Feature 12 |
+| CFG gutter ribbon (+ complexity, dead blocks) | VIS 6, NGE P2 | Now | M5 (CV-03..05) |
+| Ownership / leak tracing in one file | BS §11, NGE P3 | Now (spike verified) | Feature 6, M5 |
+| Cross-file ownership tracing | BS §12 | Bigger (CTU plumbing) | M5, after §11 |
+| UML-style ownership flow (class → method → branch) | BS §13 | Bigger (new checker code) | M5, after §11 |
+| Lifetime flow indicators (underlines for scopes, moves, dangling) | UI | Now, as the rendering of feature 6's results | Feature 6 |
+| What-if value pinning | BS §14a | Bigger (same engine, new checker) | Later |
+| Symbolic loop stepping ("loop scrubber") | BS §14b | Bigger (spike verified `unroll-loops`) | Later |
+| X-ray lens: resolved types of templates / ranges | VIS 2.2, BS §10 | Now | Features 4, 23 |
+| Ghost layer: macro expansion, `if constexpr` branch | VIS 2.4 | Now | Feature 4 |
+| Ghost layer: unroll a generic template with no instantiation | VIS 2.4 | Bigger | Feature 4, later |
+| Concepts / constraints matrix; template error "prism" | VIS 2.4, UI | Now (Clang computes it) | Feature 3 |
+| Include minimizer (fade unused, suggest forward decls) | VIS 2.6 | Partly built (prune hints) | Feature 5 |
+| Blast radius / build-impact gutter | VIS 2.6, UI | Now (`IncludeGraph::impactOf` exists) | Feature 5 |
+| Namespace and include treemaps | VIS 2.1 | Bigger (whole project; data in the index) | After feature 8 |
+| Missing `#include` → add the library to the target ("manifest portal") | UI | Now: CMake edit service + File API include dirs | New feature 29, with 28 |
+| Semantic folding (getters/setters, long template heads as pills) | UI | Now (folding + TextInlay NF-43) | New feature 30 |
+| TODO / custom markers attached to declarations | STO | Now (comments mapped to decls; tags) | SE-15 |
+| Ranges pipeline shown as chips | UI | Research (UX); data is the X-ray lens | Later |
+| Unified `.h` + `.cpp` view, aligned split | UI | Bigger: needs ide-plan open question 3 (editors in the view tree) | Later |
+| Inline peek / nested "portal" of a definition | UI | Bigger: same dependency; feature 20 first | Later |
+| Header "mirroring rail" beside the `.cpp` | UI | Now-ish (minimap exists) | Later |
+| Code-bubbles / zoomable canvas of functions | VIS 2.2 | Research (the diagram canvas and Blend2D zoom are a base) | Later |
+| File "cluster carpet" from co-edits / git history | UI | Research; needs git integration (feature 35) | After 35b |
+| Module lenses (export halo, import grafting, module graph) | UI | Deferred with feature 19 | Feature 19 |
+| AI ghost text / suggestions as AST blocks | UI | Research; belongs to the Claude panel track | Claude panel, after C-7 |
+| Time-travel gutter scrubber, live memory HUD | VIS 2.3, BS §9.2 | Research: separate stack; first move is a spike of the TTD Replay SDK | Debugger track |
+| Flame-graph gutters, live profiling heatmaps | VIS 2.7, UI | Not as stated (needs runtime traces). Kept: import a Tracy/ETW trace later, if wanted | Parked |
+| Thread contention ribbons / concurrency timelines | VIS 2.7, UI | Not as stated (runtime data) | Parked |
+| Marking (pie) menus | MM, `pie menu.docx` | Now; design done, nothing built, **not in the tracker** | Designer track |
+| Designer surfaces: Frame Map, Data Flow, Animations, Resources, Templates | DES | Tracked (DW-01..11) | Designer track |
+| Figma → newui JSON5 layout compiler | `figma-*-plan.md` | Bigger, standalone tool; **not in the tracker** | Designer track |
+| JSON5 / UI hierarchy diff visualizer | `ui-json5-diff-visualizer-plan.md` | Now (`lex` json5 diff exists); **not in the tracker**. Useful for `.newui` changes in Claude turn summaries | Designer / Claude panel |
+
+### New ideas (2026-12-21, not from earlier docs)
+
+Picked because they build on parts that already exist. Top three for value per effort: the assembly view, GoogleTest
+integration, live project checks.
+
+| Idea | Builds on | Viability | Lands in |
+|---|---|---|---|
+| **Assembly view for the function at the caret** (in-editor Compiler Explorer): compile with the real command (`cl /FA`, `clang -S`), map lines both ways | compile flags (I-4), `build::Process` | Now | New feature 31; pairs with 12 and 13 |
+| **GoogleTest integration**: discover with `--gtest_list_tests`, run/debug from the gutter, failures in Problems at the failing line | RunController, DebugController, DiagnosticParser | Now | New feature 32 |
+| **Live project checks**: `CLAUDE.md` rules (braces, no `std::min`, `std::size_t` indices, newui ownership) as AST matchers shown while typing; a `.codetools` file for any project's own rules | `checkViewOwnership.py`, the hooks, `cpptools_analysis` | Now | New feature 33; same engine as 11 |
+| **Change marks against the last commit (git)**: gutter bars, per-hunk diff and revert | ide-plan "git status" (Later) | Now | Feature 35a |
+| **Local history**: timed snapshots per file, separate from git | DocumentTabs, `.codetools\` | Now | IDE track |
+| **Address Sanitizer launch option**: MSVC ASan reports into Problems, stacks mapped to source | Launch Settings (I-5), DiagnosticParser | Now | Debugger track; complements feature 6 |
+| **Crash triage**: keep the dump, run `!analyze` through dbgeng, "Fix with Claude" at the faulting line | `debug.openDump`, C-4 entry points | Now | Debugger + Claude panel |
+| **Array / image visualizers while paused**: a buffer as a plot or bitmap (Image Watch style) | `ValueModel`, `MemoryReader` | Bigger | Debugger track |
+| **Sampling profiles from ETW (`wpr`)**: hot functions mapped to source | Windows' built-in recorder, no third-party SDK | Research | Reopens the parked flame-graph gutters |
+| **Claude in a git worktree**: larger agent tasks edit and build in a worktree, return as a reviewable diff | MCP tools, C-3 turn summary | Bigger | Claude panel, after C-7 |
+| **"Write a test for this" loop**: Claude writes, builds and runs the test through MCP until it passes | MCP build tools, feature 32 | Now, once 32 exists | Claude panel |
+| **Declaration-level C++ diff**: a moved function shows as moved, not rewritten | project index (CL-3a extents), like `lex` json5 diff | Bigger | Claude turn summaries, review |
+| **Remote build on the Mac mini**: run the build there, problems back in this IDE | `build::Backend` (B-0), DiagnosticParser (clang format) | Research | Ports (Mac/iOS) |
+| **Hot reload of a running program** | Live++ shows it works on Windows | Research: integrate before building | Later |
 
 ## Proposed sequencing
 
-| Phase | Features | Why first |
-|---|---|---|
-| 1 | Async semantic layer + preamble (1), compile-command transparency (2) | Builds directly on the existing editor core; fixes the most-felt complaints |
-| 2 | Diagnostics (3), macro/template visibility (4) | Clearest differentiation from existing IDEs |
-| 3 | Build-time insight (5), safety defaults (6) | High value, needs include graph + stable parsing |
-| 4 | Refactoring (7), persistent index (8) | Needs cross-TU infrastructure |
-| — | **Quick wins, can slot in early:** class layout (12), build-configuration switcher (15), structural search (11) | Cheap and/or highly distinctive; mostly independent of the phases above |
-| 5 | Hierarchies (9), typed references (10), constant eval (14), decl/def sync (16), unified diagnostics (17), code-bloat view (13) | Builds on index, codegen and diagnostics work from phases 1–4 |
-| 6 | Overload explainer (18), modules (19) | Research / demand-driven |
+Proposal for `ide-plan.md`; to be decided. It puts the basics ahead of the analysis views that were proposed as
+milestone 4 on 2026-12-15, since those views land better in an editor people already navigate in.
 
-## Decisions
+| Milestone | Features | Why |
+|---|---|---|
+| **M4 first: Python scripting** | 37 (PY-0 to PY-3; PY-4 with the rest of M4) | The user wants it soon; reuses curvy's; PY-1's host interfaces also serve MCP and M4 |
+| **M4: C++ language core** | 20–28 (navigation, completion, hover, search, format, quick fixes), 1 (semantic layer), 2 (transparency), 34 (New Project / File / Target) | Table stakes; data already exists; measure on LLVM as it goes |
+| **M5: analysis views** (was "milestone 4" in ide-plan) | 12 (layout + vtable), CFG ribbon, 6 (safety + ownership tracing), 3, 4 | `nextgen-editor-plan.md` order: layout → CFG → ownership |
+| M6: project-scale | 5 (build impact, include-cleaner), 8 (two-tier index), 9, 15, 17, 13, 29 | Needs the index work and stable parsing |
+| M7: refactoring and search | 7 (tidy fixes), 16, 11, 30 | Builds on the class-edit path |
+| Quick wins, any time | 31 (assembly view), 32 (GoogleTest), 33 (live project checks), 35a (git status + gutter change bars) | Cheap, mostly independent of the milestones |
+| Git, after 35a | 35b (diff view, changes panel, blame, branches/push/pull, commit message), then 35c (conflicts, merge editor, history) | 35b alongside M4/M5; 35c on demand |
+| Ports (Linux, then macOS) | 36: newui branch merge, headless Linux, editors into the view tree, IDE window, LLDB backend, GUI driver | Steps 1–3 can run alongside M4; editors into the view tree helps Windows too |
+| Research, demand-driven | 18, 19, the register's Research rows | Spike first |
+
+### Parallel work (2026-12-21)
+
+Four lanes can run at once on separate branches (git worktrees, one Claude Code session each): they touch different
+files, or a different repo.
+
+| Lane | Work | Files / repo | Start | Must land before |
+|---|---|---|---|---|
+| **1. Scripting** (main line) | 37: PY-0 → PY-3 | New `src/scripting/`, console panel, Python CMake, `lex` Python lexer; PY-1 refactors `ide/Mcp*.cpp` | Now | Anything that adds MCP tools |
+| **2. newui branch merge** | 36 step 1: newui `cpptools` + `linuxport` + `macport` | **The newui repo** | Now | cpp_codetools moving to the merged branch (a short adaptation branch after, mostly newui's text API changes) |
+| **3. Self-contained new code** | 34 (New Project templates, Add Target); COFF → LLVM object library; 36 step 2 pieces (`process.cpp` on POSIX, MCP pipe → Unix socket, CMake guards); doc and tracker drift fixes | `src/cmakemodel`, templates, `src/analysis/coffobj.cpp`, `src/build/process.cpp`, `src/mcp/pipe.cpp` | Now | — (34's MCP tool after PY-1) |
+| **4. Editors into the view tree** | `ide-plan.md` open question 3; 36 step 3 | `NativeEditor` and its four subclasses, `DocumentTabs` | Now | Every editor feature: 20–28 in the editor, 35a's gutter |
+
+Later, also separate: the LLDB backend (a new file behind `include/dbg/session.h`; needs a Linux or Mac machine),
+`GuiDriver` on the automation socket (`guitest/` only, after lane 2), running the benchmarks (any time; before and after
+lane 4 in particular).
+
+**Keep serial:**
+- **Editors:** lane 4 → M4's editor features → 35a's gutter. In parallel, every merge collides in `CppEditor` and
+  `DocumentTabs`.
+- **MCP layer:** PY-1 moves all ~50 tools; new tools (New Project, git, assembly view) wait for it or are written
+  against the host interfaces from the start.
+- **newui text APIs:** lane 2's cpp_codetools adaptation and lane 4 both touch editor text calls; land lane 2's
+  adaptation first (likely the smaller).
+
+Shared files between lanes: the root `CMakeLists.txt` and menu/command registration in `ide/` (small, quick conflicts).
+Lane 2 is the most time-sensitive: every commit on newui's `cpptools` branch or either port makes the merge harder.
+
+Other tracks continue on their own plans: bob B-3 onward (needs bobc work), Claude panel C-7, CL-6, the debugger
+leftovers (watches, function breakpoints, data tips, shared MCP mode, and a host program for DLL targets, feature 34),
+the Designer.
+
+## Decisions (unchanged from 2026-12-17)
 
 ### Index format: our own
-- Keep the existing index in `src/projectindex.cpp` (libclang-based, keyed by an FNV-1a hash of compile arguments plus file content). It already matches the "re-index only what changed" requirement below; extend it rather than replace it.
-- No clangd index compatibility needed.
+- Keep `src/projectindex.cpp` (libclang, keyed by an FNV-1a hash of compile arguments plus file content); extend it.
+  No clangd index compatibility.
 
 ### Scale target: professional codebases
-- **Primary benchmark: LLVM/Clang itself** (thousands of TUs, millions of lines, heavy templates, generated `.inc` files, ships compile_commands.json). It must feel fast here.
-- **Stretch benchmark: Chromium-class** (tens of thousands of TUs) — usable, even if the initial index takes a long time.
-- Design consequences:
-  - Two-tier index: a small in-memory *dynamic* index for open/recently edited files, and a large on-disk *background* index sharded per TU, loaded lazily or memory-mapped.
-  - Shards keyed by a hash of file content + compile command, so only changed TUs are re-indexed and restarts are cheap.
-  - Headers are indexed once (deduplicated across TUs), not once per includer.
-  - Background indexing runs at low priority with a worker cap and must never compete with the active file's parse.
-  - Keep Release builds plus a recorded benchmark (time to first semantic highlight, reparse latency, index RAM) on LLVM in CI.
+- **Primary benchmark: LLVM/Clang itself.** **Stretch: Chromium-class.**
+- Two-tier index; shards keyed by content + compile command; headers indexed once; background indexing at low
+  priority; Release-build benchmark recorded (time to first semantic highlight, reparse latency, completion latency,
+  index RAM).
 
-### Clang integration: keep the existing libclang + libtooling split, clangd as reference only
-What the repo does today:
-- **libclang (C API)** — `parser.cpp`, `projectindex.cpp`, `compileflags.cpp` (compilation database), `delegatebindings.cpp`. Keep it here; it works and its C ABI is stable.
-- **libtooling / Clang C++ APIs** — `analysis/macroanalysis.cpp`, `analysis/templateanalysis.cpp` (`CompilerInstance`, `FrontendAction`, `PPCallbacks`) and the `codegen/*` insertion tools.
-
-Rule going forward: **use libclang where it is enough; use libtooling where libclang can't reach.** libtooling is needed for:
-- `PrecompiledPreamble` (fast reparse, feature 1)
-- diagnostic notes as a tree (feature 3)
-- preprocessor callbacks (features 4 and 5, already in use)
-- rewriting via `tooling::Replacements` / Transformer (feature 7)
-- linking clang-tidy, include-cleaner and the Static Analyzer as libraries
-
-Don't migrate working libclang code to libtooling unless a feature actually needs it.
-- **clangd: do not link it as a dependency.** Its internals are not a supported library API and change each release. Instead:
-  - Treat clangd's `TUScheduler`, preamble handling, and background index as the reference design.
-  - Small pieces may be adapted directly; the license (Apache 2.0 with LLVM exception) allows this with the notice kept.
-- **Libraries we do link** (they are designed as libraries): `clangTidy` + chosen check modules, `clang-include-cleaner`, `clangFormat`, the Static Analyzer.
-- **Pinned version: LLVM 23.1.2** (from-source LLVM + Clang + clang-tools-extra build, `/MD`, as configured via `CPPCODETOOLS_LLVM_ROOT` in `CMakeLists.txt`). One LLVM version for the whole project; upgrade deliberately, since the C++ API breaks between releases. Keep Clang C++ calls behind a thin internal layer so upgrades touch one place.
+### Clang integration: libclang + libtooling split, clangd as reference only
+- **libclang** — `parser.cpp`, `projectindex.cpp`, `compileflags.cpp`, `delegatebindings.cpp`. Features 20–28 and 1
+  stay here.
+- **Clang C++ APIs** — `cpptools_analysis` (macros, templates), `cpptools_codegen` (incl. `clangFormat`). Needed for:
+  diagnostic notes as a tree (3), Static Analyzer (6), `ASTRecordLayout` / vtables (12), CFG, Replacements /
+  Transformer (7), clang-tidy and include-cleaner as libraries.
+- **clangd: not linked.** `TUScheduler`, preamble handling and background index are the reference design.
+- **Pinned: LLVM 23.1.2** (from-source, `/MD`, `CPPCODETOOLS_LLVM_ROOT`). Keep Clang C++ calls behind a thin layer.
 
 ### Default diagnostics and clang-tidy
-- **If the project has a `.clang-tidy` file, it wins.** Defaults apply only when none exists.
-- On-the-fly default set (fast, high signal):
-  - `bugprone-*`, minus noisy ones such as `bugprone-easily-swappable-parameters`
-  - `performance-*`
-  - selected `modernize-*`: `use-override`, `use-nullptr`, `use-emplace`, `loop-convert`
-  - `misc-include-cleaner` (via the include-cleaner library)
-  - compiler warnings: `-Wall -Wextra` plus `-Wdangling` family
-- **Off by default** (style or too noisy): `readability-*` naming/magic-number checks, `modernize-use-trailing-return-type`, most `cppcoreguidelines-*`, and vendor style sets (`google-*`, `llvm-*`, `fuchsia-*`).
-- **Never on-the-fly:** Static Analyzer (`clang-analyzer-*`) — on demand per function/file only.
-- Time-budget tidy per file and skip known-slow checks during typing, running them on save instead (clangd has a similar fast-check filter worth borrowing).
+- A project's `.clang-tidy` wins. Default on-the-fly set: `bugprone-*` (minus noisy ones), `performance-*`, selected
+  `modernize-*` (`use-override`, `use-nullptr`, `use-emplace`, `loop-convert`), `misc-include-cleaner`,
+  `-Wall -Wextra` + `-Wdangling`. Off: `readability-*` naming, trailing return type, most `cppcoreguidelines-*`, vendor
+  sets. Never on-the-fly: Static Analyzer. Slow checks run on save.
 
-## Existing pieces to build on
-- Macro analysis (`analysis/macroanalysis.cpp`) and template analysis (`analysis/templateanalysis.cpp`) → starting points for feature 4.
-- Include analysis (`includeanalysis.cpp`) → starting point for the include graph / cost heatmap in feature 5.
-- Project index (`projectindex.cpp`) → basis for feature 8.
+## Pain points targeted
 
-## Open questions
-- None outstanding from the initial roadmap. Next step: measure the existing index and parser against the LLVM benchmark to see where they stand.
+**Ecosystem (isocpp.org surveys 2023–2026):** library management (~47% major pain, 2023; out of scope beyond
+feature 29), build times (~43%), CMake/project setup, memory/lifetime safety, migrating to newer standards.
+**IDE-level:** keystroke lag and re-indexing, missing diagnostics, false errors from wrong flags, template error walls,
+opaque macros, index memory.
+
+## Out of scope (for now)
+- Package/library management, beyond feature 29 and showing which dependency a header came from.
+
+## Risks and notes
+- Owning what clangd solves: TU scheduling, cancellation, memory. Study clangd before designing feature 1's scheduler.
+- Async results must be version-stamped against the text.
+- Headers with no primary TU are the hardest case for features 1, 2 and 22.
+- Completion latency on LLVM is the riskiest number in M4; measure it in the first week.
+- Benchmarks: `bench/` (`cpptools_bench`, `codetools_bench_gui`) and `tools/bench/run_bench.ps1`, described with
+  proposed targets in [benchmarks.md](benchmarks.md) (2026-12-21). Run them before and after each M4 feature.
+
+## Docs and tracker drift found 2026-12-21
+
+Not fixed here; listed so they get fixed.
+
+- `CLAUDE.md` (Build) and `docs/README.md` still say LLVM **19.1.0** and the binary release; `CMakeLists.txt` uses
+  the from-source **23.1.2**. README also still says there are no real compile flags, nothing links newui, and 9 tests.
+- `bluesky/project-tracker.xlsx` (Summary snapshot 2026-09-19) is behind the plan docs: BOB-02 says Not Started (B-2
+  built); BOB-01 In Progress (B-1 built); F-05 and KG-10 are superseded by CCE-16 and the project index; CCE-18 was
+  decided 2026-12-15; SE-06/07/08/10 predate the IDE explorer and the CMake edit service; no rows for marking menus,
+  the Figma compiler, the JSON5 diff visualizer, features 20–37, or the 2026-12-21 new ideas.
+- `ide-plan.md` open question 3 (editors in the view tree) was to be decided during I-0 and is still open; the unified
+  `.h`/`.cpp` view, inline peek and the Linux/macOS ports (feature 36) depend on it.
+- Duplicates: `Next-Generation C++ Code Visualization Editor-plan.md` and `c++code-viz-plan.md` are in both `docs/`
+  and `bluesky/`; `figma-layout-plan.md` and `figma-layout-plan-v1.md` overlap.
+- Superseded, worth a "superseded by" line at the top: `vsix-plan.md`, `integrate-claude-plan.md` (by
+  `ide-claude-panel-plan.md`), `solution-explorer-plan.md`'s VS host parts (by the IDE explorer).
