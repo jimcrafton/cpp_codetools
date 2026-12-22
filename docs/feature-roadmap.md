@@ -68,7 +68,19 @@ All on the existing libclang session and project index. No new dependency.
 | 27 | Format document / selection / on save | `clangFormat`, already linked; `.clang-format` wins | New |
 | 28 | Quick fixes from diagnostics (Ctrl+.) | `clang_getDiagnosticFixIt`; bob's fix-its (B-2) use the same UI | New |
 
-### 34. New Project, New File, Add Target — *New* (2026-12-21)
+### 34. New Project, New File, Add Target — *New* (2026-12-21); **priority raised 2026-12-22**
+
+**Priority (user, 2026-12-22):** using the IDE day to day, not being able to create things is a gap felt at once. 34 now
+comes first, ahead of Python scripting (see "Proposed sequencing"), in the step order below. The smallest, most-used
+piece goes first.
+
+| Step | Content | Why this order |
+|---|---|---|
+| NP-0 New File | Ctrl+N and File → New File: name, folder (default: the active document's), kind (`.cpp`/`.h` pair, `.h`, `.cpp`, `.newui`, `.json5`, `.md`, plain). Explorer context menu "New File…" / "New Folder…" on a folder. A source file is offered "Add to target: <target>" (the target that already holds files in that folder, chosen in the dialog), through the CMake edit service (`cmake_add_source`). Opens the file. | Used every day; everything it needs exists (the CMake edit service, the explorer) |
+| NP-1 Add Target | Project → Add Target: executable, static library, shared library, GoogleTest; name, folder, sources, link to existing targets. The CMake edit service's planned `add_executable` / `add_library` writer, placed after the last target in the chosen `CMakeLists.txt` (or a new `add_subdirectory`). For a bob folder, a new entry in `bob.json5`. Reconfigures. | New Project's first target uses it |
+| NP-2 New Project | File → New Project with the templates below, the dialog, opening the new folder and configuring it | Needs NP-1 |
+| NP-3 More templates | Shared library and the DLL host program, bob templates, C++ app + bob DLL, newui app, the dependency choice (local checkout or fetch) | Each a template folder plus checks |
+| NP-4 Claude | MCP tools `new_file`, `add_target`, `new_project` (after PY-1, or written against its host interfaces) | Claude creates files today with `edit_document` on a path that doesn't exist yet: check what that does, and make it either work or refuse clearly until NP-4 |
 
 Today the IDE only opens a folder that already holds a project: no New Project, no New File (`build.createBobProject`
 only drafts a `bob.json5` from `.bob` files already there; the CMake edit service edits existing files; Add class
@@ -305,6 +317,103 @@ Viability: Now. TM-0 to TM-2 touch no other lane's files (a new `ide/terminal/`,
 it waits for PY-1 (lane 1) or is written against its host interfaces. Risk: the grid view's text drawing goes through
 newui's text APIs, which lane 2 is changing; keep that layer thin.
 
+### 39. Toolbars — *New* (2026-12-22)
+
+**Why (user, 2026-12-22).** The IDE has menus and keys but no toolbars. Toolbars dock at the top: a base toolbar, plus
+toolbars that areas and editors add. The Designer's toolbar moves there, and Claude, Build and Debug get their own.
+
+**What exists:**
+- newui's `Toolbar`, `ToolbarButton` (icon, text, toggle) and `ToolbarSeparator` (`controls.h`).
+- `CommandsController` (`ide/CommandsController.h`): every action is a `Command` with an id, `run`, `enabled` and a
+  key. Menus only name ids (`bindMenus`). Toolbars do the same, so nothing is written twice.
+- The Designer's bar today: the VSIX-era `Workspace::topBar()` (New, Open, Save, Undo, Redo, the surface switcher)
+  inside `DesignerView`, inside the tab. It is shared with the frozen VSIX and the testharness.
+- The Build panel's own toolbar row (`buildpanel.newui` `buildToolbar`: preset, target, Configure, Build, Rebuild,
+  Clean, Cancel).
+
+**Design:**
+- **The toolbar tray:** a band under the menu bar, the full window width. It holds toolbars left to right, wrapping to
+  a second row when they don't fit (rebar-like). A toolbar that still doesn't fit gets an overflow chevron (») with
+  the rest as a menu. There are no floating toolbars and no other docking sides for now.
+- **Toolbars are data, items are command ids.** A `ToolbarSpec` has an id, a title, a context and items. The item kinds:
+  - a command button
+  - a toggle command (the `Command` gains `checked`)
+  - a drop-down bound to a model (the preset and target)
+  - a separator
+  - a custom view, from a factory, for the rare item that is neither
+- `Command` gains `title`, `icon` and `tooltip`. The tooltip adds the key ("Build (Ctrl+Shift+B)"). Menus can show
+  the same icons.
+- **Enabled and checked state:**
+  - `CommandsController` gets `invalidate()`. The places whose state commands read call it: active document changed,
+    build started or finished, debugger state changed, Claude turn started or finished, the Designer's selection or
+    undo stack changed.
+  - The tray re-reads its items' `enabled` / `checked` once per posted, coalesced refresh. No polling on idle.
+- **Contexts:** a toolbar is shown always (Standard, Build, Debug, Claude), or only while its context holds. For now
+  the one context-only toolbar is the Designer's, shown when the active tab is a Designer.
+  - A context toolbar appears and disappears in place, at the end of the first row, so it doesn't push the others
+    around.
+  - The Debug toolbar is always shown. Its step buttons are disabled until a session is paused, rather than the
+    toolbar appearing only while debugging; that keeps the layout still.
+- **The toolbars:**
+  - **Standard:** New File (feature 34 NP-0), Open Folder, Open File, Save, Save All, Undo, Redo, Find. Save, Undo and
+    Redo act on the active document, the Designer included. That replaces the Designer bar's own New, Open, Save, Undo
+    and Redo.
+  - **Build:** the preset and target drop-downs, Configure, Build, Rebuild, Clean, Cancel. They move out of the Build
+    panel, whose row goes, so the panel is only its output; the panel keeps a Cancel next to a running build's output.
+  - **Debug:** Start Debugging / Continue (F5), Run Without Debugging (Ctrl+F5), Break, Stop, Restart, Step Over, Step
+    Into, Step Out, Toggle Breakpoint, Attach. Start and Continue are one button that changes with the state.
+  - **Claude:** Ask Claude about the selection, Fix Problem, Fix Build Errors, Stop, New Conversation, Show Claude,
+    and a small usage read-out ("5h 2%", a custom item fed by `UsageTracker`) that opens the Usage panel.
+  - **Designer** (contextual), migrated from `Workspace::topBar()`: the Design / Source switch, the arrange operations
+    the Designer already has (`designer_edit`'s align, distribute, match size, z-order), Toolbox and Properties
+    toggles, Create Controller, Ask Claude about the selection. New / Open / Save / Undo / Redo go to Standard.
+- **Migrating the Designer's bar:** `DesignerView` gets an option not to build `Workspace`'s top bar. The IDE sets it,
+  and the VSIX and testharness keep their bar (the VSIX is frozen: keep it building, no new work). The Designer's
+  actions become `designer.*` commands whose `enabled` checks for an active Designer tab, so MCP's `list_commands` /
+  `run_command` reach them too.
+- **The user's choice:**
+  - View → Toolbars, and a right-click on the tray, list every toolbar with a check mark to show or hide it.
+  - Order, rows and hidden toolbars are kept in the user settings (`toolbars.layout`), not per folder.
+  - "Reset toolbars" is beside the existing "Reset layout".
+  - Dragging a toolbar by its grip to reorder it comes later.
+- **Look:** 16 px icons and text-free buttons by default, with the title and key in the tooltip. A per-toolbar "Show
+  text" option. Icons come from the existing icon set (light and dark variants) and are re-read on a theme change
+  (IDE-08). The tray uses the window's chrome roles, so it follows dark mode.
+
+**Ownership (CLAUDE.md):**
+- `ToolbarTray : newui::SubView`, owned by the IDE window's root view, under the menu bar.
+- Each toolbar is a `newui::Toolbar` owned by the tray.
+- `ToolbarsController : newui::Controller`, owned by `IdeWindowController`, keeps the specs, builds the tray's toolbars
+  from them and refreshes them on `invalidate()`.
+- Areas register their specs in `bind()`, as they register commands today. Specs are plain data.
+- If the tray proves itself (a second app wants one), it is a candidate for newui, under the same rule as
+  `StackedBar` (`ide-claude-panel-plan.md` §12.4).
+
+**Steps:**
+
+| Step | Content |
+|---|---|
+| TB-0 | `Command` title, icon, tooltip and `checked`; `invalidate()` and the coalesced refresh; `ToolbarTray`, `ToolbarsController`, `ToolbarSpec`; the Standard toolbar |
+| TB-1 | Build and Debug toolbars; the Build panel's row moves out; drop-down items bound to the preset and target |
+| TB-2 | The Designer toolbar: `designer.*` commands, `DesignerView`'s option to leave out `Workspace`'s bar, the contextual show and hide |
+| TB-3 | The Claude toolbar and its usage read-out |
+| TB-4 | View → Toolbars, the tray's context menu, the kept layout, Reset toolbars, overflow chevron, "Show text" |
+
+**Tests:**
+- Unit tests: spec to items, enabled and checked refresh after `invalidate()`, context visibility, the layout's
+  round trip, unknown command ids reported (as `bindMenus` does).
+- GUI tests:
+  - the Build button builds, and is disabled while a build runs
+  - the Designer toolbar appears with a Designer tab and goes when another tab is active
+  - Step Over is enabled only while paused
+  - hiding the Claude toolbar survives a restart
+  - the tray follows a theme switch
+
+Viability: Now.
+- Touches `ide/` (window, commands, the build and debug areas) and one option in `DesignerView`.
+- Shares menu and command registration with every lane, so its conflicts are small and frequent: land TB-0 quickly.
+- TB-1's preset and target drop-downs are the Build panel's existing controls moved, not new code.
+
 ### 1. Never block a keystroke; layer semantics asynchronously — *Partly built*
 - Lexical highlighting on a worker: built (a whole-document pass each time). Keeping one `lex::SyntaxHighlighter` per
   document (CCE-11): only if the benchmark needs it.
@@ -335,6 +444,113 @@ newui's text APIs, which lane 2 is changing; keep that layer thin.
 - To build: **build-impact gutter** (how many TUs an edit here recompiles, from `IncludeGraph::impactOf`; the
   "blast radius" idea); `-ftime-trace` import; include cleanup and forward-declaration suggestions through the
   `clang-include-cleaner` library.
+
+#### 5a. Structured build logs, per product (proposed 2026-12-22)
+
+**Question (user, 2026-12-22):** should a program's build log sit under its Build Time item in the Products tab, and
+can the logs be made more helpful, or visualised, to track problems down?
+
+**Today:**
+- The Products tab's Build Time node is static, from the CMake model: Sources and Links
+  (`ExplorerModel.cpp`, `buildProducts`).
+- A build's output is one flat line stream in `BuildSession` (`output()`, at most 50,000 lines) plus a diagnostics
+  list. No line is tied to a target, a step or a time.
+- Problems shows the diagnostics. The Build panel shows the raw stream.
+
+**Answer: yes, as a structured record of the last build, not the raw text.** Raw log text in a tree is no easier to
+read than in the Output panel. The win is splitting it by target and step, so each product shows its own part.
+
+**The build record (`build::BuildRecord`, plain data, the core of everything below):**
+- **Steps:** one per command the build ran (compile a file, link, a custom command, a CMake re-run). Each has its
+  target, its kind, the source or output file, its start and end times, its status (ok, failed, skipped because a
+  dependency failed, up to date), its own output lines, and its diagnostics.
+- **Where the facts come from:**
+  - **Ninja** (the IDE's `ninja-*` presets):
+    - `.ninja_log` gives each output's start and end in ms, which is exact for parallel builds.
+    - Ninja prints each command's output as one block after a `[n/m]` status line, so blocks don't interleave.
+    - An output file maps to its target through the File API model: object files sit under
+      `CMakeFiles/<target>.dir/`, and the link output is the target's artifact.
+  - **MSBuild** (the `x64-*` presets): run with `-bl` and read the binary log (project, target and task tree, with
+    times and messages). Failing that, parse the `N>` node prefixes and `Project.vcxproj ->` lines.
+  - **bob:** the backend reports its steps itself (the bob plan's B-3 onward).
+- **Kept per folder:** the last 20 records, in the folder's private state, so "slower than last time" and "was this
+  failing before" can be answered.
+
+**In the Products tab:** under each product's Build Time, a **Last build** node beside Sources and Links, for example
+"failed, 2 errors · 41 s · 12:03". Its children:
+- **Errors and warnings:** that target's only, grouped by file, the first error marked (below).
+- **Slowest steps:** the five longest compiles, and the link, with their times. A click opens the file.
+- **Log:** opens the Build output filtered to this target's steps, where each step's lines fold under its status
+  line.
+- **"Skipped: <dependency> failed"** when the target never built because something it needs failed. That is the
+  most common confusing case.
+- A product row's detail shows the state at a glance: a red or green mark and the time.
+
+**Making the logs more helpful (each from the record, no new tool):**
+1. **The first error first.** A C++ build's later errors are often consequences of the first. Problems and the Last
+   build node sort each file's first error to the top, marked "first". Errors after it in the same translation
+   unit fold under it as "12 more in this file, probably follow-ons".
+2. **Template and include chains folded.**
+   - What gets folded: MSVC's "see reference to … being compiled" and clang's "in instantiation of" and "in file
+     included from" lines.
+   - How: they fold into one expandable chain under the error, shown as a stack (outermost first), each line clickable.
+   - This feeds feature 3 (Readable diagnostics).
+3. **Link errors explained:**
+   - LNK2019 / undefined reference: the symbol is demangled (`UnDecorateSymbolName`), and the index is asked where
+     it is defined. When it is in a file of another target, the IDE offers "Link X to Y?", a quick fix through
+     the CMake edit service (`cmake_add_link`). When no file defines it, the declaration is found instead
+     ("declared in a.h:12, never defined").
+   - LNK2005 (duplicate symbol): both object files, and the targets they come from.
+   - LNK1104 (cannot open file): when the file is a running program, its process name and pid ("codetools.exe is
+     running (pid 4120): close it, or build into another preset"), the case seen 2026-12-22.
+4. **Noise folded:** successful `[n/m] Building CXX object …` lines collapse into one progress line per target. A
+   failing step's full command line is kept but folded ("show command").
+5. **Why it rebuilt:** for an unexpectedly large rebuild, Ninja's `-d explain` (run on request) names the file that
+   made each target out of date. Linked with the include graph's impact ranking, it shows "changing x.h recompiled
+   214 files".
+6. **Compared with the last build:** a step much slower than in the last records is marked (">2× slower than
+   usual"). A target that newly fails after a success says which files changed between the two (from git status,
+   feature 35a).
+
+**Visualisations:**
+1. **Build timeline** (the main one), in a Build Insight tab beside the Build output.
+   - A Gantt chart from the record: one lane per parallel job, one bar per step, coloured by target, failed steps in
+     the error colour.
+   - It shows at a glance the long poles (one huge TU), idle cores, and serial links at the end. The critical path
+     (the chain of steps the build's end waited on) is outlined.
+   - Hovering a bar shows the step and its time; clicking opens the file or the step's log. Zoom and pan follow the
+     class diagram canvas's gestures.
+2. **Time per target:**
+   - A `StackedBar` per target (compile, link, custom), sorted by total.
+   - This is `StackedBar`'s second user, which is what qualifies it to move into newui (`ide-claude-panel-plan.md`
+     §12.4).
+3. **Inside one slow translation unit:**
+   - The existing `-ftime-trace` import idea, for clang and clang-cl: parsing per header, template instantiation, and
+     code generation, as a flame chart for that file.
+   - MSVC has `/Bt+` (front end versus back end), which gives a coarse split.
+   - Offered on a slow step ("Why is this slow?"): rebuild that one file with the flag, then show the chart.
+4. **Target graph:** targets and their links as boxes in build order. Failed ones are red, and ones skipped because
+   of a failure are grey with a line to the cause. The class diagram canvas can draw it.
+
+**Steps:**
+
+| Step | Content |
+|---|---|
+| BI-0 | `BuildRecord` from Ninja (`.ninja_log` + the block-per-command output + the File API mapping); kept per folder; unit tests on recorded logs (success, a compile error, a link error, a skipped target, a cancelled build) |
+| BI-1 | Products tab: Last build under Build Time; product row state; the Build output filtered per target with steps folded |
+| BI-2 | The helpers: first error first, chains folded, LNK2019 / LNK2005 / LNK1104 explained (with the add-link quick fix), noise folded |
+| BI-3 | Build timeline and time per target (`StackedBar`) |
+| BI-4 | MSBuild through `-bl`; "Why it rebuilt" (`-d explain`); comparison with past builds; `-ftime-trace` / `/Bt+` per file; the target graph |
+
+**Tests:**
+- Unit: the record from captured Ninja and MSBuild outputs; target mapping when parallel steps finish out of order;
+  first-error ordering; chain folding (MSVC and clang samples); link-error parsing and demangling.
+- GUI: a build of a fixture with a compile error in one target shows Last build "failed, 1 error" under that
+  product only, and "Skipped" under one that depends on it; the timeline shows one bar per step.
+
+Viability: Now for BI-0 to BI-3 (Ninja is the IDE's own generator, the File API model exists, the build session
+captures everything already). BI-4's MSBuild binary log needs its reader (a documented format; the
+`MSBuild.StructuredLogger` reader is .NET, so a small C++ reader of the parts used).
 
 ### 6. Safety by default — *Planned*
 - `-Wdangling` and `lifetimebound` warnings and selected `bugprone-*` checks on by default.
@@ -466,12 +682,14 @@ milestone 4 on 2026-12-15, since those views land better in an editor people alr
 
 | Milestone | Features | Why |
 |---|---|---|
+| **Now, first: creating things** (raised 2026-12-22) | 34: NP-0 New File, NP-1 Add Target, NP-2 New Project, then NP-3; NP-4 after PY-1 | The user found it missing in daily use; small, and touches no other lane's files except menu registration |
 | **M4 first: Python scripting** | 37 (PY-0 to PY-3; PY-4 with the rest of M4) | The user wants it soon; reuses curvy's; PY-1's host interfaces also serve MCP and M4 |
-| **M4: C++ language core** | 20–28 (navigation, completion, hover, search, format, quick fixes), 1 (semantic layer), 2 (transparency), 34 (New Project / File / Target) | Table stakes; data already exists; measure on LLVM as it goes |
+| **M4: C++ language core** | 20–28 (navigation, completion, hover, search, format, quick fixes), 1 (semantic layer), 2 (transparency) | Table stakes; data already exists; measure on LLVM as it goes |
 | **M5: analysis views** (was "milestone 4" in ide-plan) | 12 (layout + vtable), CFG ribbon, 6 (safety + ownership tracing), 3, 4 | `nextgen-editor-plan.md` order: layout → CFG → ownership |
 | M6: project-scale | 5 (build impact, include-cleaner), 8 (two-tier index), 9, 15, 17, 13, 29 | Needs the index work and stable parsing |
 | M7: refactoring and search | 7 (tidy fixes), 16, 11, 30 | Builds on the class-edit path |
 | Quick wins, any time | 31 (assembly view), 32 (GoogleTest), 33 (live project checks), 35a (git status + gutter change bars) | Cheap, mostly independent of the milestones |
+| Toolbars, soon | 39: TB-0 first (small, touches shared command registration), then TB-1 to TB-4 | Asked for by the user 2026-12-22; the Designer's bar moves into it |
 | Terminal, soon | 38: TM-0 to TM-2 any time; TM-3 (Claude's shell) after PY-1 | Unblocks Claude running tests and scripts in view; the user's shell in the IDE |
 | Git, after 35a | 35b (diff view, changes panel, blame, branches/push/pull, commit message), then 35c (conflicts, merge editor, history) | 35b alongside M4/M5; 35c on demand |
 | Ports (Linux, then macOS) | 36: newui branch merge, headless Linux, editors into the view tree, IDE window, LLDB backend, GUI driver | Steps 1–3 can run alongside M4; editors into the view tree helps Windows too |
@@ -486,7 +704,7 @@ files, or a different repo.
 |---|---|---|---|---|
 | **1. Scripting** (main line) | 37: PY-0 → PY-3 | New `src/scripting/`, console panel, Python CMake, `lex` Python lexer; PY-1 refactors `ide/Mcp*.cpp` | Now | Anything that adds MCP tools |
 | **2. newui branch merge** | 36 step 1: newui `cpptools` + `linuxport` + `macport` | **The newui repo** | Now | cpp_codetools moving to the merged branch (a short adaptation branch after, mostly newui's text API changes) |
-| **3. Self-contained new code** | 34 (New Project templates, Add Target); COFF → LLVM object library; 36 step 2 pieces (`process.cpp` on POSIX, MCP pipe → Unix socket, CMake guards); doc and tracker drift fixes | `src/cmakemodel`, templates, `src/analysis/coffobj.cpp`, `src/build/process.cpp`, `src/mcp/pipe.cpp` | Now | — (34's MCP tool after PY-1) |
+| **3. Self-contained new code** | 34 first (NP-0 New File, NP-1 Add Target, NP-2 New Project, NP-3 templates; priority raised 2026-12-22); COFF → LLVM object library; 36 step 2 pieces (`process.cpp` on POSIX, MCP pipe → Unix socket, CMake guards); doc and tracker drift fixes | `src/cmakemodel`, templates, `src/analysis/coffobj.cpp`, `src/build/process.cpp`, `src/mcp/pipe.cpp` | Now | — (34's MCP tool after PY-1) |
 | **4. Editors into the view tree** | `ide-plan.md` open question 3; 36 step 3 | `NativeEditor` and its four subclasses, `DocumentTabs` | Now | Every editor feature: 20–28 in the editor, 35a's gutter |
 
 Later, also separate: the LLDB backend (a new file behind `include/dbg/session.h`; needs a Linux or Mac machine),

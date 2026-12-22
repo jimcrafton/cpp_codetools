@@ -527,7 +527,8 @@ add_library(cppbuild STATIC
     include/build/diagnostics.h
     include/build/process.h
     include/build/devenv.h
-    include/build/session.h)
+    include/build/session.h
+    src/build/new_class.cpp)
 target_include_directories(cppbuild PUBLIC include PRIVATE "${newui_SOURCE_DIR}/3rdparty/json5/include")
 # cmakemodel reads the File API reply: the targets the build panel offers. lex: bob's units and imports (its outline).
 # mcp: JSON helpers for `bobc --serve`'s lines.
@@ -743,7 +744,8 @@ add_library(NativeEditControls SHARED
     extension/NativeEditControls/NativeEditControlApi.cpp
     extension/NativeEditControls/dllmain.cpp
     extension/NativeEditControls/VsAutomation.cpp
-    extension/NativeEditControls/NativeEditControl.rc)
+    extension/NativeEditControls/NativeEditControl.rc
+    extension/NativeEditControls/my_class.cpp)
 
 target_compile_definitions(NativeEditControls PRIVATE NATIVEEDITCONTROL_EXPORTS)
 

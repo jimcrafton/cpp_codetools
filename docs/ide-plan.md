@@ -273,6 +273,62 @@ shows only libclang's message; the build's is only in the tooltip and Problems. 
 - Tests: `ide_tests` `RunTarget.*`, `cppdebug_tests` (the launch's environment), `codetools_guitests` `CodetoolsRunGui.*`.
 - Not yet: a console window for programs that read input.
 
+**Next: run and debug from the Products tab (user, 2026-12-22).** Selecting an application in the Explorer's
+Products tab should let the user run it with or without the debugger, and Debug → Start Debugging... should fill in
+the selected product. Today nothing in the Products tab runs anything, and the dialog (`DebugLaunchDialog`, from
+`debug.start` in `DebuggerController`) opens with the last free-form launch (`launch_`), ignoring the selection.
+- **The product a row stands for:** the selected row, or the nearest product row above it (a source file under an
+  application counts as that application). It counts only for `ProductKind::Application`, and for `Test`, which is
+  an executable too. Libraries, tools and inputs are not runnable.
+- **On a runnable product row:**
+  - The context menu gets **Start Debugging** (F5's action for that target: build, then debug), **Start Without
+    Debugging** (Ctrl+F5's: build, then run with output in the Program tab), **Build**, **Launch Settings…** (that
+    target's), and **Set as Startup Target** (selects it in the Build panel's target list, later the Build toolbar's,
+    feature 39, so plain F5 / Ctrl+F5 use it from then on).
+  - Two small buttons appear at the row's right edge on hover and on the selected row: ▶ Run and a debug icon, with
+    tooltips "Start Without Debugging" / "Start Debugging".
+  - Double-click keeps what it does today. Running stays an explicit choice, so a double-click never starts a program.
+- **These act on the product chosen, not the startup target.** Running one doesn't change the selected target unless
+  Set as Startup Target is used (Visual Studio's "Debug → Start New Instance" behaves the same way). The build is that
+  target's only.
+  - `RunController::begin(mode)` gets a target argument; today it always reads the build's selected target.
+  - The rest stays as it is: `pickRunTarget`, `makeLaunchPlan` with that target's `LaunchSettings`, the same refusal
+    of settings from another computer, Shift+F5 to stop.
+- **A library row** gets the same two items disabled, with the reason ("a library: pick a host program in Launch
+  Settings"). Feature 34's host-program field enables them later. **A test row** also gets **Run Tests** once feature
+  32 (GoogleTest) lands.
+- **Start Debugging… filled in from the selection.** When the dialog opens, its fields come from the first of these
+  that applies:
+  1. The Explorer's selected runnable product, when the Explorer is in Products mode and has the focus or was the
+     last panel used. The fields are the target's artifact (from the File API), and the arguments, working folder and
+     environment from its Launch Settings.
+  2. The Build panel's selected target, when it is runnable.
+  3. The last launch (`launch_`), as today.
+  - The dialog's title line says where the values came from ("From the Products tab: codetools"), so a pre-filled
+    exe is never a surprise.
+  - Changing a field there is a one-off launch. It doesn't write the target's Launch Settings; a "Save as this
+    target's launch settings" check box does.
+  - The dialog has no environment field: a product's environment is carried over and named in the title line.
+  - An artifact that isn't built yet: the dialog offers "Build first" (checked), which builds that target before the
+    launch, as F5 does.
+- **Where:**
+  - `ProjectExplorer` (`extension/NativeEditControls`, shared with the frozen VSIX: no new work there beyond what the
+    IDE needs) gets `selectedProduct()` (the target name, or none) and a Delegate `onRunProduct(explorer, target,
+    debug)`, connected by the IDE with `connect`. It adds the menu items and row buttons only when that delegate has
+    a connection, so the VSIX shows nothing new.
+  - `DebuggerController`'s `debug.start` asks for the product through a query Delegate (CLAUDE.md: a query is a
+    Delegate whose last parameter is the result, called with `syncCallFirst`) and fills `DebugLaunchDialog::setContext`
+    from it.
+- **Tests:**
+  - Unit: the product for a selected row (the row itself, a file under it, a library, nothing selected); the dialog's
+    pre-fill order.
+  - GUI (`CodetoolsRunGui`):
+    - Start Without Debugging on a product row builds that target and shows its output, while the Build panel's
+      selected target stays unchanged.
+    - Start Debugging on a row stops at a breakpoint.
+    - Debug → Start Debugging… with a product selected shows its exe and launch arguments.
+    - Set as Startup Target changes the Build panel's selection.
+
 - A target picker listing the executables from the File API.
 - Launch options per target (arguments, working directory, environment), saved with the session.
 - Run: output to the Output pane, or a console window. Debug: `DebugController` on the built exe,
@@ -310,7 +366,67 @@ Moving the folder out of `extension/` is a separate rename, after the delete.
 **Blockers before the delete:**
 - Theme: in VS, `ThemeTracker` fired `ThemeEvents` when the theme changed. The IDE never fires it, so on a Windows light/dark
   switch open editors and the Claude panel keep the colors they were built with (tracker IDE-08).
+  **Seen by the user 2026-12-22** (screenshots `Screenshot 2026-12-22 114150.png` and `114333.png` in the user's
+  Pictures\Screenshots). After switching Windows 11 to dark mode with the IDE open:
+  - **Stay light (white):** the window's title bar; the Explorer panel's chrome (the "C++ PROJECT EXPLORER" header area,
+    the Files/Symbols/... segmented control, the folder line, the "Indexing 375 of 602" status line); the document tab
+    strip; the bottom dock's tab strip (Output, Build, Problems, Debug, Claude Log) and the Build toolbar row
+    (preset/target lists, Configure/Build/Rebuild/Clean/Cancel).
+  - **Turn dark:** the menu bar, the editor, the Explorer's filter box, chips and tree, the Build output, the Claude panel.
+  - **Unreadable in the Claude panel:** inline code (`` `name` ``) draws white text on a light background.
+    `ClaudePanel::applyStyles` (`ide/ClaudePanel.cpp:530`) sets `kCodeStyle`'s background from the Fonts and Colors
+    look (`Item::Background`) but its colour from `Item::Text`, which falls back to `Color::null()` when that part
+    is not set, so the text inherits the theme's default. Likely sequence: styles built while Windows was light
+    (light code background, no explicit text colour), then Windows switched. The default text turned white, but
+    `applyStyles` never ran again because its `ThemeEvents` connection is never fired in the IDE. Code blocks
+    (`kCodeBlockStyle`) have the same pairing.
+  - **Causes to fix:**
+    1. Nothing in `ide/` or newui handles the Windows change (`WM_SETTINGCHANGE` with `"ImmersiveColorSet"`). Handle it
+       in the IDE window, have `UIColorManager` re-read the mode, and fire `ThemeEvents` (and newui's own colour
+       change), so every view that caches colours rebuilds them.
+    2. The title bar: `DwmSetWindowAttribute(DWMWA_USE_IMMERSIVE_DARK_MODE)` on the IDE's windows (and its dialogs),
+       at creation and on each change.
+    3. The chrome that stays light caches its colours when built, or uses roles that don't change with the mode. Check
+       each listed view's background role and make it re-read on the change.
+    4. Claude panel: never set a background without the matching foreground. `kCodeStyle` and `kCodeBlockStyle` take
+       both from the look, or both from roles. Also check `MutedText` and `LinkText` contrast on the dark code
+       background.
+  - Test: a GUI test that switches the IDE's mode (a test hook, not the real Windows setting) and reads the background
+    colours of the views above through automation; a unit test that `applyStyles` sets the code text colour whenever
+    it sets the code background.
 - Anything the user still opens in VS with codetools++ day to day: ask before deleting.
+
+**newui bug: a menu-bar item stays highlighted (found by the user 2026-12-22, screenshot
+`Screenshot 2026-12-22 115903.png`).** The menu bar highlights the item under the mouse. After clicking one and its menu
+drops down, moving the mouse away leaves a highlight stuck: in the screenshot the Debug menu is open while **View** is
+still highlighted and Debug isn't. It belongs in newui's `todo.txt` (not edited from here: the file isn't valid UTF-8,
+and saving it through the editor could change its encoding).
+- **Root cause (read in the code):** `RootView::handleMessage`'s `WM_MOUSEMOVE` arms `TrackMouseEvent(TME_LEAVE)`
+  only while `mouseEnteredControl_` is false, then sets it true (`rootview.cpp:1628`, `:1645`). Nothing ever sets it
+  back to false (the `WM_MOUSELEAVE` case at `:1668` doesn't), so leave tracking is armed once per window lifetime.
+  After the first time the cursor leaves the window, no `WM_MOUSELEAVE` ever comes again, and
+  `updateHoveredSubView(nullptr)` (`mouseLeft`, `:1098`) never runs. Any view the cursor leaves *by leaving the
+  window* keeps `setHighlighted(true)`.
+- **Why menus show it most:** the drop-down is `TrackPopupMenuEx`, a separate window with its own modal loop and
+  capture (`menus.cpp:384`). The cursor goes straight from the bar button into the popup, so the RootView sees no
+  move to another subview and, with tracking dead, no leave. The same applies to any popup, tooltip window or other
+  app the cursor moves into, and to any hover-highlighted view (toolbar buttons, tabs), not just the menu bar.
+- **Fix:**
+  1. In `WM_MOUSELEAVE`: `mouseEnteredControl_ = false;` before `mouseLeft(...)`, so the next move re-arms tracking.
+  2. `ContextMenu::show` (and `MenuBarButtonClicked`): draw the clicked bar item in its open/pressed state while the
+     menu is open (`ThemedMenuBarItemStyle::pressed`), as Windows' own menu bar does. When `TrackPopupMenuEx`
+     returns, clear it and re-hit-test the hover at the current cursor position (`GetCursorPos` → the RootView's hover
+     update), since the RootView saw no mouse messages during the menu's loop.
+  3. Real menu-bar behaviour, also missing: with one menu open, moving over another bar item should switch to that
+     menu, and Left / Right should move between menus. That needs a `WH_MSGFILTER` hook (`MSGF_MENU`) during
+     `TrackPopupMenuEx`: on a mouse move over another bar button, `EndMenu()` and open that one. Clicking the open
+     item's own button again should close the menu, not reopen it.
+- **Tests** (newui unit tests, through `TestOwner` and synthesized messages): after a `WM_MOUSELEAVE`, the next
+  `WM_MOUSEMOVE` re-arms tracking and a second leave clears the hover; the hovered view is not highlighted after a
+  leave. GUI test (guitest): open View, move to the Explorer, the View item is not highlighted; open View, move over
+  Debug, the Debug menu opens.
+- **Timing:** newui changes wait for lane 2 (the newui branch merge, `feature-roadmap.md` "Parallel work"). Fix 1 is a
+  one-line change, worth a small separate commit agreed with that merge, since it affects every hover in every app.
 
 ## This repository's own presets
 
@@ -359,7 +475,8 @@ over MCP on a scratch project: dry run, add source (disk), duplicate add (unchan
 removals into an open unsaved editor.
 Next: explorer "Add to target" / "Remove from target" (and new files from the Designer/codegen) on the same service;
 then add target, definitions/include dirs, rename. Add target is also what New Project builds on (proposed
-2026-12-21: [feature-roadmap.md](feature-roadmap.md) feature 34).
+2026-12-21: [feature-roadmap.md](feature-roadmap.md) feature 34). **Priority raised 2026-12-22 (user):** feature 34
+goes first, in the order NP-0 New File (with "Add to target"), NP-1 Add Target, NP-2 New Project; see its step table.
 
 - Built from what exists: `lex::cmake::parse` (every command and argument with its exact source range,
   tolerant of half-edited files) finds where to edit; `cmakemodel` (File API) says which file/line/command
@@ -449,7 +566,8 @@ register of every next-gen idea with its viability are in [feature-roadmap.md](f
 
 ## Later (after milestone 1)
 
-Docking and floating panes, a terminal pane (designed 2026-12-22 as feature 38 in
+Docking and floating panes, toolbars docked at the top (designed 2026-12-22 as feature 39 in
+[feature-roadmap.md](feature-roadmap.md): Standard, Build, Debug, Claude, and the Designer's bar moved there), a terminal pane (designed 2026-12-22 as feature 38 in
 [feature-roadmap.md](feature-roadmap.md), with Claude's shell running in it), debugger data tips, deeper Designer integration, deleting
 the VS glue. (Find in files and code navigation moved to the proposed C++ language core milestone, 2026-12-21:
 [feature-roadmap.md](feature-roadmap.md) features 20–28. Git status moved to feature 35, git integration, the same
