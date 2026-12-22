@@ -1,0 +1,170 @@
+// `bobc --serve` from the IDE's side (docs/ide-bob-plan.md, B-3): build::BobServer against the real bobc, skipped
+// when bob isn't built or its bobc has no --serve.
+#include "build/bobserve.h"
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <condition_variable>
+#include <filesystem>
+#include <mutex>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+using namespace build;
+
+namespace {
+
+fs::path serveBobc() {
+    for (const char* build : {"x64-release", "x64-debug"}) {
+        const fs::path p = fs::path(BOB_TEST_ROOT) / "out" / "build" / build / "bin" / "bobc.exe";
+        std::error_code ec;
+        if (!fs::exists(p, ec)) {
+            continue;
+        }
+        std::vector<std::string> lines;
+        std::string error;
+        ProcessOptions options;
+        options.args = {p.string(), "--help"};
+        runAndCapture(options, lines, error);
+        for (const std::string& line : lines) {
+            if (line.find("--serve") != std::string::npos) {
+                return p;
+            }
+        }
+    }
+    return {};
+}
+
+// What the worker thread hands over, waited for on the test's.
+template <typename T>
+class Inbox {
+public:
+    void put(T value) {
+        std::lock_guard lock(mutex_);
+        items_.push_back(std::move(value));
+        ready_.notify_all();
+    }
+    bool waitFor(std::size_t count, std::chrono::seconds limit = std::chrono::seconds(20)) {
+        std::unique_lock lock(mutex_);
+        return ready_.wait_for(lock, limit, [&] { return items_.size() >= count; });
+    }
+    std::vector<T> items() {
+        std::lock_guard lock(mutex_);
+        return items_;
+    }
+
+private:
+    std::mutex mutex_;
+    std::condition_variable ready_;
+    std::vector<T> items_;
+};
+
+const char* kShop = "program shop, 1.0.0\n"
+                    "{\n"
+                    "    class Item {\n"
+                    "        public { price: int64 := 0; }\n"
+                    "        msg cost -> int64 { return price * 2; }\n"
+                    "    }\n"
+                    "    msg main: (args: array) -> int32 { item: Item; total := item cost; return total asInt32; }\n"
+                    "}\n";
+
+} // namespace
+
+TEST(BobServe, ParsesDiagnosticsLines) {
+    BobDiagnostics d;
+    ASSERT_TRUE(BobServer::parseDiagnostics(
+        R"({"method":"diagnostics","params":{"path":"a.bob","version":7,"diagnostics":[{"range":{"line":3,"column":5,"endLine":3,"endColumn":11},)"
+        R"("severity":"error","code":"sema.setterSyntax","message":"use :=","fixes":[{"range":{"line":3,"column":5,"endLine":3,"endColumn":11},"text":"level :="}]}]}})",
+        d));
+    EXPECT_EQ(d.path, "a.bob");
+    EXPECT_EQ(d.version, 7);
+    ASSERT_EQ(d.problems.size(), 1u);
+    EXPECT_EQ(d.problems[0].range.line, 3u);
+    EXPECT_EQ(d.problems[0].range.endColumn, 11u);
+    EXPECT_EQ(d.problems[0].code, "sema.setterSyntax");
+    ASSERT_EQ(d.problems[0].fixes.size(), 1u);
+    EXPECT_EQ(d.problems[0].fixes[0].text, "level :=");
+    EXPECT_FALSE(BobServer::parseDiagnostics(R"({"id":1,"result":null})", d));
+    EXPECT_FALSE(BobServer::parseDiagnostics("not json", d));
+}
+
+TEST(BobServe, RequestsWithoutAServerAnswerAtOnce) {
+    BobServer server;
+    bool answered = false;
+    server.definition("a.bob", 1, 1, [&](bool ok, const std::vector<BobLocation>& locations) {
+        EXPECT_FALSE(ok);
+        EXPECT_TRUE(locations.empty());
+        answered = true;
+    });
+    EXPECT_TRUE(answered);
+    EXPECT_FALSE(server.open("a.bob", "x", 1));
+}
+
+TEST(BobServe, DiagnosticsDefinitionAndHoverFromBobc) {
+    const fs::path bobc = serveBobc();
+    if (bobc.empty()) {
+        GTEST_SKIP() << "no bobc with --serve under " << BOB_TEST_ROOT;
+    }
+    Inbox<BobDiagnostics> pushed;
+    Inbox<int> exited;
+    BobServer server;
+    std::string error;
+    ASSERT_TRUE(server.start(bobc, {}, [&](const BobDiagnostics& d) { pushed.put(d); }, [&](int code) { exited.put(code); }, error))
+        << error;
+    ASSERT_TRUE(server.running());
+
+    // Unicode in the text and the path survive the trip.
+    const std::string path = (fs::temp_directory_path() / "caf\xC3\xA9" / "shop.bob").u8string();
+    ASSERT_TRUE(server.open(path, kShop, 1));
+    ASSERT_TRUE(pushed.waitFor(1));
+    EXPECT_EQ(pushed.items()[0].path, path);
+    EXPECT_EQ(pushed.items()[0].version, 1);
+    EXPECT_TRUE(pushed.items()[0].problems.empty());
+
+    std::string broken = kShop;
+    broken.replace(broken.find("return price"), 12, "return \"\xC3\xA9\"");
+    ASSERT_TRUE(server.change(path, broken, 2));
+    ASSERT_TRUE(pushed.waitFor(2));
+    const BobDiagnostics second = pushed.items()[1];
+    EXPECT_EQ(second.version, 2);
+    ASSERT_FALSE(second.problems.empty());
+    EXPECT_EQ(second.problems[0].severity, "error");
+    EXPECT_EQ(second.problems[0].range.line, 5u);
+    EXPECT_EQ(second.problems[0].code.rfind("sema.", 0), 0u) << second.problems[0].code;
+
+    ASSERT_TRUE(server.change(path, kShop, 3));
+    Inbox<std::vector<BobLocation>> definitions;
+    server.definition(path, 7, 66, [&](bool ok, const std::vector<BobLocation>& locations) {   // `cost` in `item cost`
+        EXPECT_TRUE(ok);
+        definitions.put(locations);
+    });
+    ASSERT_TRUE(definitions.waitFor(1));
+    ASSERT_EQ(definitions.items()[0].size(), 1u);
+    EXPECT_EQ(definitions.items()[0][0].path, path);
+    EXPECT_EQ(definitions.items()[0][0].range.line, 5u);
+    EXPECT_EQ(definitions.items()[0][0].range.column, 13u);
+
+    Inbox<std::optional<BobHover>> hovers;
+    server.hover(path, 7, 79, [&](bool ok, const std::optional<BobHover>& hover) {   // `total` in `return total`
+        EXPECT_TRUE(ok);
+        hovers.put(hover);
+    });
+    ASSERT_TRUE(hovers.waitFor(1));
+    ASSERT_TRUE(hovers.items()[0].has_value());
+    EXPECT_EQ(hovers.items()[0]->text, "local total: int64");
+
+    // An error answer is ok == false.
+    Inbox<bool> unknown;
+    server.definition("never opened.bob", 1, 1, [&](bool ok, const std::vector<BobLocation>&) { unknown.put(ok); });
+    ASSERT_TRUE(unknown.waitFor(1));
+    EXPECT_FALSE(unknown.items()[0]);
+
+    server.stop();
+    EXPECT_FALSE(server.running());
+    ASSERT_TRUE(exited.waitFor(1));
+    bool after = true;
+    server.hover(path, 1, 1, [&](bool ok, const std::optional<BobHover>&) { after = ok; });
+    EXPECT_FALSE(after);
+}
