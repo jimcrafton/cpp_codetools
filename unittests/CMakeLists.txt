@@ -120,12 +120,22 @@ endif()
 add_executable(paths_tests test_paths.cpp)
 target_link_libraries(paths_tests PRIVATE paths GTest::gtest_main)
 
-# ide_tests - the IDE's kept state (ide/Session, ide/Workspace), what F5 starts (ide/RunTarget) and the Options
-# catalog (ide/OptionsCatalog): no window.
-add_executable(ide_tests test_workspace_state.cpp test_run_target.cpp test_options_catalog.cpp ../ide/RunTarget.cpp
+# ide_tests - the IDE's kept state (ide/Session, ide/Workspace), what F5 starts (ide/RunTarget), the Options
+# catalog (ide/OptionsCatalog) and the terminal (ide/terminal: a real shell, the VT parser and the grid): no window.
+add_executable(ide_tests test_workspace_state.cpp test_run_target.cpp test_options_catalog.cpp test_pty_session.cpp
+    test_vt_parser.cpp test_terminal_grid.cpp ../ide/RunTarget.cpp ../ide/terminal/PtySession.cpp ../ide/terminal/Shell.cpp
+    test_terminal_selection.cpp ../ide/terminal/TerminalSelection.cpp
+    test_terminal_links.cpp ../ide/terminal/TerminalLinks.cpp
+    test_terminal_profiles.cpp ../ide/terminal/TerminalProfiles.cpp
+    test_terminal_search.cpp ../ide/terminal/TerminalSearch.cpp
+    test_terminal_keys.cpp ../ide/terminal/TerminalKeys.cpp ../ide/terminal/TerminalPalette.cpp
+    ../ide/terminal/TerminalGrid.cpp ../ide/terminal/Unicode.cpp ../ide/terminal/VtParser.cpp
     ../ide/Session.cpp ../ide/StateFile.cpp ../ide/Workspace.cpp ../ide/OptionsCatalog.cpp)
 target_include_directories(ide_tests PRIVATE "${CMAKE_SOURCE_DIR}/ide" "${CMAKE_SOURCE_DIR}/extension/NativeEditControls")
-target_link_libraries(ide_tests PRIVATE newui paths cppbuild lex GTest::gtest_main)
+target_link_libraries(ide_tests PRIVATE newui paths cppbuild claudepanel lex GTest::gtest_main)
+add_dependencies(ide_tests paths_tests)   # test_pty_session runs it for its colours
+target_compile_definitions(ide_tests PRIVATE COLOUR_TEST_EXE="$<TARGET_FILE:paths_tests>"
+    TERMINAL_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/terminal")
 if(MSVC)
     target_compile_options(ide_tests PRIVATE /utf-8)
 endif()

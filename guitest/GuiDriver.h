@@ -215,6 +215,7 @@ public:
     // key() without the wait for idle at the end: for a key that opens a message box, or closes the app.
     void pressKey(WORD virtualKey, bool ctrl = false, bool shift = false, bool alt = false);
     // Rests the pointer on character `offset` of a text editor (no click).
+    void hoverAt(POINT screen);   // moves the pointer there
     void hoverText(const std::string& name, std::size_t offset);
     // The text of the native message box the app is showing; "" when none is. Its buttons answer to their letters (key('Y')).
     std::string messageBoxText() const;

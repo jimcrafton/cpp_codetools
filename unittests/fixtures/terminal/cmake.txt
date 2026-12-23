@@ -1,0 +1,63 @@
+resize 0 120 30
+screen 1093 120 30 2 24
+|
+|> cmake -S . -B b -G Ninja
+|-- The CXX compiler identification is MSVC 19.51.36260.0
+|-- Detecting CXX compiler ABI info
+|-- Detecting CXX compiler ABI info - done
+|-- Check for working CXX compiler: C:/Program Files/Microsoft Visual Studio/18/Community/VC/Tools/MSVC/14.51.36231/bin/H
+|ostx64/x64/cl.exe - skipped
+|-- Detecting CXX compile features
+|-- Detecting CXX compile features - done
+|-- Performing Test CMAKE_HAVE_LIBC_PTHREAD
+|-- Performing Test CMAKE_HAVE_LIBC_PTHREAD - Failed
+|-- Looking for pthread_create in pthreads
+|-- Looking for pthread_create in pthreads - not found
+|-- Looking for pthread_create in pthread
+|-- Looking for pthread_create in pthread - not found
+|-- Found Threads: TRUE
+|CMake Warning at CMakeLists.txt:6 (message):
+|  a warning
+|
+|
+|-- Configuring done (1.5s)
+|-- Generating done (0.0s)
+|-- Build files have been written to: C:/code/cct-terminal/out/vtrec/cmake/b
+|
+|>
+|
+|
+|
+|
+|
+screen 1380 120 30 2 28
+|
+|> cmake -S . -B b -G Ninja
+|-- The CXX compiler identification is MSVC 19.51.36260.0
+|-- Detecting CXX compiler ABI info
+|-- Detecting CXX compiler ABI info - done
+|-- Check for working CXX compiler: C:/Program Files/Microsoft Visual Studio/18/Community/VC/Tools/MSVC/14.51.36231/bin/H
+|ostx64/x64/cl.exe - skipped
+|-- Detecting CXX compile features
+|-- Detecting CXX compile features - done
+|-- Performing Test CMAKE_HAVE_LIBC_PTHREAD
+|-- Performing Test CMAKE_HAVE_LIBC_PTHREAD - Failed
+|-- Looking for pthread_create in pthreads
+|-- Looking for pthread_create in pthreads - not found
+|-- Looking for pthread_create in pthread
+|-- Looking for pthread_create in pthread - not found
+|-- Found Threads: TRUE
+|CMake Warning at CMakeLists.txt:6 (message):
+|  a warning
+|
+|
+|-- Configuring done (1.5s)
+|-- Generating done (0.0s)
+|-- Build files have been written to: C:/code/cct-terminal/out/vtrec/cmake/b
+|
+|> cmake .\nowhere
+|CMake Error: The source directory "C:/code/cct-terminal/out/vtrec/cmake/nowhere" does not exist.
+|Specify --help for usage, or press the help button on the CMake GUI.
+|
+|>
+|

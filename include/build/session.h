@@ -65,6 +65,8 @@ public:
     std::shared_ptr<CMakeBackend> cmakeBackend() const;
     std::vector<Choice> choices() const;
     std::string selected() const;
+    // The Visual Studio environment its builds run in, for a shell that wants the same.
+    std::shared_ptr<DevEnvironmentSource> devEnvironment() const { return devEnv_; }
     bool select(const std::string& id);
     // The selected choice's build folder ("" when none).
     std::filesystem::path binaryDir() const;

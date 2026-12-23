@@ -1,0 +1,187 @@
+resize 0 120 30
+screen 1080 120 30 5 29
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|diff --git a/good.cpp b/good.cpp
+|index 57bffc0..7d16e18 100644
+|--- a/good.cpp
+|+++ b/good.cpp
+|@@ -1,6 +1,6 @@
+| int v1;
+| int v2;
+|-int v3;
+|+long v3;
+| int v4;
+| int v5;
+| int v6;
+|(END)
+screen 1709 120 30 2 16
+|
+|> git status
+|On branch main
+|Changes not staged for commit:
+|  (use "git add <file>..." to update what will be committed)
+|  (use "git restore <file>..." to discard changes in working directory)
+|        modified:   good.cpp
+|
+|Untracked files:
+|  (use "git add <file>..." to include in what will be committed)
+|        untracked.txt
+|
+|no changes added to commit (use "git add" and/or "git commit -a")
+|
+|> git diff
+|
+|>
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+screen 3180 120 30 1 29
+|* cf37f06 (HEAD -> main) commit number 70
+|* d77a8a4 commit number 69
+|* b12f7c8 commit number 68
+|* dadce93 commit number 67
+|* 5e4bd0a commit number 66
+|* 67528b1 commit number 65
+|* 41be1b8 commit number 64
+|* 1b70c29 commit number 63
+|* 19c0d69 commit number 62
+|* c025d4f commit number 61
+|* ec89a30 commit number 60
+|* 2ae87be commit number 59
+|* b8029fb commit number 58
+|* ba3348e commit number 57
+|* c677a9e commit number 56
+|* fb163e4 commit number 55
+|* b98effe commit number 54
+|* 3f78f7d commit number 53
+|* ca64a2f commit number 52
+|* 940e5ff commit number 51
+|* 111e4fe commit number 50
+|* a509472 commit number 49
+|* 91533ed commit number 48
+|* 309ae42 commit number 47
+|* 390a214 commit number 46
+|* 4da857b commit number 45
+|* f08f7d8 commit number 44
+|* 36a3aed commit number 43
+|* 51869f5 commit number 42
+|:
+screen 4313 120 30 1 29
+|* 973cc31 commit number 41
+|* 0979cdc commit number 40
+|* f496ec2 commit number 39
+|* 3af5f3b commit number 38
+|* bf6ee08 commit number 37
+|* 8e17857 commit number 36
+|* 0c73d68 commit number 35
+|* 3b6b1c1 commit number 34
+|* 9bd2cd9 commit number 33
+|* 45dbf02 commit number 32
+|* bb0cef6 commit number 31
+|* 4b1b4a1 commit number 30
+|* 437ba95 commit number 29
+|* 1909790 commit number 28
+|* 00db7fd commit number 27
+|* a3a0395 commit number 26
+|* d5cebf9 commit number 25
+|* a31f7d7 commit number 24
+|* 4d7b7a8 commit number 23
+|* 6b555d6 commit number 22
+|* 34a1645 commit number 21
+|* 81ae0fc commit number 20
+|* df35f1d commit number 19
+|* 7fc743d commit number 18
+|* 6b8f086 commit number 17
+|* c8fc65f commit number 16
+|* c958857 commit number 15
+|* 790bf1d commit number 14
+|* 204b915 commit number 13
+|:
+screen 4977 120 30 2 18
+|
+|> git status
+|On branch main
+|Changes not staged for commit:
+|  (use "git add <file>..." to update what will be committed)
+|  (use "git restore <file>..." to discard changes in working directory)
+|        modified:   good.cpp
+|
+|Untracked files:
+|  (use "git add <file>..." to include in what will be committed)
+|        untracked.txt
+|
+|no changes added to commit (use "git add" and/or "git commit -a")
+|
+|> git diff
+|
+|> git log --oneline --graph --decorate
+|
+|>
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+screen 5320 120 30 5 29
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+| good.cpp | 2 +-
+| 1 file changed, 1 insertion(+), 1 deletion(-)
+|(END)

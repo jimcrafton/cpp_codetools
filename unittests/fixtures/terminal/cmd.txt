@@ -1,0 +1,94 @@
+resize 0 120 30
+screen 439 120 30 2 29
+|
+|> echo hello
+|hello
+|
+|> dir /b C:\Windows\System32\drivers\etc
+|hosts
+|lmhosts.sam
+|networks
+|protocol
+|services
+|
+|> nosuchcommand
+|'nosuchcommand' is not recognized as an internal or external command,
+|operable program or batch file.
+|
+|> for /l %i in (1,1,12) do @echo %i
+|1
+|2
+|3
+|4
+|5
+|6
+|7
+|8
+|9
+|10
+|11
+|12
+|
+|>
+screen 1406 120 30 2 29
+|> dir /b C:\Windows\System32\drivers\etc
+|hosts
+|lmhosts.sam
+|networks
+|protocol
+|services
+|
+|> nosuchcommand
+|'nosuchcommand' is not recognized as an internal or external command,
+|operable program or batch file.
+|
+|> for /l %i in (1,1,12) do @echo %i
+|1
+|2
+|3
+|4
+|5
+|6
+|7
+|8
+|9
+|10
+|11
+|12
+|
+|> color 1f
+|
+|> title My title
+|
+|>
+screen 2050 120 30 2 4
+|
+|> echo x
+|x
+|
+|>
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|

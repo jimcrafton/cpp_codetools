@@ -1,0 +1,64 @@
+[?25l[2J[m[2;1H>[1C]0;C:\Windows\SYSTEM32\cmd.exe[?25hC:\code\cct-terminal\out\ninja\laptop-ninja-release\unittests\ide_tests.exe --gtest_filter=RunTarget.*:SessionRecent.*:OptionsCatalog.*:TerminalShell.*
+Running main() from C:\code\cct-terminal\3rdparty\newui\3rdparty\googletest\googletest\src\gtest_main.cc
+]0;C:\Windows\SYSTEM32\cmd.exe - C:\code\cct-terminal\out\ninja\laptop-ninja-release\unittests\ide_tests.exe  --gtest_filter=RunTarget.*:SessionRecent.*:OptionsCatalog.*:TerminalShell.*[?25l[38;5;11mNote: Google Test filter = RunTarget.*:SessionRecent.*:OptionsCatalog.*:TerminalShell.*[38;5;10m
+[==========] [mRunning 17 tests from 4 test suites.[38;5;10m
+[----------] [mGlobal test environment set-up.[38;5;10m
+[----------] [m2 tests from SessionRecent[38;5;10m
+[ RUN      ] [mSessionRecent.NewestFirstOnceAndAtMostTen[38;5;10m
+[       OK ] [mSessionRecent.NewestFirstOnceAndAtMostTen (0 ms)[38;5;10m
+[ RUN      ] [mSessionRecent.ASessionInANonAsciiFolderIsSavedAndRead[38;5;10m
+[       OK ] [mSessionRecent.ASessionInANonAsciiFolderIsSavedAndRead (4 ms)[38;5;10m
+[----------] [m2 tests from SessionRecent (6 ms total)[38;5;10m[15;1H[----------] [m6 tests from RunTarget[38;5;10m
+[ RUN      ] [mRunTarget.TheSelectedProgramOrTheOnlyOne[38;5;10m
+[       OK ] [mRunTarget.TheSelectedProgramOrTheOnlyOne (0 ms)[38;5;10m
+[ RUN      ] [mRunTarget.SaysWhyThereIsNone[38;5;10m
+[       OK ] [mRunTarget.SaysWhyThereIsNone (0 ms)[38;5;10m
+[ RUN      ] [mRunTarget.ThePlanUsesTheSettings[38;5;10m
+[       OK ] [mRunTarget.ThePlanUsesTheSettings (3 ms)[38;5;10m
+[ RUN      ] [mRunTarget.WhatCannotStartIsRefusedWithTheReason
+[?25h[?25l[38;5;10m[       OK ] [mRunTarget.WhatCannotStartIsRefusedWithTheReason (3 ms)[38;5;10m
+[ RUN      ] [mRunTarget.AShareInTheSettingsIsRefusedWithoutTouchingIt[38;5;10m
+[       OK ] [mRunTarget.AShareInTheSettingsIsRefusedWithoutTouchingIt (2 ms)[38;5;10m
+[ RUN      ] [mRunTarget.EnvironmentEntriesExpandReplaceAndRemove[38;5;10m
+[       OK ] [mRunTarget.EnvironmentEntriesExpandReplaceAndRemove (0 ms)[38;5;10m
+[----------] [m6 tests from RunTarget (12 ms total)[38;5;10m[30;1H[----------] [m7 tests from OptionsCatalog[?25h
+[38;5;10m[ RUN      ] [mOptionsCatalog.EveryOptionIsInAKnownGroupWithAParentBeforeIt[K
+[38;5;10m[       OK ] [mOptionsCatalog.EveryOptionIsInAKnownGroupWithAParentBeforeIt (0 ms)[K
+[38;5;10m[ RUN      ] [mOptionsCatalog.AGroupHoldsItsSubgroupsOptions[K
+[38;5;10m[       OK ] [mOptionsCatalog.AGroupHoldsItsSubgroupsOptions (0 ms)[K
+[38;5;10m[ RUN      ] [mOptionsCatalog.SearchNeedsEveryWordAndIgnoresCase[K
+[38;5;10m[       OK ] [mOptionsCatalog.SearchNeedsEveryWordAndIgnoresCase (0 ms)[K
+[38;5;10m[ RUN      ] [mOptionsCatalog.ValuesAreCheckedBeforeTheyAreWritten[K
+[38;5;10m[       OK ] [mOptionsCatalog.ValuesAreCheckedBeforeTheyAreWritten (0 ms)[K
+[38;5;10m[ RUN      ] [mOptionsCatalog.AChangeIsSetInPlaceAndADefaultRemovesItsKey[K
+[38;5;10m[       OK ] [mOptionsCatalog.AChangeIsSetInPlaceAndADefaultRemovesItsKey (0 ms)[K
+[38;5;10m[ RUN      ] [mOptionsCatalog.AKeyChangeSetsOrRemovesItsNestedKey[K
+[38;5;10m[       OK ] [mOptionsCatalog.AKeyChangeSetsOrRemovesItsNestedKey (0 ms)[K
+[38;5;10m[ RUN      ] [mOptionsCatalog.ABrokenFileIsNotWritten[K
+[38;5;10m[       OK ] [mOptionsCatalog.ABrokenFileIsNotWritten (3 ms)[K
+[38;5;10m[----------] [m7 tests from OptionsCatalog (7 ms total)[K
+
+[38;5;10m[----------] [m2 tests from TerminalShell[K
+[38;5;10m[ RUN      ] [mTerminalShell.TheEnvironmentHasNoClaudeCredentials[K
+[38;5;10m[       OK ] [mTerminalShell.TheEnvironmentHasNoClaudeCredentials (0 ms)[K
+[38;5;10m[ RUN      ] [mTerminalShell.RawLinesShowEscapesAndKeepSplitCharacters[K
+[38;5;10m[       OK ] [mTerminalShell.RawLinesShowEscapesAndKeepSplitCharacters (0 ms)[K
+[38;5;10m[----------] [m2 tests from TerminalShell (0 ms total)[K
+
+[38;5;10m[----------] [mGlobal test environment tear-down[K
+[38;5;10m[==========] [m17 tests from 4 test suites ran. (29 ms total)[K
+[38;5;10m[  PASSED  ] [m17 tests.[K
+]0;C:\Windows\SYSTEM32\cmd.exe
+>[1CC:\code\cct-terminal\out\ninja\laptop-ninja-release\unittests\ide_tests.exe --gtest_list_tests --gtest_filter=PtySessi
+[29;120Hion.*
+Running main() from C:\code\cct-terminal\3rdparty\newui\3rdparty\googletest\googletest\src\gtest_main.cc]0;C:\Windows\SYSTEM32\cmd.exe - C:\code\cct-terminal\out\ninja\laptop-ninja-release\unittests\ide_tests.exe  --gtest_list_tests --gtest_filter=PtySession.*
+PtySession.
+  GtestWritesItsColoursAsItDoesInATerminal
+  CtrlCStopsTheCommandAndLeavesTheShell
+  TheProgramSeesTheSizeAndAResize
+  CloseEndsWhatTheShellStarted
+  TheShellsOwnExitEndsWhatItLeftBehindToo
+  CloseDuringHeavyOutputDoesNotHang
+  SaysWhyItCannotStart
+]0;C:\Windows\SYSTEM32\cmd.exe
+>[1C

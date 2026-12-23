@@ -14,6 +14,7 @@
 #include "OutputController.h"
 #include "RunController.h"
 #include "WorkspaceController.h"
+#include "terminal/TerminalController.h"
 
 #include <Settings.h>
 #include <SettingsFile.h>
@@ -98,6 +99,7 @@ namespace codetools
             {"View/Debug", "view.debug"},
             {"View/Build", "view.build"},
             {"View/Problems", "view.problems"},
+            {"View/Terminal", "view.terminal"},
             {"View/Left Area", "view.leftArea"},
             {"View/Bottom Area", "view.bottomArea"},
             {"View/Reset Layout", "view.resetLayout"},
@@ -183,6 +185,7 @@ namespace codetools
         claude_ = root.createOwned<ClaudeController>(*mcp_, *explorer_, *build_, *debugger_);
         workspace_ = root.createOwned<WorkspaceController>(session_, sessionPath_);
         run_ = root.createOwned<RunController>();
+        terminal_ = root.createOwned<TerminalController>();
         bob_ = root.createOwned<BobLanguageController>();
         cpp_ = root.createOwned<CppLanguageController>();
         languageCommands_ = root.createOwned<LanguageCommandsController>();
@@ -220,6 +223,7 @@ namespace codetools
         parts.claude = claude_;
         workspace_->bind(context_, parts);
         run_->bind(context_, *build_, *debugger_, *workspace_);
+        terminal_->bind(context_, *explorer_, *build_);
         bob_->bind(context_, *build_);
         cpp_->bind(context_);
         languageCommands_->bind(context_, { bob_, cpp_ });
@@ -503,6 +507,7 @@ namespace codetools
         // The debugger first: ending the session wakes debug_* calls waiting for a stop, so the pipe's threads can be joined.
         debugger_->shutdown();
         run_->shutdown();
+        terminal_->shutdown();
         bob_->shutdown();
         cpp_->shutdown();
         mcp_->shutdown();

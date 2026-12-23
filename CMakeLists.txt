@@ -824,6 +824,24 @@ add_executable(codetools
     ide/RunTarget.cpp
     ide/Session.cpp
     ide/StateFile.cpp
+    ide/terminal/PtySession.cpp
+    ide/terminal/Shell.cpp
+    ide/terminal/TerminalController.cpp
+    ide/terminal/TerminalGrid.cpp
+    ide/terminal/TerminalFindBar.cpp
+    ide/terminal/TerminalKeys.cpp
+    ide/terminal/TerminalLinks.cpp
+    ide/terminal/TerminalModel.cpp
+    ide/terminal/TerminalPainter.cpp
+    ide/terminal/TerminalPalette.cpp
+    ide/terminal/TerminalPanel.cpp
+    ide/terminal/TerminalProfiles.cpp
+    ide/terminal/TerminalSearch.cpp
+    ide/terminal/TerminalSelection.cpp
+    ide/terminal/TerminalTabStrip.cpp
+    ide/terminal/TerminalView.cpp
+    ide/terminal/Unicode.cpp
+    ide/terminal/VtParser.cpp
     ide/Workspace.cpp
     ide/WorkspaceController.cpp)
 target_include_directories(codetools PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/extension/NativeEditControls")
