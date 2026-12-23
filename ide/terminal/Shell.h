@@ -1,10 +1,9 @@
-// What the terminal starts, and its raw output as text lines for the Output panel (TM-0; TM-1's VT parser replaces that).
+// What the terminal starts, and with which environment.
 #pragma once
 
 #include <build/process.h>
 
 #include <string>
-#include <string_view>
 #include <vector>
 
 namespace codetools
@@ -15,15 +14,4 @@ namespace codetools
 
     // PowerShell 7 from env's PATH, else Windows PowerShell; empty when there is neither.
     std::vector<std::string> shellCommand(const build::Environment& env);
-
-    // Splits raw terminal bytes into UTF-8 lines with the control characters made visible (ESC as U+241B).
-    class RawLines
-    {
-    public:
-        // drained: nothing more is waiting, so an unfinished line (a prompt) is given out too, but never half a character.
-        std::vector<std::string> take(std::string_view bytes, bool drained);
-
-    private:
-        std::string pending_;
-    };
 }

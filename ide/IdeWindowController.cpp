@@ -99,7 +99,7 @@ namespace codetools
             {"View/Debug", "view.debug"},
             {"View/Build", "view.build"},
             {"View/Problems", "view.problems"},
-            {"View/Terminal (Spike)", "terminal.toggle"},
+            {"View/Terminal", "view.terminal"},
             {"View/Left Area", "view.leftArea"},
             {"View/Bottom Area", "view.bottomArea"},
             {"View/Reset Layout", "view.resetLayout"},
@@ -223,7 +223,7 @@ namespace codetools
         parts.claude = claude_;
         workspace_->bind(context_, parts);
         run_->bind(context_, *build_, *debugger_, *workspace_);
-        terminal_->bind(context_, *explorer_);
+        terminal_->bind(context_, *explorer_, *build_);
         bob_->bind(context_, *build_);
         cpp_->bind(context_);
         languageCommands_->bind(context_, { bob_, cpp_ });

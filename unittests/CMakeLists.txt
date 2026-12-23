@@ -124,6 +124,11 @@ target_link_libraries(paths_tests PRIVATE paths GTest::gtest_main)
 # catalog (ide/OptionsCatalog) and the terminal (ide/terminal: a real shell, the VT parser and the grid): no window.
 add_executable(ide_tests test_workspace_state.cpp test_run_target.cpp test_options_catalog.cpp test_pty_session.cpp
     test_vt_parser.cpp test_terminal_grid.cpp ../ide/RunTarget.cpp ../ide/terminal/PtySession.cpp ../ide/terminal/Shell.cpp
+    test_terminal_selection.cpp ../ide/terminal/TerminalSelection.cpp
+    test_terminal_links.cpp ../ide/terminal/TerminalLinks.cpp
+    test_terminal_profiles.cpp ../ide/terminal/TerminalProfiles.cpp
+    test_terminal_search.cpp ../ide/terminal/TerminalSearch.cpp
+    test_terminal_keys.cpp ../ide/terminal/TerminalKeys.cpp ../ide/terminal/TerminalPalette.cpp
     ../ide/terminal/TerminalGrid.cpp ../ide/terminal/Unicode.cpp ../ide/terminal/VtParser.cpp
     ../ide/Session.cpp ../ide/StateFile.cpp ../ide/Workspace.cpp ../ide/OptionsCatalog.cpp)
 target_include_directories(ide_tests PRIVATE "${CMAKE_SOURCE_DIR}/ide" "${CMAKE_SOURCE_DIR}/extension/NativeEditControls")

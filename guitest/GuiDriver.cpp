@@ -1215,6 +1215,10 @@ void App::holdKey(WORD virtualKey, int repeats, int intervalMs) {
 void App::hoverText(const std::string& name, std::size_t offset) {
     POINT at = textPoint(name, offset);
     at.x += kHoverInset;
+    hoverAt(at);
+}
+
+void App::hoverAt(POINT at) {
     bringToFront();
     requireVisibleAt(at);
     moveTo(POINT{ at.x + 1, at.y });   // two positions: the app hears of a move even if the pointer was there

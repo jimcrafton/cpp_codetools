@@ -828,6 +828,18 @@ add_executable(codetools
     ide/terminal/Shell.cpp
     ide/terminal/TerminalController.cpp
     ide/terminal/TerminalGrid.cpp
+    ide/terminal/TerminalFindBar.cpp
+    ide/terminal/TerminalKeys.cpp
+    ide/terminal/TerminalLinks.cpp
+    ide/terminal/TerminalModel.cpp
+    ide/terminal/TerminalPainter.cpp
+    ide/terminal/TerminalPalette.cpp
+    ide/terminal/TerminalPanel.cpp
+    ide/terminal/TerminalProfiles.cpp
+    ide/terminal/TerminalSearch.cpp
+    ide/terminal/TerminalSelection.cpp
+    ide/terminal/TerminalTabStrip.cpp
+    ide/terminal/TerminalView.cpp
     ide/terminal/Unicode.cpp
     ide/terminal/VtParser.cpp
     ide/Workspace.cpp

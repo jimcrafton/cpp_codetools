@@ -1,4 +1,4 @@
-// The terminal's session (ide/terminal/PtySession.h) against a real PowerShell, and what the Output panel is given (Shell.h).
+// The terminal's session (ide/terminal/PtySession.h) against a real PowerShell, and the environment it gets (Shell.h).
 #include <terminal/PtySession.h>
 #include <terminal/Shell.h>
 
@@ -224,14 +224,4 @@ TEST(PtySession, SaysWhyItCannotStart) {
 TEST(TerminalShell, TheEnvironmentHasNoClaudeCredentials) {
     const build::Environment env = shellEnvironment({{"PATH", "x"}, {"anthropic_api_key", "k"}, {"AWS_PROFILE", "p"}, {"ANTHROPIC_API_KEYS", "kept"}});
     EXPECT_EQ(env, (build::Environment{{"PATH", "x"}, {"ANTHROPIC_API_KEYS", "kept"}}));
-}
-
-TEST(TerminalShell, RawLinesShowEscapesAndKeepSplitCharacters) {
-    using Lines = std::vector<std::string>;
-    RawLines lines;
-    EXPECT_EQ(lines.take("\x1b[32mok\r\nPS", false), (Lines{"\xE2\x90\x9B[32mok"}));
-    EXPECT_EQ(lines.take("> ", true), (Lines{"PS> "}));
-    EXPECT_EQ(lines.take("a\xE2\x90", true), (Lines{"a"}));
-    EXPECT_EQ(lines.take("\x9B\n", true), (Lines{"\xE2\x90\x9B"}));
-    EXPECT_EQ(lines.take("", true), Lines{});
 }

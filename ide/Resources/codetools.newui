@@ -78,7 +78,7 @@
               { type: "MenuItem", text: "Debug" },
               { type: "MenuItem", text: "Build" },
               { type: "MenuItem", text: "Problems" },
-              { type: "MenuItem", text: "Terminal (Spike)" },
+              { type: "MenuItem", text: "Terminal" },
               { type: "MenuItem", text: "Claude" },
               { type: "MenuItem", text: "Claude Usage" },
               { type: "MenuItem", text: "Claude Log" },

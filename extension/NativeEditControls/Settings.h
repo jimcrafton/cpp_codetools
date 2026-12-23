@@ -49,6 +49,9 @@ namespace CodeToolsVsix
         static constexpr Def kBobQemu{ "CodeTools.bob.qemu", "" };
         static constexpr Def kBobOvmf{ "CodeTools.bob.ovmf", "" };
 
+        // The terminal's shells (codetools IDE), ';'-separated, the default first: ide/terminal/TerminalProfiles.h.
+        static constexpr Def kTerminalProfiles{ "CodeTools.terminal.profiles", "PowerShell; Command Prompt; Developer PowerShell" };
+
         // GUI test automation. Only a DLL built with CPPTOOLS_VS_AUTOMATION acts on it; empty = off.
         static constexpr Def kAutomationPipe{ "CodeTools.automation.pipe", "" };
 
