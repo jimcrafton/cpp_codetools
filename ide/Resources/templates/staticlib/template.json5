@@ -1,0 +1,9 @@
+{
+  name: "Static library",
+  description: "A C++20 library with CMake.",
+  order: 20,
+  names: "cmake",
+  base: "_cmake",
+  open: "src/{{name}}.cpp",
+  option: { id: "tests", folder: "tests", label: "Add a GoogleTest target (downloads GoogleTest 1.17.0 from github.com)" },
+}

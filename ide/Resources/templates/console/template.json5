@@ -1,0 +1,10 @@
+// A New Project template (ide/ProjectTemplates.h says what goes in here).
+{
+  name: "Console app",
+  description: "A C++20 program with CMake.",
+  order: 10,
+  names: "cmake",
+  base: "_cmake",
+  open: "src/main.cpp",
+  option: { id: "tests", folder: "tests", label: "Add a GoogleTest target (downloads GoogleTest 1.17.0 from github.com)" },
+}
