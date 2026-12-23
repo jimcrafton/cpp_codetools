@@ -62,11 +62,12 @@ namespace CodeToolsVsix
         ~CppEditor() override;
 
         // What a file is, which decides how its text is analyzed: C++ is colored, folded and parsed by libclang
-        // for problems; CMake and bob (.bob, .bobi) are colored and folded; anything else is plain text.
-        enum class FileKind { Cpp, CMake, Bob, Plain };
+        // for problems; CMake and bob (.bob, .bobi) are colored and folded; Python (.py, .pyw) is colored; anything else is
+        // plain text.
+        enum class FileKind { Cpp, CMake, Bob, Python, Plain };
         static FileKind fileKindFor(const std::wstring& path);
         FileKind fileKind() const { return fileKind_; }
-        // The line comment Ctrl+/ toggles: "//" for C++, "#" for CMake and bob, none (no toggle) for plain text.
+        // The line comment Ctrl+/ toggles: "//" for C++, "#" for CMake, bob and Python, none (no toggle) for plain text.
         static std::wstring lineCommentFor(FileKind kind);
 
         // Reads filePath (UTF-8) into the source TextControl; the parse for problems follows in the

@@ -6,6 +6,7 @@
 #include <lex/cmake_parser.h>
 #include <lex/cpp_language.h>
 #include <lex/cpp_lexer.h>
+#include <lex/python_language.h>
 
 #include <cstdint>
 #include <cwctype>
@@ -222,6 +223,13 @@ namespace CodeToolsVsix
         HighlightResult result;
         appendStyleRanges(lex::cmakeLanguage(), text, result.ranges);
         result.folds = cmakeFoldsFor(text);
+        return result;
+    }
+
+    HighlightResult analyzePython(const std::wstring& text)
+    {
+        HighlightResult result;
+        appendStyleRanges(lex::pythonLanguage(), text, result.ranges);
         return result;
     }
 

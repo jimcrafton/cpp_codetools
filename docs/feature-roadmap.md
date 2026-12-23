@@ -245,11 +245,25 @@ newui (it shouldn't depend on Python).
 
 | Step | Content |
 |---|---|
-| PY-0 | Copy curvy's runtime start, `ScriptConsole` engine, pybind11 and Python CMake; one bundled Python shared with the Claude sidecar; a REPL panel that runs `print(1+1)`. Python lexer into `lex` |
+| PY-0 | Copy curvy's runtime start, `ScriptConsole` engine, pybind11 and Python CMake; one bundled Python shared with the Claude sidecar; a REPL panel that runs `print(1+1)`. Python lexer into `lex`. **Built 2026-12-23** (below) |
 | PY-1 | Host interfaces for documents, commands by id, problems and output; MCP handlers moved onto them; the first `codetools` module (open, read, edit, save, run command); API snapshot test |
 | PY-2 | Hosts and bindings for build/configure/run, CMake edits, class view and class edits; one undo step per script run |
 | PY-3 | Events; run-script command and MCP tool; `.codetools/scripts/` menu |
 | PY-4 | Designer and debugger hosts and bindings |
+
+**PY-0 as built (2026-12-23, from curvy 5e9eb9d):**
+- `src/scripting/` is the `scripting` library: `PythonRuntime`, `ScriptConsole`, the `codetools` module (so far
+  `Cancelled` and `progress()`), and the main-thread guards for PY-1's bindings (`scriptmoduleinternal.h`, `guardClass`).
+  No newui, no `ide/`. A host is an abstract class in `scriptmodule.h` that a controller implements.
+- `ide/scripting/` is the Python Console panel (View > Python Console): one input line, history, Cancel or Escape. Python
+  starts with the first line that is run. MCP cannot run `view.pythonConsole`.
+- The one Python is `claude/python`, built by `cmake/python.cmake`; the DLLs are also copied next to the exe.
+  `CPPTOOLS_SCRIPTING=OFF` leaves the interpreter out. `cmake --install --component python` installs it pruned.
+- Different from curvy: scripts don't see the bundle's `site-packages` (the Claude SDK's); Escape works only in the
+  console; the last 128 KB of a run's output is kept; closing the window waits at most 2 s for a script that is inside a
+  call that doesn't return.
+- Cancel cannot interrupt a long call into C (`time.sleep`, a socket): it takes effect when that returns.
+- Not done: Python's own entry in Fonts and Colors (it uses "All languages"), folds, multi-line input.
 
 Viability: Now. No new subsystem beyond what curvy already runs; PY-1's refactor is the main cost and pays off for MCP too.
 On Linux/macOS (feature 36) it rides on the same runtime approach curvy will need.

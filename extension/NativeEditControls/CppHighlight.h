@@ -36,6 +36,9 @@ namespace CodeToolsVsix
     // and bobFoldsFor(). Thread-safe.
     HighlightResult analyzeBob(const std::wstring& text);
 
+    // What HighlightController runs for a .py / .pyw file: lex's Python colors and squiggles, no folds. Thread-safe.
+    HighlightResult analyzePython(const std::wstring& text);
+
     // For any other text: no colors, no folds.
     HighlightResult analyzePlainText(const std::wstring& text);
 }
