@@ -75,7 +75,7 @@ namespace CodeToolsVsix
                 newui::RootView* root = rootView();
                 newui::View* focused = root != nullptr ? root->focusedSubView() : nullptr;
                 if (editing_ && focused != field_ && focused != list_) {
-                    commit();
+                    leave();
                 }
             });
             return newui::SyncReturn::Ignored;
@@ -95,15 +95,13 @@ namespace CodeToolsVsix
         newui::SubView::beforeDestruction();
     }
 
-    void InlineEditField::begin(const newui::Rect& rect, const std::string& text, bool completes, bool commitsUnchanged)
+    void InlineEditField::begin(const newui::Rect& rect, const std::string& text, bool completes, bool commitsUnchanged, Leaving leaving)
     {
         commitsUnchanged_ = commitsUnchanged;
+        leaving_ = leaving;
         error_->setText(std::string());
         error_->setVisible(false);
-        over_ = rect;
-        if (over_.size().width < kMinWidth) {
-            over_ = newui::Rect(over_.left(), over_.top(), kMinWidth, over_.size().height);
-        }
+        setOver(rect);
         original_ = text;
         completes_ = completes;
         offered_.clear();
@@ -122,6 +120,20 @@ namespace CodeToolsVsix
             root->setFocusedSubView(field_);
         }
         redraw();
+    }
+
+    void InlineEditField::setOver(const newui::Rect& rect)
+    {
+        over_ = rect;
+        if (over_.size().width < kMinWidth) {
+            over_ = newui::Rect(over_.left(), over_.top(), kMinWidth, over_.size().height);
+        }
+    }
+
+    void InlineEditField::moveTo(const newui::Rect& rect)
+    {
+        setOver(rect);
+        place();
     }
 
     void InlineEditField::showError(const std::string& message)
@@ -210,7 +222,19 @@ namespace CodeToolsVsix
         end();   // before the edit, which can move focus again
         if (!text.empty() && (text != original_ || commitsUnchanged_)) {
             onCommitted(*this, text);
+        } else if (leaving_ == Leaving::Cancels) {
+            onCancelled(*this);
         }
+    }
+
+    void InlineEditField::leave()
+    {
+        if (leaving_ == Leaving::Commits) {
+            commit();
+            return;
+        }
+        cancel();
+        onCancelled(*this);
     }
 
     void InlineEditField::cancel()

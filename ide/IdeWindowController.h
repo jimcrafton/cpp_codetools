@@ -31,6 +31,7 @@ namespace codetools
     class ExplorerController;
     class McpController;
     class OutputController;
+    class AddTargetController;
     class NewFileController;
     class RunController;
     class BobLanguageController;
@@ -109,6 +110,7 @@ namespace codetools
         WorkspaceController* workspace_ = nullptr;
         RunController* run_ = nullptr;
         NewFileController* newFile_ = nullptr;
+        AddTargetController* addTarget_ = nullptr;
         BobLanguageController* bob_ = nullptr;   // owned (createOwned)
         CppLanguageController* cpp_ = nullptr;   // owned (createOwned)
         LanguageCommandsController* languageCommands_ = nullptr;   // owned (createOwned)

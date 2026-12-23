@@ -496,6 +496,20 @@ namespace CodeToolsVsix
         tree_->onMouseDblClick.add(this, &ProjectExplorer::handleDoubleClick);
         tree_->onMouseDown.add(this, &ProjectExplorer::handleTreeMouseDown);
         tree_->controller().onDataChanged.add(this, &ProjectExplorer::handleTreeDataChanged);
+        ownProject_ = sub->createOwned<ProjectModel>();
+        setProjectModel(nullptr);
+        // The "+" of a Products row; the press leaves the selection as it is.
+        addPressed_ = tree_->onRowPressed.add([this](newui::TreeView&, const std::vector<std::size_t>& path, const newui::Point& at, std::uint32_t, bool& claimed) {
+            const ExplorerNode* node = model_->nodeAt(path);
+            const std::optional<newui::Rect> row = tree_->rectForPath(path);
+            if (node == nullptr || node->add == nullptr || !row || loop_ == nullptr || at.x < ExplorerItem::addLeft(row->width())) {
+                return newui::SyncReturn::Ignored;
+            }
+            claimed = true;
+            rowTooltip_.hide();
+            loop_->post(this, [this, where = *node->add]() { addAt(where); });   // after the press, whose tail takes the focus
+            return newui::SyncReturn::Handled;
+        });
 
         // The class view: the published model, and the Symbols chips (explorer.newui).
         classView_ = sub->createOwned<ClassViewModel>();
@@ -517,12 +531,15 @@ namespace CodeToolsVsix
             const newui::TreeController& rows = tree_->controller();
             const std::size_t row = point.y >= 0.0f ? rows.indexAt(point.y) : rows.visibleCount();
             const ExplorerNode* node = row < rows.visibleCount() ? model_->nodeAt(rows.pathAt(row)) : nullptr;
-            if (node == nullptr || node->problems.empty() || tree_->rootView() == nullptr) {
+            const std::optional<newui::Rect> at = node != nullptr && node->add != nullptr ? tree_->rectForPath(rows.pathAt(row)) : std::nullopt;
+            const std::string tip = at && point.x - at->left() >= ExplorerItem::addLeft(at->width()) ? "Add to " + node->text
+                                  : node != nullptr ? node->problems : std::string();
+            if (tip.empty() || draft_ || tree_->rootView() == nullptr) {
                 rowTooltip_.hide();
                 return newui::SyncReturn::Ignored;
             }
             const newui::Point screen = tree_->localToScreen(newui::Point(point.x, point.y + kTooltipOffset));
-            rowTooltip_.show(tree_->rootView()->windowHandle(), long(screen.x), long(screen.y), utf8ToWide(node->problems));
+            rowTooltip_.show(tree_->rootView()->windowHandle(), long(screen.x), long(screen.y), utf8ToWide(tip));
             return newui::SyncReturn::Ignored;
         });
         undoKeyConnection_ = tree_->onKeyDown.add([this](newui::View&, std::uint32_t keys, int, int, std::uint32_t vk) {
@@ -629,6 +646,9 @@ namespace CodeToolsVsix
         hoverConnection_ = newui::ScopedConnection();
         undoKeyConnection_ = newui::ScopedConnection();
         leaveConnection_ = newui::ScopedConnection();
+        projectChanged_ = newui::ScopedConnection();
+        projectFreeing_ = newui::ScopedConnection();
+        addPressed_ = newui::ScopedConnection();
         rowTooltip_.hide();
         if (modeControl_ != nullptr) {
             modeControl_->onSelectionChanged.remove(modeConnection_);
@@ -753,8 +773,8 @@ namespace CodeToolsVsix
         setProgress(0.0f);
         root_ = folder;
         cmake_.reset();
-        productsTree_.reset();
-        productsModel_.reset();
+        dropDraft();
+        project_->clear();
         products_ = std::make_shared<FileProducts>();
         problems_.reset();
         includeGraph_.reset();
@@ -1009,6 +1029,10 @@ namespace CodeToolsVsix
     void ProjectExplorer::rebuild()
     {
         if (model_ == nullptr) return;
+        if (draft_ && (mode_ != ExplorerMode::Products || showInfo_ || !filter().empty())) {
+            draft_.reset();   // its row is not in this view
+            inline_->cancel();
+        }
         StallLog stall("rebuild(mode " + std::to_string(static_cast<int>(mode_)) + ")");
         const std::string viewKey = std::to_string(static_cast<int>(mode_)) + "|" + wideToUtf8(filter()) + (showInfo_ ? "|info" : "");
         const bool sameView = viewKey == treeViewKey_;
@@ -1023,6 +1047,10 @@ namespace CodeToolsVsix
         }
         restoreTreeState(state, sameView);
         treeViewKey_ = viewKey;
+        if (draft_ && inline_->editing()) {
+            if (const std::optional<newui::Rect> row = draftRect()) inline_->moveTo(*row);
+            else dropDraft();
+        }
     }
 
     std::optional<ExplorerNode> ProjectExplorer::buildTree(bool sameView)
@@ -1063,16 +1091,16 @@ namespace CodeToolsVsix
                 }
                 break;
             case ExplorerMode::Products:
-                if (cmake_ != nullptr) {
-                    // From the model alone, so it can be kept while a load runs (it is not read again until the model is replaced).
-                    if (productsTree_ == nullptr || productsModel_ != cmake_ || productsFilter_ != text) {
-                        productsTree_ = std::make_shared<const ExplorerNode>(buildProductsTree(*cmake_, text));
-                        productsModel_ = cmake_;
-                        productsFilter_ = text;
-                    }
-                    top = *productsTree_;
+                if (project_->description() != nullptr) {
+                    ProductsTreeOptions options;
+                    options.canAdd = !onAddToProject.empty();
+                    options.draft = draft_ ? &*draft_ : nullptr;
+                    options.pending = project_->pending() ? &*project_->pending() : nullptr;
+                    top = buildProductsTree(*project_->description(), text, options);
                 } else {
+                    const std::string message = project_->message();
                     top = buildMessageTree(root_.empty() ? "Open a folder or solution."
+                                         : !message.empty() ? message
                                          : note_.empty() ? "Reading the CMake build tree..." : note_);
                 }
                 break;
@@ -1718,6 +1746,10 @@ namespace CodeToolsVsix
         inline_ = new InlineEditField();
         tree_->addChild(inline_);   // the tree owns it
         inline_->onCommitted.add([this](InlineEditField&, const std::string& text) {
+            if (draft_) {
+                loop_->post(this, [this, text]() { commitDraft(text); });   // it may ask, and open tabs
+                return newui::SyncReturn::Handled;
+            }
             MemberEditRequest request = inlineRequest_;
             request.text = text;
             if (request.op != MemberEditRequest::Op::NewClass || onMemberEditNow.empty()) {
@@ -1735,10 +1767,150 @@ namespace CodeToolsVsix
             });
             return newui::SyncReturn::Handled;
         });
+        inline_->onCancelled.add([this](InlineEditField&) {
+            if (draft_) {
+                loop_->post(this, [this]() { dropDraft(); });
+            }
+            return newui::SyncReturn::Handled;
+        });
         inline_->onCompletionsWanted.add([this](InlineEditField&, const std::string& typed, std::vector<std::string>& out) {
+            if (draft_) {
+                out = project_->suggestions(*draft_, typed);
+                return newui::SyncReturn::Handled;
+            }
             out = typeCompletions(*classView_->snapshot(), typed, InlineEditField::kMaxCompletions);
             return newui::SyncReturn::Handled;
         });
+    }
+
+    void ProjectExplorer::setProjectModel(ProjectModel* model)
+    {
+        ProjectModel* const next = model != nullptr ? model : ownProject_;
+        if (next == project_) return;
+        dropDraft();
+        project_ = next;
+        projectChanged_ = project_->onChanged.add([this](newui::Model&) {
+            if (mode_ == ExplorerMode::Products) rebuild();
+            return newui::SyncReturn::Handled;
+        });
+        projectFreeing_ = newui::Connection();
+        if (project_ != ownProject_) {
+            projectFreeing_ = project_->onFreeing().add([this](newui::Component&) {
+                setProjectModel(nullptr);
+                return newui::SyncReturn::Handled;
+            });
+        }
+        if (cmake_ != nullptr) project_->cmakeRead(cmake_);
+        if (mode_ == ExplorerMode::Products) rebuild();
+    }
+
+    void ProjectExplorer::addAt(const ProjectAdd& where)
+    {
+        if (!where.list.empty()) {
+            beginAdd(where, std::string());
+            return;
+        }
+        const std::vector<ProjectKind> kinds = project_->kinds(where.heading);
+        const newui::RootView* rootView = tree_->rootView();
+        if (kinds.empty() || rootView == nullptr) return;
+        if (kinds.size() == 1) {
+            ProjectAdd one = where;
+            one.kind = kinds.front().id;
+            beginAdd(one, kinds.front().suggestedName);
+            return;
+        }
+        auto* menu = view_->createOwned<newui::MenuItem>();
+        for (const ProjectKind& kind : kinds) {
+            newui::MenuItem* entry = menu->addChild(new newui::MenuItem(kind.label));
+            ProjectAdd one = where;
+            one.kind = kind.id;
+            entry->onClick.add([this, one, name = kind.suggestedName](newui::MenuItem&) {
+                loop_->post(this, [this, one, name]() { beginAdd(one, name); });   // after the menu has closed
+                return newui::SyncReturn::Handled;
+            });
+        }
+        POINT at{};
+        ::GetCursorPos(&at);
+        newui::ContextMenu contextMenu;
+        contextMenu.show(rootView->windowHandle(), *menu, at.x, at.y);
+        menu->free();
+    }
+
+    std::optional<std::vector<std::size_t>> ProjectExplorer::addRowPath(ExplorerNode::AddRow which) const
+    {
+        // Always the first or second row under a "+" row, so only those are looked at.
+        std::function<bool(std::vector<std::size_t>&)> find = [&](std::vector<std::size_t>& path) {
+            const std::size_t count = model_->childCount(path);
+            for (std::size_t i = 0; i < count; ++i) {
+                path.push_back(i);
+                const ExplorerNode* node = model_->nodeAt(path);
+                if (node != nullptr && (node->addRow == which || (!node->children.empty() && find(path)))) return true;
+                path.pop_back();
+            }
+            return false;
+        };
+        std::vector<std::size_t> path;
+        if (mode_ == ExplorerMode::Products && find(path)) return path;
+        return std::nullopt;
+    }
+
+    std::optional<newui::Rect> ProjectExplorer::draftRect() const
+    {
+        const std::optional<std::vector<std::size_t>> path = addRowPath(ExplorerNode::AddRow::Draft);
+        const std::optional<newui::Rect> row = path ? tree_->rectForPath(*path) : std::nullopt;
+        if (!row) return std::nullopt;
+        const float indent = static_cast<float>(path->size()) * kInlineIndent;
+        return newui::Rect(row->left() + indent, row->top(), row->width() - indent, row->height());
+    }
+
+    void ProjectExplorer::beginAdd(const ProjectAdd& where, const std::string& name)
+    {
+        ensureInline();
+        inline_->cancel();
+        draft_ = where;
+        rebuild();
+        std::optional<std::vector<std::size_t>> path = addRowPath(ExplorerNode::AddRow::Draft);
+        if (!path) {
+            draft_.reset();   // what it adds to has gone
+            return;
+        }
+        path->pop_back();
+        tree_->controller().setExpanded(*path, true);
+        editDraft(name, std::string());
+    }
+
+    void ProjectExplorer::editDraft(const std::string& name, const std::string& error)
+    {
+        const std::optional<newui::Rect> row = draftRect();
+        if (!row) {
+            dropDraft();
+            return;
+        }
+        inline_->begin(*row, name, !draft_->list.empty(), true, InlineEditField::Leaving::Cancels);
+        if (!error.empty()) inline_->showError(error);
+    }
+
+    void ProjectExplorer::commitDraft(const std::string& name)
+    {
+        if (!draft_) return;
+        const ProjectAdd where = *draft_;
+        std::string error;
+        onAddToProject.syncCallFirst(*this, where, name, error);
+        if (!draft_) return;   // the folder was changed meanwhile
+        if (!error.empty()) {
+            editDraft(name, error);
+            return;
+        }
+        dropDraft();
+        if (const auto row = addRowPath(ExplorerNode::AddRow::Pending)) tree_->setSelectedPath(*row);
+    }
+
+    void ProjectExplorer::dropDraft()
+    {
+        if (!draft_) return;
+        draft_.reset();
+        inline_->cancel();
+        rebuild();
     }
 
     std::string ProjectExplorer::namespaceAt(const std::vector<std::size_t>& path) const
@@ -2401,6 +2573,7 @@ namespace CodeToolsVsix
                 }
             }
             products_ = std::move(products);
+            project_->cmakeRead(cmake_);
             rebuild();
         } else if (!found->note.empty()) {
             note_ = found->note;
@@ -2521,6 +2694,7 @@ namespace CodeToolsVsix
             if (!replyDir_.empty() && change.path.compare(0, replyDir_.size(), replyDir_) == 0) replyTouched = true;
             else projectChanges.push_back(change);
         }
+        if (!projectChanges.empty()) project_->filesChanged();
         DiskChanges summary = summarizeChanges(projectChanges);
         // CMake configured again (here or elsewhere): its description of the build has a new index. Our own
         // load rewrites it too, which is why nothing is done during one.

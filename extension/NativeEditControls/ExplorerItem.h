@@ -25,6 +25,10 @@ namespace CodeToolsVsix
         static constexpr float kBarHeight = 8.0f;
         static constexpr float kMinBarWidth = 24.0f;      // a narrower pane and the bar is left out
 
+        static constexpr float kAddSize = 18.0f;          // the click area of a row's "+"
+        // Where a row of this width has its "+", from the row's left edge.
+        static float addLeft(float rowWidth) { return rowWidth - kEdgePad - kAddSize; }
+
         void paint(BLContext& ctx, const newui::Rect& rect, const std::vector<std::size_t>& path,
                    newui::TreeController& controller) override;
     };

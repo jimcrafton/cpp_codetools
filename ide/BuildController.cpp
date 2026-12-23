@@ -491,6 +491,7 @@ namespace codetools
         seenVersion_ = version;
         syncPresets();
         syncTargets();
+        onSessionChanged(*this);
         // The editors parse with the selected preset's compile_commands.json.
         const std::filesystem::path database = session_.binaryDir();
         const std::filesystem::path root = session_.folder();

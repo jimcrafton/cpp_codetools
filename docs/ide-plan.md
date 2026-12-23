@@ -486,10 +486,32 @@ New Folder... on a folder of the explorer's Files view (or the space under its r
 - Tests: ide_tests `NewFile*`, codetools_guitests `NewFileGui*`. Not here yet: bob targets, MCP tools (NP-4), and Add Class
   still picks its target by its own rule (the first with a file near).
 
+**Status 2026-12-22: NP-1 Add Target is built** (feature 34). A "+" at the right of the Products
+view's rows: on Applications, Libraries and Tests it makes a target, on a target's Sources and Links it adds to it. The name is
+typed in a new row in place; Enter adds, Escape or leaving the field writes nothing, and a refusal shows under the field.
+- `ProjectModel` (extension/NativeEditControls): what Products shows, in no build system's terms (headings, targets, lists), and
+  what a "+" offers and plans. `CMakeProjectModel` and `BobProjectModel` are in `ide/` (they use New File's code and
+  `build::bob`); the explorer has a read-only CMake one of its own, so the VSIX has no "+". `ide/AddTargetController` picks the
+  model by the build backend's kind and carries a plan out: files written, edits applied through the document edit service (all
+  or nothing), configure, the new file opened. The row says "configuring..." until CMake lists it. A `.sln`/`.slnx` model would
+  be another subclass.
+- `cmakemodel/newtarget.h` plans it. A target gets a new folder of its name beside the others of its kind, with a
+  `CMakeLists.txt` and a starter file; the nearest `CMakeLists.txt` above that the project reads gets the `add_subdirectory`.
+  Shared libraries export everything (`WINDOWS_EXPORT_ALL_SYMBOLS`), and a program that links one gets a post-build copy of the
+  DLL. A test links the project's GoogleTest; without one it asks, then adds a `FetchContent` pinned to 1.17.0.
+- Sources offers the folder's `.cpp` files no target has (another name makes the file), Links the project's libraries that don't
+  need the target (another name is a system library).
+- bob: targets from `bob.json5`, with one "Modules" list (what the main file imports, directly or not). "+" adds the entry
+  (comments kept) and a starter file, or the `import` and its module. Nothing to configure. Freestanding targets stay a hand edit.
+- Not here: a dialog (`Project > Add Target...`, for choosing another folder), adding to an existing folder's `CMakeLists.txt`,
+  `ctest` registration.
+- Tests: cmakemodel_tests `NewTargetPlan*` (one configures, builds and runs all four kinds, with a stand-in GoogleTest), ide_tests
+  `ProjectModelTest*`, nativeeditcontrols_tests `ExplorerProducts*`, codetools_guitests `AddTargetGui*`.
+
 Next: explorer "Add to target" / "Remove from target" for existing files (and new files from the Designer/codegen) on the same service;
-then add target, definitions/include dirs, rename. Add target is also what New Project builds on (proposed
+then definitions/include dirs, rename. Add target is also what New Project builds on (proposed
 2026-12-21: [feature-roadmap.md](feature-roadmap.md) feature 34). **Priority raised 2026-12-22 (user):** feature 34
-goes first, in the order NP-0 New File (built, above), NP-1 Add Target, NP-2 New Project; see its step table.
+goes first, in the order NP-0 New File and NP-1 Add Target (built, above), NP-2 New Project; see its step table.
 
 - Built from what exists: `lex::cmake::parse` (every command and argument with its exact source range,
   tolerant of half-edited files) finds where to edit; `cmakemodel` (File API) says which file/line/command

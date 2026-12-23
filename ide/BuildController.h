@@ -98,6 +98,8 @@ namespace codetools
 
         // The selected preset's build folder is another one, or a run in it has just ended.
         newui::Delegate<BuildController, const std::string&> onBuildTreeChanged;
+        // The session changed (a run's output, the presets, the folder's build system or its files): look again.
+        newui::Delegate<BuildController> onSessionChanged;
         // A run has ended, its output and problems shown.
         newui::Delegate<BuildController, const build::Status&> onRunFinished;
 

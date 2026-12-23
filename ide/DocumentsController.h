@@ -70,6 +70,8 @@ namespace codetools
         // Tints lines (a jump target) in an open C++ editor; "line:column:endLine:endColumn" when both columns are known.
         static void highlight(CodeToolsVsix::NativeEditor& editor, std::size_t line, std::size_t endLine, std::size_t column = 0, std::size_t endColumn = 0);
         bool saveActive();
+        // Saves the tab open on this file, if it has unsaved edits; false when it could not be written.
+        bool saveFile(const std::wstring& path);
         // Saves every tab and hidden buffer with unsaved edits; false when any could not be saved.
         bool saveAll();
         // Closes the selected tab, asking first (save, don't save, cancel) when it has unsaved edits. False when it stays.

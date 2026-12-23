@@ -47,8 +47,11 @@ namespace codetools
     // folder) is refused before anything looks at it.
     std::string checkNewFile(const NewFileRequest& request, const std::filesystem::path& project);
 
-    // Writes them all, or none: a file already there is never touched, and what was written before a failure is removed.
-    bool writeNewFiles(const std::vector<NewFileText>& files, std::string& error);
+    // Writes them all, or none: a file already there is never touched, and what was written before a failure is removed, with
+    // the folders made for them.
+    bool writeNewFiles(const std::vector<NewFileText>& files, std::string& error, std::vector<std::filesystem::path>* made = nullptr);
+    // Takes back what writeNewFiles listed in `made` (files and folders, in the order they were made).
+    void removeNewFiles(const std::vector<std::filesystem::path>& made);
 
     struct TargetChoice
     {

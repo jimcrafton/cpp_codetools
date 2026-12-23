@@ -155,6 +155,68 @@ std::optional<std::wstring> setValue(std::wstring_view source, const std::vector
     return std::nullopt;
 }
 
+std::optional<std::wstring> appendValue(std::wstring_view source, const std::vector<std::wstring>& keyPath, std::wstring_view rawValue) {
+    const ParseResult parsed = parse(source);
+    const ASTNode* at = parsed.ok() && parsed.root ? parsed.root.get() : nullptr;
+    for (std::size_t i = 0; at != nullptr && i < keyPath.size(); ++i) {
+        const ASTNode* property = at->type == ASTNodeType::Object ? propertyNamed(*at, keyPath[i]) : nullptr;
+        at = property != nullptr ? property->valueNode() : nullptr;
+    }
+    if (at == nullptr) {
+        return setValue(source, keyPath, L"[" + std::wstring(rawValue) + L"]");
+    }
+    if (at->type != ASTNodeType::Array) {
+        return std::nullopt;
+    }
+    std::wstring out(source);
+    const ASTNode* last = nullptr;
+    for (const ASTNodePtr& child : at->children()) {
+        if (child && !child->isComment()) {
+            last = child.get();
+        }
+    }
+    if (last == nullptr) {
+        const std::wstring outer = indentOf(source, at->startOffset);
+        const std::wstring inner = outer + std::wstring(kIndentStep);
+        if (at->children().empty()) {
+            out.replace(at->startOffset, at->endOffset - at->startOffset, L"[\n" + inner + std::wstring(rawValue) + L",\n" + outer + L"]");
+        } else {
+            out.insert(at->startOffset + 1, L"\n" + inner + std::wstring(rawValue) + L",");   // before its comments
+        }
+        return out;
+    }
+    const std::wstring indent = indentOf(source, last->startOffset);
+    const std::size_t lineStart = last->startOffset == 0 ? std::wstring_view::npos : source.rfind(L'\n', last->startOffset - 1);
+    const bool ownLine = lineStart != std::wstring_view::npos && lineStart + 1 + indent.size() == last->startOffset;
+    const std::wstring gap = ownLine ? L"\n" + indent : std::wstring(L" ");
+    std::size_t comma = last->endOffset;
+    while (comma < source.size() && std::iswspace(source[comma])) {
+        ++comma;
+    }
+    const bool trailing = comma < source.size() && source[comma] == L',';   // the style to keep
+    std::size_t insertAt = trailing ? comma + 1 : last->endOffset;
+    if (ownLine) {
+        // A comment after it on its line is about it, so the new element goes below that.
+        for (std::size_t next = insertAt; next < source.size() && source[next] != L'\n' && source[next] != L'\r';) {
+            if (source[next] == L' ' || source[next] == L'\t') {
+                ++next;
+            } else if (source.substr(next, 2) == L"//") {
+                const std::size_t end = source.find_first_of(L"\r\n", next);
+                insertAt = next = end == std::wstring_view::npos ? source.size() : end;
+            } else if (source.substr(next, 2) == L"/*") {
+                insertAt = next = source.find(L"*/", next) + 2;   // it parsed, so it ends
+            } else {
+                break;
+            }
+        }
+    }
+    out.insert(insertAt, gap + std::wstring(rawValue) + (trailing ? L"," : L""));
+    if (!trailing) {
+        out.insert(last->endOffset, L",");
+    }
+    return out;
+}
+
 std::optional<std::wstring> removeValue(std::wstring_view source, const std::vector<std::wstring>& keyPath) {
     if (keyPath.empty()) {
         return std::nullopt;

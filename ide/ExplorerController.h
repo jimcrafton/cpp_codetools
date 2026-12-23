@@ -64,6 +64,9 @@ namespace codetools
         // New File... and New Folder... on a folder of the Files view: that folder.
         newui::Delegate<ExplorerController, const std::string&> onNewFile;
         newui::Delegate<ExplorerController, const std::string&> onNewFolder;
+        // The explorer itself, for what shows and changes the project (AddTargetController); null before bind() and after
+        // shutdown().
+        CodeToolsVsix::ProjectExplorer* explorer() const { return explorer_.get(); }
 
     protected:
         void beforeDestruction() override;

@@ -585,7 +585,9 @@ add_library(cmakemodel STATIC
     src/cmakemodel/fileapi.cpp
     src/cmakemodel/objectfiles.cpp
     src/cmakemodel/editor.cpp
+    src/cmakemodel/newtarget.cpp
     include/cmakemodel/editor.h
+    include/cmakemodel/newtarget.h
     include/cmakemodel/model.h
     include/cmakemodel/objectfiles.h
     include/cmakemodel/fileapi.h)
@@ -706,6 +708,7 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/WorkspaceInfo.cpp
     extension/NativeEditControls/NativeToolWindow.cpp
     extension/NativeEditControls/ProjectExplorer.cpp
+    extension/NativeEditControls/ProjectModel.cpp
     extension/NativeEditControls/ExplorerToolWindow.cpp
     extension/NativeEditControls/Logging.cpp)
 # DesignerView.cpp has outgrown the default object-file section limit (C1128), as newui's controls.cpp did.
@@ -794,6 +797,9 @@ cpptools_copy_resources(testharness editor "${CMAKE_CURRENT_SOURCE_DIR}/extensio
 # explorer and debugger come from nativeeditcontrols_core.
 add_executable(codetools
     ide/main.cpp
+    ide/AddTargetController.cpp
+    ide/BobProjectModel.cpp
+    ide/CMakeProjectModel.cpp
     ide/BobLanguageController.cpp
     ide/CppLanguageController.cpp
     ide/FontsColorsModel.cpp

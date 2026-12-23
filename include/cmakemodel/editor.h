@@ -68,6 +68,14 @@ namespace cmakemodel
                          std::uint32_t declaredAt = 0) const;
         EditPlan removeLink(std::wstring_view target, std::wstring_view item, std::uint32_t declaredAt = 0) const;
 
+        // `command` on its own line after the target's declaration and the target_* calls that follow it.
+        EditPlan addCommandFor(std::wstring_view target, const std::wstring& command, std::uint32_t declaredAt = 0) const;
+        // add_subdirectory(folder) after the file's last target and add_subdirectory; after the block when those are in an
+        // if(). `folder` relative to this file's, '/' separators.
+        EditPlan addSubdirectory(std::wstring_view folder) const;
+        // The folders of its literal add_subdirectory calls, as written.
+        std::vector<std::wstring> subdirectories() const;
+
         const std::wstring& text() const { return text_; }
 
     private:
@@ -76,6 +84,8 @@ namespace cmakemodel
 
         std::optional<Declaration> findDeclaration(std::wstring_view target, std::uint32_t declaredAt, EditPlan& refusal) const;
         std::vector<std::size_t> callsFor(std::wstring_view command, std::wstring_view target) const;
+        // The last command about the target at its declaration's level: the declaration, or a target_* call after it.
+        std::size_t lastCommandAbout(std::wstring_view target, std::size_t from, int level) const;
         std::vector<Group> groupsOf(std::size_t command, bool keywordGroups) const;
 
         TextEdit insertInto(const Group& group, std::wstring_view value) const;

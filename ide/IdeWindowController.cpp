@@ -10,6 +10,7 @@
 #include "DocumentsController.h"
 #include "ExplorerController.h"
 #include "McpController.h"
+#include "AddTargetController.h"
 #include "NewFileController.h"
 #include "OptionsDialog.h"
 #include "OutputController.h"
@@ -186,6 +187,7 @@ namespace codetools
         workspace_ = root.createOwned<WorkspaceController>(session_, sessionPath_);
         run_ = root.createOwned<RunController>();
         newFile_ = root.createOwned<NewFileController>();
+        addTarget_ = root.createOwned<AddTargetController>();
         bob_ = root.createOwned<BobLanguageController>();
         cpp_ = root.createOwned<CppLanguageController>();
         languageCommands_ = root.createOwned<LanguageCommandsController>();
@@ -224,6 +226,7 @@ namespace codetools
         workspace_->bind(context_, parts);
         run_->bind(context_, *build_, *debugger_, *workspace_);
         newFile_->bind(context_, *build_, *explorer_);
+        addTarget_->bind(context_, *build_, *explorer_);
         bob_->bind(context_, *build_);
         cpp_->bind(context_);
         languageCommands_->bind(context_, { bob_, cpp_ });

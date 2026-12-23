@@ -52,6 +52,20 @@ TEST(Json5Edit, KeysAndStringsAreQuotedWhenTheyMustBe) {
     EXPECT_EQ(quote(std::wstring(1, L'\x01')), L"\"\\u0001\"");
 }
 
+// json5::appendValue: one element added at an array's end, everything else kept as written.
+TEST(Json5Edit, AnElementIsAppendedAsTheLastOneIsLaidOut) {
+    const auto appended = [](std::wstring_view source) {
+        return lex::json5::appendValue(source, {L"a"}, L"9").value_or(L"<nullopt>");
+    };
+    EXPECT_EQ(appended(L"{\n  a: [\n    1, // one\n    2 // two\n  ],\n}"), L"{\n  a: [\n    1, // one\n    2, // two\n    9\n  ],\n}");
+    EXPECT_EQ(appended(L"{\n  a: [\n    1, // one\n  ],\n}"), L"{\n  a: [\n    1, // one\n    9,\n  ],\n}");
+    EXPECT_EQ(appended(L"{ a: [1, 2] }"), L"{ a: [1, 2, 9] }");
+    EXPECT_EQ(appended(L"{ a: [] }"), L"{ a: [\n  9,\n] }");
+    EXPECT_EQ(appended(L"{\n  b: 1\n}"), L"{\n  b: 1,\n  a: [9]\n}");
+    EXPECT_EQ(appended(L"{ a: 3 }"), L"<nullopt>");
+    EXPECT_EQ(appended(L"{ a: [ }"), L"<nullopt>");
+}
+
 // json5::removeValue: one member taken out, everything else kept as written.
 
 namespace {

@@ -26,6 +26,7 @@
 #include "ExplorerClasses.h"
 #include "ExplorerModel.h"
 #include "MemberEditMenu.h"
+#include "ProjectModel.h"
 
 namespace cmakemodel { struct Model; }
 namespace cpptools { class ProjectIndex; class IncludeGraph; }
@@ -124,7 +125,14 @@ namespace CodeToolsVsix
         // The menu has them only while something listens.
         newui::Delegate<ProjectExplorer, const std::string&> onNewFile;
         newui::Delegate<ProjectExplorer, const std::string&> onNewFolder;
-        InlineEditField* inlineEditor() const { return inline_; }   // F2's editor, null until first used
+        // Query (where, name, error): a Products row's "+" was given a name; `error` keeps the name field open with the
+        // reason. The "+"es show only while something listens.
+        newui::Delegate<ProjectExplorer, const ProjectAdd&, const std::string&, std::string&> onAddToProject;
+        // What the Products view shows: a build system's model, owned by the caller; null for the explorer's own (CMake's
+        // description of the folder, read only).
+        void setProjectModel(ProjectModel* model);
+        ProjectModel* projectModel() const { return project_; }
+        InlineEditField* inlineEditor() const { return inline_; }   // the in-place name editor, null until first used
         std::vector<std::string> diagramFiles() const;   // the folder's .ctdiagram files, sorted
         const std::string& activeFile() const { return activeFile_; }
         // What Macros covers: the active file, or every file in its folder (the project folder with none open).
@@ -310,9 +318,18 @@ namespace CodeToolsVsix
         // Add Class from a namespace or folder row: a name field over the row (CL-3d).
         void beginAddClass(const std::vector<std::size_t>& path, const std::string& scope, const std::string& folder);
         std::string namespaceAt(const std::vector<std::size_t>& path) const;
+        // Products' "+": the kind asked when there are several, then an empty row under the heading or list with a name field.
+        void addAt(const ProjectAdd& where);
+        void beginAdd(const ProjectAdd& where, const std::string& name);
+        void editDraft(const std::string& name, const std::string& error);
+        void commitDraft(const std::string& name);
+        void dropDraft();
+        std::optional<std::vector<std::size_t>> addRowPath(ExplorerNode::AddRow which) const;
+        std::optional<newui::Rect> draftRect() const;
         newui::Rect inlineOver_;
         InlineEditField* inline_ = nullptr;   // a child of tree_, made on first use
         MemberEditRequest inlineRequest_;
+        std::optional<ProjectAdd> draft_;   // what is being named (inline_ is over its row)
         void dropMember(const std::wstring& text, const newui::Point& at, bool shift);
         static constexpr const char* kMemberDragPrefix = "codetools-member:";   // drag text: prefix, class id, newline, member id
         void selectAtCaret();
@@ -408,9 +425,11 @@ namespace CodeToolsVsix
         // Trees built from a finished index, by view: showing one again costs a copy, not a rebuild. Dropped whenever the
         // index changes.
         std::map<std::string, std::shared_ptr<const ExplorerNode>> treeCache_;
-        std::shared_ptr<const ExplorerNode> productsTree_;   // the Products tree for productsModel_ and productsFilter_
-        std::shared_ptr<cmakemodel::Model> productsModel_;
-        std::string productsFilter_;
+        ProjectModel* ownProject_ = nullptr;   // owned by view_
+        ProjectModel* project_ = nullptr;      // what Products shows: ownProject_, or the host's
+        newui::ScopedConnection projectChanged_;
+        newui::ScopedConnection projectFreeing_;
+        newui::ScopedConnection addPressed_;
         static constexpr long long kSaveEveryMs = 15000;   // how often a long index is written out while it runs
         unsigned treeEpoch_ = 0;              // bumped by dropTrees(), so a tree built from an older index is not kept
         std::string symbolsRunningKey_;        // the Symbols tree being built on symbolsThread_, if any

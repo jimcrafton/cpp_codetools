@@ -199,35 +199,60 @@ namespace codetools
         return {};
     }
 
-    bool writeNewFiles(const std::vector<NewFileText>& files, std::string& error)
+    bool writeNewFiles(const std::vector<NewFileText>& files, std::string& error, std::vector<fs::path>* made)
     {
-        std::vector<fs::path> made;
+        std::vector<fs::path> paths;
+        const auto fail = [&](const fs::path& path, const std::string& why) {
+            error = "Couldn't write " + path.u8string() + ": " + why;
+            removeNewFiles(paths);
+            return false;
+        };
         for (const NewFileText& file : files)
         {
-            const HANDLE handle = ::CreateFileW(file.path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-            bool ok = handle != INVALID_HANDLE_VALUE;
-            DWORD code = ok ? ERROR_SUCCESS : ::GetLastError();
-            if (ok)
+            std::vector<fs::path> missing;   // innermost first
+            std::error_code ec;
+            for (fs::path folder = file.path.parent_path(); !folder.empty() && !fs::exists(folder, ec) && folder != folder.parent_path(); folder = folder.parent_path())
             {
-                made.push_back(file.path);
-                DWORD written = 0;
-                ok = ::WriteFile(handle, file.text.data(), static_cast<DWORD>(file.text.size()), &written, nullptr) != FALSE;
-                code = ok ? ERROR_SUCCESS : ::GetLastError();
-                ::CloseHandle(handle);
+                missing.push_back(folder);
             }
+            for (auto folder = missing.rbegin(); folder != missing.rend(); ++folder)
+            {
+                if (!fs::create_directory(*folder, ec))
+                {
+                    return fail(*folder, "Windows error " + std::to_string(ec.value()));
+                }
+                paths.push_back(*folder);
+            }
+            const HANDLE handle = ::CreateFileW(file.path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (handle == INVALID_HANDLE_VALUE)
+            {
+                const DWORD code = ::GetLastError();
+                return fail(file.path, code == ERROR_FILE_EXISTS ? std::string("it is already there") : "Windows error " + std::to_string(code));
+            }
+            paths.push_back(file.path);
+            DWORD written = 0;
+            const bool ok = ::WriteFile(handle, file.text.data(), static_cast<DWORD>(file.text.size()), &written, nullptr) != FALSE;
+            const DWORD code = ::GetLastError();
+            ::CloseHandle(handle);
             if (!ok)
             {
-                error = "Couldn't write " + file.path.u8string() + ": " +
-                        (code == ERROR_FILE_EXISTS ? std::string("it is already there") : "Windows error " + std::to_string(code));
-                for (const fs::path& path : made)
-                {
-                    std::error_code ignored;
-                    fs::remove(path, ignored);
-                }
-                return false;
+                return fail(file.path, "Windows error " + std::to_string(code));
             }
         }
+        if (made != nullptr)
+        {
+            *made = std::move(paths);
+        }
         return true;
+    }
+
+    void removeNewFiles(const std::vector<fs::path>& made)
+    {
+        for (auto path = made.rbegin(); path != made.rend(); ++path)
+        {
+            std::error_code ignored;
+            fs::remove(*path, ignored);   // a folder only when nothing else is in it
+        }
     }
 
     TargetChoice targetsFor(const cmakemodel::Model& model, const fs::path& folder)

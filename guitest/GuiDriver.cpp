@@ -721,12 +721,15 @@ void App::bringToFront() {
     if (::IsIconic(window)) {
         ::ShowWindow(window, SW_RESTORE);
     }
-    // A modal dialog disables its owner: the dialog (the enabled visible window it owns) is the one to bring forward.
+    // A modal dialog disables its owner: the dialog (the enabled visible window it owns, not a tooltip) is the one to bring
+    // forward.
     if (!::IsWindowEnabled(window)) {
         struct Owned { HWND owner; HWND found; } owned = { window, nullptr };
         ::EnumWindows([](HWND candidate, LPARAM param) -> BOOL {
             auto* o = reinterpret_cast<Owned*>(param);
-            if (::GetWindow(candidate, GW_OWNER) == o->owner && ::IsWindowVisible(candidate) && ::IsWindowEnabled(candidate)) {
+            wchar_t name[32] = {};
+            ::GetClassNameW(candidate, name, 32);
+            if (std::wstring(name) != L"tooltips_class32" && ::GetWindow(candidate, GW_OWNER) == o->owner && ::IsWindowVisible(candidate) && ::IsWindowEnabled(candidate)) {
                 o->found = candidate;
                 return FALSE;
             }
