@@ -824,6 +824,12 @@ add_executable(codetools
     ide/RunTarget.cpp
     ide/Session.cpp
     ide/StateFile.cpp
+    ide/terminal/PtySession.cpp
+    ide/terminal/Shell.cpp
+    ide/terminal/TerminalController.cpp
+    ide/terminal/TerminalGrid.cpp
+    ide/terminal/Unicode.cpp
+    ide/terminal/VtParser.cpp
     ide/Workspace.cpp
     ide/WorkspaceController.cpp)
 target_include_directories(codetools PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/extension/NativeEditControls")
