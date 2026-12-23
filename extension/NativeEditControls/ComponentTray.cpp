@@ -13,6 +13,7 @@
 #include <newui/models.h>
 #include <newui/reflection.h>
 #include <newui/uicolormanager.h>
+#include <newui/utils.h>
 
 #include <algorithm>
 
@@ -48,7 +49,7 @@ namespace CodeToolsVsix
         const float left = chip.left() + kChipPadding + kIconSize + kIconGap;
         const float width = chip.right() - kChipPadding - left;
         renameField_->setBounds(newui::Rect(left, chip.top() + 1.0f, width > 60.0f ? width : 60.0f, chip.size().height - 2.0f));
-        renameField_->setText(utf8ToWide(component->name()));
+        renameField_->setText(newui::utf8ToUtf16(component->name()));
         renameField_->setVisible(true);
         renameField_->controller().selectAll();
         if (newui::RootView* root = rootView()) {
@@ -63,7 +64,7 @@ namespace CodeToolsVsix
             return;
         }
         newui::Component* component = renaming_;
-        const std::string name = wideToUtf8(renameField_->text());
+        const std::string name = newui::utf16ToUtf8(renameField_->text());
         renaming_ = nullptr;   // before anything below can re-enter through lost focus
         endRenameField();
         if (name != component->name()) {

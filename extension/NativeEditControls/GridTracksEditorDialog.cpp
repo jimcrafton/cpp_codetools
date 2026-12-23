@@ -4,6 +4,7 @@
 #include "TextEncoding.h"
 
 #include <newui/bundle.h>
+#include <newui/utils.h>
 
 #include <algorithm>
 #include <utility>
@@ -79,7 +80,7 @@ namespace CodeToolsVsix
         if (valueField_ != nullptr) {
             valueField_->model().onChanged.add([this](newui::Model&) {
                 if (!refreshing_) {
-                    setValueText(wideToUtf8(valueField_->text()));
+                    setValueText(newui::utf16ToUtf8(valueField_->text()));
                 }
                 return newui::SyncReturn::Handled;
             });
@@ -244,8 +245,8 @@ namespace CodeToolsVsix
         if (valueField_ != nullptr) {
             valueField_->setEnabled(hasValue);
             const std::wstring text = hasValue ? utf8ToWide(valueText(*track)) : std::wstring();
-            if (valueField_->text() != text) {
-                valueField_->setText(text);
+            if (newui::toWideString(valueField_->text()) != text) {
+                valueField_->setText(newui::fromWide(text));
             }
         }
         if (removeButton_ != nullptr) removeButton_->setEnabled(track != nullptr);

@@ -164,9 +164,9 @@ namespace codetools
         CompletionAsk ask;
         ask.path = path;
         ask.caret = editor.textControl()->controller().cursors().front().caret;
-        ask.start = CodeToolsVsix::CompletionController::wordStart(editor.textControl()->model().text(), ask.caret);
+        ask.start = CodeToolsVsix::CompletionController::wordStart(newui::toWideString(editor.textControl()->model().text()), ask.caret);
         ask.editVersion = editor.editVersion();
-        ask.typed = editor.textControl()->model().text().substr(ask.start, ask.caret - ask.start);
+        ask.typed = newui::toWideString(editor.textControl()->model().text()).substr(ask.start, ask.caret - ask.start);
         ask.trigger = trigger;
         return requestCompletions(editor, ask);
     }
@@ -177,7 +177,7 @@ namespace codetools
         {
             return;
         }
-        const std::wstring all = text.model().text();
+        const std::wstring all = newui::toWideString(text.model().text());
         const std::size_t caret = text.controller().cursors().front().caret;
         CompletionTrigger trigger = CompletionTrigger::Character;
         if (!triggersCompletion(all, caret, typed))
@@ -228,7 +228,7 @@ namespace codetools
         {
             // Typed on since: still wanted while the caret is in the same word and it still starts as it did.
             newui::TextControl& text = *editor->textControl();
-            const std::wstring now = text.model().text();
+            const std::wstring now = newui::toWideString(text.model().text());
             const std::size_t caret = text.controller().cursors().size() == 1 ? text.controller().cursors().front().caret : 0;
             if (caret < ask.caret || caret > now.size() || CodeToolsVsix::CompletionController::wordStart(now, caret) != ask.start ||
                 now.compare(ask.start, ask.typed.size(), ask.typed) != 0)

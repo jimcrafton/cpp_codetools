@@ -162,9 +162,9 @@ namespace CodeToolsVsix
         const std::optional<std::size_t> at = list_->selectedIndex();
         const bool has = at.has_value() && *at < rows_.size();
         loading_ = true;
-        declaration_->setText(newui::utf8ToWide(has ? rows_[*at].declaration : std::string()));
-        defaultValue_->setText(newui::utf8ToWide(has ? rows_[*at].defaultValue : std::string()));
-        valueAtCalls_->setText(newui::utf8ToWide(has ? rows_[*at].valueAtCalls : std::string()));
+        declaration_->setText(newui::utf8ToUtf16(has ? rows_[*at].declaration : std::string()));
+        defaultValue_->setText(newui::utf8ToUtf16(has ? rows_[*at].defaultValue : std::string()));
+        valueAtCalls_->setText(newui::utf8ToUtf16(has ? rows_[*at].valueAtCalls : std::string()));
         loading_ = false;
         declaration_->setEnabled(has);
         defaultValue_->setEnabled(has);
@@ -182,9 +182,9 @@ namespace CodeToolsVsix
             return;
         }
         MemberEditParameter& row = rows_[*at];
-        row.declaration = trimmedText(newui::wideToUtf8(declaration_->text()));
-        row.defaultValue = trimmedText(newui::wideToUtf8(defaultValue_->text()));
-        row.valueAtCalls = row.from < 0 ? trimmedText(newui::wideToUtf8(valueAtCalls_->text())) : std::string();
+        row.declaration = trimmedText(newui::utf16ToUtf8(declaration_->text()));
+        row.defaultValue = trimmedText(newui::utf16ToUtf8(defaultValue_->text()));
+        row.valueAtCalls = row.from < 0 ? trimmedText(newui::utf16ToUtf8(valueAtCalls_->text())) : std::string();
         list_->model()->setValue(rowText(row), *at);
         refreshPreview();
     }

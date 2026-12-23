@@ -12,6 +12,7 @@
 #include <newui/runloop.h>
 #include <newui/rootview.h>
 #include <newui/bundle.h>
+#include <newui/win32/nativehandles.h>
 
 #include <vsshell.h>
 #include <wil/com.h>
@@ -62,7 +63,7 @@ namespace CodeToolsVsix
             }
         }
 
-        HWND windowHandle() const { return rootView_ ? rootView_->windowHandle() : nullptr; }
+        HWND windowHandle() const { return rootView_ ? newui::win32::toHWND(rootView_->windowHandle()) : nullptr; }
 
         // This editor's RootView, for the testharness to expose to GUI automation; nothing else reaches in.
         newui::RootView* automationRootView() const { return rootView_.get(); }

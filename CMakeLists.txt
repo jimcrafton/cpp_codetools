@@ -715,6 +715,7 @@ endif()
 
 target_compile_definitions(nativeeditcontrols_core PUBLIC
     WIN32_LEAN_AND_MEAN
+    NOMINMAX   # headers here include Windows.h themselves
     UNICODE
     _UNICODE
 )

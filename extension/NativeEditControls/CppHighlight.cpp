@@ -44,7 +44,7 @@ namespace CodeToolsVsix
     std::vector<newui::text::TextFold> cppFoldsFor(const std::wstring& text)
     {
         std::vector<newui::text::TextFold> folds;
-        auto add = [&](std::size_t start, std::size_t end, const wchar_t* placeholder) {
+        auto add = [&](std::size_t start, std::size_t end, const char16_t* placeholder) {
             if (end > start) {
                 newui::text::TextFold fold;
                 fold.start = start;
@@ -67,13 +67,13 @@ namespace CodeToolsVsix
                     const Open open = braces.back();
                     braces.pop_back();
                     if (t.line > open.line) {
-                        add(open.offset, t.offset, L"...");
+                        add(open.offset, t.offset, u"...");
                     }
                 }
                 break;
             case lex::kind::BlockComment:
                 if (t.endLine > t.line) {   // an unterminated one hides to the end
-                    add(t.offset + 2, t.has(lex::TokenFlag_Unterminated) ? t.end() : t.end() - 2, L"...");
+                    add(t.offset + 2, t.has(lex::TokenFlag_Unterminated) ? t.end() : t.end() - 2, u"...");
                 }
                 break;
             case lex::cpp::Directive: {
@@ -85,7 +85,7 @@ namespace CodeToolsVsix
                         const Open group = groups.back();
                         groups.pop_back();
                         if (t.line > group.line) {
-                            add(group.offset, t.offset, L" ... ");
+                            add(group.offset, t.offset, u" ... ");
                         }
                     }
                 }
@@ -111,7 +111,7 @@ namespace CodeToolsVsix
                 newui::text::TextFold fold;
                 fold.start = section.offset;
                 fold.length = end - section.offset;
-                fold.placeholder = L"...";
+                fold.placeholder = u"...";
                 folds.push_back(fold);
             }
         };
@@ -149,7 +149,7 @@ namespace CodeToolsVsix
                 newui::text::TextFold fold;
                 fold.start = start;
                 fold.length = end - start;
-                fold.placeholder = L"...";
+                fold.placeholder = u"...";
                 folds.push_back(fold);
             }
         };

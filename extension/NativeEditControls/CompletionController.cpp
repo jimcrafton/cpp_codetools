@@ -11,6 +11,7 @@
 #include <newui/texthistory.h>
 #include <newui/uicolormanager.h>
 #include <newui/utils.h>
+#include <newui/win32/nativehandles.h>
 
 #include <algorithm>
 #include <cwctype>
@@ -410,7 +411,7 @@ namespace CodeToolsVsix
             return true;
         }
         newui::RootView* root = text_.rootView();
-        HWND owner = root != nullptr && root->windowHandle() != nullptr ? ::GetAncestor(root->windowHandle(), GA_ROOT) : nullptr;
+        HWND owner = root != nullptr && root->windowHandle() != nullptr ? ::GetAncestor(newui::win32::toHWND(root->windowHandle()), GA_ROOT) : nullptr;
         if (owner == nullptr) {
             return false;
         }
@@ -465,7 +466,7 @@ namespace CodeToolsVsix
             close();
             return;
         }
-        const std::wstring text = text_.model().text();
+        const std::wstring text = newui::toWideString(text_.model().text());
         const std::size_t caret = text_.controller().cursors().front().caret;
         if (caret < start_ || caret > text.size()) {
             close();
@@ -548,7 +549,7 @@ namespace CodeToolsVsix
         }
         const CompletionItem chosen = list_->rows()[list_->selected()];
         close();
-        const std::wstring text = text_.model().text();
+        const std::wstring text = newui::toWideString(text_.model().text());
         const std::size_t caret = text_.controller().cursors().front().caret;
         if (caret < start_ || caret > text.size()) {
             return false;
@@ -559,7 +560,7 @@ namespace CodeToolsVsix
         if (history != nullptr) {
             history->beginGroup();
         }
-        text_.model().replace(newui::text::TextRange(start_, end - start_), inserted);
+        text_.model().replace(newui::text::TextRange(start_, end - start_), newui::fromWide(inserted));
         if (history != nullptr) {
             history->endGroup();
         }
@@ -607,7 +608,7 @@ namespace CodeToolsVsix
                 return newui::SyncReturn::Handled;
             case newui::vkReturn: {
                 // A word already typed out in full: Enter is a new line, not a choice.
-                const std::wstring all = text_.model().text();
+                const std::wstring all = newui::toWideString(text_.model().text());
                 const std::size_t caret = text_.controller().cursors().front().caret;
                 const std::wstring typed = caret >= start_ && caret <= all.size() ? all.substr(start_, caret - start_) : std::wstring();
                 if (!list_->rows().empty() && newui::utf8ToWide(list_->rows()[list_->selected()].name) == typed) {

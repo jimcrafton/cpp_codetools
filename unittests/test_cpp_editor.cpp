@@ -85,7 +85,7 @@ TEST(CppFolds, BracesSpanningLinesFoldWhatIsBetweenThem)
     ASSERT_EQ(folds.size(), 2u);
     EXPECT_EQ(hidden(text, folds), (std::vector<std::wstring>{ L"\n  if (x) {\n    y();\n  }\n", L"\n    y();\n  " }));
     for (const TextFold& fold : folds) {
-        EXPECT_EQ(fold.placeholder, L"...");
+        EXPECT_EQ(fold.placeholder, u"...");
         EXPECT_FALSE(fold.collapsed);
     }
 }
@@ -109,7 +109,7 @@ TEST(CppFolds, PreprocessorGroupsFoldBetweenTheirDirectives)
     const std::vector<TextFold> folds = cppFoldsFor(text);
     EXPECT_EQ(hidden(text, folds), (std::vector<std::wstring>{ L"\nint a;\n", L"\nint b;\n" }));
     for (const TextFold& fold : folds) {
-        EXPECT_EQ(fold.placeholder, L" ... ");
+        EXPECT_EQ(fold.placeholder, u" ... ");
     }
 
     EXPECT_EQ(hidden(L"#if A\na\n#elif B\nb\n#else\nc\n#endif\n").size(), 3u);
@@ -168,7 +168,7 @@ TEST(HighlightController, ColorsAndFoldsAppearAndCollapsedFoldsSurviveAnEdit)
     highlight.setOnApplied([&passes](HighlightResult&) { ++passes; });
 
     const std::wstring text = L"void a() {\n  x();\n}\nvoid b() {\n  y();\n}\n";
-    control.setText(text);   // no run loop: analyzed and applied on the spot
+    control.setText(newui::fromWide(text));   // no run loop: analyzed and applied on the spot
     EXPECT_EQ(passes, 1);
     ASSERT_EQ(control.folds().size(), 2u);
     ASSERT_NE(runAt(control.colorRuns(), 0), nullptr);
@@ -179,7 +179,7 @@ TEST(HighlightController, ColorsAndFoldsAppearAndCollapsedFoldsSurviveAnEdit)
     folds[1].collapsed = true;
     const std::size_t collapsedStart = folds[1].start;
     control.setFolds(folds);
-    control.model().insert(0, L"// comment\n");
+    control.model().insert(0, u"// comment\n");
     EXPECT_EQ(passes, 2);
     ASSERT_EQ(control.folds().size(), 2u);
     EXPECT_FALSE(control.folds()[0].collapsed);
@@ -201,10 +201,10 @@ TEST(HighlightController, ATextThatCantBeAnalyzedKeepsTheFoldsItHas)
         return result;
     });
 
-    control.setText(L"void a() {\n  x();\n}\n");
+    control.setText(u"void a() {\n  x();\n}\n");
     ASSERT_EQ(control.folds().size(), 1u);
     valid = false;
-    control.model().insert(0, L"//\n");
+    control.model().insert(0, u"//\n");
     ASSERT_EQ(control.folds().size(), 1u) << "kept, and moved along with the edit";
     EXPECT_EQ(control.folds()[0].start, 10u + 3u);
 }
@@ -259,8 +259,8 @@ TEST(CppEditor, HostsTheSourceInAScrollViewWithNoOutlinePane)
     };
     EXPECT_EQ(scrolledBy(editor.textControl()), editor.scrollView());
     // Edits are remembered.
-    editor.textControl()->setText(L"x");
-    editor.textControl()->model().insert(1, L"y");
+    editor.textControl()->setText(u"x");
+    editor.textControl()->model().insert(1, u"y");
     EXPECT_TRUE(editor.textControl()->canUndo());
 }
 
@@ -274,7 +274,7 @@ namespace {
 
         EditorWithProblems()
         {
-            editor.textControl()->setText(L"int a;\nint b = ;\nint c;\nint d = e;\n");
+            editor.textControl()->setText(u"int a;\nint b = ;\nint c;\nint d = e;\n");
             editor.textControl()->setStyledRanges({
                 { 15, 1, CodeToolsVsix::kProblemStyleName, "expected expression" },
                 { 32, 1, CodeToolsVsix::kWarningStyleName, "unused" } });
@@ -293,7 +293,7 @@ TEST(CppEditor, AStatusRowShowsTheCaretsLineAndColumn)
     auto* root = new newui::RootView(nullptr, newui::Rect(0, 0, 900, 700), "cppTestRoot");
     CodeToolsVsix::CppEditor editor(root);
     ASSERT_NE(editor.statusBar(), nullptr);
-    editor.textControl()->setText(L"int a;\nint b = ;\n");
+    editor.textControl()->setText(u"int a;\nint b = ;\n");
 
     editor.textControl()->caret().setPosition(newui::text::TextPosition(0));
     EXPECT_EQ(editor.statusBar()->positionText(), "  Ln 1, Col 1");
@@ -305,7 +305,7 @@ TEST(CppEditor, WithNoProblemsThereIsNoNavigatorAndNoProblemTicks)
 {
     auto* root = new newui::RootView(nullptr, newui::Rect(0, 0, 900, 700), "cppTestRoot");
     CodeToolsVsix::CppEditor editor(root);
-    editor.textControl()->setText(L"int a;\n");
+    editor.textControl()->setText(u"int a;\n");
     editor.statusBar()->refresh();
 
     EXPECT_FALSE(editor.statusBar()->navigatorVisible());
@@ -399,13 +399,13 @@ TEST(CppEditor, TheSourceDoesNotWrapAndAVeryLongLineMakesItScrollSideways)
     EXPECT_FALSE(editor.textControl()->wordWrap());
 
     // Short lines fit: nothing to scroll sideways.
-    editor.textControl()->setText(L"int x = 1;\nint y = 2;\n");
+    editor.textControl()->setText(u"int x = 1;\nint y = 2;\n");
     editor.scrollView()->updateLayout();
     EXPECT_FALSE(editor.scrollView()->hBar()->isVisible());
     const float oneRow = editor.textControl()->contentSize().height;
 
     // A line far wider than the pane: still one row, and now there is a horizontal scrollbar.
-    editor.textControl()->setText(L"int x = " + std::wstring(600, L'1') + L";\nint y = 2;\n");
+    editor.textControl()->setText(u"int x = " + std::u16string(600, u'1') + u";\nint y = 2;\n");
     editor.scrollView()->updateLayout();
     EXPECT_TRUE(editor.scrollView()->hBar()->isVisible());
     EXPECT_FLOAT_EQ(editor.textControl()->contentSize().height, oneRow) << "wrapping would have made it taller";
@@ -418,11 +418,11 @@ TEST(CppEditor, LoadingAFileShowsItHighlightedAndFoldable)
     CodeToolsVsix::CppEditor editor(root);
     ASSERT_TRUE(editor.load(file.wide().c_str(), file.wide().size()));
 
-    EXPECT_EQ(CodeToolsVsix::wideToUtf8(editor.textControl()->text()), std::string(kSample));
+    EXPECT_EQ(newui::utf16ToUtf8(editor.textControl()->text()), std::string(kSample));
     EXPECT_FALSE(editor.isDirty());
     EXPECT_FALSE(editor.textControl()->canUndo()) << "loading isn't an edit";
 
-    const std::wstring text = editor.textControl()->text();
+    const std::wstring text = newui::toWideString(editor.textControl()->text());
     const newui::text::TextColorRun* directive = runAt(editor.textControl()->colorRuns(), 0);
     ASSERT_NE(directive, nullptr);
     EXPECT_EQ(directive->color, themeColor(lex::StyleId::Preprocessor));
@@ -444,15 +444,15 @@ TEST(CppEditor, EditsMarkItDirtyUndoAndRedoWorkAndSaveWritesTheText)
     CodeToolsVsix::CppEditor editor(root);
     ASSERT_TRUE(editor.load(file.wide().c_str(), file.wide().size()));
 
-    editor.textControl()->model().insert(0, L"// header\n");
+    editor.textControl()->model().insert(0, u"// header\n");
     EXPECT_TRUE(editor.isDirty());
-    EXPECT_EQ(editor.textControl()->text().rfind(L"// header\n", 0), 0u);
+    EXPECT_EQ(newui::toWideString(editor.textControl()->text()).rfind(L"// header\n", 0), 0u);
 
     EXPECT_TRUE(editor.execCommand(EditorCommand::Undo, 0, nullptr));
-    EXPECT_EQ(CodeToolsVsix::wideToUtf8(editor.textControl()->text()), std::string(kSample));
+    EXPECT_EQ(newui::utf16ToUtf8(editor.textControl()->text()), std::string(kSample));
     EXPECT_FALSE(editor.execCommand(EditorCommand::Undo, 0, nullptr)) << "nothing left to undo";
     EXPECT_TRUE(editor.execCommand(EditorCommand::Redo, 0, nullptr));
-    EXPECT_EQ(editor.textControl()->text().rfind(L"// header\n", 0), 0u);
+    EXPECT_EQ(newui::toWideString(editor.textControl()->text()).rfind(L"// header\n", 0), 0u);
 
     ASSERT_TRUE(editor.save(file.wide().c_str(), file.wide().size()));
     EXPECT_FALSE(editor.isDirty());
@@ -467,7 +467,7 @@ TEST(CppEditor, AnOpenEditorIsTheLiveTextForDocumentEditServiceNotTheDiskCopy)
     CppEditor editor(root);
     ASSERT_TRUE(editor.load(file.wide().c_str(), file.wide().size()));
 
-    editor.textControl()->model().insert(0, L"// unsaved\n");  // not on disk
+    editor.textControl()->model().insert(0, u"// unsaved\n");  // not on disk
 
     DocumentSnapshot snap;
     documentEditService().getText(file.path, [&](EditStatus, DocumentSnapshot s) { snap = std::move(s); });
@@ -478,7 +478,7 @@ TEST(CppEditor, AnOpenEditorIsTheLiveTextForDocumentEditServiceNotTheDiskCopy)
     documentEditService().applyEdits(file.path, snap.version, { { 0, 0, L"// planned\n" } },
         [&](EditStatus s) { status = s; });
     EXPECT_EQ(status, EditStatus::Ok);
-    EXPECT_EQ(editor.textControl()->text(), L"// planned\n// unsaved\n" + utf8ToWide(kSample));
+    EXPECT_EQ(editor.textControl()->text(), u"// planned\n// unsaved\n" + newui::utf8ToUtf16(kSample));
     EXPECT_EQ(file.read(), std::string(kSample)) << "the disk copy is never touched";
 }
 
@@ -492,11 +492,11 @@ TEST(CppEditor, EditsFromTheServiceAreOneUndoStepAndBumpTheVersion)
 
     const DocumentSnapshot before = editor.snapshot();
     ASSERT_EQ(editor.applyEdits(before.version, { { 0, 0, L"1" }, { 4, 0, L"2" }, { 8, 0, L"3" } }), EditStatus::Ok);
-    EXPECT_EQ(editor.textControl()->text(), L"1abc\n2def\n3");
+    EXPECT_EQ(editor.textControl()->text(), u"1abc\n2def\n3");
     EXPECT_NE(editor.snapshot().version, before.version);
 
     EXPECT_TRUE(editor.execCommand(EditorCommand::Undo, 0, nullptr));
-    EXPECT_EQ(editor.textControl()->text(), L"abc\ndef\n") << "all three edits undo together";
+    EXPECT_EQ(editor.textControl()->text(), u"abc\ndef\n") << "all three edits undo together";
     EXPECT_FALSE(editor.execCommand(EditorCommand::Undo, 0, nullptr));
 }
 
@@ -513,12 +513,12 @@ TEST(CppEditor, ServiceEditOffsetsAreUtf16UnitsSoAnEmojiCountsAsTwo)
     const std::size_t end = snap.text.find(L"end");
     ASSERT_EQ(end, 8u);
     ASSERT_EQ(editor.applyEdits(snap.version, { { end, 3, L"END" } }), EditStatus::Ok);
-    EXPECT_EQ(editor.textControl()->text(), L"// \u00E9 \U0001F600 END\n");
+    EXPECT_EQ(editor.textControl()->text(), u"// \u00E9 \U0001F600 END\n");
 
     // An offset between the two halves of the emoji is refused and changes nothing.
-    const std::wstring current = editor.textControl()->text();
+    const std::wstring current = newui::toWideString(editor.textControl()->text());
     EXPECT_EQ(editor.applyEdits(editor.snapshot().version, { { 6, 0, L"x" } }), EditStatus::InvalidEdit);
-    EXPECT_EQ(editor.textControl()->text(), current);
+    EXPECT_EQ(editor.textControl()->text(), newui::fromWide(current));
 }
 
 TEST(CppEditor, AStaleVersionAfterTypingIsRefusedAndChangesNothing)
@@ -530,9 +530,9 @@ TEST(CppEditor, AStaleVersionAfterTypingIsRefusedAndChangesNothing)
     ASSERT_TRUE(editor.load(file.wide().c_str(), file.wide().size()));
 
     const std::uint64_t planned = editor.snapshot().version;
-    editor.textControl()->model().insert(0, L"typed ");  // the user types after the plan was made
+    editor.textControl()->model().insert(0, u"typed ");  // the user types after the plan was made
     EXPECT_EQ(editor.applyEdits(planned, { { 0, 0, L"X" } }), EditStatus::VersionMismatch);
-    EXPECT_EQ(editor.textControl()->text(), L"typed abc");
+    EXPECT_EQ(editor.textControl()->text(), u"typed abc");
 }
 
 TEST(CppEditor, ItStopsBeingReachableThroughTheServiceOnceDestroyed)
@@ -543,7 +543,7 @@ TEST(CppEditor, ItStopsBeingReachableThroughTheServiceOnceDestroyed)
         auto* root = new newui::RootView(nullptr, newui::Rect(0, 0, 900, 700), "cppTestRoot");
         CppEditor editor(root);
         ASSERT_TRUE(editor.load(file.wide().c_str(), file.wide().size()));
-        editor.textControl()->model().insert(0, L"edited ");
+        editor.textControl()->model().insert(0, u"edited ");
 
         DocumentSnapshot open;
         documentEditService().getText(file.path, [&](EditStatus, DocumentSnapshot s) { open = std::move(s); });
@@ -559,18 +559,18 @@ TEST(CppEditor, CopyCutAndPasteActOnTheSourceText)
 {
     auto* root = new newui::RootView(nullptr, newui::Rect(0, 0, 900, 700), "cppTestRoot");
     CodeToolsVsix::CppEditor editor(root);
-    editor.textControl()->setText(L"int value = 1;");
+    editor.textControl()->setText(u"int value = 1;");
 
     editor.textControl()->selection().setRange(newui::text::TextRange(4, 5));   // "value"
     ASSERT_TRUE(editor.execCommand(EditorCommand::Copy, 0, nullptr));
-    std::wstring onClipboard;
+    std::u16string onClipboard;
     ASSERT_TRUE(newui::ClipboardManager::getText(onClipboard));
-    EXPECT_EQ(onClipboard, L"value");
+    EXPECT_EQ(onClipboard, u"value");
 
     ASSERT_TRUE(editor.execCommand(EditorCommand::Cut, 0, nullptr));
-    EXPECT_EQ(editor.textControl()->text(), L"int  = 1;");
+    EXPECT_EQ(editor.textControl()->text(), u"int  = 1;");
     ASSERT_TRUE(editor.execCommand(EditorCommand::Paste, 0, nullptr));
-    EXPECT_EQ(editor.textControl()->text(), L"int value = 1;");
+    EXPECT_EQ(editor.textControl()->text(), u"int value = 1;");
 }
 
 // ---- syntax-error squiggles ----------------------------------------------------------------------
@@ -833,7 +833,7 @@ namespace
 
     Ranges shifted(const std::wstring& before, const std::wstring& after, const Ranges& ranges)
     {
-        return CodeToolsVsix::shiftRangesThroughEdit(ranges, newui::text::PieceTree(before), newui::text::PieceTree(after));
+        return CodeToolsVsix::shiftRangesThroughEdit(ranges, newui::text::PieceTree(newui::fromWide(before)), newui::text::PieceTree(newui::fromWide(after)));
     }
 
     newui::text::TextStyleRange range(std::size_t start, std::size_t length)
@@ -919,7 +919,7 @@ TEST(HighlightController, ASlowOverlayIsKeptAndMovedAlongWhileTheFastPassRunsAga
             return overlay;
         }, std::chrono::milliseconds(20));
         highlight->setOnApplied([&colorPasses](HighlightResult&) { ++colorPasses; });
-        control->setText(L"int BAD = 1;\n");
+        control->setText(u"int BAD = 1;\n");
     });
 
     auto squiggleStart = [&]() {
@@ -945,7 +945,7 @@ TEST(HighlightController, ASlowOverlayIsKeptAndMovedAlongWhileTheFastPassRunsAga
     int passesBefore = 0;
     onLoop(loop, [&]() {
         passesBefore = colorPasses;
-        control->model().insert(0, L"// note\n");
+        control->model().insert(0, u"// note\n");
     });
     bool fastPassLanded = false;
     std::size_t movedStart = static_cast<std::size_t>(-1);
@@ -1008,7 +1008,7 @@ TEST(HighlightController, OccurrenceRequestsRunOffTheLoopAndOnlyTheLatestIsShown
         control = std::make_unique<newui::TextFoldingControl>();
         control->setModel(new newui::text::HistoryTextModel());
         highlight = std::make_unique<HighlightController>(*control, &CodeToolsVsix::analyzePlainText);
-        control->setText(L"abcdefgh\n");
+        control->setText(u"abcdefgh\n");
         // The first runs (blocked); the next two arrive meanwhile and collapse into the last.
         highlight->requestOccurrenceRanges(query(1));
         highlight->requestOccurrenceRanges(query(2));
@@ -1023,7 +1023,7 @@ TEST(HighlightController, OccurrenceRequestsRunOffTheLoopAndOnlyTheLatestIsShown
     release = false;
     onLoop(loop, [&]() {
         highlight->requestOccurrenceRanges(query(5));
-        control->model().insert(8, L"x");
+        control->model().insert(8, u"x");
     });
     release = true;
     settle();
@@ -1230,7 +1230,7 @@ TEST(CppEditorFind, AResizeRepositionsAnOpenOverlayAndMinimapAgainstTheNewBounds
 {
     auto* root = new newui::RootView(nullptr, newui::Rect(0, 0, 900, 700), "cppFindRoot");
     CodeToolsVsix::CppEditor editor(root);
-    editor.textControl()->setText(L"int path = 1;\nreturn path;\n");
+    editor.textControl()->setText(u"int path = 1;\nreturn path;\n");
     editor.textControl()->caret().setPosition(newui::text::TextPosition(6));
 
     ASSERT_TRUE(editor.execCommand(EditorCommand::Find, 0, nullptr));
@@ -1258,7 +1258,7 @@ TEST(CppEditorFind, TheFindReplaceAndGotoLineCommandsOpenTheirOverlays)
 {
     auto* root = new newui::RootView(nullptr, newui::Rect(0, 0, 900, 700), "cppFindRoot");
     CodeToolsVsix::CppEditor editor(root);
-    editor.textControl()->setText(L"int path = 1;\nreturn path;\n");
+    editor.textControl()->setText(u"int path = 1;\nreturn path;\n");
     editor.textControl()->caret().setPosition(newui::text::TextPosition(6));   // inside "path"
     CodeToolsVsix::FindReplaceController* find = editor.findReplace();
 
@@ -1281,7 +1281,7 @@ TEST(CppEditorFind, CommandArgumentsSeedTheSearchAndGoToALineDirectly)
 {
     auto* root = new newui::RootView(nullptr, newui::Rect(0, 0, 900, 700), "cppFindRoot");
     CodeToolsVsix::CppEditor editor(root);
-    editor.textControl()->setText(L"int path = 1;\nreturn path;\n");
+    editor.textControl()->setText(u"int path = 1;\nreturn path;\n");
     CodeToolsVsix::FindReplaceController* find = editor.findReplace();
 
     const wchar_t search[] = L"return";
@@ -1291,7 +1291,7 @@ TEST(CppEditorFind, CommandArgumentsSeedTheSearchAndGoToALineDirectly)
     EXPECT_EQ(find->query(), L"return");
     EXPECT_EQ(find->matches().size(), 1u);
     EXPECT_TRUE(find->replaceCurrent());
-    EXPECT_EQ(editor.textControl()->text(), L"int path = 1;\nyield path;\n");
+    EXPECT_EQ(editor.textControl()->text(), u"int path = 1;\nyield path;\n");
 
     EditorCommandArgs line{ nullptr, 0, nullptr, 0, 2 };
     EXPECT_TRUE(editor.execCommand(EditorCommand::GotoLine, 0, &line));
@@ -1306,7 +1306,7 @@ TEST(CppEditorFind, HighlightLinesTintsTheNamedLinesUntilTheTextIsEdited)
 {
     auto* root = new newui::RootView(nullptr, newui::Rect(0, 0, 900, 700), "cppFindRoot");
     CodeToolsVsix::CppEditor editor(root);
-    editor.textControl()->setText(L"int a;\r\ntemplate <class T>\r\nstruct Box {\r\n};\r\nint b;\r\n");
+    editor.textControl()->setText(u"int a;\r\ntemplate <class T>\r\nstruct Box {\r\n};\r\nint b;\r\n");
 
     auto targets = [&]() {
         std::vector<newui::text::TextStyleRange> found;
@@ -1327,7 +1327,7 @@ TEST(CppEditorFind, HighlightLinesTintsTheNamedLinesUntilTheTextIsEdited)
     EditorCommandArgs beyond{ past, 4, nullptr, 0, 0 };
     EXPECT_FALSE(editor.execCommand(EditorCommand::HighlightLines, 0, &beyond));
 
-    editor.textControl()->model().insert(0, L"x");
+    editor.textControl()->model().insert(0, u"x");
     EXPECT_TRUE(targets().empty()) << "an edit moves the lines, so the tint goes";
 }
 
@@ -1335,7 +1335,7 @@ TEST(CppEditorFind, HighlightSpanTintsExactlyTheTextItIsGiven)
 {
     auto* root = new newui::RootView(nullptr, newui::Rect(0, 0, 900, 700), "cppFindRoot");
     CodeToolsVsix::CppEditor editor(root);
-    editor.textControl()->setText(L"int a;\r\n  demo::Box<int, 2> x = demo::twice(3);\r\nint b;\r\n");
+    editor.textControl()->setText(u"int a;\r\n  demo::Box<int, 2> x = demo::twice(3);\r\nint b;\r\n");
 
     auto target = [&]() {
         std::vector<newui::text::TextStyleRange> found;
@@ -1376,7 +1376,7 @@ TEST(CppEditorFind, GoToLineLeavesRoomAroundTheLineInsteadOfLandingOnTheEdgeOfTh
     for (int i = 1; i <= 300; ++i) {
         document += L"line " + std::to_wstring(i) + L"\n";
     }
-    editor.textControl()->setText(document);
+    editor.textControl()->setText(newui::fromWide(document));
     root->setBounds(newui::Rect(0, 0, 900, 401));   // re-runs the layout with the text in place
     (void)editor.textControl()->contentSize();      // builds the text layout (what a paint would)
     editor.scrollView()->updateLayout();
@@ -1412,7 +1412,7 @@ TEST(CppEditorFind, RenameUsesLibclangToRenameTheDeclarationAndEveryRealReferenc
     CodeToolsVsix::CppEditor editor(root);
     ASSERT_NE(editor.findReplace(), nullptr);
     const std::wstring text = L"int count = 0;\nvoid f() { count = count + 1; }\n";
-    editor.textControl()->setText(text);
+    editor.textControl()->setText(newui::fromWide(text));
     editor.textControl()->caret().setPosition(newui::text::TextPosition(text.find(L"count")));   // the declaration
     CodeToolsVsix::FindReplaceController* find = editor.findReplace();
 
@@ -1420,9 +1420,9 @@ TEST(CppEditorFind, RenameUsesLibclangToRenameTheDeclarationAndEveryRealReferenc
     find->setReplacement(L"total");
 
     EXPECT_EQ(find->renameCurrent(), 3u);
-    EXPECT_EQ(editor.textControl()->text(), L"int total = 0;\nvoid f() { total = total + 1; }\n");
+    EXPECT_EQ(editor.textControl()->text(), u"int total = 0;\nvoid f() { total = total + 1; }\n");
     EXPECT_TRUE(editor.textControl()->undo());   // one step
-    EXPECT_EQ(editor.textControl()->text(), text);
+    EXPECT_EQ(editor.textControl()->text(), newui::fromWide(text));
 }
 
 TEST(CppEditorFind, CaretOnASymbolHighlightsEveryOtherRealReferenceToIt)
@@ -1430,7 +1430,7 @@ TEST(CppEditorFind, CaretOnASymbolHighlightsEveryOtherRealReferenceToIt)
     auto* root = new newui::RootView(nullptr, newui::Rect(0, 0, 900, 700), "cppFindRoot");
     CodeToolsVsix::CppEditor editor(root);
     const std::wstring text = L"int count = 0;\nvoid f() { count = count + 1; }\n";
-    editor.textControl()->setText(text);   // no RunLoop in tests: HighlightController parses synchronously
+    editor.textControl()->setText(newui::fromWide(text));   // no RunLoop in tests: HighlightController parses synchronously
 
     editor.textControl()->caret().setPosition(newui::text::TextPosition(text.find(L"count")));   // the declaration
 
@@ -1449,7 +1449,7 @@ TEST(CppEditorFind, OccurrenceHighlightIsSemanticNotJustSameSpelledText)
     CodeToolsVsix::CppEditor editor(root);
     // Two unrelated locals named "count" in different, non-overlapping scopes.
     const std::wstring text = L"void f() { int count = 1; count = 2; }\nvoid g() { int count = 3; }\n";
-    editor.textControl()->setText(text);
+    editor.textControl()->setText(newui::fromWide(text));
 
     editor.textControl()->caret().setPosition(newui::text::TextPosition(text.find(L"count")));   // f's count
 
@@ -1467,7 +1467,7 @@ TEST(CppEditorFind, DoubleClickWordSelectStillHighlightsOccurrencesDespiteTheCar
     auto* root = new newui::RootView(nullptr, newui::Rect(0, 0, 900, 700), "cppFindRoot");
     CodeToolsVsix::CppEditor editor(root);
     const std::wstring text = L"int count = 0;\nvoid f() { count = count + 1; }\n";
-    editor.textControl()->setText(text);
+    editor.textControl()->setText(newui::fromWide(text));
 
     const std::size_t start = text.find(L"count");
     const std::size_t end = start + 5;   // wcslen(L"count")
@@ -1491,7 +1491,7 @@ TEST(CppEditorFind, MovingTheCaretOffARenamableSymbolClearsTheOccurrenceHighligh
     auto* root = new newui::RootView(nullptr, newui::Rect(0, 0, 900, 700), "cppFindRoot");
     CodeToolsVsix::CppEditor editor(root);
     const std::wstring text = L"int count = 0;\n";
-    editor.textControl()->setText(text);
+    editor.textControl()->setText(newui::fromWide(text));
 
     editor.textControl()->caret().setPosition(newui::text::TextPosition(text.find(L"count")));
     const auto hasOccurrence = [&]() {
@@ -1509,10 +1509,10 @@ TEST(CppEditorFind, EditingCommandsStillActOnTheSourcePane)
 {
     auto* root = new newui::RootView(nullptr, newui::Rect(0, 0, 900, 700), "cppFindRoot");
     CodeToolsVsix::CppEditor editor(root);
-    editor.textControl()->setText(L"x");
-    editor.textControl()->model().insert(1, L"y");
+    editor.textControl()->setText(u"x");
+    editor.textControl()->model().insert(1, u"y");
     EXPECT_TRUE(editor.execCommand(EditorCommand::Undo, 0, nullptr));
-    EXPECT_EQ(editor.textControl()->text(), L"x");
+    EXPECT_EQ(editor.textControl()->text(), u"x");
 }
 
 TEST(CppEditor, LinesTheCompilerSkipsAreTintedAndSayWhyOnTheFirst) {
@@ -1645,7 +1645,7 @@ TEST(CppEditor, DISABLED_TimingsOnALargeRealHeader)
     auto t0 = clock::now();
     ASSERT_TRUE(editor.load(header.wstring().c_str(), header.wstring().size()));
     auto t1 = clock::now();
-    const std::wstring text = control.text();
+    const std::wstring text = newui::toWideString(control.text());
     std::printf("%zu chars, %zu lines, %zu color runs, %zu folds\n", text.size(),
         static_cast<std::size_t>(std::count(text.begin(), text.end(), L'\n')), control.styledRanges().size(), control.folds().size());
     std::printf("load (read + both passes inline): %.0f ms\n", ms(t0, t1));
@@ -1725,7 +1725,7 @@ TEST(CppEditor, DISABLED_TimingsOnALargeRealHeader)
         };
         std::wstring copy;
         std::string utf8;
-        step("text()", [&] { copy = control.text(); });
+        step("text()", [&] { copy = newui::toWideString(control.text()); });
         step("wideToUtf8(text)", [&] { utf8 = CodeToolsVsix::wideToUtf8(copy); });
         step("wideToUtf8(prefix)", [&] { (void)CodeToolsVsix::wideToUtf8(copy.substr(0, middle)); });
         const std::size_t byteOffset = CodeToolsVsix::wideToUtf8(copy.substr(0, middle)).size();
@@ -1747,7 +1747,7 @@ TEST(CppEditor, DISABLED_TimingsOnALargeRealHeader)
     }
 
     t0 = clock::now();
-    control.model().insert(middle, L"x");
+    control.model().insert(middle, u"x");
     t1 = clock::now();
     paint();
     auto t2 = clock::now();

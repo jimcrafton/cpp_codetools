@@ -458,7 +458,7 @@ TEST_F(PropertiesGridTest, DraggingTheDividerRepositionsTheLiveEditorWithoutLosi
     auto* textField = dynamic_cast<newui::TextField*>(grid_->treeView()->childViews()[0]);
     ASSERT_NE(textField, nullptr);
 
-    textField->setText(L"uncommitted typed text");
+    textField->setText(u"uncommitted typed text");
     float leftBefore = textField->bounds().left();
 
     newui::Rect clientBounds = grid_->treeView()->getClientBounds();
@@ -472,7 +472,7 @@ TEST_F(PropertiesGridTest, DraggingTheDividerRepositionsTheLiveEditorWithoutLosi
     ASSERT_EQ(grid_->treeView()->childViews().size(), 1u) << "the drag should reposition, not destroy/recreate, the live editor";
     EXPECT_EQ(textField, dynamic_cast<newui::TextField*>(grid_->treeView()->childViews()[0]))
         << "same widget instance - a rebuild would have replaced it";
-    EXPECT_EQ(textField->text(), L"uncommitted typed text") << "typed-but-uncommitted text must survive a divider drag";
+    EXPECT_EQ(textField->text(), u"uncommitted typed text") << "typed-but-uncommitted text must survive a divider drag";
     EXPECT_NE(textField->bounds().left(), leftBefore) << "the widget should have actually moved with the new column split";
 }
 
@@ -548,7 +548,7 @@ TEST_F(PropertiesGridTest, EditingDesiredSizeReArrangesTheParentLayoutImmediatel
     selectAndClickValueColumn(std::vector<std::size_t>{desiredIndex, 0});  // "width"
     auto* textField = dynamic_cast<newui::TextField*>(grid_->treeView()->childViews()[0]);
     ASSERT_NE(textField, nullptr);
-    textField->setText(L"160");
+    textField->setText(u"160");
     textField->onLostFocus(*textField);  // same public commit path the neighbouring bounds test uses
 
     EXPECT_FLOAT_EQ(button_.desiredSize().width, 160.0f);
@@ -589,7 +589,7 @@ TEST_F(PropertiesGridTest, EditingBoundsUnderAnAnchorLayoutParentSyncsAnchorLayo
     selectAndClickValueColumn(std::vector<std::size_t>{boundsIndex, 2});  // "width"
     auto* textField = dynamic_cast<newui::TextField*>(grid_->treeView()->childViews()[0]);
     ASSERT_NE(textField, nullptr);
-    textField->setText(L"250");
+    textField->setText(u"250");
     textField->onLostFocus(*textField);  // real public Delegate call - same commit path a real
                                           // focus-loss/Enter takes (handleLiveTextCommit()).
 
@@ -769,7 +769,7 @@ TEST_F(PropertiesGridTest, EditPropertyOnAMenuItemOpensItsTextWithTheCurrentValu
     ASSERT_EQ(grid_->treeView()->childViews().size(), 1u);
     auto* field = dynamic_cast<newui::TextField*>(grid_->treeView()->childViews()[0]);
     ASSERT_NE(field, nullptr);
-    EXPECT_EQ(field->text(), L"File");
+    EXPECT_EQ(field->text(), u"File");
     grid_->setSelection(nullptr);
 }
 
@@ -824,7 +824,7 @@ TEST_F(PropertiesGridTest, ChoosingGenerateSwapsThePickerForANameFieldPrefilledW
     EXPECT_FALSE(asked.empty());
     auto* field = dynamic_cast<newui::TextField*>(grid_->treeView()->childViews().at(0));
     ASSERT_NE(field, nullptr);
-    EXPECT_EQ(field->text(), L"onThingHappened");
+    EXPECT_EQ(field->text(), u"onThingHappened");
 }
 
 TEST_F(PropertiesGridTest, CommittingTheNameClosesTheFieldAndWiresWithTheTrimmedName)
@@ -952,7 +952,7 @@ TEST_F(PropertiesGridTest, AGeneratedNameNeverCollidesWithAnExistingHandlerOfThe
 
     auto* field = dynamic_cast<newui::TextField*>(grid_->treeView()->childViews().at(0));
     ASSERT_NE(field, nullptr);
-    EXPECT_EQ(field->text(), L"onThing2");
+    EXPECT_EQ(field->text(), u"onThing2");
 }
 
 TEST_F(PropertiesGridTest, AChipsLabelJumpsAndItsXUnwires)
@@ -1013,6 +1013,6 @@ TEST_F(PropertiesGridTest, TheNameFieldStartsOnTheDefaultAndTellsTheUserWhatToDo
 
     auto* field = dynamic_cast<newui::TextField*>(grid_->treeView()->childViews().at(0));
     ASSERT_NE(field, nullptr);
-    EXPECT_EQ(field->text(), L"onMine");
+    EXPECT_EQ(field->text(), u"onMine");
     EXPECT_NE(hint.find("press Enter"), std::string::npos) << hint;
 }

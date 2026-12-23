@@ -199,7 +199,7 @@ TEST(EditorAppearance, TheEditorPaintsTheBackgroundItIsGiven)
     control->setVisible(true);
     root->addChild(control);
     control->setBounds(newui::Rect(0, 0, 400, 200));
-    control->setText(L"int x = 1;\n");
+    control->setText(u"int x = 1;\n");
 
     const auto pixelAt = [&](int x, int y) {
         BLImage image(400, 200, BL_FORMAT_PRGB32);

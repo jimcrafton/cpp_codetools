@@ -175,7 +175,7 @@ namespace CodeToolsVsix
                 publish(true);
             } else {
                 text_->selection().clear();
-                text_->caret().setPosition(newui::text::TextPosition(offsetOfLine(text_->text(), line + 1)));
+                text_->caret().setPosition(newui::text::TextPosition(offsetOfLine(newui::toWideString(text_->text()), line + 1)));
                 revealCaret();
             }
             return newui::SyncReturn::Handled;
@@ -246,7 +246,7 @@ namespace CodeToolsVsix
             }
             return newui::SyncReturn::Ignored;
         });
-        text_->model().onAfterRangeChanged.add([this, alive](newui::text::TextModel&, const newui::text::TextRange& range, const std::wstring& replacement) {
+        text_->model().onAfterRangeChanged.add([this, alive](newui::text::TextModel&, const newui::text::TextRange& range, const std::u16string& replacement) {
             if (*alive) {
                 shiftRegions(range.start(), range.length(), replacement.size());
             }
@@ -271,7 +271,7 @@ namespace CodeToolsVsix
             if (!*alive || suppress_ > 0) {
                 return newui::SyncReturn::Ignored;
             }
-            query_ = findInput_->text();
+            query_ = newui::toWideString(findInput_->text());
             autoWord_ = false;
             search(caretOffset());
             return newui::SyncReturn::Handled;
@@ -303,7 +303,7 @@ namespace CodeToolsVsix
         });
         goToInput_->onReturnPressed.add([this, alive](newui::TextField&) {
             if (*alive) {
-                goToLine(goToInput_->text());
+                goToLine(newui::toWideString(goToInput_->text()));
             }
             return newui::SyncReturn::Handled;
         });
@@ -477,7 +477,7 @@ namespace CodeToolsVsix
     void FindReplaceController::setFieldText(newui::TextField* field, const std::wstring& text)
     {
         ++suppress_;
-        field->setText(text);
+        field->setText(newui::fromWide(text));
         --suppress_;
     }
 
@@ -502,7 +502,7 @@ namespace CodeToolsVsix
         // Seed: a single-line selection, else the identifier the caret is in.
         std::wstring seed;
         bool fromToken = false;
-        const std::wstring& document = text_->text();
+        const std::wstring document = newui::toWideString(text_->text());
         const auto& ranges = text_->selection().ranges();
         if (!ranges.empty() && ranges.front().length() > 0 && ranges.front().end() <= document.size()) {
             const std::wstring selected = document.substr(ranges.front().start(), ranges.front().length());
@@ -897,7 +897,7 @@ namespace CodeToolsVsix
         options_.wholeWord = wordOn();
         options_.rangeStart = functionRegion_ ? region_.start : 0;
         options_.rangeEnd = functionRegion_ ? region_.end : static_cast<std::size_t>(-1);
-        matches_ = findAll(text_->text(), query_, options_);
+        matches_ = findAll(newui::toWideString(text_->text()), query_, options_);
         current_ = firstMatchAtOrAfter(matches_, fromOffset);
         syncToggles();
         publish(true);
@@ -909,8 +909,8 @@ namespace CodeToolsVsix
     {
         // While Replace has text: each match previews the replacement - the old text struck through, the
         // new text laid out beside it (an inlay, not an edit). A match already equal to it shows no preview.
-        const std::wstring replacement = showReplace_ && replaceInput_ != nullptr ? replaceInput_->text() : std::wstring();
-        const std::wstring& document = text_->text();
+        const std::wstring replacement = showReplace_ && replaceInput_ != nullptr ? newui::toWideString(replaceInput_->text()) : std::wstring();
+        const std::wstring document = newui::toWideString(text_->text());
         const bool dark = newui::UIColorManager::isDarkMode();
         std::vector<newui::text::TextInlay> inlays;
         std::vector<newui::text::TextStyleRange> ranges;
@@ -923,7 +923,7 @@ namespace CodeToolsVsix
             if (preview) {
                 newui::text::TextInlay inlay;
                 inlay.offset = match.start + match.length;
-                inlay.text = replacement;
+                inlay.text = newui::fromWide(replacement);
                 const float alpha = current ? (dark ? 0.30f : 0.22f) : (dark ? 0.14f : 0.10f);
                 inlay.background = dark ? newui::Color(1.0f, 1.0f, 1.0f, alpha) : newui::Color(0.0f, 0.0f, 0.0f, alpha);
                 inlays.push_back(std::move(inlay));
@@ -1103,9 +1103,9 @@ namespace CodeToolsVsix
             return false;
         }
         const FindMatch match = matches_[current_];
-        const std::wstring replacement = replaceInput_->text();
+        const std::wstring replacement = newui::toWideString(replaceInput_->text());
         ++busy_;
-        text_->model().replace(newui::text::TextRange(match.start, match.length), replacement);
+        text_->model().replace(newui::text::TextRange(match.start, match.length), newui::fromWide(replacement));
         --busy_;
 
         // Carry on from just after what was put in (which may itself match the query).
@@ -1113,7 +1113,7 @@ namespace CodeToolsVsix
         options_.wholeWord = wordOn();
         options_.rangeStart = functionRegion_ ? region_.start : 0;   // the region moved with the edit
         options_.rangeEnd = functionRegion_ ? region_.end : static_cast<std::size_t>(-1);
-        matches_ = findAll(text_->text(), query_, options_);
+        matches_ = findAll(newui::toWideString(text_->text()), query_, options_);
         current_ = matches_.empty() ? kNoMatch : 0;
         for (std::size_t i = 0; i < matches_.size(); ++i) {
             if (matches_[i].start >= resume) {
@@ -1131,7 +1131,7 @@ namespace CodeToolsVsix
             return 0;
         }
         const std::size_t count = matches_.size();
-        const std::wstring replacement = replaceInput_->text();
+        const std::wstring replacement = newui::toWideString(replaceInput_->text());
         auto* history = dynamic_cast<newui::text::HistoryTextModel*>(&text_->model());
         if (history != nullptr) {
             history->beginGroup();
@@ -1139,7 +1139,7 @@ namespace CodeToolsVsix
         ++busy_;
         // Last to first, so the offsets of the ones still to do stay valid.
         for (std::size_t i = matches_.size(); i-- > 0;) {
-            text_->model().replace(newui::text::TextRange(matches_[i].start, matches_[i].length), replacement);
+            text_->model().replace(newui::text::TextRange(matches_[i].start, matches_[i].length), newui::fromWide(replacement));
         }
         --busy_;
         if (history != nullptr) {
@@ -1171,15 +1171,15 @@ namespace CodeToolsVsix
             return 0;
         }
         const std::size_t offset = (current_ != kNoMatch && current_ < matches_.size()) ? matches_[current_].start : caretOffset();
-        std::vector<RenameRange> occurrences = renameProvider_(text_->text(), offset);
+        std::vector<RenameRange> occurrences = renameProvider_(newui::toWideString(text_->text()), offset);
         if (occurrences.empty()) {
             count_->setText("No renamable symbol there");
             return 0;
         }
 
-        const std::wstring replacement = replaceInput_->text();
+        const std::wstring replacement = newui::toWideString(replaceInput_->text());
         if (renameChecker_) {
-            const std::string problem = renameChecker_(text_->text(), offset, replacement);
+            const std::string problem = renameChecker_(newui::toWideString(text_->text()), offset, replacement);
             if (!problem.empty()) {
                 count_->setText(problem);
                 return 0;
@@ -1192,7 +1192,7 @@ namespace CodeToolsVsix
         ++busy_;
         // Last to first, so the offsets of the ones still to do stay valid.
         for (std::size_t i = occurrences.size(); i-- > 0;) {
-            text_->model().replace(newui::text::TextRange(occurrences[i].offset, occurrences[i].length), replacement);
+            text_->model().replace(newui::text::TextRange(occurrences[i].offset, occurrences[i].length), newui::fromWide(replacement));
         }
         --busy_;
         if (history != nullptr) {
@@ -1237,7 +1237,7 @@ namespace CodeToolsVsix
 
     void FindReplaceController::showCurrentLineHint()
     {
-        const std::wstring& document = text_->text();
+        const std::wstring document = newui::toWideString(text_->text());
         setGoToMessage("Current line " + std::to_string(lineOfOffset(document, caretOffset()))
             + ". Valid: 1-" + std::to_string(lineCount(document)));
     }
@@ -1270,7 +1270,7 @@ namespace CodeToolsVsix
             setGoToMessage("Enter a line number, or line:column");
             return false;
         }
-        const std::wstring& document = text_->text();
+        const std::wstring document = newui::toWideString(text_->text());
         const std::size_t lines = lineCount(document);
         if (line < 1 || line > lines) {
             setGoToMessage("Line out of range. Valid: 1-" + std::to_string(lines));

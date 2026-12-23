@@ -284,7 +284,7 @@ namespace CodeToolsVsix
 
         // Ctrl+/ and Enter (EditorTyping.h) in a file with a lexer; a typed } outdents.
         newui::SyncReturn handleTypingKey(newui::TextControl& sender, std::uint32_t keyMask, std::uint32_t key);
-        newui::SyncReturn handleCharTyped(newui::TextControl& sender, wchar_t ch);
+        newui::SyncReturn handleCharTyped(newui::TextControl& sender, char16_t ch);
         void applyTyping(const TypingEdit& edit);
         newui::Connection typingKeyConnection_;
         newui::Connection charTypedConnection_;

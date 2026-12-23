@@ -542,10 +542,10 @@ namespace CodeToolsVsix
 
         // The design surface's drop target callbacks (positions are rootViewProxy()-local - see
         // dropToolboxEntryAt()/hoverToolboxEntryAt() for the root-space logic they forward to).
-        newui::SyncReturn handleTextDragOver(newui::DropTarget& sender, const std::wstring& text,
+        newui::SyncReturn handleTextDragOver(newui::DropTarget& sender, const std::u16string& text,
             const newui::Point& localPt, newui::DropEffect& effect);
         newui::SyncReturn handleDragLeave(newui::DropTarget& sender);
-        newui::SyncReturn handleTextDroppedAt(newui::DropTarget& sender, const std::wstring& text,
+        newui::SyncReturn handleTextDroppedAt(newui::DropTarget& sender, const std::u16string& text,
             const newui::Point& localPt);
 
         // Where a Toolbox control would be placed if dropped at rootLocalPt, as a fresh (unattached)

@@ -223,9 +223,8 @@ namespace CodeToolsVsix
         // lookup name case-insensitively against FontManager::listFonts() and caches nothing on a
         // failed lookup, so this is a cheap, side-effect-free way to reject an edit *before*
         // committing it, rather than only discovering the failure later at paint time (a real,
-        // live-reported crash: picking an already-suffixed face name like "Trebuchet MS Bold" as
-        // the font *name* and also ticking "bold" composes "Trebuchet MS Bold Bold", which isn't a
-        // real installed face). Only name/size/bold/italic feed into that lookup at all -
+        // live-reported crash). A missing bold or italic face falls back to the nearest one, so what
+        // fails is a name that isn't installed at all. Only name/size/bold/italic feed into that lookup at all -
         // underlined/strikeThrough are plain storage Font::blFont() never consults (see Font's own
         // class comment, font.h), so those two are never gated by this.
         // An automatic font (no name) has no face of its own: check the UI font it resolves to.
@@ -928,8 +927,8 @@ namespace CodeToolsVsix
         }
         // Only name/size/bold/italic (indices 0-3) feed into Font::blFont()'s own lookup at all -
         // see fontResolves()'s own comment above for why this rejects, rather than accepts, an
-        // edit that would leave the font unable to resolve (e.g. ticking "bold" on a face already
-        // named "... Bold"). underlined/strikeThrough (4/5) always commit - blFont() never
+        // edit that would leave the font unable to resolve (a name that isn't installed; a missing
+        // bold or italic face falls back to the nearest one). underlined/strikeThrough (4/5) always commit - blFont() never
         // consults them, so they can never be the reason a font fails to resolve.
         if (index <= 3 && !fontResolves(f)) {
             return;

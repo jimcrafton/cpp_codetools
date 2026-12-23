@@ -467,11 +467,9 @@ TEST_F(PropertyEditorTest, FontEditorSubPropertyEditIsUndoableAsTheWholeValue)
 
 // Real, live-reported crash: picking an already-suffixed face name like "Trebuchet MS Bold" as
 // the font *name* and separately ticking "bold" composes "Trebuchet MS Bold Bold" - not a real
-// installed face. FontPropertyEditor must reject that combination as a no-op (same "invalid
-// input is a no-op" contract every other editor already has) rather than let it commit and only
-// fail later at paint time (newui's Button::paint()/ToolbarButton::paint(), which used to throw
-// there and crash the whole app).
-TEST_F(PropertyEditorTest, FontEditorRejectsABoldEditThatWouldNotResolve)
+// installed face, and painting with it used to crash the whole app. newui::Font now falls back to
+// the nearest face it has (here the named one), so the edit commits and the font still draws.
+TEST_F(PropertyEditorTest, FontEditorCommitsABoldEditOnAnAlreadyBoldFaceWhichFallsBackToThatFace)
 {
     const std::vector<newui::SystemFontInfo>& fonts = newui::FontManager::listFonts();
     std::string alreadyBoldFace;
@@ -497,7 +495,22 @@ TEST_F(PropertyEditorTest, FontEditorRejectsABoldEditThatWouldNotResolve)
 
     editor->setSubPropertyValueFromString(2, "true");  // "bold"
 
-    EXPECT_FALSE(widget_.font.bold()) << "expected the edit to be rejected as a no-op";
+    EXPECT_TRUE(widget_.font.bold());
+    EXPECT_EQ(widget_.font.name(), alreadyBoldFace);
+    EXPECT_NE(widget_.font.blFont(), nullptr) << "must still have a font to paint with";
+}
+
+// A name with no installed face at all has nothing to fall back to: still a no-op.
+TEST_F(PropertyEditorTest, FontEditorRejectsANameThatDoesNotResolve)
+{
+    const Property* prop = findProperty(widgetClass_, "font");
+    auto editor = CodeToolsVsix::PropertyEditorRegistry::instance().createEditor(prop, widgetClass_, &widget_);
+    ASSERT_NE(editor, nullptr);
+    const std::string before = widget_.font.name();
+
+    editor->setSubPropertyValueFromString(0, "No Such Font Face 12345");  // "name"
+
+    EXPECT_EQ(widget_.font.name(), before);
 }
 
 TEST_F(PropertyEditorTest, FontEditorCommitsABoldEditThatDoesResolve)

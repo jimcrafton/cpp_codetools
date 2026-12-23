@@ -9,6 +9,8 @@
 #include <newui/popuptool.h>
 #include <newui/rootview.h>
 #include <newui/uicolormanager.h>
+#include <newui/utils.h>
+#include <newui/win32/nativehandles.h>
 
 #include <algorithm>
 #include <cmath>
@@ -491,7 +493,7 @@ namespace CodeToolsVsix
         // (activateLiveEditorIfClickedOnValueColumn() routes it to openDialogEditorFor() instead).
         auto* textField = new newui::TextField();
         textField->setVisible(true);
-        textField->setText(utf8ToWide(initialText));
+        textField->setText(newui::utf8ToUtf16(initialText));
         textField->setBounds(valueRect);
         textField->onLostFocus.add(this, &PropertiesGrid::handleLiveTextCommit);
         textField->onReturnPressed.add(this, &PropertiesGrid::handleLiveTextReturnPressed);
@@ -709,7 +711,7 @@ namespace CodeToolsVsix
         }
         const std::string text = hit->remove ? "Unwire " + labels[hit->index] : labels[hit->index] + "\nClick to jump to the handler";
         const newui::Rect screen = treeView_->localToScreen(newui::Rect(point.x, point.y, 0.0f, 0.0f));
-        chipTooltip_.show(root->windowHandle(), static_cast<long>(screen.left()) + 12, static_cast<long>(screen.top()) + 20,
+        chipTooltip_.show(newui::win32::toHWND(root->windowHandle()), static_cast<long>(screen.left()) + 12, static_cast<long>(screen.top()) + 20,
                           utf8ToWide(text));
         return true;
     }
@@ -746,10 +748,10 @@ namespace CodeToolsVsix
         std::string defaultName;
         onDelegateDefaultName.syncCallFirst(*this, owner, delegateName, defaultName);
         const std::string suggested = uniqueHandlerName(defaultName, taken);
-        textField->setText(utf8ToWide(suggested));
+        textField->setText(newui::utf8ToUtf16(suggested));
         textField->setBounds(*valueRect);
         textField->onReturnPressed.add([this](newui::TextField& sender) {
-            commitDelegateName(wideToUtf8(sender.text()));
+            commitDelegateName(newui::utf16ToUtf8(sender.text()));
             return newui::SyncReturn::Handled;
         });
         textField->onKeyDown.add(this, &PropertiesGrid::handleLiveEditorKeyDown);
@@ -1151,7 +1153,7 @@ namespace CodeToolsVsix
         // closes it when a real click lands on a *different* row.
         auto* textField = dynamic_cast<newui::TextField*>(liveEditorView_);
         if (textField != nullptr && liveEditor_ != nullptr) {
-            std::string text = wideToUtf8(textField->text());
+            std::string text = newui::utf16ToUtf8(textField->text());
             if (liveEditorSubIndex_.has_value()) {
                 liveEditor_->setSubPropertyValueFromString(*liveEditorSubIndex_, text);
             } else {

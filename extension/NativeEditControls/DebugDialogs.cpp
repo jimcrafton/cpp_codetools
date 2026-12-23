@@ -4,6 +4,7 @@
 
 #include <newui/bundle.h>
 #include <newui/models.h>
+#include <newui/utils.h>
 
 #include <system_error>
 
@@ -91,7 +92,7 @@ namespace CodeToolsVsix
                     const std::filesystem::path picked = browse_();
                     if (!picked.empty())
                     {
-                        exeField_->setText(picked.wstring());
+                        exeField_->setText(newui::fromWide(picked.wstring()));
                     }
                 }
                 return newui::SyncReturn::Handled;
@@ -107,7 +108,7 @@ namespace CodeToolsVsix
         }
         const bool was = settingFields_;
         settingFields_ = true;
-        field->setText(utf8ToWide(text));
+        field->setText(newui::utf8ToUtf16(text));
         settingFields_ = was;
     }
 
@@ -145,9 +146,9 @@ namespace CodeToolsVsix
         }
         DebugLaunchChoice choice;
         choice.exe = exeField_->text();
-        choice.args = wideToUtf8(argsField_ != nullptr ? argsField_->text() : std::wstring());
+        choice.args = newui::utf16ToUtf8(argsField_ != nullptr ? argsField_->text() : std::u16string());
         choice.cwd = cwdField_ != nullptr ? std::filesystem::path(cwdField_->text()) : std::filesystem::path();
-        choice.symbolPath = wideToUtf8(symbolsField_ != nullptr ? symbolsField_->text() : std::wstring());
+        choice.symbolPath = newui::utf16ToUtf8(symbolsField_ != nullptr ? symbolsField_->text() : std::u16string());
         choice_ = choice;   // captured now, while the controls still exist
         close(newui::DialogResult::Ok);
         return true;
@@ -229,14 +230,14 @@ namespace CodeToolsVsix
     {
         if (symbolsField_ != nullptr)
         {
-            symbolsField_->setText(utf8ToWide(symbolPath));
+            symbolsField_->setText(newui::utf8ToUtf16(symbolPath));
         }
         refresh();
     }
 
     void DebugAttachDialog::refresh()
     {
-        const std::string filter = filterField_ != nullptr ? wideToUtf8(filterField_->text()) : std::string();
+        const std::string filter = filterField_ != nullptr ? newui::utf16ToUtf8(filterField_->text()) : std::string();
         processes_ = DebugController::listProcesses(filter);
         if (processList_ != nullptr)
         {
@@ -294,7 +295,7 @@ namespace CodeToolsVsix
         }
         DebugAttachChoice choice;
         choice.pid = processes_[*processList_->selectedIndex()].pid;
-        choice.symbolPath = wideToUtf8(symbolsField_ != nullptr ? symbolsField_->text() : std::wstring());
+        choice.symbolPath = newui::utf16ToUtf8(symbolsField_ != nullptr ? symbolsField_->text() : std::u16string());
         choice_ = choice;
         close(newui::DialogResult::Ok);
         return true;

@@ -480,12 +480,12 @@ namespace CodeToolsVsix
 
     void DebugPanels::addWatchFromInput()
     {
-        const std::string text = newui::wideToUtf8(watchInput_->text());
+        const std::string text = newui::utf16ToUtf8(watchInput_->text());
         if (text.empty())
         {
             return;
         }
-        watchInput_->setText(L"");
+        watchInput_->setText(u"");
         debug_.addWatch(text);   // reports back through update()
     }
 
@@ -551,7 +551,7 @@ namespace CodeToolsVsix
             }
         }
         status_->inputTraits().setReadOnly(false);
-        status_->setText(newui::utf8ToWide(status));
+        status_->setText(newui::utf8ToUtf16(status));
         status_->inputTraits().setReadOnly(true);
         localsModel_->refresh();
         watchModel_->refresh();
@@ -561,7 +561,7 @@ namespace CodeToolsVsix
     void DebugPanels::setConsole(const std::string& text)
     {
         console_->inputTraits().setReadOnly(false);
-        console_->setText(newui::utf8ToWide(text));
+        console_->setText(newui::utf8ToUtf16(text));
         console_->inputTraits().setReadOnly(true);
     }
 }

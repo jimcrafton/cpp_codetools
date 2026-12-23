@@ -7,6 +7,7 @@
 
 #include <newui/runloop.h>
 #include <newui/utils.h>
+#include <newui/win32/nativehandles.h>
 
 #include <algorithm>
 #include <cwchar>
@@ -311,7 +312,7 @@ namespace CodeToolsVsix
         }
 
         newui::RootView* root = rootView();
-        std::unique_ptr<NativeEditor> editor = factory_(type, root != nullptr ? root->windowHandle() : nullptr);
+        std::unique_ptr<NativeEditor> editor = factory_(type, root != nullptr ? newui::win32::toHWND(root->windowHandle()) : nullptr);
         if (!editor) {
             return nullptr;
         }
@@ -465,7 +466,7 @@ namespace CodeToolsVsix
     {
         // The real editor, loaded from the file, then given the buffer's edits (its undo steps).
         newui::RootView* root = rootView();
-        std::unique_ptr<NativeEditor> editor = factory_(hidden_[index].type, root != nullptr ? root->windowHandle() : nullptr);
+        std::unique_ptr<NativeEditor> editor = factory_(hidden_[index].type, root != nullptr ? newui::win32::toHWND(root->windowHandle()) : nullptr);
         if (!editor) {
             return nullptr;
         }
@@ -529,7 +530,7 @@ namespace CodeToolsVsix
             }
         }
         newui::RootView* root = rootView();
-        std::unique_ptr<NativeEditor> editor = factory_(type, root != nullptr ? root->windowHandle() : nullptr);
+        std::unique_ptr<NativeEditor> editor = factory_(type, root != nullptr ? newui::win32::toHWND(root->windowHandle()) : nullptr);
         if (!editor) {
             return nullptr;
         }

@@ -546,7 +546,7 @@ namespace codetools
         doc.underFolder = !folder.empty() && paths::isUnder(doc.path, newui::utf8ToWide(folder));
         doc.shown = shownPath(std::filesystem::path(doc.path));
         const newui::TextFoldingControl& text = *cpp->textControl();
-        const std::wstring& all = text.text();
+        const std::wstring all = newui::toWideString(text.text());
         auto lineAt = [&all](std::size_t offset) {
             offset = (std::min)(offset, all.size());
             return static_cast<std::size_t>(std::count(all.begin(), all.begin() + static_cast<std::ptrdiff_t>(offset), L'\n')) + 1;
@@ -1301,12 +1301,12 @@ namespace codetools
         {
             return;
         }
-        std::wstring text = newui::utf8ToWide(current_.title);
+        std::u16string text = newui::utf8ToUtf16(current_.title);
         if (!newui::TextInputDialog::ask(context_->frame, "Rename Conversation", "Title:", text))
         {
             return;
         }
-        std::string title = trimmed(newui::wideToUtf8(text));
+        std::string title = trimmed(newui::utf16ToUtf8(text));
         if (title.empty())
         {
             return;
@@ -1667,7 +1667,7 @@ namespace codetools
         // Read-only vetoes model edits too: lifted for the replace.
         usageText_->inputTraits().setReadOnly(false);
         usageText_->model().clear();
-        usageText_->model().insert(0, newui::utf8ToWide(usage_.report(std::time(nullptr))));
+        usageText_->model().insert(0, newui::utf8ToUtf16(usage_.report(std::time(nullptr))));
         usageText_->inputTraits().setReadOnly(true);
     }
 
@@ -2072,7 +2072,7 @@ namespace codetools
         }
         contextText_->inputTraits().setReadOnly(false);
         contextText_->model().clear();
-        contextText_->model().insert(0, newui::utf8ToWide(contextView_.report()));
+        contextText_->model().insert(0, newui::utf8ToUtf16(contextView_.report()));
         contextText_->inputTraits().setReadOnly(true);
     }
 

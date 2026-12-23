@@ -34,9 +34,9 @@ namespace CodeToolsVsix
             dialog.setTitle(title);
             dialog.setMessage(message);
             dialog.setMultiLine(multiLine);
-            dialog.setText(newui::utf8ToWide(text));
+            dialog.setText(newui::utf8ToUtf16(text));
             const bool ok = dialog.showModal(owner) == newui::DialogResult::Ok;
-            text = newui::wideToUtf8(dialog.text());
+            text = newui::utf16ToUtf8(dialog.text());
             return ok;
         }
     }

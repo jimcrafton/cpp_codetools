@@ -5,6 +5,7 @@
 #include <newui/layout.h>
 #include <newui/rootview.h>
 #include <newui/viewstyle.h>
+#include <newui/utils.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -92,11 +93,11 @@ namespace CodeToolsVsix
                 std::size_t index = i;
                 newui::TextField* field = valueGridFields_[i];
                 valueGridFields_[i]->onLostFocus.add([this, index, field](newui::View&) {
-                    commitValueGridField(index, wideToUtf8(field->text()));
+                    commitValueGridField(index, newui::utf16ToUtf8(field->text()));
                     return newui::SyncReturn::Ignored;
                 });
                 valueGridFields_[i]->onReturnPressed.add([this, index, field](newui::TextField&) {
-                    commitValueGridField(index, wideToUtf8(field->text()));
+                    commitValueGridField(index, newui::utf16ToUtf8(field->text()));
                     return newui::SyncReturn::Handled;
                 });
             }
@@ -177,7 +178,7 @@ namespace CodeToolsVsix
             return;
         }
         newui::Color parsed;
-        if (!newui::Color::fromString(wideToUtf8(hexField_->text()), parsed)) {
+        if (!newui::Color::fromString(newui::utf16ToUtf8(hexField_->text()), parsed)) {
             return;
         }
         colorPicker_->setColor(newui::Color(parsed.r, parsed.g, parsed.b, colorPicker_->alpha()));
@@ -295,7 +296,7 @@ namespace CodeToolsVsix
             newSwatch_->redraw();
         }
         if (hexField_ != nullptr) {
-            hexField_->setText(utf8ToWide(rgbHexDigits(c)));
+            hexField_->setText(newui::utf8ToUtf16(rgbHexDigits(c)));
         }
         if (compareHexLabel_ != nullptr) {
             compareHexLabel_->setText("#" + toUpperAscii(rgbHexDigits(c)));
@@ -330,7 +331,7 @@ namespace CodeToolsVsix
             if (valueGridFields_[i] != nullptr) {
                 char buf[16];
                 std::snprintf(buf, sizeof(buf), "%.0f", values[i]);
-                valueGridFields_[i]->setText(utf8ToWide(buf));
+                valueGridFields_[i]->setText(newui::utf8ToUtf16(buf));
             }
         }
     }

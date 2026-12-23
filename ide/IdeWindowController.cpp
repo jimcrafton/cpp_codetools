@@ -27,6 +27,7 @@
 #include <newui/rootview.h>
 #include <newui/runloop.h>
 #include <newui/utils.h>
+#include <newui/win32/nativehandles.h>
 #include <paths/paths.h>
 
 #include <ClassEdits.h>
@@ -262,7 +263,7 @@ namespace codetools
         connect(newui::Application::instance().onEndSession, [this](newui::Application&, bool ending, std::uint32_t) {
             if (!ending)
             {
-                ::ShutdownBlockReasonDestroy(frame().frameHandle());   // the user cancelled it
+                ::ShutdownBlockReasonDestroy(newui::win32::toHWND(frame().frameHandle()));   // the user cancelled it
             }
             return newui::SyncReturn::Handled;
         });
@@ -288,7 +289,7 @@ namespace codetools
             });
             if (maximized)
             {
-                ::ShowWindow(frame().frameHandle(), SW_MAXIMIZE);
+                ::ShowWindow(newui::win32::toHWND(frame().frameHandle()), SW_MAXIMIZE);
             }
             explorer_->openFolder(folder);   // and with it the folder's state (WorkspaceController)
             if (!options_.debugExe.empty())
@@ -304,7 +305,7 @@ namespace codetools
     {
         CommandsController& commands = *context_.commands;
         newui::DockController& docks = *context_.docks;
-        commands.add({"file.exit", [this]() { ::PostMessage(frame().frameHandle(), WM_CLOSE, 0, 0); }});
+        commands.add({"file.exit", [this]() { ::PostMessage(newui::win32::toHWND(frame().frameHandle()), WM_CLOSE, 0, 0); }});
         commands.add(mcpSafe({"view.explorer", [&docks]() { docks.showPanel("explorer"); }}));
         commands.add(mcpSafe({"view.output", [&docks]() { docks.showPanel("output"); }}));
         commands.add(mcpSafe({"view.debug", [&docks]() { docks.showPanel("debug"); }}));
@@ -405,7 +406,7 @@ namespace codetools
     {
         WINDOWPLACEMENT placement{};
         placement.length = sizeof(placement);
-        if (frame().frameHandle() != nullptr && ::GetWindowPlacement(frame().frameHandle(), &placement))
+        if (frame().frameHandle() != nullptr && ::GetWindowPlacement(newui::win32::toHWND(frame().frameHandle()), &placement))
         {
             const RECT& r = placement.rcNormalPosition;
             session_.left = r.left;
@@ -480,7 +481,7 @@ namespace codetools
 
     void IdeWindowController::sessionMayEnd(bool& canEnd)
     {
-        const HWND window = frame().frameHandle();
+        const HWND window = newui::win32::toHWND(frame().frameHandle());
         ::ShutdownBlockReasonDestroy(window);   // an earlier one's
         const std::size_t count = context_.documents->unsavedCount();
         if (count == 0)

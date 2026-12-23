@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <fstream>
+#include <newui/utils.h>
 
 using namespace CodeToolsVsix;
 
@@ -100,8 +101,8 @@ TEST_F(NewControllerDialogTest, ItsChromeComesFromTheNewuiResource) {
 TEST_F(NewControllerDialogTest, SetContextSeedsTheFieldsAndSaysWhatCreateWillDo) {
     NewControllerDialog dialog;
     dialog.setContext(document, "SaveController", "SaveController.h");
-    EXPECT_EQ(wideToUtf8(dialog.classNameField()->text()), "SaveController");
-    EXPECT_EQ(wideToUtf8(dialog.headerField()->text()), "SaveController.h");
+    EXPECT_EQ(newui::utf16ToUtf8(dialog.classNameField()->text()), "SaveController");
+    EXPECT_EQ(newui::utf16ToUtf8(dialog.headerField()->text()), "SaveController.h");
     EXPECT_TRUE(dialog.canCreate());
     EXPECT_EQ(dialog.hint(), "Will create SaveController.h next to the document");
     EXPECT_EQ(dialog.hintLabel()->text(), dialog.hint());
@@ -114,12 +115,12 @@ TEST_F(NewControllerDialogTest, AnInvalidNameDisablesCreateAndTheHintSaysWhy) {
     NewControllerDialog dialog;
     dialog.setContext(document, "SaveController", "SaveController.h");
 
-    dialog.classNameField()->setText(L"9bad name");
+    dialog.classNameField()->setText(u"9bad name");
     EXPECT_FALSE(dialog.canCreate());
     EXPECT_EQ(dialog.hint().rfind("! ", 0), 0u) << dialog.hint();
     EXPECT_FALSE(dialog.createButton()->isEnabled());
 
-    dialog.classNameField()->setText(L"Good");
+    dialog.classNameField()->setText(u"Good");
     EXPECT_TRUE(dialog.canCreate());
     EXPECT_TRUE(dialog.createButton()->isEnabled());
 }
@@ -128,14 +129,14 @@ TEST_F(NewControllerDialogTest, TheHeaderFollowsTheClassNameUntilTheUserTypesThe
     NewControllerDialog dialog;
     dialog.setContext(document, "SaveController", "SaveController.h");
 
-    dialog.classNameField()->setText(L"Foo");
-    EXPECT_EQ(wideToUtf8(dialog.headerField()->text()), "Foo.h");
-    dialog.classNameField()->setText(L"FooBar");
-    EXPECT_EQ(wideToUtf8(dialog.headerField()->text()), "FooBar.h");
+    dialog.classNameField()->setText(u"Foo");
+    EXPECT_EQ(newui::utf16ToUtf8(dialog.headerField()->text()), "Foo.h");
+    dialog.classNameField()->setText(u"FooBar");
+    EXPECT_EQ(newui::utf16ToUtf8(dialog.headerField()->text()), "FooBar.h");
 
-    dialog.headerField()->setText(L"custom.h");   // the user's own
-    dialog.classNameField()->setText(L"Baz");
-    EXPECT_EQ(wideToUtf8(dialog.headerField()->text()), "custom.h") << "no longer follows";
+    dialog.headerField()->setText(u"custom.h");   // the user's own
+    dialog.classNameField()->setText(u"Baz");
+    EXPECT_EQ(newui::utf16ToUtf8(dialog.headerField()->text()), "custom.h") << "no longer follows";
 }
 
 TEST_F(NewControllerDialogTest, AcceptCapturesTheChoiceAndClosesWithOk) {
@@ -153,7 +154,7 @@ TEST_F(NewControllerDialogTest, AcceptCapturesTheChoiceAndClosesWithOk) {
 TEST_F(NewControllerDialogTest, AcceptRefusesAnUnusableChoiceAndLeavesTheDialogOpen) {
     NewControllerDialog dialog;
     dialog.setContext(document, "SaveController", "SaveController.h");
-    dialog.headerField()->setText(L"../escape.h");
+    dialog.headerField()->setText(u"../escape.h");
 
     EXPECT_FALSE(dialog.accept());
     EXPECT_EQ(dialog.result(), newui::DialogResult::None);
