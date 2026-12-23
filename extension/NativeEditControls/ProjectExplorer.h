@@ -120,6 +120,10 @@ namespace CodeToolsVsix
         newui::Delegate<ProjectExplorer, const MemberEditRequest&, std::string&> onMemberEditNow;
         newui::Delegate<ProjectExplorer, const std::string&, const ClassEditBackend*&> onBackendWanted;
         newui::Delegate<ProjectExplorer, const std::string&, const std::string&, MemberText, std::string&> onMemberTextWanted;
+        // New File... and New Folder... on a folder of the Files view, or on the space under its rows (the root): the folder.
+        // The menu has them only while something listens.
+        newui::Delegate<ProjectExplorer, const std::string&> onNewFile;
+        newui::Delegate<ProjectExplorer, const std::string&> onNewFolder;
         InlineEditField* inlineEditor() const { return inline_; }   // F2's editor, null until first used
         std::vector<std::string> diagramFiles() const;   // the folder's .ctdiagram files, sorted
         const std::string& activeFile() const { return activeFile_; }
@@ -294,6 +298,7 @@ namespace CodeToolsVsix
         newui::SyncReturn handleChip(newui::Button& sender);
         newui::SyncReturn handleTreeMouseDown(newui::View& sender, const newui::Point& pt, std::uint32_t buttons, std::uint32_t keys);
         void showContextMenu();
+        void showFolderMenu(const std::string& folder);
         void showOwnershipMenu(const std::vector<std::size_t>& path);   // a field's relationship badge clicked (CL-4)
         // Member edits: what the Symbols row at `path` is (a member, a section, a class); false for anything else.
         bool memberPlaceAt(const std::vector<std::size_t>& path, MemberMenuPlace& place) const;

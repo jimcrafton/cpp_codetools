@@ -97,6 +97,7 @@ namespace CodeToolsVsix
         bool templated = false;         // a class template (not one of its specializations): the template icon
         std::shared_ptr<const ExplorerCard> card;   // what the detail pane shows while this row is selected; null for none
         std::string path;        // what a double-click opens; empty for nothing
+        std::string folder;      // the Files view's folder rows: the folder itself (New File... makes files there)
         std::size_t line = 0;    // 1-based; 0 = open the file without moving the caret
         std::size_t endLine = 0; // the last line of the section to highlight when it opens (0: none)
         // With endColumn > 0, instead of whole lines: the exact text line:column .. endLine:endColumn is the section

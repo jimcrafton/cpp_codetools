@@ -10,6 +10,7 @@
 #include "DocumentsController.h"
 #include "ExplorerController.h"
 #include "McpController.h"
+#include "NewFileController.h"
 #include "OptionsDialog.h"
 #include "OutputController.h"
 #include "RunController.h"
@@ -83,6 +84,7 @@ namespace codetools
 
         // Menu item -> command id.
         const std::vector<std::pair<std::string, std::string>> kMenuBindings = {
+            {"File/New File...", "file.newFile"},
             {"File/New/Class Diagram", "file.newClassDiagram"},
             {"File/Open Folder...", "file.openFolder"},
             {"File/Open File...", "file.openFile"},
@@ -183,6 +185,7 @@ namespace codetools
         claude_ = root.createOwned<ClaudeController>(*mcp_, *explorer_, *build_, *debugger_);
         workspace_ = root.createOwned<WorkspaceController>(session_, sessionPath_);
         run_ = root.createOwned<RunController>();
+        newFile_ = root.createOwned<NewFileController>();
         bob_ = root.createOwned<BobLanguageController>();
         cpp_ = root.createOwned<CppLanguageController>();
         languageCommands_ = root.createOwned<LanguageCommandsController>();
@@ -220,6 +223,7 @@ namespace codetools
         parts.claude = claude_;
         workspace_->bind(context_, parts);
         run_->bind(context_, *build_, *debugger_, *workspace_);
+        newFile_->bind(context_, *build_, *explorer_);
         bob_->bind(context_, *build_);
         cpp_->bind(context_);
         languageCommands_->bind(context_, { bob_, cpp_ });

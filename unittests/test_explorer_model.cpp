@@ -125,6 +125,7 @@ TEST_F(ExplorerModelTest, AFileRowOpensItsPathAndAFolderOpensNothing) {
     model.setRoot(buildFilesTree(dir_.string()));
 
     EXPECT_TRUE(model.nodeAt({ 0 })->path.empty());
+    EXPECT_EQ(fs::path(model.nodeAt({ 0 })->folder), dir_ / "src");
     const ExplorerNode* file = model.nodeAt({ 0, 0 });
     ASSERT_NE(file, nullptr);
     EXPECT_EQ(file->kind, ExplorerNode::Kind::File);

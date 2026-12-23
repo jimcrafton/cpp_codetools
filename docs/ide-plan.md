@@ -473,10 +473,23 @@ true, saves open documents and configures the selected preset), each answering s
 of removed/added lines. Tests: nativeeditcontrols_tests CMakeEditService.* (5), cppbuild_tests (model). Checked live
 over MCP on a scratch project: dry run, add source (disk), duplicate add (unchanged), add link + configure + build,
 removals into an open unsaved editor.
-Next: explorer "Add to target" / "Remove from target" (and new files from the Designer/codegen) on the same service;
+**Status 2026-12-22: NP-0 New File is built** (feature 34). Ctrl+N and File > New File... (`file.newFile`), and New File... /
+New Folder... on a folder of the explorer's Files view (or the space under its rows: the opened folder).
+- `ide/NewFile` (no UI): the kinds and their text (`.cpp`/`.h` pair, `.h`, `.cpp`, `.newui`, `.json5`, `.md`, plain), the
+  name and folder checks, writing (all or none, never over a file already there) and `targetsFor`, which orders the targets
+  for a folder: those with files in it, most first, then those of the nearest folder above.
+- `ide/NewFileDialog` (`Resources/newfile.newui`): the folder starts as the active document's, else the opened one. "Add to
+  target" shows for a `.cpp` or a pair in a configured CMake project; a target with files in exactly that folder is
+  preselected, else "Don't add to a target". An edit CMake can't take is refused in the dialog, before anything is written.
+- `ide/NewFileController`: writes the files, adds the `.cpp` (not the header) through `CMakeEditService`, configures (which
+  saves the open documents, as `cmake_add_source` does), and opens the files.
+- Tests: ide_tests `NewFile*`, codetools_guitests `NewFileGui*`. Not here yet: bob targets, MCP tools (NP-4), and Add Class
+  still picks its target by its own rule (the first with a file near).
+
+Next: explorer "Add to target" / "Remove from target" for existing files (and new files from the Designer/codegen) on the same service;
 then add target, definitions/include dirs, rename. Add target is also what New Project builds on (proposed
 2026-12-21: [feature-roadmap.md](feature-roadmap.md) feature 34). **Priority raised 2026-12-22 (user):** feature 34
-goes first, in the order NP-0 New File (with "Add to target"), NP-1 Add Target, NP-2 New Project; see its step table.
+goes first, in the order NP-0 New File (built, above), NP-1 Add Target, NP-2 New Project; see its step table.
 
 - Built from what exists: `lex::cmake::parse` (every command and argument with its exact source range,
   tolerant of half-edited files) finds where to edit; `cmakemodel` (File API) says which file/line/command

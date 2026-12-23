@@ -121,6 +121,7 @@ namespace CodeToolsVsix
                 if (isDir) {
                     if (isSkippedFolder(name)) continue;
                     child.kind = ExplorerNode::Kind::Folder;
+                    child.folder = full;
                     child.detail = detail ? detail(full, true) : std::string();
                     child.badge = badge ? badge(full, true) : ExplorerNode::Badge::None;
                     child.loaded = false;

@@ -1486,6 +1486,18 @@ namespace CodeToolsVsix
                 }
             }
         }
+        if ((buttons & newui::mbmRightButton) != 0 && loop_ != nullptr && mode_ == ExplorerMode::Files && !root_.empty()) {
+            const newui::TreeController& rows = tree_->controller();
+            const std::size_t row = rows.indexAt(point.y);
+            const ExplorerNode* node = row < rows.visibleCount() ? model_->nodeAt(rows.pathAt(row)) : nullptr;
+            const std::string folder = row >= rows.visibleCount() ? root_
+                : node != nullptr ? node->folder : std::string();
+            if (folder.empty()) {
+                return newui::SyncReturn::Ignored;
+            }
+            loop_->post(this, [this, folder]() { showFolderMenu(folder); });
+            return newui::SyncReturn::Handled;
+        }
         // The tree has selected the row under the press already; the menu comes after the press.
         if ((buttons & newui::mbmRightButton) == 0 || loop_ == nullptr || mode_ != ExplorerMode::Symbols) {
             return newui::SyncReturn::Ignored;
@@ -1511,6 +1523,32 @@ namespace CodeToolsVsix
             newui::ContextMenu contextMenu;
             contextMenu.show(rootView->windowHandle(), *menu, at.x, at.y);
         }
+        menu->free();
+    }
+
+    void ProjectExplorer::showFolderMenu(const std::string& folder)
+    {
+        const newui::RootView* rootView = tree_->rootView();
+        if (rootView == nullptr || (onNewFile.empty() && onNewFolder.empty())) {
+            return;
+        }
+        auto* menu = view_->createOwned<newui::MenuItem>();
+        auto add = [this, menu, &folder](const std::string& label, newui::Delegate<ProjectExplorer, const std::string&>& event) {
+            if (event.empty()) {
+                return;
+            }
+            newui::MenuItem* entry = menu->addChild(new newui::MenuItem(label));
+            entry->onClick.add([this, folder, &event](newui::MenuItem&) {
+                loop_->post(this, [this, folder, &event]() { event(*this, folder); });   // after the menu has closed
+                return newui::SyncReturn::Handled;
+            });
+        };
+        add("New &File...", onNewFile);
+        add("New F&older...", onNewFolder);
+        POINT at{};
+        ::GetCursorPos(&at);
+        newui::ContextMenu contextMenu;
+        contextMenu.show(rootView->windowHandle(), *menu, at.x, at.y);
         menu->free();
     }
 
