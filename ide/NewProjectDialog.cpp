@@ -9,8 +9,9 @@
 
 namespace codetools
 {
-    NewProjectDialog::NewProjectDialog(std::vector<ProjectTemplate> templates, const std::filesystem::path& location)
-        : templates_(std::move(templates))
+    NewProjectDialog::NewProjectDialog(std::vector<ProjectTemplate> templates, const std::filesystem::path& location,
+                                       std::map<std::string, std::filesystem::path> named)
+        : templates_(std::move(templates)), named_(std::move(named))
     {
         if (templates_.empty())
         {
@@ -24,12 +25,16 @@ namespace codetools
         optionRow_ = rootView().findView<newui::SubView>("newProjectOptionRow");
         option_ = rootView().findView<newui::Toggle>("newProjectOption");
         optionLabel_ = rootView().findView<newui::Label>("newProjectOptionLabel");
+        localLabel_ = rootView().findView<newui::Label>("newProjectLocalLabel");
+        localRow_ = rootView().findView<newui::SubView>("newProjectLocalRow");
+        local_ = rootView().findView<newui::TextField>("newProjectLocal");
         hint_ = rootView().findView<newui::Label>("newProjectHint");
+        auto* browseLocal = rootView().findView<newui::Button>("newProjectLocalBrowse");
         create_ = rootView().findView<newui::Button>("newProjectCreate");
         auto* browseButton = rootView().findView<newui::Button>("newProjectBrowse");
         auto* cancel = rootView().findView<newui::Button>("newProjectCancel");
         if (template_ == nullptr || name_ == nullptr || location_ == nullptr || optionRow_ == nullptr || option_ == nullptr || optionLabel_ == nullptr ||
-            hint_ == nullptr || create_ == nullptr || browseButton == nullptr || cancel == nullptr)
+            localLabel_ == nullptr || localRow_ == nullptr || local_ == nullptr || browseLocal == nullptr || hint_ == nullptr || create_ == nullptr || browseButton == nullptr || cancel == nullptr)
         {
             throw std::runtime_error("NewProjectDialog::NewProjectDialog: newproject.newui lacks a control");
         }
@@ -43,7 +48,7 @@ namespace codetools
         template_->setSelectedIndex(0);
         location_->setText(std::filesystem::path(location).make_preferred().wstring());
 
-        for (newui::TextField* field : {name_, location_})
+        for (newui::TextField* field : {name_, location_, local_})
         {
             field->model().onChanged.add([this](newui::Model&) {
                 refresh();
@@ -55,7 +60,7 @@ namespace codetools
             });
         }
         template_->onSelectionChanged.add([this](newui::DropDownList&) {
-            refresh();
+            showTemplate();
             return newui::SyncReturn::Handled;
         });
         option_->onCheckedChanged.add([this](newui::Toggle&) {
@@ -63,7 +68,11 @@ namespace codetools
             return newui::SyncReturn::Handled;
         });
         browseButton->onClick.add([this](newui::Control&) {
-            browse();
+            browse(*location_, "Location of the new project's folder");
+            return newui::SyncReturn::Handled;
+        });
+        browseLocal->onClick.add([this](newui::Control&) {
+            browse(*local_, "Folder of your own to use");
             return newui::SyncReturn::Handled;
         });
         create_->onClick.add([this](newui::Control&) {
@@ -75,6 +84,20 @@ namespace codetools
             return newui::SyncReturn::Handled;
         });
         rootView().setFocusedSubView(name_);
+        showTemplate();
+    }
+
+    void NewProjectDialog::showTemplate()
+    {
+        const ProjectTemplate& from = chosen();
+        optionRow_->setVisible(!from.option.id.empty());
+        optionLabel_->setText(from.option.label);
+        const bool local = !from.local.label.empty();
+        localLabel_->setVisible(local);
+        localLabel_->setText(from.local.label);
+        localRow_->setVisible(local);
+        const auto known = local ? named_.find(from.local.name) : named_.end();
+        local_->setText(known != named_.end() ? known->second.wstring() : std::wstring());
         refresh();
     }
 
@@ -89,14 +112,16 @@ namespace codetools
         request.name = newui::wideToUtf8(name_->text());
         request.location = std::filesystem::path(location_->text());
         request.option = !chosen().option.id.empty() && option_->isChecked();
+        if (!chosen().local.label.empty())
+        {
+            request.local = std::filesystem::path(local_->text());
+        }
         return request;
     }
 
     void NewProjectDialog::refresh()
     {
         const ProjectTemplate& from = chosen();
-        optionRow_->setVisible(!from.option.id.empty());
-        optionLabel_->setText(from.option.label);
         const NewProjectRequest request = read();
         const std::string problem = checkNewProject(from, request);
         create_->setEnabled(problem.empty());
@@ -105,15 +130,15 @@ namespace codetools
         hint_->setText(from.description + "\n" + says);
     }
 
-    void NewProjectDialog::browse()
+    void NewProjectDialog::browse(newui::TextField& field, const std::string& title)
     {
         newui::FileDialogOptions options;
-        options.title = "Location of the new project's folder";
-        options.initialDirectory = newui::wideToUtf8(location_->text());
+        options.title = title;
+        options.initialDirectory = newui::wideToUtf8(field.text());
         std::string selected;
         if (newui::Dialog::showBrowseForFolder(frameHandle(), options, selected))
         {
-            location_->setText(newui::utf8ToWide(selected));
+            field.setText(newui::utf8ToWide(selected));
         }
     }
 

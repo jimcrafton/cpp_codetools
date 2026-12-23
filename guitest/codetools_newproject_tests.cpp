@@ -89,6 +89,15 @@ bool buildSays(guitest::App& app, const std::string& text) {
     return waitFor(std::chrono::minutes(3), [&]() { return app.property("buildStatus", "text").find(text) != std::string::npos; });
 }
 
+// Selects the template `down` rows below the first.
+void pick(guitest::App& app, int down, const std::string& name) {
+    app.click("newProjectTemplate");   // focus; the arrows move the selection
+    for (int i = 0; i < down; ++i) {
+        app.key(VK_DOWN);
+    }
+    ASSERT_EQ(app.textOf("newProjectTemplate"), name);
+}
+
 } // namespace
 
 TEST(NewProjectGui, AConsoleAppIsWrittenOpenedConfiguredAndBuilds) {
@@ -143,10 +152,7 @@ TEST(NewProjectGui, ABobProgramIsWrittenAndOpened) {
     Place place;
     guitest::App app(CODETOOLS_EXE, place.arguments());
     openDialog(app);
-    app.click("newProjectTemplate");   // focus; the arrows move the selection
-    app.key(VK_DOWN);
-    app.key(VK_DOWN);
-    ASSERT_EQ(app.textOf("newProjectTemplate"), "bob program");
+    pick(app, 3, "bob program");
     EXPECT_FALSE(app.find("newProjectOptionRow").visible) << "it has nothing to tick";
     app.click("newProjectName");
     app.type(L"hello");
@@ -155,4 +161,65 @@ TEST(NewProjectGui, ABobProgramIsWrittenAndOpened) {
     ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return selectedTab(app).rfind("hello.bob", 0) == 0; })) << tabs(app);
     EXPECT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("buildPreset") == "debug"; })) << app.textOf("buildPreset");
     EXPECT_TRUE(fs::exists(place.root() / "hello" / "bob.json5"));
+}
+
+TEST(NewProjectGui, ASharedLibraryBuildsAndRunsItsProgram) {
+    Place place;
+    guitest::App app(CODETOOLS_EXE, place.arguments());
+    openDialog(app);
+    pick(app, 2, "Shared library");
+    EXPECT_FALSE(app.find("newProjectLocalRow").visible);
+    app.click("newProjectName");
+    app.type(L"shapes");
+    ASSERT_TRUE(hintSays(app, "Creates ")) << app.property("newProjectHint", "text");
+    app.key(VK_RETURN);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return selectedTab(app).rfind("shapes.cpp", 0) == 0; })) << tabs(app);
+    ASSERT_TRUE(buildSays(app, "Configure succeeded")) << app.property("buildStatus", "text") << "\n" << app.textOf("buildOutput");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("buildTarget").rfind("shapes_app ", 0) == 0; })) << app.textOf("buildTarget") << ": what F5 starts";
+    app.key(VK_F5, true);
+    EXPECT_TRUE(waitFor(std::chrono::minutes(2), [&]() { return app.textOf("programText").find("shapes 1") != std::string::npos; }))
+        << app.property("buildStatus", "text");
+}
+
+TEST(NewProjectGui, ABobLibraryIsBuiltAsItsDll) {
+    Place place;
+    guitest::App app(CODETOOLS_EXE, place.arguments());
+    openDialog(app);
+    pick(app, 4, "bob library");
+    app.click("newProjectName");
+    app.type(L"greet");
+    ASSERT_TRUE(hintSays(app, "Creates ")) << app.property("newProjectHint", "text");
+    app.key(VK_RETURN);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return selectedTab(app).rfind("greet.bob", 0) == 0; })) << tabs(app);
+    EXPECT_TRUE(fs::exists(place.root() / "greet" / "src" / "greet_app.bob"));
+}
+
+TEST(NewProjectGui, ALocalFolderStartsAsTheNamedOneAndGoesInTheUserPresets) {
+    Place place;
+    const fs::path own = place.root() / "mynewui";
+    fs::create_directories(own / "include" / "newui");
+    fs::create_directories(place.root() / "settings");
+    std::ofstream(place.root() / "settings" / "settings.json5") << "{ build: { namedFolders: \"newui=" << own.generic_string() << "\" } }\n";
+    guitest::App app(CODETOOLS_EXE, place.arguments());
+    openDialog(app);
+    pick(app, 6, "newui app");
+    EXPECT_FALSE(app.find("newProjectOptionRow").visible);
+    EXPECT_TRUE(app.find("newProjectLocalRow").visible);
+    EXPECT_EQ(fs::path(app.textOf("newProjectLocal")), own);
+    app.click("newProjectName");
+    app.type(L"window");
+    EXPECT_TRUE(hintSays(app, "has no include/newui/newui.h")) << app.property("newProjectHint", "text");
+    EXPECT_FALSE(app.find("newProjectCreate").enabled);
+    // Enough of a newui to configure.
+    std::ofstream(own / "include" / "newui" / "newui.h") << "";
+    std::ofstream(own / "CMakeLists.txt") << "add_library(newui INTERFACE)\nfunction(newui_add_resources)\nendfunction()\n";
+    app.key('A', true);
+    app.type(L"window2");
+    ASSERT_TRUE(hintSays(app, "Creates ")) << app.property("newProjectHint", "text");
+    app.click("newProjectCreate");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return selectedTab(app).rfind("main.cpp", 0) == 0; })) << tabs(app);
+    ASSERT_TRUE(buildSays(app, "Configure succeeded")) << app.property("buildStatus", "text") << "\n" << app.textOf("buildOutput");
+    EXPECT_EQ(app.textOf("buildPreset"), "Debug (local)");
+    EXPECT_NE(place.read("window2/CMakeUserPresets.json").find("mynewui"), std::string::npos);
+    EXPECT_EQ(place.read("window2/CMakeLists.txt").find("mynewui"), std::string::npos);
 }

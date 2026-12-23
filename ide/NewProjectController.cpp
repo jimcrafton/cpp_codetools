@@ -8,7 +8,10 @@
 #include "OutputController.h"
 #include "Session.h"
 
+#include <Settings.h>
+
 #include <build/cmakebackend.h>
+#include <build/directories.h>
 #include <paths/paths.h>
 
 #include <newui/bundle.h>
@@ -72,7 +75,12 @@ namespace codetools
 
         std::optional<NewProjectDialog::Result> asked;
         {
-            NewProjectDialog dialog(std::move(templates), defaultLocation());
+            std::map<std::string, std::filesystem::path> named = build::directories().named;
+            if (const std::wstring bob = CodeToolsVsix::Settings::instance().getString(CodeToolsVsix::Settings::kBobRoot); !bob.empty())
+            {
+                named.emplace("bob", bob);   // a named folder of that name wins
+            }
+            NewProjectDialog dialog(std::move(templates), defaultLocation(), std::move(named));
             dialog.showModal(context_->frame);
             asked = dialog.result();
         }
@@ -101,6 +109,11 @@ namespace codetools
         const std::filesystem::path folder = asked->request.folder();
         std::string made = "Created " + folder.u8string();
         explorer_->openFolder(folder.u8string());
+        if (!project.preset.empty())
+        {
+            build_->select(project.preset);
+        }
+        build_->setPreferredTarget(project.target);   // selected once the targets are read
         const std::shared_ptr<build::Backend> backend = build_->session().backend();
         if (backend != nullptr && backend->kind() == build::CMakeBackend::kKind && !build_->run(build::Action::Configure, "", error))
         {

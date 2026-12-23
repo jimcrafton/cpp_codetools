@@ -430,15 +430,33 @@ bool buildOrder(const Project& project, const Target& target, std::vector<BuildU
     return true;
 }
 
+const Target* Project::dllFor(const Target& forTarget, const Unit& unit) const {
+    if (forTarget.kind == TargetKind::Uefi || forTarget.kind == TargetKind::Freestanding) {
+        return nullptr;
+    }
+    for (const Target& t : targets) {
+        if (t.kind == TargetKind::BobDll && t.name == unit.name && t.main.lexically_normal() == unit.file.lexically_normal()) {
+            return &t;
+        }
+    }
+    return nullptr;
+}
+
 std::filesystem::path unitOutput(const Project& project, const Profile& profile, const Target& target, const BuildUnit& unit) {
     if (unit.isMain) {
         return project.outputOf(profile.name, target);
+    }
+    if (const Target* dll = project.dllFor(target, unit.unit)) {
+        return project.outputOf(profile.name, *dll);
     }
     return project.moduleDir(profile.name) / std::filesystem::u8path(unit.unit.name + ".lib");
 }
 
 std::vector<std::string> bobcCommand(const Project& project, const std::filesystem::path& bobc, const Profile& profile,
                                      const Target& target, const BuildUnit& unit) {
+    if (const Target* dll = unit.isMain ? nullptr : project.dllFor(target, unit.unit)) {
+        return bobcCommand(project, bobc, profile, *dll, BuildUnit{unit.unit, true});
+    }
     std::vector<std::string> args{bobc.u8string(), unit.unit.file.u8string(), "-o", unitOutput(project, profile, target, unit).u8string()};
     if (unit.isMain) {
         switch (target.kind) {

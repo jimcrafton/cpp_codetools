@@ -38,6 +38,9 @@ std::string typeOf(bob::TargetKind kind) {
 // What bobc writes for one unit of a target: its output and the files beside it.
 std::vector<std::filesystem::path> writtenFiles(const bob::Project& project, const bob::Profile& profile, const bob::Target& target,
                                                 const bob::BuildUnit& unit) {
+    if (const bob::Target* dll = unit.isMain ? nullptr : project.dllFor(target, unit.unit)) {
+        return writtenFiles(project, profile, *dll, bob::BuildUnit{unit.unit, true});
+    }
     const std::filesystem::path out = bob::unitOutput(project, profile, target, unit);
     std::vector<std::filesystem::path> files{out};
     const auto beside = [&](const char* extension) {
@@ -53,6 +56,7 @@ std::vector<std::filesystem::path> writtenFiles(const bob::Project& project, con
     } else if (target.kind == bob::TargetKind::BobDll) {
         beside(".lib");
         beside(".bobi");
+        beside(".h");
         beside(".exp");
     }
     return files;
@@ -215,10 +219,11 @@ bool BobBackend::upToDate(const bob::Project& project, const bob::Profile& profi
     if (modified(project.folder / bob::Project::kFile, has) > built) {
         return false;   // the flags may have changed
     }
-    // What it imports (a program: every module before it, as it links them all).
+    // What it imports (a program or DLL: every module before it, as it links them all).
+    const bool links = unit.isMain || project.dllFor(target, unit.unit) != nullptr;
     for (std::size_t i = 0; i < index; ++i) {
         const bob::BuildUnit& before = order[i];
-        const bool imported = unit.isMain || std::find(unit.unit.imports.begin(), unit.unit.imports.end(), before.unit.name) != unit.unit.imports.end();
+        const bool imported = links || std::find(unit.unit.imports.begin(), unit.unit.imports.end(), before.unit.name) != unit.unit.imports.end();
         if (!imported) {
             continue;
         }
@@ -229,7 +234,7 @@ bool BobBackend::upToDate(const bob::Project& project, const bob::Profile& profi
         if (modified(bobi.replace_extension(".bobi"), has) > built) {
             return false;
         }
-        if (unit.isMain && modified(bob::unitOutput(project, profile, target, before), has) > built) {
+        if (links && modified(bob::unitOutput(project, profile, target, before), has) > built) {
             return false;
         }
     }
@@ -320,9 +325,7 @@ bool BobBackend::buildSteps(const std::string& choice, Action action, const std:
             if (action == Action::Build && upToDate(project, *profile, *t, order, i, rebuilt)) {
                 continue;
             }
-            if (!order[i].isMain) {
-                rebuilt.insert(order[i].unit.name);
-            }
+            rebuilt.insert(order[i].unit.name);   // a target's main file too: another target may import it
             BuildStep step;
             step.command = bob::bobcCommand(project, bobc, *profile, *t, order[i]);
             if (json) {

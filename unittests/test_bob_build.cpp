@@ -290,6 +290,14 @@ TEST(BobProject, BobcCommandLinesFollowTheProfileAndTheTargetsKind) {
                                                      "--module-path=" + debugOut.u8string(), "--module-path=" + lib.u8string(), "-O0", "--cpu=v2"}));
     EXPECT_EQ(mainArgs(4)[2], "--dll");
     EXPECT_EQ(mainArgs(5)[2], "--dll=bob");
+    // An imported module that is a bobdll target of its own is built as that DLL, for programs that run on Windows.
+    bob::Project dll = p;
+    dll.targets[5].name = "geometry";
+    EXPECT_EQ(bob::unitOutput(dll, dll.profiles[0], dll.targets[0], order[0]), debugOut / "geometry.dll");
+    EXPECT_EQ(bob::bobcCommand(dll, bobc, dll.profiles[0], dll.targets[0], order[0]),
+              bob::bobcCommand(dll, bobc, dll.profiles[0], dll.targets[5], bob::BuildUnit{order[0].unit, true}));
+    EXPECT_EQ(bob::unitOutput(dll, dll.profiles[0], dll.targets[3], order[0]), debugOut / "geometry.lib") << "a freestanding image";
+    EXPECT_EQ(bob::unitOutput(p, p.profiles[0], p.targets[0], order[0]), debugOut / "geometry.lib") << "geob is not what it imports";
     // Modules are compiled the same for every kind (no --profile, --entry or --subsystem).
     ASSERT_TRUE(bob::buildOrder(p, p.targets[3], order, error)) << error;
     const std::vector<std::string> moduleArgs = bob::bobcCommand(p, bobc, p.profiles[0], p.targets[3], order[0]);

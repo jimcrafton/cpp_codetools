@@ -127,7 +127,7 @@ add_executable(ide_tests test_workspace_state.cpp test_run_target.cpp test_optio
     ../ide/Session.cpp ../ide/StateFile.cpp ../ide/Workspace.cpp ../ide/OptionsCatalog.cpp ../ide/ProjectTemplates.cpp)
 target_include_directories(ide_tests PRIVATE "${CMAKE_SOURCE_DIR}/ide" "${CMAKE_SOURCE_DIR}/extension/NativeEditControls")
 target_link_libraries(ide_tests PRIVATE newui paths cppbuild cmakemodel lex GTest::gtest_main)
-target_compile_definitions(ide_tests PRIVATE IDE_TEST_TEMPLATES="${CMAKE_SOURCE_DIR}/ide/Resources/templates" BOB_TEST_ROOT="${CPPCODETOOLS_BOB_ROOT}")
+target_compile_definitions(ide_tests PRIVATE IDE_TEST_TEMPLATES="${CMAKE_SOURCE_DIR}/ide/Resources/templates" NEWUI_TEST_ROOT="${newui_SOURCE_DIR}" BOB_TEST_ROOT="${CPPCODETOOLS_BOB_ROOT}")
 if(MSVC)
     target_compile_options(ide_tests PRIVATE /utf-8)
 endif()

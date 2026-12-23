@@ -3,6 +3,7 @@
 #include "StateFile.h"
 
 #include <cmakemodel/newtarget.h>
+#include <lex/json5_edit.h>
 #include <paths/paths.h>
 
 #include <json5/json5_input.hpp>
@@ -15,7 +16,8 @@
 #include <map>
 
 JSON5_CLASS(codetools::TemplateOption, id, label, folder)
-JSON5_CLASS(codetools::ProjectTemplate, name, description, order, names, base, open, option)
+JSON5_CLASS(codetools::TemplateLocal, label, name, variable, files)
+JSON5_CLASS(codetools::ProjectTemplate, name, description, order, names, base, open, run, taken, option, local)
 
 namespace codetools
 {
@@ -160,7 +162,35 @@ namespace codetools
             {
                 return "option needs an id, a label and a folder in the template";
             }
+            if (!t.local.label.empty() && (t.names != ProjectTemplate::kCMakeNames || !isWord(t.local.variable) || t.local.files.empty() ||
+                                           !std::all_of(t.local.files.begin(), t.local.files.end(), [](const std::string& file) { return staysInside(fs::u8path(file)); })))
+            {
+                return "local needs a CMake variable and the files the folder has";
+            }
             return {};
+        }
+
+        // CMakeUserPresets.json: the project's presets again, with `variable` set to `folder`.
+        std::string userPresets(const std::string& variable, const fs::path& folder)
+        {
+            std::string path;
+            for (const char c : folder.lexically_normal().generic_u8string())
+            {
+                path += c == '$' ? std::string("${dollar}") : std::string(1, c);
+            }
+            const std::string value = newui::wideToUtf8(lex::json5::quote(newui::utf8ToWide(path)));
+            std::string configure;
+            std::string build;
+            for (const auto& [name, label] : {std::pair<const char*, const char*>{"debug", "Debug"}, {"release", "Release"}})
+            {
+                const std::string comma = configure.empty() ? "" : ",\n";
+                const std::string id = std::string(name) + "-local";
+                const std::string shown = std::string(label) + " (local)";
+                configure += comma + "    {\n      \"name\": \"" + id + "\",\n      \"displayName\": \"" + shown + "\",\n      \"inherits\": \"" + name +
+                             "\",\n      \"cacheVariables\": { \"" + variable + "\": " + value + " }\n    }";
+                build += comma + "    { \"name\": \"" + id + "\", \"displayName\": \"" + shown + "\", \"configurePreset\": \"" + id + "\" }";
+            }
+            return "{\n  \"version\": 3,\n  \"configurePresets\": [\n" + configure + "\n  ],\n  \"buildPresets\": [\n" + build + "\n  ]\n}\n";
         }
 
         // The files under `root`, in name order, added to `out`. Links are not followed.
@@ -287,6 +317,10 @@ namespace codetools
             {
                 return "GoogleTest has a target " + lower + " already.";
             }
+            if (std::any_of(from.taken.begin(), from.taken.end(), [&lower](const std::string& name) { return newui::toLowerCase(name) == lower; }))
+            {
+                return "The project has a target " + request.name + " of its own.";
+            }
         }
         if (!request.location.is_absolute())
         {
@@ -305,6 +339,23 @@ namespace codetools
         if (fs::exists(fs::symlink_status(folder, ec)) && (!fs::is_directory(fs::symlink_status(folder, ec)) || !fs::is_empty(folder, ec)))
         {
             return folder.u8string() + " is already there, and not empty.";
+        }
+        if (!from.local.label.empty() && !request.local.empty())
+        {
+            const std::string local = request.local.u8string();
+            if (!request.local.is_absolute())
+            {
+                return "Type the full path of the " + from.local.name + " folder.";
+            }
+            if (!paths::CheckedPath::check(request.local.wstring()).isLocal())
+            {
+                return "The " + from.local.name + " folder is not on this computer: " + local;
+            }
+            if (std::none_of(from.local.files.begin(), from.local.files.end(),
+                             [&](const std::string& file) { return fs::exists(request.local / fs::u8path(file), ec); }))
+            {
+                return local + " has no " + from.local.files.front() + ".";
+            }
         }
         return {};
     }
@@ -330,6 +381,22 @@ namespace codetools
         {
             error = "it has no file " + from.open + " to open";
             return false;
+        }
+        if (!fill(from.run, valuesFor(from, request), out.target, unknown))
+        {
+            error = "run has {{" + unknown + "}}, which means nothing here";
+            return false;
+        }
+        if (!from.local.label.empty() && !request.local.empty())
+        {
+            const fs::path presets = request.folder() / ProjectTemplate::kUserPresets;
+            if (std::any_of(out.files.begin(), out.files.end(), [&presets](const NewFileText& file) { return file.path == presets; }))
+            {
+                error = std::string("it has a ") + ProjectTemplate::kUserPresets + " already";
+                return false;
+            }
+            out.files.push_back({presets, userPresets(from.local.variable, request.local)});
+            out.preset = "debug-local";
         }
         return true;
     }

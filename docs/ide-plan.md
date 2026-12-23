@@ -521,7 +521,7 @@ configures it (Debug, the first preset) and shows its main file.
 - `ide/NewProjectController` asks about unsaved class edits before writing. `NewFile`'s `writeNewFiles` writes all or nothing. The
   last location is kept in the session file.
 - Tests: ide_tests `ProjectTemplates*` (they configure, build and run the CMake ones with a stand-in GoogleTest, and build the
-  bob one), codetools_guitests `NewProjectGui*`. Next: NP-3's templates.
+  bob one), codetools_guitests `NewProjectGui*`. NP-3's templates are below.
 
 **Status 2026-12-23: Tools and Directories is built** (NP-3's first step). Tools > Options > Build > Tools and Directories holds
 folders used for every project, in the user's `settings.json5`; an opened folder's `.codetools` can't set them.
@@ -529,15 +529,31 @@ folders used for every project, in the user's `settings.json5`; an opened folder
   (`build/directories.h`, applied in `CMakeBackend::prepare` from the next run). Visual Studio generator presets don't read the
   last two, and Ninja doesn't rebuild when they change. A folder that isn't there is left out, with a line in Output.
 - The editor searches the include folders after the project's own (`WorkspaceInfo::setIncludeFolders`).
-- Named folders (`newui=D:\code\newui`) are for New Project's templates; nothing reads them until those are built.
+- Named folders (`newui=D:\code\newui`) are what New Project starts a template's own-folder field with.
 - bob root, QEMU and OVMF moved to this page; their settings keys are unchanged.
 - Tests: cppbuild_tests `BuildDirectories*` (one builds with Ninja), nativeeditcontrols_tests `WorkspaceInfoTest*`, ide_tests
   `OptionsCatalog*`, codetools_guitests `CodetoolsOptionsGui*`.
 
+**Status 2026-12-23: NP-3's templates are built** (feature 34): shared library with a program that uses it, bob library with a
+program that imports it, C++ app + bob DLL, and newui app.
+- `template.json5` can now name the program F5 starts (`run`), target names the project already has (`taken`), and a folder of
+  the user's own (`local`). The dialog shows that folder as a field; it starts as the named folder of that name (bob: else the
+  bob root). Its path goes into the gitignored `CMakeUserPresets.json` as "Debug (local)" and "Release (local)", and the first
+  is selected. Empty: newui is downloaded, bobc is looked for in `BOB_ROOT`, then `PATH`.
+- newui app: C++17 (newui's headers don't compile as C++20 with MSVC), pinned to newui's `main` at `20eebf9`, needs Python 3
+  and CMake 3.28. To move the pin, change `GIT_TAG` in `templates/newui/CMakeLists.txt`.
+- C++ app + bob DLL: `bobc --dll` runs as a custom command, and its import library and C header are used as an imported target.
+- bob builds: a module that is also a `bobdll` target (same name and file) is built as that DLL wherever a Windows program
+  imports it, not as a static library too. `uefi` and `freestanding` targets still link it in.
+- Left out: a bob-only template for C-interface DLLs (importing the library in bob doesn't go through its C DLL), and a host
+  program in Launch Settings.
+- Tests: ide_tests `ProjectTemplates*` (real builds; newui only configures there), cppbuild_tests `BobProject*`,
+  codetools_guitests `NewProjectGui*`.
+
 Next: explorer "Add to target" / "Remove from target" for existing files (and new files from the Designer/codegen) on the same service;
 then definitions/include dirs, rename. Add target is also what New Project builds on (proposed
 2026-12-21: [feature-roadmap.md](feature-roadmap.md) feature 34). **Priority raised 2026-12-22 (user):** feature 34
-goes first: NP-0 New File, NP-1 Add Target and NP-2 New Project (built, above), then NP-3; see its step table.
+goes first: NP-0 New File, NP-1 Add Target and NP-2 New Project, then NP-3 (all built, above); NP-4 is left. See its step table.
 
 - Built from what exists: `lex::cmake::parse` (every command and argument with its exact source range,
   tolerant of half-edited files) finds where to edit; `cmakemodel` (File API) says which file/line/command

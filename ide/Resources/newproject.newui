@@ -4,10 +4,10 @@
   type: "Frame",
   title: "New Project",
   name: "newproject",
-  bounds: { type: "Rect", pos: { type: "Point", x: 200, y: 200 }, size: { type: "Size", width: 560, height: 392 } },
+  bounds: { type: "Rect", pos: { type: "Point", x: 200, y: 200 }, size: { type: "Size", width: 560, height: 456 } },
   rootView: {
     type: "RootView",
-    bounds: { type: "Rect", pos: { type: "Point", x: 0, y: 0 }, size: { type: "Size", width: 560, height: 354 } },
+    bounds: { type: "Rect", pos: { type: "Point", x: 0, y: 0 }, size: { type: "Size", width: 560, height: 418 } },
     visible: true,
     name: "rootview",
     layout: { type: "FlexLayout", orientation: "Vertical", spacing: 6, padding: 16, crossAxisAlignment: "Stretch" },
@@ -93,6 +93,38 @@
             style: { type: "LabelStyle", text: "", textColor: "WindowText" },
             layoutParams: { type: "FlexLayoutParams", weight: 1 },
             desiredSize: { type: "Size", width: 0, height: 20 },
+            desiredSizeOverride: true
+          }
+        ]
+      },
+      {
+        type: "Label",
+        name: "newProjectLocalLabel",
+        text: "",
+        style: { type: "LabelStyle", text: "", textColor: "WindowText" },
+        desiredSize: { type: "Size", width: 0, height: 20 },
+        desiredSizeOverride: true
+      },
+      {
+        type: "SubView",
+        visible: true,
+        name: "newProjectLocalRow",
+        layout: { type: "FlexLayout", orientation: "Horizontal", spacing: 8, crossAxisAlignment: "Center" },
+        desiredSize: { type: "Size", width: 0, height: 28 },
+        desiredSizeOverride: true,
+        childViews: [
+          {
+            type: "TextField",
+            name: "newProjectLocal",
+            layoutParams: { type: "FlexLayoutParams", weight: 1 },
+            desiredSize: { type: "Size", width: 0, height: 26 },
+            desiredSizeOverride: true
+          },
+          {
+            type: "Button",
+            name: "newProjectLocalBrowse",
+            text: "Browse...",
+            desiredSize: { type: "Size", width: 80, height: 26 },
             desiredSizeOverride: true
           }
         ]
