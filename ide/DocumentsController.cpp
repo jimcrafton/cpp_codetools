@@ -213,6 +213,10 @@ namespace codetools
                     });
                 }
             }
+            if (editor)
+            {
+                onEditorCreated(*this);
+            }
             return editor;
         });
         tabs_->setName("documentTabs");

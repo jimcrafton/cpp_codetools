@@ -103,6 +103,8 @@ namespace codetools
         // found) when a diagram is loaded; notice: (path, view) whenever they change.
         newui::Delegate<DocumentsController, const std::wstring&, classmodel::DiagramView&, bool&> onDiagramViewWanted;
         newui::Delegate<DocumentsController, const std::wstring&, const classmodel::DiagramView&> onDiagramViewChanged;
+        // An editor was made for a tab; the tab has it by the next turn of the run loop.
+        newui::Delegate<DocumentsController> onEditorCreated;
         // The C++ file in the selected tab changed.
         newui::Delegate<DocumentsController, const std::wstring&> onActiveSourceChanged;
         // The caret moved in the selected tab's C++ editor: its path and the 1-based line (what the explorer follows).
