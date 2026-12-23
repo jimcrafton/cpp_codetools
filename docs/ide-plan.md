@@ -508,10 +508,25 @@ typed in a new row in place; Enter adds, Escape or leaving the field writes noth
 - Tests: cmakemodel_tests `NewTargetPlan*` (one configures, builds and runs all four kinds, with a stand-in GoogleTest), ide_tests
   `ProjectModelTest*`, nativeeditcontrols_tests `ExplorerProducts*`, codetools_guitests `AddTargetGui*`.
 
+**Status 2026-12-22: NP-2 New Project is built** (feature 34). File > New Project... (`file.newProject`): template, name,
+location and, for the CMake ones, a GoogleTest tick. Create writes the files, opens the new folder as Open Folder does,
+configures it (Debug, the first preset) and shows its main file.
+- Templates are folders in `ide/Resources/templates`: console app, static library, bob program. `ide/ProjectTemplates.h` says
+  what goes in one (`template.json5`, `{{name}}`, `{{ident}}`, lines and a folder kept only when the option is ticked, a shared
+  `_cmake` base). A new one needs no code. They can't run commands or write outside the new folder.
+- The user's own go in `templates` beside `settings.json5`. An opened folder's are not read: a cloned repository could offer
+  files to build and run.
+- New CMake projects are C++20 at `/W4`, with Ninja Debug and Release presets building into `out/`. The tick downloads GoogleTest,
+  pinned to 1.17.0 as in Add Target.
+- `ide/NewProjectController` asks about unsaved class edits before writing. `NewFile`'s `writeNewFiles` writes all or nothing. The
+  last location is kept in the session file.
+- Tests: ide_tests `ProjectTemplates*` (they configure, build and run the CMake ones with a stand-in GoogleTest, and build the
+  bob one), codetools_guitests `NewProjectGui*`. Next: NP-3's templates.
+
 Next: explorer "Add to target" / "Remove from target" for existing files (and new files from the Designer/codegen) on the same service;
 then definitions/include dirs, rename. Add target is also what New Project builds on (proposed
 2026-12-21: [feature-roadmap.md](feature-roadmap.md) feature 34). **Priority raised 2026-12-22 (user):** feature 34
-goes first, in the order NP-0 New File and NP-1 Add Target (built, above), NP-2 New Project; see its step table.
+goes first: NP-0 New File, NP-1 Add Target and NP-2 New Project (built, above), then NP-3; see its step table.
 
 - Built from what exists: `lex::cmake::parse` (every command and argument with its exact source range,
   tolerant of half-edited files) finds where to edit; `cmakemodel` (File API) says which file/line/command

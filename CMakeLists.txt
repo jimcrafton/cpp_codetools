@@ -826,9 +826,12 @@ add_executable(codetools
     ide/NewFile.cpp
     ide/NewFileController.cpp
     ide/NewFileDialog.cpp
+    ide/NewProjectController.cpp
+    ide/NewProjectDialog.cpp
     ide/OptionsCatalog.cpp
     ide/OptionsDialog.cpp
     ide/OutputController.cpp
+    ide/ProjectTemplates.cpp
     ide/RunController.cpp
     ide/RunTarget.cpp
     ide/Session.cpp

@@ -121,12 +121,13 @@ add_executable(paths_tests test_paths.cpp)
 target_link_libraries(paths_tests PRIVATE paths GTest::gtest_main)
 
 # ide_tests - the IDE's kept state (ide/Session, ide/Workspace), what F5 starts (ide/RunTarget), the Options
-# catalog (ide/OptionsCatalog), New File (ide/NewFile) and the Products view's project models: no window.
-add_executable(ide_tests test_workspace_state.cpp test_run_target.cpp test_options_catalog.cpp test_new_file.cpp test_project_model.cpp ../ide/RunTarget.cpp
+# catalog (ide/OptionsCatalog), New File (ide/NewFile), New Project's templates (ide/ProjectTemplates) and the Products view's project models: no window.
+add_executable(ide_tests test_workspace_state.cpp test_run_target.cpp test_options_catalog.cpp test_new_file.cpp test_project_model.cpp test_project_templates.cpp ../ide/RunTarget.cpp
     ../ide/NewFile.cpp ../ide/BobProjectModel.cpp ../ide/CMakeProjectModel.cpp ../extension/NativeEditControls/ProjectModel.cpp
-    ../ide/Session.cpp ../ide/StateFile.cpp ../ide/Workspace.cpp ../ide/OptionsCatalog.cpp)
+    ../ide/Session.cpp ../ide/StateFile.cpp ../ide/Workspace.cpp ../ide/OptionsCatalog.cpp ../ide/ProjectTemplates.cpp)
 target_include_directories(ide_tests PRIVATE "${CMAKE_SOURCE_DIR}/ide" "${CMAKE_SOURCE_DIR}/extension/NativeEditControls")
 target_link_libraries(ide_tests PRIVATE newui paths cppbuild cmakemodel lex GTest::gtest_main)
+target_compile_definitions(ide_tests PRIVATE IDE_TEST_TEMPLATES="${CMAKE_SOURCE_DIR}/ide/Resources/templates" BOB_TEST_ROOT="${CPPCODETOOLS_BOB_ROOT}")
 if(MSVC)
     target_compile_options(ide_tests PRIVATE /utf-8)
 endif()

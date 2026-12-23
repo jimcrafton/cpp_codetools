@@ -10,7 +10,7 @@
 
 #include <algorithm>
 
-JSON5_CLASS(codetools::Session, version, left, top, width, height, maximized, folder, recentFolders, mcpApprovedFolders)
+JSON5_CLASS(codetools::Session, version, left, top, width, height, maximized, folder, recentFolders, newProjectLocation, mcpApprovedFolders)
 
 namespace codetools
 {

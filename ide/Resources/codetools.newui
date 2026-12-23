@@ -35,6 +35,7 @@
             type: "MenuItem",
             text: "File",
             children: [
+              { type: "MenuItem", text: "New Project..." },
               { type: "MenuItem", text: "New File...", shortcutText: "Ctrl+N" },
               {
                 type: "MenuItem",

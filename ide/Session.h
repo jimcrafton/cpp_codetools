@@ -21,6 +21,7 @@ namespace codetools
         bool maximized = false;
         std::string folder;                          // the last one open
         std::vector<std::string> recentFolders;      // newest first
+        std::string newProjectLocation;              // where New Project made the last one
         std::vector<std::string> mcpApprovedFolders; // open_folder's "Always allow" answers
 
         // `path` to the front of the recent folders (once, however it is spelled), the oldest dropped past kMaxRecent.
