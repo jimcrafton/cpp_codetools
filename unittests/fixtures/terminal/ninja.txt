@@ -1,0 +1,63 @@
+resize 0 120 30
+screen 1048 120 30 2 17
+|
+|> cmake -S . -B b -G Ninja > nul
+|CMake Warning at CMakeLists.txt:6 (message):
+|  a warning
+|
+|
+|
+|> cmake --build b
+|[4/7] Building CXX object CMakeFiles\bad.dir\bad.cpp.obj
+|FAILED: [code=2] CMakeFiles/bad.dir/bad.cpp.obj
+|C:\PROGRA~1\MICROS~2\18\COMMUN~1\VC\Tools\MSVC\1451~1.362\bin\Hostx64\x64\cl.exe  /nologo /TP   /DWIN32 /D_WINDOWS /EHsc
+| /Zi /Ob0 /Od /RTC1 -MDd /showIncludes /FoCMakeFiles\bad.dir\bad.cpp.obj /FdCMakeFiles\bad.dir\ /FS -c C:\code\cct-termi
+|nal\out\vtrec\ninja\bad.cpp
+|C:\code\cct-terminal\out\vtrec\ninja\bad.cpp(1): error C2065: 'nope': undeclared identifier
+|[5/7] Building CXX object CMakeFiles\good.dir\c.cpp.obj
+|ninja: build stopped: subcommand failed.
+|
+|>
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+screen 2020 120 30 2 27
+|
+|> cmake -S . -B b -G Ninja > nul
+|CMake Warning at CMakeLists.txt:6 (message):
+|  a warning
+|
+|
+|
+|> cmake --build b
+|[4/7] Building CXX object CMakeFiles\bad.dir\bad.cpp.obj
+|FAILED: [code=2] CMakeFiles/bad.dir/bad.cpp.obj
+|C:\PROGRA~1\MICROS~2\18\COMMUN~1\VC\Tools\MSVC\1451~1.362\bin\Hostx64\x64\cl.exe  /nologo /TP   /DWIN32 /D_WINDOWS /EHsc
+| /Zi /Ob0 /Od /RTC1 -MDd /showIncludes /FoCMakeFiles\bad.dir\bad.cpp.obj /FdCMakeFiles\bad.dir\ /FS -c C:\code\cct-termi
+|nal\out\vtrec\ninja\bad.cpp
+|C:\code\cct-terminal\out\vtrec\ninja\bad.cpp(1): error C2065: 'nope': undeclared identifier
+|[5/7] Building CXX object CMakeFiles\good.dir\c.cpp.obj
+|ninja: build stopped: subcommand failed.
+|
+|> ninja -C b -k 0 -v good
+|ninja: Entering directory `b'
+|[1/1] C:\Windows\system32\cmd.exe /C "cd . && "C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonE
+|xtensions\Microsoft\CMake\CMake\bin\cmake.exe" -E vs_link_exe --msvc-ver=1951 --intdir=CMakeFiles\good.dir --rc=C:\PROGR
+|A~2\WI3CF2~1\10\bin\100280~1.0\x64\rc.exe --mt=C:\PROGRA~2\WI3CF2~1\10\bin\100280~1.0\x64\mt.exe --manifests  -- C:\PROG
+|RA~1\MICROS~2\18\COMMUN~1\VC\Tools\MSVC\1451~1.362\bin\Hostx64\x64\link.exe /nologo CMakeFiles\good.dir\good.cpp.obj CMa
+|keFiles\good.dir\a.cpp.obj CMakeFiles\good.dir\b.cpp.obj CMakeFiles\good.dir\c.cpp.obj  /out:good.exe /implib:good.lib /
+|pdb:good.pdb /version:0.0 /machine:x64 /debug /INCREMENTAL /subsystem:console  kernel32.lib user32.lib gdi32.lib winspoo
+|l.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib && cd ."
+|
+|>
+|
+|

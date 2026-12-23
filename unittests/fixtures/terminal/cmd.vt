@@ -1,0 +1,116 @@
+[?25l[2J[m[2;1H>[1C]0;C:\Windows\SYSTEM32\cmd.exe[?25h[?25lecho hello
+hello[5;1H> [?25h[?25ldir /b C:\Windows\System32\drivers\etc
+hosts
+lmhosts.sam
+networks
+protocol
+services[12;1H> [?25h[?25lnosuchcommand
+'nosuchcommand' is not recognized as an internal or external command,
+operable program or batch file.[16;1H> [?25h[?25lfor /l %i in (1,1,12) do @echo %i
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+11
+12[30;1H> [?25hcolor 1f[?25l
+[38;5;15m[48;5;4m[H> echo hello[K
+hello[K
+[K
+> dir /b C:\Windows\System32\drivers\etc[K
+hosts[K
+lmhosts.sam[K
+networks[K
+protocol[K
+services[K
+[K
+> nosuchcommand[K
+'nosuchcommand' is not recognized as an internal or external command,[K
+operable program or batch file.[K
+[K
+> for /l %i in (1,1,12) do @echo %i[K
+1[K
+2[K
+3[K
+4[K
+5[K
+6[K
+7[K
+8[K
+9[K
+10[K
+11[K
+12[K
+[K
+> color 1f[K
+[K[?25h[m
+[38;5;15m[48;5;4m>                                                                                                                       [30;3H[m[38;5;15m[48;5;4mtitle My title[m
+[38;5;15m[48;5;4m                                                                                                                        [30;1H]0;My title[m
+[38;5;15m[48;5;4m>                                                                                                                       [30;3H[m[38;5;15m[48;5;4mcolor[?25l[m
+[Hhosts[K
+lmhosts.sam[K
+networks[K
+protocol[K
+services[K
+[K
+> nosuchcommand[K
+'nosuchcommand' is not recognized as an internal or external command,[K
+operable program or batch file.[K
+[K
+> for /l %i in (1,1,12) do @echo %i[K
+1[K
+2[K
+3[K
+4[K
+5[K
+6[K
+7[K
+8[K
+9[K
+10[K
+11[K
+12[K
+[K
+> color 1f[K
+[K
+> title My title[K
+[K
+> color[K
+[K[?25h
+>[1Ccls[?25l[3J
+[H[K
+>[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K[2;3H[?25h[?25lecho x
+x[5;1H> [?25h

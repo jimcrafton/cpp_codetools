@@ -1,0 +1,63 @@
+resize 0 120 30
+screen 4202 120 30 2 29
+|
+|[----------] 7 tests from OptionsCatalog
+|[ RUN      ] OptionsCatalog.EveryOptionIsInAKnownGroupWithAParentBeforeIt
+|[       OK ] OptionsCatalog.EveryOptionIsInAKnownGroupWithAParentBeforeIt (0 ms)
+|[ RUN      ] OptionsCatalog.AGroupHoldsItsSubgroupsOptions
+|[       OK ] OptionsCatalog.AGroupHoldsItsSubgroupsOptions (0 ms)
+|[ RUN      ] OptionsCatalog.SearchNeedsEveryWordAndIgnoresCase
+|[       OK ] OptionsCatalog.SearchNeedsEveryWordAndIgnoresCase (0 ms)
+|[ RUN      ] OptionsCatalog.ValuesAreCheckedBeforeTheyAreWritten
+|[       OK ] OptionsCatalog.ValuesAreCheckedBeforeTheyAreWritten (0 ms)
+|[ RUN      ] OptionsCatalog.AChangeIsSetInPlaceAndADefaultRemovesItsKey
+|[       OK ] OptionsCatalog.AChangeIsSetInPlaceAndADefaultRemovesItsKey (0 ms)
+|[ RUN      ] OptionsCatalog.AKeyChangeSetsOrRemovesItsNestedKey
+|[       OK ] OptionsCatalog.AKeyChangeSetsOrRemovesItsNestedKey (0 ms)
+|[ RUN      ] OptionsCatalog.ABrokenFileIsNotWritten
+|[       OK ] OptionsCatalog.ABrokenFileIsNotWritten (3 ms)
+|[----------] 7 tests from OptionsCatalog (7 ms total)
+|
+|[----------] 2 tests from TerminalShell
+|[ RUN      ] TerminalShell.TheEnvironmentHasNoClaudeCredentials
+|[       OK ] TerminalShell.TheEnvironmentHasNoClaudeCredentials (0 ms)
+|[ RUN      ] TerminalShell.RawLinesShowEscapesAndKeepSplitCharacters
+|[       OK ] TerminalShell.RawLinesShowEscapesAndKeepSplitCharacters (0 ms)
+|[----------] 2 tests from TerminalShell (0 ms total)
+|
+|[----------] Global test environment tear-down
+|[==========] 17 tests from 4 test suites ran. (29 ms total)
+|[  PASSED  ] 17 tests.
+|
+|>
+screen 4909 120 30 2 29
+|[ RUN      ] OptionsCatalog.AKeyChangeSetsOrRemovesItsNestedKey
+|[       OK ] OptionsCatalog.AKeyChangeSetsOrRemovesItsNestedKey (0 ms)
+|[ RUN      ] OptionsCatalog.ABrokenFileIsNotWritten
+|[       OK ] OptionsCatalog.ABrokenFileIsNotWritten (3 ms)
+|[----------] 7 tests from OptionsCatalog (7 ms total)
+|
+|[----------] 2 tests from TerminalShell
+|[ RUN      ] TerminalShell.TheEnvironmentHasNoClaudeCredentials
+|[       OK ] TerminalShell.TheEnvironmentHasNoClaudeCredentials (0 ms)
+|[ RUN      ] TerminalShell.RawLinesShowEscapesAndKeepSplitCharacters
+|[       OK ] TerminalShell.RawLinesShowEscapesAndKeepSplitCharacters (0 ms)
+|[----------] 2 tests from TerminalShell (0 ms total)
+|
+|[----------] Global test environment tear-down
+|[==========] 17 tests from 4 test suites ran. (29 ms total)
+|[  PASSED  ] 17 tests.
+|
+|> C:\code\cct-terminal\out\ninja\laptop-ninja-release\unittests\ide_tests.exe --gtest_list_tests --gtest_filter=PtySessi
+|on.*
+|Running main() from C:\code\cct-terminal\3rdparty\newui\3rdparty\googletest\googletest\src\gtest_main.cc
+|PtySession.
+|  GtestWritesItsColoursAsItDoesInATerminal
+|  CtrlCStopsTheCommandAndLeavesTheShell
+|  TheProgramSeesTheSizeAndAResize
+|  CloseEndsWhatTheShellStarted
+|  TheShellsOwnExitEndsWhatItLeftBehindToo
+|  CloseDuringHeavyOutputDoesNotHang
+|  SaysWhyItCannotStart
+|
+|>

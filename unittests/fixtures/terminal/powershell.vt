@@ -1,0 +1,53 @@
+[?25l[2J[m[HPS C:\code\cct-terminal\out\vtrec\powershell>[1C]0;C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe[?25h[?25l[1;45H> [92mfunction [mprompt { [36m'PS> ' [m}
+[?25hPS> [93mGet-Item [mnothing
+[38;5;9mGet-Item : Cannot find path 'C:\code\cct-terminal\out\vtrec\powershell\nothing' because it does not exist.
+At line:1 char:1
++ Get-Item nothing
++ ~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (C:\code\cct-ter...ershell\nothing:String) [Get-Item], ItemNotFoundExcep 
+   tion
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetItemCommand
+ [m
+PS> [?25l[11;3H> [93mWrite-Host [mred [90m-ForegroundColor [mRed [90m-BackgroundColor [mDarkBlue; [36m'a' [90m+ [36m'b'
+[?25h[m[38;5;9m[48;5;4mred[m
+ab
+PS> [?25l[14;3H> [pscustomobject]@{[97mName[90m=[36m'x'[m;[97mValue[90m=[97m1[m}[90m,[m[pscustomobject]@{[97mName[90m=[36m'y'[m;[97mValue[90m=[97m22[m} | [93mFormat-Table[?25h[?25l[m[16;1HName Value
+---- -----
+x        1
+y       22[22;1HPS> [?25h[?25l[22;3H> [97m1[90m..[97m3 [m| [93m% [m{ [93mWrite-Progress [90m-Activity [mwork [90m-Status [92m$_ [90m-PercentComplete [m([92m$_[90m*[97m30[m); [93mStart-Sleep [90m-Milliseconds [97m300 [m}; [36m'done' [m[22;3H> [97m1[90m..[97m3 [m| [93m% [m{ [93mWrite-Progress [90m-Activity [mwork [90m-Status [92m$_ [90m-PercentComplete [m([92m$_[90m*[97m30[m); [93mStart-Sleep [90m-Milliseconds [97m300 [m}; [36m'done' [90m+ [36m'!'
+[?25h[?25l[m[38;5;11m[48;5;6m[3;1H                                                                                                                        [K work                                                                                                                   [K    1                                                                                                                   [K    [oooooooooooooooooooooooooooooooo                                                                            ]                                                                                                                              [K[24;1H[?25h[m[?25l[38;5;11m[48;5;6m[3;1H                                                                                                                        [K work                                                                                                                   [K    2                                                                                                                   [K    [oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo                                            ]                                                                                                                              [K[24;1H[?25h[m[?25l[38;5;11m[48;5;6m[3;1H                                                                                                                        [K work                                                                                                                   [K    3                                                                                                                   [K    [ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo           ]                                                                                                                              [K[24;1H[?25h[m[?25l[38;5;9m[3;1HGet-Item : Cannot find path 'C:\code\cct-terminal\out\vtrec\powershell\nothing' because it does not exist.              [KAt line:1 char:1                                                                                                        [K+ Get-Item nothing                                                                                                      [K+ ~~~~~~~~~~~~~~~~                                                                                                      [K    + CategoryInfo          : ObjectNotFound: (C:\code\cct-ter...ershell\nothing:String) [Get-Item], ItemNotFoundExcep  [m[24;1Hdone!
+PS> [?25h[93mecho [mwrongg[?25l[93m[25;5Hecho [mwron  [25;14H[?25h[?25l[93m[25;5Hecho [mwXYron[25;13H[?25h
+wXYron
+PS> [?25l[91m[27;3H> [93m[[?25h[m[Console]::[97mOutputEncoding[90m=[m[Text.Encoding]::[97mUTF8[m; [string][char][97m0x65e5[90m+[m[char][97m0x672c[90m+[36m'|'[90m+[m[char][97m0xe9[90m+[36m'|'[90m+[m([36m'w'[?25l[m[27;3H> [Console]::[97mOutputEncoding[90m=[m[Text.Encoding]::[97mUTF8[m; [string][char][97m0x65e5[90m+[m[char][97m0x672c[90m+[36m'|'[90m+[m[char][97m0xe9[90m+[36m'|'[90m+[m([36m'w'[90m*[97m200[m)[90m+[36m'|'
+[?25h[m日本|é|wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww|
+PS> [93mcls[?25l[m
+[H[?25h[?25l[3JPS>[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K[1;5H[?25h
