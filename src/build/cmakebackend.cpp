@@ -188,9 +188,10 @@ std::filesystem::path CMakeBackend::outputOf(const std::string& choice, const st
 bool CMakeBackend::prepare(const std::string& choice, Environment& out, const std::function<void(const std::string&)>& say,
                            std::string& error) {
     ConfigurePreset preset;
+    const Directories folders = directories();
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (env_ && !cmake_.empty()) {
+        if (env_ && !cmake_.empty() && envFolders_ == folders) {
             out = *env_;
             return true;
         }
@@ -209,6 +210,7 @@ bool CMakeBackend::prepare(const std::string& choice, Environment& out, const st
     if (dev) {
         env = dev->apply(env);
     }
+    env = folders.apply(env);
     env["VSLANG"] = "1033";   // English messages, which the problem parser reads
     std::filesystem::path cmake = findOnPath("cmake", env);
     if (cmake.empty() && dev) {
@@ -224,6 +226,7 @@ bool CMakeBackend::prepare(const std::string& choice, Environment& out, const st
     }
     std::lock_guard<std::mutex> lock(mutex_);
     env_ = env;
+    envFolders_ = folders;
     cmake_ = cmake;
     out = std::move(env);
     return true;

@@ -8,8 +8,10 @@
 #include <ClassEdits.h>
 #include <CppEditor.h>
 #include <Settings.h>
+#include <WorkspaceInfo.h>
 
 #include <build/bobbackend.h>
+#include <build/directories.h>
 
 #include <cpptools/compileflags.h>
 
@@ -150,6 +152,12 @@ namespace codetools
                 seenProblems_ = static_cast<std::size_t>(-1);   // the next poll shows them
                 seenVersion_ = kNoVersion;                      // even with no build since
             }
+            return newui::SyncReturn::Handled;
+        });
+
+        applyDirectories();
+        connect(CodeToolsVsix::Settings::instance().onChanged, [this](CodeToolsVsix::Settings&, const std::string&) {
+            applyDirectories();
             return newui::SyncReturn::Handled;
         });
 
@@ -394,6 +402,32 @@ namespace codetools
         return true;
     }
 
+    void BuildController::applyDirectories()
+    {
+        using Settings = CodeToolsVsix::Settings;
+        const auto list = [](const Settings::Def& def) { return newui::wideToUtf8(Settings::instance().getString(def)); };
+        const build::DirectoryLists lists{list(Settings::kToolFolders), list(Settings::kIncludeFolders), list(Settings::kLibraryFolders),
+                                          list(Settings::kNamedFolders)};
+        std::vector<std::string> problems;
+        const build::Directories read = build::readDirectories(lists, problems);
+        build::setDirectories(read);
+        std::vector<std::string> includes;
+        for (const std::filesystem::path& folder : read.includes)
+        {
+            includes.push_back(folder.u8string());
+        }
+        CodeToolsVsix::WorkspaceInfo::instance().setIncludeFolders(std::move(includes));
+        const std::string text = lists.tools + "\n" + lists.includes + "\n" + lists.libraries + "\n" + lists.named;
+        if (text != directoryLists_)
+        {
+            directoryLists_ = text;
+            for (const std::string& problem : problems)
+            {
+                OutputController::append("options: " + problem);
+            }
+        }
+    }
+
     bool BuildController::run(build::Action action, const std::string& target, std::string& error)
     {
         if (session_.status().running)
@@ -405,6 +439,7 @@ namespace codetools
         using Settings = CodeToolsVsix::Settings;
         const auto path = [](const Settings::Def& def) { return std::filesystem::path(Settings::instance().getString(def)); };
         build::setBobToolOptions({path(Settings::kBobRoot), path(Settings::kBobQemu), path(Settings::kBobOvmf)});
+        applyDirectories();
         session_.setFolder(session_.folder());   // its project files (CMakePresets.json, ...) may have changed
         if (!preferred_.empty())
         {

@@ -512,6 +512,7 @@ add_library(cppbuild STATIC
     src/build/diagnostics.cpp
     src/build/process.cpp
     src/build/devenv.cpp
+    src/build/directories.cpp
     src/build/backend.cpp
     src/build/cmakebackend.cpp
     src/build/bobproject.cpp

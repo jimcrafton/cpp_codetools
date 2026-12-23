@@ -523,6 +523,17 @@ configures it (Debug, the first preset) and shows its main file.
 - Tests: ide_tests `ProjectTemplates*` (they configure, build and run the CMake ones with a stand-in GoogleTest, and build the
   bob one), codetools_guitests `NewProjectGui*`. Next: NP-3's templates.
 
+**Status 2026-12-23: Tools and Directories is built** (NP-3's first step). Tools > Options > Build > Tools and Directories holds
+folders used for every project, in the user's `settings.json5`; an opened folder's `.codetools` can't set them.
+- Tool folders go first on `PATH` for CMake builds, include and library folders last on `INCLUDE` and `LIB`
+  (`build/directories.h`, applied in `CMakeBackend::prepare` from the next run). Visual Studio generator presets don't read the
+  last two, and Ninja doesn't rebuild when they change. A folder that isn't there is left out, with a line in Output.
+- The editor searches the include folders after the project's own (`WorkspaceInfo::setIncludeFolders`).
+- Named folders (`newui=D:\code\newui`) are for New Project's templates; nothing reads them until those are built.
+- bob root, QEMU and OVMF moved to this page; their settings keys are unchanged.
+- Tests: cppbuild_tests `BuildDirectories*` (one builds with Ninja), nativeeditcontrols_tests `WorkspaceInfoTest*`, ide_tests
+  `OptionsCatalog*`, codetools_guitests `CodetoolsOptionsGui*`.
+
 Next: explorer "Add to target" / "Remove from target" for existing files (and new files from the Designer/codegen) on the same service;
 then definitions/include dirs, rename. Add target is also what New Project builds on (proposed
 2026-12-21: [feature-roadmap.md](feature-roadmap.md) feature 34). **Priority raised 2026-12-22 (user):** feature 34

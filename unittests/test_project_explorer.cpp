@@ -1486,3 +1486,38 @@ TEST_F(ClassRowsWithSourceTest, FollowCaretUsesWhereEachDeclarationAndDefinition
     explorer_->setCaret(headerPath(), 9);    // `void draw() const;`
     EXPECT_EQ(selectedText().compare(0, 6, "draw()"), 0) << selectedText();
 }
+
+TEST(WorkspaceInfoTest, TheUsersIncludeFoldersReachTheEditorWhateverTheCommandLine) {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("workspace_includes_" + std::to_string(::GetCurrentProcessId()));
+    const auto write = [&root](const std::string& name, const std::string& text) {
+        fs::create_directories((root / name).parent_path());
+        std::ofstream(root / name, std::ios::binary) << text;
+    };
+    write("shared/shared.h", "#pragma once\n#define FROM 1\n");
+    write("own/shared.h", "#pragma once\n#define FROM 2\n");
+    const std::string text = "#include <shared.h>\nint a[FROM == 1 ? 1 : -1];\n";
+    write("plain/a.cpp", text);
+    write("plain/compile_flags.txt", "-std=c++17\n");
+    write("cl/a.cpp", text);
+    write("cl/compile_commands.json", "[{\"directory\": \"" + (root / "cl").generic_u8string() + "\", \"command\": \"cl.exe /nologo /std:c++17 /c a.cpp\", \"file\": \"a.cpp\"}]");
+    const auto errors = [&](const std::string& name) {
+        const std::string file = (root / name).generic_u8string();
+        return cpptools::Parser().parseBuffer(file, text, WorkspaceInfo::instance().compileFlagsFor(file).args).diagnostics.size();
+    };
+    EXPECT_GT(errors("plain/a.cpp"), 0u);
+    EXPECT_GT(errors("cl/a.cpp"), 0u);
+
+    const unsigned before = WorkspaceInfo::instance().compileSettingsVersion();
+    WorkspaceInfo::instance().setIncludeFolders({ (root / "shared").u8string() });
+    EXPECT_NE(WorkspaceInfo::instance().compileSettingsVersion(), before) << "open editors look their flags up again";
+    EXPECT_EQ(errors("plain/a.cpp"), 0u);
+    EXPECT_EQ(errors("cl/a.cpp"), 0u);
+    // A project's own folder comes first.
+    write("plain/compile_flags.txt", "-std=c++17\n-I" + (root / "own").generic_u8string() + "\n");
+    EXPECT_GT(errors("plain/a.cpp"), 0u) << "FROM is 2";
+
+    WorkspaceInfo::instance().setIncludeFolders({});
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}

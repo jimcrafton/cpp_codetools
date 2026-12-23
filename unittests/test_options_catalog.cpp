@@ -141,3 +141,23 @@ TEST(OptionsCatalog, ABrokenFileIsNotWritten)
     in.close();
     std::filesystem::remove(path);
 }
+
+TEST(OptionsCatalog, ToolsAndDirectoriesHasTheFolderListsAndBobsPathsUnderTheirOldNames)
+{
+    std::vector<std::string> keys;
+    for (const OptionDef* option : OptionsCatalog::inGroup("Build/Tools and Directories"))
+    {
+        if (option->kind != OptionDef::Kind::Note)
+        {
+            keys.push_back(option->setting.key);
+        }
+    }
+    EXPECT_EQ(keys, (std::vector<std::string>{"CodeTools.build.toolFolders", "CodeTools.build.includeFolders", "CodeTools.build.libraryFolders",
+                                              "CodeTools.build.namedFolders", "CodeTools.bob.root", "CodeTools.bob.qemu", "CodeTools.bob.ovmf"}));
+    std::wstring list;
+    for (int i = 0; i < 40; ++i)
+    {
+        list += L"D:\\code\\library\\include;";
+    }
+    EXPECT_EQ(OptionsCatalog::check(optionFor(S::kIncludeFolders), list), "") << "a long list fits";
+}
