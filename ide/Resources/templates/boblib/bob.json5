@@ -1,0 +1,14 @@
+// How codetools builds this folder. Paths are relative to this file.
+{
+  // bobc: "C:/path/to/bobc.exe",   // else the IDE's bob root option, then BOB_ROOT, then PATH
+  modules: [],   // folders holding module / lib sources (a target's own folder is always searched)
+  output: "out/${profile}",
+  profiles: {
+    debug: { flags: ["-O0"] },
+    release: { flags: ["-O2"] },
+  },
+  targets: [
+    { name: "{{name}}_app", main: "src/{{name}}_app.bob" },
+    { name: "{{name}}", main: "src/{{name}}.bob", kind: "bobdll" },
+  ],
+}

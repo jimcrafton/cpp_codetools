@@ -1,0 +1,6 @@
+lib {{ident}}_lib, 0.1.0
+{
+    interface {
+        @[extern: "C"] msg {{ident}}Version -> int32 { return 1; }
+    }
+}
