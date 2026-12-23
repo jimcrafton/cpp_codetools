@@ -726,6 +726,11 @@ void App::bringToFront() {
         struct Owned { HWND owner; HWND found; } owned = { window, nullptr };
         ::EnumWindows([](HWND candidate, LPARAM param) -> BOOL {
             auto* o = reinterpret_cast<Owned*>(param);
+            wchar_t name[32] = {};
+            ::GetClassNameW(candidate, name, 32);
+            if (std::wstring(name) == L"tooltips_class32") {
+                return TRUE;   // an editor's hover text outlives the dialog's opening by a moment, and is above it
+            }
             if (::GetWindow(candidate, GW_OWNER) == o->owner && ::IsWindowVisible(candidate) && ::IsWindowEnabled(candidate)) {
                 o->found = candidate;
                 return FALSE;
