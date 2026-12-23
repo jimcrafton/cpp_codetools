@@ -20,6 +20,11 @@ namespace codetools
 
     void LanguageController::start()
     {
+        // An editor just opened is hooked at once: what is typed before the next poll asks for completion too.
+        opened_ = context_->documents->onActiveSourceChanged.add([this](DocumentsController&, const std::wstring&) {
+            hookEditors(openDocuments());
+            return newui::SyncReturn::Ignored;
+        });
         loop_->postDelayed(this, kPoll, [this]() {
             poll();
             return false;   // repeats
@@ -32,6 +37,7 @@ namespace codetools
         {
             loop_->cancelPosts(this);
         }
+        opened_ = newui::ScopedConnection();
         hooks_.clear();
         stopLanguage();
     }
