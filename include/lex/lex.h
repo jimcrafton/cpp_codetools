@@ -24,3 +24,5 @@
 #include "cmake_lexer.h"
 #include "cmake_parser.h"
 #include "cmake_language.h"
+#include "python_lexer.h"
+#include "python_language.h"

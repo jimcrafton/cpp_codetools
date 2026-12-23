@@ -84,7 +84,8 @@ add_executable(lex_tests
     lex/highlight_tests.cpp
     lex/cmake_lexer_tests.cpp
     lex/cmake_parser_tests.cpp
-    lex/bob_lexer_tests.cpp)
+    lex/bob_lexer_tests.cpp
+    lex/python_lexer_tests.cpp)
 target_link_libraries(lex_tests PRIVATE lex GTest::gtest_main Threads::Threads)
 # The CMake tests read this repo's own CMakeLists.txt.
 target_compile_definitions(lex_tests PRIVATE CMAKE_LEXER_TEST_ROOT="${CMAKE_SOURCE_DIR}")
@@ -114,6 +115,18 @@ target_link_libraries(claudepanel_tests PRIVATE claudepanel claudeview paths GTe
 target_compile_definitions(claudepanel_tests PRIVATE FAKE_SIDECAR_EXE="$<TARGET_FILE:fake_sidecar>")
 if(MSVC)
     target_compile_options(claudepanel_tests PRIVATE /utf-8)
+endif()
+
+# scripting_tests - the embedded interpreter, the console engine and the main-thread guards (src/scripting).
+if(CPPTOOLS_SCRIPTING)
+    add_executable(scripting_tests test_scriptconsole.cpp)
+    target_include_directories(scripting_tests PRIVATE "${CMAKE_SOURCE_DIR}/src/scripting")
+    target_link_libraries(scripting_tests PRIVATE scripting cpptools_pybind11 GTest::gtest_main)
+    target_compile_definitions(scripting_tests PRIVATE PYTHON_HOME_DIR="${CPPTOOLS_PYTHON_HOME}")
+    cpptools_copy_python_dlls(scripting_tests)
+    if(MSVC)
+        target_compile_options(scripting_tests PRIVATE /utf-8 /bigobj)
+    endif()
 endif()
 
 # paths_tests - path classification (src/paths).

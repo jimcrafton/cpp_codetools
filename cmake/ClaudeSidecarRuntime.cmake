@@ -1,4 +1,5 @@
-# Builds the Claude panel sidecar's Python runtime (docs/ide-claude-panel-plan.md §2): a pinned, checksummed
+# Builds the bundled Python runtime, the Claude panel's sidecar (docs/ide-claude-panel-plan.md §2) and the one
+# src/scripting embeds: a pinned, checksummed
 # python-build-standalone with the hash-locked wheels of tools/claude_panel/requirements.lock. Script mode:
 #   cmake -DURL=... -DSHA256=... -DLOCK=... -DDEST=<dir> -DSTAMP=<file> -P ClaudeSidecarRuntime.cmake
 # Does nothing when STAMP already names this URL and lock. Needs the network only for that first run.
@@ -33,15 +34,18 @@ if(NOT EXISTS "${archive}")
     if(NOT code EQUAL 0)
         file(REMOVE "${archive}")
         message(FATAL_ERROR "Claude panel: cannot download ${URL}: ${status}. Build with -DCPPTOOLS_CLAUDE_PANEL=OFF "
-                            "to leave the panel out.")
+                            "-DCPPTOOLS_SCRIPTING=OFF to leave Python out.")
     endif()
 endif()
 
 file(REMOVE_RECURSE "${DEST}/python" "${DEST}/extract")
 file(ARCHIVE_EXTRACT INPUT "${archive}" DESTINATION "${DEST}/extract")
-if(NOT EXISTS "${DEST}/extract/python/python.exe")
-    message(FATAL_ERROR "Claude panel: ${archiveName} has no python/python.exe")
-endif()
+# python.exe runs the sidecar; the rest is for embedding.
+foreach(needed python.exe python313.dll python3.dll include/Python.h libs/python313.lib Lib/os.py)
+    if(NOT EXISTS "${DEST}/extract/python/${needed}")
+        message(FATAL_ERROR "Bundled Python: ${archiveName} has no python/${needed}")
+    endif()
+endforeach()
 file(RENAME "${DEST}/extract/python" "${DEST}/python")
 file(REMOVE_RECURSE "${DEST}/extract")
 

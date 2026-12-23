@@ -79,6 +79,7 @@
               { type: "MenuItem", text: "Build" },
               { type: "MenuItem", text: "Problems" },
               { type: "MenuItem", text: "Terminal" },
+              { type: "MenuItem", text: "Python Console" },
               { type: "MenuItem", text: "Claude" },
               { type: "MenuItem", text: "Claude Usage" },
               { type: "MenuItem", text: "Claude Log" },

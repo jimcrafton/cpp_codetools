@@ -31,7 +31,11 @@ TEST(EditorFileKinds, TheNameDecidesWhetherAFileIsCppCMakeOrPlain) {
     EXPECT_EQ(CppEditor::fileKindFor(L""), CppEditor::FileKind::Plain);
     EXPECT_EQ(CppEditor::fileKindFor(L"D:\\bob\\tests\\setters.bob"), CppEditor::FileKind::Bob);
     EXPECT_EQ(CppEditor::fileKindFor(L"out/shapes.BOBI"), CppEditor::FileKind::Bob);
+    EXPECT_EQ(CppEditor::fileKindFor(L"tools/checkViewOwnership.PY"), CppEditor::FileKind::Python);
+    EXPECT_EQ(CppEditor::fileKindFor(L"start.pyw"), CppEditor::FileKind::Python);
+    EXPECT_EQ(CppEditor::fileKindFor(L"cache.pyc"), CppEditor::FileKind::Plain);
     EXPECT_EQ(CppEditor::lineCommentFor(CppEditor::FileKind::Cpp), L"//");
+    EXPECT_EQ(CppEditor::lineCommentFor(CppEditor::FileKind::Python), L"#");
     EXPECT_EQ(CppEditor::lineCommentFor(CppEditor::FileKind::CMake), L"#");
     EXPECT_EQ(CppEditor::lineCommentFor(CppEditor::FileKind::Bob), L"#");
     EXPECT_EQ(CppEditor::lineCommentFor(CppEditor::FileKind::Plain), L"");
@@ -47,6 +51,13 @@ TEST(EditorFileKinds, CMakeTextGetsColorsAndPlainTextGetsNone) {
     const auto plain = CodeToolsVsix::analyzePlainText(text);
     EXPECT_TRUE(plain.ranges.empty());
     EXPECT_TRUE(plain.folds.empty());
+}
+
+TEST(EditorFileKinds, PythonTextGetsColorsAndNoFolds) {
+    const std::wstring text = L"def run(x):\n    return 42  # note\n";
+    const auto result = CodeToolsVsix::analyzePython(text);
+    EXPECT_FALSE(result.ranges.empty());
+    EXPECT_TRUE(result.folds.empty());
 }
 
 TEST(EditorFileKinds, CMakeBlocksFoldWhatIsBetweenTheirCommands) {

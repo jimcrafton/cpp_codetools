@@ -14,6 +14,7 @@
 #include "OutputController.h"
 #include "RunController.h"
 #include "WorkspaceController.h"
+#include "scripting/ScriptingController.h"
 #include "terminal/TerminalController.h"
 
 #include <Settings.h>
@@ -100,6 +101,7 @@ namespace codetools
             {"View/Build", "view.build"},
             {"View/Problems", "view.problems"},
             {"View/Terminal", "view.terminal"},
+            {"View/Python Console", "view.pythonConsole"},
             {"View/Left Area", "view.leftArea"},
             {"View/Bottom Area", "view.bottomArea"},
             {"View/Reset Layout", "view.resetLayout"},
@@ -186,6 +188,7 @@ namespace codetools
         workspace_ = root.createOwned<WorkspaceController>(session_, sessionPath_);
         run_ = root.createOwned<RunController>();
         terminal_ = root.createOwned<TerminalController>();
+        scripting_ = root.createOwned<ScriptingController>();
         bob_ = root.createOwned<BobLanguageController>();
         cpp_ = root.createOwned<CppLanguageController>();
         languageCommands_ = root.createOwned<LanguageCommandsController>();
@@ -224,6 +227,7 @@ namespace codetools
         workspace_->bind(context_, parts);
         run_->bind(context_, *build_, *debugger_, *workspace_);
         terminal_->bind(context_, *explorer_, *build_);
+        scripting_->bind(context_);
         bob_->bind(context_, *build_);
         cpp_->bind(context_);
         languageCommands_->bind(context_, { bob_, cpp_ });
@@ -508,6 +512,7 @@ namespace codetools
         debugger_->shutdown();
         run_->shutdown();
         terminal_->shutdown();
+        scripting_->shutdown();
         bob_->shutdown();
         cpp_->shutdown();
         mcp_->shutdown();
