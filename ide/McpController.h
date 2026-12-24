@@ -30,7 +30,6 @@ namespace CodeToolsVsix
 {
     class NativeEditor;
     class DesignerEditor;
-    struct CMakeEditRequest;
 }
 
 namespace codetools
@@ -38,7 +37,6 @@ namespace codetools
     class BuildController;
     class DebuggerController;
     class ExplorerController;
-    class OutputController;
 
     // The IDE as an MCP server (docs/ide-plan.md, I-M): the tools a client such as Claude Code uses to drive this window. Requests
     // come in on the pipe's threads. The IDE tools run on the UI thread, one at a time, so they see what the user sees, and every
@@ -53,7 +51,6 @@ namespace codetools
         static constexpr std::size_t kMaxDesignerChangedLines = 60;   // per designer_* answer's changed-lines preview
         // class_* (CL-5)
         static constexpr long long kDefaultClassFindLimit = 50;
-        static constexpr std::size_t kMaxRelationDepth = 4;
         static constexpr long long kClassEditWaitSeconds = 30;      // class_edit waits this long for the edit's checks
         static constexpr long long kMaxClassEditWaitSeconds = 120;
         static constexpr int kClassEditPollMs = 100;
@@ -62,7 +59,7 @@ namespace codetools
         // How long a tool waits for the user's answer on the request bar before it counts as Deny.
         static constexpr int kConfirmSeconds = 60;
 
-        McpController(ExplorerController& explorer, OutputController& output, DebuggerController& debugger, BuildController& build);
+        McpController(ExplorerController& explorer, DebuggerController& debugger, BuildController& build);
         ~McpController() override;
 
         // Finds the request bar (codetools.newui "mcpRequestBar") and wires its buttons.
@@ -200,7 +197,8 @@ namespace codetools
         bool fileApproved(const std::string& path) const;
         bool readApproved(const std::string& path) const;   // under the folder, approved to read, or approved to change
 
-        // The tools themselves, on the UI thread.
+        // The tools themselves, on the UI thread. Documents, commands, problems and output go through IdeContext::hosts, as
+        // Python's do; what only MCP has (the policy, the questions, whose edits they were) stays here.
         // inToolCall_ is set while it runs: an edit made then is the calling client's (currentPid_).
         mcp::JsonReply run(const std::string& name, const json5::value& args);
         mcp::JsonReply runTool(const std::string& name, const json5::value& args);
@@ -245,16 +243,11 @@ namespace codetools
         void noteMcpEdit(const std::string& path, const std::wstring& before, const std::wstring& after, bool onlyMcpBefore);
         // The CMake file a cmake_* edit would change (planned, not applied); empty when it would change none.
         std::string cmakeEditFile(const std::string& name, const json5::value& args);
-        static bool cmakeRequest(const std::string& name, const json5::value& args, CodeToolsVsix::CMakeEditRequest& request,
-                                 std::string& error);
 
-        // The open tab showing `path` (an absolute path, any separators), or opens it. Null when it cannot be opened.
-        CodeToolsVsix::NativeEditor* editorFor(const std::string& path, std::string& error);
         std::size_t tabIndexOf(const std::string& path) const;
 
         IdeContext* context_ = nullptr;
         ExplorerController& explorer_;
-        OutputController& output_;
         DebuggerController& debugger_;
         BuildController& build_;
         newui::RunLoop* loop_ = nullptr;   // the UI thread's

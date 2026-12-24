@@ -226,6 +226,12 @@ namespace CodeToolsVsix
         std::uint64_t endGroup(const std::string& label);
         void cancelGroup();
         bool grouping() const { return grouping_; }
+        // A script's run (PY-2) is one undo step, made up as it goes so nothing is held open meanwhile. Each edit joins the
+        // run's step when that is the newest one and still holds in the files both change; else (the user or Claude edited in
+        // between) it starts another, so an undo never takes back what someone else typed. Both return the step's id (0: the
+        // edits cancel out). record: an edit already made outside ClassEdits. joinRun: the newest class edit is the run's.
+        std::uint64_t record(const FileChange& change, std::uint64_t run, const std::string& label);
+        std::uint64_t joinRun(std::uint64_t run, const std::string& label);
         // The files an edit changed so far as (path, text now), and whether its checks are still running; its diagnostics.
         std::vector<std::pair<std::wstring, std::wstring>> changesOf(std::uint64_t id) const;
         bool checking(std::uint64_t id) const;
@@ -238,6 +244,7 @@ namespace CodeToolsVsix
         struct Entry
         {
             std::uint64_t id = 0;
+            std::uint64_t run = 0;   // the script run it belongs to; 0 none
             std::string label;
             std::vector<FileChange> changes;
             std::vector<std::wstring> opened;   // the files it opened a tab for
@@ -270,6 +277,7 @@ namespace CodeToolsVsix
 
         NativeEditor* editorFor(const std::wstring& path, bool& opened);
         Watched* watched(std::uint64_t entry);
+        void mergeFrom(std::size_t first, const std::string& label);   // history_[first..] as one entry, checks together
         void queueChecks(Watched& edit, bool first);   // first: ahead of the queue (a new edit)
         void cancelJobs(std::uint64_t entry);
         void requeueRunning();

@@ -105,6 +105,14 @@ namespace CodeToolsVsix
                                           change.before.substr(prefix, change.before.size() - prefix - suffix));
     }
 
+    namespace
+    {
+        std::string fileKey(const std::wstring& path)
+        {
+            return newui::toLowerCase(newui::normalizePath(newui::wideToUtf8(path)));
+        }
+    }
+
     std::vector<EditDiagnostic> ClassEdits::testMarkerCheck(const EditCheckInput& input)
     {
         std::vector<EditDiagnostic> found;
@@ -412,10 +420,20 @@ namespace CodeToolsVsix
         if (first == history_.size()) {
             return 0;
         }
-        const auto key = [](const std::wstring& path) { return newui::toLowerCase(newui::normalizePath(newui::wideToUtf8(path))); };
-        const auto addOnce = [&key](std::vector<std::wstring>& to, const std::wstring& path) {
+        mergeFrom(first, label);
+        const Entry merged = history_.back();
+        if (!merged.changes.empty()) {
+            onApplied(*this, merged.changes);
+        }
+        onChanged(*this);
+        return merged.id;
+    }
+
+    void ClassEdits::mergeFrom(std::size_t first, const std::string& label)
+    {
+        const auto addOnce = [](std::vector<std::wstring>& to, const std::wstring& path) {
             for (const std::wstring& p : to) {
-                if (key(p) == key(path)) {
+                if (fileKey(p) == fileKey(path)) {
                     return;
                 }
             }
@@ -425,12 +443,13 @@ namespace CodeToolsVsix
         Entry merged;
         merged.id = ++nextEntry_;
         merged.label = label;
+        merged.run = history_.back().run;
         std::vector<bool> gone;
         for (std::size_t i = first; i < history_.size(); ++i) {
             for (const FileChange& change : history_[i].changes) {
                 std::size_t at = merged.changes.size();
                 for (std::size_t k = 0; k < merged.changes.size(); ++k) {
-                    if (key(merged.changes[k].path) == key(change.path)) {
+                    if (fileKey(merged.changes[k].path) == fileKey(change.path)) {
                         at = k;
                     }
                 }
@@ -496,11 +515,53 @@ namespace CodeToolsVsix
             queueChecks(watched_.back(), true);
         }
         publish();
-        if (!merged.changes.empty()) {
-            onApplied(*this, merged.changes);
+    }
+
+    std::uint64_t ClassEdits::record(const FileChange& change, std::uint64_t run, const std::string& label)
+    {
+        if (grouping_) {
+            throw std::runtime_error("ClassEdits::record: a group is open");
+        }
+        Entry entry;
+        entry.id = ++nextEntry_;
+        entry.label = label;
+        entry.changes.push_back(change);
+        history_.push_back(entry);
+        return joinRun(run, label);
+    }
+
+    std::uint64_t ClassEdits::joinRun(std::uint64_t run, const std::string& label)
+    {
+        if (grouping_ || history_.empty()) {
+            throw std::runtime_error("ClassEdits::joinRun: no edit to join, or a group is open");
+        }
+        Entry& last = history_.back();
+        last.run = run;
+        last.label = label;
+        bool joins = history_.size() > 1 && history_[history_.size() - 2].run == run;
+        if (joins) {
+            for (const FileChange& before : history_[history_.size() - 2].changes) {
+                for (const FileChange& after : last.changes) {
+                    joins = joins && (fileKey(before.path) != fileKey(after.path) || before.after == after.before);
+                }
+            }
+        }
+        if (joins) {
+            mergeFrom(history_.size() - 2, label);
+        }
+        if (history_.size() > kMaxUndo) {
+            history_.erase(history_.begin());
+        }
+        const std::uint64_t id = history_.back().changes.empty() ? 0 : history_.back().id;
+        if (id == 0) {
+            const std::uint64_t gone = history_.back().id;
+            history_.pop_back();
+            cancelJobs(gone);
+            watched_.erase(std::remove_if(watched_.begin(), watched_.end(), [gone](const Watched& w) { return w.id == gone; }), watched_.end());
+            publish();
         }
         onChanged(*this);
-        return merged.id;
+        return id;
     }
 
     std::vector<std::pair<std::wstring, std::wstring>> ClassEdits::changesOf(std::uint64_t id) const

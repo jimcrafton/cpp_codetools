@@ -2,6 +2,7 @@
 
 #include <scripting/scriptconsole.h>
 
+#include "script_test_console.h"
 #include "scriptmoduleinternal.h"
 
 #include <gtest/gtest.h>
@@ -21,12 +22,6 @@ using scripting::ScriptResult;
 namespace fs = std::filesystem;
 
 namespace {
-
-// One per process, as in the IDE.
-ScriptConsole& console() {
-    static ScriptConsole shared{fs::path(PYTHON_HOME_DIR)};
-    return shared;
-}
 
 // Runs `code`, and cancels it from another thread after `delayMs`.
 ScriptResult runAndCancel(const std::string& code, int delayMs = 150) {
@@ -171,52 +166,6 @@ TEST(ScriptConsole, TheInterpreterIsTheBundledOneAndIsolated) {
 }
 
 namespace {
-
-// What the IDE's run loop does for the console: tasks posted from the script's thread run on the test (main) thread when it
-// pumps.
-class MainQueue : public scripting::ScriptConsoleHost {
-public:
-    void postToMainThread(std::function<void()> task) override {
-        std::lock_guard<std::mutex> lock(mutex_);
-        tasks_.push_back(std::move(task));
-    }
-    void scriptFinished(const ScriptResult& ended) override {
-        result = ended;
-        finished = true;
-    }
-
-    bool pump() {
-        std::deque<std::function<void()>> batch;
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            batch.swap(tasks_);
-        }
-        for (auto& task : batch) {
-            task();
-        }
-        return !batch.empty();
-    }
-
-    bool pumpUntil(const std::function<bool()>& done, std::chrono::seconds limit = std::chrono::seconds(10)) {
-        const auto end = std::chrono::steady_clock::now() + limit;
-        while (!done()) {
-            if (std::chrono::steady_clock::now() > end) {
-                return false;
-            }
-            if (!pump()) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
-        }
-        return true;
-    }
-
-    ScriptResult result;
-    bool finished = false;
-
-private:
-    std::mutex mutex_;
-    std::deque<std::function<void()>> tasks_;
-};
 
 class BackgroundScript : public ::testing::Test {
 protected:

@@ -554,8 +554,11 @@ if(CPPTOOLS_SCRIPTING)
         src/scripting/pythonruntime.cpp
         src/scripting/pythonruntime.h
         src/scripting/scriptconsole.cpp
+        src/scripting/scriptide.cpp
         src/scripting/scriptmodule.cpp
+        src/scripting/scriptproject.cpp
         src/scripting/scriptmoduleinternal.h
+        include/scripting/idehosts.h
         include/scripting/scriptconsole.h
         include/scripting/scriptmodule.h)
     target_link_libraries(scripting PRIVATE cpptools_pybind11)
@@ -853,6 +856,12 @@ add_executable(codetools
     ide/OutputController.cpp
     ide/RunController.cpp
     ide/RunTarget.cpp
+    ide/hosts/BuildHostController.cpp
+    ide/hosts/ClassHostController.cpp
+    ide/hosts/DocumentHostController.cpp
+    ide/hosts/DocumentLookup.cpp
+    ide/hosts/ShellHostsController.cpp
+    ide/hosts/TextEdits.cpp
     ide/scripting/PythonConsolePanel.cpp
     ide/scripting/ScriptConsoleModel.cpp
     ide/scripting/ScriptingController.cpp

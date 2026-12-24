@@ -9,7 +9,6 @@
 
 #include <ClassDiagramEditor.h>
 #include <ClassDiagramModel.h>
-#include <ClassEdits.h>
 #include <ClassTools.h>
 #include <DocumentTabs.h>
 
@@ -24,75 +23,54 @@ using namespace CodeToolsVsix;
 
 namespace codetools
 {
-    namespace
-    {
-        std::string fileText(const std::wstring& path)
-        {
-            return std::filesystem::path(path).generic_u8string();
-        }
-    }
-
     mcp::JsonReply McpController::classRead(const std::string& name, const json5::value& args)
     {
-        const std::shared_ptr<const ClassSnapshot> classes = explorer_.classesNow({});
-        if (classes == nullptr)
-        {
-            return mcp::errorResult("the class model isn't ready yet (no folder is open, or it is still loading)");
-        }
-        mcp::ResultBuilder b;
-        std::string error;
+        scripting::ClassHost& classes = *context_->hosts.classes;
+        std::string text;
         if (name == "class_find")
         {
             const long long limit = argInt(args, "limit", kDefaultClassFindLimit);
-            findClasses(b, *classes, argString(args, "filter"), static_cast<std::size_t>(limit < 1 ? 1 : limit));
-            return b.finish();
+            text = classes.findClasses(argString(args, "filter"), static_cast<std::size_t>(limit < 1 ? 1 : limit));
         }
-        if (name == "class_info")
+        else if (name == "class_info")
         {
-            if (!describeClass(b, *classes, argString(args, "class"), argBool(args, "inherited", false), error))
-            {
-                return mcp::errorResult(error);
-            }
-            return b.finish();
+            text = classes.classInfo(argString(args, "class"), argBool(args, "inherited", false));
         }
-        long long depth = argInt(args, "depth", 1);
-        depth = depth < 1 ? 1 : depth > static_cast<long long>(kMaxRelationDepth) ? static_cast<long long>(kMaxRelationDepth) : depth;
-        if (!describeRelations(b, *classes, argString(args, "class"), static_cast<std::size_t>(depth), error))
+        else
         {
-            return mcp::errorResult(error);
+            const long long depth = argInt(args, "depth", 1);
+            text = classes.classRelations(argString(args, "class"), depth > 1 ? static_cast<std::size_t>(depth) : 1);
         }
-        return b.finish();
+        mcp::JsonReply reply;
+        json5::from_string(text, reply.doc());
+        return reply;
     }
 
     mcp::JsonReply McpController::classEdit(const json5::value& args)
     {
-        ClassEdits& edits = context_->documents->classEdits();
-        const ClassToolEdit done = runClassEdit(edits, mcp::jget(args, "operations"),
-                                                [this](const std::vector<std::pair<std::wstring, std::wstring>>& files) {
-                                                    return explorer_.classesNow(files);
-                                                });
-        if (!done.ok)
+        mcp::ResultBuilder request;
+        if (const json5::value operations = mcp::jget(args, "operations"); operations.is_array())
         {
-            return mcp::errorResult(done.error);
+            request.value("operations", operations);
         }
-        context_->documents->tabs().refreshTitles();
+        const scripting::ClassEditResult done = context_->hosts.classes->editClasses(mcp::toJsonText(request.finish()), "Claude");
         showStatus(done.undo);
         mcp::ResultBuilder b;
         std::string summary;
-        for (const std::string& w : done.done)
+        for (const std::string& w : done.operations)
         {
             summary += (summary.empty() ? "" : "; ") + w;
         }
         b.str("summary", summary).str("undo", done.undo).num("editId", static_cast<double>(done.id));
         b.beginArray("operations");
-        for (const std::string& w : done.done)
+        for (const std::string& w : done.operations)
         {
             b.str("", w);
         }
         b.end().beginArray("files");
-        for (const std::wstring& f : done.files)
+        for (const std::string& f : done.files)
         {
-            b.str("", fileText(f));
+            b.str("", f);
         }
         b.end();
         return b.finish();
@@ -112,21 +90,20 @@ namespace codetools
         long long waitSeconds = argInt(args, "waitSeconds", kClassEditWaitSeconds);
         waitSeconds = waitSeconds < 0 ? 0 : waitSeconds > kMaxClassEditWaitSeconds ? kMaxClassEditWaitSeconds : waitSeconds;
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(waitSeconds);
-        bool running = id != 0;
-        while (running)
+        scripting::ClassChecks checks;
+        checks.running = id != 0;
+        while (checks.running)
         {
-            if (!waitOnUi([this, id, &running]() { running = context_->documents->classEdits().checking(id); }))
+            if (!waitOnUi([this, id, &checks]() { checks = context_->hosts.classes->classChecks(id); }))
             {
                 break;
             }
-            if (!running || std::chrono::steady_clock::now() >= deadline)
+            if (!checks.running || std::chrono::steady_clock::now() >= deadline)
             {
                 break;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(kClassEditPollMs));
         }
-        std::vector<EditDiagnostic> found;
-        waitOnUi([this, id, &found]() { found = context_->documents->classEdits().diagnosticsOf(id); });
 
         mcp::ResultBuilder b;
         for (const char* key : {"summary", "undo"})
@@ -138,17 +115,17 @@ namespace codetools
             b.value(key, mcp::jget(doc, key));
         }
         b.beginArray("diagnostics");
-        for (const EditDiagnostic& d : found)
+        for (const scripting::Problem& p : checks.problems)
         {
-            b.beginObject().str("file", fileText(d.path)).num("line", static_cast<double>(d.line));
-            if (d.column > 0)
+            b.beginObject().str("file", p.file).num("line", static_cast<double>(p.line));
+            if (p.column > 0)
             {
-                b.num("column", static_cast<double>(d.column));
+                b.num("column", static_cast<double>(p.column));
             }
-            b.str("severity", d.isError ? "error" : "warning").str("message", d.message).end();
+            b.str("severity", p.severity).str("message", p.message).end();
         }
         b.end();
-        if (running)
+        if (checks.running)
         {
             b.boolean("checksRunning", true).str("note", "the edit's checks were still running when this answered; class_info shows "
                                                           "their problems once they finish");

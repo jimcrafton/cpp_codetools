@@ -135,8 +135,20 @@ namespace scripting
             return std::move(call->result);
         }
 
+        py::object guardedFunction(const py::object& function)
+        {
+            py::options options;
+            options.disable_function_signatures();   // the function's own is in its doc
+            const std::string name = function.attr("__name__").cast<std::string>();
+            const std::string doc = function.attr("__doc__").cast<std::string>();
+            return py::cpp_function([function](const py::args& args, const py::kwargs& kwargs) { return callOnMain(function, args, kwargs); },
+                                    py::name(name.c_str()), py::doc(doc.c_str()));
+        }
+
         void guardClass(const py::object& cls)
         {
+            py::options options;
+            options.disable_function_signatures();   // the method's own is in its doc
             const py::module_ builtins = py::module_::import("builtins");
             const py::object propertyType = builtins.attr("property");
             const py::list members = builtins.attr("list")(cls.attr("__dict__").attr("items")());
@@ -229,5 +241,6 @@ namespace scripting
             dispatch().progress.message = message;
         }, py::arg("fraction"), py::arg("message") = "",
            "Reports how far the script is (0..1, or negative for unknown) and what it is doing; the console shows it while the script runs.");
+        detail::bindIde(module);
     }
 }

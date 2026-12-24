@@ -246,8 +246,8 @@ newui (it shouldn't depend on Python).
 | Step | Content |
 |---|---|
 | PY-0 | Copy curvy's runtime start, `ScriptConsole` engine, pybind11 and Python CMake; one bundled Python shared with the Claude sidecar; a REPL panel that runs `print(1+1)`. Python lexer into `lex`. **Built 2026-12-23** (below) |
-| PY-1 | Host interfaces for documents, commands by id, problems and output; MCP handlers moved onto them; the first `codetools` module (open, read, edit, save, run command); API snapshot test |
-| PY-2 | Hosts and bindings for build/configure/run, CMake edits, class view and class edits; one undo step per script run |
+| PY-1 | Host interfaces for documents, commands by id, problems and output; MCP handlers moved onto them; the first `codetools` module (open, read, edit, save, run command); API snapshot test. **Built 2026-12-23** (below) |
+| PY-2 | Hosts and bindings for build/configure/run, CMake edits, class view and class edits; one undo step per script run. **Built 2026-12-23** (below) |
 | PY-3 | Events; run-script command and MCP tool; `.codetools/scripts/` menu |
 | PY-4 | Designer and debugger hosts and bindings |
 
@@ -264,6 +264,19 @@ newui (it shouldn't depend on Python).
   call that doesn't return.
 - Cancel cannot interrupt a long call into C (`time.sleep`, a socket): it takes effect when that returns.
 - Not done: Python's own entry in Fonts and Colors (it uses "All languages"), folds, multi-line input.
+
+**PY-1 as built (2026-12-23):**
+- `include/scripting/idehosts.h` has the interfaces (documents, commands, problems, output) as plain data; `ide/hosts/`
+  implements them; `IdeContext::hosts` hands them to `McpController` and `ScriptingController`. Policy, questions and whose
+  edits they were stay in `McpController`.
+- The module is described in `py-codetools-module.md`; its API snapshot is `unittests/data/codetoolsPythonApi.txt`.
+
+**PY-2 as built (2026-12-23):**
+- `BuildHost`, `CMakeHost` and `ClassHost`, with the MCP handlers moved onto them. Trees (`cmake_target`, `class_*`) cross as
+  JSON text, which Python turns into dicts. `diagram_edit` is still in the MCP handler, with the Designer and debugger tools.
+- One undo step per run: `ClassEdits::record` and `joinRun` join each edit to the run's step as it is made, so nothing is held
+  open while a script runs. An edit by someone else in between starts another step.
+- Running the program has no call of its own: `run_command("run.start")`.
 
 Viability: Now. No new subsystem beyond what curvy already runs; PY-1's refactor is the main cost and pays off for MCP too.
 On Linux/macOS (feature 36) it rides on the same runtime approach curvy will need.

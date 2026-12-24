@@ -4,6 +4,7 @@
 
 #include <mcp/json.h>
 
+#include <optional>
 #include <string>
 
 namespace codetools
@@ -18,6 +19,12 @@ namespace codetools
     {
         const json5::value v = mcp::jget(args, key);
         return v.is_number() ? static_cast<long long>(v.get<double>()) : fallback;
+    }
+
+    inline std::optional<long long> argOptionalInt(const json5::value& args, const char* key)
+    {
+        const json5::value v = mcp::jget(args, key);
+        return v.is_number() ? std::optional<long long>(static_cast<long long>(v.get<double>())) : std::nullopt;
     }
 
     inline bool argBool(const json5::value& args, const char* key, bool fallback)

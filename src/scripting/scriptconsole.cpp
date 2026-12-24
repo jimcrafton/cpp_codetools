@@ -1,6 +1,7 @@
 #include <scripting/scriptconsole.h>
 
 #include "pythonruntime.h"
+#include "scriptmoduleinternal.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -298,6 +299,7 @@ namespace scripting
             return result;
         }
         impl_->begin(context);
+        detail::scriptStarting(code);
         impl_->execute(code, result);
         impl_->end(result);
         return result;
@@ -310,6 +312,7 @@ namespace scripting
             return false;
         }
         impl_->begin(context);
+        detail::scriptStarting(code);
         impl_->background = true;
         impl_->code = code;
         impl_->result = ScriptResult();

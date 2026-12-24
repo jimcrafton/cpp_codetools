@@ -574,3 +574,63 @@ TEST(CodetoolsMcpGui, APathOnAShareIsRefusedBeforeAnythingTouchesIt) {
     EXPECT_NE(question.find("network share"), std::string::npos) << question;
     EXPECT_NE(std::string(dump["error"].get_c_str()).find("declined"), std::string::npos) << dump["error"].get_c_str();
 }
+
+// The build, CMake and class tools on a real project (PY-2 moved them onto ide/hosts): what they answer, over the pipe.
+TEST(CodetoolsMcpGui, ConfiguresEditsAndBuildsAProject) {
+    McpFolders folders;
+    const auto write = [&folders](const std::string& name, const std::string& text) { std::ofstream(folders.first() / name, std::ios::binary) << text; };
+    write("CMakePresets.json", R"({"version": 3, "configurePresets": [
+  {"name": "ninja-debug", "generator": "Ninja", "binaryDir": "${sourceDir}/out/${presetName}", "cacheVariables": {"CMAKE_BUILD_TYPE": "Debug"}}]}
+)");
+    write("CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\nproject(tiny CXX)\nadd_executable(tiny main.cpp)\n");
+    write("main.cpp", "class Shape { public: int sides_ = 0; };\nint main() { return Shape().sides_; }\n");
+    write("extra.cpp", "int extra() { return nothing; }\n");
+    const std::string pipe = pipeName();
+    guitest::App app = launchServing(folders, pipe);
+    guitest::McpClient client(pipe);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return openFolder(client) == canonical(folders.first().string()); }));
+    const std::string extra = quoted((folders.first() / "extra.cpp").string());
+    const auto text = [](const mcp::JsonReply& reply) { return mcp::toJsonText(reply); };
+    const auto has = [&text](const mcp::JsonReply& reply, const std::string& part) {
+        EXPECT_NE(text(reply).find(part), std::string::npos) << part << "\n" << text(reply);
+    };
+
+    has(client.call("cmake_target", R"({"target":"tiny"})"), "no CMake model yet for ninja-debug");
+    has(client.call("build_run", R"({"action":"configure"})"), "action must be build, rebuild or clean");
+    has(client.call("build_configure", R"({"preset":"nope"})"), "no preset nope (there are: ninja-debug");
+    mcp::JsonReply configured = client.call("build_configure");
+    ASSERT_TRUE(configured["succeeded"].get_bool(false)) << text(configured);
+    has(configured, "\"action\":\"Configure\"");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return text(client.call("build_presets")).find("\"name\":\"tiny\"") != std::string::npos; }));
+    mcp::JsonReply presets = client.call("build_presets");
+    for (const char* part : {"\"kind\":\"cmake\"", "\"selected\":\"ninja-debug\"", "\"generator\":\"Ninja\"", "\"type\":\"executable\""}) {
+        has(presets, part);
+    }
+
+    mcp::JsonReply dry = client.call("cmake_add_source", R"({"target":"tiny","dryRun":true,"path":)" + extra + "}");
+    EXPECT_FALSE(dry["applied"].get_bool(true)) << text(dry);
+    has(dry, "\"added\":[\"add_executable(tiny main.cpp");
+    mcp::JsonReply added = client.call("cmake_add_source", R"({"target":"tiny","path":)" + extra + "}");
+    EXPECT_TRUE(added["applied"].get_bool(false)) << text(added);
+    has(added, "\"configure\":\"started");
+    EXPECT_NE(readFile(folders.first() / "CMakeLists.txt").find("extra.cpp"), std::string::npos);
+    EXPECT_TRUE(client.call("build_status", R"({"waitSeconds":60})")["succeeded"].get_bool(false));
+    has(client.call("cmake_target", R"({"target":"tiny"})"), "extra.cpp");
+
+    mcp::JsonReply built = client.call("build_run");
+    EXPECT_TRUE(built["ok"].get_bool(false));
+    EXPECT_FALSE(built["succeeded"].get_bool(true)) << text(built);
+    has(built, "\"code\":\"C2065\"");
+    has(client.call("list_problems"), "nothing");
+    has(client.call("build_output", R"({"maxLines":1})"), "\"skippedLines\":");
+    has(client.call("build_cancel"), "\"wasRunning\":false");
+
+    ASSERT_TRUE(waitFor(std::chrono::seconds(60), [&]() { return text(client.call("class_find", R"({"filter":"Shape"})")).find("main.cpp") != std::string::npos; }));
+    has(client.call("class_info", R"({"class":"Shape"})"), "sides_");
+    has(client.call("class_info", R"({"class":"Nope"})"), "\"ok\":false");
+    mcp::JsonReply edited = client.call("class_edit", R"({"operations":[{"op":"rename","class":"Shape","member":"sides_","name":"edges_"}]})");
+    EXPECT_TRUE(edited["ok"].get_bool(false)) << text(edited);
+    has(edited, "\"undo\":\"Claude: ");
+    has(client.call("read_document", R"({"path":)" + quoted((folders.first() / "main.cpp").string()) + "}"), "Shape().edges_");
+    has(client.call("class_edit"), "must be a non-empty array");
+}

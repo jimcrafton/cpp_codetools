@@ -12,6 +12,7 @@ namespace codetools
     void ScriptingController::bind(IdeContext& context)
     {
         context_ = &context;
+        scripting::setIdeHosts(context.hosts);
         model_ = createOwned<ScriptConsoleModel>(
             scripting::findPythonHome(scripting::executableDirectory(), std::filesystem::u8path(CPPTOOLS_PYTHON_DEV_HOME)));
         auto* dockPanel = new newui::Panel("pythonConsole", "Python Console", newui::PanelBody::Fill);
@@ -28,7 +29,7 @@ namespace codetools
         spec.side = newui::DockSide::Bottom;
         spec.panel = dockPanel;
         context.docks->add(spec);
-        context.commands->add({"view.pythonConsole", [this]() { show(); }});   // not mcpSafe: scripting over MCP is PY-1's
+        context.commands->add({"view.pythonConsole", [this]() { show(); }});   // not mcpSafe: only the user runs Python
     }
 
     void ScriptingController::show()
@@ -45,6 +46,7 @@ namespace codetools
         if (model_ != nullptr)
         {
             model_->shutdown();
+            scripting::setIdeHosts({});
         }
     }
 

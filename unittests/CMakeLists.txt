@@ -119,10 +119,11 @@ endif()
 
 # scripting_tests - the embedded interpreter, the console engine and the main-thread guards (src/scripting).
 if(CPPTOOLS_SCRIPTING)
-    add_executable(scripting_tests test_scriptconsole.cpp)
+    add_executable(scripting_tests test_scriptconsole.cpp test_scriptide.cpp)
     target_include_directories(scripting_tests PRIVATE "${CMAKE_SOURCE_DIR}/src/scripting")
     target_link_libraries(scripting_tests PRIVATE scripting cpptools_pybind11 GTest::gtest_main)
-    target_compile_definitions(scripting_tests PRIVATE PYTHON_HOME_DIR="${CPPTOOLS_PYTHON_HOME}")
+    target_compile_definitions(scripting_tests PRIVATE PYTHON_HOME_DIR="${CPPTOOLS_PYTHON_HOME}"
+        PYTHON_API_FILE="${CMAKE_CURRENT_SOURCE_DIR}/data/codetoolsPythonApi.txt")
     cpptools_copy_python_dlls(scripting_tests)
     if(MSVC)
         target_compile_options(scripting_tests PRIVATE /utf-8 /bigobj)
@@ -135,7 +136,7 @@ target_link_libraries(paths_tests PRIVATE paths GTest::gtest_main)
 
 # ide_tests - the IDE's kept state (ide/Session, ide/Workspace), what F5 starts (ide/RunTarget), the Options
 # catalog (ide/OptionsCatalog) and the terminal (ide/terminal: a real shell, the VT parser and the grid): no window.
-add_executable(ide_tests test_workspace_state.cpp test_run_target.cpp test_options_catalog.cpp test_pty_session.cpp
+add_executable(ide_tests test_text_edits.cpp ../ide/hosts/TextEdits.cpp test_workspace_state.cpp test_run_target.cpp test_options_catalog.cpp test_pty_session.cpp
     test_vt_parser.cpp test_terminal_grid.cpp ../ide/RunTarget.cpp ../ide/terminal/PtySession.cpp ../ide/terminal/Shell.cpp
     test_terminal_selection.cpp ../ide/terminal/TerminalSelection.cpp
     test_terminal_links.cpp ../ide/terminal/TerminalLinks.cpp
@@ -144,7 +145,7 @@ add_executable(ide_tests test_workspace_state.cpp test_run_target.cpp test_optio
     test_terminal_keys.cpp ../ide/terminal/TerminalKeys.cpp ../ide/terminal/TerminalPalette.cpp
     ../ide/terminal/TerminalGrid.cpp ../ide/terminal/Unicode.cpp ../ide/terminal/VtParser.cpp
     ../ide/Session.cpp ../ide/StateFile.cpp ../ide/Workspace.cpp ../ide/OptionsCatalog.cpp)
-target_include_directories(ide_tests PRIVATE "${CMAKE_SOURCE_DIR}/ide" "${CMAKE_SOURCE_DIR}/extension/NativeEditControls")
+target_include_directories(ide_tests PRIVATE "${CMAKE_SOURCE_DIR}/ide" "${CMAKE_SOURCE_DIR}/include" "${CMAKE_SOURCE_DIR}/extension/NativeEditControls")
 target_link_libraries(ide_tests PRIVATE newui paths cppbuild claudepanel lex GTest::gtest_main)
 add_dependencies(ide_tests paths_tests)   # test_pty_session runs it for its colours
 target_compile_definitions(ide_tests PRIVATE COLOUR_TEST_EXE="$<TARGET_FILE:paths_tests>"

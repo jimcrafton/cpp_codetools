@@ -11,8 +11,7 @@
 #include "McpPolicy.h"
 #include "McpTools.h"
 #include "OutputController.h"
-
-#include <build/cmakebackend.h>
+#include "hosts/DocumentLookup.h"
 
 #include <DesignerEditor.h>
 #include <DocumentTabs.h>
@@ -39,97 +38,14 @@ namespace codetools
 {
     namespace
     {
-        // One key per file (case, separators, "." and ".." ignored, links on local drives resolved). CheckedPath reads link
-        // targets without opening anything through them, and never touches a share.
-        std::string pathKey(const std::wstring& p)
-        {
-            const paths::CheckedPath checked = paths::CheckedPath::check(p);
-            return newui::toLowerCase(newui::normalizePath(newui::wideToUtf8(checked.target().empty() ? p : checked.target())));
-        }
-
-        bool samePath(const std::wstring& a, const std::wstring& b)
-        {
-            return pathKey(a) == pathKey(b);
-        }
-
-        // Where each line starts in `text` (line 1 at index 0).
-        std::vector<std::size_t> lineStarts(const std::wstring& text)
-        {
-            std::vector<std::size_t> starts{0};
-            for (std::size_t i = 0; i < text.size(); ++i)
-            {
-                if (text[i] == L'\n')
-                {
-                    starts.push_back(i + 1);
-                }
-            }
-            return starts;
-        }
-
-        // 1-based line and column (UTF-16 units) to an offset; false when out of range. A column past the line's end is its end.
-        bool offsetOf(const std::wstring& text, const std::vector<std::size_t>& starts, long long line, long long column, std::size_t& offset)
-        {
-            if (line < 1 || column < 1 || static_cast<std::size_t>(line) > starts.size())
-            {
-                return false;
-            }
-            const std::size_t begin = starts[static_cast<std::size_t>(line) - 1];
-            std::size_t end = static_cast<std::size_t>(line) < starts.size() ? starts[static_cast<std::size_t>(line)] - 1 : text.size();
-            if (end > begin && text[end - 1] == L'\r')
-            {
-                --end;
-            }
-            offset = (std::min)(begin + static_cast<std::size_t>(column) - 1, end);
-            return true;
-        }
-
-        std::size_t lineOf(const std::vector<std::size_t>& starts, std::size_t offset)
-        {
-            return static_cast<std::size_t>(std::upper_bound(starts.begin(), starts.end(), offset) - starts.begin());
-        }
-
-        // A CRLF document gets CRLF in what is written into it.
-        std::wstring matchLineEnds(const std::wstring& text, bool crlf)
-        {
-            if (!crlf)
-            {
-                return text;
-            }
-            std::wstring out;
-            out.reserve(text.size());
-            for (std::size_t i = 0; i < text.size(); ++i)
-            {
-                if (text[i] == L'\n' && (i == 0 || text[i - 1] != L'\r'))
-                {
-                    out += L'\r';
-                }
-                out += text[i];
-            }
-            return out;
-        }
-
-        std::wstring withoutCarriageReturns(const std::wstring& text)
-        {
-            std::wstring out;
-            out.reserve(text.size());
-            for (wchar_t c : text)
-            {
-                if (c != L'\r')
-                {
-                    out += c;
-                }
-            }
-            return out;
-        }
-
         std::string fileName(const std::wstring& path)
         {
             return newui::wideToUtf8(std::filesystem::path(path).filename().wstring());
         }
     }
 
-    McpController::McpController(ExplorerController& explorer, OutputController& output, DebuggerController& debugger, BuildController& build)
-        : explorer_(explorer), output_(output), debugger_(debugger), build_(build)
+    McpController::McpController(ExplorerController& explorer, DebuggerController& debugger, BuildController& build)
+        : explorer_(explorer), debugger_(debugger), build_(build)
     {
     }
 
@@ -1060,6 +976,10 @@ namespace codetools
             }
             return mcp::errorResult("unknown tool " + name);
         }
+        catch (const scripting::HostError& e)
+        {
+            return mcp::errorResult(e.what());
+        }
         catch (const std::exception& e)
         {
             return mcp::errorResult(std::string(name) + " failed: " + e.what());
@@ -1068,36 +988,7 @@ namespace codetools
 
     std::size_t McpController::tabIndexOf(const std::string& path) const
     {
-        const std::wstring wide = newui::utf8ToWide(path);
-        DocumentTabs& tabs = context_->documents->tabs();
-        for (std::size_t i = 0; i < tabs.count(); ++i)
-        {
-            if (samePath(tabs.pathAt(i), wide))
-            {
-                return i;
-            }
-        }
-        return static_cast<std::size_t>(-1);
-    }
-
-    NativeEditor* McpController::editorFor(const std::string& path, std::string& error)
-    {
-        if (path.empty() || !std::filesystem::path(newui::utf8ToWide(path)).is_absolute())
-        {
-            error = "path must be absolute";
-            return nullptr;
-        }
-        const std::size_t index = tabIndexOf(path);
-        if (index != static_cast<std::size_t>(-1))
-        {
-            return context_->documents->tabs().editorAt(index);
-        }
-        NativeEditor* editor = context_->documents->open(newui::utf8ToWide(path));
-        if (editor == nullptr)
-        {
-            error = "could not open " + path;
-        }
-        return editor;
+        return codetools::tabIndexOf(context_->documents->tabs(), path);
     }
 
     mcp::JsonReply McpController::status()
@@ -1167,19 +1058,12 @@ namespace codetools
 
     mcp::JsonReply McpController::listDocuments()
     {
-        DocumentTabs& tabs = context_->documents->tabs();
         mcp::ResultBuilder b;
         b.beginArray("documents");
-        for (std::size_t i = 0; i < tabs.count(); ++i)
+        for (const scripting::DocumentInfo& d : context_->hosts.documents->documents())
         {
-            NativeEditor* editor = tabs.editorAt(i);
-            const std::wstring path = tabs.pathAt(i);
-            b.beginObject();
-            b.str("path", newui::wideToUtf8(path));
-            b.boolean("active", path == tabs.activePath());
-            b.boolean("dirty", editor != nullptr && editor->isDirty());
-            b.str("kind", DocumentsController::typeFor(path) == DocumentType::Designer ? "designer" : "text");
-            b.end();
+            b.beginObject().str("path", d.path).boolean("active", d.active).boolean("dirty", d.dirty);
+            b.str("kind", d.designer ? "designer" : "text").end();
         }
         b.end();
         return b.finish();
@@ -1188,56 +1072,22 @@ namespace codetools
     mcp::JsonReply McpController::openDocument(const json5::value& args)
     {
         const std::string path = argString(args, "path");
-        if (path.empty() || !std::filesystem::path(newui::utf8ToWide(path)).is_absolute())
-        {
-            return mcp::errorResult("path must be absolute");
-        }
         const long long line = argInt(args, "line", 0);
         const long long column = argInt(args, "column", 1);
-        NativeEditor* editor = context_->documents->openAt(newui::utf8ToWide(path), static_cast<std::size_t>((std::max)(0LL, line)),
-                                                           static_cast<std::size_t>((std::max)(1LL, column)));
-        if (editor == nullptr)
-        {
-            return mcp::errorResult("could not open " + path);
-        }
+        const scripting::DocumentInfo opened = context_->hosts.documents->open(path, line > 0 ? static_cast<std::size_t>(line) : 0,
+                                                                               column > 1 ? static_cast<std::size_t>(column) : 1);
         showStatus("opened " + fileName(newui::utf8ToWide(path)));
-        return mcp::ResultBuilder().str("path", path).boolean("dirty", editor->isDirty()).finish();
+        return mcp::ResultBuilder().str("path", path).boolean("dirty", opened.dirty).finish();
     }
 
     mcp::JsonReply McpController::readDocument(const json5::value& args)
     {
         const std::string path = argString(args, "path");
-        std::string error;
-        NativeEditor* editor = editorFor(path, error);
-        if (editor == nullptr)
-        {
-            return mcp::errorResult(error);
-        }
-        std::wstring raw;
-        if (!editor->documentText(raw))
-        {
-            return mcp::errorResult(path + " is not a text document");
-        }
-        const std::wstring text = withoutCarriageReturns(raw);
-        const std::vector<std::size_t> starts = lineStarts(text);
-        const long long lineCount = static_cast<long long>(starts.size());
-        const long long first = (std::max)(1LL, argInt(args, "startLine", 1));
-        const long long last = (std::min)(lineCount, argInt(args, "endLine", lineCount));
-        const bool numbered = argBool(args, "numbered", false);
-        std::wstring out;
-        for (long long line = first; line <= last; ++line)
-        {
-            const std::size_t begin = starts[static_cast<std::size_t>(line) - 1];
-            const std::size_t end = line < lineCount ? starts[static_cast<std::size_t>(line)] : text.size();
-            if (numbered)
-            {
-                out += std::to_wstring(line) + L"\t";
-            }
-            out.append(text, begin, end - begin);
-        }
+        const scripting::DocumentLines lines =
+            context_->hosts.documents->read(path, argInt(args, "startLine", 1), argOptionalInt(args, "endLine"), argBool(args, "numbered", false));
         mcp::ResultBuilder b;
-        b.str("path", path).num("lineCount", static_cast<double>(lineCount)).num("startLine", static_cast<double>(first));
-        b.num("endLine", static_cast<double>(last)).boolean("dirty", editor->isDirty()).str("text", newui::wideToUtf8(out));
+        b.str("path", path).num("lineCount", static_cast<double>(lines.lineCount)).num("startLine", static_cast<double>(lines.startLine));
+        b.num("endLine", static_cast<double>(lines.endLine)).boolean("dirty", lines.dirty).str("text", lines.text);
         return b.finish();
     }
 
@@ -1248,90 +1098,24 @@ namespace codetools
         {
             return mcp::errorResult("newText is required");
         }
-        std::string error;
-        NativeEditor* editor = editorFor(path, error);
-        if (editor == nullptr)
-        {
-            return mcp::errorResult(error);
-        }
-        if (dynamic_cast<DesignerEditor*>(editor) != nullptr)
-        {
-            return mcp::errorResult(path + " is open in the Designer: use the designer_* tools");
-        }
-        std::wstring text;
-        if (!editor->documentText(text))
-        {
-            return mcp::errorResult(path + " is not a text document");
-        }
-        const bool crlf = text.find(L"\r\n") != std::wstring::npos;
-        const std::wstring newText = matchLineEnds(newui::utf8ToWide(argString(args, "newText")), crlf);
-        const bool onlyMcpBefore = !editor->isDirty() || editedOnlyByMcp(path, text);
-
-        // What to replace, last first so earlier offsets stay right.
-        std::vector<std::pair<std::size_t, std::size_t>> ranges;
+        scripting::DocumentEdit edit;
+        edit.newText = argString(args, "newText");
         if (mcp::jget(args, "oldText").is_string())
         {
-            const std::wstring oldText = matchLineEnds(newui::utf8ToWide(argString(args, "oldText")), crlf);
-            if (oldText.empty())
-            {
-                return mcp::errorResult("oldText is empty");
-            }
-            for (std::size_t at = text.find(oldText); at != std::wstring::npos; at = text.find(oldText, at + oldText.size()))
-            {
-                ranges.push_back({at, oldText.size()});
-            }
-            if (ranges.empty())
-            {
-                return mcp::errorResult("oldText was not found");
-            }
-            if (ranges.size() > 1 && !argBool(args, "replaceAll", false))
-            {
-                return mcp::errorResult("oldText occurs " + std::to_string(ranges.size()) + " times; give more context or replaceAll");
-            }
+            edit.oldText = argString(args, "oldText");
         }
-        else
-        {
-            const std::vector<std::size_t> starts = lineStarts(text);
-            std::size_t begin = 0;
-            std::size_t end = 0;
-            const long long line = argInt(args, "line", 0);
-            const long long column = argInt(args, "column", 1);
-            if (!offsetOf(text, starts, line, column, begin) ||
-                !offsetOf(text, starts, argInt(args, "endLine", line), argInt(args, "endColumn", column), end) || end < begin)
-            {
-                return mcp::errorResult("give oldText, or a valid range line/column..endLine/endColumn");
-            }
-            ranges.push_back({begin, end - begin});
-        }
-
-        for (auto range = ranges.rbegin(); range != ranges.rend(); ++range)
-        {
-            if (!editor->replaceDocumentText(range->first, range->second, newText))
-            {
-                return mcp::errorResult("the editor refused the edit (read-only?)");
-            }
-        }
-        // Show the (first) change: select its tab, move there and tint the new text.
-        std::wstring after;
-        editor->documentText(after);
-        mcpEdits_[pathKey(newui::utf8ToWide(path))] = McpEdit{std::hash<std::wstring>()(after), onlyMcpBefore};
-        if (editObserver_)
-        {
-            editObserver_(currentPid_, newui::utf8ToWide(path), text, after);
-        }
-        const std::vector<std::size_t> starts = lineStarts(after);
-        const std::size_t firstLine = lineOf(starts, ranges.front().first);
-        const std::size_t lastLine = lineOf(starts, ranges.front().first + (newText.empty() ? 0 : newText.size() - 1));
-        if (NativeEditor* shown = context_->documents->openAt(newui::utf8ToWide(path), firstLine, 1))
-        {
-            DocumentsController::highlight(*shown, firstLine, lastLine);
-        }
-        context_->documents->tabs().refreshTitles();
+        edit.replaceAll = argBool(args, "replaceAll", false);
+        edit.line = argInt(args, "line", 0);
+        edit.column = argInt(args, "column", 1);
+        edit.endLine = argOptionalInt(args, "endLine");
+        edit.endColumn = argOptionalInt(args, "endColumn");
+        const scripting::DocumentEditResult result = context_->hosts.documents->edit(path, edit);
+        noteMcpEdit(path, result.before, result.after, !result.wasDirty || editedOnlyByMcp(path, result.before));
         showStatus("edited " + fileName(newui::utf8ToWide(path)));
         mcp::ResultBuilder b;
-        b.str("path", path).num("replacements", static_cast<double>(ranges.size()));
-        b.num("startLine", static_cast<double>(firstLine)).num("endLine", static_cast<double>(lastLine));
-        b.num("lineCount", static_cast<double>(starts.size()));
+        b.str("path", path).num("replacements", static_cast<double>(result.replacements));
+        b.num("startLine", static_cast<double>(result.startLine)).num("endLine", static_cast<double>(result.endLine));
+        b.num("lineCount", static_cast<double>(result.lineCount));
         return b.finish();
     }
 
@@ -1346,45 +1130,15 @@ namespace codetools
 
     mcp::JsonReply McpController::saveDocument(const json5::value& args)
     {
-        DocumentTabs& tabs = context_->documents->tabs();
-        const std::string path = argString(args, "path");
-        if (!path.empty())
-        {
-            const std::size_t index = tabIndexOf(path);
-            if (index == static_cast<std::size_t>(-1))
-            {
-                return mcp::errorResult(path + " is not open");
-            }
-            tabs.tabControl()->selectTab(index);
-        }
-        if (tabs.activeEditor() == nullptr)
-        {
-            return mcp::errorResult("no document is open");
-        }
-        const std::string saved = newui::wideToUtf8(tabs.activePath());
-        if (!context_->documents->saveActive())
-        {
-            return mcp::errorResult("could not save " + saved);
-        }
-        mcpEdits_.erase(pathKey(tabs.activePath()));
+        const std::string saved = context_->hosts.documents->save(argString(args, "path"));
+        mcpEdits_.erase(pathKey(newui::utf8ToWide(saved)));
         return mcp::ResultBuilder().str("path", saved).finish();
     }
 
     mcp::JsonReply McpController::closeDocument(const json5::value& args)
     {
         const std::string path = argString(args, "path");
-        const std::size_t index = tabIndexOf(path);
-        DocumentTabs& tabs = context_->documents->tabs();
-        if (index == static_cast<std::size_t>(-1))
-        {
-            return mcp::errorResult(path + " is not open");
-        }
-        NativeEditor* editor = tabs.editorAt(index);
-        if (editor != nullptr && editor->isDirty() && !argBool(args, "discard", false))
-        {
-            return mcp::errorResult(path + " has unsaved edits: save_document first, or pass discard:true");
-        }
-        tabs.close(index);
+        context_->hosts.documents->close(path, argBool(args, "discard", false));
         mcpEdits_.erase(pathKey(newui::utf8ToWide(path)));
         showStatus("closed " + fileName(newui::utf8ToWide(path)));
         return mcp::ResultBuilder().str("path", path).finish();
@@ -1392,15 +1146,14 @@ namespace codetools
 
     mcp::JsonReply McpController::listCommands()
     {
-        CommandsController& commands = *context_->commands;
         const mcp::PolicyLevel level = policy_.load();
         mcp::ResultBuilder b;
         b.str("policy", mcp::policyName(level));
         b.beginArray("commands");
-        for (const std::string& id : commands.ids())
+        for (const scripting::CommandInfo& command : context_->hosts.commands->commands())
         {
-            b.beginObject().str("id", id).boolean("enabled", commands.enabled(id));
-            b.boolean("allowed", McpPolicy::allowsCommand(commands.safeForMcp(id), level)).end();
+            b.beginObject().str("id", command.id).boolean("enabled", command.enabled);
+            b.boolean("allowed", McpPolicy::allowsCommand(command.safeForMcp, level)).end();
         }
         b.end();
         return b.finish();
@@ -1409,21 +1162,18 @@ namespace codetools
     mcp::JsonReply McpController::runCommand(const json5::value& args)
     {
         const std::string id = argString(args, "id");
-        CommandsController& commands = *context_->commands;
-        if (!commands.has(id))
+        const std::optional<scripting::CommandInfo> command = context_->hosts.commands->findCommand(id);
+        if (!command)
         {
             return mcp::errorResult("no command " + id + " (see list_commands)");
         }
         const mcp::PolicyLevel level = policy_.load();
-        if (!McpPolicy::allowsCommand(commands.safeForMcp(id), level))
+        if (!McpPolicy::allowsCommand(command->safeForMcp, level))
         {
             return mcp::errorResult(id + " is not allowed at the " + std::string(mcp::policyName(level)) +
                                     " MCP policy (list_commands marks the allowed ones); the user sets it in settings.json5: { mcp: { policy: \"full\" } }");
         }
-        if (!commands.run(id))
-        {
-            return mcp::errorResult(id + " is not enabled now");
-        }
+        context_->hosts.commands->runCommand(id);
         showStatus("ran " + id);
         return mcp::ResultBuilder().str("id", id).finish();
     }
@@ -1431,15 +1181,15 @@ namespace codetools
     mcp::JsonReply McpController::readOutput(const json5::value& args)
     {
         const long long maxChars = argInt(args, "maxChars", static_cast<long long>(kDefaultOutputChars));
-        return mcp::ResultBuilder().str("text", output_.tail(static_cast<std::size_t>((std::max)(0LL, maxChars)))).finish();
+        return mcp::ResultBuilder().str("text", context_->hosts.output->output(maxChars > 0 ? static_cast<std::size_t>(maxChars) : 0)).finish();
     }
 
     namespace
     {
-        void addStatus(mcp::ResultBuilder& b, const build::Status& s, const std::string& selected, const std::filesystem::path& buildDir)
+        void addStatus(mcp::ResultBuilder& b, const scripting::BuildState& s)
         {
-            b.boolean("running", s.running).str("action", build::actionName(s.action)).str("preset", s.running || s.hasRun ? s.choice : selected);
-            b.str("selected", selected).str("buildDir", buildDir.u8string());
+            b.boolean("running", s.running).str("action", s.action).str("preset", s.preset);
+            b.str("selected", s.selected).str("buildDir", s.buildDir);
             if (!s.target.empty())
             {
                 b.str("target", s.target);
@@ -1451,27 +1201,21 @@ namespace codetools
             b.num("errors", static_cast<double>(s.errors)).num("warnings", static_cast<double>(s.warnings)).str("summary", s.summary);
         }
 
-        void addProblems(mcp::ResultBuilder& b, const std::vector<build::Diagnostic>& all, std::size_t max, bool notes)
+        void addProblems(mcp::ResultBuilder& b, const std::vector<scripting::Problem>& problems)
         {
             b.beginArray("problems");
-            std::size_t n = 0;
-            for (const build::Diagnostic& d : all)
+            for (const scripting::Problem& p : problems)
             {
-                if ((d.severity == build::Severity::Note && !notes) || n >= max)
+                b.beginObject().str("severity", p.severity);
+                if (!p.file.empty())
                 {
-                    continue;
+                    b.str("file", p.file).num("line", static_cast<double>(p.line)).num("column", static_cast<double>(p.column));
                 }
-                ++n;
-                b.beginObject().str("severity", build::severityName(d.severity));
-                if (!d.file.empty())
-                {
-                    b.str("file", d.file.u8string()).num("line", d.line).num("column", d.column);
-                }
-                b.str("code", d.code).str("message", d.message).str("tool", d.tool);
-                if (!d.fixes.empty())
+                b.str("code", p.code).str("message", p.message).str("tool", p.tool);
+                if (!p.fixes.empty())
                 {
                     b.beginArray("fixes");
-                    for (const build::FixIt& fix : d.fixes)
+                    for (const scripting::ProblemFix& fix : p.fixes)
                     {
                         b.beginObject().str("replace", fix.replace).str("with", fix.with).end();   // at line:column
                     }
@@ -1486,39 +1230,21 @@ namespace codetools
     // UI thread: selects the preset, saves the documents and starts the run.
     mcp::JsonReply McpController::startBuild(const std::string& name, const json5::value& args)
     {
-        const std::string preset = argString(args, "preset");
-        if (!preset.empty() && !build_.select(preset))
-        {
-            return mcp::errorResult("no preset " + preset + " (see build_presets)");
-        }
-        build::Action action = build::Action::Configure;
+        scripting::BuildHost& build = *context_->hosts.build;
+        std::string action = "configure";
         if (name == "build_run")
         {
-            const std::string what = argString(args, "action");
-            if (what.empty() || what == "build")
-            {
-                action = build::Action::Build;
-            }
-            else if (what == "rebuild")
-            {
-                action = build::Action::Rebuild;
-            }
-            else if (what == "clean")
-            {
-                action = build::Action::Clean;
-            }
-            else
+            action = argString(args, "action");
+            action = action.empty() ? "build" : action;
+            if (action != "build" && action != "rebuild" && action != "clean")
             {
                 return mcp::errorResult("action must be build, rebuild or clean");
             }
         }
-        std::string error;
-        if (!build_.run(action, argString(args, "target"), error))
-        {
-            return mcp::errorResult(error);
-        }
-        showStatus(std::string() + build::actionName(action) + " " + build_.selectedPreset());
-        return mcp::ResultBuilder().str("preset", build_.selectedPreset()).finish();
+        build.startBuild(action, argString(args, "preset"), argString(args, "target"));
+        const scripting::BuildState state = build.buildState();
+        showStatus(state.action + " " + state.selected);
+        return mcp::ResultBuilder().str("preset", state.selected).finish();
     }
 
     mcp::JsonReply McpController::selectPreset(const json5::value& args)
@@ -1529,20 +1255,14 @@ namespace codetools
         {
             return mcp::errorResult("give preset and/or target");
         }
-        if (!preset.empty() && !build_.select(preset))
-        {
-            return mcp::errorResult("no preset " + preset + " (see build_presets)");
-        }
-        if (!target.empty() && !build_.selectTarget(target))
-        {
-            return mcp::errorResult("no target " + target + " in " + build_.selectedPreset() + " (see build_presets)");
-        }
-        return mcp::ResultBuilder().str("selected", build_.selectedPreset()).str("target", build_.session().selectedTarget()).finish();
+        context_->hosts.build->selectBuild(preset, target);
+        const scripting::BuildSetup setup = context_->hosts.build->buildSetup();
+        return mcp::ResultBuilder().str("selected", setup.selected).str("target", setup.selectedTarget).finish();
     }
 
     mcp::JsonReply McpController::callBuild(const std::string& name, const json5::value& args)
     {
-        build::BuildSession& session = build_.session();
+        scripting::BuildHost& build = *context_->hosts.build;
         if (name == "build_select")
         {
             return runOnUi(name, args);
@@ -1556,14 +1276,14 @@ namespace codetools
             }
             if (argBool(args, "wait", true))
             {
-                session.waitIdle(std::chrono::seconds(argInt(args, "timeoutSeconds", kDefaultBuildWaitSeconds)));
+                build.waitForBuild(argInt(args, "timeoutSeconds", kDefaultBuildWaitSeconds));
             }
-            const build::Status status = session.status();
+            const scripting::BuildState state = build.buildState();
             mcp::ResultBuilder b;
-            addStatus(b, status, session.selected(), session.binaryDir());
-            if (!status.running)
+            addStatus(b, state);
+            if (!state.running)
             {
-                addProblems(b, session.diagnostics(), 50, false);
+                addProblems(b, context_->hosts.problems->problems(50, false));
             }
             else
             {
@@ -1573,59 +1293,36 @@ namespace codetools
         }
         if (name == "build_presets")
         {
-            const std::shared_ptr<build::CMakeBackend> cmake = session.cmakeBackend();
-            const build::Presets presets = cmake ? cmake->presets() : build::Presets{};
-            const std::string selected = session.selected();
-            const std::shared_ptr<build::Backend> backend = session.backend();
+            const scripting::BuildSetup setup = build.buildSetup();
             mcp::ResultBuilder b;
-            b.str("folder", session.folder().u8string()).str("kind", backend ? backend->kind() : std::string()).str("selected", selected);
-            if (session.bobSourcesWithoutProject())
+            b.str("folder", setup.folder).str("kind", setup.kind).str("selected", setup.selected);
+            if (!setup.note.empty())
             {
-                b.str("note", "the folder has .bob files but no bob.json5 (the build.createBobProject command drafts one, unsaved)");
+                b.str("note", setup.note);
             }
             b.beginArray("presets");
-            if (cmake)
+            for (const scripting::BuildPreset& p : setup.presets)
             {
-                for (const build::BuildChoice& c : presets.choices())
+                b.beginObject().str("id", p.id).str("name", p.name);
+                if (!p.configurePreset.empty())
                 {
-                    const build::ConfigurePreset* configure = presets.findConfigure(c.configurePreset);
-                    b.beginObject().str("id", c.id).str("name", c.displayName).str("configurePreset", c.configurePreset);
-                    b.str("buildPreset", c.buildPreset).boolean("builtIn", configure != nullptr && configure->builtIn);
-                    if (configure != nullptr)
-                    {
-                        b.str("generator", configure->generator).str("buildDir", configure->binaryDir.u8string());
-                    }
-                    b.end();
+                    b.str("configurePreset", p.configurePreset).str("buildPreset", p.buildPreset).boolean("builtIn", p.builtIn);
+                    b.str("generator", p.generator);
                 }
-            }
-            else
-            {
-                // Another kind's choices (bob's profiles, B-2): what every backend has.
-                if (const std::shared_ptr<build::Backend> backend = session.backend())
-                {
-                    for (const build::Choice& c : backend->choices())
-                    {
-                        b.beginObject().str("id", c.id).str("name", c.displayName).str("buildDir", backend->buildDir(c.id).u8string()).end();
-                    }
-                }
+                b.str("buildDir", p.buildDir).end();
             }
             b.end();
-            b.str("selectedTarget", session.selectedTarget());
+            b.str("selectedTarget", setup.selectedTarget);
             b.beginArray("targets");
-            for (const build::TargetInfo& t : session.targets())
+            for (const scripting::BuildTarget& t : setup.targets)
             {
                 b.beginObject().str("name", t.name).str("type", t.type).str("kind", t.kind).str("artifact", t.artifact).end();
             }
             b.end();
-            std::vector<std::string> errors = presets.errors;
-            if (!cmake && backend && !backend->problem().empty())
-            {
-                errors.push_back(backend->problem());
-            }
-            if (!errors.empty())
+            if (!setup.errors.empty())
             {
                 b.beginArray("errors");
-                for (const std::string& e : errors)
+                for (const std::string& e : setup.errors)
                 {
                     b.str("", e);
                 }
@@ -1635,15 +1332,15 @@ namespace codetools
         }
         if (name == "build_cancel")
         {
-            const bool running = session.status().running;
-            session.cancel();
+            const bool running = build.buildState().running;
+            build.cancelBuild();
             if (running)
             {
-                session.waitIdle(std::chrono::seconds(10));
+                build.waitForBuild(10);
             }
             mcp::ResultBuilder b;
             b.boolean("wasRunning", running);
-            addStatus(b, session.status(), session.selected(), session.binaryDir());
+            addStatus(b, build.buildState());
             return b.finish();
         }
         if (name == "build_status")
@@ -1651,32 +1348,25 @@ namespace codetools
             const long long wait = argInt(args, "waitSeconds", 0);
             if (wait > 0)
             {
-                session.waitIdle(std::chrono::seconds(wait));
+                build.waitForBuild(wait);
             }
             mcp::ResultBuilder b;
-            addStatus(b, session.status(), session.selected(), session.binaryDir());
+            addStatus(b, build.buildState());
             return b.finish();
         }
         if (name == "build_output")
         {
-            const build::Status status = session.status();
-            std::size_t next = 0;
-            std::vector<std::string> lines = session.output(status.firstLine, next);
-            const std::size_t max = static_cast<std::size_t>((std::max)(1LL, argInt(args, "maxLines", 200)));
-            const std::size_t skip = lines.size() > max ? lines.size() - max : 0;
-            std::string text;
-            for (std::size_t i = skip; i < lines.size(); ++i)
-            {
-                text += lines[i];
-                text += '\n';
-            }
-            return mcp::ResultBuilder().boolean("running", status.running).num("skippedLines", static_cast<double>(skip)).str("text", text).finish();
+            const long long max = argInt(args, "maxLines", 200);
+            const scripting::BuildLines lines = build.buildOutput(max > 1 ? static_cast<std::size_t>(max) : 1);
+            return mcp::ResultBuilder().boolean("running", build.buildState().running).num("skippedLines", static_cast<double>(lines.skipped))
+                .str("text", lines.text).finish();
         }
         if (name == "list_problems")
         {
             mcp::ResultBuilder b;
-            addStatus(b, session.status(), session.selected(), session.binaryDir());
-            addProblems(b, session.diagnostics(), static_cast<std::size_t>((std::max)(0LL, argInt(args, "maxResults", 200))), argBool(args, "includeNotes", false));
+            addStatus(b, build.buildState());
+            const long long max = argInt(args, "maxResults", 200);
+            addProblems(b, context_->hosts.problems->problems(max > 0 ? static_cast<std::size_t>(max) : 0, argBool(args, "includeNotes", false)));
             return b.finish();
         }
         return mcp::errorResult("unknown tool " + name);

@@ -14,6 +14,10 @@
 #include "OutputController.h"
 #include "RunController.h"
 #include "WorkspaceController.h"
+#include "hosts/BuildHostController.h"
+#include "hosts/ClassHostController.h"
+#include "hosts/DocumentHostController.h"
+#include "hosts/ShellHostsController.h"
 #include "scripting/ScriptingController.h"
 #include "terminal/TerminalController.h"
 
@@ -183,7 +187,7 @@ namespace codetools
         output_ = root.createOwned<OutputController>();
         debugger_ = root.createOwned<DebuggerController>();
         build_ = root.createOwned<BuildController>();
-        mcp_ = root.createOwned<McpController>(*explorer_, *output_, *debugger_, *build_);
+        mcp_ = root.createOwned<McpController>(*explorer_, *debugger_, *build_);
         claude_ = root.createOwned<ClaudeController>(*mcp_, *explorer_, *build_, *debugger_);
         workspace_ = root.createOwned<WorkspaceController>(session_, sessionPath_);
         run_ = root.createOwned<RunController>();
@@ -193,6 +197,22 @@ namespace codetools
         cpp_ = root.createOwned<CppLanguageController>();
         languageCommands_ = root.createOwned<LanguageCommandsController>();
         context_.output = output_;
+        auto* documentHost = root.createOwned<DocumentHostController>();
+        auto* shellHosts = root.createOwned<ShellHostsController>(*build_);
+        documentHost->bind(context_);
+        auto* buildHost = root.createOwned<BuildHostController>(*build_);
+        auto* classHost = root.createOwned<ClassHostController>(*explorer_);
+        shellHosts->bind(context_);
+        buildHost->bind(context_);
+        classHost->bind(context_);
+        context_.hosts.documents = documentHost;
+        context_.hosts.commands = shellHosts;
+        context_.hosts.problems = shellHosts;
+        context_.hosts.output = shellHosts;
+        context_.hosts.build = buildHost;
+        context_.hosts.cmake = buildHost;
+        context_.hosts.classes = classHost;
+        context_.hosts.undo = classHost;
         if (!options_.claudeSidecar.empty())
         {
             claude_->setSidecarOverride(options_.claudeSidecar, {options_.claudeScenario});

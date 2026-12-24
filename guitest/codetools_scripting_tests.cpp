@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <string>
 
 namespace {
@@ -124,4 +125,100 @@ TEST_F(ScriptingGui, APythonFileIsColored) {
         keyword = keyword || (range.number("start") == 0 && range.number("length") == 3 && range.text("style").find("keyword") != std::string::npos);
     }
     EXPECT_TRUE(keyword) << app.textStyles("cppEditorText").raw();
+}
+
+// The module against the real editor: opened, edited (one undo step), saved, and what goes wrong is a Python error.
+TEST_F(ScriptingGui, AScriptEditsAndSavesADocument) {
+    const fs::path file = root_ / "folder" / "tool.py";
+    guitest::App app(CODETOOLS_EXE, arguments());
+    open(app);
+    run(app, L"import codetools");
+    run(app, L"d = codetools.open(r'" + file.wstring() + L"', line=2)");
+    ASSERT_TRUE(waitFor([&]() { return app.textOf("cppEditorText").find("return 42") != std::string::npos; })) << transcript(app);
+    app.click("pythonConsoleInput");
+    run(app, L"print(d.replace('42', '43'), d.dirty, d.lines(2, 2).strip())");
+    ASSERT_TRUE(shows(app, "1 True return 43  # note\n")) << transcript(app);
+    EXPECT_NE(app.textOf("cppEditorText").find("return 43"), std::string::npos);
+    app.click("pythonConsoleInput");
+    run(app, L"d.replace('nowhere', '')");
+    EXPECT_TRUE(shows(app, "the text to replace was not found: \"nowhere\"")) << transcript(app);
+    run(app, L"codetools.open(r'" + (root_ / "missing.py").wstring() + L"')");
+    EXPECT_TRUE(shows(app, "no such file: " + (root_ / "missing.py").string())) << transcript(app);
+    run(app, L"d.close()");
+    EXPECT_TRUE(shows(app, "has unsaved edits")) << transcript(app);
+    run(app, L"d.save(); print('saved', d.dirty, codetools.active_document().path == d.path)");
+    ASSERT_TRUE(shows(app, "saved False True\n")) << transcript(app);
+    std::ifstream in(file);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    EXPECT_NE(text.find("return 43"), std::string::npos) << text;
+    run(app, L"codetools.run_command('view.output'); print(len(codetools.commands()) > 20, len(codetools.output()) > 0)");
+    EXPECT_TRUE(shows(app, "True True\n")) << transcript(app);
+}
+
+// A script may close the window it runs in: file.exit only asks for it, so the call returns first.
+TEST_F(ScriptingGui, AScriptMayExitTheIde) {
+    guitest::App app(CODETOOLS_EXE, arguments());
+    open(app);
+    app.type(L"import codetools; codetools.run_command('file.exit')");
+    app.pressKey(VK_RETURN);   // not key(): it would wait for an answer from a window that is going
+    EXPECT_TRUE(waitFor([&]() { return !app.running(); }, std::chrono::seconds(10)));
+}
+
+// PY-2 on a real CMake project: configure, edit the code, the CMake file and a class, build; then one undo for all of it.
+TEST_F(ScriptingGui, AScriptEditsAndBuildsAProjectAndOneUndoTakesItBack) {
+    const fs::path folder = root_ / "folder";
+    const auto write = [](const fs::path& path, const std::string& text) { std::ofstream(path, std::ios::binary) << text; };
+    const std::string cmake = "cmake_minimum_required(VERSION 3.20)\nproject(tiny CXX)\nadd_executable(tiny main.cpp)\n";
+    const std::string mainText = "#include \"shape.h\"\nint main() { return Shape().sides(); }\n";
+    write(folder / "CMakePresets.json", R"({"version": 3, "configurePresets": [
+  {"name": "ninja-debug", "generator": "Ninja", "binaryDir": "${sourceDir}/out/${presetName}", "cacheVariables": {"CMAKE_BUILD_TYPE": "Debug"}}]}
+)");
+    write(folder / "CMakeLists.txt", cmake);
+    write(folder / "main.cpp", mainText);
+    write(folder / "shape.h", "#pragma once\nclass Shape {\npublic:\n    int sides() const { return 0; }\n};\n");
+    write(folder / "extra.cpp", "int extra() { return 0; }\n");
+    write(root_ / "script.py", R"PY(
+import codetools, os, time
+folder = os.environ_folder
+def at(name): return os.path.join(folder, name)
+print('configured', codetools.configure().succeeded)
+end = time.monotonic() + 60
+while time.monotonic() < end:
+    try:
+        if codetools.find_classes('Shape')['classes'] and codetools.targets(): break
+    except codetools.Error: pass
+    time.sleep(0.2)
+print('targets', [t.name for t in codetools.targets()])
+main = codetools.open(at('main.cpp'))
+main.replace('int main()', 'int extra();\nint main()')
+main.replace('return Shape().sides();', 'return Shape().sides() + extra();')
+print('added', codetools.add_source('tiny', at('extra.cpp')).applied)
+done = codetools.edit_classes([{'op': 'add_field', 'class': 'Shape', 'declaration': 'int count_ = 0'}])
+print('class', len(done['operations']), done['checks_running'], done['problems'])
+state = codetools.build()
+print('built', state.succeeded, state.errors)
+if not state.succeeded: print(codetools.build_output())
+print('listed', any(s['path'].endswith('extra.cpp') for s in codetools.cmake_target('tiny')['sources']))
+print('finished')
+)PY");
+    guitest::App app(CODETOOLS_EXE, arguments());
+    open(app);
+    run(app, L"import os; os.environ_folder = r'" + folder.wstring() + L"'");
+    run(app, L"exec(open(r'" + (root_ / "script.py").wstring() + L"').read())");
+    ASSERT_TRUE(waitFor([&]() {
+        const std::string text = transcript(app);
+        return text.find("\nfinished\n") != std::string::npos || text.find("Error") != std::string::npos;
+    }, std::chrono::minutes(3))) << transcript(app);
+    const std::string text = transcript(app);
+    for (const char* line : {"configured True", "targets ['tiny']", "added True", "class 1 False []", "built True 0", "listed True", "finished"}) {
+        EXPECT_NE(text.find(line), std::string::npos) << line << "\n" << text;
+    }
+
+    app.chooseMenuItem("menuBar", "Edit", "Undo Last Class Edit");
+    open(app);   // the build brought its own panel up
+    run(app, L"print([codetools.open(os.path.join(os.environ_folder, n)).text for n in ('main.cpp', 'CMakeLists.txt', 'shape.h')])");
+    ASSERT_TRUE(shows(app, "return Shape().sides(); }\\n'")) << transcript(app);
+    const std::string after = transcript(app).substr(text.size());
+    EXPECT_EQ(after.find("extra"), std::string::npos) << after;
+    EXPECT_EQ(after.find("count_"), std::string::npos) << after;
 }

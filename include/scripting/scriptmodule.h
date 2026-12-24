@@ -5,10 +5,9 @@
 
 namespace scripting
 {
-    // Scripts reach the IDE only through host interfaces declared in this header: a plain abstract class per area that an ide/
-    // controller implements, sets on the main thread (setXHost) and clears in its beforeDestruction() (clearXHost, which leaves
-    // a newer host alone). The module never includes ide/. The first one is how a script's thread reaches the main thread;
-    // documents, commands, problems and output come with PY-1.
+    // Scripts reach the IDE only through host interfaces: a plain abstract class per area that an ide/ controller implements.
+    // The module never includes ide/. How a script's thread reaches the main thread is here; what the IDE can do, which the
+    // MCP tools call too, is in idehosts.h.
 
     // Registers the `codetools` Python module in sys.modules. Needs the interpreter to be running; called once, by
     // ScriptConsole, on the main thread.

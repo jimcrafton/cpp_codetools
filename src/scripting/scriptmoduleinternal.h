@@ -1,6 +1,11 @@
 #pragma once
 
+#include <scripting/idehosts.h>
+
 #include <pybind11/pybind11.h>
+
+#include <string>
+#include <utility>
 
 // What the bindings of the `codetools` module share. Only for src/scripting and its tests.
 namespace scripting::detail
@@ -12,4 +17,43 @@ namespace scripting::detail
     // Replaces every method and property of a bound class with one that runs on the main thread. The constructor and the other
     // construction and pickling hooks stay: they touch nothing shared.
     void guardClass(const pybind11::object& cls);
+
+    // A function of the module that runs on the main thread.
+    pybind11::object guardedFunction(const pybind11::object& function);
+
+    // Tells the IDE a run starts: its edits are one undo step. Main thread.
+    void scriptStarting(const std::string& code);
+
+    // What the IDE's hosts offer (scriptide.cpp, scriptproject.cpp).
+    void bindIde(pybind11::module_& module);
+    void bindProject(pybind11::module_& module);
+
+    // The IDE's hosts, for the bindings. Main thread only.
+    IdeHosts& ideHosts();
+    template <typename Host>
+    Host& needHost(Host* host)
+    {
+        if (host == nullptr)
+        {
+            throw HostError("the IDE is not available");
+        }
+        return *host;
+    }
+
+    // Without the GIL: a command may open a dialog, whose loop runs until the user closes it.
+    template <typename Call>
+    auto callHost(const Call& call)
+    {
+        pybind11::gil_scoped_release release;
+        return call();
+    }
+
+    std::string pathArgument(const pybind11::object& path);
+
+    // module.name = function, run on the main thread.
+    template <typename Function, typename... Extra>
+    void defineGuarded(pybind11::module_& module, const char* name, Function&& function, const Extra&... extra)
+    {
+        module.attr(name) = guardedFunction(pybind11::cpp_function(std::forward<Function>(function), pybind11::name(name), extra...));
+    }
 }
