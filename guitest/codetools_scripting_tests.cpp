@@ -10,6 +10,7 @@
 #include <functional>
 #include <iterator>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -203,8 +204,7 @@ print('finished')
 )PY");
     guitest::App app(CODETOOLS_EXE, arguments());
     open(app);
-    run(app, L"import os; os.environ_folder = r'" + folder.wstring() + L"'");
-    run(app, L"exec(open(r'" + (root_ / "script.py").wstring() + L"').read())");
+    run(app, L"import os; os.environ_folder = r'" + folder.wstring() + L"'; exec(open(r'" + (root_ / "script.py").wstring() + L"').read())");
     ASSERT_TRUE(waitFor([&]() {
         const std::string text = transcript(app);
         return text.find("\nfinished\n") != std::string::npos || text.find("Error") != std::string::npos;
@@ -314,4 +314,118 @@ print("watching", __name__)
     app.type(L"typed = 7;");
     app.chooseSubmenuItem("menuBar", "Tools", "Scripts", "Run Active File");
     ASSERT_TRUE(shows(app, "tool ran 7\n")) << transcript(app);
+}
+
+// PY-4: a design built, given a controller and wired by a script; then one undo for all of it, the new header included.
+TEST_F(ScriptingGui, AScriptDesignsAFormAndOneUndoTakesItBack) {
+    const fs::path folder = root_ / "folder";
+    const fs::path header = folder / "FormController.h";
+    std::ofstream(folder / "form.newui", std::ios::binary)
+        << "{\n  title: \"Form\",\n  rootView: { type: \"RootView\", childViews: [ { type: \"Label\", name: \"caption\", text: \"Hello\" } ] }\n}\n";
+    std::ofstream(root_ / "script.py", std::ios::binary) << R"PY(
+import codetools
+codetools.open(form)
+print('buttons', any('Button' in str(entry) for entry in codetools.designer_classes().values()))
+print('added', codetools.designer_edit([{'op': 'add', 'class': 'Button', 'name': 'okButton', 'properties': {'text': 'Gr\u00fc\u00dfe \U0001f600'}}], 'add OK'))
+print('header', codetools.designer_create_controller('FormController').endswith('FormController.h'))
+print('wired', codetools.designer_wire('okButton', 'onClick'))
+state = codetools.designer_state()
+print('design', state['dirty'], 'okButton' in str(state), 'Gr\u00fc\u00dfe \U0001f600' in str(state), 'onOkButtonClick' in str(state))
+try: codetools.designer_edit([{'op': 'delete', 'components': ['nobody']}], 'x')
+except codetools.Error as e: print('refused', 'nothing was changed' in str(e))
+print('finished')
+)PY";
+    guitest::App app(CODETOOLS_EXE, arguments());
+    open(app);
+    run(app, L"form = r'" + (folder / "form.newui").wstring() + L"'; exec(open(r'" + (root_ / "script.py").wstring() + L"', encoding='utf-8').read())");
+    ASSERT_TRUE(waitFor([&]() {
+        const std::string text = transcript(app);
+        return text.find("\nfinished\n") != std::string::npos || text.find("Error") != std::string::npos;
+    })) << transcript(app);
+    const std::string text = transcript(app);
+    for (const char* line : {"buttons True", "added ['okButton']", "header True", "wired onOkButtonClick", "design True True True True", "refused True", "finished"}) {
+        EXPECT_NE(text.find(line), std::string::npos) << line << "\n" << text;
+    }
+    EXPECT_TRUE(fs::exists(header));
+
+    app.chooseMenuItem("menuBar", "Edit", "Undo Last Class Edit");
+    app.click("pythonConsoleInput");
+    run(app, L"s = str(codetools.designer_state(path=form)); print('after', 'okButton' in s, 'FormController' in s, 'caption' in s)");
+    EXPECT_TRUE(shows(app, "after False False True\n")) << transcript(app);
+    EXPECT_FALSE(fs::exists(header));
+}
+
+// PY-4: the real debugger on the test program: breakpoints, stops, values, stepping, and the end.
+TEST_F(ScriptingGui, AScriptDebugsAProgram) {
+    std::ofstream(root_ / "script.py", std::ios::binary) << R"PY(
+import codetools
+with open(source) as f: lines = f.read().splitlines()
+def at(mark): return next(i + 1 for i, line in enumerate(lines) if mark in line)
+bp = codetools.debug_set_breakpoint(source, at('MARK_SUM'))
+s = codetools.debug_start(exe, timeout=60)
+print('stopped', s['state'], s['stop']['kind'], s['current']['line'] == at('MARK_SUM'), s['stack'][0]['function'])
+print('stepped', codetools.debug_step_over(30)['current']['line'] == at('MARK_AFTER'))
+print('sum', codetools.debug_evaluate('sum') == codetools.debug_evaluate('a + b'), 'sum' in [v['name'] for v in codetools.debug_locals()])
+print('ran to', codetools.debug_run_to(source, at('MARK_LOCALS'), 30)['current']['line'] == at('MARK_LOCALS'))
+print('breakpoints', [b['id'] for b in codetools.debug_breakpoints()] == [bp])
+address = codetools.debug_registers()['rsp']
+print('memory', len(codetools.debug_read_memory(address, 32)), codetools.debug_stack(1)[0]['index'])
+e = codetools.debug_continue(30)
+print('ended', e['state'], e['exitCode'])
+codetools.debug_remove_breakpoint(bp)
+print('spins', codetools.debug_start(exe, 'spin', timeout=2)['state'])
+print('broke', codetools.debug_break(30)['state'], codetools.debug_stop()['state'])
+for call in (lambda: codetools.debug_start(exe + '.no'), lambda: codetools.debug_locals(), lambda: codetools.debug_start()):
+    try: print('no error', call())
+    except codetools.Error as e: print('raised', e)
+print('finished')
+)PY";
+    guitest::App app(CODETOOLS_EXE, arguments());
+    open(app);
+    run(app, L"exe = r'" + fs::path(DEBUG_FIXTURE_EXE).make_preferred().wstring() + L"'; source = r'" +
+                 fs::path(DEBUG_FIXTURE_SOURCE).make_preferred().wstring() + L"'; exec(open(r'" + (root_ / "script.py").wstring() + L"').read())");
+    ASSERT_TRUE(waitFor([&]() {
+        const std::string text = transcript(app);
+        return text.find("\nfinished\n") != std::string::npos || text.find("Error") != std::string::npos;
+    }, std::chrono::seconds(90))) << transcript(app);
+    const std::string text = transcript(app);
+    for (const char* line : {"stopped paused breakpoint True", "stepped True", "sum True True", "ran to True", "breakpoints True", "memory 32 0",
+                             "ended exited ", "spins running", "broke paused exited", "raised executable not found", "raised there is nothing to build here",
+                             "finished"}) {
+        EXPECT_NE(text.find(line), std::string::npos) << line << "\n" << text;
+    }
+    EXPECT_EQ(text.find("no error"), std::string::npos) << text;
+}
+
+// PY-4: debug_start() is F5: it builds the selected target first, and says so when that fails.
+TEST_F(ScriptingGui, AScriptDebugsWhatTheFolderBuilds) {
+    const fs::path folder = root_ / "folder";
+    const auto write = [](const fs::path& path, const std::string& text) { std::ofstream(path, std::ios::binary) << text; };
+    write(folder / "CMakePresets.json", R"({"version": 3, "configurePresets": [
+  {"name": "ninja-debug", "generator": "Ninja", "binaryDir": "${sourceDir}/out/${presetName}", "cacheVariables": {"CMAKE_BUILD_TYPE": "Debug"}}]}
+)");
+    write(folder / "CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\nproject(tiny CXX)\nadd_executable(tiny main.cpp)\n");
+    write(folder / "main.cpp", "int main()\n{\n    int seven = 7;\n    return seven - 7;\n}\n");
+    write(root_ / "script.py", R"PY(
+import codetools
+codetools.debug_set_breakpoint(main, 4)
+s = codetools.debug_start(timeout=120)
+print('stopped', s['state'], s['current']['line'], codetools.debug_evaluate('seven'))
+print('ended', codetools.debug_continue(30)['exitCode'])
+codetools.open(main).replace('seven - 7', 'eight')
+try: print('no error', codetools.debug_start(timeout=120))
+except codetools.Error as e: print('raised', e)
+print('finished')
+)PY");
+    guitest::App app(CODETOOLS_EXE, arguments());
+    open(app);
+    run(app, L"main = r'" + (folder / "main.cpp").wstring() + L"'; exec(open(r'" + (root_ / "script.py").wstring() + L"').read())");
+    ASSERT_TRUE(waitFor([&]() {
+        const std::string text = transcript(app);
+        return text.find("\nfinished\n") != std::string::npos || text.find("Error") != std::string::npos;
+    }, std::chrono::seconds(90))) << transcript(app);
+    const std::string text = transcript(app);
+    for (const char* line : {"stopped paused 4 7\n", "ended 0\n", "raised not started, the build did not succeed\n"}) {
+        EXPECT_NE(text.find(line), std::string::npos) << line << "\n" << text;
+    }
 }

@@ -249,7 +249,7 @@ newui (it shouldn't depend on Python).
 | PY-1 | Host interfaces for documents, commands by id, problems and output; MCP handlers moved onto them; the first `codetools` module (open, read, edit, save, run command); API snapshot test. **Built 2026-12-23** (below) |
 | PY-2 | Hosts and bindings for build/configure/run, CMake edits, class view and class edits; one undo step per script run. **Built 2026-12-23** (below) |
 | PY-3 | Events; run-script command and MCP tool; `.codetools/scripts/` menu. **Built 2026-12-23** (below) |
-| PY-4 | Designer and debugger hosts and bindings |
+| PY-4 | Designer and debugger hosts and bindings. **Built 2026-12-23** (below) |
 
 **PY-0 as built (2026-12-23, from curvy 5e9eb9d):**
 - `src/scripting/` is the `scripting` library: `PythonRuntime`, `ScriptConsole`, the `codetools` module (so far
@@ -285,6 +285,14 @@ newui (it shouldn't depend on Python).
   `run_script` asks on every run, at the full policy too, and git sees `.codetools/scripts/`.
 - `Command::userOnly` marks commands MCP can't run at any policy, or `run_command` would be a way round the question.
 - Not done: making a new script from the menu, keys for scripts, choosing arguments in the menu.
+
+**PY-4 as built (2026-12-23):**
+- `DesignerHost` (`ide/hosts/DesignerHostController`) and `ClassHost::editDiagram`, with the `designer_*` and `diagram_edit` MCP
+  handlers moved onto them. `controllerApi` stays in the MCP handler: its parse takes seconds, on the pipe thread.
+- `DebuggerHost` gives Python the `debug_*` commands of `dbg::DebugService`, over the same session and never waiting; the waits
+  are in Python. MCP's debug tools are not moved: they were on that service already, with their own policy and launch folders.
+- `debug_start()` without a program is F5 (`RunController::startDebugging`), and says why when nothing starts.
+- A run's undo also takes back design and diagram edits, and deletes a controller header the run created.
 
 Viability: Now. No new subsystem beyond what curvy already runs; PY-1's refactor is the main cost and pays off for MCP too.
 On Linux/macOS (feature 36) it rides on the same runtime approach curvy will need.
@@ -753,7 +761,7 @@ milestone 4 on 2026-12-15, since those views land better in an editor people alr
 | Milestone | Features | Why |
 |---|---|---|
 | **Now, first: creating things** (raised 2026-12-22) | 34: NP-0 New File, NP-1 Add Target, NP-2 New Project, then NP-3; NP-4 after PY-1 | The user found it missing in daily use; small, and touches no other lane's files except menu registration |
-| **M4 first: Python scripting** | 37 (PY-0 to PY-3; PY-4 with the rest of M4) | The user wants it soon; reuses curvy's; PY-1's host interfaces also serve MCP and M4 |
+| **M4 first: Python scripting** | 37 (PY-0 to PY-4, all built 2026-12-23) | The user wants it soon; reuses curvy's; PY-1's host interfaces also serve MCP and M4 |
 | **M4: C++ language core** | 20–28 (navigation, completion, hover, search, format, quick fixes), 1 (semantic layer), 2 (transparency) | Table stakes; data already exists; measure on LLVM as it goes |
 | **M5: analysis views** (was "milestone 4" in ide-plan) | 12 (layout + vtable), CFG ribbon, 6 (safety + ownership tracing), 3, 4 | `nextgen-editor-plan.md` order: layout → CFG → ownership |
 | M6: project-scale | 5 (build impact, include-cleaner), 8 (two-tier index), 9, 15, 17, 13, 29 | Needs the index work and stable parsing |

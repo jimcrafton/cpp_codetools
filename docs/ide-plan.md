@@ -494,7 +494,7 @@ goes first, in the order NP-0 New File (with "Add to target"), NP-1 Add Target, 
 ## Scripting (future: Python)
 
 **Scheduled 2026-12-21: first in milestone 4, at the user's request.** Steps PY-0 to PY-4, and what is reused from
-curvy, are in [feature-roadmap.md](feature-roadmap.md) feature 37. PY-0 to PY-3 (the
+curvy, are in [feature-roadmap.md](feature-roadmap.md) feature 37. PY-0 to PY-4 (the
 Python Console and the `codetools` module, [py-codetools-module.md](py-codetools-module.md)) were built 2026-12-23.
 
 Planned: embedded Python, as in curvy (`D:\code\curvy`, see `docs/py_scripting_plan.md`

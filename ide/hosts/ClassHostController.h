@@ -28,9 +28,10 @@ namespace codetools
         std::string classRelations(const std::string& name, std::size_t depth) override;
         scripting::ClassEditResult editClasses(const std::string& request, const std::string& who) override;
         scripting::ClassChecks classChecks(unsigned long long id) override;
+        scripting::DiagramEditResult editDiagram(const std::string& path, const std::string& operations) override;
 
         void scriptStarting(const std::string& code) override;
-        void scriptEdited(const std::string& path, const std::wstring& before, const std::wstring& after) override;
+        void scriptEdited(const scripting::FileEdit& edit) override;
         unsigned long long scriptEditedClasses() override;
 
     private:

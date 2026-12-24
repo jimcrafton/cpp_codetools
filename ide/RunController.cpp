@@ -59,6 +59,33 @@ namespace codetools
     {
         context_->status(text);
         OutputController::append("run: " + text);
+        notStarted_ = text;   // until something does start
+    }
+
+    void RunController::dropStart(const char* why)
+    {
+        if (pending_)
+        {
+            pending_.reset();
+            notStarted_ = why;
+        }
+    }
+
+    bool RunController::startDebugging(std::string& error)
+    {
+        if (pending_ || debugger_->active())
+        {
+            error = pending_ ? "a program is being built to start already" : "a program is being debugged already";
+            return false;
+        }
+        if ((alwaysLaunchChoice_ || build_->session().choices().empty()) && debugger_->launchChoice().exe.empty())
+        {
+            error = "there is nothing to build here: say which program to debug";
+            return false;
+        }
+        begin(Mode::Debug);
+        error = pending_ ? std::string() : notStarted_;
+        return error.empty();
     }
 
     bool RunController::busy() const
@@ -77,6 +104,7 @@ namespace codetools
         {
             return;   // already building for a start
         }
+        notStarted_.clear();
         const build::BuildSession& session = build_->session();
         if (alwaysLaunchChoice_ || session.choices().empty())
         {
@@ -121,7 +149,8 @@ namespace codetools
         pending_.reset();
         if (!status.succeeded)
         {
-            OutputController::append("run: not started, the build did not succeed");
+            notStarted_ = "not started, the build did not succeed";
+            OutputController::append("run: " + notStarted_);
             return;
         }
         std::string error;
@@ -160,7 +189,7 @@ namespace codetools
         }
         if (mode == Mode::Debug)
         {
-            debugger_->startLaunch();
+            notStarted_ = debugger_->startLaunch().error;
             return;
         }
         LaunchPlan plan;
@@ -197,7 +226,7 @@ namespace codetools
                 options.environment.push_back(name + "=" + value);
             }
         }
-        debugger_->launch(options);
+        notStarted_ = debugger_->launch(options).error;
     }
 
     void RunController::runProgram(const LaunchPlan& plan)
@@ -282,7 +311,7 @@ namespace codetools
     {
         if (pending_)
         {
-            pending_.reset();
+            dropStart("it was stopped");
             build_->session().cancel();
         }
         program_.kill();

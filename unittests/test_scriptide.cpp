@@ -21,7 +21,8 @@ using scripting::ScriptResult;
 namespace {
 
 class FakeIde : public scripting::DocumentHost, public scripting::CommandHost, public scripting::ProblemHost, public scripting::OutputHost,
-                public scripting::BuildHost, public scripting::CMakeHost, public scripting::ClassHost, public scripting::ScriptUndoHost {
+                public scripting::BuildHost, public scripting::CMakeHost, public scripting::ClassHost, public scripting::ScriptUndoHost,
+                public scripting::DesignerHost, public scripting::DebuggerHost {
 public:
     scripting::BuildState buildState() override {
         scripting::BuildState state;
@@ -73,12 +74,74 @@ public:
         return checks;
     }
     void scriptStarting(const std::string& code) override { undo += "[" + code.substr(0, code.find('\n')) + "]"; }
-    void scriptEdited(const std::string& path, const std::wstring&, const std::wstring&) override { undo += " " + path; }
+    void scriptEdited(const scripting::FileEdit& edit) override { undo += " " + edit.path + (edit.created ? " (new)" : ""); }
     unsigned long long scriptEditedClasses() override {
         undo += " classes";
         return 8;
     }
     std::string undo;
+
+    scripting::DiagramEditResult editDiagram(const std::string& path, const std::string& operations) override {
+        note("diagram " + operations);
+        return {{"Shape"}, {path, L"", L"x"}};
+    }
+    std::string designState(const scripting::DesignQuery& query) override {
+        return "{\"ok\":true,\"path\":\"" + query.path + "\",\"only\":\"" + query.component + "\",\"all\":" + (query.allProperties ? "true" : "false") + "}";
+    }
+    std::string designClasses(const std::string&, const std::string& className) override { return "{\"class\":\"" + className + "\"}"; }
+    scripting::DesignEditResult editDesign(const std::string& path, const std::string& operations, const std::string& description,
+                                           const std::string& who) override {
+        if (operations == "[]") {
+            throw HostError("operations must be a non-empty list");
+        }
+        note(who + ": " + description + " " + operations);
+        return {path, who, {"okButton"}, {"form.newui", L"", L"x"}};
+    }
+    scripting::DesignWireResult wireDesign(const scripting::DesignWiring& w) override {
+        note("wire " + w.component + "." + w.delegate + " " + w.handler + (w.reuse ? " reuse" : ""));
+        return {w.path, "onOkClick", "c@C.onOkClick", {"Form.h", L"", L"x"}, {"form.newui", L"", L"x"}};
+    }
+    scripting::DesignControllerResult createDesignController(const std::string& path, const std::string& className, const std::string&) override {
+        scripting::DesignControllerResult result{path, "form", className == "New", {className + ".h", L"", L"x"}, {"form.newui", L"", L"x"}};
+        result.header.created = result.created;
+        return result;
+    }
+    scripting::DesignFiles designFiles(const std::string&, const std::string&) override { return {}; }
+
+    void startDebugging(const scripting::DebugStart& start) override {
+        note("debug " + start.exe + " " + start.arguments);
+        debugLooks_ = start.arguments == "forever" ? 1000000 : 3;
+        debugStartError_ = start.arguments == "broken" ? "not started, the build did not succeed" : "";
+    }
+    std::string debugStartError() override { return debugStartError_; }
+    std::string debugCommand(const std::string& name, const std::string& arguments) override {
+        if (name != "debug_status") {
+            note(name + " " + arguments);
+        }
+        if (name == "debug_evaluate") {
+            throw HostError("no symbol x");
+        }
+        if (name == "debug_run_to") {
+            debugLooks_ = 2;
+            return R"({"state":"running","temporaryBreakpointId":9})";
+        }
+        if (name == "debug_continue" || name == "debug_step_over") {
+            debugLooks_ = 2;
+        }
+        if (name == "debug_set_breakpoint") {
+            return R"({"ok":true,"id":4})";
+        }
+        if (name == "debug_read_memory") {
+            return R"({"dump":"0000000000001000 41 42                                            |AB|\n"})";
+        }
+        if (name == "debug_registers") {
+            return R"({"registers":[{"name":"rax","value":"0x10"}]})";
+        }
+        const bool moving = debugLooks_ > 0;
+        debugLooks_ -= moving ? 1 : 0;
+        return std::string("{\"ok\":true,\"state\":\"") + (moving ? "running" : "paused") + "\"" + debugError + "}";
+    }
+    std::string debugError;
 
     std::vector<scripting::DocumentInfo> documents() override {
         return {{"C:\\work\\a.txt", false, false, false}, {"C:\\work\\b.txt", true, true, false}};
@@ -126,13 +189,15 @@ private:
     std::thread::id main_ = std::this_thread::get_id();
     int looks_ = 0;
     int checkLooks_ = 0;
+    int debugLooks_ = 0;
+    std::string debugStartError_;
 };
 
 class IdeModule : public ::testing::Test {
 protected:
     void SetUp() override {
         console().run("import codetools");
-        scripting::setIdeHosts({&ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_});
+        scripting::setIdeHosts({&ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, nullptr, &ide_, &ide_});
     }
     void TearDown() override { scripting::setIdeHosts({}); }
 
@@ -225,6 +290,47 @@ TEST_F(IdeModule, EachRunTellsTheUndoItsEdits) {
            "codetools.add_source('app', 'new.cpp', dry_run=True)\ncodetools.edit_classes([])");
     output("d.replace('b', 'c')");
     EXPECT_EQ(ide_.undo, "[d = codetools.open('C:/x')] C:/x C:\\work\\CMakeLists.txt classes[d.replace('b', 'c')] C:/x");
+}
+
+TEST_F(IdeModule, ReadsAndChangesADesign) {
+    EXPECT_EQ(output("import pathlib\nprint(codetools.designer_state('ok', path=pathlib.PurePosixPath('f.newui')), codetools.designer_classes('Button'))"),
+              "{'path': 'f.newui', 'only': 'ok', 'all': False} {'class': 'Button'}\n");
+    EXPECT_EQ(output("print(codetools.designer_edit([{'op': 'add', 'text': '\\U0001f600', 'x': 1.23456789}], 'add OK'))\n"
+                     "print(codetools.designer_wire('okButton', 'onClick'), codetools.designer_create_controller('Old'),\n"
+                     "      codetools.designer_create_controller('New'), codetools.edit_diagram('a.ctdiagram', [{'op': 'relayout'}]))\n"
+                     "try:\n    codetools.designer_edit([], 'x')\nexcept codetools.Error as e:\n    print(e)"),
+              "['okButton']\nonOkClick Old.h New.h ['Shape']\noperations must be a non-empty list\n");
+    EXPECT_EQ(ide_.log, "Python: add OK [{\"op\": \"add\", \"text\": \"\xF0\x9F\x98\x80\", \"x\": 1.23456789}]\nwire okButton.onClick \n"
+                        "diagram [{\"op\": \"relayout\"}]\n");
+    const std::string told = ide_.undo.substr(ide_.undo.rfind(']') + 1);
+    EXPECT_EQ(told, " form.newui Form.h form.newui form.newui New.h (new) form.newui a.ctdiagram") << ide_.undo;
+}
+
+TEST_F(IdeModule, DebugsAndWaitsForTheStops) {
+    EXPECT_EQ(output("print(codetools.debug_set_breakpoint('a.cpp', 7, condition='i == 2'))\n"
+                     "print(codetools.debug_start('C:/x.exe', 'a b'), codetools.debug_continue(timeout=0), codetools.debug_wait())\n"
+                     "print(codetools.debug_run_to('a.cpp', 9), codetools.debug_registers(), codetools.debug_read_memory(4096, 2))\n"
+                     "try:\n    codetools.debug_evaluate('x')\nexcept codetools.Error as e:\n    print(e)\n"
+                     "try:\n    codetools.debug_start(args='broken')\nexcept codetools.Error as e:\n    print(e)"),
+              "4\n{'state': 'paused'} {'state': 'running'} {'state': 'paused'}\n{'state': 'paused'} {'rax': 16} b'AB'\n"
+              "no symbol x\nnot started, the build did not succeed\n");
+    EXPECT_NE(ide_.log.find("debug_remove_breakpoint {\"id\": 9}"), std::string::npos) << ide_.log;
+    EXPECT_NE(ide_.log.find("debug_read_memory {\"address\": \"0x1000\", \"length\": 2}"), std::string::npos) << ide_.log;
+    ide_.debugError = ",\"error\":\"run control failed\"";
+    EXPECT_EQ(output("try:\n    codetools.debug_step_over()\nexcept codetools.Error as e:\n    print(e)\nprint(codetools.debug_state()['error'])"),
+              "run control failed\nrun control failed\n");
+}
+
+TEST_F(IdeModule, CancelStopsAScriptThatWaitsForTheDebugger) {
+    MainQueue queue;
+    console().setHost(&queue);
+    ASSERT_TRUE(console().runInBackground("codetools.debug_start(args='forever')"));
+    EXPECT_FALSE(queue.pumpUntil([&] { return queue.finished; }, std::chrono::seconds(1)));
+    console().cancel();
+    EXPECT_TRUE(queue.pumpUntil([&] { return queue.finished; }));
+    EXPECT_TRUE(queue.result.cancelled);
+    EXPECT_TRUE(console().abort());
+    console().setHost(nullptr);
 }
 
 TEST_F(IdeModule, CancelStopsAScriptThatWaitsForABuild) {

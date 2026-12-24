@@ -60,6 +60,9 @@ namespace CodeToolsVsix
         static std::vector<ProcessEntry> listProcesses(const std::string& filter = {});
         dbg::SessionState state() const { return session_.snapshot().state; }
 
+        // A launch on its way past the loader's first stop, which poll() doesn't show.
+        bool passingInitialBreak() const { return runPastInitialBreak_; }
+
         dbg::Result resume() { return session_.resume(); }
         dbg::Result stepOver() { return session_.stepOver(); }
         dbg::Result stepInto() { return session_.stepInto(); }

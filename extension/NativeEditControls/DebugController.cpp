@@ -476,6 +476,10 @@ namespace CodeToolsVsix
             session_.resume();
             return;
         }
+        if (snapshot.state == dbg::SessionState::Exited)
+        {
+            runPastInitialBreak_ = false;   // it never got there: not for the next attach
+        }
 
         // A snapshot bump at the same stop (a breakpoint list change) keeps the frame the user picked.
         const bool newStop = snapshot.state != last_.state || snapshot.stack.empty() != last_.stack.empty() ||

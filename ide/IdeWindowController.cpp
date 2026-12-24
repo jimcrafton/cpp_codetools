@@ -16,6 +16,8 @@
 #include "WorkspaceController.h"
 #include "hosts/BuildHostController.h"
 #include "hosts/ClassHostController.h"
+#include "hosts/DebuggerHostController.h"
+#include "hosts/DesignerHostController.h"
 #include "hosts/DocumentHostController.h"
 #include "hosts/ShellHostsController.h"
 #include "scripting/ScriptingController.h"
@@ -202,6 +204,9 @@ namespace codetools
         documentHost->bind(context_);
         auto* buildHost = root.createOwned<BuildHostController>(*build_);
         auto* classHost = root.createOwned<ClassHostController>(*explorer_);
+        auto* designerHost = root.createOwned<DesignerHostController>();
+        auto* debuggerHost = root.createOwned<DebuggerHostController>(*debugger_, *run_);
+        designerHost->bind(context_);
         shellHosts->bind(context_);
         buildHost->bind(context_);
         classHost->bind(context_);
@@ -214,6 +219,8 @@ namespace codetools
         context_.hosts.classes = classHost;
         context_.hosts.undo = classHost;
         context_.hosts.scripts = scripting_;
+        context_.hosts.designer = designerHost;
+        context_.hosts.debugger = debuggerHost;
         if (!options_.claudeSidecar.empty())
         {
             claude_->setSidecarOverride(options_.claudeSidecar, {options_.claudeScenario});

@@ -73,9 +73,9 @@ namespace scripting::detail
                 {
                     throw HostError(result.reason);
                 }
-                if (result.applied && ideHosts().undo != nullptr)
+                if (result.applied)
                 {
-                    ideHosts().undo->scriptEdited(result.file, result.before, result.after);
+                    scriptEdited({result.file, result.before, result.after});
                 }
                 return result;
             });
@@ -142,7 +142,7 @@ def edit_classes(operations, wait=30):
 
     Changes classes: operations as the class_edit MCP tool takes them, all or nothing. Waits up to wait seconds for the
     edit's checks, and returns the operations in words, the files changed and the problems found."""
-    id, done, files = _edit_classes(_json.dumps({"operations": operations}))
+    id, done, files = _edit_classes(_json.dumps({"operations": operations}, ensure_ascii=False))
     end = _time.monotonic() + wait
     while True:
         running, problems = _class_checks(id)

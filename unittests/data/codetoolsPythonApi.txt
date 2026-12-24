@@ -72,8 +72,43 @@ class_relations(name: str, depth: int = 1) -> dict
 cmake_target(name: str) -> dict
 commands() -> list[codetools.Command]
 configure(preset: str = '', wait: bool = True) -> codetools.BuildState
+debug_attach(pid: int, timeout: float | None = None) -> dict
+debug_break(timeout: float | None = None) -> dict
+debug_breakpoints() -> list[dict]
+debug_children(expression: str, max_children: int = 50) -> list[dict]
+debug_continue(timeout: float | None = None) -> dict
+debug_disassemble(address: int | str | None = None, count: int = 16) -> list[str]
+debug_evaluate(expression: str) -> str
+debug_execute(command: str) -> str
+debug_locals(depth: int = 1, max_children: int = 50) -> list[dict]
+debug_modules() -> list[dict]
+debug_open_dump(path: str, timeout: float | None = None) -> dict
+debug_output(lines: int = 50) -> str
+debug_read_memory(address: int | str, length: int = 64) -> bytes
+debug_registers() -> dict[str, int]
+debug_remove_breakpoint(id: int) -> None
+debug_run_to(path: str, line: int, timeout: float | None = None) -> dict
+debug_select_frame(index: int) -> None
+debug_select_thread(id: int) -> dict
+debug_set_breakpoint(path: str, line: int, condition: str = '', hit_count: int = 0) -> int
+debug_set_data_breakpoint(address: int | str, size: int = 4, access: str = 'write') -> int
+debug_stack(max_frames: int = 50) -> list[dict]
+debug_start(exe: str = '', args: str = '', cwd: str = '', timeout: float | None = None) -> dict
+debug_state() -> dict
+debug_step_into(timeout: float | None = None) -> dict
+debug_step_out(timeout: float | None = None) -> dict
+debug_step_over(timeout: float | None = None) -> dict
+debug_stop(detach: bool = False) -> dict
+debug_threads() -> list[dict]
+debug_wait(timeout: float | None = None) -> dict
+designer_classes(name: str = '', path: str = '') -> dict
+designer_create_controller(class_name: str, header: str = '', path: object = '') -> str
+designer_edit(operations: list[dict], description: str, path: str = '') -> list[str]
+designer_state(component: str = '', all_properties: bool = False, path: str = '') -> dict
+designer_wire(component: str, delegate: str, handler: str = '', reuse: bool = False, path: object = '') -> str
 documents() -> list[codetools.Document]
 edit_classes(operations: list[dict], wait: float = 30) -> dict
+edit_diagram(path: str, operations: list[dict]) -> list[str]
 find_classes(filter: str = '', limit: int = 50) -> dict
 off(event: str | None = None, handler: Callable | None = None) -> int
 on(event: str, handler: Callable | None = None) -> Callable

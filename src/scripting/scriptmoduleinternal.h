@@ -24,10 +24,15 @@ namespace scripting::detail
     // Tells the IDE a run starts: its edits are one undo step. Main thread.
     void scriptStarting(const std::string& code);
 
+    // Tells the IDE the run changed a file. Main thread, inside callHost.
+    void scriptEdited(const FileEdit& edit);
+
     // What the IDE's hosts offer (scriptide.cpp, scriptproject.cpp).
     void bindIde(pybind11::module_& module);
     void bindProject(pybind11::module_& module);
-    void bindEvents(pybind11::module_& module);   // scriptevents.cpp
+    void bindEvents(pybind11::module_& module);     // scriptevents.cpp
+    void bindDesigner(pybind11::module_& module);   // scriptdesigner.cpp; after bindProject, whose _json and _tree it uses
+    void bindDebugger(pybind11::module_& module);   // scriptdebugger.cpp; the same
     // What the event's handlers are called with.
     pybind11::object eventValue(const ScriptEvent& event);
 

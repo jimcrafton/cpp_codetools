@@ -251,12 +251,11 @@ namespace codetools
         mcp::JsonReply startScript(const PermissionRequest& request);
         mcp::JsonReply scriptResult(long long waitSeconds, long long maxChars);
         mcp::JsonReply cancelScript();
-        // The Designer tab of args' path (default: the active tab); path gets the file. Null, with why, when there is none.
-        CodeToolsVsix::DesignerEditor* designerFor(const json5::value& args, std::string& path, std::string& error);
         // The file a designer_* edit would change that is not approved yet, else the .newui; empty when unknown.
         std::string designerFileToChange(const std::string& name, const json5::value& args);
         // Records an MCP edit of path (for close_document's question) and tells the edit observer.
         void noteMcpEdit(const std::string& path, const std::wstring& before, const std::wstring& after, bool onlyMcpBefore);
+        void noteMcpEdit(const scripting::FileEdit& edit);   // of one that changed nothing: not
         // The CMake file a cmake_* edit would change (planned, not applied); empty when it would change none.
         std::string cmakeEditFile(const std::string& name, const json5::value& args);
 

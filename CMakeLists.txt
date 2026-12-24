@@ -554,6 +554,8 @@ if(CPPTOOLS_SCRIPTING)
         src/scripting/pythonruntime.cpp
         src/scripting/pythonruntime.h
         src/scripting/scriptconsole.cpp
+        src/scripting/scriptdebugger.cpp
+        src/scripting/scriptdesigner.cpp
         src/scripting/scriptevents.cpp
         src/scripting/scriptide.cpp
         src/scripting/scriptmodule.cpp
@@ -860,6 +862,8 @@ add_executable(codetools
     ide/RunTarget.cpp
     ide/hosts/BuildHostController.cpp
     ide/hosts/ClassHostController.cpp
+    ide/hosts/DebuggerHostController.cpp
+    ide/hosts/DesignerHostController.cpp
     ide/hosts/DocumentHostController.cpp
     ide/hosts/DocumentLookup.cpp
     ide/hosts/ShellHostsController.cpp

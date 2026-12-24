@@ -240,6 +240,22 @@ namespace scripting
         virtual CMakeEditResult editCMake(const CMakeEdit& edit, bool dryRun) = 0;
     };
 
+    // A file an edit changed: its text before and after.
+    struct FileEdit
+    {
+        std::string path;
+        std::wstring before;
+        std::wstring after;
+        bool wasDirty = false;   // it had unsaved edits before
+        bool created = false;    // there was no such file
+    };
+
+    struct DiagramEditResult
+    {
+        std::vector<std::string> classes;   // the ones on the diagram now
+        FileEdit edit;
+    };
+
     struct ClassEditResult
     {
         unsigned long long id = 0;             // for classChecks()
@@ -266,6 +282,98 @@ namespace scripting
         virtual ClassEditResult editClasses(const std::string& request, const std::string& who) = 0;
         // What the edit's checks (it still compiles, ...) found so far.
         virtual ClassChecks classChecks(unsigned long long id) = 0;
+        // `operations`: a JSON array, as the diagram_edit tool's. All or nothing. Opens the .ctdiagram.
+        virtual DiagramEditResult editDiagram(const std::string& path, const std::string& operations) = 0;
+    };
+
+    struct DesignQuery
+    {
+        static constexpr std::size_t kMaxChars = 60000;   // unless asked otherwise
+        std::string path;        // here and below: the .newui open in a Designer tab; empty: the active one, else the only one
+        std::string component;   // empty: all of them
+        bool allProperties = false;   // the ones at their defaults too
+        std::size_t maxChars = kMaxChars;
+    };
+
+    struct DesignEditResult
+    {
+        std::string path;
+        std::string undo;                 // the undo step's label
+        std::vector<std::string> added;   // the names of what was added
+        FileEdit edit;
+    };
+
+    struct DesignWiring
+    {
+        std::string path;
+        std::string component;
+        std::string delegate;
+        std::string handler;   // empty: on<Component><Event>
+        bool reuse = false;    // an existing handler of that name
+    };
+
+    struct DesignWireResult
+    {
+        std::string path;
+        std::string handler;
+        std::string descriptor;   // as the .newui has it
+        FileEdit header;          // the controller's
+        FileEdit design;
+    };
+
+    struct DesignControllerResult
+    {
+        std::string path;
+        std::string component;   // the controller's name in the design
+        bool created = false;    // the header; else it already defined the class
+        FileEdit header;
+        FileEdit design;
+    };
+
+    struct DesignFiles
+    {
+        std::string design;
+        std::string header;   // the controller's; empty when there is none, or it is not on this computer
+    };
+
+    // The design in a Designer tab, changed through the Designer's own undoable steps, not saved. Its trees are JSON objects, as
+    // the designer_* tools describe them. Never reads or writes a controller header that is not on this computer.
+    class DesignerHost
+    {
+    public:
+        virtual ~DesignerHost() = default;
+        virtual std::string designState(const DesignQuery& query) = 0;
+        // The Toolbox and the layouts, or one class's properties and delegates.
+        virtual std::string designClasses(const std::string& path, const std::string& className) = 0;
+        // `operations`: a JSON array, as designer_edit's. All or nothing, one undo step "<who>: <description>".
+        virtual DesignEditResult editDesign(const std::string& path, const std::string& operations, const std::string& description,
+                                            const std::string& who) = 0;
+        virtual DesignWireResult wireDesign(const DesignWiring& wiring) = 0;
+        // header: relative to the .newui's folder; empty: <className>.h.
+        virtual DesignControllerResult createDesignController(const std::string& path, const std::string& className, const std::string& header) = 0;
+        // What an edit would change. header: the one asked for; empty: the design's controller's.
+        virtual DesignFiles designFiles(const std::string& path, const std::string& header) = 0;
+    };
+
+    struct DebugStart
+    {
+        std::string exe;   // empty: as F5, the selected target, built first
+        std::string arguments;
+        std::string folder;   // to run in; empty: the program's
+    };
+
+    // The debugger the Debug panel shows. MCP's debug_* tools go to the same dbg::DebugService commands.
+    class DebuggerHost
+    {
+    public:
+        virtual ~DebuggerHost() = default;
+        // Doesn't wait: debug_status says "launching" until the program runs.
+        virtual void startDebugging(const DebugStart& start) = 0;
+        // Why the last start ended without a program to debug (the build failed, ...); empty when it didn't.
+        virtual std::string debugStartError() = 0;
+        // A debug_* command and its arguments, a JSON object. Never waits for the program: one that moves it answers "running".
+        // Returns the command's JSON object.
+        virtual std::string debugCommand(const std::string& name, const std::string& arguments) = 0;
     };
 
     // Told what a script does, not what MCP does: a run's edits become one undo step (Edit > Undo Last Class Edit).
@@ -274,12 +382,11 @@ namespace scripting
     public:
         virtual ~ScriptUndoHost() = default;
         virtual void scriptStarting(const std::string& code) = 0;
-        virtual void scriptEdited(const std::string& path, const std::wstring& before, const std::wstring& after) = 0;
+        virtual void scriptEdited(const FileEdit& edit) = 0;
         // The class edit just made was the script's. Returns its id from now on.
         virtual unsigned long long scriptEditedClasses() = 0;
     };
 
-    // The IDE's hosts; whoever fills this in keeps them alive while it is used.
     // Where the debugger stopped.
     struct DebugStop
     {
@@ -325,6 +432,7 @@ namespace scripting
         virtual void cancelScript(unsigned long long id) = 0;
     };
 
+    // The IDE's hosts; whoever fills this in keeps them alive while it is used.
     struct IdeHosts
     {
         DocumentHost* documents = nullptr;
@@ -336,6 +444,8 @@ namespace scripting
         ClassHost* classes = nullptr;
         ScriptUndoHost* undo = nullptr;
         ScriptHost* scripts = nullptr;
+        DesignerHost* designer = nullptr;
+        DebuggerHost* debugger = nullptr;
     };
 
     // What the `codetools` module's calls go to; {} takes them away again (a script's calls then raise codetools.Error).

@@ -48,10 +48,7 @@ namespace scripting
         {
             return callHost([&]() {
                 const DocumentEditResult result = needHost(ideHosts().documents).edit(self.path, edit);
-                if (ideHosts().undo != nullptr)
-                {
-                    ideHosts().undo->scriptEdited(self.path, result.before, result.after);
-                }
+                detail::scriptEdited({self.path, result.before, result.after});
                 return result.replacements;
             });
         }
@@ -152,6 +149,14 @@ namespace scripting
             }
         }
 
+        void scriptEdited(const FileEdit& edit)
+        {
+            if (ideHosts().undo != nullptr)
+            {
+                ideHosts().undo->scriptEdited(edit);
+            }
+        }
+
         void bindIde(py::module_& module)
         {
             py::object& error = *new py::object(py::module_::import("builtins").attr("type")(
@@ -208,6 +213,8 @@ namespace scripting
                           py::arg("max_chars") = 20000, "The end of the Output panel's text.");
             bindProject(module);
             bindEvents(module);
+            bindDesigner(module);
+            bindDebugger(module);
         }
     }
 }

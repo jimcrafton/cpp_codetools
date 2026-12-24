@@ -208,19 +208,21 @@ namespace codetools
         panels_.reset();
     }
 
-    void DebuggerController::startLaunch()
+    dbg::Result DebuggerController::startLaunch()
     {
         dbg::LaunchOptions options;
         options.exe = launch_.exe;
         options.args = launch_.args;
         options.cwd = launch_.cwd;
         options.symbolPath = paths::SymbolPath::parse(launch_.symbolPath);
-        launch(options);
+        return launch(options);
     }
 
-    void DebuggerController::launch(const dbg::LaunchOptions& options)
+    dbg::Result DebuggerController::launch(const dbg::LaunchOptions& options)
     {
-        report("Debug start", debug_.start(options));
+        const dbg::Result result = debug_.start(options);
+        report("Debug start", result);
+        return result;
     }
 
     // The gutter's mark column in every open C++ tab: its breakpoints and, while paused, the current line. A click in the column
