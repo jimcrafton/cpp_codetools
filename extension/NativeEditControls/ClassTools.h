@@ -42,6 +42,6 @@ namespace CodeToolsVsix
         std::vector<std::wstring> files;   // the files the call changed
     };
     // class_edit: every operation in order, each planned on the result of the one before, as one undo step. All or
-    // nothing: a refused operation takes back the ones before it.
-    ClassToolEdit runClassEdit(ClassEdits& edits, const json5::value& operations, const ClassesNow& classesNow);
+    // nothing: a refused operation takes back the ones before it. `who` starts the undo step's label ("Claude").
+    ClassToolEdit runClassEdit(ClassEdits& edits, const json5::value& operations, const ClassesNow& classesNow, const std::string& who);
 }

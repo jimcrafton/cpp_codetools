@@ -245,11 +245,58 @@ newui (it shouldn't depend on Python).
 
 | Step | Content |
 |---|---|
-| PY-0 | Copy curvy's runtime start, `ScriptConsole` engine, pybind11 and Python CMake; one bundled Python shared with the Claude sidecar; a REPL panel that runs `print(1+1)`. Python lexer into `lex` |
-| PY-1 | Host interfaces for documents, commands by id, problems and output; MCP handlers moved onto them; the first `codetools` module (open, read, edit, save, run command); API snapshot test |
-| PY-2 | Hosts and bindings for build/configure/run, CMake edits, class view and class edits; one undo step per script run |
-| PY-3 | Events; run-script command and MCP tool; `.codetools/scripts/` menu |
-| PY-4 | Designer and debugger hosts and bindings |
+| PY-0 | Copy curvy's runtime start, `ScriptConsole` engine, pybind11 and Python CMake; one bundled Python shared with the Claude sidecar; a REPL panel that runs `print(1+1)`. Python lexer into `lex`. **Built 2026-12-23** (below) |
+| PY-1 | Host interfaces for documents, commands by id, problems and output; MCP handlers moved onto them; the first `codetools` module (open, read, edit, save, run command); API snapshot test. **Built 2026-12-23** (below) |
+| PY-2 | Hosts and bindings for build/configure/run, CMake edits, class view and class edits; one undo step per script run. **Built 2026-12-23** (below) |
+| PY-3 | Events; run-script command and MCP tool; `.codetools/scripts/` menu. **Built 2026-12-23** (below) |
+| PY-4 | Designer and debugger hosts and bindings. **Built 2026-12-23** (below) |
+
+**PY-0 as built (2026-12-23, from curvy 5e9eb9d):**
+- `src/scripting/` is the `scripting` library: `PythonRuntime`, `ScriptConsole`, the `codetools` module (so far
+  `Cancelled` and `progress()`), and the main-thread guards for PY-1's bindings (`scriptmoduleinternal.h`, `guardClass`).
+  No newui, no `ide/`. A host is an abstract class in `scriptmodule.h` that a controller implements.
+- `ide/scripting/` is the Python Console panel (View > Python Console): one input line, history, Cancel or Escape. Python
+  starts with the first line that is run. MCP cannot run `view.pythonConsole`.
+- The one Python is `claude/python`, built by `cmake/python.cmake`; the DLLs are also copied next to the exe.
+  `CPPTOOLS_SCRIPTING=OFF` leaves the interpreter out. `cmake --install --component python` installs it pruned.
+- Different from curvy: scripts don't see the bundle's `site-packages` (the Claude SDK's); Escape works only in the
+  console; the last 128 KB of a run's output is kept; closing the window waits at most 2 s for a script that is inside a
+  call that doesn't return.
+- Cancel cannot interrupt a long call into C (`time.sleep`, a socket): it takes effect when that returns.
+- Not done: Python's own entry in Fonts and Colors (it uses "All languages"), folds, multi-line input.
+
+**PY-1 as built (2026-12-23):**
+- `include/scripting/idehosts.h` has the interfaces (documents, commands, problems, output) as plain data; `ide/hosts/`
+  implements them; `IdeContext::hosts` hands them to `McpController` and `ScriptingController`. Policy, questions and whose
+  edits they were stay in `McpController`.
+- The module is described in `py-codetools-module.md`; its API snapshot is `unittests/data/codetoolsPythonApi.txt`.
+
+**PY-2 as built (2026-12-23):**
+- `BuildHost`, `CMakeHost` and `ClassHost`, with the MCP handlers moved onto them. Trees (`cmake_target`, `class_*`) cross as
+  JSON text, which Python turns into dicts. `diagram_edit` is still in the MCP handler, with the Designer and debugger tools.
+- One undo step per run: `ClassEdits::record` and `joinRun` join each edit to the run's step as it is made, so nothing is held
+  open while a script runs. An edit by someone else in between starts another step.
+- Running the program has no call of its own: `run_command("run.start")`.
+
+**PY-3 as built (2026-12-23):**
+- `codetools.on`/`off` for file_saved, build_finished, debugger_stopped and folder_opened: `ScriptingController` listens to the
+  controllers and `ScriptConsoleModel` queues the events until no script runs.
+- Tools > Scripts, `script.runActive`, and `run_script`, `script_status`, `script_cancel` for MCP. Decided with the user:
+  `run_script` asks on every run, at the full policy too, and git sees `.codetools/scripts/`.
+- `Command::userOnly` marks commands MCP can't run at any policy, or `run_command` would be a way round the question.
+- What one Allow covers (2026-12-24): `run_script` records the `.py` files the script could import, the bar names those changed
+  over MCP or unsaved, a change before the answer refuses the run, and the run imports only the recorded texts. Its event handlers
+  go when it ends. A script file's handlers go when another folder opens (`folder_opened` ones stay unless it is a script of the
+  old folder); the console's stay. The console's Handlers list and `codetools.handlers()` show them.
+- Not done: making a new script from the menu, keys for scripts, choosing arguments in the menu.
+
+**PY-4 as built (2026-12-23):**
+- `DesignerHost` (`ide/hosts/DesignerHostController`) and `ClassHost::editDiagram`, with the `designer_*` and `diagram_edit` MCP
+  handlers moved onto them. `controllerApi` stays in the MCP handler: its parse takes seconds, on the pipe thread.
+- `DebuggerHost` gives Python the `debug_*` commands of `dbg::DebugService`, over the same session and never waiting; the waits
+  are in Python. MCP's debug tools are not moved: they were on that service already, with their own policy and launch folders.
+- `debug_start()` without a program is F5 (`RunController::startDebugging`), and says why when nothing starts.
+- A run's undo also takes back design and diagram edits, and deletes a controller header the run created.
 
 Viability: Now. No new subsystem beyond what curvy already runs; PY-1's refactor is the main cost and pays off for MCP too.
 On Linux/macOS (feature 36) it rides on the same runtime approach curvy will need.
@@ -718,7 +765,7 @@ milestone 4 on 2026-12-15, since those views land better in an editor people alr
 | Milestone | Features | Why |
 |---|---|---|
 | **Now, first: creating things** (raised 2026-12-22) | 34: NP-0 New File, NP-1 Add Target, NP-2 New Project, then NP-3; NP-4 after PY-1 | The user found it missing in daily use; small, and touches no other lane's files except menu registration |
-| **M4 first: Python scripting** | 37 (PY-0 to PY-3; PY-4 with the rest of M4) | The user wants it soon; reuses curvy's; PY-1's host interfaces also serve MCP and M4 |
+| **M4 first: Python scripting** | 37 (PY-0 to PY-4, all built 2026-12-23) | The user wants it soon; reuses curvy's; PY-1's host interfaces also serve MCP and M4 |
 | **M4: C++ language core** | 20–28 (navigation, completion, hover, search, format, quick fixes), 1 (semantic layer), 2 (transparency) | Table stakes; data already exists; measure on LLVM as it goes |
 | **M5: analysis views** (was "milestone 4" in ide-plan) | 12 (layout + vtable), CFG ribbon, 6 (safety + ownership tracing), 3, 4 | `nextgen-editor-plan.md` order: layout → CFG → ownership |
 | M6: project-scale | 5 (build impact, include-cleaner), 8 (two-tier index), 9, 15, 17, 13, 29 | Needs the index work and stable parsing |

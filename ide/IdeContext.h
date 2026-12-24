@@ -1,5 +1,7 @@
 #pragma once
 
+#include <scripting/idehosts.h>
+
 #include <functional>
 #include <string>
 
@@ -24,6 +26,7 @@ namespace codetools
         CommandsController* commands = nullptr;
         DocumentsController* documents = nullptr;
         OutputController* output = nullptr;
+        scripting::IdeHosts hosts;   // what MCP and Python both call (ide/hosts)
         // Shows a message in the status bar.
         std::function<void(const std::string&)> status;
     };

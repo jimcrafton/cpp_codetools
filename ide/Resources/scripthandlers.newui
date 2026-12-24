@@ -1,0 +1,54 @@
+// The Python Console's event handlers (ide/scripting/ScriptHandlersView): a header above the rows, which it adds.
+{
+  meta: { author: "", date: "2026-12-24", copyright: "", version: "0.1.0" },
+  type: "SubView",
+  visible: true,
+  name: "pythonHandlersContent",
+  layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
+  childViews: [
+    {
+      type: "SubView",
+      visible: true,
+      name: "pythonHandlersHeader",
+      layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6, padding: 3 },
+      desiredSize: { type: "Size", width: 0, height: 30 },
+      desiredSizeOverride: true,
+      childViews: [
+        {
+          type: "Label",
+          visible: true,
+          name: "pythonHandlersTitle",
+          text: "",
+          style: { type: "LabelStyle", text: "", textAlignment: "Left", textRole: "MutedText" },
+          layoutParams: { type: "FlexLayoutParams", weight: 1 },
+          desiredSize: { type: "Size", width: 0, height: 20 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          visible: true,
+          name: "pythonHandlersRemoveAll",
+          text: "Remove All",
+          desiredSize: { type: "Size", width: 90, height: 24 },
+          desiredSizeOverride: true
+        }
+      ]
+    },
+    {
+      type: "ScrollView",
+      visible: true,
+      name: "pythonHandlersScroll",
+      layoutParams: { type: "FlexLayoutParams", weight: 1 },
+      childViews: [
+        {
+          type: "SubView",
+          visible: true,
+          name: "pythonHandlersRows",
+          layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
+          desiredSize: { type: "Size", width: 0, height: 0 },
+          desiredSizeOverride: true
+        }
+      ]
+    }
+  ]
+}

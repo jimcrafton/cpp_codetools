@@ -25,17 +25,20 @@ public:
     }
     static std::wstring text() {
         std::wstring out;
-        if (::OpenClipboard(nullptr)) {
+        if (opened()) {
             if (HANDLE data = ::GetClipboardData(CF_UNICODETEXT)) {
                 out = static_cast<const wchar_t*>(::GlobalLock(data));
                 ::GlobalUnlock(data);
             }
             ::CloseClipboard();
+        } else {
+            ADD_FAILURE() << "another program holds the clipboard";
         }
         return out;
     }
     static void set(const std::wstring& text) {
-        if (!::OpenClipboard(nullptr)) {
+        if (!opened()) {
+            ADD_FAILURE() << "another program holds the clipboard";
             return;
         }
         ::EmptyClipboard();
@@ -51,6 +54,16 @@ public:
     const bool usable;
 
 private:
+    // Other programs look at the clipboard whenever it changes: it is theirs for a moment.
+    static bool opened() {
+        for (int attempt = 0; attempt < 100; ++attempt) {
+            if (::OpenClipboard(nullptr)) {
+                return true;
+            }
+            ::Sleep(20);
+        }
+        return false;
+    }
     std::wstring kept_;
 };
 

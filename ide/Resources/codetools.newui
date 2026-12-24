@@ -79,6 +79,7 @@
               { type: "MenuItem", text: "Build" },
               { type: "MenuItem", text: "Problems" },
               { type: "MenuItem", text: "Terminal" },
+              { type: "MenuItem", text: "Python Console" },
               { type: "MenuItem", text: "Claude" },
               { type: "MenuItem", text: "Claude Usage" },
               { type: "MenuItem", text: "Claude Log" },
@@ -145,6 +146,13 @@
             type: "MenuItem",
             text: "Tools",
             children: [
+              {
+                type: "MenuItem",
+                text: "Scripts",
+                children: [
+                  { type: "MenuItem", text: "Run Active File" }
+                ]
+              },
               { type: "MenuItem", text: "Options..." }
             ]
           }
@@ -187,6 +195,67 @@
             name: "mcpDenyButton",
             text: "Deny",
             desiredSize: { type: "Size", width: 80, height: 26 },
+            desiredSizeOverride: true
+          }
+        ]
+      },
+      {
+        // run_script: the files beside the script that the user should look at too (McpController::nameModules).
+        type: "SubView",
+        name: "mcpRequestFiles",
+        visible: false,
+        desiredSize: { type: "Size", width: 0, height: 34 },
+        desiredSizeOverride: true,
+        layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6, padding: 4 },
+        style: { type: "ViewStyle", backgroundRole: "HighlightBackground" },
+        childViews: [
+          {
+            type: "Label",
+            name: "mcpRequestFilesText",
+            text: "",
+            style: { type: "LabelStyle", text: "", textColor: "HighlightText" },
+            desiredSize: { type: "Size", width: 0, height: 20 },
+            desiredSizeOverride: true
+          },
+          {
+            type: "Button",
+            name: "mcpRequestFile0",
+            text: "",
+            visible: false,
+            desiredSize: { type: "Size", width: 0, height: 26 },
+            desiredSizeOverride: true
+          },
+          {
+            type: "Button",
+            name: "mcpRequestFile1",
+            text: "",
+            visible: false,
+            desiredSize: { type: "Size", width: 0, height: 26 },
+            desiredSizeOverride: true
+          },
+          {
+            type: "Button",
+            name: "mcpRequestFile2",
+            text: "",
+            visible: false,
+            desiredSize: { type: "Size", width: 0, height: 26 },
+            desiredSizeOverride: true
+          },
+          {
+            type: "Button",
+            name: "mcpRequestFile3",
+            text: "",
+            visible: false,
+            desiredSize: { type: "Size", width: 0, height: 26 },
+            desiredSizeOverride: true
+          },
+          {
+            type: "Label",
+            name: "mcpRequestFilesMore",
+            text: "",
+            visible: false,
+            style: { type: "LabelStyle", text: "", textColor: "HighlightText" },
+            desiredSize: { type: "Size", width: 0, height: 20 },
             desiredSizeOverride: true
           }
         ]

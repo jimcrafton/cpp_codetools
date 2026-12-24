@@ -1167,7 +1167,8 @@ namespace CodeToolsVsix
         return false;
     }
 
-    DesignerView::ScriptEditResult DesignerView::scriptEdit(const json5::value& operations, const std::string& description)
+    DesignerView::ScriptEditResult DesignerView::scriptEdit(const json5::value& operations, const std::string& description,
+                                                            const std::string& who)
     {
         ScriptEditResult result;
         if (workspace_ == nullptr || document_ == nullptr) {
@@ -1208,7 +1209,7 @@ namespace CodeToolsVsix
                 return result;
             }
         }
-        undoStack_.mergeSince(mark, "Claude: " + (description.empty() ? std::string("edit the design") : description));
+        undoStack_.mergeSince(mark, who + ": " + (description.empty() ? std::string("edit the design") : description));
         refreshUndoRedoButtons();
         refreshSourceIfUnedited();
         for (newui::Component* component : added) {

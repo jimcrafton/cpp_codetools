@@ -229,12 +229,15 @@ namespace codetools
             return false;
         }
         const std::filesystem::path own = folder_ / kFolderName;
-        if (!std::filesystem::exists(own, ec))
+        if (!std::filesystem::exists(own, ec) && !std::filesystem::create_directory(own, ec))
         {
-            if (!std::filesystem::create_directory(own, ec) || !statefile::write(own / ".gitignore", "*\n"))
-            {
-                return false;
-            }
+            return false;
+        }
+        // The folder may be there for its scripts only (a clone, or made by hand).
+        if (!std::filesystem::exists(own / ".gitignore", ec) && !std::filesystem::exists(sharedFile(), ec) &&
+            !statefile::write(own / ".gitignore", kGitignore))
+        {
+            return false;
         }
         return statefile::write(sharedFile(), json5::to_string(state));
     }

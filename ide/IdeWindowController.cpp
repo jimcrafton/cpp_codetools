@@ -14,6 +14,13 @@
 #include "OutputController.h"
 #include "RunController.h"
 #include "WorkspaceController.h"
+#include "hosts/BuildHostController.h"
+#include "hosts/ClassHostController.h"
+#include "hosts/DebuggerHostController.h"
+#include "hosts/DesignerHostController.h"
+#include "hosts/DocumentHostController.h"
+#include "hosts/ShellHostsController.h"
+#include "scripting/ScriptingController.h"
 #include "terminal/TerminalController.h"
 
 #include <Settings.h>
@@ -101,6 +108,7 @@ namespace codetools
             {"View/Build", "view.build"},
             {"View/Problems", "view.problems"},
             {"View/Terminal", "view.terminal"},
+            {"View/Python Console", "view.pythonConsole"},
             {"View/Left Area", "view.leftArea"},
             {"View/Bottom Area", "view.bottomArea"},
             {"View/Reset Layout", "view.resetLayout"},
@@ -182,15 +190,38 @@ namespace codetools
         output_ = root.createOwned<OutputController>();
         debugger_ = root.createOwned<DebuggerController>();
         build_ = root.createOwned<BuildController>();
-        mcp_ = root.createOwned<McpController>(*explorer_, *output_, *debugger_, *build_);
+        mcp_ = root.createOwned<McpController>(*explorer_, *debugger_, *build_);
         claude_ = root.createOwned<ClaudeController>(*mcp_, *explorer_, *build_, *debugger_);
         workspace_ = root.createOwned<WorkspaceController>(session_, sessionPath_);
         run_ = root.createOwned<RunController>();
         terminal_ = root.createOwned<TerminalController>();
+        scripting_ = root.createOwned<ScriptingController>();
         bob_ = root.createOwned<BobLanguageController>();
         cpp_ = root.createOwned<CppLanguageController>();
         languageCommands_ = root.createOwned<LanguageCommandsController>();
         context_.output = output_;
+        auto* documentHost = root.createOwned<DocumentHostController>();
+        auto* shellHosts = root.createOwned<ShellHostsController>(*build_);
+        documentHost->bind(context_);
+        auto* buildHost = root.createOwned<BuildHostController>(*build_);
+        auto* classHost = root.createOwned<ClassHostController>(*explorer_);
+        auto* designerHost = root.createOwned<DesignerHostController>();
+        auto* debuggerHost = root.createOwned<DebuggerHostController>(*debugger_, *run_);
+        designerHost->bind(context_);
+        shellHosts->bind(context_);
+        buildHost->bind(context_);
+        classHost->bind(context_);
+        context_.hosts.documents = documentHost;
+        context_.hosts.commands = shellHosts;
+        context_.hosts.problems = shellHosts;
+        context_.hosts.output = shellHosts;
+        context_.hosts.build = buildHost;
+        context_.hosts.cmake = buildHost;
+        context_.hosts.classes = classHost;
+        context_.hosts.undo = classHost;
+        context_.hosts.scripts = scripting_;
+        context_.hosts.designer = designerHost;
+        context_.hosts.debugger = debuggerHost;
         if (!options_.claudeSidecar.empty())
         {
             claude_->setSidecarOverride(options_.claudeSidecar, {options_.claudeScenario});
@@ -225,6 +256,7 @@ namespace codetools
         workspace_->bind(context_, parts);
         run_->bind(context_, *build_, *debugger_, *workspace_);
         terminal_->bind(context_, *explorer_, *build_);
+        scripting_->bind(context_, *explorer_, *build_, *debugger_);
         bob_->bind(context_, *build_);
         cpp_->bind(context_);
         languageCommands_->bind(context_, { bob_, cpp_ });
@@ -341,6 +373,10 @@ namespace codetools
         if (newui::MenuItem* recent = CommandsController::findMenuItem(*bar, "File/Open Recent"))
         {
             workspace_->bindRecentMenu(*recent);
+        }
+        if (newui::MenuItem* scripts = CommandsController::findMenuItem(*bar, "Tools/Scripts"))
+        {
+            scripting_->bindScriptsMenu(*scripts);
         }
         if (!options_.testClassEdit.empty())
         {
@@ -509,6 +545,7 @@ namespace codetools
         debugger_->shutdown();
         run_->shutdown();
         terminal_->shutdown();
+        scripting_->shutdown();
         bob_->shutdown();
         cpp_->shutdown();
         mcp_->shutdown();

@@ -20,7 +20,7 @@ namespace codetools
             static const std::set<std::string> tools{"ide_status",   "list_documents", "read_document", "list_commands",
                                                      "read_output",  "build_presets",  "build_status",  "build_output",
                                                      "list_problems", "cmake_target", "designer_state", "designer_classes",
-                                                     "class_find", "class_info", "class_relations"};
+                                                     "class_find", "class_info", "class_relations", "script_status"};
             return tools;
         }
 
@@ -30,7 +30,8 @@ namespace codetools
                                                      "close_document",   "run_command",         "build_select",     "build_configure",
                                                      "build_run",        "build_cancel",        "cmake_add_source", "cmake_remove_source",
                                                      "cmake_add_link",   "cmake_remove_link", "designer_edit", "designer_wire",
-                                                     "designer_create_controller", "class_edit", "diagram_edit"};
+                                                     "designer_create_controller", "class_edit", "diagram_edit",
+                                                     "run_script", "script_cancel"};
             return tools;
         }
 
@@ -80,7 +81,7 @@ namespace codetools
                                                  "designer_edit", "designer_wire", "designer_create_controller", "diagram_edit",
                                                  "cmake_remove_source", "cmake_add_link", "cmake_remove_link", "close_document",
                                                  "debug_attach", "debug_open_dump", "debug_launch", "read_document", "open_document",
-                                                 "debug_source"};
+                                                 "debug_source", "run_script"};
         return tools.count(tool) != 0;
     }
 

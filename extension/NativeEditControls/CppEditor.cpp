@@ -7,6 +7,7 @@
 #include "CppHighlight.h"
 
 #include <lex/bob_language.h>
+#include <lex/python_language.h>
 #include <lex/cmake_language.h>
 #include <lex/cpp_language.h>
 #include "TextEncoding.h"
@@ -476,6 +477,9 @@ namespace CodeToolsVsix
         if (endsWith(L".bob") || endsWith(L".bobi")) {
             return FileKind::Bob;
         }
+        if (endsWith(L".py") || endsWith(L".pyw")) {
+            return FileKind::Python;
+        }
         for (const wchar_t* ext : { L".c", L".cc", L".cpp", L".cxx", L".c++", L".h", L".hh", L".hpp", L".hxx", L".h++",
                                     L".inl", L".ipp", L".tpp", L".ixx", L".cppm" }) {
             if (endsWith(ext)) {
@@ -490,7 +494,8 @@ namespace CodeToolsVsix
         switch (kind) {
             case FileKind::Cpp: return L"//";
             case FileKind::CMake:
-            case FileKind::Bob: return L"#";
+            case FileKind::Bob:
+            case FileKind::Python: return L"#";
             case FileKind::Plain: break;
         }
         return std::wstring();
@@ -529,6 +534,10 @@ namespace CodeToolsVsix
                 highlight_->setAnalyzer(&analyzeBob);
                 highlight_->clearOverlayAnalyzer();
                 break;
+            case FileKind::Python:
+                highlight_->setAnalyzer(&analyzePython);
+                highlight_->clearOverlayAnalyzer();
+                break;
             case FileKind::Plain:
                 highlight_->setAnalyzer(&analyzePlainText);
                 highlight_->clearOverlayAnalyzer();
@@ -546,6 +555,8 @@ namespace CodeToolsVsix
                 return "cmake";
             case FileKind::Bob:
                 return "bob";
+            case FileKind::Python:
+                return EditorAppearance::kAll;   // no entry of its own in Fonts and Colors yet
             default:
                 return "text";
         }
@@ -737,7 +748,8 @@ namespace CodeToolsVsix
         const std::size_t caret = textControl_->controller().cursors().front().caret;
         if (caret > 0) {
             const lex::Language* language = fileKind_ == FileKind::Cpp ? &lex::cppLanguage()
-                                          : fileKind_ == FileKind::CMake ? &lex::cmakeLanguage() : &lex::bobLanguage();
+                                          : fileKind_ == FileKind::CMake ? &lex::cmakeLanguage()
+                                          : fileKind_ == FileKind::Python ? &lex::pythonLanguage() : &lex::bobLanguage();
             applyTyping(outdentClosingBrace(newui::toWideString(textControl_->model().text()), caret - 1, language));
         }
         return newui::SyncReturn::Ignored;

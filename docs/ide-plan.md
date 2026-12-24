@@ -167,7 +167,7 @@ checked by a GUI test, only that the dialog reads the reloaded values.
 ### I-2 Workspace and session
 
 **Status 2026-12-17: built, user-checked live.** Decision (open question 2): per-workspace state lives in the opened folder, in `.codetools\`,
-as VS does with `.vs\`. When the IDE makes that folder it also writes `.codetools\.gitignore` containing `*`; an existing
+as VS does with `.vs\`. When the IDE makes that folder it also writes `.codetools\.gitignore` that hides all but `scripts\`; an existing
 folder is left as it is. A cloned repo can ship its own `.codetools\`, so **nothing read from it grants a permission**.
 Three places:
 
@@ -494,7 +494,8 @@ goes first, in the order NP-0 New File (with "Add to target"), NP-1 Add Target, 
 ## Scripting (future: Python)
 
 **Scheduled 2026-12-21: first in milestone 4, at the user's request.** Steps PY-0 to PY-4, and what is reused from
-curvy, are in [feature-roadmap.md](feature-roadmap.md) feature 37.
+curvy, are in [feature-roadmap.md](feature-roadmap.md) feature 37. PY-0 to PY-4 (the
+Python Console and the `codetools` module, [py-codetools-module.md](py-codetools-module.md)) were built 2026-12-23.
 
 Planned: embedded Python, as in curvy (`D:\code\curvy`, see `docs/py_scripting_plan.md`
 and `docs/architecture.md` there), where it has been very useful. Design for it now so it is a binding job later, not a

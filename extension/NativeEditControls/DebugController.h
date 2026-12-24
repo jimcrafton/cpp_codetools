@@ -29,6 +29,8 @@ namespace CodeToolsVsix
             std::vector<dbg::StackFrame> stack;
             std::vector<dbg::BreakpointInfo> breakpoints;
             std::uint32_t selectedFrame = 0;
+            bool newStop = false;          // it has just stopped, at `current`
+            dbg::StopInfo stop;
             dbg::SourceLocation selected;  // the selected frame's source line (== current for frame 0)
         };
         using ChangedHandler = std::function<void(const Report&)>;
@@ -57,6 +59,9 @@ namespace CodeToolsVsix
         // Running processes (Toolhelp snapshot), sorted by name then pid; `filter` is a case-insensitive substring.
         static std::vector<ProcessEntry> listProcesses(const std::string& filter = {});
         dbg::SessionState state() const { return session_.snapshot().state; }
+
+        // A launch on its way past the loader's first stop, which poll() doesn't show.
+        bool passingInitialBreak() const { return runPastInitialBreak_; }
 
         dbg::Result resume() { return session_.resume(); }
         dbg::Result stepOver() { return session_.stepOver(); }
@@ -112,7 +117,7 @@ namespace CodeToolsVsix
 
     private:
         void reloadInspection(bool sameFrame);
-        void report(const dbg::Snapshot& snapshot);
+        void report(const dbg::Snapshot& snapshot, bool newStop = false);
         bool loadChildren(VarNode& node);
         void restoreExpansion(std::vector<VarNode>& nodes, const std::string& prefix, bool watch);
         std::vector<VarNode>& roots(bool watch) { return watch ? watchNodes_ : locals_; }

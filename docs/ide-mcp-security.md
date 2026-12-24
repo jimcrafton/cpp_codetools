@@ -257,10 +257,31 @@ three levels, set in `settings.json5`, applied in `McpController::call` before d
 |---|---|
 | read-only | `ide_status`, `list_documents`, `read_document`, `list_commands`, `read_output`, `build_presets`, `build_status`, `build_output`, `list_problems`, debugger inspection |
 | standard (default) | adds `open_document`, `edit_document`, `save_document`, `close_document`, `build_select`, `build_configure`, `build_run`, `build_cancel`, debugger run control and breakpoints |
+| standard | also `run_script` (asked every time, see "Scripts") and `script_cancel`; `script_status` is read-only |
 | full | adds `open_folder` without confirmation, `run_command` for every command, `debug_execute`, memory writes |
 
 `run_command` at standard: only commands whose registry entry is marked safe for MCP (a flag on the command, false by
 default for anything that deletes, closes without saving, or changes settings).
+
+**Scripts (2026-12-23, feature 37 PY-3).** A Python script can do anything the user can, and a client can write the file it then
+runs. So `run_script` asks on every call at every level, full included (`McpPolicy::alwaysAsks`), and nothing is remembered. It
+takes saved `.py` files under the open folder. The file opens in the editor, the bar names it and its arguments, and the text read
+then is what runs; if the file changed or has unsaved edits when the user allows it, it is refused. Commands that run scripts are
+`userOnly`: `run_command` refuses them at every level.
+
+What one Allow covers (2026-12-24):
+- **The files it can import.** Only the script's own folder is on `sys.path`, so `checkScript` records the text of every other
+  `.py` file in it and its subfolders (`ide/scripting/ScriptScope`). The bar names those an MCP client edited or saved this session
+  (`McpController::mcpTouched_`, which includes saves by a `run_script` run) and those with unsaved edits. Each name opens the
+  file; past four there is a count, and Output lists them all. `startScript` refuses the run if one changed since, on disk or in
+  the editor, and names it. During the run an import finder serves the recorded texts and refuses anything else from that folder,
+  so neither a new file, an edit made while it runs, nor planted bytecode or a `.pyd` gets in.
+- **This run only.** Handlers it gives `codetools.on()` go when it ends. The user's handlers are tagged with their file, and a
+  project script's go when another folder opens.
+- **Not covered.** Files changed other than through the IDE (a client's own shell or file tools, a script's `open()`) are recorded
+  and checked, but not named on the bar: the IDE doesn't know who changed them. Code the script loads by itself (`exec` of a
+  file it reads, a folder it adds to `sys.path`) isn't checked; that is in the text the user is shown, or in a recorded file. This
+  is not a sandbox: an allowed script can still do anything the user can.
 
 The Claude panel uses the same levels for its own approval prompts (see `ide-claude-panel-plan.md` §5).
 

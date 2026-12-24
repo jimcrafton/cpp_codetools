@@ -300,8 +300,9 @@ namespace CodeToolsVsix
             std::string before;               // documentText() before and after
             std::string after;
         };
-        // designer_edit: the operations, in order, as one undo step "Claude: <description>"; none is kept if one fails.
-        ScriptEditResult scriptEdit(const json5::value& operations, const std::string& description);
+        // designer_edit: the operations, in order, as one undo step "<who>: <description>"; none is kept if one fails.
+        ScriptEditResult scriptEdit(const json5::value& operations, const std::string& description,
+                                    const std::string& who = "Claude");
         // The component an address names; null, with why in error, when none does or it is ambiguous.
         newui::Component* scriptComponent(const std::string& address, std::string& error) const;
         std::string scriptAddress(const newui::Component& component) const;

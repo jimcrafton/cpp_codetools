@@ -7,6 +7,7 @@
 
 #include <claudepanel/context_chips.h>
 #include <newui/controllers.h>
+#include <newui/delegate.h>
 
 #include <functional>
 #include <memory>
@@ -43,8 +44,10 @@ namespace codetools
         CodeToolsVsix::DebugLaunchChoice& launchChoice() { return launch_; }
         // RunController's F5 and Shift+F5 end up here.
         bool active() const { return debug_.active(); }
-        void startLaunch();   // launchChoice()
-        void launch(const dbg::LaunchOptions& options);
+        dbg::Result startLaunch();   // launchChoice()
+        dbg::Result launch(const dbg::LaunchOptions& options);   // a failure is in the Output panel too
+        // Launched, and not yet past the loader's first stop.
+        bool launching() const { return debug_.passingInitialBreak(); }
         void resume() { debug_.resume(); }
         void stop() { debug_.stop(); }
         // Ends the session and lets go of the panel's views, while they still exist (the window is closing).
@@ -59,6 +62,8 @@ namespace codetools
         std::optional<claudepanel::ContextChips::Stop> claudeStop(bool withLocals, const std::string& folder) const;
         // The Debug panel's "Ask Claude why".
         std::function<void()> onAskClaudeWhy;
+        // The program stopped (a breakpoint, a step, an exception), not its exit.
+        newui::Delegate<DebuggerController, const scripting::DebugStop&> onStopped;
         static std::string stopReason(const dbg::StopInfo& stop);
 
     protected:

@@ -31,12 +31,20 @@ namespace codetools
         // MCP's run_command may run it at the standard policy: nothing that deletes, closes without saving, changes settings or
         // opens a dialog (docs/ide-mcp-security.md §3). Set it with mcpSafe().
         bool safeForMcp = false;
+        // MCP may not run it at any policy: what it does is asked about each time (run_script). Set it with userOnly().
+        bool userOnly = false;
     };
 
     // `command`, marked safe for MCP's run_command.
     inline Command mcpSafe(Command command)
     {
         command.safeForMcp = true;
+        return command;
+    }
+
+    inline Command userOnly(Command command)
+    {
+        command.userOnly = true;
         return command;
     }
 
@@ -52,6 +60,7 @@ namespace codetools
         bool has(const std::string& id) const { return commands_.count(id) != 0; }
         bool enabled(const std::string& id) const;
         bool safeForMcp(const std::string& id) const;
+        bool userOnly(const std::string& id) const;
         // False when there is no such command or it is not enabled now.
         bool run(const std::string& id);
         std::vector<std::string> ids() const;
