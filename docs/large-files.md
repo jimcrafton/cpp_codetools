@@ -3,7 +3,7 @@
 *Measured 2026-12-24, on the machine described in [benchmarks.md](benchmarks.md) (60 Hz screen).*
 
 **In short:** codetools opens a 2 MB file fastest and in the least memory, but typing gets slow from 2 MB up and the
-editor freezes at 50 MB. VS Code and Visual Studio type at full speed at every size. Page Down does nothing in our editor.
+editor freezes at 50 MB. It was just as slow before the newui port. VS Code and Visual Studio type at full speed at every size. Page Down does nothing in our editor.
 
 ## What was measured
 
@@ -70,26 +70,44 @@ Opening, from starting the program:
 - One run per editor and size. The 2 MB typing figure came out the same (335 ms) in an earlier trial run.
 - 2 MB being slower than 10 MB is not explained. One guess: at 2 MB the background passes finish between two keys, so
   their results are applied just as the next key arrives.
-- Fast typing (40 keys, 33 ms apart) was measured too, but those figures are wrong when the editor freezes and are left out.
+- Fast typing was not compared between the three editors: in that run the tool misread it when the editor froze. It was
+  fixed for the comparison below.
 - Memory adds up each process's private bytes.
+
+## The newui port did not cause it
+
+The same code (`14b456f`) with newui from before the port (`ab912bf`), against `538a563` with newui `9074fec`, in turns,
+two rounds. Milliseconds, round 1 / round 2:
+
+| | File | Before the port | After |
+|---|---|---|---|
+| Type one letter, median | tiny | 17 / 17 | 16 / 16 |
+| | 2 MB | 384 / 367 | 368 / 335 |
+| | 10 MB | 233 / 217 | 217 / 201 |
+| Fast typing (40 keys, 33 ms apart): the screen catches up after the last key | tiny | 46 / 66 | 47 / 47 |
+| | 2 MB | 566 / 532 | 531 / 530 |
+| | 10 MB | 2,271 / 2,153 | 2,116 / 2,085 |
+| Enter, median | 2 MB | 183 / 167 | 184 / 168 |
+| | 10 MB | 235 / 234 | 234 / 218 |
+| Text on screen after launch | 2 MB | 1,167 / 1,155 | 1,152 / 1,147 |
+| | 10 MB | 3,690 / 3,616 | 3,569 / 3,500 |
+
+Memory is the same too (0.6 and 2.2 GB). The port added `newui::toWideString(...text())` copies of the whole document in
+many places; they make no measurable difference here, so they are not the main cost. 50 MB was not compared.
 
 ## Not known yet
 
-- **Whether the newui port made typing slower.** `CppEditor`, `CompletionController` and `HighlightController` now call
-  `newui::toWideString(...text())` in many places, and each call copies the whole document. Before the port they could
-  use the text directly. To find out: build `master` at `14b456f` with newui `ab912bf` and run the same benchmark.
-- **Where the UI thread's time goes.** Not profiled; the places below come from reading the code.
+- **Where the UI thread's time goes.** Not profiled.
 
 ## Next steps
 
-1. Run the comparison with the pre-port build.
-2. Profile typing in `big_2mb.cpp`. Look first at the whole-document copies on the UI thread (completion, occurrences,
-   auto-indent, the status bar's problems), and at `applyColors` / `applyOverlay` when a pass lands.
-3. Add Page Up / Page Down to newui's `TextControl`. They were missing before the port too. `codetools_bench_gui`'s
+1. Profile the UI thread while typing in `big_2mb.cpp` and `big_10mb.cpp`. Candidates from reading the code: shifting
+   every style range and fold on an edit, the layout, and `applyColors` / `applyOverlay` when a pass lands.
+2. Add Page Up / Page Down to newui's `TextControl`. They were missing before the port too. `codetools_bench_gui`'s
    `pageDownMs` has been timing a key that does nothing, so the "page down" result in benchmarks.md means nothing.
-4. Decide on a large-file mode: above some size, turn off libclang, the outline and perhaps colouring, and say so in the
+3. Decide on a large-file mode: above some size, turn off libclang, the outline and perhaps colouring, and say so in the
    status bar.
-5. Reduce memory: about 180 times the file's size at 50 MB.
+4. Reduce memory: about 180 times the file's size at 50 MB.
 
 ## Running it again
 
