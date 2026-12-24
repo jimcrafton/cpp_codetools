@@ -1,0 +1,30 @@
+// One event handler in the Python Console's list. ScriptHandlersView renames the views to pythonHandler.<n> and
+// pythonHandlerRemove.<n>.
+{
+  type: "SubView",
+  visible: true,
+  name: "pythonHandlerRow",
+  layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6, padding: 1 },
+  desiredSize: { type: "Size", width: 0, height: 26 },
+  desiredSizeOverride: true,
+  childViews: [
+    {
+      type: "Label",
+      visible: true,
+      name: "pythonHandler",
+      text: "",
+      style: { type: "LabelStyle", text: "", textAlignment: "Left" },
+      layoutParams: { type: "FlexLayoutParams", weight: 1 },
+      desiredSize: { type: "Size", width: 0, height: 20 },
+      desiredSizeOverride: true
+    },
+    {
+      type: "Button",
+      visible: true,
+      name: "pythonHandlerRemove",
+      text: "Remove",
+      desiredSize: { type: "Size", width: 70, height: 24 },
+      desiredSizeOverride: true
+    }
+  ]
+}
