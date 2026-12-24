@@ -51,7 +51,8 @@ namespace cmakemodel
     }
 
     ObjectFileIndex::ObjectFileIndex(const Model& model)
-        : visualStudio_(model.generator.rfind("Visual Studio", 0) == 0), configuration_(model.configuration)
+        : visualStudio_(model.generator.rfind("Visual Studio", 0) == 0), ninjaMultiConfig_(model.generator == "Ninja Multi-Config"),
+          configuration_(model.configuration)
     {
         for (const Target& target : model.targets) {
             if (target.type == TargetType::Utility || target.type == TargetType::Unknown) {
@@ -93,7 +94,18 @@ namespace cmakemodel
                 for (std::size_t at = relative.find("../"); at != std::string::npos; at = relative.find("../")) {
                     relative.replace(at, 2, "__");
                 }
-                addIfThere(fs::path(owner.buildDir) / "CMakeFiles" / (owner.target + ".dir") / (relative + ".obj"), configuration_, found);
+                const fs::path targetDir = fs::path(owner.buildDir) / "CMakeFiles" / (owner.target + ".dir");
+                if (!ninjaMultiConfig_) {
+                    addIfThere(targetDir / (relative + ".obj"), configuration_, found);
+                    continue;
+                }
+                // The same with a folder per configuration: <target>.dir/<Config>/<path from the source dir>.obj
+                std::error_code ec;
+                for (fs::directory_iterator config(targetDir, ec), end; !ec && config != end; config.increment(ec)) {
+                    if (config->is_directory(ec)) {
+                        addIfThere(config->path() / (relative + ".obj"), config->path().filename().string(), found);
+                    }
+                }
             }
         }
         return found;

@@ -1,0 +1,14 @@
+[?25l[2J[m[2;1H>[1C]0;C:\Windows\SYSTEM32\cmd.exe[?25hcmake -S . -B b -G Ninja > nul
+]0;C:\Windows\SYSTEM32\cmd.exe - cmake  -S . -B b -G Ninja [?25l[33mCMake Warning at CMakeLists.txt:6 (message):
+  a warning[7;1H[?25h[m
+> cmake --build b
+]0;C:\Windows\SYSTEM32\cmd.exe - cmake  --build b[0/7] Building CXX object CMakeFiles\good.dir\a.cpp.obj[K[0/7] Building CXX object CMakeFiles\bad.dir\bad.cpp.obj[K[4/7] Building CXX object CMakeFiles\bad.dir\bad.cpp.obj[K[31m
+FAILED: [code=2] [mCMakeFiles/bad.dir/bad.cpp.obj 
+C:\PROGRA~1\MICROS~2\18\COMMUN~1\VC\Tools\MSVC\1451~1.362\bin\Hostx64\x64\cl.exe  /nologo /TP   /DWIN32 /D_WINDOWS /EHsc /Zi /Ob0 /Od /RTC1 -MDd /showIncludes /FoCMakeFiles\bad.dir\bad.cpp.obj /FdCMakeFiles\bad.dir\ /FS -c C:\code\cct-terminal\out\vtrec\ninja\bad.cpp
+C:\code\cct-terminal\out\vtrec\ninja\bad.cpp(1): error C2065: 'nope': undeclared identifier
+[5/7] Building CXX object CMakeFiles\good.dir\c.cpp.obj[K
+ninja: build stopped: subcommand failed.
+
+> ]0;C:\Windows\SYSTEM32\cmd.exeninja -C b -k 0 -v good
+]0;C:\Windows\SYSTEM32\cmd.exe - ninja  -C b -k 0 -v good[?25lninja: Entering directory `b'
+[1/1] C:\Windows\system32\cmd.exe /C "cd . && "C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -E vs_link_exe --msvc-ver=1951 --intdir=CMakeFiles\good.dir --rc=C:\PROGRA~2\WI3CF2~1\10\bin\100280~1.0\x64\rc.exe --mt=C:\PROGRA~2\WI3CF2~1\10\bin\100280~1.0\x64\mt.exe --manifests  -- C:\PROGRA~1\MICROS~2\18\COMMUN~1\VC\Tools\MSVC\1451~1.362\bin\Hostx64\x64\link.exe /nologo CMakeFiles\good.dir\good.cpp.obj CMakeFiles\good.dir\a.cpp.obj CMakeFiles\good.dir\b.cpp.obj CMakeFiles\good.dir\c.cpp.obj  /out:good.exe /implib:good.lib /pdb:good.pdb /version:0.0 /machine:x64 /debug /INCREMENTAL /subsystem:console  kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib && cd ."[28;1H> ]0;C:\Windows\SYSTEM32\cmd.exe[?25h

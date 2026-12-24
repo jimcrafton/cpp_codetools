@@ -24,6 +24,11 @@ namespace codetools
             poll();
             return false;   // repeats
         });
+        // A new editor at once: what is typed before the next poll must be heard too.
+        connect(context_->documents->onEditorCreated, [this](DocumentsController&) {
+            loop_->post(this, [this]() { sync(); });
+            return newui::SyncReturn::Ignored;
+        });
     }
 
     void LanguageController::shutdown()

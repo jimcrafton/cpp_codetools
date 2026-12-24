@@ -1,0 +1,227 @@
+[?25l[2J[m[2;1H>[1C]0;C:\Windows\SYSTEM32\cmd.exe[?25hgit status
+]0;C:\Windows\SYSTEM32\cmd.exe - git  status[?25lOn branch main
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)[31m[7;9Hmodified:   good.cpp[m[9;1HUntracked files:
+  (use "git add <file>..." to include in what will be committed)[31m[11;9Huntracked.txt[m[13;1Hno changes added to commit (use "git add" and/or "git commit -a")[15;1H> ]0;C:\Windows\SYSTEM32\cmd.exe[?25hgit diff
+]0;C:\Windows\SYSTEM32\cmd.exe - git  diff[22;0;0t[?1h=[?25l[H[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K[1m
+diff --git a/good.cpp b/good.cpp[22m[K[?25h
+[1mindex 57bffc0..7d16e18 100644[22m[K
+[1m--- a/good.cpp[22m[K
+[1m+++ b/good.cpp[22m[K
+[36m@@ -1,6 +1,6 @@[m
+ int v1;
+ int v2;
+[31m-int v3;[m
+[32m+long v3;[m
+ int v4;
+ int v5;
+ int v6;
+[7m(END)[27m[K[?1l>[23;0;0t[?25l[H[K
+> git status[K
+On branch main[K
+Changes not staged for commit:[K
+  (use "git add <file>..." to update what will be committed)[K
+  (use "git restore <file>..." to discard changes in working directory)[K
+        [31mmodified:   good.cpp[K[m
+[K
+Untracked files:[K
+  (use "git add <file>..." to include in what will be committed)[K
+        [31muntracked.txt[K[m
+[K
+no changes added to commit (use "git add" and/or "git commit -a")[K
+[K
+> git diff[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K[16;1H[?25h
+> ]0;C:\Windows\SYSTEM32\cmd.exegit log --oneline --graph --decorate
+]0;C:\Windows\SYSTEM32\cmd.exe - git  log --oneline --graph --decorate[22;0;0t[?1h=[?25l[H[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+* [33mcf37f06 ([36m[1mHEAD[33m[22m -> [32m[1mmain[33m[22m) [mcommit number 70[K[?25h
+* [33md77a8a4 [mcommit number 69[K
+* [33mb12f7c8 [mcommit number 68[K
+* [33mdadce93 [mcommit number 67[K
+* [33m5e4bd0a [mcommit number 66[K
+* [33m67528b1 [mcommit number 65[K
+* [33m41be1b8 [mcommit number 64[K
+* [33m1b70c29 [mcommit number 63[K
+* [33m19c0d69 [mcommit number 62[K
+* [33mc025d4f [mcommit number 61[K
+* [33mec89a30 [mcommit number 60[K
+* [33m2ae87be [mcommit number 59[K
+* [33mb8029fb [mcommit number 58[K
+* [33mba3348e [mcommit number 57[K
+* [33mc677a9e [mcommit number 56[K
+* [33mfb163e4 [mcommit number 55[K
+* [33mb98effe [mcommit number 54[K
+* [33m3f78f7d [mcommit number 53[K
+* [33mca64a2f [mcommit number 52[K
+* [33m940e5ff [mcommit number 51[K
+* [33m111e4fe [mcommit number 50[K
+* [33ma509472 [mcommit number 49[K
+* [33m91533ed [mcommit number 48[K
+* [33m309ae42 [mcommit number 47[K
+* [33m390a214 [mcommit number 46[K
+* [33m4da857b [mcommit number 45[K
+* [33mf08f7d8 [mcommit number 44[K
+* [33m36a3aed [mcommit number 43[K
+* [33m51869f5 [mcommit number 42[K
+:* [33m973cc31 [mcommit number 41[K
+* [33m0979cdc [mcommit number 40[K
+* [33mf496ec2 [mcommit number 39[K
+* [33m3af5f3b [mcommit number 38[K
+* [33mbf6ee08 [mcommit number 37[K
+* [33m8e17857 [mcommit number 36[K
+* [33m0c73d68 [mcommit number 35[K
+* [33m3b6b1c1 [mcommit number 34[K
+* [33m9bd2cd9 [mcommit number 33[K
+* [33m45dbf02 [mcommit number 32[K
+* [33mbb0cef6 [mcommit number 31[K
+* [33m4b1b4a1 [mcommit number 30[K
+* [33m437ba95 [mcommit number 29[K
+* [33m1909790 [mcommit number 28[K
+* [33m00db7fd [mcommit number 27[K
+* [33ma3a0395 [mcommit number 26[K
+* [33md5cebf9 [mcommit number 25[K
+* [33ma31f7d7 [mcommit number 24[K
+* [33m4d7b7a8 [mcommit number 23[K
+* [33m6b555d6 [mcommit number 22[K
+* [33m34a1645 [mcommit number 21[K
+* [33m81ae0fc [mcommit number 20[K
+* [33mdf35f1d [mcommit number 19[K
+* [33m7fc743d [mcommit number 18[K
+* [33m6b8f086 [mcommit number 17[K
+* [33mc8fc65f [mcommit number 16[K
+* [33mc958857 [mcommit number 15[K
+* [33m790bf1d [mcommit number 14[K
+* [33m204b915 [mcommit number 13[K
+:[?1l>[23;0;0t[?25l[H[K
+> git status[K
+On branch main[K
+Changes not staged for commit:[K
+  (use "git add <file>..." to update what will be committed)[K
+  (use "git restore <file>..." to discard changes in working directory)[K
+        [31mmodified:   good.cpp[K[m
+[K
+Untracked files:[K
+  (use "git add <file>..." to include in what will be committed)[K
+        [31muntracked.txt[K[m
+[K
+no changes added to commit (use "git add" and/or "git commit -a")[K
+[K
+> git diff[K
+[K
+> git log --oneline --graph --decorate[K
+[K
+>[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K[19;3H]0;C:\Windows\SYSTEM32\cmd.exe[?25hgit diff --stat
+]0;C:\Windows\SYSTEM32\cmd.exe - git  diff --stat[22;0;0t[?1h=[?25l[H[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+ good.cpp | 2 [32m+[31m-[K[?25h[m
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+[7m(END)[27m[K

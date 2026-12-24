@@ -1,0 +1,20 @@
+[?25l[2J[m[2;1H>[1C]0;C:\Windows\SYSTEM32\cmd.exe[?25hcmake -S . -B b -G Ninja
+]0;C:\Windows\SYSTEM32\cmd.exe - cmake  -S . -B b -G Ninja-- The CXX compiler identification is MSVC 19.51.36260.0
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: C:/Program Files/Microsoft Visual Studio/18/Community/VC/Tools/MSVC/14.51.36231/bin/Hostx64/x64/cl.exe - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD - Failed
+-- Looking for pthread_create in pthreads
+-- Looking for pthread_create in pthreads - not found
+-- Looking for pthread_create in pthread
+[?25l-- Looking for pthread_create in pthread - not found
+-- Found Threads: TRUE[33m
+CMake Warning at CMakeLists.txt:6 (message):
+  a warning[m[21;1H-- Configuring done (1.5s)
+[?25h[?25l-- Generating done (0.0s)
+-- Build files have been written to: C:/code/cct-terminal/out/vtrec/cmake/b[25;1H> ]0;C:\Windows\SYSTEM32\cmd.exe[?25hcmake .\nowhere
+]0;C:\Windows\SYSTEM32\cmd.exe - cmake  .\nowhere[?25lCMake Error: The source directory "C:/code/cct-terminal/out/vtrec/cmake/nowhere" does not exist.
+Specify --help for usage, or press the help button on the CMake GUI.[29;1H> ]0;C:\Windows\SYSTEM32\cmd.exe[?25h
