@@ -24,8 +24,9 @@ namespace cmakemodel
     public:
         explicit ObjectFileIndex(const Model& model);
 
-        // The object files that exist for `source`, one per configuration built (a Visual Studio build dir keeps
-        // each configuration's; a Ninja or Makefiles one has the single configuration it was configured with).
+        // The object files that exist for `source`, one per configuration built (a Visual Studio or Ninja
+        // Multi-Config build dir keeps each configuration's; a Ninja or Makefiles one has the single configuration it was
+        // configured with).
         // Empty for a file no target lists, or one never built. Reads the disk on every call.
         std::vector<ObjectFile> find(const std::string& source) const;
 
@@ -39,6 +40,7 @@ namespace cmakemodel
         };
 
         bool visualStudio_ = false;
+        bool ninjaMultiConfig_ = false;
         std::string configuration_;
         std::multimap<std::string, Owner> bySource_;   // canonical path
     };
