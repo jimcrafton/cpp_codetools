@@ -16,6 +16,7 @@
 #include <newui/menus.h>
 #include <newui/rootview.h>
 #include <newui/utils.h>
+#include <newui/win32/nativehandles.h>
 
 #include <paths/paths.h>
 
@@ -302,7 +303,7 @@ namespace codetools
         {
             newui::RootView* root = text->textControl()->rootView();
             root->setFocusedSubView(text->textControl());
-            ::SetFocus(root->windowHandle());
+            ::SetFocus(newui::win32::toHWND(root->windowHandle()));
         }
     }
 
