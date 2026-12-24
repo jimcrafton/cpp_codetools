@@ -30,6 +30,7 @@ for p in codetools.problems():
 | `cmake_target(name)` | Where a target is declared, its sources and links (a dict) |
 | `add_source`, `remove_source(target, path, dry_run=False)`, `add_link(target, item, scope="private", dry_run=False)`, `remove_link` | Edit the CMake file; return a `CMakeEdit`. They don't configure |
 | `find_classes(filter="", limit=50)`, `class_info(name, inherited=False)`, `class_relations(name, depth=1)` | The class model (dicts, as the `class_*` MCP tools give them) |
+| `on(event, handler=None)`, `off(event=None, handler=None)` | Handlers for what happens in the IDE (below) |
 | `edit_classes(operations, wait=30)` | Class edits, all or nothing: the operations are `class_edit`'s (`ide/McpTools.cpp`) |
 
 `Document`: `path`, `dirty`, `active`, `text`, `lines(start, end)`, `replace(old, new, all=False)`,
@@ -41,7 +42,41 @@ for p in codetools.problems():
   Cancelling a script does not stop a build it started.
 - Calls run on the main thread, whichever thread the script is on.
 - To run the program: `run_command("run.start")`, or `"debug.continue"`.
-- Scripts have the user's own rights: no MCP policy and no questions. Only the user can run one; MCP cannot.
+- Scripts have the user's own rights: no MCP policy and no questions.
+
+## Script files
+
+- **Tools > Scripts** lists the `.py` files of the open folder's `.codetools\scripts` (not those starting with `_`, which are for
+  the others to import), and **Run Active File** runs the selected tab's file, saved first.
+- A file runs as Python runs a script: in a scope of its own, `__name__` is `"__main__"`, `sys.argv` and `args` hold its arguments,
+  and it can import the modules beside it, which are read again on each run. Python's own modules win over ones of the same name.
+- Nothing runs by itself, not when a folder opens either: a cloned repository's scripts wait to be picked.
+- The `.gitignore` the IDE writes in a new `.codetools` lets git see `scripts/`. One that is already there is left alone; to share
+  scripts there, make it `*`, `!.gitignore`, `!scripts/`, `!scripts/**`, one to a line.
+- Claude and other MCP clients ask with `run_script`. The file opens in the editor and the request bar asks **every time, at the
+  `full` policy too**. Exactly the text shown runs; a file that changed meanwhile doesn't. Files it imports aren't shown.
+
+## Events
+
+```python
+@codetools.on("file_saved")
+def saved(path):
+    print("saved", path)
+```
+
+| Event | When | The handler's argument |
+|---|---|---|
+| `file_saved` | The IDE wrote a document to disk | its path |
+| `build_finished` | A configure, build, rebuild or clean ended | a `BuildState` |
+| `debugger_stopped` | A breakpoint, step, pause or exception; not the program's exit | a `DebugStop`: `reason`, `file`, `line`, `function` |
+| `folder_opened` | Another folder was opened | its path |
+
+- Handlers run in the background once no other script does, each event as a run (and an undo step) of its own. The console shows
+  what they print. An exception in one doesn't stop the others. At most the last 100 events wait.
+- They stay until `off()` or until the IDE closes, also when another folder opens. Running the script again replaces its handlers.
+- What a handler saves itself isn't an event, nor is a build that ends while a `build_finished` handler runs. A handler that starts
+  a build with `wait=False` on every `build_finished` does go round for ever: `codetools.off()` ends it.
+- The debugger is looked at every 50 ms: a program that stops, goes on and stops at the same place within that is one stop.
 
 ## Undo
 
@@ -55,5 +90,5 @@ text, unsaved.
 
 The module calls `include/scripting/idehosts.h`; `ide/hosts/` implements it, and the MCP handlers in `ide/Mcp*.cpp` call the
 same interfaces. To add an operation: a method on a host, its implementation in `ide/hosts/`, then the MCP handler and the binding
-(`src/scripting/scriptide.cpp`, `scriptproject.cpp`). An edit also calls `ScriptUndoHost`. Run `scripting_tests` with
+(`src/scripting/scriptide.cpp`, `scriptproject.cpp`, `scriptevents.cpp`). An edit also calls `ScriptUndoHost`. Run `scripting_tests` with
 `CODETOOLS_UPDATE_PYTHON_API=1` and read the snapshot's diff, and update this page.

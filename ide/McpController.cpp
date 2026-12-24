@@ -272,6 +272,19 @@ namespace codetools
     McpController::Verdict McpController::check(PermissionRequest& request, const json5::value& args, std::string& error)
     {
         const std::string& name = request.tool;
+        if (name == "run_script")
+        {
+            try
+            {
+                checkScript(request, args);
+            }
+            catch (const scripting::HostError& e)
+            {
+                error = e.what();
+                return Verdict::Refuse;
+            }
+            return Verdict::AskUser;
+        }
         if (name == "open_folder")
         {
             request.kind = Ask::Folder;
@@ -396,7 +409,7 @@ namespace codetools
         {
             return mcp::errorResult("the debugger is not available");
         }
-        if (!McpPolicy::asksUser(policy_.load()))
+        if (!McpPolicy::asksUser(policy_.load()) && !McpPolicy::alwaysAsks(name))
         {
             return debugTool ? callDebug(name, args) : runOnUi(name, args);
         }
@@ -440,6 +453,10 @@ namespace codetools
         }
         mcp::JsonReply answer;
         json5::from_string(permit.json, answer.doc());
+        if (name == "run_script" && mcp::jget(answer.doc(), "ok").get_bool(false))
+        {
+            return scriptResult(argInt(args, "waitSeconds", kDefaultScriptWaitSeconds), static_cast<long long>(kDefaultOutputChars));
+        }
         return answer;
     }
 
@@ -506,6 +523,11 @@ namespace codetools
                 question = client + " wants to read " + request.path + ", outside the open folder (" + name +
                            "). Allow lasts until codetools closes.";
                 break;
+            case Ask::Script:
+                question = client + " wants to run the Python script " + request.path +
+                           (request.scriptArgs.empty() ? "" : " with " + request.scriptArgs) +
+                           ", shown below. It can do anything you can. Asked every time.";
+                break;
             }
             if (!request.symbols.empty())
             {
@@ -558,6 +580,10 @@ namespace codetools
             explorer_.openFolder(request.path);
             showStatus("opened folder " + request.path);
             return Permit{mcp::toJsonText(mcp::ResultBuilder().str("folder", request.path).str("approval", approval).finish())};
+        }
+        if (request.kind == Ask::Script)
+        {
+            return Permit{mcp::toJsonText(startScript(request))};
         }
         if (request.kind == Ask::Attach || request.kind == Ask::Dump || request.kind == Ask::Launch)
         {
@@ -616,6 +642,10 @@ namespace codetools
         case Ask::Read:
             what = request->tool + " of " + request->path;
             notDone = request->path + " was not read";
+            break;
+        case Ask::Script:
+            what = "running " + request->path;
+            notDone = request->path + " was not run";
             break;
         }
         if (!request->symbols.empty())
@@ -800,6 +830,10 @@ namespace codetools
         {
             return callClassEdit(args);
         }
+        if (name == "script_status")
+        {
+            return scriptResult(argInt(args, "waitSeconds", 0), argInt(args, "maxChars", static_cast<long long>(kDefaultOutputChars)));
+        }
         return runOnUi(name, args);
     }
 
@@ -945,6 +979,10 @@ namespace codetools
             if (name == "diagram_edit")
             {
                 return diagramEdit(args);
+            }
+            if (name == "script_cancel")
+            {
+                return cancelScript();
             }
             if (name == "cmake_target")
             {
@@ -1153,7 +1191,7 @@ namespace codetools
         for (const scripting::CommandInfo& command : context_->hosts.commands->commands())
         {
             b.beginObject().str("id", command.id).boolean("enabled", command.enabled);
-            b.boolean("allowed", McpPolicy::allowsCommand(command.safeForMcp, level)).end();
+            b.boolean("allowed", !command.userOnly && McpPolicy::allowsCommand(command.safeForMcp, level)).end();
         }
         b.end();
         return b.finish();
@@ -1166,6 +1204,10 @@ namespace codetools
         if (!command)
         {
             return mcp::errorResult("no command " + id + " (see list_commands)");
+        }
+        if (command->userOnly)
+        {
+            return mcp::errorResult("only the user may run " + id + " (run_script asks them to run a script)");
         }
         const mcp::PolicyLevel level = policy_.load();
         if (!McpPolicy::allowsCommand(command->safeForMcp, level))

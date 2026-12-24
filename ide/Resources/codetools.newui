@@ -146,6 +146,13 @@
             type: "MenuItem",
             text: "Tools",
             children: [
+              {
+                type: "MenuItem",
+                text: "Scripts",
+                children: [
+                  { type: "MenuItem", text: "Run Active File" }
+                ]
+              },
               { type: "MenuItem", text: "Options..." }
             ]
           }

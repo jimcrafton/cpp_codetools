@@ -32,6 +32,9 @@ namespace scripting
     // closing).
     void setScriptDispatchAborting(bool aborting);
 
+    // Main thread: whether the IDE is doing something a script asked for right now.
+    bool scriptCallRunning();
+
     // What codetools.progress(fraction, message) last reported; fraction is negative until a script reports one. Any thread.
     struct ScriptProgress
     {

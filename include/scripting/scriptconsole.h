@@ -1,5 +1,6 @@
 #pragma once
 
+#include <scripting/idehosts.h>
 #include <scripting/scriptmodule.h>
 
 #include <chrono>
@@ -20,10 +21,13 @@ namespace scripting
     // at the PATH, the registry or PYTHONHOME.
     std::filesystem::path findPythonHome(const std::filesystem::path& executableDir, const std::filesystem::path& developmentHome);
 
-    // What a run is given besides its code. PY-1 adds what of the IDE a script sees.
+    // What a run is given besides its code.
     struct ScriptContext
     {
         std::vector<std::string> arguments;   // the list scripts see as `args`
+        // The code is this file's text (an absolute path): it runs as Python runs a script, in a scope of its own, can import
+        // the modules beside it, and its earlier run's event handlers are gone.
+        std::string file;
     };
 
     struct ScriptResult
@@ -86,6 +90,9 @@ namespace scripting
         // gets the result. Main thread only.
         bool runInBackground(const std::string& code, const ScriptContext& context = {});
 
+        // As runInBackground(), for the handlers scripts gave codetools.on() for the event.
+        bool handleInBackground(const ScriptEvent& event);
+
         // True from the start of either kind of run until its result is ready.
         bool running() const;
         // What the running script printed so far, and what it reported with codetools.progress().
@@ -112,6 +119,8 @@ namespace scripting
         std::string version() const;
 
     private:
+        bool startWorker(const std::string& code, const ScriptContext& context, const std::optional<ScriptEvent>& event);
+
         struct Impl;
         std::shared_ptr<Impl> impl_;   // shared so a task that arrives late can see that the console is gone
     };

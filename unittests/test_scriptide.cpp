@@ -6,9 +6,12 @@
 
 #include <gtest/gtest.h>
 
+#include <windows.h>
+
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <filesystem>
 #include <string>
 #include <thread>
 
@@ -236,6 +239,87 @@ TEST_F(IdeModule, CancelStopsAScriptThatWaitsForABuild) {
     EXPECT_TRUE(queue.result.cancelled);
     EXPECT_TRUE(console().abort());
     console().setHost(nullptr);
+}
+
+// A script file in a temp folder, run as the IDE runs one.
+class ScriptFiles : public IdeModule {
+protected:
+    ScriptFiles() : folder_(std::filesystem::temp_directory_path() / ("scriptfiles_" + std::to_string(::GetCurrentProcessId()))) {
+        std::filesystem::create_directories(folder_);
+    }
+    ~ScriptFiles() override {
+        output("codetools.off()");
+        std::error_code ignored;
+        std::filesystem::remove_all(folder_, ignored);
+    }
+    std::string path(const char* name) const { return (folder_ / name).u8string(); }
+    void write(const char* name, const std::string& text) const { std::ofstream(folder_ / name, std::ios::binary) << text; }
+    scripting::ScriptResult runFile(const std::string& source, const std::vector<std::string>& arguments = {}) {
+        scripting::ScriptContext context;
+        context.file = path("tool.py");
+        context.arguments = arguments;
+        return console().run(source, context);
+    }
+    // The event's handlers, run in the background as the IDE does; what they printed and the error.
+    std::string handle(const scripting::ScriptEvent& event) {
+        MainQueue queue;
+        console().setHost(&queue);
+        EXPECT_TRUE(console().handleInBackground(event));
+        EXPECT_TRUE(queue.pumpUntil([&] { return queue.finished; }));
+        console().setHost(nullptr);
+        return queue.result.output + queue.result.error;
+    }
+    std::filesystem::path folder_;
+};
+
+TEST_F(ScriptFiles, AFileRunsAsPythonRunsAScript) {
+    write("beside.py", "value = 1\n");
+    write("json.py", "raise RuntimeError('not this one')\n");
+    scripting::ScriptResult result = runFile("\xEF\xBB\xBFimport sys, json, beside\nleft_behind = 1\nif __name__ == '__main__':\n"
+                                             "    print(args, sys.argv[1:], __file__ == sys.argv[0], beside.value)\n", {"a", "b c"});
+    EXPECT_TRUE(result.ok) << result.error;
+    EXPECT_EQ(result.output, "['a', 'b c'] ['a', 'b c'] True 1\n");
+    write("beside.py", "value = 22\n");
+    EXPECT_EQ(runFile("import beside\nprint(beside.value)").output, "22\n") << "edited since";
+    EXPECT_EQ(output("'left_behind' in globals()"), "False\n") << "its names stay out of the console";
+    EXPECT_EQ(output("import sys\nprint(any('scriptfiles' in p for p in sys.path))"), "False\n");
+    EXPECT_EQ(ide_.undo.rfind("[tool.py]", 0), 0u) << ide_.undo;
+
+    result = runFile("print('x')\n1/0\n");
+    EXPECT_FALSE(result.ok);
+    EXPECT_NE(result.error.find("tool.py(2)"), std::string::npos) << result.error;
+}
+
+TEST_F(ScriptFiles, HandlersGetTheirEventsAndOneThatFailsStopsNoOther) {
+    EXPECT_FALSE(scripting::scriptListensTo("file_saved"));
+    const std::string source = "import codetools\n"
+                               "@codetools.on('file_saved')\ndef first(path): print('first', path); 1/0\n"
+                               "@codetools.on('file_saved')\ndef second(path):\n    import beside\n    print('second', beside.value)\n"
+                               "codetools.on('build_finished', lambda state: print(state))\n"
+                               "codetools.on('debugger_stopped', print)\n";
+    write("beside.py", "value = 3\n");
+    ASSERT_TRUE(runFile(source).ok);
+    ASSERT_TRUE(runFile(source).ok);   // again: its handlers are replaced, not doubled
+    EXPECT_TRUE(scripting::scriptListensTo("file_saved"));
+    EXPECT_FALSE(scripting::scriptListensTo("folder_opened"));
+
+    const std::string said = handle({"file_saved", "C:\\a.cpp", std::nullopt, std::nullopt});
+    EXPECT_EQ(said.rfind("first C:\\a.cpp\nTraceback", 0), 0u) << said;
+    EXPECT_NE(said.find("ZeroDivisionError"), std::string::npos) << said;
+    EXPECT_NE(said.find("\nsecond 3\n"), std::string::npos) << said;
+    EXPECT_EQ(said.find("first", 5), said.rfind("first")) << "the traceback names it once: " << said;
+    EXPECT_NE(ide_.undo.find("[on file_saved]"), std::string::npos) << ide_.undo;
+
+    EXPECT_EQ(handle({"build_finished", "", ide_.buildState(), std::nullopt}), "<codetools.BuildState debug: Build succeeded>\n");
+    EXPECT_EQ(handle({"debugger_stopped", "", std::nullopt, scripting::DebugStop{"step", "C:\\a.cpp", 7, "main"}}),
+              "<codetools.DebugStop step C:\\a.cpp:7>\n");
+
+    EXPECT_EQ(output("codetools.off('file_saved')"), "2\n");
+    EXPECT_FALSE(scripting::scriptListensTo("file_saved"));
+    EXPECT_EQ(output("codetools.off()"), "2\n");
+    EXPECT_FALSE(scripting::scriptListensTo("build_finished"));
+    EXPECT_EQ(output("try:\n    codetools.on('nope', print)\nexcept ValueError as e:\n    print(e)"),
+              "no event 'nope': there are file_saved, build_finished, debugger_stopped, folder_opened\n");
 }
 
 // Every public name of the module with its signature: a change to what scripts can call shows up in review. To accept one, run

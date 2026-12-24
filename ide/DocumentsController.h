@@ -103,6 +103,8 @@ namespace codetools
         // found) when a diagram is loaded; notice: (path, view) whenever they change.
         newui::Delegate<DocumentsController, const std::wstring&, classmodel::DiagramView&, bool&> onDiagramViewWanted;
         newui::Delegate<DocumentsController, const std::wstring&, const classmodel::DiagramView&> onDiagramViewChanged;
+        // A document was written to disk (UTF-8 path).
+        newui::Delegate<DocumentsController, const std::string&> onSaved;
         // An editor was made for a tab; the tab has it by the next turn of the run loop.
         newui::Delegate<DocumentsController> onEditorCreated;
         // The C++ file in the selected tab changed.

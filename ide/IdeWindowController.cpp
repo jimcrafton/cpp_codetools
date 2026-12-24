@@ -213,6 +213,7 @@ namespace codetools
         context_.hosts.cmake = buildHost;
         context_.hosts.classes = classHost;
         context_.hosts.undo = classHost;
+        context_.hosts.scripts = scripting_;
         if (!options_.claudeSidecar.empty())
         {
             claude_->setSidecarOverride(options_.claudeSidecar, {options_.claudeScenario});
@@ -247,7 +248,7 @@ namespace codetools
         workspace_->bind(context_, parts);
         run_->bind(context_, *build_, *debugger_, *workspace_);
         terminal_->bind(context_, *explorer_, *build_);
-        scripting_->bind(context_);
+        scripting_->bind(context_, *explorer_, *build_, *debugger_);
         bob_->bind(context_, *build_);
         cpp_->bind(context_);
         languageCommands_->bind(context_, { bob_, cpp_ });
@@ -364,6 +365,10 @@ namespace codetools
         if (newui::MenuItem* recent = CommandsController::findMenuItem(*bar, "File/Open Recent"))
         {
             workspace_->bindRecentMenu(*recent);
+        }
+        if (newui::MenuItem* scripts = CommandsController::findMenuItem(*bar, "Tools/Scripts"))
+        {
+            scripting_->bindScriptsMenu(*scripts);
         }
         if (!options_.testClassEdit.empty())
         {

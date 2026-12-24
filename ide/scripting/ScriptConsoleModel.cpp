@@ -46,15 +46,97 @@ namespace codetools
         append(">>> " + code + "\n");
         if (started && console_->runInBackground(code))
         {
-            running_ = true;
-            cancelling_ = false;
-            timer_ = loop_->postDelayed(this, kRefresh, [this]() {
-                refresh();
-                return false;   // repeats
-            });
+            this->started();
         }
         refresh();
         return running_;
+    }
+
+    void ScriptConsoleModel::started()
+    {
+        running_ = true;
+        cancelling_ = false;
+        timer_ = loop_->postDelayed(this, kRefresh, [this]() {
+            refresh();
+            return false;   // repeats
+        });
+    }
+
+    unsigned long long ScriptConsoleModel::runFile(const std::string& file, const std::string& source, const std::vector<std::string>& arguments)
+    {
+        if (running_)
+        {
+            return 0;
+        }
+        scripting::ScriptContext context;
+        context.arguments = arguments;
+        context.file = file;
+        const bool ready = start();
+        std::string line = "run " + file;
+        for (const std::string& argument : arguments)
+        {
+            line += " " + argument;
+        }
+        append(line + "\n");
+        if (ready && console_->runInBackground(source, context))
+        {
+            const unsigned long long id = fileRun_.id + 1;
+            fileRun_ = scripting::ScriptRun();
+            fileRun_.id = id;
+            fileRun_.file = file;
+            fileRun_.running = true;
+            started();
+        }
+        refresh();
+        return running_ ? fileRun_.id : 0;
+    }
+
+    std::optional<scripting::ScriptRun> ScriptConsoleModel::fileRun(unsigned long long id) const
+    {
+        if (id == 0 || id != fileRun_.id)
+        {
+            return std::nullopt;
+        }
+        scripting::ScriptRun run = fileRun_;
+        if (run.running)
+        {
+            run.output = console_->outputSoFar();
+        }
+        return run;
+    }
+
+    void ScriptConsoleModel::raise(const scripting::ScriptEvent& event)
+    {
+        if (console_ == nullptr || closed_ || !scripting::scriptListensTo(event.name))
+        {
+            return;
+        }
+        waiting_.push_back(event);
+        if (waiting_.size() > kMaxWaiting)
+        {
+            waiting_.pop_front();
+        }
+        postNextEvent();
+    }
+
+    void ScriptConsoleModel::postNextEvent()
+    {
+        if (running_ || waiting_.empty())
+        {
+            return;   // scriptFinished() comes here again
+        }
+        loop_->post(this, [this]() {
+            while (!running_ && !waiting_.empty())
+            {
+                const scripting::ScriptEvent event = std::move(waiting_.front());
+                waiting_.pop_front();
+                if (scripting::scriptListensTo(event.name) && console_->handleInBackground(event))
+                {
+                    handling_ = event.name;
+                    started();
+                }
+            }
+        });
     }
 
     void ScriptConsoleModel::cancel()
@@ -143,6 +225,20 @@ namespace codetools
         stopTimer();
         running_ = false;
         std::string text = result.output + result.error;
+        if (!handling_.empty())
+        {
+            // Handlers that say nothing leave no trace.
+            text = text.empty() ? text : "on " + handling_ + "\n" + text;
+            handling_.clear();
+        }
+        if (fileRun_.running)
+        {
+            fileRun_.running = false;
+            fileRun_.succeeded = result.ok;
+            fileRun_.cancelled = result.cancelled;
+            fileRun_.output = result.output;
+            fileRun_.error = result.error;
+        }
         if (!text.empty() && text.back() != '\n')
         {
             text += '\n';
@@ -151,6 +247,7 @@ namespace codetools
         shown_ = finished_;
         onChanged(*this);
         onFinished(*this, result);
+        postNextEvent();
     }
 
     void ScriptConsoleModel::stopTimer()
@@ -167,6 +264,8 @@ namespace codetools
         closed_ = true;
         stopTimer();
         running_ = false;
+        fileRun_ = scripting::ScriptRun();
+        waiting_.clear();
         console_.reset();   // waits for the script's thread: nothing posts after this
         if (loop_ != nullptr)
         {

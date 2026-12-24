@@ -22,6 +22,7 @@ namespace scripting
             ScriptProgress progress;
             std::thread::id mainThread;   // set once, before any script runs
             std::atomic<bool> aborting{false};
+            std::size_t mainCalls = 0;   // the main thread's: script calls it is inside of
         };
 
         Dispatch& dispatch()
@@ -58,7 +59,13 @@ namespace scripting
                 }
                 call.started = true;
             }
+            struct Inside
             {
+                Inside() { ++dispatch().mainCalls; }
+                ~Inside() { --dispatch().mainCalls; }
+            };
+            {
+                const Inside inside;
                 py::gil_scoped_acquire gil;
                 try
                 {
@@ -213,6 +220,11 @@ namespace scripting
     void setScriptDispatchAborting(bool aborting)
     {
         dispatch().aborting = aborting;
+    }
+
+    bool scriptCallRunning()
+    {
+        return dispatch().mainCalls > 0;
     }
 
     ScriptProgress scriptProgress()

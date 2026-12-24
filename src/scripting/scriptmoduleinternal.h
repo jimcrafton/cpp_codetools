@@ -27,6 +27,9 @@ namespace scripting::detail
     // What the IDE's hosts offer (scriptide.cpp, scriptproject.cpp).
     void bindIde(pybind11::module_& module);
     void bindProject(pybind11::module_& module);
+    void bindEvents(pybind11::module_& module);   // scriptevents.cpp
+    // What the event's handlers are called with.
+    pybind11::object eventValue(const ScriptEvent& event);
 
     // The IDE's hosts, for the bindings. Main thread only.
     IdeHosts& ideHosts();

@@ -120,12 +120,22 @@ namespace scripting
             timedOut = false;
             running = true;
             resetScriptProgress();
+            file = context.file;
             py::list arguments;
             for (const std::string& argument : context.arguments)
             {
                 arguments.append(argument);
             }
-            scope["args"] = arguments;
+            if (file.empty())
+            {
+                scope["args"] = arguments;
+                return;
+            }
+            fileScope = runtime.newScope();
+            fileScope["codetools"] = scope["codetools"];
+            fileScope["args"] = arguments;
+            fileScope["__file__"] = file;
+            py::module_::import("codetools").attr("_begin_file")(file, arguments);
         }
 
         void end(ScriptResult& ended)
@@ -136,6 +146,13 @@ namespace scripting
             sys.attr("stderr") = oldErr;
             oldOut = py::object();
             oldErr = py::object();
+            if (!file.empty())
+            {
+                py::module_::import("codetools").attr("_end_file")();
+                fileScope = py::dict();   // its handlers keep what they use
+                file.clear();
+            }
+            event.reset();
             running = false;
         }
 
@@ -148,30 +165,7 @@ namespace scripting
 
             try
             {
-                const py::object builtins = py::module_::import("builtins");
-                bool isExpression = true;
-                py::object compiled;
-                try
-                {
-                    compiled = builtins.attr("compile")(source, "<console>", "eval");
-                }
-                catch (const py::error_already_set& e)
-                {
-                    if (!e.matches(PyExc_SyntaxError))
-                    {
-                        throw;
-                    }
-                    isExpression = false;
-                }
-                if (!isExpression)
-                {
-                    compiled = builtins.attr("compile")(source, "<console>", "exec");
-                }
-                const py::object value = builtins.attr("eval")(compiled, scope);
-                if (isExpression && !value.is_none())
-                {
-                    py::print(builtins.attr("repr")(value));
-                }
+                evaluate(source);
             }
             catch (const py::error_already_set& e)
             {
@@ -202,6 +196,46 @@ namespace scripting
                 watcher.join();
             }
             PyThreadState_SetAsyncExc(scriptThread, nullptr);
+        }
+
+        // What the run is: an event's handlers, a file, or the console's code (whose value is shown).
+        void evaluate(const std::string& source)
+        {
+            if (event)
+            {
+                py::module_::import("codetools").attr("_fire")(event->name, detail::eventValue(*event));
+                return;
+            }
+            const py::object builtins = py::module_::import("builtins");
+            if (!file.empty())
+            {
+                // Bytes: the file's own encoding line and byte order mark count.
+                builtins.attr("eval")(builtins.attr("compile")(py::bytes(source), file, "exec"), fileScope);
+                return;
+            }
+            bool isExpression = true;
+            py::object compiled;
+            try
+            {
+                compiled = builtins.attr("compile")(source, "<console>", "eval");
+            }
+            catch (const py::error_already_set& e)
+            {
+                if (!e.matches(PyExc_SyntaxError))
+                {
+                    throw;
+                }
+                isExpression = false;
+            }
+            if (!isExpression)
+            {
+                compiled = builtins.attr("compile")(source, "<console>", "exec");
+            }
+            const py::object value = builtins.attr("eval")(compiled, scope);
+            if (isExpression && !value.is_none())
+            {
+                py::print(builtins.attr("repr")(value));
+            }
         }
 
         // Raises codetools.Cancelled in the script's thread until the run ends. A thread that does not hold the GIL cannot touch
@@ -260,6 +294,9 @@ namespace scripting
         std::thread worker;
         std::unique_ptr<py::gil_scoped_release> mainRelease;
         std::string code;
+        std::string file;                    // of a file's run
+        py::dict fileScope;
+        std::optional<ScriptEvent> event;    // of its handlers' run
         ScriptResult result;   // the worker's until workerDone
         std::mutex mutex;      // workerDone
         std::condition_variable changed;
@@ -299,7 +336,7 @@ namespace scripting
             return result;
         }
         impl_->begin(context);
-        detail::scriptStarting(code);
+        detail::scriptStarting(context.file.empty() ? code : std::filesystem::u8path(context.file).filename().u8string());
         impl_->execute(code, result);
         impl_->end(result);
         return result;
@@ -307,12 +344,24 @@ namespace scripting
 
     bool ScriptConsole::runInBackground(const std::string& code, const ScriptContext& context)
     {
+        return startWorker(code, context, std::nullopt);
+    }
+
+    bool ScriptConsole::handleInBackground(const ScriptEvent& event)
+    {
+        return startWorker({}, {}, event);
+    }
+
+    bool ScriptConsole::startWorker(const std::string& code, const ScriptContext& context, const std::optional<ScriptEvent>& event)
+    {
         if (impl_->running.load() || impl_->host == nullptr)
         {
             return false;
         }
         impl_->begin(context);
-        detail::scriptStarting(code);
+        impl_->event = event;
+        detail::scriptStarting(event ? "on " + event->name
+                               : context.file.empty() ? code : std::filesystem::u8path(context.file).filename().u8string());
         impl_->background = true;
         impl_->code = code;
         impl_->result = ScriptResult();

@@ -222,3 +222,96 @@ print('finished')
     EXPECT_EQ(after.find("extra"), std::string::npos) << after;
     EXPECT_EQ(after.find("count_"), std::string::npos) << after;
 }
+
+// PY-3: the folder's scripts in Tools > Scripts, and their handlers called for what really happens in the IDE.
+TEST_F(ScriptingGui, AProjectScriptRunsFromTheMenuAndHearsWhatHappens) {
+    const fs::path folder = root_ / "folder";
+    const auto write = [](const fs::path& path, const std::string& text) { std::ofstream(path, std::ios::binary) << text; };
+    write(folder / "CMakePresets.json", R"({"version": 3, "configurePresets": [
+  {"name": "ninja-debug", "generator": "Ninja", "binaryDir": "${sourceDir}/out/${presetName}", "cacheVariables": {"CMAKE_BUILD_TYPE": "Debug"}}]}
+)");
+    write(folder / "CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\nproject(tiny CXX)\nadd_executable(tiny main.cpp)\n");
+    write(folder / "main.cpp", "int main()\n{\n    int seven = 7;\n    return seven - 7;\n}\n");
+    const fs::path scripts = folder / ".codetools" / "scripts";
+    fs::create_directories(scripts);
+    write(scripts / "_shared.py", "def say(*what): print('heard', *what)\n");
+    write(scripts / "watch.py", R"PY(import codetools, os
+from _shared import say
+
+@codetools.on("file_saved")
+def saved(path):
+    say("saved", os.path.basename(path))
+    if path.endswith("main.cpp"):
+        doc = codetools.open(path)
+        doc.replace("int seven = 7;", "int seven = 7;  // tidy")
+        doc.save()      # its own save does not call it again
+
+@codetools.on("build_finished")
+def built(state):
+    say("built", state.action, state.succeeded)
+
+@codetools.on("debugger_stopped")
+def stopped(stop):
+    say("stopped", os.path.basename(stop.file), stop.line, stop.function)
+
+print("watching", __name__)
+)PY");
+    guitest::App app(CODETOOLS_EXE, arguments());
+    ASSERT_TRUE(waitFor([&]() {
+        try {
+            app.clickSegment("explorerModes", 0);
+            app.doubleClickRow("explorerTree", "main.cpp");
+            return true;
+        } catch (const std::exception&) {
+            return false;
+        }
+    }));
+    std::vector<std::string> items;
+    for (const guitest::MenuEntry& entry : app.openSubmenu("menuBar", "Tools", "Scripts")) {
+        if (!entry.separator) {
+            items.push_back(entry.text + (entry.enabled ? "" : " (disabled)"));
+        }
+    }
+    app.closeMenu(2);
+    EXPECT_EQ(items, (std::vector<std::string>{"Run Active File (disabled)", "watch"})) << "main.cpp is the active file; _shared is for import";
+
+    app.chooseSubmenuItem("menuBar", "Tools", "Scripts", "watch");
+    ASSERT_TRUE(shows(app, "watching __main__\n")) << transcript(app);
+    app.click("cppEditorText");
+    app.key(VK_HOME, true);
+    app.key('S', true);
+    ASSERT_TRUE(shows(app, "on file_saved\nheard saved main.cpp\n")) << transcript(app);
+    ASSERT_TRUE(waitFor([&]() {
+        std::ifstream in(folder / "main.cpp", std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()).find("// tidy") != std::string::npos;
+    }));
+
+    app.click("cppEditorText");
+    app.key(VK_HOME, true);
+    app.key(VK_DOWN);
+    app.key(VK_DOWN);
+    app.key(VK_DOWN);
+    app.key(VK_F9);
+    app.key(VK_F5);
+    ASSERT_TRUE(waitFor([&]() { return transcript(app).find("heard stopped main.cpp 4 main\n") != std::string::npos; }, std::chrono::minutes(3)))
+        << transcript(app) << app.textOf("debugStatus");
+    const std::string text = transcript(app);
+    EXPECT_NE(text.find("heard built build True\n"), std::string::npos) << text;
+    std::size_t saves = 0;
+    for (std::size_t at = text.find("heard saved main.cpp"); at != std::string::npos; at = text.find("heard saved main.cpp", at + 1)) {
+        ++saves;
+    }
+    EXPECT_EQ(saves, 1u) << text;
+    app.key(VK_F5, false, true);
+
+    // The active file, with edits: saved, then run.
+    write(folder / "tool.py", "print('tool ran', typed)\n");
+    app.clickSegment("explorerModes", 0);
+    app.doubleClickRow("explorerTree", "tool.py");
+    ASSERT_TRUE(waitFor([&]() { return app.textOf("cppEditorText").find("tool ran") != std::string::npos; }));
+    app.click("cppEditorText");
+    app.key(VK_HOME, true);
+    app.type(L"typed = 7;");
+    app.chooseSubmenuItem("menuBar", "Tools", "Scripts", "Run Active File");
+    ASSERT_TRUE(shows(app, "tool ran 7\n")) << transcript(app);
+}

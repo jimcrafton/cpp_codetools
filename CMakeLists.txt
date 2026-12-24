@@ -554,6 +554,7 @@ if(CPPTOOLS_SCRIPTING)
         src/scripting/pythonruntime.cpp
         src/scripting/pythonruntime.h
         src/scripting/scriptconsole.cpp
+        src/scripting/scriptevents.cpp
         src/scripting/scriptide.cpp
         src/scripting/scriptmodule.cpp
         src/scripting/scriptproject.cpp
@@ -848,6 +849,7 @@ add_executable(codetools
     ide/McpCMakeTools.cpp
     ide/McpDesignerTools.cpp
     ide/McpClassTools.cpp
+    ide/McpScriptTools.cpp
     ide/McpPolicy.cpp
     ide/McpTools.cpp
     ide/LaunchSettingsDialog.cpp

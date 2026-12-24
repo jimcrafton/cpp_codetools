@@ -22,6 +22,11 @@ class Cancelled(BaseException)
 class Command()
     enabled [read]
     id [read]
+class DebugStop()
+    file [read]
+    function [read]
+    line [read]
+    reason [read]
 class Document()
     active [read]
     close(self: codetools.Document, discard: bool = False) -> None
@@ -70,6 +75,8 @@ configure(preset: str = '', wait: bool = True) -> codetools.BuildState
 documents() -> list[codetools.Document]
 edit_classes(operations: list[dict], wait: float = 30) -> dict
 find_classes(filter: str = '', limit: int = 50) -> dict
+off(event: str | None = None, handler: Callable | None = None) -> int
+on(event: str, handler: Callable | None = None) -> Callable
 open(path: object, line: typing.SupportsInt | typing.SupportsIndex = 0, column: typing.SupportsInt | typing.SupportsIndex = 1) -> codetools.Document
 output(max_chars: typing.SupportsInt | typing.SupportsIndex = 20000) -> str
 presets() -> list[codetools.Preset]

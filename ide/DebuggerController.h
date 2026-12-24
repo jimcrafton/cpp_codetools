@@ -7,6 +7,7 @@
 
 #include <claudepanel/context_chips.h>
 #include <newui/controllers.h>
+#include <newui/delegate.h>
 
 #include <functional>
 #include <memory>
@@ -59,6 +60,8 @@ namespace codetools
         std::optional<claudepanel::ContextChips::Stop> claudeStop(bool withLocals, const std::string& folder) const;
         // The Debug panel's "Ask Claude why".
         std::function<void()> onAskClaudeWhy;
+        // The program stopped (a breakpoint, a step, an exception), not its exit.
+        newui::Delegate<DebuggerController, const scripting::DebugStop&> onStopped;
         static std::string stopReason(const dbg::StopInfo& stop);
 
     protected:

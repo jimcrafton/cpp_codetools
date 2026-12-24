@@ -248,7 +248,7 @@ newui (it shouldn't depend on Python).
 | PY-0 | Copy curvy's runtime start, `ScriptConsole` engine, pybind11 and Python CMake; one bundled Python shared with the Claude sidecar; a REPL panel that runs `print(1+1)`. Python lexer into `lex`. **Built 2026-12-23** (below) |
 | PY-1 | Host interfaces for documents, commands by id, problems and output; MCP handlers moved onto them; the first `codetools` module (open, read, edit, save, run command); API snapshot test. **Built 2026-12-23** (below) |
 | PY-2 | Hosts and bindings for build/configure/run, CMake edits, class view and class edits; one undo step per script run. **Built 2026-12-23** (below) |
-| PY-3 | Events; run-script command and MCP tool; `.codetools/scripts/` menu |
+| PY-3 | Events; run-script command and MCP tool; `.codetools/scripts/` menu. **Built 2026-12-23** (below) |
 | PY-4 | Designer and debugger hosts and bindings |
 
 **PY-0 as built (2026-12-23, from curvy 5e9eb9d):**
@@ -277,6 +277,14 @@ newui (it shouldn't depend on Python).
 - One undo step per run: `ClassEdits::record` and `joinRun` join each edit to the run's step as it is made, so nothing is held
   open while a script runs. An edit by someone else in between starts another step.
 - Running the program has no call of its own: `run_command("run.start")`.
+
+**PY-3 as built (2026-12-23):**
+- `codetools.on`/`off` for file_saved, build_finished, debugger_stopped and folder_opened: `ScriptingController` listens to the
+  controllers and `ScriptConsoleModel` queues the events until no script runs.
+- Tools > Scripts, `script.runActive`, and `run_script`, `script_status`, `script_cancel` for MCP. Decided with the user:
+  `run_script` asks on every run, at the full policy too, and git sees `.codetools/scripts/`.
+- `Command::userOnly` marks commands MCP can't run at any policy, or `run_command` would be a way round the question.
+- Not done: making a new script from the menu, keys for scripts, choosing arguments in the menu.
 
 Viability: Now. No new subsystem beyond what curvy already runs; PY-1's refactor is the main cost and pays off for MCP too.
 On Linux/macOS (feature 36) it rides on the same runtime approach curvy will need.

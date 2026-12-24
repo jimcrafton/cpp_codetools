@@ -207,6 +207,7 @@ namespace scripting
             defineGuarded(module, "output", [](std::size_t maxChars) { return callHost([&]() { return needHost(ideHosts().output).output(maxChars); }); },
                           py::arg("max_chars") = 20000, "The end of the Output panel's text.");
             bindProject(module);
+            bindEvents(module);
         }
     }
 }

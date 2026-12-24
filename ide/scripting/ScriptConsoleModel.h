@@ -6,6 +6,7 @@
 #include <newui/runloop.h>
 
 #include <cstddef>
+#include <deque>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -22,11 +23,21 @@ namespace codetools
     public:
         static constexpr std::size_t kMaxText = 128u << 10;   // of the finished runs' text, the end that is kept
         static constexpr std::chrono::milliseconds kRefresh{100};
+        static constexpr std::size_t kMaxWaiting = 100;   // events, while a script runs; the oldest go first
 
         explicit ScriptConsoleModel(std::filesystem::path pythonHome);
 
         // Runs `code` as if typed. False for blank code, while a script runs, and when Python cannot start.
         bool execute(const std::string& code);
+        // Runs a file's text as Python runs a script; `file` is its absolute path. Returns the run's id, or 0 as execute()'s
+        // false.
+        unsigned long long runFile(const std::string& file, const std::string& source, const std::vector<std::string>& arguments);
+        // The last file run, when it is `id`.
+        std::optional<scripting::ScriptRun> fileRun(unsigned long long id) const;
+        // Something happened: the scripts' handlers for it run once no script does. Nothing when there are none.
+        void raise(const scripting::ScriptEvent& event);
+        // The event whose handlers run now; empty when none do.
+        const std::string& handling() const { return handling_; }
         // Asks the running script to stop.
         void cancel();
         bool running() const { return running_; }
@@ -47,6 +58,8 @@ namespace codetools
         void scriptFinished(const scripting::ScriptResult& result) override;
 
         bool start();
+        void started();   // a run is under way
+        void postNextEvent();
         void append(const std::string& text);
         std::string status() const;
         void refresh();
@@ -57,6 +70,9 @@ namespace codetools
         std::string shown_;                     // text() as onChanged last told it
         std::vector<std::string> history_;
         std::size_t recallAt_ = 0;
+        std::deque<scripting::ScriptEvent> waiting_;
+        std::string handling_;
+        scripting::ScriptRun fileRun_;          // the last one; its output only once it is over
         bool running_ = false;
         bool cancelling_ = false;
         bool closed_ = false;

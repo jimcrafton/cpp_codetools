@@ -21,6 +21,7 @@ namespace scripting
     void ScriptConsole::setHost(ScriptConsoleHost*) {}
     ScriptResult ScriptConsole::run(const std::string&, const ScriptContext&) { return {}; }
     bool ScriptConsole::runInBackground(const std::string&, const ScriptContext&) { return false; }
+    bool ScriptConsole::handleInBackground(const ScriptEvent&) { return false; }
     bool ScriptConsole::running() const { return false; }
     std::string ScriptConsole::outputSoFar() const { return {}; }
     ScriptProgress ScriptConsole::progress() const { return {}; }
@@ -31,4 +32,6 @@ namespace scripting
     std::string ScriptConsole::version() const { return {}; }
 
     void setIdeHosts(const IdeHosts&) {}
+    bool scriptListensTo(const std::string&) { return false; }
+    bool scriptCallRunning() { return false; }
 }

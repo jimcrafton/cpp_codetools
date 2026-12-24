@@ -257,10 +257,17 @@ three levels, set in `settings.json5`, applied in `McpController::call` before d
 |---|---|
 | read-only | `ide_status`, `list_documents`, `read_document`, `list_commands`, `read_output`, `build_presets`, `build_status`, `build_output`, `list_problems`, debugger inspection |
 | standard (default) | adds `open_document`, `edit_document`, `save_document`, `close_document`, `build_select`, `build_configure`, `build_run`, `build_cancel`, debugger run control and breakpoints |
+| standard | also `run_script` (asked every time, see "Scripts") and `script_cancel`; `script_status` is read-only |
 | full | adds `open_folder` without confirmation, `run_command` for every command, `debug_execute`, memory writes |
 
 `run_command` at standard: only commands whose registry entry is marked safe for MCP (a flag on the command, false by
 default for anything that deletes, closes without saving, or changes settings).
+
+**Scripts (2026-12-23, feature 37 PY-3).** A Python script can do anything the user can, and a client can write the file it then
+runs. So `run_script` asks on every call at every level, full included (`McpPolicy::alwaysAsks`), and nothing is remembered. It
+takes saved `.py` files under the open folder. The file opens in the editor, the bar names it and its arguments, and the text read
+then is what runs; if the file changed or has unsaved edits when the user allows it, it is refused. Commands that run scripts are
+`userOnly`: `run_command` refuses them at every level. The user sees the script, not the modules it imports.
 
 The Claude panel uses the same levels for its own approval prompts (see `ide-claude-panel-plan.md` §5).
 

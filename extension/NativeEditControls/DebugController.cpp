@@ -425,7 +425,7 @@ namespace CodeToolsVsix
         report(session_.snapshot());
     }
 
-    void DebugController::report(const dbg::Snapshot& snapshot)
+    void DebugController::report(const dbg::Snapshot& snapshot, bool newStop)
     {
         std::vector<dbg::Variable> flat;
         for (const VarNode& node : locals_)
@@ -436,6 +436,8 @@ namespace CodeToolsVsix
         Report out;
         out.version = snapshot.version;
         out.state = snapshot.state;
+        out.newStop = newStop;
+        out.stop = snapshot.stop;
         out.text = describe(snapshot, flat);
         out.stack = snapshot.stack;
         out.breakpoints = snapshot.breakpoints;
@@ -493,6 +495,6 @@ namespace CodeToolsVsix
             selectedFrame_ = 0;
             reloadInspection(true);
         }
-        report(snapshot);
+        report(snapshot, newStop && snapshot.state == dbg::SessionState::Paused);
     }
 }

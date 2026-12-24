@@ -634,3 +634,73 @@ TEST(CodetoolsMcpGui, ConfiguresEditsAndBuildsAProject) {
     has(client.call("read_document", R"({"path":)" + quoted((folders.first() / "main.cpp").string()) + "}"), "Shape().edges_");
     has(client.call("class_edit"), "must be a non-empty array");
 }
+
+// PY-3: run_script runs what the user was shown, once they allow that very run, at the "full" policy too.
+TEST(CodetoolsMcpGui, AScriptRunsOnlyWhenTheUserAllowsThatRun) {
+    McpFolders folders;
+    folders.writeSettings("{ mcp: { policy: \"full\" } }");
+    const auto write = [](const fs::path& path, const std::string& text) { std::ofstream(path, std::ios::binary) << text; };
+    const fs::path script = folders.first() / "tool.py";
+    const fs::path mark = folders.first() / "mark.txt";
+    write(script, "import codetools, sys\nopen(r'" + mark.string() + "', 'a').write('ran\\n')\nprint('hello', args)\n");
+    write(folders.first() / "slow.py", "import codetools, time\nprint('begun')\nwhile True: time.sleep(0.02)\n");
+    write(folders.first() / "notes.txt", "not a script\n");
+    write(folders.second() / "other.py", "print('outside')\n");
+    const std::string pipe = pipeName();
+    guitest::App app = launchServing(folders, pipe);
+    guitest::McpClient client(pipe);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return openFolder(client) == canonical(folders.first().string()); }));
+    const auto call = [&](const fs::path& path, const std::string& more = {}) {
+        return client.call("run_script", "{\"path\":" + quoted(path.string()) + more + "}");
+    };
+    const auto text = [](const mcp::JsonReply& reply) { return mcp::toJsonText(reply); };
+
+    std::string question;
+    bool always = true;
+    mcp::JsonReply denied = callAnswering(app, [&]() { return call(script); }, "mcpDenyButton", &question, &always);
+    EXPECT_FALSE(denied["ok"].get_bool(true)) << text(denied);
+    EXPECT_FALSE(fs::exists(mark)) << "denied: not run";
+    EXPECT_NE(question.find("wants to run the Python script"), std::string::npos) << question;
+    EXPECT_NE(question.find("tool.py"), std::string::npos) << question;
+    EXPECT_FALSE(always) << "nothing to remember: asked every time";
+    EXPECT_NE(app.textOf("cppEditorText").find("print('hello', args)"), std::string::npos) << "shown to the user";
+
+    mcp::JsonReply ran = callAnswering(app, [&]() { return call(script, R"(,"args":["--fast","b"])"); }, "mcpAllowButton", &question);
+    EXPECT_TRUE(ran["succeeded"].get_bool(false)) << text(ran);
+    EXPECT_STREQ(ran["output"].get_c_str(), "hello ['--fast', 'b']\n");
+    EXPECT_NE(question.find("--fast"), std::string::npos) << "the arguments are in the question: " << question;
+    EXPECT_TRUE(fs::exists(mark));
+    // Allowed once is not allowed twice.
+    mcp::JsonReply again = callAnswering(app, [&]() { return call(script); }, "mcpDenyButton");
+    EXPECT_FALSE(again["ok"].get_bool(true)) << text(again);
+
+    // Changed on disk while the question is up: what the user read is not what would run.
+    fs::remove(mark);
+    std::future<mcp::JsonReply> pending = std::async(std::launch::async, [&]() { return call(script); });
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return barShown(app); }));
+    write(script, "open(r'" + mark.string() + "', 'a').write('swapped')\n");
+    app.click("mcpAllowButton");
+    mcp::JsonReply swapped = pending.get();
+    EXPECT_FALSE(swapped["ok"].get_bool(true)) << text(swapped);
+    EXPECT_NE(text(swapped).find("changed while the user was being asked"), std::string::npos) << text(swapped);
+    EXPECT_FALSE(fs::exists(mark));
+
+    // Refused without a question.
+    for (const fs::path& path : {folders.second() / "other.py", folders.first() / "notes.txt", folders.first() / "missing.py"}) {
+        mcp::JsonReply refused = call(path);
+        EXPECT_FALSE(refused["ok"].get_bool(true)) << path;
+        EXPECT_FALSE(barShown(app)) << path;
+    }
+    // No way round it: the user's own command, though the policy is full.
+    mcp::JsonReply command = client.call("run_command", R"({"id":"script.runActive"})");
+    EXPECT_NE(text(command).find("only the user may run script.runActive"), std::string::npos) << text(command);
+
+    mcp::JsonReply slow = callAnswering(app, [&]() { return call(folders.first() / "slow.py", R"(,"waitSeconds":1)"); }, "mcpAllowButton");
+    EXPECT_TRUE(slow["running"].get_bool(false)) << text(slow);
+    EXPECT_STREQ(slow["output"].get_c_str(), "begun\n");
+    EXPECT_NE(text(call(script)).find("already running"), std::string::npos);
+    EXPECT_TRUE(client.call("script_cancel")["wasRunning"].get_bool(false));
+    mcp::JsonReply ended = client.call("script_status", R"({"waitSeconds":10})");
+    EXPECT_FALSE(ended["running"].get_bool(true)) << text(ended);
+    EXPECT_TRUE(ended["cancelled"].get_bool(false)) << text(ended);
+}

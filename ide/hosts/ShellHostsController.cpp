@@ -14,7 +14,7 @@ namespace codetools
         std::vector<scripting::CommandInfo> result;
         for (const std::string& id : all.ids())
         {
-            result.push_back({id, all.enabled(id), all.safeForMcp(id)});
+            result.push_back({id, all.enabled(id), all.safeForMcp(id), all.userOnly(id)});
         }
         return result;
     }
@@ -26,7 +26,7 @@ namespace codetools
         {
             return std::nullopt;
         }
-        return scripting::CommandInfo{id, all.enabled(id), all.safeForMcp(id)};
+        return scripting::CommandInfo{id, all.enabled(id), all.safeForMcp(id), all.userOnly(id)};
     }
 
     void ShellHostsController::runCommand(const std::string& id)

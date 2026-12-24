@@ -56,6 +56,11 @@ namespace codetools
         static constexpr int kClassEditPollMs = 100;
 
         static constexpr int kDefaultBuildWaitSeconds = 600;
+        // run_script
+        static constexpr long long kDefaultScriptWaitSeconds = 60;
+        static constexpr long long kMaxScriptWaitSeconds = 600;
+        static constexpr std::size_t kMaxScriptArgsChars = 200;   // the question shows them all
+        static constexpr std::uintmax_t kMaxScriptBytes = 1u << 20;
         // How long a tool waits for the user's answer on the request bar before it counts as Deny.
         static constexpr int kConfirmSeconds = 60;
 
@@ -145,7 +150,8 @@ namespace codetools
             Dump,      // debug_open_dump outside the launch roots
             Launch,    // debug_launch with a symbol path that is not local (see PermissionRequest::symbols)
             Discard,   // close_document dropping edits that did not come from MCP
-            Read       // read_document/open_document/debug_source of a file outside the open folder
+            Read,      // read_document/open_document/debug_source of a file outside the open folder
+            Script     // run_script: every time, at every policy
         };
         enum class Verdict
         {
@@ -174,6 +180,8 @@ namespace codetools
             unsigned long long created = 0;   // Attach: the target's creation time, checked again just before attaching
             bool outside = false;   // Dump: outside the launch roots (and not yet approved)
             unsigned long pid = 0;   // the asking client
+            std::string script;       // Script: the text the user is asked about, which is what runs
+            std::string scriptArgs;   // its arguments, as JSON
         };
         mcp::JsonReply callGuarded(const std::string& name, const json5::value& args);
         void guard(const std::string& name, const std::string& argsText, const std::string& who, unsigned long pid, PermitPromise reply);
@@ -235,6 +243,14 @@ namespace codetools
         mcp::JsonReply classEdit(const json5::value& args);
         mcp::JsonReply callClassEdit(const json5::value& args);
         mcp::JsonReply diagramEdit(const json5::value& args);
+        // run_script and script_* (McpScriptTools.cpp). checkScript and scriptText throw HostError; checkScript fills the
+        // request and shows the file. startScript runs what the user allowed. scriptResult is for the pipe thread.
+        void checkScript(PermissionRequest& request, const json5::value& args);
+        std::string scriptText(const std::string& path) const;
+        static std::vector<std::string> scriptArguments(const json5::value& args);
+        mcp::JsonReply startScript(const PermissionRequest& request);
+        mcp::JsonReply scriptResult(long long waitSeconds, long long maxChars);
+        mcp::JsonReply cancelScript();
         // The Designer tab of args' path (default: the active tab); path gets the file. Null, with why, when there is none.
         CodeToolsVsix::DesignerEditor* designerFor(const json5::value& args, std::string& path, std::string& error);
         // The file a designer_* edit would change that is not approved yet, else the .newui; empty when unknown.
@@ -273,6 +289,7 @@ namespace codetools
         std::map<std::string, McpEdit> mcpEdits_;   // by pathKey
         newui::View* alwaysAllowButton_ = nullptr;
         std::string currentCaller_;
+        unsigned long long scriptRun_ = 0;   // the last script run_script started (UI thread)
         unsigned long currentPid_ = 0;   // the process of the call running now (0: unknown)
         bool inToolCall_ = false;        // a tool is running (run())
         std::function<void(unsigned long, const std::wstring&, const std::wstring&, const std::wstring&)> editObserver_;

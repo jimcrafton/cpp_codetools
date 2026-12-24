@@ -83,6 +83,7 @@ namespace scripting
         std::string id;
         bool enabled = false;
         bool safeForMcp = false;
+        bool userOnly = false;   // MCP may not run it at any policy
     };
 
     class CommandHost
@@ -279,6 +280,51 @@ namespace scripting
     };
 
     // The IDE's hosts; whoever fills this in keeps them alive while it is used.
+    // Where the debugger stopped.
+    struct DebugStop
+    {
+        std::string reason;
+        std::string file;   // empty when the place has no source
+        std::size_t line = 0;
+        std::string function;
+    };
+
+    // Something that happened in the IDE, for codetools.on()'s handlers. Its value is build, stop or else path.
+    struct ScriptEvent
+    {
+        std::string name;   // file_saved, build_finished, debugger_stopped, folder_opened
+        std::string path;
+        std::optional<BuildState> build;
+        std::optional<DebugStop> stop;
+    };
+    // Whether a script has a handler for it. Any thread.
+    bool scriptListensTo(const std::string& event);
+
+    struct ScriptRun
+    {
+        unsigned long long id = 0;
+        std::string file;
+        bool running = false;
+        bool succeeded = false;
+        bool cancelled = false;
+        std::string output;   // so far, while it runs
+        std::string error;
+    };
+
+    // Running script files, for MCP.
+    class ScriptHost
+    {
+    public:
+        virtual ~ScriptHost() = default;
+        virtual bool scriptRunning() = 0;   // any script, the console's included
+        // Runs `source`, the text of the file `path`, in the background; returns the run's id.
+        virtual unsigned long long startScript(const std::string& path, const std::string& source, const std::vector<std::string>& arguments) = 0;
+        // Nothing for a run whose result is no longer kept: only the last script file's is.
+        virtual std::optional<ScriptRun> scriptRun(unsigned long long id) = 0;
+        // Asks that run to stop; nothing when it is over.
+        virtual void cancelScript(unsigned long long id) = 0;
+    };
+
     struct IdeHosts
     {
         DocumentHost* documents = nullptr;
@@ -289,6 +335,7 @@ namespace scripting
         CMakeHost* cmake = nullptr;
         ClassHost* classes = nullptr;
         ScriptUndoHost* undo = nullptr;
+        ScriptHost* scripts = nullptr;
     };
 
     // What the `codetools` module's calls go to; {} takes them away again (a script's calls then raise codetools.Error).

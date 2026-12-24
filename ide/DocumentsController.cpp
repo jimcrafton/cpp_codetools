@@ -585,6 +585,7 @@ namespace codetools
         }
         unnamed_.erase(std::remove(unnamed_.begin(), unnamed_.end(), old), unnamed_.end());
         tabs_->editorSaved(editor);
+        onSaved(*this, newui::wideToUtf8(path));
         return true;
     }
 
@@ -828,6 +829,7 @@ namespace codetools
             if (editors[i]->save(paths[i].c_str(), paths[i].size()))
             {
                 tabs_->editorSaved(editors[i]);
+                onSaved(*this, newui::wideToUtf8(paths[i]));
                 ++saved;
             }
             else
@@ -921,6 +923,10 @@ namespace codetools
         if (context_ != nullptr && context_->status)
         {
             context_->status((saved ? "Saved " : "Couldn't save ") + newui::wideToUtf8(path));
+        }
+        if (saved)
+        {
+            onSaved(*this, newui::wideToUtf8(path));
         }
         return saved;
     }

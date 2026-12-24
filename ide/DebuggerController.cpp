@@ -115,6 +115,15 @@ namespace codetools
             current_ = report.current;
             showLocation(report.selected.line > 0 ? report.selected : report.current);
             refreshMarks();
+            if (report.newStop)
+            {
+                scripting::DebugStop stop;
+                stop.reason = stopReason(report.stop);
+                stop.file = report.current.file.u8string();
+                stop.line = report.current.line;
+                stop.function = report.stack.empty() ? std::string() : report.stack.front().function;
+                onStopped(*this, stop);
+            }
         });
 
         CommandsController& commands = *context.commands;
