@@ -15,6 +15,7 @@
 
 #include <newui/layout.h>
 #include <newui/rootview.h>
+#include <newui/utils.h>
 
 #include <gtest/gtest.h>
 
@@ -341,12 +342,12 @@ TEST_F(ProjectExplorerTest, IncludesCardOfAHeaderNamesTheFilesThatMayNotNeedIt) 
     ASSERT_TRUE(headers[0].compare(0, 3, "a.h") == 0 && headers[1].compare(0, 8, "unused.h") == 0) << "by translation units: a.h, then unused.h";
 
     explorer_->treeView()->setSelectedPath(std::vector<std::size_t>{ 0, 1 });   // unused.h
-    std::wstring text = explorer_->cardText()->model().text();
+    std::wstring text = newui::toWideString(explorer_->cardText()->model().text());
     EXPECT_NE(text.find(L"May not need this include"), std::wstring::npos) << "a hint, worded as one";
     EXPECT_NE(text.find(L"user.cpp, line 2"), std::wstring::npos);
 
     explorer_->treeView()->setSelectedPath(std::vector<std::size_t>{ 0, 0 });   // a.h: everything uses it
-    text = explorer_->cardText()->model().text();
+    text = newui::toWideString(explorer_->cardText()->model().text());
     EXPECT_EQ(text.find(L"May not need"), std::wstring::npos);
     EXPECT_EQ(text.find(L"may not need"), std::wstring::npos);
 }
@@ -365,7 +366,7 @@ TEST_F(ProjectExplorerTest, IncludesCardOfASourceFileListsItsIncludesItMayNotNee
     while (user < files.size() && files[user].compare(0, 8, "user.cpp") != 0) ++user;
     ASSERT_LT(user, files.size());
     explorer_->treeView()->setSelectedPath(std::vector<std::size_t>{ user });
-    std::wstring text = explorer_->cardText()->model().text();
+    std::wstring text = newui::toWideString(explorer_->cardText()->model().text());
     EXPECT_NE(text.find(L"Includes it may not need"), std::wstring::npos);
     EXPECT_NE(text.find(L"unused.h, line 2"), std::wstring::npos);
     EXPECT_EQ(text.find(L"a.h, line"), std::wstring::npos) << "a.h is used";
@@ -374,7 +375,7 @@ TEST_F(ProjectExplorerTest, IncludesCardOfASourceFileListsItsIncludesItMayNotNee
     while (b < files.size() && files[b].compare(0, 5, "b.cpp") != 0) ++b;
     ASSERT_LT(b, files.size());
     explorer_->treeView()->setSelectedPath(std::vector<std::size_t>{ b });
-    EXPECT_EQ(explorer_->cardText()->model().text().find(L"may not need"), std::wstring::npos) << "nothing to prune in b.cpp";
+    EXPECT_EQ(newui::toWideString(explorer_->cardText()->model().text()).find(L"may not need"), std::wstring::npos) << "nothing to prune in b.cpp";
 }
 
 TEST_F(ProjectExplorerTest, AnalysisMacrosListsTheMacrosOfTheActiveFileFirst) {
@@ -445,7 +446,7 @@ TEST_F(ProjectExplorerTest, SelectingAUseShowsWhatItBecameTintedByMacroAndOpensI
     explorer_->treeView()->setSelectedPath(std::vector<std::size_t>{ 0, 0, 0 });   // the CLAMP use
     EXPECT_TRUE(explorer_->cardHost()->isVisible());
     EXPECT_FALSE(explorer_->cardStepsControl()->isVisible());
-    const std::wstring text = explorer_->cardText()->model().text();
+    const std::wstring text = newui::toWideString(explorer_->cardText()->model().text());
     EXPECT_NE(text.find(L"width"), std::wstring::npos);
     EXPECT_EQ(text.find(L"MIN"), std::wstring::npos) << "fully expanded";
     EXPECT_FALSE(explorer_->cardText()->styledRanges().empty()) << "parts tinted by the macro that wrote them";
@@ -501,7 +502,7 @@ TEST_F(ProjectExplorerTest, AnalysisTemplatesListsTheProjectTemplatesTheActiveFi
 
     explorer_->treeView()->setSelectedPath(std::vector<std::size_t>{ 0, 0 });
     EXPECT_TRUE(explorer_->cardHost()->isVisible());
-    const std::wstring text = explorer_->cardText()->model().text();
+    const std::wstring text = newui::toWideString(explorer_->cardText()->model().text());
     EXPECT_NE(text.find(L"declared at boxes.cpp:2"), std::wstring::npos);
     EXPECT_NE(text.find(L"2 distinct instantiations"), std::wstring::npos);
     EXPECT_NE(text.find(L"Box<double>"), std::wstring::npos);

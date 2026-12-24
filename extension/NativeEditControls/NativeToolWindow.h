@@ -5,6 +5,7 @@
 #include <memory>
 
 #include <newui/rootview.h>
+#include <newui/win32/nativehandles.h>
 
 #include "NativeEditControlApi.h"
 
@@ -25,7 +26,7 @@ namespace CodeToolsVsix
             }
         }
 
-        HWND windowHandle() const { return rootView_ ? rootView_->windowHandle() : nullptr; }
+        HWND windowHandle() const { return rootView_ ? newui::win32::toHWND(rootView_->windowHandle()) : nullptr; }
 
         // For GUI automation only (see AutomationHook.h).
         newui::RootView* automationRootView() const { return rootView_.get(); }

@@ -729,7 +729,10 @@ void App::bringToFront() {
             auto* o = reinterpret_cast<Owned*>(param);
             wchar_t name[32] = {};
             ::GetClassNameW(candidate, name, 32);
-            if (std::wstring(name) != L"tooltips_class32" && ::GetWindow(candidate, GW_OWNER) == o->owner && ::IsWindowVisible(candidate) && ::IsWindowEnabled(candidate)) {
+            if (std::wstring(name) == L"tooltips_class32") {
+                return TRUE;   // an editor's hover text outlives the dialog's opening by a moment, and is above it
+            }
+            if (::GetWindow(candidate, GW_OWNER) == o->owner && ::IsWindowVisible(candidate) && ::IsWindowEnabled(candidate)) {
                 o->found = candidate;
                 return FALSE;
             }
@@ -1218,6 +1221,10 @@ void App::holdKey(WORD virtualKey, int repeats, int intervalMs) {
 void App::hoverText(const std::string& name, std::size_t offset) {
     POINT at = textPoint(name, offset);
     at.x += kHoverInset;
+    hoverAt(at);
+}
+
+void App::hoverAt(POINT at) {
     bringToFront();
     requireVisibleAt(at);
     moveTo(POINT{ at.x + 1, at.y });   // two positions: the app hears of a move even if the pointer was there

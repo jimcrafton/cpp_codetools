@@ -19,6 +19,7 @@
 #include <newui/mouse_constants.h>
 #include <newui/runloop.h>
 #include <newui/utils.h>
+#include <newui/win32/nativehandles.h>
 
 #include <commdlg.h>
 
@@ -213,6 +214,10 @@ namespace codetools
                     });
                 }
             }
+            if (editor)
+            {
+                onEditorCreated(*this);
+            }
             return editor;
         });
         tabs_->setName("documentTabs");
@@ -352,7 +357,7 @@ namespace codetools
 
         CommandsController& commands = *context.commands;
         commands.add({"file.openFile", [this]() {
-            const std::wstring path = showOpenDialog(context_->frame->frameHandle());
+            const std::wstring path = showOpenDialog(newui::win32::toHWND(context_->frame->frameHandle()));
             if (!path.empty())
             {
                 open(path);
@@ -512,7 +517,7 @@ namespace codetools
         {
             return path;
         }
-        return showSaveDialog(context_ != nullptr && context_->frame != nullptr ? context_->frame->frameHandle() : nullptr, path);
+        return showSaveDialog(context_ != nullptr && context_->frame != nullptr ? newui::win32::toHWND(context_->frame->frameHandle()) : nullptr, path);
     }
 
     NativeEditor* DocumentsController::open(const std::wstring& path)
@@ -594,6 +599,7 @@ namespace codetools
         }
         unnamed_.erase(std::remove(unnamed_.begin(), unnamed_.end(), old), unnamed_.end());
         tabs_->editorSaved(editor);
+        onSaved(*this, newui::wideToUtf8(path));
         return true;
     }
 
@@ -837,6 +843,7 @@ namespace codetools
             if (editors[i]->save(paths[i].c_str(), paths[i].size()))
             {
                 tabs_->editorSaved(editors[i]);
+                onSaved(*this, newui::wideToUtf8(paths[i]));
                 ++saved;
             }
             else
@@ -930,6 +937,10 @@ namespace codetools
         if (context_ != nullptr && context_->status)
         {
             context_->status((saved ? "Saved " : "Couldn't save ") + newui::wideToUtf8(path));
+        }
+        if (saved)
+        {
+            onSaved(*this, newui::wideToUtf8(path));
         }
         return saved;
     }

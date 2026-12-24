@@ -192,6 +192,77 @@ TEST(ClassEdits, AnEditOverTwoOpenBuffersAndAClosedFileAppliesAndUndoesToIdentic
     EXPECT_EQ(newui::wideToUtf8(h.reported[1][0].after), headerBefore) << "the undo is reported too";
 }
 
+namespace {
+
+// What a script does: the text replaced in the open buffer, then recorded for its run.
+std::uint64_t scriptReplaces(Harness& h, std::uint64_t run, const std::string& file, const std::wstring& from, const std::wstring& to) {
+    TextEditor* editor = h.editor(file);
+    FileChange change{ h.path(file), editor->text_, {} };
+    editor->replaceDocumentText(editor->text_.find(from), from.size(), to);
+    change.after = editor->text_;
+    return h.edits->record(change, run, "Python: run " + std::to_string(run));
+}
+
+}  // namespace
+
+TEST(ClassEdits, AScriptRunsEditsAreOneUndoStepWithItsClassEdits) {
+    Harness h;
+    h.edits->addCheck(ClassEdits::kTestCheck, &ClassEdits::testMarkerCheck);
+    ASSERT_NE(h.tabs->open(h.path("shape.h"), DocumentType::CppSource), nullptr);
+    ASSERT_NE(h.tabs->open(h.path("shape.cpp"), DocumentType::CppSource), nullptr);
+    std::string error;
+    scriptReplaces(h, 1, "shape.cpp", L"return 1", L"return 5");
+    scriptReplaces(h, 1, "shape.h", L"area", L"size");
+    ClassEdit edit = h.sample();
+    edit.files.erase(edit.files.begin() + 1);   // shape.cpp: not as sample() expects it
+    edit.files[0].edits.push_back(ByteEdit{ 0, 0, std::string("// ") + ClassEdits::kTestMarker + "\n" });
+    edit.checks = { ClassEdits::kTestCheck };
+    ASSERT_TRUE(h.edits->apply(edit, error)) << error;
+    const std::uint64_t id = h.edits->joinRun(1, "Python: run 1");
+    EXPECT_EQ(h.edits->diagnosticsOf(id).size(), 1u) << "the class edit's checks go with it";
+    scriptReplaces(h, 1, "shape.h", L"size", L"extent");
+
+    EXPECT_EQ(h.edits->undoLabel(), "Python: run 1");
+    ASSERT_TRUE(h.edits->undo(error)) << error;
+    EXPECT_EQ(h.text("shape.h"), h.disk("shape.h"));
+    EXPECT_EQ(h.text("shape.cpp"), h.disk("shape.cpp"));
+    EXPECT_FALSE(h.edits->canUndo());
+    EXPECT_TRUE(h.edits->diagnostics().empty());
+}
+
+TEST(ClassEdits, AScriptsUndoNeverTakesBackWhatSomeoneElseTypedMeanwhile) {
+    Harness h;
+    ASSERT_NE(h.tabs->open(h.path("shape.cpp"), DocumentType::CppSource), nullptr);
+    std::string error;
+    scriptReplaces(h, 1, "shape.cpp", L"return 1", L"return 2");
+    h.editor("shape.cpp")->replaceDocumentText(0, 0, L"// typed\n");
+    const std::string typed = h.text("shape.cpp");
+    scriptReplaces(h, 1, "shape.cpp", L"return 2", L"return 3");
+
+    ASSERT_TRUE(h.edits->undo(error)) << error;
+    EXPECT_EQ(h.text("shape.cpp"), typed) << "back to the typing, not past it";
+    EXPECT_FALSE(h.edits->undo(error)) << "typed in since the script's first edit";
+    EXPECT_EQ(h.text("shape.cpp"), typed);
+}
+
+TEST(ClassEdits, EachScriptRunIsItsOwnStepAndEditsThatCancelOutLeaveNone) {
+    Harness h;
+    ASSERT_NE(h.tabs->open(h.path("shape.cpp"), DocumentType::CppSource), nullptr);
+    std::string error;
+    scriptReplaces(h, 1, "shape.cpp", L"return 1", L"return 2");
+    scriptReplaces(h, 2, "shape.cpp", L"return 2", L"return 3");
+    EXPECT_EQ(scriptReplaces(h, 2, "shape.cpp", L"return 3", L"return 2"), 0u);
+    EXPECT_EQ(h.edits->undoLabel(), "Python: run 1");
+    // Many edits don't push older steps out of the history.
+    for (std::size_t i = 0; i < 2 * ClassEdits::kMaxUndo; ++i) {
+        scriptReplaces(h, 3, "shape.cpp", L"return ", L"return 1");
+    }
+    ASSERT_TRUE(h.edits->undo(error)) << error;
+    ASSERT_TRUE(h.edits->undo(error)) << error;
+    EXPECT_EQ(h.text("shape.cpp"), h.disk("shape.cpp"));
+    EXPECT_FALSE(h.edits->canUndo());
+}
+
 TEST(ClassEdits, AFileEditedByHandSinceRefusesTheWholeUndoAndSaysWhich) {
     Harness h;
     ASSERT_NE(h.tabs->open(h.path("shape.h"), DocumentType::CppSource), nullptr);

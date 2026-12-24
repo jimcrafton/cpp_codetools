@@ -10,6 +10,7 @@
 #include <newui/runloop.h>
 #include <newui/rootview.h>
 #include <newui/uicolormanager.h>
+#include <newui/utils.h>
 
 #include <algorithm>
 #include <cctype>
@@ -759,7 +760,7 @@ namespace CodeToolsVsix
 
         editParent_ = parent;
         editIndex_ = index;
-        editField_->setText(utf8ToWide(index < children.size() ? children[index]->text() : std::string()));
+        editField_->setText(newui::utf8ToUtf16(index < children.size() ? children[index]->text() : std::string()));
         positionEditField();
         if (!isEditing()) {
             return;   // nowhere to show it
@@ -778,7 +779,7 @@ namespace CodeToolsVsix
         }
         newui::MenuItem* parent = editParent_;
         const std::size_t index = editIndex_;
-        const std::string text = wideToUtf8(editField_->text());
+        const std::string text = newui::utf16ToUtf8(editField_->text());
         editParent_ = nullptr;   // before anything below can re-enter through lost focus
 
         // The item just renamed or created - nullptr when an empty placeholder was committed.

@@ -17,6 +17,14 @@
 #include "OutputController.h"
 #include "RunController.h"
 #include "WorkspaceController.h"
+#include "hosts/BuildHostController.h"
+#include "hosts/ClassHostController.h"
+#include "hosts/DebuggerHostController.h"
+#include "hosts/DesignerHostController.h"
+#include "hosts/DocumentHostController.h"
+#include "hosts/ShellHostsController.h"
+#include "scripting/ScriptingController.h"
+#include "terminal/TerminalController.h"
 
 #include <Settings.h>
 #include <SettingsFile.h>
@@ -30,6 +38,7 @@
 #include <newui/rootview.h>
 #include <newui/runloop.h>
 #include <newui/utils.h>
+#include <newui/win32/nativehandles.h>
 #include <paths/paths.h>
 
 #include <ClassEdits.h>
@@ -103,6 +112,8 @@ namespace codetools
             {"View/Debug", "view.debug"},
             {"View/Build", "view.build"},
             {"View/Problems", "view.problems"},
+            {"View/Terminal", "view.terminal"},
+            {"View/Python Console", "view.pythonConsole"},
             {"View/Left Area", "view.leftArea"},
             {"View/Bottom Area", "view.bottomArea"},
             {"View/Reset Layout", "view.resetLayout"},
@@ -184,17 +195,41 @@ namespace codetools
         output_ = root.createOwned<OutputController>();
         debugger_ = root.createOwned<DebuggerController>();
         build_ = root.createOwned<BuildController>();
-        mcp_ = root.createOwned<McpController>(*explorer_, *output_, *debugger_, *build_);
+        mcp_ = root.createOwned<McpController>(*explorer_, *debugger_, *build_);
         claude_ = root.createOwned<ClaudeController>(*mcp_, *explorer_, *build_, *debugger_);
         workspace_ = root.createOwned<WorkspaceController>(session_, sessionPath_);
         run_ = root.createOwned<RunController>();
         newFile_ = root.createOwned<NewFileController>();
         newProject_ = root.createOwned<NewProjectController>();
         addTarget_ = root.createOwned<AddTargetController>();
+        terminal_ = root.createOwned<TerminalController>();
+        scripting_ = root.createOwned<ScriptingController>();
         bob_ = root.createOwned<BobLanguageController>();
         cpp_ = root.createOwned<CppLanguageController>();
         languageCommands_ = root.createOwned<LanguageCommandsController>();
         context_.output = output_;
+        auto* documentHost = root.createOwned<DocumentHostController>();
+        auto* shellHosts = root.createOwned<ShellHostsController>(*build_);
+        documentHost->bind(context_);
+        auto* buildHost = root.createOwned<BuildHostController>(*build_);
+        auto* classHost = root.createOwned<ClassHostController>(*explorer_);
+        auto* designerHost = root.createOwned<DesignerHostController>();
+        auto* debuggerHost = root.createOwned<DebuggerHostController>(*debugger_, *run_);
+        designerHost->bind(context_);
+        shellHosts->bind(context_);
+        buildHost->bind(context_);
+        classHost->bind(context_);
+        context_.hosts.documents = documentHost;
+        context_.hosts.commands = shellHosts;
+        context_.hosts.problems = shellHosts;
+        context_.hosts.output = shellHosts;
+        context_.hosts.build = buildHost;
+        context_.hosts.cmake = buildHost;
+        context_.hosts.classes = classHost;
+        context_.hosts.undo = classHost;
+        context_.hosts.scripts = scripting_;
+        context_.hosts.designer = designerHost;
+        context_.hosts.debugger = debuggerHost;
         if (!options_.claudeSidecar.empty())
         {
             claude_->setSidecarOverride(options_.claudeSidecar, {options_.claudeScenario});
@@ -232,6 +267,8 @@ namespace codetools
         const std::filesystem::path settings = settingsFile_ != nullptr ? settingsFile_->path() : std::filesystem::path();
         newProject_->bind(context_, *build_, *explorer_, session_, settings.empty() ? settings : settings.parent_path() / "templates");
         addTarget_->bind(context_, *build_, *explorer_);
+        terminal_->bind(context_, *explorer_, *build_);
+        scripting_->bind(context_, *explorer_, *build_, *debugger_);
         bob_->bind(context_, *build_);
         cpp_->bind(context_);
         languageCommands_->bind(context_, { bob_, cpp_ });
@@ -274,7 +311,7 @@ namespace codetools
         connect(newui::Application::instance().onEndSession, [this](newui::Application&, bool ending, std::uint32_t) {
             if (!ending)
             {
-                ::ShutdownBlockReasonDestroy(frame().frameHandle());   // the user cancelled it
+                ::ShutdownBlockReasonDestroy(newui::win32::toHWND(frame().frameHandle()));   // the user cancelled it
             }
             return newui::SyncReturn::Handled;
         });
@@ -300,7 +337,7 @@ namespace codetools
             });
             if (maximized)
             {
-                ::ShowWindow(frame().frameHandle(), SW_MAXIMIZE);
+                ::ShowWindow(newui::win32::toHWND(frame().frameHandle()), SW_MAXIMIZE);
             }
             explorer_->openFolder(folder);   // and with it the folder's state (WorkspaceController)
             if (!options_.debugExe.empty())
@@ -316,7 +353,7 @@ namespace codetools
     {
         CommandsController& commands = *context_.commands;
         newui::DockController& docks = *context_.docks;
-        commands.add({"file.exit", [this]() { ::PostMessage(frame().frameHandle(), WM_CLOSE, 0, 0); }});
+        commands.add({"file.exit", [this]() { ::PostMessage(newui::win32::toHWND(frame().frameHandle()), WM_CLOSE, 0, 0); }});
         commands.add(mcpSafe({"view.explorer", [&docks]() { docks.showPanel("explorer"); }}));
         commands.add(mcpSafe({"view.output", [&docks]() { docks.showPanel("output"); }}));
         commands.add(mcpSafe({"view.debug", [&docks]() { docks.showPanel("debug"); }}));
@@ -348,6 +385,10 @@ namespace codetools
         if (newui::MenuItem* recent = CommandsController::findMenuItem(*bar, "File/Open Recent"))
         {
             workspace_->bindRecentMenu(*recent);
+        }
+        if (newui::MenuItem* scripts = CommandsController::findMenuItem(*bar, "Tools/Scripts"))
+        {
+            scripting_->bindScriptsMenu(*scripts);
         }
         if (!options_.testClassEdit.empty())
         {
@@ -417,7 +458,7 @@ namespace codetools
     {
         WINDOWPLACEMENT placement{};
         placement.length = sizeof(placement);
-        if (frame().frameHandle() != nullptr && ::GetWindowPlacement(frame().frameHandle(), &placement))
+        if (frame().frameHandle() != nullptr && ::GetWindowPlacement(newui::win32::toHWND(frame().frameHandle()), &placement))
         {
             const RECT& r = placement.rcNormalPosition;
             session_.left = r.left;
@@ -492,7 +533,7 @@ namespace codetools
 
     void IdeWindowController::sessionMayEnd(bool& canEnd)
     {
-        const HWND window = frame().frameHandle();
+        const HWND window = newui::win32::toHWND(frame().frameHandle());
         ::ShutdownBlockReasonDestroy(window);   // an earlier one's
         const std::size_t count = context_.documents->unsavedCount();
         if (count == 0)
@@ -515,6 +556,8 @@ namespace codetools
         // The debugger first: ending the session wakes debug_* calls waiting for a stop, so the pipe's threads can be joined.
         debugger_->shutdown();
         run_->shutdown();
+        terminal_->shutdown();
+        scripting_->shutdown();
         bob_->shutdown();
         cpp_->shutdown();
         mcp_->shutdown();

@@ -99,7 +99,7 @@ TEST(WorkspaceFiles, TheFirstSaveMakesTheFolderAndItsGitignore) {
     state.tabs.push_back({"src/main.cpp", 0, 12, 5, 3, true});
     state.launch.push_back({"app", "--fast \"a b\"", "D:/work", {"A=1", "B="}});
     ASSERT_TRUE(t.workspace().saveShared(state));
-    EXPECT_EQ(textOf(t.project() / ".codetools" / ".gitignore"), "*\n");
+    EXPECT_EQ(textOf(t.project() / ".codetools" / ".gitignore"), Workspace::kGitignore);
 
     std::vector<std::string> notes;
     const SharedState read = t.workspace().loadShared(notes);
@@ -122,6 +122,17 @@ TEST(WorkspaceFiles, AnExistingGitignoreIsLeftAlone) {
     ASSERT_TRUE(t.workspace().saveShared(SharedState()));
     EXPECT_EQ(textOf(t.project() / ".codetools" / ".gitignore"), "# the team's\n");
     EXPECT_TRUE(fs::exists(t.workspace().sharedFile()));
+}
+
+// A clone, or a scripts folder made by hand: the state files must not show up in git beside the scripts.
+TEST(WorkspaceFiles, AFolderWithOnlyScriptsGetsTheGitignoreToo) {
+    TempFolder t;
+    write(t.project() / ".codetools" / "scripts" / "a.py", "pass\n");
+    ASSERT_TRUE(t.workspace().saveShared(SharedState()));
+    EXPECT_EQ(textOf(t.project() / ".codetools" / ".gitignore"), Workspace::kGitignore);
+    fs::remove(t.project() / ".codetools" / ".gitignore");
+    ASSERT_TRUE(t.workspace().saveShared(SharedState()));
+    EXPECT_FALSE(fs::exists(t.project() / ".codetools" / ".gitignore")) << "taken away on purpose: it stays away";
 }
 
 TEST(WorkspaceFiles, AMissingFolderIsNotMadeAgain) {

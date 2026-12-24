@@ -6,6 +6,7 @@
 #include <newui/fontmanager.h>
 #include <newui/layout.h>
 #include <newui/uicolormanager.h>
+#include <newui/utils.h>
 
 #include <algorithm>
 #include <cmath>
@@ -359,7 +360,7 @@ namespace CodeToolsVsix
         filter_->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(0.0f));
         filter_->setDesiredSize(newui::Size(kFilterWidth, 28.0f));
         filter_->model().onChanged.add([this](newui::Model&) {
-            model_.setFilter(wideToUtf8(filter_->text()));
+            model_.setFilter(newui::utf16ToUtf8(filter_->text()));
             modelChanged();
             return newui::SyncReturn::Handled;
         });

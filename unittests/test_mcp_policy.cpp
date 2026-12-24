@@ -103,6 +103,17 @@ TEST(McpPolicy, CommandsAndAskingTheUser) {
     }
 }
 
+// PY-3: a script can do anything the user can, so no level, "full" included, runs one unasked.
+TEST(McpPolicy, RunningAScriptAsksAtEveryLevel) {
+    EXPECT_EQ(McpPolicy::levelOf("run_script"), PolicyLevel::Standard);
+    EXPECT_FALSE(McpPolicy::allows("run_script", PolicyLevel::ReadOnly));
+    EXPECT_TRUE(McpPolicy::asksFirst("run_script"));
+    EXPECT_TRUE(McpPolicy::alwaysAsks("run_script"));
+    EXPECT_FALSE(McpPolicy::alwaysAsks("debug_attach"));
+    EXPECT_EQ(McpPolicy::levelOf("script_status"), PolicyLevel::ReadOnly);
+    EXPECT_EQ(McpPolicy::levelOf("script_cancel"), PolicyLevel::Standard);
+}
+
 TEST(McpPolicy, UnderTheOpenFolderIsLexicalAndIgnoresCaseAndSeparators) {
     EXPECT_TRUE(McpPolicy::isUnder("D:/work/proj/src/a.cpp", "D:\\work\\proj"));
     EXPECT_TRUE(McpPolicy::isUnder("d:\\WORK\\Proj\\CMakeLists.txt", "D:/work/proj/"));

@@ -2,6 +2,7 @@
 #include "../extension/NativeEditControls/TextEncoding.h"
 
 #include <gtest/gtest.h>
+#include <newui/utils.h>
 
 using CodeToolsVsix::GridTracksEditorDialog;
 using newui::GridTrack;
@@ -26,13 +27,13 @@ TEST(GridTracksEditorDialog, ShowsOneListRowPerTrackAndTheSelectedTracksKindAndS
     EXPECT_EQ(dialog.tracksList()->model()->size(), 2u);
     EXPECT_EQ(dialog.selectedIndex(), std::optional<std::size_t>(0));
     EXPECT_EQ(dialog.kindDropDown()->selectedIndex(), std::optional<std::size_t>(1));   // Fixed
-    EXPECT_EQ(CodeToolsVsix::wideToUtf8(dialog.valueField()->text()), "40");
+    EXPECT_EQ(newui::utf16ToUtf8(dialog.valueField()->text()), "40");
     EXPECT_FALSE(dialog.upButton()->isEnabled());
     EXPECT_TRUE(dialog.downButton()->isEnabled());
 
     dialog.select(1);
     EXPECT_EQ(dialog.kindDropDown()->selectedIndex(), std::optional<std::size_t>(0));   // Star
-    EXPECT_EQ(CodeToolsVsix::wideToUtf8(dialog.valueField()->text()), "2");
+    EXPECT_EQ(newui::utf16ToUtf8(dialog.valueField()->text()), "2");
 }
 
 TEST(GridTracksEditorDialog, AddRemoveAndMoveEditTheList)
@@ -74,7 +75,7 @@ TEST(GridTracksEditorDialog, KindAndSizeEditTheSelectedTrack)
     EXPECT_EQ(dialog.hint().rfind("! ", 0), 0u) << dialog.hint();
 
     // Typing into the field edits the track (the field's own change notification).
-    dialog.valueField()->setText(L"64");
+    dialog.valueField()->setText(u"64");
     EXPECT_FLOAT_EQ(dialog.tracks()[0].value, 64.0f);
 
     dialog.setKind(GridTrackKind::Auto);

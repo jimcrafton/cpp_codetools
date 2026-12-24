@@ -852,7 +852,7 @@ namespace CodeToolsVsix
         return true;
     }
 
-    ClassToolEdit runClassEdit(ClassEdits& edits, const json5::value& operations, const ClassesNow& classesNow)
+    ClassToolEdit runClassEdit(ClassEdits& edits, const json5::value& operations, const ClassesNow& classesNow, const std::string& who)
     {
         ClassToolEdit result;
         if (!operations.is_array() || json5::array_view(operations).size() == 0) {
@@ -917,7 +917,7 @@ namespace CodeToolsVsix
         for (const std::string& w : result.done) {
             label += (label.empty() ? "" : "; ") + w;
         }
-        result.undo = "Claude: " + label;
+        result.undo = who + ": " + label;
         result.id = edits.endGroup(result.undo);
         // The last operation's files are read again too, for whoever reads the model next.
         if (!changed.empty()) {

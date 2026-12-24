@@ -4,6 +4,7 @@
 #include "TextEncoding.h"
 
 #include <newui/bundle.h>
+#include <newui/utils.h>
 
 namespace CodeToolsVsix
 {
@@ -70,12 +71,12 @@ namespace CodeToolsVsix
 
     std::string NewControllerDialog::classNameText() const
     {
-        return classNameField_ != nullptr ? wideToUtf8(classNameField_->text()) : std::string();
+        return classNameField_ != nullptr ? newui::utf16ToUtf8(classNameField_->text()) : std::string();
     }
 
     std::string NewControllerDialog::headerText() const
     {
-        return headerField_ != nullptr ? wideToUtf8(headerField_->text()) : std::string();
+        return headerField_ != nullptr ? newui::utf16ToUtf8(headerField_->text()) : std::string();
     }
 
     void NewControllerDialog::setFieldText(newui::TextField* field, const std::string& text)
@@ -85,7 +86,7 @@ namespace CodeToolsVsix
         }
         const bool was = settingFields_;
         settingFields_ = true;
-        field->setText(utf8ToWide(text));
+        field->setText(newui::utf8ToUtf16(text));
         settingFields_ = was;
     }
 

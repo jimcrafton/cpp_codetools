@@ -300,8 +300,9 @@ namespace CodeToolsVsix
             std::string before;               // documentText() before and after
             std::string after;
         };
-        // designer_edit: the operations, in order, as one undo step "Claude: <description>"; none is kept if one fails.
-        ScriptEditResult scriptEdit(const json5::value& operations, const std::string& description);
+        // designer_edit: the operations, in order, as one undo step "<who>: <description>"; none is kept if one fails.
+        ScriptEditResult scriptEdit(const json5::value& operations, const std::string& description,
+                                    const std::string& who = "Claude");
         // The component an address names; null, with why in error, when none does or it is ambiguous.
         newui::Component* scriptComponent(const std::string& address, std::string& error) const;
         std::string scriptAddress(const newui::Component& component) const;
@@ -542,10 +543,10 @@ namespace CodeToolsVsix
 
         // The design surface's drop target callbacks (positions are rootViewProxy()-local - see
         // dropToolboxEntryAt()/hoverToolboxEntryAt() for the root-space logic they forward to).
-        newui::SyncReturn handleTextDragOver(newui::DropTarget& sender, const std::wstring& text,
+        newui::SyncReturn handleTextDragOver(newui::DropTarget& sender, const std::u16string& text,
             const newui::Point& localPt, newui::DropEffect& effect);
         newui::SyncReturn handleDragLeave(newui::DropTarget& sender);
-        newui::SyncReturn handleTextDroppedAt(newui::DropTarget& sender, const std::wstring& text,
+        newui::SyncReturn handleTextDroppedAt(newui::DropTarget& sender, const std::u16string& text,
             const newui::Point& localPt);
 
         // Where a Toolbox control would be placed if dropped at rootLocalPt, as a fresh (unattached)

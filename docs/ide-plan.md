@@ -167,7 +167,7 @@ checked by a GUI test, only that the dialog reads the reloaded values.
 ### I-2 Workspace and session
 
 **Status 2026-12-17: built, user-checked live.** Decision (open question 2): per-workspace state lives in the opened folder, in `.codetools\`,
-as VS does with `.vs\`. When the IDE makes that folder it also writes `.codetools\.gitignore` containing `*`; an existing
+as VS does with `.vs\`. When the IDE makes that folder it also writes `.codetools\.gitignore` that hides all but `scripts\`; an existing
 folder is left as it is. A cloned repo can ship its own `.codetools\`, so **nothing read from it grants a permission**.
 Three places:
 
@@ -540,7 +540,7 @@ program that imports it, C++ app + bob DLL, and newui app.
   the user's own (`local`). The dialog shows that folder as a field; it starts as the named folder of that name (bob: else the
   bob root). Its path goes into the gitignored `CMakeUserPresets.json` as "Debug (local)" and "Release (local)", and the first
   is selected. Empty: newui is downloaded, bobc is looked for in `BOB_ROOT`, then `PATH`.
-- newui app: C++17 (newui's headers don't compile as C++20 with MSVC), pinned to newui's `main` at `20eebf9`, needs Python 3
+- newui app: C++20, pinned to newui's `cpptools` at `9074fec` (what codetools builds against), needs Python 3
   and CMake 3.28. To move the pin, change `GIT_TAG` in `templates/newui/CMakeLists.txt`.
 - C++ app + bob DLL: `bobc --dll` runs as a custom command, and its import library and C header are used as an imported target.
 - bob builds: a module that is also a `bobdll` target (same name and file) is built as that DLL wherever a Windows program
@@ -571,7 +571,8 @@ goes first: NP-0 New File, NP-1 Add Target and NP-2 New Project, then NP-3 (all 
 ## Scripting (future: Python)
 
 **Scheduled 2026-12-21: first in milestone 4, at the user's request.** Steps PY-0 to PY-4, and what is reused from
-curvy, are in [feature-roadmap.md](feature-roadmap.md) feature 37.
+curvy, are in [feature-roadmap.md](feature-roadmap.md) feature 37. PY-0 to PY-4 (the
+Python Console and the `codetools` module, [py-codetools-module.md](py-codetools-module.md)) were built 2026-12-23.
 
 Planned: embedded Python, as in curvy (`D:\code\curvy`, see `docs/py_scripting_plan.md`
 and `docs/architecture.md` there), where it has been very useful. Design for it now so it is a binding job later, not a

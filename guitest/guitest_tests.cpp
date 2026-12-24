@@ -450,7 +450,9 @@ public:
         // CMake only describes a build to a client that asked before the configure.
         std::filesystem::create_directories(path_ / "build" / ".cmake" / "api" / "v1" / "query");
         std::ofstream(path_ / "build" / ".cmake" / "api" / "v1" / "query" / "codemodel-v2").flush();
-        built_ = run("-S . -B build -G \"" CMAKE_GENERATOR_NAME "\"") && run("--build build --config Debug") && run("--build build --config Release");
+        // Ninja builds one configuration: without a generator named, CMake takes the newest Visual Studio.
+        const std::string generator = std::string(CMAKE_GENERATOR_NAME) == "Ninja" ? "" : " -G \"" CMAKE_GENERATOR_NAME "\"";
+        built_ = run("-S . -B build" + generator) && run("--build build --config Debug") && run("--build build --config Release");
     }
     ~BuiltTemplateProject() {
         std::error_code ignored;
@@ -671,8 +673,9 @@ guitest::ScreenRect dropAButtonOn(guitest::App& app, const std::string& target) 
 
 }
 
-// A Button dragged from the Toolbox lands at the default width (120 dips) and its own height, and stays
+// A Button dragged from the Toolbox lands at the default width (120) and its own height, and stays
 // that size once laid out - in a free-position fragment and a flex one (which may stretch the width).
+// Sizes in a layout are pixels, whatever the display's scaling.
 TEST(GuiTest, AControlDroppedFromTheToolboxKeepsTheNewControlSize) {
     struct Case { const char* layout; bool exactWidth; };
     for (const Case& c : { Case{ "", true }, Case{ "layout: { type: \"FlexLayout\" }, ", false } }) {
@@ -683,20 +686,19 @@ TEST(GuiTest, AControlDroppedFromTheToolboxKeepsTheNewControlSize) {
             "desiredSize: { type: \"Size\", width: 400, height: 300 }, desiredSizeOverride: true, childViews: [] }\n");
         {
             std::unique_ptr<guitest::App> app(appPtr);
-            const double scale = app->windowDpi() / 96.0;
             const guitest::ScreenRect button = dropAButtonOn(*app, "dropRoot");
             ASSERT_TRUE(button.visible);
             if (c.exactWidth) {
-                EXPECT_NEAR(button.w, 120 * scale, 2) << "width";
+                EXPECT_NEAR(button.w, 120, 2) << "width";
             } else {
-                EXPECT_GE(button.w, 120 * scale - 2) << "width";
+                EXPECT_GE(button.w, 120 - 2) << "width";
             }
             const std::string desired = app->property("button1", "desiredSize");
             const std::size_t at = desired.find("\"height\"");
             ASSERT_NE(at, std::string::npos) << desired;
             const double ownHeight = std::atof(desired.c_str() + desired.find(':', at) + 1);
             EXPECT_GT(ownHeight, 0.0);
-            EXPECT_NEAR(button.h, ownHeight * scale, 2) << "height";
+            EXPECT_NEAR(button.h, ownHeight, 2) << "height";
             app->waitIdle();
             EXPECT_NEAR(app->find("button1").h, button.h, 1) << "the button changed size after the drop";
         }

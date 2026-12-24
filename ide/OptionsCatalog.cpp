@@ -98,6 +98,7 @@ namespace codetools
             { "Build", "Build", "Building and running the open folder." },
             { "Build/Tools and Directories", "Tools and Directories",
               "Folders for every project you open, separated by ; in a list. A change applies from the next build." },
+            { "Terminal", "Terminal", "The Terminal panel." },
             { "Claude", "Claude", "The Claude panel and what MCP clients may do in this window." },
             { "Claude/Panel", "Panel", "The Claude panel. It never starts a paid call by itself." },
             { "Claude/MCP Server", "MCP Server", "What MCP clients such as Claude Code may do in this window." },
@@ -148,6 +149,9 @@ namespace codetools
                        "qemu-system-x86_64.exe, for running uefi targets. Empty: PATH, then C:\\Program Files\\qemu."),
             textOption(S::kBobOvmf, "Build/Tools and Directories", "OVMF firmware",
                        "The UEFI firmware QEMU boots (edk2-x86_64-code.fd). Empty: share\\edk2-x86_64-code.fd beside QEMU."),
+            textOption(S::kTerminalProfiles, "Terminal", "Profiles",
+                       "The shells a new tab offers, separated by ; and the default first: PowerShell, Command Prompt, Developer PowerShell, "
+                       "or your own as Name = command line."),
             intOption(S::kClaudeMaxTurns, "Claude/Panel", "Steps per prompt",
                       "Model calls per prompt before the panel stops and offers Continue.", 1, 500, "steps"),
             textOption(S::kClaudeModels, "Claude/Panel", "Models",

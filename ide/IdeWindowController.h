@@ -35,6 +35,8 @@ namespace codetools
     class NewFileController;
     class NewProjectController;
     class RunController;
+    class ScriptingController;
+    class TerminalController;
     class BobLanguageController;
     class CppLanguageController;
     class LanguageCommandsController;
@@ -113,6 +115,8 @@ namespace codetools
         NewFileController* newFile_ = nullptr;
         NewProjectController* newProject_ = nullptr;
         AddTargetController* addTarget_ = nullptr;
+        TerminalController* terminal_ = nullptr;
+        ScriptingController* scripting_ = nullptr;
         BobLanguageController* bob_ = nullptr;   // owned (createOwned)
         CppLanguageController* cpp_ = nullptr;   // owned (createOwned)
         LanguageCommandsController* languageCommands_ = nullptr;   // owned (createOwned)

@@ -16,11 +16,14 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
 namespace newui
 {
+    class Button;
     class Label;
     class RunLoop;
     class View;
@@ -30,7 +33,6 @@ namespace CodeToolsVsix
 {
     class NativeEditor;
     class DesignerEditor;
-    struct CMakeEditRequest;
 }
 
 namespace codetools
@@ -38,7 +40,6 @@ namespace codetools
     class BuildController;
     class DebuggerController;
     class ExplorerController;
-    class OutputController;
 
     // The IDE as an MCP server (docs/ide-plan.md, I-M): the tools a client such as Claude Code uses to drive this window. Requests
     // come in on the pipe's threads. The IDE tools run on the UI thread, one at a time, so they see what the user sees, and every
@@ -53,16 +54,22 @@ namespace codetools
         static constexpr std::size_t kMaxDesignerChangedLines = 60;   // per designer_* answer's changed-lines preview
         // class_* (CL-5)
         static constexpr long long kDefaultClassFindLimit = 50;
-        static constexpr std::size_t kMaxRelationDepth = 4;
         static constexpr long long kClassEditWaitSeconds = 30;      // class_edit waits this long for the edit's checks
         static constexpr long long kMaxClassEditWaitSeconds = 120;
         static constexpr int kClassEditPollMs = 100;
 
         static constexpr int kDefaultBuildWaitSeconds = 600;
+        // run_script
+        static constexpr long long kDefaultScriptWaitSeconds = 60;
+        static constexpr long long kMaxScriptWaitSeconds = 600;
+        static constexpr std::size_t kMaxScriptArgsChars = 200;   // the question shows them all
+        static constexpr std::uintmax_t kMaxScriptBytes = 1u << 20;
+        static constexpr std::size_t kMaxNamedFiles = 4;           // buttons in codetools.newui, mcpRequestFile0 on
+        static constexpr std::size_t kMaxNamedFileChars = 40;
         // How long a tool waits for the user's answer on the request bar before it counts as Deny.
         static constexpr int kConfirmSeconds = 60;
 
-        McpController(ExplorerController& explorer, OutputController& output, DebuggerController& debugger, BuildController& build);
+        McpController(ExplorerController& explorer, DebuggerController& debugger, BuildController& build);
         ~McpController() override;
 
         // Finds the request bar (codetools.newui "mcpRequestBar") and wires its buttons.
@@ -148,7 +155,8 @@ namespace codetools
             Dump,      // debug_open_dump outside the launch roots
             Launch,    // debug_launch with a symbol path that is not local (see PermissionRequest::symbols)
             Discard,   // close_document dropping edits that did not come from MCP
-            Read       // read_document/open_document/debug_source of a file outside the open folder
+            Read,      // read_document/open_document/debug_source of a file outside the open folder
+            Script     // run_script: every time, at every policy
         };
         enum class Verdict
         {
@@ -165,6 +173,13 @@ namespace codetools
             unsigned long long created = 0;   // debug_attach: the allowed process's creation time
         };
         using PermitPromise = std::shared_ptr<std::promise<Permit>>;
+        // A file the script could import, as it was when the user was asked.
+        struct ScriptModule
+        {
+            scripting::ScriptFile file;
+            std::optional<std::wstring> unsaved;   // the editor's text, when that has edits (the saved text is what runs)
+            bool named = false;                    // on the request bar: unsaved, or changed by an MCP client
+        };
         struct PermissionRequest
         {
             Ask kind = Ask::File;
@@ -177,6 +192,9 @@ namespace codetools
             unsigned long long created = 0;   // Attach: the target's creation time, checked again just before attaching
             bool outside = false;   // Dump: outside the launch roots (and not yet approved)
             unsigned long pid = 0;   // the asking client
+            std::string script;       // Script: the text the user is asked about, which is what runs
+            std::string scriptArgs;   // its arguments, as JSON
+            std::vector<ScriptModule> modules;   // Script
         };
         mcp::JsonReply callGuarded(const std::string& name, const json5::value& args);
         void guard(const std::string& name, const std::string& argsText, const std::string& who, unsigned long pid, PermitPromise reply);
@@ -200,7 +218,8 @@ namespace codetools
         bool fileApproved(const std::string& path) const;
         bool readApproved(const std::string& path) const;   // under the folder, approved to read, or approved to change
 
-        // The tools themselves, on the UI thread.
+        // The tools themselves, on the UI thread. Documents, commands, problems and output go through IdeContext::hosts, as
+        // Python's do; what only MCP has (the policy, the questions, whose edits they were) stays here.
         // inToolCall_ is set while it runs: an edit made then is the calling client's (currentPid_).
         mcp::JsonReply run(const std::string& name, const json5::value& args);
         mcp::JsonReply runTool(const std::string& name, const json5::value& args);
@@ -237,24 +256,34 @@ namespace codetools
         mcp::JsonReply classEdit(const json5::value& args);
         mcp::JsonReply callClassEdit(const json5::value& args);
         mcp::JsonReply diagramEdit(const json5::value& args);
-        // The Designer tab of args' path (default: the active tab); path gets the file. Null, with why, when there is none.
-        CodeToolsVsix::DesignerEditor* designerFor(const json5::value& args, std::string& path, std::string& error);
+        // run_script and script_* (McpScriptTools.cpp). checkScript and scriptText throw HostError; checkScript fills the
+        // request and shows the file. startScript runs what the user allowed. scriptResult is for the pipe thread.
+        void checkScript(PermissionRequest& request, const json5::value& args);
+        std::string scriptText(const std::string& path) const;
+        std::vector<ScriptModule> importable(const std::string& script) const;
+        // The open documents with unsaved edits: pathKey -> text.
+        std::map<std::string, std::wstring> unsavedTexts() const;
+        // The request bar's second row: the named modules, each a button that opens the file. Returns the same in words, all
+        // of them, or nothing when there are none.
+        std::string nameModules(const PermissionRequest& request);
+        void openNamed(std::size_t index);
+        bool mcpScriptCalls() const;   // the IDE is doing something a run_script script asked for
+        static std::vector<std::string> scriptArguments(const json5::value& args);
+        mcp::JsonReply startScript(const PermissionRequest& request);
+        mcp::JsonReply scriptResult(long long waitSeconds, long long maxChars);
+        mcp::JsonReply cancelScript();
         // The file a designer_* edit would change that is not approved yet, else the .newui; empty when unknown.
         std::string designerFileToChange(const std::string& name, const json5::value& args);
         // Records an MCP edit of path (for close_document's question) and tells the edit observer.
         void noteMcpEdit(const std::string& path, const std::wstring& before, const std::wstring& after, bool onlyMcpBefore);
+        void noteMcpEdit(const scripting::FileEdit& edit);   // of one that changed nothing: not
         // The CMake file a cmake_* edit would change (planned, not applied); empty when it would change none.
         std::string cmakeEditFile(const std::string& name, const json5::value& args);
-        static bool cmakeRequest(const std::string& name, const json5::value& args, CodeToolsVsix::CMakeEditRequest& request,
-                                 std::string& error);
 
-        // The open tab showing `path` (an absolute path, any separators), or opens it. Null when it cannot be opened.
-        CodeToolsVsix::NativeEditor* editorFor(const std::string& path, std::string& error);
         std::size_t tabIndexOf(const std::string& path) const;
 
         IdeContext* context_ = nullptr;
         ExplorerController& explorer_;
-        OutputController& output_;
         DebuggerController& debugger_;
         BuildController& build_;
         newui::RunLoop* loop_ = nullptr;   // the UI thread's
@@ -278,8 +307,10 @@ namespace codetools
             bool onlyMcp = false;
         };
         std::map<std::string, McpEdit> mcpEdits_;   // by pathKey
+        std::set<std::string> mcpTouched_;          // files an MCP client edited or saved since codetools started, by pathKey
         newui::View* alwaysAllowButton_ = nullptr;
         std::string currentCaller_;
+        unsigned long long scriptRun_ = 0;   // the last script run_script started (UI thread)
         unsigned long currentPid_ = 0;   // the process of the call running now (0: unknown)
         bool inToolCall_ = false;        // a tool is running (run())
         std::function<void(unsigned long, const std::wstring&, const std::wstring&, const std::wstring&)> editObserver_;
@@ -294,5 +325,9 @@ namespace codetools
         std::unique_ptr<PermissionRequest> pending_;   // the one request on the bar, if any
         newui::View* requestBar_ = nullptr;
         newui::Label* requestText_ = nullptr;
+        newui::View* requestFiles_ = nullptr;          // the second row
+        newui::Label* requestFilesText_ = nullptr;
+        std::vector<newui::Button*> requestFileButtons_;
+        newui::Label* requestFilesMore_ = nullptr;
     };
 }

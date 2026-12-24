@@ -111,11 +111,11 @@ namespace codetools
     void NewFileController::newFolder(const std::string& parent)
     {
         const std::filesystem::path at = std::filesystem::u8path(parent).make_preferred();
-        std::wstring text;
+        std::u16string text;
         std::string message = "New folder in " + at.u8string();
         while (newui::TextInputDialog::ask(context_->frame, "New Folder", message, text))
         {
-            const std::string name = newui::wideToUtf8(text);
+            const std::string name = newui::utf16ToUtf8(text);
             std::string problem = checkFileName(name);
             if (problem.empty())
             {

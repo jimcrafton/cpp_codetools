@@ -316,6 +316,10 @@ TEST(ProjectEditGui, EightFilesThatArentOpenUseHiddenBuffersAndTheStrip) {
     EXPECT_EQ(tabCount(), tabsBefore);
     EXPECT_EQ(readFile(folder.project() / "use5.cpp"), useN(5)) << "never saved";
 
+    // The diagram follows once the index has read the files. Waited for, or the old row is still there after the Undo
+    // below and goes away a moment later, when the rename arrives.
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return !itemWith(app, "row", "cellAt()").kind.empty(); })) << describe(app);
+
     // Undo on the strip: every file back, the strip gone.
     app.click("classEditUndo");
     ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return !shown(app, "classEditStrip"); })) << stripText();

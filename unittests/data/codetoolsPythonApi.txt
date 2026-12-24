@@ -1,0 +1,130 @@
+class BuildState()
+    action [read]
+    build_dir [read]
+    cancelled [read]
+    errors [read]
+    exit_code [read]
+    finished [read]
+    preset [read]
+    running [read]
+    seconds [read]
+    succeeded [read]
+    summary [read]
+    target [read]
+    warnings [read]
+class CMakeEdit()
+    applied [read]
+    file [read]
+    line [read]
+    reason [read]
+    status [read]
+class Cancelled(BaseException)
+class Command()
+    enabled [read]
+    id [read]
+class DebugStop()
+    file [read]
+    function [read]
+    line [read]
+    reason [read]
+class Document()
+    active [read]
+    close(self: codetools.Document, discard: bool = False) -> None
+    dirty [read]
+    lines(self: codetools.Document, start: typing.SupportsInt | typing.SupportsIndex = 1, end: typing.SupportsInt | typing.SupportsIndex | None = None) -> str
+    path [read]
+    replace(self: codetools.Document, old: str, new: str, all: bool = False) -> int
+    replace_range(self: codetools.Document, line: typing.SupportsInt | typing.SupportsIndex, column: typing.SupportsInt | typing.SupportsIndex, end_line: typing.SupportsInt | typing.SupportsIndex, end_column: typing.SupportsInt | typing.SupportsIndex, new: str) -> None
+    save(self: codetools.Document) -> None
+    text [read]
+class Error(RuntimeError)
+class Fix()
+    new [read]
+    old [read]
+class Handler()
+    event [read]
+    function [read]
+    source [read]
+class Preset()
+    build_dir [read]
+    generator [read]
+    id [read]
+    name [read]
+class Problem()
+    code [read]
+    column [read]
+    file [read]
+    fixes [read]
+    line [read]
+    message [read]
+    severity [read]
+    tool [read]
+class Target()
+    artifact [read]
+    kind [read]
+    name [read]
+    type [read]
+active_document() -> codetools.Document | None
+add_link(target: str, item: str, scope: str = 'private', dry_run: bool = False) -> codetools.CMakeEdit
+add_source(target: str, path: object, dry_run: bool = False) -> codetools.CMakeEdit
+build(target: str = '', action: str = 'build', preset: str = '', wait: bool = True) -> codetools.BuildState
+build_output(max_lines: typing.SupportsInt | typing.SupportsIndex = 200) -> str
+build_state() -> codetools.BuildState
+cancel_build() -> None
+class_info(name: str, inherited: bool = False) -> dict
+class_relations(name: str, depth: int = 1) -> dict
+cmake_target(name: str) -> dict
+commands() -> list[codetools.Command]
+configure(preset: str = '', wait: bool = True) -> codetools.BuildState
+debug_attach(pid: int, timeout: float | None = None) -> dict
+debug_break(timeout: float | None = None) -> dict
+debug_breakpoints() -> list[dict]
+debug_children(expression: str, max_children: int = 50) -> list[dict]
+debug_continue(timeout: float | None = None) -> dict
+debug_disassemble(address: int | str | None = None, count: int = 16) -> list[str]
+debug_evaluate(expression: str) -> str
+debug_execute(command: str) -> str
+debug_locals(depth: int = 1, max_children: int = 50) -> list[dict]
+debug_modules() -> list[dict]
+debug_open_dump(path: str, timeout: float | None = None) -> dict
+debug_output(lines: int = 50) -> str
+debug_read_memory(address: int | str, length: int = 64) -> bytes
+debug_registers() -> dict[str, int]
+debug_remove_breakpoint(id: int) -> None
+debug_run_to(path: str, line: int, timeout: float | None = None) -> dict
+debug_select_frame(index: int) -> None
+debug_select_thread(id: int) -> dict
+debug_set_breakpoint(path: str, line: int, condition: str = '', hit_count: int = 0) -> int
+debug_set_data_breakpoint(address: int | str, size: int = 4, access: str = 'write') -> int
+debug_stack(max_frames: int = 50) -> list[dict]
+debug_start(exe: str = '', args: str = '', cwd: str = '', timeout: float | None = None) -> dict
+debug_state() -> dict
+debug_step_into(timeout: float | None = None) -> dict
+debug_step_out(timeout: float | None = None) -> dict
+debug_step_over(timeout: float | None = None) -> dict
+debug_stop(detach: bool = False) -> dict
+debug_threads() -> list[dict]
+debug_wait(timeout: float | None = None) -> dict
+designer_classes(name: str = '', path: str = '') -> dict
+designer_create_controller(class_name: str, header: str = '', path: object = '') -> str
+designer_edit(operations: list[dict], description: str, path: str = '') -> list[str]
+designer_state(component: str = '', all_properties: bool = False, path: str = '') -> dict
+designer_wire(component: str, delegate: str, handler: str = '', reuse: bool = False, path: object = '') -> str
+documents() -> list[codetools.Document]
+edit_classes(operations: list[dict], wait: float = 30) -> dict
+edit_diagram(path: str, operations: list[dict]) -> list[str]
+find_classes(filter: str = '', limit: int = 50) -> dict
+handlers() -> list[codetools.Handler]
+off(event: str | None = None, handler: Callable | None = None) -> int
+on(event: str, handler: Callable | None = None) -> Callable
+open(path: object, line: typing.SupportsInt | typing.SupportsIndex = 0, column: typing.SupportsInt | typing.SupportsIndex = 1) -> codetools.Document
+output(max_chars: typing.SupportsInt | typing.SupportsIndex = 20000) -> str
+presets() -> list[codetools.Preset]
+problems(notes: bool = False) -> list[codetools.Problem]
+progress(fraction: typing.SupportsFloat | typing.SupportsIndex, message: str = '') -> None
+remove_link(target: str, item: str, dry_run: bool = False) -> codetools.CMakeEdit
+remove_source(target: str, path: object, dry_run: bool = False) -> codetools.CMakeEdit
+run_command(id: str) -> None
+select_build(preset: str = '', target: str = '') -> None
+targets() -> list[codetools.Target]
+wait_for_build(timeout: float | None = None) -> codetools.BuildState

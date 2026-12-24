@@ -205,6 +205,18 @@ namespace codetools
                  {{"maxLines", "integer", "At most this many lines, from the end (default 200)."}}),
             tool("list_problems", "The errors and warnings of the last configure/build: file, line, column, code, message.",
                  {{"maxResults", "integer", "At most this many (default 200)."}, {"includeNotes", "boolean", "Also the compiler's notes."}}),
+            tool("run_script", "Runs a saved .py file of the open folder in the IDE's own Python, where `import codetools` drives the IDE "
+                               "(docs/py-codetools-module.md in the codetools repository). The file opens in the editor and the user is "
+                               "asked every time, up to a minute, and told which files beside it that it could import were changed over MCP. "
+                               "It can import only files that were there then, and the run is refused if one changes before the "
+                               "answer. Its edits are one undo step. codetools.on() handlers it adds go when it ends. Answers with "
+                               "its output.",
+                 {{"path", "string", "The .py file, absolute or relative to the open folder."}, {"args", "array", "Strings the script sees as args and sys.argv."},
+                  {"waitSeconds", "integer", "How long to wait for its end (default 60, at most 600)."}},
+                 {"path"}),
+            tool("script_status", "Whether the last run_script script still runs, and its output.",
+                 {{"waitSeconds", "integer", "Wait up to this long for it to end (default 0)."}, {"maxChars", "integer", "How much of the output's end (default 20000)."}}),
+            tool("script_cancel", "Stops the script run_script started."),
         };
         for (mcp::ToolInfo& t : cmakeTools())
         {

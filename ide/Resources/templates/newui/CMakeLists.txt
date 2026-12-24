@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.28)
 project({{name}} CXX)
 
-set(CMAKE_CXX_STANDARD 17)   # newui's headers don't compile as C++20 with MSVC
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -10,7 +10,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 include(FetchContent)
 FetchContent_Declare(newui
     GIT_REPOSITORY https://github.com/jimcrafton/newui.git
-    GIT_TAG 20eebf985148ce88583402b87d53f0bb3e99c464
+    GIT_TAG 9074fecb4294cb980f675bf7c1bfdab9207af09d
     EXCLUDE_FROM_ALL)
 FetchContent_MakeAvailable(newui)
 

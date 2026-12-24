@@ -6,6 +6,7 @@
 #include <newui/rootview.h>
 #include <newui/uicolormanager.h>
 #include <newui/viewbuilder.h>
+#include <newui/utils.h>
 
 #include <cmath>
 #include <cstdio>
@@ -1470,7 +1471,7 @@ namespace CodeToolsVsix
             }
             const newui::Color& color = points[selectedPointIndex_].color();
             colorPicker_->setColor(color);
-            hexField_->setText(utf8ToWide(color.toString()));
+            hexField_->setText(newui::utf8ToUtf16(color.toString()));
             return;
         }
 
@@ -1482,13 +1483,13 @@ namespace CodeToolsVsix
         }
         const newui::Color& color = stops[selectedStopIndex_].color();
         colorPicker_->setColor(color);
-        hexField_->setText(utf8ToWide(color.toString()));
+        hexField_->setText(newui::utf8ToUtf16(color.toString()));
     }
 
     void GradientEditorDialog::commitHexField()
     {
         newui::Color color;
-        if (!newui::Color::fromString(wideToUtf8(hexField_->text()), color)) {
+        if (!newui::Color::fromString(newui::utf16ToUtf8(hexField_->text()), color)) {
             return;
         }
         if (working_.kind() == newui::gfx::GradientKind::Point) {

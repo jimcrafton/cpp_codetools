@@ -3,6 +3,7 @@
 #include <newui/fontmanager.h>
 #include <newui/layout.h>
 #include <newui/uicolormanager.h>
+#include <newui/utils.h>
 
 #include <cctype>
 #include <memory>
@@ -249,13 +250,13 @@ namespace CodeToolsVsix
         return entry != nullptr && entry->isComponent() ? entry->componentFactory() : nullptr;
     }
 
-    newui::SyncReturn Toolbox::handleProvideDragText(newui::DropSource& /*sender*/, std::wstring& outText)
+    newui::SyncReturn Toolbox::handleProvideDragText(newui::DropSource& /*sender*/, std::u16string& outText)
     {
         auto path = treeView_->selectedPath();  // TreeView's own mouse-down already selected the pressed row
         if (!path || entryAtPath(*path) == nullptr) {
             return newui::SyncReturn::Ignored;
         }
-        outText = dragPayloadFor((*path)[0], (*path)[1]);
+        outText = newui::fromWide(dragPayloadFor((*path)[0], (*path)[1]));
         return newui::SyncReturn::Handled;
     }
 

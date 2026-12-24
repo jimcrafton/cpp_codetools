@@ -9,6 +9,7 @@
 #include <newui/uicolormanager.h>
 #include <newui/viewbuilder.h>
 #include <newui/utils.h>
+#include <newui/win32/nativehandles.h>
 
 #include <algorithm>
 #include <memory>
@@ -608,7 +609,7 @@ namespace CodeToolsVsix
     void Workspace::showSurfaceMenu()
     {
         newui::RootView* root = rootView();
-        HWND hwnd = root != nullptr ? root->windowHandle() : nullptr;
+        HWND hwnd = root != nullptr ? newui::win32::toHWND(root->windowHandle()) : nullptr;
         if (hwnd == nullptr) {
             return;
         }

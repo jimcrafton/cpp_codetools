@@ -2227,7 +2227,7 @@ struct ToolHarness : ProjectHarness {
     ClassToolEdit run(const std::string& operations) {
         json5::document doc;
         EXPECT_FALSE(json5::from_string(operations, doc)) << operations;
-        return runClassEdit(*edits, doc, now());
+        return runClassEdit(*edits, doc, now(), "Claude");
     }
 };
 

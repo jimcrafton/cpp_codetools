@@ -5,6 +5,7 @@
 #include <newui/fontmanager.h>
 #include <newui/uicolormanager.h>
 #include <newui/viewstyle.h>
+#include <newui/utils.h>
 
 #include <algorithm>
 #include <map>
@@ -344,7 +345,7 @@ namespace CodeToolsVsix
 
     void HighlightController::refresh()
     {
-        const std::wstring text = control_.model().snapshot().str();
+        const std::wstring text = newui::toWideString(control_.model().snapshot().str());
         applyColors(analyzer_(text), {}, nullptr);
         if (overlayAnalyzer_) {
             HighlightOverlay overlay = overlayAnalyzer_(text);
@@ -397,7 +398,7 @@ namespace CodeToolsVsix
             std::thread([this, finish, postIfAlive, analyzer = analyzer_, snapshot, sheet]() {
                 struct Done { HighlightResult result; newui::text::ExpandedStyleLayer expanded; };
                 auto done = std::make_shared<Done>();
-                done->result = analyzer(snapshot.str());
+                done->result = analyzer(newui::toWideString(snapshot.str()));
                 done->expanded = newui::text::expandStyleLayer(*sheet, done->result.ranges);
                 postIfAlive([this, finish, done, sheet]() {
                     finish([&]() { applyColors(std::move(done->result), std::move(done->expanded), sheet); });
@@ -407,7 +408,7 @@ namespace CodeToolsVsix
             std::thread([this, finish, postIfAlive, analyzer = overlayAnalyzer_, snapshot, sheet, fade = fadeInactive_]() {
                 struct Done { HighlightOverlay overlay; std::vector<newui::text::TextStyleRange> ranges; newui::text::ExpandedStyleLayer expanded; };
                 auto done = std::make_shared<Done>();
-                done->overlay = analyzer(snapshot.str());
+                done->overlay = analyzer(newui::toWideString(snapshot.str()));
                 done->ranges = withInactiveLook(done->overlay.ranges, fade);
                 done->expanded = newui::text::expandStyleLayer(*sheet, done->ranges);
                 postIfAlive([this, finish, done, sheet, fade]() {
@@ -542,7 +543,7 @@ namespace CodeToolsVsix
     {
         newui::RunLoop& loop = newui::RunLoop::current();
         if (!loop) {
-            setOccurrenceRanges(query(control_.text()));
+            setOccurrenceRanges(query(newui::toWideString(control_.text())));
             return;
         }
         ++state_->occurrenceRequest;
@@ -562,7 +563,7 @@ namespace CodeToolsVsix
         const std::size_t generation = state_->generation;
         std::thread([this, state = state_, loop = &loop, query = std::move(pendingOccurrence_),
                      snapshot = control_.model().snapshot(), request, generation]() {
-            auto ranges = std::make_shared<std::vector<newui::text::TextStyleRange>>(query(snapshot.str()));
+            auto ranges = std::make_shared<std::vector<newui::text::TextStyleRange>>(query(newui::toWideString(snapshot.str())));
             std::lock_guard<std::mutex> lock(state->mutex);   // see postIfAlive() in startPass()
             if (!state->alive) {
                 return;
@@ -585,14 +586,14 @@ namespace CodeToolsVsix
     {
         newui::RunLoop& loop = newui::RunLoop::current();
         if (!loop) {
-            if (std::function<void()> apply = lookup(control_.text())) {
+            if (std::function<void()> apply = lookup(newui::toWideString(control_.text()))) {
                 apply();
             }
             return;
         }
         const std::size_t generation = state_->generation;
         std::thread([state = state_, loop = &loop, lookup = std::move(lookup), snapshot = control_.model().snapshot(), generation, evenIfChanged]() {
-            std::function<void()> apply = lookup(snapshot.str());
+            std::function<void()> apply = lookup(newui::toWideString(snapshot.str()));
             if (!apply) {
                 return;
             }

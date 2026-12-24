@@ -19,7 +19,7 @@ namespace codetools
 
     // F5, Ctrl+F5 and Shift+F5: builds the selected target, then debugs it or runs it with its output in the Output panel's
     // Program tab. In a folder without CMake (or after --debug-exe) the "Start Debugging..." dialog's last program instead.
-    // Only these commands start anything, and MCP cannot run them.
+    // Only these commands and a script's startDebugging start anything, and MCP cannot run them.
     class RunController : public newui::Controller
     {
     public:
@@ -31,8 +31,16 @@ namespace codetools
         void bind(IdeContext& context, BuildController& build, DebuggerController& debugger, WorkspaceController& workspace);
         // F5 starts the debugger's launch choice whatever the build has (--debug-exe).
         void setAlwaysLaunchChoice(bool always) { alwaysLaunchChoice_ = always; }
+        // F5 for a script, without its dialog: false, and why, when nothing starts.
+        bool startDebugging(std::string& error);
+        // F5 or Ctrl+F5 waits for its build.
+        bool starting() const { return pending_.has_value(); }
+        // Why the last start started nothing; empty when it did, or still may.
+        const std::string& notStarted() const { return notStarted_; }
+        // Shift+F5.
+        void stop();
         // Another folder is being opened: a start still waiting for its build is dropped.
-        void folderChanging() { pending_.reset(); }
+        void folderChanging() { dropStart("another folder was opened"); }
         // Ends the program (the window is closing).
         void shutdown();
 
@@ -56,7 +64,7 @@ namespace codetools
         // A bob uefi target: under QEMU with OVMF, or why not.
         void runUefi(Mode mode, const std::string& target);
         bool bobFolder() const;
-        void stop();
+        void dropStart(const char* why);
         bool busy() const;
         void editSettings();
         void say(const std::string& text);   // status bar and Output
@@ -66,6 +74,7 @@ namespace codetools
         DebuggerController* debugger_ = nullptr;
         WorkspaceController* workspace_ = nullptr;
         std::optional<Pending> pending_;
+        std::string notStarted_;
         std::string programName_;
         bool alwaysLaunchChoice_ = false;
         build::Process program_;   // last: destroyed first

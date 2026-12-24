@@ -4,6 +4,8 @@
 highlighter per document (tracker CCE-11), whether code completion (feature 22) is fast enough as the session parses
 today, how the project index scales toward LLVM, and whether the editor keeps up with typing in large files.
 
+How the editor does on 2, 10 and 50 MB files, next to VS Code and Visual Studio: [large-files.md](large-files.md).
+
 Two programs, in `bench/`:
 
 | Program | What it measures | Needs |

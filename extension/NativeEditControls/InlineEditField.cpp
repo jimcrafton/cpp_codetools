@@ -106,7 +106,7 @@ namespace CodeToolsVsix
         completes_ = completes;
         offered_.clear();
         filling_ = true;
-        field_->setText(newui::utf8ToWide(text));
+        field_->setText(newui::utf8ToUtf16(text));
         filling_ = false;
         editing_ = true;
         if (completes_) {
@@ -168,7 +168,7 @@ namespace CodeToolsVsix
     void InlineEditField::refreshCompletions()
     {
         offered_.clear();
-        onCompletionsWanted.syncCallFirst(*this, newui::wideToUtf8(field_->text()), offered_);
+        onCompletionsWanted.syncCallFirst(*this, newui::utf16ToUtf8(field_->text()), offered_);
         if (offered_.size() > kMaxCompletions) {
             offered_.resize(kMaxCompletions);
         }
@@ -204,7 +204,7 @@ namespace CodeToolsVsix
             return;
         }
         filling_ = true;
-        field_->setText(newui::utf8ToWide(offered_[index]));
+        field_->setText(newui::utf8ToUtf16(offered_[index]));
         filling_ = false;
         offered_.clear();
         place();
@@ -218,7 +218,7 @@ namespace CodeToolsVsix
         if (!editing_) {
             return;
         }
-        const std::string text = newui::wideToUtf8(field_->text());
+        const std::string text = newui::utf16ToUtf8(field_->text());
         end();   // before the edit, which can move focus again
         if (!text.empty() && (text != original_ || commitsUnchanged_)) {
             onCommitted(*this, text);

@@ -398,6 +398,8 @@ add_library(lex STATIC
     src/lex/cmake_lexer.cpp
     src/lex/cmake_parser.cpp
     src/lex/cmake_language.cpp
+    src/lex/python_lexer.cpp
+    src/lex/python_language.cpp
     include/lex/lex.h
     include/lex/lexer_base.h
     include/lex/json5_lexer.h
@@ -417,7 +419,9 @@ add_library(lex STATIC
     include/lex/bob_outline.h
     include/lex/cmake_lexer.h
     include/lex/cmake_parser.h
-    include/lex/cmake_language.h)
+    include/lex/cmake_language.h
+    include/lex/python_lexer.h
+    include/lex/python_language.h)
 
 target_include_directories(lex PUBLIC include)
 if(MSVC)
@@ -536,6 +540,39 @@ target_include_directories(cppbuild PUBLIC include PRIVATE "${newui_SOURCE_DIR}/
 target_link_libraries(cppbuild PUBLIC cmakemodel PRIVATE lex mcp)
 if(MSVC)
     target_compile_options(cppbuild PRIVATE /utf-8)
+endif()
+
+# The bundled Python (cmake/python.cmake): the Claude panel's sidecar and the embedded interpreter.
+option(CPPTOOLS_CLAUDE_PANEL "Bundle the Claude panel's Python sidecar with codetools" ON)
+option(CPPTOOLS_SCRIPTING "Embed Python in codetools (the Python Console)" ON)
+include(cmake/python.cmake)
+
+# scripting - the embedded interpreter, the console engine and the `codetools` Python module (docs/feature-roadmap.md,
+# feature 37). std + Win32 + pybind11; no newui, no ide/. Without CPPTOOLS_SCRIPTING its console only says it is not there.
+if(CPPTOOLS_SCRIPTING)
+    add_library(scripting STATIC
+        src/scripting/pythonhome.cpp
+        src/scripting/pythonruntime.cpp
+        src/scripting/pythonruntime.h
+        src/scripting/scriptconsole.cpp
+        src/scripting/scriptdebugger.cpp
+        src/scripting/scriptdesigner.cpp
+        src/scripting/scriptevents.cpp
+        src/scripting/scriptide.cpp
+        src/scripting/scriptmodule.cpp
+        src/scripting/scriptproject.cpp
+        src/scripting/scriptmoduleinternal.h
+        include/scripting/idehosts.h
+        include/scripting/scriptconsole.h
+        include/scripting/scriptmodule.h)
+    target_link_libraries(scripting PRIVATE cpptools_pybind11)
+    add_dependencies(scripting claude_runtime)
+else()
+    add_library(scripting STATIC src/scripting/pythonhome.cpp src/scripting/scriptconsole_none.cpp include/scripting/scriptconsole.h)
+endif()
+target_include_directories(scripting PUBLIC include)
+if(MSVC)
+    target_compile_options(scripting PRIVATE /utf-8 /bigobj)
 endif()
 
 # claudepanel - the IDE's side of the Claude panel's sidecar: launch under a job object, the line protocol, and the
@@ -719,6 +756,7 @@ endif()
 
 target_compile_definitions(nativeeditcontrols_core PUBLIC
     WIN32_LEAN_AND_MEAN
+    NOMINMAX   # headers here include Windows.h themselves
     UNICODE
     _UNICODE
 )
@@ -821,6 +859,7 @@ add_executable(codetools
     ide/McpCMakeTools.cpp
     ide/McpDesignerTools.cpp
     ide/McpClassTools.cpp
+    ide/McpScriptTools.cpp
     ide/McpPolicy.cpp
     ide/McpTools.cpp
     ide/LaunchSettingsDialog.cpp
@@ -835,12 +874,44 @@ add_executable(codetools
     ide/ProjectTemplates.cpp
     ide/RunController.cpp
     ide/RunTarget.cpp
+    ide/hosts/BuildHostController.cpp
+    ide/hosts/ClassHostController.cpp
+    ide/hosts/DebuggerHostController.cpp
+    ide/hosts/DesignerHostController.cpp
+    ide/hosts/DocumentHostController.cpp
+    ide/hosts/DocumentLookup.cpp
+    ide/hosts/ShellHostsController.cpp
+    ide/hosts/TextEdits.cpp
+    ide/scripting/PythonConsolePanel.cpp
+    ide/scripting/ScriptConsoleModel.cpp
+    ide/scripting/ScriptHandlersView.cpp
+    ide/scripting/ScriptScope.cpp
+    ide/scripting/ScriptingController.cpp
     ide/Session.cpp
     ide/StateFile.cpp
+    ide/terminal/PtySession.cpp
+    ide/terminal/Shell.cpp
+    ide/terminal/TerminalController.cpp
+    ide/terminal/TerminalGrid.cpp
+    ide/terminal/TerminalFindBar.cpp
+    ide/terminal/TerminalKeys.cpp
+    ide/terminal/TerminalLinks.cpp
+    ide/terminal/TerminalModel.cpp
+    ide/terminal/TerminalPainter.cpp
+    ide/terminal/TerminalPalette.cpp
+    ide/terminal/TerminalPanel.cpp
+    ide/terminal/TerminalProfiles.cpp
+    ide/terminal/TerminalSearch.cpp
+    ide/terminal/TerminalSelection.cpp
+    ide/terminal/TerminalTabStrip.cpp
+    ide/terminal/TerminalView.cpp
+    ide/terminal/Unicode.cpp
+    ide/terminal/VtParser.cpp
     ide/Workspace.cpp
     ide/WorkspaceController.cpp)
 target_include_directories(codetools PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/extension/NativeEditControls")
-target_link_libraries(codetools PRIVATE nativeeditcontrols_core mcp cppbuild claudepanel claudeview)
+target_link_libraries(codetools PRIVATE nativeeditcontrols_core mcp cppbuild claudepanel claudeview scripting)
+target_compile_definitions(codetools PRIVATE CPPTOOLS_PYTHON_DEV_HOME="${CPPTOOLS_PYTHON_HOME}")
 # The bridge MCP clients start lives next to the IDE it launches.
 add_dependencies(codetools codetools_mcp)
 if(CPPTOOLS_GUI_AUTOMATION)
@@ -854,31 +925,13 @@ cpptools_copy_resources(codetools ide "${CMAKE_CURRENT_SOURCE_DIR}/ide/Resources
 # newui's own dialogs (Resources/*.newui there).
 cpptools_runtime_copy(codetools newui_textinputdialog "${newui_SOURCE_DIR}/Resources/textinputdialog.newui" Resources FILE)
 
-# The Claude panel's sidecar (docs/ide-claude-panel-plan.md): claude/python (a pinned, checksummed CPython with the
-# hash-locked Agent SDK wheels) and claude/claude_panel.py next to codetools.exe. Downloads once per build tree.
-option(CPPTOOLS_CLAUDE_PANEL "Bundle the Claude panel's Python sidecar with codetools" ON)
+# The Claude panel's sidecar (docs/ide-claude-panel-plan.md) and the Python Console both use the bundled Python.
+if(CPPTOOLS_CLAUDE_PANEL OR CPPTOOLS_SCRIPTING)
+    cpptools_copy_python_home(codetools)
+endif()
+cpptools_copy_python_dlls(codetools)
 if(CPPTOOLS_CLAUDE_PANEL)
-    set(CPPTOOLS_CLAUDE_PYTHON_URL
-        "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz")
-    set(CPPTOOLS_CLAUDE_PYTHON_SHA256 "8eeb270d51cc9cd544cb6c314719f170b251859b61016ec7915494d016ef5932")
-    set(claudeRuntime "${CMAKE_BINARY_DIR}/claude_runtime")
-    set(claudeLock "${CMAKE_CURRENT_SOURCE_DIR}/tools/claude_panel/requirements.lock")
-    add_custom_command(
-        OUTPUT "${claudeRuntime}/stamp.txt"
-        COMMAND ${CMAKE_COMMAND} -DURL=${CPPTOOLS_CLAUDE_PYTHON_URL} -DSHA256=${CPPTOOLS_CLAUDE_PYTHON_SHA256}
-                -DLOCK=${claudeLock} -DDEST=${claudeRuntime} -DSTAMP=${claudeRuntime}/stamp.txt
-                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ClaudeSidecarRuntime.cmake"
-        DEPENDS "${claudeLock}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ClaudeSidecarRuntime.cmake"
-        COMMENT "Claude panel: Python runtime"
-        VERBATIM)
-    add_custom_target(claude_runtime DEPENDS "${claudeRuntime}/stamp.txt")
-    set_target_properties(claude_runtime PROPERTIES FOLDER runtime)
-    cpptools_runtime_copy(codetools claude_python "${claudeRuntime}/python" claude/python)
     cpptools_runtime_copy(codetools claude_panel_py "${CMAKE_CURRENT_SOURCE_DIR}/tools/claude_panel/claude_panel.py" claude FILE)
-    get_target_property(binaryDir codetools BINARY_DIR)
-    string(MD5 claudeHash "${binaryDir}")
-    string(SUBSTRING "${claudeHash}" 0 8 claudeHash)
-    add_dependencies(runtime_claude_python_${claudeHash} claude_runtime)
 endif()
 
 # GoogleTest - Testing Framework

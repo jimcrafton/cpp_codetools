@@ -1,6 +1,7 @@
 #include "../extension/NativeEditControls/Toolbox.h"
 
 #include <newui/layout.h>
+#include <newui/utils.h>
 
 #include <gtest/gtest.h>
 
@@ -257,7 +258,7 @@ TEST(ToolboxDragSource, ProvidesThePayloadOfTheSelectedEntryButNotForACategoryHe
     ASSERT_NE(source, nullptr);
     ASSERT_FALSE(source->onProvideText.empty());
 
-    std::wstring text;
+    std::u16string text;
     EXPECT_FALSE(source->onProvideText.syncCallFirst(*source, text).handled());  // nothing selected
 
     toolbox.treeView()->setSelectedPath(std::vector<std::size_t>{0});  // a category header
@@ -267,5 +268,5 @@ TEST(ToolboxDragSource, ProvidesThePayloadOfTheSelectedEntryButNotForACategoryHe
     ASSERT_TRUE(findEntry("Button", c, e));
     toolbox.treeView()->setSelectedPath(std::vector<std::size_t>{c, e});
     EXPECT_TRUE(source->onProvideText.syncCallFirst(*source, text).handled());
-    EXPECT_EQ(text, CodeToolsVsix::Toolbox::dragPayloadFor(c, e));
+    EXPECT_EQ(text, newui::fromWide(CodeToolsVsix::Toolbox::dragPayloadFor(c, e)));
 }

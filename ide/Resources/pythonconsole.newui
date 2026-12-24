@@ -1,0 +1,53 @@
+// The Python Console panel: what was run and printed, above the input line (ide/scripting/PythonConsolePanel).
+{
+  meta: { author: "", date: "2026-12-23", copyright: "", version: "0.1.0" },
+  type: "SubView",
+  visible: true,
+  name: "pythonConsole",
+  layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
+  childViews: [
+    {
+      type: "ScrollView",
+      visible: true,
+      name: "pythonConsoleScroll",
+      layoutParams: { type: "FlexLayoutParams", weight: 1 },
+      childViews: [
+        { type: "TextControl", visible: true, name: "pythonConsoleOutput" }
+      ]
+    },
+    {
+      type: "SubView",
+      visible: true,
+      name: "pythonConsoleInputRow",
+      layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6, padding: 3 },
+      desiredSize: { type: "Size", width: 0, height: 32 },
+      desiredSizeOverride: true,
+      childViews: [
+        {
+          type: "TextField",
+          visible: true,
+          name: "pythonConsoleInput",
+          layoutParams: { type: "FlexLayoutParams", weight: 1 },
+          desiredSize: { type: "Size", width: 0, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          visible: true,
+          name: "pythonConsoleHandlers",
+          text: "Handlers",
+          desiredSize: { type: "Size", width: 100, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          visible: true,
+          name: "pythonConsoleCancel",
+          text: "Cancel",
+          desiredSize: { type: "Size", width: 70, height: 24 },
+          desiredSizeOverride: true
+        }
+      ]
+    }
+  ]
+}

@@ -12,6 +12,7 @@
 #include <mutex>
 #include <newui/clipboardmgr.h>
 #include <newui/dragndrop.h>
+#include <newui/win32/dragndrop_com.h>
 #include <newui/controls.h>
 #include <newui/frame.h>
 #include <newui/keyboard_constants.h>
@@ -3408,8 +3409,8 @@ TEST(DesignerEditorToolboxHover, ThroughARealCOMDropTargetTheHoverNegotiatesEffe
 {
     HoverFixture f;
     auto comDropTarget = Microsoft::WRL::Make<newui::COMDropTarget>(f.root);
-    auto payload = Microsoft::WRL::Make<newui::TextDataObject>(toolboxPayload("Button"));
-    auto foreign = Microsoft::WRL::Make<newui::TextDataObject>(L"just some text");
+    auto payload = Microsoft::WRL::Make<newui::TextDataObject>(newui::fromWide(toolboxPayload("Button")));
+    auto foreign = Microsoft::WRL::Make<newui::TextDataObject>(u"just some text");
 
     DWORD effect = DROPEFFECT_COPY;
     comDropTarget->dragEnterAt(payload.Get(), f.inAnchorBox(40, 25), &effect);
@@ -4103,7 +4104,7 @@ TEST(MenuDesigner, AFreedOpenBarClosesTheDesigner)
     ASSERT_EQ(editor.menuDesigner()->menuBar(), bar);
     ASSERT_FALSE(editor.menuDesigner()->visibleColumns().empty());
     editor.menuDesigner()->beginEdit(file, 1);   // an edit left open
-    editor.menuDesigner()->editField()->setText(L"Unsaved");
+    editor.menuDesigner()->editField()->setText(u"Unsaved");
 
     bar->free();
 
@@ -4326,7 +4327,7 @@ TEST(MenuDesignerEditing, TypingIntoTheBarPlaceholderCreatesAMenuAndMovesIntoIt)
     EXPECT_EQ(f.root.focusedSubView(), field);
     EXPECT_EQ(field->bounds(), f.designer().barPlaceholder()->bounds()) << "the field sits over the placeholder";
 
-    field->setText(L"View");
+    field->setText(u"View");
     f.designer().commitEdit(true);
 
     ASSERT_EQ(f.bar->menus().size(), before + 1);
@@ -4337,11 +4338,11 @@ TEST(MenuDesignerEditing, TypingIntoTheBarPlaceholderCreatesAMenuAndMovesIntoIt)
     EXPECT_TRUE(f.designer().isEditing()) << "Enter moves on to the new menu's first placeholder";
     EXPECT_TRUE(f.editor.isDirty());
 
-    field->setText(L"Zoom");
+    field->setText(u"Zoom");
     f.designer().commitEdit(true);
-    field->setText(L"-");
+    field->setText(u"-");
     f.designer().commitEdit(true);
-    field->setText(L"");
+    field->setText(u"");
     f.designer().commitEdit(true);   // empty: nothing more, editing ends
 
     ASSERT_EQ(view->children().size(), 2u);
@@ -4377,9 +4378,9 @@ TEST(MenuDesignerEditing, RenamingAnItemIsUndoable)
 
     f.designer().beginEdit(f.file, 0);   // "Open"
     ASSERT_TRUE(f.designer().isEditing());
-    EXPECT_EQ(f.designer().editField()->text(), L"Open");
+    EXPECT_EQ(f.designer().editField()->text(), u"Open");
     EXPECT_EQ(f.designer().selectedItem(), f.open);
-    f.designer().editField()->setText(L"Open...");
+    f.designer().editField()->setText(u"Open...");
     f.designer().commitEdit(false);
 
     EXPECT_EQ(f.open->text(), "Open...");
@@ -4396,7 +4397,7 @@ TEST(MenuDesignerEditing, CancelLeavesTheMenuUnchanged)
     const std::size_t count = f.file->children().size();
 
     f.designer().beginEdit(f.file, count);
-    f.designer().editField()->setText(L"Print");
+    f.designer().editField()->setText(u"Print");
     f.designer().cancelEdit();
 
     EXPECT_EQ(f.file->children().size(), count);
@@ -4459,9 +4460,9 @@ TEST(MenuDesignerStructure, InsertBeforeAddsANewItemAboveAndStartsRenamingIt)
     EXPECT_EQ(created->text(), "New Item");
     EXPECT_EQ(f.designer().selectedItem(), created);
     ASSERT_TRUE(f.designer().isEditing());
-    EXPECT_EQ(f.designer().editField()->text(), L"New Item");
+    EXPECT_EQ(f.designer().editField()->text(), u"New Item");
 
-    f.designer().editField()->setText(L"Save");
+    f.designer().editField()->setText(u"Save");
     f.designer().commitEdit(false);
     EXPECT_EQ(created->text(), "Save");
 }
@@ -4682,7 +4683,7 @@ TEST(MenuDesigner, TheDesignerCanBeFreedWhileItsRootViewLivesOn)
     editor->viewDesignerController().selectExclusive(bar);
     editor->menuDesigner()->select(file);
     editor->menuDesigner()->beginEdit(file, 1);   // an edit left open
-    editor->menuDesigner()->editField()->setText(L"Unsaved");
+    editor->menuDesigner()->editField()->setText(u"Unsaved");
 
     // The document goes with the designer: count file's items as it is freed.
     std::size_t itemsWhenFreed = 0;
@@ -4702,12 +4703,12 @@ TEST(MenuDesignerEditing, EnterAfterRenamingANewSubmenuItemMovesToTheNextRow)
     f.designer().select(f.open);
 
     f.designer().createSubmenu(f.open);   // "New Item", being renamed
-    f.designer().editField()->setText(L"Recent A");
+    f.designer().editField()->setText(u"Recent A");
     f.designer().commitEdit(true);
 
     ASSERT_TRUE(f.designer().isEditing()) << "Enter moves on to the submenu's Type Here row";
-    EXPECT_EQ(f.designer().editField()->text(), L"");
-    f.designer().editField()->setText(L"Recent B");
+    EXPECT_EQ(f.designer().editField()->text(), u"");
+    f.designer().editField()->setText(u"Recent B");
     f.designer().commitEdit(true);
 
     ASSERT_EQ(f.open->children().size(), 2u);
@@ -4726,7 +4727,7 @@ TEST(MenuDesignerEditing, EnterAfterRenamingAMiddleItemMovesToRenameTheNextOne)
 
     ASSERT_TRUE(f.designer().isEditing());
     EXPECT_EQ(f.designer().selectedItem(), f.recent);
-    EXPECT_EQ(f.designer().editField()->text(), L"Recent");
+    EXPECT_EQ(f.designer().editField()->text(), u"Recent");
 }
 
 TEST(MenuDesignerEditing, CreateSubmenuOpensTheNewItemWithAllItsTextSelected)
@@ -4782,7 +4783,7 @@ TEST(MenuDesignerNames, APlaceholderItemIsRenamedFromItsFirstCaptionAndUndoResto
     f.designer().createSubmenu(f.open);   // "New Item"
     newui::MenuItem* created = f.open->children()[0];
     EXPECT_EQ(created->name(), "newItem1");
-    f.designer().editField()->setText(L"Recent Files");
+    f.designer().editField()->setText(u"Recent Files");
     f.designer().commitEdit(false);
 
     EXPECT_EQ(created->name(), "recentFiles1");
@@ -4921,9 +4922,9 @@ TEST(DesignerSourceClipboard, CopyCutAndPasteOnTheSourcePageActOnTheText)
     // Copy: the selected text, not the design selection.
     text->selection().setRange(newui::text::TextRange(0, 1));
     ASSERT_TRUE(f.editor.execCommand(EditorCommand::Copy, 0, nullptr));
-    std::wstring onClipboard;
+    std::u16string onClipboard;
     ASSERT_TRUE(newui::ClipboardManager::getText(onClipboard));
-    EXPECT_EQ(onClipboard, std::wstring(1, static_cast<wchar_t>(original[0])));
+    EXPECT_EQ(onClipboard, std::u16string(1, static_cast<char16_t>(original[0])));
     EXPECT_EQ(f.source().text(), original);
 
     // Cut removes it; Paste puts it back - each one undo step on the Source page.
@@ -4945,9 +4946,9 @@ TEST(DesignerSourceClipboard, TheDesignSurfaceStillCopiesItsSelectionOnTheDesign
     SourceFixture f;
     f.editor.viewDesignerController().selectExclusive(f.button);
     ASSERT_TRUE(f.editor.execCommand(EditorCommand::Copy, 0, nullptr));
-    std::wstring onClipboard;
+    std::u16string onClipboard;
     ASSERT_TRUE(newui::ClipboardManager::getText(onClipboard));
-    EXPECT_NE(onClipboard.find(L"okButton"), std::wstring::npos) << "the serialized control, not source text";
+    EXPECT_NE(onClipboard.find(u"okButton"), std::u16string::npos) << "the serialized control, not source text";
 }
 
 
@@ -4963,7 +4964,7 @@ TEST(DesignerSourceUndo, UndoAndRedoOnTheSourcePageActOnTheSourceTextNotTheDocum
 
     f.editor.setSourceMode(true);
     const std::string original = f.source().text();
-    f.source().textControl()->model().insert(0, L"  ");
+    f.source().textControl()->model().insert(0, u"  ");
     ASSERT_NE(f.source().text(), original);
 
     ASSERT_TRUE(f.editor.undo());
@@ -4995,7 +4996,7 @@ TEST(DesignerSourceUndo, TheToolbarButtonsFollowTheHistoryThatIsShowing)
     EXPECT_FALSE(f.editor.workspace()->undoButton()->isEnabled()) << "nothing to undo in the fresh Source text";
     EXPECT_FALSE(f.editor.workspace()->redoButton()->isEnabled());
 
-    f.source().textControl()->model().insert(0, L" ");
+    f.source().textControl()->model().insert(0, u" ");
     EXPECT_TRUE(f.editor.workspace()->undoButton()->isEnabled());
     EXPECT_FALSE(f.editor.workspace()->redoButton()->isEnabled());
 
@@ -5012,7 +5013,7 @@ TEST(DesignerSourceUndo, EnteringSourceStartsAFreshTextHistory)
 {
     SourceFixture f;
     f.editor.setSourceMode(true);
-    f.source().textControl()->model().insert(0, L" ");
+    f.source().textControl()->model().insert(0, u" ");
     ASSERT_TRUE(f.source().textControl()->canUndo());
     ASSERT_TRUE(f.editor.setSourceMode(false));
 
@@ -5310,7 +5311,7 @@ TEST(SourceViewHistory, EditsCanBeUndoneTheHighlightingFollowsAndSetTextForgetsT
     newui::text::TextModel& model = view.textControl()->model();
     EXPECT_FALSE(model.canUndo());   // loading isn't an edit
 
-    model.replace(newui::text::TextRange(5, 1), L"'x'");
+    model.replace(newui::text::TextRange(5, 1), u"'x'");
     ASSERT_EQ(view.text(), "{ a: 'x' }");
     ASSERT_EQ(runAt(view, 5)->color, themeColor(lex::StyleId::String));
     EXPECT_TRUE(model.canUndo());
@@ -5385,7 +5386,7 @@ TEST(SourceViewFolding, MultiLineObjectsArraysAndBlockCommentsFold)
     EXPECT_EQ(hidden(view, folds[2]), "\n    1,\n    2\n  ");
     for (const newui::text::TextFold& fold : folds) {
         EXPECT_FALSE(fold.collapsed);
-        EXPECT_EQ(fold.placeholder, L"...");
+        EXPECT_EQ(fold.placeholder, u"...");
     }
 }
 
@@ -5396,14 +5397,14 @@ TEST(SourceViewFolding, ACollapsedFoldStaysCollapsedThroughEdits)
     ASSERT_EQ(view.textControl()->folds().size(), 2u);
     view.textControl()->setFoldCollapsed(1, true);   // the array
 
-    view.textControl()->model().insert(1, L" // top");   // before it: re-parsed, moved
+    view.textControl()->model().insert(1, u" // top");   // before it: re-parsed, moved
     const std::vector<newui::text::TextFold>& folds = view.textControl()->folds();
     ASSERT_EQ(folds.size(), 2u);
     EXPECT_FALSE(folds[0].collapsed);
     EXPECT_TRUE(folds[1].collapsed);
     EXPECT_EQ(hidden(view, folds[1]), "\n    1,\n    2\n  ");
 
-    view.textControl()->model().insert(view.text().find("1,"), L"0, ");   // inside it: expands
+    view.textControl()->model().insert(view.text().find("1,"), u"0, ");   // inside it: expands
     EXPECT_FALSE(view.textControl()->folds()[1].collapsed);
 }
 
@@ -5414,7 +5415,7 @@ TEST(SourceViewFolding, UnparsableTextKeepsTheFolds)
     ASSERT_EQ(view.textControl()->folds().size(), 1u);
     view.textControl()->setFoldCollapsed(0, true);
 
-    view.textControl()->model().insert(0, L"@@@ ");
+    view.textControl()->model().insert(0, u"@@@ ");
     ASSERT_EQ(view.textControl()->folds().size(), 1u);
     EXPECT_TRUE(view.textControl()->folds()[0].collapsed);
 }
@@ -5484,7 +5485,7 @@ TEST(SourceViewBreadcrumbs, FollowPropertiesIndexesNamesAndTypes)
 TEST(SourceViewBreadcrumbs, TheBarFollowsTheCaret)
 {
     CodeToolsVsix::SourceView view;
-    view.textControl()->setText(kCrumbDoc);
+    view.textControl()->setText(newui::fromWide(kCrumbDoc));
     view.textControl()->caret().setPosition(newui::text::TextPosition(kCrumbDoc.find(L"\"AlwaysOnTop\"")));
     EXPECT_EQ(view.breadcrumbBar()->text(), "  root" + kSep + "panel (DemoPanel)" + kSep + "flags" + kSep + "[1]");
 }

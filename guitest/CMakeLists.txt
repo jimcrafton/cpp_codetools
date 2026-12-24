@@ -27,7 +27,9 @@ add_executable(codetools_guitests codetools_tests.cpp codetools_mcp_tests.cpp co
     codetools_bob_tests.cpp
     codetools_newfile_tests.cpp
     codetools_newproject_tests.cpp
-    codetools_addtarget_tests.cpp)
+    codetools_addtarget_tests.cpp
+    codetools_terminal_tests.cpp
+    codetools_scripting_tests.cpp)
 # mcp: the MCP tests talk to the IDE over its pipe as a client would.
 target_link_libraries(codetools_guitests PRIVATE guitest_driver GTest::gtest_main mcp)
 add_dependencies(codetools_guitests codetools cppdebug_fixture cppdebug_fixture_dll fake_sidecar)

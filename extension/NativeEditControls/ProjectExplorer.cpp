@@ -27,6 +27,7 @@
 #include <newui/mouse_constants.h>
 #include <newui/uicolormanager.h>
 #include <newui/utils.h>
+#include <newui/win32/nativehandles.h>
 
 #include <algorithm>
 #include <cctype>
@@ -539,7 +540,7 @@ namespace CodeToolsVsix
                 return newui::SyncReturn::Ignored;
             }
             const newui::Point screen = tree_->localToScreen(newui::Point(point.x, point.y + kTooltipOffset));
-            rowTooltip_.show(tree_->rootView()->windowHandle(), long(screen.x), long(screen.y), utf8ToWide(tip));
+            rowTooltip_.show(newui::win32::toHWND(tree_->rootView()->windowHandle()), long(screen.x), long(screen.y), utf8ToWide(tip));
             return newui::SyncReturn::Ignored;
         });
         undoKeyConnection_ = tree_->onKeyDown.add([this](newui::View&, std::uint32_t keys, int, int, std::uint32_t vk) {
@@ -558,7 +559,7 @@ namespace CodeToolsVsix
         });
         // A class row dragged out (onto a diagram) carries its qualified name.
         auto dragSource = std::make_unique<newui::DropSource>();
-        dragSource->onProvideText.add([this](newui::DropSource&, std::wstring& text) {
+        dragSource->onProvideText.add([this](newui::DropSource&, std::u16string& text) {
             const std::optional<std::vector<std::size_t>> selected = tree_->selectedPath();
             const ExplorerNode* node = selected.has_value() && mode_ == ExplorerMode::Symbols ? model_->nodeAt(*selected) : nullptr;
             const bool classRow = node != nullptr && !node->symbolId.empty() &&
@@ -566,18 +567,18 @@ namespace CodeToolsVsix
             // A member row: its class and its id, for a drop on another section or member (an edit).
             MemberMenuPlace place;
             if (!classRow && node != nullptr && memberPlaceAt(*selected, place) && !place.memberId.empty()) {
-                text = utf8ToWide(std::string(kMemberDragPrefix) + place.classId + "\n" + place.memberId);
+                text = newui::utf8ToUtf16(std::string(kMemberDragPrefix) + place.classId + "\n" + place.memberId);
                 return newui::SyncReturn::Handled;
             }
             const classmodel::Type* type = classRow ? classView_->snapshot()->find(node->symbolId) : nullptr;
             if (type == nullptr) return newui::SyncReturn::Ignored;
-            text = utf8ToWide(type->qualifiedName);
+            text = newui::utf8ToUtf16(type->qualifiedName);
             return newui::SyncReturn::Handled;
         });
         tree_->setDragSource(std::move(dragSource));
         auto dropTarget = std::make_unique<newui::DropTarget>();
-        dropTarget->onTextDragOver.add([this](newui::DropTarget&, const std::wstring& text, const newui::Point& at, newui::DropEffect& effect) {
-            const std::string dragged = wideToUtf8(text);
+        dropTarget->onTextDragOver.add([this](newui::DropTarget&, const std::u16string& text, const newui::Point& at, newui::DropEffect& effect) {
+            const std::string dragged = newui::utf16ToUtf8(text);
             const newui::TreeController& rows = tree_->controller();
             const std::size_t row = at.y >= 0.0f ? rows.indexAt(at.y) : rows.visibleCount();
             MemberMenuPlace place;
@@ -590,9 +591,9 @@ namespace CodeToolsVsix
             }
             return newui::SyncReturn::Handled;
         });
-        dropTarget->onTextDroppedAt.add([this](newui::DropTarget&, const std::wstring& text, const newui::Point& at) {
+        dropTarget->onTextDroppedAt.add([this](newui::DropTarget&, const std::u16string& text, const newui::Point& at) {
             const bool shift = ::GetKeyState(VK_SHIFT) < 0;
-            loop_->post(this, [this, text, at, shift]() { dropMember(text, at, shift); });   // after the OLE drag returns
+            loop_->post(this, [this, text = newui::toWideString(text), at, shift]() { dropMember(text, at, shift); });   // after the OLE drag returns
             return newui::SyncReturn::Handled;
         });
         tree_->setDropTarget(std::move(dropTarget));
@@ -717,7 +718,7 @@ namespace CodeToolsVsix
 
     std::wstring ProjectExplorer::filter() const
     {
-        return filter_ != nullptr ? filter_->text() : std::wstring();
+        return filter_ != nullptr ? newui::toWideString(filter_->text()) : std::wstring();
     }
 
     std::string ProjectExplorer::statusText() const { return status_text_; }
@@ -900,7 +901,7 @@ namespace CodeToolsVsix
     void ProjectExplorer::setFilter(const std::wstring& text)
     {
         if (filter_ == nullptr) return;
-        filter_->setText(text);
+        filter_->setText(newui::fromWide(text));
         if (loop_ != nullptr && filterTimer_ != newui::RunLoop::kInvalidTimerHandle) {
             loop_->cancelDelayed(filterTimer_);
             filterTimer_ = newui::RunLoop::kInvalidTimerHandle;
@@ -2205,7 +2206,7 @@ namespace CodeToolsVsix
             text += piece;
         }
         cardText_->inputTraits().setReadOnly(false);
-        cardText_->setText(text);
+        cardText_->setText(newui::fromWide(text));
         cardText_->setStyleSheet(sheet);
         cardText_->setStyledRanges(std::move(ranges));
         cardText_->inputTraits().setReadOnly(true);
@@ -2218,7 +2219,7 @@ namespace CodeToolsVsix
         if (card_ != nullptr && index < card_->steps.size()) text = card_->steps[index].second;
         else if (card_ != nullptr && card_->steps.empty()) text = card_->body;
         cardText_->inputTraits().setReadOnly(false);   // read-only also stops this program from setting it
-        cardText_->setText(utf8ToWide(text));
+        cardText_->setText(newui::utf8ToUtf16(text));
         cardText_->inputTraits().setReadOnly(true);
     }
 

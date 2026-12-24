@@ -16,6 +16,7 @@
 #include <newui/layout.h>
 #include <newui/runloop.h>
 #include <newui/utils.h>
+#include <newui/win32/nativehandles.h>
 
 #include <commdlg.h>
 
@@ -115,6 +116,15 @@ namespace codetools
             current_ = report.current;
             showLocation(report.selected.line > 0 ? report.selected : report.current);
             refreshMarks();
+            if (report.newStop)
+            {
+                scripting::DebugStop stop;
+                stop.reason = stopReason(report.stop);
+                stop.file = report.current.file.u8string();
+                stop.line = report.current.line;
+                stop.function = report.stack.empty() ? std::string() : report.stack.front().function;
+                onStopped(*this, stop);
+            }
         });
 
         CommandsController& commands = *context.commands;
@@ -123,7 +133,7 @@ namespace codetools
         commands.add({"debug.start", [this]() {
             DebugLaunchDialog dialog;
             dialog.setContext(launch_);
-            dialog.setBrowseHandler([this]() { return showOpenDialog(context_->frame->frameHandle()); });
+            dialog.setBrowseHandler([this]() { return showOpenDialog(newui::win32::toHWND(context_->frame->frameHandle())); });
             if (dialog.showModal(context_->frame) == newui::DialogResult::Ok && dialog.choice())
             {
                 launch_ = *dialog.choice();
@@ -140,7 +150,7 @@ namespace codetools
             }
         }, notDebugging});
         commands.add({"debug.openDump", [this]() {
-            const std::filesystem::path dump = showOpenDialog(context_->frame->frameHandle());
+            const std::filesystem::path dump = showOpenDialog(newui::win32::toHWND(context_->frame->frameHandle()));
             if (!dump.empty())
             {
                 report("Open dump", debug_.openDump(paths::CheckedPath::check(dump.wstring()), paths::SymbolPath::parse(attachSymbols_)));
@@ -199,19 +209,21 @@ namespace codetools
         panels_.reset();
     }
 
-    void DebuggerController::startLaunch()
+    dbg::Result DebuggerController::startLaunch()
     {
         dbg::LaunchOptions options;
         options.exe = launch_.exe;
         options.args = launch_.args;
         options.cwd = launch_.cwd;
         options.symbolPath = paths::SymbolPath::parse(launch_.symbolPath);
-        launch(options);
+        return launch(options);
     }
 
-    void DebuggerController::launch(const dbg::LaunchOptions& options)
+    dbg::Result DebuggerController::launch(const dbg::LaunchOptions& options)
     {
-        report("Debug start", debug_.start(options));
+        const dbg::Result result = debug_.start(options);
+        report("Debug start", result);
+        return result;
     }
 
     // The gutter's mark column in every open C++ tab: its breakpoints and, while paused, the current line. A click in the column
@@ -349,7 +361,7 @@ namespace codetools
             return 0;
         }
         const newui::text::TextPosition position = cpp->textControl()->caret().position();
-        const std::wstring& text = cpp->textControl()->text();
+        const std::wstring text = newui::toWideString(cpp->textControl()->text());
         const std::size_t offset = position.isValid() ? (std::min)(position.offset(), text.size()) : 0;
         return static_cast<std::uint32_t>(std::count(text.begin(), text.begin() + static_cast<std::ptrdiff_t>(offset), L'\n')) + 1;
     }

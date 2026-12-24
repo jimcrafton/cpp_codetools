@@ -7,6 +7,7 @@
 #include "CppHighlight.h"
 
 #include <lex/bob_language.h>
+#include <lex/python_language.h>
 #include <lex/cmake_language.h>
 #include <lex/cpp_language.h>
 #include "TextEncoding.h"
@@ -27,6 +28,7 @@
 #include <newui/rootview.h>
 #include <newui/texthistory.h>
 #include <newui/uicolormanager.h>
+#include <newui/utils.h>
 
 #include <cmath>
 #include <cwctype>
@@ -475,6 +477,9 @@ namespace CodeToolsVsix
         if (endsWith(L".bob") || endsWith(L".bobi")) {
             return FileKind::Bob;
         }
+        if (endsWith(L".py") || endsWith(L".pyw")) {
+            return FileKind::Python;
+        }
         for (const wchar_t* ext : { L".c", L".cc", L".cpp", L".cxx", L".c++", L".h", L".hh", L".hpp", L".hxx", L".h++",
                                     L".inl", L".ipp", L".tpp", L".ixx", L".cppm" }) {
             if (endsWith(ext)) {
@@ -489,7 +494,8 @@ namespace CodeToolsVsix
         switch (kind) {
             case FileKind::Cpp: return L"//";
             case FileKind::CMake:
-            case FileKind::Bob: return L"#";
+            case FileKind::Bob:
+            case FileKind::Python: return L"#";
             case FileKind::Plain: break;
         }
         return std::wstring();
@@ -528,6 +534,10 @@ namespace CodeToolsVsix
                 highlight_->setAnalyzer(&analyzeBob);
                 highlight_->clearOverlayAnalyzer();
                 break;
+            case FileKind::Python:
+                highlight_->setAnalyzer(&analyzePython);
+                highlight_->clearOverlayAnalyzer();
+                break;
             case FileKind::Plain:
                 highlight_->setAnalyzer(&analyzePlainText);
                 highlight_->clearOverlayAnalyzer();
@@ -545,6 +555,8 @@ namespace CodeToolsVsix
                 return "cmake";
             case FileKind::Bob:
                 return "bob";
+            case FileKind::Python:
+                return EditorAppearance::kAll;   // no entry of its own in Fonts and Colors yet
             default:
                 return "text";
         }
@@ -718,26 +730,27 @@ namespace CodeToolsVsix
         const std::uint32_t modifiers = keyMask & (newui::kmShift | newui::kmCtrl | newui::kmAlt);
         const newui::text::TextCursor cursor = textControl_->controller().cursors().front();
         if (key == newui::vkForwardSlash && modifiers == newui::kmCtrl) {
-            applyTyping(toggleLineComment(textControl_->model().text(), cursor.start(), cursor.end(), lineCommentFor(fileKind_)));
+            applyTyping(toggleLineComment(newui::toWideString(textControl_->model().text()), cursor.start(), cursor.end(), lineCommentFor(fileKind_)));
             return newui::SyncReturn::Handled;
         }
         if (key == newui::vkReturn && modifiers == 0) {
-            applyTyping(newlineWithIndent(textControl_->model().text(), cursor.start(), cursor.end()));
+            applyTyping(newlineWithIndent(newui::toWideString(textControl_->model().text()), cursor.start(), cursor.end()));
             return newui::SyncReturn::Handled;
         }
         return newui::SyncReturn::Ignored;
     }
 
-    newui::SyncReturn CppEditor::handleCharTyped(newui::TextControl& /*sender*/, wchar_t ch)
+    newui::SyncReturn CppEditor::handleCharTyped(newui::TextControl& /*sender*/, char16_t ch)
     {
-        if (ch != L'}' || fileKind_ == FileKind::Plain || textControl_ == nullptr || textControl_->controller().hasExtraCursors()) {
+        if (ch != u'}' || fileKind_ == FileKind::Plain || textControl_ == nullptr || textControl_->controller().hasExtraCursors()) {
             return newui::SyncReturn::Ignored;
         }
         const std::size_t caret = textControl_->controller().cursors().front().caret;
         if (caret > 0) {
             const lex::Language* language = fileKind_ == FileKind::Cpp ? &lex::cppLanguage()
-                                          : fileKind_ == FileKind::CMake ? &lex::cmakeLanguage() : &lex::bobLanguage();
-            applyTyping(outdentClosingBrace(textControl_->model().text(), caret - 1, language));
+                                          : fileKind_ == FileKind::CMake ? &lex::cmakeLanguage()
+                                          : fileKind_ == FileKind::Python ? &lex::pythonLanguage() : &lex::bobLanguage();
+            applyTyping(outdentClosingBrace(newui::toWideString(textControl_->model().text()), caret - 1, language));
         }
         return newui::SyncReturn::Ignored;
     }
@@ -751,7 +764,7 @@ namespace CodeToolsVsix
         const std::size_t before = model.length();
         model.breakCoalescing();
         model.beginGroup();
-        model.replace(newui::text::TextRange(edit.start, edit.length), edit.replacement);
+        model.replace(newui::text::TextRange(edit.start, edit.length), newui::fromWide(edit.replacement));
         model.endGroup();
         model.breakCoalescing();
         if (model.length() + edit.length != before + edit.replacement.size()) {
@@ -766,7 +779,7 @@ namespace CodeToolsVsix
             return;
         }
         outlineFromServer_ = serverOutlineVersion_ == editVersion_;
-        outline_ = outlineFromServer_ ? serverOutline_ : lex::bob::outline(textControl_->model().text());
+        outline_ = outlineFromServer_ ? serverOutline_ : lex::bob::outline(newui::toWideString(textControl_->model().text()));
         refreshBreadcrumb();
     }
 
@@ -928,7 +941,7 @@ namespace CodeToolsVsix
             stopLoadingAnimation();
         }
 
-        textControl_->setText(utf8ToWide(contentUtf8));
+        textControl_->setText(newui::fromWide(utf8ToWide(contentUtf8)));
         clearDirty();
         if (kind != FileKind::Cpp && status_ != nullptr) {
             status_->refresh();   // no problems to show: the previous file's are gone
@@ -968,7 +981,7 @@ namespace CodeToolsVsix
             marks->shown = 0;
         }
         const std::vector<BuildProblem> added(problems.begin() + std::ptrdiff_t(marks->shown), problems.end());
-        for (newui::text::TextStyleRange& range : buildProblemRanges(added, textControl_->text()))
+        for (newui::text::TextStyleRange& range : buildProblemRanges(added, newui::toWideString(textControl_->text())))
         {
             ranges.push_back(std::move(range));
         }
@@ -1206,7 +1219,7 @@ namespace CodeToolsVsix
         {
             return false;
         }
-        out = textControl_->text();
+        out = newui::toWideString(textControl_->text());
         return true;
     }
 
@@ -1222,7 +1235,7 @@ namespace CodeToolsVsix
             return false;
         }
         model.beginGroup();
-        model.replace(newui::text::TextRange(offset, length), text);
+        model.replace(newui::text::TextRange(offset, length), newui::fromWide(text));
         model.endGroup();
         return true;
     }
@@ -1295,7 +1308,7 @@ namespace CodeToolsVsix
 
         std::error_code ec;
         std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);   // a new file's folder
-        if (!writeFileUtf8(path, wideToUtf8(textControl_->text().c_str(), textControl_->text().size())))
+        if (!writeFileUtf8(path, wideToUtf8(newui::toWide(textControl_->text()), textControl_->text().size())))
         {
             return false;
         }
@@ -1315,8 +1328,8 @@ namespace CodeToolsVsix
         const std::string path = cpptools::ProjectIndex::normalizePath(registeredPath_.generic_u8string());
         std::shared_ptr<const std::string> text;
         if (isDirty()) {
-            const std::wstring& wide = textControl_->text();
-            text = std::make_shared<const std::string>(wideToUtf8(wide.c_str(), wide.size()));
+            const std::u16string& now = textControl_->text();
+            text = std::make_shared<const std::string>(wideToUtf8(newui::toWide(now), now.size()));
         }
         WorkspaceInfo::instance().setUnsavedText(path, std::move(text));
     }
@@ -1341,7 +1354,7 @@ namespace CodeToolsVsix
         DocumentSnapshot result;
         if (textControl_ != nullptr)
         {
-            result.text = textControl_->text();
+            result.text = newui::toWideString(textControl_->text());
         }
         result.version = editVersion_;
         return result;
@@ -1364,7 +1377,7 @@ namespace CodeToolsVsix
 
         // Validate the whole plan (range, overlap, surrogate pairs) on a copy first, so nothing
         // changes on failure.
-        std::wstring dryRun = textControl_->text();
+        std::wstring dryRun = newui::toWideString(textControl_->text());
         if (!applyTextEdits(dryRun, edits))
         {
             return EditStatus::InvalidEdit;
@@ -1387,7 +1400,7 @@ namespace CodeToolsVsix
         // Last to first, so the offsets of the ones still to do stay valid.
         for (std::size_t i = ordered.size(); i-- > 0;)
         {
-            textControl_->model().replace(newui::text::TextRange(ordered[i]->offset, ordered[i]->length), ordered[i]->text);
+            textControl_->model().replace(newui::text::TextRange(ordered[i]->offset, ordered[i]->length), newui::fromWide(ordered[i]->text));
         }
         if (history != nullptr)
         {
@@ -1421,7 +1434,7 @@ namespace CodeToolsVsix
             return false;
         }
 
-        const std::wstring& text = textControl_->text();
+        const std::wstring text = newui::toWideString(textControl_->text());
         auto offsetOf = [&](long line, long column, std::size_t& offset) {
             std::size_t lineStart = 0;
             for (long n = 1; n < line; ++n)
@@ -1517,7 +1530,7 @@ namespace CodeToolsVsix
         }
 
         // [start of line `first`, end of line `last` without its break)
-        const std::wstring& text = textControl_->text();
+        const std::wstring text = newui::toWideString(textControl_->text());
         std::size_t line = 1;
         std::size_t start = 0;
         while (line < static_cast<std::size_t>(first))

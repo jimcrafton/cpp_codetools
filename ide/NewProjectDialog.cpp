@@ -46,7 +46,7 @@ namespace codetools
         }
         template_->setModel(names);   // adopted
         template_->setSelectedIndex(0);
-        location_->setText(std::filesystem::path(location).make_preferred().wstring());
+        location_->setText(newui::fromWide(std::filesystem::path(location).make_preferred().wstring()));
 
         for (newui::TextField* field : {name_, location_, local_})
         {
@@ -97,7 +97,7 @@ namespace codetools
         localLabel_->setText(from.local.label);
         localRow_->setVisible(local);
         const auto known = local ? named_.find(from.local.name) : named_.end();
-        local_->setText(known != named_.end() ? known->second.wstring() : std::wstring());
+        local_->setText(known != named_.end() ? newui::fromWide(known->second.wstring()) : std::u16string());
         refresh();
     }
 
@@ -109,7 +109,7 @@ namespace codetools
     NewProjectRequest NewProjectDialog::read() const
     {
         NewProjectRequest request;
-        request.name = newui::wideToUtf8(name_->text());
+        request.name = newui::utf16ToUtf8(name_->text());
         request.location = std::filesystem::path(location_->text());
         request.option = !chosen().option.id.empty() && option_->isChecked();
         if (!chosen().local.label.empty())
@@ -134,11 +134,11 @@ namespace codetools
     {
         newui::FileDialogOptions options;
         options.title = title;
-        options.initialDirectory = newui::wideToUtf8(field.text());
+        options.initialDirectory = newui::utf16ToUtf8(field.text());
         std::string selected;
         if (newui::Dialog::showBrowseForFolder(frameHandle(), options, selected))
         {
-            field.setText(newui::utf8ToWide(selected));
+            field.setText(newui::utf8ToUtf16(selected));
         }
     }
 

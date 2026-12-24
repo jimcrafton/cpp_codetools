@@ -35,6 +35,7 @@
 
 #ifdef CPPTOOLS_GUI_AUTOMATION
 #include <newui/automation.h>
+#include <newui/win32/nativehandles.h>
 #endif
 #include "../TextEncoding.h"
 
@@ -130,7 +131,7 @@ namespace
             return 0;
         }
         const newui::text::TextPosition position = cpp->textControl()->caret().position();
-        const std::wstring& text = cpp->textControl()->text();
+        const std::wstring text = newui::toWideString(cpp->textControl()->text());
         const std::size_t offset = position.isValid() ? std::min(position.offset(), text.size()) : 0;
         return static_cast<std::uint32_t>(std::count(text.begin(), text.begin() + static_cast<std::ptrdiff_t>(offset), L'\n')) + 1;
     }
@@ -335,13 +336,13 @@ int main(int argc, char** argv)
         if (nullptr == tabs->open(path, type))
         {
             printf("testharness: couldn't open %ls as a %ls document\n", path.c_str(), documentTypeName(type));
-            MessageBoxW(root.windowHandle(), (L"Couldn't open " + path).c_str(), L"codetools++ testharness",
+            MessageBoxW(newui::win32::toHWND(root.windowHandle()), (L"Couldn't open " + path).c_str(), L"codetools++ testharness",
                         MB_OK | MB_ICONWARNING);
         }
     };
 
     auto openAs = [&frame, openPath](DocumentType type) {
-        std::wstring path = showFileDialog(frame.frameHandle(), false);
+        std::wstring path = showFileDialog(newui::win32::toHWND(frame.frameHandle()), false);
         openPath(path, type);
     };
 
@@ -463,7 +464,7 @@ int main(int argc, char** argv)
         [&frame, launchChoice, startLaunch](newui::MenuItem&) {
             DebugLaunchDialog dialog;
             dialog.setContext(*launchChoice);
-            dialog.setBrowseHandler([&frame]() { return std::filesystem::path(showFileDialog(frame.frameHandle(), false)); });
+            dialog.setBrowseHandler([&frame]() { return std::filesystem::path(showFileDialog(newui::win32::toHWND(frame.frameHandle()), false)); });
             if (dialog.showModal(&frame) == newui::DialogResult::Ok && dialog.choice())
             {
                 *launchChoice = *dialog.choice();
@@ -488,7 +489,7 @@ int main(int argc, char** argv)
         });
     debugMenu->addChild(new newui::MenuItem("Open Crash Dump..."))->onClick.add(
         [&frame, &debug, attachSymbols](newui::MenuItem&) {
-            const std::wstring dump = showFileDialog(frame.frameHandle(), false);
+            const std::wstring dump = showFileDialog(newui::win32::toHWND(frame.frameHandle()), false);
             if (!dump.empty())
             {
                 const dbg::Result result = debug.openDump(paths::CheckedPath::check(dump), paths::SymbolPath::parse(*attachSymbols));

@@ -78,7 +78,7 @@ namespace codetools
     {
         project_ = project;
         cmake_ = std::move(cmake);
-        folder_->setText(std::filesystem::path(folder).make_preferred().wstring());
+        folder_->setText(newui::fromWide(std::filesystem::path(folder).make_preferred().wstring()));
         refresh();
     }
 
@@ -86,7 +86,7 @@ namespace codetools
     {
         NewFileRequest request;
         request.kind = newFileKinds().at(kind_->selectedIndex().value_or(0)).kind;
-        request.name = newui::wideToUtf8(name_->text());
+        request.name = newui::utf16ToUtf8(name_->text());
         request.folder = std::filesystem::path(folder_->text());
         const std::size_t target = target_->selectedIndex().value_or(0);
         if (target > 0 && target < targets_->size() && !sourceOf(request).empty())
@@ -157,11 +157,11 @@ namespace codetools
     {
         newui::FileDialogOptions options;
         options.title = "Folder for the new file";
-        options.initialDirectory = newui::wideToUtf8(folder_->text());
+        options.initialDirectory = newui::utf16ToUtf8(folder_->text());
         std::string selected;
         if (newui::Dialog::showBrowseForFolder(frameHandle(), options, selected))
         {
-            folder_->setText(newui::utf8ToWide(selected));
+            folder_->setText(newui::utf8ToUtf16(selected));
         }
     }
 
