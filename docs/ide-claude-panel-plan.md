@@ -454,9 +454,16 @@ classify in it). File edits still only go through `edit_document`. Outside MCP c
 **Claude's shell: the terminal panel (feature 38 in `feature-roadmap.md`, decided 2026-12-22).** For everything these
 tools don't cover, Claude gets a shell through the IDE's terminal panel, not the engine's built-in `Bash`/`PowerShell`,
 which stay disallowed. `terminal_run` runs a command in a terminal tab marked "Claude", in view and stoppable, asked
-every time (or a per-folder Always-allow list of command prefixes). Files a command changes are reloaded and listed in
-the turn summary. Order: the terminal panel (TM-0 to TM-2), then `terminal_run` (TM-3), then C-8. The terminal alone
-already covers "run gui tests"; C-8 adds the structured gtest summary and ask-once runs by target name.
+every time unless the user always allows exactly that command in this folder (`ide-mcp-security.md`, "Commands"). Order: the
+terminal panel (TM-0 to TM-2), then `terminal_run` (TM-3), then C-8. The terminal alone already covers "run gui tests"; C-8
+adds the structured gtest summary and ask-once runs by target name.
+
+**Built (TM-3, 2026-12-24).** In the panel:
+- `Approvals::decide` allows `terminal_run`, `terminal_output` and `terminal_cancel`: the IDE's bar asks, so there is no second
+  card. While it asks, the panel shows "waiting for your answer".
+- Files a command changed are listed when it ends ("Changed by a command (Undo this turn leaves these): ...") and counted in the
+  turn's row. Undo this turn is offered only when Claude also edited through the IDE, and never touches those files.
+- `terminal_run` waits up to 60 s, then answers `running: true`; `terminal_output {waitSeconds}` follows it. One command at a time.
 
 ### 10.3 Permissions
 

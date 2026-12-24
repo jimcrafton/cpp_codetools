@@ -1,6 +1,7 @@
 #pragma once
 
 #include "IdeContext.h"
+#include "terminal/FolderWatch.h"
 
 #include <claudepanel/approvals.h>
 #include <claudepanel/at_completion.h>
@@ -72,6 +73,8 @@ namespace codetools
 
         // Adds the panel (right dock) and the claude.* commands (none of the sending ones MCP-safe: they spend usage).
         void bind(IdeContext& context);
+        // A terminal_run command of the process `pid` ended: the panel lists what it changed, if the call was its Claude's.
+        void commandFinished(unsigned long pid, const FolderChanges& changes);
         // Tests: run this exe (the fake sidecar) with these arguments instead of the bundled Python.
         void setSidecarOverride(std::filesystem::path exe, std::vector<std::string> args);
         // Tests: the account's usage answer is read from this file instead of the network.
@@ -104,6 +107,7 @@ namespace codetools
     private:
         // ---- C-5 conversations ----
         static constexpr std::size_t kSummaryBytes = 6 * 1024;   // "Continue in a new conversation"'s summary chip
+        static constexpr std::size_t kMaxCommandFilesNamed = 20; // of the files a command changed
         static constexpr std::size_t kMaxTitleChars = 200;       // a renamed title
         static constexpr const char* kDefaultModel = "Default";
         void showStored(const claudepanel::StoredConversation& conversation);
@@ -290,6 +294,9 @@ namespace codetools
         };
         std::vector<TurnEdit> turnEdits_;   // the turn running now
         std::vector<TurnEdit> undoable_;    // the last finished turn's, until the next turn starts
+        FolderChanges commandChanges_;      // what commands changed in the turn, not listed yet
+        std::size_t commandFiles_ = 0;      // those listed, for the turn's row
+        void listCommandChanges();
         void noteEdit(const std::wstring& path, const std::wstring& before, const std::wstring& after);
         void showTurnChanges();
         void undoTurn();

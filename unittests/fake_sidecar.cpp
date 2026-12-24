@@ -36,6 +36,9 @@
 //   designs         prompt -> designer_edit over the IDE's pipe on <cwd>\form.newui (adds Buttons okButton "OK" and
 //                   cancelButton "Cancel" anchored Right|Bottom), each with its tool event; a prompt naming "wire" then
 //                   also designer_wire okButton.onClick to onOkClick; then normal
+//   commands        prompt -> terminal_run of the prompt's text ("start <command>": without waiting; "cancel":
+//                   terminal_cancel, then terminal_output until it is over), with its tool event; the answer comes back as a
+//                   delta "ANSWER <the tool's JSON> "; then normal
 //   maxTurns        prompt -> a delta "maxTurns=<what start gave> ", then the end of the turn at the step limit
 //   echo            normal, but each prompt's reply first shows what was sent: "SENT" and the prompt's text in a code
 //                   block (a fence longer than any in it), then "conventions=<bytes of start's conventions>"
@@ -216,7 +219,7 @@ std::string jsonString(const std::string& text) {
 
 // Calls an IDE tool with its tool events around it, the answer passed on as the real sidecar passes it (its content
 // blocks as JSON text, failed when the IDE said ok:false).
-void toolWithEvents(const std::string& pipe, const std::string& use, const std::string& tool, const std::string& args) {
+std::string toolWithEvents(const std::string& pipe, const std::string& use, const std::string& tool, const std::string& args) {
     send(R"({"type":"tool","conversationId":"c1","toolUseId":")" + use + R"(","name":"mcp__codetools__)" + tool + R"(","input":)" + args + "}");
     std::string reply;
     const bool reached = callIdeTool(pipe, tool, args, &reply);
@@ -227,6 +230,7 @@ void toolWithEvents(const std::string& pipe, const std::string& use, const std::
     const bool failed = !reached || reply.find(R"(\"ok\":false)") != std::string::npos;
     send(R"({"type":"tool","conversationId":"c1","toolUseId":")" + use + R"(","result":)" + jsonString(blocks) + R"(,"isError":)" +
          (failed ? "true" : "false") + "}");
+    return content.is_array() ? mcp::valueText(content[0]["text"]) : std::string("\"\"");
 }
 
 // "\\\\.\\pipe\\x" (JSON-escaped, as rawString gives it) -> \\.\pipe\x
@@ -428,6 +432,23 @@ int main(int argc, char** argv) {
                         toolWithEvents(pipe, "k1", "class_info", R"({"class":"Canvas"})");
                     } else {
                         toolWithEvents(pipe, "k1", "class_edit", R"({"operations":)" + ops + "}");
+                    }
+                }
+                if (scenario == "commands") {
+                    static int calls = 0;
+                    const auto call = [&](const std::string& tool, const std::string& args) {
+                        const std::string answer = toolWithEvents(pipe, "r" + std::to_string(++calls), tool, args);   // a JSON string
+                        send(R"({"type":"delta","conversationId":"c1","text":"ANSWER )" + answer.substr(1, answer.size() - 2) + R"( "})");
+                    };
+                    const std::string sent = rawString(line, "text");
+                    const std::string text = sent.substr(0, sent.find("\\n\\n<ide-context>"));   // the panel's chips
+                    if (text == "cancel") {
+                        call("terminal_cancel", "{}");
+                        call("terminal_output", R"({"waitSeconds":20})");
+                    } else if (text.rfind("start ", 0) == 0) {
+                        call("terminal_run", R"({"command":")" + text.substr(6) + R"(","wait":false})");
+                    } else {
+                        call("terminal_run", R"({"command":")" + text + R"("})");
                     }
                 }
                 if (scenario == "designs") {

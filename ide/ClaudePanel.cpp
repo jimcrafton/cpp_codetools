@@ -118,9 +118,10 @@ namespace codetools
                 return newui::SyncReturn::Handled;
             });
         }
-        if (auto* undo = body.findView<newui::Button>("claudeUndoTurnButton"))
+        undoTurn_ = body.findView<newui::Button>("claudeUndoTurnButton");
+        if (undoTurn_ != nullptr)
         {
-            undo->onClick.add([this](newui::Control&) {
+            undoTurn_->onClick.add([this](newui::Control&) {
                 if (onUndoTurn)
                 {
                     onUndoTurn();
@@ -852,7 +853,7 @@ namespace codetools
         body_->updateLayout();
     }
 
-    void ClaudePanel::setTurnChanges(const std::string& text)
+    void ClaudePanel::setTurnChanges(const std::string& text, bool canUndo)
     {
         if (turnRow_ == nullptr)
         {
@@ -861,6 +862,10 @@ namespace codetools
         if (turnText_ != nullptr)
         {
             turnText_->setText(text);
+        }
+        if (undoTurn_ != nullptr)
+        {
+            undoTurn_->setVisible(canUndo);
         }
         turnRow_->setVisible(!text.empty());
         body_->updateLayout();

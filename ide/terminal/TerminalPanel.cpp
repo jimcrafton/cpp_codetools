@@ -3,6 +3,8 @@
 #include "TerminalTabStrip.h"
 #include "TerminalView.h"
 
+#include <newui/controls.h>
+
 #include <stdexcept>
 
 namespace codetools
@@ -13,6 +15,12 @@ namespace codetools
         setVisible(true);
         strip_ = new TerminalTabStrip();
         addChild(strip_);
+        heading_ = new newui::Label();
+        heading_->setName("terminalHeading");
+        heading_->setTextAlignment(newui::TextAlignment::Left);
+        heading_->setTextRole("MutedText");
+        heading_->setVisible(false);
+        addChild(heading_);
         connect(strip_->onSelect, [this](TerminalTabStrip&, std::size_t index) {
             select(index);
             current().takeFocus();
@@ -64,10 +72,10 @@ namespace codetools
         }
     }
 
-    TerminalView& TerminalPanel::add(const TerminalProfile& profile)
+    TerminalView& TerminalPanel::add(const TerminalProfile& profile, bool front)
     {
         auto* view = new TerminalView();
-        tabs_.push_back({view, profile, freeNumber(profile.name)});
+        tabs_.push_back({view, profile, freeNumber(profile.name), {}});
         addChild(view);
         arrange();
         connect(view->onSwitchTab, [this](TerminalView&, bool next) {
@@ -77,7 +85,7 @@ namespace codetools
             return newui::SyncReturn::Handled;
         });
         onAdded(*this, *view);
-        select(tabs_.size() - 1);
+        select(front ? tabs_.size() - 1 : selected_);
         return *view;
     }
 
@@ -88,6 +96,13 @@ namespace codetools
             tabs_[index].number = freeNumber(profile.name);
         }
         tabs_[index].profile = profile;
+        refresh();
+    }
+
+    void TerminalPanel::setHeading(std::size_t index, const std::string& heading)
+    {
+        tabs_[index].heading = heading;
+        arrange();
         refresh();
     }
 
@@ -122,10 +137,11 @@ namespace codetools
     {
         const newui::Size size = bounds().size();
         strip_->setBounds(newui::Rect(0.0f, 0.0f, size.width, TerminalTabStrip::kHeight));
-        const float height = size.height - TerminalTabStrip::kHeight;
+        heading_->setBounds(newui::Rect(4.0f, TerminalTabStrip::kHeight, size.width > 8.0f ? size.width - 8.0f : 0.0f, kHeadingHeight));
         for (const Tab& tab : tabs_)
         {
-            tab.view->setBounds(newui::Rect(0.0f, TerminalTabStrip::kHeight, size.width, height > 0.0f ? height : 0.0f));
+            const float top = TerminalTabStrip::kHeight + (tab.heading.empty() ? 0.0f : kHeadingHeight);
+            tab.view->setBounds(newui::Rect(0.0f, top, size.width, size.height > top ? size.height - top : 0.0f));
         }
     }
 
@@ -140,5 +156,7 @@ namespace codetools
             tab.view->setName(i == selected_ ? "terminalView" : "terminalViewBehind");   // GUI tests look for the one in view
         }
         strip_->setTabs(std::move(labels), selected_);
+        heading_->setText(tabs_[selected_].heading);
+        heading_->setVisible(!tabs_[selected_].heading.empty());
     }
 }

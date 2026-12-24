@@ -159,7 +159,7 @@ namespace codetools
         // No std handles, said explicitly: when ours are redirected the child would get those instead of the console's.
         si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
         si.lpAttributeList = attributes.list();
-        std::wstring commandLine = newui::utf8ToWide(build::commandLine(options.args));
+        std::wstring commandLine = newui::utf8ToWide(options.rawCommandLine.empty() ? build::commandLine(options.args) : options.rawCommandLine);
         std::wstring environment = options.env ? environmentBlock(*options.env) : std::wstring();
         const std::wstring cwd = options.cwd.wstring();
         PROCESS_INFORMATION pi{};

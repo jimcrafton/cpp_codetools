@@ -1,6 +1,7 @@
 #pragma once
 
 #include "IdeContext.h"
+#include "terminal/CommandMatch.h"
 
 #include <cpptools/classapi.h>
 #include <dbg/service.h>
@@ -40,6 +41,7 @@ namespace codetools
     class BuildController;
     class DebuggerController;
     class ExplorerController;
+    class CommandQuestion;
 
     // The IDE as an MCP server (docs/ide-plan.md, I-M): the tools a client such as Claude Code uses to drive this window. Requests
     // come in on the pipe's threads. The IDE tools run on the UI thread, one at a time, so they see what the user sees, and every
@@ -64,6 +66,10 @@ namespace codetools
         static constexpr long long kMaxScriptWaitSeconds = 600;
         static constexpr std::size_t kMaxScriptArgsChars = 200;   // the question shows them all
         static constexpr std::uintmax_t kMaxScriptBytes = 1u << 20;
+        static constexpr long long kCommandWaitSeconds = 60;      // terminal_run
+        static constexpr long long kMaxCommandSeconds = 86400;    // timeoutSeconds
+        static constexpr std::size_t kMaxCommandChars = 1500;     // as shown to the user, who sees all of it
+        static constexpr std::size_t kMaxCommandRows = 10;
         static constexpr std::size_t kMaxNamedFiles = 4;           // buttons in codetools.newui, mcpRequestFile0 on
         static constexpr std::size_t kMaxNamedFileChars = 40;
         // How long a tool waits for the user's answer on the request bar before it counts as Deny.
@@ -106,6 +112,14 @@ namespace codetools
         void setApprovedDumps(std::vector<std::string> dumps) { approvedDumps_ = std::move(dumps); }
         const std::vector<std::string>& approvedReads() const { return approvedReads_; }
         void setApprovedReads(std::vector<std::string> files) { approvedReads_ = std::move(files); }
+        // Commands terminal_run may run in the open folder without asking. Changed here by "Always allow" and by the user's
+        // Remove in Options; onApprovedCommandsChanged says so.
+        const std::vector<AllowedCommand>& approvedCommands() const { return approvedCommands_; }
+        void setApprovedCommands(std::vector<AllowedCommand> commands) { approvedCommands_ = std::move(commands); }
+        void removeApprovedCommand(const AllowedCommand& command);
+        newui::Delegate<McpController> onApprovedCommandsChanged;
+        // The process that asked for the last terminal_run command (0: none, or unknown). UI thread.
+        unsigned long commandCaller() const { return commandCaller_; }
         // Clients whose file reads were already asked about by their own host (the Claude panel's sidecar): the bar
         // does not ask them again. UI thread.
         void setAskedElsewhere(std::function<bool(unsigned long pid)> asked) { askedElsewhere_ = std::move(asked); }
@@ -156,7 +170,8 @@ namespace codetools
             Launch,    // debug_launch with a symbol path that is not local (see PermissionRequest::symbols)
             Discard,   // close_document dropping edits that did not come from MCP
             Read,      // read_document/open_document/debug_source of a file outside the open folder
-            Script     // run_script: every time, at every policy
+            Script,    // run_script: every time, at every policy
+            Command    // terminal_run: at every policy, unless always allowed
         };
         enum class Verdict
         {
@@ -195,6 +210,7 @@ namespace codetools
             std::string script;       // Script: the text the user is asked about, which is what runs
             std::string scriptArgs;   // its arguments, as JSON
             std::vector<ScriptModule> modules;   // Script
+            scripting::TerminalPlan plan;        // Command
         };
         mcp::JsonReply callGuarded(const std::string& name, const json5::value& args);
         void guard(const std::string& name, const std::string& argsText, const std::string& who, unsigned long pid, PermitPromise reply);
@@ -272,6 +288,17 @@ namespace codetools
         mcp::JsonReply startScript(const PermissionRequest& request);
         mcp::JsonReply scriptResult(long long waitSeconds, long long maxChars);
         mcp::JsonReply cancelScript();
+        static std::size_t tailStart(const std::string& text, long long maxChars);   // of its last maxChars bytes, or just after
+        // terminal_* (McpTerminalTools.cpp). checkCommand throws HostError. showCommand puts the command and what to know about it
+        // under the question; false when it can't be shown whole. commandResult is for the pipe thread.
+        Verdict checkCommand(PermissionRequest& request, const json5::value& args);
+        bool commandApproved(const scripting::TerminalPlan& plan) const;
+        void approveCommand(const scripting::TerminalPlan& plan);
+        bool showCommand(const PermissionRequest& request);
+        void fitCommand();
+        mcp::JsonReply startCommand(const PermissionRequest& request);
+        mcp::JsonReply commandResult(long long waitSeconds, long long maxChars);
+        mcp::JsonReply cancelCommand();
         // The file a designer_* edit would change that is not approved yet, else the .newui; empty when unknown.
         std::string designerFileToChange(const std::string& name, const json5::value& args);
         // Records an MCP edit of path (for close_document's question) and tells the edit observer.
@@ -322,6 +349,9 @@ namespace codetools
         std::vector<std::string> allowedReads_;    // "Allow": until codetools closes
         std::function<bool(unsigned long pid)> askedElsewhere_;
         std::vector<std::string> allowedDumps_;
+        std::vector<AllowedCommand> approvedCommands_;
+        unsigned long long commandRun_ = 0;   // the last command terminal_run started (UI thread)
+        unsigned long commandCaller_ = 0;
         std::unique_ptr<PermissionRequest> pending_;   // the one request on the bar, if any
         newui::View* requestBar_ = nullptr;
         newui::Label* requestText_ = nullptr;
@@ -329,5 +359,6 @@ namespace codetools
         newui::Label* requestFilesText_ = nullptr;
         std::vector<newui::Button*> requestFileButtons_;
         newui::Label* requestFilesMore_ = nullptr;
+        CommandQuestion* requestCommand_ = nullptr;    // in a row of its own, mcpRequestCommand
     };
 }

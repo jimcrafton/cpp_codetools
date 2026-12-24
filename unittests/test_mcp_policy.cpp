@@ -114,6 +114,16 @@ TEST(McpPolicy, RunningAScriptAsksAtEveryLevel) {
     EXPECT_EQ(McpPolicy::levelOf("script_cancel"), PolicyLevel::Standard);
 }
 
+// TM-3: a command too. (One the user always allows is let through by McpController, which compares it.)
+TEST(McpPolicy, RunningACommandAsksAtEveryLevel) {
+    EXPECT_EQ(McpPolicy::levelOf("terminal_run"), PolicyLevel::Standard);
+    EXPECT_FALSE(McpPolicy::allows("terminal_run", PolicyLevel::ReadOnly));
+    EXPECT_TRUE(McpPolicy::asksFirst("terminal_run"));
+    EXPECT_TRUE(McpPolicy::alwaysAsks("terminal_run"));
+    EXPECT_EQ(McpPolicy::levelOf("terminal_output"), PolicyLevel::ReadOnly);
+    EXPECT_EQ(McpPolicy::levelOf("terminal_cancel"), PolicyLevel::Standard);
+}
+
 TEST(McpPolicy, UnderTheOpenFolderIsLexicalAndIgnoresCaseAndSeparators) {
     EXPECT_TRUE(McpPolicy::isUnder("D:/work/proj/src/a.cpp", "D:\\work\\proj"));
     EXPECT_TRUE(McpPolicy::isUnder("d:\\WORK\\Proj\\CMakeLists.txt", "D:/work/proj/"));

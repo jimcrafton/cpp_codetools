@@ -219,6 +219,8 @@ public:
     void hoverText(const std::string& name, std::size_t offset);
     // The text of the native message box the app is showing; "" when none is. Its buttons answer to their letters (key('Y')).
     std::string messageBoxText() const;
+    // The IDE under test, to find what it started.
+    unsigned long processId() const { return pid_; }
     // Asks the main window to close, as its X does, without waiting: for an app that asks something first.
     void requestClose();
     // Asks the app what Windows asks before a shutdown or sign-out (WM_QUERYENDSESSION, to its main window only; nothing

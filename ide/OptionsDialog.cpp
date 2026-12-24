@@ -132,6 +132,58 @@ namespace codetools
         showGroup(OptionsCatalog::groups().front().path);
     }
 
+    OptionsDialog::~OptionsDialog()
+    {
+        if (newui::RunLoop::current())
+        {
+            newui::RunLoop::current().cancelPosts(this);
+        }
+    }
+
+    void OptionsDialog::setAllowedCommands(const std::vector<AllowedCommand>& commands)
+    {
+        clearRows();   // they may point at the old ones
+        commands_.clear();
+        for (const AllowedCommand& command : commands)
+        {
+            CommandRow& row = commands_.emplace_back();
+            row.command = command;
+            row.key = "allowedCommand." + std::to_string(commands_.size() - 1);
+            row.option.setting = {row.key.c_str(), ""};
+            row.option.group = OptionsCatalog::kCommands;
+            row.option.title = shownCommand(command.command);
+            row.option.description = "In " + command.profile + "'s environment, without a shell.";
+            row.option.kind = Kind::Note;
+        }
+        showGroup(group_);
+    }
+
+    const OptionsDialog::CommandRow* OptionsDialog::commandRowOf(const OptionDef& option) const
+    {
+        for (const CommandRow& row : commands_)
+        {
+            if (&row.option == &option)
+            {
+                return &row;
+            }
+        }
+        return nullptr;
+    }
+
+    void OptionsDialog::removeCommand(const AllowedCommand& command)
+    {
+        onCommandRemoved(*this, command);
+        std::vector<AllowedCommand> left;
+        for (const CommandRow& row : commands_)
+        {
+            if (!(row.command == command))
+            {
+                left.push_back(row.command);
+            }
+        }
+        setAllowedCommands(left);
+    }
+
     void OptionsDialog::fillTree()
     {
         auto* model = new newui::StringTreeModel();
@@ -172,7 +224,15 @@ namespace codetools
         group_ = path;
         title_->setText(group->title);
         subtitle_->setText(group->description);
-        showRows(OptionsCatalog::inGroup(path), false);
+        std::vector<const OptionDef*> options = OptionsCatalog::inGroup(path);
+        if (path == OptionsCatalog::kCommands)
+        {
+            for (const CommandRow& row : commands_)
+            {
+                options.push_back(&row.option);
+            }
+        }
+        showRows(options, false);
         showPage(path == OptionsCatalog::kFontsAndColors);
     }
 
@@ -287,7 +347,12 @@ namespace codetools
             row.number->setDesiredSize(newui::Size(kTextFieldWidth, row.number->desiredSize().height));
         }
         row.choice->setVisible(option.kind == Kind::Choice);
-        row.reset->setVisible(option.kind != Kind::Note);
+        const CommandRow* command = commandRowOf(option);
+        row.reset->setVisible(option.kind != Kind::Note || command != nullptr);
+        if (command != nullptr)
+        {
+            row.reset->setDesiredSize(newui::Size(kRemoveWidth, row.reset->desiredSize().height));
+        }
         if (option.kind == Kind::Choice)
         {
             auto* model = new newui::StringListModel();
@@ -322,6 +387,15 @@ namespace codetools
             return newui::SyncReturn::Handled;
         });
         row.reset->onLinkClicked.add([this, key](newui::Label&) {
+            if (const CommandRow* clicked = commandRowOf(*key))
+            {
+                // After this click, as it frees the row. Idle work: a dialog's loop does not run post()s.
+                newui::RunLoop::current().postIdle(this, [this, command = clicked->command]() {
+                    removeCommand(command);
+                    return true;   // once
+                });
+                return newui::SyncReturn::Handled;
+            }
             edit(*key, newui::utf8ToWide(key->setting.defaultValue));
             return newui::SyncReturn::Handled;
         });
@@ -364,8 +438,9 @@ namespace codetools
         }
         filling_ = false;
         const bool changed = option.kind != Kind::Note && value != newui::utf8ToWide(option.setting.defaultValue);
-        row.reset->setText(changed ? "Reset" : "");
-        row.reset->setHotLink(changed);
+        const bool command = commandRowOf(option) != nullptr;
+        row.reset->setText(command ? "Remove" : changed ? "Reset" : "");
+        row.reset->setHotLink(command || changed);
     }
 
     void OptionsDialog::fitRows()
