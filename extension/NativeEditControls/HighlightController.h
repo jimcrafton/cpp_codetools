@@ -56,6 +56,10 @@ namespace CodeToolsVsix
     // kInactiveStyleName with the text faded: the theme background over it at half strength (TextStyle::overlayColor).
     constexpr const char* kInactiveFadedStyleName = "inactiveFaded";
 
+    // Collapses each of `folds` that starts where a collapsed one of `current` does, and expands the rest: a fresh
+    // analysis does not know what was collapsed.
+    void keepCollapsed(std::vector<newui::text::TextFold>& folds, const std::vector<newui::text::TextFold>& current);
+
     // `ranges` with the skipped-code lines (kInactiveStyleName) switched to the faded look when `fade`.
     std::vector<newui::text::TextStyleRange> withInactiveLook(const std::vector<newui::text::TextStyleRange>& ranges, bool fade);
 

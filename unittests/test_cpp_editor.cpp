@@ -1539,6 +1539,22 @@ TEST(CppEditor, TurningTheNotesOffKeepsTheTintAndDropsTheText) {
     EXPECT_TRUE(ranges[0].annotation.empty());
 }
 
+TEST(CppEditor, FreshFoldsKeepWhatWasCollapsed) {
+    using newui::text::TextFold;
+    const std::vector<TextFold> current = { { 40, 5, u"...", true }, { 10, 90, u"...", false }, { 20, 5, u"...", true }, { 70, 5, u"...", true } };
+    std::vector<TextFold> folds = { { 10, 91, u"...", true }, { 20, 6, u"..." }, { 21, 3, u"..." }, { 40, 5, u"..." }, { 40, 2, u"..." } };
+
+    CodeToolsVsix::keepCollapsed(folds, current);
+    EXPECT_FALSE(folds[0].collapsed) << "open before, open now";
+    EXPECT_TRUE(folds[1].collapsed) << "its length may change";
+    EXPECT_FALSE(folds[2].collapsed);
+    EXPECT_TRUE(folds[3].collapsed);
+    EXPECT_TRUE(folds[4].collapsed) << "both that start there";
+
+    CodeToolsVsix::keepCollapsed(folds, {});
+    for (const TextFold& fold : folds) EXPECT_FALSE(fold.collapsed);
+}
+
 TEST(CppEditor, FadingSwitchesTheSkippedLinesToTheFadedStyleAndLeavesTheRest) {
     using newui::text::TextStyleRange;
     const std::vector<TextStyleRange> ranges = { { 0, 6, CodeToolsVsix::kInactiveStyleName }, { 7, 3, CodeToolsVsix::kProblemStyleName } };

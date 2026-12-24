@@ -3,7 +3,8 @@
 *Measured 2026-12-24, on the machine described in [benchmarks.md](benchmarks.md) (60 Hz screen).*
 
 **In short:** codetools opens a 2 MB file fastest and in the least memory, but typing gets slow from 2 MB up and the
-editor freezes at 50 MB. It was just as slow before the newui port. VS Code and Visual Studio type at full speed at every size. Page Down does nothing in our editor.
+editor freezes at 50 MB. It was just as slow before the newui port. Two fixes (below) make
+typing at 2 MB about five times faster and remove the long freezes at 10 MB; the tables here are from before them. VS Code and Visual Studio type at full speed at every size. Page Down does nothing in our editor.
 
 ## What was measured
 
@@ -68,8 +69,8 @@ Opening, from starting the program:
 ## Limits of these numbers
 
 - One run per editor and size. The 2 MB typing figure came out the same (335 ms) in an earlier trial run.
-- 2 MB being slower than 10 MB is not explained. One guess: at 2 MB the background passes finish between two keys, so
-  their results are applied just as the next key arrives.
+- 2 MB is slower than 10 MB because its highlight passes finish between two keys, so nearly every key waits for one to be
+  applied (see "Where the time went").
 - Fast typing was not compared between the three editors: in that run the tool misread it when the editor froze. It was
   fixed for the comparison below.
 - Memory adds up each process's private bytes.
@@ -95,19 +96,56 @@ two rounds. Milliseconds, round 1 / round 2:
 Memory is the same too (0.6 and 2.2 GB). The port added `newui::toWideString(...text())` copies of the whole document in
 many places; they make no measurable difference here, so they are not the main cost. 50 MB was not compared.
 
-## Not known yet
+## Where the time went
 
-- **Where the UI thread's time goes.** Not profiled.
+Timers and stack samples of the UI thread while typing. The typing itself was not the main cost: a highlight pass landing
+(`HighlightController::applyColors`) was, and two things in it.
+
+| Median | 2 MB | 10 MB |
+|---|---|---|
+| Keeping folds collapsed: each new fold searched all the current ones (16,764 and 83,418 folds) | 340 ms | about 5.5 s (estimated) |
+| The layout rebuilt in full, because the pass changed the font runs | 412 ms | 1.1 to 1.7 s |
+
+About 80% of the rebuild was `PieceTree::findLineBreak`, which scanned its piece from the start again for every line.
+
+**Fixed:** `keepCollapsed` looks the folds up in a sorted list (under 1 ms), and `findLineBreak` looks ahead from where it
+is first. `0ed9f3e` with newui `9074fec`, without and with the two fixes, in turns; milliseconds, round 1 / round 2:
+
+| | File | Without | With |
+|---|---|---|---|
+| Type one letter, top, median | 2 MB | 468 / 468 | **100 / 86** |
+| | 10 MB | 267 / 251 | 268 / 267 |
+| Enter, median | 2 MB | 235 / 234 | **48 / 51** |
+| | 10 MB | 315 / 283 | 266 / 253 |
+| Enter, slowest | 10 MB | 3,704 / 2,308 | **370 / 332** |
+| Mouse wheel, slowest step | 10 MB | 5,796 / 5,746 | **65 / 52** |
+| Ctrl+Home | 10 MB | 3,659 / 3,540 | **36 / 33** |
+| Fast typing, top: the screen catches up | 2 MB | 736 / 682 | **298 / 298** |
+| | 10 MB | 2,367 / 2,374 | **slower: 3,354 / 3,286** |
+| Fast typing, end | 10 MB | 1,369 / 1,322 | **slower: 2,388 / 2,368** |
+
+The machine was slower that day than for the tables above, so compare only within this one. Why fast typing at 10 MB got
+slower is not known. With the fixes, 50 MB (one run) no longer stops answering for good, but is still not usable: 533 ms a
+key, the slowest Enter 14 s, Ctrl+Home 7 s.
+
+## What is left
+
+At 10 MB every key costs 60 to 85 ms, more than the 33 ms between two keys when typing fast. Per key: `TextLayoutEngine::update`
+38 ms (18 moving the line list, 8 shifting later lines, 5 positioning, 4 comparing font runs), `TextControl::catchUp` 23 ms
+and `TextController::adjustRunsForEdit` 10 ms (both walk all 1.4 million colour runs). Besides that,
+`ProjectExplorer::selectAtCaret` took about half of the UI thread while typing key after key: it normalizes the path of every
+symbol in the tree each time.
 
 ## Next steps
 
-1. Profile the UI thread while typing in `big_2mb.cpp` and `big_10mb.cpp`. Candidates from reading the code: shifting
-   every style range and fold on an edit, the layout, and `applyColors` / `applyOverlay` when a pass lands.
-2. Add Page Up / Page Down to newui's `TextControl`. They were missing before the port too. `codetools_bench_gui`'s
+1. `ProjectExplorer::selectAtCaret`: normalize the paths once, when the tree is built.
+2. Find out why fast typing at 10 MB got slower, then make the per-key work above independent of the file's size.
+3. When only the font runs change, keep the lines and update just the ones whose runs differ.
+4. Add Page Up / Page Down to newui's `TextControl`. They were missing before the port too. `codetools_bench_gui`'s
    `pageDownMs` has been timing a key that does nothing, so the "page down" result in benchmarks.md means nothing.
-3. Decide on a large-file mode: above some size, turn off libclang, the outline and perhaps colouring, and say so in the
+5. Decide on a large-file mode: above some size, turn off libclang, the outline and perhaps colouring, and say so in the
    status bar.
-4. Reduce memory: about 180 times the file's size at 50 MB.
+6. Reduce memory: about 180 times the file's size at 50 MB.
 
 ## Running it again
 

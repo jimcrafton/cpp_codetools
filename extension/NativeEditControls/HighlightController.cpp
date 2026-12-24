@@ -435,11 +435,7 @@ namespace CodeToolsVsix
         if (result.foldsValid) {
             std::vector<newui::text::TextFold> folds = std::move(result.folds);
             const std::vector<newui::text::TextFold>& current = control_.folds();
-            for (newui::text::TextFold& fold : folds) {
-                fold.collapsed = std::any_of(current.begin(), current.end(), [&](const newui::text::TextFold& old) {
-                    return old.collapsed && old.start == fold.start;
-                });
-            }
+            keepCollapsed(folds, current);
             std::sort(folds.begin(), folds.end(), [](const newui::text::TextFold& a, const newui::text::TextFold& b) {
                 return a.start != b.start ? a.start < b.start : a.length > b.length;
             });
@@ -464,6 +460,19 @@ namespace CodeToolsVsix
         }
         if (onOverlayApplied_) {
             onOverlayApplied_(overlay);
+        }
+    }
+
+    void keepCollapsed(std::vector<newui::text::TextFold>& folds, const std::vector<newui::text::TextFold>& current)
+    {
+        // A lookup, not a search of `current` per fold: a 10 MB file has 80,000 folds, and this runs on the UI thread.
+        std::vector<std::size_t> collapsed;
+        for (const newui::text::TextFold& fold : current) {
+            if (fold.collapsed) collapsed.push_back(fold.start);
+        }
+        std::sort(collapsed.begin(), collapsed.end());
+        for (newui::text::TextFold& fold : folds) {
+            fold.collapsed = std::binary_search(collapsed.begin(), collapsed.end(), fold.start);
         }
     }
 
