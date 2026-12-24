@@ -23,6 +23,7 @@ namespace codetools
     struct PtyOptions
     {
         std::vector<std::string> args;           // args[0] is the program
+        std::string rawCommandLine;              // used as is instead of args when set (cmd.exe's own quoting)
         std::filesystem::path cwd;               // empty: this process's
         std::optional<build::Environment> env;   // empty: this process's
         TerminalSize size;

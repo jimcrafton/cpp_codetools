@@ -263,6 +263,19 @@ namespace codetools
             tool("script_status", "Whether the last run_script script still runs, and its output.",
                  {{"waitSeconds", "integer", "Wait up to this long for it to end (default 0)."}, {"maxChars", "integer", "How much of the output's end (default 20000)."}}),
             tool("script_cancel", "Stops the script run_script started."),
+            tool("terminal_run", "Runs one command in the open folder, in a new shell in the Terminal panel's Claude tab, where the user sees it. The "
+                                 "user is asked first, up to a minute, unless they always allow exactly this command (possible for a program "
+                                 "and its arguments without pipes, redirection, variables or a second command). One command at a time. Answers "
+                                 "with the exit code and the output's end, or, after 60 seconds, that it still runs. What a command leaves "
+                                 "running is stopped when it ends. Prefer build_run for building.",
+                 {{"command", "string", "The command, one line for Command Prompt."},
+                  {"profile", "string", "PowerShell (default), Command Prompt or Developer PowerShell (with Visual Studio's build tools)."},
+                  {"timeoutSeconds", "integer", "Stop it after this long (default: never)."},
+                  {"wait", "boolean", "Wait for its end, up to 60 seconds (default true)."}},
+                 {"command"}),
+            tool("terminal_output", "Whether the last terminal_run command still runs, its exit code, and its output.",
+                 {{"waitSeconds", "integer", "Wait up to this long for it to end (default 0, at most 600)."}, {"maxChars", "integer", "How much of the output's end (default 20000)."}}),
+            tool("terminal_cancel", "Stops the command terminal_run started, and everything it started."),
         };
         for (mcp::ToolInfo& t : cmakeTools())
         {

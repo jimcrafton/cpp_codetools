@@ -43,7 +43,8 @@ TEST_F(ClaudeApprovals, TheRulesFollowThePlan) {
         EXPECT_EQ(rule(ide(tool)), A::Rule::Allow) << tool;
     }
     // The IDE's own bar asks about these when it must: no second question from the panel.
-    for (const char* tool : {"open_folder", "close_document", "debug_attach", "debug_open_dump", "run_script", "add_target", "new_project"}) {
+    for (const char* tool : {"open_folder", "close_document", "debug_attach", "debug_open_dump", "run_script", "add_target", "new_project",
+                             "terminal_run", "terminal_output", "terminal_cancel"}) {
         EXPECT_EQ(rule(ide(tool)), A::Rule::Allow) << tool;
     }
     for (const char* tool : {"build_select", "build_configure", "build_run"}) {

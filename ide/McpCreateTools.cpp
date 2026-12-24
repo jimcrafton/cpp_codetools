@@ -254,7 +254,7 @@ namespace codetools
         const scripting::CreateResult plan = context_->hosts.create->newProject(spec, true);
         request.kind = Ask::Project;
         request.path = plan.folder;
-        request.plan = wholePlan(plan);
+        request.projectPlan = wholePlan(plan);
 
         std::string name = spec.projectTemplate;
         std::string chosen;
@@ -358,7 +358,7 @@ namespace codetools
             throw std::runtime_error("McpController::newProject: the user was not asked");
         }
         const scripting::NewProjectSpec spec = projectSpec(args);
-        if (wholePlan(context_->hosts.create->newProject(spec, true)) != allowed_->plan)
+        if (wholePlan(context_->hosts.create->newProject(spec, true)) != allowed_->projectPlan)
         {
             throw HostError("the template changed while the user was being asked: " + allowed_->path + " was not made");
         }

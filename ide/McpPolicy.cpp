@@ -21,7 +21,7 @@ namespace codetools
                                                      "read_output",  "build_presets",  "build_status",  "build_output",
                                                      "list_problems", "cmake_target", "designer_state", "designer_classes",
                                                      "class_find", "class_info", "class_relations", "script_status",
-                                                     "project_templates"};
+                                                     "project_templates", "terminal_output"};
             return tools;
         }
 
@@ -32,7 +32,8 @@ namespace codetools
                                                      "build_run",        "build_cancel",        "cmake_add_source", "cmake_remove_source",
                                                      "cmake_add_link",   "cmake_remove_link", "designer_edit", "designer_wire",
                                                      "designer_create_controller", "class_edit", "diagram_edit",
-                                                     "run_script", "script_cancel", "new_file", "add_target", "new_project"};
+                                                     "run_script", "script_cancel", "new_file", "add_target", "new_project",
+                                                     "terminal_run", "terminal_cancel"};
             return tools;
         }
 
@@ -82,7 +83,7 @@ namespace codetools
                                                  "designer_edit", "designer_wire", "designer_create_controller", "diagram_edit",
                                                  "cmake_remove_source", "cmake_add_link", "cmake_remove_link", "close_document",
                                                  "debug_attach", "debug_open_dump", "debug_launch", "read_document", "open_document",
-                                                 "debug_source", "run_script", "add_target", "new_project"};
+                                                 "debug_source", "run_script", "add_target", "new_project", "terminal_run"};
         return tools.count(tool) != 0;
     }
 

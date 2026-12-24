@@ -24,6 +24,7 @@
 #include "hosts/DesignerHostController.h"
 #include "hosts/DocumentHostController.h"
 #include "hosts/ShellHostsController.h"
+#include "hosts/TerminalHostController.h"
 #include "scripting/ScriptingController.h"
 #include "terminal/TerminalController.h"
 
@@ -235,6 +236,7 @@ namespace codetools
         context_.hosts.designer = designerHost;
         context_.hosts.debugger = debuggerHost;
         context_.hosts.create = createHost;
+        context_.hosts.terminal = root.createOwned<TerminalHostController>(*terminal_, *explorer_, *build_);
         if (!options_.claudeSidecar.empty())
         {
             claude_->setSidecarOverride(options_.claudeSidecar, {options_.claudeScenario});
@@ -272,6 +274,10 @@ namespace codetools
         newProject_->bind(context_, *createHost, *explorer_, session_);
         addTarget_->bind(context_, *build_, *explorer_, *createHost);
         terminal_->bind(context_, *explorer_, *build_);
+        connect(terminal_->commandRun().onFinished, [this](CommandRun&, const FolderChanges& changes) {
+            claude_->commandFinished(mcp_->commandCaller(), changes);
+            return newui::SyncReturn::Handled;
+        });
         scripting_->bind(context_, *explorer_, *build_, *debugger_);
         bob_->bind(context_, *build_);
         cpp_->bind(context_);
@@ -372,6 +378,11 @@ namespace codetools
         OptionsDialog dialog;
         dialog.setSettingsPath(settingsFile_ != nullptr ? settingsFile_->path() : std::filesystem::path());
         dialog.onApplied = [this]() { loadSettings(); };
+        dialog.setAllowedCommands(mcp_->approvedCommands());
+        connect(dialog.onCommandRemoved, [this](OptionsDialog&, const AllowedCommand& command) {
+            mcp_->removeApprovedCommand(command);
+            return newui::SyncReturn::Handled;
+        });
         dialog.showModal(&frame());
         if (dialog.openFileRequested() && settingsFile_ != nullptr && !settingsFile_->path().empty())
         {

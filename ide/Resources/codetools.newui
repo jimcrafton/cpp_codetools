@@ -202,6 +202,16 @@
         ]
       },
       {
+        type: "SubView",
+        name: "mcpRequestCommand",
+        visible: false,
+        desiredSize: { type: "Size", width: 0, height: 60 },
+        desiredSizeOverride: true,
+        layout: { type: "FlexLayout", orientation: "Vertical" },
+        style: { type: "ViewStyle", backgroundRole: "HighlightBackground" },
+        childViews: []
+      },
+      {
         // run_script: the files beside the script that the user should look at too (McpController::nameModules). add_target and
         // new_project: what they would do, as many lines as it takes (showDetails).
         type: "SubView",

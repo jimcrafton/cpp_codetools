@@ -862,6 +862,7 @@ add_executable(codetools
     ide/McpDesignerTools.cpp
     ide/McpClassTools.cpp
     ide/McpScriptTools.cpp
+    ide/McpTerminalTools.cpp
     ide/McpPolicy.cpp
     ide/McpTools.cpp
     ide/LaunchSettingsDialog.cpp
@@ -885,6 +886,7 @@ add_executable(codetools
     ide/hosts/DocumentHostController.cpp
     ide/hosts/DocumentLookup.cpp
     ide/hosts/ShellHostsController.cpp
+    ide/hosts/TerminalHostController.cpp
     ide/hosts/TextEdits.cpp
     ide/scripting/PythonConsolePanel.cpp
     ide/scripting/ScriptConsoleModel.cpp
@@ -893,6 +895,10 @@ add_executable(codetools
     ide/scripting/ScriptingController.cpp
     ide/Session.cpp
     ide/StateFile.cpp
+    ide/terminal/CommandMatch.cpp
+    ide/terminal/CommandQuestion.cpp
+    ide/terminal/CommandRun.cpp
+    ide/terminal/FolderWatch.cpp
     ide/terminal/PtySession.cpp
     ide/terminal/Shell.cpp
     ide/terminal/TerminalController.cpp

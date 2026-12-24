@@ -146,6 +146,8 @@ add_executable(ide_tests test_text_edits.cpp ../ide/hosts/TextEdits.cpp test_wor
     test_terminal_selection.cpp ../ide/terminal/TerminalSelection.cpp
     test_terminal_links.cpp ../ide/terminal/TerminalLinks.cpp
     test_terminal_profiles.cpp ../ide/terminal/TerminalProfiles.cpp
+    test_command_match.cpp ../ide/terminal/CommandMatch.cpp
+    test_command_run.cpp ../ide/terminal/FolderWatch.cpp
     test_terminal_search.cpp ../ide/terminal/TerminalSearch.cpp
     test_terminal_keys.cpp ../ide/terminal/TerminalKeys.cpp ../ide/terminal/TerminalPalette.cpp
     ../ide/terminal/TerminalGrid.cpp ../ide/terminal/Unicode.cpp ../ide/terminal/VtParser.cpp

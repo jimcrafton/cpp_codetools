@@ -410,6 +410,8 @@ namespace codetools
         tool_.clear();
         turnEdits_.clear();
         undoable_.clear();   // only the last turn is undone
+        commandChanges_ = {};
+        commandFiles_ = 0;
         if (panel_)
         {
             panel_->setContinueOffer("");
@@ -1022,6 +1024,7 @@ namespace codetools
             panel_->clearConversation();
         }
         undoable_.clear();
+        commandFiles_ = 0;
         showTurnChanges();
         if (panel_)
         {
@@ -1136,6 +1139,7 @@ namespace codetools
         showNextApproval();
         usage_.openConversation(tokensOf(current_.usage));
         undoable_.clear();
+        commandFiles_ = 0;
         showTurnChanges();
         if (panel_)
         {
@@ -1489,6 +1493,7 @@ namespace codetools
             undoable_ = std::move(turnEdits_);
             turnEdits_.clear();
         }
+        listCommandChanges();
         refreshChips();   // the turn's files may have changed the active tab: settle the layout with the turn row
         showTurnChanges();
         showNextApproval();
@@ -1890,13 +1895,74 @@ namespace codetools
         {
             return;
         }
-        if (undoable_.empty())
+        const auto files = [](std::size_t count) { return std::to_string(count) + (count == 1 ? " file" : " files"); };
+        // The files are listed in the conversation, Claude's own edits with their diffs.
+        std::string text = undoable_.empty() ? std::string() : "Changed " + files(undoable_.size());
+        if (commandFiles_ > 0)
         {
-            panel_->setTurnChanges("");
+            text += (text.empty() ? "" : "; ") + files(commandFiles_) + " changed by a command";
+        }
+        panel_->setTurnChanges(text, !undoable_.empty());
+    }
+
+    void ClaudeController::commandFinished(unsigned long pid, const FolderChanges& changes)
+    {
+        if (!host_->owns(pid))
+        {
             return;
         }
-        // The files are listed in the conversation, with their diffs.
-        panel_->setTurnChanges("Changed " + std::to_string(undoable_.size()) + (undoable_.size() == 1 ? " file" : " files"));
+        for (const FolderChanges::File& file : changes.files)
+        {
+            const auto same = [&file](const FolderChanges::File& there) { return there.path == file.path; };
+            const auto there = std::find_if(commandChanges_.files.begin(), commandChanges_.files.end(), same);
+            if (there != commandChanges_.files.end())
+            {
+                there->deleted = file.deleted;
+            }
+            else
+            {
+                commandChanges_.files.push_back(file);
+            }
+        }
+        commandChanges_.incomplete = commandChanges_.incomplete || changes.incomplete;
+        if (!working_)   // it went on after its turn
+        {
+            listCommandChanges();
+            showTurnChanges();
+        }
+    }
+
+    void ClaudeController::listCommandChanges()
+    {
+        const FolderChanges changes = std::move(commandChanges_);
+        commandChanges_ = {};
+        if (changes.files.empty() && !changes.incomplete)
+        {
+            return;
+        }
+        const std::filesystem::path folder = std::filesystem::u8path(explorer_.folder());
+        std::string names;
+        for (std::size_t i = 0; i < changes.files.size() && i < kMaxCommandFilesNamed; ++i)
+        {
+            const FolderChanges::File& file = changes.files[i];
+            const std::filesystem::path relative = file.path.lexically_relative(folder);
+            names += (i == 0 ? "" : ", ") + (relative.empty() ? file.path : relative).u8string() + (file.deleted ? " (deleted)" : "");
+        }
+        if (changes.files.size() > kMaxCommandFilesNamed)
+        {
+            names += " and " + std::to_string(changes.files.size() - kMaxCommandFilesNamed) + " more";
+        }
+        std::string note = "Changed by a command (Undo this turn leaves these): " + (names.empty() ? std::string("nothing found") : names) + ".";
+        if (changes.incomplete)
+        {
+            note += " Too much changed at once to follow it all: deleted files may be missing.";
+        }
+        commandFiles_ += changes.files.size();
+        say("Claude: " + note);
+        if (panel_)
+        {
+            panel_->appendNote(note);
+        }
     }
 
     void ClaudeController::undoTurn()

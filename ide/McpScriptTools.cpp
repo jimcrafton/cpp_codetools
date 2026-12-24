@@ -257,6 +257,16 @@ namespace codetools
         }
     }
 
+    std::size_t McpController::tailStart(const std::string& text, long long maxChars)
+    {
+        std::size_t from = maxChars > 0 && text.size() > static_cast<std::size_t>(maxChars) ? text.size() - static_cast<std::size_t>(maxChars) : 0;
+        while (from < text.size() && (static_cast<unsigned char>(text[from]) & 0xC0u) == 0x80u)
+        {
+            ++from;   // not inside a UTF-8 character
+        }
+        return from;
+    }
+
     // On the pipe thread, where waiting holds nobody up.
     mcp::JsonReply McpController::scriptResult(long long waitSeconds, long long maxChars)
     {
@@ -284,12 +294,7 @@ namespace codetools
                 std::this_thread::sleep_for(std::chrono::milliseconds(kClassEditPollMs));
                 continue;
             }
-            std::size_t from = maxChars > 0 && now.output.size() > static_cast<std::size_t>(maxChars) ? now.output.size() - static_cast<std::size_t>(maxChars)
-                                                                                                    : 0;
-            while (from < now.output.size() && (static_cast<unsigned char>(now.output[from]) & 0xC0u) == 0x80u)
-            {
-                ++from;   // not inside a UTF-8 character
-            }
+            const std::size_t from = tailStart(now.output, maxChars);
             mcp::ResultBuilder b;
             b.str("path", now.file).boolean("running", now.running);
             if (now.running)

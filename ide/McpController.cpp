@@ -12,6 +12,7 @@
 #include "McpTools.h"
 #include "OutputController.h"
 #include "hosts/DocumentLookup.h"
+#include "terminal/CommandQuestion.h"
 
 #include <DesignerEditor.h>
 #include <DocumentTabs.h>
@@ -90,6 +91,25 @@ namespace codetools
             });
             requestFileButtons_.push_back(button);
         }
+        newui::View* commandRow = root.findView("mcpRequestCommand");
+        if (commandRow == nullptr)
+        {
+            throw std::runtime_error("McpController::bind: codetools.newui has no mcpRequestCommand row");
+        }
+        requestCommand_ = new CommandQuestion();
+        requestCommand_->setName("mcpRequestCommandText");
+        requestCommand_->setVisible(true);
+        requestCommand_->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
+        commandRow->addChild(requestCommand_);
+        connect(commandRow->onSizeChanged, [this](newui::View&, const newui::Size&) {
+            newui::RunLoop::current().post(this, [this]() {   // not inside the layout
+                if (pending_ != nullptr && pending_->kind == Ask::Command)
+                {
+                    fitCommand();
+                }
+            });
+            return newui::SyncReturn::Ignored;
+        });
         connect(context.documents->onSaved, [this](DocumentsController&, const std::string& path) {
             if (inToolCall_ || mcpScriptCalls())
             {
@@ -326,6 +346,18 @@ namespace codetools
                 return Verdict::Refuse;
             }
         }
+        if (name == "terminal_run")
+        {
+            try
+            {
+                return checkCommand(request, args);
+            }
+            catch (const scripting::HostError& e)
+            {
+                error = e.what();
+                return Verdict::Refuse;
+            }
+        }
         if (name == "open_folder")
         {
             request.kind = Ask::Folder;
@@ -454,6 +486,17 @@ namespace codetools
         {
             return debugTool ? callDebug(name, args) : runOnUi(name, args);
         }
+        if (name == "terminal_run")
+        {
+            try
+            {
+                context_->hosts.terminal->prepareProfile(argString(args, "profile"));   // may take seconds: not on the UI thread
+            }
+            catch (const std::exception& e)
+            {
+                return mcp::errorResult(e.what());
+            }
+        }
         auto reply = std::make_shared<std::promise<Permit>>();
         std::future<Permit> result = reply->get_future();
         const mcp::ClientProcess* client = mcp::PipeServer::callingClient();
@@ -497,6 +540,10 @@ namespace codetools
         if (name == "run_script" && mcp::jget(answer.doc(), "ok").get_bool(false))
         {
             return scriptResult(argInt(args, "waitSeconds", kDefaultScriptWaitSeconds), static_cast<long long>(kDefaultOutputChars));
+        }
+        if (name == "terminal_run" && mcp::jget(answer.doc(), "ok").get_bool(false))
+        {
+            return commandResult(argBool(args, "wait", true) ? kCommandWaitSeconds : 0, static_cast<long long>(kDefaultOutputChars));
         }
         return answer;
     }
@@ -575,6 +622,15 @@ namespace codetools
             case Ask::Project:
                 question = client + " wants to " + request.question + " Asked every time.";
                 break;
+            case Ask::Command:
+                if (!showCommand(request))
+                {
+                    request.reply->set_value(Permit{mcp::toJsonText(mcp::errorResult(
+                        "the command is too long to show the user whole in the IDE's window: put it in a file they can read, and run that"))});
+                    return;
+                }
+                question = client + " wants to run a command, shown below.";
+                break;
             }
             if (!request.symbols.empty())
             {
@@ -587,8 +643,13 @@ namespace codetools
                 // Nothing to remember for the rest: attach is asked every time, a discard is about this one state, and a
                 // symbol path is allowed per call.
                 alwaysAllowButton_->setVisible((request.kind == Ask::Folder || request.kind == Ask::File || request.kind == Ask::Dump ||
-                                                request.kind == Ask::Read) &&
+                                                request.kind == Ask::Read ||
+                                                (request.kind == Ask::Command && !request.plan.program.empty())) &&
                                                request.symbols.empty());
+            }
+            if (request.kind == Ask::Command)   // for the output and the observer; the bar has its own row for it
+            {
+                question = client + " wants to run in " + request.plan.profile + ", in " + request.plan.folder + ": " + request.path;
             }
             question += request.kind == Ask::Project || request.kind == Ask::Question ? showDetails(request) : nameModules(request);   // for the output and the observer; the bar has its own row for them
             pending_ = std::make_unique<PermissionRequest>(std::move(request));
@@ -633,6 +694,10 @@ namespace codetools
         {
             return Permit{mcp::toJsonText(startScript(request))};
         }
+        if (request.kind == Ask::Command)
+        {
+            return Permit{mcp::toJsonText(startCommand(request))};
+        }
         if (request.kind == Ask::Attach || request.kind == Ask::Dump || request.kind == Ask::Launch)
         {
             return Permit{{}, true, request.created};
@@ -664,6 +729,7 @@ namespace codetools
         {
             requestBar_->setVisible(false);
             requestFiles_->setVisible(false);
+            requestCommand_->parent()->setVisible(false);
             context_->frame->rootView().updateLayout();
         }
         std::string what;
@@ -710,6 +776,10 @@ namespace codetools
             what = "making the project " + request->path;
             notDone = request->path + " was not made";
             break;
+        case Ask::Command:
+            what = "running " + request->path;
+            notDone = "the command was not run";
+            break;
         }
         if (!request->symbols.empty())
         {
@@ -719,7 +789,7 @@ namespace codetools
         {
             const bool always = answer == Answer::AlwaysAllow && request->symbols.empty() &&
                                 (request->kind == Ask::Folder || request->kind == Ask::File || request->kind == Ask::Dump ||
-                                 request->kind == Ask::Read);
+                                 request->kind == Ask::Read || (request->kind == Ask::Command && !request->plan.program.empty()));
             if (request->kind == Ask::Folder)
             {
                 if (always && !folderApproved(request->path))
@@ -734,6 +804,11 @@ namespace codetools
             else if (request->kind == Ask::Read)
             {
                 (always ? approvedReads_ : allowedReads_).push_back(request->path);   // reading only, not changing
+            }
+            else if (request->kind == Ask::Command && always)
+            {
+                approveCommand(request->plan);
+                request->plan.withoutShell = true;
             }
             else if (request->kind == Ask::Dump && request->outside)
             {
@@ -852,6 +927,10 @@ namespace codetools
                 subject = argString(args, key);
             }
         }
+        if (name == "terminal_run")
+        {
+            subject = shownCommand(argString(args, "command"));
+        }
         const long long line = argInt(args, "line", 0);
         if (!subject.empty() && line > 0)
         {
@@ -896,6 +975,10 @@ namespace codetools
         if (name == "script_status")
         {
             return scriptResult(argInt(args, "waitSeconds", 0), argInt(args, "maxChars", static_cast<long long>(kDefaultOutputChars)));
+        }
+        if (name == "terminal_output")
+        {
+            return commandResult(argInt(args, "waitSeconds", 0), argInt(args, "maxChars", static_cast<long long>(kDefaultOutputChars)));
         }
         return runOnUi(name, args);
     }
@@ -1046,6 +1129,10 @@ namespace codetools
             if (name == "script_cancel")
             {
                 return cancelScript();
+            }
+            if (name == "terminal_cancel")
+            {
+                return cancelCommand();
             }
             if (name == "cmake_target")
             {

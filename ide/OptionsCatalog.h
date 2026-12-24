@@ -57,6 +57,8 @@ namespace codetools
         static constexpr std::size_t kMaxTextChars = 4000;   // a list of folders
         // A group with a page of its own (FontsColorsPage) in place of option rows.
         static constexpr const char* kFontsAndColors = "Text Editor/Fonts and Colors";
+        // The group the dialog adds the open folder's always allowed commands to.
+        static constexpr const char* kCommands = "Claude/Commands";
 
         // Tree order: each group after its parent.
         static const std::vector<OptionGroup>& groups();

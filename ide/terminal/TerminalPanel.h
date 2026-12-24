@@ -8,6 +8,11 @@
 #include <string>
 #include <vector>
 
+namespace newui
+{
+    class Label;
+}
+
 namespace codetools
 {
     class TerminalTabStrip;
@@ -30,9 +35,11 @@ namespace codetools
         std::size_t selected() const { return selected_; }
         TerminalView& current() const { return *tabs_[selected_].view; }
 
-        // Adds a tab after the others and selects it.
-        TerminalView& add(const TerminalProfile& profile);
+        // Adds a tab after the others and selects it, unless it is to stay behind.
+        TerminalView& add(const TerminalProfile& profile, bool front = true);
         void setProfile(std::size_t index, const TerminalProfile& profile);
+        // A line above the tab's terminal; empty: none.
+        void setHeading(std::size_t index, const std::string& heading);
         void select(std::size_t index);
         // Removes a tab and its view, which ends its shell. Not the only one, and not from an event of that view.
         void remove(std::size_t index);
@@ -49,13 +56,17 @@ namespace codetools
             TerminalView* view = nullptr;   // a child
             TerminalProfile profile;
             std::size_t number = 1;         // among those of its profile: "PowerShell 2"
+            std::string heading;
         };
 
         std::size_t freeNumber(const std::string& name) const;
         void arrange();
         void refresh();
 
+        static constexpr float kHeadingHeight = 22.0f;
+
         TerminalTabStrip* strip_ = nullptr;
+        newui::Label* heading_ = nullptr;   // the selected tab's
         std::vector<Tab> tabs_;
         std::size_t selected_ = 0;
     };
