@@ -615,8 +615,8 @@ TEST(DesignerComponents, AChipIsRenamedInPlace)
     f.tray().beginRename(controller);
     ASSERT_NE(f.tray().renameField(), nullptr);
     EXPECT_TRUE(f.tray().renameField()->isVisible());
-    EXPECT_EQ(f.tray().renameField()->text(), L"listController1");
-    f.tray().renameField()->setText(L"peopleController");
+    EXPECT_EQ(f.tray().renameField()->text(), u"listController1");
+    f.tray().renameField()->setText(u"peopleController");
     f.tray().commitRename();
     EXPECT_FALSE(f.tray().renameField()->isVisible());
     EXPECT_EQ(controller->name(), "peopleController");
@@ -630,7 +630,7 @@ TEST(DesignerComponents, AChipIsRenamedInPlace)
 
     // Escape-style cancel leaves it alone; taken and non-identifier names are refused.
     f.tray().beginRename(model);
-    f.tray().renameField()->setText(L"whatever");
+    f.tray().renameField()->setText(u"whatever");
     f.tray().cancelRename();
     EXPECT_EQ(model->name(), "stringListModel1");
     EXPECT_FALSE(f.editor.renameComponent(model, "peopleController"));

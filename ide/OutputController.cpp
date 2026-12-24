@@ -149,7 +149,7 @@ namespace codetools
         if (program_ != nullptr)
         {
             program_->inputTraits().setReadOnly(false);
-            program_->setText(L"");
+            program_->setText(u"");
             program_->inputTraits().setReadOnly(true);
         }
     }
@@ -180,14 +180,14 @@ namespace codetools
         {
             return;
         }
-        std::wstring text = view.text() + lines;
+        std::wstring text = newui::toWideString(view.text()) + lines;
         if (text.size() > kMaxChars)
         {
             const std::size_t cut = text.find(L'\n', text.size() - kMaxChars);
             text.erase(0, cut == std::wstring::npos ? text.size() - kMaxChars : cut + 1);
         }
         view.inputTraits().setReadOnly(false);
-        view.setText(text);
+        view.setText(newui::fromWide(text));
         view.inputTraits().setReadOnly(true);
         view.caret().setPosition(newui::text::TextPosition(text.size()));
     }
@@ -199,7 +199,7 @@ namespace codetools
         {
             return std::string();
         }
-        const std::wstring& text = text_->text();
+        const std::wstring text = newui::toWideString(text_->text());
         return newui::wideToUtf8(text.size() > maxChars ? text.substr(text.size() - maxChars) : text);
     }
 

@@ -441,8 +441,9 @@ void Conversation::render(Block& b, bool first, bool continued) const {
     if (user) {
         b.text += b.source;
     } else {
-        const newui::Markdown::Rendered md = newui::Markdown::render(b.source);
-        b.text += md.text;
+        const newui::Markdown::Rendered md = newui::Markdown::render(newui::fromWide(b.source));
+        const std::wstring mdText = newui::toWideString(md.text);   // same offsets: both are UTF-16
+        b.text += mdText;
         for (const newui::text::TextStyleRange& r : md.ranges) {
             b.ranges.push_back(newui::text::TextStyleRange{body + r.start, r.length, r.style, r.annotation});
         }
@@ -456,13 +457,13 @@ void Conversation::render(Block& b, bool first, bool continued) const {
             }
             lex::LexState state{};
             for (std::size_t lineStart = code.start; lineStart <= code.start + code.length;) {
-                std::size_t lineEnd = md.text.find(L'\n', lineStart);
+                std::size_t lineEnd = mdText.find(L'\n', lineStart);
                 if (lineEnd == std::wstring::npos || lineEnd > code.start + code.length) {
                     lineEnd = code.start + code.length;
                 }
                 lex::LexState exit{};
                 for (const lex::HighlightSpan& span :
-                     lex::highlightLine(*language, std::wstring_view(md.text).substr(lineStart, lineEnd - lineStart), state, &exit)) {
+                     lex::highlightLine(*language, std::wstring_view(mdText).substr(lineStart, lineEnd - lineStart), state, &exit)) {
                     if (const char* style = codeStyle_(span.style)) {
                         addRange(b.ranges, body + lineStart + span.column, span.length, style);
                     }

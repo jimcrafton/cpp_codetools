@@ -72,7 +72,7 @@ namespace
             designer().select(file);
             designer().beginEdit(file, file->children().size());
             ASSERT_TRUE(designer().isEditing());
-            designer().editField()->setText(L"Unsaved");
+            designer().editField()->setText(u"Unsaved");
         }
 
         newui::Point centerOf(newui::SubView* view)

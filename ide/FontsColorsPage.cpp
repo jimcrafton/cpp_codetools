@@ -311,9 +311,9 @@ namespace codetools
         {
             std::snprintf(sizeBuffer, sizeof(sizeBuffer), "%g", own.size);
         }
-        if (newui::wideToUtf8(size_->text()) != sizeBuffer)
+        if (newui::utf16ToUtf8(size_->text()) != sizeBuffer)
         {
-            size_->setText(newui::utf8ToWide(sizeBuffer));
+            size_->setText(newui::utf8ToUtf16(sizeBuffer));
         }
         std::string fontNote;
         if (own.family.empty() || own.size <= 0.0)
@@ -352,9 +352,9 @@ namespace codetools
         swatch_->style().setBackgroundColor(CodeToolsVsix::colorFromArgb(look.color));
         swatch_->redraw();
         const std::string hex = Appearance::formatLook(Appearance::Look{ look.color });
-        if (newui::wideToUtf8(hex_->text()) != hex)
+        if (newui::utf16ToUtf8(hex_->text()) != hex)
         {
-            hex_->setText(newui::utf8ToWide(hex));
+            hex_->setText(newui::utf8ToUtf16(hex));
         }
         itemSource_->setText(sourceText(from, title));
         for (newui::Toggle* toggle : { bold_, italic_, underline_ })
@@ -444,11 +444,11 @@ namespace codetools
         const std::string language = model_->language();
         const Appearance::Resolved look = model_->edited().resolved(language, model_->dark());
         const std::wstring text = sampleFor(language);
-        if (preview_->model().text() != text)
+        if (newui::toWideString(preview_->model().text()) != text)
         {
             preview_->inputTraits().setReadOnly(false);
             preview_->model().clear();
-            preview_->model().insert(0, text);
+            preview_->model().insert(0, newui::fromWide(text));
             preview_->inputTraits().setReadOnly(true);
         }
         CodeToolsVsix::HighlightResult result = language == "bob"     ? CodeToolsVsix::analyzeBob(text)
@@ -502,7 +502,7 @@ namespace codetools
 
     void FontsColorsPage::editHex()
     {
-        const std::optional<Appearance::Look> parsed = Appearance::parseLook(newui::wideToUtf8(hex_->text()));
+        const std::optional<Appearance::Look> parsed = Appearance::parseLook(newui::utf16ToUtf8(hex_->text()));
         if (!parsed)
         {
             return;   // half typed
@@ -532,7 +532,7 @@ namespace codetools
         {
             font.family = fonts_[*index - 1];
         }
-        const std::string sizeText = newui::wideToUtf8(size_->text());
+        const std::string sizeText = newui::utf16ToUtf8(size_->text());
         if (!sizeText.empty())
         {
             try

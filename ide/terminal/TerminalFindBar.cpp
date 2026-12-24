@@ -6,6 +6,7 @@
 #include <newui/mouse_constants.h>
 #include <newui/rootview.h>
 #include <newui/uicolormanager.h>
+#include <newui/utils.h>
 
 namespace codetools
 {
@@ -90,16 +91,16 @@ namespace codetools
         });
     }
 
-    const std::wstring& TerminalFindBar::query() const
+    std::wstring TerminalFindBar::query() const
     {
-        return field_->text();
+        return newui::toWideString(field_->text());
     }
 
     void TerminalFindBar::begin(const std::wstring& text)
     {
         if (!text.empty())
         {
-            field_->setText(text);
+            field_->setText(newui::fromWide(text));
         }
         if (newui::RootView* root = rootView())
         {

@@ -5,6 +5,7 @@
 #include <newui/layout.h>
 #include <newui/textstyle.h>
 #include <newui/uicolormanager.h>
+#include <newui/utils.h>
 
 namespace CodeToolsVsix
 {
@@ -138,7 +139,7 @@ namespace CodeToolsVsix
         for (std::size_t layer = 0; layer < text_.styleLayerCount(); ++layer) {
             layers.push_back(&text_.styleLayer(layer));
         }
-        problems_ = collectLayerProblems(layers, text_.text());
+        problems_ = collectLayerProblems(layers, newui::toWideString(text_.text()));
         updateNavigator();
         publishMarks();
     }

@@ -124,7 +124,7 @@ namespace CodeToolsVsix
         static bool isComponentPayload(const std::wstring& text);
 
     private:
-        newui::SyncReturn handleProvideDragText(newui::DropSource& sender, std::wstring& outText);
+        newui::SyncReturn handleProvideDragText(newui::DropSource& sender, std::u16string& outText);
         newui::SyncReturn handleTreeDblClick(newui::View& sender, const newui::Point& pt,
             std::uint32_t btnMask, std::uint32_t keyMask);
 

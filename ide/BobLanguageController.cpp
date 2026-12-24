@@ -106,7 +106,7 @@ namespace codetools
         }
         for (const auto& [path, editor] : open)
         {
-            const std::string text = newui::wideToUtf8(editor->textControl()->model().text());
+            const std::string text = newui::utf16ToUtf8(editor->textControl()->model().text());
             const std::size_t hash = std::hash<std::string>()(text);
             auto found = documents_.find(path);
             if (found == documents_.end())
@@ -346,7 +346,7 @@ namespace codetools
         const std::uint64_t version = editor.editVersion();
         std::size_t line = 0;
         std::size_t column = 0;
-        lineColumnOf(editor.textControl()->model().text(), offset, line, column);
+        lineColumnOf(newui::toWideString(editor.textControl()->model().text()), offset, line, column);
         const std::string key = serverKey_;
         server_->hover(path, line, column, [this, key, path, offset, version](bool ok, const std::optional<build::BobHover>& answer) {
             if (!ok || !answer)
@@ -385,7 +385,7 @@ namespace codetools
         }
         std::size_t line = 0;
         std::size_t column = 0;
-        lineColumnOf(editor.textControl()->model().text(), ask.caret, line, column);
+        lineColumnOf(newui::toWideString(editor.textControl()->model().text()), ask.caret, line, column);
         const std::string key = serverKey_;
         const std::int64_t sent = found->second.version;
         server_->complete(ask.path, line, column,
@@ -429,7 +429,7 @@ namespace codetools
         }
         std::size_t line = 0;
         std::size_t column = 0;
-        lineColumnOf(editor.textControl()->model().text(), editor.textControl()->controller().cursors().front().caret, line, column);
+        lineColumnOf(newui::toWideString(editor.textControl()->model().text()), editor.textControl()->controller().cursors().front().caret, line, column);
         const std::string key = serverKey_;
         server_->definition(path, line, column, [this, key](bool ok, const std::vector<build::BobLocation>& locations) {
             loop_->post(this, [this, key, ok, locations]() {

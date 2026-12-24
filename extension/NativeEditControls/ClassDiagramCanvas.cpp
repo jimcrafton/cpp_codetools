@@ -17,6 +17,7 @@
 #include <newui/runloop.h>
 #include <newui/uicolormanager.h>
 #include <newui/utils.h>
+#include <newui/win32/nativehandles.h>
 
 #include <windows.h>
 
@@ -227,15 +228,15 @@ namespace CodeToolsVsix
 
         // A class dragged from the Symbols view: its qualified name, dropped where its box's corner goes.
         auto target = std::make_unique<newui::DropTarget>();
-        target->onTextDragOver.add([this](newui::DropTarget&, const std::wstring& text, const newui::Point&, newui::DropEffect& effect) {
-            const classmodel::Type* type = model_->snapshot().findByName(newui::wideToUtf8(text));
+        target->onTextDragOver.add([this](newui::DropTarget&, const std::u16string& text, const newui::Point&, newui::DropEffect& effect) {
+            const classmodel::Type* type = model_->snapshot().findByName(newui::utf16ToUtf8(text));
             if (type == nullptr || model_->document().find(type->id) != nullptr) {
                 effect = newui::DropEffect::None;
             }
             return newui::SyncReturn::Handled;
         });
-        target->onTextDroppedAt.add([this](newui::DropTarget&, const std::wstring& text, const newui::Point& at) {
-            const classmodel::Type* type = model_->snapshot().findByName(newui::wideToUtf8(text));
+        target->onTextDroppedAt.add([this](newui::DropTarget&, const std::u16string& text, const newui::Point& at) {
+            const classmodel::Type* type = model_->snapshot().findByName(newui::utf16ToUtf8(text));
             if (type != nullptr && model_->addClass(type->id, toDiagram(at))) {
                 select(type->id);
             }
@@ -459,7 +460,7 @@ namespace CodeToolsVsix
             }
             if (hover && rootView() != nullptr) {
                 const newui::Point screen = localToScreen(newui::Point(point.x, point.y + kTooltipOffset));
-                rowTooltip_.show(rootView()->windowHandle(), long(screen.x), long(screen.y), L"Add Class (N)");
+                rowTooltip_.show(newui::win32::toHWND(rootView()->windowHandle()), long(screen.x), long(screen.y), L"Add Class (N)");
                 return newui::SyncReturn::Handled;
             }
             showRowProblems(point);
@@ -518,7 +519,7 @@ namespace CodeToolsVsix
             return;
         }
         const newui::Point screen = localToScreen(newui::Point(point.x, point.y + kTooltipOffset));
-        rowTooltip_.show(rootView()->windowHandle(), long(screen.x), long(screen.y), newui::utf8ToWide(*problems));
+        rowTooltip_.show(newui::win32::toHWND(rootView()->windowHandle()), long(screen.x), long(screen.y), newui::utf8ToWide(*problems));
     }
 
     newui::SyncReturn ClassDiagramCanvas::handleMouseUp(newui::View&, const newui::Point& point, std::uint32_t, std::uint32_t keys)

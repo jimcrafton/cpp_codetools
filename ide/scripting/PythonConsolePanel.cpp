@@ -64,8 +64,8 @@ namespace codetools
         connect(input_->onReturnPressed, [this](newui::TextField&) {
             if (model_ != nullptr && !model_->running())
             {
-                const std::string code = newui::wideToUtf8(input_->text());
-                input_->setText(L"");
+                const std::string code = newui::utf16ToUtf8(input_->text());
+                input_->setText(u"");
                 model_->execute(code);
             }
             return newui::SyncReturn::Handled;
@@ -125,7 +125,7 @@ namespace codetools
         {
             return;
         }
-        const std::wstring text = newui::utf8ToWide(model_->text());
+        const std::u16string text = newui::utf8ToUtf16(model_->text());
         output_->inputTraits().setReadOnly(false);   // read-only refuses every change, this one included
         output_->setText(text);
         output_->inputTraits().setReadOnly(true);
@@ -143,7 +143,7 @@ namespace codetools
         const std::optional<std::string> line = model_ != nullptr ? model_->recall(direction) : std::nullopt;
         if (line)
         {
-            const std::wstring text = newui::utf8ToWide(*line);
+            const std::u16string text = newui::utf8ToUtf16(*line);
             input_->setText(text);
             input_->caret().setPosition(newui::text::TextPosition(text.size()));
         }

@@ -739,7 +739,7 @@ namespace codetools
         }
         newui::text::TextModel& model = output_->model();
         output_->inputTraits().setReadOnly(false);
-        model.insert(model.length(), added);
+        model.insert(model.length(), newui::fromWide(added));
         if (model.length() > kMaxOutputChars)
         {
             model.remove(newui::text::TextRange(0, model.length() - kMaxOutputChars));
@@ -830,7 +830,7 @@ namespace codetools
             return false;
         }
         newui::TextFoldingControl& text = *editor->textControl();
-        const std::wstring all = text.model().text();
+        const std::wstring all = newui::toWideString(text.model().text());
         const std::size_t begin = LanguageController::offsetOf(all, fix.line, fix.column);
         const std::size_t end = LanguageController::offsetOf(all, fix.endLine, fix.endColumn);
         const std::string where = std::to_string(fix.line) + ":" + std::to_string(fix.column);
@@ -844,7 +844,7 @@ namespace codetools
         {
             history->beginGroup();
         }
-        text.model().replace(newui::text::TextRange(begin, end - begin), newui::utf8ToWide(fix.with));
+        text.model().replace(newui::text::TextRange(begin, end - begin), newui::utf8ToUtf16(fix.with));
         if (history != nullptr)
         {
             history->endGroup();
@@ -861,7 +861,7 @@ namespace codetools
             return;
         }
         const std::wstring key = markKey(std::filesystem::path(context_->documents->tabs().activePath()));
-        const std::wstring text = editor->textControl()->model().text();
+        const std::wstring text = newui::toWideString(editor->textControl()->model().text());
         const std::size_t caret = editor->textControl()->controller().cursors().front().caret;
         const std::size_t line = 1 + static_cast<std::size_t>(std::count(text.begin(), text.begin() + (caret < text.size() ? caret : text.size()), L'\n'));
         struct Choice

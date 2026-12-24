@@ -19,6 +19,7 @@
 #include <newui/mouse_constants.h>
 #include <newui/runloop.h>
 #include <newui/utils.h>
+#include <newui/win32/nativehandles.h>
 
 #include <commdlg.h>
 
@@ -356,7 +357,7 @@ namespace codetools
 
         CommandsController& commands = *context.commands;
         commands.add({"file.openFile", [this]() {
-            const std::wstring path = showOpenDialog(context_->frame->frameHandle());
+            const std::wstring path = showOpenDialog(newui::win32::toHWND(context_->frame->frameHandle()));
             if (!path.empty())
             {
                 open(path);
@@ -516,7 +517,7 @@ namespace codetools
         {
             return path;
         }
-        return showSaveDialog(context_ != nullptr && context_->frame != nullptr ? context_->frame->frameHandle() : nullptr, path);
+        return showSaveDialog(context_ != nullptr && context_->frame != nullptr ? newui::win32::toHWND(context_->frame->frameHandle()) : nullptr, path);
     }
 
     NativeEditor* DocumentsController::open(const std::wstring& path)

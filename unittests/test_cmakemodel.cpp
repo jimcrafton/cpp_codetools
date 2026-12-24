@@ -362,6 +362,29 @@ TEST(CMakeModel, AVisualStudioBuildDirKeepsAnObjectPerConfigurationBuilt) {
     fs::remove_all(base, ec);
 }
 
+TEST(CMakeModel, ANinjaMultiConfigBuildDirKeepsAnObjectPerConfigurationBuilt) {
+    const fs::path base = freshDir("cmakemodel_objects_ninja_multi");
+    const Model model = objectModel(base, "Ninja Multi-Config", "Debug");
+    touch(base / "build/tools/CMakeFiles/app.dir/Debug/main.cpp.obj");
+    touch(base / "build/tools/CMakeFiles/app.dir/Release/main.cpp.obj");
+    touch(base / "build/tools/CMakeFiles/app.dir/RelWithDebInfo/other.cpp.obj");
+    touch(base / "build/tools/CMakeFiles/app.dir/Release/__/shared/util.cpp.obj");
+    const ObjectFileIndex index(model);
+
+    std::vector<ObjectFile> found = index.find((base / "src/tools/main.cpp").generic_string());
+    ASSERT_EQ(found.size(), 2u);
+    std::sort(found.begin(), found.end(), [](const ObjectFile& a, const ObjectFile& b) { return a.configuration < b.configuration; });
+    EXPECT_EQ(found[0].configuration, "Debug");
+    EXPECT_EQ(found[1].configuration, "Release");
+    EXPECT_NE(found[1].path.find("CMakeFiles/app.dir/Release/main.cpp.obj"), std::string::npos) << found[1].path;
+
+    const std::vector<ObjectFile> above = index.find((base / "src/shared/util.cpp").generic_string());
+    ASSERT_EQ(above.size(), 1u);
+    EXPECT_EQ(above[0].configuration, "Release") << "the only one built";
+    std::error_code ec;
+    fs::remove_all(base, ec);
+}
+
 TEST(CMakeModel, AFileNeverBuiltOrNotListedHasNoObjectFiles) {
     const fs::path base = freshDir("cmakemodel_objects_none");
     const Model model = objectModel(base, "Ninja", "Debug");

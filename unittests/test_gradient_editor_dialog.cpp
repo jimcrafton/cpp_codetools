@@ -2,6 +2,7 @@
 #include "../extension/NativeEditControls/TextEncoding.h"
 
 #include <gtest/gtest.h>
+#include <newui/utils.h>
 
 // Exercises GradientEditorDialog's real public API - setGradient()/setKind()/selectStop()/
 // setSelectedStopColor()/gradient() and the real child controls (kindControl()/stopTrack()/
@@ -231,7 +232,7 @@ TEST(GradientEditorDialogTest, SetGradientSeedsTheSharedEditorWithTheFirstStopsC
     ASSERT_NE(dialog.colorPicker(), nullptr);
     EXPECT_EQ(dialog.colorPicker()->color().toString(), seed.stops()[0].color().toString());
     ASSERT_NE(dialog.hexField(), nullptr);
-    EXPECT_EQ(dialog.hexField()->text(), CodeToolsVsix::utf8ToWide(seed.stops()[0].color().toString()));
+    EXPECT_EQ(dialog.hexField()->text(), newui::utf8ToUtf16(seed.stops()[0].color().toString()));
 }
 
 TEST(GradientEditorDialogTest, SetKindUpdatesTheWorkingGradient)
@@ -325,7 +326,7 @@ TEST(GradientEditorDialogTest, SelectingAStopRetargetsTheSharedEditor)
     dialog.selectStop(1);
 
     EXPECT_EQ(dialog.colorPicker()->color().toString(), seed.stops()[1].color().toString());
-    EXPECT_EQ(dialog.hexField()->text(), CodeToolsVsix::utf8ToWide(seed.stops()[1].color().toString()));
+    EXPECT_EQ(dialog.hexField()->text(), newui::utf8ToUtf16(seed.stops()[1].color().toString()));
 }
 
 // Drives the real ColorPicker's own public setColor() (not a synthetic drag - ColorPicker's own
@@ -342,7 +343,7 @@ TEST(GradientEditorDialogTest, DrivingTheRealColorPickerCommitsTheSelectedStopsC
     EXPECT_EQ(dialog.gradient().stops()[1].color().toString(), newui::Color(0, 255, 0).toString());
     EXPECT_EQ(dialog.gradient().stops()[0].color().toString(), newui::Color(255, 0, 0).toString());
     // The hex field stays in sync with the picker's own commit too.
-    EXPECT_EQ(dialog.hexField()->text(), CodeToolsVsix::utf8ToWide(newui::Color(0, 255, 0).toString()));
+    EXPECT_EQ(dialog.hexField()->text(), newui::utf8ToUtf16(newui::Color(0, 255, 0).toString()));
 }
 
 TEST(GradientEditorDialogTest, SetSelectedStopColorMutatesOnlyThatStop)
@@ -720,7 +721,7 @@ TEST(GradientEditorDialogTest, SelectingAPointRetargetsTheSharedEditor)
     dialog.selectPoint(1);
 
     EXPECT_EQ(dialog.colorPicker()->color().toString(), seed.points()[1].color().toString());
-    EXPECT_EQ(dialog.hexField()->text(), CodeToolsVsix::utf8ToWide(seed.points()[1].color().toString()));
+    EXPECT_EQ(dialog.hexField()->text(), newui::utf8ToUtf16(seed.points()[1].color().toString()));
 }
 
 // Proves the wiring (colorPicker_->onColorChanged branches to setSelectedPointColor() when

@@ -245,7 +245,7 @@ namespace codetools
                     if (onInputChanged && input_ != nullptr)
                     {
                         const newui::text::TextPosition at = input_->caret().position();
-                        onInputChanged(input_->text(), at.isValid() ? at.offset() : input_->text().size());
+                        onInputChanged(newui::toWideString(input_->text()), at.isValid() ? at.offset() : input_->text().size());
                     }
                 });
             };
@@ -322,7 +322,7 @@ namespace codetools
         {
             return;
         }
-        input_->setText(newui::utf8ToWide(text));
+        input_->setText(newui::utf8ToUtf16(text));
         input_->caret().setPosition(newui::text::TextPosition(input_->text().size()));
         focusInput();
     }
@@ -451,13 +451,13 @@ namespace codetools
         {
             return;
         }
-        std::wstring text = input_->text();
+        std::wstring text = newui::toWideString(input_->text());
         if (start > text.size())
         {
             return;
         }
         text.replace(start, (std::min)(length, text.size() - start), with);
-        input_->setText(text);
+        input_->setText(newui::fromWide(text));
         input_->caret().setPosition(newui::text::TextPosition(start + with.size()));
     }
 
@@ -495,12 +495,12 @@ namespace codetools
         {
             return;
         }
-        const std::wstring text = trimmed(input_->text());
+        const std::wstring text = trimmed(newui::toWideString(input_->text()));
         if (text.empty())
         {
             return;
         }
-        input_->setText(L"");
+        input_->setText(u"");
         if (onSend)
         {
             onSend(newui::wideToUtf8(text));
@@ -593,11 +593,11 @@ namespace codetools
         conversation_->inputTraits().setReadOnly(false);
         if (from < model.length())
         {
-            model.replace(newui::text::TextRange(from, model.length() - from), text.substr(std::min(from, text.size())));
+            model.replace(newui::text::TextRange(from, model.length() - from), newui::fromWide(text.substr(std::min(from, text.size()))));
         }
         else if (from < text.size())
         {
-            model.insert(model.length(), text.substr(from));
+            model.insert(model.length(), newui::fromWide(text.substr(from)));
         }
         conversation_->inputTraits().setReadOnly(true);
         conversation_->setStyledRanges(model_.ranges());
@@ -757,7 +757,7 @@ namespace codetools
 
     std::string ClaudePanel::conversationText() const
     {
-        return conversation_ != nullptr ? newui::wideToUtf8(conversation_->text()) : std::string();
+        return conversation_ != nullptr ? newui::utf16ToUtf8(conversation_->text()) : std::string();
     }
 
     void ClaudePanel::setAccount(const std::string& text)

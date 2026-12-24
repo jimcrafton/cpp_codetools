@@ -299,7 +299,7 @@ namespace codetools
             }
             lines += c;
         }
-        newui::ClipboardManager::setText(lines, this);
+        newui::ClipboardManager::setText(newui::fromWide(lines), this);
         clearSelection();
         return true;
     }
@@ -673,10 +673,10 @@ namespace codetools
 
     void TerminalView::paste()
     {
-        std::wstring text;
+        std::u16string text;
         if (newui::ClipboardManager::getText(text))
         {
-            send(terminalPaste(newui::wideToUtf8(text), model_->grid().modes()));
+            send(terminalPaste(newui::utf16ToUtf8(text), model_->grid().modes()));
         }
     }
 

@@ -2,6 +2,7 @@
 #include "../extension/NativeEditControls/TextEncoding.h"
 
 #include <gtest/gtest.h>
+#include <newui/utils.h>
 
 // Exercises ColorEditorDialog's real public API - never calling the inherited showModal()
 // (blocks on a real modal message loop) - same convention test_gradient_editor_dialog.cpp
@@ -46,7 +47,7 @@ TEST(ColorEditorDialogTest, DrivingTheRealColorPickerUpdatesTheHexFieldAndNewSwa
 
     dialog.setColor(newui::Color(1.0f, 0.0f, 0.0f, 1.0f));
 
-    EXPECT_EQ(dialog.hexField()->text(), CodeToolsVsix::utf8ToWide("ff0000"));
+    EXPECT_EQ(dialog.hexField()->text(), newui::utf8ToUtf16("ff0000"));
     EXPECT_EQ(dialog.newSwatch()->style().backgroundFill().color().toString(),
         newui::Color(1.0f, 0.0f, 0.0f, 1.0f).toString());
 }
@@ -57,7 +58,7 @@ TEST(ColorEditorDialogTest, CommitHexFieldParsesValidHexAndPreservesAlpha)
     dialog.setColor(newui::Color(0.0f, 0.0f, 0.0f, 0.5f));
     ASSERT_NE(dialog.hexField(), nullptr);
 
-    dialog.hexField()->setText(CodeToolsVsix::utf8ToWide("00ff00"));
+    dialog.hexField()->setText(newui::utf8ToUtf16("00ff00"));
     dialog.commitHexField();
 
     newui::Color result = dialog.color();
@@ -73,7 +74,7 @@ TEST(ColorEditorDialogTest, CommitHexFieldIgnoresInvalidText)
     dialog.setColor(newui::Color(0.1f, 0.2f, 0.3f, 1.0f));
     ASSERT_NE(dialog.hexField(), nullptr);
 
-    dialog.hexField()->setText(CodeToolsVsix::utf8ToWide("not-a-color"));
+    dialog.hexField()->setText(newui::utf8ToUtf16("not-a-color"));
     dialog.commitHexField();
 
     newui::Color result = dialog.color();
@@ -92,7 +93,7 @@ TEST(ColorEditorDialogTest, SetFormatTabRelabelsAndRepopulatesTheValueGrid)
 
     EXPECT_EQ(dialog.formatTab(), CodeToolsVsix::ColorEditorDialog::Format::Hsl);
     ASSERT_NE(dialog.valueGridField(0), nullptr);
-    EXPECT_EQ(dialog.valueGridField(0)->text(), CodeToolsVsix::utf8ToWide("120"));
+    EXPECT_EQ(dialog.valueGridField(0)->text(), newui::utf8ToUtf16("120"));
 }
 
 TEST(ColorEditorDialogTest, CommitValueGridFieldAppliesTheRightChannel)

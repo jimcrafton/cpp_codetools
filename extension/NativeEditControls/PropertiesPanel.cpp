@@ -4,6 +4,7 @@
 
 #include <newui/layout.h>
 #include <newui/uicolormanager.h>
+#include <newui/utils.h>
 
 namespace CodeToolsVsix
 {
@@ -54,7 +55,7 @@ namespace CodeToolsVsix
 
     newui::SyncReturn PropertiesPanel::handleFilterTextChanged(newui::Model& /*sender*/)
     {
-        grid_->setFilterText(wideToUtf8(filterField_->text()));
+        grid_->setFilterText(newui::utf16ToUtf8(filterField_->text()));
         return newui::SyncReturn::Handled;
     }
 

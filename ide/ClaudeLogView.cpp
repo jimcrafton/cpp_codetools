@@ -15,7 +15,7 @@ namespace codetools
         {
             control.inputTraits().setReadOnly(false);
             control.model().clear();
-            control.model().insert(0, newui::utf8ToWide(text));
+            control.model().insert(0, newui::utf8ToUtf16(text));
             control.inputTraits().setReadOnly(true);
         }
     }
@@ -80,7 +80,7 @@ namespace codetools
         if (filterField_ != nullptr)
         {
             filterField_->model().onChanged.add([this](newui::Model&) {
-                filter_.text = newui::wideToUtf8(filterField_->text());
+                filter_.text = newui::utf16ToUtf8(filterField_->text());
                 refresh();
                 return newui::SyncReturn::Handled;
             });

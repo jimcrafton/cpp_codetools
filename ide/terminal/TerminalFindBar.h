@@ -25,7 +25,7 @@ namespace codetools
 
         TerminalFindBar();
 
-        const std::wstring& query() const;
+        std::wstring query() const;
         bool matchCase() const { return matchCase_; }
         // The keyboard to the text, with it selected; `text` replaces it unless empty.
         void begin(const std::wstring& text);

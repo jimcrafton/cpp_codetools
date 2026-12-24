@@ -112,7 +112,7 @@ namespace codetools
             return;
         }
         diff_->controller().inputTraits().setReadOnly(false);
-        diff_->setText(files_[*at].path + L"\n\n" + diffText(files_[*at].before, files_[*at].after));
+        diff_->setText(newui::fromWide(files_[*at].path + L"\n\n" + diffText(files_[*at].before, files_[*at].after)));
         diff_->controller().inputTraits().setReadOnly(true);   // a view of the diff, not an editor
     }
 }

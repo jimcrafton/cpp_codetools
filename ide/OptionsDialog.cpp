@@ -70,7 +70,7 @@ namespace codetools
                 group_ = it->second;
                 if (!search_->text().empty())
                 {
-                    search_->setText(L"");   // the search handler shows group_
+                    search_->setText(u"");   // the search handler shows group_
                 }
                 else
                 {
@@ -80,7 +80,7 @@ namespace codetools
             return newui::SyncReturn::Handled;
         });
         search_->model().onChanged.add([this](newui::Model&) {
-            const std::string query = newui::wideToUtf8(search_->text());
+            const std::string query = newui::utf16ToUtf8(search_->text());
             if (query.find_first_not_of(' ') == std::string::npos)
             {
                 showGroup(group_);
@@ -310,7 +310,7 @@ namespace codetools
         number->model().onChanged.add([this, key, number](newui::Model&) {
             if (!filling_)
             {
-                edit(*key, number->text());
+                edit(*key, newui::toWideString(number->text()));
             }
             return newui::SyncReturn::Handled;
         });
@@ -344,9 +344,9 @@ namespace codetools
             break;
         case Kind::Int:
         case Kind::Text:
-            if (row.number->text() != value)
+            if (newui::toWideString(row.number->text()) != value)
             {
-                row.number->setText(value);
+                row.number->setText(newui::fromWide(value));
             }
             row.valueText->setText(option.unit);
             break;

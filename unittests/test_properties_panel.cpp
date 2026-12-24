@@ -33,7 +33,7 @@ TEST_F(PropertiesPanelTest, TypingInTheFilterBoxNarrowsTheGridAndOpensTheGroupsT
     const std::size_t allRows = visibleRows();
     ASSERT_GT(allRows, 10u);
 
-    panel_.filterField()->setText(L"margin");
+    panel_.filterField()->setText(u"margin");
 
     EXPECT_EQ(panel_.grid()->model().filter(), "margin");
     // layoutParams (1) + its four margins, opened for you.
@@ -44,10 +44,10 @@ TEST_F(PropertiesPanelTest, TypingInTheFilterBoxNarrowsTheGridAndOpensTheGroupsT
 TEST_F(PropertiesPanelTest, ClearingTheFilterRestoresEveryRowWithTheGroupsClosedAgain)
 {
     const std::size_t allRows = visibleRows();
-    panel_.filterField()->setText(L"margin");
+    panel_.filterField()->setText(u"margin");
     ASSERT_LT(visibleRows(), allRows);
 
-    panel_.filterField()->setText(L"");
+    panel_.filterField()->setText(u"");
 
     EXPECT_EQ(panel_.grid()->model().filter(), "");
     EXPECT_EQ(visibleRows(), allRows);
@@ -69,7 +69,7 @@ TEST_F(PropertiesPanelTest, TheAZToggleSwitchesTheGridToAlphabeticalAndBack)
 
 TEST_F(PropertiesPanelTest, TheFilterAndOrderSurviveSelectingAnotherControl)
 {
-    panel_.filterField()->setText(L"margin");
+    panel_.filterField()->setText(u"margin");
     panel_.sortButton()->setChecked(true);
 
     newui::Button other;

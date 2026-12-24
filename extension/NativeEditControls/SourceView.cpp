@@ -6,6 +6,7 @@
 #include <newui/texthistory.h>
 #include <newui/textstyle.h>
 #include <newui/uicolormanager.h>
+#include <newui/utils.h>
 
 #include <lex/json5_language.h>
 #include <lex/json5_parser.h>
@@ -84,7 +85,7 @@ namespace CodeToolsVsix
                 continue;
             }
             fold.length = end - fold.start;
-            fold.placeholder = L"...";
+            fold.placeholder = u"...";
             folds.push_back(fold);
         }
         return folds;
@@ -237,7 +238,7 @@ namespace CodeToolsVsix
     {
         const newui::text::TextPosition caret = textControl_->caret().position();
         const std::size_t offset = caret.isValid() ? caret.offset() : 0;
-        statusBar_->setText("  " + statusFor(textControl_->text(), offset,
+        statusBar_->setText("  " + statusFor(newui::toWideString(textControl_->text()), offset,
             textControl_->selection().ranges(), textControl_->controller().isOverwriteMode()));
         breadcrumbBar_->setText("  " + breadcrumbsFor(parsed_, offset));
     }
@@ -283,12 +284,12 @@ namespace CodeToolsVsix
 
     void SourceView::setText(const std::string& utf8)
     {
-        textControl_->setText(utf8ToWide(utf8));
+        textControl_->setText(newui::fromWide(utf8ToWide(utf8)));
     }
 
     std::string SourceView::text() const
     {
-        return wideToUtf8(textControl_->text());
+        return wideToUtf8(newui::toWide(textControl_->text()), textControl_->text().size());
     }
 
     void SourceView::setError(const std::string& message)

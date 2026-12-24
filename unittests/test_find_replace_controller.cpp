@@ -12,6 +12,7 @@
 #include <newui/subview.h>
 #include <newui/textfolding.h>
 #include <newui/texthistory.h>
+#include <newui/utils.h>
 
 #include <gtest/gtest.h>
 
@@ -45,7 +46,7 @@ namespace
             text->setVisible(true);
             text->setBounds(newui::Rect(0, 0, 900, 600));
             host->addChild(text);
-            text->setText(document);
+            text->setText(newui::fromWide(document));
             highlight = std::make_unique<HighlightController>(*text, &CodeToolsVsix::analyzeCpp);
             find = std::make_unique<FindReplaceController>(*host, *text, highlight.get());
         }
@@ -111,7 +112,7 @@ TEST(FindReplaceController, FindSeedsFromTheTokenUnderTheCaretWithWholeWord)
     ASSERT_EQ(f.find->matches().size(), 2u);   // whole word: not "pathway"
     EXPECT_EQ(f.find->currentIndex(), 0u);      // the very token the caret was in
     EXPECT_EQ(f.countLabel(), "1 of 2");
-    EXPECT_EQ(f.control<newui::TextField>(f.find->findBar(), "findInput")->text(), L"path");
+    EXPECT_EQ(f.control<newui::TextField>(f.find->findBar(), "findInput")->text(), u"path");
     ASSERT_EQ(f.text->selection().ranges().size(), 1u);
     EXPECT_EQ(f.text->selection().ranges()[0].start(), 4u);
     EXPECT_EQ(f.text->selection().ranges()[0].length(), 4u);
@@ -200,7 +201,7 @@ TEST(FindReplaceController, TypingInTheFindFieldChangesTheQueryAndDropsTheAutoma
     f.find->showFind();
     ASSERT_EQ(f.find->matches().size(), 1u);   // whole word
 
-    f.control<newui::TextField>(f.find->findBar(), "findInput")->setText(L"path");   // as if typed
+    f.control<newui::TextField>(f.find->findBar(), "findInput")->setText(u"path");   // as if typed
     EXPECT_EQ(f.find->matches().size(), 2u);   // "pathway" now counts
     EXPECT_FALSE(f.control<newui::ToolbarButton>(f.find->findBar(), "wordBtn")->isChecked());
 }
@@ -212,7 +213,7 @@ TEST(FindReplaceController, ReplaceShowsTheReplaceRowPrefilledWithTheToken)
     f.find->showReplace();
     EXPECT_TRUE(f.find->isReplaceShown());
     EXPECT_TRUE(f.find->findBar()->findView("replaceRow")->isVisible());
-    EXPECT_EQ(f.control<newui::TextField>(f.find->findBar(), "replaceInput")->text(), L"path");
+    EXPECT_EQ(f.control<newui::TextField>(f.find->findBar(), "replaceInput")->text(), u"path");
 }
 
 TEST(FindReplaceController, OnlyTheFieldTheUserTypesIntoNextHoldsASelection)
@@ -254,10 +255,10 @@ TEST(FindReplaceController, ReplaceCurrentReplacesOneAndMovesOn)
     Fixture f(L"a b a b a");
     f.find->showFind();
     f.find->setQuery(L"a");
-    f.control<newui::TextField>(f.find->findBar(), "replaceInput")->setText(L"XY");
+    f.control<newui::TextField>(f.find->findBar(), "replaceInput")->setText(u"XY");
 
     EXPECT_TRUE(f.find->replaceCurrent());
-    EXPECT_EQ(f.text->text(), L"XY b a b a");
+    EXPECT_EQ(f.text->text(), u"XY b a b a");
     ASSERT_EQ(f.find->matches().size(), 2u);
     EXPECT_EQ(f.find->currentIndex(), 0u);
     EXPECT_EQ(f.find->matches()[0].start, 5u);   // on to the next one
@@ -268,9 +269,9 @@ TEST(FindReplaceController, ReplacingWithTextContainingTheQueryDoesNotMatchItsel
     Fixture f(L"a b");
     f.find->showFind();
     f.find->setQuery(L"a");
-    f.control<newui::TextField>(f.find->findBar(), "replaceInput")->setText(L"aa");
+    f.control<newui::TextField>(f.find->findBar(), "replaceInput")->setText(u"aa");
     EXPECT_TRUE(f.find->replaceCurrent());
-    EXPECT_EQ(f.text->text(), L"aa b");
+    EXPECT_EQ(f.text->text(), u"aa b");
     // The new "aa" still matches, but the search carries on after it (and wraps), it doesn't re-replace it.
     EXPECT_EQ(f.find->matches().size(), 2u);
     EXPECT_EQ(f.find->currentIndex(), 0u);
@@ -281,14 +282,14 @@ TEST(FindReplaceController, ReplaceAllReplacesEveryMatchAsOneUndoStep)
     Fixture f(L"a b a b a");
     f.find->showFind();
     f.find->setQuery(L"a");
-    f.control<newui::TextField>(f.find->findBar(), "replaceInput")->setText(L"-");
+    f.control<newui::TextField>(f.find->findBar(), "replaceInput")->setText(u"-");
 
     EXPECT_EQ(f.find->replaceAll(), 3u);
-    EXPECT_EQ(f.text->text(), L"- b - b -");
+    EXPECT_EQ(f.text->text(), u"- b - b -");
     EXPECT_TRUE(f.find->matches().empty());
 
     EXPECT_TRUE(f.text->undo());   // one step undoes them all
-    EXPECT_EQ(f.text->text(), L"a b a b a");
+    EXPECT_EQ(f.text->text(), u"a b a b a");
 }
 
 TEST(FindReplaceController, ReplaceOnlyTouchesMatchesThatPassTheFilters)
@@ -297,9 +298,9 @@ TEST(FindReplaceController, ReplaceOnlyTouchesMatchesThatPassTheFilters)
     f.find->showFind();
     f.find->setQuery(L"path");
     f.find->setKind(KindFilter::Code);
-    f.control<newui::TextField>(f.find->findBar(), "replaceInput")->setText(L"p");
+    f.control<newui::TextField>(f.find->findBar(), "replaceInput")->setText(u"p");
     EXPECT_EQ(f.find->replaceAll(), 1u);
-    EXPECT_EQ(f.text->text(), L"int p; // path");   // the comment is left alone
+    EXPECT_EQ(f.text->text(), u"int p; // path");   // the comment is left alone
 }
 
 TEST(FindReplaceController, RenameButtonIsHiddenUntilAProviderIsSet)
@@ -323,12 +324,12 @@ TEST(FindReplaceController, RenameCurrentReplacesEveryOccurrenceTheProviderFinds
         return ranges;
     });
     f.find->showReplace();
-    f.control<newui::TextField>(f.find->findBar(), "replaceInput")->setText(L"n");
+    f.control<newui::TextField>(f.find->findBar(), "replaceInput")->setText(u"n");
 
     EXPECT_EQ(f.find->renameCurrent(), 3u);
-    EXPECT_EQ(f.text->text(), L"int n = 0; int total = n + n;");
+    EXPECT_EQ(f.text->text(), u"int n = 0; int total = n + n;");
     EXPECT_TRUE(f.text->undo());   // one step undoes them all
-    EXPECT_EQ(f.text->text(), L"int count = 0; int total = count + count;");
+    EXPECT_EQ(f.text->text(), u"int count = 0; int total = count + count;");
 }
 
 TEST(FindReplaceController, RenameCurrentAsksAboutTheCurrentMatchNotJustTheCaret)
@@ -362,14 +363,14 @@ TEST(FindReplaceController, RenameHighlightsTheNewTextAtItsOwnLengthNotAStaleSub
     });
     f.find->showReplace();
     f.find->setQuery(L"count");
-    f.control<newui::TextField>(f.find->findBar(), "replaceInput")->setText(L"recount");
+    f.control<newui::TextField>(f.find->findBar(), "replaceInput")->setText(u"recount");
 
     ASSERT_EQ(f.find->renameCurrent(), 3u);
-    EXPECT_EQ(f.text->text(), L"int recount = 0; int total = recount + recount;");
+    EXPECT_EQ(f.text->text(), u"int recount = 0; int total = recount + recount;");
     ASSERT_EQ(f.find->matches().size(), 3u);
     for (const auto& match : f.find->matches()) {
         EXPECT_EQ(match.length, 7u) << "the new name's length, not a leftover 5-char \"count\" inside it";
-        EXPECT_EQ(f.text->text().substr(match.start, match.length), L"recount");
+        EXPECT_EQ(f.text->text().substr(match.start, match.length), u"recount");
     }
     EXPECT_EQ(f.find->query(), L"recount") << "Find now looks for what things were renamed to";
 }
@@ -381,7 +382,7 @@ TEST(FindReplaceController, RenameCurrentWithNoRenamableSymbolShowsAMessageAndCh
     f.find->setRenameProvider([](const std::wstring&, std::size_t) { return std::vector<RenameRange>(); });
 
     EXPECT_EQ(f.find->renameCurrent(), 0u);
-    EXPECT_EQ(f.text->text(), L"int count;");
+    EXPECT_EQ(f.text->text(), u"int count;");
     EXPECT_EQ(f.countLabel(), "No renamable symbol there");
 }
 
@@ -393,15 +394,15 @@ TEST(FindReplaceController, RenameCurrentChangesNothingAndShowsTheCheckersMessag
         return name == L"taken" ? std::string("\"taken\" already exists in C") : std::string();
     });
     f.find->showReplace();
-    f.control<newui::TextField>(f.find->findBar(), "replaceInput")->setText(L"taken");
+    f.control<newui::TextField>(f.find->findBar(), "replaceInput")->setText(u"taken");
 
     EXPECT_EQ(f.find->renameCurrent(), 0u);
-    EXPECT_EQ(f.text->text(), L"int count = 0;");
+    EXPECT_EQ(f.text->text(), u"int count = 0;");
     EXPECT_EQ(f.countLabel(), "\"taken\" already exists in C");
 
-    f.control<newui::TextField>(f.find->findBar(), "replaceInput")->setText(L"free");
+    f.control<newui::TextField>(f.find->findBar(), "replaceInput")->setText(u"free");
     EXPECT_EQ(f.find->renameCurrent(), 1u);
-    EXPECT_EQ(f.text->text(), L"int free = 0;");
+    EXPECT_EQ(f.text->text(), u"int free = 0;");
 }
 
 TEST(FindReplaceController, MatchesAreHighlightedAndTheCurrentOneIsMarked)
@@ -424,7 +425,7 @@ TEST(FindReplaceController, EditingTheDocumentUnderAnOpenBarRefreshesTheMatches)
     f.find->showFind();
     f.find->setQuery(L"ab");
     ASSERT_EQ(f.find->matches().size(), 2u);
-    f.text->model().insert(0, L"ab ");
+    f.text->model().insert(0, u"ab ");
     EXPECT_EQ(f.find->matches().size(), 3u);
 }
 
@@ -727,13 +728,13 @@ TEST(FindReplaceController, ThePinnedFunctionMovesWithEditsMadeBeforeAndInsideIt
     ASSERT_TRUE(f.find->setFunctionRegion(true));
     const auto before = f.find->region();
 
-    f.text->model().insert(0, L"// a comment\n");    // before it
+    f.text->model().insert(0, u"// a comment\n");    // before it
     EXPECT_EQ(f.find->region().start, before.start + 13);
     EXPECT_EQ(f.find->region().end, before.end + 13);
     ASSERT_EQ(f.find->matches().size(), 2u) << "still only g's";
 
-    const std::size_t inside = f.text->text().find(L"return x; }", f.find->region().start);
-    f.text->model().insert(inside, L"x = x + 1; ");     // inside it: two more matches, still in the region
+    const std::size_t inside = newui::toWideString(f.text->text()).find(L"return x; }", f.find->region().start);
+    f.text->model().insert(inside, u"x = x + 1; ");     // inside it: two more matches, still in the region
     EXPECT_EQ(f.find->region().end, before.end + 13 + 11);
     EXPECT_EQ(f.find->matches().size(), 4u);
     for (const auto& match : f.find->matches()) {
@@ -752,7 +753,7 @@ TEST(FindReplaceController, ReplaceAllInTheFunctionRegionLeavesTheOtherFunctionA
     ASSERT_TRUE(f.find->setFunctionRegion(true));
     f.find->setReplacement(L"value");
     EXPECT_EQ(f.find->replaceAll(), 2u);
-    EXPECT_EQ(f.text->text(), L"int f() { int value = 1; return value; }\nint g() { int x = 2; return x; }\n");
+    EXPECT_EQ(f.text->text(), u"int f() { int value = 1; return value; }\nint g() { int x = 2; return x; }\n");
 }
 
 TEST(FindReplaceController, ALocalUnderTheCaretOpensFindInItsFunction)
@@ -805,9 +806,9 @@ TEST(FindReplaceController, TypingAReplacementPreviewsItBesideEveryMatchWithoutE
     const auto& inlays = f.text->inlays();
     ASSERT_EQ(inlays.size(), 2u);
     EXPECT_EQ(inlays[0].offset, text.find(L"count") + 5);
-    EXPECT_EQ(inlays[0].text, L"total");
+    EXPECT_EQ(inlays[0].text, u"total");
     EXPECT_EQ(inlays[1].offset, text.rfind(L"count") + 5);
-    EXPECT_EQ(f.text->text(), text) << "a preview, not an edit";
+    EXPECT_EQ(f.text->text(), newui::fromWide(text)) << "a preview, not an edit";
     EXPECT_EQ(f.styledCount(CodeToolsVsix::kReplacedMatchStyleName) + f.styledCount(CodeToolsVsix::kCurrentReplacedMatchStyleName), 2u);
     EXPECT_EQ(f.styledCount(CodeToolsVsix::kMatchStyleName) + f.styledCount(CodeToolsVsix::kCurrentMatchStyleName), 0u);
 }
@@ -840,10 +841,10 @@ TEST(FindReplaceController, ClosingOrCommittingDropsThePreview)
     ASSERT_EQ(f.text->inlays().size(), 3u);
 
     EXPECT_EQ(f.find->replaceAll(), 3u);
-    EXPECT_EQ(f.text->text(), L"y y y");
+    EXPECT_EQ(f.text->text(), u"y y y");
     EXPECT_TRUE(f.text->inlays().empty()) << "nothing left to preview";
 
-    f.text->setText(L"x x");
+    f.text->setText(u"x x");
     f.find->setQuery(L"x");
     ASSERT_EQ(f.text->inlays().size(), 2u);
     f.find->close();
@@ -859,7 +860,7 @@ TEST(FindReplaceController, ReplacingOneMovesThePreviewOfTheRest)
     f.find->setReplacement(L"longer");
     f.caretAt(0);
     ASSERT_TRUE(f.find->replaceCurrent());
-    EXPECT_EQ(f.text->text(), L"longer ab");
+    EXPECT_EQ(f.text->text(), u"longer ab");
     ASSERT_EQ(f.text->inlays().size(), 1u);
     EXPECT_EQ(f.text->inlays()[0].offset, f.text->text().size()) << "after the remaining ab";
 }
@@ -883,7 +884,7 @@ TEST(FindReplaceController, CursorsOnAllMatchesSelectsEveryMatchWithTheCurrentOn
     ASSERT_EQ(cursors.size(), 3u);
     EXPECT_EQ(cursors[0].start(), currentStart) << "the current match is the primary cursor";
     for (const auto& cursor : cursors) {
-        EXPECT_EQ(f.text->text().substr(cursor.start(), cursor.end() - cursor.start()), L"a");
+        EXPECT_EQ(f.text->text().substr(cursor.start(), cursor.end() - cursor.start()), u"a");
     }
 }
 

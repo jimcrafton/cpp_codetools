@@ -58,14 +58,14 @@ namespace codetools
             return;
         }
         targetLabel_->setText("Target: " + settings.target);
-        args_->setText(newui::utf8ToWide(settings.args));
-        cwd_->setText(newui::utf8ToWide(settings.cwd));
+        args_->setText(newui::utf8ToUtf16(settings.args));
+        cwd_->setText(newui::utf8ToUtf16(settings.cwd));
         std::string env;
         for (const std::string& entry : settings.env)
         {
             env += entry + "\n";
         }
-        env_->setText(newui::utf8ToWide(env));
+        env_->setText(newui::utf8ToUtf16(env));
     }
 
     LaunchSettings LaunchSettingsDialog::read() const
@@ -76,9 +76,9 @@ namespace codetools
         {
             return settings;
         }
-        settings.args = newui::wideToUtf8(args_->text());
-        settings.cwd = newui::wideToUtf8(cwd_->text());
-        std::istringstream lines(newui::wideToUtf8(env_->text()));
+        settings.args = newui::utf16ToUtf8(args_->text());
+        settings.cwd = newui::utf16ToUtf8(cwd_->text());
+        std::istringstream lines(newui::utf16ToUtf8(env_->text()));
         std::string line;
         while (std::getline(lines, line))
         {

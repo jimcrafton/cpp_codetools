@@ -56,7 +56,7 @@ TEST(DebugLaunchDialogTest, TypingAMissingExeUpdatesTheHint) {
     previous.exe = "C:\\Windows\\System32\\cmd.exe";
     d.setContext(previous);
     ASSERT_TRUE(d.canStart());
-    d.exeField()->setText(L"C:\\nope\\x.exe");
+    d.exeField()->setText(u"C:\\nope\\x.exe");
     EXPECT_FALSE(d.canStart());
     EXPECT_EQ(d.hint().substr(0, 2), "! ");
 }
@@ -70,7 +70,7 @@ TEST(DebugAttachDialogTest, ListsProcessesFiltersAndNeedsASelection) {
     EXPECT_FALSE(d.canAttach());
     EXPECT_FALSE(d.accept());
 
-    d.filterField()->setText(L"nativeeditcontrols_tests");
+    d.filterField()->setText(u"nativeeditcontrols_tests");
     ASSERT_EQ(d.processes().empty(), false);
     EXPECT_TRUE(std::all_of(d.processes().begin(), d.processes().end(), [](const auto& p) {
         return p.name.find("nativeeditcontrols_tests") != std::string::npos;
@@ -90,7 +90,7 @@ TEST(DebugAttachDialogTest, RefilteringClearsTheSelection) {
     d.setContext("");
     d.selectRow(0);
     ASSERT_TRUE(d.canAttach());
-    d.filterField()->setText(L"no-such-process-xyz");
+    d.filterField()->setText(u"no-such-process-xyz");
     EXPECT_TRUE(d.processes().empty());
     EXPECT_FALSE(d.canAttach());
 }

@@ -248,7 +248,7 @@ namespace CodeToolsVsix
         list_->setModel(new newui::StringListModel());
         // The last part of the old name is what most renames keep or change a little.
         const std::size_t colon = missingName.rfind("::");
-        name_->setText(newui::utf8ToWide(colon == std::string::npos ? missingName : missingName.substr(colon + 2)));
+        name_->setText(newui::utf8ToUtf16(colon == std::string::npos ? missingName : missingName.substr(colon + 2)));
         name_->model().onChanged.add([this](newui::Model&) {
             refresh();
             return newui::SyncReturn::Handled;
@@ -274,7 +274,7 @@ namespace CodeToolsVsix
 
     void FindClassDialog::refresh()
     {
-        const std::string filter = newui::toLowerCase(newui::wideToUtf8(name_->text()));
+        const std::string filter = newui::toLowerCase(newui::utf16ToUtf8(name_->text()));
         auto* model = dynamic_cast<newui::StringListModel*>(list_->model());
         list_->clearSelection();
         model->clear();

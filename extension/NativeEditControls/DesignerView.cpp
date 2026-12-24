@@ -35,6 +35,8 @@
 #pragma pop_macro("max")
 #pragma pop_macro("min")
 #include <newui/keyboard_constants.h>
+#include <newui/win32/nativehandles.h>
+#include <newui/utils.h>
 
 #include <cpptools/compileflags.h>
 #include <cpptools_codegen/controllerwiring.h>
@@ -679,7 +681,7 @@ namespace CodeToolsVsix
 
     void DesignerView::showComponentContextMenu(newui::SubView* view, const newui::Point& rootLocalPt)
     {
-        HWND hwnd = rootView()->windowHandle();
+        HWND hwnd = newui::win32::toHWND(rootView()->windowHandle());
         if (view == nullptr || hwnd == nullptr) {
             return;
         }
@@ -3050,11 +3052,11 @@ namespace CodeToolsVsix
         return newui::SyncReturn::Handled;
     }
 
-    newui::SyncReturn DesignerView::handleTextDragOver(newui::DropTarget& /*sender*/, const std::wstring& text,
+    newui::SyncReturn DesignerView::handleTextDragOver(newui::DropTarget& /*sender*/, const std::u16string& text,
         const newui::Point& localPt, newui::DropEffect& effect)
     {
         newui::Point rootLocalPt = workspace_->rootViewProxy()->localToRoot(localPt);
-        if (!hoverToolboxEntryAt(text, rootLocalPt)) {
+        if (!hoverToolboxEntryAt(newui::toWideString(text), rootLocalPt)) {
             effect = newui::DropEffect::None;  // foreign text / off the surface: "not allowed" cursor
         }
         return newui::SyncReturn::Handled;
@@ -3066,11 +3068,11 @@ namespace CodeToolsVsix
         return newui::SyncReturn::Handled;
     }
 
-    newui::SyncReturn DesignerView::handleTextDroppedAt(newui::DropTarget& /*sender*/, const std::wstring& text,
+    newui::SyncReturn DesignerView::handleTextDroppedAt(newui::DropTarget& /*sender*/, const std::u16string& text,
         const newui::Point& localPt)
     {
         newui::Point rootLocalPt = workspace_->rootViewProxy()->localToRoot(localPt);
-        return dropToolboxEntryAt(text, rootLocalPt) ? newui::SyncReturn::Handled : newui::SyncReturn::Ignored;
+        return dropToolboxEntryAt(newui::toWideString(text), rootLocalPt) ? newui::SyncReturn::Handled : newui::SyncReturn::Ignored;
     }
 
     std::optional<DesignerView::ToolboxPlacement> DesignerView::toolboxPlacementAt(
@@ -3176,7 +3178,7 @@ namespace CodeToolsVsix
             return;
         }
         root->repaintNow();
-        if (HWND hwnd = root->windowHandle()) {
+        if (HWND hwnd = newui::win32::toHWND(root->windowHandle())) {
             ::UpdateWindow(hwnd);
         }
     }
@@ -3670,7 +3672,7 @@ namespace CodeToolsVsix
 
     newui::SyncReturn DesignerView::handleOpenClicked(newui::Control& /*sender*/)
     {
-        std::wstring path = showNewuiFileDialog(rootView()->windowHandle(), /*forSave=*/false);
+        std::wstring path = showNewuiFileDialog(newui::win32::toHWND(rootView()->windowHandle()), /*forSave=*/false);
         if (path.empty()) {
             return newui::SyncReturn::Ignored;
         }
@@ -3693,7 +3695,7 @@ namespace CodeToolsVsix
             }
             return newui::SyncReturn::Handled;
         }
-        std::wstring path = showNewuiFileDialog(rootView()->windowHandle(), /*forSave=*/true);
+        std::wstring path = showNewuiFileDialog(newui::win32::toHWND(rootView()->windowHandle()), /*forSave=*/true);
         if (path.empty()) {
             return newui::SyncReturn::Ignored;
         }

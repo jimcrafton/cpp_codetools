@@ -5,6 +5,7 @@
 #include <newui/clipboardmgr.h>
 #include <newui/reflection.h>
 #include <newui/reflectionio.h>
+#include <newui/utils.h>
 
 #include <algorithm>
 #include <cstring>
@@ -298,7 +299,7 @@ namespace CodeToolsVsix
         }
         return newui::ClipboardManager::setMimeDataSet({
             { mimeType(), pack(serialized) },
-            { L"text/plain", newui::ClipboardManager::textMimeData(utf8ToWide(toText(serialized))) },
+            { L"text/plain", newui::ClipboardManager::textMimeData(newui::utf8ToUtf16(toText(serialized))) },
         }, owner);
     }
 
@@ -312,13 +313,13 @@ namespace CodeToolsVsix
             return unpack(payload);
         }
         // No designer data - maybe views copied as text from an editor or a chat.
-        std::wstring text;
+        std::u16string text;
         if (!newui::ClipboardManager::getText(text)) {
             return {};
         }
         if (fromText != nullptr) {
             *fromText = true;
         }
-        return DesignerClipboard::fromText(wideToUtf8(text));
+        return DesignerClipboard::fromText(newui::utf16ToUtf8(text));
     }
 }
