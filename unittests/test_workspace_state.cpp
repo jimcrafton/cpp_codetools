@@ -143,7 +143,8 @@ TEST(WorkspaceFiles, AMissingFolderIsNotMadeAgain) {
 
 TEST(WorkspaceFiles, PermissionsInTheSharedFileAreIgnoredAndNamedOnce) {
     TempFolder t;
-    write(t.workspace().sharedFile(), R"({ buildPreset: "p", mcpApprovedReads: ["C:/secret.txt"], claude: { alwaysAllow: "build, debug" } })");
+    write(t.workspace().sharedFile(), R"({ buildPreset: "p", mcpApprovedReads: ["C:/secret.txt"], claude: { alwaysAllow: "build, debug" }, )"
+                                          R"(claudeAlwaysAllowCommands: [{ profile: "PowerShell", command: "calc" }] })");
     std::vector<std::string> notes;
     EXPECT_EQ(t.workspace().loadShared(notes).buildPreset, "p") << "the rest is used";
     ASSERT_EQ(notes.size(), 1u);
@@ -153,6 +154,7 @@ TEST(WorkspaceFiles, PermissionsInTheSharedFileAreIgnoredAndNamedOnce) {
     const PrivateState own = t.workspace().loadPrivate(notes);
     EXPECT_TRUE(own.mcpApprovedReads.empty());
     EXPECT_EQ(own.claudeAlwaysAllow, "");
+    EXPECT_TRUE(own.claudeAlwaysAllowCommands.empty()) << "a repository can't allow a command";
     EXPECT_EQ(notes.size(), 1u);
 }
 
@@ -187,15 +189,19 @@ TEST(WorkspaceFiles, ThePrivateFileIsOnlyUsedForItsOwnFolder) {
     PrivateState state;
     state.mcpApprovedReads = {"C:/x.txt"};
     state.claudeAlwaysAllow = "build";
+    state.claudeAlwaysAllowCommands = {{"Command Prompt", "cmake --build \"out dir\""}};
     ASSERT_TRUE(t.workspace().savePrivate(state));
     EXPECT_FALSE(fs::exists(t.project() / ".codetools")) << "nothing of it in the folder";
     std::vector<std::string> notes;
     EXPECT_EQ(t.workspace().loadPrivate(notes).claudeAlwaysAllow, "build");
+    EXPECT_EQ(t.workspace().loadPrivate(notes).claudeAlwaysAllowCommands, state.claudeAlwaysAllowCommands);
 
     const Workspace other(t.root, t.privates());
     fs::create_directories(other.privateFile().parent_path());
     fs::copy_file(t.workspace().privateFile(), other.privateFile());
-    EXPECT_EQ(other.loadPrivate(notes).claudeAlwaysAllow, "");
+    const PrivateState others = other.loadPrivate(notes);
+    EXPECT_EQ(others.claudeAlwaysAllow, "");
+    EXPECT_TRUE(others.claudeAlwaysAllowCommands.empty());
     EXPECT_EQ(notes.size(), 1u);
 }
 

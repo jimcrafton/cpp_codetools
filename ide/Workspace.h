@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Session.h"
+#include "terminal/CommandMatch.h"
 
 #include <newui/dockcontroller.h>
 
@@ -69,6 +70,7 @@ namespace codetools
         std::vector<std::string> mcpApprovedDumps;    // dumps outside it debug_open_dump may open
         std::vector<std::string> mcpApprovedReads;    // files outside it the MCP tools may read
         std::string claudeAlwaysAllow;                // the Claude panel's groups: "build, debug"
+        std::vector<AllowedCommand> claudeAlwaysAllowCommands;   // terminal_run runs these here without asking
         std::vector<OpenTab> outsideTabs;             // open documents that are not under the folder
         std::string debugExe;                         // "Start Debugging..."'s last launch: any exe, so not shared
         std::string debugArgs;

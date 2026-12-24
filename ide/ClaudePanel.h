@@ -55,7 +55,7 @@ namespace codetools
         // The approval card (§5) for `request`, or none. waiting: how many questions there are, this one included.
         void showApproval(const claudepanel::Approvals::Request* request, std::size_t waiting);
         // "Changed 2 files: a.cpp, b.h" with an Undo button; empty hides the row.
-        void setTurnChanges(const std::string& text);
+        void setTurnChanges(const std::string& text, bool canUndo = false);
         std::function<void()> onUndoTurn;
         // A turn stopped at the step limit: why, with a Continue button; empty hides it.
         void setContinueOffer(const std::string& text);
@@ -189,6 +189,7 @@ namespace codetools
         newui::SubView* tokenRow_ = nullptr;
         newui::SubView* turnRow_ = nullptr;
         newui::Label* turnText_ = nullptr;
+        newui::Button* undoTurn_ = nullptr;
         newui::SubView* continueRow_ = nullptr;
         newui::Label* continueText_ = nullptr;
         newui::Progress* tokenMeter_ = nullptr;

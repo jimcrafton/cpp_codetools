@@ -336,8 +336,9 @@ It runs the command in a terminal tab of its own, marked "Claude", where it show
 code and the last lines of output (`terminal_output` / `terminal_cancel` for long runs). The engine's built-in
 `Bash`/`PowerShell` stay disallowed in the sidecar: Claude's shell is this tool, so it always runs in view and under the
 IDE's approvals.
-- **Approval:** asked every time by default; the card shows the full command. A per-folder *Always allow* list of
-  command prefixes (`cmake --build`, `out\...\*_tests.exe`) in `claudeAlwaysAllow` (private state, never the project's).
+- **Approval:** asked every time by default, at every policy level; the IDE's bar shows the full command, the profile and the
+  folder. *Always allow* is for one exact command in this folder (no prefixes or wildcards), in `claudeAlwaysAllowCommands`
+  (private state, never the project's). See `ide-mcp-security.md`, "Commands".
 - **Edits:** a shell command can write files the editor never sees. When a `terminal_run` ends, the IDE reloads the
   open documents whose files changed (the disk-change rule), and lists the changed files under the folder in the turn
   summary ("changed by a command", not undoable by "Undo this turn"). The card says so.
@@ -352,13 +353,25 @@ IDE's approvals.
 | TM-0 | Spike: ConPTY + job object running `pwsh`, raw output into the Output panel; check gtest colour output, Ctrl+C, resize, and that closing ends the tree |
 | TM-1 | VT parser (pure, unit-tested on recorded output from PowerShell, cmd, cmake, ninja, gtest, git) and the grid model with scrollback |
 | TM-2 | Terminal panel: grid view, input (keys, paste, Ctrl+C), selection and copy, resize, tabs, profiles including Developer PowerShell, file links, find |
-| TM-3 | `terminal_run` / `terminal_output` / `terminal_cancel` (against PY-1's host interfaces), Claude tab, approval rule and Always-allow prefixes, changed-file reload and turn-summary rows |
+| TM-3 | `terminal_run` / `terminal_output` / `terminal_cancel` (against PY-1's host interfaces), Claude tab, approval rule and Always-allow entries, changed-file reload and turn-summary rows. **Built 2026-12-24** |
 
 **Tests:** unit tests for the VT parser (each sequence; split reads; invalid input) and the grid (wrap, scroll, alternate
 screen, resize). GUI tests: open a terminal, type `echo hi`, see it; Ctrl+C stops `ping -t`; a `file(12,3)` link opens the
 file at that line; closing the tab ends a child it started. With the fake sidecar: `terminal_run` asks, runs in the Claude
 tab, answers the exit code; a command that writes a file under the folder reloads its open document and shows in the
 turn summary.
+
+**TM-3 as built (2026-12-24).** `ide/McpTerminalTools.cpp` over `scripting::TerminalHost` (`ide/hosts/TerminalHostController`);
+`ide/terminal/`: `CommandRun` (one run), `CommandMatch` (what may be always allowed), `CommandQuestion` (the bar's text),
+`FolderWatch` (what changed).
+- Every command gets a new shell in the same Claude tab, so `cd` and variables don't carry over. The run ends when its shell
+  ends. The command is shown as a heading above the tab, not in the grid: ConPTY repaints from an empty screen.
+- An always-allowed command runs its `.exe` without a shell.
+- The tab comes to the front without taking the keyboard, and stays behind while the user types in another terminal.
+- Only built-in profiles. A command for Command Prompt must be one line.
+- Changed files come from `ReadDirectoryChangesExW`, with one walk of the folder if Windows dropped some. Not `git status`: a
+  repository's settings can make that start a program.
+- Tests: `ide_tests` (`test_command_match.cpp`, `test_command_run.cpp`), `codetools_guitests` `CommandGui.*`.
 
 Viability: Now. TM-0 to TM-2 touch no other lane's files (a new `ide/terminal/`, a menu item). TM-3 is a new MCP tool, so
 it waits for PY-1 (lane 1) or is written against its host interfaces. Risk: the grid view's text drawing goes through

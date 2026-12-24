@@ -100,6 +100,8 @@ namespace codetools
             { "Terminal", "Terminal", "The Terminal panel." },
             { "Claude", "Claude", "The Claude panel and what MCP clients may do in this window." },
             { "Claude/Panel", "Panel", "The Claude panel. It never starts a paid call by itself." },
+            { kCommands, "Commands",
+              "Commands Claude and other MCP clients may run in the open folder without asking. Remove works at once." },
             { "Claude/MCP Server", "MCP Server", "What MCP clients such as Claude Code may do in this window." },
         };
         return kGroups;
@@ -144,6 +146,8 @@ namespace codetools
                        "The panel's model picker, comma-separated (names or aliases such as opus). Default is always offered."),
             noteOption("Claude/Panel", "Always allow", "Kept per folder in your profile, never in this file or in a folder's .codetools.",
                        "Set from the panel's cards"),
+            noteOption(kCommands, "Always allowed commands",
+                       "Added with Always allow on the question. One for a build or a test program runs whatever the next build makes.", ""),
             choiceOption(S::kMcpPolicy, "Claude/MCP Server", "Policy",
                          "read-only: look only. standard: edit, build, debug and run safe commands. full: every tool and command.",
                          { "read-only", "standard", "full" }),
