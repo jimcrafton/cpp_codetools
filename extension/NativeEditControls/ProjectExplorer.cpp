@@ -39,6 +39,7 @@
 #include <future>
 #include <iterator>
 #include <set>
+#include <unordered_map>
 
 namespace fs = std::filesystem;
 
@@ -1387,13 +1388,23 @@ namespace CodeToolsVsix
         std::vector<std::size_t> best;
         std::size_t bestSize = 0;   // lines in the best one's span
         std::vector<std::size_t> at;
-        const auto holds = [this, &want](const std::string& path, std::size_t line, std::size_t first, std::size_t last, std::size_t& size) {
-            if (path.empty() || lowered(cpptools::ProjectIndex::normalizePath(path)) != want) {
+        // This runs over every symbol each time typing pauses. Normalizing a path asks the system, so do that last, and
+        // once per path: many symbols share a file.
+        std::unordered_map<std::string, bool> inCaretsFile;
+        const auto holds = [&](const std::string& path, std::size_t line, std::size_t first, std::size_t last, std::size_t& size) {
+            if (path.empty()) {
                 return false;
             }
             const std::size_t from = first != 0 ? first : line;
             const std::size_t to = last >= from ? last : from;
             if (from == 0 || caretLine_ < from || caretLine_ > to) {
+                return false;
+            }
+            const auto [known, added] = inCaretsFile.try_emplace(path, false);
+            if (added) {
+                known->second = lowered(cpptools::ProjectIndex::normalizePath(path)) == want;
+            }
+            if (!known->second) {
                 return false;
             }
             size = to - from + 1;

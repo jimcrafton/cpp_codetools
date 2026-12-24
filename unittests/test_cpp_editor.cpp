@@ -1539,6 +1539,26 @@ TEST(CppEditor, TurningTheNotesOffKeepsTheTintAndDropsTheText) {
     EXPECT_TRUE(ranges[0].annotation.empty());
 }
 
+TEST(CppEditor, InCommentOrStringFollowsTheEditsSinceTheColorsWereSet) {
+    using CodeToolsVsix::CompletionController;
+    newui::TextControl text;
+    text.setText(u"int a; // note\nint b;");
+    text.setStyleLayer(CodeToolsVsix::HighlightController::kColorsLayer, { { 0, 3, "keyword" }, { 7, 7, "comment" }, { 15, 3, "keyword" } });
+    const auto in = [&text](std::size_t offset) {
+        return CompletionController::inCommentOrString(text, newui::toWideString(text.model().text()), offset);
+    };
+    EXPECT_FALSE(in(2));
+    EXPECT_TRUE(in(9));
+    EXPECT_TRUE(in(14)) << "just past its last character";
+    EXPECT_FALSE(in(15)) << "the next line";
+
+    text.model().insert(0, u"xy");   // no pass has run since
+    EXPECT_FALSE(in(8));
+    EXPECT_TRUE(in(9));
+    EXPECT_TRUE(in(16));
+    EXPECT_FALSE(in(17));
+}
+
 TEST(CppEditor, FreshFoldsKeepWhatWasCollapsed) {
     using newui::text::TextFold;
     const std::vector<TextFold> current = { { 40, 5, u"...", true }, { 10, 90, u"...", false }, { 20, 5, u"...", true }, { 70, 5, u"...", true } };

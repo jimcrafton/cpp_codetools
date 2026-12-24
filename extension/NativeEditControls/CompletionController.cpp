@@ -269,18 +269,14 @@ namespace CodeToolsVsix
     bool CompletionController::inCommentOrString(const newui::TextControl& text, const std::wstring& all, std::size_t offset)
     {
         const bool lineStart = offset == 0 || offset > all.size() || all[offset - 1] == L'\n' || all[offset - 1] == L'\r';
-        const std::vector<newui::text::TextStyleRange>& colors = text.styleLayer(HighlightController::kColorsLayer);
-        for (const newui::text::TextStyleRange& range : colors) {
-            if (range.style != "comment" && range.style != "string") {
-                continue;
-            }
-            const bool covers = range.start <= offset && offset < range.start + range.length;
-            const bool coversBefore = !lineStart && range.start <= offset - 1 && offset - 1 < range.start + range.length;
-            if (covers || coversBefore) {
-                return true;
-            }
-        }
-        return false;
+        // Asked on every letter typed, so only for the ranges here: a big file has over a million.
+        const auto covered = [&text](std::size_t at) {
+            const std::vector<newui::text::TextStyleRange> ranges = text.styleRangesAt(HighlightController::kColorsLayer, at);
+            return std::any_of(ranges.begin(), ranges.end(), [](const newui::text::TextStyleRange& range) {
+                return range.style == "comment" || range.style == "string";
+            });
+        };
+        return covered(offset) || (!lineStart && covered(offset - 1));
     }
 
     std::vector<CompletionItem> CompletionController::mergedByName(std::vector<CompletionItem> items)
