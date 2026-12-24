@@ -50,6 +50,14 @@ namespace codetools
             }
             return editor != nullptr;
         });
+        connect(explorer_->onNewFile, [this](ProjectExplorer&, const std::string& folder) {
+            onNewFile(*this, folder);
+            return newui::SyncReturn::Handled;
+        });
+        connect(explorer_->onNewFolder, [this](ProjectExplorer&, const std::string& parent) {
+            onNewFolder(*this, parent);
+            return newui::SyncReturn::Handled;
+        });
         // The Macros view follows the C++ file in the selected tab.
         connect(context.documents->onActiveSourceChanged, [this](DocumentsController&, const std::wstring& path) {
             if (explorer_)

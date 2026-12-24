@@ -1485,7 +1485,7 @@ namespace codetools
         {
             if (panel_)
             {
-                for (const TurnEdit& edit : turnEdits_)
+                for (const CodeToolsVsix::FileChange& edit : turnEdits_)
                 {
                     panel_->addFileChange(newui::wideToUtf8(edit.path), edit.before, edit.after);
                 }
@@ -1750,10 +1750,10 @@ namespace codetools
         });
         // The panel's card asks about its file reads outside the folder (the sidecar's path gate): no second question.
         mcp_.setAskedElsewhere([this](unsigned long pid) { return host_->owns(pid); });
-        mcp_.setEditObserver([this](unsigned long pid, const std::wstring& path, const std::wstring& before, const std::wstring& after) {
+        mcp_.setEditObserver([this](unsigned long pid, const CodeToolsVsix::FileChange& change) {
             if (working_ && host_->owns(pid))
             {
-                noteEdit(path, before, after);
+                noteEdit(change);
             }
         });
         // Ask once, not twice (plan §5): the IDE's bar asks about these calls; the panel only says where to answer.
@@ -1869,17 +1869,24 @@ namespace codetools
         showNextApproval();
     }
 
-    void ClaudeController::noteEdit(const std::wstring& path, const std::wstring& before, const std::wstring& after)
+    void ClaudeController::noteEdit(const CodeToolsVsix::FileChange& change)
     {
-        for (TurnEdit& edit : turnEdits_)
+        using Kind = CodeToolsVsix::FileChange::Kind;
+        for (auto edit = turnEdits_.begin(); edit != turnEdits_.end(); ++edit)
         {
-            if (newui::normalizePath(newui::wideToUtf8(edit.path)) == newui::normalizePath(newui::wideToUtf8(path)))
+            if (newui::normalizePath(newui::wideToUtf8(edit->path)) != newui::normalizePath(newui::wideToUtf8(change.path)))
             {
-                edit.after = after;   // before stays the first edit's
+                continue;
+            }
+            if (edit->kind == Kind::Created && change.kind == Kind::Removed)
+            {
+                turnEdits_.erase(edit);   // made and taken away again
                 return;
             }
+            edit->extendTo(change);   // before stays the first edit's, and that it was created
+            return;
         }
-        turnEdits_.push_back(TurnEdit{path, before, after});
+        turnEdits_.push_back(change);
     }
 
     void ClaudeController::showTurnChanges()
@@ -1965,10 +1972,27 @@ namespace codetools
             return;
         }
         std::string restored;
+        std::string deleted;
         std::string skipped;
-        for (const TurnEdit& edit : undoable_)
+        for (const CodeToolsVsix::FileChange& edit : undoable_)
         {
             const std::string name = std::filesystem::path(edit.path).filename().u8string();
+            if (edit.kind == CodeToolsVsix::FileChange::Kind::Created)
+            {
+                CodeToolsVsix::DocumentTabs& tabs = context_->documents->tabs();
+                if (!CodeToolsVsix::createdAsLeft(tabs.bufferFor(edit.path), edit))
+                {
+                    skipped += (skipped.empty() ? "" : ", ") + name + " (changed since)";
+                    continue;
+                }
+                if (const std::optional<std::size_t> open = tabs.find(edit.path))
+                {
+                    tabs.close(*open);
+                }
+                CodeToolsVsix::removeCreated(edit);
+                deleted += (deleted.empty() ? "" : ", ") + name;
+                continue;
+            }
             CodeToolsVsix::NativeEditor* editor = context_->documents->openAt(edit.path, 1, 1);
             std::wstring now;
             if (editor == nullptr || !editor->documentText(now))
@@ -1977,13 +2001,12 @@ namespace codetools
                 continue;
             }
             // The class edits' check and restore (ClassEdits.h): only what differs is replaced.
-            const CodeToolsVsix::FileChange change{edit.path, edit.before, edit.after};
-            if (!CodeToolsVsix::unchangedSince(*editor, change))
+            if (!CodeToolsVsix::unchangedSince(*editor, edit))
             {
                 skipped += (skipped.empty() ? "" : ", ") + name + " (changed since)";
                 continue;
             }
-            if (CodeToolsVsix::restoreBefore(*editor, change))
+            if (CodeToolsVsix::restoreBefore(*editor, edit))
             {
                 restored += (restored.empty() ? "" : ", ") + name;
             }
@@ -1996,7 +2019,8 @@ namespace codetools
         undoable_.clear();
         showTurnChanges();
         std::string note = "Undid the last turn";
-        note += restored.empty() ? ": nothing restored" : ": restored " + restored + " (not saved)";
+        note += !restored.empty() ? ": restored " + restored + " (not saved)" : deleted.empty() ? ": nothing restored" : ":";
+        note += deleted.empty() ? "" : (restored.empty() ? " deleted " : ", deleted ") + deleted;
         if (!skipped.empty())
         {
             note += "; left " + skipped;

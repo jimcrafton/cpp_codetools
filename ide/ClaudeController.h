@@ -13,6 +13,8 @@
 #include <claudepanel/message_log.h>
 #include <claudepanel/usage.h>
 
+#include <ClassEdits.h>
+
 #include <newui/controllers.h>
 
 #include <functional>
@@ -285,19 +287,14 @@ namespace codetools
         std::map<std::string, RunningTool> running_;   // by toolUseId
         std::unique_ptr<claudepanel::ToolLog> toolLog_;
 
-        // A file Claude's tools changed in a turn: its exact text (line ends too) before the first change and after the last.
-        struct TurnEdit
-        {
-            std::wstring path;
-            std::wstring before;
-            std::wstring after;
-        };
-        std::vector<TurnEdit> turnEdits_;   // the turn running now
-        std::vector<TurnEdit> undoable_;    // the last finished turn's, until the next turn starts
+        // The files Claude's tools changed or created in a turn: their exact text (line ends too) before the first change and
+        // after the last.
+        std::vector<CodeToolsVsix::FileChange> turnEdits_;   // the turn running now
+        std::vector<CodeToolsVsix::FileChange> undoable_;    // the last finished turn's, until the next turn starts
         FolderChanges commandChanges_;      // what commands changed in the turn, not listed yet
         std::size_t commandFiles_ = 0;      // those listed, for the turn's row
         void listCommandChanges();
-        void noteEdit(const std::wstring& path, const std::wstring& before, const std::wstring& after);
+        void noteEdit(const CodeToolsVsix::FileChange& change);
         void showTurnChanges();
         void undoTurn();
         // The newest running call of `tool` was allowed or denied, and why.

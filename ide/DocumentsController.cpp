@@ -567,6 +567,19 @@ namespace codetools
         return ok;
     }
 
+    bool DocumentsController::saveFile(const std::wstring& path)
+    {
+        const auto key = [](const std::wstring& p) { return newui::toLowerCase(newui::normalizePath(newui::wideToUtf8(p))); };
+        for (std::size_t i = 0; i < tabs_->count(); ++i)
+        {
+            if (tabs_->editorAt(i) != nullptr && tabs_->editorAt(i)->isDirty() && key(tabs_->pathAt(i)) == key(path))
+            {
+                return save(i);
+            }
+        }
+        return true;
+    }
+
     bool DocumentsController::save(std::size_t index)
     {
         NativeEditor* editor = tabs_->editorAt(index);

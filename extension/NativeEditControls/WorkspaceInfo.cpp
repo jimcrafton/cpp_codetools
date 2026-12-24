@@ -4,6 +4,7 @@
 
 #include <newui/runloop.h>
 
+#include <algorithm>
 #include <cctype>
 
 namespace CodeToolsVsix
@@ -17,6 +18,16 @@ namespace CodeToolsVsix
             const std::string target = "CMake target " + found->target;
             flags.origin = flags.origin.empty() ? target : flags.origin + " + " + target;
         }
+        // As the build's INCLUDE: after every -I.
+        const bool cl = std::find(flags.args.begin(), flags.args.end(), "--driver-mode=cl") != flags.args.end();
+        for (const std::string& folder : WorkspaceInfo::instance().includeFolders()) {
+            if (cl) {
+                flags.args.push_back("-imsvc" + folder);
+            } else {
+                flags.args.push_back("-isystem");
+                flags.args.push_back(folder);
+            }
+        }
         return flags;
     }
 
@@ -25,6 +36,21 @@ namespace CodeToolsVsix
         std::lock_guard<std::mutex> lock(mutex_);
         settings_ = std::move(settings);
         ++settingsVersion_;
+    }
+
+    void WorkspaceInfo::setIncludeFolders(std::vector<std::string> folders)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (folders != includeFolders_) {
+            includeFolders_ = std::move(folders);
+            ++settingsVersion_;
+        }
+    }
+
+    std::vector<std::string> WorkspaceInfo::includeFolders() const
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return includeFolders_;
     }
 
     unsigned WorkspaceInfo::compileSettingsVersion() const

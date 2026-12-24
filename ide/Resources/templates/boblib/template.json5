@@ -1,0 +1,7 @@
+{
+  name: "bob library",
+  description: "A DLL for bob code, and a program that imports it, built by bobc.",
+  order: 35,
+  names: "bob",
+  open: "src/{{name}}.bob",
+}

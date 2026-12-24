@@ -37,7 +37,7 @@ namespace codetools
             const std::filesystem::file_status status = std::filesystem::status(newui::utf8ToWide(path), ec);
             if (status.type() == std::filesystem::file_type::not_found)
             {
-                return HostError("no such file: " + path);
+                return HostError("no such file: " + path + " (new_file creates one)");
             }
             return HostError((std::filesystem::is_directory(status) ? "that is a folder: " : "could not open ") + path);
         }

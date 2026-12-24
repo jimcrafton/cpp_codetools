@@ -6,7 +6,7 @@ target_link_libraries(classmodel_tests PRIVATE classmodel GTest::gtest_main)
 
 # cmakemodel_tests - the File API reader, against a small hand-written reply and (when it has one) this
 # repo's own build tree. A separate executable: it needs neither libclang nor newui.
-add_executable(cmakemodel_tests test_cmakemodel.cpp test_cmake_editor.cpp)
+add_executable(cmakemodel_tests test_cmakemodel.cpp test_cmake_editor.cpp test_new_target.cpp)
 target_link_libraries(cmakemodel_tests PRIVATE cmakemodel GTest::gtest_main)
 target_compile_definitions(cmakemodel_tests PRIVATE
     CMAKEMODEL_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cmake_fileapi"
@@ -135,8 +135,13 @@ add_executable(paths_tests test_paths.cpp)
 target_link_libraries(paths_tests PRIVATE paths GTest::gtest_main)
 
 # ide_tests - the IDE's kept state (ide/Session, ide/Workspace), what F5 starts (ide/RunTarget), the Options
-# catalog (ide/OptionsCatalog) and the terminal (ide/terminal: a real shell, the VT parser and the grid): no window.
+# catalog (ide/OptionsCatalog), New File (ide/NewFile), New Project's templates (ide/ProjectTemplates), the Products
+# view's project models and the terminal (ide/terminal: a real shell, the VT parser and the grid): no window.
 add_executable(ide_tests test_text_edits.cpp ../ide/hosts/TextEdits.cpp test_workspace_state.cpp test_run_target.cpp test_options_catalog.cpp test_pty_session.cpp
+    test_new_file.cpp ../ide/NewFile.cpp
+    test_project_model.cpp ../ide/BobProjectModel.cpp ../ide/CMakeProjectModel.cpp ../extension/NativeEditControls/ProjectModel.cpp
+    test_project_templates.cpp ../ide/ProjectTemplates.cpp
+    test_project_creator.cpp ../ide/ProjectCreator.cpp ../extension/NativeEditControls/CMakeEditService.cpp ../extension/NativeEditControls/DocumentEditService.cpp
     test_vt_parser.cpp test_terminal_grid.cpp ../ide/RunTarget.cpp ../ide/terminal/PtySession.cpp ../ide/terminal/Shell.cpp
     test_terminal_selection.cpp ../ide/terminal/TerminalSelection.cpp
     test_terminal_links.cpp ../ide/terminal/TerminalLinks.cpp
@@ -149,10 +154,11 @@ add_executable(ide_tests test_text_edits.cpp ../ide/hosts/TextEdits.cpp test_wor
     ../ide/Session.cpp ../ide/StateFile.cpp ../ide/Workspace.cpp ../ide/OptionsCatalog.cpp
     test_script_scope.cpp ../ide/scripting/ScriptScope.cpp)
 target_include_directories(ide_tests PRIVATE "${CMAKE_SOURCE_DIR}/ide" "${CMAKE_SOURCE_DIR}/include" "${CMAKE_SOURCE_DIR}/extension/NativeEditControls")
-target_link_libraries(ide_tests PRIVATE newui paths cppbuild claudepanel lex GTest::gtest_main)
+target_link_libraries(ide_tests PRIVATE newui paths cppbuild claudepanel cmakemodel lex GTest::gtest_main)
 add_dependencies(ide_tests paths_tests)   # test_pty_session runs it for its colours
 target_compile_definitions(ide_tests PRIVATE COLOUR_TEST_EXE="$<TARGET_FILE:paths_tests>"
-    TERMINAL_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/terminal")
+    TERMINAL_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/terminal"
+    IDE_TEST_TEMPLATES="${CMAKE_SOURCE_DIR}/ide/Resources/templates" NEWUI_TEST_ROOT="${newui_SOURCE_DIR}" BOB_TEST_ROOT="${CPPCODETOOLS_BOB_ROOT}")
 if(MSVC)
     target_compile_options(ide_tests PRIVATE /utf-8)
 endif()

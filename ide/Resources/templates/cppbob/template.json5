@@ -1,0 +1,14 @@
+{
+  name: "C++ app + bob DLL",
+  description: "A C++20 program with CMake that calls a DLL written in bob.",
+  order: 40,
+  names: "cmake",
+  base: "_cmake",
+  open: "src/main.cpp",
+  local: {
+    label: "bob folder (empty: BOB_ROOT, then PATH)",
+    name: "bob",
+    variable: "BOB_ROOT",
+    files: ["out/build/x64-release/bin/bobc.exe", "out/build/x64-debug/bin/bobc.exe"],
+  },
+}

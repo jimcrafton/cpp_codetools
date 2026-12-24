@@ -11,6 +11,8 @@
 
 namespace build::bob {
 
+struct Unit;
+
 // What a target builds, and so its bobc options and output.
 enum class TargetKind { Exe, Windows, Uefi, Freestanding, Lib, Dll, BobDll };
 
@@ -46,6 +48,9 @@ struct Project {
 
     const Target* target(const std::string& name) const;
     const Profile* profile(const std::string& name) const;
+    // The target that builds `unit` when `forTarget` imports it: a bobdll of the unit's name, for a program or library that
+    // runs on Windows. Null: a static library, as any module.
+    const Target* dllFor(const Target& forTarget, const Unit& unit) const;
     // The output folder of a profile, absolute.
     std::filesystem::path outputDir(const std::string& profile) const;
     // Where modules go (their .lib and .bobi): the output folder. bobc compiles a module the same for every kind of
@@ -87,7 +92,8 @@ bool buildOrder(const Project& project, const Target& target, std::vector<BuildU
 // outputs and is on --module-path, with the module folders.
 std::vector<std::string> bobcCommand(const Project& project, const std::filesystem::path& bobc, const Profile& profile,
                                      const Target& target, const BuildUnit& unit);
-// The output of one unit of a target's build (a module: <moduleDir>/<name>.lib, with its .bobi beside it).
+// The output of one unit of a target's build (a module: <moduleDir>/<name>.lib, with its .bobi beside it; one that is a
+// bobdll target: its DLL).
 std::filesystem::path unitOutput(const Project& project, const Profile& profile, const Target& target, const BuildUnit& unit);
 
 // Where bobc is: bob.json5's "bobc", else <bobRoot>\out\build\x64-release\bin\bobc.exe (then x64-debug) for the IDE's

@@ -4,6 +4,7 @@
 #include "../extension/NativeEditControls/ExplorerAnalysis.h"
 #include "../extension/NativeEditControls/ExplorerClasses.h"
 #include "../extension/NativeEditControls/ExplorerModel.h"
+#include "../extension/NativeEditControls/ProjectModel.h"
 
 #include <cmakemodel/model.h>
 #include <newui/svgimage.h>
@@ -125,6 +126,7 @@ TEST_F(ExplorerModelTest, AFileRowOpensItsPathAndAFolderOpensNothing) {
     model.setRoot(buildFilesTree(dir_.string()));
 
     EXPECT_TRUE(model.nodeAt({ 0 })->path.empty());
+    EXPECT_EQ(fs::path(model.nodeAt({ 0 })->folder), dir_ / "src");
     const ExplorerNode* file = model.nodeAt({ 0, 0 });
     ASSERT_NE(file, nullptr);
     EXPECT_EQ(file->kind, ExplorerNode::Kind::File);
@@ -473,7 +475,7 @@ cmakemodel::Model sampleModel() {
 
 TEST(ExplorerProducts, ProductsAreGroupedAndThirdPartyTargetsAreLeftOut) {
     ExplorerTreeModel model;
-    model.setRoot(buildProductsTree(sampleModel()));
+    model.setRoot(buildProductsTree(describeCMakeProject(sampleModel())));
 
     const auto groups = [&] {
         std::vector<std::string> shown;
@@ -489,7 +491,7 @@ TEST(ExplorerProducts, ProductsAreGroupedAndThirdPartyTargetsAreLeftOut) {
 
 TEST(ExplorerProducts, AProductSplitsIntoBuildTimeAndRuntime) {
     ExplorerTreeModel model;
-    model.setRoot(buildProductsTree(sampleModel()));
+    model.setRoot(buildProductsTree(describeCMakeProject(sampleModel())));
 
     const ExplorerNode* app = model.nodeAt({ 0, 0 });
     ASSERT_NE(app, nullptr);
@@ -503,7 +505,7 @@ TEST(ExplorerProducts, AProductSplitsIntoBuildTimeAndRuntime) {
 
 TEST(ExplorerProducts, SourcesAreFilesAndLinksOpenTheCMakeLineThatMadeThem) {
     ExplorerTreeModel model;
-    model.setRoot(buildProductsTree(sampleModel()));
+    model.setRoot(buildProductsTree(describeCMakeProject(sampleModel())));
 
     const ExplorerNode& buildTime = model.nodeAt({ 0, 0 })->children[0];
     ASSERT_EQ(buildTime.children.size(), 2u);
@@ -522,7 +524,7 @@ TEST(ExplorerProducts, SourcesAreFilesAndLinksOpenTheCMakeLineThatMadeThem) {
 
 TEST(ExplorerProducts, RuntimeNamesTheArtifactAndTheSharedLibrariesItNeeds) {
     ExplorerTreeModel model;
-    model.setRoot(buildProductsTree(sampleModel()));
+    model.setRoot(buildProductsTree(describeCMakeProject(sampleModel())));
 
     const ExplorerNode& runtime = model.nodeAt({ 0, 0 })->children[1];
     ASSERT_EQ(runtime.children.size(), 3u);
@@ -533,7 +535,7 @@ TEST(ExplorerProducts, RuntimeNamesTheArtifactAndTheSharedLibrariesItNeeds) {
 
 TEST(ExplorerProducts, SourcesAreListedByNameIncludingHeaders) {
     ExplorerTreeModel model;
-    model.setRoot(buildProductsTree(sampleModel()));
+    model.setRoot(buildProductsTree(describeCMakeProject(sampleModel())));
 
     const ExplorerNode& sources = model.nodeAt({ 1, 0 })->children[0].children[0];   // Libraries > core > Build Time > Sources
     ASSERT_EQ(sources.children.size(), 3u);
@@ -542,15 +544,49 @@ TEST(ExplorerProducts, SourcesAreListedByNameIncludingHeaders) {
     EXPECT_EQ(sources.children[2].text, "b.cpp");
 }
 
+TEST(ExplorerProducts, RowsThatCanBeAddedToShowWhenEmptyAndHoldTheRowBeingAdded) {
+    const ProjectDescription project = describeCMakeProject(sampleModel(), true);
+    ProjectAdd draft;
+    draft.heading = "tests";
+    ProjectPending pending;
+    pending.where.target = "app";
+    pending.where.list = "links";
+    pending.row = "ws2_32";
+    pending.note = "configuring...";
+    ProductsTreeOptions options;
+    options.canAdd = true;
+    options.draft = &draft;
+    options.pending = &pending;
+    ExplorerNode root = buildProductsTree(project, std::string(), options);
+    ASSERT_EQ(root.children.size(), 4u);
+    EXPECT_NE(root.children[0].add, nullptr);
+    EXPECT_EQ(root.children[3].add, nullptr) << "Tools are custom commands";
+    EXPECT_EQ(root.children[2].children.at(0).addRow, ExplorerNode::AddRow::Draft);
+    EXPECT_EQ(root.children[2].display(), "Tests   (1)") << "the row being named is not counted";
+    const ExplorerNode& links = root.children[0].children[0].children[0].children[1];
+    EXPECT_EQ(links.children.at(0).addRow, ExplorerNode::AddRow::Pending);
+    EXPECT_EQ(links.children[0].display(), "ws2_32   configuring...");
+    const ExplorerNode& test = root.children[2].children[1];
+    ASSERT_EQ(test.children[0].children.size(), 2u) << "Sources and Links, though empty";
+
+    root = buildProductsTree(describeCMakeProject(cmakemodel::Model{}, true), std::string(), options);
+    EXPECT_EQ(root.children.size(), 3u) << "empty headings, for the first of each";
+
+    root = buildProductsTree(project, "core", options);
+    EXPECT_EQ(root.children.at(0).add, nullptr) << "not while filtering";
+    root = buildProductsTree(project);
+    EXPECT_EQ(root.children.at(0).add, nullptr) << "nor without a host";
+}
+
 TEST(ExplorerProducts, AFilterFindsAProductOrOneOfItsFiles) {
     ExplorerTreeModel model;
-    model.setRoot(buildProductsTree(sampleModel(), "b.cpp"));
+    model.setRoot(buildProductsTree(describeCMakeProject(sampleModel()), "b.cpp"));
 
     ASSERT_EQ(model.childCount({}), 1u);
     EXPECT_EQ(std::any_cast<std::string>(model.value(std::vector<std::size_t>{ 0 })), "Libraries   (1)");
     EXPECT_EQ(model.nodeAt({ 0, 0 })->text, "core");
 
-    model.setRoot(buildProductsTree(sampleModel(), "nothing"));
+    model.setRoot(buildProductsTree(describeCMakeProject(sampleModel()), "nothing"));
     EXPECT_EQ(model.nodeAt({ 0 })->kind, ExplorerNode::Kind::Note);
 }
 

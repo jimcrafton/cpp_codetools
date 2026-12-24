@@ -236,6 +236,51 @@ print('finished')
     EXPECT_EQ(after.find("count_"), std::string::npos) << after;
 }
 
+// NP-4: a run that creates files and a target is one undo step, which deletes them again.
+TEST_F(ScriptingGui, AScriptCreatesAFileAndATargetAndOneUndoTakesThemBack) {
+    const fs::path folder = root_ / "folder";
+    const auto write = [](const fs::path& path, const std::string& text) { std::ofstream(path, std::ios::binary) << text; };
+    write(folder / "CMakePresets.json", R"({"version": 3, "configurePresets": [
+  {"name": "ninja-debug", "generator": "Ninja", "binaryDir": "${sourceDir}/out/${presetName}", "cacheVariables": {"CMAKE_BUILD_TYPE": "Debug"}}]}
+)");
+    write(folder / "CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\nproject(tiny CXX)\nadd_executable(tiny main.cpp)\n");
+    write(folder / "main.cpp", "int main() { return 0; }\n");
+    write(root_ / "script.py", R"PY(
+import codetools, time
+print('configured', codetools.configure().succeeded)
+end = time.monotonic() + 60
+while time.monotonic() < end and not codetools.targets(): time.sleep(0.2)
+made = codetools.new_file('part.cpp', 'pair', add_to_target='auto')
+print('file', made.applied, made.target, len(made.created), len(made.changed), made.configuring)
+print('waited', codetools.wait_for_build().succeeded)
+try: codetools.add_target('googletest', 'tiny_tests')
+except codetools.Error as e: print('asks', 'GoogleTest' in str(e))
+added = codetools.add_target('static', 'util', 'libs')
+print('target', added.applied, added.target, added.configuring)
+state = codetools.wait_for_build()
+print('built', codetools.build().succeeded)
+print('finished')
+)PY");
+    guitest::App app(CODETOOLS_EXE, arguments());
+    open(app);
+    run(app, L"exec(open(r'" + (root_ / "script.py").wstring() + L"').read())");
+    ASSERT_TRUE(waitFor([&]() {
+        const std::string text = transcript(app);
+        return text.find("\nfinished\n") != std::string::npos || text.find("Error") != std::string::npos;
+    }, std::chrono::minutes(3))) << transcript(app);
+    const std::string text = transcript(app);
+    for (const char* line : {"configured True", "file True tiny 2 1 True", "waited True", "asks True", "target True util True", "built True", "finished"}) {
+        EXPECT_NE(text.find(line), std::string::npos) << line << "\n" << text;
+    }
+    EXPECT_TRUE(fs::exists(folder / "part.h") && fs::exists(folder / "part.cpp") && fs::exists(folder / "libs" / "util" / "CMakeLists.txt"));
+
+    app.chooseMenuItem("menuBar", "Edit", "Undo Last Class Edit");
+    EXPECT_TRUE(waitFor([&]() { return !fs::exists(folder / "part.cpp") && !fs::exists(folder / "part.h") && !fs::exists(folder / "libs"); }, std::chrono::seconds(10)));
+    open(app);
+    run(app, L"print(codetools.open('" + (folder / "CMakeLists.txt").generic_wstring() + L"').text.count('util'), 'left')");
+    ASSERT_TRUE(shows(app, "0 left")) << transcript(app);
+}
+
 // PY-3: the folder's scripts in Tools > Scripts, and their handlers called for what really happens in the IDE.
 TEST_F(ScriptingGui, AProjectScriptRunsFromTheMenuAndHearsWhatHappens) {
     const fs::path folder = root_ / "folder";

@@ -11,6 +11,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -644,6 +645,129 @@ TEST(CodetoolsMcpGui, ConfiguresEditsAndBuildsAProject) {
     has(edited, "\"undo\":\"Claude: ");
     has(client.call("read_document", R"({"path":)" + quoted((folders.first() / "main.cpp").string()) + "}"), "Shape().edges_");
     has(client.call("class_edit"), "must be a non-empty array");
+}
+
+// NP-4: new_file and add_target write under the open folder only and need no question, but a target's own does.
+TEST(CodetoolsMcpGui, CreatesFilesAndTargetsInTheProject) {
+    McpFolders folders;
+    folders.writeSettings("{ mcp: { policy: \"full\" } }");
+    const auto write = [&folders](const std::string& name, const std::string& text) { std::ofstream(folders.first() / name, std::ios::binary) << text; };
+    write("CMakePresets.json", R"({"version": 3, "configurePresets": [
+  {"name": "ninja-debug", "generator": "Ninja", "binaryDir": "${sourceDir}/out/${presetName}", "cacheVariables": {"CMAKE_BUILD_TYPE": "Debug"}}]}
+)");
+    write("CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\nproject(tiny CXX)\nadd_executable(tiny main.cpp)\n");
+    write("main.cpp", "int main() { return 0; }\n");
+    const std::string pipe = pipeName();
+    guitest::App app = launchServing(folders, pipe);
+    guitest::McpClient client(pipe);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return openFolder(client) == canonical(folders.first().string()); }));
+    const auto text = [](const mcp::JsonReply& reply) { return mcp::toJsonText(reply); };
+    const auto refused = [&](const std::string& tool, const std::string& args, const std::string& why) {
+        mcp::JsonReply reply = client.call(tool, args);
+        EXPECT_FALSE(reply["ok"].get_bool(true)) << tool << args;
+        EXPECT_NE(text(reply).find(why), std::string::npos) << why << "\n" << text(reply);
+        EXPECT_FALSE(barShown(app)) << tool << args;
+    };
+    ASSERT_TRUE(client.call("build_configure")["succeeded"].get_bool(false));
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return text(client.call("build_presets")).find("\"name\":\"tiny\"") != std::string::npos; }));
+
+    refused("edit_document", R"({"path":)" + quoted((folders.first() / "part.cpp").string()) + R"(,"oldText":"a","newText":"b"})", "new_file creates one");
+    refused("new_file", R"({"path":)" + quoted((folders.second() / "part.cpp").string()) + "}", "under the open folder only");
+    refused("new_file", R"({"path":"..\\second\\part.cpp"})", "under the open folder only");
+    refused("new_file", R"({"path":"main.cpp"})", "already");
+    refused("new_file", R"({"path":"nul.cpp"})", "error");
+    EXPECT_FALSE(fs::exists(folders.first() / "part.cpp") || fs::exists(folders.second() / "part.cpp"));
+
+    mcp::JsonReply dry = client.call("new_file", R"({"path":"part.cpp","addToTarget":"auto","dryRun":true})");
+    EXPECT_FALSE(dry["applied"].get_bool(true)) << text(dry);
+    EXPECT_STREQ(dry["target"].get_c_str(), "tiny");
+    EXPECT_FALSE(fs::exists(folders.first() / "part.cpp"));
+    mcp::JsonReply made = client.call("new_file", R"({"path":"part.cpp","addToTarget":"auto"})");
+    EXPECT_TRUE(made["applied"].get_bool(false)) << text(made);
+    EXPECT_NE(text(made).find("\"configure\":\"started"), std::string::npos) << text(made);
+    EXPECT_TRUE(fs::exists(folders.first() / "part.cpp"));
+    EXPECT_NE(readFile(folders.first() / "CMakeLists.txt").find("part.cpp"), std::string::npos);
+    EXPECT_NE(text(client.call("list_documents")).find("part.cpp"), std::string::npos) << "opened";
+    EXPECT_NE(shownText(app, "statusMessage").find("Created part.cpp, added to tiny"), std::string::npos) << shownText(app, "statusMessage");
+    EXPECT_TRUE(client.call("build_status", R"({"waitSeconds":60})")["succeeded"].get_bool(false));
+
+    refused("add_target", R"({"kind":"static","name":"util","folder":)" + quoted(folders.second().string()) + "}", "under the open folder only");
+    refused("add_target", R"({"kind":"static","name":"util","sources":[)" + quoted((folders.second() / "x.cpp").string()) + "]}", "under the open folder only");
+    refused("add_target", R"({"kind":"program","name":"util"})", "executable");
+    mcp::JsonReply added = client.call("add_target", R"({"kind":"static","name":"util","sources":["one.cpp","two.cpp"]})");
+    EXPECT_TRUE(added["applied"].get_bool(false)) << text(added);
+    EXPECT_TRUE(client.call("build_status", R"({"waitSeconds":60})")["succeeded"].get_bool(false));
+
+    // GoogleTest's download is the user's to allow, at the full policy too.
+    const std::string tests = R"({"kind":"googletest","name":"tiny_tests")";
+    mcp::JsonReply planned = client.call("add_target", tests + R"(,"dryRun":true})");
+    EXPECT_STRNE(planned["question"].get_c_str(""), "") << text(planned);
+    std::string question;
+    bool always = true;
+    std::future<mcp::JsonReply> asked = std::async(std::launch::async, [&]() { return client.call("add_target", tests + "}"); });
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return barShown(app); }));
+    question = app.property("mcpRequestFilesText", "text");
+    always = app.property("mcpAlwaysAllowButton", "visible") == "true";
+    if (const char* shot = std::getenv("CODETOOLS_TEST_SCREENSHOT")) {
+        app.ask("{\"cmd\":\"screenshot\",\"name\":\"rootview\",\"path\":" + quoted(std::string(shot) + ".target.bmp") + "}");
+    }
+    app.click("mcpDenyButton");
+    mcp::JsonReply denied = asked.get();
+    EXPECT_FALSE(denied["ok"].get_bool(true)) << text(denied);
+    EXPECT_NE(question.find("downloads GoogleTest"), std::string::npos) << question;
+    EXPECT_FALSE(always);
+    EXPECT_FALSE(fs::exists(folders.first() / "tiny_tests"));
+    EXPECT_EQ(readFile(folders.first() / "CMakeLists.txt").find("tiny_tests"), std::string::npos);
+}
+
+// NP-4: a new project is asked about every time, the full policy included; allowed, it takes over the window.
+TEST(CodetoolsMcpGui, ANewProjectAlwaysAsksAndOpensInTheWindow) {
+    McpFolders folders;
+    folders.writeSettings("{ mcp: { policy: \"full\" } }");
+    const std::string pipe = pipeName();
+    guitest::App app = launchServing(folders, pipe);
+    guitest::McpClient client(pipe);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return openFolder(client) == canonical(folders.first().string()); }));
+    const auto text = [](const mcp::JsonReply& reply) { return mcp::toJsonText(reply); };
+    EXPECT_NE(text(client.call("project_templates")).find("\"id\":\"console\""), std::string::npos);
+    const auto make = [&](const std::string& name) {
+        return client.call("new_project", R"({"template":"console","options":{"tests":false},"name":)" + quoted(name) + R"(,"folder":)" + quoted(folders.second().string()) + "}");
+    };
+    mcp::JsonReply bad = make("a/b");
+    EXPECT_FALSE(bad["ok"].get_bool(true)) << text(bad);
+    EXPECT_FALSE(barShown(app));
+
+    std::string question;
+    std::string files;
+    bool always = true;
+    std::future<mcp::JsonReply> asked = std::async(std::launch::async, [&]() { return make("shapes"); });
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return barShown(app); }));
+    question = shownText(app, "mcpRequestText");
+    files = app.property("mcpRequestFilesText", "text");
+    always = app.property("mcpAlwaysAllowButton", "visible") == "true";
+    if (const char* shot = std::getenv("CODETOOLS_TEST_SCREENSHOT")) {
+        app.ask("{\"cmd\":\"screenshot\",\"name\":\"rootview\",\"path\":" + quoted(shot) + "}");
+    }
+    app.click("mcpDenyButton");
+    mcp::JsonReply denied = asked.get();
+    EXPECT_FALSE(denied["ok"].get_bool(true)) << text(denied);
+    for (const char* part : {"Console app", "shapes", "Asked every time"}) {
+        EXPECT_NE(question.find(part), std::string::npos) << part << "\n" << question;
+    }
+    for (const char* part : {"second", "instead of the open folder", "runs CMake", "src/main.cpp"}) {
+        EXPECT_NE(files.find(part), std::string::npos) << part << "\n" << files;
+    }
+    EXPECT_FALSE(always) << "nothing to remember";
+    EXPECT_FALSE(fs::exists(folders.second() / "shapes"));
+    EXPECT_EQ(openFolder(client), canonical(folders.first().string()));
+
+    mcp::JsonReply made = callAnswering(app, [&]() { return make("shapes"); }, "mcpAllowButton");
+    EXPECT_TRUE(made["applied"].get_bool(false)) << text(made);
+    EXPECT_TRUE(fs::exists(folders.second() / "shapes" / "src" / "main.cpp"));
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return openFolder(client) == canonical((folders.second() / "shapes").string()); }));
+    EXPECT_TRUE(client.call("build_status", R"({"waitSeconds":60})")["succeeded"].get_bool(false));
+    mcp::JsonReply again = callAnswering(app, [&]() { return make("other"); }, "mcpDenyButton");
+    EXPECT_FALSE(again["ok"].get_bool(true)) << "asked again: " << text(again);
 }
 
 // The files a script can import are part of what the user allows: the ones changed over MCP are on the bar, and one that changes

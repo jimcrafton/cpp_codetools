@@ -300,3 +300,36 @@ TEST(CodetoolsOptionsGui, EscapeCancelsTheDialog) {
     EXPECT_EQ(folder.text(), before);
     EXPECT_TRUE(app.closeWindow());
 }
+
+TEST(CodetoolsOptionsGui, AnIncludeFolderIsUsedByTheNextBuild) {
+    OptionsFolder folder;
+    const auto write = [](const fs::path& file, const std::string& text) {
+        fs::create_directories(file.parent_path());
+        std::ofstream(file, std::ios::binary) << text;
+    };
+    const fs::path includes = folder.settings().parent_path() / "shared";
+    write(includes / "shared.h", "#pragma once\n");
+    write(folder.project() / "CMakePresets.json", R"({"version": 3, "configurePresets": [
+  {"name": "ninja-debug", "generator": "Ninja", "binaryDir": "${sourceDir}/out/${presetName}", "cacheVariables": {"CMAKE_BUILD_TYPE": "Debug"}}]}
+)");
+    write(folder.project() / "CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\nproject(tiny CXX)\nadd_executable(tiny main.cpp)\n");
+    write(folder.project() / "main.cpp", "#include <shared.h>\nint main() { return 0; }\n");
+    guitest::App app(CODETOOLS_EXE, folder.arguments());
+    const auto builds = [&](const std::string& result) {
+        app.chooseMenuItem("menuBar", "Build", "Build");
+        return waitFor(std::chrono::minutes(3), [&]() { return textProperty(app, "buildStatus").find(result) != std::string::npos; });
+    };
+    ASSERT_TRUE(builds("failed")) << textProperty(app, "buildStatus");
+
+    openOptions(app);
+    ASSERT_FALSE(HasFatalFailure());
+    app.clickRow("optionsTree", "Tools and Directories");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.find("optionNumber.build.includeFolders").visible; }));
+    app.click("optionNumber.build.includeFolders");
+    app.type(includes.wstring());
+    app.click("optionsOk");
+    ASSERT_TRUE(gone(app, "optionsOk"));
+    EXPECT_NE(folder.text().find("includeFolders:"), std::string::npos) << folder.text();
+    ASSERT_TRUE(builds("succeeded")) << textProperty(app, "buildStatus") << "\n" << app.textOf("buildOutput");
+    EXPECT_TRUE(app.closeWindow());
+}

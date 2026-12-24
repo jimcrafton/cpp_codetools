@@ -98,6 +98,8 @@ namespace codetools
 
         // The selected preset's build folder is another one, or a run in it has just ended.
         newui::Delegate<BuildController, const std::string&> onBuildTreeChanged;
+        // The session changed (a run's output, the presets, the folder's build system or its files): look again.
+        newui::Delegate<BuildController> onSessionChanged;
         // A run has ended, its output and problems shown.
         newui::Delegate<BuildController, const build::Status&> onRunFinished;
 
@@ -107,6 +109,8 @@ namespace codetools
     private:
         void poll();
         void watchBobProject();
+        // The Tools and Directories options: to the builds, and the include folders to the editors.
+        void applyDirectories();
         // "Create bob.json5": a draft from the folder's bob files, as an unsaved tab.
         void createBobProject();
         void syncPresets();
@@ -123,6 +127,7 @@ namespace codetools
 
         IdeContext* context_ = nullptr;
         build::BuildSession session_;
+        std::string directoryLists_;   // the options applyDirectories() last read
         std::string preferred_;
         std::string preferredTarget_;
         std::filesystem::path compileDatabase_;   // what cpptools::setProjectCompileDatabase was last told

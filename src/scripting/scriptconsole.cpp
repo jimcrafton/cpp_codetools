@@ -121,6 +121,7 @@ namespace scripting
             running = true;
             resetScriptProgress();
             file = context.file;
+            fromMcp = context.fromMcp;
             py::list arguments;
             for (const std::string& argument : context.arguments)
             {
@@ -163,6 +164,7 @@ namespace scripting
                 file.clear();
             }
             event.reset();
+            detail::setRun(0, false);
             running = false;
         }
 
@@ -212,6 +214,7 @@ namespace scripting
         void evaluate(const std::string& source)
         {
             py::module_::import("codetools").attr("_thread_id") = PyThread_get_thread_ident();
+            detail::setRun(PyThread_get_thread_ident(), fromMcp);
             if (event)
             {
                 py::module_::import("codetools").attr("_fire")(event->name, detail::eventValue(*event));
@@ -306,6 +309,7 @@ namespace scripting
         std::unique_ptr<py::gil_scoped_release> mainRelease;
         std::string code;
         std::string file;                    // of a file's run
+        bool fromMcp = false;                // run_script's
         py::dict fileScope;
         std::optional<ScriptEvent> event;    // of its handlers' run
         ScriptResult result;   // the worker's until workerDone

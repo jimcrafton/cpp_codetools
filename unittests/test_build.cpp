@@ -1,5 +1,6 @@
 #include <build/devenv.h>
 #include <build/diagnostics.h>
+#include <build/directories.h>
 #include <build/presets.h>
 #include <build/process.h>
 #include <build/session.h>
@@ -689,4 +690,104 @@ TEST(BuildSessionTest, NothingToBuildWithoutPresets) {
     std::string error;
     EXPECT_FALSE(session.start(Action::Build, "", error));
     EXPECT_NE(error.find("CMakeLists.txt"), std::string::npos);
+}
+
+// ---- the user's folders for every project ----
+
+namespace {
+
+// Puts the process-wide folders back.
+struct DirectoriesGuard {
+    DirectoriesGuard() = default;
+    DirectoriesGuard(const DirectoriesGuard&) = delete;
+    ~DirectoriesGuard() { setDirectories({}); }
+};
+
+std::string buildOutput(BuildSession& session) {
+    std::size_t next = 0;
+    std::string out;
+    for (const std::string& l : session.output(session.status().firstLine, next)) {
+        out += l + "\n";
+    }
+    return out;
+}
+
+} // namespace
+
+TEST(BuildDirectories, ListsAreReadAndWhatIsNoFolderIsLeftOut) {
+    TempDir dir;
+    fs::create_directories(dir.path() / "one two");
+    fs::create_directories(dir.path() / "b");
+    dir.write("file.txt", "");
+    const std::string root = dir.path().u8string();
+    std::vector<std::string> problems;
+    const Directories read = readDirectories({" \"" + root + "\\one two\" ;; " + root + "/b/../b;", root + "\\none;relative\\b", root + "\\file.txt",
+                                              "newui = " + root + "\\b; =" + root + ";" + root + "\\b;x=" + root + "\\none"},
+                                             problems);
+    EXPECT_EQ(read.tools, (std::vector<fs::path>{dir.path() / "one two", dir.path() / "b"}));
+    EXPECT_TRUE(read.includes.empty());
+    EXPECT_TRUE(read.libraries.empty()) << "a file is no folder";
+    EXPECT_EQ(read.named, (std::map<std::string, fs::path>{{"newui", dir.path() / "b"}}));
+    ASSERT_EQ(problems.size(), 6u);
+    EXPECT_EQ(problems[0], "Include folders: there is no folder " + root + "\\none; it is left out");
+    EXPECT_EQ(problems[1], "Include folders: relative\\b is not a full path; it is left out");
+
+    problems.clear();
+    EXPECT_EQ(readDirectories({}, problems), Directories());
+    EXPECT_TRUE(problems.empty());
+}
+
+TEST(BuildDirectories, ToolsComeFirstIncludesAndLibrariesLast) {
+    Directories d;
+    d.tools = {"C:\\t1", "C:\\t2"};
+    d.includes = {"C:\\i"};
+    d.libraries = {"C:\\l"};
+    const Environment env = d.apply({{"Path", "C:\\Windows"}, {"INCLUDE", "C:\\vc;"}});
+    EXPECT_EQ(env.at("PATH"), "C:\\t1;C:\\t2;C:\\Windows");
+    EXPECT_EQ(env.at("INCLUDE"), "C:\\vc;C:\\i");
+    EXPECT_EQ(env.at("LIB"), "C:\\l");
+    EXPECT_EQ(Directories().apply({{"PATH", "x;"}}), (Environment{{"PATH", "x;"}})) << "nothing set, nothing changed";
+}
+
+TEST(BuildDirectories, ABuildUsesThemFromItsNextRun) {
+    if (!haveVisualStudio()) {
+        GTEST_SKIP() << "no Visual Studio with the C++ tools";
+    }
+    DirectoriesGuard guard;
+    TempDir dir;
+    // A library with its header, neither known to the project that needs them.
+    TempDir library;
+    writeProject(library, "int main() { return 0; }\n");
+    library.write("CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\nproject(tiny CXX)\nadd_library(extra STATIC extra.cpp)\n");
+    library.write("extra.cpp", "int extra() { return 7; }\n");
+    library.write("include/extra.h", "#pragma once\nint extra();\n");
+    std::string error;
+    {
+        BuildSession session(devEnvCache());
+        session.setFolder(library.path());
+        ASSERT_TRUE(session.start(Action::Build, "", error)) << error;
+        ASSERT_TRUE(session.waitIdle(std::chrono::minutes(3)));
+        ASSERT_TRUE(session.status().succeeded) << buildOutput(session);
+    }
+    writeProject(dir, "#include <extra.h>\nint main() { return extra() == 7 ? 0 : 1; }\n");
+    dir.write("CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\nproject(tiny CXX)\nadd_executable(tiny main.cpp)\ntarget_link_libraries(tiny PRIVATE extra.lib)\n"
+                                "find_program(MINE mine_only)\nmessage(STATUS \"mine: ${MINE}\")\n");
+    dir.write("tools/mine_only.exe", "");
+    BuildSession session(devEnvCache());
+    session.setFolder(dir.path());
+    ASSERT_TRUE(session.start(Action::Build, "", error)) << error;
+    ASSERT_TRUE(session.waitIdle(std::chrono::minutes(3)));
+    EXPECT_FALSE(session.status().succeeded);
+    EXPECT_NE(buildOutput(session).find("mine: MINE-NOTFOUND"), std::string::npos) << buildOutput(session);
+
+    std::vector<std::string> problems;
+    setDirectories(readDirectories({(dir.path() / "tools").u8string(), (library.path() / "include").u8string(),
+                                    (library.path() / "out" / "ninja-debug").u8string(), ""}, problems));
+    EXPECT_TRUE(problems.empty());
+    ASSERT_TRUE(session.start(Action::Configure, "", error)) << error;
+    ASSERT_TRUE(session.waitIdle(std::chrono::minutes(3)));
+    EXPECT_NE(buildOutput(session).find("tools/mine_only.exe"), std::string::npos) << buildOutput(session);
+    ASSERT_TRUE(session.start(Action::Build, "", error)) << error;
+    ASSERT_TRUE(session.waitIdle(std::chrono::minutes(3)));
+    EXPECT_TRUE(session.status().succeeded) << buildOutput(session);
 }

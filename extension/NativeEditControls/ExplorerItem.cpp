@@ -184,7 +184,8 @@ namespace CodeToolsVsix
         }
         const std::size_t shownCells = endShown - firstShown;
         const double cellsLeft = right - kEdgePad - cellWidth * double(shownCells);
-        const double limit = shownCells == 0 ? right : cellsLeft - kNameGap;
+        const double limit = node->add != nullptr ? row.left() + addLeft(row.size().width) - kNameGap
+                           : shownCells == 0 ? right : cellsLeft - kNameGap;
         ctx.clip_to_rect(BLRect(x, row.top(), std::max(0.0, limit - x), row.size().height));
 
         if (node->bar >= 0.0f) {
@@ -223,6 +224,15 @@ namespace CodeToolsVsix
             }
         }
         ctx.restore_clipping();
+
+        if (node->add != nullptr) {
+            const double plusX = row.left() + addLeft(row.size().width) + double(kAddSize) * 0.5;
+            constexpr double kArm = 3.75;
+            constexpr double kStroke = 1.125;
+            ctx.set_fill_style(nameColor);
+            ctx.fill_rect(BLRect(plusX - kArm, centerY - kStroke * 0.5, kArm * 2.0, kStroke));
+            ctx.fill_rect(BLRect(plusX - kStroke * 0.5, centerY - kArm, kStroke, kArm * 2.0));
+        }
 
         for (std::size_t i = firstShown; i < endShown; ++i) {
             const Tone tone = i < node->cellTones.size() ? node->cellTones[i] : Tone::Normal;

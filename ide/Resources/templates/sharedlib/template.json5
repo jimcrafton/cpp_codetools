@@ -1,0 +1,10 @@
+{
+  name: "Shared library",
+  description: "A C++20 DLL with CMake, and a program that uses it.",
+  order: 25,
+  names: "cmake",
+  base: "_cmake",
+  open: "src/{{name}}.cpp",
+  run: "{{name}}_app",
+  option: { id: "tests", folder: "tests", label: "Add a GoogleTest target (downloads GoogleTest 1.17.0 from github.com)" },
+}

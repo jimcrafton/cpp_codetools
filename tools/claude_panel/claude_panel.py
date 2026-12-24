@@ -70,7 +70,8 @@ MCP_PREFIX = f"mcp__{SERVER}__"
 WILDCARDS = set("*?[{")
 SYSTEM_APPEND = (
     "You are running inside the codetools IDE's Claude panel. Change files only with the codetools edit_document "
-    "tool, so edits appear in the open editor and can be undone; save with save_document. A .newui file open in the "
+    "tool, so edits appear in the open editor and can be undone; save with save_document. Create files with new_file, "
+    "targets with add_target and projects with new_project. A .newui file open in the "
     "Designer is changed only with the designer_* tools (designer_state, designer_classes, designer_edit, designer_wire). "
     "If the codetools tools are unavailable, say so and stop."
 )

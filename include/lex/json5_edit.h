@@ -16,6 +16,10 @@ namespace json5 {
 // an object, a key on the way holds something other than an object, or keyPath is empty.
 std::optional<std::wstring> setValue(std::wstring_view source, const std::vector<std::wstring>& keyPath, std::wstring_view rawValue);
 
+// `source` with rawValue added at the end of the array at keyPath, laid out as its last element is (a line of its own, or
+// after it on the same line). A missing key gets a new array. nullopt: as setValue, or keyPath holds something else.
+std::optional<std::wstring> appendValue(std::wstring_view source, const std::vector<std::wstring>& keyPath, std::wstring_view rawValue);
+
 // `source` without the member at keyPath, with its comma and, when it had the line to itself, its line. An object left
 // with no members and no comments goes too (not the root). A missing key returns source unchanged. nullopt: as setValue.
 std::optional<std::wstring> removeValue(std::wstring_view source, const std::vector<std::wstring>& keyPath);

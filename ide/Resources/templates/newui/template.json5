@@ -1,0 +1,25 @@
+{
+  name: "newui app",
+  description: "A C++20 window with newui and CMake; needs Python 3. The first build takes a while.",
+  order: 50,
+  names: "cmake",
+  base: "_cmake",
+  open: "src/main.cpp",
+  run: "{{name}}",
+  // Targets newui brings along.
+  taken: [
+    "animation1", "asmjit", "binding1", "blend2d", "clipboard1", "command1", "controls1", "crossthread1",
+    "custom_text_rndr", "delegates1", "directwrite1", "dragdrop1", "example1", "fonts1", "gmock", "gmock_main", "gtest",
+    "gtest_main", "idletasks1", "imagefill1", "layout1", "loadcoloreditor1", "loaddialog1", "manyrows", "manyrows_core",
+    "manyrows_files", "manyrows_lite", "manyrows_tests", "mvc1", "newui", "newui_app", "newui_automation", "newui_graphemes",
+    "newui_tests", "newui_version", "overlay1", "popuptool1", "presentbackend1", "properties1", "raised1",
+    "reflectgen_sizeof_probe", "reflection1", "reflection2", "settings1", "shapes1", "shapes2", "sketch",
+    "sketch_tests", "svgimage1", "swapchain1", "swapchain2", "themes1", "uiinputmanager1", "zlib", "zlib_static",
+  ],
+  local: {
+    label: "Local newui folder (empty: download it from github.com)",
+    name: "newui",
+    variable: "FETCHCONTENT_SOURCE_DIR_NEWUI",
+    files: ["include/newui/newui.h"],
+  },
+}

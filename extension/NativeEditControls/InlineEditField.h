@@ -27,10 +27,16 @@ namespace CodeToolsVsix
     public:
         InlineEditField();
 
+        // What leaving the field (a click elsewhere) does. With Cancels, so does Enter with nothing typed.
+        enum class Leaving { Commits, Cancels };
+
         // Shows over `rect` (the parent's coordinates) with `text` selected and takes the keyboard. `commitsUnchanged`:
         // Enter or clicking away commits the text as it is too (a name offered for a new class). With completions on,
         // the list shows at once.
-        void begin(const newui::Rect& rect, const std::string& text, bool completes, bool commitsUnchanged = false);
+        void begin(const newui::Rect& rect, const std::string& text, bool completes, bool commitsUnchanged = false,
+                   Leaving leaving = Leaving::Commits);
+        // The row it is over moved.
+        void moveTo(const newui::Rect& rect);
         // A refusal under the field (CL-3d): the edit stays open; typing clears it. "" hides it.
         void showError(const std::string& message);
         std::string error() const;
@@ -43,7 +49,7 @@ namespace CodeToolsVsix
         newui::Delegate<InlineEditField, const std::string&> onCommitted;
         // What to offer for the text typed so far (filled into the vector).
         newui::Delegate<InlineEditField, const std::string&, std::vector<std::string>&> onCompletionsWanted;
-        // Escape ended it (nothing committed).
+        // Escape ended it, or leaving it with Leaving::Cancels (nothing committed).
         newui::Delegate<InlineEditField> onCancelled;
 
         static constexpr std::size_t kMaxCompletions = 8;
@@ -56,11 +62,13 @@ namespace CodeToolsVsix
 
     private:
         void commit();
+        void leave();
         void end();
         void refreshCompletions();
         void takeCompletion();
         void moveCompletion(int step);
         void place();
+        void setOver(const newui::Rect& rect);
 
         newui::TextField* field_ = nullptr;
         newui::ListView* list_ = nullptr;
@@ -72,5 +80,6 @@ namespace CodeToolsVsix
         bool completes_ = false;
         bool filling_ = false;   // setting the text from a completion
         bool commitsUnchanged_ = false;
+        Leaving leaving_ = Leaving::Commits;
     };
 }

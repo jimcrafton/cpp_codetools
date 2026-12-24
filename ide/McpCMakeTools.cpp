@@ -4,6 +4,9 @@
 #include "McpController.h"
 
 #include "McpArgs.h"
+#include "McpPreview.h"
+
+#include <ClassEdits.h>
 
 #include <newui/utils.h>
 
@@ -11,55 +14,6 @@ namespace codetools
 {
     namespace
     {
-        std::vector<std::wstring> linesOf(const std::wstring& text)
-        {
-            std::vector<std::wstring> lines;
-            std::wstring line;
-            for (wchar_t c : text)
-            {
-                if (c == L'\n')
-                {
-                    lines.push_back(line);
-                    line.clear();
-                }
-                else if (c != L'\r')
-                {
-                    line += c;
-                }
-            }
-            lines.push_back(line);
-            return lines;
-        }
-
-        // The lines that differ between before and after: removed and added, from `startLine` (1-based) on.
-        void addPreview(mcp::ResultBuilder& b, const std::wstring& before, const std::wstring& after)
-        {
-            const std::vector<std::wstring> a = linesOf(before);
-            const std::vector<std::wstring> z = linesOf(after);
-            std::size_t head = 0;
-            while (head < a.size() && head < z.size() && a[head] == z[head])
-            {
-                ++head;
-            }
-            std::size_t tail = 0;
-            while (tail < a.size() - head && tail < z.size() - head && a[a.size() - 1 - tail] == z[z.size() - 1 - tail])
-            {
-                ++tail;
-            }
-            b.beginObject("preview").num("startLine", static_cast<double>(head + 1));
-            b.beginArray("removed");
-            for (std::size_t i = head; i < a.size() - tail; ++i)
-            {
-                b.str("", newui::wideToUtf8(a[i]));
-            }
-            b.end().beginArray("added");
-            for (std::size_t i = head; i < z.size() - tail; ++i)
-            {
-                b.str("", newui::wideToUtf8(z[i]));
-            }
-            b.end().end();
-        }
-
         scripting::CMakeEdit cmakeRequest(const std::string& name, const json5::value& args)
         {
             using Kind = scripting::CMakeEdit::Kind;
@@ -124,7 +78,7 @@ namespace codetools
         {
             if (editObserver_)
             {
-                editObserver_(currentPid_, newui::utf8ToWide(result.file), result.before, result.after);
+                editObserver_(currentPid_, CodeToolsVsix::FileChange{newui::utf8ToWide(result.file), result.before, result.after});
             }
             b.boolean("openInEditor", result.open);
             showStatus(name + " " + edit.target + " " + edit.item);

@@ -1,0 +1,7 @@
+{
+  name: "bob program",
+  description: "A console program in bob, built by bobc.",
+  order: 30,
+  names: "bob",
+  open: "src/{{name}}.bob",
+}

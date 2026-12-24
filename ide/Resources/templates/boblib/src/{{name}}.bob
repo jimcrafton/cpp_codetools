@@ -1,0 +1,6 @@
+lib {{name}}, 0.1.0
+{
+    interface {
+        msg {{name}}Version -> int64 { return 1; }
+    }
+}

@@ -54,7 +54,7 @@ namespace codetools
     class OptionsCatalog
     {
     public:
-        static constexpr std::size_t kMaxTextChars = 400;
+        static constexpr std::size_t kMaxTextChars = 4000;   // a list of folders
         // A group with a page of its own (FontsColorsPage) in place of option rows.
         static constexpr const char* kFontsAndColors = "Text Editor/Fonts and Colors";
         // The group the dialog adds the open folder's always allowed commands to.

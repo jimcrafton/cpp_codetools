@@ -1,0 +1,6 @@
+program {{name}}, 0.1.0
+{
+    msg main: (args: array) -> int32 {
+        return 0;
+    }
+}

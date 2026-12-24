@@ -1,5 +1,6 @@
 #include "ExplorerModel.h"
 #include "ExplorerClasses.h"
+#include "ProjectModel.h"
 
 #include <cmakemodel/model.h>
 #include <cpptools/projectindex.h>
@@ -121,6 +122,7 @@ namespace CodeToolsVsix
                 if (isDir) {
                     if (isSkippedFolder(name)) continue;
                     child.kind = ExplorerNode::Kind::Folder;
+                    child.folder = full;
                     child.detail = detail ? detail(full, true) : std::string();
                     child.badge = badge ? badge(full, true) : ExplorerNode::Badge::None;
                     child.loaded = false;
@@ -223,25 +225,6 @@ namespace CodeToolsVsix
         }
 
         std::string fileNameOf(const std::string& path) { return fs::path(path).filename().string(); }
-
-        bool isAbsolutePath(const std::string& path)
-        {
-            return (path.size() > 1 && path[1] == ':') || (!path.empty() && (path[0] == '/' || path[0] == '\\'));
-        }
-
-        std::string absoluteIn(const std::string& dir, const std::string& file)
-        {
-            return isAbsolutePath(file) ? file : dir + "/" + file;
-        }
-
-        bool isExternalTarget(const cmakemodel::Target& target, const cmakemodel::Model& model)
-        {
-            if (startsWith(target.directory, "3rdparty/")) return true;
-            const std::string& file = target.defined.file;
-            return isAbsolutePath(file) && !startsWith(lowered(file), lowered(model.sourceDir));
-        }
-
-        const char* describe(cmakemodel::TargetType type) { return cmakemodel::toString(type); }
     }
 
     std::string ExplorerNode::display() const
@@ -692,16 +675,10 @@ namespace CodeToolsVsix
         return root;
     }
 
-    ExplorerNode buildProductsTree(const cmakemodel::Model& model, const std::string& filter)
+    ExplorerNode buildProductsTree(const ProjectDescription& project, const std::string& filter, const ProductsTreeOptions& options)
     {
         using K = ExplorerNode::Kind;
-        struct Section { cmakemodel::ProductKind kind; const char* title; };
-        static const Section kSections[] = {
-            { cmakemodel::ProductKind::Application, "Applications" },
-            { cmakemodel::ProductKind::Library, "Libraries" },
-            { cmakemodel::ProductKind::Test, "Tests" },
-            { cmakemodel::ProductKind::Tool, "Tools" },
-        };
+        const bool canAdd = options.canAdd && filter.empty();
 
         auto group = [](const std::string& title, std::size_t count) {
             ExplorerNode node;
@@ -711,85 +688,78 @@ namespace CodeToolsVsix
             node.search = lowered(title);
             return node;
         };
+        // Gives `node` its "+", and the row being added there, if any.
+        auto addable = [&](ExplorerNode& node, const ProjectAdd& where, K rowKind) {
+            node.add = std::make_shared<const ProjectAdd>(where);
+            if (options.pending != nullptr && options.pending->where == where) {
+                ExplorerNode row;
+                row.kind = rowKind;
+                row.text = options.pending->row;
+                row.detail = options.pending->note;
+                row.muted = true;
+                row.addRow = ExplorerNode::AddRow::Pending;
+                node.children.insert(node.children.begin(), std::move(row));
+            }
+            if (options.draft != nullptr && *options.draft == where) {
+                ExplorerNode row;
+                row.addRow = ExplorerNode::AddRow::Draft;
+                node.children.insert(node.children.begin(), std::move(row));
+            }
+        };
+        auto itemRow = [](const ProjectItem& item) {
+            ExplorerNode node;
+            node.kind = item.kind == ProjectItem::Kind::File ? K::File : item.kind == ProjectItem::Kind::Link ? K::Link : K::Note;
+            node.text = item.text;
+            node.detail = item.detail;
+            node.path = item.path;
+            node.line = item.line;
+            if (item.kind != ProjectItem::Kind::Note) node.search = lowered(item.kind == ProjectItem::Kind::File ? item.path : item.text);
+            return node;
+        };
 
         ExplorerNode root;
-        for (const Section& section : kSections) {
-            ExplorerNode heading = group(section.title, 0);
-            for (const cmakemodel::Target* target : model.byKind(section.kind)) {
-                if (isExternalTarget(*target, model)) continue;
-
+        for (const ProjectHeading& section : project.headings) {
+            ExplorerNode heading = group(section.title, section.targets.size());
+            for (const ProjectTarget& target : section.targets) {
                 ExplorerNode product;
                 product.kind = K::Product;
-                product.text = target->name;
-                product.detail = describe(target->type);
-                product.iconHint = section.kind == cmakemodel::ProductKind::Test ? "test"
-                                 : section.kind == cmakemodel::ProductKind::Tool ? "custom-command" : std::string();
-                product.path =target->defined.valid() ? absoluteIn(model.sourceDir, target->defined.file) : std::string();
-                product.line = static_cast<std::size_t>(target->defined.line);
-                product.search = lowered(target->name);
+                product.text = target.name;
+                product.detail = target.detail;
+                product.iconHint = target.iconHint;
+                product.path = target.path;
+                product.line = target.line;
+                product.search = lowered(target.name);
 
                 // Build Time: what goes into it.
                 ExplorerNode buildTime = group("Build Time", 0);
-                const std::vector<cmakemodel::SourceFile> sources = model.allSources(*target);
-                ExplorerNode sourceList = group("Sources", sources.size());
-                for (const cmakemodel::SourceFile& source : sources) {
-                    ExplorerNode file;
-                    file.kind = K::File;
-                    file.text = fileNameOf(source.path);
-                    file.detail = source.via.empty() ? std::string() : "via " + source.via;
-                    file.path = absoluteIn(model.sourceDir, source.path);
-                    file.search = lowered(source.path);
-                    sourceList.children.push_back(std::move(file));
+                for (const ProjectList& list : target.lists) {
+                    ExplorerNode rows = group(list.title, list.items.size());
+                    for (const ProjectItem& item : list.items) rows.children.push_back(itemRow(item));
+                    const bool open = canAdd && list.canAdd;
+                    if (open) {
+                        ProjectAdd where;
+                        where.target = target.name;
+                        where.list = list.id;
+                        addable(rows, where, list.id == "sources" ? K::File : K::Link);
+                    }
+                    if (open || !rows.children.empty()) buildTime.children.push_back(std::move(rows));
                 }
-                std::sort(sourceList.children.begin(), sourceList.children.end(), lessNoCase);
-                if (!sources.empty()) buildTime.children.push_back(std::move(sourceList));
-
-                ExplorerNode linkList = group("Links", target->links.size());
-                for (const cmakemodel::LinkItem& link : target->links) {
-                    ExplorerNode node;
-                    node.kind = K::Link;
-                    node.text = link.name;
-                    node.detail = link.kind == cmakemodel::LinkKind::Target ? "target"
-                                : link.kind == cmakemodel::LinkKind::Imported ? "imported" : "file";
-                    node.path = link.defined.valid() ? absoluteIn(model.sourceDir, link.defined.file) : std::string();
-                    node.line = static_cast<std::size_t>(link.defined.line);
-                    node.search = lowered(link.name);
-                    linkList.children.push_back(std::move(node));
-                }
-                if (!target->links.empty()) buildTime.children.push_back(std::move(linkList));
                 if (!buildTime.children.empty()) product.children.push_back(std::move(buildTime));
 
                 // Runtime: what it is and what it needs to run with.
                 ExplorerNode runtime = group("Runtime", 0);
-                if (!target->nameOnDisk.empty()) {
-                    ExplorerNode artifact;
-                    artifact.kind = K::Note;
-                    artifact.text = "Builds " + target->nameOnDisk;
-                    runtime.children.push_back(std::move(artifact));
-                }
-                for (const cmakemodel::LinkItem& link : target->links) {
-                    const cmakemodel::Target* linked = link.kind == cmakemodel::LinkKind::Target ? model.find(link.name) : nullptr;
-                    if (linked != nullptr && linked->type == cmakemodel::TargetType::SharedLibrary) {
-                        ExplorerNode need;
-                        need.kind = K::Link;
-                        need.text = linked->nameOnDisk.empty() ? linked->name : linked->nameOnDisk;
-                        need.detail = "shared library";
-                        need.search = lowered(need.text);
-                        runtime.children.push_back(std::move(need));
-                    }
-                }
-                ExplorerNode unread;
-                unread.kind = ExplorerNode::Kind::Note;
-                unread.text = "Copy steps and install rules are not read yet.";
-                runtime.children.push_back(std::move(unread));
-                product.children.push_back(std::move(runtime));
+                for (const ProjectItem& item : target.runtime) runtime.children.push_back(itemRow(item));
+                if (!runtime.children.empty()) product.children.push_back(std::move(runtime));
 
                 heading.children.push_back(std::move(product));
             }
-            if (!heading.children.empty()) {
-                heading.detail = "(" + std::to_string(heading.children.size()) + ")";
-                root.children.push_back(std::move(heading));
+            const bool open = canAdd && section.canAdd;
+            if (open) {
+                ProjectAdd where;
+                where.heading = section.id;
+                addable(heading, where, K::Product);
             }
+            if (open || !heading.children.empty()) root.children.push_back(std::move(heading));
         }
         pruneRoot(root, filter);
         if (root.children.empty()) {

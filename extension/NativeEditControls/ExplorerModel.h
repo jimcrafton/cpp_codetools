@@ -13,11 +13,14 @@
 #include <utility>
 #include <vector>
 
-namespace cmakemodel { struct Model; }
 namespace cpptools { class ProjectIndex; }
 
 namespace CodeToolsVsix
 {
+    struct ProjectAdd;
+    struct ProjectDescription;
+    struct ProjectPending;
+
     // What the detail pane shows under the tree for the selected row: a title, a headline, the steps of an expansion
     // (each a label and the text after that step), warnings, and sections of lines.
     struct ExplorerCard
@@ -97,6 +100,7 @@ namespace CodeToolsVsix
         bool templated = false;         // a class template (not one of its specializations): the template icon
         std::shared_ptr<const ExplorerCard> card;   // what the detail pane shows while this row is selected; null for none
         std::string path;        // what a double-click opens; empty for nothing
+        std::string folder;      // the Files view's folder rows: the folder itself (New File... makes files there)
         std::size_t line = 0;    // 1-based; 0 = open the file without moving the caret
         std::size_t endLine = 0; // the last line of the section to highlight when it opens (0: none)
         // With endColumn > 0, instead of whole lines: the exact text line:column .. endLine:endColumn is the section
@@ -120,6 +124,8 @@ namespace CodeToolsVsix
         // some has the Error badge and says how many.
         std::string problems;
         bool muted = false;
+        std::shared_ptr<const ProjectAdd> add;   // Products: the row has a "+", and what it adds to
+        enum class AddRow { None, Draft, Pending } addRow = AddRow::None;   // Products: ProductsTreeOptions' two rows
         bool expandByDefault = false;
         bool isDerivedList = false;   // a class's Derived node (Find Derived Classes opens it)
         std::vector<ExplorerNode> children;
@@ -210,10 +216,17 @@ namespace CodeToolsVsix
     ExplorerNode buildSymbolsTree(const cpptools::ProjectIndex& index, const std::string& filter,
                                   const std::shared_ptr<const ClassSnapshot>& classes, const SymbolsOptions& options);
 
-    // Applications, Libraries, Tests and Tools; under each product its Build Time (sources, links) and
-    // Runtime (what is built) sections. Rows open the file, or for a target or a link the CMake line that
-    // made it.
-    ExplorerNode buildProductsTree(const cmakemodel::Model& model, const std::string& filter = std::string());
+    // The project's headings and targets (ProjectModel.h); under each target its Build Time (its lists) and Runtime (what is
+    // built) sections. Rows open the file, or the line that made them. A heading or list with nothing in it shows only when
+    // it can be added to.
+    struct ProductsTreeOptions
+    {
+        bool canAdd = false;                       // rows that can be added to get their "+" (never while filtering)
+        const ProjectAdd* draft = nullptr;         // an empty first row there: where a new name is being typed
+        const ProjectPending* pending = nullptr;   // the first row there
+    };
+    ExplorerNode buildProductsTree(const ProjectDescription& project, const std::string& filter = std::string(),
+                                   const ProductsTreeOptions& options = {});
 
     // ---- project statistics: the info view ----------------------------------------------------------
 

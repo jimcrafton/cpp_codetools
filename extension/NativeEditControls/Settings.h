@@ -43,6 +43,12 @@ namespace CodeToolsVsix
         // Project explorer
         static constexpr Def kExplorerDefaultView{ "CodeTools.explorer.defaultView", "Symbols" };
 
+        // The user's folders for every project's CMake builds, separated by ';' (build/directories.h). Named: name=folder.
+        static constexpr Def kToolFolders{ "CodeTools.build.toolFolders", "" };
+        static constexpr Def kIncludeFolders{ "CodeTools.build.includeFolders", "" };
+        static constexpr Def kLibraryFolders{ "CodeTools.build.libraryFolders", "" };
+        static constexpr Def kNamedFolders{ "CodeTools.build.namedFolders", "" };
+
         // bob (codetools IDE, B-2): a bob checkout whose out/build/x64-release (or x64-debug)/bin has bobc.exe, used when
         // bob.json5 names no bobc (then BOB_ROOT, then PATH); QEMU and OVMF firmware for running uefi targets.
         static constexpr Def kBobRoot{ "CodeTools.bob.root", "" };

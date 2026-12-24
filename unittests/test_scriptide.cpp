@@ -22,7 +22,7 @@ namespace {
 
 class FakeIde : public scripting::DocumentHost, public scripting::CommandHost, public scripting::ProblemHost, public scripting::OutputHost,
                 public scripting::BuildHost, public scripting::CMakeHost, public scripting::ClassHost, public scripting::ScriptUndoHost,
-                public scripting::DesignerHost, public scripting::DebuggerHost {
+                public scripting::DesignerHost, public scripting::DebuggerHost, public scripting::CreateHost {
 public:
     scripting::BuildState buildState() override {
         scripting::BuildState state;
@@ -178,10 +178,57 @@ public:
     }
     std::string output(std::size_t maxChars) override { return "tail " + std::to_string(maxChars); }
 
+    scripting::CreateResult newFile(const scripting::NewFileSpec& spec, bool dryRun) override {
+        note("new file " + spec.path + " " + spec.kind + ">" + spec.target);
+        scripting::CreateResult result = created(spec.path, dryRun);
+        result.target = spec.target;
+        return result;
+    }
+    scripting::CreateResult addTarget(const scripting::NewTargetSpec& spec, bool dryRun, bool yes) override {
+        std::string all;
+        for (const std::string& item : spec.sources) {
+            all += " " + item;
+        }
+        for (const std::string& item : spec.links) {
+            all += " -> " + item;
+        }
+        note("add " + spec.kind + " " + spec.name + " in " + spec.folder + all);
+        const bool asks = spec.kind == "googletest";
+        scripting::CreateResult result = created(spec.name + "/main.cpp", dryRun || (asks && !yes));
+        result.question = asks ? "Download GoogleTest?" : "";
+        return result;
+    }
+    std::vector<scripting::ProjectTemplateInfo> templates() override {
+        return {{"console", "Console app", "A program", {{"tests", "Add tests"}}, {{"newui", "newui folder", "C:\\newui"}}}};
+    }
+    scripting::CreateResult newProject(const scripting::NewProjectSpec& spec, bool dryRun) override {
+        std::string all;
+        for (const auto& [id, on] : spec.options) {
+            all += " " + id + (on ? "=on" : "=off");
+        }
+        for (const auto& [id, value] : spec.fields) {
+            all += " " + id + "=" + value;
+        }
+        note("project " + spec.projectTemplate + " " + spec.name + " in " + spec.folder + all + (spec.open ? " open" : "") + (spec.configure ? " configure" : ""));
+        scripting::CreateResult result = created(spec.name + "/main.cpp", dryRun);
+        result.folder = spec.folder + "\\" + spec.name;
+        return result;
+    }
+
     std::string log;
     bool alwaysOnMain = true;
 
 private:
+    // One new file and one edit.
+    static scripting::CreateResult created(const std::string& path, bool dryRun) {
+        scripting::CreateResult result;
+        result.applied = !dryRun;
+        result.summary = "Created " + path;
+        scripting::FileEdit made{path, L"", L"x"};
+        made.created = true;
+        result.files = {made, {"CMakeLists.txt", L"", L"x"}};
+        return result;
+    }
     void note(const std::string& what) {
         log += what + "\n";
         alwaysOnMain = alwaysOnMain && std::this_thread::get_id() == main_;
@@ -197,7 +244,7 @@ class IdeModule : public ::testing::Test {
 protected:
     void SetUp() override {
         console().run("import codetools");
-        scripting::setIdeHosts({&ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, nullptr, &ide_, &ide_});
+        scripting::setIdeHosts({&ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, nullptr, &ide_, &ide_, &ide_});
     }
     void TearDown() override { scripting::setIdeHosts({}); }
 
@@ -304,6 +351,42 @@ TEST_F(IdeModule, ReadsAndChangesADesign) {
                         "diagram [{\"op\": \"relayout\"}]\n");
     const std::string told = ide_.undo.substr(ide_.undo.rfind(']') + 1);
     EXPECT_EQ(told, " form.newui Form.h form.newui form.newui New.h (new) form.newui a.ctdiagram") << ide_.undo;
+}
+
+TEST_F(IdeModule, CreatesFilesAndTargets) {
+    EXPECT_EQ(output("import pathlib\n"
+                     "r = codetools.new_file(pathlib.PurePosixPath('src/a.cpp'), add_to_target='auto')\nprint(r, r.applied, r.created, r.changed, r.target)\n"
+                     "print(codetools.new_file('b.h', 'header', dry_run=True))\n"
+                     "print(codetools.add_target('static', 'core', 'libs', sources=['a.cpp', pathlib.PurePosixPath('b.cpp')], links=['zlib']))"),
+              "<codetools.CreateResult Created src/a.cpp> True ['src/a.cpp'] ['CMakeLists.txt'] auto\n<codetools.CreateResult not applied>\n"
+              "<codetools.CreateResult Created core/main.cpp>\n");
+    EXPECT_EQ(ide_.log, "new file src/a.cpp >auto\nnew file b.h header>\nadd static core in libs a.cpp b.cpp -> zlib\n");
+    EXPECT_EQ(ide_.undo.substr(ide_.undo.rfind(']') + 1), " src/a.cpp (new) CMakeLists.txt core/main.cpp (new) CMakeLists.txt")
+        << "one run's step, without the dry run: " << ide_.undo;
+}
+
+TEST_F(IdeModule, ATargetsQuestionNeedsAnAnswer) {
+    EXPECT_EQ(output("try:\n    codetools.add_target('googletest', 't')\nexcept codetools.Error as e:\n    print(e)\n"
+                     "print(codetools.add_target('googletest', 't', answer=False).applied, codetools.add_target('googletest', 't', dry_run=True).question)\n"),
+              "Download GoogleTest? (add_target(..., answer=True) says yes)\nFalse Download GoogleTest?\n");
+    EXPECT_EQ(ide_.undo.find("main.cpp"), std::string::npos) << ide_.undo;
+    EXPECT_EQ(output("codetools.add_target('googletest', 't', answer=True).applied"), "True\n");
+}
+
+TEST_F(IdeModule, MakesProjectsButNotForRunScript) {
+    EXPECT_EQ(output("t = codetools.templates()[0]\nprint(t.id, t.name, t.options, t.fields)"), "console Console app {'tests': 'Add tests'} {'newui': 'C:\\\\newui'}\n");
+    const std::string make = "codetools.new_project('console', 'app', 'C:/p', options={'tests': True}, fields={'newui': ''}, configure=False).folder";
+    EXPECT_EQ(output(make), "'C:/p\\\\app'\n");
+    EXPECT_EQ(ide_.log, "project console app in C:/p tests=on newui= open\n");
+    ide_.log.clear();
+
+    scripting::ScriptContext context;
+    context.fromMcp = true;
+    EXPECT_NE(console().run(make, context).error.find("run it yourself"), std::string::npos);
+    EXPECT_NE(console().run("codetools._mcp = False\n" + make, context).error.find("run it yourself"), std::string::npos) << "nothing a script can set";
+    EXPECT_NE(output("import threading\ndef other():\n    try:\n        " + make + "\n    except codetools.Error as e:\n        print(e)\n"
+                     "t = threading.Thread(target=other); t.start(); t.join()").find("own thread"), std::string::npos);
+    EXPECT_EQ(ide_.log, "");
 }
 
 TEST_F(IdeModule, DebugsAndWaitsForTheStops) {

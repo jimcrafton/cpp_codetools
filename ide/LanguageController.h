@@ -149,6 +149,7 @@ namespace codetools
 
         std::size_t pollHash_ = 0;   // the language's tabs, their texts' versions and pollKey()
         bool synced_ = false;
+        newui::ScopedConnection opened_;
         std::map<CodeToolsVsix::CppEditor*, Hooks> hooks_;
         std::map<CodeToolsVsix::CppEditor*, std::size_t> wordAsked_;   // where the last word asked about by typing starts
     };

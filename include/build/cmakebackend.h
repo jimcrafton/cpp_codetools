@@ -4,6 +4,7 @@
 
 #include "build/backend.h"
 #include "build/devenv.h"
+#include "build/directories.h"
 #include "build/presets.h"
 
 #include <cmakemodel/model.h>
@@ -72,6 +73,7 @@ private:
     std::uint64_t targetReads_ = 0;   // reads started; a read stores its result only if none started later has stored
     std::uint64_t targetsFrom_ = 0;   // the read targets_ came from
     std::optional<Environment> env_;
+    Directories envFolders_;          // the user's folders env_ was made with
     std::filesystem::path cmake_;
     std::condition_variable loaderWake_;
     std::optional<std::string> loaderWanted_;

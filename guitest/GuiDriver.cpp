@@ -721,7 +721,8 @@ void App::bringToFront() {
     if (::IsIconic(window)) {
         ::ShowWindow(window, SW_RESTORE);
     }
-    // A modal dialog disables its owner: the dialog (the enabled visible window it owns) is the one to bring forward.
+    // A modal dialog disables its owner: the dialog (the enabled visible window it owns, not a tooltip) is the one to bring
+    // forward.
     if (!::IsWindowEnabled(window)) {
         struct Owned { HWND owner; HWND found; } owned = { window, nullptr };
         ::EnumWindows([](HWND candidate, LPARAM param) -> BOOL {

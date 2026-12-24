@@ -473,10 +473,104 @@ true, saves open documents and configures the selected preset), each answering s
 of removed/added lines. Tests: nativeeditcontrols_tests CMakeEditService.* (5), cppbuild_tests (model). Checked live
 over MCP on a scratch project: dry run, add source (disk), duplicate add (unchanged), add link + configure + build,
 removals into an open unsaved editor.
-Next: explorer "Add to target" / "Remove from target" (and new files from the Designer/codegen) on the same service;
-then add target, definitions/include dirs, rename. Add target is also what New Project builds on (proposed
+**Status 2026-12-22: NP-0 New File is built** (feature 34). Ctrl+N and File > New File... (`file.newFile`), and New File... /
+New Folder... on a folder of the explorer's Files view (or the space under its rows: the opened folder).
+- `ide/NewFile` (no UI): the kinds and their text (`.cpp`/`.h` pair, `.h`, `.cpp`, `.newui`, `.json5`, `.md`, plain), the
+  name and folder checks, writing (all or none, never over a file already there) and `targetsFor`, which orders the targets
+  for a folder: those with files in it, most first, then those of the nearest folder above.
+- `ide/NewFileDialog` (`Resources/newfile.newui`): the folder starts as the active document's, else the opened one. "Add to
+  target" shows for a `.cpp` or a pair in a configured CMake project; a target with files in exactly that folder is
+  preselected, else "Don't add to a target". An edit CMake can't take is refused in the dialog, before anything is written.
+- `ide/NewFileController`: writes the files, adds the `.cpp` (not the header) through `CMakeEditService`, configures (which
+  saves the open documents, as `cmake_add_source` does), and opens the files.
+- Tests: ide_tests `NewFile*`, codetools_guitests `NewFileGui*`. Not here yet: bob targets, MCP tools (NP-4), and Add Class
+  still picks its target by its own rule (the first with a file near).
+
+**Status 2026-12-22: NP-1 Add Target is built** (feature 34). A "+" at the right of the Products
+view's rows: on Applications, Libraries and Tests it makes a target, on a target's Sources and Links it adds to it. The name is
+typed in a new row in place; Enter adds, Escape or leaving the field writes nothing, and a refusal shows under the field.
+- `ProjectModel` (extension/NativeEditControls): what Products shows, in no build system's terms (headings, targets, lists), and
+  what a "+" offers and plans. `CMakeProjectModel` and `BobProjectModel` are in `ide/` (they use New File's code and
+  `build::bob`); the explorer has a read-only CMake one of its own, so the VSIX has no "+". `ide/AddTargetController` picks the
+  model by the build backend's kind and carries a plan out: files written, edits applied through the document edit service (all
+  or nothing), configure, the new file opened. The row says "configuring..." until CMake lists it. A `.sln`/`.slnx` model would
+  be another subclass.
+- `cmakemodel/newtarget.h` plans it. A target gets a new folder of its name beside the others of its kind, with a
+  `CMakeLists.txt` and a starter file; the nearest `CMakeLists.txt` above that the project reads gets the `add_subdirectory`.
+  Shared libraries export everything (`WINDOWS_EXPORT_ALL_SYMBOLS`), and a program that links one gets a post-build copy of the
+  DLL. A test links the project's GoogleTest; without one it asks, then adds a `FetchContent` pinned to 1.17.0.
+- Sources offers the folder's `.cpp` files no target has (another name makes the file), Links the project's libraries that don't
+  need the target (another name is a system library).
+- bob: targets from `bob.json5`, with one "Modules" list (what the main file imports, directly or not). "+" adds the entry
+  (comments kept) and a starter file, or the `import` and its module. Nothing to configure. Freestanding targets stay a hand edit.
+- Not here: a dialog (`Project > Add Target...`, for choosing another folder), adding to an existing folder's `CMakeLists.txt`,
+  `ctest` registration.
+- Tests: cmakemodel_tests `NewTargetPlan*` (one configures, builds and runs all four kinds, with a stand-in GoogleTest), ide_tests
+  `ProjectModelTest*`, nativeeditcontrols_tests `ExplorerProducts*`, codetools_guitests `AddTargetGui*`.
+
+**Status 2026-12-22: NP-2 New Project is built** (feature 34). File > New Project... (`file.newProject`): template, name,
+location and, for the CMake ones, a GoogleTest tick. Create writes the files, opens the new folder as Open Folder does,
+configures it (Debug, the first preset) and shows its main file.
+- Templates are folders in `ide/Resources/templates`: console app, static library, bob program. `ide/ProjectTemplates.h` says
+  what goes in one (`template.json5`, `{{name}}`, `{{ident}}`, lines and a folder kept only when the option is ticked, a shared
+  `_cmake` base). A new one needs no code. They can't run commands or write outside the new folder.
+- The user's own go in `templates` beside `settings.json5`. An opened folder's are not read: a cloned repository could offer
+  files to build and run.
+- New CMake projects are C++20 at `/W4`, with Ninja Debug and Release presets building into `out/`. The tick downloads GoogleTest,
+  pinned to 1.17.0 as in Add Target.
+- `ide/NewProjectController` asks about unsaved class edits before writing. `NewFile`'s `writeNewFiles` writes all or nothing. The
+  last location is kept in the session file.
+- Tests: ide_tests `ProjectTemplates*` (they configure, build and run the CMake ones with a stand-in GoogleTest, and build the
+  bob one), codetools_guitests `NewProjectGui*`. NP-3's templates are below.
+
+**Status 2026-12-23: Tools and Directories is built** (NP-3's first step). Tools > Options > Build > Tools and Directories holds
+folders used for every project, in the user's `settings.json5`; an opened folder's `.codetools` can't set them.
+- Tool folders go first on `PATH` for CMake builds, include and library folders last on `INCLUDE` and `LIB`
+  (`build/directories.h`, applied in `CMakeBackend::prepare` from the next run). Visual Studio generator presets don't read the
+  last two, and Ninja doesn't rebuild when they change. A folder that isn't there is left out, with a line in Output.
+- The editor searches the include folders after the project's own (`WorkspaceInfo::setIncludeFolders`).
+- Named folders (`newui=D:\code\newui`) are what New Project starts a template's own-folder field with.
+- bob root, QEMU and OVMF moved to this page; their settings keys are unchanged.
+- Tests: cppbuild_tests `BuildDirectories*` (one builds with Ninja), nativeeditcontrols_tests `WorkspaceInfoTest*`, ide_tests
+  `OptionsCatalog*`, codetools_guitests `CodetoolsOptionsGui*`.
+
+**Status 2026-12-23: NP-3's templates are built** (feature 34): shared library with a program that uses it, bob library with a
+program that imports it, C++ app + bob DLL, and newui app.
+- `template.json5` can now name the program F5 starts (`run`), target names the project already has (`taken`), and a folder of
+  the user's own (`local`). The dialog shows that folder as a field; it starts as the named folder of that name (bob: else the
+  bob root). Its path goes into the gitignored `CMakeUserPresets.json` as "Debug (local)" and "Release (local)", and the first
+  is selected. Empty: newui is downloaded, bobc is looked for in `BOB_ROOT`, then `PATH`.
+- newui app: C++20, pinned to newui's `cpptools` at `9074fec` (what codetools builds against), needs Python 3
+  and CMake 3.28. To move the pin, change `GIT_TAG` in `templates/newui/CMakeLists.txt`.
+- C++ app + bob DLL: `bobc --dll` runs as a custom command, and its import library and C header are used as an imported target.
+- bob builds: a module that is also a `bobdll` target (same name and file) is built as that DLL wherever a Windows program
+  imports it, not as a static library too. `uefi` and `freestanding` targets still link it in.
+- Left out: a bob-only template for C-interface DLLs (importing the library in bob doesn't go through its C DLL), and a host
+  program in Launch Settings.
+- Tests: ide_tests `ProjectTemplates*` (real builds; newui only configures there), cppbuild_tests `BobProject*`,
+  codetools_guitests `NewProjectGui*`.
+
+**Status 2026-12-24: NP-4 is built** (feature 34): New File, Add Target and New Project for Claude and other MCP clients, and for
+Python scripts.
+- One code path: `scripting::CreateHost` (`include/scripting/idehosts.h`). `ide/ProjectCreator` has the checks, plans and writes
+  and needs no window; `ide/hosts/CreateHostController` gives it the IDE's folder, tabs, builds and Products view. The three
+  dialogs, `ide/McpCreateTools.cpp` and `src/scripting/scriptcreate.cpp` call it.
+- `folder` is where the thing goes: a target's or project's own folder, named after it, is made in it. A bob target's main file
+  goes in it. Add target can take its own sources instead of the starter files, and links (bob: modules to import).
+- MCP: `new_file` and `add_target` write under the open folder only. A target's question (GoogleTest's download) and every
+  `new_project` go to the request bar, at the full policy too ([ide-mcp-security.md](ide-mcp-security.md), "Creating").
+- "Undo this turn" and a script run's undo delete the files they created, and the folders made for them once empty, unless a file
+  was changed since. A new project is not undone.
+- Python: [py-codetools-module.md](py-codetools-module.md), "Creating files, targets and projects".
+- Tests: ide_tests `ProjectCreatorTest*`, scripting_tests `IdeModule*`, nativeeditcontrols_tests `ClassEdits*`, codetools_guitests
+  `CodetoolsMcpGui.CreatesFilesAndTargetsInTheProject`, `.ANewProjectAlwaysAsksAndOpensInTheWindow`,
+  `CodetoolsClaudeGui.UndoThisTurnDeletesTheFileItCreatedUnlessItChanged`,
+  `ScriptingGui.AScriptCreatesAFileAndATargetAndOneUndoTakesThemBack`.
+
+Next: explorer "Add to target" / "Remove from target" for existing files (and new files from the Designer/codegen) on the same service;
+then definitions/include dirs, rename. Add target is also what New Project builds on (proposed
 2026-12-21: [feature-roadmap.md](feature-roadmap.md) feature 34). **Priority raised 2026-12-22 (user):** feature 34
-goes first, in the order NP-0 New File (with "Add to target"), NP-1 Add Target, NP-2 New Project; see its step table.
+goes first: NP-0 New File, NP-1 Add Target and NP-2 New Project, then NP-3 and NP-4 (all built, above). See its step table.
 
 - Built from what exists: `lex::cmake::parse` (every command and argument with its exact source range,
   tolerant of half-edited files) finds where to edit; `cmakemodel` (File API) says which file/line/command

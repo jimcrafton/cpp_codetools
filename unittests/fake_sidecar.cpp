@@ -27,6 +27,8 @@
 //                   bar asks; the call waits for its answer)
 //   edits           prompt -> edit_document over the IDE's pipe on <cwd>\inside.cpp ("two" -> "TWO") and
 //                   <cwd>\other.cpp ("b" -> "B"), each with its tool event, then normal
+//   creates         prompt -> new_file over the IDE's pipe for <cwd>\made.cpp, edit_document on it (a line added in front), then
+//                   edit_document on <cwd>\inside.cpp ("two" -> "TWO"), each with its tool event, then normal
 //   fixes           prompt -> if it names main.cpp:3, edit_document over the IDE's pipe on <cwd>\main.cpp
 //                   ("missing" -> "0"), with its tool event; then normal
 //   classes         prompt -> class_edit over the IDE's pipe: Canvas gets "has many Shape, owned" and Shape::area becomes
@@ -410,6 +412,20 @@ int main(int argc, char** argv) {
                         const bool ok = callIdeTool(pipe, "edit_document", args);
                         send(R"({"type":"tool","conversationId":"c1","toolUseId":")" + use + R"(","result":"edited","isError":)" +
                              (ok ? "false" : "true") + "}");
+                    }
+                }
+                if (scenario == "creates") {
+                    const std::pair<const char*, std::string> calls[] = {
+                        {"new_file", R"({"path":")" + cwd + R"(\\made.cpp"})"},
+                        {"edit_document", R"({"path":")" + cwd + R"(\\made.cpp","line":1,"column":1,"endLine":1,"endColumn":1,"newText":"// made\n"})"},
+                        {"edit_document", R"({"path":")" + cwd + R"(\\inside.cpp","oldText":"two","newText":"TWO"})"}};
+                    int n = 0;
+                    for (const auto& [tool, args] : calls) {
+                        const std::string use = "n" + std::to_string(++n);
+                        send(R"({"type":"tool","conversationId":"c1","toolUseId":")" + use + R"(","name":"mcp__codetools__)" + tool + R"(","input":)" + args + "}");
+                        std::string answer;
+                        const bool ok = callIdeTool(pipe, tool, args, &answer) && answer.find(R"(\"ok\":false)") == std::string::npos;
+                        send(R"({"type":"tool","conversationId":"c1","toolUseId":")" + use + R"(","result":"done","isError":)" + (ok ? "false" : "true") + "}");
                     }
                 }
                 if (scenario == "fixes" && line.find("main.cpp:3") != std::string::npos) {

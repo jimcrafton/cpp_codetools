@@ -5,6 +5,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace scripting
@@ -249,6 +250,89 @@ namespace scripting
         std::wstring after;
         bool wasDirty = false;   // it had unsaved edits before
         bool created = false;    // there was no such file
+        std::string madeFolder;  // created: the outermost folder made for it; empty for none
+    };
+
+    struct NewFileSpec
+    {
+        static constexpr const char* kAutoTarget = "auto";
+        std::string path;     // absolute, or below the open folder; its folder exists. Without an extension the kind gives it one
+        std::string kind;     // pair (.h and .cpp), header, source, newui, json5, markdown or plain; empty: what the extension says
+        std::string target;   // the CMake target that gets the .cpp; "auto": the one New File suggests, which has files in that
+                              // folder already, if any; empty: none
+    };
+
+    struct NewTargetSpec
+    {
+        std::string kind;     // CMake: executable, static, shared, googletest; bob: exe, windows, uefi, lib, dll, bobdll
+        std::string name;
+        std::string folder;   // absolute, or below the open folder: a CMake target's own folder, named after it, is made in it, and
+                              // a bob target's main file. Empty: beside the project's others of that kind
+        // CMake: instead of the starter files. A path below the target's folder is a new file; an absolute one, in the project,
+        // may be there already.
+        std::vector<std::string> sources;
+        std::vector<std::string> links;   // CMake: targets and libraries; bob: modules to import
+    };
+
+    struct NewProjectSpec
+    {
+        std::string projectTemplate;   // a ProjectTemplateInfo's id, or its name when only one has it
+        std::string name;
+        std::string folder;            // absolute and there: the project's own folder, named after it, is made in it
+        std::vector<std::pair<std::string, bool>> options;         // by id; not named: off
+        std::vector<std::pair<std::string, std::string>> fields;   // by id; not named: the default; empty: none
+        bool open = true;        // in this window, instead of the open folder
+        bool configure = true;   // with `open`, for a CMake project
+    };
+
+    struct ProjectTemplateOption
+    {
+        std::string id;
+        std::string label;
+    };
+
+    struct ProjectTemplateField
+    {
+        std::string id;
+        std::string label;
+        std::string value;   // the default: the named folder (Options, Tools and Directories) of that id; empty for none
+    };
+
+    struct ProjectTemplateInfo
+    {
+        std::string id;
+        std::string name;
+        std::string description;
+        std::vector<ProjectTemplateOption> options;
+        std::vector<ProjectTemplateField> fields;
+    };
+
+    // New files, a new target or a new project: as planned, or as made.
+    struct CreateResult
+    {
+        bool applied = false;           // false: a dry run, a question without its yes, or the user kept the open folder
+        std::vector<FileEdit> files;    // the new ones, then the changed ones
+        std::string open;               // the file shown after
+        std::string target;             // the one added, or that gets the new file; empty for none
+        std::string folder;             // newProject: the project's
+        std::string question;           // for the user to say yes to first
+        bool configuring = false;       // CMake was started
+        std::string note;               // what was not done, and why
+        std::string summary;            // what was done, for the status bar
+    };
+
+    // New File, Add Target and New Project (docs/ide-plan.md): the dialogs call these too. Nothing is ever overwritten.
+    class CreateHost
+    {
+    public:
+        virtual ~CreateHost() = default;
+        // Written, added to the target, opened; configured when a target changed.
+        virtual CreateResult newFile(const NewFileSpec& spec, bool dryRun) = 0;
+        // All or nothing. A plan with a question is carried out only when `yes`.
+        virtual CreateResult addTarget(const NewTargetSpec& spec, bool dryRun, bool yes) = 0;
+        // The shipped templates and the user's own, never the open folder's.
+        virtual std::vector<ProjectTemplateInfo> templates() = 0;
+        virtual CreateResult newProject(const NewProjectSpec& spec, bool dryRun) = 0;
     };
 
     struct DiagramEditResult
@@ -515,6 +599,7 @@ namespace scripting
         ScriptHost* scripts = nullptr;
         DesignerHost* designer = nullptr;
         DebuggerHost* debugger = nullptr;
+        CreateHost* create = nullptr;
         TerminalHost* terminal = nullptr;
     };
 

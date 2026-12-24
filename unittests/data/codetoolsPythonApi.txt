@@ -22,6 +22,15 @@ class Cancelled(BaseException)
 class Command()
     enabled [read]
     id [read]
+class CreateResult()
+    applied [read]
+    changed [read]
+    configuring [read]
+    created [read]
+    folder [read]
+    note [read]
+    question [read]
+    target [read]
 class DebugStop()
     file [read]
     function [read]
@@ -59,6 +68,12 @@ class Problem()
     message [read]
     severity [read]
     tool [read]
+class ProjectTemplate()
+    description [read]
+    fields [read]
+    id [read]
+    name [read]
+    options [read]
 class Target()
     artifact [read]
     kind [read]
@@ -67,6 +82,7 @@ class Target()
 active_document() -> codetools.Document | None
 add_link(target: str, item: str, scope: str = 'private', dry_run: bool = False) -> codetools.CMakeEdit
 add_source(target: str, path: object, dry_run: bool = False) -> codetools.CMakeEdit
+add_target(kind: str, name: str, folder: object = '', sources: collections.abc.Iterable = [], links: collections.abc.Sequence[str] = [], dry_run: bool = False, answer: bool | None = None) -> codetools.CreateResult
 build(target: str = '', action: str = 'build', preset: str = '', wait: bool = True) -> codetools.BuildState
 build_output(max_lines: typing.SupportsInt | typing.SupportsIndex = 200) -> str
 build_state() -> codetools.BuildState
@@ -115,6 +131,8 @@ edit_classes(operations: list[dict], wait: float = 30) -> dict
 edit_diagram(path: str, operations: list[dict]) -> list[str]
 find_classes(filter: str = '', limit: int = 50) -> dict
 handlers() -> list[codetools.Handler]
+new_file(path: object, kind: str = '', add_to_target: str = '', dry_run: bool = False) -> codetools.CreateResult
+new_project(template: str, name: str, folder: object, options: collections.abc.Mapping[str, bool] = {}, fields: dict = {}, open: bool = True, configure: bool = True) -> codetools.CreateResult
 off(event: str | None = None, handler: Callable | None = None) -> int
 on(event: str, handler: Callable | None = None) -> Callable
 open(path: object, line: typing.SupportsInt | typing.SupportsIndex = 0, column: typing.SupportsInt | typing.SupportsIndex = 1) -> codetools.Document
@@ -127,4 +145,5 @@ remove_source(target: str, path: object, dry_run: bool = False) -> codetools.CMa
 run_command(id: str) -> None
 select_build(preset: str = '', target: str = '') -> None
 targets() -> list[codetools.Target]
+templates() -> list[codetools.ProjectTemplate]
 wait_for_build(timeout: float | None = None) -> codetools.BuildState

@@ -720,18 +720,7 @@ namespace cmakemodel
             return changed(insertInto(*into, item));
         }
 
-        std::size_t after = decl ? decl->command : calls.back();
-        for (std::size_t i = after + 1; i < parsed_.commands.size(); ++i)
-        {
-            const Command& c = parsed_.commands[i];
-            const bool aboutTarget = !c.args.empty() && c.args[0].value == target
-                                     && (lowered(c.name).rfind(L"target_", 0) == 0 || c.is(L"set_target_properties")
-                                         || c.is(L"add_dependencies"));
-            if (aboutTarget && c.parent == level)
-            {
-                after = i;
-            }
-        }
+        const std::size_t after = lastCommandAbout(target, decl ? decl->command : calls.back(), level);
         std::wstring command = L"target_link_libraries(" + quoted(target);
         if (!plainSignature)
         {
@@ -739,6 +728,107 @@ namespace cmakemodel
         }
         command += L" " + quoted(item) + L")";
         return changed(insertCommandAfter(after, command));
+    }
+
+    std::size_t CMakeFileEditor::lastCommandAbout(std::wstring_view target, std::size_t from, int level) const
+    {
+        std::size_t last = from;
+        for (std::size_t i = from + 1; i < parsed_.commands.size(); ++i)
+        {
+            const Command& c = parsed_.commands[i];
+            const bool aboutTarget = !c.args.empty() && c.args[0].value == target
+                                     && (lowered(c.name).rfind(L"target_", 0) == 0 || c.is(L"set_target_properties")
+                                         || c.is(L"add_dependencies"));
+            if (aboutTarget && c.parent == level)
+            {
+                last = i;
+            }
+        }
+        return last;
+    }
+
+    EditPlan CMakeFileEditor::addCommandFor(std::wstring_view target, const std::wstring& command, std::uint32_t declaredAt) const
+    {
+        EditPlan refusal;
+        const std::optional<Declaration> decl = findDeclaration(target, declaredAt, refusal);
+        if (!decl)
+        {
+            return refusal;
+        }
+        return changed(insertCommandAfter(lastCommandAbout(target, decl->command, parsed_.commands[decl->command].parent), command));
+    }
+
+    std::vector<std::wstring> CMakeFileEditor::subdirectories() const
+    {
+        std::vector<std::wstring> out;
+        for (const Command& c : parsed_.commands)
+        {
+            if (c.is(L"add_subdirectory") && !c.args.empty() && !c.args[0].isDynamic())
+            {
+                out.push_back(c.args[0].value);
+            }
+        }
+        return out;
+    }
+
+    EditPlan CMakeFileEditor::addSubdirectory(std::wstring_view folder) const
+    {
+        if (!parsed_.ok())
+        {
+            return refused(L"the CMake file has an error: " + parsed_.errors.front().message, parsed_.errors.front().line + 1);
+        }
+        for (const Command& c : parsed_.commands)
+        {
+            if (c.is(L"add_subdirectory") && !c.args.empty() && comparablePath(c.args[0].value) == comparablePath(folder))
+            {
+                return unchanged(L"the CMake file adds the folder " + quote(folder) + L" already", c.line + 1);
+            }
+        }
+        const std::wstring command = L"add_subdirectory(" + quoted(folder) + L")";
+        std::optional<std::size_t> after;
+        for (std::size_t i = 0; i < parsed_.commands.size(); ++i)
+        {
+            const Command& c = parsed_.commands[i];
+            const bool about = c.is(L"add_subdirectory") || c.is(L"add_executable") || c.is(L"add_library") || c.is(L"add_custom_target")
+                               || c.is(L"set_target_properties") || c.is(L"add_dependencies") || lowered(c.name).rfind(L"target_", 0) == 0;
+            const std::vector<std::wstring> around = parsed_.enclosing(c);
+            const bool definition = std::any_of(around.begin(), around.end(), [](const std::wstring& opener) {
+                return opener == L"function" || opener == L"macro";
+            });
+            if (!about || definition)
+            {
+                continue;
+            }
+            // Out of every block it is in: past the end* of the outermost one.
+            std::size_t at = i;
+            int opener = c.parent;
+            while (opener >= 0 && parsed_.commands[static_cast<std::size_t>(opener)].parent >= 0)
+            {
+                opener = parsed_.commands[static_cast<std::size_t>(opener)].parent;
+            }
+            if (opener >= 0)
+            {
+                for (at = i + 1; at < parsed_.commands.size(); ++at)
+                {
+                    const Command& end = parsed_.commands[at];
+                    if (end.parent < 0 && end.closesBlock() && !end.is(L"else") && !end.is(L"elseif"))
+                    {
+                        break;
+                    }
+                }
+                if (at == parsed_.commands.size())
+                {
+                    return refused(L"a block in the CMake file is never closed", c.line + 1);
+                }
+            }
+            after = at;
+        }
+        if (after)
+        {
+            return changed(insertCommandAfter(*after, command));
+        }
+        const bool endsLine = text_.empty() || text_.back() == L'\n';
+        return changed({text_.size(), 0, (endsLine ? std::wstring() : newline_) + command + newline_});
     }
 
     EditPlan CMakeFileEditor::removeLink(std::wstring_view target, std::wstring_view item, std::uint32_t declaredAt) const

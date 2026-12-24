@@ -1,0 +1,30 @@
+{
+  type: "Frame",
+  title: "{{name}}",
+  name: "mainwindow",
+  bounds: { type: "Rect", pos: { type: "Point", x: 200, y: 200 }, size: { type: "Size", width: 420, height: 220 } },
+  rootView: {
+    type: "RootView",
+    name: "rootview",
+    visible: true,
+    layout: { type: "FlexLayout", orientation: "Vertical", spacing: 12, padding: 24, crossAxisAlignment: "Stretch" },
+    childViews: [
+      {
+        type: "Label",
+        name: "greeting",
+        visible: true,
+        text: "Hello from {{name}}",
+        desiredSize: { type: "Size", width: 0, height: 28 },
+        desiredSizeOverride: true
+      },
+      {
+        type: "Button",
+        name: "clickMe",
+        visible: true,
+        text: "Click me",
+        desiredSize: { type: "Size", width: 0, height: 30 },
+        desiredSizeOverride: true
+      }
+    ]
+  }
+}

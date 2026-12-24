@@ -140,6 +140,9 @@ namespace codetools
             }
         }
         requestFiles_->setVisible(!names.empty());
+        detailsStyle().setWordWrap(false);
+        requestFiles_->setDesiredSize(newui::Size(requestFiles_->desiredSize().width, kRequestRowHeight));
+        requestFilesText_->setDesiredSize(newui::Size(requestFilesText_->desiredSize().width, 20.0f));
         if (names.empty())
         {
             return {};

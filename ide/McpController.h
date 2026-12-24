@@ -26,6 +26,7 @@ namespace newui
 {
     class Button;
     class Label;
+    class LabelStyle;
     class RunLoop;
     class View;
 }
@@ -34,6 +35,7 @@ namespace CodeToolsVsix
 {
     class NativeEditor;
     class DesignerEditor;
+    struct FileChange;
 }
 
 namespace codetools
@@ -72,6 +74,12 @@ namespace codetools
         static constexpr std::size_t kMaxCommandRows = 10;
         static constexpr std::size_t kMaxNamedFiles = 4;           // buttons in codetools.newui, mcpRequestFile0 on
         static constexpr std::size_t kMaxNamedFileChars = 40;
+        static constexpr float kRequestRowHeight = 34.0f;   // codetools.newui, mcpRequestFiles
+        static constexpr float kRequestLineHeight = 18.0f;
+        // new_project's list of files on the bar, and a dry run's text of a new file
+        static constexpr std::size_t kMaxDetailLines = 6;
+        static constexpr std::size_t kMaxDetailLineChars = 110;
+        static constexpr std::size_t kMaxPlannedTextChars = 8000;
         // How long a tool waits for the user's answer on the request bar before it counts as Deny.
         static constexpr int kConfirmSeconds = 60;
 
@@ -123,10 +131,8 @@ namespace codetools
         // Clients whose file reads were already asked about by their own host (the Claude panel's sidecar): the bar
         // does not ask them again. UI thread.
         void setAskedElsewhere(std::function<bool(unsigned long pid)> asked) { askedElsewhere_ = std::move(asked); }
-        // A client's tool changed a file's text (edit_document, cmake_* edits): pid, path, text before, text after.
-        // UI thread. Empty clears.
-        using EditObserver = std::function<void(unsigned long pid, const std::wstring& path, const std::wstring& before,
-                                                const std::wstring& after)>;
+        // A client's tool changed or created a file (edit_document, cmake_* edits, new_file, ...). UI thread. Empty clears.
+        using EditObserver = std::function<void(unsigned long pid, const CodeToolsVsix::FileChange& change)>;
         void setEditObserver(EditObserver observer) { editObserver_ = std::move(observer); }
 
     protected:
@@ -171,6 +177,8 @@ namespace codetools
             Discard,   // close_document dropping edits that did not come from MCP
             Read,      // read_document/open_document/debug_source of a file outside the open folder
             Script,    // run_script: every time, at every policy
+            Question,  // add_target: its plan's own question (a download), at every policy
+            Project,   // new_project: every time, at every policy
             Command    // terminal_run: at every policy, unless always allowed
         };
         enum class Verdict
@@ -210,6 +218,9 @@ namespace codetools
             std::string script;       // Script: the text the user is asked about, which is what runs
             std::string scriptArgs;   // its arguments, as JSON
             std::vector<ScriptModule> modules;   // Script
+            std::string question;   // Question: the plan's; Project: what it would make
+            std::vector<std::string> details;   // Question, Project: the bar's second row, a line each
+            std::string projectPlan;   // Project: every file and its text; what is made must still be this
             scripting::TerminalPlan plan;        // Command
         };
         mcp::JsonReply callGuarded(const std::string& name, const json5::value& args);
@@ -288,6 +299,20 @@ namespace codetools
         mcp::JsonReply startScript(const PermissionRequest& request);
         mcp::JsonReply scriptResult(long long waitSeconds, long long maxChars);
         mcp::JsonReply cancelScript();
+        // new_file, add_target, new_project and project_templates (McpCreateTools.cpp), through IdeContext::hosts.create. The
+        // checks throw HostError. new_file and add_target write under the open folder only, at every policy.
+        Verdict checkAddTarget(PermissionRequest& request, const json5::value& args);
+        void checkNewProject(PermissionRequest& request, const json5::value& args);
+        std::string underFolder(const std::string& tool, const std::string& path) const;   // made absolute
+        void checkWrites(const std::string& tool, const scripting::CreateResult& plan) const;
+        scripting::NewTargetSpec targetSpec(const json5::value& args) const;
+        mcp::JsonReply newFile(const json5::value& args);
+        mcp::JsonReply addTarget(const json5::value& args);
+        mcp::JsonReply newProject(const json5::value& args);
+        mcp::JsonReply projectTemplates();
+        // The request bar's second row: request.details. Returns them in words.
+        std::string showDetails(const PermissionRequest& request);
+        newui::LabelStyle& detailsStyle();
         static std::size_t tailStart(const std::string& text, long long maxChars);   // of its last maxChars bytes, or just after
         // terminal_* (McpTerminalTools.cpp). checkCommand throws HostError. showCommand puts the command and what to know about it
         // under the question; false when it can't be shown whole. commandResult is for the pipe thread.
@@ -302,7 +327,7 @@ namespace codetools
         // The file a designer_* edit would change that is not approved yet, else the .newui; empty when unknown.
         std::string designerFileToChange(const std::string& name, const json5::value& args);
         // Records an MCP edit of path (for close_document's question) and tells the edit observer.
-        void noteMcpEdit(const std::string& path, const std::wstring& before, const std::wstring& after, bool onlyMcpBefore);
+        void noteMcpEdit(const CodeToolsVsix::FileChange& change, bool onlyMcpBefore);
         void noteMcpEdit(const scripting::FileEdit& edit);   // of one that changed nothing: not
         // The CMake file a cmake_* edit would change (planned, not applied); empty when it would change none.
         std::string cmakeEditFile(const std::string& name, const json5::value& args);
@@ -340,7 +365,8 @@ namespace codetools
         unsigned long long scriptRun_ = 0;   // the last script run_script started (UI thread)
         unsigned long currentPid_ = 0;   // the process of the call running now (0: unknown)
         bool inToolCall_ = false;        // a tool is running (run())
-        std::function<void(unsigned long, const std::wstring&, const std::wstring&, const std::wstring&)> editObserver_;
+        const PermissionRequest* allowed_ = nullptr;   // what the running tool was allowed as (runPermitted)
+        EditObserver editObserver_;
         std::vector<std::string> approvedFolders_;
         std::vector<std::string> approvedFiles_;   // "Always allow"
         std::vector<std::string> allowedFiles_;    // "Allow": until codetools closes
