@@ -11,6 +11,7 @@
 #include <newui/models.h>
 
 #include <cstddef>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
@@ -74,6 +75,10 @@ namespace CodeToolsVsix
         std::string kind;     // a ProjectKind's id
         std::string target;   // with `list`, instead of a heading
         std::string list;
+        // For a new target that is more than its kind and name (scripting::NewTargetSpec says what they mean).
+        std::filesystem::path folder;       // absolute; "": the model's choice
+        std::vector<std::string> sources;
+        std::vector<std::string> links;
 
         bool operator==(const ProjectAdd& o) const { return heading == o.heading && target == o.target && list == o.list; }
     };

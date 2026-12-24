@@ -73,11 +73,11 @@ json5::value toolValue(B& b, const ToolInfo& c) {
     b.push_object();
     for (const ParamInfo& p : c.params) {
         b.push_object();
-        putStr(b, "type", p.type == "address" ? "string" : p.type);
+        putStr(b, "type", p.type == "address" ? "string" : p.type == "strings" ? "array" : p.type);
         putStr(b, "description", p.description);
-        if (p.type == "array") {
+        if (p.type == "array" || p.type == "strings") {
             b.push_object();
-            putStr(b, "type", "object");
+            putStr(b, "type", p.type == "strings" ? "string" : "object");
             json5::value items = b.pop();
             putVal(b, "items", items);
         }

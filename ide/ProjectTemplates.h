@@ -53,6 +53,7 @@ namespace codetools
         TemplateLocal local;       // cmake only; the presets need a "debug" and a "release", configure and build
 
         std::filesystem::path folder;   // where it was read from
+        std::string id;                 // its folder's name; the user's own: after "user/"
     };
 
     struct NewProjectRequest

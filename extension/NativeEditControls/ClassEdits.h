@@ -65,6 +65,11 @@ namespace CodeToolsVsix
         enum class Kind { Edit, Created, Removed };   // Created: `before` is "" (no file); Removed: `after` is
         Kind kind = Kind::Edit;
         bool onDisk = true;   // Removed: it was a file (else an unsaved new buffer: undo makes the buffer again)
+        std::wstring madeFolder;   // Created: the outermost folder made for it; undo removes it when it is empty again
+        std::vector<std::wstring> earlier;   // Created: its texts before `after`; the file has one of them while edits are unsaved
+
+        // A later change to the same file: this one now ends where that does.
+        void extendTo(const FileChange& next);
     };
 
     // The "changed since" check (shared with the Claude panel's Undo this turn): whether an editor's text is still what
@@ -72,6 +77,10 @@ namespace CodeToolsVsix
     // differs, so the rest of the text (and what is marked in it) stays put.
     bool unchangedSince(const NativeEditor& editor, const FileChange& change);
     bool restoreBefore(NativeEditor& editor, const FileChange& change);
+    // The same for a file the edit created: whether its buffer (`open`; null when it isn't open) or the file is still as the
+    // edit made it (and the file not someone else's by now), and, once its tab is closed, deleting it.
+    bool createdAsLeft(const NativeEditor* open, const FileChange& change);
+    void removeCreated(const FileChange& change);
 
     // What a check found.
     struct EditDiagnostic

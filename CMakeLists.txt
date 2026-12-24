@@ -555,6 +555,7 @@ if(CPPTOOLS_SCRIPTING)
         src/scripting/pythonruntime.cpp
         src/scripting/pythonruntime.h
         src/scripting/scriptconsole.cpp
+        src/scripting/scriptcreate.cpp
         src/scripting/scriptdebugger.cpp
         src/scripting/scriptdesigner.cpp
         src/scripting/scriptevents.cpp
@@ -857,6 +858,7 @@ add_executable(codetools
     ide/IdeWindowController.cpp
     ide/McpController.cpp
     ide/McpCMakeTools.cpp
+    ide/McpCreateTools.cpp
     ide/McpDesignerTools.cpp
     ide/McpClassTools.cpp
     ide/McpScriptTools.cpp
@@ -871,11 +873,13 @@ add_executable(codetools
     ide/OptionsCatalog.cpp
     ide/OptionsDialog.cpp
     ide/OutputController.cpp
+    ide/ProjectCreator.cpp
     ide/ProjectTemplates.cpp
     ide/RunController.cpp
     ide/RunTarget.cpp
     ide/hosts/BuildHostController.cpp
     ide/hosts/ClassHostController.cpp
+    ide/hosts/CreateHostController.cpp
     ide/hosts/DebuggerHostController.cpp
     ide/hosts/DesignerHostController.cpp
     ide/hosts/DocumentHostController.cpp

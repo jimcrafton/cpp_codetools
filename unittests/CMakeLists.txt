@@ -141,6 +141,7 @@ add_executable(ide_tests test_text_edits.cpp ../ide/hosts/TextEdits.cpp test_wor
     test_new_file.cpp ../ide/NewFile.cpp
     test_project_model.cpp ../ide/BobProjectModel.cpp ../ide/CMakeProjectModel.cpp ../extension/NativeEditControls/ProjectModel.cpp
     test_project_templates.cpp ../ide/ProjectTemplates.cpp
+    test_project_creator.cpp ../ide/ProjectCreator.cpp ../extension/NativeEditControls/CMakeEditService.cpp ../extension/NativeEditControls/DocumentEditService.cpp
     test_vt_parser.cpp test_terminal_grid.cpp ../ide/RunTarget.cpp ../ide/terminal/PtySession.cpp ../ide/terminal/Shell.cpp
     test_terminal_selection.cpp ../ide/terminal/TerminalSelection.cpp
     test_terminal_links.cpp ../ide/terminal/TerminalLinks.cpp

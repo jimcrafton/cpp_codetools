@@ -230,6 +230,46 @@ TEST(ClassEdits, AScriptRunsEditsAreOneUndoStepWithItsClassEdits) {
     EXPECT_TRUE(h.edits->diagnostics().empty());
 }
 
+TEST(ClassEdits, UndoingACreatedFileTakesItsNewFoldersTooUnlessItChanged) {
+    Harness h;
+    namespace fs = std::filesystem;
+    const fs::path top = fs::path(h.path("made"));
+    const fs::path file = top / "sub" / "new.txt";
+    const auto make = [&](std::uint64_t run) {
+        fs::create_directories(file.parent_path());
+        std::ofstream(file, std::ios::binary) << "one\n";
+        FileChange change;
+        change.path = file.wstring();
+        change.after = L"one\n";
+        change.kind = FileChange::Kind::Created;
+        change.madeFolder = top.wstring();
+        h.edits->record(change, run, "Python: make");
+    };
+    std::string error;
+    make(1);
+    ASSERT_TRUE(h.edits->undo(error)) << error;
+    EXPECT_FALSE(fs::exists(top)) << "with the folders made for it";
+
+    make(2);
+    std::ofstream(top / "sub" / "mine.txt") << "kept";
+    ASSERT_TRUE(h.edits->undo(error)) << error;
+    EXPECT_FALSE(fs::exists(file));
+    EXPECT_TRUE(fs::exists(top / "sub" / "mine.txt"));
+
+    make(3);
+    std::ofstream(file, std::ios::binary) << "changed\n";
+    EXPECT_FALSE(h.edits->undo(error)) << "changed since";
+    EXPECT_TRUE(fs::exists(file));
+    fs::remove(file);
+
+    // Edited in its tab and not saved: the file still has its first text, and goes too.
+    make(4);
+    ASSERT_NE(h.tabs->open(file.wstring(), DocumentType::CppSource), nullptr);
+    scriptReplaces(h, 4, "made/sub/new.txt", L"one", L"two");
+    ASSERT_TRUE(h.edits->undo(error)) << error;
+    EXPECT_FALSE(fs::exists(file));
+}
+
 TEST(ClassEdits, AScriptsUndoNeverTakesBackWhatSomeoneElseTypedMeanwhile) {
     Harness h;
     ASSERT_NE(h.tabs->open(h.path("shape.cpp"), DocumentType::CppSource), nullptr);

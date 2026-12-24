@@ -73,12 +73,60 @@ namespace CodeToolsVsix
             }
             return comparable(newui::utf8ToWide(bytes)) == comparable(text);
         }
+
+        // The file a Created change made has a text that change gave it.
+        bool diskHasOwn(const FileChange& change)
+        {
+            return diskHas(change.path, change.after) ||
+                   std::any_of(change.earlier.begin(), change.earlier.end(), [&change](const std::wstring& text) { return diskHas(change.path, text); });
+        }
     }
 
     bool unchangedSince(const NativeEditor& editor, const FileChange& change)
     {
         std::wstring now;
         return editor.documentText(now) && now == change.after;
+    }
+
+    void FileChange::extendTo(const FileChange& next)
+    {
+        if (kind == Kind::Created && next.kind != Kind::Removed && after != next.after) {
+            earlier.push_back(after);
+        }
+        after = next.after;
+    }
+
+    bool createdAsLeft(const NativeEditor* open, const FileChange& change)
+    {
+        std::error_code ec;
+        if (std::filesystem::exists(std::filesystem::path(change.path), ec) && !diskHasOwn(change)) {
+            return false;
+        }
+        std::wstring now;
+        if (open != nullptr && open->documentText(now) && comparable(now) == comparable(change.after)) {
+            return true;
+        }
+        // An editor may word a saved file its own way (the Designer): with no unsaved edits, the file counts.
+        return (open == nullptr || !open->isDirty()) && diskHas(change.path, change.after);
+    }
+
+    void removeCreated(const FileChange& change)
+    {
+        if (!diskHasOwn(change)) {
+            return;
+        }
+        namespace fs = std::filesystem;
+        const fs::path file(change.path);
+        std::error_code ec;
+        if (!fs::remove(file, ec) || change.madeFolder.empty()) {
+            return;
+        }
+        const fs::path top(change.madeFolder);
+        for (fs::path folder = file.parent_path(); folder != folder.parent_path(); folder = folder.parent_path()) {
+            if (!fs::remove(folder, ec) || folder == top) {   // only an empty one goes
+                return;
+            }
+        }
     }
 
     bool restoreBefore(NativeEditor& editor, const FileChange& change)
@@ -459,7 +507,7 @@ namespace CodeToolsVsix
                     continue;
                 }
                 FileChange& m = merged.changes[at];
-                m.after = change.after;
+                m.extendTo(change);
                 if (change.kind == FileChange::Kind::Removed) {
                     gone[at] = m.kind == FileChange::Kind::Created;   // made and taken away again: nothing to undo
                     m.kind = FileChange::Kind::Removed;
@@ -612,10 +660,7 @@ namespace CodeToolsVsix
                 // Its buffer (or, saved and closed, the file) still as the edit made it.
                 NativeEditor* open = nullptr;
                 onOpenEditorWanted.syncCallFirst(*this, change.path, open);
-                std::wstring now;
-                const bool asLeft = open != nullptr ? open->documentText(now) && comparable(now) == comparable(change.after)
-                                                    : diskHas(change.path, change.after);
-                if (!asLeft) {
+                if (!createdAsLeft(open, change)) {
                     changed += (changed.empty() ? "" : ", ") + nameOf(change.path);
                 }
                 editors.push_back(nullptr);
@@ -662,10 +707,7 @@ namespace CodeToolsVsix
         for (const FileChange& change : entry.changes) {
             if (change.kind == FileChange::Kind::Created) {
                 onTabDone(*this, change.path);
-                std::error_code ec;
-                if (diskHas(change.path, change.after)) {
-                    std::filesystem::remove(std::filesystem::path(change.path), ec);   // saved since: the file goes too
-                }
+                removeCreated(change);   // saved since: the file goes too
                 reversed.push_back(FileChange{ change.path, change.after, std::wstring(), FileChange::Kind::Removed });
             } else if (change.kind == FileChange::Kind::Removed && !change.onDisk) {
                 NativeEditor* made = nullptr;

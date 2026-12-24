@@ -214,6 +214,7 @@ namespace scripting
             bindProject(module);
             bindEvents(module);
             bindDesigner(module);
+            bindCreate(module);
             bindDebugger(module);
         }
     }

@@ -29,6 +29,7 @@ for p in codetools.problems():
 | `presets()`, `targets()`, `select_build(preset="", target="")` | What can be built, and what is selected |
 | `cmake_target(name)` | Where a target is declared, its sources and links (a dict) |
 | `add_source`, `remove_source(target, path, dry_run=False)`, `add_link(target, item, scope="private", dry_run=False)`, `remove_link` | Edit the CMake file; return a `CMakeEdit`. They don't configure |
+| `new_file`, `add_target`, `templates`, `new_project` | Create files, targets and projects (below) |
 | `find_classes(filter="", limit=50)`, `class_info(name, inherited=False)`, `class_relations(name, depth=1)` | The class model (dicts, as the `class_*` MCP tools give them) |
 | `on(event, handler=None)`, `off(event=None, handler=None)`, `handlers()` | Handlers for what happens in the IDE (below) |
 | `edit_classes(operations, wait=30)` | Class edits, all or nothing: the operations are `class_edit`'s (`ide/McpTools.cpp`) |
@@ -46,6 +47,33 @@ for p in codetools.problems():
 - Calls run on the main thread, whichever thread the script is on.
 - To run the program without the debugger: `run_command("run.start")`. To debug it: `debug_start()`.
 - Scripts have the user's own rights: no MCP policy and no questions.
+
+## Creating files, targets and projects
+
+```python
+made = codetools.new_file("src/shape.cpp", "pair", add_to_target="auto")    # shape.h and shape.cpp
+print(made.created, made.target)
+codetools.wait_for_build()                                                  # the target changed, so CMake runs
+codetools.add_target("static", "geometry", "libs", links=["core"])          # libs/geometry
+codetools.new_project("console", "hello", r"D:\code", options={"tests": True})
+```
+
+- They do what File > New File, the Products view's "+" and File > New Project do, with the same checks, and never write over a
+  file. Relative paths are below the open folder. `new_file` and `add_target` return a `CreateResult`: `applied`, `created` and
+  `changed` (paths), `target`, `folder`, `question`, `configuring`, `note`. With `dry_run=True` nothing is written.
+- `new_file(path, kind="", add_to_target="", dry_run=False)`: kinds are `pair`, `header`, `source`, `newui`, `json5`, `markdown` and
+  `plain`; without one the extension decides. `add_to_target` names a CMake target, or `"auto"` for the one the dialog would pick
+  (it has files in that folder); by default the file goes in none.
+- `add_target(kind, name, folder="", sources=[], links=[], dry_run=False, answer=None)`: `executable`, `static`, `shared` or
+  `googletest`; in a bob folder `exe`, `windows`, `uefi`, `lib`, `dll` or `bobdll`. A CMake target's own folder is made in `folder`.
+  `sources` (CMake only) replace the starter files: a path below the target's folder is a new file, an absolute one in the project
+  may exist. bob's `links` are modules to import.
+- When a target has a question (GoogleTest's download), nothing is added: it raises `codetools.Error` with the question.
+  `answer=True` says yes; `answer=False` returns with `applied` false.
+- `new_project(template, name, folder, options={}, fields={}, open=True, configure=True)`: the project's folder is made in `folder`.
+  `templates()` lists the templates, with their options and fields (a field's value is its default folder).
+- `new_project` opens the new folder in this window, so a script that `run_script` runs can't call it: run it yourself. It works on
+  the script's own thread only, and undo doesn't take a project back.
 
 ## The Designer
 
@@ -136,7 +164,7 @@ def saved(path):
 ## Undo
 
 Edit > Undo Last Class Edit takes back a whole run (one line in the console): its text, CMake, class, diagram and design edits
-in every file, and a controller header it created goes again. If someone else changed one of those files between two of the
+in every file, and the files it created go again, with the folders made for them. If someone else changed one of those files between two of the
 script's edits, or made a class edit, the run becomes two steps, so an undo never takes back what somebody else typed. A file
 changed since is left alone and the undo says which. Ctrl+Z in an editor still undoes that file's part. An undo changes the
 editors, not the disk: a CMake file edited while closed opens with its old text, unsaved.
@@ -145,5 +173,5 @@ editors, not the disk: a CMake file edited while closed opens with its old text,
 
 The module calls `include/scripting/idehosts.h`; `ide/hosts/` implements it, and the MCP handlers in `ide/Mcp*.cpp` call the
 same interfaces. To add an operation: a method on a host, its implementation in `ide/hosts/`, then the MCP handler and the binding
-(`src/scripting/scriptide.cpp`, `scriptproject.cpp`, `scriptevents.cpp`, `scriptdesigner.cpp`, `scriptdebugger.cpp`). An edit also calls `ScriptUndoHost`. Run `scripting_tests` with
+(`src/scripting/scriptide.cpp`, `scriptproject.cpp`, `scriptcreate.cpp`, `scriptevents.cpp`, `scriptdesigner.cpp`, `scriptdebugger.cpp`). An edit also calls `ScriptUndoHost`. Run `scripting_tests` with
 `CODETOOLS_UPDATE_PYTHON_API=1` and read the snapshot's diff, and update this page.

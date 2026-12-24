@@ -302,11 +302,12 @@ namespace codetools
 
     ProjectAddPlan BobProjectModel::plan(const ProjectAdd& where, const std::string& name, const cmakemodel::ReadText& read) const
     {
-        return where.list.empty() ? planTarget(where.kind, name, read) : planModule(where.target, name, read);
+        return where.list.empty() ? planTarget(where, name, read) : planModule(where.target, name, read);
     }
 
-    ProjectAddPlan BobProjectModel::planTarget(const std::string& kindName, const std::string& name, const cmakemodel::ReadText& read) const
+    ProjectAddPlan BobProjectModel::planTarget(const ProjectAdd& where, const std::string& name, const cmakemodel::ReadText& read) const
     {
+        const std::string& kindName = where.kind;
         const std::optional<bob::TargetKind> kind = bob::targetKindFrom(kindName);
         if (!kind || folder_.empty())
         {
@@ -323,7 +324,16 @@ namespace codetools
                 return refused("The project has a target " + target.name + " already.");
             }
         }
-        const fs::path main = mainFolder(bob::isProgramKind(*kind)) / fs::u8path(name + ".bob");
+        if (!where.sources.empty())
+        {
+            return refused("A bob target has one main file, made with it, and the modules that imports: name those as links, not sources.");
+        }
+        const fs::path in = where.folder.empty() ? mainFolder(bob::isProgramKind(*kind)) : where.folder.lexically_normal();
+        if (key(in) != key(folder_) && key(in).rfind(key(folder_) + "/", 0) != 0)
+        {
+            return refused("The folder is not in the project: " + in.u8string());
+        }
+        const fs::path main = in / fs::u8path(name + ".bob");
         const std::string relative = main.lexically_relative(folder_).generic_u8string();
         std::error_code ec;
         if (fs::exists(fs::symlink_status(main, ec)))
@@ -353,9 +363,33 @@ namespace codetools
         {
             ++tail;
         }
+        std::wstring starter = newui::utf8ToWide(starterText(*kind, name));
+        bob::Target added;
+        added.name = name;
+        added.kind = *kind;
+        added.main = main;
+        const std::vector<bob::Unit> modules = where.links.empty() ? std::vector<bob::Unit>() : modulesFor(added);
+        for (std::size_t i = 0; i < where.links.size(); ++i)
+        {
+            const std::string& module = where.links[i];
+            if (std::find(where.links.begin(), where.links.begin() + static_cast<std::ptrdiff_t>(i), module) != where.links.begin() + static_cast<std::ptrdiff_t>(i))
+            {
+                continue;
+            }
+            if (std::none_of(modules.begin(), modules.end(), [&module](const bob::Unit& unit) { return unit.name == module; }))
+            {
+                return refused("There is no module " + module + " beside " + relative + " or in the project's module folders.");
+            }
+            cmakemodel::TextEdit import;
+            std::string why;
+            if (!planImport(starter, module, import, why) || !cmakemodel::applyEdits(starter, {import}))
+            {
+                return refused(relative + ": " + why);
+            }
+        }
         ProjectAddPlan plan;
         plan.row = name;
-        plan.files.push_back({main, starterText(*kind, name)});
+        plan.files.push_back({main, newui::wideToUtf8(starter)});
         plan.edits.push_back({file, {{same, text->size() - same - tail, after->substr(same, after->size() - same - tail)}}});
         plan.open = main;
         return plan;

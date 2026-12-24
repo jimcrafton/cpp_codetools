@@ -41,6 +41,37 @@ namespace codetools
                  : id == CMakeProjectModel::kShared ? NewTargetKind::SharedLibrary
                  : id == CMakeProjectModel::kGoogleTest ? NewTargetKind::GoogleTest : NewTargetKind::Executable;
         }
+
+        // Why `name` is not a file below a target's folder; "" when it is.
+        std::string checkBelow(const std::string& name)
+        {
+            const fs::path typed = fs::u8path(name);
+            if (name.empty() || typed.has_root_path())
+            {
+                return name.empty() ? "Type a name." : "Type a name, or a path below the target's folder.";
+            }
+            for (const fs::path& part : typed)
+            {
+                if (std::string problem = part == ".." ? "Type a path below the target's folder." : checkFileName(part.u8string()); !problem.empty())
+                {
+                    return problem;
+                }
+            }
+            return {};
+        }
+
+        // A new source or header at `path`, as New File makes it; .cpp when the name has neither's extension.
+        cmakemodel::NewFile newSource(const fs::path& path)
+        {
+            NewFileRequest request;
+            const std::string extension = newui::toLowerCase(path.extension().u8string());
+            const bool header = extension == ".h" || extension == ".hpp" || extension == ".hh" || extension == ".hxx";
+            request.kind = header ? NewFileKind::Header : NewFileKind::Source;
+            request.name = path.filename().u8string();
+            request.folder = path.parent_path().lexically_normal();
+            const NewFileText file = newFiles(request).front();
+            return {file.path, file.text};
+        }
     }
 
     std::vector<std::string> matching(const std::vector<std::string>& all, const std::string& typed)
@@ -168,7 +199,7 @@ namespace codetools
         }
         if (where.list.empty())
         {
-            return planTarget(where.kind, name, read);
+            return planTarget(where, name, read);
         }
         if (where.list == "sources")
         {
@@ -180,16 +211,33 @@ namespace codetools
         return plan;
     }
 
-    ProjectAddPlan CMakeProjectModel::planTarget(const std::string& kind, const std::string& name, const cmakemodel::ReadText& read) const
+    ProjectAddPlan CMakeProjectModel::planTarget(const ProjectAdd& where, const std::string& name, const cmakemodel::ReadText& read) const
     {
         if (std::string problem = checkFileName(name); !problem.empty())   // it names a folder and files too
         {
             return refused(std::move(problem));
         }
         cmakemodel::NewTarget target;
-        target.kind = kindFrom(kind);
+        target.kind = kindFrom(where.kind);
         target.name = name;
-        target.folder = cmakemodel::folderForNewTarget(*cmake_, target.kind, name);
+        target.folder = where.folder.empty() ? cmakemodel::folderForNewTarget(*cmake_, target.kind, name) : (where.folder / fs::u8path(name)).lexically_normal();
+        target.links = where.links;
+        for (const std::string& source : where.sources)
+        {
+            const fs::path typed = fs::u8path(source);
+            if (typed.is_absolute())
+            {
+                std::error_code ec;
+                const bool there = key(typed).rfind(key(fs::u8path(cmake_->sourceDir)) + "/", 0) == 0 && fs::exists(typed, ec);
+                target.sources.push_back(there ? cmakemodel::NewFile{typed, {}} : newSource(typed));
+                continue;
+            }
+            if (std::string problem = checkBelow(source); !problem.empty())
+            {
+                return refused(source + ": " + problem);
+            }
+            target.sources.push_back(newSource(target.folder / typed));
+        }
         ProjectAddPlan plan;
         static_cast<cmakemodel::ProjectPlan&>(plan) = cmakemodel::planNewTarget(*cmake_, target, read);
         plan.row = name;
@@ -203,30 +251,16 @@ namespace codetools
 
     ProjectAddPlan CMakeProjectModel::planSource(const std::string& target, const std::string& name, const cmakemodel::ReadText& read) const
     {
-        const fs::path typed = fs::u8path(name);
-        if (name.empty() || typed.has_root_path())
+        if (std::string problem = checkBelow(name); !problem.empty())
         {
-            return refused(name.empty() ? "Type a name." : "Type a name, or a path below the target's folder.");
-        }
-        for (const fs::path& part : typed)
-        {
-            if (std::string problem = part == ".." ? "Type a path below the target's folder." : checkFileName(part.u8string()); !problem.empty())
-            {
-                return refused(std::move(problem));
-            }
+            return refused(std::move(problem));
         }
         const fs::path folder = sourceFolder(target);
         if (folder.empty())
         {
             return refused("The project has no target " + target + " any more.");
         }
-        NewFileRequest request;
-        const std::string extension = newui::toLowerCase(typed.extension().u8string());
-        const bool header = extension == ".h" || extension == ".hpp" || extension == ".hh" || extension == ".hxx";
-        request.kind = header ? NewFileKind::Header : NewFileKind::Source;
-        request.name = typed.filename().u8string();
-        request.folder = (folder / typed).parent_path().lexically_normal();
-        const NewFileText file = newFiles(request).front();
+        const cmakemodel::NewFile file = newSource(folder / fs::u8path(name));
 
         const cmakemodel::FileEditPlan edit = cmakemodel::planAddSource(*cmake_, target, file.path, read);
         if (edit.plan.status != cmakemodel::EditStatus::Changed)
@@ -238,7 +272,7 @@ namespace codetools
         std::error_code ec;
         if (!fs::exists(fs::symlink_status(file.path, ec)))
         {
-            plan.files.push_back({file.path, file.text});
+            plan.files.push_back(file);
         }
         plan.open = file.path;
         plan.row = file.path.filename().u8string();

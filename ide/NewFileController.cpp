@@ -1,14 +1,10 @@
 #include "NewFileController.h"
 
-#include "BuildController.h"
 #include "CommandsController.h"
 #include "DocumentsController.h"
 #include "ExplorerController.h"
 #include "NewFileDialog.h"
-
-#include <build/cmakebackend.h>
-
-#include <CMakeEditService.h>
+#include "hosts/CreateHostController.h"
 
 #include <newui/dialogs.h>
 #include <newui/frame.h>
@@ -19,10 +15,10 @@
 
 namespace codetools
 {
-    void NewFileController::bind(IdeContext& context, BuildController& build, ExplorerController& explorer)
+    void NewFileController::bind(IdeContext& context, CreateHostController& creator, ExplorerController& explorer)
     {
         context_ = &context;
-        build_ = &build;
+        creator_ = &creator;
         explorer_ = &explorer;
         context.commands->add({"file.newFile", [this]() { newFile(defaultFolder()); }, {}, newui::vkLetterN, newui::kmCtrl});
         connect(explorer.onNewFile, [this](ExplorerController&, const std::string& folder) {
@@ -41,71 +37,31 @@ namespace codetools
         return active.has_parent_path() ? active.parent_path().u8string() : explorer_->folder();
     }
 
-    std::shared_ptr<const cmakemodel::Model> NewFileController::cmake() const
-    {
-        const std::shared_ptr<build::CMakeBackend> backend = build_->session().cmakeBackend();
-        return backend != nullptr ? backend->model() : nullptr;
-    }
-
     void NewFileController::newFile(const std::string& folder)
     {
         NewFileDialog dialog;
-        dialog.setContext(std::filesystem::u8path(folder), std::filesystem::u8path(explorer_->folder()), cmake());
+        dialog.setContext(std::filesystem::u8path(folder), std::filesystem::u8path(explorer_->folder()), creator_->cmake());
         dialog.showModal(context_->frame);
-        if (dialog.result())
+        if (!dialog.result())
         {
-            create(*dialog.result());
-        }
-    }
-
-    void NewFileController::create(const NewFileRequest& request)
-    {
-        const std::vector<NewFileText> files = newFiles(request);
-        std::string error;
-        if (!writeNewFiles(files, error))
-        {
-            newui::Dialog::showMessageBox(context_->frame->frameHandle(), error, "New File", newui::MessageBoxButtons::Ok, newui::MessageBoxIcon::Warning);
             return;
         }
-        std::string made;
-        for (const NewFileText& file : files)
+        const NewFileRequest& asked = *dialog.result();
+        scripting::NewFileSpec spec;
+        spec.path = (asked.folder / std::filesystem::u8path(asked.name)).u8string();
+        for (const NewFileKindInfo& info : newFileKinds())
         {
-            made += (made.empty() ? "Created " : " and ") + file.path.filename().u8string();
+            spec.kind = info.kind == asked.kind ? info.id : spec.kind;
         }
-        if (!request.target.empty())
+        spec.target = asked.target;
+        try
         {
-            made += addToTarget(request);
+            context_->status(creator_->newFile(spec, false).summary);
         }
-        for (const NewFileText& file : files)
+        catch (const scripting::HostError& e)
         {
-            context_->documents->open(file.path.wstring());
+            newui::Dialog::showMessageBox(context_->frame->frameHandle(), e.what(), "New File", newui::MessageBoxButtons::Ok, newui::MessageBoxIcon::Warning);
         }
-        context_->status(made);
-    }
-
-    std::string NewFileController::addToTarget(const NewFileRequest& request)
-    {
-        const std::shared_ptr<const cmakemodel::Model> model = cmake();
-        if (model == nullptr)
-        {
-            return "; not added to " + request.target + ": the project is no longer configured";
-        }
-        CodeToolsVsix::CMakeEditRequest edit;
-        edit.target = request.target;
-        edit.item = sourceOf(request).u8string();
-        const CodeToolsVsix::CMakeEditOutcome outcome = CodeToolsVsix::CMakeEditService(CodeToolsVsix::documentEditService()).apply(*model, edit);
-        if (outcome.status == cmakemodel::EditStatus::Unchanged)
-        {
-            return "; " + request.target + " lists it already";
-        }
-        if (!outcome.applied)
-        {
-            return "; not added to " + request.target + ": " + outcome.reason;
-        }
-        context_->documents->tabs().refreshTitles();   // CMakeLists.txt may be open
-        std::string error;
-        const bool configuring = build_->run(build::Action::Configure, "", error);
-        return ", added to " + request.target + (configuring ? "" : " (not configured: " + error + ")");
     }
 
     void NewFileController::newFolder(const std::string& parent)

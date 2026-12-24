@@ -5,6 +5,7 @@
 
 #include "ExplorerController.h"
 #include "McpArgs.h"
+#include "hosts/FileChanges.h"
 #include "hosts/DesignerHostController.h"
 
 #include <WorkspaceInfo.h>
@@ -250,9 +251,9 @@ namespace codetools
 
     void McpController::noteMcpEdit(const scripting::FileEdit& edit)
     {
-        if (edit.after != edit.before)
+        if (edit.created || edit.after != edit.before)
         {
-            noteMcpEdit(edit.path, edit.before, edit.after, !edit.wasDirty || editedOnlyByMcp(edit.path, edit.before));
+            noteMcpEdit(changeOf(edit), !edit.wasDirty || editedOnlyByMcp(edit.path, edit.before));
         }
     }
 

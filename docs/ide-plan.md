@@ -550,10 +550,27 @@ program that imports it, C++ app + bob DLL, and newui app.
 - Tests: ide_tests `ProjectTemplates*` (real builds; newui only configures there), cppbuild_tests `BobProject*`,
   codetools_guitests `NewProjectGui*`.
 
+**Status 2026-12-24: NP-4 is built** (feature 34): New File, Add Target and New Project for Claude and other MCP clients, and for
+Python scripts.
+- One code path: `scripting::CreateHost` (`include/scripting/idehosts.h`). `ide/ProjectCreator` has the checks, plans and writes
+  and needs no window; `ide/hosts/CreateHostController` gives it the IDE's folder, tabs, builds and Products view. The three
+  dialogs, `ide/McpCreateTools.cpp` and `src/scripting/scriptcreate.cpp` call it.
+- `folder` is where the thing goes: a target's or project's own folder, named after it, is made in it. A bob target's main file
+  goes in it. Add target can take its own sources instead of the starter files, and links (bob: modules to import).
+- MCP: `new_file` and `add_target` write under the open folder only. A target's question (GoogleTest's download) and every
+  `new_project` go to the request bar, at the full policy too ([ide-mcp-security.md](ide-mcp-security.md), "Creating").
+- "Undo this turn" and a script run's undo delete the files they created, and the folders made for them once empty, unless a file
+  was changed since. A new project is not undone.
+- Python: [py-codetools-module.md](py-codetools-module.md), "Creating files, targets and projects".
+- Tests: ide_tests `ProjectCreatorTest*`, scripting_tests `IdeModule*`, nativeeditcontrols_tests `ClassEdits*`, codetools_guitests
+  `CodetoolsMcpGui.CreatesFilesAndTargetsInTheProject`, `.ANewProjectAlwaysAsksAndOpensInTheWindow`,
+  `CodetoolsClaudeGui.UndoThisTurnDeletesTheFileItCreatedUnlessItChanged`,
+  `ScriptingGui.AScriptCreatesAFileAndATargetAndOneUndoTakesThemBack`.
+
 Next: explorer "Add to target" / "Remove from target" for existing files (and new files from the Designer/codegen) on the same service;
 then definitions/include dirs, rename. Add target is also what New Project builds on (proposed
 2026-12-21: [feature-roadmap.md](feature-roadmap.md) feature 34). **Priority raised 2026-12-22 (user):** feature 34
-goes first: NP-0 New File, NP-1 Add Target and NP-2 New Project, then NP-3 (all built, above); NP-4 is left. See its step table.
+goes first: NP-0 New File, NP-1 Add Target and NP-2 New Project, then NP-3 and NP-4 (all built, above). See its step table.
 
 - Built from what exists: `lex::cmake::parse` (every command and argument with its exact source range,
   tolerant of half-edited files) finds where to edit; `cmakemodel` (File API) says which file/line/command

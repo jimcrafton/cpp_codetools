@@ -202,7 +202,8 @@
         ]
       },
       {
-        // run_script: the files beside the script that the user should look at too (McpController::nameModules).
+        // run_script: the files beside the script that the user should look at too (McpController::nameModules). add_target and
+        // new_project: what they would do, as many lines as it takes (showDetails).
         type: "SubView",
         name: "mcpRequestFiles",
         visible: false,
@@ -215,7 +216,7 @@
             type: "Label",
             name: "mcpRequestFilesText",
             text: "",
-            style: { type: "LabelStyle", text: "", textColor: "HighlightText" },
+            style: { type: "LabelStyle", text: "", textAlignment: "Left", textColor: "HighlightText" },
             desiredSize: { type: "Size", width: 0, height: 20 },
             desiredSizeOverride: true
           },

@@ -171,19 +171,57 @@ namespace cmakemodel
             return false;
         }
 
-        std::string cmakeText(const Model& model, const NewTarget& target)
+        // A CMake argument, in quotes when it needs them.
+        std::string argument(const std::string& value)
+        {
+            if (value.find_first_of(" \t()#\";\\$") == std::string::npos)
+            {
+                return value;
+            }
+            std::string out = "\"";
+            for (const char c : value)
+            {
+                if (c == '"' || c == '\\' || c == '$')
+                {
+                    out += '\\';
+                }
+                out += c;
+            }
+            return out + "\"";
+        }
+
+        bool isCompiled(const fs::path& path)
+        {
+            const std::string extension = lowered(path.extension().u8string());
+            return extension == ".cpp" || extension == ".cc" || extension == ".cxx" || extension == ".c";
+        }
+
+        // `files`: the target's sources. `links` are written with the test's own, or after the declaration.
+        std::string cmakeText(const Model& model, const NewTarget& target, const std::vector<NewFile>& files)
         {
             const std::string& name = target.name;
+            std::string sources;
+            for (const NewFile& file : files)
+            {
+                sources += "\n    " + argument(file.path.lexically_relative(target.folder).generic_u8string());
+            }
+            sources += ")\n";
+            std::string links;
+            for (const std::string& link : target.links)
+            {
+                links += " " + link;
+            }
+            const std::string linked = links.empty() ? std::string() : "target_link_libraries(" + name + " PRIVATE" + links + ")\n";
             switch (target.kind)
             {
             case NewTargetKind::Executable:
-                return "add_executable(" + name + "\n    main.cpp)\n";
+                return "add_executable(" + name + sources + linked;
             case NewTargetKind::StaticLibrary:
-                return "add_library(" + name + " STATIC\n    " + name + ".cpp\n    " + name + ".h)\n"
-                       "target_include_directories(" + name + " PUBLIC \"${CMAKE_CURRENT_SOURCE_DIR}\")\n";
+                return "add_library(" + name + " STATIC" + sources +
+                       "target_include_directories(" + name + " PUBLIC \"${CMAKE_CURRENT_SOURCE_DIR}\")\n" + linked;
             case NewTargetKind::SharedLibrary:
-                return "add_library(" + name + " SHARED\n    " + name + ".cpp\n    " + name + ".h)\n"
-                       "target_include_directories(" + name + " PUBLIC \"${CMAKE_CURRENT_SOURCE_DIR}\")\n"
+                return "add_library(" + name + " SHARED" + sources +
+                       "target_include_directories(" + name + " PUBLIC \"${CMAKE_CURRENT_SOURCE_DIR}\")\n" + linked +
                        "# Every function is exported; MSVC makes no import library when none is.\n"
                        "set_target_properties(" + name + " PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)\n";
             case NewTargetKind::GoogleTest:
@@ -207,9 +245,9 @@ namespace cmakemodel
             {
                 text = "find_package(GTest REQUIRED)\n\n";   // imported targets are known only below where they were found
             }
-            return text + "add_executable(" + name + "\n    " + name + ".cpp)\n"
+            return text + "add_executable(" + name + sources +
                    "target_compile_features(" + name + " PRIVATE cxx_std_17)\n"
-                   "target_link_libraries(" + name + " PRIVATE " + library + ")\n";
+                   "target_link_libraries(" + name + " PRIVATE " + library + links + ")\n";
         }
 
         // The starter files; the first is the one to open.
@@ -366,6 +404,30 @@ namespace cmakemodel
         return {};
     }
 
+    namespace
+    {
+        // Why `item` can't be what a target links; "" when it can.
+        std::string checkLinkItem(const Model& model, const std::string& item)
+        {
+            const bool allowed = !item.empty() && std::all_of(item.begin(), item.end(), [](char c) {
+                return std::isalnum(static_cast<unsigned char>(c)) != 0 || std::string("_-.+:").find(c) != std::string::npos;
+            });
+            if (!allowed || item.front() == '-')
+            {
+                return item.empty() ? "Type a library's name." : "That is not a library's name.";
+            }
+            const Target* library = model.find(item);
+            return library != nullptr && !isLibrary(*library) ? item + " is not a library." : std::string();
+        }
+
+        // A program's folder gets a copy of a DLL it links.
+        std::string copyCommand(const std::string& target, const std::string& library)
+        {
+            return "add_custom_command(TARGET " + target + " POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different\n"
+                   "    \"$<TARGET_FILE:" + library + ">\" \"$<TARGET_FILE_DIR:" + target + ">\")";
+        }
+    }
+
     ProjectPlan planNewTarget(const Model& model, const NewTarget& target, const ReadText& read)
     {
         if (std::string problem = checkTargetName(model, target.name); !problem.empty())
@@ -405,10 +467,61 @@ namespace cmakemodel
             return refused(list.lexically_relative(root).generic_u8string() + (edit.line > 0 ? "(" + std::to_string(edit.line) + ")" : std::string()) +
                            ": " + lex::wideToUtf8(edit.reason));
         }
+        const std::vector<NewFile> starters = starterFiles(target);
+        std::vector<NewFile> sources;
+        for (NewFile source : target.sources)
+        {
+            source.path = source.path.lexically_normal();
+            const auto same = [&source](const NewFile& other) { return folderKey(other.path) == folderKey(source.path); };
+            if (std::any_of(sources.begin(), sources.end(), same))
+            {
+                continue;
+            }
+            if (!source.path.is_absolute() || !within(source.path, root) || same({target.folder / "CMakeLists.txt", {}}))
+            {
+                return refused("Not a source of the project: " + source.path.u8string());
+            }
+            const fs::file_status there = fs::symlink_status(source.path, ec);
+            if (fs::exists(there) && !fs::is_regular_file(source.path, ec))
+            {
+                return refused("Not a file: " + source.path.u8string());
+            }
+            const auto starter = std::find_if(starters.begin(), starters.end(), same);
+            source.text = starter != starters.end() ? starter->text : source.text;
+            sources.push_back(std::move(source));
+        }
+        if (sources.empty())
+        {
+            sources = starters;
+        }
+        if (std::none_of(sources.begin(), sources.end(), [](const NewFile& file) { return isCompiled(file.path); }))
+        {
+            return refused("A target needs a source to compile (.cpp, .cc, .cxx or .c).");
+        }
+        std::string copies;
+        for (const std::string& item : target.links)
+        {
+            if (std::string problem = checkLinkItem(model, item); !problem.empty())
+            {
+                return refused(std::move(problem));
+            }
+            const Target* library = model.find(item);
+            const bool program = target.kind == NewTargetKind::Executable || target.kind == NewTargetKind::GoogleTest;
+            if (program && library != nullptr && library->type == TargetType::SharedLibrary)
+            {
+                copies += copyCommand(target.name, item) + "\n";
+            }
+        }
         ProjectPlan plan;
-        plan.files = starterFiles(target);
-        plan.open = plan.files.front().path;
-        plan.files.push_back({target.folder / "CMakeLists.txt", cmakeText(model, target)});
+        plan.open = sources.front().path;
+        for (const NewFile& source : sources)
+        {
+            if (!fs::exists(fs::symlink_status(source.path, ec)))
+            {
+                plan.files.push_back(source);
+            }
+        }
+        plan.files.push_back({target.folder / "CMakeLists.txt", cmakeText(model, target, sources) + copies});
         plan.edits.push_back({list, edit.edits});
         return plan;
     }
@@ -435,19 +548,12 @@ namespace cmakemodel
 
     ProjectPlan planNewLink(const Model& model, const std::string& target, const std::string& item, const ReadText& read)
     {
-        const bool allowed = !item.empty() && std::all_of(item.begin(), item.end(), [](char c) {
-            return std::isalnum(static_cast<unsigned char>(c)) != 0 || std::string("_-.+:").find(c) != std::string::npos;
-        });
-        if (!allowed || item.front() == '-')
+        if (std::string problem = checkLinkItem(model, item); !problem.empty())
         {
-            return refused(item.empty() ? "Type a library's name." : "That is not a library's name.");
+            return refused(std::move(problem));
         }
         const Target* to = model.find(target);
         const Target* library = model.find(item);
-        if (library != nullptr && !isLibrary(*library))
-        {
-            return refused(item + " is not a library.");
-        }
         if (library != nullptr && needs(model, item, target))
         {
             return refused(item == target ? "A target can't link itself." : item + " needs " + target + ", so " + target + " can't link it.");
@@ -474,8 +580,7 @@ namespace cmakemodel
         }
         const EditPlan copy = CMakeFileEditor(after).addCommandFor(
             lex::utf8ToWide(target),
-            lex::utf8ToWide("add_custom_command(TARGET " + target + " POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different\n"
-                 "    \"$<TARGET_FILE:" + item + ">\" \"$<TARGET_FILE_DIR:" + target + ">\")"),
+            lex::utf8ToWide(copyCommand(target, item)),
             static_cast<std::uint32_t>(to->defined.line));
         if (copy.status != EditStatus::Changed || !applyEdits(after, copy.edits))
         {

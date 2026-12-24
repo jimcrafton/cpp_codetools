@@ -1,34 +1,25 @@
 #include "NewProjectController.h"
 
-#include "BuildController.h"
 #include "CommandsController.h"
-#include "DocumentsController.h"
 #include "ExplorerController.h"
 #include "NewProjectDialog.h"
-#include "OutputController.h"
 #include "Session.h"
+#include "hosts/CreateHostController.h"
 
-#include <Settings.h>
-
-#include <build/cmakebackend.h>
-#include <build/directories.h>
 #include <paths/paths.h>
 
-#include <newui/bundle.h>
 #include <newui/dialogs.h>
 #include <newui/frame.h>
 #include <newui/utils.h>
 
 namespace codetools
 {
-    void NewProjectController::bind(IdeContext& context, BuildController& build, ExplorerController& explorer, Session& session,
-                                    const std::filesystem::path& userTemplates)
+    void NewProjectController::bind(IdeContext& context, CreateHostController& creator, ExplorerController& explorer, Session& session)
     {
         context_ = &context;
-        build_ = &build;
+        creator_ = &creator;
         explorer_ = &explorer;
         session_ = &session;
-        userTemplates_ = userTemplates;
         context.commands->add({"file.newProject", [this]() { newProject(); }});
     }
 
@@ -51,19 +42,7 @@ namespace codetools
 
     void NewProjectController::newProject()
     {
-        std::vector<std::string> problems;
-        std::vector<ProjectTemplate> templates = readTemplates(std::filesystem::u8path(newui::Bundle::instance().resourcesDir()) / "templates", problems);
-        if (!userTemplates_.empty())
-        {
-            for (ProjectTemplate& own : readTemplates(userTemplates_, problems))
-            {
-                templates.push_back(std::move(own));
-            }
-        }
-        for (const std::string& problem : problems)
-        {
-            OutputController::append(problem);
-        }
+        std::vector<ProjectTemplate> templates = creator_->projectTemplates();
         const auto warn = [this](const std::string& text) {
             newui::Dialog::showMessageBox(context_->frame->frameHandle(), text, "New Project", newui::MessageBoxButtons::Ok, newui::MessageBoxIcon::Warning);
         };
@@ -75,12 +54,7 @@ namespace codetools
 
         std::optional<NewProjectDialog::Result> asked;
         {
-            std::map<std::string, std::filesystem::path> named = build::directories().named;
-            if (const std::wstring bob = CodeToolsVsix::Settings::instance().getString(CodeToolsVsix::Settings::kBobRoot); !bob.empty())
-            {
-                named.emplace("bob", bob);   // a named folder of that name wins
-            }
-            NewProjectDialog dialog(std::move(templates), defaultLocation(), std::move(named));
+            NewProjectDialog dialog(std::move(templates), defaultLocation(), creator_->namedFolders());
             dialog.showModal(context_->frame);
             asked = dialog.result();
         }
@@ -88,38 +62,38 @@ namespace codetools
         {
             return;
         }
-        NewProject project;
-        std::string error;
-        if (!newProjectFiles(asked->from, asked->request, project, error))
+        scripting::NewProjectSpec spec;
+        spec.projectTemplate = asked->from.id;
+        spec.name = asked->request.name;
+        spec.folder = asked->request.location.u8string();
+        if (!asked->from.option.id.empty())
         {
-            warn("The template " + asked->from.name + " can't be used: " + error);
-            return;
+            spec.options.push_back({asked->from.option.id, asked->request.option});
         }
-        // Leaving the open folder may ask about unsaved class edits: before anything is written.
-        if (!context_->documents->settleHiddenBuffers())
+        if (!asked->from.local.label.empty())
         {
-            return;
+            spec.fields.push_back({asked->from.local.name, asked->request.local.u8string()});
         }
-        if (!writeNewFiles(project.files, error))
+        // Kept from the start: opening the folder writes the session.
+        const std::string before = session_->newProjectLocation;
+        session_->newProjectLocation = spec.folder;
+        bool made = false;
+        try
         {
-            warn(error);
-            return;
+            const scripting::CreateResult result = creator_->newProject(spec, false);
+            made = result.applied;
+            if (made)
+            {
+                context_->status(result.summary);
+            }
         }
-        session_->newProjectLocation = asked->request.location.u8string();
-        const std::filesystem::path folder = asked->request.folder();
-        std::string made = "Created " + folder.u8string();
-        explorer_->openFolder(folder.u8string());
-        if (!project.preset.empty())
+        catch (const scripting::HostError& e)
         {
-            build_->select(project.preset);
+            warn(e.what());
         }
-        build_->setPreferredTarget(project.target);   // selected once the targets are read
-        const std::shared_ptr<build::Backend> backend = build_->session().backend();
-        if (backend != nullptr && backend->kind() == build::CMakeBackend::kKind && !build_->run(build::Action::Configure, "", error))
+        if (!made)
         {
-            made += " (not configured: " + error + ")";
+            session_->newProjectLocation = before;
         }
-        context_->documents->open(project.open.wstring());
-        context_->status(made);
     }
 }

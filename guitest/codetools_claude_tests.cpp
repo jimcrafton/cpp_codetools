@@ -510,6 +510,48 @@ TEST(CodetoolsClaudeGui, ATurnThatChangedFilesSaysWhichAndCanBeUndone) {
     EXPECT_EQ(all.find("Changed ", all.rfind("You:")), all.find("Changed other.cpp", all.rfind("You:"))) << all;
 }
 
+TEST(CodetoolsClaudeGui, UndoThisTurnDeletesTheFileItCreatedUnlessItChanged) {
+    ClaudeFolder folder;
+    const fs::path inside = folder.project() / "inside.cpp";
+    const fs::path made = folder.project() / "made.cpp";
+    std::ofstream(inside, std::ios::binary) << "one\ntwo\nthree\n";
+    const std::string pipe = uniquePipe("creates");
+    guitest::App app = launchWithFake(folder, "creates", {}, pipe);
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    const auto tabShown = [&app]() {
+        for (const guitest::DrawnItem& tab : app.items("documentTabs")) {
+            if (tab.text.rfind("made.cpp", 0) == 0) {
+                return true;
+            }
+        }
+        return false;
+    };
+    send(app, L"make it");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return shown(app, "claudeTurnRow"); })) << conversation(app) << output(app);
+    EXPECT_EQ(labelText(app, "claudeTurnText"), "Changed 2 files") << conversation(app);
+    EXPECT_TRUE(fs::exists(made));
+    EXPECT_TRUE(tabShown());
+    app.click("claudeUndoTurnButton");
+    ASSERT_TRUE(conversationShows(app, "[Undid the last turn: restored inside.cpp (not saved), deleted made.cpp]")) << conversation(app);
+    EXPECT_FALSE(fs::exists(made));
+    EXPECT_FALSE(tabShown());
+
+    // Changed by someone else since: it stays.
+    send(app, L"again");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return shown(app, "claudeTurnRow"); })) << conversation(app);
+    guitest::McpClient client(pipe);
+    std::string path;
+    for (char c : made.string()) {
+        path += c == '\\' ? std::string("\\\\") : std::string(1, c);
+    }
+    mcp::JsonReply mine = client.call("edit_document", R"({"path":")" + path + R"(","oldText":"// made","newText":"// mine"})");
+    ASSERT_TRUE(mine["ok"].get_bool(false)) << mcp::toJsonText(mine);
+    app.click("claudeUndoTurnButton");
+    ASSERT_TRUE(conversationShows(app, "restored inside.cpp (not saved); left made.cpp (changed since)]")) << conversation(app);
+    EXPECT_TRUE(fs::exists(made));
+}
+
 TEST(CodetoolsClaudeGui, ATurnAtTheStepLimitSaysSoAndContinues) {
     ClaudeFolder folder;
     std::ofstream(folder.settings(), std::ios::binary) << "{ claude: { maxTurns: 7 } }\n";

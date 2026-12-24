@@ -27,7 +27,7 @@ namespace codetools
         std::filesystem::path sourceFolder(const std::string& target) const;
 
     private:
-        CodeToolsVsix::ProjectAddPlan planTarget(const std::string& kind, const std::string& name, const cmakemodel::ReadText& read) const;
+        CodeToolsVsix::ProjectAddPlan planTarget(const CodeToolsVsix::ProjectAdd& where, const std::string& name, const cmakemodel::ReadText& read) const;
         CodeToolsVsix::ProjectAddPlan planSource(const std::string& target, const std::string& name, const cmakemodel::ReadText& read) const;
 
         std::shared_ptr<const cmakemodel::Model> cmake_;

@@ -86,15 +86,35 @@ namespace codetools
     const std::vector<NewFileKindInfo>& newFileKinds()
     {
         static const std::vector<NewFileKindInfo> kinds = {
-            {NewFileKind::SourcePair, "C++ source and header (.cpp, .h)", ".cpp"},
-            {NewFileKind::Header, "C++ header (.h)", ".h"},
-            {NewFileKind::Source, "C++ source (.cpp)", ".cpp"},
-            {NewFileKind::Newui, "newui design (.newui)", ".newui"},
-            {NewFileKind::Json5, "JSON5 (.json5)", ".json5"},
-            {NewFileKind::Markdown, "Markdown (.md)", ".md"},
-            {NewFileKind::Plain, "Plain file (name with its extension)", ""},
+            {NewFileKind::SourcePair, "pair", "C++ source and header (.cpp, .h)", ".cpp"},
+            {NewFileKind::Header, "header", "C++ header (.h)", ".h"},
+            {NewFileKind::Source, "source", "C++ source (.cpp)", ".cpp"},
+            {NewFileKind::Newui, "newui", "newui design (.newui)", ".newui"},
+            {NewFileKind::Json5, "json5", "JSON5 (.json5)", ".json5"},
+            {NewFileKind::Markdown, "markdown", "Markdown (.md)", ".md"},
+            {NewFileKind::Plain, "plain", "Plain file (name with its extension)", ""},
         };
         return kinds;
+    }
+
+    std::optional<NewFileKind> newFileKindOf(const std::string& id, const std::string& name)
+    {
+        if (id.empty())
+        {
+            return hasExtension(name, kHeaderExtensions) ? NewFileKind::Header
+                 : hasExtension(name, kSourceExtensions) ? NewFileKind::Source
+                 : hasExtension(name, {".newui"}) ? NewFileKind::Newui
+                 : hasExtension(name, {".json5"}) ? NewFileKind::Json5
+                 : hasExtension(name, {".md"}) ? NewFileKind::Markdown : NewFileKind::Plain;
+        }
+        for (const NewFileKindInfo& info : newFileKinds())
+        {
+            if (id == info.id)
+            {
+                return info.kind;
+            }
+        }
+        return std::nullopt;
     }
 
     std::vector<NewFileText> newFiles(const NewFileRequest& request)

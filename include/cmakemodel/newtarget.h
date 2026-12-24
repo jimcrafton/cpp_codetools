@@ -15,17 +15,21 @@ namespace cmakemodel
 {
     enum class NewTargetKind { Executable, StaticLibrary, SharedLibrary, GoogleTest };
 
+    struct NewFile
+    {
+        std::filesystem::path path;
+        std::string text;   // UTF-8
+    };
+
     struct NewTarget
     {
         NewTargetKind kind = NewTargetKind::Executable;
         std::string name;
         std::filesystem::path folder;   // absolute, and not there yet: it gets the CMakeLists.txt and the starter files
-    };
-
-    struct NewFile
-    {
-        std::filesystem::path path;
-        std::string text;   // UTF-8
+        // Instead of the starter files: absolute, in the project. One that isn't there is made, with this text or, when it is
+        // named as a starter file, with that one's.
+        std::vector<NewFile> sources;
+        std::vector<std::string> links;   // PRIVATE, as planNewLink's items
     };
 
     struct FileEdits

@@ -3,14 +3,12 @@
 #include "BobProjectModel.h"
 #include "BuildController.h"
 #include "CMakeProjectModel.h"
-#include "DocumentsController.h"
 #include "ExplorerController.h"
-#include "NewFile.h"
+#include "hosts/CreateHostController.h"
 
 #include <build/bobbackend.h>
 #include <build/cmakebackend.h>
 
-#include <DocumentEditService.h>
 #include <ProjectExplorer.h>
 
 #include <newui/dialogs.h>
@@ -21,11 +19,12 @@ using namespace CodeToolsVsix;
 
 namespace codetools
 {
-    void AddTargetController::bind(IdeContext& context, BuildController& build, ExplorerController& explorer)
+    void AddTargetController::bind(IdeContext& context, BuildController& build, ExplorerController& explorer, CreateHostController& creator)
     {
         context_ = &context;
         build_ = &build;
         explorer_ = &explorer;
+        creator_ = &creator;
         cmake_ = createOwned<CMakeProjectModel>();
         bob_ = createOwned<BobProjectModel>();
         connect(explorer.explorer()->onAddToProject, [this](ProjectExplorer&, const ProjectAdd& where, const std::string& name, std::string& error) {
@@ -75,99 +74,24 @@ namespace codetools
 
     void AddTargetController::add(const ProjectAdd& where, const std::string& name, std::string& error)
     {
-        ProjectModel* model = explorer_->explorer()->projectModel();
-        DocumentEditService& documents = documentEditService();
-        // The live text, with its version for the write's check. The editor and disk routes answer before getText returns.
-        std::map<std::wstring, std::uint64_t> versions;
-        const cmakemodel::ReadText read = [&](const std::filesystem::path& path) -> std::optional<std::wstring> {
-            std::optional<std::wstring> text;
-            documents.getText(path, [&](EditStatus status, DocumentSnapshot snapshot) {
-                if (status == EditStatus::Ok)
+        try
+        {
+            scripting::CreateResult result = creator_->addToProject(where, name, false, false);
+            if (!result.applied)
+            {
+                if (newui::Dialog::showMessageBox(context_->frame->frameHandle(), result.question, "Add " + result.target, newui::MessageBoxButtons::YesNo,
+                                                  newui::MessageBoxIcon::Question) != newui::DialogResult::Yes)
                 {
-                    versions[path.wstring()] = snapshot.version;
-                    text = std::move(snapshot.text);
+                    return;
                 }
-            });
-            return text;
-        };
-        const ProjectAddPlan plan = model->plan(where, name, read);
-        if (!plan.refused.empty())
-        {
-            error = plan.refused;
-            return;
-        }
-        if (!plan.question.empty() && newui::Dialog::showMessageBox(context_->frame->frameHandle(), plan.question, "Add " + plan.row,
-                                                                    newui::MessageBoxButtons::YesNo, newui::MessageBoxIcon::Question) != newui::DialogResult::Yes)
-        {
-            return;
-        }
-        if (!apply(plan, versions, error))
-        {
-            return;
-        }
-        std::string made = "Added " + plan.row + (where.target.empty() ? std::string() : " to " + where.target);
-        if (model->configures())
-        {
-            context_->documents->tabs().refreshTitles();   // CMakeLists.txt may be open
-            model->setPending({where, plan.row, "configuring..."});
-            std::string why;
-            if (!build_->run(build::Action::Configure, "", why))
-            {
-                model->clearPending();
-                made += "; it shows after the next Configure (" + why + ")";
+                result = creator_->addToProject(where, name, false, true);
             }
+            context_->status(result.summary);
         }
-        else
+        catch (const scripting::HostError& e)
         {
-            for (const cmakemodel::FileEdits& file : plan.edits)
-            {
-                context_->documents->saveFile(file.path.wstring());   // the project is read from disk
-            }
-            model->filesChanged();
+            error = e.what();
         }
-        if (!plan.open.empty())
-        {
-            context_->documents->open(plan.open.wstring());
-        }
-        context_->status(made);
-    }
-
-    bool AddTargetController::apply(const ProjectAddPlan& plan, const std::map<std::wstring, std::uint64_t>& versions, std::string& error)
-    {
-        std::vector<NewFileText> files;
-        for (const cmakemodel::NewFile& file : plan.files)
-        {
-            files.push_back({file.path, file.text});
-        }
-        std::vector<std::filesystem::path> made;
-        if (!writeNewFiles(files, error, &made))
-        {
-            return false;
-        }
-        std::vector<FileEdits> edits;
-        for (const cmakemodel::FileEdits& file : plan.edits)
-        {
-            FileEdits out;
-            out.path = file.path;
-            const auto version = versions.find(file.path.wstring());
-            out.expectedVersion = version != versions.end() ? version->second : 0;
-            for (const cmakemodel::TextEdit& e : file.edits)
-            {
-                out.edits.push_back({e.offset, e.length, e.text});
-            }
-            edits.push_back(std::move(out));
-        }
-        EditStatus status = EditStatus::IoError;
-        documentEditService().applyGroup(std::move(edits), [&status](EditStatus result, std::size_t) { status = result; });
-        if (status == EditStatus::Ok)
-        {
-            return true;
-        }
-        removeNewFiles(made);
-        error = status == EditStatus::VersionMismatch ? "A file changed meanwhile; try again."
-              : status == EditStatus::Rejected ? "The editor refused the change (read-only?)."
-              : "The project's files could not be changed (read-only, or not UTF-8?).";
-        return false;
     }
 
     void AddTargetController::runFinished(const build::Status& status)

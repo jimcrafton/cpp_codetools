@@ -25,7 +25,7 @@ namespace codetools
                                            const cmakemodel::ReadText& read) const override;
 
     private:
-        CodeToolsVsix::ProjectAddPlan planTarget(const std::string& kind, const std::string& name, const cmakemodel::ReadText& read) const;
+        CodeToolsVsix::ProjectAddPlan planTarget(const CodeToolsVsix::ProjectAdd& where, const std::string& name, const cmakemodel::ReadText& read) const;
         CodeToolsVsix::ProjectAddPlan planModule(const std::string& target, const std::string& name, const cmakemodel::ReadText& read) const;
         // The folder a new target's main file goes in: where most of that sort (programs or libraries) are.
         std::filesystem::path mainFolder(bool program) const;

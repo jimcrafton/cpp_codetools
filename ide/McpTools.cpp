@@ -155,6 +155,52 @@ namespace codetools
         }
     }
 
+    namespace
+    {
+        // NP-4: New File, Add Target and New Project.
+        std::vector<mcp::ToolInfo> createTools()
+        {
+            const mcp::ParamInfo dryRun{"dryRun", "boolean", "Only answer what would be written (default false)."};
+            return {
+                {"new_file",
+                 "Creates a file under the open folder with its kind's starting text, and opens it. Never overwrites: a file that is "
+                 "there is refused (edit_document changes it), and so is a folder that isn't. Fill it in with edit_document.",
+                 {{"path", "string", "The new file: absolute, or relative to the open folder. Without an extension the kind gives it one."},
+                  {"kind", "string", "pair (.h and .cpp), header, source, newui, json5, markdown or plain (default: what the extension says)."},
+                  {"addToTarget", "string", "The CMake target that gets the .cpp; \"auto\": the target with most files in that folder, if any "
+                                            "(default: none). A changed target is configured, which saves open documents first."},
+                  dryRun},
+                 {"path"}},
+                {"add_target",
+                 "Adds a target to the open project, as the Products view's + does. CMake: a folder with a CMakeLists.txt and starter files, "
+                 "and the add_subdirectory; then a configure, which saves open documents first. bob: an entry in bob.json5 and its main "
+                 "file. All or nothing. When it would download something (GoogleTest) the user is asked, and this waits up to a minute.",
+                 {{"kind", "string", "CMake: executable, static, shared or googletest. bob: exe, windows, uefi, lib, dll or bobdll."},
+                  {"name", "string", "The target's name."},
+                  {"folder", "string", "Where, absolute or relative to the open folder: a CMake target's own folder is made in it, a bob target's "
+                                       "main file goes in it (default: beside the project's others of that kind)."},
+                  {"sources", "strings", "CMake: its sources, instead of the starter files. A path below the target's folder is a new file; an "
+                                         "absolute one in the project may exist."},
+                  {"links", "strings", "CMake: targets and libraries to link. bob: modules to import."},
+                  dryRun},
+                 {"kind", "name"}},
+                {"project_templates", "The templates new_project takes: id, name, description, options (on or off) and fields (a folder, with its "
+                                      "default)."},
+                {"new_project",
+                 "Makes a project from a template (project_templates) in a new folder, opens that in this window instead of the open folder, "
+                 "and configures it. The user is asked every time, and this waits up to a minute for the answer.",
+                 {{"template", "string", "The template's id, or its name."},
+                  {"name", "string", "The project's name, and its folder's."},
+                  {"folder", "string", "Absolute path of an existing folder on this computer: the project's folder is made in it."},
+                  {"options", "object", "Option id to true or false (default: all off)."},
+                  {"fields", "object", "Field id to a folder's path; \"\" for none (default: the field's own)."},
+                  {"open", "boolean", "Open it in this window (default true)."},
+                  {"configure", "boolean", "Once open, run CMake on it (default true)."}},
+                 {"template", "name", "folder"}},
+            };
+        }
+    }
+
     std::vector<mcp::ToolInfo> ideTools()
     {
         const mcp::ParamInfo path{"path", "string", "Absolute file path."};
@@ -171,7 +217,7 @@ namespace codetools
                   {"numbered", "boolean", "Prefix each line with its number and a tab."}},
                  {"path"}),
             tool("edit_document",
-                 "Changes a document in its editor as one undoable edit (not saved). Either oldText (must occur exactly once, unless "
+                 "Changes a document in its editor as one undoable edit (not saved); new_file creates one. Either oldText (must occur exactly once, unless "
                  "replaceAll) or a range line/column..endLine/endColumn (end exclusive; equal start and end inserts).",
                  {path, {"newText", "string", "The replacement text."}, {"oldText", "string", "Exact text to replace."},
                   {"replaceAll", "boolean", "Replace every occurrence of oldText."}, {"line", "integer", "Range start line."},
@@ -211,7 +257,7 @@ namespace codetools
                                "It can import only files that were there then, and the run is refused if one changes before the "
                                "answer. Its edits are one undo step. codetools.on() handlers it adds go when it ends. Answers with "
                                "its output.",
-                 {{"path", "string", "The .py file, absolute or relative to the open folder."}, {"args", "array", "Strings the script sees as args and sys.argv."},
+                 {{"path", "string", "The .py file, absolute or relative to the open folder."}, {"args", "strings", "Strings the script sees as args and sys.argv."},
                   {"waitSeconds", "integer", "How long to wait for its end (default 60, at most 600)."}},
                  {"path"}),
             tool("script_status", "Whether the last run_script script still runs, and its output.",
@@ -219,6 +265,10 @@ namespace codetools
             tool("script_cancel", "Stops the script run_script started."),
         };
         for (mcp::ToolInfo& t : cmakeTools())
+        {
+            result.push_back(std::move(t));
+        }
+        for (mcp::ToolInfo& t : createTools())
         {
             result.push_back(std::move(t));
         }

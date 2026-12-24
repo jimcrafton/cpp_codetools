@@ -22,10 +22,13 @@ namespace codetools
 
         // Tools that may need the user's answer first (§2), below full: open_folder (unless open or approved), a file change
         // or read outside the open folder (unless approved), debug_attach (always), debug_open_dump outside the launch
-        // roots, close_document discarding edits that did not come from MCP, and run_script (alwaysAsks).
+        // roots, close_document discarding edits that did not come from MCP, what alwaysAsks and what mayQuestion.
         static bool asksFirst(const std::string& tool);
-        // Asked about on every call, at every level: a script can do anything the user can.
-        static bool alwaysAsks(const std::string& tool) { return tool == "run_script"; }
+        // Asked about on every call, at every level: a script can do anything the user can, and a new project is written outside
+        // the open folder, takes over the window and has CMake run on it.
+        static bool alwaysAsks(const std::string& tool) { return tool == "run_script" || tool == "new_project"; }
+        // What it plans can have a question of its own (a download), which is the user's to answer at every level.
+        static bool mayQuestion(const std::string& tool) { return tool == "add_target"; }
         static bool asksUser(mcp::PolicyLevel current) { return current < mcp::PolicyLevel::Full; }
         // `path` is `folder` or inside it. Lexical: ".." is resolved, case and separators ignored, links are not followed.
         static bool isUnder(const std::string& path, const std::string& folder);

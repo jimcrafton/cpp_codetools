@@ -17,10 +17,13 @@ namespace codetools
     struct NewFileKindInfo
     {
         NewFileKind kind;
+        const char* id;          // for MCP and Python
         const char* label;       // the dialog's list
         const char* extension;   // added when the typed name has none of the kind's; "" for Plain
     };
     const std::vector<NewFileKindInfo>& newFileKinds();
+    // The kind with this id; for "" the one a file of this name is (Plain when no kind has its extension). Nothing for no kind.
+    std::optional<NewFileKind> newFileKindOf(const std::string& id, const std::string& name);
 
     struct NewFileRequest
     {

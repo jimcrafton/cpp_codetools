@@ -114,6 +114,21 @@ TEST(McpPolicy, RunningAScriptAsksAtEveryLevel) {
     EXPECT_EQ(McpPolicy::levelOf("script_cancel"), PolicyLevel::Standard);
 }
 
+// NP-4: a new project is asked about at every level, and so is what a new target would download.
+TEST(McpPolicy, CreatingFilesTargetsAndProjects) {
+    for (const char* tool : {"new_file", "add_target", "new_project"}) {
+        EXPECT_EQ(McpPolicy::levelOf(tool), PolicyLevel::Standard) << tool;
+        EXPECT_FALSE(McpPolicy::allows(tool, PolicyLevel::ReadOnly)) << tool;
+    }
+    EXPECT_EQ(McpPolicy::levelOf("project_templates"), PolicyLevel::ReadOnly);
+    EXPECT_FALSE(McpPolicy::asksFirst("new_file"));
+    EXPECT_TRUE(McpPolicy::asksFirst("add_target"));
+    EXPECT_TRUE(McpPolicy::mayQuestion("add_target"));
+    EXPECT_FALSE(McpPolicy::alwaysAsks("add_target"));
+    EXPECT_TRUE(McpPolicy::asksFirst("new_project"));
+    EXPECT_TRUE(McpPolicy::alwaysAsks("new_project"));
+}
+
 TEST(McpPolicy, UnderTheOpenFolderIsLexicalAndIgnoresCaseAndSeparators) {
     EXPECT_TRUE(McpPolicy::isUnder("D:/work/proj/src/a.cpp", "D:\\work\\proj"));
     EXPECT_TRUE(McpPolicy::isUnder("d:\\WORK\\Proj\\CMakeLists.txt", "D:/work/proj/"));

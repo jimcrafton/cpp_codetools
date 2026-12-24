@@ -39,11 +39,11 @@ TEST_F(ClaudeApprovals, TheRulesFollowThePlan) {
     for (const char* tool : {"read_document", "edit_document", "save_document", "cmake_add_source", "build_cancel",
                              "debug_stack", "debug_evaluate", "designer_state", "designer_classes", "designer_edit",
                              "designer_wire", "designer_create_controller", "class_find", "class_info", "class_relations",
-                             "class_edit", "diagram_edit"}) {
+                             "class_edit", "diagram_edit", "new_file", "project_templates"}) {
         EXPECT_EQ(rule(ide(tool)), A::Rule::Allow) << tool;
     }
     // The IDE's own bar asks about these when it must: no second question from the panel.
-    for (const char* tool : {"open_folder", "close_document", "debug_attach", "debug_open_dump", "run_script"}) {
+    for (const char* tool : {"open_folder", "close_document", "debug_attach", "debug_open_dump", "run_script", "add_target", "new_project"}) {
         EXPECT_EQ(rule(ide(tool)), A::Rule::Allow) << tool;
     }
     for (const char* tool : {"build_select", "build_configure", "build_run"}) {

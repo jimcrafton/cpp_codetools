@@ -19,6 +19,7 @@
 #include "WorkspaceController.h"
 #include "hosts/BuildHostController.h"
 #include "hosts/ClassHostController.h"
+#include "hosts/CreateHostController.h"
 #include "hosts/DebuggerHostController.h"
 #include "hosts/DesignerHostController.h"
 #include "hosts/DocumentHostController.h"
@@ -215,6 +216,9 @@ namespace codetools
         auto* classHost = root.createOwned<ClassHostController>(*explorer_);
         auto* designerHost = root.createOwned<DesignerHostController>();
         auto* debuggerHost = root.createOwned<DebuggerHostController>(*debugger_, *run_);
+        auto* createHost = root.createOwned<CreateHostController>(*build_, *explorer_);
+        const std::filesystem::path settings = settingsFile_ != nullptr ? settingsFile_->path() : std::filesystem::path();
+        createHost->bind(context_, settings.empty() ? settings : settings.parent_path() / "templates");
         designerHost->bind(context_);
         shellHosts->bind(context_);
         buildHost->bind(context_);
@@ -230,6 +234,7 @@ namespace codetools
         context_.hosts.scripts = scripting_;
         context_.hosts.designer = designerHost;
         context_.hosts.debugger = debuggerHost;
+        context_.hosts.create = createHost;
         if (!options_.claudeSidecar.empty())
         {
             claude_->setSidecarOverride(options_.claudeSidecar, {options_.claudeScenario});
@@ -263,10 +268,9 @@ namespace codetools
         parts.claude = claude_;
         workspace_->bind(context_, parts);
         run_->bind(context_, *build_, *debugger_, *workspace_);
-        newFile_->bind(context_, *build_, *explorer_);
-        const std::filesystem::path settings = settingsFile_ != nullptr ? settingsFile_->path() : std::filesystem::path();
-        newProject_->bind(context_, *build_, *explorer_, session_, settings.empty() ? settings : settings.parent_path() / "templates");
-        addTarget_->bind(context_, *build_, *explorer_);
+        newFile_->bind(context_, *createHost, *explorer_);
+        newProject_->bind(context_, *createHost, *explorer_, session_);
+        addTarget_->bind(context_, *build_, *explorer_, *createHost);
         terminal_->bind(context_, *explorer_, *build_);
         scripting_->bind(context_, *explorer_, *build_, *debugger_);
         bob_->bind(context_, *build_);

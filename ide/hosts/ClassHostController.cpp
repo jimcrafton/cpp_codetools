@@ -6,6 +6,8 @@
 
 #include <ClassDiagramEditor.h>
 #include <ClassDiagramModel.h>
+#include "FileChanges.h"
+
 #include <ClassEdits.h>
 #include <ClassTools.h>
 #include <DocumentTabs.h>
@@ -248,8 +250,7 @@ namespace codetools
     {
         if (edit.created || edit.before != edit.after)
         {
-            context_->documents->classEdits().record(FileChange{newui::utf8ToWide(edit.path), edit.before, edit.after,
-                                                                edit.created ? FileChange::Kind::Created : FileChange::Kind::Edit}, run_, label_);
+            context_->documents->classEdits().record(changeOf(edit), run_, label_);
         }
     }
 
