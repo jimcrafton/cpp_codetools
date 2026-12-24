@@ -460,6 +460,47 @@ namespace scripting
         virtual void cancelScript(unsigned long long id) = 0;
     };
 
+    // A command as it would run, for the user to be asked about.
+    struct TerminalPlan
+    {
+        std::string command;
+        std::string profile;       // as the IDE spells it
+        std::string folder;
+        std::string program;       // the .exe it starts, when it is a plain command that needs no shell; else empty
+        bool withoutShell = false;           // start `program` itself: what the user always allows must not be read by a shell
+        std::size_t timeoutSeconds = 0;      // 0: none
+    };
+
+    struct TerminalRun
+    {
+        unsigned long long id = 0;
+        std::string command;
+        std::string profile;
+        std::string folder;
+        bool running = false;   // until the files it changed are known too
+        int exitCode = 0;
+        std::string stopped;    // why it did not end by itself: "cancelled", "timed out" or "stopped by the user"
+    };
+
+    // Commands in the Terminal panel's Claude tab, one at a time, for MCP. Main thread, unless said otherwise.
+    class TerminalHost
+    {
+    public:
+        virtual ~TerminalHost() = default;
+        // Gets what a profile needs, which can take seconds (Visual Studio's environment). Any thread; call it before the others.
+        virtual void prepareProfile(const std::string& profile) = 0;
+        // `profile` empty: PowerShell. Throws for one that can't take a command, while a command runs, and with no local folder open.
+        virtual TerminalPlan planCommand(const std::string& command, const std::string& profile) = 0;
+        // Returns the run's id. Throws when the plan no longer holds (another folder is open) or it can't be started.
+        virtual unsigned long long startCommand(const TerminalPlan& plan) = 0;
+        // Nothing for a run that is no longer kept: only the last one is.
+        virtual std::optional<TerminalRun> commandRun(unsigned long long id) = 0;
+        // What it has written, as the terminal shows it; its first lines are gone when `cut`.
+        virtual std::string commandOutput(unsigned long long id, bool& cut) = 0;
+        // Ends that command and all it started; nothing when it is over.
+        virtual void cancelCommand(unsigned long long id) = 0;
+    };
+
     // The IDE's hosts; whoever fills this in keeps them alive while it is used.
     struct IdeHosts
     {
@@ -474,6 +515,7 @@ namespace scripting
         ScriptHost* scripts = nullptr;
         DesignerHost* designer = nullptr;
         DebuggerHost* debugger = nullptr;
+        TerminalHost* terminal = nullptr;
     };
 
     // What the `codetools` module's calls go to; {} takes them away again (a script's calls then raise codetools.Error).

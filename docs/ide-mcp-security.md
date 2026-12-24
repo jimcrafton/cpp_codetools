@@ -258,6 +258,7 @@ three levels, set in `settings.json5`, applied in `McpController::call` before d
 | read-only | `ide_status`, `list_documents`, `read_document`, `list_commands`, `read_output`, `build_presets`, `build_status`, `build_output`, `list_problems`, debugger inspection |
 | standard (default) | adds `open_document`, `edit_document`, `save_document`, `close_document`, `build_select`, `build_configure`, `build_run`, `build_cancel`, debugger run control and breakpoints |
 | standard | also `run_script` (asked every time, see "Scripts") and `script_cancel`; `script_status` is read-only |
+| standard | also `terminal_run` (asked every time unless the user always allows that command, see "Commands") and `terminal_cancel`; `terminal_output` is read-only |
 | full | adds `open_folder` without confirmation, `run_command` for every command, `debug_execute`, memory writes |
 
 `run_command` at standard: only commands whose registry entry is marked safe for MCP (a flag on the command, false by
@@ -282,6 +283,36 @@ What one Allow covers (2026-12-24):
   and checked, but not named on the bar: the IDE doesn't know who changed them. Code the script loads by itself (`exec` of a
   file it reads, a folder it adds to `sys.path`) isn't checked; that is in the text the user is shown, or in a recorded file. This
   is not a sandbox: an allowed script can still do anything the user can.
+
+**Commands (2026-12-24, feature 38 TM-3).** `terminal_run` runs a command line in the Terminal panel's "Claude" tab. It asks at
+every level, full included (`McpPolicy::alwaysAsks`), on the IDE's bar: the whole command, the profile and the folder, with
+invisible and look-alike characters written as `<U+XXXX>`. A command too long to show whole is refused, not cut. The panel's
+Claude and outside clients get the same question, once. The sidecar's own `Bash`/`PowerShell` stay disallowed.
+
+- **An approval is not containment.** An allowed command can do anything the user can: read and send files, start programs that
+  outlive it by other means than its process tree, change what a later command does. What the IDE guarantees is that the text
+  shown is the text that runs, in the profile and folder shown.
+- **Always allow** is offered only for a *plain* command: a program and its arguments, made of ASCII letters, digits and
+  `- _ . / \ : = + *`, with a word in double quotes at most. So no shell control, redirection, variable, `$( )`, backtick or
+  newline can be in one, in any profile. Shells, script hosts, built-ins and aliases are never plain (so `-EncodedCommand` isn't),
+  nor is a word naming a network path or URL. (`ide/terminal/CommandMatch`.)
+- **An entry is one exact command** in one profile: all its words must be the same. There are no prefixes or wildcards, so
+  `cmake --build out` allows neither `cmake --build out --target x` nor `cmake --build out & del ...`; those are asked about.
+- **It runs without a shell.** The first word must be an `.exe` on this computer, by path or on `PATH`, never one found just
+  because it is in the folder. No shell reads the line, so none can read it differently from the check.
+- **Where entries live:** `claudeAlwaysAllowCommands` in the folder's private file, never in the project's. One in the shared
+  file is ignored. Tools > Options > Claude > Commands lists them, with Remove.
+- **What an entry for a build or a test program means:** Claude can change the sources and CMakeLists first, so it runs whatever
+  the next build makes. The bar says so. Entries hold for outside clients too.
+- **Where it runs:** the open folder, which must be local. If another folder is opened before the user answers, it is refused.
+  Built-in profiles only, by full path: a custom profile's command line isn't one the IDE can add a command to safely.
+- **The environment** is the IDE's minus the credential variables (`ide-claude-panel-plan.md` §5a), as in the user's tabs.
+- **Stopping:** `terminal_cancel`, `timeoutSeconds` and closing the tab end the job object, so the process tree.
+  `terminal_cancel` stops only what `terminal_run` started.
+- **`view.terminal` is `userOnly`:** `run_command` can't open a shell at any level.
+- **Files it changes** are reloaded in open documents and listed in the turn summary. The list is what changed in the folder while
+  it ran (`ReadDirectoryChangesExW`), whoever wrote it. `.git` and CMake build folders are left out, so changes there aren't
+  listed.
 
 The Claude panel uses the same levels for its own approval prompts (see `ide-claude-panel-plan.md` §5).
 

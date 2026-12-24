@@ -70,6 +70,14 @@ namespace codetools
             }
             return newui::SyncReturn::Handled;
         });
+        connect(parts_.mcp->onApprovedCommandsChanged, [this](McpController& mcp) {
+            private_.claudeAlwaysAllowCommands = mcp.approvedCommands();
+            if (!workspace_ || !workspace_->savePrivate(private_))
+            {
+                OutputController::append("workspace: the commands that are always allowed could not be saved");
+            }
+            return newui::SyncReturn::Handled;
+        });
         parts_.claude->onAlwaysAllowedChanged = [this](const std::string& groups) {
             private_.claudeAlwaysAllow = groups;
             return workspace_ && workspace_->savePrivate(private_) ? workspace_->privateFile().u8string() : std::string();
@@ -243,6 +251,7 @@ namespace codetools
         parts_.mcp->setApprovedFiles(private_.mcpApprovedFiles);
         parts_.mcp->setApprovedDumps(private_.mcpApprovedDumps);
         parts_.mcp->setApprovedReads(private_.mcpApprovedReads);
+        parts_.mcp->setApprovedCommands(private_.claudeAlwaysAllowCommands);
         parts_.claude->setFolderAlwaysAllowed(private_.claudeAlwaysAllow);
         // The Claude panel's conversations sit beside private.json5, never in .codetools\ (plan C-5).
         const std::filesystem::path privateFile = workspace_->privateFile();
@@ -266,14 +275,17 @@ namespace codetools
         {
             return;
         }
-        // Taking a group out of the file is how the user withdraws an "Always allow".
+        // Taking a group or a command out of the file is how the user withdraws an "Always allow".
         std::error_code ec;
         std::filesystem::create_directories(file.parent_path(), ec);
         privateWatcher_ = std::make_unique<newui::FileWatcher>(newui::RunLoop::current());
         privateWatcher_->watchFile(newui::normalizePath(file.u8string()));
         privateWatcher_->onChanged.add([this](newui::FileWatcher&, const newui::FileWatcher::Changes&) {
             std::vector<std::string> notes;
-            private_.claudeAlwaysAllow = workspace_->loadPrivate(notes).claudeAlwaysAllow;
+            const PrivateState now = workspace_->loadPrivate(notes);
+            private_.claudeAlwaysAllow = now.claudeAlwaysAllow;
+            private_.claudeAlwaysAllowCommands = now.claudeAlwaysAllowCommands;
+            parts_.mcp->setApprovedCommands(private_.claudeAlwaysAllowCommands);
             parts_.claude->setFolderAlwaysAllowed(private_.claudeAlwaysAllow);
             return newui::SyncReturn::Handled;
         });

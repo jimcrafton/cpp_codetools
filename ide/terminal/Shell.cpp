@@ -57,4 +57,35 @@ namespace codetools
         }
         return {};
     }
+
+    PtyOptions powerShellRun(const std::string& command, build::Environment env)
+    {
+        PtyOptions options;
+        options.args = shellCommand(env);
+        if (!options.args.empty())
+        {
+            // -Command alone turns every code but 0 into 1. SetShouldExit, not exit: that drops a table PowerShell has not printed
+            // yet. The empty line keeps a ` at the command's end from joining the next one to it.
+            options.args.insert(options.args.end(), {"-NoProfile", "-Command",
+                                                     command + "\n\n$codetoolsOk = $?\n"
+                                                               "if ($null -ne $LASTEXITCODE) { $host.SetShouldExit($LASTEXITCODE) } "
+                                                               "elseif ($codetoolsOk) { $host.SetShouldExit(0) } else { $host.SetShouldExit(1) }"});
+        }
+        options.env = std::move(env);
+        return options;
+    }
+
+    PtyOptions commandPromptRun(const std::string& command, build::Environment env)
+    {
+        PtyOptions options;
+        const std::filesystem::path shell = build::findOnPath("cmd", env);
+        if (!shell.empty())
+        {
+            options.args = {shell.u8string()};
+            options.rawCommandLine = build::quoteArgument(shell.u8string()) + " /d /v:off /s /c \"" + command + "\"";
+        }
+        env["NoDefaultCurrentDirectoryInExePath"] = "1";
+        options.env = std::move(env);
+        return options;
+    }
 }

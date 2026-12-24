@@ -4,6 +4,7 @@
 #include "../CommandsController.h"
 #include "../DocumentsController.h"
 #include "../ExplorerController.h"
+#include "CommandMatch.h"
 #include "Shell.h"
 #include "TerminalPanel.h"
 #include "TerminalView.h"
@@ -31,6 +32,7 @@ namespace codetools
         context_ = &context;
         explorer_ = &explorer;
         build_ = &build;
+        run_ = createOwned<CommandRun>(*context.documents);
         auto* dockPanel = new newui::Panel("terminal", "Terminal", newui::PanelBody::Fill);
         panel_ = new TerminalPanel();
         panel_->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
@@ -71,7 +73,7 @@ namespace codetools
             return newui::SyncReturn::Handled;
         });
         connect(context.docks->onVisibilityChanged, [this](newui::DockController& docks) {
-            if (panel_ != nullptr && !untouched_ && !docks.panelShown("terminal"))
+            if (panel_ != nullptr && (untouched_ == nullptr || panel_->count() > 1) && !docks.panelShown("terminal"))
             {
                 newui::RunLoop::current().post(this, [this]() {
                     if (!context_->docks->panelShown("terminal"))
@@ -82,8 +84,8 @@ namespace codetools
             }
             return newui::SyncReturn::Ignored;
         });
-        panel_->add(profiles().front());
-        context.commands->add({"view.terminal", [this]() { show(); }});   // not mcpSafe: it starts a shell
+        untouched_ = &panel_->add(profiles().front());
+        context.commands->add(userOnly({"view.terminal", [this]() { show(); }}));   // it starts a shell of the user's
     }
 
     std::vector<TerminalProfile> TerminalController::profiles()
@@ -106,7 +108,18 @@ namespace codetools
             open(link);
             return newui::SyncReturn::Handled;
         });
-        connect(view.model().onEnded, [this](TerminalModel&, int code) {
+        connect(view.model().onEnded, [this](TerminalModel& model, int code) {
+            if (run_->runsIn(model))
+            {
+                run_->modelEnded(model, code);
+                const std::string how = run_->run().stopped.empty() ? "exited with code " + std::to_string(code) : run_->run().stopped;
+                if (claude_ != nullptr)
+                {
+                    claude_->setNotice("The command " + (run_->run().stopped.empty() ? how : "was " + how) + ". Claude's next one runs here.");
+                }
+                context_->status("Claude's command: " + how);
+                return newui::SyncReturn::Handled;
+            }
             context_->status(code == build::Process::kKilledExitCode ? std::string("terminal closed")
                                                                      : "the shell exited with code " + std::to_string(code));
             return newui::SyncReturn::Handled;
@@ -120,8 +133,64 @@ namespace codetools
             return;
         }
         context_->docks->showPanel("terminal");
+        if (&panel_->current() == claude_)
+        {
+            // The user wants a shell: another tab's, or a new one.
+            const std::size_t other = panel_->indexOf(claude_) == 0 ? 1 : 0;
+            if (other >= panel_->count())
+            {
+                openTab(profiles().front());
+                return;
+            }
+            panel_->select(other);
+        }
         startShell(panel_->current());
         panel_->current().takeFocus();
+    }
+
+    bool TerminalController::userIsInTerminal() const
+    {
+        const newui::RootView* root = panel_->rootView();
+        for (const newui::View* at = root != nullptr ? root->focusedSubView() : nullptr; at != nullptr; at = at->parent())
+        {
+            if (at == panel_)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    unsigned long long TerminalController::runCommand(CommandRun::Request request)
+    {
+        if (panel_ == nullptr)
+        {
+            throw scripting::HostError("the Terminal panel is gone");
+        }
+        const bool front = !userIsInTerminal() || &panel_->current() == claude_;
+        context_->docks->showPanel("terminal");
+        if (claude_ == nullptr)
+        {
+            claude_ = &panel_->add({"Claude", TerminalProfile::Kind::Custom, ""}, front);
+        }
+        const std::size_t index = panel_->indexOf(claude_);
+        panel_->setHeading(index, request.profile + "> " + shownCommand(request.command));
+        if (front)
+        {
+            panel_->select(index);
+        }
+        claude_->setNotice("");
+        claude_->closeFind();
+        request.options.size = claude_->fittingSize().value_or(TerminalSize());   // not laid out yet: told when it is
+        try
+        {
+            return run_->start(claude_->model(), request);
+        }
+        catch (const scripting::HostError& e)
+        {
+            claude_->setNotice(std::string("The command was not started: ") + e.what());
+            throw;
+        }
     }
 
     void TerminalController::openTab(const TerminalProfile& profile)
@@ -130,10 +199,12 @@ namespace codetools
         {
             return;
         }
-        if (untouched_)
+        if (untouched_ != nullptr)
         {
-            panel_->setProfile(0, profile);
-            untouched_ = false;
+            const std::size_t index = panel_->indexOf(untouched_);
+            panel_->setProfile(index, profile);
+            panel_->select(index);
+            untouched_ = nullptr;
         }
         else
         {
@@ -150,7 +221,10 @@ namespace codetools
             context_->docks->layout().setUserHidden("terminal", true);   // and closeAll()
             return;
         }
-        preparing_.erase(panel_->view(index));
+        TerminalView* view = panel_->view(index);
+        preparing_.erase(view);
+        untouched_ = untouched_ == view ? nullptr : untouched_;
+        claude_ = claude_ == view ? nullptr : claude_;
         panel_->remove(index);
         panel_->current().takeFocus();   // the click on the strip took it from the terminal
     }
@@ -162,6 +236,7 @@ namespace codetools
             return;
         }
         preparing_.clear();
+        claude_ = nullptr;
         while (panel_->count() > 1)
         {
             panel_->remove(panel_->count() - 1);
@@ -169,7 +244,9 @@ namespace codetools
         panel_->current().model().close();
         panel_->current().setNotice("");
         panel_->current().closeFind();
-        untouched_ = true;
+        panel_->setHeading(0, "");
+        panel_->setProfile(0, profiles().front());   // it may have been Claude's
+        untouched_ = panel_->view(0);
     }
 
     void TerminalController::chooseProfile(const newui::Point& screen)
@@ -188,14 +265,14 @@ namespace codetools
 
     void TerminalController::startShell(TerminalView& view)
     {
-        if (view.model().running() || preparing_.count(&view) != 0)
+        if (view.model().running() || preparing_.count(&view) != 0 || &view == claude_)
         {
             return;
         }
-        if (untouched_)
+        if (&view == untouched_)
         {
-            panel_->setProfile(0, profiles().front());   // the setting may have changed since the tab was made
-            untouched_ = false;
+            panel_->setProfile(panel_->indexOf(&view), profiles().front());   // the setting may have changed since the tab was made
+            untouched_ = nullptr;
         }
         if (panel_->profile(panel_->indexOf(&view)).wantsDevEnvironment())
         {
