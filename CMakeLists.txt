@@ -870,6 +870,8 @@ add_executable(codetools
     ide/hosts/TextEdits.cpp
     ide/scripting/PythonConsolePanel.cpp
     ide/scripting/ScriptConsoleModel.cpp
+    ide/scripting/ScriptHandlersView.cpp
+    ide/scripting/ScriptScope.cpp
     ide/scripting/ScriptingController.cpp
     ide/Session.cpp
     ide/StateFile.cpp

@@ -41,6 +41,10 @@ class Error(RuntimeError)
 class Fix()
     new [read]
     old [read]
+class Handler()
+    event [read]
+    function [read]
+    source [read]
 class Preset()
     build_dir [read]
     generator [read]
@@ -110,6 +114,7 @@ documents() -> list[codetools.Document]
 edit_classes(operations: list[dict], wait: float = 30) -> dict
 edit_diagram(path: str, operations: list[dict]) -> list[str]
 find_classes(filter: str = '', limit: int = 50) -> dict
+handlers() -> list[codetools.Handler]
 off(event: str | None = None, handler: Callable | None = None) -> int
 on(event: str, handler: Callable | None = None) -> Callable
 open(path: object, line: typing.SupportsInt | typing.SupportsIndex = 0, column: typing.SupportsInt | typing.SupportsIndex = 1) -> codetools.Document

@@ -9,10 +9,16 @@
 #include "McpPolicy.h"
 #include "StateFile.h"
 #include "hosts/DocumentLookup.h"
+#include "scripting/ScriptScope.h"
 
 #include <DocumentTabs.h>
 #include <NativeEditor.h>
 
+#include <scripting/scriptmodule.h>
+
+#include <newui/controls.h>
+#include <newui/frame.h>
+#include <newui/rootview.h>
 #include <newui/utils.h>
 
 #include <chrono>
@@ -77,6 +83,114 @@ namespace codetools
         return text;
     }
 
+    std::map<std::string, std::wstring> McpController::unsavedTexts() const
+    {
+        std::map<std::string, std::wstring> texts;
+        const CodeToolsVsix::DocumentTabs& tabs = context_->documents->tabs();
+        for (std::size_t i = 0; i < tabs.count(); ++i)
+        {
+            CodeToolsVsix::NativeEditor* editor = tabs.editorAt(i);
+            if (editor != nullptr && editor->isDirty())
+            {
+                editor->documentText(texts[pathKey(tabs.pathAt(i))]);
+            }
+        }
+        return texts;
+    }
+
+    std::vector<McpController::ScriptModule> McpController::importable(const std::string& script) const
+    {
+        const std::map<std::string, std::wstring> unsaved = unsavedTexts();
+        std::vector<ScriptModule> modules;
+        for (scripting::ScriptFile& file : scriptModules(script))
+        {
+            const std::string key = pathKey(newui::utf8ToWide(file.path));
+            ScriptModule module;
+            module.file = std::move(file);
+            if (const auto found = unsaved.find(key); found != unsaved.end())
+            {
+                module.unsaved = found->second;
+            }
+            module.named = module.unsaved.has_value() || mcpTouched_.count(key) != 0;
+            modules.push_back(std::move(module));
+        }
+        return modules;
+    }
+
+    bool McpController::mcpScriptCalls() const
+    {
+        if (scriptRun_ == 0 || !scripting::scriptCallRunning())
+        {
+            return false;
+        }
+        const std::optional<scripting::ScriptRun> run = context_->hosts.scripts->scriptRun(scriptRun_);
+        return run && run->running;
+    }
+
+    std::string McpController::nameModules(const PermissionRequest& request)
+    {
+        const std::filesystem::path folder = std::filesystem::u8path(request.path).parent_path();
+        std::vector<std::string> names;
+        for (const ScriptModule& module : request.modules)
+        {
+            if (module.named)
+            {
+                names.push_back(std::filesystem::u8path(module.file.path).lexically_relative(folder).u8string() +
+                                (module.unsaved ? " (unsaved edits)" : ""));
+            }
+        }
+        requestFiles_->setVisible(!names.empty());
+        if (names.empty())
+        {
+            return {};
+        }
+        const auto fit = [](auto& view, const std::string& text, float padding) {
+            view.setText(text);
+            view.setDesiredSize(newui::Size(view.style().resolvedFont().measureText(text).width + padding, view.desiredSize().height));
+        };
+        const std::string count = names.size() == 1 ? "It can import a file" : "It can import " + std::to_string(names.size()) + " files";
+        const std::string why = count + " changed by an MCP client or with unsaved edits:";
+        fit(*requestFilesText_, why, 12.0f);
+        for (std::size_t i = 0; i < requestFileButtons_.size(); ++i)
+        {
+            requestFileButtons_[i]->setVisible(i < names.size());
+            if (i < names.size())
+            {
+                std::wstring name = newui::utf8ToWide(names[i]);
+                if (name.size() > kMaxNamedFileChars)
+                {
+                    name = L"..." + name.substr(name.size() - kMaxNamedFileChars);   // the end has the file's name
+                }
+                fit(*requestFileButtons_[i], newui::wideToUtf8(name), 24.0f);
+            }
+        }
+        const std::size_t more = names.size() > requestFileButtons_.size() ? names.size() - requestFileButtons_.size() : 0;
+        requestFilesMore_->setVisible(more > 0);
+        fit(*requestFilesMore_, "and " + std::to_string(more) + " more, listed in Output", 12.0f);
+        std::string all = " " + why;
+        for (std::size_t i = 0; i < names.size(); ++i)
+        {
+            all += (i == 0 ? " " : ", ") + names[i];
+        }
+        return all + ".";
+    }
+
+    void McpController::openNamed(std::size_t index)
+    {
+        if (pending_ == nullptr)
+        {
+            return;
+        }
+        for (const ScriptModule& module : pending_->modules)
+        {
+            if (module.named && index-- == 0)
+            {
+                context_->documents->open(newui::utf8ToWide(module.file.path));
+                return;
+            }
+        }
+    }
+
     void McpController::checkScript(PermissionRequest& request, const json5::value& args)
     {
         request.kind = Ask::Script;
@@ -99,6 +213,7 @@ namespace codetools
         request.script = scriptText(request.path);
         const std::vector<std::string> arguments = scriptArguments(args);
         request.scriptArgs = arguments.empty() ? std::string() : mcp::valueText(mcp::jget(args, "args"));
+        request.modules = importable(request.path);
         // In view, for the user to read before answering.
         if (context_->documents->open(file.wstring()) == nullptr)
         {
@@ -114,9 +229,22 @@ namespace codetools
             {
                 throw HostError(request.path + " changed while the user was being asked: it was not run");
             }
+            const std::map<std::string, std::wstring> unsaved = unsavedTexts();
+            std::vector<scripting::ScriptFile> modules;
+            for (const ScriptModule& module : request.modules)
+            {
+                const auto found = unsaved.find(pathKey(newui::utf8ToWide(module.file.path)));
+                const std::optional<std::wstring> now = found != unsaved.end() ? std::optional<std::wstring>(found->second) : std::nullopt;
+                if (now != module.unsaved || !sameOnDisk(module.file))
+                {
+                    throw HostError(module.file.path + ", which the script can import, changed while the user was being asked: " +
+                                    request.path + " was not run");
+                }
+                modules.push_back(module.file);
+            }
             json5::document args;
             json5::from_string(request.argsText, args);
-            scriptRun_ = context_->hosts.scripts->startScript(request.path, request.script, scriptArguments(args));
+            scriptRun_ = context_->hosts.scripts->startScript(request.path, request.script, scriptArguments(args), modules);
             showStatus("ran " + request.path);
             return mcp::ResultBuilder().num("runId", static_cast<double>(scriptRun_)).finish();
         }

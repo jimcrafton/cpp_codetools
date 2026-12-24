@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -16,7 +17,8 @@
 namespace codetools
 {
     // The Python console: the interpreter, what was run in it and what that printed. Python starts with the first line that is
-    // run; when it cannot, the text says why. Scripts run in the background. onChanged: text() or running(). UI thread only.
+    // run; when it cannot, the text says why. Scripts run in the background. onChanged: text(), running() or handlers(). UI
+    // thread only.
     // Base: newui::Model. Owner: ScriptingController (createOwned).
     class ScriptConsoleModel : public newui::Model, private scripting::ScriptConsoleHost
     {
@@ -29,15 +31,19 @@ namespace codetools
 
         // Runs `code` as if typed. False for blank code, while a script runs, and when Python cannot start.
         bool execute(const std::string& code);
-        // Runs a file's text as Python runs a script; `file` is its absolute path. Returns the run's id, or 0 as execute()'s
-        // false.
-        unsigned long long runFile(const std::string& file, const std::string& source, const std::vector<std::string>& arguments);
+        // Runs a file's text as Python runs a script; context.file is its absolute path. Returns the run's id, or 0 as
+        // execute()'s false.
+        unsigned long long runFile(const std::string& source, const scripting::ScriptContext& context);
         // The last file run, when it is `id`.
         std::optional<scripting::ScriptRun> fileRun(unsigned long long id) const;
         // Something happened: the scripts' handlers for it run once no script does. Nothing when there are none.
         void raise(const scripting::ScriptEvent& event);
         // The event whose handlers run now; empty when none do.
         const std::string& handling() const { return handling_; }
+        // What scripts gave codetools.on().
+        std::vector<scripting::ScriptHandler> handlers() const { return scripting::scriptHandlers(); }
+        // Removes the ones `which` picks, also while a script runs.
+        void removeHandlers(const std::function<bool(const scripting::ScriptHandler&)>& which);
         // Asks the running script to stop.
         void cancel();
         bool running() const { return running_; }
@@ -68,6 +74,7 @@ namespace codetools
         std::filesystem::path pythonHome_;
         std::string finished_;
         std::string shown_;                     // text() as onChanged last told it
+        unsigned long long handlersShown_ = 0;   // likewise: scriptHandlersVersion()
         std::vector<std::string> history_;
         std::size_t recallAt_ = 0;
         std::deque<scripting::ScriptEvent> waiting_;

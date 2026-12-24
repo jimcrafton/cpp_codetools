@@ -12,9 +12,10 @@ namespace newui
 namespace codetools
 {
     class ScriptConsoleModel;
+    class ScriptHandlersView;
 
     // What the Python Console panel shows (pythonconsole.newui): the transcript above one input line. Enter runs the line, Up
-    // and Down walk the lines run before, Escape or Cancel stops the script.
+    // and Down walk the lines run before, Escape or Cancel stops the script, Handlers shows and hides the event handlers.
     // Base: newui::SubView. Owner: the dock panel's body (addChild).
     class PythonConsolePanel : public newui::SubView
     {
@@ -35,5 +36,7 @@ namespace codetools
         newui::TextControl* output_ = nullptr;
         newui::TextField* input_ = nullptr;
         newui::Button* cancel_ = nullptr;
+        newui::Button* handlersButton_ = nullptr;
+        ScriptHandlersView* handlers_ = nullptr;   // a child
     };
 }

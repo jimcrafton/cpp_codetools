@@ -430,6 +430,72 @@ TEST_F(ScriptFiles, HandlersGetTheirEventsAndOneThatFailsStopsNoOther) {
 
 // Every public name of the module with its signature: a change to what scripts can call shows up in review. To accept one, run
 // scripting_tests with CODETOOLS_UPDATE_PYTHON_API=1 and read the diff; docs/py-codetools-module.md follows it.
+// A run_script run: only the recorded files of its folder, with the recorded texts, and nothing it leaves behind.
+TEST_F(ScriptFiles, AnMcpRunImportsOnlyWhatWasRecorded) {
+    std::filesystem::create_directories(folder_ / "pkg");
+    write("_util.py", "value = 'on disk now'\n");
+    write("pkg/mod.py", "import _util, tool\nvalue = _util.value\n");
+    write("late.py", "raise RuntimeError('ran')\n");
+    write("shadow.pyc", "");
+    write("tool.py", "own = 2\n");
+    scripting::ScriptContext context;
+    context.file = path("tool.py");
+    context.fromMcp = true;
+    context.modules = {{path("_util.py"), "value = 'recorded'\n"}, {(folder_ / "pkg" / "mod.py").u8string(), "import _util, tool\nvalue = _util.value\n"},
+                       {path("tool.py"), "own = 1\n"}};
+    const auto run = [&](const std::string& source) { return console().run(source, context); };
+
+    ASSERT_TRUE(runFile("import _util; _util.mark = 'the user\\'s'").ok);
+    scripting::ScriptResult result = run("import _util, pkg.mod, json, time\nprint(_util.value, pkg.mod.value, hasattr(_util, 'mark'))\n");
+    EXPECT_EQ(result.output, "recorded recorded False\n") << result.error;
+    result = run("import late\n");
+    EXPECT_FALSE(result.ok);
+    EXPECT_NE(result.error.find("late.py was not there to import when the user was asked"), std::string::npos) << result.error;
+    result = run("open(r'" + path("made.py") + "', 'w').write('x = 1')\nimport importlib; importlib.invalidate_caches()\nimport made\n");
+    EXPECT_NE(result.error.find("made.py was not there"), std::string::npos) << result.error;
+    result = run("import shadow\n");
+    EXPECT_NE(result.error.find("shadow.pyc was not there"), std::string::npos) << "bytecode without a source: " << result.error;
+
+    EXPECT_EQ(output("import sys\nprint([f for f in sys.meta_path if 'Finder' == type(f).__name__[1:]], sys.modules['_util'].mark)"),
+              "[] the user's\n") << "the finder is gone, the user's modules are back";
+    EXPECT_EQ(runFile("import late").error.find("was not there"), std::string::npos) << "the user's own runs import anything";
+    EXPECT_EQ(runFile("import _util\nprint(_util.value)").output, "on disk now\n");
+}
+
+TEST_F(ScriptFiles, HandlersAreListedByWhoAddedThemAndAnMcpRunsGoWithIt) {
+    const std::string add = "import codetools\n@codetools.on('file_saved')\ndef saved(path): print('from', __name__)\n";
+    ASSERT_TRUE(runFile(add).ok);
+    EXPECT_EQ(output("codetools.on('folder_opened', print)\nprint(len(codetools.handlers()))"), "2\n");
+
+    scripting::ScriptContext context;
+    context.file = path("tool.py");
+    context.fromMcp = true;
+    const std::string list = "print([(h.event, h.function, h.source) for h in codetools.handlers()])\n";
+    scripting::ScriptResult result = console().run(add + list, context);
+    ASSERT_TRUE(result.ok) << result.error;
+    EXPECT_NE(result.output.find("('folder_opened', 'print', 'console'), ('file_saved', 'saved', 'run_script')]"), std::string::npos) << result.output;
+    std::vector<scripting::ScriptHandler> handlers = scripting::scriptHandlers();
+    ASSERT_EQ(handlers.size(), 2u) << "the run's own is gone, the user's of the same file is not";
+    EXPECT_EQ(handlers[0].source(), path("tool.py"));
+    EXPECT_NE(handlers[0].run, handlers[1].run);
+    EXPECT_EQ(handlers[1].source(), "console");
+    EXPECT_EQ(handle({"file_saved", "C:\\a.cpp", std::nullopt, std::nullopt}), "from __main__\n");
+    EXPECT_FALSE(console().run(add + "1/0\n", context).ok);
+    EXPECT_EQ(scripting::scriptHandlers().size(), 2u) << "also when it fails";
+
+    // A thread it leaves behind cannot add one either.
+    result = console().run("import codetools, threading\ndef late():\n    try: codetools.on('file_saved', print)\n"
+                           "    except RuntimeError as e: print(e)\nt = threading.Thread(target=late); t.start(); t.join()\n", context);
+    EXPECT_NE(result.output.find("own thread only"), std::string::npos) << result.output << result.error;
+
+    const unsigned long long version = scripting::scriptHandlersVersion();
+    EXPECT_EQ(scripting::removeScriptHandlers([&](const scripting::ScriptHandler& h) { return h.id == handlers[0].id; }), 1u);
+    EXPECT_NE(scripting::scriptHandlersVersion(), version);
+    EXPECT_FALSE(scripting::scriptListensTo("file_saved"));
+    EXPECT_EQ(handle({"file_saved", "C:\\a.cpp", std::nullopt, std::nullopt}), "");
+    EXPECT_EQ(output("codetools.off()"), "1\n");
+}
+
 TEST_F(IdeModule, ItsApiIsTheSnapshots) {
     const std::string api = output(R"(
 import codetools

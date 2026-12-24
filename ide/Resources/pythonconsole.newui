@@ -34,6 +34,14 @@
         {
           type: "Button",
           visible: true,
+          name: "pythonConsoleHandlers",
+          text: "Handlers",
+          desiredSize: { type: "Size", width: 100, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          visible: true,
           name: "pythonConsoleCancel",
           text: "Cancel",
           desiredSize: { type: "Size", width: 70, height: 24 },

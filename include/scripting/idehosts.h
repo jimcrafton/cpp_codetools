@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -407,6 +408,31 @@ namespace scripting
     // Whether a script has a handler for it. Any thread.
     bool scriptListensTo(const std::string& event);
 
+    // A handler given to codetools.on(), and who gave it.
+    struct ScriptHandler
+    {
+        unsigned long long id = 0;
+        std::string event;
+        std::string function;         // its name
+        std::string file;             // the script file that added it; empty for the console
+        bool fromMcp = false;         // by a run_script run: gone when that run ends
+        unsigned long long run = 0;   // the run that added it
+
+        std::string source() const { return fromMcp ? "run_script" : file.empty() ? "console" : file; }
+    };
+    // In the order they were added; removing never waits for a script that runs. Any thread.
+    std::vector<ScriptHandler> scriptHandlers();
+    std::size_t removeScriptHandlers(const std::function<bool(const ScriptHandler&)>& which);
+    // Another number each time the list changes.
+    unsigned long long scriptHandlersVersion();
+
+    // A .py file and its text.
+    struct ScriptFile
+    {
+        std::string path;
+        std::string text;
+    };
+
     struct ScriptRun
     {
         unsigned long long id = 0;
@@ -424,8 +450,10 @@ namespace scripting
     public:
         virtual ~ScriptHost() = default;
         virtual bool scriptRunning() = 0;   // any script, the console's included
-        // Runs `source`, the text of the file `path`, in the background; returns the run's id.
-        virtual unsigned long long startScript(const std::string& path, const std::string& source, const std::vector<std::string>& arguments) = 0;
+        // Runs `source`, the text of the file `path`, in the background; returns the run's id. Of the script's own folder it can
+        // import `modules` only, with exactly those texts, and the event handlers it adds go when it ends.
+        virtual unsigned long long startScript(const std::string& path, const std::string& source, const std::vector<std::string>& arguments,
+                                               const std::vector<ScriptFile>& modules) = 0;
         // Nothing for a run whose result is no longer kept: only the last script file's is.
         virtual std::optional<ScriptRun> scriptRun(unsigned long long id) = 0;
         // Asks that run to stop; nothing when it is over.

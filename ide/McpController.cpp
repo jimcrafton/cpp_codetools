@@ -74,6 +74,29 @@ namespace codetools
         newui::RootView& root = context.frame->rootView();
         requestBar_ = root.findView("mcpRequestBar");
         requestText_ = root.findView<newui::Label>("mcpRequestText");
+        requestFiles_ = root.findView("mcpRequestFiles");
+        requestFilesText_ = root.findView<newui::Label>("mcpRequestFilesText");
+        requestFilesMore_ = root.findView<newui::Label>("mcpRequestFilesMore");
+        for (std::size_t i = 0; i < kMaxNamedFiles; ++i)
+        {
+            auto* button = root.findView<newui::Button>("mcpRequestFile" + std::to_string(i));
+            if (button == nullptr || requestFiles_ == nullptr || requestFilesText_ == nullptr || requestFilesMore_ == nullptr)
+            {
+                throw std::runtime_error("McpController::bind: codetools.newui has no complete mcpRequestFiles row");
+            }
+            connect(button->onClick, [this, i](newui::Control&) {
+                openNamed(i);
+                return newui::SyncReturn::Handled;
+            });
+            requestFileButtons_.push_back(button);
+        }
+        connect(context.documents->onSaved, [this](DocumentsController&, const std::string& path) {
+            if (inToolCall_ || mcpScriptCalls())
+            {
+                mcpTouched_.insert(pathKey(newui::utf8ToWide(path)));
+            }
+            return newui::SyncReturn::Ignored;
+        });
         alwaysAllowButton_ = root.findView("mcpAlwaysAllowButton");
         const std::pair<const char*, Answer> buttons[] = {
             {"mcpAllowButton", Answer::Allow}, {"mcpAlwaysAllowButton", Answer::AlwaysAllow}, {"mcpDenyButton", Answer::Deny}};
@@ -543,6 +566,7 @@ namespace codetools
                                                 request.kind == Ask::Read) &&
                                                request.symbols.empty());
             }
+            question += nameModules(request);   // for the output and the observer; the bar has its own row for them
             pending_ = std::make_unique<PermissionRequest>(std::move(request));
             requestBar_->setVisible(true);
             context_->frame->rootView().updateLayout();
@@ -609,6 +633,7 @@ namespace codetools
         if (requestBar_ != nullptr && answer != Answer::Closing)
         {
             requestBar_->setVisible(false);
+            requestFiles_->setVisible(false);
             context_->frame->rootView().updateLayout();
         }
         std::string what;
@@ -1159,7 +1184,9 @@ namespace codetools
 
     void McpController::noteMcpEdit(const std::string& path, const std::wstring& before, const std::wstring& after, bool onlyMcpBefore)
     {
-        mcpEdits_[pathKey(newui::utf8ToWide(path))] = McpEdit{std::hash<std::wstring>()(after), onlyMcpBefore};
+        const std::string key = pathKey(newui::utf8ToWide(path));
+        mcpEdits_[key] = McpEdit{std::hash<std::wstring>()(after), onlyMcpBefore};
+        mcpTouched_.insert(key);
         if (editObserver_)
         {
             editObserver_(currentPid_, newui::utf8ToWide(path), before, after);

@@ -11,6 +11,7 @@
 #include "../hosts/DocumentLookup.h"
 #include "PythonConsolePanel.h"
 #include "ScriptConsoleModel.h"
+#include "ScriptScope.h"
 
 #include <newui/dockcontroller.h>
 #include <newui/layout.h>
@@ -22,6 +23,7 @@
 #include <paths/paths.h>
 
 #include <algorithm>
+#include <utility>
 
 namespace codetools
 {
@@ -57,6 +59,16 @@ namespace codetools
         context.commands->add({"view.pythonConsole", [this]() { show(); }});   // not mcpSafe: only the user runs Python
         context.commands->add(userOnly({"script.runActive", [this]() { runFile(activeScript()); },
                                         [this]() { return !scriptRunning() && !activeScript().empty(); }}));
+        folder_ = explorer.folder();
+        connect(model_->onFinished, [this](ScriptConsoleModel&, const scripting::ScriptResult&) {
+            for (const std::string& scripts : std::exchange(leftScripts_, {}))
+            {
+                model_->removeHandlers([&scripts](const scripting::ScriptHandler& handler) {
+                    return !handler.fromMcp && !handler.file.empty() && McpPolicy::isUnder(handler.file, scripts);
+                });
+            }
+            return newui::SyncReturn::Ignored;
+        });
         watchEvents(build, debugger);
     }
 
@@ -82,12 +94,28 @@ namespace codetools
             return newui::SyncReturn::Ignored;
         });
         connect(explorer_->onFolderChanged, [this](ExplorerController&, const std::string& folder) {
+            folderChanged(folder);   // first: the old folder's scripts do not hear of the new one
             if (!folder.empty())
             {
                 model_->raise({"folder_opened", folder, std::nullopt, std::nullopt});
             }
             return newui::SyncReturn::Ignored;
         });
+    }
+
+    void ScriptingController::folderChanged(const std::string& folder)
+    {
+        const std::string old = std::exchange(folder_, folder);
+        if (old.empty() || samePath(newui::utf8ToWide(old), newui::utf8ToWide(folder)))
+        {
+            return;
+        }
+        const std::string scripts = (std::filesystem::u8path(old) / Workspace::kFolderName / kScriptsFolder).u8string();
+        model_->removeHandlers([&scripts](const scripting::ScriptHandler& handler) { return leavesWithFolder(handler, scripts); });
+        if (model_->running())
+        {
+            leftScripts_.push_back(scripts);
+        }
     }
 
     void ScriptingController::bindScriptsMenu(newui::MenuItem& item)
@@ -185,7 +213,9 @@ namespace codetools
             {
                 throw scripting::HostError("cannot read " + file);
             }
-            startScript(file, source, {});
+            scripting::ScriptContext context;
+            context.file = file;
+            start(std::move(context), source);
             show();
         }
         catch (const scripting::HostError& e)
@@ -199,14 +229,26 @@ namespace codetools
         return model_->running();
     }
 
-    unsigned long long ScriptingController::startScript(const std::string& path, const std::string& source, const std::vector<std::string>& arguments)
+    unsigned long long ScriptingController::startScript(const std::string& path, const std::string& source, const std::vector<std::string>& arguments,
+                                                        const std::vector<scripting::ScriptFile>& modules)
+    {
+        scripting::ScriptContext context;
+        context.file = path;
+        context.arguments = arguments;
+        context.fromMcp = true;
+        context.modules = modules;
+        context.modules.push_back({path, source});   // a module of its own may import it back
+        return start(std::move(context), source);
+    }
+
+    unsigned long long ScriptingController::start(scripting::ScriptContext context, const std::string& source)
     {
         if (model_->running())
         {
             throw scripting::HostError("a script is already running (Escape in the Python Console stops it)");
         }
-        const std::string file = std::filesystem::u8path(path).lexically_normal().make_preferred().u8string();
-        const unsigned long long id = model_->runFile(file, source, arguments);
+        context.file = std::filesystem::u8path(context.file).lexically_normal().make_preferred().u8string();
+        const unsigned long long id = model_->runFile(source, context);
         if (id == 0)
         {
             throw scripting::HostError("Python cannot start: the Python Console says why");

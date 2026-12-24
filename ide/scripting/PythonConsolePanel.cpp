@@ -1,6 +1,7 @@
 #include "PythonConsolePanel.h"
 
 #include "ScriptConsoleModel.h"
+#include "ScriptHandlersView.h"
 
 #include <newui/bundle.h>
 #include <newui/controls.h>
@@ -37,9 +38,12 @@ namespace codetools
         }
         content->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
         addChild(content);
+        handlers_ = new ScriptHandlersView(model);
+        addChild(handlers_);
         output_ = need<newui::TextControl>("pythonConsoleOutput");
         input_ = need<newui::TextField>("pythonConsoleInput");
         cancel_ = need<newui::Button>("pythonConsoleCancel");
+        handlersButton_ = need<newui::Button>("pythonConsoleHandlers");
 
         auto* scroll = need<newui::ScrollView>("pythonConsoleScroll");
         scroll->vBar()->useFluentStyle(true);
@@ -91,6 +95,12 @@ namespace codetools
             }
             return newui::SyncReturn::Ignored;
         });
+        connect(handlersButton_->onClick, [this](newui::Control&) {
+            handlers_->setVisible(!handlers_->isVisible());
+            updateLayout();
+            takeFocus();   // back from the button
+            return newui::SyncReturn::Handled;
+        });
         connect(cancel_->onClick, [this](newui::Control&) {
             if (model_ != nullptr)
             {
@@ -120,6 +130,8 @@ namespace codetools
         output_->setText(text);
         output_->inputTraits().setReadOnly(true);
         output_->caret().setPosition(newui::text::TextPosition(text.size()));   // the end in view
+        const std::size_t count = model_->handlers().size();
+        handlersButton_->setText(count == 0 ? "Handlers" : "Handlers (" + std::to_string(count) + ")");
         if (cancel_->isEnabled() != model_->running())
         {
             cancel_->setEnabled(model_->running());

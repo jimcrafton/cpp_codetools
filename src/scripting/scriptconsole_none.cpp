@@ -33,5 +33,8 @@ namespace scripting
 
     void setIdeHosts(const IdeHosts&) {}
     bool scriptListensTo(const std::string&) { return false; }
+    std::vector<ScriptHandler> scriptHandlers() { return {}; }
+    std::size_t removeScriptHandlers(const std::function<bool(const ScriptHandler&)>&) { return 0; }
+    unsigned long long scriptHandlersVersion() { return 0; }
     bool scriptCallRunning() { return false; }
 }

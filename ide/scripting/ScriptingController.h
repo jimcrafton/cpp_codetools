@@ -4,6 +4,8 @@
 
 #include <newui/controllers.h>
 
+#include <scripting/scriptconsole.h>
+
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -38,7 +40,8 @@ namespace codetools
         void shutdown();
 
         bool scriptRunning() override;
-        unsigned long long startScript(const std::string& path, const std::string& source, const std::vector<std::string>& arguments) override;
+        unsigned long long startScript(const std::string& path, const std::string& source, const std::vector<std::string>& arguments,
+                                       const std::vector<scripting::ScriptFile>& modules) override;
         std::optional<scripting::ScriptRun> scriptRun(unsigned long long id) override;
         void cancelScript(unsigned long long id) override;
 
@@ -47,6 +50,9 @@ namespace codetools
 
     private:
         void show();
+        unsigned long long start(scripting::ScriptContext context, const std::string& source);
+        // Handlers of the folder's scripts go with it (leavesWithFolder).
+        void folderChanged(const std::string& folder);
         void watchEvents(BuildController& build, DebuggerController& debugger);
         void fillScriptsMenu(newui::MenuItem& item);
         // The .py files of the folder's .codetools\scripts, by name; those starting with "_" are for the others to import.
@@ -57,6 +63,8 @@ namespace codetools
 
         IdeContext* context_ = nullptr;
         ExplorerController* explorer_ = nullptr;
+        std::string folder_;                      // the open one, as folderChanged() last heard
+        std::vector<std::string> leftScripts_;    // scripts folders left while a script ran, which may still add handlers
         ScriptConsoleModel* model_ = nullptr;     // owned (createOwned)
         PythonConsolePanel* panel_ = nullptr;     // owned by the dock panel's view tree; null once that is gone
     };

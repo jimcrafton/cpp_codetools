@@ -16,11 +16,14 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
 namespace newui
 {
+    class Button;
     class Label;
     class RunLoop;
     class View;
@@ -61,6 +64,8 @@ namespace codetools
         static constexpr long long kMaxScriptWaitSeconds = 600;
         static constexpr std::size_t kMaxScriptArgsChars = 200;   // the question shows them all
         static constexpr std::uintmax_t kMaxScriptBytes = 1u << 20;
+        static constexpr std::size_t kMaxNamedFiles = 4;           // buttons in codetools.newui, mcpRequestFile0 on
+        static constexpr std::size_t kMaxNamedFileChars = 40;
         // How long a tool waits for the user's answer on the request bar before it counts as Deny.
         static constexpr int kConfirmSeconds = 60;
 
@@ -168,6 +173,13 @@ namespace codetools
             unsigned long long created = 0;   // debug_attach: the allowed process's creation time
         };
         using PermitPromise = std::shared_ptr<std::promise<Permit>>;
+        // A file the script could import, as it was when the user was asked.
+        struct ScriptModule
+        {
+            scripting::ScriptFile file;
+            std::optional<std::wstring> unsaved;   // the editor's text, when that has edits (the saved text is what runs)
+            bool named = false;                    // on the request bar: unsaved, or changed by an MCP client
+        };
         struct PermissionRequest
         {
             Ask kind = Ask::File;
@@ -182,6 +194,7 @@ namespace codetools
             unsigned long pid = 0;   // the asking client
             std::string script;       // Script: the text the user is asked about, which is what runs
             std::string scriptArgs;   // its arguments, as JSON
+            std::vector<ScriptModule> modules;   // Script
         };
         mcp::JsonReply callGuarded(const std::string& name, const json5::value& args);
         void guard(const std::string& name, const std::string& argsText, const std::string& who, unsigned long pid, PermitPromise reply);
@@ -247,6 +260,14 @@ namespace codetools
         // request and shows the file. startScript runs what the user allowed. scriptResult is for the pipe thread.
         void checkScript(PermissionRequest& request, const json5::value& args);
         std::string scriptText(const std::string& path) const;
+        std::vector<ScriptModule> importable(const std::string& script) const;
+        // The open documents with unsaved edits: pathKey -> text.
+        std::map<std::string, std::wstring> unsavedTexts() const;
+        // The request bar's second row: the named modules, each a button that opens the file. Returns the same in words, all
+        // of them, or nothing when there are none.
+        std::string nameModules(const PermissionRequest& request);
+        void openNamed(std::size_t index);
+        bool mcpScriptCalls() const;   // the IDE is doing something a run_script script asked for
         static std::vector<std::string> scriptArguments(const json5::value& args);
         mcp::JsonReply startScript(const PermissionRequest& request);
         mcp::JsonReply scriptResult(long long waitSeconds, long long maxChars);
@@ -286,6 +307,7 @@ namespace codetools
             bool onlyMcp = false;
         };
         std::map<std::string, McpEdit> mcpEdits_;   // by pathKey
+        std::set<std::string> mcpTouched_;          // files an MCP client edited or saved since codetools started, by pathKey
         newui::View* alwaysAllowButton_ = nullptr;
         std::string currentCaller_;
         unsigned long long scriptRun_ = 0;   // the last script run_script started (UI thread)
@@ -303,5 +325,9 @@ namespace codetools
         std::unique_ptr<PermissionRequest> pending_;   // the one request on the bar, if any
         newui::View* requestBar_ = nullptr;
         newui::Label* requestText_ = nullptr;
+        newui::View* requestFiles_ = nullptr;          // the second row
+        newui::Label* requestFilesText_ = nullptr;
+        std::vector<newui::Button*> requestFileButtons_;
+        newui::Label* requestFilesMore_ = nullptr;
     };
 }

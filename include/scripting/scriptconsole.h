@@ -28,6 +28,10 @@ namespace scripting
         // The code is this file's text (an absolute path): it runs as Python runs a script, in a scope of its own, can import
         // the modules beside it, and its earlier run's event handlers are gone.
         std::string file;
+        // A file's run that an MCP client asked for (run_script): of the script's own folder only `modules` can be imported, with
+        // these texts whatever is on disk by then, and its event handlers go when it ends.
+        bool fromMcp = false;
+        std::vector<ScriptFile> modules;
     };
 
     struct ScriptResult

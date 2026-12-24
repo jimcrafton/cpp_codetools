@@ -62,18 +62,15 @@ namespace codetools
         });
     }
 
-    unsigned long long ScriptConsoleModel::runFile(const std::string& file, const std::string& source, const std::vector<std::string>& arguments)
+    unsigned long long ScriptConsoleModel::runFile(const std::string& source, const scripting::ScriptContext& context)
     {
         if (running_)
         {
             return 0;
         }
-        scripting::ScriptContext context;
-        context.arguments = arguments;
-        context.file = file;
         const bool ready = start();
-        std::string line = "run " + file;
-        for (const std::string& argument : arguments)
+        std::string line = "run " + context.file;
+        for (const std::string& argument : context.arguments)
         {
             line += " " + argument;
         }
@@ -83,7 +80,7 @@ namespace codetools
             const unsigned long long id = fileRun_.id + 1;
             fileRun_ = scripting::ScriptRun();
             fileRun_.id = id;
-            fileRun_.file = file;
+            fileRun_.file = context.file;
             fileRun_.running = true;
             started();
         }
@@ -139,6 +136,12 @@ namespace codetools
         });
     }
 
+    void ScriptConsoleModel::removeHandlers(const std::function<bool(const scripting::ScriptHandler&)>& which)
+    {
+        scripting::removeScriptHandlers(which);
+        refresh();
+    }
+
     void ScriptConsoleModel::cancel()
     {
         if (running_)
@@ -191,9 +194,11 @@ namespace codetools
     void ScriptConsoleModel::refresh()
     {
         std::string now = text();
-        if (now != shown_)
+        const unsigned long long handlers = scripting::scriptHandlersVersion();
+        if (now != shown_ || handlers != handlersShown_)
         {
             shown_ = std::move(now);
+            handlersShown_ = handlers;
             onChanged(*this);
         }
     }
@@ -245,6 +250,7 @@ namespace codetools
         }
         append(text);
         shown_ = finished_;
+        handlersShown_ = scripting::scriptHandlersVersion();
         onChanged(*this);
         onFinished(*this, result);
         postNextEvent();

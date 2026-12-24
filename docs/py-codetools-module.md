@@ -30,7 +30,7 @@ for p in codetools.problems():
 | `cmake_target(name)` | Where a target is declared, its sources and links (a dict) |
 | `add_source`, `remove_source(target, path, dry_run=False)`, `add_link(target, item, scope="private", dry_run=False)`, `remove_link` | Edit the CMake file; return a `CMakeEdit`. They don't configure |
 | `find_classes(filter="", limit=50)`, `class_info(name, inherited=False)`, `class_relations(name, depth=1)` | The class model (dicts, as the `class_*` MCP tools give them) |
-| `on(event, handler=None)`, `off(event=None, handler=None)` | Handlers for what happens in the IDE (below) |
+| `on(event, handler=None)`, `off(event=None, handler=None)`, `handlers()` | Handlers for what happens in the IDE (below) |
 | `edit_classes(operations, wait=30)` | Class edits, all or nothing: the operations are `class_edit`'s (`ide/McpTools.cpp`) |
 | `edit_diagram(path, operations)` | Changes a `.ctdiagram`; the operations are `diagram_edit`'s |
 | `designer_*` | The design in a Designer tab (below) |
@@ -93,7 +93,12 @@ print("exit code", state["exitCode"])
 - The `.gitignore` the IDE writes in a new `.codetools` lets git see `scripts/`. One that is already there is left alone; to share
   scripts there, make it `*`, `!.gitignore`, `!scripts/`, `!scripts/**`, one to a line.
 - Claude and other MCP clients ask with `run_script`. The file opens in the editor and the request bar asks **every time, at the
-  `full` policy too**. Exactly the text shown runs; a file that changed meanwhile doesn't. Files it imports aren't shown.
+  `full` policy too**. Exactly the text shown runs; a file that changed meanwhile doesn't.
+- For `run_script`, the other `.py` files in the script's folder and its subfolders are recorded when the question goes up. The
+  bar names the ones an MCP client edited or saved since the IDE started, or that have unsaved edits; click a name to open the
+  file. The run is refused if any recorded file changes before the answer, and says which. While it runs it imports the
+  recorded (saved) texts, and importing anything else from that folder raises `ImportError`: a file made since, a `.pyd`, a
+  lone `.pyc`, one behind a link, or one past the limits (500 files, 1 MB each). Runs you start yourself have no such limits.
 
 ## Events
 
@@ -112,7 +117,18 @@ def saved(path):
 
 - Handlers run in the background once no other script does, each event as a run (and an undo step) of its own. The console shows
   what they print. An exception in one doesn't stop the others. At most the last 100 events wait.
-- They stay until `off()` or until the IDE closes, also when another folder opens. Running the script again replaces its handlers.
+- How long they stay depends on who added them:
+
+  | Added by | Until |
+  |---|---|
+  | The console | `off()`, Remove, or the IDE closes; also when another folder opens |
+  | A script file you ran | the same, or another folder opens. `folder_opened` handlers stay then, unless the file is in the old folder's `.codetools\scripts`: one project's scripts never run in another. Running the file again replaces its handlers |
+  | `run_script` | **for this run only**: they go when the run ends. As handlers wait until no script runs, they are never called. For a lasting hook, run the script yourself |
+
+- The console's **Handlers** button lists them, with the event, the function and where it came from (`console`, the file's path or
+  `run_script`), each with **Remove**, and **Remove All**. `codetools.handlers()` returns the same: `Handler` objects with `event`,
+  `function` and `source`.
+- `on()` works on the script's own thread only, while the script runs.
 - What a handler saves itself isn't an event, nor is a build that ends while a `build_finished` handler runs. A handler that starts
   a build with `wait=False` on every `build_finished` does go round for ever: `codetools.off()` ends it.
 - The debugger is looked at every 50 ms: a program that stops, goes on and stops at the same place within that is one stop.

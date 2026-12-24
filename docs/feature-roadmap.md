@@ -284,6 +284,10 @@ newui (it shouldn't depend on Python).
 - Tools > Scripts, `script.runActive`, and `run_script`, `script_status`, `script_cancel` for MCP. Decided with the user:
   `run_script` asks on every run, at the full policy too, and git sees `.codetools/scripts/`.
 - `Command::userOnly` marks commands MCP can't run at any policy, or `run_command` would be a way round the question.
+- What one Allow covers (2026-12-24): `run_script` records the `.py` files the script could import, the bar names those changed
+  over MCP or unsaved, a change before the answer refuses the run, and the run imports only the recorded texts. Its event handlers
+  go when it ends. A script file's handlers go when another folder opens (`folder_opened` ones stay unless it is a script of the
+  old folder); the console's stay. The console's Handlers list and `codetools.handlers()` show them.
 - Not done: making a new script from the menu, keys for scripts, choosing arguments in the menu.
 
 **PY-4 as built (2026-12-23):**

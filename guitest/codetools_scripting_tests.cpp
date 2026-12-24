@@ -1,5 +1,7 @@
 // GUI tests of the Python Console panel (docs/feature-roadmap.md, feature 37, PY-0): the real interpreter, real keys.
 
+#include "McpTestClient.h"   // before windows.h and its min and max
+
 #include "GuiDriver.h"
 
 #include <gtest/gtest.h>
@@ -25,6 +27,17 @@ bool waitFor(const std::function<bool()>& done, std::chrono::milliseconds timeou
         ::Sleep(50);
     }
     return false;
+}
+
+// A label's or button's text (getText reads editors only): the property comes as JSON.
+std::string shownText(guitest::App& app, const std::string& name) {
+    const std::string json = app.property(name, "text");
+    std::string text;
+    for (std::size_t i = 1; i + 1 < json.size(); ++i) {
+        i += json[i] == '\\' ? 1 : 0;
+        text += json[i];
+    }
+    return text;
 }
 
 class ScriptingGui : public testing::Test {
@@ -314,6 +327,62 @@ print("watching", __name__)
     app.type(L"typed = 7;");
     app.chooseSubmenuItem("menuBar", "Tools", "Scripts", "Run Active File");
     ASSERT_TRUE(shows(app, "tool ran 7\n")) << transcript(app);
+}
+
+// Who added which handler, Remove and Remove All, and which of them another folder takes away.
+TEST_F(ScriptingGui, HandlersAreListedRemovedAndLeaveWithTheirFolder) {
+    const fs::path scripts = root_ / "folder" / ".codetools" / "scripts";
+    fs::create_directories(scripts);
+    fs::create_directories(root_ / "other");
+    const std::string adds = "import codetools\ndef saved(path): pass\ndef opened(path): print('heard', __file__)\n"
+                             "codetools.on('file_saved', saved)\ncodetools.on('folder_opened', opened)\nprint('added')\n";
+    std::ofstream(scripts / "watch.py", std::ios::binary) << adds;
+    std::ofstream(scripts / "slow.py", std::ios::binary)
+        << "import codetools, time\nprint('begun')\ntime.sleep(3)\ncodetools.on('folder_opened', print)\nprint('late', len(codetools.handlers()))\n";
+    std::ofstream(root_ / "settings.json5", std::ios::binary) << "{ mcp: { policy: \"full\" } }";   // open_folder without a question
+    const std::string pipe = "\\\\.\\pipe\\codetools-guitest-py-" + std::to_string(::GetTickCount64());
+    std::vector<std::string> args = arguments();
+    args.back() = "--mcp-pipe";
+    args.push_back(pipe);
+    guitest::App app(CODETOOLS_EXE, args);
+    guitest::McpClient client(pipe);
+    open(app);
+    const auto button = [&]() { return shownText(app, "pythonConsoleHandlers"); };
+    const auto becomes = [&](const std::string& text) { return waitFor([&]() { return button() == text; }); };
+    const auto row = [&](int index) { return shownText(app, "pythonHandler." + std::to_string(index)); };
+    EXPECT_EQ(button(), "Handlers");
+    app.click("pythonConsoleHandlers");
+    EXPECT_NE(shownText(app, "pythonHandlersTitle").find("No event handlers"), std::string::npos);
+
+    run(app, L"codetools.on('file_saved', print); codetools.on('build_finished', len)");
+    ASSERT_TRUE(becomes("Handlers (2)")) << transcript(app);
+    EXPECT_EQ(row(0), "file_saved   print   console");
+    app.click("pythonHandlerRemove.1");
+    ASSERT_TRUE(becomes("Handlers (1)"));
+    app.chooseSubmenuItem("menuBar", "Tools", "Scripts", "watch");
+    ASSERT_TRUE(becomes("Handlers (3)")) << transcript(app);
+    EXPECT_EQ(row(1), "file_saved   saved   " + (scripts / "watch.py").string());
+    ASSERT_TRUE(waitFor([&]() { return app.find("pythonConsoleInput").enabled && !app.find("pythonConsoleCancel").enabled; }));
+    app.click("pythonConsoleInput");
+    run(app, L"exec(open(r'" + (scripts / "watch.py").wstring() + L"').read().replace('__file__', '\"console\"'))");
+    ASSERT_TRUE(becomes("Handlers (5)")) << transcript(app);
+
+    // Another folder: the project script's go, the console's stay (and only they hear of it).
+    client.call("open_folder", "{\"path\":\"" + (root_ / "other").generic_string() + "\"}");
+    ASSERT_TRUE(becomes("Handlers (3)")) << transcript(app);
+    ASSERT_TRUE(shows(app, "heard console\n")) << transcript(app);
+    EXPECT_EQ(transcript(app).find("heard " + scripts.string()), std::string::npos) << transcript(app);
+
+    app.click("pythonHandlersRemoveAll");
+    EXPECT_TRUE(becomes("Handlers"));
+
+    // The folder closes while its script runs: what that adds afterwards goes too.
+    client.call("open_folder", "{\"path\":\"" + (root_ / "folder").generic_string() + "\"}");
+    app.chooseSubmenuItem("menuBar", "Tools", "Scripts", "slow");
+    ASSERT_TRUE(shows(app, "begun\n")) << transcript(app);
+    client.call("open_folder", "{\"path\":\"" + (root_ / "other").generic_string() + "\"}");
+    ASSERT_TRUE(shows(app, "late 1\n")) << transcript(app);
+    EXPECT_TRUE(waitFor([&]() { return !app.find("pythonConsoleCancel").enabled && button() == "Handlers"; })) << button();
 }
 
 // PY-4: a design built, given a controller and wired by a script; then one undo for all of it, the new header included.

@@ -126,6 +126,17 @@ namespace scripting
             {
                 arguments.append(argument);
             }
+            py::object modules = py::none();
+            if (context.fromMcp)
+            {
+                py::dict texts;
+                for (const ScriptFile& module : context.modules)
+                {
+                    texts[py::str(module.path)] = py::bytes(module.text);
+                }
+                modules = texts;
+            }
+            py::module_::import("codetools").attr("_begin_run")(file, arguments, modules);
             if (file.empty())
             {
                 scope["args"] = arguments;
@@ -135,7 +146,6 @@ namespace scripting
             fileScope["codetools"] = scope["codetools"];
             fileScope["args"] = arguments;
             fileScope["__file__"] = file;
-            py::module_::import("codetools").attr("_begin_file")(file, arguments);
         }
 
         void end(ScriptResult& ended)
@@ -146,9 +156,9 @@ namespace scripting
             sys.attr("stderr") = oldErr;
             oldOut = py::object();
             oldErr = py::object();
+            py::module_::import("codetools").attr("_end_run")();
             if (!file.empty())
             {
-                py::module_::import("codetools").attr("_end_file")();
                 fileScope = py::dict();   // its handlers keep what they use
                 file.clear();
             }
@@ -201,6 +211,7 @@ namespace scripting
         // What the run is: an event's handlers, a file, or the console's code (whose value is shown).
         void evaluate(const std::string& source)
         {
+            py::module_::import("codetools").attr("_thread_id") = PyThread_get_thread_ident();
             if (event)
             {
                 py::module_::import("codetools").attr("_fire")(event->name, detail::eventValue(*event));
