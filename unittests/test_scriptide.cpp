@@ -1,0 +1,270 @@
+// The `codetools` module over the IDE's hosts (scripting/idehosts.h), here made up, and the snapshot of its API.
+
+#include <scripting/idehosts.h>
+
+#include "script_test_console.h"
+
+#include <gtest/gtest.h>
+
+#include <cstdlib>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <thread>
+
+using scripting::HostError;
+using scripting::ScriptResult;
+
+namespace {
+
+class FakeIde : public scripting::DocumentHost, public scripting::CommandHost, public scripting::ProblemHost, public scripting::OutputHost,
+                public scripting::BuildHost, public scripting::CMakeHost, public scripting::ClassHost, public scripting::ScriptUndoHost {
+public:
+    scripting::BuildState buildState() override {
+        scripting::BuildState state;
+        state.running = looks_ > 0;   // for that many looks
+        looks_ -= looks_ > 0 ? 1 : 0;
+        state.action = "Build";
+        state.preset = "debug";
+        state.succeeded = !state.running;
+        state.summary = "Build succeeded";
+        return state;
+    }
+    scripting::BuildSetup buildSetup() override {
+        scripting::BuildSetup setup;
+        setup.presets.push_back({"debug", "Debug", "C:\\out", "debug", "", "Ninja", false});
+        setup.targets.push_back({"app", "executable", "application", "C:\\out\\app.exe"});
+        return setup;
+    }
+    scripting::BuildLines buildOutput(std::size_t maxLines) override { return {"last " + std::to_string(maxLines), 0}; }
+    bool waitForBuild(long long) override { throw HostError("a script waits in Python"); }
+    void cancelBuild() override { looks_ = 0; }
+    void selectBuild(const std::string& preset, const std::string& target) override { note("select " + preset + "/" + target); }
+    void startBuild(const std::string& action, const std::string& preset, const std::string& target) override {
+        note("start " + action + " " + preset + "/" + target);
+        looks_ = target == "forever" ? 1000000 : 3;
+    }
+    std::string cmakeTarget(const std::string& name) override { return "{\"ok\":true,\"target\":\"" + name + "\",\"sources\":[]}"; }
+    scripting::CMakeEditResult editCMake(const scripting::CMakeEdit& edit, bool dryRun) override {
+        scripting::CMakeEditResult result;
+        result.status = edit.item == "no.cpp" ? "refused" : "changed";
+        result.reason = edit.item == "no.cpp" ? "it is listed by a glob" : "";
+        result.applied = !dryRun && result.status == "changed";
+        result.file = "C:\\work\\CMakeLists.txt";
+        result.line = 4;
+        note("cmake " + std::to_string(static_cast<int>(edit.kind)) + " " + edit.target + " " + edit.item + " " + edit.scope + (dryRun ? " dry" : ""));
+        return result;
+    }
+    std::string findClasses(const std::string& filter, std::size_t) override { return "{\"ok\":true,\"classes\":[{\"name\":\"" + filter + "\"}]}"; }
+    std::string classInfo(const std::string& name, bool) override { throw HostError("no class " + name); }
+    std::string classRelations(const std::string&, std::size_t depth) override { return "{\"depth\":" + std::to_string(depth) + "}"; }
+    scripting::ClassEditResult editClasses(const std::string& request, const std::string& who) override {
+        note(who + " " + request);
+        checkLooks_ = 2;
+        return {7, "undo", {"Added it"}, {"a.h"}};
+    }
+    scripting::ClassChecks classChecks(unsigned long long id) override {
+        scripting::ClassChecks checks;
+        checks.running = --checkLooks_ > 0;
+        checks.problems.push_back({"warning", "a.h", 1, 1, "", "id " + std::to_string(id), "", {}});
+        return checks;
+    }
+    void scriptStarting(const std::string& code) override { undo += "[" + code.substr(0, code.find('\n')) + "]"; }
+    void scriptEdited(const std::string& path, const std::wstring&, const std::wstring&) override { undo += " " + path; }
+    unsigned long long scriptEditedClasses() override {
+        undo += " classes";
+        return 8;
+    }
+    std::string undo;
+
+    std::vector<scripting::DocumentInfo> documents() override {
+        return {{"C:\\work\\a.txt", false, false, false}, {"C:\\work\\b.txt", true, true, false}};
+    }
+    scripting::DocumentInfo open(const std::string& path, std::size_t line, std::size_t column) override {
+        note("open " + path + " " + std::to_string(line) + ":" + std::to_string(column));
+        return {path, true, false, false};
+    }
+    scripting::DocumentLines read(const std::string&, long long startLine, std::optional<long long> endLine, bool) override {
+        note("read " + std::to_string(startLine) + ".." + (endLine ? std::to_string(*endLine) : "end"));
+        return {2, 1, 2, false, "caf\xC3\xA9\n"};
+    }
+    scripting::DocumentEditResult edit(const std::string& path, const scripting::DocumentEdit& edit) override {
+        if (edit.oldText == std::string("missing")) {
+            throw HostError("oldText was not found");
+        }
+        note("edit " + path + (edit.oldText ? " " + *edit.oldText + (edit.replaceAll ? " all" : "")
+                                            : " " + std::to_string(edit.line) + ":" + std::to_string(edit.column) + "-" +
+                                                  std::to_string(*edit.endLine) + ":" + std::to_string(*edit.endColumn)) + " -> " + edit.newText);
+        scripting::DocumentEditResult result;
+        result.replacements = 3;
+        return result;
+    }
+    std::string save(const std::string& path) override {
+        note("save " + path);
+        return "C:\\work\\named.txt";
+    }
+    void close(const std::string& path, bool discard) override { note("close " + path + (discard ? " discard" : "")); }
+    std::vector<scripting::CommandInfo> commands() override { return {{"file.save", true, true}, {"build.cancel", false, true}}; }
+    std::optional<scripting::CommandInfo> findCommand(const std::string&) override { return std::nullopt; }
+    void runCommand(const std::string& id) override { note("run " + id); }
+    std::vector<scripting::Problem> problems(std::size_t, bool notes) override {
+        return {{notes ? "note" : "error", "C:\\work\\a.cpp", 3, 7, "C2065", "undeclared", "compiler", {{"a", "b"}}}};
+    }
+    std::string output(std::size_t maxChars) override { return "tail " + std::to_string(maxChars); }
+
+    std::string log;
+    bool alwaysOnMain = true;
+
+private:
+    void note(const std::string& what) {
+        log += what + "\n";
+        alwaysOnMain = alwaysOnMain && std::this_thread::get_id() == main_;
+    }
+    std::thread::id main_ = std::this_thread::get_id();
+    int looks_ = 0;
+    int checkLooks_ = 0;
+};
+
+class IdeModule : public ::testing::Test {
+protected:
+    void SetUp() override {
+        console().run("import codetools");
+        scripting::setIdeHosts({&ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_});
+    }
+    void TearDown() override { scripting::setIdeHosts({}); }
+
+    std::string output(const std::string& code) {
+        const ScriptResult result = console().run(code);
+        EXPECT_TRUE(result.ok) << result.error;
+        return result.output;
+    }
+
+    FakeIde ide_;
+};
+
+}  // namespace
+
+TEST_F(IdeModule, OpensReadsEditsAndSavesADocument) {
+    EXPECT_EQ(output("import pathlib\n"
+                     "d = codetools.open(pathlib.PureWindowsPath('C:/work/b.txt'), line=4)\n"
+                     "print(d.path, d.dirty, d.active)\n"
+                     "print(d.text == 'caf\\u00e9\\n', d.lines(2, 3) != '')\n"
+                     "print(d.replace('x', 'y', all=True))\n"
+                     "d.replace_range(1, 2, 3, 4, 'new')\n"
+                     "d.save()\n"
+                     "print(d.path)\n"
+                     "d.close(discard=True)\n"),
+              "C:\\work\\b.txt True True\nTrue True\n3\nC:\\work\\named.txt\n");
+    EXPECT_EQ(ide_.log, "open C:\\work\\b.txt 4:1\nread 1..end\nread 2..3\nedit C:\\work\\b.txt x all -> y\n"
+                        "edit C:\\work\\b.txt 1:2-3:4 -> new\nsave C:\\work\\b.txt\nclose C:\\work\\named.txt discard\n");
+}
+
+TEST_F(IdeModule, ListsDocumentsCommandsProblemsAndOutput) {
+    EXPECT_EQ(output("print(codetools.documents())\nprint(codetools.active_document())"),
+              "[<codetools.Document C:\\work\\a.txt>, <codetools.Document C:\\work\\b.txt>]\n<codetools.Document C:\\work\\b.txt>\n");
+    EXPECT_EQ(output("print([(c.id, c.enabled) for c in codetools.commands()])\ncodetools.run_command('file.save')"),
+              "[('file.save', True), ('build.cancel', False)]\n");
+    EXPECT_EQ(ide_.log, "run file.save\n");
+    EXPECT_EQ(output("p = codetools.problems()[0]\nprint(p, p.line, p.column, p.fixes[0].new)"),
+              "<codetools.Problem C:\\work\\a.cpp:3: error C2065: undeclared> 3 7 b\n");
+    EXPECT_EQ(output("codetools.problems(notes=True)[0].severity"), "'note'\n");
+    EXPECT_EQ(output("codetools.output(max_chars=5)"), "'tail 5'\n");
+}
+
+TEST_F(IdeModule, AFailedOperationRaisesError) {
+    EXPECT_EQ(output("try:\n    codetools.open('C:/x').replace('missing', '')\nexcept codetools.Error as e:\n    print('caught', e)"),
+              "caught oldText was not found\n");
+    scripting::setIdeHosts({});
+    const ScriptResult closed = console().run("codetools.documents()");
+    EXPECT_FALSE(closed.ok);
+    EXPECT_NE(closed.error.find("Error: the IDE is not available"), std::string::npos) << closed.error;
+}
+
+TEST_F(IdeModule, ABackgroundScriptsCallsRunOnTheMainThread) {
+    MainQueue queue;
+    console().setHost(&queue);
+    ASSERT_TRUE(console().runInBackground("d = codetools.open('C:/x')\nd.replace('a', 'b')\ncodetools.run_command('file.save')\n"
+                                          "try:\n    d.replace('missing', '')\nexcept codetools.Error:\n    print('raised')"));
+    EXPECT_TRUE(queue.pumpUntil([&] { return queue.finished; }));
+    EXPECT_TRUE(queue.result.ok) << queue.result.error;
+    EXPECT_EQ(queue.result.output, "raised\n");
+    EXPECT_TRUE(ide_.alwaysOnMain);
+    EXPECT_NE(ide_.log.find("run file.save"), std::string::npos);
+    EXPECT_TRUE(console().abort());
+    console().setHost(nullptr);
+}
+
+TEST_F(IdeModule, BuildsAndWaitsAndEditsTheProject) {
+    EXPECT_EQ(output("print(codetools.build('app'), codetools.build(wait=False).running, codetools.configure('debug').succeeded)"),
+              "<codetools.BuildState debug: Build succeeded> True True\n");
+    EXPECT_EQ(ide_.log, "start build /app\nstart build /\nstart configure debug/\n");
+    EXPECT_EQ(output("codetools.build(target='forever', wait=False)\nprint(codetools.wait_for_build(timeout=0.1).running)\ncodetools.cancel_build()"), "True\n");
+    EXPECT_EQ(output("print(codetools.build_state().action, codetools.presets(), codetools.targets()[0].artifact, codetools.build_output(5))"),
+              "build [<codetools.Preset debug>] C:\\out\\app.exe last 5\n");
+    ide_.log.clear();
+    EXPECT_EQ(output("e = codetools.add_source('app', 'new.cpp')\nprint(e, e.applied)\nprint(codetools.add_link('app', 'zlib', 'public', dry_run=True).applied)\n"
+                     "try:\n    codetools.remove_source('app', 'no.cpp')\nexcept codetools.Error as x:\n    print(x)\nprint(codetools.cmake_target('app'))"),
+              "<codetools.CMakeEdit changed C:\\work\\CMakeLists.txt:4> True\nFalse\nit is listed by a glob\n{'target': 'app', 'sources': []}\n");
+    EXPECT_EQ(ide_.log, "cmake 0 app new.cpp \ncmake 2 app zlib public dry\ncmake 1 app no.cpp \n");
+}
+
+TEST_F(IdeModule, ReadsAndEditsClasses) {
+    EXPECT_EQ(output("print(codetools.find_classes('Shape'), codetools.class_relations('Shape', 2))\n"
+                     "try:\n    codetools.class_info('Nope')\nexcept codetools.Error as x:\n    print(x)"),
+              "{'classes': [{'name': 'Shape'}]} {'depth': 2}\nno class Nope\n");
+    EXPECT_EQ(output("codetools.edit_classes([{'op': 'add_field', 'class': 'Shape'}])"),
+              "{'operations': ['Added it'], 'files': ['a.h'], 'problems': [<codetools.Problem a.h:1: warning : id 8>], 'checks_running': False}\n");
+    EXPECT_EQ(ide_.log, "Python {\"operations\": [{\"op\": \"add_field\", \"class\": \"Shape\"}]}\n");
+}
+
+TEST_F(IdeModule, EachRunTellsTheUndoItsEdits) {
+    output("d = codetools.open('C:/x')\nd.replace('a', 'b')\ncodetools.add_source('app', 'new.cpp')\n"
+           "codetools.add_source('app', 'new.cpp', dry_run=True)\ncodetools.edit_classes([])");
+    output("d.replace('b', 'c')");
+    EXPECT_EQ(ide_.undo, "[d = codetools.open('C:/x')] C:/x C:\\work\\CMakeLists.txt classes[d.replace('b', 'c')] C:/x");
+}
+
+TEST_F(IdeModule, CancelStopsAScriptThatWaitsForABuild) {
+    MainQueue queue;
+    console().setHost(&queue);
+    ASSERT_TRUE(console().runInBackground("codetools.build('forever')"));
+    const auto started = std::chrono::steady_clock::now();
+    EXPECT_FALSE(queue.pumpUntil([&] { return queue.finished; }, std::chrono::seconds(1)));
+    console().cancel();
+    EXPECT_TRUE(queue.pumpUntil([&] { return queue.finished; }));
+    EXPECT_LT(std::chrono::steady_clock::now() - started, std::chrono::seconds(4));
+    EXPECT_TRUE(queue.result.cancelled);
+    EXPECT_TRUE(console().abort());
+    console().setHost(nullptr);
+}
+
+// Every public name of the module with its signature: a change to what scripts can call shows up in review. To accept one, run
+// scripting_tests with CODETOOLS_UPDATE_PYTHON_API=1 and read the diff; docs/py-codetools-module.md follows it.
+TEST_F(IdeModule, ItsApiIsTheSnapshots) {
+    const std::string api = output(R"(
+import codetools
+def signature(f):
+    return (f.__doc__ or '').split('\n')[0]
+for name in sorted(n for n in vars(codetools) if not n.startswith('_')):
+    value = getattr(codetools, name)
+    if not isinstance(value, type):
+        print(signature(value))
+        continue
+    print('class ' + name + '(' + value.__base__.__name__.replace('pybind11_object', '') + ')')
+    for member in sorted(n for n in vars(value) if not n.startswith('_')):
+        m = vars(value)[member]
+        print('    ' + (member + (' [read, write]' if m.fset else ' [read]') if isinstance(m, property) else signature(m)))
+)");
+    if (std::getenv("CODETOOLS_UPDATE_PYTHON_API") != nullptr) {
+        std::ofstream(PYTHON_API_FILE, std::ios::binary) << api;
+    }
+    std::ifstream in(PYTHON_API_FILE, std::ios::binary);
+    std::string expected((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::string lf;
+    for (char c : expected) {
+        if (c != '\r') {
+            lf += c;
+        }
+    }
+    EXPECT_EQ(api, lf);
+}

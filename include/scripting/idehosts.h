@@ -1,0 +1,297 @@
+#pragma once
+
+#include <cstddef>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace scripting
+{
+    // What the IDE does for the MCP tools and for Python scripts, as plain data: both call these, so an operation is written
+    // once (docs/feature-roadmap.md, feature 37). Std only; ide/hosts implements them. Text and paths are UTF-8, paths are
+    // absolute, lines and columns 1-based, columns in UTF-16 units. On the main thread, except where a method says any thread.
+    // Who may call what (the MCP policy, its questions to the user) is the caller's business, not the hosts'.
+
+    // An operation could not be done; what() is for the user.
+    class HostError : public std::runtime_error
+    {
+    public:
+        using std::runtime_error::runtime_error;
+    };
+
+    struct DocumentInfo
+    {
+        std::string path;
+        bool active = false;
+        bool dirty = false;
+        bool designer = false;   // open in the Designer, not as text
+    };
+
+    struct DocumentLines
+    {
+        std::size_t lineCount = 0;   // of the whole document
+        std::size_t startLine = 1;
+        std::size_t endLine = 0;
+        bool dirty = false;
+        std::string text;            // LF line ends
+    };
+
+    // Replaces oldText (exactly one place, or every one with replaceAll), or without it the range line:column to
+    // endLine:endColumn (end exclusive).
+    struct DocumentEdit
+    {
+        std::string newText;
+        std::optional<std::string> oldText;
+        bool replaceAll = false;
+        long long line = 0;
+        long long column = 1;
+        std::optional<long long> endLine;     // default: line
+        std::optional<long long> endColumn;   // default: column
+    };
+
+    struct DocumentEditResult
+    {
+        std::size_t replacements = 0;
+        std::size_t startLine = 0;   // of the first one's new text
+        std::size_t endLine = 0;
+        std::size_t lineCount = 0;
+        bool wasDirty = false;
+        std::wstring before;   // the whole text, as the editor holds it
+        std::wstring after;
+    };
+
+    class DocumentHost
+    {
+    public:
+        virtual ~DocumentHost() = default;
+        virtual std::vector<DocumentInfo> documents() = 0;
+        // Opens the file in a tab, or selects its tab; the caret goes to line:column unless line is 0.
+        virtual DocumentInfo open(const std::string& path, std::size_t line, std::size_t column) = 0;
+        // Lines of the text as the editor holds it, unsaved edits included; opens the file if needed. endLine: default the last.
+        virtual DocumentLines read(const std::string& path, long long startLine, std::optional<long long> endLine, bool numbered) = 0;
+        // Through the editor and its undo history; not saved. Shows the first change.
+        virtual DocumentEditResult edit(const std::string& path, const DocumentEdit& edit) = 0;
+        // The active document when `path` is empty. Returns where it was saved.
+        virtual std::string save(const std::string& path) = 0;
+        // Fails on unsaved edits unless `discard`.
+        virtual void close(const std::string& path, bool discard) = 0;
+    };
+
+    struct CommandInfo
+    {
+        std::string id;
+        bool enabled = false;
+        bool safeForMcp = false;
+    };
+
+    class CommandHost
+    {
+    public:
+        virtual ~CommandHost() = default;
+        virtual std::vector<CommandInfo> commands() = 0;
+        virtual std::optional<CommandInfo> findCommand(const std::string& id) = 0;
+        // A command that opens a dialog returns when the dialog closes.
+        virtual void runCommand(const std::string& id) = 0;
+    };
+
+    struct ProblemFix
+    {
+        std::string replace;
+        std::string with;
+    };
+
+    struct Problem
+    {
+        std::string severity;   // error | warning | note
+        std::string file;       // empty when the tool named none
+        std::size_t line = 0;   // 0 when unknown
+        std::size_t column = 0;
+        std::string code;
+        std::string message;
+        std::string tool;
+        std::vector<ProblemFix> fixes;
+    };
+
+    class ProblemHost
+    {
+    public:
+        virtual ~ProblemHost() = default;
+        // The last build's, at most `max`. Any thread.
+        virtual std::vector<Problem> problems(std::size_t max, bool notes) = 0;
+    };
+
+    class OutputHost
+    {
+    public:
+        virtual ~OutputHost() = default;
+        // The end of the Output panel's IDE tab.
+        virtual std::string output(std::size_t maxChars) = 0;
+    };
+
+    struct BuildState
+    {
+        bool running = false;
+        std::string action;   // Configure | Build | Rebuild | Clean: the running one, else the last one
+        std::string preset;   // the one it ran on
+        std::string selected;
+        std::string buildDir;
+        std::string target;   // empty: all
+        bool hasRun = false;  // an action has finished since the folder was opened: the next four are about it
+        bool succeeded = false;
+        bool cancelled = false;
+        int exitCode = 0;
+        double seconds = 0.0;
+        std::size_t errors = 0;
+        std::size_t warnings = 0;
+        std::string summary;
+    };
+
+    struct BuildPreset
+    {
+        std::string id;
+        std::string name;
+        std::string buildDir;
+        // CMake's only.
+        std::string configurePreset;
+        std::string buildPreset;
+        std::string generator;
+        bool builtIn = false;
+    };
+
+    struct BuildTarget
+    {
+        std::string name;
+        std::string type;
+        std::string kind;
+        std::string artifact;   // the built file; empty for none
+    };
+
+    struct BuildSetup
+    {
+        std::string folder;
+        std::string kind;   // cmake, bob, ...; empty: nothing to build
+        std::string selected;
+        std::string selectedTarget;   // empty: all
+        std::string note;
+        std::vector<BuildPreset> presets;
+        std::vector<BuildTarget> targets;   // the selected preset's, once it is configured
+        std::vector<std::string> errors;
+    };
+
+    struct BuildLines
+    {
+        std::string text;
+        std::size_t skipped = 0;   // lines before it that were left out
+    };
+
+    class BuildHost
+    {
+    public:
+        virtual ~BuildHost() = default;
+        // Any thread.
+        virtual BuildState buildState() = 0;
+        virtual BuildSetup buildSetup() = 0;
+        virtual BuildLines buildOutput(std::size_t maxLines) = 0;   // the end of the running or last action's
+        // Any thread but the main one. False when it still runs after `seconds`.
+        virtual bool waitForBuild(long long seconds) = 0;
+        virtual void cancelBuild() = 0;   // any thread; does not wait
+        // Empty: left as it is.
+        virtual void selectBuild(const std::string& preset, const std::string& target) = 0;
+        // Saves the documents and starts configure, build, rebuild or clean. An empty preset or target: the selected one.
+        virtual void startBuild(const std::string& action, const std::string& preset, const std::string& target) = 0;
+    };
+
+    struct CMakeEdit
+    {
+        enum class Kind
+        {
+            AddSource,
+            RemoveSource,
+            AddLink,
+            RemoveLink
+        };
+        Kind kind = Kind::AddSource;
+        std::string target;
+        std::string item;    // a source file, or what is linked
+        std::string scope;   // links: private (the default), public or interface
+    };
+
+    struct CMakeEditResult
+    {
+        std::string status;     // changed | unchanged | refused
+        bool applied = false;
+        std::string reason;     // why it is not changed, or not applied
+        std::string file;
+        std::size_t line = 0;   // 0: none
+        bool open = false;      // the file is open in a tab
+        std::wstring before;    // status changed: the file's text, and as the edit makes it
+        std::wstring after;
+    };
+
+    class CMakeHost
+    {
+    public:
+        virtual ~CMakeHost() = default;
+        // A target's declaration, sources and links: a JSON object, as the cmake_target tool describes it.
+        virtual std::string cmakeTarget(const std::string& name) = 0;
+        // Not configured again. dryRun: nothing is written.
+        virtual CMakeEditResult editCMake(const CMakeEdit& edit, bool dryRun) = 0;
+    };
+
+    struct ClassEditResult
+    {
+        unsigned long long id = 0;             // for classChecks()
+        std::string undo;                      // the undo step's label
+        std::vector<std::string> operations;   // what each did, in words
+        std::vector<std::string> files;
+    };
+
+    struct ClassChecks
+    {
+        bool running = false;
+        std::vector<Problem> problems;
+    };
+
+    // The class model and edits. Its trees are JSON objects, as the class_* tools describe them.
+    class ClassHost
+    {
+    public:
+        virtual ~ClassHost() = default;
+        virtual std::string findClasses(const std::string& filter, std::size_t limit) = 0;
+        virtual std::string classInfo(const std::string& name, bool inherited) = 0;
+        virtual std::string classRelations(const std::string& name, std::size_t depth) = 0;
+        // `request`: {"operations":[...]}, as class_edit's. All or nothing, one undo step that says `who` made it.
+        virtual ClassEditResult editClasses(const std::string& request, const std::string& who) = 0;
+        // What the edit's checks (it still compiles, ...) found so far.
+        virtual ClassChecks classChecks(unsigned long long id) = 0;
+    };
+
+    // Told what a script does, not what MCP does: a run's edits become one undo step (Edit > Undo Last Class Edit).
+    class ScriptUndoHost
+    {
+    public:
+        virtual ~ScriptUndoHost() = default;
+        virtual void scriptStarting(const std::string& code) = 0;
+        virtual void scriptEdited(const std::string& path, const std::wstring& before, const std::wstring& after) = 0;
+        // The class edit just made was the script's. Returns its id from now on.
+        virtual unsigned long long scriptEditedClasses() = 0;
+    };
+
+    // The IDE's hosts; whoever fills this in keeps them alive while it is used.
+    struct IdeHosts
+    {
+        DocumentHost* documents = nullptr;
+        CommandHost* commands = nullptr;
+        ProblemHost* problems = nullptr;
+        OutputHost* output = nullptr;
+        BuildHost* build = nullptr;
+        CMakeHost* cmake = nullptr;
+        ClassHost* classes = nullptr;
+        ScriptUndoHost* undo = nullptr;
+    };
+
+    // What the `codetools` module's calls go to; {} takes them away again (a script's calls then raise codetools.Error).
+    // Main thread.
+    void setIdeHosts(const IdeHosts& hosts);
+}
