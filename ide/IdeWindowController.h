@@ -37,6 +37,7 @@ namespace codetools
     class RunController;
     class ScriptingController;
     class TerminalController;
+    class BobClassesController;
     class BobLanguageController;
     class CppLanguageController;
     class LanguageCommandsController;
@@ -118,6 +119,7 @@ namespace codetools
         TerminalController* terminal_ = nullptr;
         ScriptingController* scripting_ = nullptr;
         BobLanguageController* bob_ = nullptr;   // owned (createOwned)
+        BobClassesController* bobClasses_ = nullptr;   // owned (createOwned)
         CppLanguageController* cpp_ = nullptr;   // owned (createOwned)
         LanguageCommandsController* languageCommands_ = nullptr;   // owned (createOwned)
         newui::StatusPane* statusMessage_ = nullptr;

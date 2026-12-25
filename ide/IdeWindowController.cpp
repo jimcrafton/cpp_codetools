@@ -1,5 +1,6 @@
 #include "IdeWindowController.h"
 
+#include "BobClassesController.h"
 #include "BobLanguageController.h"
 #include "CppLanguageController.h"
 #include "LanguageCommandsController.h"
@@ -207,6 +208,7 @@ namespace codetools
         terminal_ = root.createOwned<TerminalController>();
         scripting_ = root.createOwned<ScriptingController>();
         bob_ = root.createOwned<BobLanguageController>();
+        bobClasses_ = root.createOwned<BobClassesController>();
         cpp_ = root.createOwned<CppLanguageController>();
         languageCommands_ = root.createOwned<LanguageCommandsController>();
         context_.output = output_;
@@ -280,6 +282,7 @@ namespace codetools
         });
         scripting_->bind(context_, *explorer_, *build_, *debugger_);
         bob_->bind(context_, *build_);
+        bobClasses_->bind(context_, *explorer_, *build_);
         cpp_->bind(context_);
         languageCommands_->bind(context_, { bob_, cpp_ });
         // A Designer's controller is a component of the application's own class: its header is where the index
@@ -334,6 +337,7 @@ namespace codetools
             output_->start();
             build_->start();
             bob_->start();
+            bobClasses_->start();
             cpp_->start();
             debugger_->start();
             watchSettings();
@@ -574,6 +578,7 @@ namespace codetools
         terminal_->shutdown();
         scripting_->shutdown();
         bob_->shutdown();
+        bobClasses_->shutdown();
         cpp_->shutdown();
         mcp_->shutdown();
         build_->shutdown();

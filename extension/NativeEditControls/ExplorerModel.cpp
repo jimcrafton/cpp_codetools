@@ -478,6 +478,68 @@ namespace CodeToolsVsix
         return top;
     }
 
+    namespace
+    {
+        // The model's types that no index row stands for (other languages', CL-6): under their module and namespace, taken
+        // from the qualified name ("scene.shapes.Circle"). False when there are none.
+        bool addProvidedTypes(ExplorerNode& root, const std::shared_ptr<const ClassSnapshot>& classes, const SymbolsOptions& options)
+        {
+            std::vector<const classmodel::Type*> types;
+            for (const auto& entry : classes->types) {
+                if (entry.second->language != "c++" && !entry.second->language.empty()) {
+                    types.push_back(entry.second.get());
+                }
+            }
+            std::sort(types.begin(), types.end(), [](const classmodel::Type* a, const classmodel::Type* b) {
+                const std::string left = lowered(a->qualifiedName);
+                const std::string right = lowered(b->qualifiedName);
+                return left != right ? left < right : a->id < b->id;
+            });
+            for (const classmodel::Type* type : types) {
+                ExplorerNode* parent = &root;
+                std::size_t at = 0;
+                for (std::size_t dot = type->qualifiedName.find('.'); dot != std::string::npos; dot = type->qualifiedName.find('.', at)) {
+                    const std::string part = type->qualifiedName.substr(at, dot - at);
+                    ExplorerNode* next = nullptr;
+                    for (ExplorerNode& child : parent->children) {
+                        if (child.kind == ExplorerNode::Kind::Namespace && child.text == part && child.language == type->language) {
+                            next = &child;
+                        }
+                    }
+                    if (next == nullptr) {
+                        ExplorerNode scope;
+                        scope.kind = ExplorerNode::Kind::Namespace;
+                        scope.text = part;
+                        scope.language = type->language;
+                        scope.search = lowered(type->qualifiedName.substr(0, dot));
+                        parent->children.push_back(std::move(scope));
+                        next = &parent->children.back();
+                    }
+                    parent = next;
+                    at = dot + 1;
+                }
+                ExplorerNode node;
+                node.kind = type->kind == classmodel::TypeKind::Enum     ? ExplorerNode::Kind::Enum
+                            : type->kind == classmodel::TypeKind::Record ? ExplorerNode::Kind::Struct
+                                                                         : ExplorerNode::Kind::Class;
+                node.text = type->name;
+                node.language = type->language;
+                node.detail = fileNameOf(type->decl.file);
+                node.path = type->decl.file;
+                node.line = type->decl.line;
+                node.spanFirst = type->decl.firstLine;
+                node.spanLast = type->decl.endLine;
+                node.search = lowered(type->qualifiedName);
+                if (type->kind != classmodel::TypeKind::Enum) {
+                    node.symbolId = type->id;
+                    fillClassRows(node, *type, {}, classes, options);
+                }
+                parent->children.push_back(std::move(node));
+            }
+            return !types.empty();
+        }
+    }
+
     ExplorerNode buildSymbolsTree(const cpptools::ProjectIndex& index, const std::string& filter)
     {
         return buildSymbolsTree(index, filter, nullptr, SymbolsOptions());
@@ -660,6 +722,13 @@ namespace CodeToolsVsix
                 continue;
             }
             root.children.push_back(assemble(i, 0, false));
+        }
+        if (classes != nullptr && addProvidedTypes(root, classes, options)) {
+            std::stable_sort(root.children.begin(), root.children.end(), [](const ExplorerNode& a, const ExplorerNode& b) {
+                const int ra = rankOf(a.kind);
+                const int rb = rankOf(b.kind);
+                return ra != rb ? ra < rb : lowered(a.text) < lowered(b.text);
+            });
         }
         pruneRoot(root, filter);
         if (hidden > 0 && !root.children.empty()) {

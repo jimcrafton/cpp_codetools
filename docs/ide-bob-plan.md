@@ -638,7 +638,7 @@ B-3 as built, the rest (2026-12-21). The repo is named for each change.
   - cpptools_tests `SessionCompleteTest` (2), nativeeditcontrols_tests `CompletionListTest` (7).
   - The B-2 test waits for Problems to empty after its build: the live rows follow the typing a poll later.
   - The GUI driver got `openPopupByKey` (a menu a key opens).
-- **Left before CL-6 (bob in the class view):**
+- **Left before CL-6 (bob in the class view)** (all done 2026-12-24, see "CL-6 as built" in class-view-plan.md):
   - The server's outline has classes, fields with their declared type text, and messages with their return type text.
   - It has no access: whether a member is in `private { }` or `public { }`, `isPrivate`, or `@[static]`.
   - It has no resolved types (the field's `Type`, a message's parameters with labels and types).

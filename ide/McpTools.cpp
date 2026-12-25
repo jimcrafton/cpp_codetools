@@ -141,7 +141,8 @@ namespace codetools
                  "follow: make_unique/make_shared, .lock(), . and ->); add_base {base, access?}; transfer_member {member, to, kind "
                  "pull|push|move|copy, throughField? (a move with no field to reach the target: the field to add, "
                  "\"std::unique_ptr<Document> document_\")}. Answers what each operation did, the files changed, and the "
-                 "diagnostics the edit's checks found (it waits for them).",
+                 "diagnostics the edit's checks found (it waits for them). Declarations are written in the class's language; bob classes "
+                 "have add_field, add_method, delete and set_access (public or private) only.",
                  {{"operations", "array", "The operations (see above)."},
                   {"waitSeconds", "integer", "How long to wait for the edit's checks (default 30, at most 120)."}},
                  {"operations"}},

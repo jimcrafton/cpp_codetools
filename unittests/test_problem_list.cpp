@@ -167,3 +167,61 @@ TEST(BuildProblems, MessagesAtAnOffsetAreErrorsFirstAndOnce) {
     EXPECT_EQ(problemMessagesAt({ &own, &build }, 8), "Build error C1: wrong");
     EXPECT_EQ(problemMessagesAt({ &own, &build }, 10), "");
 }
+
+// ---- problems while typing ----
+
+namespace {
+
+const std::wstring kTyped = L"one;\nConsole\nreturn;\n";   // lines 0..2 start at 0, 5, 13
+constexpr std::size_t kCaret = 12;                            // after "Console"
+
+std::vector<std::string> stylesOf(const std::vector<newui::text::TextStyleRange>& ranges) {
+    std::vector<std::string> out;
+    for (const newui::text::TextStyleRange& r : ranges) {
+        out.push_back(r.style);
+    }
+    return out;
+}
+
+using Styles = std::vector<std::string>;
+
+}
+
+TEST(ProblemsWhileTyping, ANewOneOnTheTypedLineWaitsForThePauseAndIsThenQuiet) {
+    const auto found = { range(5, 7, kProblemStyleName, "expected ';'") };
+    EXPECT_TRUE(problemsWhileTyping(found, {}, kTyped, kCaret, TypingPhase::Typing).empty());
+    EXPECT_TRUE(problemsWhileTyping(found, {}, kTyped, kCaret, TypingPhase::Settled).empty());
+    const auto paused = problemsWhileTyping(found, {}, kTyped, kCaret, TypingPhase::Paused);
+    EXPECT_EQ(stylesOf(paused), Styles{ kQuietProblemStyleName });
+    EXPECT_EQ(paused.front().annotation, "expected ';'") << "for the tooltip and the list";
+    EXPECT_EQ(stylesOf(problemsWhileTyping(found, paused, kTyped, kCaret, TypingPhase::Typing)), Styles{ kQuietProblemStyleName })
+        << "typing on keeps it as it was";
+    EXPECT_EQ(stylesOf(problemsWhileTyping(found, paused, kTyped, kCaret, TypingPhase::Idle)), Styles{ kProblemStyleName });
+    EXPECT_EQ(stylesOf(problemsWhileTyping(found, {}, kTyped, 13, TypingPhase::Settled)), Styles{ kProblemStyleName }) << "another line";
+}
+
+TEST(ProblemsWhileTyping, OthersWaitOnlyWhileTheTypedLineHasOneWaiting) {
+    const auto elsewhere = range(13, 6, kProblemStyleName, "unexpected return");
+    EXPECT_TRUE(problemsWhileTyping({ elsewhere }, {}, kTyped, kCaret, TypingPhase::Typing).empty());
+    EXPECT_EQ(problemsWhileTyping({ elsewhere }, {}, kTyped, kCaret, TypingPhase::Settled).size(), 1u);
+    const std::vector<newui::text::TextStyleRange> both{ range(5, 7, kProblemStyleName, "expected ';'"), elsewhere };
+    EXPECT_TRUE(problemsWhileTyping(both, {}, kTyped, kCaret, TypingPhase::Settled).empty());
+    EXPECT_EQ(stylesOf(problemsWhileTyping(both, {}, kTyped, kCaret, TypingPhase::Paused)), (Styles{ kQuietProblemStyleName, kProblemStyleName }));
+}
+
+TEST(ProblemsWhileTyping, WhatWasShownStaysWhatIsFixedGoesAndOtherStylesPass) {
+    const auto old = range(5, 7, kProblemStyleName, "undeclared");
+    const auto faded = range(0, 4, "inactive");
+    EXPECT_EQ(stylesOf(problemsWhileTyping({ faded, old }, { old }, kTyped, kCaret, TypingPhase::Typing)), (Styles{ "inactive", kProblemStyleName }));
+    EXPECT_TRUE(problemsWhileTyping({}, { old }, kTyped, kCaret, TypingPhase::Typing).empty());
+    EXPECT_TRUE(problemsWhileTyping({ range(5, 7, kProblemStyleName, "another") }, { old }, kTyped, kCaret, TypingPhase::Typing).empty());
+}
+
+TEST(ProblemsWhileTyping, QuietOnesCountAndHaveTheirMessages) {
+    const std::vector<newui::text::TextStyleRange> quiet{ range(5, 7, kQuietProblemStyleName, "expected ';'") };
+    const auto problems = collectProblems(quiet, kTyped);
+    ASSERT_EQ(problems.size(), 1u);
+    EXPECT_TRUE(problems[0].isError);
+    EXPECT_EQ(problems[0].message, "expected ';'");
+    EXPECT_EQ(problemMessagesAt({ &quiet }, 6), "expected ';'");
+}

@@ -8,6 +8,7 @@
 #include <newui/runloop.h>
 #include <newui/textfolding.h>
 
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -17,6 +18,7 @@
 #include "CompletionController.h"
 #include "CompletionUnit.h"
 #include "CppDiagnostics.h"
+#include "ProblemList.h"
 #include "DocumentEditService.h"
 #include "EditorTyping.h"
 #include "EditorStatusBar.h"
@@ -145,6 +147,11 @@ namespace CodeToolsVsix
     public:
         void setMarginClickedHandler(std::function<void(std::size_t)> handler) override { marginClicked_ = std::move(handler); }
         void showBuildProblems(const std::string& source, std::uint64_t run, const std::vector<BuildProblem>& problems) override;
+        // The same for problems found in the text as it is typed: they replace the source's last ones, and new ones wait while
+        // the user is still typing (problemsWhileTyping()).
+        void showLiveProblems(const std::string& source, const std::vector<BuildProblem>& problems);
+        // How long the caret's line may stay unfinished before its new problems show.
+        static constexpr std::chrono::milliseconds kTypingPause{ 2000 };
         // The messages of the problems at an offset, as the tooltip shows them.
         std::string problemsAt(std::size_t offset) const;
 
@@ -222,6 +229,26 @@ namespace CodeToolsVsix
             std::size_t shown = 0;   // how many of the run's problems are in the layer
         };
         std::vector<BuildMarks> buildMarks_;
+
+        // Problems found while typing (problemsWhileTyping()).
+        struct FoundProblems
+        {
+            std::vector<newui::text::TextStyleRange> ranges;   // all of them
+            std::size_t text = 0;                              // the hash of the text they are for
+        };
+        void userTyped();
+        void typingPaused();
+        void caretMoved();
+        // Not typing any more: what waited shows.
+        void typingEnded();
+        // Holds back what should wait of a layer's new ranges; true when it changed them.
+        bool holdProblems(std::size_t layer, std::vector<newui::text::TextStyleRange>& ranges);
+        void showHeldProblems();
+        TypingPhase typing_ = TypingPhase::Idle;
+        std::size_t typedLine_ = 0;
+        std::uint64_t caretVersion_ = 0;   // editVersion() when the caret was last seen
+        newui::RunLoop::TimerHandle typingTimer_ = newui::RunLoop::kInvalidTimerHandle;
+        std::map<std::size_t, FoundProblems> heldProblems_;   // by layer: the ones with something held back
 
         // A problem's message while the pointer is on its squiggle or on the text after its line.
         newui::SyncReturn handleMouseMove(newui::View& sender, const newui::Point& point, std::uint32_t buttons, std::uint32_t keys);

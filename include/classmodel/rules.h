@@ -68,9 +68,16 @@ public:
     std::string componentBase;
     Rule ownedComponent;
     Rule unknownComponent;
+    // A rule with a relation goes on through the collections and holders it holds to the class (bob: `pointer to: (array of:
+    // Shape)` uses Shapes); off, the class must be its argument.
+    bool lookThrough = false;
 
     // The built-in C++ table, with this repo's newui rules (harmless elsewhere: nothing derives from newui::Component).
     static RuleTable cppDefaults();
+    // bob's, where ownership is declared. A type is spelled for the table as its containers ("array", "hashtable", ...),
+    // "?" for an optional, and then what kind of thing the name is: "class", "protocol" (ARC owns it), "record", "enum" (a
+    // value), or "weak" / "unowned" when the field says so.
+    static RuleTable bobDefaults();
     // A table from `.codetools/classview.json5` text: its `cpp` object's keys replace the defaults' (`rules`, `value`,
     // `deletedPointer`, `events`, `components`), keys it leaves out keep them. On a parse error, the defaults and the
     // reason in `error`.
@@ -95,7 +102,7 @@ private:
 // language, keyed by the language ("c++", or "cpp"); rule keys at the top level are read as "c++" (the older form).
 class RuleTables {
 public:
-    // "c++" -> RuleTable::cppDefaults(); no other language has defaults yet.
+    // "c++" -> RuleTable::cppDefaults(), "bob" -> RuleTable::bobDefaults().
     static RuleTables defaults();
     // A section's keys replace that language's defaults' one by one. On a parse error, the defaults and the reason.
     static RuleTables fromJson5(const std::string& text, std::string* error = nullptr);

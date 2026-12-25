@@ -140,6 +140,7 @@ target_link_libraries(paths_tests PRIVATE paths GTest::gtest_main)
 # view's project models and the terminal (ide/terminal: a real shell, the VT parser and the grid): no window.
 add_executable(ide_tests test_text_edits.cpp ../ide/hosts/TextEdits.cpp test_workspace_state.cpp test_run_target.cpp test_options_catalog.cpp test_pty_session.cpp
     test_new_file.cpp ../ide/NewFile.cpp
+    test_bob_classes.cpp ../ide/BobClasses.cpp
     test_project_model.cpp ../ide/BobProjectModel.cpp ../ide/CMakeProjectModel.cpp ../extension/NativeEditControls/ProjectModel.cpp
     test_project_templates.cpp ../ide/ProjectTemplates.cpp
     test_project_creator.cpp ../ide/ProjectCreator.cpp ../extension/NativeEditControls/CMakeEditService.cpp ../extension/NativeEditControls/DocumentEditService.cpp
@@ -155,7 +156,7 @@ add_executable(ide_tests test_text_edits.cpp ../ide/hosts/TextEdits.cpp test_wor
     ../ide/Session.cpp ../ide/StateFile.cpp ../ide/Workspace.cpp ../ide/OptionsCatalog.cpp
     test_script_scope.cpp ../ide/scripting/ScriptScope.cpp)
 target_include_directories(ide_tests PRIVATE "${CMAKE_SOURCE_DIR}/ide" "${CMAKE_SOURCE_DIR}/include" "${CMAKE_SOURCE_DIR}/extension/NativeEditControls")
-target_link_libraries(ide_tests PRIVATE newui paths cppbuild claudepanel cmakemodel lex GTest::gtest_main)
+target_link_libraries(ide_tests PRIVATE newui paths cppbuild classmodel claudepanel cmakemodel lex GTest::gtest_main)
 add_dependencies(ide_tests paths_tests)   # test_pty_session runs it for its colours
 target_compile_definitions(ide_tests PRIVATE COLOUR_TEST_EXE="$<TARGET_FILE:paths_tests>"
     TERMINAL_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/terminal"

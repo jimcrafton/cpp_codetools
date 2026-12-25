@@ -30,6 +30,9 @@ namespace CodeToolsVsix
     // The squiggle styles' names (see highlightStyleSheet()): red for a problem, green for a warning.
     constexpr const char* kProblemStyleName = "problem";
     constexpr const char* kWarningStyleName = "warning";
+    // The same for a line still being typed: the squiggle only, no line tint and no message after the line.
+    constexpr const char* kQuietProblemStyleName = "problemQuiet";
+    constexpr const char* kQuietWarningStyleName = "warningQuiet";
 
     // Find's matches: every match ("match") and the one being stepped to ("matchCurrent"), as a
     // background tint that reads on the theme's background.
@@ -172,6 +175,11 @@ namespace CodeToolsVsix
         // Called on the UI thread after each overlay is applied; the handler may move its extra out.
         void setOnOverlayApplied(std::function<void(HighlightOverlay&)> handler) { onOverlayApplied_ = std::move(handler); }
 
+        // Asked on the UI thread before a layer of problems (kLexerLayer, kOverlayLayer) is set: may change the ranges, and
+        // returns whether it did.
+        using ProblemFilter = std::function<bool(std::size_t layer, std::vector<newui::text::TextStyleRange>& ranges)>;
+        void setProblemFilter(ProblemFilter filter) { problemFilter_ = std::move(filter); }
+
         // Run every pass on the current text and apply the results now, on this thread.
         void refresh();
 
@@ -210,7 +218,8 @@ namespace CodeToolsVsix
         static constexpr std::size_t kExtraLayer = 2;
         static constexpr std::size_t kOccurrenceLayer = 3;
         static constexpr std::size_t kTargetLayer = 4;
-        static constexpr std::size_t kBuildLayer = 5;   // and the ones after it: CppEditor's build problems, a layer per preset
+        static constexpr std::size_t kLexerLayer = 5;   // the first pass's squiggles, apart from its colors
+        static constexpr std::size_t kBuildLayer = 6;   // and the ones after it: CppEditor's build problems, a layer per preset
 
     private:
         static constexpr int kColorPass = 0;
@@ -240,7 +249,7 @@ namespace CodeToolsVsix
         void schedule(int pass, newui::RunLoop& loop);
         void startPass(int pass, newui::RunLoop& loop);
         // `expanded` was built from the ranges with `expandedWith` (nullptr: not built).
-        void applyColors(HighlightResult&& result, newui::text::ExpandedStyleLayer&& expanded,
+        void applyColors(HighlightResult&& result, std::vector<newui::text::TextStyleRange>&& problems, newui::text::ExpandedStyleLayer&& expanded,
             const newui::TextStyleSheet* expandedWith);
         // The same for the overlay; `ranges` already have the inactive look `faded` asked for.
         void applyOverlay(HighlightOverlay&& overlay, std::vector<newui::text::TextStyleRange>&& ranges,
@@ -252,6 +261,7 @@ namespace CodeToolsVsix
         OccurrenceQuery pendingOccurrence_;   // the latest request not yet started
         std::function<void(HighlightResult&)> onApplied_;
         std::function<void(HighlightOverlay&)> onOverlayApplied_;
+        ProblemFilter problemFilter_;
         std::chrono::milliseconds delays_[kPasses] = { std::chrono::milliseconds(50), std::chrono::milliseconds(600) };
         std::shared_ptr<State> state_;
         newui::RunLoop* loop_ = nullptr;

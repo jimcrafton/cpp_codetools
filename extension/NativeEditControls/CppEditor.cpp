@@ -339,8 +339,13 @@ namespace CodeToolsVsix
             hideHover();   // what it said may no longer hold
             markDirty();
             scheduleCompletionRefresh();
+            userTyped();
             return newui::SyncReturn::Handled;
             });
+        textControl->controller().onEditStateChanged.add([this](newui::TextController&) {
+            caretMoved();
+            return newui::SyncReturn::Ignored;
+        });
 
         
         scrollView_ = scrollView;
@@ -377,6 +382,9 @@ namespace CodeToolsVsix
         highlight_ = std::make_unique<HighlightController>(*textControl, &analyzeCpp);
         document_ = std::make_shared<CppDocument>();
         applyFileKind(FileKind::Cpp);
+        highlight_->setProblemFilter([this](std::size_t layer, std::vector<newui::text::TextStyleRange>& ranges) {
+            return holdProblems(layer, ranges);
+        });
         highlight_->setOnOverlayApplied([this](HighlightOverlay& overlay) {
             if (const auto* functions = std::any_cast<std::vector<FunctionRange>>(&overlay.extra); functions != nullptr && find_ != nullptr) {
                 find_->setFunctionRanges(*functions);
@@ -389,6 +397,9 @@ namespace CodeToolsVsix
         });
         highlight_->setOnApplied([this](HighlightResult&) {
             refreshOutline();
+            if (fileKind_ == FileKind::Bob) {
+                publishUnsavedText();   // no libclang pass follows for bob
+            }
             if (status_ != nullptr) {
                 status_->refresh();   // the colors pass republishes the overlay's squiggles, moved along
             }
@@ -945,6 +956,7 @@ namespace CodeToolsVsix
         }
 
         textControl_->setText(newui::fromWide(utf8ToWide(contentUtf8)));
+        typingEnded();
         clearDirty();
         if (kind != FileKind::Cpp && status_ != nullptr) {
             status_->refresh();   // no problems to show: the previous file's are gone
@@ -990,7 +1002,143 @@ namespace CodeToolsVsix
         }
         marks->run = run;
         marks->shown = problems.size();
+        heldProblems_.erase(layer);
         textControl_->setStyleLayer(layer, std::move(ranges));
+        if (status_ != nullptr)
+        {
+            status_->refresh();
+        }
+    }
+
+    void CppEditor::showLiveProblems(const std::string& source, const std::vector<BuildProblem>& problems)
+    {
+        if (textControl_ == nullptr)
+        {
+            return;
+        }
+        auto marks = std::find_if(buildMarks_.begin(), buildMarks_.end(), [&source](const BuildMarks& m) { return m.source == source; });
+        if (marks == buildMarks_.end())
+        {
+            if (problems.empty())
+            {
+                return;
+            }
+            buildMarks_.push_back({source, 0, 0});
+            marks = buildMarks_.end() - 1;
+        }
+        const std::size_t layer = HighlightController::kBuildLayer + std::size_t(marks - buildMarks_.begin());
+        std::vector<newui::text::TextStyleRange> ranges = buildProblemRanges(problems, newui::toWideString(textControl_->text()));
+        holdProblems(layer, ranges);
+        textControl_->setStyleLayer(layer, std::move(ranges));
+        if (status_ != nullptr)
+        {
+            status_->refresh();
+        }
+    }
+
+    void CppEditor::userTyped()
+    {
+        newui::RunLoop& loop = newui::RunLoop::current();
+        if (!loop || textControl_ == nullptr || !textControl_->isFocused())
+        {
+            return;   // an edit from elsewhere (a rename, a diagram): its problems show as they come
+        }
+        if (typingTimer_ != newui::RunLoop::kInvalidTimerHandle)
+        {
+            loop.cancelDelayed(typingTimer_);
+        }
+        typing_ = TypingPhase::Typing;
+        const std::chrono::milliseconds settle(Settings::instance().getInt(Settings::kDiagnosticsDelayMs, 0, 10000));
+        typingTimer_ = loop.postDelayed(this, settle, [this, settle]() {
+            typing_ = TypingPhase::Settled;
+            const std::chrono::milliseconds rest = settle < kTypingPause ? kTypingPause - settle : std::chrono::milliseconds(0);
+            typingTimer_ = newui::RunLoop::current().postDelayed(this, rest, [this]() {
+                typingPaused();
+                return true;   // once
+            });
+            showHeldProblems();
+            return true;
+        });
+    }
+
+    void CppEditor::typingPaused()
+    {
+        typingTimer_ = newui::RunLoop::kInvalidTimerHandle;
+        typing_ = TypingPhase::Paused;
+        showHeldProblems();
+    }
+
+    void CppEditor::caretMoved()
+    {
+        if (typing_ == TypingPhase::Idle || textControl_ == nullptr)
+        {
+            return;
+        }
+        const std::size_t line = textControl_->model().snapshot().lineOfOffset(textControl_->controller().cursors().front().caret);
+        if (caretVersion_ != editVersion_)
+        {
+            caretVersion_ = editVersion_;   // moved by the edit
+            typedLine_ = line;
+        }
+        else if (line != typedLine_)
+        {
+            newui::RunLoop::current().post(this, [this]() { typingEnded(); });   // not inside the control's event
+        }
+    }
+
+    void CppEditor::typingEnded()
+    {
+        newui::RunLoop& loop = newui::RunLoop::current();
+        if (loop && typingTimer_ != newui::RunLoop::kInvalidTimerHandle)
+        {
+            loop.cancelDelayed(typingTimer_);
+        }
+        typingTimer_ = newui::RunLoop::kInvalidTimerHandle;
+        typing_ = TypingPhase::Idle;
+        showHeldProblems();
+    }
+
+    bool CppEditor::holdProblems(std::size_t layer, std::vector<newui::text::TextStyleRange>& ranges)
+    {
+        heldProblems_.erase(layer);
+        if (typing_ == TypingPhase::Idle || textControl_ == nullptr || ranges.empty())
+        {
+            return false;
+        }
+        static const std::vector<newui::text::TextStyleRange> none;
+        const std::wstring text = newui::toWideString(textControl_->text());
+        std::vector<newui::text::TextStyleRange> show = problemsWhileTyping(ranges,
+            layer < textControl_->styleLayerCount() ? textControl_->styleLayer(layer) : none, text,
+            textControl_->controller().cursors().front().caret, typing_);
+        const bool same = show.size() == ranges.size() &&
+            std::equal(show.begin(), show.end(), ranges.begin(), [](const auto& a, const auto& b) { return a.style == b.style; });
+        if (same)
+        {
+            return false;
+        }
+        heldProblems_[layer] = FoundProblems{ std::move(ranges), std::hash<std::wstring>()(text) };
+        ranges = std::move(show);
+        return true;
+    }
+
+    void CppEditor::showHeldProblems()
+    {
+        if (heldProblems_.empty() || textControl_ == nullptr)
+        {
+            return;
+        }
+        const std::size_t text = std::hash<std::wstring>()(newui::toWideString(textControl_->text()));
+        std::map<std::size_t, FoundProblems> held;
+        held.swap(heldProblems_);
+        for (auto& [layer, found] : held)
+        {
+            if (found.text != text)
+            {
+                continue;   // edited since: what is found in the new text follows
+            }
+            holdProblems(layer, found.ranges);
+            textControl_->setStyleLayer(layer, std::move(found.ranges));
+        }
         if (status_ != nullptr)
         {
             status_->refresh();
@@ -1368,13 +1516,14 @@ namespace CodeToolsVsix
         newDocument_ = false;
         clearDirty();
         registerForEdits(path);
+        typingEnded();
         publishUnsavedText();   // saved: the disk has it now
         return true;
     }
 
     void CppEditor::publishUnsavedText()
     {
-        if (registeredPath_.empty() || textControl_ == nullptr || fileKind_ != FileKind::Cpp) {
+        if (registeredPath_.empty() || textControl_ == nullptr || (fileKind_ != FileKind::Cpp && fileKind_ != FileKind::Bob)) {
             return;
         }
         const std::string path = cpptools::ProjectIndex::normalizePath(registeredPath_.generic_u8string());

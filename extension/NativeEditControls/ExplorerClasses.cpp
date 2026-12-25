@@ -33,6 +33,9 @@ namespace CodeToolsVsix
             return text;
         }
 
+        bool isCpp(const classmodel::Type& type) { return type.language.empty() || type.language == "c++"; }
+        const char* memberSeparator(const classmodel::Type& owner) { return isCpp(owner) ? "::" : "."; }
+
         void addBadge(ExplorerNode& row, const std::string& text, Tone tone)
         {
             row.cells.push_back(text);
@@ -76,7 +79,7 @@ namespace CodeToolsVsix
             row.spanFirst = field.decl.firstLine;
             row.spanLast = field.decl.endLine;
             row.symbolId = field.id;
-            row.search = lowered(owner.qualifiedName + "::" + field.name);
+            row.search = lowered(owner.qualifiedName + memberSeparator(owner) + field.name);
             addOrigin(row, field.origin);
             if (field.isStatic) {
                 addBadge(row, "static", Tone::Muted);
@@ -97,7 +100,7 @@ namespace CodeToolsVsix
         {
             ExplorerNode row;
             row.kind = K::Function;
-            row.text = method.name + templateArgumentsText(method.templateParams) + "()";
+            row.text = method.name + templateArgumentsText(method.templateParams) + (isCpp(owner) ? "()" : "");
             row.iconHint = method.name == owner.name ? "ctor" : (!method.name.empty() && method.name.front() == '~') ? "dtor" : "method";
             row.detail = shortType(method.signature) + (from.empty() ? std::string() : "   from " + from);
             std::vector<std::string> params = owner.templateParams;
@@ -116,7 +119,7 @@ namespace CodeToolsVsix
                 row.definitionSpanLast = method.definition->endLine;
             }
             row.symbolId = method.id;
-            row.search = lowered(owner.qualifiedName + "::" + method.name);
+            row.search = lowered(owner.qualifiedName + memberSeparator(owner) + method.name);
             addOrigin(row, method.origin);
             if (!method.templateParams.empty()) {
                 addBadge(row, "template", Tone::Template);
@@ -125,7 +128,7 @@ namespace CodeToolsVsix
                 addBadge(row, "static", Tone::Muted);
             }
             if (method.isPure) {
-                addBadge(row, "pure", Tone::Muted);
+                addBadge(row, isCpp(owner) ? "pure" : "abstract", Tone::Muted);
             } else if (method.isOverride) {
                 addBadge(row, "override", Tone::Muted);
             } else if (method.isVirtual) {

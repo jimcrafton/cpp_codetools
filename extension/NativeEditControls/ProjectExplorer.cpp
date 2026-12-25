@@ -89,6 +89,29 @@ namespace CodeToolsVsix
         bool built = false;
         std::map<std::string, std::shared_ptr<const classmodel::Type>> published;
         std::set<std::string> changed;   // since the last publish
+
+        // The types another language's tools read (provideTypes): what the model asks for is what was last handed over.
+        class ProvidedTypes : public classmodel::Provider
+        {
+        public:
+            explicit ProvidedTypes(std::string language) : language_(std::move(language)) {}
+            std::string language() const override { return language_; }
+            std::vector<classmodel::Type> types(const std::vector<std::string>& files) override
+            {
+                std::vector<classmodel::Type> out;
+                for (const std::string& file : files) {
+                    const auto found = byFile.find(file);
+                    if (found != byFile.end()) {
+                        out.insert(out.end(), found->second.begin(), found->second.end());
+                    }
+                }
+                return out;
+            }
+            std::map<std::string, std::vector<classmodel::Type>> byFile;
+
+        private:
+            std::string language_;
+        };
     };
 
     // What changed since the last Symbols job.
@@ -97,6 +120,7 @@ namespace CodeToolsVsix
         bool full = false;
         std::set<std::string> files;
         std::map<std::string, std::shared_ptr<const std::string>> buffers;
+        std::map<std::string, std::map<std::string, std::vector<classmodel::Type>>> provided;   // by language, by file
     };
 
     struct ProjectExplorer::FileProducts
@@ -694,8 +718,7 @@ namespace CodeToolsVsix
             }
         }
         lastBuffers_ = buffers;
-        const bool classesWanted = mode_ == ExplorerMode::Symbols || (classView_ != nullptr && classView_->users() > 0);
-        if (classesChanged && classesWanted && loop_ != nullptr) {
+        if (classesChanged && classesWanted() && loop_ != nullptr) {
             if (bufferTimer_ != newui::RunLoop::kInvalidTimerHandle) loop_->cancelDelayed(bufferTimer_);
             bufferTimer_ = loop_->postDelayed(std::chrono::milliseconds(kBufferPauseMs), [this, alive = alive_]() {
                 if (alive->alive.load()) {
@@ -1087,7 +1110,17 @@ namespace CodeToolsVsix
                     top = buildMessageTree("Open a folder or solution.");
                 } else {
                     const std::shared_ptr<const ExplorerNode> symbols = symbolsTree(text);
-                    if (symbols != nullptr) top = *symbols;
+                    if (symbols != nullptr) {
+                        top = *symbols;
+                        if (!typesNote_.empty() && text.empty()) {
+                            ExplorerNode note = buildMessageTree(typesNote_).children.front();
+                            if (top.children.size() == 1 && top.children.front().kind == ExplorerNode::Kind::Note) {
+                                top.children.front() = std::move(note);   // instead of "Nothing is indexed yet."
+                            } else {
+                                top.children.insert(top.children.begin(), std::move(note));
+                            }
+                        }
+                    }
                     else if (sameView) return std::nullopt;
                     else top = buildMessageTree(loading_ ? "Reading the project; symbols appear when indexing is done." : "Reading the symbols...");
                 }
@@ -1149,7 +1182,7 @@ namespace CodeToolsVsix
             return std::make_shared<const ExplorerNode>(buildSymbolsTree(*index_, filter, snapshot, options));
         }
         if (loading_) return nullptr;   // a half-built index is not worth a tree, and the load's end rebuilds
-        const bool pending = classFull_ || !classFiles_.empty() || !classBuffers_.empty();
+        const bool pending = classFull_ || !classFiles_.empty() || !classBuffers_.empty() || !classProvided_.empty();
         auto found = treeCache_.find(key);
         if (found != treeCache_.end() && !pending) return found->second;
         if (!symbolsRunningKey_.empty()) return nullptr;   // one at a time; the finish of that one rebuilds, and asks again
@@ -1159,7 +1192,7 @@ namespace CodeToolsVsix
         symbolsCancel_ = cancel;
         symbolsRunningKey_ = key;
         ClassInput input = takeClassInput();
-        const bool applied = input.full || !input.files.empty() || !input.buffers.empty();
+        const bool applied = input.full || !input.files.empty() || !input.buffers.empty() || !input.provided.empty();
         symbolsThread_ = std::thread([this, loop, cancel, key, filter, options, applied, input = std::move(input),
                                       work = classWork_, epoch = treeEpoch_, index = index_, alive = alive_,
                                       problems = classView_ != nullptr ? classView_->problems() : nullptr]() mutable {
@@ -1241,6 +1274,12 @@ namespace CodeToolsVsix
         if (loading_ || classWork_ == nullptr) {
             return nullptr;
         }
+        answeringNow_ = true;   // what comes in is applied here, not by a job
+        onClassesNow(*this, buffers);
+        answeringNow_ = false;
+        if (!classProvided_.empty() && loop_ != nullptr) {
+            loop_->post(this, [this]() { rebuild(); });
+        }
         for (const auto& buffer : buffers) {
             if (isIndexedExtension(extensionOf(buffer.first))) {
                 classBuffers_[cpptools::ProjectIndex::normalizePath(fs::u8path(buffer.first).generic_u8string())] =
@@ -1265,6 +1304,8 @@ namespace CodeToolsVsix
         input.full = classFull_;
         input.files = std::move(classFiles_);
         input.buffers = std::move(classBuffers_);
+        input.provided = std::move(classProvided_);
+        classProvided_.clear();
         classFull_ = false;
         classFiles_.clear();
         classBuffers_.clear();
@@ -1291,6 +1332,15 @@ namespace CodeToolsVsix
             work.built = true;
         } else if (!files.empty()) {
             work.model.update(work.provider, files);
+        }
+        for (auto& language : input.provided) {
+            ClassWork::ProvidedTypes provider(language.first);
+            provider.byFile = std::move(language.second);
+            std::vector<std::string> given;
+            for (const auto& file : provider.byFile) {
+                given.push_back(file.first);
+            }
+            work.model.update(provider, given);
         }
         for (const std::string& id : work.changed) {
             if (const classmodel::Type* type = work.model.find(id)) {
@@ -1320,9 +1370,35 @@ namespace CodeToolsVsix
         classFull_ = true;
         classFiles_.clear();
         classBuffers_.clear();
+        classProvided_.clear();
+        typesNote_.clear();
         lastBuffers_.clear();
         defaultsOpened_.clear();
         if (classView_ != nullptr) classView_->publish(std::make_shared<ClassSnapshot>(), {});
+    }
+
+    bool ProjectExplorer::classesWanted() const
+    {
+        return mode_ == ExplorerMode::Symbols || (classView_ != nullptr && classView_->users() > 0);
+    }
+
+    void ProjectExplorer::setTypesNote(const std::string& note)
+    {
+        if (note == typesNote_) return;
+        typesNote_ = note;
+        if (mode_ == ExplorerMode::Symbols) rebuild();
+    }
+
+    void ProjectExplorer::provideTypes(const std::string& language, std::map<std::string, std::vector<classmodel::Type>> byFile)
+    {
+        if (byFile.empty()) return;
+        auto& pending = classProvided_[language];
+        for (auto& file : byFile) {
+            pending[file.first] = std::move(file.second);
+        }
+        if (answeringNow_) return;
+        if (mode_ == ExplorerMode::Symbols) rebuild();
+        else refreshClassesIfWanted();
     }
 
     void ProjectExplorer::showSymbolsChips()
@@ -1553,6 +1629,14 @@ namespace CodeToolsVsix
         if (!memberPlaceAt(path, place) || place.memberId.empty() || rootView == nullptr || !classView_->snapshot()) {
             return;
         }
+        const classmodel::Type* owner = classView_->snapshot()->find(place.classId);
+        const ClassEditBackend* backend = nullptr;
+        if (owner != nullptr) {
+            onBackendWanted.syncCallFirst(*this, owner->language, backend);
+        }
+        if (backend != nullptr && !backend->supports(MemberEditRequest::Op::FieldType)) {
+            return;
+        }
         auto* menu = view_->createOwned<newui::MenuItem>();
         const bool any = addOwnershipItems(*menu, *classView_->snapshot(), place, [this](const MemberEditAction& action) {
             loop_->post(this, [this, action]() { runMemberAction(action); });   // after the menu has closed
@@ -1632,7 +1716,8 @@ namespace CodeToolsVsix
             }
         }
         // Add Class in a namespace or a folder (CL-3d): a name field over the row.
-        if (mode_ == ExplorerMode::Symbols && (node->kind == ExplorerNode::Kind::Namespace || node->kind == ExplorerNode::Kind::Folder)) {
+        if (mode_ == ExplorerMode::Symbols && node->language.empty() &&
+            (node->kind == ExplorerNode::Kind::Namespace || node->kind == ExplorerNode::Kind::Folder)) {
             const std::string scope = namespaceAt(path);
             const std::string folder = node->kind == ExplorerNode::Kind::Folder ? node->path : std::string();
             add("Add &Class", [this, path, scope, folder]() { beginAddClass(path, scope, folder); });
@@ -1970,7 +2055,7 @@ namespace CodeToolsVsix
             if (owner != nullptr) {
                 onBackendWanted.syncCallFirst(*this, owner->language, backend);
             }
-            if (backend == nullptr || (!place.memberId.empty() && !backend->notEditable(*owner, place.memberId).empty())) {
+            if (backend == nullptr || !backend->supports(MemberEditRequest::Op::Rename) || (!place.memberId.empty() && !backend->notEditable(*owner, place.memberId).empty())) {
                 return true;
             }
             MemberEditAction action;
@@ -2706,7 +2791,10 @@ namespace CodeToolsVsix
             if (!replyDir_.empty() && change.path.compare(0, replyDir_.size(), replyDir_) == 0) replyTouched = true;
             else projectChanges.push_back(change);
         }
-        if (!projectChanges.empty()) project_->filesChanged();
+        if (!projectChanges.empty()) {
+            project_->filesChanged();
+            onDiskChanges(*this, projectChanges);
+        }
         DiskChanges summary = summarizeChanges(projectChanges);
         // CMake configured again (here or elsewhere): its description of the build has a new index. Our own
         // load rewrites it too, which is why nothing is done during one.

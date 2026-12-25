@@ -115,6 +115,7 @@ namespace CodeToolsVsix
         newui::RunLoop::TimerHandle typeTimer_ = newui::RunLoop::kInvalidTimerHandle;
         void cancelTypeClick();
         bool editable(const std::string& boxId) const;   // a class whose language has a back end
+        bool supports(const std::string& boxId, MemberEditRequest::Op op) const;   // and that back end knows the edit
 
         // Add Class in place.
         struct Draft

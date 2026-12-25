@@ -1,14 +1,12 @@
 #include "BobLanguageController.h"
 
+#include "BobServe.h"
 #include "BuildController.h"
 #include "DocumentsController.h"
 #include "OutputController.h"
 
 #include <CppEditor.h>
 #include <ProblemList.h>
-#include <Settings.h>
-
-#include <build/bobbackend.h>
 
 #include <newui/runloop.h>
 #include <newui/utils.h>
@@ -47,32 +45,6 @@ namespace codetools
     bool BobLanguageController::wantsSync() const
     {
         return server_ == nullptr && failedKey_.empty();
-    }
-
-    bool BobLanguageController::optionsFor(const std::string& path, build::BobServeOptions& out) const
-    {
-        const auto bob = std::dynamic_pointer_cast<build::BobBackend>(build_->session().backend());
-        if (bob == nullptr)
-        {
-            return false;
-        }
-        const build::bob::Project project = bob->project();
-        std::error_code ec;
-        for (const build::bob::Target& target : project.targets)
-        {
-            if (!std::filesystem::equivalent(target.main, std::filesystem::u8path(path), ec))
-            {
-                continue;
-            }
-            if (target.kind == build::bob::TargetKind::Uefi || target.kind == build::bob::TargetKind::Freestanding)
-            {
-                out = serverOptions_;
-                out.profile = target.kind == build::bob::TargetKind::Uefi ? "uefi" : "freestanding";
-                out.entry = target.entry;
-                return true;
-            }
-        }
-        return false;
     }
 
     void BobLanguageController::documentsChanged(const std::vector<OpenDocument>& documents)
@@ -117,7 +89,7 @@ namespace codetools
                 document.text = text;
                 document.editVersion = editor->editVersion();
                 build::BobServeOptions options;
-                server_->open(path, text, document.version, optionsFor(path, options) ? &options : nullptr);
+                server_->open(path, text, document.version, bobServeOptionsFor(*build_, path, serverOptions_, options) ? &options : nullptr);
                 requestOutline(path);
             }
             else if (found->second.hash != hash)
@@ -138,30 +110,11 @@ namespace codetools
 
     bool BobLanguageController::ensureServer()
     {
-        const auto bob = std::dynamic_pointer_cast<build::BobBackend>(build_->session().backend());
-        const build::bob::Project project = bob != nullptr ? bob->project() : build::bob::Project{};
-        std::filesystem::path bobc = bob != nullptr ? bob->bobc() : std::filesystem::path();
-        std::string looked;
-        if (bobc.empty())
-        {
-            const std::wstring root = CodeToolsVsix::Settings::instance().getString(CodeToolsVsix::Settings::kBobRoot);
-            bobc = build::bob::findBobc(project, std::filesystem::path(root), looked);
-        }
-        build::BobServeOptions options;
-        for (const std::filesystem::path& folder : project.moduleFolders)
-        {
-            options.modulePaths.push_back(folder.u8string());
-        }
-        const std::string profile = build_->session().selected();
-        if (bob != nullptr && !profile.empty())
-        {
-            options.modulePaths.push_back(project.moduleDir(profile).u8string());
-        }
-        std::string key = bobc.u8string();
-        for (const std::string& folder : options.modulePaths)
-        {
-            key += "|" + folder;
-        }
+        const BobServeSetup setup = bobServeSetup(*build_);
+        const std::filesystem::path& bobc = setup.bobc;
+        const std::string& looked = setup.looked;
+        const build::BobServeOptions& options = setup.options;
+        const std::string key = setup.key();
         if (server_ != nullptr && server_->running() && key == serverKey_)
         {
             return true;
@@ -234,7 +187,7 @@ namespace codetools
         }
         if (CodeToolsVsix::CppEditor* editor = editorFor(path))
         {
-            editor->showBuildProblems(kMarkSource, ++markRun_, {});
+            editor->showLiveProblems(kMarkSource, {});
         }
         build_->setLiveProblems(kMarkSource, std::filesystem::u8path(path), {});
         document.shown = false;
@@ -279,7 +232,7 @@ namespace codetools
             shown.message = problem.message + (problem.code.empty() ? "" : " [" + problem.code + "]");
             problems.push_back(std::move(shown));
         }
-        editor->showBuildProblems(kMarkSource, ++markRun_, problems);
+        editor->showLiveProblems(kMarkSource, problems);
         build_->setLiveProblems(kMarkSource, file, std::move(rows));
         found->second.shown = true;
     }

@@ -232,6 +232,30 @@ RuleTable RuleTable::cppDefaults() {
     return t;
 }
 
+RuleTable RuleTable::bobDefaults() {
+    RuleTable t;
+    t.lookThrough = true;
+    t.rules = {
+        collection("?", Multiplicity::Optional),
+        collection("array", Multiplicity::Many),
+        collection("fixedArray", Multiplicity::Many),
+        collection("set", Multiplicity::Many),
+        collection("dictionary", Multiplicity::Keyed),
+        collection("hashtable", Multiplicity::Keyed),
+        rule("pointer", RelationKind::RefersTo, Multiplicity::One, Certainty::Declared),
+        rule("slice", RelationKind::RefersTo, Multiplicity::One, Certainty::Declared),
+        rule("port", RelationKind::RefersTo, Multiplicity::One, Certainty::Declared),
+        rule("task", RelationKind::RefersTo, Multiplicity::One, Certainty::Declared),
+        rule("weak", RelationKind::Weak, Multiplicity::One, Certainty::Declared),
+        rule("unowned", RelationKind::Weak, Multiplicity::One, Certainty::Declared),
+        rule("class", RelationKind::Composes, Multiplicity::One, Certainty::Declared),
+        rule("protocol", RelationKind::Composes, Multiplicity::One, Certainty::Declared),
+        rule("record", RelationKind::Composes, Multiplicity::One, Certainty::Declared),
+        rule("enum", RelationKind::Composes, Multiplicity::One, Certainty::Declared),
+    };
+    return t;
+}
+
 RuleTable RuleTable::fromJson5(const std::string& text, std::string* error) {
     return RuleTables::fromJson5(text, error).forLanguage("c++");
 }
@@ -243,6 +267,7 @@ RuleTable RuleTable::fromFile(const std::string& path, std::string* error) {
 RuleTables RuleTables::defaults() {
     RuleTables tables;
     tables.set("c++", RuleTable::cppDefaults());
+    tables.set("bob", RuleTable::bobDefaults());
     return tables;
 }
 
@@ -381,6 +406,23 @@ Classification RuleTable::classify(const Field& field, const BaseLookup& bases) 
             target = r->argument < at->arguments.size() ? &at->arguments[r->argument] : nullptr;
             while (target != nullptr && target->kind == TypeRef::Kind::Pointer && !target->arguments.empty()) {
                 target = &target->arguments.front();   // gsl::owner<T*> holds a T
+            }
+            // On through what the holder holds, counting as the walk above does.
+            for (int more = 0; lookThrough && more < 16 && target != nullptr && target->id.empty(); ++more) {
+                const Rule* inner = ruleFor(target->name);
+                if (inner == nullptr) {
+                    break;
+                }
+                if (inner->multiplicity == Multiplicity::Many || inner->multiplicity == Multiplicity::Keyed) {
+                    multiplicity = inner->multiplicity;
+                    if (result.container.empty()) {
+                        result.container = target->name;
+                    }
+                } else if (multiplicity == Multiplicity::One) {
+                    multiplicity = inner->multiplicity;
+                }
+                result.wrappers.push_back(target->name);
+                target = inner->argument < target->arguments.size() ? &target->arguments[inner->argument] : nullptr;
             }
             if (key == "*" && target != nullptr) {
                 if (!componentBase.empty() && derivesFrom(*target, componentBase, bases)) {

@@ -35,6 +35,21 @@ namespace CodeToolsVsix
     // The messages of the problem ranges at offset, errors first, one per line; "" when there are none.
     std::string problemMessagesAt(const std::vector<const std::vector<newui::text::TextStyleRange>*>& layers, std::size_t offset);
 
+    // How long ago the user typed.
+    enum class TypingPhase
+    {
+        Idle,      // not typing: the caret left the line, or the file was saved
+        Typing,
+        Settled,   // paused for the diagnostics delay
+        Paused     // paused for long enough to want to know
+    };
+    // What to show of `found` (a layer's ranges for `text`, other styles included) while the user types at `caret`; `shown`
+    // is what the layer shows now. A problem already shown stays and one that is gone goes at once. A new one waits: on the
+    // caret's line until the pause (then quietly, see kQuietProblemStyleName), elsewhere until typing settles and the
+    // caret's line has none waiting, since it may only follow from the unfinished line.
+    std::vector<newui::text::TextStyleRange> problemsWhileTyping(const std::vector<newui::text::TextStyleRange>& found,
+        const std::vector<newui::text::TextStyleRange>& shown, const std::wstring& text, std::size_t caret, TypingPhase phase);
+
     // The problems among ranges (the styled ranges of a text control), one per line, in line order. A
     // line with both an error and a warning is an error. Ranges of any other style are ignored.
     std::vector<Problem> collectProblems(const std::vector<newui::text::TextStyleRange>& ranges,

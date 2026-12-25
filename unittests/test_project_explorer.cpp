@@ -1522,3 +1522,74 @@ TEST(WorkspaceInfoTest, TheUsersIncludeFoldersReachTheEditorWhateverTheCommandLi
     std::error_code ec;
     fs::remove_all(root, ec);
 }
+
+// CL-6: another language's types come from outside (bob's from BobClassesController), under their module.
+TEST_F(ClassRowsTest, ProvidedTypesGetRowsOfTheirOwn) {
+    const auto type = [](const std::string& name, classmodel::TypeKind kind) {
+        classmodel::Type t;
+        t.id = "bob:scene::" + name;
+        t.name = name;
+        t.qualifiedName = "scene." + name;
+        t.language = "bob";
+        t.kind = kind;
+        t.accessLevels = { classmodel::Access::Public, classmodel::Access::Private };
+        t.decl.file = "C:/bob/scene.bob";
+        t.decl.line = 3;
+        t.definition = t.decl;
+        return t;
+    };
+    classmodel::Type item = type("Item", classmodel::TypeKind::Class);
+    classmodel::Type list = type("List", classmodel::TypeKind::Class);
+    list.fields.resize(1);
+    list.fields[0].id = list.id + "/items";
+    list.fields[0].name = "items";
+    list.fields[0].access = classmodel::Access::Private;
+    classmodel::TypeRef target;
+    target.kind = classmodel::TypeRef::Kind::Named;
+    target.name = "scene.Item";
+    target.id = item.id;
+    classmodel::TypeRef held = target;
+    held.name = "class";
+    held.id.clear();
+    held.arguments = { target };
+    list.fields[0].type.kind = classmodel::TypeRef::Kind::Named;
+    list.fields[0].type.name = "array";
+    list.fields[0].type.spelling = "array of: Item";
+    list.fields[0].type.arguments = { held };
+    list.methods.resize(1);
+    list.methods[0].id = list.id + "/-at:";
+    list.methods[0].name = "at:";
+    list.methods[0].signature = "at: (i: int32) -> Item";
+    list.methods[0].access = classmodel::Access::Public;
+    list.methods[0].definition = list.decl;
+
+    explorer_->provideTypes("bob", { { "C:/bob/scene.bob", { item, list, type("Tint", classmodel::TypeKind::Enum) } } });
+    EXPECT_EQ(rowAt({ "namespace scene", "class List", "private", "items" }), "items   array of: Item   owns *");
+    EXPECT_EQ(rowAt({ "namespace scene", "class List", "public", "at:" }), "at:   at: (i: int32) -> Item") << "no () on a selector";
+    EXPECT_FALSE(rowAt({ "namespace scene", "enum Tint" }).empty());
+    EXPECT_FALSE(rowAt({ "namespace shapes", "class Canvas" }).empty()) << "C++'s stay";
+
+    explorer_->setFilter(L"scene.list");
+    EXPECT_FALSE(rowAt({ "namespace scene", "class List" }).empty());
+    explorer_->setFilter(L"");
+
+    explorer_->provideTypes("bob", { { "C:/bob/scene.bob", { item } } });
+    EXPECT_EQ(rows(pathTo({ "namespace scene" })).size(), 1u) << "List and Tint are gone";
+    explorer_->provideTypes("bob", { { "C:/bob/scene.bob", {} } });
+    EXPECT_FALSE(hasRow(rows(), "namespace scene"));
+
+    explorer_->setTypesNote("No bob classes: why");
+    EXPECT_EQ(rows().front(), "No bob classes: why");
+    EXPECT_FALSE(rowAt({ "namespace shapes", "class Canvas" }).empty()) << "C++'s stay";
+    explorer_->setTypesNote("");
+    EXPECT_FALSE(hasRow(rows(), "No bob classes: why"));
+}
+
+TEST_F(ProjectExplorerTest, AMissingCompilerIsSaidInsteadOfNothingIndexed) {
+    const std::filesystem::path empty = dir_ / "only_bob";
+    std::filesystem::create_directories(empty);
+    explorer_->setRoot(empty.generic_string());
+    EXPECT_EQ(rows(), std::vector<std::string>{ "Nothing is indexed yet." });
+    explorer_->setTypesNote("No bob classes: why");
+    EXPECT_EQ(rows(), std::vector<std::string>{ "No bob classes: why" });
+}

@@ -108,6 +108,7 @@ namespace CodeToolsVsix
         std::size_t column = 0;
         std::size_t endColumn = 0;
         std::string search;      // lower case text a filter is matched against (a qualified name, a path)
+        std::string language;    // Symbols: the row's language when it isn't C++ ("bob")
         std::string iconHint;    // a finer kind the type does not say: a product's "test", a function's "method", "ctor", "dtor"
         // The class view (ExplorerClasses.h): what the row stands for, where it is defined when that is elsewhere, and
         // whether it is shown greyed (an inherited member) or open when its parent first opens (public, protected).

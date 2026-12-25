@@ -207,12 +207,12 @@ namespace CodeToolsVsix
                 self = m.id == place.memberId ? &m : self;
             }
             const bool special = self != nullptr && (self->name == type->name || self->name == "~" + type->name);
-            if (!special) {
+            if (!special && backend->supports(MemberEditRequest::Op::Rename)) {
                 MemberEditAction renameIt = request(MemberEditRequest::Op::Rename);
                 renameIt.ask = MemberEditAction::Ask::Rename;
                 add(menu, "Re&name (F2)", renameIt);
             }
-            if (self == nullptr) {
+            if (self == nullptr && backend->supports(MemberEditRequest::Op::FieldType)) {
                 MemberEditAction typeIt = request(MemberEditRequest::Op::FieldType);
                 typeIt.ask = MemberEditAction::Ask::FieldType;
                 add(menu, "Change T&ype", typeIt);
@@ -222,12 +222,17 @@ namespace CodeToolsVsix
                 } else {
                     ownership->free();
                 }
-            } else if (!special) {
+            } else if (self != nullptr && !special && backend->supports(MemberEditRequest::Op::Signature)) {
                 MemberEditAction signature = request(MemberEditRequest::Op::Signature);
                 signature.ask = MemberEditAction::Ask::Signature;
                 add(menu, "Change Si&gnature...", signature);
             }
-            menu.addChild(new newui::MenuItem("-"))->setSeparator(true);
+            auto separate = [&menu]() {
+                if (!menu.children().empty()) {
+                    menu.addChild(new newui::MenuItem("-"))->setSeparator(true);
+                }
+            };
+            separate();
             for (classmodel::Access level : type->accessLevels) {
                 if (level == current) {
                     continue;
@@ -239,12 +244,12 @@ namespace CodeToolsVsix
                                                                     : "Make Pri&vate",
                     a);
             }
-            menu.addChild(new newui::MenuItem("-"))->setSeparator(true);
+            separate();
             const classmodel::Method* method = nullptr;
             for (const classmodel::Method& m : type->methods) {
                 method = m.id == place.memberId ? &m : method;
             }
-            if (method != nullptr) {
+            if (method != nullptr && backend->supports(MemberEditRequest::Op::Toggle)) {
                 const std::pair<const char*, std::pair<MemberEditRequest::Toggle, bool>> toggles[] = {
                     { "&Virtual", { MemberEditRequest::Toggle::Virtual, method->isVirtual } },
                     { "&Const", { MemberEditRequest::Toggle::Const, method->isConst } },
@@ -258,21 +263,23 @@ namespace CodeToolsVsix
                     a.request.on = !t.second.second;
                     add(menu, t.first, a, t.second.second);
                 }
-                if (!method->definition && !method->isPure) {
+                if (!method->definition && !method->isPure && backend->supports(MemberEditRequest::Op::Implement)) {
                     add(menu, "&Implement", request(MemberEditRequest::Op::Implement));
                 }
-            } else {
+            } else if (method == nullptr && backend->supports(MemberEditRequest::Op::Initializer)) {
                 MemberEditAction a = request(MemberEditRequest::Op::Initializer);
                 a.ask = MemberEditAction::Ask::Initializer;
                 add(menu, "&Initializer...", a);
             }
-            MemberEditAction comment = request(MemberEditRequest::Op::DocComment);
-            comment.ask = MemberEditAction::Ask::Comment;
-            add(menu, "Co&mment...", comment);
+            if (backend->supports(MemberEditRequest::Op::DocComment)) {
+                MemberEditAction comment = request(MemberEditRequest::Op::DocComment);
+                comment.ask = MemberEditAction::Ask::Comment;
+                add(menu, "Co&mment...", comment);
+            }
             add(menu, "&Delete", request(MemberEditRequest::Op::Delete));
             return;
         }
-        if (!place.isBand) {
+        if (!place.isBand && backend->supports(MemberEditRequest::Op::Rename)) {
             MemberEditAction renameIt = request(MemberEditRequest::Op::Rename);
             renameIt.ask = MemberEditAction::Ask::Rename;
             add(menu, "Re&name Class (F2)", renameIt);
@@ -290,7 +297,7 @@ namespace CodeToolsVsix
         addMethod.request.access = access;
         addMethod.ask = MemberEditAction::Ask::AddMethod;
         add(menu, "Add &Method...", addMethod);
-        if (place.isBand) {
+        if (place.isBand || !backend->supports(MemberEditRequest::Op::Implement)) {
             return;
         }
         bool undefined = false;
@@ -404,8 +411,10 @@ namespace CodeToolsVsix
             case MemberEditAction::Ask::AddMethod: {
                 const bool method = action.ask == MemberEditAction::Ask::AddMethod;
                 const std::string where = accessWord(r.access);
-                const std::string message = "A " + where + (method ? " method of " : " field of ") + type->name +
-                                            (method ? " (\"void draw(Canvas& canvas) const\"):" : " (\"int count_ = 0\"):");
+                const bool bob = type->language == "bob";
+                const std::string example = method ? (bob ? "draw: (at: Point) -> bool" : "void draw(Canvas& canvas) const")
+                                                   : (bob ? "count: int32 := 0" : "int count_ = 0");
+                const std::string message = "A " + where + (method ? " method of " : " field of ") + type->name + " (\"" + example + "\"):";
                 return askText(owner, method ? "Add Method" : "Add Field", message, r.text, false) && !r.text.empty();
             }
             case MemberEditAction::Ask::Initializer: {

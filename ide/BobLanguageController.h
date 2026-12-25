@@ -58,8 +58,6 @@ namespace codetools
         // Takes the server's marks out of the editor and its rows out of Problems.
         void clearShown(const std::string& path, Document& document);
         void clearMarks();
-        // The options for a document that is a uefi or freestanding target's main file (null: the server's).
-        bool optionsFor(const std::string& path, build::BobServeOptions& out) const;
 
         BuildController* build_ = nullptr;
         // Not a component: a child process and its reader thread.
@@ -68,6 +66,5 @@ namespace codetools
         std::string failedKey_;   // started with these and ended or failed: not again until they change
         build::BobServeOptions serverOptions_;
         std::map<std::string, Document> documents_;   // by path (UTF-8, as sent)
-        std::uint64_t markRun_ = 0;   // each showBuildProblems() call replaces the layer: a new run every time
     };
 }

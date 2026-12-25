@@ -120,6 +120,8 @@ namespace CodeToolsVsix
         virtual ~ClassEditBackend() = default;
         virtual std::string language() const = 0;
 
+        // Whether plan() knows the operation at all: the views leave out what it doesn't.
+        virtual bool supports(MemberEditRequest::Op op) const { (void)op; return true; }
         // Why a member can't be edited from the views ("" when it can): it comes from a macro, an #if branch...
         virtual std::string notEditable(const classmodel::Type& owner, const std::string& memberId) const = 0;
         // The bases' virtual methods `classId` doesn't override yet: (method id, label), nearest base first.

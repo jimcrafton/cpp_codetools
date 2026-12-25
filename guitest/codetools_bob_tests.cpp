@@ -358,14 +358,19 @@ TEST(CodetoolsBobGui, TypingAnErrorShowsBobcsSquiggleF12GoesToTheDeclarationAndH
         }
         return out;
     };
-    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return styleAt(app.textStyles("cppEditorText"), priceAt + 2) == "problem"; }))
+    ASSERT_TRUE(waitFor(std::chrono::seconds(6), [&]() { return styleAt(app.textStyles("cppEditorText"), priceAt + 2) == "problemQuiet"; }))
         << "no squiggle on pricey\n" << around();
     const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - typed);
     std::cout << "squiggle after " << took.count() << " ms" << std::endl;
-    EXPECT_LT(took.count(), 2000) << "B-3 asks for about a second";
+    EXPECT_GT(took.count(), 1500) << "the line being typed waits for a pause";
+    EXPECT_LT(took.count(), 4000);
+    app.key(VK_DOWN);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(1), [&]() { return styleAt(app.textStyles("cppEditorText"), priceAt + 2) == "problem"; }))
+        << "off the line: with its message\n" << around();
+    app.key(VK_UP);
 
     app.key(VK_BACK);
-    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return styleAt(app.textStyles("cppEditorText"), priceAt + 2) != "problem"; }))
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return styleAt(app.textStyles("cppEditorText"), priceAt + 2).rfind("problem", 0) != 0; }))
         << "the squiggle stays after the fix";
 
     // F12 on `cost` in `item cost`: the caret goes to `msg cost` (line 5).

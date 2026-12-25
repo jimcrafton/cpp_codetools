@@ -924,7 +924,7 @@ namespace CodeToolsVsix
         }
         const ClassEditBackend* backend = backendFor(selectedId_);
         const classmodel::Type* type = model_->snapshot().find(selectedId_);
-        if (backend == nullptr || type == nullptr) {
+        if (backend == nullptr || type == nullptr || !backend->supports(MemberEditRequest::Op::Rename)) {
             return;
         }
         if (!action.request.memberId.empty()) {
@@ -1340,7 +1340,9 @@ namespace CodeToolsVsix
         }
         const bool canEdit = editable(box.id);
         const classmodel::Type* type = canEdit ? model_->snapshot().find(box.id) : nullptr;
-        if (type != nullptr) {
+        const bool templates = supports(box.id, MemberEditRequest::Op::TemplateParameter);
+        const bool types = supports(box.id, MemberEditRequest::Op::FieldType);
+        if (type != nullptr && templates) {
             // Each parameter: click to rename it (positions measured along "<T, N>").
             if (argsWidth > 0.0) {
                 double px = nameX + width(bold, name) + width(bold, "<");
@@ -1433,7 +1435,7 @@ namespace CodeToolsVsix
                         method = m.id == row.node.symbolId ? &m : method;
                     }
                 }
-                if (method != nullptr) {
+                if (method != nullptr && templates) {
                     // "<>": template <typename U> on the method, or off.
                     const bool isTemplate = !method->templateParams.empty();
                     const newui::Rect toggle(static_cast<float>(right) - kButtonWidth, rr.top(), kButtonWidth, rr.height());
@@ -1451,7 +1453,7 @@ namespace CodeToolsVsix
                     right -= w;
                     const ExplorerNode::Tone tone = c < row.node.cellTones.size() ? row.node.cellTones[c] : ExplorerNode::Tone::Normal;
                     text(ctx, smallFont, right, baselineIn(smallFont, rr.top(), rr.height()), cell, rowSelected ? nameColor : toneColor(tone));
-                    if (row.isField && c + 1 == row.node.cells.size() && box.state == State::Class) {
+                    if (row.isField && c + 1 == row.node.cells.size() && types) {
                         // The relationship badge opens the ownership menu.
                         if (const classmodel::Type* type = model_->snapshot().find(box.id)) {
                             for (const classmodel::Field& field : type->fields) {
@@ -1470,7 +1472,7 @@ namespace CodeToolsVsix
                     const std::string detail = fit(mono, row.node.detail, right - x);
                     text(ctx, mono, x, baselineIn(mono, rr.top(), rr.height()), detail,
                          rowSelected ? nameColor : row.node.detailTone == ExplorerNode::Tone::Template ? toneColor(row.node.detailTone) : muted);
-                    if (type != nullptr && !row.node.muted && (row.isField || method != nullptr)) {
+                    if (types && type != nullptr && !row.node.muted && (row.isField || method != nullptr)) {
                         // The type (a method's: its return type): click to change it.
                         addSpot(Spot::Kind::Type, newui::Rect(static_cast<float>(x), rr.top(), static_cast<float>(width(mono, detail)), rr.height()),
                                 box.id, row.node.symbolId, row.node.detail, 0, row.isField);
@@ -1518,6 +1520,11 @@ namespace CodeToolsVsix
     {
         const Box* box = model_->box(boxId);
         return box != nullptr && box->state == State::Class && backendFor(boxId) != nullptr;
+    }
+
+    bool ClassDiagramCanvas::supports(const std::string& boxId, MemberEditRequest::Op op) const
+    {
+        return editable(boxId) && backendFor(boxId)->supports(op);
     }
 
     bool ClassDiagramCanvas::clickSpot(const newui::Point& local)
@@ -1645,7 +1652,7 @@ namespace CodeToolsVsix
         for (std::size_t i = boxes.size(); i-- > 0;) {
             const newui::Rect& b = boxes[i].bounds;
             const newui::Rect grip(b.left() - kEdgeGrip, b.top() - kEdgeGrip, b.width() + kEdgeGrip * 2.0f, b.height() + kEdgeGrip * 2.0f);
-            if (inside(grip, d) && !inside(b, d) && boxes[i].state == State::Class && editable(boxes[i].id)) {
+            if (inside(grip, d) && !inside(b, d) && supports(boxes[i].id, MemberEditRequest::Op::AddRelationship)) {
                 boxId = boxes[i].id;
                 return true;
             }
@@ -1744,7 +1751,7 @@ namespace CodeToolsVsix
         namespace cg = cpptools_codegen;
         const classmodel::Type* from = model_->snapshot().find(fromId);
         const classmodel::Type* to = model_->snapshot().find(toId);
-        if (from == nullptr || to == nullptr || !editable(fromId)) {
+        if (from == nullptr || to == nullptr || from->language != to->language || !supports(fromId, MemberEditRequest::Op::AddRelationship)) {
             return;
         }
         const std::string spelled = CppClassEditBackend::spelledName(*from, *to);
@@ -1811,7 +1818,7 @@ namespace CodeToolsVsix
         const ClassSnapshot& classes = model_->snapshot();
         const classmodel::Type* from = classes.find(fromId);
         const classmodel::Type* to = classes.find(toId);
-        if (from == nullptr || to == nullptr || !editable(fromId)) {
+        if (from == nullptr || to == nullptr || from->language != to->language || !supports(fromId, MemberEditRequest::Op::TransferMember)) {
             return;
         }
         std::string name;
@@ -1905,7 +1912,7 @@ namespace CodeToolsVsix
 
     void ClassDiagramCanvas::showOwnershipMenu(const std::string& boxId, const std::string& memberId)
     {
-        if (!editable(boxId)) {
+        if (!supports(boxId, MemberEditRequest::Op::FieldType)) {
             return;
         }
         MemberMenuPlace place;
@@ -2448,7 +2455,7 @@ namespace CodeToolsVsix
         const std::string member = row != nullptr && !row->isField && !row->node.muted ? row->node.symbolId : std::string();
         chips_.clear();
         chipsFor_ = member;
-        if (member.empty() || !editable(selectedId_)) {
+        if (member.empty() || !supports(selectedId_, MemberEditRequest::Op::Signature)) {
             return;
         }
         std::string written;

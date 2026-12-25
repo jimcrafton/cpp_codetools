@@ -104,11 +104,12 @@ struct Type {
     std::string name;
     std::string qualifiedName;
     TypeKind kind = TypeKind::Class;
-    std::string language;                 // "c++", later "bob"
+    std::string language;                 // "c++", "bob"
     std::vector<Access> accessLevels;     // the sections a box shows, in order
     std::vector<std::string> templateParams;
     std::vector<std::string> baseIds;     // resolved bases
     std::vector<std::string> baseNames;   // their qualified names, parallel to baseIds
+    std::vector<std::string> implementedIds;   // those of baseIds it implements rather than inherits (bob protocols)
     std::vector<std::string> baseSpellings;   // bases that could not be resolved, as written
     // Every class reached through bases outside the project, transitively (Form : newui::View gives newui::View,
     // newui::Component): those can't change while the project is edited, so they're recorded, not looked up.

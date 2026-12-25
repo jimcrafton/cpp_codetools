@@ -12,6 +12,7 @@
 #include <fstream>
 #include <functional>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -207,6 +208,43 @@ TEST(CodetoolsGui, HoverSaysWhatACppNameIsAndF12OpensItsDefinition) {
 
 // Typing a plain word opens the list too: "it" lists the local `item`; typed out in full, Enter is a new line, not a
 // choice; a word in a comment opens nothing.
+// An unfinished line isn't marked while it is being typed: only once typing pauses for long (the squiggle alone), and with its
+// message when the caret leaves it.
+TEST(CodetoolsGui, AnUnfinishedLineIsNotMarkedWhileItIsTyped) {
+    TempFolder folder("codetools_gui_unfinished_");
+    folder.write("CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\nproject(shop CXX)\nadd_executable(shop main.cpp)\n");
+    folder.write("main.cpp", "int main()\n{\n    int total = 0;\n    \n    return total;\n}\n");
+    guitest::App app = launchCodetools(folder);
+    app.clickSegment("explorerModes", 0);   // Files
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.findRow("explorerTree", "main.cpp"); return true; }));
+    app.doubleClickRow("explorerTree", "main.cpp");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("cppEditorText").find("int total") != std::string::npos; }));
+    const auto marks = [&]() {
+        std::string out;
+        for (const guitest::Reply& range : app.textStyles("cppEditorText").objects("ranges")) {
+            const std::string style = range.text("style");
+            if (style.rfind("problem", 0) == 0) {
+                out += (out.empty() ? "" : " ") + style;
+            }
+        }
+        return out;
+    };
+    std::this_thread::sleep_for(std::chrono::seconds(2));   // the first parse
+    ASSERT_EQ(marks(), "");
+
+    app.clickAt(app.textPoint("cppEditorText", app.textOf("cppEditorText").find("    \n    return") + 4));
+    app.type(L"total");
+    const auto typed = std::chrono::steady_clock::now();
+    while (std::chrono::steady_clock::now() - typed < std::chrono::milliseconds(1300)) {   // past the diagnostics delay
+        ASSERT_EQ(marks(), "") << "still on the line";
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    EXPECT_TRUE(waitFor(std::chrono::seconds(4), [&]() { return marks() == "problemQuiet"; })) << marks();
+    app.key(VK_ESCAPE);   // a completion list still open
+    app.key(VK_UP);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(2), [&]() { return marks() == "problem"; })) << marks();
+}
+
 TEST(CodetoolsGui, CompletionOpensWhileTypingAPlainWord) {
     TempFolder folder("codetools_gui_cpp_word_");
     folder.write("CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\nproject(shop CXX)\nadd_executable(shop main.cpp)\n");

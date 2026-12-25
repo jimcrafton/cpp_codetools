@@ -168,3 +168,56 @@ TEST(BobServe, DiagnosticsDefinitionAndHoverFromBobc) {
     server.hover(path, 1, 1, [&](bool ok, const std::optional<BobHover>&) { after = ok; });
     EXPECT_FALSE(after);
 }
+
+TEST(BobServe, ClassesOfADocumentAndWhetherItParses) {
+    const fs::path bobc = serveBobc();
+    if (bobc.empty()) {
+        GTEST_SKIP() << "no bobc with --serve";
+    }
+    BobServer server;
+    std::string error;
+    ASSERT_TRUE(server.start(bobc, {}, nullptr, nullptr, error)) << error;
+    const std::string text = "program scene, 1.0.0\n{\n"
+                             "    class Shape {\n"
+                             "        public { items: array of: Shape; byName: hashtable keys: string values: Shape; }\n"
+                             "        private { @[weak] parent: Shape?; }\n"
+                             "        @[static] msg at: (x: int32) -> int32 { return x; }\n"
+                             "    }\n"
+                             "    extends Shape { msg more { } }\n"
+                             "    msg main: (args: array) -> int32 { return 0; }\n}\n";
+    ASSERT_TRUE(server.open("scene.bob", text, 3));
+    Inbox<std::vector<BobType>> classes;
+    Inbox<std::int64_t> versions;
+    server.classes("scene.bob", [&](bool ok, std::int64_t version, const std::vector<BobType>& types) {
+        versions.put(ok ? version : -1);
+        classes.put(types);
+    });
+    Inbox<BobDiagnostics> found;
+    server.diagnostics("scene.bob", [&](bool, const BobDiagnostics& d) { found.put(d); });
+    server.change("scene.bob", "program scene, 1.0.0\n{ class Shape { public { items: ; } }\n", 4);
+    server.diagnostics("scene.bob", [&](bool, const BobDiagnostics& d) { found.put(d); });
+    ASSERT_TRUE(found.waitFor(2));
+    EXPECT_EQ(versions.items().at(0), 3);
+    const std::vector<BobType> types = classes.items().at(0);
+    ASSERT_EQ(types.size(), 1u);
+    const BobType& shape = types[0];
+    EXPECT_EQ(shape.kind + " " + shape.module + " " + shape.name, "class scene Shape");
+    ASSERT_EQ(shape.fields.size(), 3u);
+    EXPECT_EQ(shape.fields[0].type.container, "array");
+    ASSERT_EQ(shape.fields[0].type.value.size(), 1u);
+    EXPECT_EQ(shape.fields[0].type.value[0].name, "Shape");
+    EXPECT_TRUE(shape.fields[0].type.value[0].resolved);
+    EXPECT_EQ(shape.fields[1].type.key.size(), 1u);
+    EXPECT_EQ(shape.fields[2].access, "private");
+    EXPECT_TRUE(shape.fields[2].type.optional);
+    EXPECT_EQ(shape.fields[2].type.attributes, std::vector<std::string>{ "weak" });
+    const BobRange range = shape.fields[2].range;
+    EXPECT_EQ(text.substr(range.offset, range.endOffset - range.offset), "@[weak] parent: Shape?;");
+    ASSERT_EQ(shape.messages.size(), 2u);
+    EXPECT_TRUE(shape.messages[0].classSide);
+    ASSERT_EQ(shape.messages[0].parameters.size(), 1u);
+    EXPECT_EQ(shape.messages[0].parameters[0].keyword, "at:");
+    EXPECT_TRUE(shape.messages[1].extension);
+    EXPECT_FALSE(hasSyntaxError(found.items().at(0)));
+    EXPECT_TRUE(hasSyntaxError(found.items().at(1)));
+}

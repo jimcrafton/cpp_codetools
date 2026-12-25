@@ -119,7 +119,8 @@ namespace codetools
             intOption(S::kHighlightDelayMs, "Text Editor/C++", "Highlight delay",
                       "How long typing must pause before colors and folds are recomputed.", 0, 5000, "ms"),
             intOption(S::kDiagnosticsDelayMs, "Text Editor/C++", "Diagnostics delay",
-                      "How long typing must pause before the code is parsed again for errors.", 0, 10000, "ms"),
+                      "How long typing must pause before new errors show, in C++ and bob. On the line being typed they wait longer: until the "
+                      "caret leaves it, the file is saved, or typing pauses for two seconds.", 0, 10000, "ms"),
             intOption(S::kCompletionUnits, "Text Editor/C++", "Files kept ready for completion",
                       "How many C++ files, the last ones completed in, keep a parse of their own for fast completion. Each takes "
                       "memory, more for a file with large headers.", 1, 8, "files"),

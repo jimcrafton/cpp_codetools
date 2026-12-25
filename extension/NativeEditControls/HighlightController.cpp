@@ -137,6 +137,13 @@ namespace CodeToolsVsix
         warningTint.a = kProblemLineTint;
         warning->setLineBackgroundColor(warningTint);
         sheet->addStyle(warning);
+        for (const auto& [name, loud] : { std::make_pair(kQuietProblemStyleName, problem), std::make_pair(kQuietWarningStyleName, warning) }) {
+            auto* quiet = new newui::TextStyle(name);
+            quiet->setDecoration(loud->decoration());
+            quiet->setDecorationColor(loud->decorationColor());
+            quiet->setShowsAnnotation(false);
+            sheet->addStyle(quiet);
+        }
 
         // A translucent tint (white on a dark theme, black on a light one) - the text's own colors show
         // through, and the current match is the stronger of the two.
@@ -294,6 +301,21 @@ namespace CodeToolsVsix
         delays_[kOverlayPass] = delay;
     }
 
+    namespace
+    {
+        // Takes the squiggles out of a first pass's ranges.
+        std::vector<newui::text::TextStyleRange> takeProblems(std::vector<newui::text::TextStyleRange>& ranges)
+        {
+            std::vector<newui::text::TextStyleRange> problems;
+            const auto rest = std::stable_partition(ranges.begin(), ranges.end(), [](const newui::text::TextStyleRange& range) {
+                return range.style != kProblemStyleName && range.style != kWarningStyleName;
+            });
+            problems.assign(std::make_move_iterator(rest), std::make_move_iterator(ranges.end()));
+            ranges.erase(rest, ranges.end());
+            return problems;
+        }
+    }
+
     void HighlightController::clearOverlayAnalyzer()
     {
         overlayAnalyzer_ = nullptr;
@@ -346,7 +368,9 @@ namespace CodeToolsVsix
     void HighlightController::refresh()
     {
         const std::wstring text = newui::toWideString(control_.model().snapshot().str());
-        applyColors(analyzer_(text), {}, nullptr);
+        HighlightResult colors = analyzer_(text);
+        std::vector<newui::text::TextStyleRange> problems = takeProblems(colors.ranges);
+        applyColors(std::move(colors), std::move(problems), {}, nullptr);
         if (overlayAnalyzer_) {
             HighlightOverlay overlay = overlayAnalyzer_(text);
             std::vector<newui::text::TextStyleRange> ranges = withInactiveLook(overlay.ranges, fadeInactive_);
@@ -396,12 +420,13 @@ namespace CodeToolsVsix
         const newui::TextStyleSheet* sheet = currentSheet();   // never freed (see currentSheet())
         if (pass == kColorPass) {
             std::thread([this, finish, postIfAlive, analyzer = analyzer_, snapshot, sheet]() {
-                struct Done { HighlightResult result; newui::text::ExpandedStyleLayer expanded; };
+                struct Done { HighlightResult result; std::vector<newui::text::TextStyleRange> problems; newui::text::ExpandedStyleLayer expanded; };
                 auto done = std::make_shared<Done>();
                 done->result = analyzer(newui::toWideString(snapshot.str()));
+                done->problems = takeProblems(done->result.ranges);
                 done->expanded = newui::text::expandStyleLayer(*sheet, done->result.ranges);
                 postIfAlive([this, finish, done, sheet]() {
-                    finish([&]() { applyColors(std::move(done->result), std::move(done->expanded), sheet); });
+                    finish([&]() { applyColors(std::move(done->result), std::move(done->problems), std::move(done->expanded), sheet); });
                 });
             }).detach();
         } else {
@@ -420,7 +445,7 @@ namespace CodeToolsVsix
         }
     }
 
-    void HighlightController::applyColors(HighlightResult&& result, newui::text::ExpandedStyleLayer&& expanded,
+    void HighlightController::applyColors(HighlightResult&& result, std::vector<newui::text::TextStyleRange>&& problems, newui::text::ExpandedStyleLayer&& expanded,
         const newui::TextStyleSheet* expandedWith)
     {
         newui::TextStyleSheet* sheet = currentSheet();
@@ -431,6 +456,12 @@ namespace CodeToolsVsix
 
         // The overlay layer is for an older text, maybe, but the control has moved it along with the edits.
         control_.setStyleLayer(kColorsLayer, std::move(result.ranges), std::move(expanded), expandedWith);
+        if (problemFilter_) {
+            problemFilter_(kLexerLayer, problems);
+        }
+        if (!problems.empty() || (kLexerLayer < control_.styleLayerCount() && !control_.styleLayer(kLexerLayer).empty())) {
+            control_.setStyleLayer(kLexerLayer, std::move(problems));
+        }
 
         if (result.foldsValid) {
             std::vector<newui::text::TextFold> folds = std::move(result.folds);
@@ -453,8 +484,13 @@ namespace CodeToolsVsix
         newui::text::ExpandedStyleLayer&& expanded, const newui::TextStyleSheet* expandedWith, bool faded)
     {
         // It is for the text as it is (an older result is dropped before this), so it can show now.
-        if (faded != fadeInactive_) {
-            control_.setStyleLayer(kOverlayLayer, withInactiveLook(overlay.ranges, fadeInactive_));
+        const bool relooked = faded != fadeInactive_;
+        if (relooked) {
+            ranges = withInactiveLook(overlay.ranges, fadeInactive_);
+        }
+        const bool filtered = problemFilter_ && problemFilter_(kOverlayLayer, ranges);
+        if (relooked || filtered) {
+            control_.setStyleLayer(kOverlayLayer, std::move(ranges));
         } else {
             control_.setStyleLayer(kOverlayLayer, std::move(ranges), std::move(expanded), expandedWith);
         }

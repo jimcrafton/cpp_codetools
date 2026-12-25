@@ -1,0 +1,284 @@
+#include "BobClassEditBackend.h"
+
+#include <cpptools/projectindex.h>
+
+#include <newui/utils.h>
+
+#include <ExplorerClasses.h>
+
+#include <chrono>
+#include <condition_variable>
+#include <filesystem>
+#include <mutex>
+#include <set>
+
+namespace codetools
+{
+    using CodeToolsVsix::ClassEdit;
+    using CodeToolsVsix::EditCheck;
+    using CodeToolsVsix::EditCheckInput;
+    using CodeToolsVsix::EditContext;
+    using CodeToolsVsix::EditDiagnostic;
+    using CodeToolsVsix::MemberEditRequest;
+
+    namespace
+    {
+        constexpr std::chrono::seconds kCheckLimit{ 60 };   // for all of one check's answers
+
+        std::wstring widePath(const std::string& path)
+        {
+            return std::filesystem::u8path(path).make_preferred().wstring();
+        }
+
+        // Every file's errors, asked at once; false when bobc went away or the check was cancelled.
+        bool errorsOf(build::BobServer& server, const BobFolder& folder, const EditCheckInput& input,
+                      std::map<std::string, std::vector<build::BobProblem>>& out)
+        {
+            struct Answers
+            {
+                std::mutex mutex;
+                std::condition_variable wake;
+                std::size_t left = 0;
+                bool ok = true;
+                std::map<std::string, std::vector<build::BobProblem>> errors;
+            };
+            const auto answers = std::make_shared<Answers>();
+            answers->left = folder.files.size();
+            for (const auto& file : folder.files)
+            {
+                const std::string path = file.first;
+                server.diagnostics(path, [answers, path](bool ok, const build::BobDiagnostics& found) {
+                    std::lock_guard lock(answers->mutex);
+                    for (const build::BobProblem& problem : found.problems)
+                    {
+                        if (problem.severity == "error")
+                        {
+                            answers->errors[path].push_back(problem);
+                        }
+                    }
+                    answers->ok = answers->ok && ok;
+                    --answers->left;
+                    answers->wake.notify_all();
+                });
+            }
+            const auto until = std::chrono::steady_clock::now() + kCheckLimit;
+            std::unique_lock lock(answers->mutex);
+            while (answers->left > 0)
+            {
+                answers->wake.wait_for(lock, std::chrono::milliseconds(50));
+                if (input.cancelled() || std::chrono::steady_clock::now() > until)
+                {
+                    return false;
+                }
+            }
+            out = answers->errors;
+            return answers->ok;
+        }
+
+        std::vector<EditDiagnostic> newErrors(const BobFolder& folder, const std::string& subject, const EditCheckInput& input)
+        {
+            std::vector<EditDiagnostic> out;
+            build::BobServer server;
+            std::string error;
+            if (!server.start(folder.setup.bobc, folder.setup.options, nullptr, nullptr, error))
+            {
+                return out;
+            }
+            for (const auto& file : folder.files)
+            {
+                server.open(file.first, *file.second.text, 1, file.second.options ? &*file.second.options : nullptr);
+            }
+            std::map<std::string, std::vector<build::BobProblem>> before;
+            std::map<std::string, std::vector<build::BobProblem>> after;
+            if (!errorsOf(server, folder, input, before))
+            {
+                return out;
+            }
+            for (const auto& now : input.files)
+            {
+                const std::string path = cpptools::ProjectIndex::normalizePath(std::filesystem::path(now.first).generic_u8string());
+                const auto was = folder.files.find(path);
+                if (was != folder.files.end() && *was->second.text != now.second)
+                {
+                    server.change(path, now.second, 2);
+                }
+            }
+            if (!errorsOf(server, folder, input, after))
+            {
+                return out;
+            }
+            for (const auto& file : after)
+            {
+                std::multiset<std::string> known;
+                for (const build::BobProblem& problem : before[file.first])
+                {
+                    known.insert(problem.code + problem.message);
+                }
+                for (const build::BobProblem& problem : file.second)
+                {
+                    const auto had = known.find(problem.code + problem.message);
+                    if (had != known.end())
+                    {
+                        known.erase(had);
+                        continue;
+                    }
+                    EditDiagnostic d;
+                    d.path = widePath(file.first);
+                    d.line = problem.range.line;
+                    d.column = problem.range.column;
+                    d.message = problem.message + (problem.code.empty() ? "" : " [" + problem.code + "]");
+                    d.symbolId = subject;
+                    out.push_back(std::move(d));
+                }
+            }
+            return out;
+        }
+    }
+
+    bool BobClassEditBackend::supports(MemberEditRequest::Op op) const
+    {
+        using Op = MemberEditRequest::Op;
+        return op == Op::Access || op == Op::Delete || op == Op::AddField || op == Op::AddMethod;
+    }
+
+    BobFolder BobClassEditBackend::around(const BobFolder& folder, const std::string& path)
+    {
+        std::map<std::string, bobclasses::Unit> units;
+        std::map<std::string, std::vector<std::string>> filesOf;   // a module's name -> the files that say they are it
+        for (const auto& file : folder.files)
+        {
+            const bobclasses::Unit unit = bobclasses::unitOf(*file.second.text);
+            filesOf[unit.name].push_back(file.first);
+            units[file.first] = unit;
+        }
+        std::set<std::string> chosen{ path };
+        bool grew = true;
+        while (grew)   // its importers, through other modules too
+        {
+            grew = false;
+            for (const auto& unit : units)
+            {
+                for (const std::string& import : unit.second.imports)
+                {
+                    for (const std::string& file : filesOf[import])
+                    {
+                        grew = (chosen.count(file) != 0 && chosen.insert(unit.first).second) || grew;
+                    }
+                }
+            }
+        }
+        std::vector<std::string> pending(chosen.begin(), chosen.end());
+        while (!pending.empty())   // and what they all import
+        {
+            const std::string file = pending.back();
+            pending.pop_back();
+            for (const std::string& import : units[file].imports)
+            {
+                for (const std::string& needed : filesOf[import])
+                {
+                    if (chosen.insert(needed).second)
+                    {
+                        pending.push_back(needed);
+                    }
+                }
+            }
+        }
+        BobFolder out;
+        out.setup = folder.setup;
+        for (const std::string& file : chosen)
+        {
+            const auto found = folder.files.find(file);
+            if (found != folder.files.end())
+            {
+                out.files.insert(*found);
+            }
+        }
+        return out;
+    }
+
+    std::vector<EditCheck> BobClassEditBackend::checksFor(const MemberEditRequest& request, const EditContext& context) const
+    {
+        const classmodel::Type* type = context.classes != nullptr ? context.classes->find(request.classId) : nullptr;
+        BobFolder folder;
+        onFolderWanted.syncCallFirst(*this, folder);
+        if (type == nullptr || folder.setup.bobc.empty())
+        {
+            return {};
+        }
+        const auto related = std::make_shared<const BobFolder>(around(folder, type->decl.file));
+        const std::string subject = request.memberId.empty() || request.op == MemberEditRequest::Op::Delete ? request.classId : request.memberId;
+        return { [related, subject](const EditCheckInput& input) { return newErrors(*related, subject, input); } };
+    }
+
+    bool BobClassEditBackend::plan(const MemberEditRequest& request, const EditContext& context, ClassEdit& edit, std::string& error) const
+    {
+        using Op = MemberEditRequest::Op;
+        const classmodel::Type* type = context.classes != nullptr ? context.classes->find(request.classId) : nullptr;
+        if (!supports(request.op))
+        {
+            error = "that edit isn't available for bob classes yet";
+            return false;
+        }
+        if (type == nullptr)
+        {
+            error = "the class isn't in the class model yet";
+            return false;
+        }
+        const std::string& path = type->decl.file;
+        bobclasses::Source source;
+        const std::string text = context.textOf(widePath(path));
+        onSourceWanted.syncCallFirst(*this, path, text, source, error);
+        if (!error.empty())
+        {
+            return false;
+        }
+        CodeToolsVsix::ClassEditFile file;
+        file.path = widePath(path);
+        std::string member;
+        for (const classmodel::Field& f : type->fields)
+        {
+            member = f.id == request.memberId ? f.name : member;
+        }
+        for (const classmodel::Method& m : type->methods)
+        {
+            member = m.id == request.memberId ? m.name : member;
+        }
+        bool planned = false;
+        switch (request.op)
+        {
+            case Op::Access:
+                planned = bobclasses::planAccess(source, request.classId, request.memberId, request.access, file.edits, error);
+                edit.label = "Make " + member + (request.access == classmodel::Access::Private ? " private" : " public");
+                break;
+            case Op::Delete:
+                planned = bobclasses::planDelete(source, request.classId, request.memberId, file.edits, error);
+                edit.label = "Delete " + member;
+                break;
+            case Op::AddField:
+                planned = bobclasses::planAddField(source, request.classId, request.access, request.text, file.edits, error);
+                edit.label = "Add a field to " + type->name;
+                break;
+            default:
+                planned = bobclasses::planAddMessage(source, request.classId, request.access, request.text, file.edits, error);
+                edit.label = "Add a message to " + type->name;
+                break;
+        }
+        if (!planned)
+        {
+            return false;
+        }
+        edit.files.push_back(std::move(file));
+        edit.subjects = { request.memberId.empty() || request.op == Op::Delete ? request.classId : request.memberId };
+        BobFolder folder;
+        onFolderWanted.syncCallFirst(*this, folder);
+        for (const auto& other : around(folder, path).files)
+        {
+            if (other.first != path)
+            {
+                edit.reads.push_back(widePath(other.first));
+            }
+        }
+        edit.ownChecks = checksFor(request, context);
+        return true;
+    }
+}

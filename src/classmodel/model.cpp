@@ -31,6 +31,7 @@ bool Method::operator==(const Method& o) const {
 bool Type::operator==(const Type& o) const {
     return id == o.id && name == o.name && qualifiedName == o.qualifiedName && kind == o.kind && language == o.language &&
            accessLevels == o.accessLevels && templateParams == o.templateParams && baseIds == o.baseIds &&
+           implementedIds == o.implementedIds &&
            baseNames == o.baseNames && outsideBases == o.outsideBases &&
            baseSpellings == o.baseSpellings && fields == o.fields && methods == o.methods && decl == o.decl &&
            definition == o.definition;

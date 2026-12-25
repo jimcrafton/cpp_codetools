@@ -25,6 +25,66 @@ namespace CodeToolsVsix
             }
             return starts;
         }
+
+        std::size_t lineOf(const std::vector<std::size_t>& starts, std::size_t offset)
+        {
+            return static_cast<std::size_t>(std::upper_bound(starts.begin(), starts.end(), offset) - starts.begin()) - 1;
+        }
+
+        bool isError(const newui::text::TextStyleRange& range)
+        {
+            return range.style == kProblemStyleName || range.style == kQuietProblemStyleName;
+        }
+
+        bool isWarning(const newui::text::TextStyleRange& range)
+        {
+            return range.style == kWarningStyleName || range.style == kQuietWarningStyleName;
+        }
+    }
+
+    std::vector<newui::text::TextStyleRange> problemsWhileTyping(const std::vector<newui::text::TextStyleRange>& found,
+        const std::vector<newui::text::TextStyleRange>& shown, const std::wstring& text, std::size_t caret, TypingPhase phase)
+    {
+        if (phase == TypingPhase::Idle) {
+            return found;
+        }
+        const std::vector<std::size_t> starts = lineStarts(text);
+        const std::size_t typed = lineOf(starts, caret);
+        // The one like it on show, on the same line (the control moved it along with the edits).
+        const auto before = [&](const newui::text::TextStyleRange& range) -> const newui::text::TextStyleRange* {
+            for (const newui::text::TextStyleRange& other : shown) {
+                if ((isError(other) || isWarning(other)) && isError(other) == isError(range) && other.annotation == range.annotation &&
+                    lineOf(starts, other.start) == lineOf(starts, range.start)) {
+                    return &other;
+                }
+            }
+            return nullptr;
+        };
+        bool waiting = false;
+        for (const newui::text::TextStyleRange& range : found) {
+            waiting = waiting || ((isError(range) || isWarning(range)) && lineOf(starts, range.start) == typed && before(range) == nullptr);
+        }
+        std::vector<newui::text::TextStyleRange> out;
+        out.reserve(found.size());
+        for (const newui::text::TextStyleRange& range : found) {
+            if (!isError(range) && !isWarning(range)) {
+                out.push_back(range);
+                continue;
+            }
+            const newui::text::TextStyleRange* was = before(range);
+            if (lineOf(starts, range.start) != typed) {
+                if (was != nullptr || phase == TypingPhase::Paused || (phase == TypingPhase::Settled && !waiting)) {
+                    out.push_back(range);
+                }
+            } else if (was != nullptr) {
+                out.push_back(range);
+                out.back().style = was->style;
+            } else if (phase == TypingPhase::Paused) {
+                out.push_back(range);
+                out.back().style = isError(range) ? kQuietProblemStyleName : kQuietWarningStyleName;
+            }
+        }
+        return out;
     }
 
     std::vector<Problem> collectProblems(const std::vector<newui::text::TextStyleRange>& ranges,
@@ -42,13 +102,12 @@ namespace CodeToolsVsix
         std::map<std::size_t, Problem> byLine;
         for (const std::vector<newui::text::TextStyleRange>* layer : layers)
         for (const newui::text::TextStyleRange& range : *layer) {
-            const bool error = range.style == kProblemStyleName;
-            if (!error && range.style != kWarningStyleName) {
+            const bool error = isError(range);
+            if (!error && !isWarning(range)) {
                 continue;
             }
             const std::size_t start = range.start < text.size() ? range.start : text.size();
-            const std::size_t line = static_cast<std::size_t>(
-                std::upper_bound(starts.begin(), starts.end(), start) - starts.begin()) - 1;
+            const std::size_t line = lineOf(starts, start);
 
             auto found = byLine.find(line);
             if (found == byLine.end()) {
@@ -116,10 +175,10 @@ namespace CodeToolsVsix
     std::string problemMessagesAt(const std::vector<const std::vector<newui::text::TextStyleRange>*>& layers, std::size_t offset)
     {
         std::vector<std::string> messages;
-        for (const char* style : { kProblemStyleName, kWarningStyleName }) {
+        for (const bool errors : { true, false }) {
             for (const std::vector<newui::text::TextStyleRange>* layer : layers) {
                 for (const newui::text::TextStyleRange& range : *layer) {
-                    if (range.style == style && !range.annotation.empty() && offset >= range.start && offset < range.start + range.length &&
+                    if ((errors ? isError(range) : isWarning(range)) && !range.annotation.empty() && offset >= range.start && offset < range.start + range.length &&
                         std::find(messages.begin(), messages.end(), range.annotation) == messages.end()) {
                         messages.push_back(range.annotation);
                     }

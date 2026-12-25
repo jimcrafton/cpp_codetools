@@ -255,7 +255,9 @@ std::vector<Relation> relationsOf(const Type& type) {
         Relation r;
         r.fromId = type.id;
         r.toId = base;
-        r.kind = RelationKind::Inherits;
+        const auto& implemented = type.implementedIds;
+        r.kind = std::find(implemented.begin(), implemented.end(), base) != implemented.end() ? RelationKind::Implements
+                                                                                              : RelationKind::Inherits;
         out.push_back(std::move(r));
     }
     for (const Field& field : type.fields) {

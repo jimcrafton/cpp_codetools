@@ -276,3 +276,51 @@ TEST(Model, FindsByNameAndDerivedClasses) {
     ASSERT_EQ(relations.size(), 1u);
     EXPECT_EQ(relations[0].kind, RelationKind::Inherits);
 }
+
+// bob's table on types as ide/BobClasses spells them (CL-6).
+TEST(RuleTables, BobsContainersAndReferences) {
+    const RuleTable bob = RuleTables::defaults().forLanguage("bob");
+    const auto of = [&bob](const TypeRef& type) { return bob.classify(fieldOf(type)); };
+    const TypeRef held = named("class", { shape() });
+    const auto expect = [&](const TypeRef& type, RelationKind kind, Multiplicity multiplicity, const char* what) {
+        expectRelation(of(type), kind, multiplicity, Certainty::Declared, what);
+    };
+    expect(held, RelationKind::Composes, Multiplicity::One, "a class: ARC owns it");
+    expect(named("protocol", { shape() }), RelationKind::Composes, Multiplicity::One, "a protocol");
+    expect(named("record", { shape() }), RelationKind::Composes, Multiplicity::One, "a record: a value");
+    expect(named("enum", { shape() }), RelationKind::Composes, Multiplicity::One, "an enum: a value");
+    expect(named("?", { held }), RelationKind::Composes, Multiplicity::Optional, "T?");
+    expect(named("?", { named("weak", { shape() }) }), RelationKind::Weak, Multiplicity::Optional, "@[weak] T?");
+    expect(named("unowned", { shape() }), RelationKind::Weak, Multiplicity::One, "@[unowned] T");
+    expect(named("array", { held }), RelationKind::Composes, Multiplicity::Many, "array of:");
+    expect(named("fixedArray", { held }), RelationKind::Composes, Multiplicity::Many, "a fixed array");
+    expect(named("set", { held }), RelationKind::Composes, Multiplicity::Many, "a set");
+    expect(named("dictionary", { held }), RelationKind::Composes, Multiplicity::Keyed, "a dictionary");
+    expect(named("hashtable", { held, named("string") }), RelationKind::Composes, Multiplicity::Keyed, "a hashtable's values");
+    expect(named("hashtable", { named("array", { named("?", { held }) }) }), RelationKind::Composes, Multiplicity::Many, "arrays in a hashtable");
+    for (const char* holder : { "pointer", "slice", "port", "task" }) {
+        expect(named(holder, { held }), RelationKind::RefersTo, Multiplicity::One, holder);
+        expect(named(holder, { named("array", { held }) }), RelationKind::RefersTo, Multiplicity::Many, holder);
+    }
+    EXPECT_NE(of(named("class", { named("Outside") })).role, Classification::Role::Relation) << "not a class of the project";
+    TypeRef other;
+    other.kind = TypeRef::Kind::Other;
+    EXPECT_NE(of(named("array", { other })).role, Classification::Role::Relation) << "unresolved: no edge";
+
+    std::string error;
+    const RuleTables changed = RuleTables::fromJson5(R"({ bob: { rules: [ { type: "class", relation: "shares" } ] } })", &error);
+    EXPECT_EQ(error, "");
+    EXPECT_EQ(changed.forLanguage("bob").classify(fieldOf(held)).kind, RelationKind::Shares) << "classview.json5 overrides it";
+}
+
+TEST(RuleTables, AnImplementedBaseIsImplements) {
+    Type type;
+    type.id = "a";
+    type.baseIds = { "b", "p" };
+    type.baseNames = { "B", "P" };
+    type.implementedIds = { "p" };
+    const std::vector<Relation> relations = relationsOf(type);
+    ASSERT_EQ(relations.size(), 2u);
+    EXPECT_EQ(relations[0].kind, RelationKind::Inherits);
+    EXPECT_EQ(relations[1].kind, RelationKind::Implements);
+}

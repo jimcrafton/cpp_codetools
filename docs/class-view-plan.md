@@ -411,7 +411,7 @@ Shape, owned) to Canvas", "Renamed Shape::area to surfaceArea (5 files)". Built 
 | CL-3d Classes, templates and inline types (**built 2026-12-20**, see "CL-3d as built") | Template definitions placed in the header (the `sourceFileOf` bug); template parameters shown in the Symbols view and the diagram (`Box<T>`, types using them, `visit<U>` with a "template" badge); Add Class in place (a dashed box, a name typed, Enter writes the `.h`/`.cpp` and the CMake line; a template is header only), its namespace click-to-edit (Move to Namespace), file names following the class until first saved; the header's `<>` menu (add a type or value parameter, Not a template, moving definitions between the `.cpp` and the header and the `.cpp` in or out of the build); a method's `<>` (member template); a field's or return type's inline editor with the template parameters and "New template parameter X" first; the selected method's parameter chips (retype, rename, remove, add). | Golden tests for the template placement and each operation (apply and undo = identical bytes); GUI test on the diagram: Add Class, a name, Enter (files and CMake line written), `<>` makes it a template (header only, the `.cpp` out of the build), a method from the band's `+`, a parameter's type to the template parameter from the list, a parameter renamed, one added with a default, one removed, the method made a member template; the header matches a golden file and Ctrl+Z steps back through each edit. |
 | CL-4 Relationships (**built 2026-12-20**, see "CL-4 as built") | Draw a relationship (§4); the ownership and multiplicity menu (§5.3); cross-class drag (§5.4); project rule table in `.codetools/classview.json5`. | GUI tests: "Has many (owned)" from Canvas to Shape writes `std::vector<std::unique_ptr<Shape>> shapes_;` and the include; owns → shares rewrites `make_unique`; moving `path_` from Canvas to Document adds the relationship and rewrites its uses. |
 | CL-5 Claude tools (**built 2026-12-20**, see "CL-5 as built") | §6 tools, policy, path table, edit observer, panel rows. | Fake sidecar: `class_edit` add_relation is one undo group, returns its diagnostics and appears in the turn summary; live: "Give Canvas a list of shapes it owns". |
-| CL-6 bob | bob provider, access levels, rule table and codegen (after B-3). | A bob fixture's classes in the Symbols view and a diagram, with `array of:` shown as Many; an access drag on a bob class writes bob code. |
+| CL-6 bob (**built 2026-12-24**, see "CL-6 as built") | bob provider, access levels, rule table and codegen (after B-3). | A bob fixture's classes in the Symbols view and a diagram, with `array of:` shown as Many; an access drag on a bob class writes bob code. |
 
 **Why CL-3 is three phases.** Each one rests on the one before and ends with something you can use. CL-3a is the
 machinery no edit can do without and nothing in the UI shows: references with locations, declaration ends, every
@@ -1125,6 +1125,30 @@ summary and Undo this turn reverts them) and named on the panel's row.
     guitest_tests 29 + 3 skipped. The third skip is the two-monitor DPI test, which needs two monitors at 100%.
   - Live with the real Claude: not run here, because a real turn uses the user's Claude subscription (never billed by
     accident). The prompt to try is "Give Canvas a list of shapes it owns, then make Shape::area virtual".
+
+CL-6 as built (2026-12-24).
+- **Where the classes come from.** `BobClassesController` (ide) runs a `bobc --serve` of its own with every `.bob` file
+  of the folder open, the tabs' unsaved text over the disk's, so modules see each other's types without a build. It
+  starts when Symbols or a diagram first wants classes, and only if the folder has `.bob` files. The tabs' server
+  (`BobLanguageController`) is unchanged; both find bobc through `bobServeSetup` (ide/BobServe).
+- **Request.** `BobServer::classes`, asked for a file whenever its diagnostics arrive (bobc pushes them again for the
+  importers of a module that changed). While a file has a syntax error (`parse.*`, `lex.*`) its last clean answer stays.
+- **Into the model.** `bobclasses::toModel` makes the `Type`s, `ProjectExplorer::provideTypes(language, byFile)` hands
+  them to the class job. Symbols shows them under module and namespace. Two bands, public and private (one for a record
+  or protocol). Ids are module + namespace + name: two programs with the same unit name and class name collide.
+- **Rules.** `RuleTable::bobDefaults()`; a section `bob` in `.codetools/classview.json5` overrides it. A type is spelled
+  for the table as its containers (`array`, `fixedArray`, `set`, `dictionary`, `hashtable`, `pointer`, `slice`, `port`,
+  `task`), `?`, then the kind of the name (`class`, `protocol`, `record`, `enum`) or `weak` / `unowned`. `lookThrough`
+  lets a holder reach the class inside a container (`pointer to: (array of: Shape)`). An unresolved type draws no edge.
+- **Edits.** `BobClassEditBackend`: make public / private, delete, add field, add message, planned on bobc's answers for
+  exactly the file's text (refused while it has a syntax error). A comment above a member goes with it; an emptied
+  section goes. `ClassEditBackend::supports(op)` lets the views leave out what a back end can't do. A message in an
+  `extends` block can't be made private (bob allows no sections there).
+- **Checks** are bobc's: the errors of the edited file, its importers and what they import, after minus before.
+- **Unsaved text.** `CppEditor` publishes a bob tab's text to `WorkspaceInfo` after the colors pass (C++ does it after the
+  libclang pass, which bob has none of): that is how typing and class edits reach the class view.
+- **Not built for bob:** rename, change type or signature, ownership menu, drawing a relationship, transfer, reorder,
+  comments, Add Class.
 
 ## 9. Open questions
 

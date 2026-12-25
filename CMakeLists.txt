@@ -855,7 +855,11 @@ add_executable(codetools
     ide/AddTargetController.cpp
     ide/BobProjectModel.cpp
     ide/CMakeProjectModel.cpp
+    ide/BobClassEditBackend.cpp
+    ide/BobClasses.cpp
+    ide/BobClassesController.cpp
     ide/BobLanguageController.cpp
+    ide/BobServe.cpp
     ide/CppLanguageController.cpp
     ide/FontsColorsModel.cpp
     ide/FontsColorsPage.cpp

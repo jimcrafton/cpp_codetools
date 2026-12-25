@@ -106,6 +106,18 @@ namespace CodeToolsVsix
         bool goToDeclaration(const std::vector<std::size_t>& path);
         bool goToDefinition(const std::vector<std::size_t>& path);
         bool findDerivedClasses(const std::vector<std::size_t>& path);
+        // The types of another language's files (bob, CL-6), read by whoever runs that language's tools: each file whose types
+        // changed, with all it declares now (none: the file is gone). Paths as ProjectIndex::normalizePath writes them. The
+        // folder changing forgets them.
+        void provideTypes(const std::string& language, std::map<std::string, std::vector<classmodel::Type>> byFile);
+        // Why another language's types are missing (its compiler isn't found), said at the top of Symbols; empty: nothing to say.
+        void setTypesNote(const std::string& note);
+        // Whether the Symbols view or a diagram shows classes now.
+        bool classesWanted() const;
+        // classesNow() is about to answer: provideTypes() what these (path, text) buffers change, before returning.
+        newui::Delegate<ProjectExplorer, const std::vector<std::pair<std::string, std::string>>&> onClassesNow;
+        // Files under the root changed on disk (what watchIgnores() leaves).
+        newui::Delegate<ProjectExplorer, const newui::FileWatcher::Changes&> onDiskChanges;
         // Class diagrams (CL-2): the Symbols context menu asks the host to show a class in a new diagram, or to add it
         // to one of the folder's (diagramFiles()). Ids are class ids, as in the snapshot.
         newui::Delegate<ProjectExplorer, const std::string&> onShowInNewDiagram;
@@ -448,6 +460,9 @@ namespace CodeToolsVsix
         bool classFull_ = true;                                          // rebuild every class on the next job
         std::set<std::string> classFiles_;                               // files re-parsed since the last job
         std::map<std::string, std::shared_ptr<const std::string>> classBuffers_;   // edited buffers (null: back to the file)
+        std::string typesNote_;                                          // setTypesNote()
+        bool answeringNow_ = false;                                      // in classesNow()'s onClassesNow
+        std::map<std::string, std::map<std::string, std::vector<classmodel::Type>>> classProvided_;   // provideTypes() since the last job
         std::map<std::string, std::shared_ptr<const std::string>> lastBuffers_;    // WorkspaceInfo's when last seen
         newui::ScopedConnection problemsConnection_;
         newui::ScopedConnection hoverConnection_;
