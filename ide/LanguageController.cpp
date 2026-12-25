@@ -187,9 +187,10 @@ namespace codetools
         CompletionAsk ask;
         ask.path = path;
         ask.caret = editor.textControl()->controller().cursors().front().caret;
-        ask.start = CodeToolsVsix::CompletionController::wordStart(newui::toWideString(editor.textControl()->model().text()), ask.caret);
+        const newui::text::PieceTree text = editor.textControl()->model().snapshot();
+        ask.start = CodeToolsVsix::CompletionController::wordStart(text, ask.caret);
         ask.editVersion = editor.editVersion();
-        ask.typed = newui::toWideString(editor.textControl()->model().text()).substr(ask.start, ask.caret - ask.start);
+        ask.typed = newui::toWideString(text.substring(ask.start, ask.caret - ask.start));
         ask.trigger = trigger;
         return requestCompletions(editor, ask);
     }
@@ -200,7 +201,7 @@ namespace codetools
         {
             return;
         }
-        const std::wstring all = newui::toWideString(text.model().text());
+        const newui::text::PieceTree all = text.model().snapshot();
         const std::size_t caret = text.controller().cursors().front().caret;
         CompletionTrigger trigger = CompletionTrigger::Character;
         if (!triggersCompletion(all, caret, typed))
@@ -211,8 +212,8 @@ namespace codetools
             CodeToolsVsix::CppEditor* editor = editorFor(path);
             const std::size_t start = CodeToolsVsix::CompletionController::wordStart(all, caret);
             if (!letter || editor == nullptr || editor->completion() == nullptr || editor->completion()->isOpen() || start >= caret ||
-                (all[start] != L'_' && std::iswalpha(all[start]) == 0) ||
-                CodeToolsVsix::CompletionController::inCommentOrString(text, all, caret - 1))
+                (all.at(start) != u'_' && std::iswalpha(all.at(start)) == 0) ||
+                CodeToolsVsix::CompletionController::inCommentOrString(text, caret - 1))
             {
                 return;
             }
@@ -223,9 +224,8 @@ namespace codetools
             }
             wordAsked_[editor] = start;
             const std::wstring marker = lineCommentStart();
-            const std::size_t lineStart = all.find_last_of(L"\r\n", caret - 1);
-            const std::size_t from = lineStart == std::wstring::npos ? 0 : lineStart + 1;
-            if (!marker.empty() && all.substr(from, caret - from).find(marker) != std::wstring::npos)
+            const std::size_t from = all.lineStart(all.lineOfOffset(caret));
+            if (!marker.empty() && newui::toWideString(all.substring(from, caret - from)).find(marker) != std::wstring::npos)
             {
                 return;   // a comment not colored yet
             }
@@ -251,10 +251,10 @@ namespace codetools
         {
             // Typed on since: still wanted while the caret is in the same word and it still starts as it did.
             newui::TextControl& text = *editor->textControl();
-            const std::wstring now = newui::toWideString(text.model().text());
+            const newui::text::PieceTree now = text.model().snapshot();
             const std::size_t caret = text.controller().cursors().size() == 1 ? text.controller().cursors().front().caret : 0;
-            if (caret < ask.caret || caret > now.size() || CodeToolsVsix::CompletionController::wordStart(now, caret) != ask.start ||
-                now.compare(ask.start, ask.typed.size(), ask.typed) != 0)
+            if (caret < ask.caret || caret > now.length() || CodeToolsVsix::CompletionController::wordStart(now, caret) != ask.start ||
+                newui::toWideString(now.substring(ask.start, ask.typed.size())) != ask.typed)
             {
                 return;
             }
@@ -303,19 +303,19 @@ namespace codetools
         return at;
     }
 
-    void LanguageController::lineColumnOf(const std::wstring& text, std::size_t offset, std::size_t& line, std::size_t& column)
+    void LanguageController::lineColumnOf(const newui::text::PieceTree& text, std::size_t offset, std::size_t& line, std::size_t& column)
     {
-        line = 1;
-        column = 1;
-        const std::size_t end = offset < text.size() ? offset : text.size();
-        for (std::size_t i = 0; i < end; ++i)
+        const std::size_t end = offset < text.length() ? offset : text.length();
+        line = 1 + text.count(u'\n', 0, end);
+        std::size_t start = end;
+        while (start > 0 && text.at(start - 1) != u'\n')
         {
-            if (text[i] == L'\n')
-            {
-                ++line;
-                column = 1;
-            }
-            else if (text[i] < 0xDC00 || text[i] > 0xDFFF)   // a low surrogate ends a pair already counted
+            --start;
+        }
+        column = 1;
+        for (const char16_t unit : text.substring(start, end - start))
+        {
+            if (unit < 0xDC00 || unit > 0xDFFF)   // a low surrogate ends a pair already counted
             {
                 ++column;
             }

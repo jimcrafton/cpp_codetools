@@ -5422,15 +5422,15 @@ TEST(SourceViewFolding, UnparsableTextKeepsTheFolds)
 
 TEST(SourceViewStatus, LineAndCharacterAreOneBased)
 {
-    const std::wstring text = L"{\n  a: 1,\n  b: 2\n}";
+    const newui::text::PieceTree text(u"{\n  a: 1,\n  b: 2\n}");
     EXPECT_EQ(CodeToolsVsix::SourceView::statusFor(text, 0, {}, false), "Ln 1, Ch 1    INS");
     EXPECT_EQ(CodeToolsVsix::SourceView::statusFor(text, 4, {}, false), "Ln 2, Ch 3    INS");
-    EXPECT_EQ(CodeToolsVsix::SourceView::statusFor(text, text.size(), {}, true), "Ln 4, Ch 2    OVR");
+    EXPECT_EQ(CodeToolsVsix::SourceView::statusFor(text, text.length(), {}, true), "Ln 4, Ch 2    OVR");
 }
 
 TEST(SourceViewStatus, SelectionShowsItsSizeAndLines)
 {
-    const std::wstring text = L"{\n  a: 1,\n  b: 2\n}";
+    const newui::text::PieceTree text(u"{\n  a: 1,\n  b: 2\n}");
     EXPECT_EQ(CodeToolsVsix::SourceView::statusFor(text, 5, { newui::text::TextRange(2, 3) }, false),
         "Ln 2, Ch 4    Sel 3    INS");
     EXPECT_EQ(CodeToolsVsix::SourceView::statusFor(text, 12, { newui::text::TextRange(2, 10) }, false),

@@ -299,7 +299,7 @@ namespace codetools
         const std::uint64_t version = editor.editVersion();
         std::size_t line = 0;
         std::size_t column = 0;
-        lineColumnOf(newui::toWideString(editor.textControl()->model().text()), offset, line, column);
+        lineColumnOf(editor.textControl()->model().snapshot(), offset, line, column);
         const std::string key = serverKey_;
         server_->hover(path, line, column, [this, key, path, offset, version](bool ok, const std::optional<build::BobHover>& answer) {
             if (!ok || !answer)
@@ -338,7 +338,7 @@ namespace codetools
         }
         std::size_t line = 0;
         std::size_t column = 0;
-        lineColumnOf(newui::toWideString(editor.textControl()->model().text()), ask.caret, line, column);
+        lineColumnOf(editor.textControl()->model().snapshot(), ask.caret, line, column);
         const std::string key = serverKey_;
         const std::int64_t sent = found->second.version;
         server_->complete(ask.path, line, column,
@@ -361,13 +361,13 @@ namespace codetools
         return true;
     }
 
-    bool BobLanguageController::triggersCompletion(const std::wstring& text, std::size_t caret, wchar_t typed) const
+    bool BobLanguageController::triggersCompletion(const newui::text::PieceTree& text, std::size_t caret, wchar_t typed) const
     {
-        if (typed != L' ' || caret < 2 || caret > text.size())
+        if (typed != L' ' || caret < 2 || caret > text.length())
         {
             return false;
         }
-        const wchar_t before = text[caret - 2];
+        const wchar_t before = static_cast<wchar_t>(text.at(caret - 2));
         return before == L')' || before == L']' || before == L'"' || before == L'\'' || before == L'_' ||
                (std::iswalnum(before) != 0);
     }
@@ -382,7 +382,7 @@ namespace codetools
         }
         std::size_t line = 0;
         std::size_t column = 0;
-        lineColumnOf(newui::toWideString(editor.textControl()->model().text()), editor.textControl()->controller().cursors().front().caret, line, column);
+        lineColumnOf(editor.textControl()->model().snapshot(), editor.textControl()->controller().cursors().front().caret, line, column);
         const std::string key = serverKey_;
         server_->definition(path, line, column, [this, key](bool ok, const std::vector<build::BobLocation>& locations) {
             loop_->post(this, [this, key, ok, locations]() {

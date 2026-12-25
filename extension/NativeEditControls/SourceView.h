@@ -1,5 +1,6 @@
 #pragma once
 
+#include <newui/piecetree.h>
 #include <newui/controls.h>
 #include <newui/subview.h>
 #include <newui/textfolding.h>
@@ -47,7 +48,7 @@ namespace CodeToolsVsix
         static std::string breadcrumbsFor(const lex::json5::ParseResult& parsed, std::size_t caret);
 
         // "Ln 3, Ch 12    Sel 14 (2 lines)    INS" - Ln / Ch 1-based, Sel only with a selection.
-        static std::string statusFor(const std::wstring& text, std::size_t caret,
+        static std::string statusFor(const newui::text::PieceTree& text, std::size_t caret,
             const std::vector<newui::text::TextRange>& selection, bool overwrite);
 
         // The color runs and problem squiggles the highlighter produced for the current text - for

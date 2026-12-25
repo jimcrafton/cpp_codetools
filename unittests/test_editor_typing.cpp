@@ -6,6 +6,8 @@
 #include <lex/bob_language.h>
 #include <lex/cpp_language.h>
 
+#include <newui/piecetree.h>
+
 #include <gtest/gtest.h>
 
 using namespace CodeToolsVsix;
@@ -90,6 +92,25 @@ TEST(EditorTyping, EnterKeepsTheIndentAndOpensABlockAfterABrace) {
     edit = newlineWithIndent(crlf, 3, 3);
     EXPECT_EQ(applyEdit(crlf, edit), L"x {\r\n    \r\n}\r\n");
     EXPECT_EQ(edit.caret, 9u);
+}
+
+TEST(EditorTyping, EnterInASnapshotIsTheSameAsInAString) {
+    std::wstring text = L"class A {\r\n\tint a;\r\n    f( ) { }\r\n  x\ry\n";
+    text.insert(9, std::wstring(3000, L'/'));   // further than one stretch of it
+    text += std::wstring(1500, L' ') + L"{  }";
+    const newui::text::PieceTree tree(std::u16string(text.begin(), text.end()));
+    for (std::size_t at = 0; at <= text.size(); ++at) {
+        const std::size_t end = at + 2 <= text.size() && at % 3 == 0 ? at + 2 : at;
+        const TypingEdit expected = newlineWithIndent(text, at, end);
+        const TypingEdit edit = newlineWithIndent(tree, at, end);
+        ASSERT_EQ(edit.replacement, expected.replacement) << at;
+        ASSERT_EQ(edit.start, expected.start) << at;
+        ASSERT_EQ(edit.length, expected.length) << at;
+        ASSERT_EQ(edit.caret, expected.caret) << at;
+        const std::size_t lineStart = at == 0 ? std::wstring::npos : text.find_last_of(L"\r\n", at - 1);
+        const std::size_t from = lineStart == std::wstring::npos ? 0 : lineStart + 1;
+        ASSERT_EQ(onlyIndentBefore(tree, at), text.substr(from, at - from).find_first_not_of(L" \t") == std::wstring::npos) << at;
+    }
 }
 
 TEST(EditorTyping, ATypedClosingBraceLinesUpWithItsOpeningLine) {

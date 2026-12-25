@@ -34,7 +34,7 @@ namespace codetools
             // Still wanted while the caret is in the same argument of the same call.
             const std::vector<newui::text::TextCursor>& cursors = sender.textControl()->controller().cursors();
             const CodeToolsVsix::CallSite now = cursors.size() == 1
-                ? CodeToolsVsix::enclosingCall(newui::toWideString(sender.textControl()->model().text()), cursors.front().caret) : CodeToolsVsix::CallSite{};
+                ? CodeToolsVsix::enclosingCall(sender.textControl()->model().snapshot(), cursors.front().caret) : CodeToolsVsix::CallSite{};
             if (sender.completion() != nullptr && now.found && now.open == answer.call.open && now.argument == answer.call.argument)
             {
                 sender.completion()->showSignatures(answer.call.open, answer.call.argument, answer.items);
@@ -79,7 +79,7 @@ namespace codetools
         CodeToolsVsix::CompletionController& shown = *editor->completion();
         const std::vector<newui::text::TextCursor>& cursors = editor->textControl()->controller().cursors();
         const CodeToolsVsix::CallSite call = cursors.size() == 1
-            ? CodeToolsVsix::enclosingCall(newui::toWideString(editor->textControl()->model().text()), cursors.front().caret) : CodeToolsVsix::CallSite{};
+            ? CodeToolsVsix::enclosingCall(editor->textControl()->model().snapshot(), cursors.front().caret) : CodeToolsVsix::CallSite{};
         if (!call.found || call.open != shown.signatureOpen())
         {
             shown.closeSignatures();
@@ -106,13 +106,13 @@ namespace codetools
         return true;
     }
 
-    bool CppLanguageController::triggersCompletion(const std::wstring& text, std::size_t caret, wchar_t typed) const
+    bool CppLanguageController::triggersCompletion(const newui::text::PieceTree& text, std::size_t caret, wchar_t typed) const
     {
-        if (caret == 0 || caret > text.size())
+        if (caret == 0 || caret > text.length())
         {
             return false;
         }
-        const wchar_t before = caret >= 2 ? text[caret - 2] : L'\0';
+        const wchar_t before = caret >= 2 ? static_cast<wchar_t>(text.at(caret - 2)) : L'\0';
         if (typed == L'.')
         {
             return caret < 2 || std::iswdigit(before) == 0;   // not in a number: 1.5

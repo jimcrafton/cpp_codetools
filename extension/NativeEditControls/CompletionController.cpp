@@ -424,9 +424,23 @@ namespace CodeToolsVsix
         return at;
     }
 
-    bool CompletionController::inCommentOrString(const newui::TextControl& text, const std::wstring& all, std::size_t offset)
+    std::size_t CompletionController::wordStart(const newui::text::PieceTree& text, std::size_t caret)
     {
-        const bool lineStart = offset == 0 || offset > all.size() || all[offset - 1] == L'\n' || all[offset - 1] == L'\r';
+        std::size_t at = caret <= text.length() ? caret : text.length();
+        for (; at > 0; --at) {
+            const wchar_t before = static_cast<wchar_t>(text.at(at - 1));
+            if (!isWordChar(before) || before == L':') {
+                break;
+            }
+        }
+        return at;
+    }
+
+    bool CompletionController::inCommentOrString(const newui::TextControl& text, std::size_t offset)
+    {
+        const newui::text::PieceTree all = text.model().snapshot();
+        const char16_t before = offset > 0 ? all.at(offset - 1) : u'\n';
+        const bool lineStart = offset > all.length() || before == u'\n' || before == u'\r';
         // Asked on every letter typed, so only for the ranges here: a big file has over a million.
         const auto covered = [&text](std::size_t at) {
             const std::vector<newui::text::TextStyleRange> ranges = text.styleRangesAt(HighlightController::kColorsLayer, at);
@@ -718,13 +732,13 @@ namespace CodeToolsVsix
             close();
             return;
         }
-        const std::wstring text = newui::toWideString(text_.model().text());
+        const newui::text::PieceTree text = text_.model().snapshot();
         const std::size_t caret = text_.controller().cursors().front().caret;
-        if (caret < start_ || caret > text.size()) {
+        if (caret < start_ || caret > text.length()) {
             close();
             return;
         }
-        const std::wstring typed = text.substr(start_, caret - start_);
+        const std::wstring typed = newui::toWideString(text.substring(start_, caret - start_));
         for (wchar_t c : typed) {
             if (!isWordChar(c)) {
                 close();
@@ -801,9 +815,8 @@ namespace CodeToolsVsix
         }
         const CompletionItem chosen = list_->rows()[list_->selected()];
         close();
-        const std::wstring text = newui::toWideString(text_.model().text());
         const std::size_t caret = text_.controller().cursors().front().caret;
-        if (caret < start_ || caret > text.size()) {
+        if (caret < start_ || caret > text_.model().length()) {
             return false;
         }
         const std::size_t end = caret;   // what follows the caret stays
@@ -871,9 +884,10 @@ namespace CodeToolsVsix
                 return newui::SyncReturn::Handled;
             case newui::vkReturn: {
                 // A word already typed out in full: Enter is a new line, not a choice.
-                const std::wstring all = newui::toWideString(text_.model().text());
+                const newui::text::PieceTree all = text_.model().snapshot();
                 const std::size_t caret = text_.controller().cursors().front().caret;
-                const std::wstring typed = caret >= start_ && caret <= all.size() ? all.substr(start_, caret - start_) : std::wstring();
+                const std::wstring typed = caret >= start_ && caret <= all.length()
+                    ? newui::toWideString(all.substring(start_, caret - start_)) : std::wstring();
                 if (!list_->rows().empty() && newui::utf8ToWide(list_->rows()[list_->selected()].name) == typed) {
                     close();
                     return newui::SyncReturn::Ignored;

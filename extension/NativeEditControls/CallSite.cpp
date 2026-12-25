@@ -2,6 +2,9 @@
 
 #include <lex/cpp_lexer.h>
 
+#include <newui/piecetree.h>
+#include <newui/utils.h>
+
 #include <vector>
 
 namespace CodeToolsVsix
@@ -59,5 +62,18 @@ namespace CodeToolsVsix
             beforeText = part.substr(token.offset, token.length);
         }
         return open.empty() ? CallSite{} : open.back().call;
+    }
+
+    CallSite enclosingCall(const newui::text::PieceTree& text, std::size_t caret)
+    {
+        const std::size_t end = caret < text.length() ? caret : text.length();
+        const std::size_t line = text.lineOfOffset(end);
+        const std::size_t start = line + 1 > kCallSiteLines ? text.lineStart(line + 1 - kCallSiteLines) : 0;
+        CallSite call = enclosingCall(newui::toWideString(text.substring(start, end - start)), end - start);
+        if (call.found) {
+            call.open += start;
+            call.argument += start;
+        }
+        return call;
     }
 }

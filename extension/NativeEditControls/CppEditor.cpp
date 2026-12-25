@@ -747,7 +747,7 @@ namespace CodeToolsVsix
             return newui::SyncReturn::Handled;
         }
         if (key == newui::vkReturn && modifiers == 0) {
-            applyTyping(newlineWithIndent(newui::toWideString(textControl_->model().text()), cursor.start(), cursor.end()));
+            applyTyping(newlineWithIndent(textControl_->model().snapshot(), cursor.start(), cursor.end()));
             return newui::SyncReturn::Handled;
         }
         return newui::SyncReturn::Ignored;
@@ -759,7 +759,7 @@ namespace CodeToolsVsix
             return newui::SyncReturn::Ignored;
         }
         const std::size_t caret = textControl_->controller().cursors().front().caret;
-        if (caret > 0) {
+        if (caret > 0 && onlyIndentBefore(textControl_->model().snapshot(), caret - 1)) {   // (matching its { reads the whole text)
             const lex::Language* language = fileKind_ == FileKind::Cpp ? &lex::cppLanguage()
                                           : fileKind_ == FileKind::CMake ? &lex::cmakeLanguage()
                                           : fileKind_ == FileKind::Python ? &lex::pythonLanguage() : &lex::bobLanguage();
@@ -1300,7 +1300,7 @@ namespace CodeToolsVsix
         {
             return false;
         }
-        const CallSite call = enclosingCall(newui::toWideString(textControl_->model().text()), offset);
+        const CallSite call = enclosingCall(textControl_->model().snapshot(), offset);
         if (!call.found)
         {
             return false;
@@ -1430,7 +1430,7 @@ namespace CodeToolsVsix
             return false;
         }
         newui::text::TextModel& model = textControl_->model();
-        if (offset > model.text().size() || length > model.text().size() - offset)
+        if (offset > model.length() || length > model.length() - offset)
         {
             return false;
         }

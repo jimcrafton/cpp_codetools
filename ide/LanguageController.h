@@ -4,6 +4,7 @@
 
 #include <CppEditor.h>
 
+#include <newui/piecetree.h>
 #include <newui/controllers.h>
 #include <newui/delegate.h>
 
@@ -89,7 +90,7 @@ namespace codetools
         }
         // Whether typing `typed` (now just before `caret` in `text`) asks for completion on its own: C++ after . -> ::,
         // bob after the space that follows a receiver.
-        virtual bool triggersCompletion(const std::wstring& text, std::size_t caret, wchar_t typed) const
+        virtual bool triggersCompletion(const newui::text::PieceTree& text, std::size_t caret, wchar_t typed) const
         {
             (void)text;
             (void)caret;
@@ -133,7 +134,7 @@ namespace codetools
         // The Output pane and the status bar.
         void say(const std::string& message);
         // 1-based line, and column in code points, of a UTF-16 offset.
-        static void lineColumnOf(const std::wstring& text, std::size_t offset, std::size_t& line, std::size_t& column);
+        static void lineColumnOf(const newui::text::PieceTree& text, std::size_t offset, std::size_t& line, std::size_t& column);
 
         IdeContext* context_ = nullptr;
         newui::RunLoop* loop_ = nullptr;

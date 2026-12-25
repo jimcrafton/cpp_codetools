@@ -1545,7 +1545,7 @@ TEST(CppEditor, InCommentOrStringFollowsTheEditsSinceTheColorsWereSet) {
     text.setText(u"int a; // note\nint b;");
     text.setStyleLayer(CodeToolsVsix::HighlightController::kColorsLayer, { { 0, 3, "keyword" }, { 7, 7, "comment" }, { 15, 3, "keyword" } });
     const auto in = [&text](std::size_t offset) {
-        return CompletionController::inCommentOrString(text, newui::toWideString(text.model().text()), offset);
+        return CompletionController::inCommentOrString(text, offset);
     };
     EXPECT_FALSE(in(2));
     EXPECT_TRUE(in(9));

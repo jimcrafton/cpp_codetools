@@ -1,5 +1,6 @@
 #pragma once
 
+#include <newui/piecetree.h>
 #include <newui/controllers.h>
 #include <newui/delegate.h>
 #include <newui/displayunit.h>
@@ -157,9 +158,10 @@ namespace CodeToolsVsix
         static bool isWordChar(wchar_t c);
         // The UTF-16 offset where the word ending at `caret` starts.
         static std::size_t wordStart(const std::wstring& text, std::size_t caret);
-        // Whether the character at `offset` of `all` (or the one before it on its line, for one typed a moment ago and not
+        static std::size_t wordStart(const newui::text::PieceTree& text, std::size_t caret);
+        // Whether the character at `offset` (or the one before it on its line, for one typed a moment ago and not
         // colored yet) is in a comment or a string, by the editor's colors: no list opens there on its own.
-        static bool inCommentOrString(const newui::TextControl& text, const std::wstring& all, std::size_t offset);
+        static bool inCommentOrString(const newui::TextControl& text, std::size_t offset);
         // One row per name, in first-seen order; the first one's detail, with "(+N overloads)" when more had that name
         // (overloads, a class and its constructors).
         static std::vector<CompletionItem> mergedByName(std::vector<CompletionItem> items);

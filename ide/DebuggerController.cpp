@@ -361,9 +361,7 @@ namespace codetools
             return 0;
         }
         const newui::text::TextPosition position = cpp->textControl()->caret().position();
-        const std::wstring text = newui::toWideString(cpp->textControl()->text());
-        const std::size_t offset = position.isValid() ? (std::min)(position.offset(), text.size()) : 0;
-        return static_cast<std::uint32_t>(std::count(text.begin(), text.begin() + static_cast<std::ptrdiff_t>(offset), L'\n')) + 1;
+        return static_cast<std::uint32_t>(cpp->textControl()->model().snapshot().lineOfOffset(position.isValid() ? position.offset() : 0)) + 1;
     }
 
     void DebuggerController::beforeDestruction()

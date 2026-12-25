@@ -6,6 +6,8 @@
 
 #include <gtest/gtest.h>
 
+#include <newui/piecetree.h>
+
 using namespace CodeToolsVsix;
 
 namespace {
@@ -135,6 +137,25 @@ TEST(CallSiteTest, IsNotInACallOutsideOneOrInAStatementsParentheses) {
     EXPECT_EQ(callAt(L"x = (|"), "none");
     EXPECT_EQ(callAt(L"f([]() { |"), "none");
     EXPECT_EQ(callAt(L"// f(|"), "none");
+}
+
+TEST(CallSiteTest, ASnapshotAnswersLikeAString) {
+    std::wstring text;
+    for (int i = 0; i < 260; ++i) {   // longer than it looks back, with a call open for longer than that too
+        text += i == 20 ? L"first(\n" : i % 7 == 0 ? L"  call(a, g(1, 2),\n" : i % 7 == 3 ? L"  b); }\n" : L"  x.y = \"(\"; z_1\n";
+    }
+    const newui::text::PieceTree tree(std::u16string(text.begin(), text.end()));
+    std::size_t calls = 0;
+    for (std::size_t caret = 0; caret <= text.size() + 2; caret += 3) {
+        const CallSite expected = enclosingCall(text, caret);
+        const CallSite call = enclosingCall(tree, caret);
+        ASSERT_EQ(call.found, expected.found) << caret;
+        ASSERT_EQ(call.open, expected.open) << caret;
+        ASSERT_EQ(call.argument, expected.argument) << caret;
+        ASSERT_EQ(CompletionController::wordStart(tree, caret), CompletionController::wordStart(text, caret)) << caret;
+        calls += call.found ? 1 : 0;
+    }
+    EXPECT_GT(calls, 100u);
 }
 
 TEST(CallSiteTest, BracketsAndCommasInStringsAndCommentsDontCount) {

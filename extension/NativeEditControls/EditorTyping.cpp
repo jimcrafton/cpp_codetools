@@ -2,6 +2,9 @@
 
 #include <lex/highlight.h>
 
+#include <newui/piecetree.h>
+#include <newui/utils.h>
+
 #include <vector>
 
 namespace CodeToolsVsix
@@ -11,7 +14,32 @@ namespace CodeToolsVsix
         bool isBreak(wchar_t c) { return c == L'\n' || c == L'\r'; }
         bool isBlank(wchar_t c) { return c == L' ' || c == L'\t'; }
 
-        std::size_t lineStartOf(const std::wstring& text, std::size_t pos)
+        // A snapshot read like a std::wstring, a stretch at a time: for looking at a few places of a large text.
+        class SnapshotText
+        {
+        public:
+            explicit SnapshotText(const newui::text::PieceTree& text) : text_(text) {}
+
+            std::size_t size() const { return text_.length(); }
+            std::wstring substr(std::size_t start, std::size_t length) const { return newui::toWideString(text_.substring(start, length)); }
+            wchar_t operator[](std::size_t at) const
+            {
+                if (at < start_ || at - start_ >= stretch_.size()) {
+                    start_ = at - at % kStretch;
+                    stretch_ = text_.substring(start_, kStretch);
+                }
+                return static_cast<wchar_t>(stretch_[at - start_]);
+            }
+
+        private:
+            static constexpr std::size_t kStretch = 1024;
+            const newui::text::PieceTree& text_;
+            mutable std::size_t start_ = 0;
+            mutable std::u16string stretch_;
+        };
+
+        template <typename Text>
+        std::size_t lineStartOf(const Text& text, std::size_t pos)
         {
             while (pos > 0 && !isBreak(text[pos - 1])) {
                 --pos;
@@ -19,7 +47,8 @@ namespace CodeToolsVsix
             return pos;
         }
 
-        std::size_t lineEndOf(const std::wstring& text, std::size_t pos)
+        template <typename Text>
+        std::size_t lineEndOf(const Text& text, std::size_t pos)
         {
             while (pos < text.size() && !isBreak(text[pos])) {
                 ++pos;
@@ -27,7 +56,8 @@ namespace CodeToolsVsix
             return pos;
         }
 
-        std::size_t indentEnd(const std::wstring& text, std::size_t from, std::size_t limit)
+        template <typename Text>
+        std::size_t indentEnd(const Text& text, std::size_t from, std::size_t limit)
         {
             while (from < limit && isBlank(text[from])) {
                 ++from;
@@ -41,25 +71,60 @@ namespace CodeToolsVsix
             std::size_t end;       // before its line break
             std::size_t indent;    // where its indent ends
         };
-    }
 
-    std::wstring lineBreakFor(const std::wstring& text)
-    {
-        const std::size_t at = text.find_first_of(L"\r\n");
-        if (at == std::wstring::npos || text[at] == L'\n') {
-            return L"\n";
-        }
-        return at + 1 < text.size() && text[at + 1] == L'\n' ? L"\r\n" : L"\r";
-    }
-
-    std::wstring indentUnitFor(const std::wstring& text)
-    {
-        for (std::size_t i = 0; i < text.size(); i = lineEndOf(text, i) + 1) {
-            if (i < text.size() && isBlank(text[i])) {
-                return text[i] == L'\t' ? std::wstring(L"\t") : std::wstring(4, L' ');
+        template <typename Text>
+        std::wstring lineBreakIn(const Text& text)
+        {
+            const std::size_t at = lineEndOf(text, 0);
+            if (at == text.size() || text[at] == L'\n') {
+                return L"\n";
             }
+            return at + 1 < text.size() && text[at + 1] == L'\n' ? L"\r\n" : L"\r";
         }
-        return std::wstring(4, L' ');
+
+        template <typename Text>
+        std::wstring indentUnitIn(const Text& text)
+        {
+            for (std::size_t i = 0; i < text.size(); i = lineEndOf(text, i) + 1) {
+                if (i < text.size() && isBlank(text[i])) {
+                    return text[i] == L'\t' ? std::wstring(L"\t") : std::wstring(4, L' ');
+                }
+            }
+            return std::wstring(4, L' ');
+        }
+
+        template <typename Text>
+        TypingEdit newlineIn(const Text& text, std::size_t selStart, std::size_t selEnd)
+        {
+            TypingEdit edit;
+            if (selStart > text.size() || selEnd > text.size() || selEnd < selStart) {
+                return edit;
+            }
+            const std::size_t start = lineStartOf(text, selStart);
+            const std::size_t indent = indentEnd(text, start, selStart);
+            const std::wstring lead = text.substr(start, indent - start);
+            std::size_t before = selStart;
+            while (before > start && isBlank(text[before - 1])) {
+                --before;
+            }
+            const bool opens = before > start && text[before - 1] == L'{';
+            const std::size_t after = indentEnd(text, selEnd, lineEndOf(text, selEnd));   // spaces after the caret go
+            const bool closes = after < text.size() && text[after] == L'}';
+            const std::wstring unit = indentUnitIn(text);
+            const std::wstring lineBreak = lineBreakIn(text);
+            edit.start = selStart;
+            edit.length = after - selStart;
+            edit.changes = true;
+            if (opens && closes) {
+                edit.replacement = lineBreak + lead + unit + lineBreak + lead;
+                edit.caret = selStart + lineBreak.size() + lead.size() + unit.size();
+            } else {
+                edit.replacement = lineBreak + lead + (opens ? unit : std::wstring());
+                edit.caret = selStart + edit.replacement.size();
+            }
+            edit.anchor = edit.caret;
+            return edit;
+        }
     }
 
     TypingEdit toggleLineComment(const std::wstring& text, std::size_t selStart, std::size_t selEnd, const std::wstring& prefix)
@@ -144,36 +209,24 @@ namespace CodeToolsVsix
         return edit;
     }
 
+    std::wstring lineBreakFor(const std::wstring& text) { return lineBreakIn(text); }
+
+    std::wstring indentUnitFor(const std::wstring& text) { return indentUnitIn(text); }
+
     TypingEdit newlineWithIndent(const std::wstring& text, std::size_t selStart, std::size_t selEnd)
     {
-        TypingEdit edit;
-        if (selStart > text.size() || selEnd > text.size() || selEnd < selStart) {
-            return edit;
-        }
-        const std::size_t start = lineStartOf(text, selStart);
-        const std::size_t indent = indentEnd(text, start, selStart);
-        const std::wstring lead = text.substr(start, indent - start);
-        std::size_t before = selStart;
-        while (before > start && isBlank(text[before - 1])) {
-            --before;
-        }
-        const bool opens = before > start && text[before - 1] == L'{';
-        const std::size_t after = indentEnd(text, selEnd, lineEndOf(text, selEnd));   // spaces after the caret go
-        const bool closes = after < text.size() && text[after] == L'}';
-        const std::wstring unit = indentUnitFor(text);
-        const std::wstring lineBreak = lineBreakFor(text);
-        edit.start = selStart;
-        edit.length = after - selStart;
-        edit.changes = true;
-        if (opens && closes) {
-            edit.replacement = lineBreak + lead + unit + lineBreak + lead;
-            edit.caret = selStart + lineBreak.size() + lead.size() + unit.size();
-        } else {
-            edit.replacement = lineBreak + lead + (opens ? unit : std::wstring());
-            edit.caret = selStart + edit.replacement.size();
-        }
-        edit.anchor = edit.caret;
-        return edit;
+        return newlineIn(text, selStart, selEnd);
+    }
+
+    TypingEdit newlineWithIndent(const newui::text::PieceTree& text, std::size_t selStart, std::size_t selEnd)
+    {
+        return newlineIn(SnapshotText(text), selStart, selEnd);
+    }
+
+    bool onlyIndentBefore(const newui::text::PieceTree& text, std::size_t offset)
+    {
+        const SnapshotText from(text);
+        return offset <= from.size() && indentEnd(from, lineStartOf(from, offset), offset) == offset;
     }
 
     TypingEdit outdentClosingBrace(const std::wstring& text, std::size_t offset, const lex::Language* language)

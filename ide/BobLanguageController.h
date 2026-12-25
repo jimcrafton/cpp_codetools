@@ -30,7 +30,7 @@ namespace codetools
     protected:
         bool requestCompletions(CodeToolsVsix::CppEditor& editor, const CompletionAsk& ask) override;
         // After a space that follows a name, a literal or a closing bracket: the receiver's selectors.
-        bool triggersCompletion(const std::wstring& text, std::size_t caret, wchar_t typed) const override;
+        bool triggersCompletion(const newui::text::PieceTree& text, std::size_t caret, wchar_t typed) const override;
         std::wstring lineCommentStart() const override { return L"#"; }
         void documentsChanged(const std::vector<OpenDocument>& documents) override;
         std::size_t pollKey() const override;

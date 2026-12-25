@@ -205,24 +205,23 @@ namespace CodeToolsVsix
         updateStatus();
     }
 
-    std::string SourceView::statusFor(const std::wstring& text, std::size_t caret,
+    std::string SourceView::statusFor(const newui::text::PieceTree& text, std::size_t caret,
         const std::vector<newui::text::TextRange>& selection, bool overwrite)
     {
-        caret = caret < text.size() ? caret : text.size();
-        const std::size_t line = static_cast<std::size_t>(std::count(text.begin(), text.begin() + caret, L'\n'));
-        const std::size_t lineStart = caret == 0 ? 0 : text.rfind(L'\n', caret - 1);
-        const std::size_t column = caret - (lineStart == std::wstring::npos || caret == 0 ? 0 : lineStart + 1);
+        caret = caret < text.length() ? caret : text.length();
+        const std::size_t line = text.lineOfOffset(caret);
+        const std::size_t column = caret - text.lineStart(line);
 
         std::string status = "Ln " + std::to_string(line + 1) + ", Ch " + std::to_string(column + 1);
         std::size_t selected = 0;
         std::size_t selectedLines = 0;
         for (const newui::text::TextRange& range : selection) {
-            if (!range.isValid() || range.start() >= text.size()) {
+            if (!range.isValid() || range.start() >= text.length()) {
                 continue;
             }
-            const std::size_t end = range.end() < text.size() ? range.end() : text.size();
+            const std::size_t end = range.end() < text.length() ? range.end() : text.length();
             selected += end - range.start();
-            selectedLines += 1 + static_cast<std::size_t>(std::count(text.begin() + range.start(), text.begin() + end, L'\n'));
+            selectedLines += 1 + text.countLineBreaks(range.start(), end - range.start());
         }
         if (selected > 0) {
             status += "    Sel " + std::to_string(selected);
@@ -238,7 +237,7 @@ namespace CodeToolsVsix
     {
         const newui::text::TextPosition caret = textControl_->caret().position();
         const std::size_t offset = caret.isValid() ? caret.offset() : 0;
-        statusBar_->setText("  " + statusFor(newui::toWideString(textControl_->text()), offset,
+        statusBar_->setText("  " + statusFor(textControl_->model().snapshot(), offset,
             textControl_->selection().ranges(), textControl_->controller().isOverwriteMode()));
         breadcrumbBar_->setText("  " + breadcrumbsFor(parsed_, offset));
     }

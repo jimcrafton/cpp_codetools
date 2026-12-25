@@ -223,22 +223,75 @@ apart. Milliseconds from the key to the app being idle, round 1 / round 2:
 - Do not compare these with the tables above: another computer, other generated files (108,722 and 538,490 lines), and
   timed to the app being idle instead of to the pixels changing.
 
+### Work per key that does not grow with the file
+
+*2026-12-25, after the font run change.* Known costs that grew with the file are gone from a typed letter:
+
+- **Layout:** `TextLayoutEngine` keeps its lines in blocks (`src/linelist.h`). A line's place comes from its block when it is
+  read, so an edit no longer moves every line after it, and the widest line is no longer searched for in all of them.
+- **Colour, overlay and font runs, and decorations** (`EditedRuns`, `include/newui/editedruns.h`): an edit is written down, and
+  only the runs being read are moved. All of them are moved once per 64 edits in different places. Drawing asks for the
+  visible ones.
+- **The text:** Enter, `}`, the completion list, signature help and the status bar copied the whole text to look at a few
+  characters. They read a snapshot now. So do the editing keys and the check for an empty field when painting.
+
+One typed letter in `CppEditor` in a test, Release, median of 60, without the rest of the IDE. "Before" is one run with the
+stack sampler on, "after" is two runs without it:
+
+| | File | Before | After |
+|---|---|---|---|
+| Top | 2 MB | not measured | 2.1 / 2.2 ms |
+| | 10 MB | 40 ms | **3.3 / 3.5 ms** |
+| End | 2 MB | not measured | 2.2 / 2.2 ms |
+| | 10 MB | 32 ms | **3.7 / 3.6 ms** |
+
+**In the IDE**, `codetools_bench_gui`, newui `c736917` with cpp_codetools `b793502`, without and with this change, in turns,
+typing in a comment, letters and Enter 250 ms apart. Milliseconds from the key to the app being idle, round 1 / round 2. The
+driver's own round trip is 3 ms of each figure, so 3 is as low as it goes:
+
+| | File | Without | With |
+|---|---|---|---|
+| Type one letter, top, median | 2 MB | 9 / 9 | **3 / 3** |
+| | 10 MB | 42 / 62 | **4 / 4** |
+| Type one letter, top, slowest | 2 MB | 11 / 18 | 4 / 4 |
+| | 10 MB | 55 / 184 | 9 / 18 |
+| Enter, top, median | 2 MB | 9 / 9 | **3 / 3** |
+| | 10 MB | 44 / 41 | **4 / 3** |
+| Type one letter, end, median | 2 MB | 12 / 17 | 8 / 9 |
+| | 10 MB | 59 / 60 | **31 / 29** (see below) |
+| Enter, end, median | 2 MB | 6 / 8 | 4 / 3 |
+| | 10 MB | 46 / 32 | **4 / 4** |
+| Enter, end, slowest | 10 MB | 96 / 89 | 209 / 33 |
+| Fast typing, top: idle after the last key | 2 MB | 60 / 66 | 60 / 59 |
+| | 10 MB | 128 / 214 | **68 / 62** |
+| Fast typing, end | 2 MB | 61 / 64 | 58 / 60 |
+| | 10 MB | 947 / 71 | 65 / 504 |
+| Opening, until idle | 2 MB | 4,515 / 8,463 | 4,622 / 4,642 |
+| | 10 MB | 26,369 / 22,770 | 23,294 / 22,776 |
+
+- **At the top, a key at 10 MB now costs what it does at 2 MB**, and fast typing keeps up equally well at both sizes.
+- **A letter at the end is only half as slow as before, and still grows with the file.** Enter there does not, and neither
+  does the same letter in the editor alone (3.7 ms above), so it is something the IDE adds. The cause is not known.
+- **Fast typing at the end has one slow round on each side** (947 and 504 ms), so these runs show no change there. The slowest
+  Enter at the end (209 ms) was one key in one round. Neither was traced.
+- Opening did not change; 8,463 ms is one slow round.
+
+Two things still read the whole text: a `}` typed first on its line (to find its `{`), and bob files, whose text goes to
+`bobc --serve` whole.
+
 ## What is left
 
-Fast typing at 10 MB was still about 1 s behind on the screen before the font run change; that was not measured again with
-the same tool. Known costs per key at 10 MB:
-
-- `TextLayoutEngine::update`: 5 to 10 ms. It still moves the start of every later line, places every line and compares all
-  the font runs once.
-- `TextController::adjustRunsForEdit`: 10 ms (measured before the font run change).
-- Copying the whole text to look at the letters before the caret.
+A letter typed at the end of a 10 MB file still takes 30 ms in the IDE; to find out why, sample the UI thread's stack there
+while typing. Folds (about 90,000 at 10 MB) and line annotations are still
+moved one by one on each edit; that was under 0.5 ms.
 
 Opening is not faster: about 4.5 s at 2 MB and 22 to 23 s at 10 MB until the app is idle. The first layout of all lines is
 1.9 s of that at 10 MB. 50 MB was not measured again. The macOS code has not been compiled or run.
 
 ## Next steps
 
-1. Make the per-key work above independent of the file's size.
+1. Done 2026-12-25: the per-key work no longer grows with the file, apart from the folds and, in the
+   IDE, letters typed at the end of the file.
 2. Done 2026-12-25: when only the font runs change, keep the lines and update just the ones whose runs differ.
 3. Add Page Up / Page Down to newui's `TextControl`. They were missing before the port too. `codetools_bench_gui`'s
    `pageDownMs` has been timing a key that does nothing, so the "page down" result in benchmarks.md means nothing.
