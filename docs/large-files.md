@@ -5,8 +5,8 @@
 **In short:** codetools opens a 2 MB file fastest and in the least memory, but typing gets slow from 2 MB up and the
 editor freezes at 50 MB. It was just as slow before the newui port. The fixes below make
 typing about seven times faster at 2 MB and over three times at 10 MB, and remove the long freezes at 10 MB; the tables
-in "Results" are from before them. VS Code and Visual Studio type at full speed at every size. Page Down does nothing in
-our editor.
+in "Results" are from before them. VS Code and Visual Studio type at full speed at every size. Page Down did nothing in
+our editor then; it works since 2026-12-25.
 
 ## What was measured
 
@@ -313,6 +313,18 @@ Milliseconds, round 1 / round 2:
 - **A letter now costs the same at the top and the end, at 2 and at 10 MB**: 3 to 4 ms, of which 3 are the driver's.
 - Single slow keys remain: one Enter took 417 ms at 2 MB with the fix, others 225 to 270 ms at 10 MB without it. They were not traced.
 
+### Page Down
+
+*2026-12-25.* Page Up / Page Down are new in newui's `TextControl`. `codetools_bench_gui`, 30 presses from the top of the file with the new
+keys, milliseconds from the key to the app being idle, round 1 / round 2 (the driver's own round trip, 3 ms, included):
+
+| File | Median | p95 | Slowest |
+|---|---|---|---|
+| 2 MB | 15 / 15 | 19 / 26 | 31 / 31 |
+| 10 MB | 6 / 6 | 17 / 17 | 34 / 31 |
+
+It does not grow with the file. Why 2 MB takes longer than 10 MB was not looked into. There is no "before": the key did nothing.
+
 ## What is left
 
 Folds (about 90,000 at 10 MB) and line annotations are still
@@ -325,8 +337,9 @@ Opening is not faster: about 4.5 s at 2 MB and 22 to 23 s at 10 MB until the app
 
 1. Done 2026-12-25: the per-key work no longer grows with the file, apart from the folds.
 2. Done 2026-12-25: when only the font runs change, keep the lines and update just the ones whose runs differ.
-3. Add Page Up / Page Down to newui's `TextControl`. They were missing before the port too. `codetools_bench_gui`'s
-   `pageDownMs` has been timing a key that does nothing, so the "page down" result in benchmarks.md means nothing.
+3. Done 2026-12-25: Page Up / Page Down in newui's `TextControl` (`TextController::movePage`). The view and the caret go a page
+   together, Shift selects, Ctrl and Alt are left alone. `codetools_bench_gui`'s `pageDownMs` timed a key that did nothing
+   until then, so older "page down" results mean nothing.
 4. Decide on a large-file mode: above some size, turn off libclang, the outline and perhaps colouring, and say so in the
    status bar.
 5. Reduce memory: about 180 times the file's size at 50 MB.

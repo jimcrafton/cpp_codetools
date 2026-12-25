@@ -275,6 +275,31 @@ bool noDocument(guitest::App& app) {
 
 } // namespace
 
+TEST(CodetoolsWorkspaceGui, PageUpAndPageDownMoveTheViewAndTheCaret) {
+    TwoFolders folders;
+    guitest::App app = launch(folders, { folders.a().string() });
+    ASSERT_TRUE(folderIs(app, folders.a()));
+    openFile(app, "one.txt");
+    ASSERT_FALSE(HasFatalFailure());
+    app.click("cppEditorText");
+    app.key(VK_HOME, true);
+    app.key(VK_DOWN);
+    app.key(VK_RIGHT);
+    ASSERT_TRUE(caretIs(app, 2, 2));
+
+    app.key(VK_NEXT);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return caretLine(app) > 10; })) << caretLine(app);
+    const int page = caretLine(app) - 2;
+    EXPECT_EQ(caretColumn(app), 2);
+    EXPECT_GT(scrolled(app), 100.0) << "the view goes too";
+    app.key(VK_NEXT, false, true);   // Shift: selects
+    EXPECT_TRUE(caretIs(app, 2 + 2 * page, 2)) << caretLine(app);
+    app.key(VK_PRIOR);
+    app.key(VK_PRIOR);
+    EXPECT_TRUE(caretIs(app, 2, 2)) << caretLine(app) << ":" << caretColumn(app);
+    EXPECT_NEAR(scrolled(app), 0.0, 1.0);
+}
+
 TEST(CodetoolsUnsavedGui, ClosingATabWithUnsavedEditsAsks) {
     TwoFolders folders;
     const fs::path file = folders.a() / "one.txt";
