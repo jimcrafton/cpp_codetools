@@ -201,20 +201,24 @@ LLVM 23.1.2 from source (Release, `/MD`). cpp_codetools at `b258072` plus the be
 ## Completion unit (2026-12-24, feature 22)
 
 **Another machine than the baseline:** desktop, AMD Ryzen 9 7900X (12 cores), 63 GB RAM, Windows 11 Pro, LLVM 23.1.2,
-cpp_codetools at `dbc87c1` plus feature 22, newui `d6f00e1`; 20 of 979 translation units (the `ninja-debug` compile
+cpp_codetools at `dbc87c1` plus feature 22, newui `d6f00e1` plus the `JSON5_CLASS` change below; 20 of 979 translation units (the `ninja-debug` compile
 database, a Release benchmark). Compare within this table, not with the laptop's numbers above.
 
 | Measure | Median | p95 | Target | |
 |---|---|---|---|---|
-| Session options, no cache (libclang alone), after an edit | 232 ms | 641 ms | | |
-| With the cache (libclang alone), after an edit | 22 ms | 413 ms | | |
-| **`CompletionSession`: first request** | **55 ms** | 460 ms | | |
-| **`CompletionSession`: after an edit, no refresh** | **52 ms** | **438 ms** | ≤ 100 / 300 ms | ✓ median, ✗ p95 |
-| `CompletionSession`: idle refresh | 66 ms | 427 ms | | |
+| Session options, no cache (libclang alone), after an edit | 229 ms | 291 ms | | |
+| With the cache (libclang alone), after an edit | 22 ms | 46 ms | | |
+| **`CompletionSession`: first request** | **54 ms** | 88 ms | | |
+| **`CompletionSession`: after an edit, no refresh** | **52 ms** | **91 ms** | ≤ 100 / 300 ms | ✓ |
+| `CompletionSession`: idle refresh | 59 ms | 267 ms | | |
 
-- **The p95 is one file**, `ide/Workspace.cpp`: libclang alone takes about 400 ms there with the cache (640 ms without).
-  The other 19 take at most 88 ms. With 20 files the p95 is the slowest one. Not explained yet; `templateanalysis.cpp`
-  was the same kind of outlier in the second run above.
+- **`JSON5_CLASS` made one file slow (fixed).** The first run's p95 was 438 ms, all of it `ide/Workspace.cpp` (now 61 ms).
+  The macro defined ordinary functions with an `auto` return type, so Clang instantiated their `std::tuple`s of references
+  as soon as it read each of the file's 10 `JSON5_CLASS` lines, on every completion and every reparse. In newui's
+  `json5_base.hpp` they are now one member template, instantiated only when used. The same applies to any `auto` function
+  with heavy templates in a `.cpp` file; in the includes at the top it costs nothing (the preamble).
+- **`templateanalysis.cpp`**, the outlier of the second run above, is another case: 72 ms here (libclang alone), about
+  45 ms of it for Clang's `RecursiveASTVisitor` base class. Left as it is.
 - **libclang fills the completion cache on a reparse only, not on the first parse.** A unit that is parsed once and
   asked completes at the uncached speed (297 ms median here). The runs above didn't show it because they reparse before
   completing. `CompletionSession` reparses once after a parse from scratch, about 0.3 s more on a parse nobody waits for.
