@@ -338,3 +338,80 @@ TEST(CodetoolsGui, CompletionListsACppObjectsMembersAfterADot) {
     EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.textOf("cppEditorText").find("item.price;return 0;") != std::string::npos; }))
         << app.textOf("cppEditorText");
 }
+
+// Completion and signature help come from the file's own completion parse: they show while the diagnostics parse is stuck
+// (--test-hold-diagnostics: it waits for as long as the file exists).
+TEST(CodetoolsGui, CompletionAndSignatureHelpDontWaitForTheDiagnostics) {
+    TempFolder folder("codetools_gui_cpp_unit_");
+    folder.write("CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\nproject(shop CXX)\nadd_executable(shop main.cpp)\n");
+    folder.write("main.cpp", "struct Item\n"
+                             "{\n"
+                             "    int price = 0;\n"
+                             "};\n"
+                             "int area(int width, int height);\n"
+                             "double area(double radius);\n"
+                             "int main()\n"
+                             "{\n"
+                             "    Item item;\n"
+                             "    \n"
+                             "    return 0;\n"
+                             "}\n");
+    const fs::path hold = folder.session().parent_path() / "hold";
+    guitest::App app(CODETOOLS_EXE, { folder.project().string(), "--session", folder.session().string(), "--no-mcp",
+                                      "--test-hold-diagnostics", hold.string() });
+    app.clickSegment("explorerModes", 0);   // Files
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.findRow("explorerTree", "main.cpp"); return true; }));
+    app.doubleClickRow("explorerTree", "main.cpp");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("cppEditorText").find("Item item;") != std::string::npos; }));
+    const auto drawn = [&](const char* view) {
+        std::vector<guitest::DrawnItem> items;
+        try {
+            items = app.items(view);
+        }
+        catch (const std::exception&) {
+            // closed
+        }
+        return items;
+    };
+    const auto listsPrice = [&]() {
+        const std::vector<guitest::DrawnItem> items = drawn("completionList");
+        return std::any_of(items.begin(), items.end(), [](const guitest::DrawnItem& item) { return item.text == "price"; });
+    };
+    // The bold parameter of the overload shown, "" when closed.
+    const auto parameter = [&]() {
+        const std::vector<guitest::DrawnItem> items = drawn("signatureTip");
+        return items.empty() ? std::string() : items.front().detail;
+    };
+
+    // The first completion starts the unit; the list closes with Escape.
+    app.clickAt(app.textPoint("cppEditorText", app.textOf("cppEditorText").find("\n    return 0")));
+    app.type(L"item.");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(30), listsPrice));
+    app.key(VK_ESCAPE);
+    app.type(L"price;");
+    app.key(VK_RETURN);
+    ::Sleep(6000);   // parsed, and the parse after typing stops done
+
+    std::ofstream(hold) << "held";
+    app.type(L"item.");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), listsPrice)) << "waited for the diagnostics";
+    app.key(VK_ESCAPE);
+    app.type(L"price;");
+    app.key(VK_RETURN);
+
+    app.type(L"area(");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return !parameter().empty(); })) << "no signature help";
+    const std::string first = parameter();
+    app.key(VK_DOWN);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return !parameter().empty() && parameter() != first; })) << "the other overload";
+    app.type(L"1,");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return parameter() == "int height"; })) << parameter();
+    app.type(L" 2)");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return parameter().empty(); })) << "still open after )";
+    app.type(L"; area(");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return !parameter().empty(); }));
+    app.key(VK_ESCAPE);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return parameter().empty(); })) << "still open after Escape";
+    std::error_code ignored;
+    fs::remove(hold, ignored);
+}

@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <numeric>
+#include <thread>
 
 namespace CodeToolsVsix
 {
@@ -161,6 +162,26 @@ namespace CodeToolsVsix
             ranges.push_back(FunctionRange{ utf8ToWide(extents[i].name), offsets[2 * i], offsets[2 * i + 1] });
         }
         return ranges;
+    }
+
+    std::filesystem::path& CppDocument::testHold()
+    {
+        static std::filesystem::path file;
+        return file;
+    }
+
+    void CppDocument::setTestHold(std::filesystem::path file)
+    {
+        testHold() = std::move(file);
+    }
+
+    cpptools::Session& CppDocument::session()
+    {
+        std::error_code ignored;
+        while (!testHold().empty() && std::filesystem::exists(testHold(), ignored)) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        return session_;
     }
 
     void CppDocument::setPath(std::string path)

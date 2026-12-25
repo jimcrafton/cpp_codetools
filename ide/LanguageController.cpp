@@ -84,6 +84,18 @@ namespace codetools
         return nullptr;
     }
 
+    std::string LanguageController::pathOf(const CodeToolsVsix::CppEditor& editor) const
+    {
+        for (const OpenDocument& document : openDocuments())
+        {
+            if (document.editor == &editor)
+            {
+                return document.path;
+            }
+        }
+        return std::string();
+    }
+
     void LanguageController::poll()
     {
         const std::vector<OpenDocument> documents = openDocuments();

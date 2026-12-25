@@ -1,0 +1,13 @@
+// The codetools installer, built by package.py with winstaller (D:\code\winstaller).
+{
+  // NEVER change the id: installed versions are found by it, and an upgrade would install a second copy.
+  id: "com.jimcrafton.codetools",
+  name: "codetools++",
+  publisher: "Jim Crafton",
+  version: "0.0.0",               // package.py passes the real one
+  scope: "user",
+
+  source: "../../out/installer/stage",
+  shortcuts: [{ name: "codetools++", target: "codetools.exe" }],
+  // No file types yet: codetools.exe opens a folder, not a file.
+}

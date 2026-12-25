@@ -60,7 +60,7 @@ All on the existing libclang session and project index. No new dependency.
 |---|---|---|---|
 | 20 | Go to definition / declaration (F12, Ctrl+click), switch header/source | `clang_getCursorDefinition` on the open session; the index for other files; declaration extents (CL-3a) pair `.h`/`.cpp` | New (explorer has it) |
 | 21 | Find references in the editor (Shift+F12), with the kind filter | `ProjectIndex::referencesTo(usr)` (CL-3a) + a results panel; this is most of feature 10 | New UI, data built |
-| 22 | Code completion and signature help | `clang_codeCompleteAt` on a **separate completion translation unit** per active editor, with `CacheCompletionResults`, refreshed when idle; not on the diagnostics session (benchmark baseline, below) | New |
+| 22 | Code completion and signature help | `clang_codeCompleteAt` on a **separate completion translation unit** per active editor, with `CacheCompletionResults`, refreshed when idle; not on the diagnostics session (benchmark baseline, below) | **Built** 2026-12-24: `cpptools::CompletionSession` on a worker per file (`CompletionUnit.h`, the last 2 files kept, an option), signature help on `(` and `,`. Median 52 ms after an edit ([benchmarks.md](benchmarks.md)) |
 | 23 | Hover info: type, doc comment, size/alignment, constant value | cursor type + `clang_Cursor_getRawCommentText`; folds in feature 14 | New |
 | 24 | Go to symbol in file / workspace (Ctrl+Shift+O / Ctrl+T) | the outline and the index | New |
 | 25 | Find in files | Find bar's UI over the folder; editable multibuffer (CCE-24) later | New |

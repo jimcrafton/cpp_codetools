@@ -54,6 +54,13 @@ struct Completion {
     std::string detail;   // its type and signature: "int cost() const"
 };
 
+// One overload of the call an argument is being typed in (Session::signaturesAt).
+struct Signature {
+    std::string text;                  // "int area(int width, int height)"
+    std::size_t parameterStart = 0;    // where in text the parameter being typed is
+    std::size_t parameterLength = 0;   // 0: none (the overload takes no more)
+};
+
 // A function definition's whole extent, byte range [start, end) in the file a Session is holding.
 struct FunctionExtent {
     std::string name;   // "Widget::paint" for a member
@@ -161,6 +168,10 @@ public:
     // last update()): every name that fits there, best first (libclang's priority, then name). Empty before update().
     // Inaccessible ones are left out.
     std::vector<Completion> completeAt(const std::string& content, std::size_t offset) const;
+
+    // The overloads that fit the call whose argument starts at byte `offset` of `content` (just after its "(" or a ","),
+    // in libclang's order. Empty when that isn't in a call.
+    std::vector<Signature> signaturesAt(const std::string& content, std::size_t offset) const;
 
     // Where the name at byte `offset` is defined: its definition when the translation unit has it, else its
     // declaration; on a definition itself, its first declaration if that is elsewhere. False when not on a name.

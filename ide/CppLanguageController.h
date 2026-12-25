@@ -4,7 +4,8 @@
 
 namespace codetools
 {
-    // C++ hover and Go to Definition, from each editor's own libclang parse (CppEditor::describeAt, goToDefinition).
+    // C++ hover, Go to Definition, completion and signature help, from each editor's own libclang parses (CppEditor::describeAt,
+    // goToDefinition, completeAt, signaturesAt).
     class CppLanguageController : public LanguageController
     {
     public:
@@ -20,6 +21,11 @@ namespace codetools
         void connectEditor(CodeToolsVsix::CppEditor& editor, std::vector<newui::ScopedConnection>& connections) override;
 
     private:
+        // Signature help for the call at the editor's caret, if it is in one.
+        void requestSignatures(const std::string& path);
+        // The caret moved while signature help is open: closes it outside its call, asks again in another argument.
+        void signatureCaretMoved(const std::string& path);
+
         // The last completion asked of each editor (an editor's answer matches it by caret and text version).
         std::map<CodeToolsVsix::CppEditor*, CompletionAsk> asked_;
     };

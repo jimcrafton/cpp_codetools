@@ -13,7 +13,9 @@
 #include <vector>
 
 #include <lex/bob_outline.h>
+#include "CallSite.h"
 #include "CompletionController.h"
+#include "CompletionUnit.h"
 #include "CppDiagnostics.h"
 #include "DocumentEditService.h"
 #include "EditorTyping.h"
@@ -188,12 +190,30 @@ namespace CodeToolsVsix
             std::uint64_t version = 0;   // editVersion() when asked
             std::vector<CompletionItem> items;
         };
+        // In the document's completion unit (CompletionUnits), or in the parse the squiggles keep until that is ready.
         bool completeAt(std::size_t offset);
         newui::Delegate<CppEditor, const Completions&> onCompleted;
+
+        // The overloads of the call around a UTF-16 offset, in a C++ file: asked as completions are, then onSignatures,
+        // even if the text changed meanwhile. False for other kinds of file, or when the offset isn't in a call.
+        struct Signatures
+        {
+            CallSite call;   // what was asked about
+            std::vector<SignatureItem> items;
+        };
+        bool signaturesAt(std::size_t offset);
+        newui::Delegate<CppEditor, const Signatures&> onSignatures;
+        // How long typing must pause before the completion unit is parsed again.
+        static constexpr std::chrono::milliseconds kCompletionRefreshDelay{ 3000 };
 
         // The completion list under the caret; any language shows its answers in it.
         CompletionController* completion() const { return completion_; }
     private:
+        // Asks the document's completion unit, or its session while the unit is being parsed.
+        void askCompletion(CompletionQuestion question, std::size_t offset, std::function<void(CompletionAnswer)> done);
+        void scheduleCompletionRefresh();
+        newui::RunLoop::TimerHandle completionRefresh_ = newui::RunLoop::kInvalidTimerHandle;
+
         // Each source of build problems has its own style layer (HighlightController::kBuildLayer + its index here).
         struct BuildMarks
         {

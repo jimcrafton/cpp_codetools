@@ -18,6 +18,7 @@ add_executable(cpptools_tests
     test_compileflags.cpp
     test_projectindex.cpp
     test_includeanalysis.cpp
+    test_completionsession.cpp
     test_classprovider.cpp
 )
 
@@ -230,6 +231,7 @@ add_executable(nativeeditcontrols_tests
     test_editor_file_kinds.cpp
     test_editor_typing.cpp
     test_completion_list.cpp
+    test_completion_unit.cpp
     test_host_services.cpp
     test_problem_list.cpp
     test_cpp_editor.cpp

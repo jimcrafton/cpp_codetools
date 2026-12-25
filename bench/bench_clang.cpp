@@ -6,11 +6,14 @@
 //     edit to the includes (preamble rebuilt)
 //   - clang_codeCompleteAt at the start of the largest function body (everything in scope: the expensive case), with
 //     the Session's parse options and with CXTranslationUnit_CacheCompletionResults added (what
-//     clang_defaultEditingTranslationUnitOptions() would add; parser.cpp leaves it out because nothing completed yet)
+//     clang_defaultEditingTranslationUnitOptions() would add; parser.cpp leaves it out)
+//   - cpptools::CompletionSession, what the editor completes with (feature 22): the first request, requests after edits
+//     with no refresh between, the idle refresh, and what the first two units add to the process's memory
 
 #include "bench_phases.h"
 
 #include <cpptools/compileflags.h>
+#include <cpptools/completionsession.h>
 #include <cpptools/parser.h>
 
 #include <clang-c/CXCompilationDatabase.h>
@@ -20,6 +23,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <set>
 
 namespace bench {
@@ -140,6 +144,40 @@ CompletionRun completeAt(const std::string& path, const std::string& content, co
     run.done = true;
     clang_disposeTranslationUnit(unit);
     clang_disposeIndex(index);
+    return run;
+}
+
+double toMb(std::size_t bytes) {
+    return static_cast<double>(bytes) / (1024.0 * 1024.0);
+}
+
+// The editor's way (CompletionUnit): a CompletionSession parsed once, then a request after each of five edits.
+struct UnitRun {
+    bool done = false;
+    double parseMs = 0.0;
+    double firstMs = 0.0;
+    std::vector<double> afterEditMs;
+    double refreshMs = 0.0;
+    std::size_t results = 0;
+};
+
+UnitRun completeInUnit(const std::string& path, const std::string& content, const std::vector<std::string>& args, std::size_t offset) {
+    UnitRun run;
+    cpptools::CompletionSession unit;
+    run.parseMs = timeMs([&]() { run.done = unit.refresh(path, content, args); });
+    if (!run.done) {
+        return run;
+    }
+    run.firstMs = timeMs([&]() { run.results = unit.completeAt(content, offset).size(); });
+    std::string text = content;
+    std::size_t at = offset;
+    for (std::size_t edit = 0; edit < 5; ++edit) {
+        const std::string typed = "int benchTyped" + std::to_string(edit) + " = 0;\n";
+        text.insert(at, typed);
+        at += typed.size();
+        run.afterEditMs.push_back(timeMs([&]() { unit.completeAt(text, at); }));
+    }
+    run.refreshMs = timeMs([&]() { unit.refresh(path, text, args); });
     return run;
 }
 
@@ -274,7 +312,36 @@ void runClangPhase(const Options& options, Json& out) {
     std::vector<double> cachedCompleteAgainMs;
     std::vector<double> completeAfterEditMs;
     std::vector<double> cachedCompleteAfterEditMs;
+    std::vector<double> unitFirstMs;
+    std::vector<double> unitAfterEditMs;
+    std::vector<double> unitRefreshMs;
     std::size_t filesWithErrors = 0;
+
+    // Before anything else is parsed: what one completion unit adds to the process, then a second (another file's).
+    {
+        std::vector<std::unique_ptr<cpptools::CompletionSession>> units;
+        out.beginArray("completionUnitMemory");
+        for (std::size_t i = 0; i < 2 && i < sample.size(); ++i) {
+            const std::string path = pathText(sample[i * (sample.size() / 2)]);
+            bool ok = false;
+            const std::string content = readFile(fs::u8path(path), ok);
+            const std::vector<std::string> args = cpptools::compileFlagsFor(path).args;
+            const MemoryUse before = memoryUse();
+            units.push_back(std::make_unique<cpptools::CompletionSession>());
+            if (ok && units.back()->refresh(path, content, args)) {
+                units.back()->completeAt(content, content.size());
+            }
+            const MemoryUse after = memoryUse();
+            out.beginObject();
+            out.value("file", path);
+            out.memory("before", before);
+            out.memory("after", after);
+            out.endObject();
+            std::printf("clang: completion unit %zu (%s): working set %+.0f MB, private %+.0f MB\n", i + 1, path.c_str(),
+                        toMb(after.workingSet) - toMb(before.workingSet), toMb(after.privateBytes) - toMb(before.privateBytes));
+        }
+        out.endArray();
+    }
 
     out.beginArray("files");
     for (const fs::path& file : sample) {
@@ -341,6 +408,8 @@ void runClangPhase(const Options& options, Json& out) {
                                 sessionParseOptions() | CXTranslationUnit_CacheCompletionResults);
         }
 
+        const UnitRun unit = completeInUnit(path, content, flags.args, offset);
+
         firstMs.push_back(first);
         reparseMs.push_back(reparse);
         preambleMs.push_back(preamble);
@@ -357,6 +426,12 @@ void runClangPhase(const Options& options, Json& out) {
             cachedCompleteAfterEditMs.push_back(cached.afterEditMs);
         }
 
+        if (unit.done) {
+            unitFirstMs.push_back(unit.firstMs);
+            unitAfterEditMs.push_back(summarize(unit.afterEditMs).median);
+            unitRefreshMs.push_back(unit.refreshMs);
+        }
+
         out.beginObject();
         out.value("file", path);
         out.value("kb", static_cast<double>(content.size()) / 1024.0);
@@ -370,6 +445,14 @@ void runClangPhase(const Options& options, Json& out) {
         out.value("completionPoint", completionPoint);
         writeCompletion(out, "completion", plain);
         writeCompletion(out, "completionWithCache", cached);
+        out.beginObject("completionUnit");
+        out.value("done", unit.done);
+        out.value("parseMs", unit.parseMs);
+        out.value("firstCompletionMs", unit.firstMs);
+        out.value("afterEditMs", summarize(unit.afterEditMs).median);
+        out.value("refreshMs", unit.refreshMs);
+        out.value("results", unit.results);
+        out.endObject();
         out.memory("memoryAfter", memoryUse());
         out.endObject();
 
@@ -397,9 +480,17 @@ void runClangPhase(const Options& options, Json& out) {
     out.stats("cachedCompletionNextMs", summarize(cachedCompleteAgainMs));
     out.stats("completionAfterEditMs", summarize(completeAfterEditMs));
     out.stats("cachedCompletionAfterEditMs", summarize(cachedCompleteAfterEditMs));
+    out.stats("completionUnitFirstMs", summarize(unitFirstMs));
+    out.stats("completionUnitAfterEditMs", summarize(unitAfterEditMs));
+    out.stats("completionUnitRefreshMs", summarize(unitRefreshMs));
     out.memory("memory", memoryUse());
     out.endObject();
     out.endObject();
+    const Stats unitFirst = summarize(unitFirstMs);
+    const Stats unitAfterEdit = summarize(unitAfterEditMs);
+    const Stats unitRefresh = summarize(unitRefreshMs);
+    std::printf("clang: completion unit: first median %.0f ms (p95 %.0f), after an edit %.0f ms (p95 %.0f), refresh %.0f ms (p95 %.0f)\n",
+                unitFirst.median, unitFirst.p95, unitAfterEdit.median, unitAfterEdit.p95, unitRefresh.median, unitRefresh.p95);
 
     const Stats parse = summarize(firstMs);
     const Stats reparse = summarize(reparseMs);

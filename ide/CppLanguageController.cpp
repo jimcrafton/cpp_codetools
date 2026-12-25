@@ -1,6 +1,7 @@
 #include "CppLanguageController.h"
 
 #include <newui/runloop.h>
+#include <newui/utils.h>
 
 #include <cwctype>
 
@@ -29,10 +30,64 @@ namespace codetools
             completionsFound(ask, answer.items);
             return newui::SyncReturn::Handled;
         }));
+        connections.emplace_back(editor.onSignatures.add([](CodeToolsVsix::CppEditor& sender, const CodeToolsVsix::CppEditor::Signatures& answer) {
+            // Still wanted while the caret is in the same argument of the same call.
+            const std::vector<newui::text::TextCursor>& cursors = sender.textControl()->controller().cursors();
+            const CodeToolsVsix::CallSite now = cursors.size() == 1
+                ? CodeToolsVsix::enclosingCall(newui::toWideString(sender.textControl()->model().text()), cursors.front().caret) : CodeToolsVsix::CallSite{};
+            if (sender.completion() != nullptr && now.found && now.open == answer.call.open && now.argument == answer.call.argument)
+            {
+                sender.completion()->showSignatures(answer.call.open, answer.call.argument, answer.items);
+            }
+            return newui::SyncReturn::Handled;
+        }));
+        const std::string path = pathOf(editor);
+        connections.emplace_back(editor.textControl()->onCharTyped.add([this, path, completion = editor.completion()](newui::TextControl&, wchar_t typed) {
+            // (A comma in the call shown already: signatureCaretMoved() asks.)
+            if (typed == L'(' || (typed == L',' && !completion->signaturesOpen()))
+            {
+                loop_->post(this, [this, path]() { requestSignatures(path); });   // after the edit has settled
+            }
+            return newui::SyncReturn::Ignored;
+        }));
+        connections.emplace_back(editor.completion()->onSignatureCaretMoved.add([this, path](CodeToolsVsix::CompletionController&) {
+            signatureCaretMoved(path);
+            return newui::SyncReturn::Handled;
+        }));
         connections.emplace_back(editor.onDefinitionFound.add([this](CodeToolsVsix::CppEditor&, const CodeToolsVsix::CppEditor::DefinitionTarget& target) {
             loop_->post(this, [this, target]() { definitionFound(target); });   // opening a tab: not inside the editor's event
             return newui::SyncReturn::Handled;
         }));
+    }
+
+    void CppLanguageController::requestSignatures(const std::string& path)
+    {
+        CodeToolsVsix::CppEditor* editor = editorFor(path);
+        if (editor != nullptr && editor->textControl()->controller().cursors().size() == 1)
+        {
+            editor->signaturesAt(editor->textControl()->controller().cursors().front().caret);
+        }
+    }
+
+    void CppLanguageController::signatureCaretMoved(const std::string& path)
+    {
+        CodeToolsVsix::CppEditor* editor = editorFor(path);
+        if (editor == nullptr || editor->completion() == nullptr)
+        {
+            return;
+        }
+        CodeToolsVsix::CompletionController& shown = *editor->completion();
+        const std::vector<newui::text::TextCursor>& cursors = editor->textControl()->controller().cursors();
+        const CodeToolsVsix::CallSite call = cursors.size() == 1
+            ? CodeToolsVsix::enclosingCall(newui::toWideString(editor->textControl()->model().text()), cursors.front().caret) : CodeToolsVsix::CallSite{};
+        if (!call.found || call.open != shown.signatureOpen())
+        {
+            shown.closeSignatures();
+        }
+        else if (call.argument != shown.signatureArgument())
+        {
+            requestSignatures(path);
+        }
     }
 
     void CppLanguageController::pointerRested(CodeToolsVsix::CppEditor& editor, const std::string& /*path*/, std::size_t offset)

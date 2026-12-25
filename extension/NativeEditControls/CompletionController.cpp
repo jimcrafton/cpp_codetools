@@ -14,6 +14,7 @@
 #include <newui/win32/nativehandles.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cwctype>
 #include <functional>
 #include <map>
@@ -231,6 +232,149 @@ namespace CodeToolsVsix
         return newui::SyncReturn::Handled;
     }
 
+    SignatureTip::SignatureTip()
+    {
+        setName("signatureTip");
+        setVisible(true);
+    }
+
+    void SignatureTip::setItems(std::vector<SignatureItem> items, std::size_t selected)
+    {
+        items_ = std::move(items);
+        selected_ = selected < items_.size() ? selected : 0;
+        style().markDirty();
+    }
+
+    void SignatureTip::cycle(long delta)
+    {
+        if (items_.empty()) {
+            return;
+        }
+        const long count = static_cast<long>(items_.size());
+        selected_ = static_cast<std::size_t>(((static_cast<long>(selected_) + delta) % count + count) % count);
+        style().markDirty();
+    }
+
+    std::vector<SignatureTip::Piece> SignatureTip::pieces(const SignatureItem& item)
+    {
+        const std::size_t size = item.text.size();
+        const std::size_t currentStart = item.parameterStart < size ? item.parameterStart : size;
+        const std::size_t currentEnd = item.parameterLength < size - currentStart ? currentStart + item.parameterLength : size;
+        std::vector<Piece> out;
+        const auto plain = [&](std::size_t from, std::size_t to) {
+            while (from < to) {
+                const std::size_t comma = item.text.find(", ", from);
+                const std::size_t end = comma == std::string::npos || comma + 2 > to ? to : comma + 2;
+                out.push_back(Piece{ item.text.substr(from, end - from), false });
+                from = end;
+            }
+        };
+        if (currentEnd == currentStart) {
+            plain(0, size);
+            return out;
+        }
+        plain(0, currentStart);
+        out.push_back(Piece{ item.text.substr(currentStart, currentEnd - currentStart), true });
+        plain(currentEnd, size);
+        return out;
+    }
+
+    std::vector<SignatureTip::Placed> SignatureTip::placed(newui::Size& size) const
+    {
+        std::vector<Placed> out;
+        const newui::DisplayMetrics metrics = displayMetrics();
+        const float inset = kInset.toPixelsX(metrics);
+        const float right = kMaxWidth.toPixelsX(metrics) - inset;
+        newui::Font font = newui::FontManager::getSystemFont(newui::SystemUIFont::Message);
+        newui::Font bold = font;
+        bold.setBold(true);
+        BLFont* plainFont = font.blFont();
+        BLFont* boldFont = bold.blFont();
+        size = newui::Size(inset * 2.0f, kLineHeight.toPixelsY(metrics) + inset);
+        if (selected_ >= items_.size() || plainFont == nullptr || !plainFont->is_valid() || boldFont == nullptr || !boldFont->is_valid()) {
+            return out;
+        }
+        float x = inset;
+        float widest = 0.0f;
+        std::size_t line = 0;
+        const auto add = [&](Piece piece, bool dim) {
+            const float width = static_cast<float>(measureTextWidth(piece.current ? *boldFont : *plainFont, piece.text));
+            if (x + width > right && x > inset) {
+                ++line;
+                x = inset * 3.0f;   // the lines after the first, indented
+            }
+            out.push_back(Placed{ std::move(piece), dim, x, line });
+            x += width;
+            widest = x > widest ? x : widest;
+        };
+        if (items_.size() > 1) {
+            add(Piece{ std::to_string(selected_ + 1) + " of " + std::to_string(items_.size()) + "   ", false }, true);
+        }
+        for (Piece& piece : pieces(items_[selected_])) {
+            add(std::move(piece), false);
+        }
+        const float width = widest + inset;
+        const float most = kMaxWidth.toPixelsX(metrics);
+        size = newui::Size(width < most ? width : most, static_cast<float>(line + 1) * kLineHeight.toPixelsY(metrics) + inset);
+        return out;
+    }
+
+    newui::Size SignatureTip::preferredSize() const
+    {
+        newui::Size size;
+        placed(size);
+        return newui::Size(std::ceil(size.width), std::ceil(size.height));
+    }
+
+    void SignatureTip::paint(BLContext& ctx)
+    {
+        const newui::Size size = bounds().size();
+        if (size.width <= 0.0f || size.height <= 0.0f) {
+            return;
+        }
+        ctx.set_fill_style(newui::UIColorManager::colorFor(newui::UIColorRole::ControlBackground).toBLRgba32());
+        ctx.fill_rect(BLRect(0.0, 0.0, size.width, size.height));
+
+        const newui::DisplayMetrics metrics = displayMetrics();
+        const double lineHeight = kLineHeight.toPixelsY(metrics);
+        const double top = kInset.toPixelsY(metrics) * 0.5;
+        newui::Font font = newui::FontManager::getSystemFont(newui::SystemUIFont::Message);
+        newui::Font bold = font;
+        bold.setBold(true);
+        newui::Size wanted;
+        for (const Placed& at : placed(wanted)) {   // nothing without its fonts
+            BLFont& face = at.piece.current ? *bold.blFont() : *font.blFont();
+            const BLFontMetrics& faceMetrics = face.metrics();
+            const double textHeight = faceMetrics.ascent + faceMetrics.descent;
+            const double y = top + static_cast<double>(at.line) * lineHeight + (lineHeight - textHeight) * 0.5 + faceMetrics.ascent;
+            ctx.set_fill_style(newui::UIColorManager::colorFor(at.dim ? newui::UIColorRole::MutedText : newui::UIColorRole::ControlText).toBLRgba32());
+            ctx.fill_utf8_text(BLPoint(at.x, y), face, at.piece.text.c_str(), at.piece.text.size());
+        }
+
+        ctx.set_stroke_style(newui::UIColorManager::colorFor(newui::UIColorRole::ControlBorder).toBLRgba32());
+        ctx.set_stroke_width(1.0);
+        ctx.stroke_rect(BLRect(0.5, 0.5, size.width - 1.0, size.height - 1.0));
+    }
+
+    void SignatureTip::automationItems(std::vector<newui::AutomationItem>& out) const
+    {
+        if (selected_ >= items_.size()) {
+            return;
+        }
+        const SignatureItem& shown = items_[selected_];
+        newui::AutomationItem item;
+        item.kind = "signature";
+        item.text = shown.text;
+        for (const Piece& piece : pieces(shown)) {
+            if (piece.current) {
+                item.detail = piece.text;
+            }
+        }
+        item.selected = true;
+        item.bounds = newui::Rect(0.0f, 0.0f, bounds().size().width, bounds().size().height);
+        out.push_back(item);
+    }
+
     CompletionController::CompletionController(newui::TextControl& text)
         : text_(text)
     {
@@ -242,6 +386,20 @@ namespace CodeToolsVsix
         });
         connect(text_.onLostFocus, [this](newui::View&) {
             close();
+            closeSignatures();
+            return newui::SyncReturn::Ignored;
+        });
+        connect(text_.caret().onPositionChanged, [this](newui::text::Caret&) {
+            newui::RunLoop& loop = newui::RunLoop::current();
+            if (tipOpen_ && !caretPosted_ && loop) {
+                caretPosted_ = true;
+                loop.post(this, [this]() {   // once the edit has settled
+                    caretPosted_ = false;
+                    if (signaturesOpen()) {
+                        onSignatureCaretMoved(*this);
+                    }
+                });
+            }
             return newui::SyncReturn::Ignored;
         });
     }
@@ -401,26 +559,35 @@ namespace CodeToolsVsix
         return out;
     }
 
+    newui::PopupFrame* CompletionController::createPopup(newui::SubView* content)
+    {
+        newui::RootView* root = text_.rootView();
+        HWND owner = root != nullptr && root->windowHandle() != nullptr ? ::GetAncestor(newui::win32::toHWND(root->windowHandle()), GA_ROOT) : nullptr;
+        auto* popup = createOwned<newui::PopupFrame>();
+        popup->setSwallowsOutsideClick(false);   // a click elsewhere closes it and does what it does
+        auto layout = std::make_unique<newui::FlexLayout>(newui::Orientation::Vertical);
+        layout->setSpacing(0.0f);
+        layout->setPadding(0.0f);
+        popup->rootView().setLayout(std::move(layout));
+        content->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
+        popup->rootView().addChild(content);
+        popup->setBounds(newui::Rect(0.0f, 0.0f, 10.0f, 10.0f));
+        if (owner == nullptr || !popup->initialize(owner)) {
+            popup->free();   // and content
+            return nullptr;
+        }
+        return popup;
+    }
+
     bool CompletionController::ensurePopup()
     {
         if (popup_ != nullptr && list_ != nullptr) {
             return true;
         }
-        newui::RootView* root = text_.rootView();
-        HWND owner = root != nullptr && root->windowHandle() != nullptr ? ::GetAncestor(newui::win32::toHWND(root->windowHandle()), GA_ROOT) : nullptr;
-        if (owner == nullptr) {
-            return false;
-        }
         if (popup_ != nullptr) {
             popup_->free();   // its views went with the window that owned it
             popup_ = nullptr;
         }
-        popup_ = createOwned<newui::PopupFrame>();
-        popup_->setSwallowsOutsideClick(false);   // a click elsewhere closes the list and does what it does
-        connect(popup_->onDismissed, [this](newui::PopupFrame&) {
-            open_ = false;   // a click outside it
-            return newui::SyncReturn::Ignored;
-        });
         list_ = new CompletionList();
         connect(list_->onFreeing(), [this](newui::Component&) {
             list_ = nullptr;
@@ -430,20 +597,109 @@ namespace CodeToolsVsix
             newui::RunLoop::current().post(this, [this]() { accept(); });   // not inside the popup's own click
             return newui::SyncReturn::Handled;
         });
-        auto layout = std::make_unique<newui::FlexLayout>(newui::Orientation::Vertical);
-        layout->setSpacing(0.0f);
-        layout->setPadding(0.0f);
-        popup_->rootView().setLayout(std::move(layout));
-        list_->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
-        popup_->rootView().addChild(list_);
-        popup_->setBounds(newui::Rect(0.0f, 0.0f, 10.0f, 10.0f));
-        if (!popup_->initialize(owner)) {
-            popup_->free();
-            popup_ = nullptr;
-            list_ = nullptr;
+        popup_ = createPopup(list_);
+        if (popup_ == nullptr) {
             return false;
         }
+        connect(popup_->onDismissed, [this](newui::PopupFrame&) {
+            open_ = false;   // a click outside it
+            return newui::SyncReturn::Ignored;
+        });
         return true;
+    }
+
+    bool CompletionController::ensureTip()
+    {
+        if (tipPopup_ != nullptr && tip_ != nullptr) {
+            return true;
+        }
+        if (tipPopup_ != nullptr) {
+            tipPopup_->free();
+            tipPopup_ = nullptr;
+        }
+        tip_ = new SignatureTip();
+        connect(tip_->onFreeing(), [this](newui::Component&) {
+            tip_ = nullptr;
+            return newui::SyncReturn::Ignored;
+        });
+        tipPopup_ = createPopup(tip_);
+        if (tipPopup_ == nullptr) {
+            return false;
+        }
+        connect(tipPopup_->onDismissed, [this](newui::PopupFrame&) {
+            tipOpen_ = false;
+            return newui::SyncReturn::Ignored;
+        });
+        return true;
+    }
+
+    void CompletionController::showSignatures(std::size_t open, std::size_t argument, std::vector<SignatureItem> items)
+    {
+        const bool sameCall = signaturesOpen() && signatureOpen_ == open;
+        if (items.empty() || !ensureTip()) {
+            if (!sameCall) {
+                closeSignatures();
+            }
+            signatureArgument_ = sameCall ? argument : signatureArgument_;   // not asked about again
+            return;
+        }
+        std::size_t selected = 0;
+        if (sameCall && tip_->selected() < tip_->items().size()) {
+            const std::string& shown = tip_->items()[tip_->selected()].text;
+            for (std::size_t i = 0; i < items.size(); ++i) {
+                if (items[i].text == shown) {
+                    selected = i;
+                }
+            }
+        }
+        signatureOpen_ = open;
+        signatureArgument_ = argument;
+        tip_->setItems(std::move(items), selected);
+        tipOpen_ = true;
+        placeTip();
+    }
+
+    void CompletionController::placeTip()
+    {
+        const newui::Rect caret = text_.controller().caretDocumentRect();
+        const newui::Rect area = text_.controller().textArea();
+        const float lineHeight = caret.size().height > 0.0f ? caret.size().height : 16.0f;
+        const newui::Point local(area.left() + caret.left() - text_.controller().scrollOffsetX(),
+                                 area.top() + caret.top() - text_.controller().scrollOffsetY());
+        const newui::Point above = text_.localToScreen(local);
+        const newui::Point below = text_.localToScreen(newui::Point(local.x, local.y + lineHeight));
+        const newui::Size size = tip_->preferredSize();
+        float left = above.x;
+        float top = above.y - size.height - 2.0f;
+        HMONITOR monitor = ::MonitorFromPoint(POINT{ static_cast<LONG>(above.x), static_cast<LONG>(above.y) }, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO info = {};
+        info.cbSize = sizeof(info);
+        if (monitor != nullptr && ::GetMonitorInfo(monitor, &info)) {
+            if (top < static_cast<float>(info.rcWork.top)) {
+                top = below.y + 2.0f;
+            }
+            if (left + size.width > static_cast<float>(info.rcWork.right)) {
+                left = static_cast<float>(info.rcWork.right) - size.width;
+            }
+        }
+        tipPopup_->moveTo(newui::Rect(left, top, size.width, size.height));
+        if (!tipPopup_->isVisible()) {
+            tipPopup_->show();
+        }
+        tip_->style().markDirty();
+    }
+
+    void CompletionController::closeSignatures()
+    {
+        tipOpen_ = false;
+        if (tipPopup_ != nullptr && tipPopup_->isVisible()) {
+            tipPopup_->hide();
+        }
+    }
+
+    bool CompletionController::signaturesOpen() const
+    {
+        return tipOpen_ && tip_ != nullptr && tipPopup_ != nullptr && tipPopup_->isVisible();
     }
 
     void CompletionController::show(std::size_t start, std::vector<CompletionItem> items)
@@ -584,10 +840,21 @@ namespace CodeToolsVsix
 
     newui::SyncReturn CompletionController::handleKey(newui::TextControl&, std::uint32_t keyMask, std::uint32_t key)
     {
+        const std::uint32_t modifiers = keyMask & (newui::kmShift | newui::kmCtrl | newui::kmAlt);
         if (!isOpen()) {
+            if (modifiers == 0 && signaturesOpen()) {
+                if (key == newui::vkEscape) {
+                    closeSignatures();
+                    return newui::SyncReturn::Handled;
+                }
+                if ((key == newui::vkUpArrow || key == newui::vkDownArrow) && tip_->items().size() > 1) {
+                    tip_->cycle(key == newui::vkUpArrow ? -1 : 1);
+                    placeTip();   // another size
+                    return newui::SyncReturn::Handled;
+                }
+            }
             return newui::SyncReturn::Ignored;
         }
-        const std::uint32_t modifiers = keyMask & (newui::kmShift | newui::kmCtrl | newui::kmAlt);
         if (modifiers == 0) {
             switch (key) {
             case newui::vkUpArrow:

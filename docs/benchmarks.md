@@ -83,6 +83,8 @@ Per translation unit (spread over the compile database), with the flags the IDE 
 | `includeEditReparseMs` | A reparse after adding an `#include` at the top: the preamble is rebuilt |
 | `completion` | `clang_codeCompleteAt` just inside the largest function's body (everything in scope, the expensive case), with the Session's parse options: first request, then the median of three more, and the result count. `afterEditMs`: a line typed just before the point, then a request with no reparse first (libclang reparses inside the request) |
 | `completionWithCache` | The same with `CXTranslationUnit_CacheCompletionResults` added, plus what that does to parse and reparse times |
+| `completionUnit` | What the editor does: a `cpptools::CompletionSession` (the cache, and our own conversion of the results): `parseMs` (with the reparse that fills the cache), the first request, the median request after each of five edits with no refresh, and the idle refresh |
+| `completionUnitMemory` | The process before and after one completion unit, then a second, before anything else is parsed |
 | `completionPoint` | `function body`, or `end of file` when no function body was found (macro-heavy code such as gtest's `TEST()` or asmjit hides them) |
 | `mainFileErrors` | Errors in the file itself: above 0 usually means wrong or incomplete flags, and the file's numbers are suspect |
 
@@ -123,7 +125,7 @@ Proposals, to be adjusted once real numbers are in.
 | Page down, net | p95 ≤ 16 ms | Paint and layout of the text control |
 | Whole-document lex pass, largest files | ≤ 10 ms | Do CCE-11: keep one `SyntaxHighlighter` per document and feed it the edits |
 | Reparse while typing | median ≤ 200 ms, p95 ≤ 500 ms | Look at what the preamble misses; time the session's worker queue |
-| Completion | median ≤ 100 ms, p95 ≤ 300 ms | Compare with `completionWithCache`; if it fixes completion at an acceptable reparse cost, add the flag to the session |
+| Completion (`completionUnit`, after an edit) | median ≤ 100 ms, p95 ≤ 300 ms | Compare with `completionWithCache` (libclang alone): the rest is our conversion of the results |
 | Open a large file to idle | ≤ 500 ms | |
 | Index | Report files/s and MB per 1000 translation units | The two-tier index (feature 8) |
 
@@ -163,7 +165,7 @@ LLVM 23.1.2 from source (Release, `/MD`). cpp_codetools at `b258072` plus the be
   mostly generated or vendored, and it runs on a worker after a 50 ms pause: it delays colours, never typing.
 - **Typing and scrolling don't depend on file size**, below this benchmark's resolution (the driver's idle answer comes
   once a frame, about 16 ms). Sub-frame numbers need the IDE to time its own edit and paint work.
-- **Completion needs `CacheCompletionResults`, but not on the diagnostics session:** it makes completion about 10×
+- **Completion needs `CacheCompletionResults`, but not on the diagnostics session** (built, see "Completion unit" below)**:** it makes completion about 10×
   faster and every reparse about 4× slower. Feature 22 uses a separate completion translation unit (see the roadmap).
   The second run (below) shows the cached completion costs the same right after an edit, so that unit needs no
   reparse before each request.
@@ -195,6 +197,30 @@ LLVM 23.1.2 from source (Release, `/MD`). cpp_codetools at `b258072` plus the be
   cache helps by less than 5×; it alone sets the p95. Its first parse is also the slowest (7.5 s, Clang's AST headers).
   Look at where its time goes before tuning feature 22 further.
 - First parse, reparse and memory match the first run (first parse median 2.6 s, reparse 127 ms, 503 MB peak).
+
+## Completion unit (2026-12-24, feature 22)
+
+**Another machine than the baseline:** desktop, AMD Ryzen 9 7900X (12 cores), 63 GB RAM, Windows 11 Pro, LLVM 23.1.2,
+cpp_codetools at `dbc87c1` plus feature 22, newui `d6f00e1`; 20 of 979 translation units (the `ninja-debug` compile
+database, a Release benchmark). Compare within this table, not with the laptop's numbers above.
+
+| Measure | Median | p95 | Target | |
+|---|---|---|---|---|
+| Session options, no cache (libclang alone), after an edit | 232 ms | 641 ms | | |
+| With the cache (libclang alone), after an edit | 22 ms | 413 ms | | |
+| **`CompletionSession`: first request** | **55 ms** | 460 ms | | |
+| **`CompletionSession`: after an edit, no refresh** | **52 ms** | **438 ms** | ≤ 100 / 300 ms | ✓ median, ✗ p95 |
+| `CompletionSession`: idle refresh | 66 ms | 427 ms | | |
+
+- **The p95 is one file**, `ide/Workspace.cpp`: libclang alone takes about 400 ms there with the cache (640 ms without).
+  The other 19 take at most 88 ms. With 20 files the p95 is the slowest one. Not explained yet; `templateanalysis.cpp`
+  was the same kind of outlier in the second run above.
+- **libclang fills the completion cache on a reparse only, not on the first parse.** A unit that is parsed once and
+  asked completes at the uncached speed (297 ms median here). The runs above didn't show it because they reparse before
+  completing. `CompletionSession` reparses once after a parse from scratch, about 0.3 s more on a parse nobody waits for.
+- **Our conversion of the results** (up to 67,000 names, macros over half of them) is the other 30 ms.
+- **Memory** (working set / private): the first unit (`a64assembler.cpp`, small) +60 / +40 MB, the next
+  (`test_shapes.cpp`, newui's headers) +85 / +61 MB. The default of two units per window is affordable.
 
 ## Smoke run (not comparable)
 

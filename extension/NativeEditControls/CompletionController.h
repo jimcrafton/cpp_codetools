@@ -71,11 +71,70 @@ namespace CodeToolsVsix
         std::size_t first_ = 0;   // the top row shown
     };
 
+    // One overload of a call, as a language gives it.
+    struct SignatureItem
+    {
+        std::string text;                  // "int area(int width, int height)" (UTF-8)
+        std::size_t parameterStart = 0;    // the parameter being typed, in bytes of text
+        std::size_t parameterLength = 0;   // 0: none
+    };
+
+    // Signature help: one overload at a time, the parameter being typed in bold, with "1 of 3" before it when there are
+    // more. Long ones wrap after a parameter. Owned by the popup it sits in.
+    class SignatureTip : public newui::SubView
+    {
+    public:
+        SignatureTip();
+
+        void setItems(std::vector<SignatureItem> items, std::size_t selected);
+        // The next (+1) or previous (-1) overload, around the ends.
+        void cycle(long delta);
+        std::size_t selected() const { return selected_; }
+        const std::vector<SignatureItem>& items() const { return items_; }
+        // What shows the selected overload, at most kMaxWidth wide.
+        newui::Size preferredSize() const;
+
+        void paint(BLContext& ctx) override;
+        // One item: the selected overload; its kind is "signature", its detail the parameter in bold.
+        void automationItems(std::vector<newui::AutomationItem>& out) const override;
+
+        // Where a signature may break: the pieces of `item` in order, each ending after a ", " (the last at the end). The
+        // parameter being typed is a piece of its own, without its comma.
+        struct Piece
+        {
+            std::string text;
+            bool current = false;
+        };
+        static std::vector<Piece> pieces(const SignatureItem& item);
+
+    private:
+        static constexpr newui::DisplayValue kLineHeight{ 18.0f, newui::DisplayUnit::Dip };
+        static constexpr newui::DisplayValue kInset{ 6.0f, newui::DisplayUnit::Dip };
+        static constexpr newui::DisplayValue kMaxWidth{ 640.0f, newui::DisplayUnit::Dip };
+
+        struct Placed
+        {
+            Piece piece;
+            bool dim = false;   // the count
+            float x = 0.0f;
+            std::size_t line = 0;
+        };
+        // The selected overload laid out; `size` is what it takes.
+        std::vector<Placed> placed(newui::Size& size) const;
+
+        std::vector<SignatureItem> items_;
+        std::size_t selected_ = 0;
+    };
+
     // A completion list under a text control's caret, the same for every language: a language asks show() with what
     // fits at a position; this narrows the list to what is typed after it, takes Up, Down, Page Up/Down, Enter, Tab
     // and Escape while it is open, and replaces the typed word with the row chosen (one undo step). It closes when
     // the caret leaves the word, nothing fits, a character that can't be in a name is typed, or the text loses the
     // focus. Owned by the text control (createOwned).
+    //
+    // Signature help is shown here too, above the caret, beside an open list or alone: Up and Down go through the overloads
+    // (when no list is open), Escape closes it (after the list). The language says when the caret has left the call:
+    // onSignatureCaretMoved asks it.
     class CompletionController : public newui::Controller
     {
     public:
@@ -115,6 +174,20 @@ namespace CodeToolsVsix
         // starts, then the language's order.
         static std::vector<std::size_t> matching(const std::vector<CompletionItem>& items, const std::wstring& typed);
 
+        // Shows a call's overloads. `open` is the offset of its ( and `argument` that of the argument at the caret, both
+        // handed back below. The overload shown stays when it is still among them. No items: a tip for the same call stays
+        // as it is, one for another call closes.
+        void showSignatures(std::size_t open, std::size_t argument, std::vector<SignatureItem> items);
+        void closeSignatures();
+        bool signaturesOpen() const;
+        std::size_t signatureOpen() const { return signatureOpen_; }
+        std::size_t signatureArgument() const { return signatureArgument_; }
+
+        // The caret moved (or text was typed) while signature help is open. The language closes it when the caret has left
+        // the call, and asks again when it is in another argument.
+        typedef newui::Delegate<CompletionController> SignatureCaretDelegate;
+        SignatureCaretDelegate onSignatureCaretMoved;
+
         // Fired after a row was inserted.
         typedef newui::Delegate<CompletionController, const CompletionItem&> AcceptedDelegate;
         AcceptedDelegate onAccepted;
@@ -129,6 +202,10 @@ namespace CodeToolsVsix
         void refresh();
         void place();
         bool ensurePopup();
+        bool ensureTip();
+        void placeTip();
+        // A popup owned by this that holds `content`; null (and `content` freed) when the text has no window.
+        newui::PopupFrame* createPopup(newui::SubView* content);
 
         newui::TextControl& text_;
         newui::PopupFrame* popup_ = nullptr;   // owned by this; built on first show()
@@ -138,5 +215,12 @@ namespace CodeToolsVsix
         std::size_t start_ = 0;
         float anchorX_ = 0.0f;   // the caret's document x when shown
         bool open_ = false;
+
+        newui::PopupFrame* tipPopup_ = nullptr;   // owned by this; built on first showSignatures()
+        SignatureTip* tip_ = nullptr;             // in tipPopup_
+        std::size_t signatureOpen_ = 0;
+        std::size_t signatureArgument_ = 0;
+        bool tipOpen_ = false;
+        bool caretPosted_ = false;   // onSignatureCaretMoved is queued
     };
 }

@@ -338,6 +338,7 @@ namespace CodeToolsVsix
             ++editVersion_;
             hideHover();   // what it said may no longer hold
             markDirty();
+            scheduleCompletionRefresh();
             return newui::SyncReturn::Handled;
             });
 
@@ -643,6 +644,7 @@ namespace CodeToolsVsix
     {
         Settings::instance().onChanged.remove(settingsConnection_);
         ThemeEvents::instance().onChanged.remove(themeConnection_);
+        CompletionUnits::instance().drop(document_.get());   // no answer comes to this editor after it
         if (!registeredPath_.empty())
         {
             WorkspaceInfo::instance().setUnsavedText(cpptools::ProjectIndex::normalizePath(registeredPath_.generic_u8string()), nullptr);
@@ -931,6 +933,7 @@ namespace CodeToolsVsix
         applyFileKind(kind);
 
         // The parse pretends the text is this file (so its own directory is searched for includes).
+        CompletionUnits::instance().drop(document_.get());   // it was another file's
         document_->setPath(wideToUtf8(path.c_str(), path.size()));
         registerForEdits(path);
 
@@ -1084,36 +1087,85 @@ namespace CodeToolsVsix
         return true;
     }
 
+    void CppEditor::askCompletion(CompletionQuestion question, std::size_t offset, std::function<void(CompletionAnswer)> done)
+    {
+        newui::RunLoop& loop = newui::RunLoop::current();
+        if (loop && CompletionUnits::instance().use(document_, loop).ask(question, textControl_->model().snapshot(), offset, done))
+        {
+            return;
+        }
+        highlight_->requestLookup([document = document_, offset, question, done = std::move(done)](const std::wstring& text) -> std::function<void()> {
+            try
+            {
+                auto found = std::make_shared<CompletionAnswer>(completionFromSession(*document, text, offset, question));
+                return [done, found]() { done(std::move(*found)); };
+            }
+            catch (...)
+            {
+                return nullptr;
+            }
+        }, true);   // typed on meanwhile: the language decides whether it is still wanted
+    }
+
+    void CppEditor::scheduleCompletionRefresh()
+    {
+        newui::RunLoop& loop = newui::RunLoop::current();
+        if (!loop || CompletionUnits::instance().find(document_.get()) == nullptr)
+        {
+            return;
+        }
+        if (completionRefresh_ != newui::RunLoop::kInvalidTimerHandle)
+        {
+            loop.cancelDelayed(completionRefresh_);
+        }
+        completionRefresh_ = loop.postDelayed(this, kCompletionRefreshDelay, [this]() {
+            completionRefresh_ = newui::RunLoop::kInvalidTimerHandle;
+            if (CompletionUnit* unit = CompletionUnits::instance().find(document_.get()))
+            {
+                unit->refresh(textControl_->model().snapshot());
+            }
+            return true;   // once
+        });
+    }
+
     bool CppEditor::completeAt(std::size_t offset)
     {
         if (fileKind_ != FileKind::Cpp || document_ == nullptr || highlight_ == nullptr)
         {
             return false;
         }
-        const std::uint64_t version = editVersion_;
-        highlight_->requestLookup([this, document = document_, offset, version](const std::wstring& text) -> std::function<void()> {
-            std::vector<cpptools::Completion> found;
-            try
-            {
-                const std::string utf8 = wideToUtf8(text);
-                if (!document->session().holds(utf8))
-                {
-                    document->session().update(document->path(), utf8, document->flags().args);   // needs a parse to complete in
-                }
-                found = document->session().completeAt(utf8, utf8LengthOf(text, offset));
-            }
-            catch (...)
-            {
-                return nullptr;
-            }
+        askCompletion(CompletionQuestion::Names, offset, [this, offset, version = editVersion_](CompletionAnswer found) {
             Completions answer{ offset, version, {} };
-            answer.items.reserve(found.size());
-            for (cpptools::Completion& item : found)
+            answer.items.reserve(found.names.size());
+            for (cpptools::Completion& item : found.names)
             {
                 answer.items.push_back(CompletionItem{ std::move(item.name), std::move(item.kind), std::move(item.detail) });
             }
-            return [this, answer = std::move(answer)]() { onCompleted(*this, answer); };
-        }, true);   // typed on meanwhile: the language decides whether it is still wanted
+            onCompleted(*this, answer);
+        });
+        return true;
+    }
+
+    bool CppEditor::signaturesAt(std::size_t offset)
+    {
+        if (fileKind_ != FileKind::Cpp || document_ == nullptr || highlight_ == nullptr)
+        {
+            return false;
+        }
+        const CallSite call = enclosingCall(newui::toWideString(textControl_->model().text()), offset);
+        if (!call.found)
+        {
+            return false;
+        }
+        askCompletion(CompletionQuestion::Signatures, call.argument, [this, call](CompletionAnswer found) {
+            Signatures answer{ call, {} };
+            answer.items.reserve(found.signatures.size());
+            for (cpptools::Signature& item : found.signatures)
+            {
+                answer.items.push_back(SignatureItem{ std::move(item.text), item.parameterStart, item.parameterLength });
+            }
+            onSignatures(*this, answer);
+        });
         return true;
     }
 

@@ -1,0 +1,22 @@
+#pragma once
+
+#include <cstddef>
+#include <string>
+
+namespace CodeToolsVsix
+{
+    // The C++ call whose arguments a caret is among, by tokens alone (signature help's "where am I"; libclang then says
+    // what is called).
+    struct CallSite
+    {
+        bool found = false;
+        std::size_t open = 0;       // the offset of its (
+        std::size_t argument = 0;   // where the argument at the caret starts: just after the ( or the last , before it
+    };
+
+    // The innermost call around `caret`: what is open there is a ( that follows a name, > or ) - not a { or [, and not the
+    // ( of an if, for, sizeof, ... Text in comments and strings doesn't count. Looks at most kCallSiteLines back.
+    CallSite enclosingCall(const std::wstring& text, std::size_t caret);
+
+    constexpr std::size_t kCallSiteLines = 100;
+}

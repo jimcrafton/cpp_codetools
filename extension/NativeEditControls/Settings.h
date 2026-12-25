@@ -30,6 +30,7 @@ namespace CodeToolsVsix
         static constexpr Def kInactiveNotes{ "CodeTools.editor.inactiveNotes", "true" };   // "inactive: depends on X" after skipped code
         static constexpr Def kFadeInactive{ "CodeTools.editor.fadeInactive", "true" };   // skipped code keeps its colors, faded
         static constexpr Def kFadeStrength{ "CodeTools.editor.fadeStrength", "70" };   // percent, 0..100
+        static constexpr Def kCompletionUnits{ "CodeTools.editor.completionUnits", "2" };   // files kept parsed for completion, 1..8
         static constexpr Def kPeekTabWidth{ "CodeTools.editor.peekTabWidth", "4" };
         static constexpr Def kMinimapWidth{ "CodeTools.editor.minimapWidth", "28" };   // DIP
 

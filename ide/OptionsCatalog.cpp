@@ -120,6 +120,9 @@ namespace codetools
                       "How long typing must pause before colors and folds are recomputed.", 0, 5000, "ms"),
             intOption(S::kDiagnosticsDelayMs, "Text Editor/C++", "Diagnostics delay",
                       "How long typing must pause before the code is parsed again for errors.", 0, 10000, "ms"),
+            intOption(S::kCompletionUnits, "Text Editor/C++", "Files kept ready for completion",
+                      "How many C++ files, the last ones completed in, keep a parse of their own for fast completion. Each takes "
+                      "memory, more for a file with large headers.", 1, 8, "files"),
             intOption(S::kPeekTabWidth, "Text Editor/C++", "Tab width in problem previews",
                       "A tab in a source excerpt is shown as this many columns.", 1, 16, "columns"),
             intOption(S::kMinimapWidth, "Text Editor/C++", "Minimap width",

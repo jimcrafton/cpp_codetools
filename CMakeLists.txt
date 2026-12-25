@@ -293,6 +293,10 @@ target_link_libraries(classmodel PUBLIC lex)
 
 add_library(cpptools STATIC
     src/parser.cpp
+    src/clangunit.cpp
+    src/clangunit.h
+    src/completionsession.cpp
+    include/cpptools/completionsession.h
     src/classprovider.cpp
     include/cpptools/classprovider.h
     src/compileflags.cpp
@@ -375,6 +379,12 @@ target_include_directories(cpptools_analysis PUBLIC include)
 target_include_directories(cpptools_analysis PRIVATE ${LLVM_INCLUDE_DIRS})
 target_compile_definitions(cpptools_analysis PRIVATE ${LLVM_DEFINITIONS})
 target_link_libraries(cpptools_analysis PUBLIC clangTooling)
+
+# The Debug LLVM install has no PDBs beside its libs: hide the ~1000 LNK4099 warnings per exe/DLL that links them.
+if(MSVC)
+    target_link_options(cpptools_codegen INTERFACE /ignore:4099)
+    target_link_options(cpptools_analysis INTERFACE /ignore:4099)
+endif()
 
 # lex - lossless lexing/parsing, semantic diff and syntax highlighting (JSON5 and C++ lexing),
 # brought over from lexer-base. Standard library only, so the editors can highlight without
@@ -655,6 +665,8 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/NativeEditor.cpp
     extension/NativeEditControls/CppEditor.cpp
     extension/NativeEditControls/CompletionController.cpp
+    extension/NativeEditControls/CompletionUnit.cpp
+    extension/NativeEditControls/CallSite.cpp
     extension/NativeEditControls/EditorAppearance.cpp
     extension/NativeEditControls/DesignerEditor.cpp
     extension/NativeEditControls/DesignerView.cpp
@@ -750,9 +762,12 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/ProjectModel.cpp
     extension/NativeEditControls/ExplorerToolWindow.cpp
     extension/NativeEditControls/Logging.cpp)
-# DesignerView.cpp has outgrown the default object-file section limit (C1128), as newui's controls.cpp did.
+# These have outgrown the default object-file section limit (C1128), as newui's controls.cpp did.
 if(MSVC)
-    set_source_files_properties(extension/NativeEditControls/DesignerView.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
+    set_source_files_properties(
+        extension/NativeEditControls/DesignerView.cpp
+        extension/NativeEditControls/ProjectExplorer.cpp
+        PROPERTIES COMPILE_OPTIONS "/bigobj")
 endif()
 
 target_compile_definitions(nativeeditcontrols_core PUBLIC
@@ -943,6 +958,15 @@ cpptools_copy_python_dlls(codetools)
 if(CPPTOOLS_CLAUDE_PANEL)
     cpptools_runtime_copy(codetools claude_panel_py "${CMAKE_CURRENT_SOURCE_DIR}/tools/claude_panel/claude_panel.py" claude FILE)
 endif()
+# A windowed program in Release, so that no console opens behind the installed IDE; main() stays the entry point. Other
+# builds keep the console.
+set_target_properties(codetools PROPERTIES WIN32_EXECUTABLE $<CONFIG:Release>)
+if(MSVC)
+    target_link_options(codetools PRIVATE $<$<CONFIG:Release>:/ENTRY:mainCRTStartup>)
+endif()
+
+# What the installer ships (tools/installer/package.py).
+include(cmake/install.cmake)
 
 # GoogleTest - Testing Framework
 # ==============================

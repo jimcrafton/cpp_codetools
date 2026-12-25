@@ -2,6 +2,7 @@
 
 #include "IdeWindowController.h"
 
+#include <CppDiagnostics.h>
 #include <NativeEditor.h>
 
 #ifdef CPPTOOLS_GUI_AUTOMATION
@@ -89,6 +90,10 @@ int main(int argc, char** argv)
         else if (arg == "--claude-tool-log" && i + 1 < argc)
         {
             options.claudeToolLog = std::filesystem::u8path(argv[++i]);   // instead of %LOCALAPPDATA%\codetools\claude-tool-log
+        }
+        else if (arg == "--test-hold-diagnostics" && i + 1 < argc)
+        {
+            CodeToolsVsix::CppDocument::setTestHold(std::filesystem::u8path(argv[++i]));   // tests: the diagnostics wait while it exists
         }
         else if (arg == "--test-class-edit" && i + 1 < argc)
         {

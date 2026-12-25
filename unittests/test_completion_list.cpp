@@ -1,6 +1,7 @@
 // The completion list's text rules (CompletionController.h): where the word being completed starts, which items fit what
 // is typed, and each kind's icon. The list's keys and look are covered by the GUI tests.
 
+#include "../extension/NativeEditControls/CallSite.h"
 #include "../extension/NativeEditControls/CompletionController.h"
 
 #include <gtest/gtest.h>
@@ -98,4 +99,73 @@ TEST(CompletionListTest, TheBestFitComesFirstThenTheShorterThenTheLanguagesOrder
     // Equal fits keep the language's order (here: its first two, both prefixes of the same length).
     const std::vector<CompletionItem> same = {{"cost", "message", ""}, {"copy", "message", ""}};
     EXPECT_EQ(namesOf(same, CompletionController::matching(same, L"co")), (std::vector<std::string>{"cost", "copy"}));
+}
+
+// ---- signature help ----------------------------------------------------------------------------
+
+namespace {
+
+// `text` with the caret at its |: "<call's name>:<argument as typed so far>", or "none".
+std::string callAt(std::wstring text) {
+    const std::size_t caret = text.find(L'|');
+    text.erase(caret, 1);
+    const CallSite call = enclosingCall(text, caret);
+    if (!call.found) {
+        return "none";
+    }
+    const std::wstring name = text.substr(0, call.open);
+    const std::wstring argument = text.substr(call.argument, caret - call.argument);
+    return std::string(name.begin(), name.end()) + ":" + std::string(argument.begin(), argument.end());
+}
+
+}
+
+TEST(CallSiteTest, FindsTheInnermostCallAndTheArgumentAtTheCaret) {
+    EXPECT_EQ(callAt(L"f(|)"), "f:");
+    EXPECT_EQ(callAt(L"f(1, 2|)"), "f: 2");
+    EXPECT_EQ(callAt(L"f(g(1, 2), |"), "f: ");
+    EXPECT_EQ(callAt(L"f(g(1,|"), "f(g:");
+    EXPECT_EQ(callAt(L"make<int>(|"), "make<int>:");
+    EXPECT_EQ(callAt(L"f(a[1, 2], b|"), "f: b");
+}
+
+TEST(CallSiteTest, IsNotInACallOutsideOneOrInAStatementsParentheses) {
+    EXPECT_EQ(callAt(L"f(1)|"), "none");
+    EXPECT_EQ(callAt(L"if (|"), "none");
+    EXPECT_EQ(callAt(L"x = (|"), "none");
+    EXPECT_EQ(callAt(L"f([]() { |"), "none");
+    EXPECT_EQ(callAt(L"// f(|"), "none");
+}
+
+TEST(CallSiteTest, BracketsAndCommasInStringsAndCommentsDontCount) {
+    EXPECT_EQ(callAt(L"f(\")\", /* ) , */ x|"), "f: /* ) , */ x");
+    EXPECT_EQ(callAt(L"f(\"a, (|"), "f:\"a, (");
+}
+
+TEST(SignatureTipTest, BreaksAfterParametersWithTheCurrentOneApart) {
+    const std::string text = "int area(int width, int height)";
+    const SignatureItem item{ text, text.find("int height"), 10 };
+    std::string joined;
+    std::vector<std::string> current;
+    const std::vector<SignatureTip::Piece> pieces = SignatureTip::pieces(item);
+    for (const SignatureTip::Piece& piece : pieces) {
+        joined += piece.text;
+        if (piece.current) {
+            current.push_back(piece.text);
+        }
+    }
+    EXPECT_EQ(joined, text);
+    EXPECT_EQ(current, (std::vector<std::string>{ "int height" }));
+    ASSERT_EQ(pieces.size(), 3u);
+    EXPECT_EQ(pieces[0].text, "int area(int width, ");
+    EXPECT_EQ(SignatureTip::pieces({ "void f()", 0, 0 }).size(), 1u);
+}
+
+TEST(SignatureTipTest, CyclesThroughTheOverloadsAroundTheEnds) {
+    SignatureTip tip;
+    tip.setItems({ { "a" }, { "b" }, { "c" } }, 0);
+    tip.cycle(-1);
+    EXPECT_EQ(tip.selected(), 2u);
+    tip.cycle(1);
+    EXPECT_EQ(tip.selected(), 0u);
 }

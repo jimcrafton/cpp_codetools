@@ -1,5 +1,6 @@
 #include "cpptools/parser.h"
 #include "cpptools/log.h"
+#include "clangunit.h"
 #include "clangutil.h"
 
 #include <clang-c/Index.h>
@@ -21,11 +22,13 @@ void TranslationUnitDeleter::operator()(CXTranslationUnitImpl* tu) const {
 
 namespace {
 
-using UniqueTranslationUnit = std::unique_ptr<CXTranslationUnitImpl, TranslationUnitDeleter>;
-
+using detail::UniqueTranslationUnit;
 using detail::collectDiagnostics;
+using detail::parseFresh;
+using detail::sessionParseOptions;
 using detail::toSourceLocation;
 using detail::toStdString;
+using detail::unsavedFileFor;
 
 // Kinds worth surfacing in a symbol outline - a filter over libclang's own cursor kinds, not a
 // reclassification of them (mirrors CppNativeEditorVsix's CppParser::IsOutlineWorthy).
@@ -279,20 +282,6 @@ std::vector<std::string> defaultCompileArgs() {
 
 namespace {
 
-// Editing options (which include the precompiled preamble a reparse reuses). KeepGoing: carry on after
-// a fatal error (a missing #include is one), like an IDE - or every diagnostic after the first missing
-// header would be lost.
-unsigned parseOptions() {
-    // Not clang_defaultEditingTranslationUnitOptions(): that includes CacheCompletionResults, which
-    // rebuilds a code-completion cache over every top-level declaration - all of <vector>, <string>, ...
-    // - on every reparse, and nothing here completes code. The preamble (the includes at the top) is
-    // precompiled on the first parse and reused by every reparse, with the bodies of the functions
-    // in it skipped (nobody looks at those).
-    return CXTranslationUnit_PrecompiledPreamble | CXTranslationUnit_CreatePreambleOnFirstParse |
-           CXTranslationUnit_SkipFunctionBodies | CXTranslationUnit_LimitSkipFunctionBodiesToPreamble |
-           CXTranslationUnit_KeepGoing;
-}
-
 // A parse that produced no translation unit, as a result.
 ParseResult failedParse(const std::string& filePath, int errorCode) {
     ParseResult result;
@@ -315,28 +304,6 @@ ParseResult readTranslationUnit(CXTranslationUnit tu) {
     return result;
 }
 
-CXUnsavedFile unsavedFileFor(const std::string& filePath, const std::string& content) {
-    CXUnsavedFile unsavedFile;
-    unsavedFile.Filename = filePath.c_str();
-    unsavedFile.Contents = content.c_str();
-    unsavedFile.Length = static_cast<unsigned long>(content.size());
-    return unsavedFile;
-}
-
-// Parses from scratch; null (and *error set) when libclang gives nothing back.
-UniqueTranslationUnit parseFresh(CXIndex index, const std::string& filePath, const std::string& content,
-                                 const std::vector<std::string>& compileArgs, CXErrorCode* error) {
-    CXUnsavedFile unsavedFile = unsavedFileFor(filePath, content);
-    std::vector<const char*> args = toCStrings(compileArgs);
-    CXTranslationUnit rawTu = nullptr;
-    *error = clang_parseTranslationUnit2(index, filePath.c_str(), args.data(), static_cast<int>(args.size()),
-                                         &unsavedFile, 1, parseOptions(), &rawTu);
-    if (*error != CXError_Success || !rawTu) {
-        return nullptr;
-    }
-    return UniqueTranslationUnit(rawTu);
-}
-
 } // namespace
 
 Parser::Parser() = default;
@@ -344,7 +311,7 @@ Parser::Parser() = default;
 ParseResult Parser::parseBuffer(const std::string& filePath, const std::string& content,
                                  const std::vector<std::string>& compileArgs) {
     CXErrorCode error = CXError_Success;
-    UniqueTranslationUnit tu = parseFresh(index_.get(), filePath, content, compileArgs, &error);
+    UniqueTranslationUnit tu = parseFresh(index_.get(), filePath, content, compileArgs, sessionParseOptions(), &error);
     if (!tu) {
         return failedParse(filePath, static_cast<int>(error));
     }
@@ -387,7 +354,7 @@ ParseResult Session::update(const std::string& filePath, const std::string& cont
 
     unit_.reset();
     CXErrorCode error = CXError_Success;
-    unit_ = parseFresh(index_.get(), filePath, content, compileArgs, &error);
+    unit_ = parseFresh(index_.get(), filePath, content, compileArgs, sessionParseOptions(), &error);
     if (!unit_) {
         return failedParse(filePath, static_cast<int>(error));
     }
@@ -926,107 +893,14 @@ std::string Session::describeAt(std::size_t offset) const {
     return clang_Cursor_isNull(referenced) ? std::string() : describe(referenced);
 }
 
-namespace {
-
-const char* completionKind(CXCursorKind kind) {
-    switch (kind) {
-    case CXCursor_CXXMethod: return "method";
-    case CXCursor_FunctionDecl:
-    case CXCursor_FunctionTemplate: return "function";
-    case CXCursor_Constructor: return "constructor";
-    case CXCursor_FieldDecl: return "field";
-    case CXCursor_VarDecl:
-    case CXCursor_ParmDecl: return "variable";
-    case CXCursor_ClassDecl:
-    case CXCursor_StructDecl:
-    case CXCursor_UnionDecl:
-    case CXCursor_ClassTemplate: return "class";
-    case CXCursor_EnumDecl: return "enum";
-    case CXCursor_EnumConstantDecl: return "member";
-    case CXCursor_Namespace: return "namespace";
-    case CXCursor_TypedefDecl:
-    case CXCursor_TypeAliasDecl: return "type";
-    case CXCursor_MacroDefinition: return "macro";
-    case CXCursor_NotImplemented: return "keyword";
-    default: return "name";
-    }
-}
-
-} // namespace
-
 std::vector<Completion> Session::completeAt(const std::string& content, std::size_t offset) const {
     std::lock_guard<std::mutex> lock(mutex_);
-    std::vector<Completion> out;
-    if (!unit_) {
-        return out;
-    }
-    unsigned line = 1;
-    unsigned column = 1;
-    for (std::size_t i = 0; i < offset && i < content.size(); ++i) {
-        if (content[i] == '\n') {
-            ++line;
-            column = 1;
-        }
-        else {
-            ++column;
-        }
-    }
-    CXUnsavedFile unsaved{path_.c_str(), content.data(), static_cast<unsigned long>(content.size())};
-    CXCodeCompleteResults* results =
-        clang_codeCompleteAt(unit_.get(), path_.c_str(), line, column, &unsaved, 1, clang_defaultCodeCompleteOptions());
-    if (results == nullptr) {
-        return out;
-    }
-    struct Ranked {
-        unsigned priority = 0;
-        Completion completion;
-    };
-    std::vector<Ranked> ranked;
-    for (unsigned i = 0; i < results->NumResults; ++i) {
-        const CXCompletionResult& result = results->Results[i];
-        const CXCompletionString string = result.CompletionString;
-        if (clang_getCompletionAvailability(string) == CXAvailability_NotAvailable ||
-            clang_getCompletionAvailability(string) == CXAvailability_NotAccessible) {
-            continue;
-        }
-        Completion completion;
-        std::string type;
-        std::string signature;
-        const unsigned chunks = clang_getNumCompletionChunks(string);
-        for (unsigned c = 0; c < chunks; ++c) {
-            const CXCompletionChunkKind kind = clang_getCompletionChunkKind(string, c);
-            const std::string text = toStdString(clang_getCompletionChunkText(string, c));
-            if (kind == CXCompletionChunk_TypedText) {
-                completion.name = text;
-            }
-            if (kind == CXCompletionChunk_ResultType) {
-                type = text;
-            }
-            else if (kind == CXCompletionChunk_Comma) {
-                signature += ", ";
-            }
-            else if (kind != CXCompletionChunk_Optional) {
-                signature += text;   // name, parentheses, parameters, " const"
-            }
-        }
-        if (completion.name.empty()) {
-            continue;
-        }
-        completion.kind = completionKind(result.CursorKind);
-        completion.detail = type.empty() ? signature : type + " " + signature;
-        ranked.push_back({clang_getCompletionPriority(string), std::move(completion)});
-    }
-    clang_disposeCodeCompleteResults(results);
-    std::stable_sort(ranked.begin(), ranked.end(), [](const Ranked& a, const Ranked& b) {
-        return a.priority != b.priority ? a.priority < b.priority : a.completion.name < b.completion.name;
-    });
-    std::set<std::pair<std::string, std::string>> seen;
-    for (Ranked& entry : ranked) {
-        if (seen.insert({entry.completion.name, entry.completion.detail}).second) {
-            out.push_back(std::move(entry.completion));
-        }
-    }
-    return out;
+    return unit_ ? detail::completionsAt(unit_.get(), path_, content, offset) : std::vector<Completion>();
+}
+
+std::vector<Signature> Session::signaturesAt(const std::string& content, std::size_t offset) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return unit_ ? detail::signaturesAt(unit_.get(), path_, content, offset) : std::vector<Signature>();
 }
 
 bool Session::holds(const std::string& content) const {

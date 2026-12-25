@@ -6,6 +6,7 @@
 #include <cpptools/compileflags.h>
 #include <cpptools/parser.h>
 
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -74,9 +75,14 @@ namespace CodeToolsVsix
         // The libclang translation unit kept between parses of this file, so each pass after the
         // first is a reparse (the includes at the top aren't parsed again). Safe to use from the
         // worker: calls are serialized.
-        cpptools::Session& session() { return session_; }
+        cpptools::Session& session();
+
+        // Tests: while this file exists, session() waits, as behind a long parse. Set before any editor opens.
+        static void setTestHold(std::filesystem::path file);
 
     private:
+        static std::filesystem::path& testHold();
+
         cpptools::Session session_;
         mutable std::string untitledPath_;   // the stand-in file, once made
         mutable std::mutex mutex_;

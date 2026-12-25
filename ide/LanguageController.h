@@ -126,6 +126,8 @@ namespace codetools
         std::vector<OpenDocument> openDocuments() const;
         // The open tab of `path` if this language handles it.
         CodeToolsVsix::CppEditor* editorFor(const std::string& path) const;
+        // The path of the editor's tab ("" when it has none).
+        std::string pathOf(const CodeToolsVsix::CppEditor& editor) const;
         // Opens the target, or says nothing was found.
         void definitionFound(const CodeToolsVsix::CppEditor::DefinitionTarget& target);
         // The Output pane and the status bar.
