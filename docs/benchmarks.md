@@ -46,8 +46,8 @@ cpptools_bench --source <tree> --build <folder with compile_commands.json> [--la
                [--lex-limit N] [--keystrokes N] [--clang-files N] [--index-limit N] [--threads N] [--skip folder]...
                [--out results.json]
 cpptools_bench --source <tree> --build <folder> --emit-flags <file> <compile_flags.txt>
-codetools_bench_gui --file <large file> [--small <file>] [--flags <compile_flags.txt>] [--keystrokes N] [--pages N]
-                    [--settle-ms N] [--label name] [--out results.json] [--unattended]
+codetools_bench_gui --file <large file> [--small <file>] [--flags <compile_flags.txt>] [--keystrokes N] [--key-gap-ms N]
+                    [--pages N] [--settle-ms N] [--exe <codetools.exe>] [--no-control] [--label name] [--out results.json] [--unattended]
 ```
 
 Run one `--phase` per process when memory matters (the script does): peak memory is per process.
@@ -109,6 +109,8 @@ first as the control. Every step is timed from the input to the IDE being idle a
 | `launchToIdleMs`, `explorerReadyMs`, `openToIdleMs` | Start the IDE; the explorer listing the folder; open the file from the explorer (until the editor shows its text and the IDE is idle) |
 | `keystrokeMs`, `enterMs`, `backspaceMs`, `pageDownMs` | Per key; `netMedian`/`netP95` subtract the idle round trip's median |
 | `ctrlEndMs`, `ctrlHomeMs` | Jumps to the end and back |
+| `letterTopMs`, `enterTopMs`, `letterEndMs`, `enterEndMs` | Per key at the top and the end of the file, `--key-gap-ms` apart (time for a highlight pass to land) |
+| `fastTopBehindMs`, `fastEndBehindMs` | 40 keys, 33 ms apart: how long after the last key the IDE is idle again |
 | `processAfterOpen`, `processAtEnd` | The IDE's memory, handles, USER and GDI objects, after background work settled |
 
 The driver brings the window forward and uses SendInput for every key, so absolute times are upper bounds. The

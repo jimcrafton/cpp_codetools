@@ -2,11 +2,14 @@
 // SendInput, questions over the automation pipe; see guitest/GuiDriver.h).
 //
 //   codetools_bench_gui --file <large source file> [--small <small source file>] [--flags <compile_flags.txt>]
-//                       [--keystrokes N] [--pages N] [--settle-ms N] [--label name] [--out results.json] [--unattended]
+//                       [--keystrokes N] [--key-gap-ms N] [--pages N] [--settle-ms N] [--exe <codetools.exe>]
+//                       [--no-control] [--label name] [--out results.json] [--unattended]
 //
 // Each file (a small one first, as the control, then the large one) gets its own IDE: a temp folder holding a copy of
 // the file (and the flags, so libclang parses it as in its own tree), opened from the explorer. Then: page down, type,
-// press Enter, delete, jump to the end and back, each timed from the input to the app being idle again.
+// press Enter, delete, jump to the end and back, each timed from the input to the app being idle again. Last, at the top
+// and then at the end of the file: letters and Enter with --key-gap-ms between them (time for a highlight pass to land),
+// and fast typing, where "behind" is how long after the last key the app is idle again.
 //
 // The times include the driver's own overhead (bringing the window forward, SendInput, the pipe's round trip). The
 // "idle" baseline measures that overhead alone; "net" figures subtract its median. Compare the large file with the
@@ -17,6 +20,8 @@
 
 #include "GuiDriver.h"
 #include "bench_util.h"
+
+#include <timeapi.h>
 
 #include <chrono>
 #include <cstdio>
@@ -39,13 +44,17 @@ struct GuiOptions {
     std::size_t keystrokes = 100;
     std::size_t pages = 40;
     std::size_t settleMs = 3000;
+    std::size_t keyGapMs = 0;       // between two of the letters typed at the top and the end
+    std::string exe = CODETOOLS_EXE;
+    bool withControl = true;
     std::string label;
     std::string out;
 };
 
 void usage() {
     std::cerr << "usage: codetools_bench_gui --file <large source file> [--small <small source file>]\n"
-                 "         [--flags <compile_flags.txt>] [--keystrokes N] [--pages N] [--settle-ms N]\n"
+                 "         [--flags <compile_flags.txt>] [--keystrokes N] [--key-gap-ms N] [--pages N] [--settle-ms N]\n"
+                 "         [--exe <codetools.exe>] [--no-control]\n"
                  "         [--label name] [--out results.json] [--unattended]\n";
 }
 
@@ -166,6 +175,35 @@ void writeTimed(bench::Json& out, const std::string& key, const std::vector<doub
     out.endObject();
 }
 
+constexpr int kFastKeys = 40;
+constexpr int kFastKeyIntervalMs = 33;
+
+// Letters, Enters and fast typing where the caret is.
+void typeAt(const GuiOptions& options, guitest::App& app, const std::string& where, double idleMedian, bench::Json& out) {
+    const auto spaced = [&](std::size_t count, auto&& press) {
+        std::vector<double> samples;
+        for (std::size_t i = 0; i < count; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(options.keyGapMs));
+            const auto start = std::chrono::steady_clock::now();
+            press();
+            samples.push_back(ms(start));
+        }
+        return samples;
+    };
+    app.key(VK_END);
+    writeTimed(out, "letter" + where + "Ms", spaced(options.keystrokes, [&]() { app.type(L"x"); }), idleMedian);
+    std::this_thread::sleep_for(std::chrono::milliseconds(options.settleMs));
+    app.waitIdle();
+    const auto start = std::chrono::steady_clock::now();
+    app.holdKey('X', kFastKeys, kFastKeyIntervalMs);
+    out.value("fast" + where + "BehindMs", ms(start) - static_cast<double>((kFastKeys - 1) * kFastKeyIntervalMs));
+    // Last: the letters above stay on the line the caret was on (a file that starts and ends with a comment has every
+    // pass change that comment's font run).
+    writeTimed(out, "enter" + where + "Ms", spaced(options.keystrokes / 2, [&]() { app.key(VK_RETURN); }), idleMedian);
+    std::this_thread::sleep_for(std::chrono::milliseconds(options.settleMs));
+    app.waitIdle();
+}
+
 // One IDE, one file: open it, then the timed steps. Writes one object into `out`.
 void benchFile(const GuiOptions& options, const std::string& role, const fs::path& source, const std::string& text,
                bench::Json& out) {
@@ -192,7 +230,7 @@ void benchFile(const GuiOptions& options, const std::string& role, const fs::pat
     out.value("lines", lines);
 
     auto start = std::chrono::steady_clock::now();
-    guitest::App app(CODETOOLS_EXE, { folder.project().u8string(), "--session", folder.session().u8string(), "--no-mcp" });
+    guitest::App app(options.exe, { folder.project().u8string(), "--session", folder.session().u8string(), "--no-mcp" });
     app.waitIdle();
     out.value("launchToIdleMs", ms(start));
     writeProcess(out, "processAtStart", app.processUse());
@@ -249,6 +287,10 @@ void benchFile(const GuiOptions& options, const std::string& role, const fs::pat
     out.value("ctrlEndMs", toEnd);
     out.value("ctrlHomeMs", toStart);
 
+    typeAt(options, app, "Top", idleMedian, out);
+    app.key(VK_END, true);
+    typeAt(options, app, "End", idleMedian, out);
+
     // After the typing: let the reparse settle, then what the process holds.
     std::this_thread::sleep_for(std::chrono::milliseconds(options.settleMs));
     app.waitIdle();
@@ -285,6 +327,12 @@ int main(int argc, char** argv) {
                 options.pages = static_cast<std::size_t>(std::stoull(argv[++i]));
             } else if (arg == "--settle-ms" && hasValue) {
                 options.settleMs = static_cast<std::size_t>(std::stoull(argv[++i]));
+            } else if (arg == "--key-gap-ms" && hasValue) {
+                options.keyGapMs = static_cast<std::size_t>(std::stoull(argv[++i]));
+            } else if (arg == "--exe" && hasValue) {
+                options.exe = argv[++i];
+            } else if (arg == "--no-control") {
+                options.withControl = false;
             } else if (arg == "--label" && hasValue) {
                 options.label = argv[++i];
             } else if (arg == "--out" && hasValue) {
@@ -326,17 +374,23 @@ int main(int argc, char** argv) {
     std::cerr << "warning: this is a Debug build (and so is the codetools it drives); build Release for real numbers.\n";
 #endif
 
+    // Sleep() to the millisecond, for the fast typing's pace.
+    ::timeBeginPeriod(1);
+
     bench::Json json;
     json.beginObject();
     json.value("label", options.label.empty() ? options.file.stem().u8string() : options.label);
-    json.value("codetools", CODETOOLS_EXE);
+    json.value("codetools", options.exe);
     json.value("keystrokes", options.keystrokes);
     json.value("pages", options.pages);
     json.value("settleMs", options.settleMs);
+    json.value("keyGapMs", options.keyGapMs);
     json.value("flags", !options.flags.empty());
     json.beginArray("files");
     try {
-        benchFile(options, "control", smallPath, controlText, json);
+        if (options.withControl) {
+            benchFile(options, "control", smallPath, controlText, json);
+        }
         benchFile(options, "large", options.file, large, json);
     } catch (const std::exception& e) {
         std::cerr << "codetools_bench_gui: " << e.what() << "\n";

@@ -4,8 +4,9 @@
 
 **In short:** codetools opens a 2 MB file fastest and in the least memory, but typing gets slow from 2 MB up and the
 editor freezes at 50 MB. It was just as slow before the newui port. The fixes below make
-typing about seven times faster at 2 MB and over three times at 10 MB, and remove the long freezes at 10 MB; the tables here
-are from before them. VS Code and Visual Studio type at full speed at every size. Page Down does nothing in our editor.
+typing about seven times faster at 2 MB and over three times at 10 MB, and remove the long freezes at 10 MB; the tables
+in "Results" are from before them. VS Code and Visual Studio type at full speed at every size. Page Down does nothing in
+our editor.
 
 ## What was measured
 
@@ -155,16 +156,90 @@ At 10 MB every key still cost more than the 33 ms between two keys when typing f
 
 The 2 MB "without" figures are lower than the "with" ones in the table before: the machine was faster this time.
 
+### Font runs change without a full layout
+
+*2026-12-25.* When a highlight pass changed only the font runs, `TextLayoutEngine::update` built every line again. It now
+compares the old and new runs once and lays out just the lines whose runs differ. An edit does the same for runs outside
+the edited lines. A change of folds, inlays, format or size still does the full layout, and so do runs changing on more
+than half the lines. Linux and macOS had the same path, and one that laid out every line after the edit; they got the same fix.
+
+In the default colours only comments change the font (italic). So a pass takes this path when a comment changed: typing
+in a comment does it, typing code does not.
+
+**Layouts**, from a timer in `update` during one run per row, typing at the end of a comment (220 edits each):
+
+| | File | Before | After |
+|---|---|---|---|
+| Full layouts per key | both | 0 | 0 |
+| Full layouts per pass that lands and changes the font | both | 1 | **0** |
+| Such a pass while typing, median | 2 MB (42 passes) | 33 ms | **0.8 ms** |
+| | 10 MB (4 passes) | 174 ms | **3.9 ms** |
+| First pass after opening (6% of the lines change) | 2 MB | 579 ms | **111 ms** |
+| | 10 MB | 2,812 ms | **551 ms** |
+| A key whose edit moves font runs, median | 2 MB | 2.4 ms | 1.9 ms |
+| | 10 MB | 14.5 ms | **9.7 ms** |
+| A key with no font runs after it, median | 2 MB | 1.6 ms | 1.1 ms |
+| | 10 MB | 9.8 ms | **4.6 ms** |
+
+**In the IDE**, `codetools_bench_gui`, newui `14cb478` without and with the change, in turns, letters and Enter 250 ms
+apart. Milliseconds from the key to the app being idle, round 1 / round 2:
+
+| Typing in a comment | File | Without | With |
+|---|---|---|---|
+| Type one letter, top, median | 2 MB | 10 / 9 | 10 / 9 |
+| | 10 MB | 46 / 44 | 41 / 40 |
+| Enter, top, median | 2 MB | 19 / 9 | 10 / 9 |
+| | 10 MB | 52 / 52 | 44 / 43 |
+| Type one letter, end, median | 2 MB | 16 / 10 | 15 / 9 |
+| | 10 MB | 66 / 66 | 58 / 57 |
+| Enter, end, median | 2 MB | 14 / 8 | 9 / 7 |
+| | 10 MB | 41 / 40 | 31 / 35 |
+| Fast typing, top: idle after the last key | 2 MB | 2,932 (see below) / 60 | 67 / 66 |
+| | 10 MB | 244 / 226 | **94 / 99** |
+| Fast typing, end | 2 MB | 257 (see below) / 64 | 67 / 71 |
+| | 10 MB | 152 / 100 | 67 / 88 |
+
+| Typing code | File | Without | With |
+|---|---|---|---|
+| Type one letter, top, median | 2 MB | 9 / 9 | 9 / 9 |
+| | 10 MB | 45 / 44 | 39 / 40 |
+| Enter, top, median | 2 MB | 9 / 9 | 8 / 8 |
+| | 10 MB | 49 / 46 | 39 / 41 |
+| Type one letter, end, median | 2 MB | 14 / 14 | 12 / 12 |
+| | 10 MB | 65 / 66 | 61 / 58 |
+| Enter, end, median | 2 MB | 8 / 9 | 6 / 6 |
+| | 10 MB | 41 / 37 | 33 / 31 |
+| Fast typing, top: idle after the last key | 2 MB | 58 / 63 | 59 / 60 |
+| | 10 MB | 239 / 240 | **72 / 93** |
+| Fast typing, end | 2 MB | 55 / 61 | 61 / 58 |
+| | 10 MB | 77 / 98 | 65 / 70 |
+
+- **At 10 MB fast typing at the top falls less than half as far behind.** Code gains as much as comments, so this comes from
+  the cheaper keys, not from the passes.
+- **At 2 MB the time per key does not change.** A pass lands between two keys, so its 33 ms shows in the first table but
+  not here.
+- The 2,932 and 257 ms are from the first run of the day, which was slower in most steps. Round 2 and the timer run (64
+  and 65 ms) did not repeat it. The cause is not known; do not count it as a gain.
+- Do not compare these with the tables above: another computer, other generated files (108,722 and 538,490 lines), and
+  timed to the app being idle instead of to the pixels changing.
+
 ## What is left
 
-Fast typing at 10 MB is still about 1 s behind. Known costs per key: moving the start of every later line and placing every
-line (13 ms), `TextController::adjustRunsForEdit` (10 ms), copying the whole text to look at the letters before the caret,
-and comparing font runs (4 ms). 50 MB was not measured again.
+Fast typing at 10 MB was still about 1 s behind on the screen before the font run change; that was not measured again with
+the same tool. Known costs per key at 10 MB:
+
+- `TextLayoutEngine::update`: 5 to 10 ms. It still moves the start of every later line, places every line and compares all
+  the font runs once.
+- `TextController::adjustRunsForEdit`: 10 ms (measured before the font run change).
+- Copying the whole text to look at the letters before the caret.
+
+Opening is not faster: about 4.5 s at 2 MB and 22 to 23 s at 10 MB until the app is idle. The first layout of all lines is
+1.9 s of that at 10 MB. 50 MB was not measured again. The macOS code has not been compiled or run.
 
 ## Next steps
 
 1. Make the per-key work above independent of the file's size.
-2. When only the font runs change, keep the lines and update just the ones whose runs differ.
+2. Done 2026-12-25: when only the font runs change, keep the lines and update just the ones whose runs differ.
 3. Add Page Up / Page Down to newui's `TextControl`. They were missing before the port too. `codetools_bench_gui`'s
    `pageDownMs` has been timing a key that does nothing, so the "page down" result in benchmarks.md means nothing.
 4. Decide on a large-file mode: above some size, turn off libclang, the outline and perhaps colouring, and say so in the
@@ -181,3 +256,11 @@ python run.py full codetools:2mb vscode:2mb vs:2mb
 ```
 
 Set `CT_EXE` to test another `codetools.exe`. The paths in `run.py` are this laptop's.
+
+The font run tables come from `codetools_bench_gui` (see [benchmarks.md](benchmarks.md)), once per `codetools.exe`:
+
+```
+codetools_bench_gui --file <file> --exe <codetools.exe> --no-control --keystrokes 20 --key-gap-ms 250 --pages 1 --settle-ms 3000 --out <results.json>
+```
+
+Use `--settle-ms 8000` for 10 MB. For typing in a comment the file must start and end with a `//` line.
