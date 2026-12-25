@@ -1,6 +1,7 @@
 // Tests for the C++ side of the editors: cppFoldsFor() / analyzeCpp(), the shared HighlightController
 // working on a TextFoldingControl, and CppEditor hosting it all in a ScrollView.
 
+#include "../3rdparty/newui/unittests/testowner.h"
 #include "../extension/NativeEditControls/CppDiagnostics.h"
 #include "../extension/NativeEditControls/CppEditor.h"
 #include "../extension/NativeEditControls/CppHighlight.h"
@@ -1557,6 +1558,22 @@ TEST(CppEditor, InCommentOrStringFollowsTheEditsSinceTheColorsWereSet) {
     EXPECT_TRUE(in(9));
     EXPECT_TRUE(in(16));
     EXPECT_FALSE(in(17));
+}
+
+TEST(CppEditor, ProblemsAtFollowsTheTextTypedSinceTheyWereFound) {
+    TestOwner owner;
+    CodeToolsVsix::CppEditor editor(owner.make<newui::RootView>(nullptr, newui::Rect(0, 0, 600, 400), "problemsAtRoot"));
+    editor.textControl()->setText(u"int a;\nmissing b;\n");
+    editor.showLiveProblems("test", { { 2, 1, true, "undeclared" }, { 2, 9, false, "unused" } });
+    EXPECT_EQ(editor.problemsAt(7), "undeclared");
+    EXPECT_EQ(editor.problemsAt(15), "unused");
+
+    editor.textControl()->model().insert(0, u"xyz");
+    EXPECT_EQ(editor.problemsAt(9), "");
+    EXPECT_EQ(editor.problemsAt(10), "undeclared");
+    EXPECT_EQ(editor.problemsAt(16), "undeclared");
+    EXPECT_EQ(editor.problemsAt(17), "");
+    EXPECT_EQ(editor.problemsAt(18), "unused");
 }
 
 TEST(CppEditor, FreshFoldsKeepWhatWasCollapsed) {

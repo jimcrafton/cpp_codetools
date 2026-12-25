@@ -271,7 +271,7 @@ driver's own round trip is 3 ms of each figure, so 3 is as low as it goes:
 
 - **At the top, a key at 10 MB now costs what it does at 2 MB**, and fast typing keeps up equally well at both sizes.
 - **A letter at the end is only half as slow as before, and still grows with the file.** Enter there does not, and neither
-  does the same letter in the editor alone (3.7 ms above), so it is something the IDE adds. The cause is not known.
+  does the same letter in the editor alone (3.7 ms above). The cause was found afterwards, see "The pointer over the text".
 - **Fast typing at the end has one slow round on each side** (947 and 504 ms), so these runs show no change there. The slowest
   Enter at the end (209 ms) was one key in one round. Neither was traced.
 - Opening did not change; 8,463 ms is one slow round.
@@ -279,10 +279,43 @@ driver's own round trip is 3 ms of each figure, so 3 is as low as it goes:
 Two things still read the whole text: a `}` typed first on its line (to find its `{`), and bob files, whose text goes to
 `bobc --serve` whole.
 
+### The pointer over the text
+
+*2026-12-25, after the work per key above.* The remaining 30 ms for a letter at the end of a 10 MB file was not the typing. With the
+pointer over the text, Windows sends a mouse move after the key. `CppEditor::handleMouseMove` then looks for a problem
+under the pointer, and `problemsAt` had every style layer brought up to date for that: all 2 million colour ranges moved
+along with the edit, to look at one offset. Stack samples of the IDE's UI thread while typing there showed it: 32 of 52 busy
+samples were in the mouse move.
+
+It now asks each layer for the ranges at that offset only (`TextControl::styleRangesAt`). In a test at 10 MB, the lookup right after a
+typed letter took **0.002 ms**, against 115 ms for bringing the layers up to date.
+
+**In the IDE**, `codetools_bench_gui`, cpp_codetools `8b20456` with newui `3906eff`, without and with this fix, in turns, as above.
+Milliseconds, round 1 / round 2:
+
+| | File | Without | With |
+|---|---|---|---|
+| Type one letter, end, median | 2 MB | 9 / 9 | **3 / 4** |
+| | 10 MB | 34 / 36 | **3 / 4** |
+| Type one letter, end, slowest | 2 MB | 11 / 13 | 5 / 9 |
+| | 10 MB | 63 / 57 | **21 / 12** |
+| Type one letter, top, median | 2 MB | 3 / 3 | 3 / 4 |
+| | 10 MB | 4 / 4 | 4 / 3 |
+| Enter, end, median | 2 MB | 4 / 3 | 4 / 3 |
+| | 10 MB | 4 / 4 | 3 / 3 |
+| Enter, end, slowest | 2 MB | 9 / 9 | 417 / 4 |
+| | 10 MB | 270 / 225 | 6 / 5 |
+| Fast typing, top: idle after the last key | 2 MB | 67 / 68 | 76 / 72 |
+| | 10 MB | 68 / 68 | 69 / 67 |
+| Fast typing, end | 2 MB | 69 / 68 | 71 / 67 |
+| | 10 MB | 66 / 70 | 65 / 66 |
+
+- **A letter now costs the same at the top and the end, at 2 and at 10 MB**: 3 to 4 ms, of which 3 are the driver's.
+- Single slow keys remain: one Enter took 417 ms at 2 MB with the fix, others 225 to 270 ms at 10 MB without it. They were not traced.
+
 ## What is left
 
-A letter typed at the end of a 10 MB file still takes 30 ms in the IDE; to find out why, sample the UI thread's stack there
-while typing. Folds (about 90,000 at 10 MB) and line annotations are still
+Folds (about 90,000 at 10 MB) and line annotations are still
 moved one by one on each edit; that was under 0.5 ms.
 
 Opening is not faster: about 4.5 s at 2 MB and 22 to 23 s at 10 MB until the app is idle. The first layout of all lines is
@@ -290,8 +323,7 @@ Opening is not faster: about 4.5 s at 2 MB and 22 to 23 s at 10 MB until the app
 
 ## Next steps
 
-1. Done 2026-12-25: the per-key work no longer grows with the file, apart from the folds and, in the
-   IDE, letters typed at the end of the file.
+1. Done 2026-12-25: the per-key work no longer grows with the file, apart from the folds.
 2. Done 2026-12-25: when only the font runs change, keep the lines and update just the ones whose runs differ.
 3. Add Page Up / Page Down to newui's `TextControl`. They were missing before the port too. `codetools_bench_gui`'s
    `pageDownMs` has been timing a key that does nothing, so the "page down" result in benchmarks.md means nothing.

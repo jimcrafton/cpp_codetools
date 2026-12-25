@@ -1147,12 +1147,16 @@ namespace CodeToolsVsix
 
     std::string CppEditor::problemsAt(std::size_t offset) const
     {
-        std::vector<const std::vector<newui::text::TextStyleRange>*> layers;
+        // Asked on every mouse move, also the one Windows sends after a key: only the ranges there, not whole layers.
+        std::vector<newui::text::TextStyleRange> there;
         for (std::size_t layer = 0; textControl_ != nullptr && layer < textControl_->styleLayerCount(); ++layer)
         {
-            layers.push_back(&textControl_->styleLayer(layer));
+            for (newui::text::TextStyleRange& range : textControl_->styleRangesAt(layer, offset))
+            {
+                there.push_back(std::move(range));
+            }
         }
-        return problemMessagesAt(layers, offset);
+        return problemMessagesAt({ &there }, offset);
     }
 
     newui::SyncReturn CppEditor::handleMouseMove(newui::View& /*sender*/, const newui::Point& point, std::uint32_t /*buttons*/, std::uint32_t /*keys*/)
