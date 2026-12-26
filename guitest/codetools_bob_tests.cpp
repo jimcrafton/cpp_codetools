@@ -258,7 +258,7 @@ TEST(CodetoolsBobGui, ABobProjectBuildsModulesFirstShowsItsProblemsAndRuns) {
     ASSERT_NE(module, std::string::npos) << output;
     ASSERT_NE(program, std::string::npos) << output;
     EXPECT_LT(module, program) << "modules first:\n" << output;
-    // bobc --serve's rows for greet.bob follow the typing a poll later, so they can still be there as the build ends.
+    // bob's live rows for greet.bob follow the typing a poll later, so they can still be there as the build ends.
     EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.table("problemsTable").number("rowCount") == 0; }))
         << app.table("problemsTable").raw();
     EXPECT_TRUE(fs::exists(folder.project() / "out" / "debug" / "greet.bobi"));
@@ -288,36 +288,25 @@ TEST(CodetoolsBobGui, CreateBobJson5DraftsOneAsAnUnsavedTab) {
     EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.textOf("buildPreset").find("debug") != std::string::npos; }));
 }
 
-// The bob checkout's bobc that has --serve; empty when there is none.
-fs::path serveBobc() {
-    fs::path bobc;
+// The bob checkout's bobc; empty when there is none. The IDE's own bob comes from the same checkout, so without one both
+// are missing.
+fs::path builtBobc() {
     for (const char* build : { "x64-release", "x64-debug" }) {
         const fs::path candidate = fs::path(BOB_TEST_ROOT) / "out" / "build" / build / "bin" / "bobc.exe";
-        if (bobc.empty() && fs::exists(candidate)) {
-            const std::wstring command = L"\"" + candidate.wstring() + L"\" --help";
-            FILE* pipe = ::_wpopen(command.c_str(), L"r");
-            std::string help;
-            for (char buffer[512]; pipe != nullptr && std::fgets(buffer, sizeof buffer, pipe) != nullptr;) {
-                help += buffer;
-            }
-            if (pipe != nullptr) {
-                ::_pclose(pipe);
-            }
-            if (help.find("--serve") != std::string::npos) {
-                bobc = candidate;
-            }
+        if (fs::exists(candidate)) {
+            return candidate;
         }
     }
-    return bobc;
+    return {};
 }
 
-// B-3's exit test: with a bobc that has --serve, an error typed into a bob tab gets a squiggle from bobc's front end within a
+// B-3's exit test: an error typed into a bob tab gets a squiggle from bobc's front end within a
 // second or so (and loses it when undone), F12 on a send's selector goes to the message's declaration, and resting the
 // pointer on a name shows bobc's hover for it.
 TEST(CodetoolsBobGui, TypingAnErrorShowsBobcsSquiggleF12GoesToTheDeclarationAndHoverSaysWhatANameIs) {
-    const fs::path bobc = serveBobc();
+    const fs::path bobc = builtBobc();
     if (bobc.empty()) {
-        GTEST_SKIP() << "no bobc with --serve under " << BOB_TEST_ROOT;
+        GTEST_SKIP() << "no bobc under " << BOB_TEST_ROOT;
     }
     TempFolder folder;
     const auto write = [&](const std::string& name, const std::string& text) {
@@ -401,12 +390,12 @@ void openBobFile(guitest::App& app, const std::string& name, const std::wstring&
     ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return editorText(app).find(expect) != std::wstring::npos; }));
 }
 
-// B-3: once bobc --serve has answered for the text, the breadcrumb and its menu show bobc's outline, which has what the
-// lexer's can't (an enum's members); after an edit the lexer's stands in until the server answers again.
+// B-3: once bob has answered for the text, the breadcrumb and its menu show bobc's outline, which has what the
+// lexer's can't (an enum's members); after an edit the lexer's stands in until bob answers again.
 TEST(CodetoolsBobGui, TheBreadcrumbShowsBobcsOutline) {
-    const fs::path bobc = serveBobc();
+    const fs::path bobc = builtBobc();
     if (bobc.empty()) {
-        GTEST_SKIP() << "no bobc with --serve under " << BOB_TEST_ROOT;
+        GTEST_SKIP() << "no bobc under " << BOB_TEST_ROOT;
     }
     TempFolder folder;
     std::ofstream(folder.project() / "bob.json5", std::ios::binary)
@@ -438,7 +427,7 @@ TEST(CodetoolsBobGui, TheBreadcrumbShowsBobcsOutline) {
 
 namespace {
 
-// A program importing a module beside it, with bob.json5 naming the bobc that has --serve.
+// A program importing a module beside it, with bob.json5 naming the bobc.
 const char* const kTilesModule = "module tiles, 1.0.0\n"
                                  "{\n"
                                  "    interface {\n"
@@ -466,9 +455,9 @@ void writeTilesProject(TempFolder& folder, const fs::path& bobc) {
 // B-3: F12 on a message of an imported module goes to the module's source (the .bobi bobc wrote says where it came
 // from), at the declaration, not to the .bobi.
 TEST(CodetoolsBobGui, F12IntoAnImportedModuleOpensItsSource) {
-    const fs::path bobc = serveBobc();
+    const fs::path bobc = builtBobc();
     if (bobc.empty()) {
-        GTEST_SKIP() << "no bobc with --serve under " << BOB_TEST_ROOT;
+        GTEST_SKIP() << "no bobc under " << BOB_TEST_ROOT;
     }
     TempFolder folder;
     writeTilesProject(folder, bobc);
@@ -496,29 +485,21 @@ TEST(CodetoolsBobGui, F12IntoAnImportedModuleOpensItsSource) {
 // B-3: with the module open and edited (not saved, not built), the program importing it is checked against the module's
 // text: renaming `area` puts a squiggle on the send in app.bob, and renaming it back takes it away.
 TEST(CodetoolsBobGui, AnImportersSquiggleFollowsAnOpenModulesUnsavedText) {
-    const fs::path bobc = serveBobc();
+    const fs::path bobc = builtBobc();
     if (bobc.empty()) {
-        GTEST_SKIP() << "no bobc with --serve under " << BOB_TEST_ROOT;
+        GTEST_SKIP() << "no bobc under " << BOB_TEST_ROOT;
     }
     TempFolder folder;
     writeTilesProject(folder, bobc);
     guitest::App app(CODETOOLS_EXE, { folder.project().string(), "--session", folder.session().string(), "--no-mcp" });
-    // No build: no tiles.bobi anywhere, so app.bob only checks clean once tiles.bob is open.
+    // No build, so no tiles.bobi anywhere, and tiles.bob isn't in a tab: the folder's file is the interface.
     openBobFile(app, "app.bob", L"program app");
     ASSERT_FALSE(HasFatalFailure());
     const std::wstring appText = editorText(app);
     const std::size_t sendAt = appText.find(L"t area") + 2;
-    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return styleAt(app.textStyles("cppEditorText"), appText.find(L"tiles")) == "problem"; }))
-        << "no .bobi yet: the import can't be found";
-
-    openBobFile(app, "tiles.bob", L"module tiles");
-    ASSERT_FALSE(HasFatalFailure());
-    openBobFile(app, "app.bob", L"program app");
-    ASSERT_FALSE(HasFatalFailure());
-    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() {
-        const guitest::Reply styles = app.textStyles("cppEditorText");
-        return styleAt(styles, appText.find(L"tiles")) != "problem" && styleAt(styles, sendAt) != "problem";
-    })) << "the open module's text is the interface";
+    app.click("cppEditorText");
+    EXPECT_FALSE(waitFor(std::chrono::seconds(3), [&]() { return styleAt(app.textStyles("cppEditorText"), appText.find(L"tiles")).rfind("problem", 0) == 0; }))
+        << "the module beside it wasn't found";
 
     // tiles.bob: `area` -> `areas`, unsaved.
     openBobFile(app, "tiles.bob", L"module tiles");
@@ -547,12 +528,12 @@ TEST(CodetoolsBobGui, AnImportersSquiggleFollowsAnOpenModulesUnsavedText) {
     ASSERT_TRUE(app.closeWindow());
 }
 
-// B-3: bobc --serve's diagnostics are rows in Problems (beside the build's); a fix with a range is applied from Problems
+// B-3: bob's diagnostics while typing are rows in Problems (beside the build's); a fix with a range is applied from Problems
 // ("Apply fix") and from the quick-fix menu (Ctrl+.), each one undo step.
 TEST(CodetoolsBobGui, AFixItIsAppliedFromProblemsAndFromTheQuickFixMenu) {
-    const fs::path bobc = serveBobc();
+    const fs::path bobc = builtBobc();
     if (bobc.empty()) {
-        GTEST_SKIP() << "no bobc with --serve under " << BOB_TEST_ROOT;
+        GTEST_SKIP() << "no bobc under " << BOB_TEST_ROOT;
     }
     TempFolder folder;
     std::ofstream(folder.project() / "bob.json5", std::ios::binary)
@@ -603,7 +584,7 @@ TEST(CodetoolsBobGui, AFixItIsAppliedFromProblemsAndFromTheQuickFixMenu) {
     ASSERT_TRUE(app.closeWindow());
 }
 
-// B-3: Edit > Complete (Ctrl+Space) after a receiver and a space lists the selectors of its static type from bobc --serve,
+// B-3: Edit > Complete (Ctrl+Space) after a receiver and a space lists the selectors of its static type from bob,
 // filtered by what is typed; choosing one replaces the word as one undo step.
 namespace {
 
@@ -645,9 +626,9 @@ std::string join(const std::vector<std::string>& names) {
 }
 
 TEST(CodetoolsBobGui, CompleteListsTheReceiversSelectors) {
-    const fs::path bobc = serveBobc();
+    const fs::path bobc = builtBobc();
     if (bobc.empty()) {
-        GTEST_SKIP() << "no bobc with --serve under " << BOB_TEST_ROOT;
+        GTEST_SKIP() << "no bobc under " << BOB_TEST_ROOT;
     }
     TempFolder folder;
     std::ofstream(folder.project() / "bob.json5", std::ios::binary)

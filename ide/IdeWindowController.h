@@ -39,6 +39,7 @@ namespace codetools
     class TerminalController;
     class BobClassesController;
     class BobLanguageController;
+    class BobService;
     class CppLanguageController;
     class LanguageCommandsController;
     class WorkspaceController;
@@ -118,6 +119,7 @@ namespace codetools
         AddTargetController* addTarget_ = nullptr;
         TerminalController* terminal_ = nullptr;
         ScriptingController* scripting_ = nullptr;
+        BobService* bobService_ = nullptr;   // owned (createOwned)
         BobLanguageController* bob_ = nullptr;   // owned (createOwned)
         BobClassesController* bobClasses_ = nullptr;   // owned (createOwned)
         CppLanguageController* cpp_ = nullptr;   // owned (createOwned)

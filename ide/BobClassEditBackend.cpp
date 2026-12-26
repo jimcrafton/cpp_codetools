@@ -30,8 +30,8 @@ namespace codetools
             return std::filesystem::u8path(path).make_preferred().wstring();
         }
 
-        // Every file's errors, asked at once; false when bobc went away or the check was cancelled.
-        bool errorsOf(build::BobServer& server, const BobFolder& folder, const EditCheckInput& input,
+        // Every file's errors, asked at once; false when bob failed or the check was cancelled.
+        bool errorsOf(build::BobAnalysis& bob, const BobFolder& folder, const EditCheckInput& input,
                       std::map<std::string, std::vector<build::BobProblem>>& out)
         {
             struct Answers
@@ -47,7 +47,7 @@ namespace codetools
             for (const auto& file : folder.files)
             {
                 const std::string path = file.first;
-                server.diagnostics(path, [answers, path](bool ok, const build::BobDiagnostics& found) {
+                bob.diagnostics(path, [answers, path](bool ok, const build::BobDiagnostics& found) {
                     std::lock_guard lock(answers->mutex);
                     for (const build::BobProblem& problem : found.problems)
                     {
@@ -78,19 +78,18 @@ namespace codetools
         std::vector<EditDiagnostic> newErrors(const BobFolder& folder, const std::string& subject, const EditCheckInput& input)
         {
             std::vector<EditDiagnostic> out;
-            build::BobServer server;
-            std::string error;
-            if (!server.start(folder.setup.bobc, folder.setup.options, nullptr, nullptr, error))
+            build::BobAnalysis bob;   // its own: the shared one must not see an edit that isn't made
+            if (!bob.start(folder.options, nullptr))
             {
                 return out;
             }
             for (const auto& file : folder.files)
             {
-                server.open(file.first, *file.second.text, 1, file.second.options ? &*file.second.options : nullptr);
+                bob.open(file.first, *file.second.text, 1, file.second.options ? &*file.second.options : nullptr);
             }
             std::map<std::string, std::vector<build::BobProblem>> before;
             std::map<std::string, std::vector<build::BobProblem>> after;
-            if (!errorsOf(server, folder, input, before))
+            if (!errorsOf(bob, folder, input, before))
             {
                 return out;
             }
@@ -100,10 +99,10 @@ namespace codetools
                 const auto was = folder.files.find(path);
                 if (was != folder.files.end() && *was->second.text != now.second)
                 {
-                    server.change(path, now.second, 2);
+                    bob.change(path, now.second, 2);
                 }
             }
-            if (!errorsOf(server, folder, input, after))
+            if (!errorsOf(bob, folder, input, after))
             {
                 return out;
             }
@@ -184,7 +183,7 @@ namespace codetools
             }
         }
         BobFolder out;
-        out.setup = folder.setup;
+        out.options = folder.options;
         for (const std::string& file : chosen)
         {
             const auto found = folder.files.find(file);
@@ -201,7 +200,7 @@ namespace codetools
         const classmodel::Type* type = context.classes != nullptr ? context.classes->find(request.classId) : nullptr;
         BobFolder folder;
         onFolderWanted.syncCallFirst(*this, folder);
-        if (type == nullptr || folder.setup.bobc.empty())
+        if (type == nullptr || !build::BobAnalysis::available())
         {
             return {};
         }

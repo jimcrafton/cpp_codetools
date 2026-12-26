@@ -1,11 +1,11 @@
 #pragma once
 
-// bob in the class view (docs/class-view-plan.md section 7, CL-6): bobc's `classes` answers as class model types, and the
+// bob in the class view (docs/class-view-plan.md section 7, CL-6): bob's `classes` answers as class model types, and the
 // text edits behind the class view's edits of a bob class. Free functions on plain data: no server, no views.
 
 #include <ClassEdits.h>
 
-#include <build/bobserve.h>
+#include <build/bobanalysis.h>
 #include <classmodel/classmodel.h>
 
 #include <functional>
@@ -37,7 +37,7 @@ namespace codetools::bobclasses
     std::vector<classmodel::Type> toModel(const std::string& file, const std::vector<build::BobType>& types,
                                           const std::function<bool(const std::string& id)>& ours);
 
-    // What an edit is planned on: the file's text, and bobc's answers for exactly that text.
+    // What an edit is planned on: the file's text, and bob's answers for exactly that text.
     struct Source
     {
         std::string text;

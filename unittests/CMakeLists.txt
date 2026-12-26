@@ -91,7 +91,6 @@ target_link_libraries(lex_tests PRIVATE lex GTest::gtest_main Threads::Threads)
 # The CMake tests read this repo's own CMakeLists.txt.
 target_compile_definitions(lex_tests PRIVATE CMAKE_LEXER_TEST_ROOT="${CMAKE_SOURCE_DIR}")
 # The bob tests read bob's own programs from its checkout (skipped when there is none) and compare with its bobc.
-set(CPPCODETOOLS_BOB_ROOT "D:/code/bob" CACHE PATH "A bob checkout, for lex_tests' bob tests")
 target_compile_definitions(lex_tests PRIVATE BOB_TEST_ROOT="${CPPCODETOOLS_BOB_ROOT}")
 if(MSVC)
     target_compile_options(lex_tests PRIVATE /utf-8)
@@ -99,7 +98,7 @@ endif()
 
 # cppbuild_tests - presets, problem parsing, the process runner, and a real Ninja build of a tiny project (skipped
 # when no Visual Studio with the C++ tools is installed).
-add_executable(cppbuild_tests test_build.cpp test_build_backend.cpp test_bob_build.cpp test_bob_serve.cpp)
+add_executable(cppbuild_tests test_build.cpp test_build_backend.cpp test_bob_build.cpp test_bob_analysis.cpp)
 target_link_libraries(cppbuild_tests PRIVATE cppbuild GTest::gtest_main)
 # The bob tests read bobc output captured from real runs, and build with a real bobc when the bob checkout has one.
 target_compile_definitions(cppbuild_tests PRIVATE BOB_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/bob" BOB_TEST_ROOT="${CPPCODETOOLS_BOB_ROOT}")

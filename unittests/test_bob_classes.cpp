@@ -1,9 +1,9 @@
-// bob classes for the class view (docs/class-view-plan.md section 7, CL-6): bobc's answers as model types, and the text
-// edits. The answers come from the real bobc; skipped when bob isn't built.
+// bob classes for the class view (docs/class-view-plan.md section 7, CL-6): bob's answers as model types, and the text
+// edits. The answers come from bob's front end; skipped in a build without it.
 
 #include "BobClasses.h"
 
-#include <build/bobserve.h>
+#include <build/bobanalysis.h>
 
 #include <gtest/gtest.h>
 
@@ -19,24 +19,15 @@ using CodeToolsVsix::ByteEdit;
 
 namespace
 {
-    // One bobc for all the tests here.
-    build::BobServer* server()
+    // One for all the tests here.
+    build::BobAnalysis& bob()
     {
-        static std::unique_ptr<build::BobServer> running;
-        static bool tried = false;
-        if (!tried)
+        static build::BobAnalysis running;
+        if (!running.running())
         {
-            tried = true;
-            const fs::path bobc = fs::path(BOB_TEST_ROOT) / "out" / "build" / "x64-release" / "bin" / "bobc.exe";
-            std::error_code ec;
-            std::string error;
-            auto fresh = std::make_unique<build::BobServer>();
-            if (fs::exists(bobc, ec) && fresh->start(bobc, {}, nullptr, nullptr, error))
-            {
-                running = std::move(fresh);
-            }
+            running.start({}, nullptr);
         }
-        return running.get();
+        return running;
     }
 
     struct Answer
@@ -53,10 +44,10 @@ namespace
         auto types = std::make_shared<std::promise<std::pair<bool, std::vector<build::BobType>>>>();
         auto outline = std::make_shared<std::promise<std::vector<build::BobOutlineItem>>>();
         auto problems = std::make_shared<std::promise<build::BobDiagnostics>>();
-        server()->open(path, text, 1);
-        server()->classes(path, [types](bool ok, std::int64_t, const std::vector<build::BobType>& t) { types->set_value({ ok, t }); });
-        server()->outline(path, [outline](bool, std::int64_t, const std::vector<build::BobOutlineItem>& i) { outline->set_value(i); });
-        server()->diagnostics(path, [problems](bool, const build::BobDiagnostics& d) { problems->set_value(d); });
+        bob().open(path, text, 1);
+        bob().classes(path, [types](bool ok, std::int64_t, const std::vector<build::BobType>& t) { types->set_value({ ok, t }); });
+        bob().outline(path, [outline](bool, std::int64_t, const std::vector<build::BobOutlineItem>& i) { outline->set_value(i); });
+        bob().diagnostics(path, [problems](bool, const build::BobDiagnostics& d) { problems->set_value(d); });
         Answer answer;
         const auto got = types->get_future().get();
         answer.ok = got.first;
@@ -70,7 +61,7 @@ namespace
                 answer.errors.push_back(p.code + ": " + p.message);
             }
         }
-        server()->close(path);
+        bob().close(path);
         return answer;
     }
 
@@ -128,9 +119,9 @@ namespace
     protected:
         void SetUp() override
         {
-            if (server() == nullptr)
+            if (!build::BobAnalysis::available())
             {
-                GTEST_SKIP() << "no bobc at " << BOB_TEST_ROOT;
+                GTEST_SKIP() << "built without bob";
             }
         }
     };

@@ -1,25 +1,27 @@
 #include "BobLanguageController.h"
 
-#include "BobServe.h"
+#include "BobService.h"
 #include "BuildController.h"
 #include "DocumentsController.h"
-#include "OutputController.h"
 
 #include <CppEditor.h>
 #include <ProblemList.h>
 
-#include <newui/runloop.h>
 #include <newui/utils.h>
 
 #include <cwctype>
-#include <functional>
 
 namespace codetools
 {
-    void BobLanguageController::bind(IdeContext& context, BuildController& build)
+    void BobLanguageController::bind(IdeContext& context, BuildController& build, BobService& bob)
     {
         LanguageController::bind(context);
         build_ = &build;
+        bob_ = &bob;
+        connect(bob.onChecked, [this](BobService&, const build::BobDiagnostics& diagnostics) {
+            showDiagnostics(diagnostics);
+            return newui::SyncReturn::Ignored;
+        });
     }
 
     bool BobLanguageController::handles(const CodeToolsVsix::CppEditor& editor) const
@@ -29,35 +31,20 @@ namespace codetools
 
     void BobLanguageController::stopLanguage()
     {
-        stopServer();
-    }
-
-    bool BobLanguageController::serving() const
-    {
-        return server_ != nullptr && server_->running();
+        for (auto& [path, document] : documents_)
+        {
+            clearShown(path, document);
+        }
+        documents_.clear();
     }
 
     std::size_t BobLanguageController::pollKey() const
     {
-        return static_cast<std::size_t>(build_->session().version());   // the profile, bob.json5
-    }
-
-    bool BobLanguageController::wantsSync() const
-    {
-        return server_ == nullptr && failedKey_.empty();
+        return static_cast<std::size_t>(bob_->revision());
     }
 
     void BobLanguageController::documentsChanged(const std::vector<OpenDocument>& documents)
     {
-        if (documents.empty())
-        {
-            stopServer();   // started again with the next bob tab
-            return;
-        }
-        if (!ensureServer())
-        {
-            return;
-        }
         std::map<std::string, CodeToolsVsix::CppEditor*> open;
         for (const OpenDocument& document : documents)
         {
@@ -67,7 +54,6 @@ namespace codetools
         {
             if (open.count(it->first) == 0)
             {
-                server_->close(it->first);
                 build_->setLiveProblems(kMarkSource, std::filesystem::u8path(it->first), {});
                 it = documents_.erase(it);
             }
@@ -76,107 +62,49 @@ namespace codetools
                 ++it;
             }
         }
+        std::map<std::string, std::shared_ptr<const std::string>> texts;
+        std::map<std::string, bool> edited;
         for (const auto& [path, editor] : open)
         {
-            const std::string text = newui::utf16ToUtf8(editor->textControl()->model().text());
-            const std::size_t hash = std::hash<std::string>()(text);
-            auto found = documents_.find(path);
-            if (found == documents_.end())
+            Document& document = documents_[path];
+            if (document.text == nullptr || document.editVersion != editor->editVersion())
             {
-                Document& document = documents_[path];
-                document.version = 1;
-                document.hash = hash;
-                document.text = text;
+                document.text = std::make_shared<const std::string>(newui::utf16ToUtf8(editor->textControl()->model().text()));
                 document.editVersion = editor->editVersion();
-                build::BobServeOptions options;
-                server_->open(path, text, document.version, bobServeOptionsFor(*build_, path, serverOptions_, options) ? &options : nullptr);
-                requestOutline(path);
+                edited[path] = true;
             }
-            else if (found->second.hash != hash)
+            texts[path] = document.text;
+        }
+        bob_->setTabs(texts);
+        for (auto& [path, document] : documents_)
+        {
+            const BobService::Document* known = bob_->document(path);
+            const std::int64_t version = known != nullptr && *known->text == *document.text ? known->version : 0;
+            if (version != 0 && version != document.version)
             {
-                found->second.hash = hash;
-                found->second.text = text;
-                found->second.editVersion = editor->editVersion();
-                server_->change(path, text, ++found->second.version);
-                requestOutline(path);
+                bob_->recheck(path);   // its problems may have come before this tab knew the version
             }
-            else if (found->second.editVersion != editor->editVersion())
+            if (version != 0 && (version != document.version || edited[path]))
             {
-                found->second.editVersion = editor->editVersion();   // edited back to the text the server has
                 requestOutline(path);
             }
+            document.version = version;
         }
     }
 
-    bool BobLanguageController::ensureServer()
+    bool BobLanguageController::ready(const std::string& path, bool loud)
     {
-        const BobServeSetup setup = bobServeSetup(*build_);
-        const std::filesystem::path& bobc = setup.bobc;
-        const std::string& looked = setup.looked;
-        const build::BobServeOptions& options = setup.options;
-        const std::string key = setup.key();
-        if (server_ != nullptr && server_->running() && key == serverKey_)
+        sync();   // bob has the text as it is now
+        const auto found = documents_.find(path);
+        if (bob_->running() && found != documents_.end() && found->second.version != 0)
         {
             return true;
         }
-        if (key == failedKey_)
+        if (loud)
         {
-            return false;
+            say(bob_->whyNot());
         }
-        stopServer();
-        if (bobc.empty())
-        {
-            failedKey_ = key;
-            say("bob: no bobc found for diagnostics while typing" + (looked.empty() ? std::string() : " (looked in " + looked + ")"));
-            return false;
-        }
-        server_ = std::make_unique<build::BobServer>();
-        serverKey_ = key;
-        serverOptions_ = options;
-        std::string error;
-        const bool started = server_->start(
-            bobc, options,
-            [this](const build::BobDiagnostics& diagnostics) {
-                loop_->post(this, [this, diagnostics]() { showDiagnostics(diagnostics); });
-            },
-            [this, key](int code) {
-                loop_->post(this, [this, key, code]() {
-                    if (serverKey_ != key || server_ == nullptr || server_->running())
-                    {
-                        return;   // an older server, or ours being stopped
-                    }
-                    failedKey_ = key;
-                    clearMarks();   // before forgetting which documents show them
-                    documents_.clear();
-                    say("bobc --serve stopped (exit code " + std::to_string(code) + "): no bob diagnostics until the folder or bobc changes");
-                });
-            },
-            error);
-        if (!started)
-        {
-            server_.reset();
-            failedKey_ = key;
-            say("bob: can't start " + bobc.u8string() + " --serve: " + error);
-            return false;
-        }
-        failedKey_.clear();
-        OutputController::append("bob: " + bobc.u8string() + " --serve started, for diagnostics while typing and Go to Definition");
-        return true;
-    }
-
-    void BobLanguageController::stopServer()
-    {
-        if (server_ != nullptr)
-        {
-            serverKey_.clear();   // its exit notice is then an older server's
-            server_->stop();
-            server_.reset();
-        }
-        if (!documents_.empty())
-        {
-            clearMarks();
-            documents_.clear();
-        }
+        return false;
     }
 
     void BobLanguageController::clearShown(const std::string& path, Document& document)
@@ -193,70 +121,52 @@ namespace codetools
         document.shown = false;
     }
 
-    void BobLanguageController::clearMarks()
+    void BobLanguageController::showDiagnostics(const build::BobDiagnostics& diagnostics)
     {
         for (auto& [path, document] : documents_)
         {
-            clearShown(path, document);
-        }
-    }
-
-    void BobLanguageController::showDiagnostics(const build::BobDiagnostics& diagnostics)
-    {
-        auto found = documents_.find(diagnostics.path);
-        if (found == documents_.end() || found->second.version != diagnostics.version)
-        {
-            return;   // closed, or text that has changed since
-        }
-        CodeToolsVsix::CppEditor* editor = editorFor(diagnostics.path);
-        if (editor == nullptr)
-        {
-            return;
-        }
-        std::vector<CodeToolsVsix::BuildProblem> problems;
-        std::vector<build::Diagnostic> rows;
-        const std::filesystem::path file = std::filesystem::u8path(diagnostics.path);
-        for (const build::BobProblem& problem : diagnostics.problems)
-        {
-            if (problem.range.line == 0)
+            CodeToolsVsix::CppEditor* editor = document.version == diagnostics.version ? editorFor(path) : nullptr;
+            if (editor == nullptr)
             {
-                continue;
+                continue;   // another file (versions are never used twice), or text that has changed since
             }
-            build::Diagnostic row = build::toDiagnostic(file, problem, found->second.text);
-            row.tool = kMarkSource;
-            rows.push_back(std::move(row));
-            CodeToolsVsix::BuildProblem shown;
-            shown.line = problem.range.line;
-            shown.column = problem.range.column;
-            shown.isError = problem.severity == "error";
-            shown.message = problem.message + (problem.code.empty() ? "" : " [" + problem.code + "]");
-            problems.push_back(std::move(shown));
+            std::vector<CodeToolsVsix::BuildProblem> problems;
+            std::vector<build::Diagnostic> rows;
+            const std::filesystem::path file = std::filesystem::u8path(path);
+            for (const build::BobProblem& problem : diagnostics.problems)
+            {
+                if (problem.range.line == 0)
+                {
+                    continue;
+                }
+                build::Diagnostic row = build::toDiagnostic(file, problem, *document.text);
+                row.tool = kMarkSource;
+                rows.push_back(std::move(row));
+                CodeToolsVsix::BuildProblem shown;
+                shown.line = problem.range.line;
+                shown.column = problem.range.column;
+                shown.isError = problem.severity == "error";
+                shown.message = problem.message + (problem.code.empty() ? "" : " [" + problem.code + "]");
+                problems.push_back(std::move(shown));
+            }
+            editor->showLiveProblems(kMarkSource, problems);
+            build_->setLiveProblems(kMarkSource, file, std::move(rows));
+            document.shown = true;
         }
-        editor->showLiveProblems(kMarkSource, problems);
-        build_->setLiveProblems(kMarkSource, file, std::move(rows));
-        found->second.shown = true;
     }
 
     void BobLanguageController::requestOutline(const std::string& path)
     {
-        const std::string key = serverKey_;
-        server_->outline(path, [this, key, path](bool ok, std::int64_t version, const std::vector<build::BobOutlineItem>& items) {
-            if (!ok)
+        bob_->outline(path, [this, path](bool ok, std::int64_t version, const std::vector<build::BobOutlineItem>& items) {
+            const auto found = documents_.find(path);
+            if (!ok || found == documents_.end() || found->second.version != version)
             {
-                return;
+                return;   // closed, or text sent since
             }
-            std::vector<lex::bob::OutlineItem> outline = toOutline(items);
-            loop_->post(this, [this, key, path, version, outline]() {
-                const auto found = documents_.find(path);
-                if (key != serverKey_ || found == documents_.end() || found->second.version != version)
-                {
-                    return;   // another server, or text sent since
-                }
-                if (CodeToolsVsix::CppEditor* editor = editorFor(path))
-                {
-                    editor->setServerOutline(found->second.editVersion, outline);
-                }
-            });
+            if (CodeToolsVsix::CppEditor* editor = editorFor(path))
+            {
+                editor->setServerOutline(found->second.editVersion, toOutline(items));
+            }
         });
     }
 
@@ -291,8 +201,7 @@ namespace codetools
 
     void BobLanguageController::pointerRested(CodeToolsVsix::CppEditor& editor, const std::string& path, std::size_t offset)
     {
-        sync();   // the server has the text as it is now
-        if (!serving())
+        if (!ready(path, false))
         {
             return;
         }
@@ -300,64 +209,40 @@ namespace codetools
         std::size_t line = 0;
         std::size_t column = 0;
         lineColumnOf(editor.textControl()->model().snapshot(), offset, line, column);
-        const std::string key = serverKey_;
-        server_->hover(path, line, column, [this, key, path, offset, version](bool ok, const std::optional<build::BobHover>& answer) {
-            if (!ok || !answer)
+        bob_->hover(path, line, column, [this, path, offset, version](bool ok, const std::optional<build::BobHover>& answer) {
+            CodeToolsVsix::CppEditor* shown = ok && answer ? editorFor(path) : nullptr;
+            if (shown != nullptr)
             {
-                return;
+                shown->showHover(offset, version, answer->text);
             }
-            const std::string text = answer->text;
-            loop_->post(this, [this, key, path, offset, version, text]() {
-                if (key != serverKey_)
-                {
-                    return;
-                }
-                if (CodeToolsVsix::CppEditor* shown = editorFor(path))
-                {
-                    shown->showHover(offset, version, text);
-                }
-            });
         });
     }
 
     bool BobLanguageController::requestCompletions(CodeToolsVsix::CppEditor& editor, const CompletionAsk& ask)
     {
-        sync();   // the server has the text as it is now
-        if (!serving())
-        {
-            if (!ask.automatic())
-            {
-                say("Completion needs bobc --serve, which isn't running");
-            }
-            return false;
-        }
-        const auto found = documents_.find(ask.path);
-        if (found == documents_.end())
+        if (!ready(ask.path, !ask.automatic()))
         {
             return false;
         }
         std::size_t line = 0;
         std::size_t column = 0;
         lineColumnOf(editor.textControl()->model().snapshot(), ask.caret, line, column);
-        const std::string key = serverKey_;
-        const std::int64_t sent = found->second.version;
-        server_->complete(ask.path, line, column,
-                          [this, key, sent, ask](bool ok, std::int64_t version, const build::BobRange&, const std::string& receiver,
-                                                 const std::vector<build::BobCompletion>& items) {
-                              loop_->post(this, [this, key, sent, ask, ok, version, receiver, items]() {
-                                  if (key != serverKey_ || !ok || version != sent || (ask.trigger == CompletionTrigger::Character && receiver.empty()))
-                                  {
-                                      return;   // another server, an old text, or names in scope after a space
-                                  }
-                                  std::vector<CodeToolsVsix::CompletionItem> shown;
-                                  shown.reserve(items.size());
-                                  for (const build::BobCompletion& item : items)
-                                  {
-                                      shown.push_back(CodeToolsVsix::CompletionItem{ item.name, item.kind, item.detail });
-                                  }
-                                  completionsFound(ask, std::move(shown));
-                              });
-                          });
+        const std::int64_t sent = documents_.at(ask.path).version;
+        bob_->complete(ask.path, line, column,
+                       [this, sent, ask](bool ok, std::int64_t version, const build::BobRange&, const std::string& receiver,
+                                         const std::vector<build::BobCompletion>& items) {
+                           if (!ok || version != sent || (ask.trigger == CompletionTrigger::Character && receiver.empty()))
+                           {
+                               return;   // an old text, or names in scope after a space
+                           }
+                           std::vector<CodeToolsVsix::CompletionItem> shown;
+                           shown.reserve(items.size());
+                           for (const build::BobCompletion& item : items)
+                           {
+                               shown.push_back(CodeToolsVsix::CompletionItem{ item.name, item.kind, item.detail });
+                           }
+                           completionsFound(ask, std::move(shown));
+                       });
         return true;
     }
 
@@ -374,36 +259,27 @@ namespace codetools
 
     bool BobLanguageController::goToDefinition(CodeToolsVsix::CppEditor& editor, const std::string& path)
     {
-        sync();   // the server has the text as it is now
-        if (!serving())
+        if (!ready(path, true))
         {
-            say("Go to Definition needs bobc --serve, which isn't running");
             return false;
         }
         std::size_t line = 0;
         std::size_t column = 0;
         lineColumnOf(editor.textControl()->model().snapshot(), editor.textControl()->controller().cursors().front().caret, line, column);
-        const std::string key = serverKey_;
-        server_->definition(path, line, column, [this, key](bool ok, const std::vector<build::BobLocation>& locations) {
-            loop_->post(this, [this, key, ok, locations]() {
-                if (key != serverKey_)
-                {
-                    return;
-                }
-                if (!ok)
-                {
-                    say("bobc --serve didn't answer Go to Definition");
-                    return;
-                }
-                CodeToolsVsix::CppEditor::DefinitionTarget target;
-                if (!locations.empty())
-                {
-                    target.path = newui::utf8ToWide(locations.front().path);
-                    target.line = locations.front().range.line;
-                    target.column = locations.front().range.column;
-                }
-                definitionFound(target);
-            });
+        bob_->definition(path, line, column, [this](bool ok, const std::vector<build::BobLocation>& locations) {
+            if (!ok)
+            {
+                say("bob's front end failed on Go to Definition (see Output)");
+                return;
+            }
+            CodeToolsVsix::CppEditor::DefinitionTarget target;
+            if (!locations.empty())
+            {
+                target.path = std::filesystem::u8path(locations.front().path).make_preferred().wstring();
+                target.line = locations.front().range.line;
+                target.column = locations.front().range.column;
+            }
+            definitionFound(target);
         });
         return true;
     }

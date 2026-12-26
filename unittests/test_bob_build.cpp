@@ -5,7 +5,7 @@
 #include <build/backend.h>
 #include <build/bobbackend.h>
 #include <build/bobproject.h>
-#include <build/bobserve.h>
+#include <build/bobanalysis.h>
 #include <build/process.h>
 #include <build/session.h>
 

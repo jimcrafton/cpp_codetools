@@ -2,7 +2,7 @@
 
 Status (2026-12-20): B-0 (the build backend interface) built and committed; B-1 (editing: bob lexer, highlighting,
 folding, lexer outline and breadcrumb) built, see "B-1 as built"; B-2 (build and run: `bob.json5`, `BobBackend`, bobc's
-problems, run, QEMU for uefi) built, see "B-2 as built"; B-3 (`bobc --serve`: squiggles, hover, F12 into module sources, outline, Problems with fix-its, completion) built, see "B-3 as built"; the rest is planning. bob is the user's statically typed,
+problems, run, QEMU for uefi) built, see "B-2 as built"; B-3 (first with `bobc --serve`, since 2026-12-25 with bob's own libraries in the IDE, see "bobTooling as built": squiggles, hover, F12 into module sources, outline, Problems with fix-its, completion) built, see "B-3 as built"; the rest is planning. bob is the user's statically typed,
 Smalltalk-style systems language (`bobc`, LLVM back end, PE output; checked 2026-12-20: no PDBs or debug info yet). Decided 2026-12-15: the IDE opens and builds **CMake** projects first and
 **bob** projects next; `.sln` is lower priority. This doc covers bob. Items once marked **[check bobc]** (checked 2026-12-20, noted where they were) depend on how
 `bobc` works today and need checking against the bob repo before building.
@@ -136,6 +136,8 @@ Its keys are what bobc's command line takes; nothing in it is IDE-only except wh
 | Outline and breadcrumbs | From the lexer at first (unit, imports, classes, protocols, records, enums, sections, fields, `msg` declarations, `extends`); later from bobc. | B-1 (built) |
 | Diagnostics while typing | From bobc's front end (below). | B-3 |
 | Go to definition, find references, rename, hover types, completion after a send | From bobc's front end (below). | B-3/B-4 |
+
+*(Superseded 2026-12-25: the front end is linked in, see "bobTooling as built".)*
 
 **bobc as a language server, out of process.** cpp_codetools links LLVM 23's libclang and LibTooling (`D:/code/LLVM-23.1.2`). bobc links
 its own LLVM. Checked 2026-12-20: bob's presets use the same LLVM 23.1.2 roots (`BOB_LLVM_ROOT`; 22.1 or later
@@ -638,6 +640,26 @@ B-3 as built, the rest (2026-12-21). The repo is named for each change.
   - cpptools_tests `SessionCompleteTest` (2), nativeeditcontrols_tests `CompletionListTest` (7).
   - The B-2 test waits for Problems to empty after its build: the live rows follow the typing a poll later.
   - The GUI driver got `openPopupByKey` (a menu a key opens).
+
+bobTooling as built (2026-12-25). bob's front end is compiled into the IDE (bob's docs/tooling.md, spec
+`bob-proposal-tooling.md`) and `bobc --serve` is no longer used; "the server" in "B-3 as built" is this now.
+- **CMake.** `CPPCODETOOLS_BOB_ROOT` (default `D:/code/bob`) names the checkout; its `bob::tooling` is linked into `cppbuild`.
+  Whatever is in that checkout is compiled, so a half-done change there can break this build. Without a checkout the IDE
+  builds with bob analysis off, and Symbols says so.
+- **`build::BobAnalysis`** (include/build/bobanalysis.h): a `Workspace` on a thread of its own with an 8 MB stack. Requests go
+  in order and before checking; a changed document is checked first, then its importers, then the rest. A bug in bob
+  (`InternalError`), out of memory and a document that isn't open are caught per request. `stop()` waits 2 s for an
+  analysis and then leaves the thread behind. An access violation in bob ends the IDE; an endless loop stops bob's answers
+  until the folder is opened again.
+- **`BobService`** (ide): the one analysis for the tabs, Symbols and the diagrams. It has every `.bob` file of the folder
+  open (at most 2000), unsaved buffers over the disk, tabs over both. So an import is checked against the module's text as
+  it is now: no build and no open tab needed. Of two files with one module name, bob takes the last by path.
+- **Class edit checks** use a `BobAnalysis` of their own, so the shared one never sees an edit that isn't made.
+- **bobc** is only needed to build and run. The project's `bobc --version` is compared with the front end built in, and a
+  difference is said once in Output and the status bar.
+- **Completion** works on an unfinished line (`Console `).
+- Tests: `BobAnalysis.*` (cppbuild_tests), `BobClasses.*` (ide_tests), `CodetoolsBobGui.*`.
+
 - **Left before CL-6 (bob in the class view)** (all done 2026-12-24, see "CL-6 as built" in class-view-plan.md):
   - The server's outline has classes, fields with their declared type text, and messages with their return type text.
   - It has no access: whether a member is in `private { }` or `public { }`, `isPrivate`, or `@[static]`.

@@ -337,7 +337,7 @@ namespace codetools::bobclasses
             }
             if (place.item != nullptr && (place.type->range.endOffset > source.text.size() || place.item->range.endOffset > source.text.size()))
             {
-                error = "bobc's answer isn't for this text";
+                error = "bob's answer isn't for this text";
                 return false;
             }
             if (place.item == nullptr)
@@ -376,7 +376,7 @@ namespace codetools::bobclasses
             }
             if (found && place.range.endOffset > source.text.size())
             {
-                error = "bobc's answer isn't for this text";
+                error = "bob's answer isn't for this text";
                 return false;
             }
             if (!found)

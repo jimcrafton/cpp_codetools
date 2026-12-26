@@ -1,7 +1,7 @@
 #pragma once
 
 #include "BobClasses.h"
-#include "BobServe.h"
+#include <build/bobanalysis.h>
 
 #include <ClassEditBackend.h>
 
@@ -20,22 +20,22 @@ namespace codetools
         struct File
         {
             std::shared_ptr<const std::string> text;
-            std::optional<build::BobServeOptions> options;   // its own, for a uefi target's main file
+            std::optional<build::BobOptions> options;   // its own, for a uefi target's main file
         };
-        BobServeSetup setup;
+        build::BobOptions options;
         std::map<std::string, File> files;   // by path, as ProjectIndex::normalizePath writes it
     };
 
     // Class edits of bob classes (docs/class-view-plan.md section 7, CL-6): access, delete, add field, add method; the other
-    // operations are refused, and the views leave them out. Edits are planned on bobc's answers for exactly the file's text,
-    // and their check is bobc's own errors before and after. ClassEdits owns it; BobClassesController answers its queries.
+    // operations are refused, and the views leave them out. Edits are planned on bob's answers for exactly the file's text,
+    // and their check is bob's own errors before and after. ClassEdits owns it; BobClassesController answers its queries.
     class BobClassEditBackend : public CodeToolsVsix::ClassEditBackend
     {
     public:
-        // Query (path, text, source, error): bobc's answers for this text of the file, waiting briefly; else `error`.
+        // Query (path, text, source, error): bob's answers for this text of the file, waiting briefly; else `error`.
         mutable newui::Delegate<const BobClassEditBackend, const std::string&, const std::string&, bobclasses::Source&, std::string&>
             onSourceWanted;
-        // Query (folder): the folder's files and how bobc is run; no bobc in it: no check.
+        // Query (folder): the folder's files and the options they are read with.
         mutable newui::Delegate<const BobClassEditBackend, BobFolder&> onFolderWanted;
 
         std::string language() const override { return "bob"; }

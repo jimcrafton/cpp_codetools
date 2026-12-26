@@ -1127,7 +1127,8 @@ summary and Undo this turn reverts them) and named on the panel's row.
     accident). The prompt to try is "Give Canvas a list of shapes it owns, then make Shape::area virtual".
 
 CL-6 as built (2026-12-24).
-- **Where the classes come from.** `BobClassesController` (ide) runs a `bobc --serve` of its own with every `.bob` file
+- **Where the classes come from** (since 2026-12-25 from `BobService`, the analysis the tabs use too: "bobTooling as built" in
+  ide-bob-plan.md; what follows is how it was). `BobClassesController` (ide) ran a `bobc --serve` of its own with every `.bob` file
   of the folder open, the tabs' unsaved text over the disk's, so modules see each other's types without a build. It
   starts when Symbols or a diagram first wants classes, and only if the folder has `.bob` files. The tabs' server
   (`BobLanguageController`) is unchanged; both find bobc through `bobServeSetup` (ide/BobServe).

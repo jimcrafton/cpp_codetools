@@ -1,5 +1,5 @@
 #include "build/diagnostics.h"
-#include "build/bobserve.h"
+#include "build/bobanalysis.h"
 
 #include "text.h"
 
@@ -217,7 +217,7 @@ std::vector<Diagnostic> BobOutputParser::feed(const std::string& rawLine) {
     std::vector<Diagnostic> out;
     std::string jsonPath;
     BobProblem problem;
-    if (BobServer::parseProblemLine(line, jsonPath, problem)) {
+    if (parseBobProblem(line, jsonPath, problem)) {
         out = finish();
         std::filesystem::path file = std::filesystem::u8path(jsonPath);
         if (file.is_relative()) {

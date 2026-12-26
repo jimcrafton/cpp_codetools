@@ -107,7 +107,7 @@ namespace codetools
             hash = hash * 31 + std::hash<const void*>()(document.editor);
         }
         hash = hash * 31 + pollKey();
-        if (hash != pollHash_ || !synced_ || wantsSync())
+        if (hash != pollHash_ || !synced_)
         {
             pollHash_ = hash;
             synced_ = true;

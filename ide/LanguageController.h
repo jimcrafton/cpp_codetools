@@ -21,7 +21,7 @@ namespace newui
 
 namespace codetools
 {
-    // What a language's tooling does for the editor tabs it handles (bob through bobc --serve, C++ through each editor's
+    // What a language's tooling does for the editor tabs it handles (bob through BobService, C++ through each editor's
     // libclang parse). The base follows the tabs: it hooks each editor of the language (resting the pointer asks the
     // subclass for a hover), tells the subclass when the open files or their texts change, and opens what Go to
     // Definition finds. LanguageCommandsController routes the Edit commands to the language of the selected tab.
@@ -107,10 +107,8 @@ namespace codetools
         // The open tabs of this language changed: one opened or closed, or a text changed. Called from the poll, and
         // from sync().
         virtual void documentsChanged(const std::vector<OpenDocument>& documents) { (void)documents; }
-        // Mixed into the poll's comparison, so a change to it calls documentsChanged() too (bob: the build session).
+        // Mixed into the poll's comparison, so a change to it calls documentsChanged() too (bob: BobService's documents).
         virtual std::size_t pollKey() const { return 0; }
-        // True to call documentsChanged() on the next poll even with nothing changed (bob: no server yet).
-        virtual bool wantsSync() const { return false; }
         // The pointer rested on a character: answer with showHover() on the editor, or not at all.
         virtual void pointerRested(CodeToolsVsix::CppEditor& editor, const std::string& path, std::size_t offset) = 0;
         // A new editor of this language: subscribe to more of its events (kept, and dropped with the editor).

@@ -2,6 +2,7 @@
 
 #include "BobClassesController.h"
 #include "BobLanguageController.h"
+#include "BobService.h"
 #include "CppLanguageController.h"
 #include "LanguageCommandsController.h"
 #include "BuildController.h"
@@ -207,6 +208,7 @@ namespace codetools
         addTarget_ = root.createOwned<AddTargetController>();
         terminal_ = root.createOwned<TerminalController>();
         scripting_ = root.createOwned<ScriptingController>();
+        bobService_ = root.createOwned<BobService>();
         bob_ = root.createOwned<BobLanguageController>();
         bobClasses_ = root.createOwned<BobClassesController>();
         cpp_ = root.createOwned<CppLanguageController>();
@@ -281,8 +283,9 @@ namespace codetools
             return newui::SyncReturn::Handled;
         });
         scripting_->bind(context_, *explorer_, *build_, *debugger_);
-        bob_->bind(context_, *build_);
-        bobClasses_->bind(context_, *explorer_, *build_);
+        bobService_->bind(context_, *explorer_, *build_);
+        bob_->bind(context_, *build_, *bobService_);
+        bobClasses_->bind(context_, *explorer_, *bobService_);
         cpp_->bind(context_);
         languageCommands_->bind(context_, { bob_, cpp_ });
         // A Designer's controller is a component of the application's own class: its header is where the index
@@ -336,6 +339,7 @@ namespace codetools
         newui::RunLoop::current().post(this, [this, folder, maximized]() {
             output_->start();
             build_->start();
+            bobService_->start();
             bob_->start();
             bobClasses_->start();
             cpp_->start();
@@ -577,6 +581,7 @@ namespace codetools
         run_->shutdown();
         terminal_->shutdown();
         scripting_->shutdown();
+        bobService_->shutdown();   // first: nothing it was asked is answered after it
         bob_->shutdown();
         bobClasses_->shutdown();
         cpp_->shutdown();

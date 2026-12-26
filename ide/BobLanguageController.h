@@ -2,7 +2,7 @@
 
 #include "LanguageController.h"
 
-#include <build/bobserve.h>
+#include <build/bobanalysis.h>
 #include <lex/bob_outline.h>
 
 #include <cstdint>
@@ -12,17 +12,17 @@
 
 namespace codetools
 {
+    class BobService;
     class BuildController;
 
-    // bob's front end while editing (docs/ide-bob-plan.md, B-3): one `bobc --serve` for the folder, fed the text of every
-    // open .bob / .bobi tab. Its diagnostics are squiggles in those editors, and it answers hover and Go to Definition.
+    // bob's front end while editing (docs/ide-bob-plan.md, B-3): BobService, given the text of
+    // every open .bob / .bobi tab. Its diagnostics are squiggles in those editors, and it answers hover and Go to Definition.
     class BobLanguageController : public LanguageController
     {
     public:
-        static constexpr const char* kMarkSource = "bobc --serve";   // the editors' mark layer
+        static constexpr const char* kMarkSource = "bob";   // the editors' mark layer
 
-        void bind(IdeContext& context, BuildController& build);
-        bool serving() const;
+        void bind(IdeContext& context, BuildController& build, BobService& bob);
 
         bool handles(const CodeToolsVsix::CppEditor& editor) const override;
         bool goToDefinition(CodeToolsVsix::CppEditor& editor, const std::string& path) override;
@@ -34,37 +34,29 @@ namespace codetools
         std::wstring lineCommentStart() const override { return L"#"; }
         void documentsChanged(const std::vector<OpenDocument>& documents) override;
         std::size_t pollKey() const override;
-        bool wantsSync() const override;
         void pointerRested(CodeToolsVsix::CppEditor& editor, const std::string& path, std::size_t offset) override;
         void stopLanguage() override;
 
     private:
         struct Document
         {
-            std::int64_t version = 0;
-            std::uint64_t editVersion = 0;   // the editor's editVersion() for the text sent as `version`
-            std::size_t hash = 0;
-            std::string text;     // as sent with `version` (what fixes replace)
-            bool shown = false;   // its editor shows marks, and Problems lists rows, from the server
+            std::int64_t version = 0;        // BobService's for `text`; 0: it doesn't have it yet
+            std::uint64_t editVersion = 0;   // the editor's editVersion() for `text`
+            std::shared_ptr<const std::string> text;   // what fixes replace
+            bool shown = false;   // its editor shows marks, and Problems lists rows, from bob
         };
 
-        // Starts (or restarts, when the folder's bobc or module folders changed) the server; false when none can run.
-        bool ensureServer();
-        void stopServer();
+        // sync(), then whether bob can answer for this file; if not and `loud`, says why.
+        bool ready(const std::string& path, bool loud);
         void showDiagnostics(const build::BobDiagnostics& diagnostics);
         // Asks for the document's outline; the editor takes it if its text is still the one sent.
         void requestOutline(const std::string& path);
         static std::vector<lex::bob::OutlineItem> toOutline(const std::vector<build::BobOutlineItem>& items);
-        // Takes the server's marks out of the editor and its rows out of Problems.
+        // Takes bob's marks out of the editor and its rows out of Problems.
         void clearShown(const std::string& path, Document& document);
-        void clearMarks();
 
         BuildController* build_ = nullptr;
-        // Not a component: a child process and its reader thread.
-        std::unique_ptr<build::BobServer> server_;
-        std::string serverKey_;   // bobc and options it was started with
-        std::string failedKey_;   // started with these and ended or failed: not again until they change
-        build::BobServeOptions serverOptions_;
-        std::map<std::string, Document> documents_;   // by path (UTF-8, as sent)
+        BobService* bob_ = nullptr;
+        std::map<std::string, Document> documents_;   // by the tab's path (UTF-8)
     };
 }
