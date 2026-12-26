@@ -53,6 +53,20 @@ public:
     }
     const bool usable;
 
+    // Keeps the clipboard from other programs while it lives.
+    class Hold {
+    public:
+        Hold() : held(opened()) {}
+        ~Hold() {
+            if (held) {
+                ::CloseClipboard();
+            }
+        }
+        Hold(const Hold&) = delete;
+        Hold& operator=(const Hold&) = delete;
+        const bool held;
+    };
+
 private:
     // Other programs look at the clipboard whenever it changes: it is theirs for a moment.
     static bool opened() {
@@ -287,7 +301,8 @@ TEST_F(TerminalGui, SelectsWithTheMouseAndCopies) {
     app.clickAt(place(app, first, 10.5));
     EXPECT_EQ(selection(app), first) << "a third click takes the line";
     app.key('C', true, true);
-    EXPECT_EQ(ClipboardKeeper::text(), L"alpha C:/dir/file.txt(12) omega");
+    EXPECT_EQ(ClipboardKeeper::text(), L"alpha C:/dir/file.txt(12) omega")
+        << "selected: \"" << selection(app) << "\" status: " << app.property("statusMessage", "text");
 
     ::Sleep(::GetDoubleClickTime() + 100);
     app.drag(place(app, first, 0.1), place(app, first, 5.0));
@@ -301,6 +316,31 @@ TEST_F(TerminalGui, SelectsWithTheMouseAndCopies) {
     ClipboardKeeper::set(L"'pas' + 'ted'\r\n");
     app.key('V', true);
     EXPECT_TRUE(shows(app, "\npasted\n")) << screen(app);
+}
+
+TEST_F(TerminalGui, ABusyClipboardKeepsTheSelection) {
+    ClipboardKeeper clipboard;
+    if (!clipboard.usable) {
+        GTEST_SKIP() << "the clipboard holds something other than text, which this test would lose";
+    }
+    guitest::App app(CODETOOLS_EXE, arguments());
+    open(app);
+    run(app, L"cls; 'copy me'; 'second line'");
+    ASSERT_TRUE(shows(app, "\nsecond line\n")) << screen(app);
+    app.drag(place(app, "copy me", 0.1), place(app, "copy me", 7.0));
+    ASSERT_EQ(selection(app), "copy me");
+    {
+        const ClipboardKeeper::Hold hold;
+        ASSERT_TRUE(hold.held);
+        app.key('C', true);
+        EXPECT_TRUE(waitFor([&]() { return app.property("statusMessage", "text").find("Not copied") != std::string::npos; }))
+            << app.property("statusMessage", "text");
+        EXPECT_EQ(selection(app), "copy me");
+        EXPECT_EQ(screen(app).find("^C"), std::string::npos) << "not sent to the shell";
+    }
+    app.key('C', true);
+    EXPECT_EQ(ClipboardKeeper::text(), L"copy me");
+    EXPECT_EQ(selection(app), "");
 }
 
 TEST_F(TerminalGui, ASelectionStaysOnItsTextWhileOutputComes) {

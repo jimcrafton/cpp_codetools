@@ -642,15 +642,14 @@ B-3 as built, the rest (2026-12-21). The repo is named for each change.
   - The GUI driver got `openPopupByKey` (a menu a key opens).
 
 bobTooling as built (2026-12-25). bob's front end is compiled into the IDE (bob's docs/tooling.md, spec
-`bob-proposal-tooling.md`) and `bobc --serve` is no longer used; "the server" in "B-3 as built" is this now.
+`bob-proposal-tooling.md`); `bobc --serve` is only the fallback after crashes (below); "the server" in "B-3 as built" is this now.
 - **CMake.** `CPPCODETOOLS_BOB_ROOT` (default `D:/code/bob`) names the checkout; its `bob::tooling` is linked into `cppbuild`.
   Whatever is in that checkout is compiled, so a half-done change there can break this build. Without a checkout the IDE
   builds with bob analysis off, and Symbols says so.
 - **`build::BobAnalysis`** (include/build/bobanalysis.h): a `Workspace` on a thread of its own with an 8 MB stack. Requests go
   in order and before checking; a changed document is checked first, then its importers, then the rest. A bug in bob
   (`InternalError`), out of memory and a document that isn't open are caught per request. `stop()` waits 2 s for an
-  analysis and then leaves the thread behind. An access violation in bob ends the IDE; an endless loop stops bob's answers
-  until the folder is opened again.
+  analysis and then leaves the thread behind. Crashes and endless loops: "Crash containment as built" below.
 - **`BobService`** (ide): the one analysis for the tabs, Symbols and the diagrams. It has every `.bob` file of the folder
   open (at most 2000), unsaved buffers over the disk, tabs over both. So an import is checked against the module's text as
   it is now: no build and no open tab needed. Of two files with one module name, bob takes the last by path.
@@ -659,6 +658,35 @@ bobTooling as built (2026-12-25). bob's front end is compiled into the IDE (bob'
   difference is said once in Output and the status bar.
 - **Completion** works on an unfinished line (`Console `).
 - Tests: `BobAnalysis.*` (cppbuild_tests), `BobClasses.*` (ide_tests), `CodetoolsBobGui.*`.
+
+Crash containment as built (2026-12-26). A fault in bob costs one file its analysis, not the IDE.
+- **Two front ends, one interface** (`build::BobFrontEnd`): `BobAnalysis` in this process, `BobServer` (`bobc --serve`) in one of
+  its own. `makeBobFrontEnd` picks. `BobContainment` says where dumps go, the time limit, and who hears of a `BobFault`.
+- **The filter.** The worker's loop runs under `__try/__except` for access violation, stack overflow, illegal instruction,
+  integer division by zero and array bounds, and only while bob's code runs (`inBob`): a fault in one of our handlers
+  still ends the IDE. 64 KB of stack are kept back for the filter, which only wakes the *watcher* thread and waits; the
+  watcher writes the dump. bob and `cppbuild` are built `/EHsc`, so no destructor runs on the way out: that leaks the
+  workspace, as intended, and a lock held at that moment would stay locked.
+- **Locks and answers.** So no lock is held while bob runs. One was: a check was queued with the queue's lock held around
+  `Workspace::keyOf`; the worker now makes that key itself, before locking. Answers are copies (bob's contract). The
+  request bob was in and those waiting are answered with `ok == false`, so nobody waits for the lost thread.
+- **Dumps**: `%LOCALAPPDATA%\codetools\workspaces\<folder>\bob-crashes\bob-crash-<time>-<process>.dmp`, with a `.txt` naming
+  the request, the document and its version, and the front end. Not cleaned up. A single file opened without a folder has
+  no private folder and gets no dump.
+- **Quarantine** (`BobService`): the document bob was on is left out until its text changes (a hash is kept) or "Try again"
+  on the line above its text (`EditorNotice`). Its row in Problems is a warning, since Problems doesn't list notes.
+  An `InternalError` quarantines too, but the analysis goes on. Files that import a quarantined module may show it missing.
+- **Second crash** of the session: bob moves to `bobc --serve` until the IDE closes. Options > Text Editor > bob > "bob
+  analysis" picks that from the start. Without a bobc, analysis is then off, and the message says how to set one. A bobc
+  that ends blames the document it was on; three ends with no document to blame turn analysis off.
+- **Time limit** (Options > Text Editor > bob > "Analysis time limit", 30 s): the document is quarantined and a fresh analysis
+  starts. **The abandoned thread keeps using a core until the IDE closes**, one per loop: Windows has no safe way to end
+  it. It doesn't count towards the move to a separate process. A `bobc --serve` over the limit is simply ended.
+- **Class edit checks** run where the shared analysis does. A crash there counts, and the edit's review says the edit
+  wasn't checked rather than showing no errors.
+- Tests: `bob_fault_tests` (guitest/, a console program: no window or input, Debug only), `BobServe.*` (cppbuild_tests), and
+  `CodetoolsBobGui.ACrashInBob...`, `ASecondCrash...`, `AnInternalError...`. The hook is a `# bob-test-fault: null|stack|loop|internal`
+  line in a document, compiled into Debug builds only and off without `--test-bob-faults`.
 
 - **Left before CL-6 (bob in the class view)** (all done 2026-12-24, see "CL-6 as built" in class-view-plan.md):
   - The server's outline has classes, fields with their declared type text, and messages with their return type text.

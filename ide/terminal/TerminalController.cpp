@@ -108,6 +108,10 @@ namespace codetools
             open(link);
             return newui::SyncReturn::Handled;
         });
+        connect(view.onCopyFailed, [this](TerminalView&) {
+            context_->status("Not copied: another program is using the clipboard. The text is still selected; try again.");
+            return newui::SyncReturn::Handled;
+        });
         connect(view.model().onEnded, [this](TerminalModel& model, int code) {
             if (run_->runsIn(model))
             {

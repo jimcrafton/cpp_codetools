@@ -532,11 +532,14 @@ add_library(cppbuild STATIC
     src/build/bobproject.cpp
     src/build/bobbackend.cpp
     src/build/bobanalysis.cpp
+    src/build/bobjson.h
+    src/build/bobserve.cpp
     src/build/session.cpp
     include/build/backend.h
     include/build/bobproject.h
     include/build/bobbackend.h
     include/build/bobanalysis.h
+    include/build/bobserve.h
     include/build/cmakebackend.h
     include/build/presets.h
     include/build/diagnostics.h
@@ -547,7 +550,7 @@ add_library(cppbuild STATIC
 target_include_directories(cppbuild PUBLIC include PRIVATE "${newui_SOURCE_DIR}/3rdparty/json5/include")
 # cmakemodel reads the File API reply: the targets the build panel offers. lex: bob's units and imports (its outline).
 # mcp: JSON helpers for `bobc --diagnostics=json`'s lines.
-target_link_libraries(cppbuild PUBLIC cmakemodel PRIVATE lex mcp)
+target_link_libraries(cppbuild PUBLIC cmakemodel PRIVATE lex mcp dbghelp)   # dbghelp: bob's crash dumps
 # bob's front end, compiled in from a bob checkout (bob's docs/tooling.md). Without one the IDE builds with bob analysis off.
 set(CPPCODETOOLS_BOB_ROOT "D:/code/bob" CACHE PATH "A bob checkout: its tooling libraries for the IDE, and its programs and bobc for the tests")
 if(EXISTS "${CPPCODETOOLS_BOB_ROOT}/src/tooling/CMakeLists.txt")
@@ -555,6 +558,8 @@ if(EXISTS "${CPPCODETOOLS_BOB_ROOT}/src/tooling/CMakeLists.txt")
     add_subdirectory("${CPPCODETOOLS_BOB_ROOT}" bob EXCLUDE_FROM_ALL)
     target_link_libraries(cppbuild PRIVATE bob::tooling)
     target_compile_definitions(cppbuild PRIVATE CPPCODETOOLS_HAS_BOB)
+    # Tests make bob fault on purpose; not in a release.
+    target_compile_definitions(cppbuild PUBLIC $<$<CONFIG:Debug>:CPPCODETOOLS_BOB_FAULT_HOOKS>)
 else()
     message(STATUS "codetools: no bob checkout with src/tooling at CPPCODETOOLS_BOB_ROOT='${CPPCODETOOLS_BOB_ROOT}': bob analysis is off")
 endif()
@@ -736,6 +741,7 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/DesignerSurface.cpp
     extension/NativeEditControls/IssuePeek.cpp
     extension/NativeEditControls/ProblemList.cpp
+    extension/NativeEditControls/EditorNotice.cpp
     extension/NativeEditControls/EditorStatusBar.cpp
     extension/NativeEditControls/DocumentTabs.cpp
     extension/NativeEditControls/DebugController.cpp

@@ -16,6 +16,12 @@ target_compile_definitions(guitest_tests PRIVATE TESTHARNESS_EXE="$<TARGET_FILE:
     # the code-size test configures and builds a small real project with the same CMake and generator
     CMAKE_EXE_PATH="${CMAKE_COMMAND}" CMAKE_GENERATOR_NAME="${CMAKE_GENERATOR}")
 
+# Crashes and endless loops on purpose in bob's front end. No window and no input: run it like a unit test. Apart from
+# them because every fault leaves a thread or a workspace behind.
+add_executable(bob_fault_tests bob_fault_tests.cpp)
+target_link_libraries(bob_fault_tests PRIVATE cppbuild GTest::gtest_main)
+target_compile_definitions(bob_fault_tests PRIVATE BOB_TEST_ROOT="${CPPCODETOOLS_BOB_ROOT}")
+
 # The codetools IDE (ide/): same driver, its own exe so the testharness tests stay as they are.
 add_executable(codetools_guitests codetools_tests.cpp codetools_mcp_tests.cpp codetools_debug_tests.cpp codetools_claude_tests.cpp codetools_workspace_tests.cpp codetools_run_tests.cpp
     codetools_options_tests.cpp codetools_classview_tests.cpp codetools_classdiagram_tests.cpp

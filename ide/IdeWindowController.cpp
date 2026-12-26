@@ -272,6 +272,7 @@ namespace codetools
         parts.debugger = debugger_;
         parts.mcp = mcp_;
         parts.claude = claude_;
+        parts.bob = bobService_;
         workspace_->bind(context_, parts);
         run_->bind(context_, *build_, *debugger_, *workspace_);
         newFile_->bind(context_, *createHost, *explorer_);

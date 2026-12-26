@@ -300,9 +300,17 @@ namespace codetools
             }
             lines += c;
         }
-        newui::ClipboardManager::setText(newui::fromWide(lines), this);
-        clearSelection();
-        return true;
+        const std::u16string copied = newui::fromWide(lines);
+        for (std::size_t attempt = 0; attempt < kCopyAttempts; ++attempt)
+        {
+            if (newui::ClipboardManager::setText(copied, this))
+            {
+                clearSelection();
+                return true;
+            }
+        }
+        onCopyFailed(*this);
+        return true;   // still not the program's Ctrl+C
     }
 
     // Output that comes while the button is down must not move the lines under the pointer.

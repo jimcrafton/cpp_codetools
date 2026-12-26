@@ -60,11 +60,7 @@ namespace codetools
             return newui::SyncReturn::Handled;
         });
         connect(backend->onFolderWanted, [this](const BobClassEditBackend&, BobFolder& folder) {
-            folder.options = bob_->options();
-            for (const auto& document : bob_->documents())
-            {
-                folder.files[document.second.path] = BobFolder::File{ document.second.text, document.second.options };
-            }
+            folder = bob_->folderForCheck();
             return newui::SyncReturn::Handled;
         });
         context.documents->classEdits().addBackend(std::move(backend));
@@ -109,7 +105,7 @@ namespace codetools
             return;
         }
         wanted_ = true;
-        if (!build::BobAnalysis::available())
+        if (!bob_->available())
         {
             showNote("No bob classes: " + bob_->whyNot() + ".");
             return;

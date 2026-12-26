@@ -21,6 +21,7 @@
 #include "ProblemList.h"
 #include "DocumentEditService.h"
 #include "EditorTyping.h"
+#include "EditorNotice.h"
 #include "EditorStatusBar.h"
 #include "FindReplaceController.h"
 #include "HighlightController.h"
@@ -115,6 +116,9 @@ namespace CodeToolsVsix
         // The bar above a bob file's text with the path to the caret ("shapes > Rectangle > public > width"); hidden
         // for other files. Clicking it lists the whole outline; picking an entry goes to its line.
         newui::Label* breadcrumb() const { return breadcrumb_; }
+        // The line above the text about the whole file; onNoticeAction is its button.
+        EditorNotice* notice() const { return notice_; }
+        newui::Delegate<CppEditor> onNoticeAction;
         const std::vector<lex::bob::OutlineItem>& outline() const { return outline_; }
         // bobc's outline (bobc --serve) for the text at `version` (editVersion()). The breadcrumb and outline menu use
         // it while the text is that version, and the lexer's outline otherwise.
@@ -349,5 +353,7 @@ namespace CodeToolsVsix
         void showOutlineMenu();
         newui::SyncReturn handleBreadcrumbClicked(newui::View& sender, const newui::Point& point, std::uint32_t buttons, std::uint32_t keys);
         newui::Connection breadcrumbConnection_;
+        EditorNotice* notice_ = nullptr;
+        newui::Connection noticeConnection_;
     };
 }

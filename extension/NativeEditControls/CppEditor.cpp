@@ -13,6 +13,8 @@
 #include "TextEncoding.h"
 #include "Logging.h"
 
+#include "EditorNotice.h"
+
 #include <cpptools/compileflags.h>
 #include <cpptools/parser.h>
 #include <cpptools/projectindex.h>
@@ -298,6 +300,13 @@ namespace CodeToolsVsix
         host->addChild(breadcrumb);
         breadcrumb_ = breadcrumb;
         breadcrumbConnection_ = breadcrumb->onMouseUp.add(this, &CppEditor::handleBreadcrumbClicked);
+
+        notice_ = new EditorNotice();
+        host->addChild(notice_);
+        noticeConnection_ = notice_->onAction.add([this](EditorNotice&) {
+            onNoticeAction.syncCall(*this);
+            return newui::SyncReturn::Handled;
+        });
 
         // The source is hosted by a ScrollView, which scrolls it (a TextControl has no scrollbar of its own).
         auto* scrollView = new newui::ScrollView();
@@ -674,6 +683,10 @@ namespace CodeToolsVsix
         if (breadcrumb_ != nullptr)
         {
             breadcrumb_->onMouseUp.remove(breadcrumbConnection_);
+        }
+        if (notice_ != nullptr)
+        {
+            notice_->onAction.remove(noticeConnection_);
         }
         if (textControl_ != nullptr)
         {

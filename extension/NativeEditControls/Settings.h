@@ -53,6 +53,9 @@ namespace CodeToolsVsix
         // bob (codetools IDE, B-2): a bob checkout whose out/build/x64-release (or x64-debug)/bin has bobc.exe, used when
         // bob.json5 names no bobc (then BOB_ROOT, then PATH); QEMU and OVMF firmware for running uefi targets.
         static constexpr Def kBobRoot{ "CodeTools.bob.root", "" };
+        // Where bob's front end runs for the editor ("in process", "separate process"), and how many seconds it gets per request.
+        static constexpr Def kBobAnalysis{ "CodeTools.bob.analysis", "in process" };
+        static constexpr Def kBobTimeLimit{ "CodeTools.bob.analysisTimeLimit", "30" };
         static constexpr Def kBobQemu{ "CodeTools.bob.qemu", "" };
         static constexpr Def kBobOvmf{ "CodeTools.bob.ovmf", "" };
 

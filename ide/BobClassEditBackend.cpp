@@ -1,5 +1,7 @@
 #include "BobClassEditBackend.h"
 
+#include <build/bobserve.h>
+
 #include <cpptools/projectindex.h>
 
 #include <newui/utils.h>
@@ -31,7 +33,7 @@ namespace codetools
         }
 
         // Every file's errors, asked at once; false when bob failed or the check was cancelled.
-        bool errorsOf(build::BobAnalysis& bob, const BobFolder& folder, const EditCheckInput& input,
+        bool errorsOf(build::BobFrontEnd& bob, const BobFolder& folder, const EditCheckInput& input,
                       std::map<std::string, std::vector<build::BobProblem>>& out)
         {
             struct Answers
@@ -78,11 +80,39 @@ namespace codetools
         std::vector<EditDiagnostic> newErrors(const BobFolder& folder, const std::string& subject, const EditCheckInput& input)
         {
             std::vector<EditDiagnostic> out;
-            build::BobAnalysis bob;   // its own: the shared one must not see an edit that isn't made
-            if (!bob.start(folder.options, nullptr))
+            // Its own: the shared one must not see an edit that isn't made.
+            const std::unique_ptr<build::BobFrontEnd> own = build::makeBobFrontEnd(folder.separateProcess, folder.bobc);
+            build::BobFrontEnd& bob = *own;
+            const auto stopped = std::make_shared<BobFaults>();
+            build::BobContainment containment = folder.containment;
+            containment.onFault = [stopped, tell = folder.containment.onFault](const build::BobFault& fault) {
+                stopped->put(fault);
+                if (tell)
+                {
+                    tell(fault);
+                }
+            };
+            std::string error;
+            if (!bob.start(folder.options, nullptr, std::move(containment), error))
             {
                 return out;
             }
+            // bob said nothing about the edit, which must not look like "no errors".
+            const auto unchecked = [&]() {
+                bob.stop();   // what it noticed has arrived by then
+                for (const build::BobFault& fault : stopped->take())
+                {
+                    EditDiagnostic d;
+                    d.path = widePath(fault.path.empty() ? folder.files.begin()->first : fault.path);
+                    d.line = 1;
+                    d.column = 1;
+                    d.message = "bob's front end failed on this file, so the edit isn't checked: " + fault.what;
+                    d.symbolId = subject;
+                    out.push_back(std::move(d));
+                    break;
+                }
+                return out;
+            };
             for (const auto& file : folder.files)
             {
                 bob.open(file.first, *file.second.text, 1, file.second.options ? &*file.second.options : nullptr);
@@ -91,7 +121,7 @@ namespace codetools
             std::map<std::string, std::vector<build::BobProblem>> after;
             if (!errorsOf(bob, folder, input, before))
             {
-                return out;
+                return unchecked();
             }
             for (const auto& now : input.files)
             {
@@ -104,7 +134,7 @@ namespace codetools
             }
             if (!errorsOf(bob, folder, input, after))
             {
-                return out;
+                return unchecked();
             }
             for (const auto& file : after)
             {
@@ -184,6 +214,9 @@ namespace codetools
         }
         BobFolder out;
         out.options = folder.options;
+        out.separateProcess = folder.separateProcess;
+        out.bobc = folder.bobc;
+        out.containment = folder.containment;
         for (const std::string& file : chosen)
         {
             const auto found = folder.files.find(file);
@@ -200,7 +233,7 @@ namespace codetools
         const classmodel::Type* type = context.classes != nullptr ? context.classes->find(request.classId) : nullptr;
         BobFolder folder;
         onFolderWanted.syncCallFirst(*this, folder);
-        if (type == nullptr || !build::BobAnalysis::available())
+        if (type == nullptr || (!folder.separateProcess && !build::BobAnalysis::available()))
         {
             return {};
         }

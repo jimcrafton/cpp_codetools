@@ -32,6 +32,7 @@ namespace codetools
         // After a space that follows a name, a literal or a closing bracket: the receiver's selectors.
         bool triggersCompletion(const newui::text::PieceTree& text, std::size_t caret, wchar_t typed) const override;
         std::wstring lineCommentStart() const override { return L"#"; }
+        void connectEditor(CodeToolsVsix::CppEditor& editor, std::vector<newui::ScopedConnection>& connections) override;
         void documentsChanged(const std::vector<OpenDocument>& documents) override;
         std::size_t pollKey() const override;
         void pointerRested(CodeToolsVsix::CppEditor& editor, const std::string& path, std::size_t offset) override;
@@ -52,6 +53,8 @@ namespace codetools
         // Asks for the document's outline; the editor takes it if its text is still the one sent.
         void requestOutline(const std::string& path);
         static std::vector<lex::bob::OutlineItem> toOutline(const std::vector<build::BobOutlineItem>& items);
+        // The line on the tab of each document bob is stopped for.
+        void showStopped();
         // Takes bob's marks out of the editor and its rows out of Problems.
         void clearShown(const std::string& path, Document& document);
 

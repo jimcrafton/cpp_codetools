@@ -1,5 +1,6 @@
 #include "WorkspaceController.h"
 
+#include "BobService.h"
 #include "BuildController.h"
 #include "ClaudeController.h"
 #include "CommandsController.h"
@@ -257,6 +258,7 @@ namespace codetools
         const std::filesystem::path privateFile = workspace_->privateFile();
         parts_.claude->setConversationFolder(privateFile.empty() ? std::filesystem::path() : privateFile.parent_path() / "conversations",
                                              Workspace::identity(std::filesystem::u8path(folder)));
+        parts_.bob->setCrashFolder(privateFile.empty() ? std::filesystem::path() : privateFile.parent_path() / "bob-crashes");
         parts_.build->setPreferredPreset(shared_.buildPreset);
         parts_.build->setPreferredTarget(shared_.buildTarget);
         DebugLaunchChoice& launch = parts_.debugger->launchChoice();

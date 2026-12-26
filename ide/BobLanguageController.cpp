@@ -1,5 +1,7 @@
 #include "BobLanguageController.h"
 
+#include <EditorNotice.h>
+#include <newui/runloop.h>
 #include "BobService.h"
 #include "BuildController.h"
 #include "DocumentsController.h"
@@ -20,6 +22,10 @@ namespace codetools
         bob_ = &bob;
         connect(bob.onChecked, [this](BobService&, const build::BobDiagnostics& diagnostics) {
             showDiagnostics(diagnostics);
+            return newui::SyncReturn::Ignored;
+        });
+        connect(bob.onStoppedChanged, [this](BobService&) {
+            showStopped();
             return newui::SyncReturn::Ignored;
         });
     }
@@ -90,6 +96,47 @@ namespace codetools
             }
             document.version = version;
         }
+        showStopped();
+    }
+
+    void BobLanguageController::connectEditor(CodeToolsVsix::CppEditor& editor, std::vector<newui::ScopedConnection>& connections)
+    {
+        connections.emplace_back(editor.onNoticeAction.add([this](CodeToolsVsix::CppEditor& shown) {
+            // Not inside the button's own event: the notice goes.
+            newui::RunLoop::current().post(this, [this, sender = &shown]() {
+                for (const auto& document : documents_)
+                {
+                    if (editorFor(document.first) == sender)
+                    {
+                        bob_->tryAgain(document.first);
+                        return;
+                    }
+                }
+            });
+            return newui::SyncReturn::Handled;
+        }));
+    }
+
+    void BobLanguageController::showStopped()
+    {
+        for (auto& [path, document] : documents_)
+        {
+            CodeToolsVsix::CppEditor* editor = editorFor(path);
+            if (editor == nullptr || editor->notice() == nullptr)
+            {
+                continue;
+            }
+            const std::string note = bob_->stopped(path);
+            if (note.empty())
+            {
+                editor->notice()->hide();
+            }
+            else
+            {
+                clearShown(path, document);
+                editor->notice()->show(note + ". It is analyzed again when its text changes.", "Try again");
+            }
+        }
     }
 
     bool BobLanguageController::ready(const std::string& path, bool loud)
@@ -102,7 +149,8 @@ namespace codetools
         }
         if (loud)
         {
-            say(bob_->whyNot());
+            const std::string note = bob_->stopped(path);
+            say(note.empty() ? bob_->whyNot() : note);
         }
         return false;
     }

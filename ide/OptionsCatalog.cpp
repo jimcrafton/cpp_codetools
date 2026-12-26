@@ -91,6 +91,7 @@ namespace codetools
         static const std::vector<OptionGroup> kGroups = {
             { "Text Editor", "Text Editor", "How the code editors behave." },
             { "Text Editor/C++", "C++", "The C++ editor. Changes apply to open editors." },
+            { "Text Editor/bob", "bob", "The bob editor. bob's own front end checks and completes as you type." },
             { kFontsAndColors, "Fonts and Colors",
               "Each language's font and colors, light and dark. A language takes what it doesn't set from All languages." },
             { "Designer", "Designer", "The .newui designer. Pane widths apply to designers opened afterward." },
@@ -128,6 +129,12 @@ namespace codetools
                       "A tab in a source excerpt is shown as this many columns.", 1, 16, "columns"),
             intOption(S::kMinimapWidth, "Text Editor/C++", "Minimap width",
                       "The strip beside the scrollbar that shows matches and problems.", 12, 200, "DIP"),
+            choiceOption(S::kBobAnalysis, "Text Editor/bob", "bob analysis",
+                         "Where bob's front end runs. In a separate process (bobc --serve) a crash can't harm codetools; it needs a "
+                         "built bobc, which can't be rebuilt while it runs.",
+                         { "in process", "separate process" }),
+            intOption(S::kBobTimeLimit, "Text Editor/bob", "Analysis time limit",
+                      "A file bob hasn't answered for in this time isn't analyzed again until its text changes.", 1, 3600, "s"),
             intOption(S::kToolboxWidth, "Designer", "Toolbox width", "Width of the toolbox pane.", 120, 800, "DIP"),
             intOption(S::kPropertiesWidth, "Designer", "Properties width", "Width of the properties pane.", 160, 900, "DIP"),
             intOption(S::kCanvasWidth, "Designer", "Blank canvas width", "Width of the design surface for a new, empty document.", 100, 4000, "DIP"),

@@ -4,6 +4,7 @@
 
 #include "build/diagnostics.h"
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -11,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace build {
@@ -149,11 +151,36 @@ struct BobOptions {
 // The front end's id on `bobc --version`'s second line ("front end <id>"); empty when the line isn't it.
 std::string frontEndIdIn(const std::string& versionLine);
 
-class BobAnalysis {
+// Something went wrong in bob's front end while it worked on a document.
+struct BobFault {
+    enum class Kind {
+        InternalError,   // a bug in bob it noticed; the front end goes on
+        OutOfMemory,     // likewise
+        Crash,           // an access violation, a stack overflow, ...
+        TimeLimit,       // a request took longer than BobContainment::timeLimit
+        ProcessEnded,    // bobc --serve is gone
+    };
+    Kind kind = Kind::InternalError;
+    std::string what;              // "access violation reading 0x0 at bobc+0x1234"
+    std::string request;           // "diagnostics", "hover", ...
+    std::string path;              // the document; empty when none is known
+    std::int64_t version = 0;      // its version then
+    std::filesystem::path dump;    // a crash's minidump; empty when none was written
+    // The front end is finished: every request is answered with ok == false until stop() and start().
+    bool ended() const { return kind != Kind::InternalError && kind != Kind::OutOfMemory; }
+};
+
+struct BobContainment {
+    std::filesystem::path dumpFolder;   // for crash dumps, made when needed; empty: none are written
+    std::chrono::milliseconds timeLimit{30000};
+    std::function<void(const BobFault& fault)> onFault;   // on a thread of the front end's, and not to stop() it there
+};
+
+// bob's front end, wherever it runs: BobAnalysis in this process, BobServer in one of its own. One thread uses it.
+class BobFrontEnd {
 public:
-    // All called on the worker thread.
+    // All called on a thread of the front end's.
     using DiagnosticsHandler = std::function<void(const BobDiagnostics& diagnostics)>;
-    using FailureHandler = std::function<void(const std::string& what)>;
     using DefinitionHandler = std::function<void(bool ok, const std::vector<BobLocation>& locations)>;
     using HoverHandler = std::function<void(bool ok, const std::optional<BobHover>& hover)>;
     // version: the document version the answer describes.
@@ -164,49 +191,81 @@ public:
     using CompleteHandler = std::function<void(bool ok, std::int64_t version, const BobRange& range, const std::string& receiver,
                                                const std::vector<BobCompletion>& items)>;
 
+    BobFrontEnd() = default;
+    virtual ~BobFrontEnd() = default;
+    BobFrontEnd(const BobFrontEnd&) = delete;
+    BobFrontEnd& operator=(const BobFrontEnd&) = delete;
+
+    // With `onDiagnostics`, every document opened or changed, and those importing it, is checked while no request waits.
+    // False, with `error`, when it can't start.
+    virtual bool start(const BobOptions& options, DiagnosticsHandler onDiagnostics, BobContainment containment, std::string& error) = 0;
+    // From start() to stop(), also after a fault that ended it.
+    virtual bool running() const = 0;
+    // Drops what waits (requests are answered with ok == false) and ends it.
+    virtual void stop() = 0;
+
+    // The document's whole text, UTF-8. `options` replace start()'s for this document (a uefi target's main file).
+    virtual void open(const std::string& path, const std::string& text, std::int64_t version, const BobOptions* options = nullptr) = 0;
+    virtual void change(const std::string& path, const std::string& text, std::int64_t version) = 0;
+    virtual void close(const std::string& path) = 0;
+    // Checks this document before the others that wait for it.
+    virtual void checkFirst(const std::string& path) = 0;
+
+    // Requests, answered in the order they and the changes above were made. The handler runs once (at once, with
+    // ok == false, when the front end isn't running); ok == false for a document that isn't open.
+    virtual void definition(const std::string& path, std::size_t line, std::size_t column, DefinitionHandler handler) = 0;
+    virtual void hover(const std::string& path, std::size_t line, std::size_t column, HoverHandler handler) = 0;
+    virtual void outline(const std::string& path, OutlineHandler handler) = 0;
+    virtual void diagnostics(const std::string& path, DiagnosticsAnswer handler) = 0;
+    // Every type the document declares, for the class view.
+    virtual void classes(const std::string& path, ClassesHandler handler) = 0;
+    virtual void complete(const std::string& path, std::size_t line, std::size_t column, CompleteHandler handler) = 0;
+};
+
+// In this process: a bob::tooling::Workspace on a worker thread. A crash or an endless loop in bob costs that thread and its
+// workspace, both left behind, and not the process (docs/ide-bob-plan.md, "Crash containment as built").
+class BobAnalysis : public BobFrontEnd {
+public:
     static constexpr unsigned kStackBytes = 8u * 1024 * 1024;   // what bob asks for: deep nesting overflows less
+    static constexpr unsigned long kFilterStackBytes = 64u * 1024;   // kept back for the fault filter after an overflow
     static constexpr unsigned long kStopWaitMs = 2000;
+    static constexpr unsigned long kDumpWaitMs = 20000;   // the crashed thread's, for its dump
 
     // False when this build has no bob in it (CPPCODETOOLS_BOB_ROOT wasn't a bob checkout).
     static bool available();
     // The front end built in; empty when there is none.
     static std::string frontEndId();
 
-    BobAnalysis() = default;
-    ~BobAnalysis();   // stop()
-    BobAnalysis(const BobAnalysis&) = delete;
-    BobAnalysis& operator=(const BobAnalysis&) = delete;
+#ifdef CPPCODETOOLS_BOB_FAULT_HOOKS
+    // Test builds only. While on, analyzing a document whose text has the line "# bob-test-fault: <kind>" faults: internal
+    // (InternalError), null (an access violation), stack (an overflow) or loop (endless).
+    static void setTestFaults(bool on);
+#endif
 
-    // Starts the worker. With `onDiagnostics`, every document opened or changed, and those importing it, is checked while
-    // no request waits. `onFailure` gets what a bug in bob said; the documents stay usable. False when bob isn't
-    // available or the thread can't start.
-    bool start(const BobOptions& options, DiagnosticsHandler onDiagnostics, FailureHandler onFailure = nullptr);
-    bool running() const;
-    // Drops what waits (requests are answered with ok == false) and ends the worker. One that is still in an analysis
-    // after kStopWaitMs is left to end by itself: no handler is called any more.
-    void stop();
+    ~BobAnalysis() override;   // stop()
 
-    // The document's whole text, UTF-8. `options` replace start()'s for this document (a uefi target's main file).
-    void open(const std::string& path, const std::string& text, std::int64_t version, const BobOptions* options = nullptr);
-    void change(const std::string& path, const std::string& text, std::int64_t version);
-    void close(const std::string& path);
-    // Checks this document before the others that wait for it.
-    void checkFirst(const std::string& path);
+    bool start(const BobOptions& options, DiagnosticsHandler onDiagnostics, BobContainment containment, std::string& error) override;
+    bool start(const BobOptions& options, DiagnosticsHandler onDiagnostics);
+    bool running() const override;
+    // A worker still in an analysis after kStopWaitMs is left to end by itself: no handler is called any more.
+    void stop() override;
 
-    // Requests, answered in the order they and the changes above were made. The handler runs once (at once, with
-    // ok == false, when the worker isn't running); ok == false for a document that isn't open.
-    void definition(const std::string& path, std::size_t line, std::size_t column, DefinitionHandler handler);
-    void hover(const std::string& path, std::size_t line, std::size_t column, HoverHandler handler);
-    void outline(const std::string& path, OutlineHandler handler);
-    void diagnostics(const std::string& path, DiagnosticsAnswer handler);
-    // Every type the document declares, for the class view.
-    void classes(const std::string& path, ClassesHandler handler);
-    void complete(const std::string& path, std::size_t line, std::size_t column, CompleteHandler handler);
+    void open(const std::string& path, const std::string& text, std::int64_t version, const BobOptions* options = nullptr) override;
+    void change(const std::string& path, const std::string& text, std::int64_t version) override;
+    void close(const std::string& path) override;
+    void checkFirst(const std::string& path) override;
+    void definition(const std::string& path, std::size_t line, std::size_t column, DefinitionHandler handler) override;
+    void hover(const std::string& path, std::size_t line, std::size_t column, HoverHandler handler) override;
+    void outline(const std::string& path, OutlineHandler handler) override;
+    void diagnostics(const std::string& path, DiagnosticsAnswer handler) override;
+    void classes(const std::string& path, ClassesHandler handler) override;
+    void complete(const std::string& path, std::size_t line, std::size_t column, CompleteHandler handler) override;
 
 private:
     struct Worker;   // shared with the thread, which may outlive this object (stop())
     std::shared_ptr<Worker> worker_;
     void* thread_ = nullptr;
+    std::thread watcher_;   // writes the dump, and ends a request that takes too long
 };
 
 } // namespace build

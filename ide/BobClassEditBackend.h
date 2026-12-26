@@ -7,13 +7,37 @@
 
 #include <newui/delegate.h>
 
+#include <filesystem>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace codetools
 {
+    // What went wrong in the checks' front ends, from their threads to BobService's poll.
+    class BobFaults
+    {
+    public:
+        void put(const build::BobFault& fault)
+        {
+            std::lock_guard lock(mutex_);
+            faults_.push_back(fault);
+        }
+        std::vector<build::BobFault> take()
+        {
+            std::lock_guard lock(mutex_);
+            return std::exchange(faults_, {});
+        }
+
+    private:
+        std::mutex mutex_;
+        std::vector<build::BobFault> faults_;
+    };
+
     // The folder's bob files as one edit's check reads them.
     struct BobFolder
     {
@@ -23,6 +47,10 @@ namespace codetools
             std::optional<build::BobOptions> options;   // its own, for a uefi target's main file
         };
         build::BobOptions options;
+        // Where and how the check's own front end runs, as the shared one does.
+        bool separateProcess = false;
+        std::filesystem::path bobc;
+        build::BobContainment containment;
         std::map<std::string, File> files;   // by path, as ProjectIndex::normalizePath writes it
     };
 

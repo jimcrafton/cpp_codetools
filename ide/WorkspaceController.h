@@ -19,6 +19,7 @@ namespace newui
 
 namespace codetools
 {
+    class BobService;
     class BuildController;
     class ClaudeController;
     class DebuggerController;
@@ -41,6 +42,7 @@ namespace codetools
             DebuggerController* debugger = nullptr;
             McpController* mcp = nullptr;
             ClaudeController* claude = nullptr;
+            BobService* bob = nullptr;
         };
         void bind(IdeContext& context, const Parts& parts);
         // "Open Recent" in the File menu: its submenu is filled each time it shows.
