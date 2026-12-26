@@ -315,6 +315,16 @@ TEST_F(TerminalGui, ASelectionStaysOnItsTextWhileOutputComes) {
     EXPECT_EQ(selection(app), "pick me");
 }
 
+TEST_F(TerminalGui, OutputDuringADragIsFollowedAfterIt) {
+    guitest::App app(CODETOOLS_EXE, arguments());
+    open(app);
+    run(app, L"cls; 'pick me'; 1..40 | % { Start-Sleep -Milliseconds 100; \"tick $_\" }; 'all' + 'done'");
+    ASSERT_TRUE(shows(app, "tick 1\n")) << screen(app);
+    app.dragAndDrop(place(app, "pick me", 0.1), place(app, "pick me", 7.0));   // slowly: lines scroll in meanwhile
+    EXPECT_EQ(selection(app), "pick me");
+    EXPECT_TRUE(shows(app, "alldone\n")) << screen(app);
+}
+
 TEST_F(TerminalGui, DraggingPastTheTopScrollsAndSelectsOn) {
     guitest::App app(CODETOOLS_EXE, arguments());
     open(app);

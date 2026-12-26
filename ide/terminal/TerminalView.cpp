@@ -238,6 +238,7 @@ namespace codetools
     {
         const TerminalGrid& grid = model_->grid();
         follows_ = line >= grid.scrollbackLines();
+        followsAfterDrag_ = false;
         top_ = grid.droppedLines() + line;
         endHover();
         updateScrollBar();
@@ -305,11 +306,17 @@ namespace codetools
     }
 
     // Output that comes while the button is down must not move the lines under the pointer.
-    void TerminalView::press(const newui::Point& at, TerminalSelection::Unit unit)
+    void TerminalView::startDragging()
     {
         top_ = model_->grid().droppedLines() + firstLine();
+        followsAfterDrag_ = follows_;
         follows_ = false;
         dragging_ = true;
+    }
+
+    void TerminalView::press(const newui::Point& at, TerminalSelection::Unit unit)
+    {
+        startDragging();
         dragAt_ = at;
         const float row = (at.y - kPadding) / painter_.cell().height;
         const std::size_t line = firstLine() + static_cast<std::size_t>(row > 0.0f ? row : 0.0f);
@@ -349,7 +356,9 @@ namespace codetools
         if (dragging_)
         {
             dragging_ = false;
-            follows_ = firstLine() == model_->grid().scrollbackLines();
+            follows_ = followsAfterDrag_ || firstLine() == model_->grid().scrollbackLines();
+            updateScrollBar();
+            repaint();
         }
     }
 
@@ -367,9 +376,7 @@ namespace codetools
         }
         if ((keyMask & newui::kmShift) != 0 && selection_.started())
         {
-            top_ = model_->grid().droppedLines() + firstLine();
-            follows_ = false;
-            dragging_ = true;
+            startDragging();
             dragTo(at);
             return newui::SyncReturn::Handled;
         }

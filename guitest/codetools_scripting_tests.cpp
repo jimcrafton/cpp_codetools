@@ -394,7 +394,19 @@ TEST_F(ScriptingGui, HandlersAreListedRemovedAndLeaveWithTheirFolder) {
     open(app);
     const auto button = [&]() { return shownText(app, "pythonConsoleHandlers"); };
     const auto becomes = [&](const std::string& text) { return waitFor([&]() { return button() == text; }); };
-    const auto row = [&](int index) { return shownText(app, "pythonHandler." + std::to_string(index)); };
+    // The button can count a handler just before the list has its row.
+    const auto row = [&](int index) {
+        const std::string name = "pythonHandler." + std::to_string(index);
+        waitFor([&]() {
+            try {
+                shownText(app, name);
+                return true;
+            } catch (const std::exception&) {
+                return false;
+            }
+        });
+        return shownText(app, name);
+    };
     EXPECT_EQ(button(), "Handlers");
     app.click("pythonConsoleHandlers");
     EXPECT_NE(shownText(app, "pythonHandlersTitle").find("No event handlers"), std::string::npos);

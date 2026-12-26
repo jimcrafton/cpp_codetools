@@ -154,6 +154,9 @@ namespace codetools
             return false;
         }
 
+        // Git Bash, among others, starts programs with Ctrl+C ignored, and a child inherits that: the shell would never stop anything.
+        ::SetConsoleCtrlHandler(nullptr, FALSE);
+
         STARTUPINFOEXW si{};
         si.StartupInfo.cb = sizeof(si);
         // No std handles, said explicitly: when ours are redirected the child would get those instead of the console's.

@@ -90,6 +90,7 @@ namespace codetools
         void clearSelection();
         void press(const newui::Point& at, TerminalSelection::Unit unit);
         void dragTo(const newui::Point& at);
+        void startDragging();
         void stopDragging();
         std::optional<TerminalPosition> cellUnder(const newui::Point& at) const;   // nullopt outside the lines
         std::optional<TerminalLink> linkUnder(const newui::Point& at);
@@ -126,6 +127,7 @@ namespace codetools
         std::string notice_;
         TerminalSelection selection_;
         bool dragging_ = false;
+        bool followsAfterDrag_ = false;   // it followed at the press and the user has not scrolled since
         std::optional<TerminalLink> hover_;                // the link under the pointer, until the screen changes
         std::optional<TerminalPosition> hoverCell_;        // the cell it was looked up for
         newui::Point dragAt_;

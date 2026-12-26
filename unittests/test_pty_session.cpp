@@ -147,6 +147,20 @@ TEST(PtySession, CtrlCStopsTheCommandAndLeavesTheShell) {
     EXPECT_TRUE(terminal.exits().empty());
 }
 
+TEST(PtySession, CtrlCWorksWhenWeWereStartedWithItIgnored) {
+    ASSERT_TRUE(::SetConsoleCtrlHandler(nullptr, TRUE));   // as Git Bash starts a program
+    Terminal terminal;
+    const bool started = terminal.start();
+    ::SetConsoleCtrlHandler(nullptr, FALSE);
+    ASSERT_TRUE(started);
+    ASSERT_TRUE(terminal.shows("PS "));
+    terminal.session.write("ping -t 127.0.0.1\r");
+    ASSERT_TRUE(terminal.shows("TTL")) << terminal.text();
+    const std::size_t before = terminal.text().size();
+    EXPECT_TRUE(terminal.session.interrupt());
+    EXPECT_TRUE(terminal.shows("PS ", before)) << terminal.text();
+}
+
 TEST(PtySession, TheProgramSeesTheSizeAndAResize) {
     Terminal terminal;
     ASSERT_TRUE(terminal.start());
