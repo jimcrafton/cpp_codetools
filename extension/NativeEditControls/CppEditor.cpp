@@ -304,7 +304,12 @@ namespace CodeToolsVsix
         notice_ = new EditorNotice();
         host->addChild(notice_);
         noticeConnection_ = notice_->onAction.add([this](EditorNotice&) {
-            onNoticeAction.syncCall(*this);
+            if (!languageNotice_.empty()) {
+                onNoticeAction.syncCall(*this);
+            } else {
+                // Not inside the button's own event: the notice goes.
+                newui::RunLoop::current().post(this, [this]() { analyzeAnyway(); });
+            }
             return newui::SyncReturn::Handled;
         });
 
@@ -345,6 +350,10 @@ namespace CodeToolsVsix
 
         textControl->model().onChanged.add([this](newui::Model&) {
             ++editVersion_;
+            // Before the highlighter hears of the change. Only ever less: undoing past the limit doesn't flip it back.
+            if (const Analysis allowed = analysisFor(textControl_ != nullptr ? textControl_->model().length() : 0); allowed > analysis_) {
+                setAnalysis(allowed);
+            }
             hideHover();   // what it said may no longer hold
             markDirty();
             scheduleCompletionRefresh();
@@ -419,8 +428,8 @@ namespace CodeToolsVsix
 
         // Find / Replace / Go to line: overlays added to the same host as the two panes.
         find_ = std::make_unique<FindReplaceController>(*host, *textControl, highlight_.get());
-        find_->setRenameProvider([document = document_](const std::wstring& text, std::size_t offset) {
-            return renameOccurrencesAt(text, offset, document);
+        find_->setRenameProvider([this, document = document_](const std::wstring& text, std::size_t offset) {
+            return analyzes() ? renameOccurrencesAt(text, offset, document) : std::vector<RenameRange>();
         });
         find_->setRenameChecker([document = document_](const std::wstring& text, std::size_t offset, const std::wstring& newName) {
             return document->session().renameConflict(wideToUtf8(text.substr(0, offset)).size(), wideToUtf8(newName));
@@ -525,13 +534,14 @@ namespace CodeToolsVsix
     void CppEditor::applyFileKind(FileKind kind)
     {
         fileKind_ = kind;
-        if (breadcrumb_ != nullptr && breadcrumb_->isVisible() != (kind == FileKind::Bob)) {
-            breadcrumb_->setVisible(kind == FileKind::Bob);
+        const bool outlined = kind == FileKind::Bob && analysis_ != Analysis::None;
+        if (breadcrumb_ != nullptr && breadcrumb_->isVisible() != outlined) {
+            breadcrumb_->setVisible(outlined);
             if (host_ != nullptr) {
                 host_->updateLayout();
             }
         }
-        if (kind != FileKind::Bob) {
+        if (!outlined) {
             outline_.clear();
         }
         if (find_ != nullptr) {
@@ -564,7 +574,92 @@ namespace CodeToolsVsix
                 highlight_->clearOverlayAnalyzer();
                 break;
         }
+        if (analysis_ != Analysis::Full) {
+            highlight_->clearOverlayAnalyzer();
+        }
+        if (analysis_ == Analysis::None) {
+            highlight_->clearAnalyzer();
+        }
         applyAppearance();
+    }
+
+    CppEditor::Analysis CppEditor::analysisFor(std::size_t length) const
+    {
+        const auto over = [length](const Settings::Def& limit) {
+            const int megabytes = Settings::instance().getInt(limit, 0, Settings::kMaxLargeFileMb);
+            return megabytes != 0 && length > static_cast<std::size_t>(megabytes) * kMegabyte;
+        };
+        if (analyzeAnyway_) {
+            return Analysis::Full;
+        }
+        return over(Settings::kLargeFileColorsMb) ? Analysis::None : over(Settings::kLargeFileAnalysisMb) ? Analysis::ColorsOnly : Analysis::Full;
+    }
+
+    void CppEditor::setAnalysis(Analysis analysis)
+    {
+        if (analysis == analysis_) {
+            return;
+        }
+        analysis_ = analysis;
+        applyFileKind(fileKind_);
+        if (!analyzes()) {
+            CompletionUnits::instance().drop(document_.get());
+            stopLoadingAnimation();
+            if (highlight_ != nullptr) {
+                highlight_->setOccurrenceRanges({});
+            }
+            publishUnsavedText();   // takes back what was
+        } else if (fileKind_ == FileKind::Cpp) {
+            startLoadingAnimation();
+        }
+        if (highlight_ != nullptr) {
+            highlight_->rerun();
+        }
+        if (status_ != nullptr) {
+            status_->refresh();
+        }
+        refreshNotice();
+    }
+
+    void CppEditor::analyzeAnyway()
+    {
+        analyzeAnyway_ = true;
+        setAnalysis(Analysis::Full);
+    }
+
+    std::string CppEditor::largeFileMessage() const
+    {
+        const bool analyzed = fileKind_ == FileKind::Cpp || fileKind_ == FileKind::Bob;   // by more than a lexer
+        std::string off;
+        if (analysis_ == Analysis::None && fileKind_ != FileKind::Plain) {
+            off = fileKind_ == FileKind::Python ? "colors" : "colors, folding";
+        }
+        if (analysis_ != Analysis::Full && analyzed) {
+            off += (off.empty() ? "" : ", ") + std::string("errors, completion and Go to Definition");
+        }
+        return off.empty() ? off : "Large file. Turned off to keep the editor fast: " + off + ".";
+    }
+
+    void CppEditor::setNotice(const std::string& message, const std::string& action)
+    {
+        languageNotice_ = message;
+        languageNoticeAction_ = action;
+        refreshNotice();
+    }
+
+    void CppEditor::refreshNotice()
+    {
+        if (notice_ == nullptr) {
+            return;
+        }
+        const std::string large = largeFileMessage();
+        if (!languageNotice_.empty()) {
+            notice_->show(languageNotice_, languageNoticeAction_);
+        } else if (!large.empty()) {
+            notice_->show(large, "Turn on");
+        } else {
+            notice_->hide();
+        }
     }
 
     const char* CppEditor::appearanceLanguage(FileKind kind)
@@ -602,6 +697,7 @@ namespace CodeToolsVsix
         const Settings& settings = Settings::instance();
         if (textControl_ != nullptr) {
             textControl_->setWordWrap(settings.getBool(Settings::kWordWrap));
+            setAnalysis(analysisFor(textControl_->model().length()));
         }
         if (highlight_ != nullptr) {
             highlight_->setFadeInactive(settings.getBool(Settings::kFadeInactive));
@@ -714,7 +810,7 @@ namespace CodeToolsVsix
             status_->caretMoved();
         }
         refreshBreadcrumb();
-        if (highlight_ == nullptr || textControl_ == nullptr || document_ == nullptr)
+        if (highlight_ == nullptr || textControl_ == nullptr || document_ == nullptr || !analyzes())
         {
             return newui::SyncReturn::Ignored;
         }
@@ -801,7 +897,7 @@ namespace CodeToolsVsix
 
     void CppEditor::refreshOutline()
     {
-        if (fileKind_ != FileKind::Bob || textControl_ == nullptr) {
+        if (fileKind_ != FileKind::Bob || textControl_ == nullptr || analysis_ == Analysis::None) {
             return;
         }
         outlineFromServer_ = serverOutlineVersion_ == editVersion_;
@@ -954,7 +1050,11 @@ namespace CodeToolsVsix
     {
         // What kind of file this is decides what analyzes it: libclang must not parse a CMakeLists.txt.
         const FileKind kind = fileKindFor(path);
+        const std::u16string content = newui::fromWide(utf8ToWide(contentUtf8));
+        analyzeAnyway_ = analyzeAnyway_ && std::filesystem::path(path) == registeredPath_;   // a reload keeps it
+        analysis_ = analysisFor(content.size());
         applyFileKind(kind);
+        refreshNotice();
 
         // The parse pretends the text is this file (so its own directory is searched for includes).
         CompletionUnits::instance().drop(document_.get());   // it was another file's
@@ -962,16 +1062,16 @@ namespace CodeToolsVsix
         registerForEdits(path);
 
         // The first parse runs on the overlay pass (can take over a second); the bar says "working" until it lands.
-        if (kind == FileKind::Cpp) {
+        if (kind == FileKind::Cpp && analyzes()) {
             startLoadingAnimation();
         } else {
             stopLoadingAnimation();
         }
 
-        textControl_->setText(newui::fromWide(utf8ToWide(contentUtf8)));
+        textControl_->setText(content);
         typingEnded();
         clearDirty();
-        if (kind != FileKind::Cpp && status_ != nullptr) {
+        if ((kind != FileKind::Cpp || !analyzes()) && status_ != nullptr) {
             status_->refresh();   // no problems to show: the previous file's are gone
         }
 
@@ -1223,7 +1323,7 @@ namespace CodeToolsVsix
 
     bool CppEditor::describeAt(std::size_t offset)
     {
-        if (fileKind_ != FileKind::Cpp || document_ == nullptr || highlight_ == nullptr)
+        if (fileKind_ != FileKind::Cpp || !analyzes() || document_ == nullptr || highlight_ == nullptr)
         {
             return false;
         }
@@ -1295,7 +1395,7 @@ namespace CodeToolsVsix
 
     bool CppEditor::completeAt(std::size_t offset)
     {
-        if (fileKind_ != FileKind::Cpp || document_ == nullptr || highlight_ == nullptr)
+        if (fileKind_ != FileKind::Cpp || !analyzes() || document_ == nullptr || highlight_ == nullptr)
         {
             return false;
         }
@@ -1313,7 +1413,7 @@ namespace CodeToolsVsix
 
     bool CppEditor::signaturesAt(std::size_t offset)
     {
-        if (fileKind_ != FileKind::Cpp || document_ == nullptr || highlight_ == nullptr)
+        if (fileKind_ != FileKind::Cpp || !analyzes() || document_ == nullptr || highlight_ == nullptr)
         {
             return false;
         }
@@ -1336,7 +1436,7 @@ namespace CodeToolsVsix
 
     bool CppEditor::goToDefinition()
     {
-        if (fileKind_ != FileKind::Cpp || document_ == nullptr || highlight_ == nullptr || textControl_ == nullptr)
+        if (fileKind_ != FileKind::Cpp || !analyzes() || document_ == nullptr || highlight_ == nullptr || textControl_ == nullptr)
         {
             return false;
         }
@@ -1545,7 +1645,7 @@ namespace CodeToolsVsix
         }
         const std::string path = cpptools::ProjectIndex::normalizePath(registeredPath_.generic_u8string());
         std::shared_ptr<const std::string> text;
-        if (isDirty()) {
+        if (isDirty() && analyzes()) {
             const std::u16string& now = textControl_->text();
             text = std::make_shared<const std::string>(wideToUtf8(newui::toWide(now), now.size()));
         }

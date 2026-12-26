@@ -72,6 +72,14 @@ namespace CodeToolsVsix
         enum class FileKind { Cpp, CMake, Bob, Python, Plain };
         static FileKind fileKindFor(const std::wstring& path);
         FileKind fileKind() const { return fileKind_; }
+        // How much is worked out for the text: less for a large file (Settings::kLargeFileAnalysisMb, kLargeFileColorsMb;
+        // docs/large-files.md), decided when it is loaded and when it grows past a limit. A notice above the text says what is off.
+        enum class Analysis { Full, ColorsOnly, None };
+        Analysis analysis() const { return analysis_; }
+        // Whether libclang or bob may look at the text: errors, completion, Go to Definition, unsaved text for the index.
+        bool analyzes() const { return analysis_ == Analysis::Full; }
+        // The user wants all of it for this file whatever its size, until another is loaded or it is closed.
+        void analyzeAnyway();
         // The line comment Ctrl+/ toggles: "//" for C++, "#" for CMake, bob and Python, none (no toggle) for plain text.
         static std::wstring lineCommentFor(FileKind kind);
 
@@ -116,8 +124,10 @@ namespace CodeToolsVsix
         // The bar above a bob file's text with the path to the caret ("shapes > Rectangle > public > width"); hidden
         // for other files. Clicking it lists the whole outline; picking an entry goes to its line.
         newui::Label* breadcrumb() const { return breadcrumb_; }
-        // The line above the text about the whole file; onNoticeAction is its button.
+        // The line above the text about the whole file. A language's own (setNotice(), empty: none) goes before the one about
+        // a large file; onNoticeAction is the button of the language's.
         EditorNotice* notice() const { return notice_; }
+        void setNotice(const std::string& message, const std::string& action);
         newui::Delegate<CppEditor> onNoticeAction;
         const std::vector<lex::bob::OutlineItem>& outline() const { return outline_; }
         // bobc's outline (bobc --serve) for the text at `version` (editVersion()). The breadcrumb and outline menu use
@@ -281,6 +291,17 @@ namespace CodeToolsVsix
         // Points the highlight passes at what kind of file is loaded (see FileKind).
         void applyFileKind(FileKind kind);
         FileKind fileKind_ = FileKind::Cpp;
+
+        static constexpr std::size_t kMegabyte = 1024 * 1024;   // in characters
+        Analysis analysisFor(std::size_t length) const;
+        // Changes analysis_ and what is shown to match, and runs the passes there are on the text.
+        void setAnalysis(Analysis analysis);
+        void refreshNotice();
+        std::string largeFileMessage() const;   // empty: nothing is off
+        Analysis analysis_ = Analysis::Full;
+        bool analyzeAnyway_ = false;
+        std::string languageNotice_;
+        std::string languageNoticeAction_;
 
         // Word wrap and the highlight pauses, from the options (Settings); re-applied when one changes.
         void applySettings();

@@ -346,7 +346,7 @@ Reply App::ask(const std::string& requestJson) {
         throw std::runtime_error("the app's automation pipe is closed");
     }
     std::string answer;
-    char c;
+    std::vector<char> chunk(64 * 1024);   // a byte at a time takes 20 s for a 10 MB text
     auto deadline = std::chrono::steady_clock::now() + kReplyTimeout;
     for (;;) {
         // Wait for a byte rather than blocking in ReadFile: an app stuck in a modal loop answers nothing.
@@ -362,13 +362,15 @@ Reply App::ask(const std::string& requestJson) {
             ::Sleep(2);
             continue;
         }
-        if (!::ReadFile(pipe_, &c, 1, &done, nullptr) || done != 1) {
+        const DWORD size = available < chunk.size() ? available : static_cast<DWORD>(chunk.size());
+        if (!::ReadFile(pipe_, chunk.data(), size, &done, nullptr) || done == 0) {
             break;
         }
-        if (c == '\n') {
+        answer.append(chunk.data(), done);
+        if (answer.back() == '\n') {   // one line per request, so nothing comes after it
+            answer.pop_back();
             return Reply(answer);
         }
-        answer += c;
     }
     throw std::runtime_error("the app's automation pipe closed while waiting for a reply to " + requestJson);
 }

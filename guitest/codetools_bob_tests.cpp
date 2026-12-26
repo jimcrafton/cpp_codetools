@@ -790,6 +790,32 @@ TEST(CodetoolsBobGui, ASecondCrashMovesBobToASeparateProcess) {
     ASSERT_TRUE(app.closeWindow());
 }
 
+TEST(CodetoolsBobGui, ALargeFileIsAnalyzedOnlyWhenTurnedOn) {
+    const fs::path bobc = builtBobc();
+    if (bobc.empty()) {
+        GTEST_SKIP() << "no bobc under " << BOB_TEST_ROOT;
+    }
+    std::string large = kUndeclared;
+    for (std::size_t i = 0; i < 1100; ++i) {
+        large += std::string(1000, ' ') + "\n";
+    }
+    TempFolder folder;
+    writeProject(folder, bobc, { { "good.bob", large } });
+    const fs::path settings = folder.session().parent_path() / "settings.json5";
+    std::ofstream(settings) << "{ editor: { largeFileAnalysisMB: 1 } }";
+    guitest::App app(CODETOOLS_EXE, { folder.project().string(), "--session", folder.session().string(), "--settings", settings.string(), "--no-mcp" });
+    openBobFile(app, "good.bob", L"program good");
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(showsNoticeWith(app, "Large file"));
+    std::this_thread::sleep_for(std::chrono::seconds(3));   // longer than an analysis takes
+    const std::size_t at = editorText(app).find(L"nope");
+    EXPECT_NE(styleAt(app.textStyles("cppEditorText"), at + 1).rfind("problem", 0), 0u);
+    app.click("editorNoticeAction");   // Turn on
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return !app.find("editorNotice").visible; }));
+    EXPECT_TRUE(showsTheUndeclaredName(app)) << app.textOf("outputText");
+    ASSERT_TRUE(app.closeWindow());
+}
+
 TEST(CodetoolsBobGui, AnInternalErrorInBobStopsOnlyItsFile) {
     const fs::path bobc = builtBobc();
     if (bobc.empty()) {

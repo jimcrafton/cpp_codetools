@@ -324,6 +324,39 @@ namespace CodeToolsVsix
         }
     }
 
+    void HighlightController::clearAnalyzer()
+    {
+        analyzer_ = nullptr;
+        for (const std::size_t layer : { kColorsLayer, kLexerLayer }) {
+            if (layer < control_.styleLayerCount() && !control_.styleLayer(layer).empty()) {
+                control_.setStyleLayer(layer, {});
+            }
+        }
+        if (!control_.folds().empty()) {
+            control_.setFolds({});
+        }
+    }
+
+    void HighlightController::rerun()
+    {
+        ++state_->generation;
+        newui::RunLoop& loop = newui::RunLoop::current();
+        if (!loop) {
+            refresh();
+            return;
+        }
+        for (int pass = 0; pass < kPasses; ++pass) {
+            if (hasPass(pass)) {
+                schedule(pass, loop);
+            }
+        }
+    }
+
+    bool HighlightController::hasPass(int pass) const
+    {
+        return pass == kColorPass ? analyzer_ != nullptr : overlayAnalyzer_ != nullptr;
+    }
+
     void HighlightController::handleTextChanged()
     {
         ++state_->generation;
@@ -338,7 +371,9 @@ namespace CodeToolsVsix
         }
         // Until a pass lands the control keeps what it has - colors, squiggles and folds moved along
         // with the edit.
-        schedule(kColorPass, loop);
+        if (analyzer_) {
+            schedule(kColorPass, loop);
+        }
         if (overlayAnalyzer_) {
             schedule(kOverlayPass, loop);
         }
@@ -367,10 +402,15 @@ namespace CodeToolsVsix
 
     void HighlightController::refresh()
     {
+        if (!analyzer_ && !overlayAnalyzer_) {
+            return;
+        }
         const std::wstring text = newui::toWideString(control_.model().snapshot().str());
-        HighlightResult colors = analyzer_(text);
-        std::vector<newui::text::TextStyleRange> problems = takeProblems(colors.ranges);
-        applyColors(std::move(colors), std::move(problems), {}, nullptr);
+        if (analyzer_) {
+            HighlightResult colors = analyzer_(text);
+            std::vector<newui::text::TextStyleRange> problems = takeProblems(colors.ranges);
+            applyColors(std::move(colors), std::move(problems), {}, nullptr);
+        }
         if (overlayAnalyzer_) {
             HighlightOverlay overlay = overlayAnalyzer_(text);
             std::vector<newui::text::TextStyleRange> ranges = withInactiveLook(overlay.ranges, fadeInactive_);
@@ -380,6 +420,9 @@ namespace CodeToolsVsix
 
     void HighlightController::startPass(int pass, newui::RunLoop& loop)
     {
+        if (!hasPass(pass)) {
+            return;   // taken away since it was scheduled
+        }
         PassState& passState = state_->passes[pass];
         if (passState.running) {
             passState.dirty = true;

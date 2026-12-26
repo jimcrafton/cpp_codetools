@@ -300,6 +300,39 @@ TEST(CodetoolsWorkspaceGui, PageUpAndPageDownMoveTheViewAndTheCaret) {
     EXPECT_NEAR(scrolled(app), 0.0, 1.0);
 }
 
+TEST(CodetoolsWorkspaceGui, ALargeFileOpensWithoutAnalysisUntilItIsTurnedOn) {
+    TwoFolders folders;
+    // The comment is what openFile() looks for.
+    std::string code = "// large.cpp line 1\nint answer() { return 42; }\nint twice() { return 2 * answer(); }\n";
+    for (std::size_t i = 0; i < 1100; ++i) {
+        code += std::string(1000, ' ') + "\n";
+    }
+    std::ofstream(folders.a() / "large.cpp", std::ios::binary) << code;
+    const fs::path settings = folders.session().parent_path() / "settings.json5";
+    std::ofstream(settings) << "{ editor: { largeFileAnalysisMB: 1 } }";
+    guitest::App app = launch(folders, { folders.a().string(), "--settings", settings.string() });
+    ASSERT_TRUE(folderIs(app, folders.a()));
+    openFile(app, "large.cpp");
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.find("editorNotice").visible; }));
+    EXPECT_NE(app.property("editorNoticeText", "text").find("errors, completion and Go to Definition"), std::string::npos)
+        << app.property("editorNoticeText", "text");
+
+    app.clickAt(app.textPoint("cppEditorText", code.rfind("answer") + 2));
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return caretLine(app) == 3; })) << caretLine(app);
+    app.key(VK_F12);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.property("statusMessage", "text").find("Off for this large file") != std::string::npos; }))
+        << app.property("statusMessage", "text");
+    EXPECT_EQ(caretLine(app), 3);
+
+    app.click("editorNoticeAction");   // Turn on
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return !app.find("editorNotice").visible; }));
+    app.clickAt(app.textPoint("cppEditorText", code.rfind("answer") + 2));
+    app.key(VK_F12);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return caretLine(app) == 2; })) << caretLine(app);
+    ASSERT_TRUE(app.closeWindow());
+}
+
 TEST(CodetoolsUnsavedGui, ClosingATabWithUnsavedEditsAsks) {
     TwoFolders folders;
     const fs::path file = folders.a() / "one.txt";

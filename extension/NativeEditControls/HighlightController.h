@@ -157,6 +157,10 @@ namespace CodeToolsVsix
         // next pass. The second pass is removed by clearOverlayAnalyzer(), which also drops its squiggles.
         void setAnalyzer(HighlightAnalyzer analyzer) { analyzer_ = std::move(analyzer); }
         void clearOverlayAnalyzer();
+        // No first pass until the next setAnalyzer(): its colors, squiggles and folds go.
+        void clearAnalyzer();
+        // Runs the passes there are on the text as it is, after their usual pauses. What is running now is dropped.
+        void rerun();
         // Runs the second pass again on the text as it is (a setting it reads changed), after its usual pause.
         void rerunOverlay();
         // The theme (dark/light) or the appearance settings changed: restyle with the matching sheet.
@@ -245,6 +249,7 @@ namespace CodeToolsVsix
         };
 
         void handleTextChanged();
+        bool hasPass(int pass) const;
         void startOccurrenceQuery(newui::RunLoop& loop);
         void schedule(int pass, newui::RunLoop& loop);
         void startPass(int pass, newui::RunLoop& loop);

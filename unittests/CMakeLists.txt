@@ -229,6 +229,7 @@ add_executable(nativeeditcontrols_tests
     test_project_explorer.cpp
     test_header_flags.cpp
     test_editor_file_kinds.cpp
+    test_editor_large_files.cpp
     test_editor_typing.cpp
     test_completion_list.cpp
     test_completion_unit.cpp

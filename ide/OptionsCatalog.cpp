@@ -92,6 +92,8 @@ namespace codetools
             { "Text Editor", "Text Editor", "How the code editors behave." },
             { "Text Editor/C++", "C++", "The C++ editor. Changes apply to open editors." },
             { "Text Editor/bob", "bob", "The bob editor. bob's own front end checks and completes as you type." },
+            { "Text Editor/Large Files", "Large Files",
+              "What is turned off in large files, so they open and type fast. A line above the text says so and can turn it back on." },
             { kFontsAndColors, "Fonts and Colors",
               "Each language's font and colors, light and dark. A language takes what it doesn't set from All languages." },
             { "Designer", "Designer", "The .newui designer. Pane widths apply to designers opened afterward." },
@@ -129,6 +131,11 @@ namespace codetools
                       "A tab in a source excerpt is shown as this many columns.", 1, 16, "columns"),
             intOption(S::kMinimapWidth, "Text Editor/C++", "Minimap width",
                       "The strip beside the scrollbar that shows matches and problems.", 12, 200, "DIP"),
+            intOption(S::kLargeFileAnalysisMb, "Text Editor/Large Files", "Analysis up to",
+                      "Larger C++ and bob files open without errors, completion and Go to Definition, and a C++ one's symbols aren't read "
+                      "(from the next time the folder is opened). 0: no limit.", 0, S::kMaxLargeFileMb, "MB"),
+            intOption(S::kLargeFileColorsMb, "Text Editor/Large Files", "Colors and folding up to",
+                      "Larger files of any language open without those too. 0: no limit.", 0, S::kMaxLargeFileMb, "MB"),
             choiceOption(S::kBobAnalysis, "Text Editor/bob", "bob analysis",
                          "Where bob's front end runs. In a separate process (bobc --serve) a crash can't harm codetools; it needs a "
                          "built bobc, which can't be rebuilt while it runs.",

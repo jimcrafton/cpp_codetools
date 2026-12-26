@@ -3021,6 +3021,7 @@ namespace CodeToolsVsix
             }
             // What the explorer never reads (3rdparty/, build output, dot folders) is not the project either: newui's
             // classes there are a library's, with their bases recorded at index time.
+            index->setMaxFileSize(static_cast<std::uint64_t>(Settings::instance().getInt(Settings::kLargeFileAnalysisMb, 0, Settings::kMaxLargeFileMb)) * 1024 * 1024);
             index->setRoots({ root }, [](const std::string& name) { return name.front() == '.' || isSkippedExplorerFolder(name); });
             std::shared_ptr<const cmakemodel::CompileSettingsIndex> settings;   // how the build compiles each file
             if (first->model != nullptr) {

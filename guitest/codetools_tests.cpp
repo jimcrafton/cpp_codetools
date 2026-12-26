@@ -216,7 +216,8 @@ TEST(CodetoolsGui, AnUnfinishedLineIsNotMarkedWhileItIsTyped) {
     folder.write("main.cpp", "int main()\n{\n    int total = 0;\n    \n    return total;\n}\n");
     guitest::App app = launchCodetools(folder);
     app.clickSegment("explorerModes", 0);   // Files
-    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.findRow("explorerTree", "main.cpp"); return true; }));
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.findRow("explorerTree", "main.cpp"); return true; }))
+        << app.segment("explorerModes", 0).raw() << "\n" << app.tree("explorerTree", 20).raw();
     app.doubleClickRow("explorerTree", "main.cpp");
     ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("cppEditorText").find("int total") != std::string::npos; }));
     const auto marks = [&]() {

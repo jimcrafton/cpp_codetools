@@ -54,13 +54,21 @@ namespace codetools
         std::map<std::string, CodeToolsVsix::CppEditor*> open;
         for (const OpenDocument& document : documents)
         {
-            open[document.path] = document.editor;
+            if (document.editor->analyzes())   // not a large file
+            {
+                open[document.path] = document.editor;
+            }
         }
         for (auto it = documents_.begin(); it != documents_.end();)
         {
             if (open.count(it->first) == 0)
             {
                 build_->setLiveProblems(kMarkSource, std::filesystem::u8path(it->first), {});
+                if (CodeToolsVsix::CppEditor* editor = editorFor(it->first))   // still open: its text grew too large
+                {
+                    editor->showLiveProblems(kMarkSource, {});
+                    editor->setNotice("", "");
+                }
                 it = documents_.erase(it);
             }
             else
@@ -122,19 +130,19 @@ namespace codetools
         for (auto& [path, document] : documents_)
         {
             CodeToolsVsix::CppEditor* editor = editorFor(path);
-            if (editor == nullptr || editor->notice() == nullptr)
+            if (editor == nullptr)
             {
                 continue;
             }
             const std::string note = bob_->stopped(path);
             if (note.empty())
             {
-                editor->notice()->hide();
+                editor->setNotice("", "");
             }
             else
             {
                 clearShown(path, document);
-                editor->notice()->show(note + ". It is analyzed again when its text changes.", "Try again");
+                editor->setNotice(note + ". It is analyzed again when its text changes.", "Try again");
             }
         }
     }

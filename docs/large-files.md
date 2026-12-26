@@ -325,13 +325,77 @@ keys, milliseconds from the key to the app being idle, round 1 / round 2 (the dr
 
 It does not grow with the file. Why 2 MB takes longer than 10 MB was not looked into. There is no "before": the key did nothing.
 
+## Large-file mode
+
+*2026-12-26.* Every pass ran on a file of any size. Now two limits (Options > Text Editor > Large Files, in MB of text,
+0 for none) turn work off:
+
+| Text larger than | Off |
+|---|---|
+| 8 MB (`editor.largeFileAnalysisMB`) | libclang and bob: errors, completion, hover, Go to Definition, Rename, highlighted uses, and the file's symbols in the project index |
+| 20 MB (`editor.largeFileColorsMB`) | those, and colors, folding and bob's breadcrumb |
+
+A line above the text says what is off, with "Turn on" for that file (`EditorNotice`). It is there
+rather than in the status bar as first planned, because it stays and has the button. F12 and Ctrl+Space say it in the IDE's status bar. The size is checked when a file is
+loaded and when an edit takes it past a limit; getting smaller brings nothing back until a reload.
+The code is `CppEditor::Analysis`.
+
+What the limits are based on: `LargeFileCosts` in `unittests/test_editor_large_files.cpp`, Release, one run each in a process of its
+own. Loading a generated file with all passes one after the other on one thread and the first layout, and the memory it adds:
+
+| File | Everything | Colors only | Neither |
+|---|---|---|---|
+| 2 MB | 2.4 s, 451 MB | 0.5 s, 352 MB | 0.3 s, 184 MB |
+| 5 MB | 5.6 s, 1,140 MB | 1.3 s, 902 MB | 0.8 s, 453 MB |
+| 8 MB | 8.4 s, 1,789 MB | 2.2 s, 1,430 MB | 1.3 s, 721 MB |
+| 10 MB | 11.7 s, 2,214 MB | 3.3 s, 1,752 MB | 1.9 s, 902 MB |
+| 20 MB | not measured | 5.9 s, 3,563 MB | 3.2 s, 1,797 MB |
+| 50 MB | not measured | not measured | 9.4 s, 4,473 MB |
+
+- libclang is most of the time, colors half of the memory. Both grow in step with the file, so there is no natural limit: 8 MB keeps
+  a very large Windows header (MsHTML.h, 7.4 MB) analyzed. At 20 MB typing with colors is still fast (below);
+  the limit is there for the memory.
+- With both off the text alone still takes about 90 times the file's size. That is step 5.
+- "Turn on" is for the editor only: the index leaves the file out as long as it is over the limit (`ProjectIndex::setMaxFileSize`). What it
+  knew from before stays until the file changes. A new limit reaches the index when the folder is opened again.
+
+**Opening in the IDE**, Release: a folder with one file, its tab restored at the start. Seconds from starting the program, round 1 / round 2,
+and private memory once it is quiet. "Quiet" is the last time the process was busy:
+
+| File | Limits | Text on screen | Quiet | Memory |
+|---|---|---|---|---|
+| tiny | on | 0.45 | 0.5 | 124 MB |
+| 2 MB | on (nothing is over them) | 0.9 | 2.3 | 707 MB |
+| 10 MB | none | 2.7 / 2.7 | 28.6 / 28.1 | 3,057 / 3,059 MB |
+| 10 MB | on: colors only | 2.6 / 2.7 | **3.6 / 3.7** | **1,952 / 1,953 MB** |
+| 20 MB | on: colors only | 4.9 / 5.1 | 7.0 / 7.1 | 3,854 / 3,851 MB |
+| 50 MB | on: neither | 11.9 / 11.7 | 11.9 / 11.7 | 5,048 / 5,047 MB |
+
+(tiny and 2 MB: one run.) At first the limits changed nothing here, as the project index parsed the file with libclang all the same; that is why
+they apply to it too.
+
+**Typing in the IDE**, `codetools_bench_gui` as in the tables above, in a comment, milliseconds, round 1 / round 2 (3 of each are the driver's).
+Measured before the index had the limit:
+
+| | 10 MB, no limits | 10 MB | 20 MB | 50 MB |
+|---|---|---|---|---|
+| Type one letter, top, median | 3 / 4 | 4 / 4 | 6 / 6 | 6 / 7 |
+| Type one letter, top, slowest | 7 / 12 | 12 / 10 | 7 / 18 | 41 / 40 |
+| Type one letter, end, median | 4 / 4 | 4 / 4 | 6 / 6 | 6 / 6 |
+| Enter, top, median | 4 / 4 | 4 / 4 | 7 / 6 | 6 / 7 |
+| Fast typing, top: idle after the last key | 66 / 63 | 63 / 59 | 56 / 64 | 62 / 62 |
+| Page Down, median | 5 / 4 | 3 / 3 | 4 / 5 | 3 / 3 |
+
+So 50 MB is usable now, and colors at 20 MB don't slow typing. What a large file still costs is opening it and its memory.
+
 ## What is left
 
 Folds (about 90,000 at 10 MB) and line annotations are still
 moved one by one on each edit; that was under 0.5 ms.
 
-Opening is not faster: about 4.5 s at 2 MB and 22 to 23 s at 10 MB until the app is idle. The first layout of all lines is
-1.9 s of that at 10 MB. 50 MB was not measured again. The macOS code has not been compiled or run.
+**The "Opening, until idle" figures above (4.5 s at 2 MB, 23 s at 10 MB) are wrong**: nearly all of it was `codetools_bench_gui` reading the whole
+text back from the IDE, a byte at a time. Fixed 2026-12-26 (`GuiDriver`, `gui_bench.cpp`); a 10 MB file is on screen in 2.7 s, 1.9 s of it the first layout
+of all lines. The memory figures of that tool were too high for the same reason. The macOS code has not been compiled or run.
 
 ## Next steps
 
@@ -340,8 +404,7 @@ Opening is not faster: about 4.5 s at 2 MB and 22 to 23 s at 10 MB until the app
 3. Done 2026-12-25: Page Up / Page Down in newui's `TextControl` (`TextController::movePage`). The view and the caret go a page
    together, Shift selects, Ctrl and Alt are left alone. `codetools_bench_gui`'s `pageDownMs` timed a key that did nothing
    until then, so older "page down" results mean nothing.
-4. Decide on a large-file mode: above some size, turn off libclang, the outline and perhaps colouring, and say so in the
-   status bar.
+4. Done 2026-12-26: a large-file mode, see above.
 5. Reduce memory: about 180 times the file's size at 50 MB.
 
 ## Running it again

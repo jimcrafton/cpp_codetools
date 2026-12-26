@@ -48,6 +48,11 @@ namespace codetools
         {
             return false;
         }
+        if (!editor->analyzes())
+        {
+            context_->status("Off for this large file: Turn on, above its text, brings it back");
+            return false;
+        }
         return language->goToDefinition(*editor, newui::wideToUtf8(context_->documents->tabs().activePath()));
     }
 
@@ -57,6 +62,11 @@ namespace codetools
         LanguageController* language = languageOf(editor);
         if (language == nullptr)
         {
+            return false;
+        }
+        if (!editor->analyzes())
+        {
+            context_->status("Off for this large file: Turn on, above its text, brings it back");
             return false;
         }
         return language->complete(*editor, newui::wideToUtf8(context_->documents->tabs().activePath()));

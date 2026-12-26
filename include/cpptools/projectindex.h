@@ -176,7 +176,7 @@ struct IndexProgress {
     std::size_t total = 0;
     std::size_t done = 0;        // parsed + skipped + failed
     std::size_t parsed = 0;
-    std::size_t skipped = 0;     // already up to date
+    std::size_t skipped = 0;     // already up to date, or too large (setMaxFileSize())
     std::size_t failed = 0;
     std::string current;         // the file that finished last
     std::vector<std::string> reread;   // the files parsed (or tried) this run: what was not up to date
@@ -230,6 +230,9 @@ public:
     using FolderTest = std::function<bool(const std::string& folderName)>;
     void setRoots(std::vector<std::string> roots, FolderTest excluded = nullptr);
     void setFlagsProvider(FlagsProvider provider);
+    // Files larger than this (bytes; 0: no limit) are not parsed: one indexed before stays while it is up to date and is
+    // dropped once it changes. Applies from the next indexFiles() or updateFile().
+    void setMaxFileSize(std::uint64_t bytes);
 
     // Parses the files that are new or changed since they were last indexed (modification time, size or
     // compile flags), on `threads` workers (0: all but one core). Blocks until done or stopped; call it

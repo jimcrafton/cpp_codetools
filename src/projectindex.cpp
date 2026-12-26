@@ -1395,6 +1395,7 @@ struct ProjectIndex::Impl {
     std::map<std::string, std::shared_ptr<const IndexedFile>> files;
     Roots roots;
     FlagsProvider flags = [](const std::string& file) { return compileFlagsFor(file).args; };
+    std::uint64_t maxFileSize = 0;   // 0: no limit
 
     // Which files hold what, so a lookup reads those files and not every one (the class model's updates).
     std::map<std::string, std::set<std::string>> byUsr;         // symbol USR -> file keys
@@ -1485,6 +1486,11 @@ void ProjectIndex::setFlagsProvider(FlagsProvider provider) {
     impl_->flags = provider ? std::move(provider) : [](const std::string& file) { return compileFlagsFor(file).args; };
 }
 
+void ProjectIndex::setMaxFileSize(std::uint64_t bytes) {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    impl_->maxFileSize = bytes;
+}
+
 IndexProgress ProjectIndex::indexFiles(const std::vector<std::string>& requested, const ProgressCallback& progress, unsigned threads) {
     std::vector<std::string> paths;
     {
@@ -1497,10 +1503,12 @@ IndexProgress ProjectIndex::indexFiles(const std::vector<std::string>& requested
 
     Roots roots;
     FlagsProvider flags;
+    std::uint64_t maxSize = 0;
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         roots = impl_->roots;
         flags = impl_->flags;
+        maxSize = impl_->maxFileSize;
     }
 
     IndexProgress summary;
@@ -1524,6 +1532,7 @@ IndexProgress ProjectIndex::indexFiles(const std::vector<std::string>& requested
             const std::string& path = paths[at];
 
             enum class Outcome { Parsed, Skipped, Failed } outcome = Outcome::Skipped;
+            bool dropped = false;
             std::int64_t modified = 0;
             std::uint64_t size = 0;
             const bool exists = statFile(path, modified, size);
@@ -1558,7 +1567,11 @@ IndexProgress ProjectIndex::indexFiles(const std::vector<std::string>& requested
                         }
                     }
                 }
-                if (!fresh) {
+                if (!fresh && maxSize != 0 && size > maxSize) {
+                    std::lock_guard<std::mutex> lock(impl_->mutex);
+                    dropped = impl_->files.count(keyOf(path)) != 0;
+                    impl_->drop(keyOf(path));
+                } else if (!fresh) {
                     IndexedFile result = indexOne(index.get(), path, args, roots, nullptr);
                     outcome = result.parsed ? Outcome::Parsed : Outcome::Failed;
                     std::lock_guard<std::mutex> lock(impl_->mutex);
@@ -1576,7 +1589,7 @@ IndexProgress ProjectIndex::indexFiles(const std::vector<std::string>& requested
             if (outcome == Outcome::Parsed) ++summary.parsed;
             else if (outcome == Outcome::Skipped) ++summary.skipped;
             else ++summary.failed;
-            if (outcome != Outcome::Skipped) summary.reread.push_back(path);
+            if (outcome != Outcome::Skipped || dropped) summary.reread.push_back(path);
             if (progress && !progress(summary)) stop.store(true);
         }
     };
@@ -1592,8 +1605,20 @@ bool ProjectIndex::updateFile(const std::string& rawPath, const std::string* con
     const std::string path = normalizePath(rawPath);
     Roots roots;
     FlagsProvider flags;
+    std::int64_t modified = 0;
+    std::uint64_t size = 0;
+    const bool exists = statFile(path, modified, size);
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
+        if (impl_->maxFileSize != 0 && (content != nullptr ? content->size() : size) > impl_->maxFileSize) {
+            const auto known = impl_->files.find(keyOf(path));
+            if (content == nullptr && exists && known != impl_->files.end() && known->second->parsed && known->second->modified == modified &&
+                known->second->size == size) {
+                return true;
+            }
+            impl_->drop(keyOf(path));
+            return false;
+        }
         roots = impl_->roots;
         flags = impl_->flags;
     }
