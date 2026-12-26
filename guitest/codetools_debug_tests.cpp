@@ -140,7 +140,11 @@ TEST(CodetoolsDebugGui, F9F5F11F10StopOnTheFixturesLinesWithAFullStack) {
     for (int i = 0; i < 4 && status(app).find("target.cpp:" + std::to_string(sumLine)) == std::string::npos; ++i) {
         const std::string before = status(app);
         app.key(VK_F10);
-        waitFor(std::chrono::seconds(10), [&]() { return status(app) != before; });
+        // Stopped on the next line: in between it says neither, and another F10 then would step twice.
+        waitFor(std::chrono::seconds(10), [&]() {
+            const std::string now = status(app);
+            return now != before && now.find("  target.cpp:") != std::string::npos;
+        });
     }
     ASSERT_NE(status(app).find("compute  target.cpp:" + std::to_string(sumLine)), std::string::npos) << status(app);
     app.key(VK_F10);

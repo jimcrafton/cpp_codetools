@@ -312,6 +312,7 @@ namespace CodeToolsVsix
             });
             problems.assign(std::make_move_iterator(rest), std::make_move_iterator(ranges.end()));
             ranges.erase(rest, ranges.end());
+            ranges.shrink_to_fit();   // kept as long as the text is shown, and a large file has millions
             return problems;
         }
     }
@@ -467,7 +468,7 @@ namespace CodeToolsVsix
                 auto done = std::make_shared<Done>();
                 done->result = analyzer(newui::toWideString(snapshot.str()));
                 done->problems = takeProblems(done->result.ranges);
-                done->expanded = newui::text::expandStyleLayer(*sheet, done->result.ranges);
+                done->expanded = newui::text::expandStyleLayer(*sheet, done->result.ranges, /*listColors=*/false);
                 postIfAlive([this, finish, done, sheet]() {
                     finish([&]() { applyColors(std::move(done->result), std::move(done->problems), std::move(done->expanded), sheet); });
                 });
@@ -478,7 +479,7 @@ namespace CodeToolsVsix
                 auto done = std::make_shared<Done>();
                 done->overlay = analyzer(newui::toWideString(snapshot.str()));
                 done->ranges = withInactiveLook(done->overlay.ranges, fade);
-                done->expanded = newui::text::expandStyleLayer(*sheet, done->ranges);
+                done->expanded = newui::text::expandStyleLayer(*sheet, done->ranges, /*listColors=*/false);
                 postIfAlive([this, finish, done, sheet, fade]() {
                     finish([&]() {
                         applyOverlay(std::move(done->overlay), std::move(done->ranges), std::move(done->expanded), sheet, fade);

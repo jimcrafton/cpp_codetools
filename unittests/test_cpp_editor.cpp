@@ -1790,7 +1790,7 @@ TEST(CppEditor, DISABLED_TimingsOnALargeRealHeader)
         step("occurrence layer (same)", [&] { control.setStyleLayer(HC::kOccurrenceLayer, occurrences); });
         std::vector<newui::text::TextStyleRange> colorRanges = colors.ranges;
         newui::text::ExpandedStyleLayer prepared;
-        step("  worker: expandStyleLayer", [&] { prepared = newui::text::expandStyleLayer(*control.styleSheet(), colorRanges); });
+        step("  worker: expandStyleLayer", [&] { prepared = newui::text::expandStyleLayer(*control.styleSheet(), colorRanges, false); });
         step("colors layer (prepared)", [&] {
             control.setStyleLayer(HC::kColorsLayer, std::move(colorRanges), std::move(prepared), control.styleSheet());
         });

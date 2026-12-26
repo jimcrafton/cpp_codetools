@@ -2,11 +2,41 @@
 
 *Measured 2026-12-24, on the machine described in [benchmarks.md](benchmarks.md) (60 Hz screen).*
 
-**In short:** codetools opens a 2 MB file fastest and in the least memory, but typing gets slow from 2 MB up and the
-editor freezes at 50 MB. It was just as slow before the newui port. The fixes below make
-typing about seven times faster at 2 MB and over three times at 10 MB, and remove the long freezes at 10 MB; the tables
-in "Results" are from before them. VS Code and Visual Studio type at full speed at every size. Page Down did nothing in
-our editor then; it works since 2026-12-25.
+**In short (2026-12-26):** codetools opens and types in files up to 50 MB, about 3 to 6 ms a key at 10 and 50 MB, and holds a 50 MB file in 1.0 GB. On
+2026-12-24, when it was compared with the other two, typing got slow from 2 MB up and it froze at 50 MB; "Results" and "What it
+says" are from that day. The sections after them say what was fixed, in order, each with its own before and after.
+
+## Where it stands against the others
+
+**Not a like-for-like test: read it for the size of a difference, not for a winner.** VS Code and Visual Studio were measured once, on 2026-12-24, on
+the laptop. codetools today was measured on the desktop (Ryzen 9 7900X, 60 Hz), a faster computer, with other generated files of the same
+size and another tool. The laptop's codetools column is the only one measured the same way as the other two editors.
+
+| | File | VS Code, laptop | Visual Studio, laptop | codetools 12-24, laptop | codetools 12-26, desktop |
+|---|---|---|---|---|---|
+| Memory after loading | tiny | 1.3 GB | 1.0 GB | 0.2 GB | **0.12 GB** |
+| | 2 MB | 1.3 GB | 1.2 GB | 0.6 GB | **0.42 GB** |
+| | 10 MB | 1.1 GB | 3.6 GB | 2.2 GB | **0.48 GB** |
+| | 50 MB | 1.1 GB | 5.1 GB | 9.1 GB | **1.02 GB** |
+| Text on screen, from starting the program | tiny | 1.9 s | 5.1 s | 0.6 s | 0.4 s |
+| | 2 MB | 1.9 s | 5.2 s | 1.1 s | 0.8 s |
+| | 10 MB | 2.1 s | 10.8 s | 3.6 s | 2.4 s |
+| | 50 MB | 2.4 s | 34.7 s | 15.9 s | 10.5-10.8 s |
+| Background work done | 2 MB | 11.5 s | 30.1 s | 3.3 s | 2.3 s |
+| | 10 MB | 7.4 s | not within 90 s | 18.6 s | 3.4 s |
+| | 50 MB | 5.6 s | not within 90 s | not within 90 s | 10.5-11.8 s |
+
+- **Memory** is private bytes in every column, so the computer matters least here: codetools now takes less than the other two did at every size,
+  though at 50 MB it is about level with VS Code.
+- **Opening 50 MB is where we are clearly behind VS Code**, even on the faster computer. Most of it is measuring every line once.
+- **What each one does differs.** VS Code had no extensions, so no analysis, and by its own limits (below) no colors at 10 and 50 MB either. Visual Studio analyzed the C++. codetools analyzes up to 8 MB and colors up to 20 MB
+  (see "Large-file mode"), so its 10 MB row is colors only and its 50 MB row is plain text. With no limits, 10 MB takes 1.6 GB and 28 s.
+- **Typing has no column on purpose.** The others were timed from the key until the pixels changed (16 to 18 ms at every size, one frame of the screen);
+  codetools today from the key until it was idle (3 to 6 ms). Those are two different things.
+- **The others have limits too** (looked up 2026-12-26). VS Code: no coloring above 20 MB or 300,000 lines, and nothing sent to extensions above 50 MB
+  (read in the code of 1.138; `editor.largeFileOptimizations`). [CLion](https://www.jetbrains.com/help/clion/configuring-file-size-limit.html.md): no completion or
+  highlighting in C and C++ files above 500,000 characters. Notepad++: no highlighting above 200 MB. For Visual Studio no documented limit was found.
+- Still to do for a fair table: all three on one computer, the same files, the same tool. That tool is on the laptop only.
 
 ## What was measured
 
@@ -21,6 +51,8 @@ fast as it gets.
   tiny one as the control.
 
 ## Results
+
+*As of 2026-12-24, before all the fixes.*
 
 Key press to screen, median ms (p95 in brackets):
 
@@ -61,6 +93,8 @@ Opening, from starting the program:
 | | 50 MB | 9.1 GB | 1.1 GB | 5.1 GB |
 
 ## What it says
+
+*Also as of 2026-12-24.*
 
 - **The cost of an edit grows with the file.** On the tiny file codetools is as fast as the others.
 - **Visual Studio is the fairer comparison**: it also analyses the C++, is slow to load and uses a lot of memory, but its
@@ -355,7 +389,7 @@ own. Loading a generated file with all passes one after the other on one thread 
 - libclang is most of the time, colors half of the memory. Both grow in step with the file, so there is no natural limit: 8 MB keeps
   a very large Windows header (MsHTML.h, 7.4 MB) analyzed. At 20 MB typing with colors is still fast (below);
   the limit is there for the memory.
-- With both off the text alone still takes about 90 times the file's size. That is step 5.
+- These memory figures are from before the next section; so are the ones below.
 - "Turn on" is for the editor only: the index leaves the file out as long as it is over the limit (`ProjectIndex::setMaxFileSize`). What it
   knew from before stays until the file changes. A new limit reaches the index when the folder is opened again.
 
@@ -388,6 +422,60 @@ Measured before the index had the limit:
 
 So 50 MB is usable now, and colors at 20 MB don't slow typing. What a large file still costs is opening it and its memory.
 
+## Memory
+
+*2026-12-26.* Two things took nearly all of a large file's memory, and neither was needed for lines that are not on screen:
+
+- **A DirectWrite layout for every line**, about 2 KB each. A line now keeps what was measured (height, width, baseline), and its layout is made again
+  when it is drawn or hit-tested; the last 512 at most are kept (`TextLayoutEngine::Impl::madeFor()`, `text_win32.cpp`). The Mac and Linux layouts are as they were.
+- **Every colored token three times**: the styled range, its layer's color run, and the control's. Now only the range is stored; a `TextControl` looks up
+  the colors of the lines it draws (`visibleColorRuns()`). `colorRuns()` still lists all of them, made when asked for.
+
+Drawing a selection also covered all of it, however far off screen; now only the lines that show.
+
+The IDE, measured like the opening table above (private memory once quiet, and the highest it was; both rounds):
+
+| File, limits on | Before | After | Highest before | Highest after | Quiet before | Quiet after |
+|---|---|---|---|---|---|---|
+| tiny | 122 MB | 122 / 121 MB | 132 MB | 129 / 131 MB | 1.1 s | 0.4 / 0.6 s |
+| 2 MB | 707 MB | **415 / 416 MB** | not noted | 458 / 458 MB | 2.3 s | 2.3 / 2.3 s |
+| 10 MB | 1,950 MB | **476 / 476 MB** | 1,980 MB | 714 / 714 MB | 3.6 s | 3.4 / 3.4 s |
+| 20 MB | 3,850 MB | **822 / 822 MB** | 3,911 MB | 1,393 / 1,391 MB | 7.0 s | 6.4 / 6.3 s |
+| 50 MB | 5,048 MB | **1,024 / 1,023 MB** | not noted | 2,105 / 2,104 MB | 11.8 s | 10.5 / 11.8 s |
+| 10 MB, no limits | 3,058 MB | 1,633 MB | not noted | 1,765 MB | 28.3 s | 28.0 s |
+
+The editor alone (`LargeFileCosts`, memory added): 10 MB with colors 1,752 -> 364 MB, without 902 -> 171 MB; 50 MB without 4,473 -> 838 MB.
+
+Dropping the layouts first made the colors' arrival slower (1.7 s instead of 0.5 s on the UI thread at 10 MB): laying out an italic line took 58 us instead of 16.
+Most likely DirectWrite drops a font that no layout uses, and the kept layouts had held the italic one. The latest layouts with font runs are kept
+for that reason; it is 0.4 s now.
+
+**Typing did not change.** `codetools_bench_gui`, in a comment, limits on, the IDE before (`a03c187`, newui `ecab380`) and after, in turns, letters 100 ms apart,
+milliseconds, round 1 / round 2 (about 2.5 of each are the driver's):
+
+| | File | Before | After |
+|---|---|---|---|
+| Letters back to back, median | 10 MB | 3.4 / 3.5 | 3.5 / 3.5 |
+| | 50 MB | 5.0 / 16.0 (see below) | 4.5 / 5.2 |
+| Letters 100 ms apart, top, median | 10 MB | 3.5 / 3.5 | 3.5 / 3.5 |
+| | 50 MB | 5.9 / 22.8 | 5.9 / 6.0 |
+| Letters 100 ms apart, end, median | 10 MB | 4.0 / 3.5 | 3.5 / 3.6 |
+| | 50 MB | 5.0 / 9.6 | 4.0 / 4.1 |
+| Enter, back to back, median | 10 MB | 3.5 / 3.5 | 3.5 / 4.0 |
+| | 50 MB | 5.0 / 12.5 | 6.0 / 5.9 |
+| Page Down, median | 10 MB | 3.0 / 3.6 | 3.5 / 3.3 |
+| | 50 MB | 3.1 / 5.0 | 3.2 / 3.0 |
+| Fast typing, top: idle after the last key | 10 MB | 59 / 66 | 72 / 59 |
+| | 50 MB | 64 / 70 | 70 / 62 |
+| Opening from the explorer, until idle | 10 MB | 2,408 / 2,344 | 2,074 / 2,065 |
+| | 50 MB | 11,574 / 15,316 | 10,119 / 10,152 |
+
+The second 50 MB round of the version before was slow in nearly every step; it was not traced, so do not count it as a gain. An earlier
+run of the new version alone had 9 to 12 ms back to back at every size. This comparison did not repeat it; most likely the computer was busy.
+
+What is left is about 17 bytes per character of text and 80 bytes per colored token (two strings in `TextStyleRange`). The highest figure is
+while loading; where that goes has not been looked into.
+
 ## What is left
 
 Folds (about 90,000 at 10 MB) and line annotations are still
@@ -405,7 +493,7 @@ of all lines. The memory figures of that tool were too high for the same reason.
    together, Shift selects, Ctrl and Alt are left alone. `codetools_bench_gui`'s `pageDownMs` timed a key that did nothing
    until then, so older "page down" results mean nothing.
 4. Done 2026-12-26: a large-file mode, see above.
-5. Reduce memory: about 180 times the file's size at 50 MB.
+5. Done 2026-12-26: memory, see above. Next in size: `TextStyleRange`'s two strings, and what loading takes at its highest.
 
 ## Running it again
 
