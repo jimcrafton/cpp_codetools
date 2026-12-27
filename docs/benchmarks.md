@@ -286,6 +286,18 @@ its answer over the MCP pipe (polled every 30 ms, so that is the resolution), wh
 | Regular expression `\bget[A-Z]\w+\(` | 335 ms (1,728 matches) | 112 ms (1,378) |
 | Symbols whose name fits "get" (`workspace_symbols`) | 33-47 ms | 37-47 ms |
 
+**Typing meanwhile** (one key at a time, from the key to the IDE being idle; the C++ files still being indexed):
+
+| | cpp_codetools: median / p95 / worst | bob |
+|---|---|---|
+| No search | 15.9 / 31.2 / 31.6 ms | 15.9 / 30.6 / 32.3 ms |
+| While every file is read (a regular expression that finds nothing) | 15.8 / 31.7 / 31.7 ms (14 keys) | 15.9 / 16.0 / 16.0 ms (4 keys) |
+| While 10,000 matches stream into the list | 16.1 / 31.6 / 31.6 ms (3 keys) | over before the first key |
+| Afterwards, with those 10,000 rows in the list | 15.9 / 16.5 / 32.9 ms | 15.9 / 16.5 / 16.5 ms |
+
+No stall showed. The driver measures in steps of about 16 ms, so smaller differences are not visible, and the searches end so
+soon that few keys fall inside one: this rules out a stall, it isn't a precise figure.
+
 The clones had just been written, so Windows still had most of them in memory: a first search after a restart takes longer (not
 measured). Not compared with other editors yet. To repeat, with `CODETOOLS_SEARCH_FOLDER` set to a copy nobody needs:
 
