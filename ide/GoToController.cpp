@@ -230,6 +230,66 @@ namespace codetools
         GoToController& owner_;
     };
 
+    class GoToController::Commands : public QuickPickProvider
+    {
+    public:
+        explicit Commands(GoToController& owner) : owner_(owner) {}
+
+        std::string placeholder() const override { return "Run a command"; }
+
+        void start(QuickPickModel& model) override
+        {
+            const CommandsController& commands = *owner_.context_->commands;
+            std::vector<QuickPickItem> items;
+            std::size_t off = 0;
+            for (const std::string& id : commands.ids())
+            {
+                const CommandsController::Label& label = commands.label(id);
+                if (label.text.empty() || id == kPaletteCommand)
+                {
+                    continue;
+                }
+                if (!commands.enabled(id))
+                {
+                    ++off;
+                    continue;
+                }
+                QuickPickItem item;
+                item.id = id;
+                item.text = label.text;
+                const std::size_t group = item.text.rfind(": ");
+                item.nameAt = group == std::string::npos ? 0 : group + 2;
+                item.detail = label.shortcut;
+                items.push_back(std::move(item));
+            }
+            // The last ones run come first, then by name.
+            const auto rank = [this](const QuickPickItem& item) { return std::find(recent_.begin(), recent_.end(), item.id) - recent_.begin(); };
+            std::sort(items.begin(), items.end(), [&rank](const QuickPickItem& a, const QuickPickItem& b) {
+                return rank(a) != rank(b) ? rank(a) < rank(b) : a.text < b.text;
+            });
+            model.setNote(off == 0 ? "" : std::to_string(off) + (off == 1 ? " command that can't run now isn't listed" : " commands that can't run now aren't listed"));
+            model.add(std::move(items));
+        }
+
+        void picked(const QuickPickItem& item) override
+        {
+            recent_.erase(std::remove(recent_.begin(), recent_.end(), item.id), recent_.end());
+            recent_.insert(recent_.begin(), item.id);
+            if (recent_.size() > kRecentCommands)
+            {
+                recent_.pop_back();
+            }
+            if (!owner_.context_->commands->run(item.id))
+            {
+                owner_.context_->status(item.text + " can't run now");
+            }
+        }
+
+    private:
+        GoToController& owner_;
+        std::vector<std::string> recent_;   // ids, the last run first
+    };
+
     void GoToController::bind(IdeContext& context, QuickPickController& pick, ReferencesController& references, ExplorerController& explorer,
                               std::vector<LanguageController*> languages)
     {
@@ -241,10 +301,12 @@ namespace codetools
         providers_.push_back(std::make_unique<FileSymbols>(*this));
         providers_.push_back(std::make_unique<WorkspaceSymbols>(*this));
         providers_.push_back(std::make_unique<Files>(*this));
+        providers_.push_back(std::make_unique<Commands>(*this));
         const auto folderOpen = [this]() { return !explorer_->folder().empty(); };
         context.commands->add({"go.symbolInFile", [this]() { pick_->open(*providers_[0]); }, [this]() { return references_->activeEditor() != nullptr; },
                                newui::vkLetterO, newui::kmCtrl | newui::kmShift});
         context.commands->add({"go.symbol", [this]() { pick_->open(*providers_[1]); }, folderOpen, newui::vkLetterT, newui::kmCtrl});
+        context.commands->add({kPaletteCommand, [this]() { pick_->open(*providers_[3]); }, {}, newui::vkLetterP, newui::kmCtrl | newui::kmShift});
         context.commands->add({"go.file", [this]() { pick_->open(*providers_[2]); }, folderOpen, newui::vkLetterP, newui::kmCtrl});
     }
 
@@ -270,7 +332,13 @@ namespace codetools
 
     void GoToController::openItem(const QuickPickItem& item)
     {
-        context_->documents->openAt(std::filesystem::u8path(item.file).make_preferred().wstring(), item.line, item.column);
+        const auto* editor = dynamic_cast<const CppEditor*>(
+            context_->documents->openAt(std::filesystem::u8path(item.file).make_preferred().wstring(), item.line, item.column));
+        // The user goes on there: opening alone leaves the keyboard where it was.
+        if (editor != nullptr && editor->textControl() != nullptr && editor->textControl()->rootView() != nullptr)
+        {
+            editor->textControl()->rootView()->takeKeyboard(editor->textControl());
+        }
     }
 
     QuickPickItem GoToController::itemOf(const SymbolEntry& symbol, bool withFile)

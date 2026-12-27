@@ -3,6 +3,7 @@
 #include <newui/menus.h>
 #include <newui/uiinputmanager.h>
 
+#include <algorithm>
 #include <stdexcept>
 
 namespace codetools
@@ -108,12 +109,41 @@ namespace codetools
                 missing.push_back(path + " -> " + id);
                 continue;
             }
+            // "File/New/Class Diagram" is "File: New Class Diagram"; the dots only say that it asks something.
+            const std::size_t menu = path.find('/');
+            std::string name = path.substr(menu + 1);
+            std::replace(name.begin(), name.end(), '/', ' ');
+            if (name.size() > 3 && name.compare(name.size() - 3, 3, "...") == 0)
+            {
+                name.resize(name.size() - 3);
+            }
+            commands_.at(id).label = Label{ path.substr(0, menu) + ": " + name, item->shortcutText() };
             item->onClick += [this, id = id](newui::MenuItem&) {
                 run(id);
                 return newui::SyncReturn::Handled;
             };
         }
         return missing;
+    }
+
+    const CommandsController::Label& CommandsController::label(const std::string& id) const
+    {
+        const auto found = commands_.find(id);
+        if (found == commands_.end())
+        {
+            throw std::runtime_error("CommandsController::label: no command " + id);
+        }
+        return found->second.label;
+    }
+
+    void CommandsController::setLabel(const std::string& id, const std::string& text)
+    {
+        const auto found = commands_.find(id);
+        if (found == commands_.end())
+        {
+            throw std::runtime_error("CommandsController::setLabel: no command " + id);
+        }
+        found->second.label.text = text;
     }
 
     newui::MenuItem* CommandsController::findMenuItem(newui::MenuBar& bar, const std::string& path)

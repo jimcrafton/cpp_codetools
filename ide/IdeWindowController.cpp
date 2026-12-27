@@ -124,6 +124,7 @@ namespace codetools
             {"Edit/Rename...", "edit.rename"},
             {"Edit/Quick Fix", "edit.quickFix"},
             {"Edit/Complete", "edit.complete"},
+            {"View/Command Palette...", GoToController::kPaletteCommand},
             {"View/Explorer", "view.explorer"},
             {"View/Output", "view.output"},
             {"View/Debug", "view.debug"},
@@ -431,6 +432,15 @@ namespace codetools
         for (const std::string& missing : context_.commands->bindMenus(*bar, kMenuBindings))
         {
             OutputController::append("menu binding not found: " + missing);
+        }
+        // The palette's names for commands whose menu items are bound elsewhere, or that have none.
+        for (const auto& [id, text] : std::vector<std::pair<std::string, std::string>>{
+                 { "build.createBobProject", "Build: Create bob Project" },
+                 { "file.clearRecent", "File: Clear Recent Folders" },
+                 { "file.removeMissingRecent", "File: Remove Missing Recent Folders" },
+                 { "script.runActive", "Tools: Run Active File as a Script" } })
+        {
+            context_.commands->setLabel(id, text);
         }
         if (newui::MenuItem* recent = CommandsController::findMenuItem(*bar, "File/Open Recent"))
         {

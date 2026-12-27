@@ -228,6 +228,10 @@ bool pickGone(guitest::App& app) {
     return waitFor(std::chrono::seconds(10), [&]() { return !app.popupOpen() && app.mainWindowIsForeground(); });
 }
 
+bool boxShown(guitest::App& app) {
+    return waitFor(std::chrono::seconds(10), [&]() { return app.find("renameBox").visible; });
+}
+
 // Many functions, so that a symbol far down is out of sight.
 std::string longSource() {
     std::string out = "struct Box { int width(); };\n";
@@ -334,6 +338,11 @@ TEST(GoToGui, CtrlShiftOListsTheFilesSymbolsPreviewsAndJumps) {
     const LONG back = app.textPoint("cppEditorText", 0).y;
     EXPECT_TRUE(back >= view.y - 5 && back <= view.y + 60) << "scrolled back: " << back;
 
+    app.type(L"zq");   // the editor has the keyboard again
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.textOf("cppEditorText").find("zq") == 2; })) << app.focusedName();
+    app.key(VK_BACK);
+    app.key(VK_BACK);
+
     app.key('O', true, true);
     ASSERT_TRUE(pickShows(app, "Box (struct, 1)")) << picks(app);
     app.type(L"filler250");
@@ -362,6 +371,8 @@ TEST(GoToGui, CtrlTFindsACppMemberInAnotherFile) {
     ASSERT_TRUE(pickGone(app));
     EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return has(shownTab(app), "shape.cpp"); })) << shownTab(app);
     EXPECT_EQ(app.caret("cppEditorText").number("line"), 2);
+    app.type(L"zq");   // and it has the keyboard
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return has(app.textOf("cppEditorText"), "Shape::zqarea"); })) << app.textOf("cppEditorText");
 }
 
 TEST(GoToGui, CtrlTFindsABobMessageInAnotherFile) {
@@ -398,6 +409,35 @@ TEST(GoToGui, CtrlPOpensAFileByPartOfItsName) {
     app.key(VK_RETURN);
     ASSERT_TRUE(pickGone(app));
     EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return has(shownTab(app), "shape.h"); })) << shownTab(app);
+}
+
+TEST(GoToGui, CtrlShiftPRunsACommandAndListsTheLastOneFirst) {
+    Folder folder;
+    folder.writeCpp();
+    guitest::App app(CODETOOLS_EXE, folder.arguments());
+    open(app, "use.cpp", "twice");
+    caretAt(app, "s.area()", 4);
+    app.key('P', true, true);
+    ASSERT_TRUE(pickShows(app, "Build: Build (, Ctrl+Shift+B)")) << picks(app);
+    EXPECT_FALSE(has(picks(app), "Command Palette")) << picks(app);
+    app.type(L"debugstepover");   // nothing is being debugged
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return picks(app).empty(); })) << picks(app);
+    app.key('A', true);
+    app.type(L"findall");
+    ASSERT_TRUE(pickShows(app, "Edit: Find All References (, Shift+F12) *")) << picks(app);
+    app.key(VK_RETURN);
+    ASSERT_TRUE(pickGone(app));
+    EXPECT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return has(app.property("referencesSummary", "text"), "uses of area in 3 files"); })) << state(app);
+    app.key('P', true, true);
+    ASSERT_TRUE(pickShows(app, "Edit: Find All References (, Shift+F12) *")) << picks(app);
+    app.key(VK_ESCAPE);
+    ASSERT_TRUE(pickGone(app));
+    // Rename needs the text to have the keyboard, as it does again.
+    app.key('P', true, true);
+    app.type(L"editrename");
+    ASSERT_TRUE(pickShows(app, "Edit: Rename (, F2) *")) << picks(app);
+    app.key(VK_RETURN);
+    EXPECT_TRUE(boxShown(app)) << state(app);
 }
 
 TEST(FindInFilesGui, FindsUnsavedTextTooStepsThroughItAndTakesARegularExpression) {

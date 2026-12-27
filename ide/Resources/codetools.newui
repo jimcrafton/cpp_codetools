@@ -84,6 +84,8 @@
             type: "MenuItem",
             text: "View",
             children: [
+              { type: "MenuItem", text: "Command Palette...", shortcutText: "Ctrl+Shift+P" },
+              { type: "MenuItem", text: "", separator: true },
               { type: "MenuItem", text: "Explorer" },
               { type: "MenuItem", text: "Output" },
               { type: "MenuItem", text: "Debug" },

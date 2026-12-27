@@ -685,7 +685,10 @@ captures everything already). BI-4's MSBuild binary log needs its reader (a docu
 **Go to symbol and find in files as built.**
 - **Quick pick** (`QuickPickController` / `Model` / `View`): one popup for any `QuickPickProvider`, which adds items whenever it has
   them; the selected one stays selected. `FuzzyMatcher` ranks them (letters in order; word starts, humps and short names first).
-  300 rows, then "more...". The command palette (Ctrl+Shift+P) is one more provider, not written yet.
+  300 rows, then "more...". Closing it gives the keyboard back to the editor it came from.
+- **Ctrl+Shift+P**, the command palette (2026-12-27): every command under its menu's name with its key, the last ones run first (until the IDE
+  closes). Commands that can't run now aren't listed; the bottom line counts them. A command without a menu item needs
+  `CommandsController::setLabel()` to be listed.
 - **Ctrl+Shift+O**: the open C++ session's own outline (`cpptools::Session::outline`) or bob's; moving the selection scrolls the
   editor, Escape scrolls it back. **Open Folder moved to Ctrl+Alt+O.** Grouping by kind ("@:") isn't built.
 - **Ctrl+T**: the project index (each symbol once, at its definition when it has one) and the outline of every document bob has. The

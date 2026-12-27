@@ -23,12 +23,14 @@ namespace codetools
     class LanguageController;
     class ReferencesController;
 
-    // Go to Symbol in File (Ctrl+Shift+O), Go to Symbol in Workspace (Ctrl+T) and Go to File (Ctrl+P): what the quick pick
-    // picks from. Base: newui::Controller. Owner: the root view (createOwned).
+    // Go to Symbol in File (Ctrl+Shift+O), Go to Symbol in Workspace (Ctrl+T), Go to File (Ctrl+P) and the command palette
+    // (Ctrl+Shift+P): what the quick pick picks from. Base: newui::Controller. Owner: the root view (createOwned).
     class GoToController : public newui::Controller
     {
     public:
         static constexpr std::size_t kMaxFiles = 100000;   // listed by Go to File
+        static constexpr std::size_t kRecentCommands = 10;  // first in the palette, until the IDE closes
+        static constexpr const char* kPaletteCommand = "view.commandPalette";
 
         // The other controllers are the window's, like this.
         void bind(IdeContext& context, QuickPickController& pick, ReferencesController& references, ExplorerController& explorer,
@@ -42,6 +44,7 @@ namespace codetools
         class FileSymbols;
         class WorkspaceSymbols;
         class Files;
+        class Commands;
 
         void openItem(const QuickPickItem& item);
         // As the quick pick shows a symbol; `withFile`: the detail names the file too.
