@@ -256,6 +256,10 @@ protected:
     // continuation line belong to that token.
     virtual Scan scanToken() = 0;
 
+    // Called with the cursor on a line break that is a token of its own, before it is consumed: state that does not
+    // last over it ends here, so that the state a line starts in says all there is to know about the lines before it.
+    virtual void lineEnding() noexcept {}
+
     // --- cursor ---------------------------------------------------------
     wchar_t cur() const noexcept { return pos_ < src_.size() ? src_[pos_] : L'\0'; }
     wchar_t peekAt(std::size_t n) const noexcept {

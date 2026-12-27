@@ -248,7 +248,7 @@ namespace CodeToolsVsix
         struct FoundProblems
         {
             std::vector<newui::text::TextStyleRange> ranges;   // all of them
-            std::size_t text = 0;                              // the hash of the text they are for
+            newui::text::PieceTree text;                       // that they are for
         };
         void userTyped();
         void typingPaused();

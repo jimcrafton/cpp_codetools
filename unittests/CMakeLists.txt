@@ -83,6 +83,7 @@ add_executable(lex_tests
     lex/json5_diff_tests.cpp
     lex/json5_presentation_tests.cpp
     lex/highlight_tests.cpp
+    lex/document_highlighter_tests.cpp
     lex/cmake_lexer_tests.cpp
     lex/cmake_parser_tests.cpp
     lex/bob_lexer_tests.cpp
@@ -236,6 +237,7 @@ add_executable(nativeeditcontrols_tests
     test_host_services.cpp
     test_problem_list.cpp
     test_cpp_editor.cpp
+    test_highlight_document.cpp
     test_find_engine.cpp
     test_document_edit_service.cpp
     test_cmake_edit_service.cpp

@@ -399,6 +399,7 @@ add_library(lex STATIC
     src/lex/json5_diff.cpp
     src/lex/json5_presentation.cpp
     src/lex/highlight.cpp
+    src/lex/document_highlighter.cpp
     src/lex/json5_language.cpp
     src/lex/cpp_lexer.cpp
     src/lex/cpp_language.cpp
@@ -716,6 +717,7 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/FindReplaceController.cpp
     extension/NativeEditControls/MinimapStrip.cpp
     extension/NativeEditControls/CppHighlight.cpp
+    extension/NativeEditControls/HighlightDocument.cpp
     extension/NativeEditControls/EditorTyping.cpp
     extension/NativeEditControls/CppDiagnostics.cpp
     extension/NativeEditControls/DesignerClipboard.cpp

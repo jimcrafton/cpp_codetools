@@ -1,5 +1,6 @@
 #pragma once
 
+#include <newui/piecetree.h>
 #include <newui/textstyle.h>
 
 #include <cstddef>
@@ -31,7 +32,7 @@ namespace CodeToolsVsix
     };
     // The styled ranges that mark them in text: the word at the column, or the line without its indentation. A problem on a
     // line the text does not have is left out.
-    std::vector<newui::text::TextStyleRange> buildProblemRanges(const std::vector<BuildProblem>& problems, const std::wstring& text);
+    std::vector<newui::text::TextStyleRange> buildProblemRanges(const std::vector<BuildProblem>& problems, const newui::text::PieceTree& text);
     // The messages of the problem ranges at offset, errors first, one per line; "" when there are none.
     std::string problemMessagesAt(const std::vector<const std::vector<newui::text::TextStyleRange>*>& layers, std::size_t offset);
 
@@ -48,15 +49,15 @@ namespace CodeToolsVsix
     // caret's line until the pause (then quietly, see kQuietProblemStyleName), elsewhere until typing settles and the
     // caret's line has none waiting, since it may only follow from the unfinished line.
     std::vector<newui::text::TextStyleRange> problemsWhileTyping(const std::vector<newui::text::TextStyleRange>& found,
-        const std::vector<newui::text::TextStyleRange>& shown, const std::wstring& text, std::size_t caret, TypingPhase phase);
+        const std::vector<newui::text::TextStyleRange>& shown, const newui::text::PieceTree& text, std::size_t caret, TypingPhase phase);
 
     // The problems among ranges (the styled ranges of a text control), one per line, in line order. A
     // line with both an error and a warning is an error. Ranges of any other style are ignored.
     std::vector<Problem> collectProblems(const std::vector<newui::text::TextStyleRange>& ranges,
-                                         const std::wstring& text);
+                                         const newui::text::PieceTree& text);
     // The same over several lists, as if one after another (a control's style layers), without copying them.
     std::vector<Problem> collectLayerProblems(const std::vector<const std::vector<newui::text::TextStyleRange>*>& layers,
-                                              const std::wstring& text);
+                                              const newui::text::PieceTree& text);
 
     // The problem whose line is caretLine (0-based), if the caret is on one.
     std::optional<std::size_t> problemOnLine(const std::vector<Problem>& problems, std::size_t caretLine);

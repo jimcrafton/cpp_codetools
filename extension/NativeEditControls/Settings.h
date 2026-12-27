@@ -33,7 +33,7 @@ namespace CodeToolsVsix
         static constexpr Def kCompletionUnits{ "CodeTools.editor.completionUnits", "2" };   // files kept parsed for completion, 1..8
         // Larger files (MB of text, 0: no limit) open without analysis by libclang or bob (the project index too), and without colors and folds.
         static constexpr Def kLargeFileAnalysisMb{ "CodeTools.editor.largeFileAnalysisMB", "8" };
-        static constexpr Def kLargeFileColorsMb{ "CodeTools.editor.largeFileColorsMB", "20" };
+        static constexpr Def kLargeFileColorsMb{ "CodeTools.editor.largeFileColorsMB", "64" };
         static constexpr int kMaxLargeFileMb = 1024;
         static constexpr Def kPeekTabWidth{ "CodeTools.editor.peekTabWidth", "4" };
         static constexpr Def kMinimapWidth{ "CodeTools.editor.minimapWidth", "28" };   // DIP

@@ -55,6 +55,24 @@ codetools_bench_gui --file <large file> [--small <file>] [--flags <compile_flags
 
 Run one `--phase` per process when memory matters (the script does): peak memory is per process.
 
+## Profiling
+
+Where the time goes, by function: `tools/profile/profile_ide.py`. The last results are in [large-files.md](large-files.md#where-the-time-goes-2026-12-26).
+
+```powershell
+# Once: Release with debug info, in out\ninja\ninja-profile, from a VS developer prompt. ninja-release's flags stay as they are.
+cmake --preset ninja-profile -DCPPTOOLS_GUI_AUTOMATION=ON
+cmake --build out\ninja\ninja-profile --target codetools
+
+python tools\profile\profile_ide.py open 10mb       # opening until quiet; sends no input
+python tools\profile\profile_ide.py typing 10mb     # 3 x 40 letters, 33 ms apart, at the top; takes the mouse and keyboard
+python tools\profile\profile_ide.py report out\profile\<folder>      # the tables again
+```
+
+It needs Visual Studio (its `VSDiagnostics.exe` records, without administrator rights; `wpr` needs them), the Windows Performance Toolkit (`xperf` turns the
+recording into text, with the symbols of the build's PDB), and `pip install pillow psutil`. A recording is about 130 MB, in `out\profile\`, not in git; its `recording.diagsession`
+opens in Visual Studio too. The files and the typing are those of `editor_bench.py`, whose "picture is final" figure this explains; `codetools_bench_gui` cannot be told to do that step only.
+
 ## Against other editors
 
 `tools/bench/editors/editor_bench.py` measures codetools, VS Code and Visual Studio the same way on one computer: real keys, timed until the
@@ -66,12 +84,14 @@ pip install pillow psutil
 python tools/bench/editors/editor_bench.py prepare vs                      once per computer: answer Visual Studio's first question, then close it
 python tools/bench/editors/editor_bench.py open codetools vscode vs        opening and memory; sends no input
 python tools/bench/editors/editor_bench.py full codetools vscode vs --sizes 2mb 10mb --rounds 2      takes the mouse and keyboard
+python tools/bench/editors/editor_bench.py comment codetools --sizes 10mb      /* typed on line 1 and letters right after it; takes them too
 ```
 
 - **Files** are generated, the same on every computer (`tiny`, `2mb`, `10mb`, `20mb`, `50mb`). They, the results, a screenshot per run and
   `table.md` (ready to paste) are in `out/editor-bench/`, not in git. `about.json` has the computer, the date and the versions.
 - **Editors** run on settings of their own: VS Code with an empty profile and no extensions, Visual Studio with `/rootsuffix EditorBench`, codetools with
-  empty settings. `CT_EXE`, `CODE_EXE` and `VS_EXE` choose other programs. codetools is `ninja-release`: build it first.
+  empty settings. `CT_EXE`, `CODE_EXE` and `VS_EXE` choose other programs, `CT_SETTINGS` what codetools' settings file says
+  (`{ editor: { largeFileColorsMB: 200 } }`). codetools is `ninja-release`: build it first.
 - **It waits until other programs use less than two cores**, for up to 15 minutes, and marks a run `BUSY` if they used more than that while it opened. A build
   running next to it doubled our opening times in the first trial. Look at the screenshots too: they show what was on the screen.
 - Text shown is when at least 85% of the final picture of the code is there. Settled is when the editor has used under 20% of a core for 2 s. Memory is

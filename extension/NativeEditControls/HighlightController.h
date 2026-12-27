@@ -5,6 +5,7 @@
 #include <newui/textstyle.h>
 
 #include "EditorAppearance.h"
+#include "HighlightDocument.h"
 
 #include <lex/highlight.h>
 
@@ -13,7 +14,10 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <deque>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace CodeToolsVsix
@@ -129,6 +133,11 @@ namespace CodeToolsVsix
     // for text that has since changed is dropped and one worker runs at a time. With no run loop
     // running (tests) it analyzes and applies right away instead.
     //
+    // With a HighlightLexer instead of an analyzer nothing goes over the whole text at an edit: a HighlightDocument is
+    // told of each, lexes the lines it changed (the ones on screen first) and the control gets those lines' colors, as its
+    // tokens, at once. A file just opened, or a comment opened at its top, is colored in steps while typing goes on. The
+    // squiggles, the folds and setOnApplied()'s handler wait for the pause.
+    //
     // An optional second pass (setOverlayAnalyzer) does the same on its own, longer pause, for what
     // costs more than lexing. Each set of ranges is its own style layer of the control (kColorsLayer
     // ...), so neither pass overwrites the other, the control moves each along with edits, and a
@@ -142,6 +151,7 @@ namespace CodeToolsVsix
     {
     public:
         HighlightController(newui::TextFoldingControl& control, HighlightAnalyzer analyzer);
+        HighlightController(newui::TextFoldingControl& control, HighlightLexer lexer);
         ~HighlightController();
         HighlightController(const HighlightController&) = delete;
         HighlightController& operator=(const HighlightController&) = delete;
@@ -155,7 +165,10 @@ namespace CodeToolsVsix
 
         // Changes what the first pass computes (a file of another language was loaded); takes effect from the
         // next pass. The second pass is removed by clearOverlayAnalyzer(), which also drops its squiggles.
-        void setAnalyzer(HighlightAnalyzer analyzer) { analyzer_ = std::move(analyzer); }
+        void setAnalyzer(HighlightAnalyzer analyzer);
+        // Colors line by line in place of the first pass's analyzer, starting now. Nothing happens if it is this language's
+        // already.
+        void setLexer(HighlightLexer lexer);
         void clearOverlayAnalyzer();
         // No first pass until the next setAnalyzer(): its colors, squiggles and folds go.
         void clearAnalyzer();
@@ -217,7 +230,7 @@ namespace CodeToolsVsix
         void setTargetRanges(std::vector<newui::text::TextStyleRange> ranges);
 
         // The control's style layers, drawn in this order.
-        static constexpr std::size_t kColorsLayer = 0;
+        static constexpr std::size_t kColorsLayer = 0;   // empty with a HighlightLexer: its colors are the control's tokens
         static constexpr std::size_t kOverlayLayer = 1;
         static constexpr std::size_t kExtraLayer = 2;
         static constexpr std::size_t kOccurrenceLayer = 3;
@@ -248,7 +261,31 @@ namespace CodeToolsVsix
             std::size_t occurrenceRequest = 0;   // bumped on every occurrence request or set
         };
 
+        // A HighlightDocument and what goes between this and the worker that uses it.
+        struct LexWork;
+        struct UnlexedEdit
+        {
+            newui::text::TextEdit edit;
+            std::size_t serial = 0;
+        };
+
+        void connectModel();
         void handleTextChanged();
+        void handleEdit(const newui::text::TextEdit& edit);
+        void dropLexer();
+        void startDocument(HighlightLexer lexer);
+        void scheduleLexing(newui::RunLoop& loop);
+        // `settle`: hand over the squiggles and folds too once all is lexed.
+        void startLexing(newui::RunLoop& loop, bool settle);
+        void refreshLexed();
+        // Takes colors for the text as of edit `serial`; giving them to the control is applyWaiting()'s.
+        void takeLexed(std::vector<HighlightDocument::Colors>& colors, std::size_t serial, bool onScreenFirst);
+        // Some of them, for kApplyFor: colors that change fonts have their lines laid out again.
+        void applyWaiting(newui::RunLoop* loop);
+        void applyOnScreen();   // what waits for the lines on screen
+        void applySettled();
+        std::pair<std::size_t, std::size_t> onScreen() const;
+        void applyProblemsAndFolds(HighlightResult&& result, std::vector<newui::text::TextStyleRange>&& problems);
         bool hasPass(int pass) const;
         void startOccurrenceQuery(newui::RunLoop& loop);
         void schedule(int pass, newui::RunLoop& loop);
@@ -262,6 +299,28 @@ namespace CodeToolsVsix
 
         newui::TextFoldingControl& control_;
         HighlightAnalyzer analyzer_;
+        std::shared_ptr<LexWork> lexWork_;     // or this
+        std::vector<UnlexedEdit> unlexed_;     // the edits its colors do not have yet
+        std::deque<HighlightDocument::Colors> waiting_;   // lexed, not the control's yet
+        struct Settled
+        {
+            HighlightResult result;
+            std::vector<newui::text::TextStyleRange> problems;
+            std::size_t serial = 0;
+        };
+        std::pair<std::size_t, std::size_t> screenDone_;   // on screen when they last got theirs
+        std::optional<Settled> settled_;       // for after them
+        newui::RunLoop::TimerHandle applyTimer_ = newui::RunLoop::kInvalidTimerHandle;
+        static constexpr std::chrono::milliseconds kApplyFor{ 5 };
+        static constexpr std::chrono::milliseconds kApplyEvery{ 4 };
+        static constexpr std::size_t kLeastCharacters = 16 * 1024;
+        static constexpr std::size_t kMostCharacters = 128 * 1024;
+        std::size_t applyCharacters_ = kLeastCharacters;   // at a time: more while that is quick
+        std::size_t editSerial_ = 0;
+        newui::RunLoop::TimerHandle lexTimer_ = newui::RunLoop::kInvalidTimerHandle;
+        static constexpr std::chrono::milliseconds kLexDelay{ 10 };       // after the first edit not lexed
+        static constexpr std::chrono::milliseconds kHandoverEvery{ 100 };
+        static constexpr std::size_t kLexLines = 2000;                    // between looks for new edits
         OverlayAnalyzer overlayAnalyzer_;
         OccurrenceQuery pendingOccurrence_;   // the latest request not yet started
         std::function<void(HighlightResult&)> onApplied_;

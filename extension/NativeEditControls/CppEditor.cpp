@@ -397,7 +397,7 @@ namespace CodeToolsVsix
 
         // Colors and folds follow the text, off the UI thread; a slower pass parses it with libclang
         // for syntax-error squiggles.
-        highlight_ = std::make_unique<HighlightController>(*textControl, &analyzeCpp);
+        highlight_ = std::make_unique<HighlightController>(*textControl, cppLexer());
         document_ = std::make_shared<CppDocument>();
         applyFileKind(FileKind::Cpp);
         highlight_->setProblemFilter([this](std::size_t layer, std::vector<newui::text::TextStyleRange>& ranges) {
@@ -552,21 +552,21 @@ namespace CodeToolsVsix
         }
         switch (kind) {
             case FileKind::Cpp:
-                highlight_->setAnalyzer(&analyzeCpp);
+                highlight_->setLexer(cppLexer());
                 highlight_->setOverlayAnalyzer([document = document_](const std::wstring& text) {
                     return analyzeCppDiagnostics(text, document);
                 });
                 break;
             case FileKind::CMake:
-                highlight_->setAnalyzer(&analyzeCMake);
+                highlight_->setLexer(cmakeLexer());
                 highlight_->clearOverlayAnalyzer();
                 break;
             case FileKind::Bob:
-                highlight_->setAnalyzer(&analyzeBob);
+                highlight_->setLexer(bobLexer());
                 highlight_->clearOverlayAnalyzer();
                 break;
             case FileKind::Python:
-                highlight_->setAnalyzer(&analyzePython);
+                highlight_->setLexer(pythonLexer());
                 highlight_->clearOverlayAnalyzer();
                 break;
             case FileKind::Plain:
@@ -1109,7 +1109,7 @@ namespace CodeToolsVsix
             marks->shown = 0;
         }
         const std::vector<BuildProblem> added(problems.begin() + std::ptrdiff_t(marks->shown), problems.end());
-        for (newui::text::TextStyleRange& range : buildProblemRanges(added, newui::toWideString(textControl_->text())))
+        for (newui::text::TextStyleRange& range : buildProblemRanges(added, textControl_->model().snapshot()))
         {
             ranges.push_back(std::move(range));
         }
@@ -1140,7 +1140,7 @@ namespace CodeToolsVsix
             marks = buildMarks_.end() - 1;
         }
         const std::size_t layer = HighlightController::kBuildLayer + std::size_t(marks - buildMarks_.begin());
-        std::vector<newui::text::TextStyleRange> ranges = buildProblemRanges(problems, newui::toWideString(textControl_->text()));
+        std::vector<newui::text::TextStyleRange> ranges = buildProblemRanges(problems, textControl_->model().snapshot());
         holdProblems(layer, ranges);
         textControl_->setStyleLayer(layer, std::move(ranges));
         if (status_ != nullptr)
@@ -1219,9 +1219,8 @@ namespace CodeToolsVsix
             return false;
         }
         static const std::vector<newui::text::TextStyleRange> none;
-        const std::wstring text = newui::toWideString(textControl_->text());
         std::vector<newui::text::TextStyleRange> show = problemsWhileTyping(ranges,
-            layer < textControl_->styleLayerCount() ? textControl_->styleLayer(layer) : none, text,
+            layer < textControl_->styleLayerCount() ? textControl_->styleLayer(layer) : none, textControl_->model().snapshot(),
             textControl_->controller().cursors().front().caret, typing_);
         const bool same = show.size() == ranges.size() &&
             std::equal(show.begin(), show.end(), ranges.begin(), [](const auto& a, const auto& b) { return a.style == b.style; });
@@ -1229,7 +1228,7 @@ namespace CodeToolsVsix
         {
             return false;
         }
-        heldProblems_[layer] = FoundProblems{ std::move(ranges), std::hash<std::wstring>()(text) };
+        heldProblems_[layer] = FoundProblems{ std::move(ranges), textControl_->model().snapshot() };
         ranges = std::move(show);
         return true;
     }
@@ -1240,12 +1239,12 @@ namespace CodeToolsVsix
         {
             return;
         }
-        const std::size_t text = std::hash<std::wstring>()(newui::toWideString(textControl_->text()));
+        const newui::text::PieceTree text = textControl_->model().snapshot();
         std::map<std::size_t, FoundProblems> held;
         held.swap(heldProblems_);
         for (auto& [layer, found] : held)
         {
-            if (found.text != text)
+            if (!found.text.equals(text))
             {
                 continue;   // edited since: what is found in the new text follows
             }

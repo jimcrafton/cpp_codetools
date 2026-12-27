@@ -9,28 +9,6 @@ namespace CodeToolsVsix
 {
     namespace
     {
-        // Offsets at which each line starts (LF, CRLF and a lone CR all end a line, as FindEngine counts them).
-        std::vector<std::size_t> lineStarts(const std::wstring& text)
-        {
-            std::vector<std::size_t> starts{ 0 };
-            for (std::size_t i = 0; i < text.size(); ++i) {
-                if (text[i] == L'\n') {
-                    starts.push_back(i + 1);
-                } else if (text[i] == L'\r') {
-                    if (i + 1 < text.size() && text[i + 1] == L'\n') {
-                        ++i;
-                    }
-                    starts.push_back(i + 1);
-                }
-            }
-            return starts;
-        }
-
-        std::size_t lineOf(const std::vector<std::size_t>& starts, std::size_t offset)
-        {
-            return static_cast<std::size_t>(std::upper_bound(starts.begin(), starts.end(), offset) - starts.begin()) - 1;
-        }
-
         bool isError(const newui::text::TextStyleRange& range)
         {
             return range.style == kProblemStyleName || range.style == kQuietProblemStyleName;
@@ -43,18 +21,18 @@ namespace CodeToolsVsix
     }
 
     std::vector<newui::text::TextStyleRange> problemsWhileTyping(const std::vector<newui::text::TextStyleRange>& found,
-        const std::vector<newui::text::TextStyleRange>& shown, const std::wstring& text, std::size_t caret, TypingPhase phase)
+        const std::vector<newui::text::TextStyleRange>& shown, const newui::text::PieceTree& text, std::size_t caret, TypingPhase phase)
     {
         if (phase == TypingPhase::Idle) {
             return found;
         }
-        const std::vector<std::size_t> starts = lineStarts(text);
-        const std::size_t typed = lineOf(starts, caret);
+        const auto lineOf = [&text](std::size_t offset) { return text.lineOfOffset(offset); };
+        const std::size_t typed = lineOf(caret);
         // The one like it on show, on the same line (the control moved it along with the edits).
         const auto before = [&](const newui::text::TextStyleRange& range) -> const newui::text::TextStyleRange* {
             for (const newui::text::TextStyleRange& other : shown) {
                 if ((isError(other) || isWarning(other)) && isError(other) == isError(range) && other.annotation == range.annotation &&
-                    lineOf(starts, other.start) == lineOf(starts, range.start)) {
+                    lineOf(other.start) == lineOf(range.start)) {
                     return &other;
                 }
             }
@@ -62,7 +40,7 @@ namespace CodeToolsVsix
         };
         bool waiting = false;
         for (const newui::text::TextStyleRange& range : found) {
-            waiting = waiting || ((isError(range) || isWarning(range)) && lineOf(starts, range.start) == typed && before(range) == nullptr);
+            waiting = waiting || ((isError(range) || isWarning(range)) && lineOf(range.start) == typed && before(range) == nullptr);
         }
         std::vector<newui::text::TextStyleRange> out;
         out.reserve(found.size());
@@ -72,7 +50,7 @@ namespace CodeToolsVsix
                 continue;
             }
             const newui::text::TextStyleRange* was = before(range);
-            if (lineOf(starts, range.start) != typed) {
+            if (lineOf(range.start) != typed) {
                 if (was != nullptr || phase == TypingPhase::Paused || (phase == TypingPhase::Settled && !waiting)) {
                     out.push_back(range);
                 }
@@ -88,16 +66,14 @@ namespace CodeToolsVsix
     }
 
     std::vector<Problem> collectProblems(const std::vector<newui::text::TextStyleRange>& ranges,
-                                         const std::wstring& text)
+                                         const newui::text::PieceTree& text)
     {
         return collectLayerProblems({ &ranges }, text);
     }
 
     std::vector<Problem> collectLayerProblems(const std::vector<const std::vector<newui::text::TextStyleRange>*>& layers,
-                                              const std::wstring& text)
+                                              const newui::text::PieceTree& text)
     {
-        const std::vector<std::size_t> starts = lineStarts(text);
-
         // One problem per line; the map keeps them in line order.
         std::map<std::size_t, Problem> byLine;
         for (const std::vector<newui::text::TextStyleRange>* layer : layers)
@@ -106,15 +82,15 @@ namespace CodeToolsVsix
             if (!error && !isWarning(range)) {
                 continue;
             }
-            const std::size_t start = range.start < text.size() ? range.start : text.size();
-            const std::size_t line = lineOf(starts, start);
+            const std::size_t start = range.start < text.length() ? range.start : text.length();
+            const std::size_t line = text.lineOfOffset(start);
 
             auto found = byLine.find(line);
             if (found == byLine.end()) {
                 Problem problem;
                 problem.start = start;
                 problem.line = line;
-                problem.column = start - starts[line];
+                problem.column = start - text.lineStart(line);
                 problem.isError = error;
                 problem.message = range.annotation;
                 byLine.emplace(line, std::move(problem));
@@ -122,7 +98,7 @@ namespace CodeToolsVsix
                 // A warning was there first; the error is what this line is now.
                 found->second.isError = true;
                 found->second.start = start;
-                found->second.column = start - starts[line];
+                found->second.column = start - text.lineStart(line);
                 found->second.message = range.annotation;
             } else if (found->second.message.empty() && !range.annotation.empty() && error == found->second.isError) {
                 found->second.message = range.annotation;
@@ -137,34 +113,33 @@ namespace CodeToolsVsix
         return problems;
     }
 
-    std::vector<newui::text::TextStyleRange> buildProblemRanges(const std::vector<BuildProblem>& problems, const std::wstring& text)
+    std::vector<newui::text::TextStyleRange> buildProblemRanges(const std::vector<BuildProblem>& problems, const newui::text::PieceTree& text)
     {
-        const std::vector<std::size_t> starts = lineStarts(text);
-        const auto wordCharacter = [](wchar_t c) { return std::iswalnum(c) != 0 || c == L'_'; };
+        const auto wordCharacter = [](char16_t c) { return std::iswalnum(c) != 0 || c == L'_'; };
         std::vector<newui::text::TextStyleRange> ranges;
         for (const BuildProblem& problem : problems) {
-            if (problem.line == 0 || problem.line > starts.size()) {
+            if (problem.line == 0 || problem.line > text.lineCount()) {
                 continue;
             }
-            std::size_t start = starts[problem.line - 1];
-            std::size_t end = problem.line < starts.size() ? starts[problem.line] : text.size();
-            while (end > start && std::iswspace(text[end - 1]) != 0) {
+            std::size_t start = text.lineStart(problem.line - 1);
+            std::size_t end = text.lineStart(problem.line);
+            while (end > start && std::iswspace(text.at(end - 1)) != 0) {
                 --end;
             }
-            while (start < end && std::iswspace(text[start]) != 0) {
+            while (start < end && std::iswspace(text.at(start)) != 0) {
                 ++start;
             }
-            const std::size_t at = problem.column > 0 ? starts[problem.line - 1] + problem.column - 1 : start;
+            const std::size_t at = problem.column > 0 ? text.lineStart(problem.line - 1) + problem.column - 1 : start;
             if (problem.column > 0 && at >= start && at < end) {
                 start = at;
                 std::size_t wordEnd = at;
-                while (wordEnd < end && wordCharacter(text[wordEnd])) {
+                while (wordEnd < end && wordCharacter(text.at(wordEnd))) {
                     ++wordEnd;
                 }
                 end = wordEnd > at ? wordEnd : at + 1;
             }
             const std::size_t before = ranges.size();
-            addProblemRange(ranges, text.size(), start, end - start, problem.isError ? kProblemStyleName : kWarningStyleName);
+            addProblemRange(ranges, text.length(), start, end - start, problem.isError ? kProblemStyleName : kWarningStyleName);
             if (ranges.size() > before) {
                 ranges.back().annotation = problem.message;
             }

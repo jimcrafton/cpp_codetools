@@ -199,24 +199,19 @@ void CppLexer::updateDirectiveState(const Scan& scan) noexcept {
     }
 }
 
-bool CppLexer::previousLineEndsWithBackslash() const noexcept {
-    const std::wstring_view src = source();
-    std::size_t end = checkpoint().lineStart;
-    if (end == 0) return true;
-    end -= (src[end - 1] == L'\n' && end >= 2 && src[end - 2] == L'\r') ? 2 : 1;   // the previous break
-    return end > 0 && src[end - 1] == L'\\';
+// A string, a // comment or a directive goes on over a line break only right after a backslash: an empty line ends it.
+void CppLexer::lineEnding() noexcept {
+    if (pos() > 0 && source()[pos() - 1] == L'\\') {
+        return;
+    }
+    if (multiLine() == cpp::InBlockComment || multiLine() == cpp::InRawString) {
+        return;   // a directive one of these is in goes on after it
+    }
+    state_.mode &= ~static_cast<std::uint32_t>(cpp::InDirective | cpp::ExpectHeaderName);
+    setMultiLine(cpp::ModeCode);
 }
 
 LexerBase::Scan CppLexer::scanOne() {
-    // A splice carries a string, a // comment or a directive onto the next line only if the previous
-    // line really ended in a backslash. An empty line in between produces no token to say so, so
-    // the first token of a line checks.
-    if ((multiLine() == cpp::InString || multiLine() == cpp::InLineComment || inDirective()) &&
-        pos() == checkpoint().lineStart && !previousLineEndsWithBackslash()) {
-        state_.mode &= ~static_cast<std::uint32_t>(cpp::InDirective | cpp::ExpectHeaderName);
-        if (multiLine() == cpp::InString || multiLine() == cpp::InLineComment) setMultiLine(cpp::ModeCode);
-    }
-
     // Resume a multi-line token first (split mode is the only way state is left set mid-file).
     switch (multiLine()) {
     case cpp::InBlockComment: return scanBlockComment(true);

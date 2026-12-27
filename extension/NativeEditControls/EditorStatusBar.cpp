@@ -139,7 +139,7 @@ namespace CodeToolsVsix
         for (std::size_t layer = 0; layer < text_.styleLayerCount(); ++layer) {
             layers.push_back(&text_.styleLayer(layer));
         }
-        problems_ = collectLayerProblems(layers, newui::toWideString(text_.text()));
+        problems_ = collectLayerProblems(layers, text_.model().snapshot());
         updateNavigator();
         publishMarks();
     }

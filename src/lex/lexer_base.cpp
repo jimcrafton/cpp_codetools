@@ -20,6 +20,7 @@ Token LexerBase::next() {
 
     Scan s;
     if (atNewline()) {
+        lineEnding();
         consumeNewline();
         s = {kind::Newline, TokenClass::Newline};
     } else {

@@ -23,6 +23,12 @@ namespace CodeToolsVsix
     // fold per branch). Thread-safe.
     std::vector<newui::text::TextFold> cmakeFoldsFor(const std::wstring& text);
 
+    // The same line by line (HighlightController::setLexer()), and the other languages below.
+    HighlightLexer cppLexer();
+    HighlightLexer cmakeLexer();
+    HighlightLexer bobLexer();
+    HighlightLexer pythonLexer();
+
     // What HighlightController runs for a CMake file (CMakeLists.txt, *.cmake): lex's CMake colors and
     // cmakeFoldsFor(). No parse by libclang - it is not C++. Thread-safe.
     HighlightResult analyzeCMake(const std::wstring& text);

@@ -63,7 +63,7 @@ protected:
         return editor.load(path.wstring().c_str(), path.wstring().size());
     }
     static newui::RootView* root() { return new newui::RootView(nullptr, newui::Rect(0, 0, 900, 700), "largeRoot"); }
-    static bool colored(const CppEditor& editor) { return !editor.textControl()->styleLayer(HighlightController::kColorsLayer).empty(); }
+    static bool colored(const CppEditor& editor) { return !editor.textControl()->tokens().empty(); }
 
     fs::path folder_;
 };

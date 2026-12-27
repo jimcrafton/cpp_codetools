@@ -255,3 +255,13 @@ TEST(CMakeLexer, ThisRepositorysOwnCMakeListsLexesToTheLastCharacter) {
         EXPECT_FALSE(t.has(TokenFlag_Invalid)) << textOf(src, t);
     }
 }
+
+TEST(CMakeLexer, AQuoteInAnArgumentDoesNotCloseOnTheNextLine) {
+    const std::wstring src = L"set(a\"b\\\nc\" d)";
+    CMakeLexer lexer(src);
+    for (const Token& token : lexer.tokenize()) {
+        if (token.kind == cmake::Unquoted) {
+            EXPECT_EQ(src.substr(token.offset, token.length).find(L'\n'), std::wstring::npos) << token.offset;
+        }
+    }
+}

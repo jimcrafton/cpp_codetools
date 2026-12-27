@@ -41,6 +41,17 @@
       "displayName": "Ninja Release",
       "inherits": "ninja-base",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    },
+    {
+      "name": "ninja-profile",
+      "displayName": "Ninja Profile",
+      "description": "ninja-release with debug info, for a profiler (docs/benchmarks.md, Profiling)",
+      "inherits": "ninja-release",
+      "cacheVariables": {
+        "CMAKE_CXX_FLAGS_RELEASE": "/O2 /Ob2 /DNDEBUG /Zi",
+        "CMAKE_C_FLAGS_RELEASE": "/O2 /Ob2 /DNDEBUG /Zi",
+        "CMAKE_EXE_LINKER_FLAGS_RELEASE": "/INCREMENTAL:NO /DEBUG /OPT:REF /OPT:ICF"
+      }
     }
   ],
   "buildPresets": [
@@ -65,6 +76,11 @@
       "name": "ninja-release",
       "displayName": "Ninja Release",
       "configurePreset": "ninja-release"
+    },
+    {
+      "name": "ninja-profile",
+      "displayName": "Ninja Profile",
+      "configurePreset": "ninja-profile"
     }
   ]
 }

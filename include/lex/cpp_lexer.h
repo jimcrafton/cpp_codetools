@@ -86,6 +86,7 @@ public:
 
 protected:
     Scan scanToken() override;
+    void lineEnding() noexcept override;
 
 private:
     Scan scanOne();
@@ -102,9 +103,6 @@ private:
 
     // Only whitespace and complete /* */ comments between the start of the line and the cursor.
     bool atDirectiveStart() const noexcept;
-    // Whether the line before this one ends in a backslash (true when there is no line before it
-    // to look at: a line lexed on its own, with its entry state given).
-    bool previousLineEndsWithBackslash() const noexcept;
     // After a token: the directive flag ends with the line unless it was spliced or a multi-line
     // token is still open.
     void updateDirectiveState(const Scan& scan) noexcept;
