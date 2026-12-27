@@ -284,7 +284,7 @@ namespace codetools
     {
         if (newui::RootView* root = rootView())
         {
-            root->setFocusedSubView(list_);
+            root->takeKeyboard(list_);
         }
     }
 

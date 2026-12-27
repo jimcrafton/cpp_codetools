@@ -138,7 +138,7 @@ namespace codetools
     {
         if (newui::RootView* root = rootView())
         {
-            root->setFocusedSubView(text_);
+            root->takeKeyboard(text_);
             text_->selectAll();
         }
     }

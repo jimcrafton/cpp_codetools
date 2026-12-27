@@ -137,13 +137,17 @@ namespace codetools
             return;
         }
         newui::View* body = bar_->parent();
+        if (newui::RootView* root = bar_->rootView())
+        {
+            root->setFocusedSubView(nullptr);   // it may be in the box
+        }
         bar_->setVisible(false);
         body->updateLayout();
         if (auto* editor = dynamic_cast<CppEditor*>(context_->documents->tabs().activeEditor()); editor != nullptr && editor->textControl() != nullptr)
         {
             if (newui::RootView* root = editor->textControl()->rootView())
             {
-                root->setFocusedSubView(editor->textControl());
+                root->takeKeyboard(editor->textControl());
             }
         }
     }

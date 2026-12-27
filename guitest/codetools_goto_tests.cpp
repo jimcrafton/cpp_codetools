@@ -244,13 +244,13 @@ bool has(const std::string& text, const std::string& what) {
 // The box shown, `what` in it, and Enter: the list has `count` matches when done.
 bool findInFiles(guitest::App& app, const std::wstring& what, std::size_t count) {
     app.key('F', true, true);
-    if (!waitFor(std::chrono::seconds(10), [&]() { return app.find("findInFilesText").visible && app.focusedName() == "findInFilesText"; })) {
+    if (!waitFor(std::chrono::seconds(10), [&]() { return app.focusedName() == "findInFilesText"; })) {
         return false;
     }
     app.key('A', true);
     app.type(what);
     app.key(VK_RETURN);
-    return waitFor(std::chrono::seconds(20), [&]() { return uses(app).size() == count && has(app.textOf("referencesSummary"), "searched"); });
+    return waitFor(std::chrono::seconds(20), [&]() { return uses(app).size() == count && has(app.property("referencesSummary", "text"), "searched"); });
 }
 
 }  // namespace
@@ -323,14 +323,14 @@ TEST(GoToGui, CtrlShiftOListsTheFilesSymbolsPreviewsAndJumps) {
     ASSERT_TRUE(pickShows(app, "Box::width (method, ")) << picks(app);
     app.key(VK_DOWN);   // the definition, at the end: shown, the caret stays
     ASSERT_TRUE(has(picks(app), "Box::width (method, 302) *")) << picks(app);
-    EXPECT_EQ(app.caret("cppEditorText").text("line"), "1");
+    EXPECT_EQ(app.caret("cppEditorText").number("line"), 1);
     const LONG shownAt = app.textPoint("cppEditorText", longSource().rfind("int Box")).y;
     const guitest::ScreenRect view = app.find("cppEditorText");
     EXPECT_TRUE(shownAt >= view.y && shownAt <= view.y + view.h) << shownAt;
 
     app.key(VK_ESCAPE);
     ASSERT_TRUE(pickGone(app));
-    EXPECT_EQ(app.caret("cppEditorText").text("line"), "1");
+    EXPECT_EQ(app.caret("cppEditorText").number("line"), 1);
     const LONG back = app.textPoint("cppEditorText", 0).y;
     EXPECT_TRUE(back >= view.y - 5 && back <= view.y + 60) << "scrolled back: " << back;
 
@@ -340,7 +340,7 @@ TEST(GoToGui, CtrlShiftOListsTheFilesSymbolsPreviewsAndJumps) {
     ASSERT_TRUE(pickShows(app, "filler250 (function, 252) *")) << picks(app);
     app.key(VK_RETURN);
     ASSERT_TRUE(pickGone(app));
-    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.caret("cppEditorText").text("line") == "252"; }))
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.caret("cppEditorText").number("line") == 252; }))
         << app.caret("cppEditorText").raw();
 }
 
@@ -361,7 +361,7 @@ TEST(GoToGui, CtrlTFindsACppMemberInAnotherFile) {
     app.key(VK_RETURN);
     ASSERT_TRUE(pickGone(app));
     EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return has(shownTab(app), "shape.cpp"); })) << shownTab(app);
-    EXPECT_EQ(app.caret("cppEditorText").text("line"), "2");
+    EXPECT_EQ(app.caret("cppEditorText").number("line"), 2);
 }
 
 TEST(GoToGui, CtrlTFindsABobMessageInAnotherFile) {
@@ -408,7 +408,7 @@ TEST(FindInFilesGui, FindsUnsavedTextTooStepsThroughItAndTakesARegularExpression
     caretAt(app, "#include", 0);
     app.type(L"// size_ too\n");
     ASSERT_TRUE(findInFiles(app, L"size_", 4)) << state(app);
-    EXPECT_TRUE(has(app.textOf("referencesSummary"), "4 matches of \"size_\" in 3 files")) << app.textOf("referencesSummary");
+    EXPECT_TRUE(has(app.property("referencesSummary", "text"), "size_\\\" in 3 files")) << app.property("referencesSummary", "text");
     EXPECT_FALSE(has(readFile(folder.file("use.cpp")), "size_")) << "only in the editor";
     app.key(VK_F8);
     app.key(VK_F8);
@@ -424,10 +424,12 @@ TEST(FindInFilesGui, FindsUnsavedTextTooStepsThroughItAndTakesARegularExpression
     app.key('A', true);
     app.type(L"(");
     app.key(VK_RETURN);
-    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return !app.textOf("findInFilesHint").empty(); }));
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.property("findInFilesHint", "text").size() > 2; }));
     EXPECT_EQ(uses(app).size(), 2u);
     app.key(VK_ESCAPE);
-    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return !app.find("findInFilesText").visible; }));
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return !app.find("findInFilesBar").visible; }));
+    app.type(L"zq");   // the editor has the keyboard again
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return has(app.textOf("cppEditorText"), "zq"); })) << app.focusedName();
 }
 
 TEST(FindInFilesGui, ReplaceAllIsOneUndoStepAndShiftEnterListsItFirst) {
@@ -439,7 +441,7 @@ TEST(FindInFilesGui, ReplaceAllIsOneUndoStepAndShiftEnterListsItFirst) {
     app.click("findInFilesWith");
     app.type(L"extent");
     app.key(VK_RETURN, false, true);
-    ASSERT_TRUE(waitFor(std::chrono::seconds(15), [&]() { return has(app.textOf("referencesSummary"), "4 changes: "); })) << state(app);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(15), [&]() { return has(app.property("referencesSummary", "text"), "4 changes: "); })) << state(app);
     EXPECT_TRUE(has(app.textOf("cppEditorText"), "s.area()")) << "nothing changed yet";
     app.click("referencesApply");
     ASSERT_TRUE(waitFor(std::chrono::seconds(15), [&]() { return has(app.textOf("cppEditorText"), "s.extent() + s.extent()"); })) << state(app);
@@ -450,7 +452,7 @@ TEST(FindInFilesGui, ReplaceAllIsOneUndoStepAndShiftEnterListsItFirst) {
     // At once, with Enter; the closed files change too.
     app.click("findInFilesWith");
     app.key(VK_RETURN);
-    ASSERT_TRUE(waitFor(std::chrono::seconds(15), [&]() { return has(app.textOf("findInFilesHint"), "4 replaced in 3 files"); })) << state(app);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(15), [&]() { return has(app.property("findInFilesHint", "text"), "4 replaced in 3 files"); })) << state(app);
     EXPECT_TRUE(findInFiles(app, L"extent", 4)) << state(app);
 }
 
@@ -538,9 +540,9 @@ TEST(FindInFilesGui, DISABLED_TimesTypingWhileABigFolderIsSearched) {
         app.key('A', true);
         app.type(what);
         app.key(VK_RETURN);
-        const std::vector<double> during = letters([&]() { return has(app.textOf("findInFilesFind"), "Stop"); });
+        const std::vector<double> during = letters([&]() { return has(app.property("findInFilesFind", "text"), "Stop"); });
         std::printf("while searching (%zu keys): %s   %s\n", during.size(), during.empty() ? "it was over first" : spread(during).c_str(),
-                    app.textOf("referencesSummary").c_str());
+                    app.property("referencesSummary", "text").c_str());
     }
     std::printf("after, with the list full: %s\n", spread(letters([]() { return true; })).c_str());
 }
