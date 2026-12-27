@@ -205,7 +205,7 @@ endif()
 
 # newui - Dependency
 # ===================
-# Pulled from git (the "cpptools" branch of jimcrafton/newui - a branch cut specifically for
+# Pulled from git (the "main" branch of jimcrafton/newui - a branch cut specifically for
 # this project to build against) rather than vendored as a static copy, unlike googletest below.
 # EXCLUDE_FROM_ALL means declaring/populating it makes its targets (newui, newui_app, every
 # examples/* and tools/reflectgen target) known to CMake without building any of them until
