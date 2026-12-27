@@ -55,6 +55,28 @@ codetools_bench_gui --file <large file> [--small <file>] [--flags <compile_flags
 
 Run one `--phase` per process when memory matters (the script does): peak memory is per process.
 
+## Against other editors
+
+`tools/bench/editors/editor_bench.py` measures codetools, VS Code and Visual Studio the same way on one computer: real keys, timed until the
+pixels change. Added 2026-12-26; results: [large-files.md](large-files.md#where-it-stands-against-the-others). A run that was stopped goes on
+with `--out <its folder>`.
+
+```
+pip install pillow psutil
+python tools/bench/editors/editor_bench.py prepare vs                      once per computer: answer Visual Studio's first question, then close it
+python tools/bench/editors/editor_bench.py open codetools vscode vs        opening and memory; sends no input
+python tools/bench/editors/editor_bench.py full codetools vscode vs --sizes 2mb 10mb --rounds 2      takes the mouse and keyboard
+```
+
+- **Files** are generated, the same on every computer (`tiny`, `2mb`, `10mb`, `20mb`, `50mb`). They, the results, a screenshot per run and
+  `table.md` (ready to paste) are in `out/editor-bench/`, not in git. `about.json` has the computer, the date and the versions.
+- **Editors** run on settings of their own: VS Code with an empty profile and no extensions, Visual Studio with `/rootsuffix EditorBench`, codetools with
+  empty settings. `CT_EXE`, `CODE_EXE` and `VS_EXE` choose other programs. codetools is `ninja-release`: build it first.
+- **It waits until other programs use less than two cores**, for up to 15 minutes, and marks a run `BUSY` if they used more than that while it opened. A build
+  running next to it doubled our opening times in the first trial. Look at the screenshots too: they show what was on the screen.
+- Text shown is when at least 85% of the final picture of the code is there. Settled is when the editor has used under 20% of a core for 2 s. Memory is
+  the private bytes of the editor and every process it started; Visual Studio can use a service another window started, which is not counted.
+
 ## What each number is
 
 ### Lexing / highlighting (`lex`)

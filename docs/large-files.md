@@ -1,6 +1,6 @@
 # Large files: codetools against VS Code and Visual Studio
 
-*Measured 2026-12-24, on the machine described in [benchmarks.md](benchmarks.md) (60 Hz screen).*
+*First measured 2026-12-24, on the laptop described in [benchmarks.md](benchmarks.md); compared again 2026-12-26 on a desktop.*
 
 **In short (2026-12-26):** codetools opens and types in files up to 50 MB, about 3 to 6 ms a key at 10 and 50 MB, and holds a 50 MB file in 1.0 GB. On
 2026-12-24, when it was compared with the other two, typing got slow from 2 MB up and it froze at 50 MB; "Results" and "What it
@@ -8,37 +8,69 @@ says" are from that day. The sections after them say what was fixed, in order, e
 
 ## Where it stands against the others
 
-**Not a like-for-like test: read it for the size of a difference, not for a winner.** VS Code and Visual Studio were measured once, on 2026-12-24, on
-the laptop. codetools today was measured on the desktop (Ryzen 9 7900X, 60 Hz), a faster computer, with other generated files of the same
-size and another tool. The laptop's codetools column is the only one measured the same way as the other two editors.
+*2026-12-26, all three on one computer (Ryzen 9 7900X), the same files, window size and tool (`tools/bench/editors/editor_bench.py`, see
+[benchmarks.md](benchmarks.md#against-other-editors)).* codetools `7b49f71` with the memory change in newui, VS Code 1.138.0 without extensions, Visual Studio
+2026 18.11 with its own settings.
 
-| | File | VS Code, laptop | Visual Studio, laptop | codetools 12-24, laptop | codetools 12-26, desktop |
-|---|---|---|---|---|---|
-| Memory after loading | tiny | 1.3 GB | 1.0 GB | 0.2 GB | **0.12 GB** |
-| | 2 MB | 1.3 GB | 1.2 GB | 0.6 GB | **0.42 GB** |
-| | 10 MB | 1.1 GB | 3.6 GB | 2.2 GB | **0.48 GB** |
-| | 50 MB | 1.1 GB | 5.1 GB | 9.1 GB | **1.02 GB** |
-| Text on screen, from starting the program | tiny | 1.9 s | 5.1 s | 0.6 s | 0.4 s |
-| | 2 MB | 1.9 s | 5.2 s | 1.1 s | 0.8 s |
-| | 10 MB | 2.1 s | 10.8 s | 3.6 s | 2.4 s |
-| | 50 MB | 2.4 s | 34.7 s | 15.9 s | 10.5-10.8 s |
-| Background work done | 2 MB | 11.5 s | 30.1 s | 3.3 s | 2.3 s |
-| | 10 MB | 7.4 s | not within 90 s | 18.6 s | 3.4 s |
-| | 50 MB | 5.6 s | not within 90 s | not within 90 s | 10.5-11.8 s |
+Opening, round 1 / round 2:
 
-- **Memory** is private bytes in every column, so the computer matters least here: codetools now takes less than the other two did at every size,
-  though at 50 MB it is about level with VS Code.
-- **Opening 50 MB is where we are clearly behind VS Code**, even on the faster computer. Most of it is measuring every line once.
-- **What each one does differs.** VS Code had no extensions, so no analysis, and by its own limits (below) no colors at 10 and 50 MB either. Visual Studio analyzed the C++. codetools analyzes up to 8 MB and colors up to 20 MB
-  (see "Large-file mode"), so its 10 MB row is colors only and its 50 MB row is plain text. With no limits, 10 MB takes 1.6 GB and 28 s.
-- **Typing has no column on purpose.** The others were timed from the key until the pixels changed (16 to 18 ms at every size, one frame of the screen);
-  codetools today from the key until it was idle (3 to 6 ms). Those are two different things.
+| | File | codetools | VS Code | Visual Studio |
+|---|---|---|---|---|
+| Text on screen, from starting the program | tiny (1,082 lines) | **0.4 / 0.4 s** | 1.4 / 1.3 s | 3.8 / 3.8 s |
+| | 2 MB | **0.8 / 0.9 s** | 1.4 / 1.4 s | 4.9 / 4.8 s |
+| | 10 MB | 2.6 / 2.5 s | **1.4 / 1.3 s** | 9.5 / 9.3 s |
+| | 50 MB | 11.0 / 10.8 s | **1.3 / 1.4 s** | 35.6 / 35.0 s |
+| Settled: under 20% of a core for 2 s | tiny | 0.7 / 0.9 s | 4.5 / 4.3 s | 3.7 / 4.4 s |
+| | 2 MB | 2.4 / 2.4 s | 8.3 / 8.3 s | 14.8 / 14.3 s |
+| | 10 MB | 3.6 / 3.5 s | 4.3 / 4.3 s | 115.9 / 117.0 s |
+| | 50 MB | 11.0 / 10.8 s | **4.5 / 4.5 s** | not within 120 s |
+| Memory then (private, all processes) | tiny | **0.14 / 0.15 GB** | 1.5 / 1.5 GB | 1.0 / 1.0 GB |
+| | 2 MB | **0.42 / 0.42 GB** | 1.6 / 1.6 GB | 1.3 / 1.3 GB |
+| | 10 MB | **0.49 / 0.48 GB** | 1.3 / 1.3 GB | 4.1 / 4.1 GB |
+| | 50 MB | **1.0 / 1.0 GB** | 1.4 / 1.3 GB | 3.9 / 3.6 GB, still working |
+
+Key press to screen, milliseconds, median (slowest in brackets), 20 presses (10 for Enter, 3 for the jumps):
+
+| | File | codetools | VS Code | Visual Studio |
+|---|---|---|---|---|
+| Type one letter, top | 2 MB | 14 (14) | 14 (21) | 8 (12) |
+| | 10 MB | 14 (19) | 14 (18) | 11 (18) |
+| | 50 MB | 14 (28) | 12 (22) | 10 (14) |
+| Type one letter, end | 2 MB | 14 (46) | 14 (20) | 7 (16) |
+| | 10 MB | 13 (18) | 14 (19) | 7 (39) |
+| | 50 MB | 14 (35) | 14 (20) | 7 (15) |
+| Enter, top | 2 MB | 14 (15) | 17 (23) | 14 (16) |
+| | 10 MB | 15 (21) | 15 (22) | 15 (19) |
+| | 50 MB | 15 (48) | 15 (22) | 15 (23) |
+| Ctrl+End | 2 / 10 / 50 MB | 14 / 14 / 14 | 21 / 15 / 15 | 30 / 31 / 28 |
+| Page Down | 2 / 10 / 50 MB | 14 / 14 / 14 | 15 / 15 / 15 | 28 / 40 / 35 |
+| Mouse wheel | 2 / 10 / 50 MB | 10 / 10 / 11 | 21 / 15 / 15 | 14 / 14 / 13 |
+| 40 letters 33 ms apart, top: the picture is final after the last one | 2 MB | **177** | 10 | 13 |
+| | 10 MB | **606** | 12 | 11 |
+| | 50 MB (no colors) | 10 | 17 | 11 |
+
+- **Typing, scrolling and jumping no longer depend on the file's size**, and cost about what they do in the others. On 2026-12-24 a letter took 335 ms at 2 MB (see
+  "Results"). Visual Studio shows a letter 3 to 7 ms earlier.
+- **Memory is the lowest of the three at every size.**
+- **Opening is where we are behind**: level with VS Code between 2 and 10 MB, eight times slower at 50 MB, and VS Code takes the same time at every
+  size. Most of ours is measuring every line before showing any.
+- **After fast typing our picture changes for longer**, and that grows with the file, but not at 50 MB, where colors are off. So it is probably colors arriving from
+  the worker, not letters arriving late: the app is idle about 65 ms after the last key in other runs. Not looked into yet.
+- **How often the screen is updated matters.** This computer has a 144 Hz and a 60 Hz monitor, and Windows used either. The table is one
+  session, apparently at 144 Hz (7 ms a frame). An earlier one the same evening ran at about 60: everything came out as 17 or 34 ms, a letter 16 to 17 in all three. Compare within
+  one session only.
+- **Three letter rows of that earlier session got no answer** and were repeated (codetools 10 and 50 MB, VS Code 50 MB). The tool had probably watched the wrong line: a
+  picture from a later run shows it watching codetools' Output panel, where a message had appeared. It now checks. All letters were answered then.
+- **Open**: in the tiny file in codetools, two Enters at the top got no answer in one round of two, and one Enter at the end took about 240 ms in both.
+- **What each one does differs.** VS Code had no extensions, so no analysis, and no colors or folding at 10 and 50 MB (it says so itself). Visual Studio analyzed the C++.
+  codetools analyzes up to 8 MB and colors up to 20 MB (see "Large-file mode").
 - **The others have limits too** (looked up 2026-12-26). VS Code: no coloring above 20 MB or 300,000 lines, and nothing sent to extensions above 50 MB
   (read in the code of 1.138; `editor.largeFileOptimizations`). [CLion](https://www.jetbrains.com/help/clion/configuring-file-size-limit.html.md): no completion or
   highlighting in C and C++ files above 500,000 characters. Notepad++: no highlighting above 200 MB. For Visual Studio no documented limit was found.
-- Still to do for a fair table: all three on one computer, the same files, the same tool. That tool is on the laptop only.
 
-## What was measured
+## What was measured on 2026-12-24
+
+On a laptop, before the fixes; this and the next two sections are about that day.
 
 Each editor was treated as a black box: real keys and wheel turns through `SendInput`, timed until the pixels of the text
 area changed. That is what a person sees, and it works the same for all three. One frame is about 17 ms, so 17 is as
