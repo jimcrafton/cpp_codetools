@@ -1,0 +1,67 @@
+// The References panel: a symbol's uses, by file (ide/ReferencesPanel).
+{
+  meta: { author: "", date: "2026-12-27", copyright: "", version: "0.1.0" },
+  type: "SubView",
+  visible: true,
+  name: "referencesPanel",
+  layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
+  childViews: [
+    {
+      type: "SubView",
+      visible: true,
+      name: "referencesHeader",
+      layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6, padding: 2 },
+      desiredSize: { type: "Size", width: 0, height: 30 },
+      desiredSizeOverride: true,
+      childViews: [
+        {
+          type: "Label",
+          name: "referencesSummary",
+          text: "",
+          style: { type: "LabelStyle", text: "", textColor: "WindowText" },
+          layoutParams: { type: "FlexLayoutParams", weight: 1 },
+          desiredSize: { type: "Size", width: 0, height: 22 },
+          desiredSizeOverride: true
+        },
+        {
+          // The searches kept, when there are several.
+          type: "DropDownList",
+          name: "referencesSearches",
+          desiredSize: { type: "Size", width: 170, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "DropDownList",
+          name: "referencesKinds",
+          desiredSize: { type: "Size", width: 140, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          // Keeps this search when the next one comes.
+          type: "Button",
+          name: "referencesPin",
+          text: "Pin",
+          desiredSize: { type: "Size", width: 60, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          // On a rename's preview only.
+          type: "Button",
+          name: "referencesApply",
+          text: "Apply rename",
+          desiredSize: { type: "Size", width: 110, height: 24 },
+          desiredSizeOverride: true
+        }
+      ]
+    },
+    {
+      type: "ScrollView",
+      visible: true,
+      name: "referencesScroll",
+      layoutParams: { type: "FlexLayoutParams", weight: 1 },
+      childViews: [
+        { type: "ListView", visible: true, name: "referencesList" }
+      ]
+    }
+  ]
+}

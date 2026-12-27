@@ -1,0 +1,144 @@
+#include "BobSymbols.h"
+
+#include <cpptools/projectindex.h>
+
+#include <filesystem>
+#include <map>
+
+namespace codetools::bobsymbols
+{
+    using CodeToolsVsix::SymbolUsePlace;
+
+    namespace
+    {
+        std::string pathOf(const std::string& path)
+        {
+            return cpptools::ProjectIndex::normalizePath(path);
+        }
+
+        std::string fileName(const std::string& path)
+        {
+            return std::filesystem::u8path(path).filename().u8string();
+        }
+    }
+
+    CodeToolsVsix::RenameRefusal toRefusal(const build::BobRefusal& refusal)
+    {
+        CodeToolsVsix::RenameRefusal out;
+        out.message = refusal.message;
+        out.code = refusal.code;
+        if (refusal.location && refusal.location->range.line > 0)
+        {
+            out.file = pathOf(refusal.location->path);
+            out.line = refusal.location->range.line;
+            out.column = refusal.location->range.column;
+        }
+        return out;
+    }
+
+    CodeToolsVsix::SymbolReferences toReferences(const build::BobReferences& found, const TextOf& textOf)
+    {
+        CodeToolsVsix::SymbolReferences out;
+        std::map<std::string, std::string> texts;
+        for (const build::BobReference& reference : found.references)
+        {
+            auto text = texts.find(reference.path);
+            if (text == texts.end())
+            {
+                text = texts.emplace(reference.path, textOf(reference.path)).first;
+            }
+            SymbolUsePlace use;
+            use.file = pathOf(reference.path);
+            use.offset = reference.range.offset;
+            use.length = reference.implied ? 0 : reference.range.endOffset - reference.range.offset;
+            use.kind = CodeToolsVsix::useKindOf(reference.kind);
+            use.note = reference.implied ? "not written here" : "";
+            std::vector<std::pair<std::size_t, std::size_t>> parts;
+            std::string written;
+            for (const build::BobRange& part : reference.parts)
+            {
+                if (part.endOffset >= part.offset && part.endOffset <= text->second.size() && !reference.implied)
+                {
+                    parts.push_back({ part.offset, part.endOffset - part.offset });
+                    written += text->second.substr(part.offset, part.endOffset - part.offset);
+                }
+            }
+            CodeToolsVsix::describeUse(use, text->second, parts);
+            if (!written.empty() && (out.name.empty() || reference.kind == "declaration"))
+            {
+                out.name = written;
+            }
+            out.uses.push_back(std::move(use));
+        }
+        CodeToolsVsix::sortUses(out.uses);
+        for (const std::string& module : found.notSearched)
+        {
+            out.notSearched.push_back("module " + module + " (only its .bobi is known)");
+        }
+        for (const std::string& path : found.notAnalyzed)
+        {
+            out.notSearched.push_back(fileName(path) + " (bob couldn't analyze it)");
+        }
+        if (out.uses.empty())
+        {
+            out.error = CodeToolsVsix::kNoSymbol;
+            out.notSearched.clear();
+        }
+        return out;
+    }
+
+    CodeToolsVsix::RenameStart toRenameStart(const build::BobPrepareRename& prepared)
+    {
+        CodeToolsVsix::RenameStart out;
+        out.offset = prepared.range.offset;
+        out.length = prepared.range.endOffset - prepared.range.offset;
+        out.placeholder = prepared.placeholder;
+        if (prepared.refusal)
+        {
+            out.refusal = toRefusal(*prepared.refusal);
+        }
+        return out;
+    }
+
+    CodeToolsVsix::SymbolRename toRename(const build::BobRename& renamed, const std::string& oldName, const std::string& newName,
+                                         const TextOf& textOf)
+    {
+        CodeToolsVsix::SymbolRename out;
+        out.oldName = oldName;
+        out.newName = newName;
+        if (renamed.refusal)
+        {
+            out.refusal = toRefusal(*renamed.refusal);
+            return out;
+        }
+        if (renamed.files.empty())
+        {
+            out.refusal = CodeToolsVsix::RenameRefusal{ "nothing to change" };
+            return out;
+        }
+        out.edit.label = "Rename " + oldName + " to " + newName;
+        for (const build::BobFileEdits& file : renamed.files)
+        {
+            const std::string path = pathOf(file.path);
+            const std::string text = textOf(file.path);
+            CodeToolsVsix::ClassEditFile changed;
+            changed.path = std::filesystem::u8path(path).make_preferred().wstring();
+            for (const build::BobFix& edit : file.edits)
+            {
+                const std::size_t length = edit.range.endOffset - edit.range.offset;
+                changed.edits.push_back(CodeToolsVsix::ByteEdit{ edit.range.offset, length, edit.text });
+                SymbolUsePlace use;
+                use.file = path;
+                use.offset = edit.range.offset;
+                use.length = length;
+                use.note = "becomes " + edit.text;
+                CodeToolsVsix::describeUse(use, text);
+                out.changes.push_back(std::move(use));
+            }
+            out.edit.files.push_back(std::move(changed));
+            out.texts[path] = text;
+        }
+        CodeToolsVsix::sortUses(out.changes);
+        return out;
+    }
+}
