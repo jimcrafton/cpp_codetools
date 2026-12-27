@@ -222,7 +222,7 @@ endif()
 
 FetchContent_Declare(newui
     GIT_REPOSITORY https://github.com/jimcrafton/newui.git
-    GIT_TAG cpptools
+    GIT_TAG main
     GIT_SHALLOW TRUE
     SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty/newui
 )
