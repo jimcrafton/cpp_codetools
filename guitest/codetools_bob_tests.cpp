@@ -127,9 +127,12 @@ TEST(CodetoolsBobGui, ABobProgramIsHighlightedFoldedAndOutlinedAndTypingKeepsIts
     EXPECT_EQ(styleAt(styles, text.find(L"to: (s: string)") ), "function");
 
     // Folded: each multi-line { } block, and the run of comment lines at the top.
-    EXPECT_TRUE(hasFoldAt(styles, classAt + std::wstring(L"class Framed {").size()));
-    EXPECT_TRUE(hasFoldAt(styles, text.find_first_of(L"\r\n")));   // the end of the first comment line
-    EXPECT_FALSE(hasFoldAt(styles, text.find(L"public { frame") + std::wstring(L"public {").size())) << "a block on one line";
+    // They come a moment after the colors.
+    const std::size_t classBody = classAt + std::wstring(L"class Framed {").size();
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return hasFoldAt(app.textStyles("cppEditorText"), classBody); }));
+    const guitest::Reply folded = app.textStyles("cppEditorText");
+    EXPECT_TRUE(hasFoldAt(folded, text.find_first_of(L"\r\n")));   // the end of the first comment line
+    EXPECT_FALSE(hasFoldAt(folded, text.find(L"public { frame") + std::wstring(L"public {").size())) << "a block on one line";
 
     // Outlined: the breadcrumb follows the caret.
     const std::size_t fieldAt = text.find(L"frame: string := \"\"");
