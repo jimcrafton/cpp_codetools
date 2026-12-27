@@ -1,0 +1,60 @@
+#pragma once
+
+#include "IdeContext.h"
+#include "QuickPickController.h"
+#include "WorkerThread.h"
+
+#include <newui/controllers.h>
+
+#include <atomic>
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace CodeToolsVsix
+{
+    struct SymbolEntry;
+}
+
+namespace codetools
+{
+    class ExplorerController;
+    class LanguageController;
+    class ReferencesController;
+
+    // Go to Symbol in File (Ctrl+Shift+O), Go to Symbol in Workspace (Ctrl+T) and Go to File (Ctrl+P): what the quick pick
+    // picks from. Base: newui::Controller. Owner: the root view (createOwned).
+    class GoToController : public newui::Controller
+    {
+    public:
+        static constexpr std::size_t kMaxFiles = 100000;   // listed by Go to File
+
+        // The other controllers are the window's, like this.
+        void bind(IdeContext& context, QuickPickController& pick, ReferencesController& references, ExplorerController& explorer,
+                  std::vector<LanguageController*> languages);
+        void shutdown();
+
+    protected:
+        void beforeDestruction() override;
+
+    private:
+        class FileSymbols;
+        class WorkspaceSymbols;
+        class Files;
+
+        void openItem(const QuickPickItem& item);
+        // As the quick pick shows a symbol; `withFile`: the detail names the file too.
+        static QuickPickItem itemOf(const CodeToolsVsix::SymbolEntry& symbol, bool withFile);
+
+        IdeContext* context_ = nullptr;
+        QuickPickController* pick_ = nullptr;
+        ReferencesController* references_ = nullptr;
+        ExplorerController* explorer_ = nullptr;
+        std::vector<LanguageController*> languages_;
+        std::vector<std::unique_ptr<QuickPickProvider>> providers_;
+        unsigned question_ = 0;   // a popup's: answers for an earlier one are dropped
+        std::shared_ptr<std::atomic<bool>> cancelList_;   // the files being listed
+        WorkerThread worker_;
+    };
+}
