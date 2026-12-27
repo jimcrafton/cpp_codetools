@@ -188,6 +188,8 @@ namespace CodeToolsVsix
         // Go to Definition in a C++ file: reparses, looks up the name at the caret on a worker, then fires
         // onDefinitionFound (unless the text changed meanwhile). False for other kinds of file.
         bool goToDefinition();
+        // Its path, flags and libclang session, for a worker's own questions; null for other kinds of file.
+        std::shared_ptr<CppDocument> cppDocument() const { return document_; }
         newui::Delegate<CppEditor, const DefinitionTarget&> onDefinitionFound;
 
         // What the name at a UTF-16 offset is, in a C++ file: looked up on a worker in the parse the squiggles keep

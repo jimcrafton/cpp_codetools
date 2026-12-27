@@ -59,6 +59,11 @@ namespace codetools
             }
             return newui::SyncReturn::Handled;
         });
+        connect(backend->onRenameWanted, [this](const BobClassEditBackend&, const std::string& path, const std::string& text, std::size_t line,
+                                                std::size_t column, const std::string& newName, build::BobRename& renamed, std::string& error) {
+            bob_->renameNow(path, text, line, column, newName, renamed, error);
+            return newui::SyncReturn::Handled;
+        });
         connect(backend->onFolderWanted, [this](const BobClassEditBackend&, BobFolder& folder) {
             folder = bob_->folderForCheck();
             return newui::SyncReturn::Handled;

@@ -813,6 +813,14 @@ namespace codetools
         add("&Copy", selected, [text]() { text->copy(); });
         add("&Paste", true, [text]() { text->paste(); });
         menu.addChild(newui::MenuItem::Separator());
+        const auto addCommand = [this, &add, &menu](const std::string& label, const std::string& shortcut, const std::string& id) {
+            add(label, context_->commands->enabled(id), [this, id]() { context_->commands->run(id); });
+            menu.children().back()->setShortcutText(shortcut);
+        };
+        addCommand("&Go to Definition", "F12", "edit.goToDefinition");
+        addCommand("Find All &References", "Shift+F12", "edit.findReferences");
+        addCommand("Re&name...", "F2", "edit.rename");
+        menu.addChild(newui::MenuItem::Separator());
         add("&Ask Claude", selected, [this]() { askAboutSelection(nullptr); });
         add("&Explain with Claude", selected, [this]() { askAboutSelection(kExplainPrompt); });
         add("&Fix with Claude", selected, [this]() { askAboutSelection(kFixPrompt); });

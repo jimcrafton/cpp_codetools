@@ -764,6 +764,8 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/ClassDiagramView.cpp
     extension/NativeEditControls/ClassEdits.cpp
     extension/NativeEditControls/CppClassEditBackend.cpp
+    extension/NativeEditControls/CppSymbolQueries.cpp
+    extension/NativeEditControls/SymbolQueries.cpp
     extension/NativeEditControls/MemberEditMenu.cpp
     extension/NativeEditControls/ClassTools.cpp
     extension/NativeEditControls/ChangeSignatureDialog.cpp
@@ -878,6 +880,7 @@ add_executable(codetools
     ide/BobClassesController.cpp
     ide/BobLanguageController.cpp
     ide/BobService.cpp
+    ide/BobSymbols.cpp
     ide/CppLanguageController.cpp
     ide/FontsColorsModel.cpp
     ide/FontsColorsPage.cpp
@@ -899,6 +902,7 @@ add_executable(codetools
     ide/McpDesignerTools.cpp
     ide/McpClassTools.cpp
     ide/McpScriptTools.cpp
+    ide/McpSymbolTools.cpp
     ide/McpTerminalTools.cpp
     ide/McpPolicy.cpp
     ide/McpTools.cpp
@@ -913,6 +917,9 @@ add_executable(codetools
     ide/OutputController.cpp
     ide/ProjectCreator.cpp
     ide/ProjectTemplates.cpp
+    ide/ReferencesController.cpp
+    ide/ReferencesModel.cpp
+    ide/ReferencesPanel.cpp
     ide/RunController.cpp
     ide/RunTarget.cpp
     ide/hosts/BuildHostController.cpp
@@ -923,6 +930,7 @@ add_executable(codetools
     ide/hosts/DocumentHostController.cpp
     ide/hosts/DocumentLookup.cpp
     ide/hosts/ShellHostsController.cpp
+    ide/hosts/SymbolHostController.cpp
     ide/hosts/TerminalHostController.cpp
     ide/hosts/TextEdits.cpp
     ide/scripting/PythonConsolePanel.cpp

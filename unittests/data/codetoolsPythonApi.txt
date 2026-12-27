@@ -140,8 +140,10 @@ output(max_chars: typing.SupportsInt | typing.SupportsIndex = 20000) -> str
 presets() -> list[codetools.Preset]
 problems(notes: bool = False) -> list[codetools.Problem]
 progress(fraction: typing.SupportsFloat | typing.SupportsIndex, message: str = '') -> None
+references(path: str, line: int = 0, column: int = 0, name: str = '', timeout: float = 120) -> dict
 remove_link(target: str, item: str, dry_run: bool = False) -> codetools.CMakeEdit
 remove_source(target: str, path: object, dry_run: bool = False) -> codetools.CMakeEdit
+rename(path: str, new_name: str, line: int = 0, column: int = 0, name: str = '', wait: float = 30, timeout: float = 120) -> dict
 run_command(id: str) -> None
 select_build(preset: str = '', target: str = '') -> None
 targets() -> list[codetools.Target]

@@ -37,4 +37,27 @@ inline BobProblem problemOf(const json5::value& item) {
     return problem;
 }
 
+inline std::optional<BobRefusal> refusalOf(const json5::value& result) {
+    const json5::value refusal = mcp::jget(result, "refusal");
+    if (!refusal.is_object()) {
+        return std::nullopt;
+    }
+    BobRefusal out{text(refusal, "code"), text(refusal, "message"), std::nullopt};
+    const json5::value location = mcp::jget(refusal, "location");
+    if (location.is_object()) {
+        out.location = BobLocation{text(location, "path"), rangeOf(mcp::jget(location, "range"))};
+    }
+    return out;
+}
+
+inline std::vector<std::string> textsOf(const json5::value& list) {
+    std::vector<std::string> out;
+    if (list.is_array()) {
+        for (const json5::value& item : json5::array_view(list)) {
+            out.push_back(item.is_string() ? std::string(item.get_c_str()) : std::string());
+        }
+    }
+    return out;
+}
+
 } // namespace build::bobjson

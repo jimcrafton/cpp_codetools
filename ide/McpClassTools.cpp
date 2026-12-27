@@ -72,11 +72,17 @@ namespace codetools
     mcp::JsonReply McpController::callClassEdit(const json5::value& args)
     {
         mcp::JsonReply applied = runOnUi("class_edit", args);
-        const json5::value& doc = applied.doc();
-        if (!mcp::jget(doc, "ok").get_bool(false))
+        if (!mcp::jget(applied.doc(), "ok").get_bool(false))
         {
             return applied;
         }
+        return withEditChecks(args, applied, {"summary", "undo"}, {"operations", "files"});
+    }
+
+    mcp::JsonReply McpController::withEditChecks(const json5::value& args, const mcp::JsonReply& applied, const std::vector<const char*>& texts,
+                                                 const std::vector<const char*>& lists)
+    {
+        const json5::value& doc = applied.doc();
         const json5::value idValue = mcp::jget(doc, "editId");
         const std::uint64_t id = idValue.is_number() ? static_cast<std::uint64_t>(idValue.get<double>()) : 0;
         // The edit's checks (the compile check among them) run on the class edits' worker: wait for them, a while.
@@ -99,11 +105,11 @@ namespace codetools
         }
 
         mcp::ResultBuilder b;
-        for (const char* key : {"summary", "undo"})
+        for (const char* key : texts)
         {
             b.str(key, mcp::jget(doc, key).get_c_str(""));
         }
-        for (const char* key : {"operations", "files"})
+        for (const char* key : lists)
         {
             b.value(key, mcp::jget(doc, key));
         }

@@ -30,10 +30,9 @@ built. For the C++ language itself, the editor today has:
 | Macro analysis, inactive-code fade, template instantiations, COFF/COMDAT code size, include graph with header impact and prune hints | `cpptools_analysis`, `includeanalysis.h` |
 | `clangFormat` linked (used to format generated code) | `src/codegen/memberedits.cpp` |
 
-**What a user expects first and the editor still lacks** (checked in the code, not only the docs): no go to
-definition from the editor (only the explorer has it), no find references in the editor (the index has
-`referencesTo`, nothing shows it), no code completion, no hover info, no symbol search, no find in files, no
-format document, no quick fixes, no semantic highlighting. In `ide-plan.md` these sat under "Later" with no
+**What a user expects first and the editor still lacks** (2026-12-27; F12, find references, rename, completion and a
+basic hover are built since this was first written): no symbol search, no find in files, no
+format document, no quick fixes for C++, no semantic highlighting. In `ide-plan.md` these sat under "Later" with no
 phase. They are features 20–28 below, and the proposed next milestone.
 
 ### Corrections to the 2026-12-17 draft
@@ -58,10 +57,11 @@ All on the existing libclang session and project index. No new dependency.
 
 | # | Feature | How | Status |
 |---|---|---|---|
-| 20 | Go to definition / declaration (F12, Ctrl+click), switch header/source | `clang_getCursorDefinition` on the open session; the index for other files; declaration extents (CL-3a) pair `.h`/`.cpp` | New (explorer has it) |
-| 21 | Find references in the editor (Shift+F12), with the kind filter | `ProjectIndex::referencesTo(usr)` (CL-3a) + a results panel; this is most of feature 10 | New UI, data built |
+| 20 | Go to definition / declaration (F12, Ctrl+click), switch header/source | `clang_getCursorDefinition` on the open session; the index for other files; declaration extents (CL-3a) pair `.h`/`.cpp` | **F12 built** (C++ and bob); Ctrl+click and switch header/source are new |
+| 21 | Find references in the editor (Shift+F12), with the kind filter | `ProjectIndex::referencesTo(usr)` (CL-3a) + a results panel; this is most of feature 10 | **Built** 2026-12-27 for C++ and bob, see "Find references and rename as built" |
+| 21b | Rename in the editor (F2) | An inline box over the name; ClassEdits' one undo step over all files | **Built** 2026-12-27 for C++ and bob, same section |
 | 22 | Code completion and signature help | `clang_codeCompleteAt` on a **separate completion translation unit** per active editor, with `CacheCompletionResults`, refreshed when idle; not on the diagnostics session (benchmark baseline, below) | **Built** 2026-12-24: `cpptools::CompletionSession` on a worker per file (`CompletionUnit.h`, the last 2 files kept, an option), signature help on `(` and `,`. Median 52 ms after an edit ([benchmarks.md](benchmarks.md)) |
-| 23 | Hover info: type, doc comment, size/alignment, constant value | cursor type + `clang_Cursor_getRawCommentText`; folds in feature 14 | New |
+| 23 | Hover info: type, doc comment, size/alignment, constant value | cursor type + `clang_Cursor_getRawCommentText`; folds in feature 14 | Basic hover built (C++ and bob); size, alignment and values are new |
 | 24 | Go to symbol in file / workspace (Ctrl+Shift+O / Ctrl+T) | the outline and the index | New |
 | 25 | Find in files | Find bar's UI over the folder; editable multibuffer (CCE-24) later | New |
 | 26 | Semantic highlighting | Feature 1's overlay | New |
@@ -665,7 +665,22 @@ captures everything already). BI-4's MSBuild binary log needs its reader (a docu
 ### 9. Call and type hierarchies — *Planned*
 - Incoming/outgoing calls (the index's call references); override chains (CL-0 has bases/derived).
 
-### 10. Typed find-references — *Data built* (CL-3a). UI is feature 21.
+### 10. Typed find-references — *Built* 2026-12-27 (features 21 and 21b)
+
+**Find references and rename as built.**
+- **One interface** (`LanguageController::references`, `prepareRename`, `rename`; plain data in `SymbolQueries.h`), answered
+  off the UI thread. bob: the shared `BobService`. C++: `CppSymbolQueries` on a worker, the open session for the
+  symbol under the caret, then the project index, with files that have unsaved edits read again. Locals and parameters come from
+  their function in the open file. A virtual method and its overrides are one symbol.
+- **References panel** (beside Problems): by file, each line with its kind and the name marked; a filter by kind; Enter or a click
+  goes there, F8 / Shift+F8 step. A new search replaces the last one unless it is pinned.
+- **notSearched is always shown**: files the index hasn't read, macros and templates for C++; bob's own list for bob.
+- **Rename**: Enter applies, Shift+Enter lists the changes in the panel first with "Apply rename", Escape cancels. A refusal keeps
+  the box open with the reason and where. Applied through `ClassEdits` (one undo step, closed files edited in the
+  background, not saved), then its compile check, which reports new errors and undoes nothing.
+- **Refused for C++**: a name that isn't valid or is taken, a macro, a symbol declared outside the folder or in a system header.
+- **Elsewhere**: `find_references` / `rename_symbol` (MCP), `codetools.references` / `codetools.rename` (Python), the class view's
+  rename for bob.
 
 ### 11. Structural search — *Deferred* (CCE-23)
 - Clang AST matchers (clang-query engine), saved queries per project. Revisit after features 20–28.

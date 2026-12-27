@@ -42,6 +42,7 @@ namespace codetools
     class BobService;
     class CppLanguageController;
     class LanguageCommandsController;
+    class ReferencesController;
     class WorkspaceController;
 
     // What the command line asked for.
@@ -124,6 +125,7 @@ namespace codetools
         BobClassesController* bobClasses_ = nullptr;   // owned (createOwned)
         CppLanguageController* cpp_ = nullptr;   // owned (createOwned)
         LanguageCommandsController* languageCommands_ = nullptr;   // owned (createOwned)
+        ReferencesController* references_ = nullptr;   // owned (createOwned)
         newui::StatusPane* statusMessage_ = nullptr;
         newui::StatusPane* statusDebug_ = nullptr;
         newui::StatusPane* statusFolder_ = nullptr;

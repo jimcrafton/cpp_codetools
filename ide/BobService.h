@@ -105,6 +105,17 @@ namespace codetools
         void classes(const std::string& path, build::BobFrontEnd::ClassesHandler handler);
         void complete(const std::string& path, std::size_t line, std::size_t column, build::BobFrontEnd::CompleteHandler handler);
 
+        void references(const std::string& path, std::size_t line, std::size_t column, build::BobFrontEnd::ReferencesHandler handler);
+        void prepareRename(const std::string& path, std::size_t line, std::size_t column, build::BobFrontEnd::PrepareRenameHandler handler);
+        // The edits are into the documents as document() has them; a file that changed meanwhile makes it a refusal.
+        void rename(const std::string& path, std::size_t line, std::size_t column, const std::string& newName,
+                    build::BobFrontEnd::RenameHandler handler);
+        // The same, waited for on the UI thread (a class view's rename), from exactly `text` in the file. False: `error` says why.
+        bool renameNow(const std::string& path, const std::string& text, std::size_t line, std::size_t column, const std::string& newName,
+                       build::BobRename& renamed, std::string& error);
+        // The open documents are brought up to date with the buffers and tabs now.
+        void refresh() { sync(); }
+
         struct Reading
         {
             std::vector<build::BobType> types;
@@ -138,6 +149,8 @@ namespace codetools
         void release(const std::string& key);
         void sync();
         void setText(const std::string& path, const Text& text);
+        // Whether the edits still fit the documents' texts.
+        bool current(const build::BobRename& renamed) const;
         std::optional<build::BobOptions> ownOptions(const std::string& path) const;
         // Says so when the project's bobc was built from other front end sources than this IDE.
         void compareFrontEnds();

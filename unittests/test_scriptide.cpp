@@ -21,7 +21,7 @@ using scripting::ScriptResult;
 namespace {
 
 class FakeIde : public scripting::DocumentHost, public scripting::CommandHost, public scripting::ProblemHost, public scripting::OutputHost,
-                public scripting::BuildHost, public scripting::CMakeHost, public scripting::ClassHost, public scripting::ScriptUndoHost,
+                public scripting::BuildHost, public scripting::CMakeHost, public scripting::ClassHost, public scripting::SymbolHost, public scripting::ScriptUndoHost,
                 public scripting::DesignerHost, public scripting::DebuggerHost, public scripting::CreateHost {
 public:
     scripting::BuildState buildState() override {
@@ -72,6 +72,27 @@ public:
         checks.running = --checkLooks_ > 0;
         checks.problems.push_back({"warning", "a.h", 1, 1, "", "id " + std::to_string(id), "", {}});
         return checks;
+    }
+    unsigned long long startReferences(const scripting::SymbolQuery& q) override {
+        note("references " + q.path + ":" + std::to_string(q.line) + ":" + std::to_string(q.column) + " " + q.name);
+        checkLooks_ = 3;
+        return 21;
+    }
+    unsigned long long startRename(const scripting::SymbolQuery& q, const std::string& newName) override {
+        note("rename " + q.path + " " + q.name + " " + newName);
+        checkLooks_ = 3;
+        return newName == "taken" ? 23 : 22;
+    }
+    bool symbolReady(unsigned long long) override { return --checkLooks_ <= 0; }
+    std::string referencesFound(unsigned long long id) override {
+        return "{\"ok\":true,\"name\":\"area\",\"count\":" + std::to_string(id) + "}";
+    }
+    scripting::SymbolRenameResult applyRename(unsigned long long id, const std::string& who) override {
+        if (id == 23) {
+            throw HostError("there is already a 'taken' (a.h:3)");
+        }
+        checkLooks_ = 2;
+        return {{7, who + ": Rename", {"Renamed area to size"}, {"a.h", "a.cpp"}}, {"in a macro"}};
     }
     void scriptStarting(const std::string& code) override { undo += "[" + code.substr(0, code.find('\n')) + "]"; }
     void scriptEdited(const scripting::FileEdit& edit) override { undo += " " + edit.path + (edit.created ? " (new)" : ""); }
@@ -244,7 +265,7 @@ class IdeModule : public ::testing::Test {
 protected:
     void SetUp() override {
         console().run("import codetools");
-        scripting::setIdeHosts({&ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, nullptr, &ide_, &ide_, &ide_});
+        scripting::setIdeHosts({&ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, nullptr, &ide_, &ide_, &ide_});
     }
     void TearDown() override { scripting::setIdeHosts({}); }
 
@@ -577,6 +598,19 @@ TEST_F(ScriptFiles, HandlersAreListedByWhoAddedThemAndAnMcpRunsGoWithIt) {
     EXPECT_FALSE(scripting::scriptListensTo("file_saved"));
     EXPECT_EQ(handle({"file_saved", "C:\\a.cpp", std::nullopt, std::nullopt}), "");
     EXPECT_EQ(output("codetools.off()"), "1\n");
+}
+
+TEST_F(IdeModule, FindsReferencesAndRenames) {
+    EXPECT_EQ(output("r = codetools.references('a.h', name='area')\n"
+                     "print(r['name'], r['count'], 'ok' in r)\n"
+                     "d = codetools.rename('a.h', 'size', line=3, column=5)\n"
+                     "print(d['operations'], d['files'], d['notes'], d['checks_running'], len(d['problems']))\n"
+                     "try:\n"
+                     "    codetools.rename('a.h', 'taken', name='area')\n"
+                     "except codetools.Error as e:\n"
+                     "    print(e)\n"),
+              "area 21 False\n['Renamed area to size'] ['a.h', 'a.cpp'] ['in a macro'] False 1\nthere is already a 'taken' (a.h:3)\n");
+    EXPECT_EQ(ide_.log, "references a.h:0:0 area\nrename a.h  size\nrename a.h area taken\n");
 }
 
 TEST_F(IdeModule, ItsApiIsTheSnapshots) {

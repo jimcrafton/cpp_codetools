@@ -27,6 +27,11 @@ namespace codetools
         bool handles(const CodeToolsVsix::CppEditor& editor) const override;
         bool goToDefinition(CodeToolsVsix::CppEditor& editor, const std::string& path) override;
 
+        bool handlesFile(const std::string& path) const override;
+        void references(const CodeToolsVsix::SymbolPlace& place, ReferencesHandler handler) override;
+        void prepareRename(const CodeToolsVsix::SymbolPlace& place, RenameStartHandler handler) override;
+        void rename(const CodeToolsVsix::SymbolPlace& place, const std::string& newName, RenameHandler handler) override;
+
     protected:
         bool requestCompletions(CodeToolsVsix::CppEditor& editor, const CompletionAsk& ask) override;
         // After a space that follows a name, a literal or a closing bracket: the receiver's selectors.
@@ -49,6 +54,9 @@ namespace codetools
 
         // sync(), then whether bob can answer for this file; if not and `loud`, says why.
         bool ready(const std::string& path, bool loud);
+        // Whether bob has exactly this text of a file, open or not; if not, `why`. Then the place's line and column.
+        bool readyFor(const CodeToolsVsix::SymbolPlace& place, std::string& why, std::size_t& line, std::size_t& column);
+        std::string textAsRead(const std::string& path) const;   // the text bob has of a file
         void showDiagnostics(const build::BobDiagnostics& diagnostics);
         // Asks for the document's outline; the editor takes it if its text is still the one sent.
         void requestOutline(const std::string& path);

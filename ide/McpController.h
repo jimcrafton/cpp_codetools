@@ -61,6 +61,8 @@ namespace codetools
         static constexpr long long kClassEditWaitSeconds = 30;      // class_edit waits this long for the edit's checks
         static constexpr long long kMaxClassEditWaitSeconds = 120;
         static constexpr int kClassEditPollMs = 100;
+        static constexpr long long kSymbolWaitSeconds = 120;       // a search over a large project
+        static constexpr int kSymbolPollMs = 30;
 
         static constexpr int kDefaultBuildWaitSeconds = 600;
         // run_script
@@ -282,6 +284,13 @@ namespace codetools
         mcp::JsonReply classRead(const std::string& name, const json5::value& args);
         mcp::JsonReply classEdit(const json5::value& args);
         mcp::JsonReply callClassEdit(const json5::value& args);
+        // Waits for the checks of the edit in `applied` (its editId): the answer is its `texts` and `lists`, and what they found.
+        mcp::JsonReply withEditChecks(const json5::value& args, const mcp::JsonReply& applied, const std::vector<const char*>& texts,
+                                      const std::vector<const char*>& lists);
+        // find_references and rename_symbol (McpSymbolTools.cpp): started on the UI thread, finished from the pipe's.
+        mcp::JsonReply startSymbols(const std::string& name, const json5::value& args);
+        mcp::JsonReply finishSymbols(const std::string& name, const json5::value& args, mcp::JsonReply started);
+        mcp::JsonReply renameAnswer(unsigned long long id);
         mcp::JsonReply diagramEdit(const json5::value& args);
         // run_script and script_* (McpScriptTools.cpp). checkScript and scriptText throw HostError; checkScript fills the
         // request and shows the file. startScript runs what the user allowed. scriptResult is for the pipe thread.

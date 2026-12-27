@@ -177,7 +177,14 @@ TEST(BobClassesMcp, ClassesRelationsAndAnAccessEdit) {
     has(now, "parent: Shape?;\\n                msg area -> int32 { return size * size; }\\n            }");
     EXPECT_EQ(readFile(folder.project() / "shapes.bob"), kShapes) << "never saved";
     has(client.call("class_info", R"({"class":"Shape"})"), "\"access\":\"private\"");
-    has(client.call("class_edit", R"({"operations":[{"op":"rename","class":"Shape","member":"size","name":"side"}]})"), "isn't available for bob");
+    // A message renamed: its sends in the other file too.
+    has(client.call("class_edit", R"({"operations":[{"op":"set_access","class":"Shape","member":"area","access":"public"}]})"), "\"ok\":true");
+    edited = client.call("class_edit", R"({"operations":[{"op":"rename","class":"Shape","member":"area","name":"extent"}]})");
+    EXPECT_TRUE(edited["ok"].get_bool(false)) << text(edited);
+    std::string appPath = path;
+    appPath.replace(appPath.rfind("shapes.bob"), 10, "app.bob");
+    has(client.call("read_document", "{\"path\":\"" + appPath + "\"}"), "return s extent;");
+    has(client.call("class_info", R"({"class":"Shape"})"), "extent");
 }
 
 TEST(BobClassesGui, SymbolsADiagramAndAnAccessDrag) {

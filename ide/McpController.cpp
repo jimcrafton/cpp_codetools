@@ -310,6 +310,16 @@ namespace codetools
         {
             path = argString(args, "path");
         }
+        else if (name == "rename_symbol")
+        {
+            // It takes a path relative to the open folder, which may still lead out of it.
+            std::filesystem::path full = std::filesystem::u8path(argString(args, "path"));
+            if (!full.empty() && full.is_relative() && !explorer_.folder().empty())
+            {
+                full = std::filesystem::u8path(explorer_.folder()) / full;
+            }
+            path = full.lexically_normal().u8string();
+        }
         return !path.empty() && std::filesystem::path(newui::utf8ToWide(path)).is_absolute() ? path : std::string();
     }
 
@@ -452,7 +462,7 @@ namespace codetools
             }
             return Verdict::AskUser;
         }
-        if (name == "read_document" || name == "open_document" || name == "debug_source")
+        if (name == "read_document" || name == "open_document" || name == "debug_source" || name == "find_references")
         {
             request.kind = Ask::Read;
             std::string path = argString(args, name == "debug_source" ? "file" : "path");
@@ -952,6 +962,10 @@ namespace codetools
             return mcp::errorResult(refused);
         }
         OutputController::append(who + name + (subject.empty() ? "" : " " + subject));
+        if (name == "find_references" || name == "rename_symbol")
+        {
+            return finishSymbols(name, args, callGuarded(name, args));
+        }
         if (McpPolicy::asksFirst(name))
         {
             return callGuarded(name, args);
@@ -1121,6 +1135,10 @@ namespace codetools
             if (name == "class_edit")
             {
                 return classEdit(args);
+            }
+            if (name == "find_references" || name == "rename_symbol")
+            {
+                return startSymbols(name, args);
             }
             if (name == "diagram_edit")
             {

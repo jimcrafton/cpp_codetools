@@ -3,6 +3,7 @@
 #include "cpptools/compileflags.h"
 #include "cpptools/log.h"
 #include "cpptools/parser.h"
+#include "clangunit.h"
 #include "clangutil.h"
 
 #include <clang-c/Index.h>
@@ -1150,6 +1151,52 @@ CXChildVisitResult collectReferences(CXCursor cursor, CXCursor /*parent*/, CXCli
     return CXChildVisit_Recurse;
 }
 
+// usesIn(): one symbol's places.
+struct UseSearch {
+    ExtractContext extract;
+    std::string usr;
+    std::vector<SymbolUse> found;
+};
+
+CXChildVisitResult collectUses(CXCursor cursor, CXCursor /*parent*/, CXClientData data) {
+    auto* search = static_cast<UseSearch*>(data);
+    CXFile expandedIn = nullptr;
+    clang_getExpansionLocation(clang_getCursorLocation(cursor), &expandedIn, nullptr, nullptr, nullptr);
+    if (expandedIn == nullptr || clang_File_isEqual(expandedIn, search->extract.mainFile) == 0) {
+        return CXChildVisit_Continue;
+    }
+    const CXCursorKind kind = clang_getCursorKind(cursor);
+    noteUses(search->extract, cursor, kind);
+    SymbolUse use;
+    if (clang_isDeclaration(kind) != 0) {
+        if (detail::usrOf(cursor) == search->usr) {
+            CXFile file = nullptr;
+            unsigned line = 0;
+            unsigned column = 0;
+            unsigned offset = 0;
+            clang_getFileLocation(clang_getCursorLocation(cursor), &file, &line, &column, &offset);
+            unsigned spelled = 0;
+            clang_getSpellingLocation(clang_getCursorLocation(cursor), nullptr, nullptr, nullptr, &spelled);
+            use.site.line = line;
+            use.site.column = column;
+            use.site.offset = offset;
+            use.site.endOffset = offset + toStdString(clang_getCursorSpelling(cursor)).size();
+            use.site.inMacro = spelled != offset;
+            use.declaration = true;
+            use.definition = clang_isCursorDefinition(cursor) != 0;
+            search->found.push_back(use);
+        }
+    } else if (clang_isReference(kind) != 0 || kind == CXCursor_DeclRefExpr || kind == CXCursor_MemberRefExpr) {
+        const CXCursor referenced = clang_getCursorReferenced(cursor);
+        if (!clang_Cursor_isNull(referenced) && detail::usrOf(referenced) == search->usr &&
+            siteOf(search->extract, cursor, kind, use.site)) {
+            use.site.kind = referenceKindOf(search->extract, cursor, kind, referenced);
+            search->found.push_back(use);
+        }
+    }
+    return CXChildVisit_Recurse;
+}
+
 struct InclusionContext {
     ExtractContext* extract;
 };
@@ -1458,6 +1505,33 @@ private:
         }
     }
 };
+
+std::string detail::usrOf(CXCursor declaration) {
+    const CXCursor templated = clang_getSpecializedCursorTemplate(declaration);
+    return toStdString(clang_getCursorUSR(clang_Cursor_isNull(templated) ? declaration : templated));
+}
+
+std::vector<SymbolUse> detail::usesIn(CXTranslationUnit unit, const std::string& path, const std::string& usr) {
+    IndexedFile file;
+    const Roots roots;
+    UseSearch search{ ExtractContext{ &file, &roots, path }, usr, {} };
+    search.extract.unit = unit;
+    search.extract.mainFile = clang_getFile(unit, path.c_str());
+    if (search.extract.mainFile == nullptr || usr.empty()) {
+        return {};
+    }
+    std::size_t size = 0;
+    search.extract.contents = clang_getFileContents(unit, search.extract.mainFile, &size);
+    search.extract.contentsSize = search.extract.contents != nullptr ? size : 0;
+    clang_visitChildren(clang_getTranslationUnitCursor(unit), &collectUses, &search);
+    std::stable_sort(search.found.begin(), search.found.end(), [](const SymbolUse& a, const SymbolUse& b) {
+        return a.site.offset != b.site.offset ? a.site.offset < b.site.offset : a.declaration && !b.declaration;
+    });
+    search.found.erase(std::unique(search.found.begin(), search.found.end(), [](const SymbolUse& a, const SymbolUse& b) {
+        return a.site.offset == b.site.offset;
+    }), search.found.end());
+    return std::move(search.found);
+}
 
 ProjectIndex::ProjectIndex() : impl_(std::make_unique<Impl>()) {}
 ProjectIndex::~ProjectIndex() = default;

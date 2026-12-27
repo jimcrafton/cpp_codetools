@@ -149,6 +149,35 @@ def edit_classes(operations, wait=30):
         if not running or _time.monotonic() >= end:
             return {"operations": done, "files": files, "problems": problems, "checks_running": running}
         _time.sleep(0.05)
+
+def _symbol(start, timeout):
+    id = start()
+    end = _time.monotonic() + timeout
+    while not _symbol_ready(id):
+        if _time.monotonic() >= end:
+            raise Error("the search is still running")
+        _time.sleep(0.02)
+    return id
+
+def references(path, line=0, column=0, name="", timeout=120):
+    """references(path: str, line: int = 0, column: int = 0, name: str = '', timeout: float = 120) -> dict
+
+    Every use of the C++ or bob symbol at a place (line and column from 1), or of the first symbol called name in the file
+    (on line, if given): 'name', 'count', 'references' (file, line, column, kind, text) and 'notSearched'."""
+    return _tree(_references_found(_symbol(lambda: _start_references(str(path), line, column, name), timeout)))
+
+def rename(path, new_name, line=0, column=0, name="", wait=30, timeout=120):
+    """rename(path: str, new_name: str, line: int = 0, column: int = 0, name: str = '', wait: float = 30, timeout: float = 120) -> dict
+
+    Renames the symbol at every use, as one undo step; which one, as references() takes it. Waits up to wait seconds for the
+    compile check, and returns what was done, the files changed, notes on places left as they are, and the problems found."""
+    id, done, files, notes = _apply_rename(_symbol(lambda: _start_rename(str(path), new_name, line, column, name), timeout))
+    end = _time.monotonic() + wait
+    while True:
+        running, problems = _class_checks(id)
+        if not running or _time.monotonic() >= end:
+            return {"operations": done, "files": files, "notes": notes, "problems": problems, "checks_running": running}
+        _time.sleep(0.05)
 )PY";
     }
 
@@ -215,6 +244,31 @@ def edit_classes(operations, wait=30):
         defineGuarded(module, "_class_checks", [](unsigned long long id) {
             const ClassChecks checks = callHost([&]() { return needHost(ideHosts().classes).classChecks(id); });
             return py::make_tuple(checks.running, checks.problems);
+        });
+
+        defineGuarded(module, "_start_references", [](const std::string& path, std::size_t line, std::size_t column, const std::string& name) {
+            return callHost([&]() { return needHost(ideHosts().symbols).startReferences({path, line, column, name}); });
+        });
+        defineGuarded(module, "_start_rename", [](const std::string& path, const std::string& newName, std::size_t line, std::size_t column,
+                                                  const std::string& name) {
+            return callHost([&]() { return needHost(ideHosts().symbols).startRename({path, line, column, name}, newName); });
+        });
+        defineGuarded(module, "_symbol_ready", [](unsigned long long id) {
+            return callHost([&]() { return needHost(ideHosts().symbols).symbolReady(id); });
+        });
+        defineGuarded(module, "_references_found", [](unsigned long long id) {
+            return callHost([&]() { return needHost(ideHosts().symbols).referencesFound(id); });
+        });
+        defineGuarded(module, "_apply_rename", [](unsigned long long id) {
+            const SymbolRenameResult result = callHost([&]() {
+                SymbolRenameResult done = needHost(ideHosts().symbols).applyRename(id, "Python");
+                if (ideHosts().undo != nullptr && done.edit.id != 0)
+                {
+                    done.edit.id = ideHosts().undo->scriptEditedClasses();
+                }
+                return done;
+            });
+            return py::make_tuple(result.edit.id, result.edit.operations, result.edit.files, result.notes);
         });
 
         module.attr("_time") = py::module_::import("time");

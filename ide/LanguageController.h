@@ -3,6 +3,7 @@
 #include "IdeContext.h"
 
 #include <CppEditor.h>
+#include <SymbolQueries.h>
 
 #include <newui/piecetree.h>
 #include <newui/controllers.h>
@@ -10,6 +11,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -47,6 +49,16 @@ namespace codetools
         // Go to Definition at the editor's caret; the answer comes later, through definitionFound(). False when it
         // can't be asked (the reason already said).
         virtual bool goToDefinition(CodeToolsVsix::CppEditor& editor, const std::string& path) = 0;
+        // Whether a file, open or not, is this language's.
+        virtual bool handlesFile(const std::string& path) const = 0;
+        // Every use of the symbol at the place; whether it can be renamed, and with what to start; and the rename worked out,
+        // not applied. The work is off the UI thread, the answer on it; none comes once the language is stopped.
+        using ReferencesHandler = std::function<void(const CodeToolsVsix::SymbolReferences&)>;
+        using RenameStartHandler = std::function<void(const CodeToolsVsix::RenameStart&)>;
+        using RenameHandler = std::function<void(const CodeToolsVsix::SymbolRename&)>;
+        virtual void references(const CodeToolsVsix::SymbolPlace& place, ReferencesHandler handler) = 0;
+        virtual void prepareRename(const CodeToolsVsix::SymbolPlace& place, RenameStartHandler handler) = 0;
+        virtual void rename(const CodeToolsVsix::SymbolPlace& place, const std::string& newName, RenameHandler handler) = 0;
         // The UTF-16 offset of a 1-based line and column in code points (what the language servers say); npos when the
         // text is shorter. lineColumnOf() the other way.
         static std::size_t offsetOf(const std::wstring& text, std::size_t line, std::size_t column);

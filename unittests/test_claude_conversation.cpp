@@ -174,6 +174,10 @@ TEST_F(ClaudeConversation, ToolSummaries) {
     // CL-5: the class tools.
     EXPECT_EQ(Cv::toolSummary("mcp__codetools__class_info", R"({"class":"geo::Shape"})", file, line), "Read class geo::Shape");
     EXPECT_EQ(Cv::toolSummary("mcp__codetools__class_find", R"({"filter":"shape"})", file, line), "Found classes matching \"shape\"");
+    EXPECT_EQ(Cv::toolSummary("mcp__codetools__find_references", R"({"path":"C:\\a\\geo.h","line":4,"column":9})", file, line),
+              "Found the uses of the symbol at geo.h:4");
+    EXPECT_EQ(Cv::toolSummary("mcp__codetools__rename_symbol", R"({"path":"C:\\a\\geo.h","name":"area","newName":"size"})", file, line),
+              "Renamed area to size");
     EXPECT_EQ(Cv::toolSummary("mcp__codetools__class_relations", R"({"class":"Canvas"})", file, line), "Read the relations of Canvas");
     EXPECT_EQ(Cv::toolSummary("mcp__codetools__class_edit",
                               R"({"operations":[{"op":"rename","class":"Shape","member":"area","name":"surfaceArea"}]})", file, line),

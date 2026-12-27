@@ -1,12 +1,178 @@
 #include "CppLanguageController.h"
 
+#include "DocumentsController.h"
+#include "ExplorerController.h"
+
+#include <CppDiagnostics.h>
+#include <ProjectExplorer.h>
+#include <WorkspaceInfo.h>
+
 #include <newui/runloop.h>
 #include <newui/utils.h>
 
 #include <cwctype>
+#include <exception>
+#include <filesystem>
 
 namespace codetools
 {
+    void CppLanguageController::bind(IdeContext& context, ExplorerController& explorer)
+    {
+        LanguageController::bind(context);
+        explorer_ = &explorer;
+    }
+
+    bool CppLanguageController::handlesFile(const std::string& path) const
+    {
+        return CodeToolsVsix::CppEditor::fileKindFor(std::filesystem::u8path(path).wstring()) == CodeToolsVsix::CppEditor::FileKind::Cpp;
+    }
+
+    void CppLanguageController::stopLanguage()
+    {
+        cancel_->store(true);
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            stopping_ = true;
+            jobs_.clear();
+        }
+        wake_.notify_all();
+        if (worker_.joinable())
+        {
+            worker_.join();   // what it posted meanwhile must not run
+            loop_->cancelPosts(this);
+        }
+    }
+
+    void CppLanguageController::work()
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        while (true)
+        {
+            wake_.wait(lock, [this]() { return stopping_ || !jobs_.empty(); });
+            if (stopping_)
+            {
+                return;
+            }
+            const std::function<void()> job = std::move(jobs_.front());
+            jobs_.pop_front();
+            lock.unlock();
+            job();
+            lock.lock();
+        }
+    }
+
+    void CppLanguageController::ask(const CodeToolsVsix::SymbolPlace& place, SymbolJob job)
+    {
+        sync();
+        CodeToolsVsix::CppSymbolQueries::Context context;
+        if (const CodeToolsVsix::ProjectExplorer* explorer = explorer_->explorer(); explorer != nullptr && !explorer_->folder().empty())
+        {
+            context.index = explorer->sharedIndex();
+            context.folder = explorer->rootPath();
+            context.indexing = explorer->isLoading();
+            context.unindexed = [index = context.index, folder = context.folder]() {
+                return CodeToolsVsix::ProjectExplorer::unindexedFilesIn(folder, *index, kMaxUnindexedFiles);
+            };
+        }
+        context.flags = [](const std::string& file) { return CodeToolsVsix::WorkspaceInfo::instance().compileFlagsFor(file).args; };
+        context.cancel = cancel_;
+        // The unsaved texts the workspace knows (hidden buffers too), and each tab's as it is this moment.
+        context.buffers = CodeToolsVsix::WorkspaceInfo::instance().unsavedTexts();
+        std::shared_ptr<CodeToolsVsix::CppDocument> document;
+        for (const OpenDocument& open : openDocuments())
+        {
+            const std::string key = cpptools::ProjectIndex::normalizePath(open.path);
+            for (auto it = context.buffers.begin(); it != context.buffers.end();)
+            {
+                it = newui::toLowerCase(cpptools::ProjectIndex::normalizePath(it->first)) == newui::toLowerCase(key) ? context.buffers.erase(it)
+                                                                                                                     : std::next(it);
+            }
+            if (open.editor->isDirty())
+            {
+                context.buffers[key] = std::make_shared<const std::string>(newui::utf16ToUtf8(open.editor->textControl()->model().text()));
+            }
+            if (open.editor->analyzes() && newui::toLowerCase(key) == newui::toLowerCase(cpptools::ProjectIndex::normalizePath(place.path)))
+            {
+                document = open.editor->cppDocument();
+            }
+        }
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (stopping_)
+            {
+                return;
+            }
+            jobs_.push_back([this, context, document, job]() mutable {
+                if (document != nullptr)
+                {
+                    context.session = &document->session();   // kept by `document`
+                    context.sessionPath = document->path();
+                    context.sessionFlags = document->flags().args;
+                }
+                CodeToolsVsix::CppSymbolQueries queries(context);
+                if (std::function<void()> answer = job(queries); answer && !cancel_->load())
+                {
+                    loop_->post(this, std::move(answer));
+                }
+            });
+        }
+        if (!worker_.joinable())
+        {
+            worker_ = std::thread([this]() { work(); });
+        }
+        wake_.notify_one();
+    }
+
+    void CppLanguageController::references(const CodeToolsVsix::SymbolPlace& place, ReferencesHandler handler)
+    {
+        ask(place, [place, handler](CodeToolsVsix::CppSymbolQueries& queries) -> std::function<void()> {
+            CodeToolsVsix::SymbolReferences found;
+            try
+            {
+                found = queries.references(place);
+            }
+            catch (const std::exception& e)
+            {
+                found = CodeToolsVsix::SymbolReferences();
+                found.error = std::string("the search failed: ") + e.what();
+            }
+            return [handler, found]() { handler(found); };
+        });
+    }
+
+    void CppLanguageController::prepareRename(const CodeToolsVsix::SymbolPlace& place, RenameStartHandler handler)
+    {
+        ask(place, [place, handler](CodeToolsVsix::CppSymbolQueries& queries) -> std::function<void()> {
+            CodeToolsVsix::RenameStart start;
+            try
+            {
+                start = queries.prepareRename(place);
+            }
+            catch (const std::exception& e)
+            {
+                start.refusal = CodeToolsVsix::RenameRefusal{ std::string("the rename failed: ") + e.what() };
+            }
+            return [handler, start]() { handler(start); };
+        });
+    }
+
+    void CppLanguageController::rename(const CodeToolsVsix::SymbolPlace& place, const std::string& newName, RenameHandler handler)
+    {
+        ask(place, [place, newName, handler](CodeToolsVsix::CppSymbolQueries& queries) -> std::function<void()> {
+            CodeToolsVsix::SymbolRename renamed;
+            try
+            {
+                renamed = queries.rename(place, newName);
+            }
+            catch (const std::exception& e)
+            {
+                renamed = CodeToolsVsix::SymbolRename();
+                renamed.refusal = CodeToolsVsix::RenameRefusal{ std::string("the rename failed: ") + e.what() };
+            }
+            return [handler, renamed]() { handler(renamed); };
+        });
+    }
+
     bool CppLanguageController::handles(const CodeToolsVsix::CppEditor& editor) const
     {
         return editor.fileKind() == CodeToolsVsix::CppEditor::FileKind::Cpp;

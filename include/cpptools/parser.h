@@ -47,6 +47,26 @@ struct SymbolLocation {
     std::size_t offset = 0;
 };
 
+struct SymbolUse;   // projectindex.h
+
+// What the name at a place stands for (Session::symbolAt): what Find References and Rename are about.
+struct SymbolAt {
+    std::string usr;           // the class's for a constructor or destructor, the template's for a use of an instance
+    std::string name;          // the word a rename replaces
+    std::string description;   // as describeAt()
+    bool isClass = false;
+    bool local = false;        // written inside a function, a parameter or a template parameter: only this file has uses
+    bool canRename = true;     // false: an operator, or something without a name of its own
+    std::size_t nameOffset = 0;                  // of the word at the place asked about (a destructor's: after its ~)
+    std::vector<SymbolLocation> declarations;    // the first one, and the definition when it is another
+    struct Overridden {
+        std::string usr;
+        std::string name;      // qualified
+        SymbolLocation location;
+    };
+    std::vector<Overridden> overrides;           // every method it overrides, at any distance
+};
+
 // What code completion offers at a position (Session::completeAt).
 struct Completion {
     std::string name;     // the text to type: the declaration's name, or a keyword
@@ -176,6 +196,13 @@ public:
     // Where the name at byte `offset` is defined: its definition when the translation unit has it, else its
     // declaration; on a definition itself, its first declaration if that is elsewhere. False when not on a name.
     bool definitionAt(std::size_t offset, SymbolLocation& out) const;
+
+    // What the name at byte `offset` stands for. False when it isn't on a name (or nothing is parsed).
+    bool symbolAt(std::size_t offset, SymbolAt& out) const;
+    // Every place in the file itself that names the symbol with this USR, declarations included, by offset.
+    std::vector<SymbolUse> usesOf(const std::string& usr) const;
+    // The identifier at byte `offset` when the file, or one it includes, #defines a macro of that name; else "".
+    std::string macroAt(std::size_t offset) const;
 
 private:
     static bool isReservedWord(const std::string& name);

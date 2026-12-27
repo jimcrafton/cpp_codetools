@@ -122,6 +122,13 @@ struct ReferenceSite {
     bool inMacro = false;        // written inside a macro's definition: renaming it here means editing the macro
 };
 
+// A place in one file that names a symbol (Session::usesOf): a reference, or its declaration there.
+struct SymbolUse {
+    ReferenceSite site;
+    bool declaration = false;
+    bool definition = false;   // a declaration that is one: a body, a class's braces
+};
+
 // A reference, as referencesTo() lists it.
 struct Reference {
     std::string file;   // normalized

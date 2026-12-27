@@ -67,6 +67,10 @@
               { type: "MenuItem", text: "Undo Last Class Edit" },
               { type: "MenuItem", text: "", separator: true },
               { type: "MenuItem", text: "Go to Definition", shortcutText: "F12" },
+              { type: "MenuItem", text: "Find All References", shortcutText: "Shift+F12" },
+              { type: "MenuItem", text: "Next Reference", shortcutText: "F8" },
+              { type: "MenuItem", text: "Previous Reference", shortcutText: "Shift+F8" },
+              { type: "MenuItem", text: "Rename...", shortcutText: "F2" },
               { type: "MenuItem", text: "Quick Fix", shortcutText: "Ctrl+." },
               { type: "MenuItem", text: "Complete", shortcutText: "Ctrl+Space" }
             ]
@@ -80,6 +84,7 @@
               { type: "MenuItem", text: "Debug" },
               { type: "MenuItem", text: "Build" },
               { type: "MenuItem", text: "Problems" },
+              { type: "MenuItem", text: "References" },
               { type: "MenuItem", text: "Terminal" },
               { type: "MenuItem", text: "Python Console" },
               { type: "MenuItem", text: "Claude" },

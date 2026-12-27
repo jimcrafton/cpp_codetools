@@ -167,7 +167,7 @@ namespace codetools
     bool BobClassEditBackend::supports(MemberEditRequest::Op op) const
     {
         using Op = MemberEditRequest::Op;
-        return op == Op::Access || op == Op::Delete || op == Op::AddField || op == Op::AddMethod;
+        return op == Op::Access || op == Op::Delete || op == Op::Rename || op == Op::AddField || op == Op::AddMethod;
     }
 
     BobFolder BobClassEditBackend::around(const BobFolder& folder, const std::string& path)
@@ -242,6 +242,70 @@ namespace codetools
         return { [related, subject](const EditCheckInput& input) { return newErrors(*related, subject, input); } };
     }
 
+    bool BobClassEditBackend::planRename(const MemberEditRequest& request, const std::string& path, const bobclasses::Source& source,
+                                         ClassEdit& edit, std::string& error) const
+    {
+        build::BobRange at;
+        std::string name;
+        for (const build::BobType& type : source.types)
+        {
+            if (bobclasses::typeId(type) != request.classId)
+            {
+                continue;
+            }
+            if (request.memberId.empty())
+            {
+                at = type.nameRange;
+                name = type.name;
+            }
+            for (const build::BobField& field : type.fields)
+            {
+                if (bobclasses::fieldId(type, field) == request.memberId)
+                {
+                    at = field.nameRange;
+                    name = field.name;
+                }
+            }
+            for (const build::BobMessage& message : type.messages)
+            {
+                if (bobclasses::messageId(type, message) == request.memberId)
+                {
+                    at = message.nameRange;
+                    name = message.selector;
+                }
+            }
+        }
+        if (at.line == 0)
+        {
+            error = "it isn't in the file any more";
+            return false;
+        }
+        build::BobRename renamed;
+        onRenameWanted.syncCallFirst(*this, path, source.text, at.line, at.column, request.text, renamed, error);
+        if (!error.empty())
+        {
+            return false;
+        }
+        if (renamed.files.empty())
+        {
+            error = "nothing to change";
+            return false;
+        }
+        // No check of its own: bob analyzed the result before it answered.
+        for (const build::BobFileEdits& changed : renamed.files)
+        {
+            CodeToolsVsix::ClassEditFile file;
+            file.path = widePath(changed.path);
+            for (const build::BobFix& fix : changed.edits)
+            {
+                file.edits.push_back(CodeToolsVsix::ByteEdit{ fix.range.offset, fix.range.endOffset - fix.range.offset, fix.text });
+            }
+            edit.files.push_back(std::move(file));
+        }
+        edit.label = "Rename " + name + " to " + request.text;
+        return true;
+    }
+
     bool BobClassEditBackend::plan(const MemberEditRequest& request, const EditContext& context, ClassEdit& edit, std::string& error) const
     {
         using Op = MemberEditRequest::Op;
@@ -263,6 +327,10 @@ namespace codetools
         if (!error.empty())
         {
             return false;
+        }
+        if (request.op == Op::Rename)
+        {
+            return planRename(request, path, source, edit, error);
         }
         CodeToolsVsix::ClassEditFile file;
         file.path = widePath(path);

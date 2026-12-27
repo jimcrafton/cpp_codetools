@@ -112,6 +112,10 @@ std::string designerOperation(const json5::value& op) {
     return kind;
 }
 
+bool endsWith(const std::string& text, const std::string& end) {
+    return text.size() >= end.size() && text.compare(text.size() - end.size(), end.size(), end) == 0;
+}
+
 // The last part of a qualified name.
 std::string lastPart(const std::string& qualified) {
     const std::size_t colon = qualified.rfind("::");
@@ -133,6 +137,17 @@ std::string classSummary(const std::string& tool, const json5::value& in) {
     }
     if (tool == "diagram_edit") {
         return "Edited the diagram";
+    }
+    if (tool == "find_references" || tool == "rename_symbol") {
+        std::string what = str(in, "name");
+        const std::string path = str(in, "path");
+        const std::size_t slash = path.find_last_of("\\/");
+        const json5::value at = mcp::jget(in, "line");
+        if (what.empty()) {
+            what = "the symbol at " + (slash == std::string::npos ? path : path.substr(slash + 1)) +
+                   (at.is_number() ? ":" + std::to_string(static_cast<int>(at.get<double>())) : std::string());
+        }
+        return tool == "find_references" ? "Found the uses of " + what : "Renamed " + what + " to " + str(in, "newName");
     }
     std::string out;
     for (const json5::value& op : json5::array_view(mcp::jget(in, "operations"))) {
@@ -255,7 +270,7 @@ std::string Conversation::toolSummary(const std::string& name, const std::string
             return std::string(v.verb) + " " + shown;
         }
     }
-    if (parsed && (tool.rfind("class_", 0) == 0 || tool == "diagram_edit")) {
+    if (parsed && (tool.rfind("class_", 0) == 0 || tool == "diagram_edit" || tool == "find_references" || tool == "rename_symbol")) {
         return cut(classSummary(tool, in), kMaxInputSummaryChars * 2);
     }
     if (parsed && tool.rfind("designer_", 0) == 0) {
@@ -281,7 +296,7 @@ void Conversation::renderTool(Block& b) const {
     int line = 0;
     std::string summary = toolSummary(b.name, b.input, file, line);
     // class_edit: once it is done, its answer's words ("Renamed Shape::area to surfaceArea (5 files)").
-    if (b.finished && !b.failed && !b.denied && b.name.size() >= 10 && b.name.compare(b.name.size() - 10, 10, "class_edit") == 0) {
+    if (b.finished && !b.failed && !b.denied && (endsWith(b.name, "class_edit") || endsWith(b.name, "rename_symbol"))) {
         const std::string exact = resultSummary(b.result);
         if (!exact.empty()) {
             summary = cut(exact, kMaxInputSummaryChars * 4);

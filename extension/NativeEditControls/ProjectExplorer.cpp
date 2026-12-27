@@ -1229,12 +1229,17 @@ namespace CodeToolsVsix
 
     std::vector<std::string> ProjectExplorer::unindexedFiles(std::size_t limit) const
     {
+        return index_ != nullptr ? unindexedFilesIn(root_, *index_, limit) : std::vector<std::string>();
+    }
+
+    std::vector<std::string> ProjectExplorer::unindexedFilesIn(const std::string& root, const cpptools::ProjectIndex& index, std::size_t limit)
+    {
         std::vector<std::string> out;
-        if (root_.empty() || index_ == nullptr) {
+        if (root.empty()) {
             return out;
         }
         std::error_code ec;
-        fs::recursive_directory_iterator it(fs::u8path(root_), fs::directory_options::skip_permission_denied, ec);
+        fs::recursive_directory_iterator it(fs::u8path(root), fs::directory_options::skip_permission_denied, ec);
         for (; !ec && it != fs::recursive_directory_iterator() && out.size() < limit; it.increment(ec)) {
             const std::string name = it->path().filename().u8string();
             if (it->is_directory(ec)) {
@@ -1250,7 +1255,7 @@ namespace CodeToolsVsix
                 source = source || extension == kind;
             }
             const std::string path = it->path().generic_u8string();
-            if (source && !index_->hasFile(path)) {
+            if (source && !index.hasFile(path)) {
                 out.push_back(path);
             }
         }

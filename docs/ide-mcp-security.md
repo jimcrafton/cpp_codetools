@@ -298,6 +298,15 @@ What one Allow covers (2026-12-24):
   files, and that it opens and runs CMake. If the template's files changed before the answer, nothing is made.
 - Templates are the shipped ones and the user's own (beside `settings.json5`), never the open folder's.
 - `edit_document` doesn't create files; its error for a missing one names `new_file`.
+
+**Symbols (2026-12-27).**
+- `find_references` is read-only and `rename_symbol` standard. `path` is in the path table, so a share is refused before
+  anything touches it, and a file outside the open folder asks first, as for `read_document` and `edit_document`. A relative
+  path is resolved against the folder before that check, so `..` asks too.
+- That question covers the named file only. A rename that would change any file outside the open folder is refused whole
+  (`McpPolicy::resolvesUnder`, links followed), even when the named file was allowed.
+- It edits the editors' text, not the disk, as one undo step; it counts as MCP's edits, and "Undo this turn" takes it back.
+- `find_references` shows lines of files in the folder the client didn't name. It could read those anyway.
 - A script run by `run_script` can't call `codetools.new_project`: its one Allow doesn't cover a new project in the window. This
   keeps the bar honest, but it isn't a sandbox (see "Not covered" above).
 

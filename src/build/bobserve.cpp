@@ -509,4 +509,79 @@ void BobServer::diagnostics(const std::string& path, DiagnosticsAnswer handler) 
     });
 }
 
+void BobServer::references(const std::string& path, std::size_t line, std::size_t column, ReferencesHandler handler) {
+    std::string params = positionParams(path, line, column);
+    params.pop_back();
+    params += ",\"includeDeclaration\":true}";
+    request("references", path, params, [handler](bool ok, const std::string& answer) {
+        BobReferences found;
+        mcp::JsonReply doc;
+        ok = ok && !json5::from_string(answer, doc.doc());
+        if (ok) {
+            const json5::value result = mcp::jget(doc.doc(), "result");
+            const json5::value list = mcp::jget(result, "references");
+            if (list.is_array()) {
+                for (const json5::value& item : json5::array_view(list)) {
+                    BobReference use{text(item, "path"), rangeOf(mcp::jget(item, "range")), text(item, "kind"), {}, mcp::jget(item, "implied").get_bool(false)};
+                    const json5::value parts = mcp::jget(item, "parts");
+                    if (parts.is_array()) {
+                        for (const json5::value& part : json5::array_view(parts)) {
+                            use.parts.push_back(rangeOf(part));
+                        }
+                    }
+                    found.references.push_back(std::move(use));
+                }
+            }
+            found.notSearched = bobjson::textsOf(mcp::jget(result, "notSearched"));
+            found.notAnalyzed = bobjson::textsOf(mcp::jget(result, "notAnalyzed"));
+        }
+        handler(ok, found);
+    });
+}
+
+void BobServer::prepareRename(const std::string& path, std::size_t line, std::size_t column, PrepareRenameHandler handler) {
+    request("prepareRename", path, positionParams(path, line, column), [handler](bool ok, const std::string& answer) {
+        BobPrepareRename prepared;
+        mcp::JsonReply doc;
+        ok = ok && !json5::from_string(answer, doc.doc());
+        if (ok) {
+            const json5::value result = mcp::jget(doc.doc(), "result");
+            prepared.range = rangeOf(mcp::jget(result, "range"));
+            prepared.placeholder = text(result, "placeholder");
+            prepared.refusal = bobjson::refusalOf(result);
+        }
+        handler(ok, prepared);
+    });
+}
+
+void BobServer::rename(const std::string& path, std::size_t line, std::size_t column, const std::string& newName, RenameHandler handler) {
+    std::string params = positionParams(path, line, column);
+    params.pop_back();
+    params += ",\"newName\":" + mcp::jsonQuote(newName) + "}";
+    request("rename", path, params, [handler](bool ok, const std::string& answer) {
+        BobRename renamed;
+        mcp::JsonReply doc;
+        ok = ok && !json5::from_string(answer, doc.doc());
+        if (ok) {
+            const json5::value result = mcp::jget(doc.doc(), "result");
+            const json5::value files = mcp::jget(result, "files");
+            if (files.is_array()) {
+                for (const json5::value& item : json5::array_view(files)) {
+                    const json5::value stamp = mcp::jget(item, "version");
+                    BobFileEdits file{text(item, "path"), stamp.is_number() ? static_cast<std::int64_t>(stamp.get<double>()) : 0, {}};
+                    const json5::value edits = mcp::jget(item, "edits");
+                    if (edits.is_array()) {
+                        for (const json5::value& edit : json5::array_view(edits)) {
+                            file.edits.push_back(BobFix{rangeOf(mcp::jget(edit, "range")), text(edit, "newText")});
+                        }
+                    }
+                    renamed.files.push_back(std::move(file));
+                }
+            }
+            renamed.refusal = bobjson::refusalOf(result);
+        }
+        handler(ok, renamed);
+    });
+}
+
 } // namespace build

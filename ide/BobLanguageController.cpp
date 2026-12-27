@@ -3,6 +3,7 @@
 #include <EditorNotice.h>
 #include <newui/runloop.h>
 #include "BobService.h"
+#include "BobSymbols.h"
 #include "BuildController.h"
 #include "DocumentsController.h"
 
@@ -161,6 +162,119 @@ namespace codetools
             say(note.empty() ? bob_->whyNot() : note);
         }
         return false;
+    }
+
+    bool BobLanguageController::handlesFile(const std::string& path) const
+    {
+        const std::string extension = newui::toLowerCase(std::filesystem::u8path(path).extension().u8string());
+        return extension == ".bob" || extension == ".bobi";
+    }
+
+    std::string BobLanguageController::textAsRead(const std::string& path) const
+    {
+        const BobService::Document* known = bob_->document(path);
+        return known != nullptr ? *known->text : std::string();
+    }
+
+    bool BobLanguageController::readyFor(const CodeToolsVsix::SymbolPlace& place, std::string& why, std::size_t& line, std::size_t& column)
+    {
+        bob_->want();
+        sync();
+        bob_->refresh();
+        why = bob_->stopped(place.path);
+        const BobService::Document* known = bob_->document(place.path);
+        if (why.empty() && !bob_->running())
+        {
+            why = bob_->whyNot();
+        }
+        else if (why.empty() && known == nullptr)
+        {
+            why = "bob hasn't read that file yet: try again in a moment";
+        }
+        else if (why.empty() && *known->text != place.text)
+        {
+            why = "the file changed just now: try again";
+        }
+        if (!why.empty())
+        {
+            return false;
+        }
+        CodeToolsVsix::SymbolUsePlace at;
+        at.offset = place.offset;
+        CodeToolsVsix::describeUse(at, place.text);
+        line = at.line;
+        column = at.column;
+        return true;
+    }
+
+    void BobLanguageController::references(const CodeToolsVsix::SymbolPlace& place, ReferencesHandler handler)
+    {
+        std::size_t line = 0;
+        std::size_t column = 0;
+        CodeToolsVsix::SymbolReferences none;
+        if (!readyFor(place, none.error, line, column))
+        {
+            handler(none);
+            return;
+        }
+        bob_->references(place.path, line, column, [this, handler](bool ok, const build::BobReferences& found) {
+            CodeToolsVsix::SymbolReferences answer;
+            answer.error = "bob's front end failed on the search (see Output)";
+            handler(ok ? bobsymbols::toReferences(found, [this](const std::string& path) { return textAsRead(path); }) : answer);
+        });
+    }
+
+    void BobLanguageController::prepareRename(const CodeToolsVsix::SymbolPlace& place, RenameStartHandler handler)
+    {
+        std::size_t line = 0;
+        std::size_t column = 0;
+        std::string why;
+        if (!readyFor(place, why, line, column))
+        {
+            CodeToolsVsix::RenameStart none;
+            none.refusal = CodeToolsVsix::RenameRefusal{ why };
+            handler(none);
+            return;
+        }
+        bob_->prepareRename(place.path, line, column, [handler](bool ok, const build::BobPrepareRename& prepared) {
+            CodeToolsVsix::RenameStart failed;
+            failed.refusal = CodeToolsVsix::RenameRefusal{ "bob's front end failed on the rename (see Output)" };
+            handler(ok ? bobsymbols::toRenameStart(prepared) : failed);
+        });
+    }
+
+    void BobLanguageController::rename(const CodeToolsVsix::SymbolPlace& place, const std::string& newName, RenameHandler handler)
+    {
+        // The name it has now, for the undo step's label, and any reason it can't be renamed whatever the new one.
+        prepareRename(place, [this, place, newName, handler](const CodeToolsVsix::RenameStart& start) {
+            CodeToolsVsix::SymbolRename refused;
+            refused.oldName = start.placeholder;
+            refused.newName = newName;
+            refused.refusal = start.refusal;
+            std::size_t line = 0;
+            std::size_t column = 0;
+            std::string why;
+            if (!refused.refusal && !readyFor(place, why, line, column))
+            {
+                refused.refusal = CodeToolsVsix::RenameRefusal{ why };
+            }
+            if (refused.refusal)
+            {
+                handler(refused);
+                return;
+            }
+            bob_->rename(place.path, line, column, newName, [this, refused, handler](bool ok, const build::BobRename& renamed) {
+                if (!ok)
+                {
+                    CodeToolsVsix::SymbolRename failed = refused;
+                    failed.refusal = CodeToolsVsix::RenameRefusal{ "bob's front end failed on the rename (see Output)" };
+                    handler(failed);
+                    return;
+                }
+                handler(bobsymbols::toRename(renamed, refused.oldName, refused.newName,
+                                             [this](const std::string& path) { return textAsRead(path); }));
+            });
+        });
     }
 
     void BobLanguageController::clearShown(const std::string& path, Document& document)

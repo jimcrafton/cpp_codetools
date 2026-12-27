@@ -17,6 +17,7 @@
 #include "NewProjectController.h"
 #include "OptionsDialog.h"
 #include "OutputController.h"
+#include "ReferencesController.h"
 #include "RunController.h"
 #include "WorkspaceController.h"
 #include "hosts/BuildHostController.h"
@@ -26,6 +27,7 @@
 #include "hosts/DesignerHostController.h"
 #include "hosts/DocumentHostController.h"
 #include "hosts/ShellHostsController.h"
+#include "hosts/SymbolHostController.h"
 #include "hosts/TerminalHostController.h"
 #include "scripting/ScriptingController.h"
 #include "terminal/TerminalController.h"
@@ -109,6 +111,10 @@ namespace codetools
             {"File/Exit", "file.exit"},
             {"Edit/Undo Last Class Edit", "edit.undoClassEdit"},
             {"Edit/Go to Definition", "edit.goToDefinition"},
+            {"Edit/Find All References", "edit.findReferences"},
+            {"Edit/Next Reference", "references.next"},
+            {"Edit/Previous Reference", "references.previous"},
+            {"Edit/Rename...", "edit.rename"},
             {"Edit/Quick Fix", "edit.quickFix"},
             {"Edit/Complete", "edit.complete"},
             {"View/Explorer", "view.explorer"},
@@ -116,6 +122,7 @@ namespace codetools
             {"View/Debug", "view.debug"},
             {"View/Build", "view.build"},
             {"View/Problems", "view.problems"},
+            {"View/References", "view.references"},
             {"View/Terminal", "view.terminal"},
             {"View/Python Console", "view.pythonConsole"},
             {"View/Left Area", "view.leftArea"},
@@ -213,12 +220,14 @@ namespace codetools
         bobClasses_ = root.createOwned<BobClassesController>();
         cpp_ = root.createOwned<CppLanguageController>();
         languageCommands_ = root.createOwned<LanguageCommandsController>();
+        references_ = root.createOwned<ReferencesController>();
         context_.output = output_;
         auto* documentHost = root.createOwned<DocumentHostController>();
         auto* shellHosts = root.createOwned<ShellHostsController>(*build_);
         documentHost->bind(context_);
         auto* buildHost = root.createOwned<BuildHostController>(*build_);
         auto* classHost = root.createOwned<ClassHostController>(*explorer_);
+        auto* symbolHost = root.createOwned<SymbolHostController>(*references_, *explorer_);
         auto* designerHost = root.createOwned<DesignerHostController>();
         auto* debuggerHost = root.createOwned<DebuggerHostController>(*debugger_, *run_);
         auto* createHost = root.createOwned<CreateHostController>(*build_, *explorer_);
@@ -228,6 +237,7 @@ namespace codetools
         shellHosts->bind(context_);
         buildHost->bind(context_);
         classHost->bind(context_);
+        symbolHost->bind(context_);
         context_.hosts.documents = documentHost;
         context_.hosts.commands = shellHosts;
         context_.hosts.problems = shellHosts;
@@ -235,6 +245,7 @@ namespace codetools
         context_.hosts.build = buildHost;
         context_.hosts.cmake = buildHost;
         context_.hosts.classes = classHost;
+        context_.hosts.symbols = symbolHost;
         context_.hosts.undo = classHost;
         context_.hosts.scripts = scripting_;
         context_.hosts.designer = designerHost;
@@ -263,6 +274,7 @@ namespace codetools
         explorer_->bind(context_);
         output_->bind(context_);
         build_->bind(context_);
+        references_->bind(context_, { bob_, cpp_ });   // its panel beside Problems
         debugger_->bind(context_);
         mcp_->bind(context_);
         claude_->bind(context_);
@@ -287,7 +299,7 @@ namespace codetools
         bobService_->bind(context_, *explorer_, *build_);
         bob_->bind(context_, *build_, *bobService_);
         bobClasses_->bind(context_, *explorer_, *bobService_);
-        cpp_->bind(context_);
+        cpp_->bind(context_, *explorer_);
         languageCommands_->bind(context_, { bob_, cpp_ });
         // A Designer's controller is a component of the application's own class: its header is where the index
         // finds that class defined.
@@ -582,7 +594,8 @@ namespace codetools
         run_->shutdown();
         terminal_->shutdown();
         scripting_->shutdown();
-        bobService_->shutdown();   // first: nothing it was asked is answered after it
+        references_->shutdown();
+        bobService_->shutdown();   // before the languages: nothing it was asked is answered after it
         bob_->shutdown();
         bobClasses_->shutdown();
         cpp_->shutdown();

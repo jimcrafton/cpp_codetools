@@ -35,6 +35,9 @@ public:
     void diagnostics(const std::string& path, DiagnosticsAnswer handler) override;
     void classes(const std::string& path, ClassesHandler handler) override;
     void complete(const std::string& path, std::size_t line, std::size_t column, CompleteHandler handler) override;
+    void references(const std::string& path, std::size_t line, std::size_t column, ReferencesHandler handler) override;
+    void prepareRename(const std::string& path, std::size_t line, std::size_t column, PrepareRenameHandler handler) override;
+    void rename(const std::string& path, std::size_t line, std::size_t column, const std::string& newName, RenameHandler handler) override;
 
     // Parsing what the server writes, for tests.
     static bool parseDiagnostics(const std::string& line, BobDiagnostics& out);

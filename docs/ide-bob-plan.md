@@ -657,6 +657,8 @@ bobTooling as built (2026-12-25). bob's front end is compiled into the IDE (bob'
 - **bobc** is only needed to build and run. The project's `bobc --version` is compared with the front end built in, and a
   difference is said once in Output and the status bar.
 - **Completion** works on an unfinished line (`Console `).
+- **References and rename** (2026-12-27): `Workspace::references`, `prepareRename` and `rename` behind `BobFrontEnd`, so `bobc --serve`
+  answers them too. Edits are dropped if a document changed since. UI: feature-roadmap.md, feature 10.
 - Tests: `BobAnalysis.*` (cppbuild_tests), `BobClasses.*` (ide_tests), `CodetoolsBobGui.*`.
 
 Crash containment as built (2026-12-26). A fault in bob costs one file its analysis, not the IDE.

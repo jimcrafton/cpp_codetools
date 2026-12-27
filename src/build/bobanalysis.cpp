@@ -128,6 +128,32 @@ BobRange toRange(const bob::tooling::Range& r) {
     return BobRange{r.start.line, r.start.column, r.end.line, r.end.column, r.offset, r.endOffset};
 }
 
+const char* referenceKind(bob::tooling::ReferenceKind kind) {
+    using Kind = bob::tooling::ReferenceKind;
+    switch (kind) {
+    case Kind::declaration: return "declaration";
+    case Kind::read: return "read";
+    case Kind::write: return "write";
+    case Kind::send: return "send";
+    case Kind::override: return "override";
+    case Kind::implements: return "implements";
+    case Kind::typeUse: return "typeUse";
+    case Kind::import: return "import";
+    }
+    return "";
+}
+
+std::optional<BobRefusal> toRefusal(const std::optional<bob::tooling::RenameRefusal>& refusal) {
+    if (!refusal) {
+        return std::nullopt;
+    }
+    BobRefusal out{refusal->code, refusal->message, std::nullopt};
+    if (refusal->location) {
+        out.location = BobLocation{refusal->location->path, toRange(refusal->location->range)};
+    }
+    return out;
+}
+
 bob::tooling::Position toPosition(std::size_t line, std::size_t column) {
     return bob::tooling::Position{static_cast<std::uint32_t>(line), static_cast<std::uint32_t>(column)};
 }
@@ -974,6 +1000,67 @@ void BobAnalysis::complete(const std::string& path, std::size_t line, std::size_
         [handler = std::move(handler)](bool ok, const Found& found) { handler(ok, found.version, found.range, found.receiver, found.items); });
 }
 
+void BobAnalysis::references(const std::string& path, std::size_t line, std::size_t column, ReferencesHandler handler) {
+    if (worker_ == nullptr) {
+        handler(false, BobReferences{});
+        return;
+    }
+    worker_->ask<BobReferences>(
+        "references", path,
+        [path, line, column](Worker::BobWorkspace& workspace, BobReferences& out) {
+            const bob::tooling::References found = workspace.references(path, toPosition(line, column), true);
+            for (const bob::tooling::Reference& reference : found.references) {
+                BobReference use{reference.location.path, toRange(reference.location.range), referenceKind(reference.kind), {}, reference.implied};
+                for (const bob::tooling::Range& part : reference.parts) {
+                    use.parts.push_back(toRange(part));
+                }
+                out.references.push_back(std::move(use));
+            }
+            out.notSearched = found.notSearched;
+            out.notAnalyzed = found.notAnalyzed;
+        },
+        std::move(handler));
+}
+
+void BobAnalysis::prepareRename(const std::string& path, std::size_t line, std::size_t column, PrepareRenameHandler handler) {
+    if (worker_ == nullptr) {
+        handler(false, BobPrepareRename{});
+        return;
+    }
+    worker_->ask<BobPrepareRename>(
+        "prepareRename", path,
+        [path, line, column](Worker::BobWorkspace& workspace, BobPrepareRename& out) {
+            const bob::tooling::PrepareRename prepared = workspace.prepareRename(path, toPosition(line, column));
+            if (prepared.target) {
+                out.range = toRange(prepared.target->range);
+                out.placeholder = prepared.target->placeholder;
+            }
+            out.refusal = toRefusal(prepared.refusal);
+        },
+        std::move(handler));
+}
+
+void BobAnalysis::rename(const std::string& path, std::size_t line, std::size_t column, const std::string& newName, RenameHandler handler) {
+    if (worker_ == nullptr) {
+        handler(false, BobRename{});
+        return;
+    }
+    worker_->ask<BobRename>(
+        "rename", path,
+        [path, line, column, newName](Worker::BobWorkspace& workspace, BobRename& out) {
+            const bob::tooling::Rename renamed = workspace.rename(path, toPosition(line, column), newName);
+            for (const bob::tooling::FileEdits& file : renamed.files) {
+                BobFileEdits edits{file.path, file.version, {}};
+                for (const bob::tooling::TextEdit& edit : file.edits) {
+                    edits.edits.push_back(BobFix{toRange(edit.range), edit.newText});
+                }
+                out.files.push_back(std::move(edits));
+            }
+            out.refusal = toRefusal(renamed.refusal);
+        },
+        std::move(handler));
+}
+
 #else   // no bob checkout to build from: never runs
 
 struct BobAnalysis::Worker {};
@@ -1023,6 +1110,18 @@ void BobAnalysis::classes(const std::string&, ClassesHandler handler) {
 
 void BobAnalysis::complete(const std::string&, std::size_t, std::size_t, CompleteHandler handler) {
     handler(false, 0, BobRange{}, std::string(), {});
+}
+
+void BobAnalysis::references(const std::string&, std::size_t, std::size_t, ReferencesHandler handler) {
+    handler(false, BobReferences{});
+}
+
+void BobAnalysis::prepareRename(const std::string&, std::size_t, std::size_t, PrepareRenameHandler handler) {
+    handler(false, BobPrepareRename{});
+}
+
+void BobAnalysis::rename(const std::string&, std::size_t, std::size_t, const std::string&, RenameHandler handler) {
+    handler(false, BobRename{});
 }
 
 #endif

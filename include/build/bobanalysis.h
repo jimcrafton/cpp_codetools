@@ -132,6 +132,47 @@ struct BobHover {
     std::string text;
 };
 
+// A use of a name (bob's docs/tooling.md "References"). kind: declaration, read, write, send, override, implements, typeUse,
+// import.
+struct BobReference {
+    std::string path;
+    BobRange range;
+    std::string kind;
+    std::vector<BobRange> parts;   // a keyword message's pieces; else the one range
+    bool implied = false;          // the name isn't written there
+};
+
+struct BobReferences {
+    std::vector<BobReference> references;
+    std::vector<std::string> notSearched;   // modules known only by their .bobi
+    std::vector<std::string> notAnalyzed;   // open documents bob couldn't analyze
+};
+
+// Why bob won't rename: `code` is rename.collision and the like; `location` says where, if anywhere.
+struct BobRefusal {
+    std::string code;
+    std::string message;
+    std::optional<BobLocation> location;
+};
+
+// Can be renamed (a placeholder in `range`), or a refusal.
+struct BobPrepareRename {
+    BobRange range;
+    std::string placeholder;
+    std::optional<BobRefusal> refusal;
+};
+
+struct BobFileEdits {
+    std::string path;
+    std::int64_t version = 0;   // of the document's text the edits are into
+    std::vector<BobFix> edits;
+};
+
+struct BobRename {
+    std::vector<BobFileEdits> files;
+    std::optional<BobRefusal> refusal;
+};
+
 // The UTF-8 text a range covers in `text` ("" when the text doesn't have it).
 std::string textInRange(const std::string& text, const BobRange& range);
 // A problem as the build and Problems list it (tool "bobc"); `text` is the file's text the problem was found in, for
@@ -187,6 +228,9 @@ public:
     using OutlineHandler = std::function<void(bool ok, std::int64_t version, const std::vector<BobOutlineItem>& items)>;
     using ClassesHandler = std::function<void(bool ok, std::int64_t version, const std::vector<BobType>& types)>;
     using DiagnosticsAnswer = std::function<void(bool ok, const BobDiagnostics& diagnostics)>;
+    using ReferencesHandler = std::function<void(bool ok, const BobReferences& found)>;
+    using PrepareRenameHandler = std::function<void(bool ok, const BobPrepareRename& prepared)>;
+    using RenameHandler = std::function<void(bool ok, const BobRename& rename)>;
     // `receiver`: the receiver's type when the items are its selectors, empty for the names in scope.
     using CompleteHandler = std::function<void(bool ok, std::int64_t version, const BobRange& range, const std::string& receiver,
                                                const std::vector<BobCompletion>& items)>;
@@ -220,6 +264,10 @@ public:
     // Every type the document declares, for the class view.
     virtual void classes(const std::string& path, ClassesHandler handler) = 0;
     virtual void complete(const std::string& path, std::size_t line, std::size_t column, CompleteHandler handler) = 0;
+    // Every use of the name at a place, its declaration included, in every open document.
+    virtual void references(const std::string& path, std::size_t line, std::size_t column, ReferencesHandler handler) = 0;
+    virtual void prepareRename(const std::string& path, std::size_t line, std::size_t column, PrepareRenameHandler handler) = 0;
+    virtual void rename(const std::string& path, std::size_t line, std::size_t column, const std::string& newName, RenameHandler handler) = 0;
 };
 
 // In this process: a bob::tooling::Workspace on a worker thread. A crash or an endless loop in bob costs that thread and its
@@ -260,6 +308,9 @@ public:
     void diagnostics(const std::string& path, DiagnosticsAnswer handler) override;
     void classes(const std::string& path, ClassesHandler handler) override;
     void complete(const std::string& path, std::size_t line, std::size_t column, CompleteHandler handler) override;
+    void references(const std::string& path, std::size_t line, std::size_t column, ReferencesHandler handler) override;
+    void prepareRename(const std::string& path, std::size_t line, std::size_t column, PrepareRenameHandler handler) override;
+    void rename(const std::string& path, std::size_t line, std::size_t column, const std::string& newName, RenameHandler handler) override;
 
 private:
     struct Worker;   // shared with the thread, which may outlive this object (stop())

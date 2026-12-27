@@ -371,6 +371,36 @@ namespace scripting
         virtual DiagramEditResult editDiagram(const std::string& path, const std::string& operations) = 0;
     };
 
+    // A place in a C++ or bob file, open or not: a line and column (1-based, in characters), or a name in it (the first
+    // place it is a symbol, on `line` when that is given).
+    struct SymbolQuery
+    {
+        std::string path;   // absolute, or relative to the open folder
+        std::size_t line = 0;
+        std::size_t column = 0;
+        std::string name;
+    };
+
+    struct SymbolRenameResult
+    {
+        ClassEditResult edit;             // its id is for ClassHost::classChecks()
+        std::vector<std::string> notes;   // what stays as it is and may need a look
+    };
+
+    // Find References and Rename. A question is asked, then waited for off the main thread with symbolReady().
+    class SymbolHost
+    {
+    public:
+        virtual ~SymbolHost() = default;
+        virtual unsigned long long startReferences(const SymbolQuery& query) = 0;
+        virtual unsigned long long startRename(const SymbolQuery& query, const std::string& newName) = 0;
+        virtual bool symbolReady(unsigned long long id) = 0;
+        // The answer, once: a JSON object, as the find_references tool's.
+        virtual std::string referencesFound(unsigned long long id) = 0;
+        // Applies the rename worked out: one undo step that says `who` made it, under the open folder only.
+        virtual SymbolRenameResult applyRename(unsigned long long id, const std::string& who) = 0;
+    };
+
     struct DesignQuery
     {
         static constexpr std::size_t kMaxChars = 60000;   // unless asked otherwise
@@ -595,6 +625,7 @@ namespace scripting
         BuildHost* build = nullptr;
         CMakeHost* cmake = nullptr;
         ClassHost* classes = nullptr;
+        SymbolHost* symbols = nullptr;
         ScriptUndoHost* undo = nullptr;
         ScriptHost* scripts = nullptr;
         DesignerHost* designer = nullptr;

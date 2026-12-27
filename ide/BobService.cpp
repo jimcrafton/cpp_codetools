@@ -850,6 +850,118 @@ namespace codetools
                            });
     }
 
+    void BobService::references(const std::string& path, std::size_t line, std::size_t column, build::BobFrontEnd::ReferencesHandler handler)
+    {
+        if (!running())
+        {
+            handler(false, {});
+            return;
+        }
+        analysis_->references(normalized(fs::u8path(path)), line, column, [this, run = run_, handler](bool ok, const build::BobReferences& found) {
+            later(run, [handler, ok, found]() { handler(ok, found); });
+        });
+    }
+
+    void BobService::prepareRename(const std::string& path, std::size_t line, std::size_t column, build::BobFrontEnd::PrepareRenameHandler handler)
+    {
+        if (!running())
+        {
+            handler(false, {});
+            return;
+        }
+        analysis_->prepareRename(normalized(fs::u8path(path)), line, column, [this, run = run_, handler](bool ok, const build::BobPrepareRename& prepared) {
+            later(run, [handler, ok, prepared]() { handler(ok, prepared); });
+        });
+    }
+
+    bool BobService::current(const build::BobRename& renamed) const
+    {
+        for (const build::BobFileEdits& file : renamed.files)
+        {
+            const Document* known = document(file.path);
+            if (known == nullptr || known->version != file.version)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void BobService::rename(const std::string& path, std::size_t line, std::size_t column, const std::string& newName,
+                            build::BobFrontEnd::RenameHandler handler)
+    {
+        if (!running())
+        {
+            handler(false, {});
+            return;
+        }
+        analysis_->rename(normalized(fs::u8path(path)), line, column, newName, [this, run = run_, handler](bool ok, const build::BobRename& renamed) {
+            later(run, [this, handler, ok, renamed]() {
+                if (ok && !current(renamed))
+                {
+                    build::BobRename changed;
+                    changed.refusal = build::BobRefusal{ "rename.changed", "a file changed while the rename was worked out: try again", std::nullopt };
+                    handler(true, changed);
+                    return;
+                }
+                handler(ok, renamed);
+            });
+        });
+    }
+
+    bool BobService::renameNow(const std::string& path, const std::string& text, std::size_t line, std::size_t column, const std::string& newName,
+                               build::BobRename& renamed, std::string& error)
+    {
+        want();
+        sync();
+        const Document* known = document(path);
+        if (!running() || known == nullptr)
+        {
+            error = running() ? "bob hasn't read that file yet: try again in a moment" : whyNot();
+            return false;
+        }
+        if (*known->text != text)
+        {
+            setText(known->path, std::make_shared<const std::string>(text));
+            stale_ = true;
+        }
+        struct Answer
+        {
+            std::mutex mutex;
+            std::condition_variable wake;
+            bool done = false;
+            bool ok = false;
+            build::BobRename renamed;
+        };
+        const auto answer = std::make_shared<Answer>();   // a late answer still has somewhere to go
+        analysis_->rename(normalized(fs::u8path(path)), line, column, newName, [answer](bool ok, const build::BobRename& found) {
+            std::lock_guard lock(answer->mutex);
+            answer->ok = ok;
+            answer->renamed = found;
+            answer->done = true;
+            answer->wake.notify_all();
+        });
+        std::unique_lock lock(answer->mutex);
+        if (!answer->wake.wait_for(lock, kAnswerWait, [&answer]() { return answer->done; }))
+        {
+            error = "bob's files are still being read: try again in a moment";
+            return false;
+        }
+        if (!answer->ok)
+        {
+            error = "bob's front end failed on the rename (see Output)";
+            return false;
+        }
+        if (answer->renamed.refusal)
+        {
+            const build::BobRefusal& refusal = *answer->renamed.refusal;
+            error = refusal.message + (refusal.code.empty() ? "" : " [" + refusal.code + "]");
+            return false;
+        }
+        renamed = std::move(answer->renamed);
+        return true;
+    }
+
     bool BobService::read(const std::string& path, const std::string& text, Reading& reading, std::string& error)
     {
         want();

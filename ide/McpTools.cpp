@@ -142,10 +142,32 @@ namespace codetools
                  "pull|push|move|copy, throughField? (a move with no field to reach the target: the field to add, "
                  "\"std::unique_ptr<Document> document_\")}. Answers what each operation did, the files changed, and the "
                  "diagnostics the edit's checks found (it waits for them). Declarations are written in the class's language; bob classes "
-                 "have add_field, add_method, delete and set_access (public or private) only.",
+                 "have add_field, add_method, delete, rename and set_access (public or private) only.",
                  {{"operations", "array", "The operations (see above)."},
                   {"waitSeconds", "integer", "How long to wait for the edit's checks (default 30, at most 120)."}},
                  {"operations"}},
+                {"find_references",
+                 "Every use of a C++ or bob symbol (type, member, function, variable, bob message or field) in the open folder, unsaved "
+                 "edits included, found by its meaning, not its text: file, line, column, kind (declaration, definition, override, "
+                 "implements, read, write, call, send, type use, import, other) and the line. A virtual method's overrides are one symbol "
+                 "with it. notSearched says what may have more. Name the symbol by line and column, or by a name in the file.",
+                 {{"path", "string", "A file the symbol is written in: absolute, or relative to the open folder."},
+                  {"line", "integer", "1-based line."},
+                  {"column", "integer", "1-based column, in characters."},
+                  {"name", "string", "Instead of a column: the name, at the first place in the file (or on the line) it is a symbol."}},
+                 {"path"}},
+                {"rename_symbol",
+                 "Renames a C++ or bob symbol at every use, in the editors (not saved) as ONE undo step over all the files. Refused, with "
+                 "the reason and where, when the name isn't valid or is taken, or the symbol is declared outside the open folder; macros "
+                 "can't be renamed. Answers the files changed, notes (places left as they are: in macros, templates or files that aren't "
+                 "indexed) and the diagnostics of the compile check it waits for. Name the symbol as find_references does.",
+                 {{"path", "string", "A file the symbol is written in: absolute, or relative to the open folder."},
+                  {"newName", "string", "The new name; a bob keyword message's has as many keywords: \"at:put:\"."},
+                  {"line", "integer", "1-based line."},
+                  {"column", "integer", "1-based column, in characters."},
+                  {"name", "string", "Instead of a column: the name, at the first place in the file (or on the line) it is a symbol."},
+                  {"waitSeconds", "integer", "How long to wait for the compile check (default 30, at most 120)."}},
+                 {"path", "newName"}},
                 {"diagram_edit",
                  "Changes a class diagram (.ctdiagram, opened in a tab, not saved): operations, each with \"op\": add {class}; "
                  "add_related {class} (it and the classes it relates to); remove {class}; fold {class, band public|protected|private, "

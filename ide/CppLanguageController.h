@@ -2,13 +2,34 @@
 
 #include "LanguageController.h"
 
+#include <CppSymbolQueries.h>
+
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <thread>
+
 namespace codetools
 {
+    class ExplorerController;
+
     // C++ hover, Go to Definition, completion and signature help, from each editor's own libclang parses (CppEditor::describeAt,
-    // goToDefinition, completeAt, signaturesAt).
+    // goToDefinition, completeAt, signaturesAt); Find References and Rename from the project index too, on a worker of its own
+    // (CppSymbolQueries).
     class CppLanguageController : public LanguageController
     {
     public:
+        static constexpr std::size_t kMaxUnindexedFiles = 2000;   // looked through for a rename's old name
+
+        void bind(IdeContext& context, ExplorerController& explorer);
+
+        bool handlesFile(const std::string& path) const override;
+        void references(const CodeToolsVsix::SymbolPlace& place, ReferencesHandler handler) override;
+        void prepareRename(const CodeToolsVsix::SymbolPlace& place, RenameStartHandler handler) override;
+        void rename(const CodeToolsVsix::SymbolPlace& place, const std::string& newName, RenameHandler handler) override;
+
         bool handles(const CodeToolsVsix::CppEditor& editor) const override;
         bool goToDefinition(CodeToolsVsix::CppEditor& editor, const std::string& path) override;
 
@@ -20,7 +41,22 @@ namespace codetools
         void pointerRested(CodeToolsVsix::CppEditor& editor, const std::string& path, std::size_t offset) override;
         void connectEditor(CodeToolsVsix::CppEditor& editor, std::vector<newui::ScopedConnection>& connections) override;
 
+        void stopLanguage() override;
+
     private:
+        // Runs on the worker; what it returns runs on the UI thread, unless the language stopped.
+        using SymbolJob = std::function<std::function<void()>(CodeToolsVsix::CppSymbolQueries&)>;
+        void ask(const CodeToolsVsix::SymbolPlace& place, SymbolJob job);
+        void work();
+
+        ExplorerController* explorer_ = nullptr;
+        std::thread worker_;   // started by the first question
+        std::mutex mutex_;     // guards jobs_ and stopping_
+        std::condition_variable wake_;
+        std::deque<std::function<void()>> jobs_;
+        bool stopping_ = false;
+        std::shared_ptr<std::atomic<bool>> cancel_ = std::make_shared<std::atomic<bool>>(false);
+
         // Signature help for the call at the editor's caret, if it is in one.
         void requestSignatures(const std::string& path);
         // The caret moved while signature help is open: closes it outside its call, asks again in another argument.

@@ -69,6 +69,15 @@ TEST(McpPolicy, ClassToolsReadOrEditLikeDocuments) {
     EXPECT_FALSE(McpPolicy::allows("class_edit", PolicyLevel::ReadOnly));
 }
 
+// Find References reads as read_document does, Rename changes a file's as edit_document does.
+TEST(McpPolicy, SymbolToolsReadAndEditLikeDocuments) {
+    EXPECT_EQ(McpPolicy::levelOf("find_references"), PolicyLevel::ReadOnly);
+    EXPECT_TRUE(McpPolicy::asksFirst("find_references"));   // only for a file outside the folder
+    EXPECT_EQ(McpPolicy::levelOf("rename_symbol"), PolicyLevel::Standard);
+    EXPECT_TRUE(McpPolicy::asksFirst("rename_symbol"));
+    EXPECT_FALSE(McpPolicy::allows("rename_symbol", PolicyLevel::ReadOnly));
+}
+
 // cppdebug calls launching and stepping read-only (no memory writes); in the IDE they need standard.
 TEST(McpPolicy, DebuggerRunControlNeedsStandard) {
     for (const char* tool : {"debug_launch", "debug_attach", "debug_open_dump", "debug_continue", "debug_step_over", "debug_step_into",

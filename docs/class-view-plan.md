@@ -1148,7 +1148,8 @@ CL-6 as built (2026-12-24).
 - **Checks** are bobc's: the errors of the edited file, its importers and what they import, after minus before.
 - **Unsaved text.** `CppEditor` publishes a bob tab's text to `WorkspaceInfo` after the colors pass (C++ does it after the
   libclang pass, which bob has none of): that is how typing and class edits reach the class view.
-- **Not built for bob:** rename, change type or signature, ownership menu, drawing a relationship, transfer, reorder,
+- **Rename** (2026-12-27): types, fields and messages, by bob's own rename (`BobService::renameNow`), the one the editor's F2 uses.
+- **Not built for bob:** change type or signature, ownership menu, drawing a relationship, transfer, reorder,
   comments, Add Class.
 
 ## 9. Open questions

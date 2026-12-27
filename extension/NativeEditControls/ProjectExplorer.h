@@ -211,6 +211,10 @@ namespace CodeToolsVsix
         newui::TextControl* cardText() const { return cardText_; }
         newui::TextField* filterField() const { return filter_; }
         const cpptools::ProjectIndex& index() const { return *index_; }
+        // The same, for a worker that may outlast this.
+        std::shared_ptr<cpptools::ProjectIndex> sharedIndex() const { return index_; }
+        // The folder is still being read: the index doesn't have every file yet.
+        bool isLoading() const { return loading_; }
         // Has the index read `text` for `path` now (a class edit about to rely on its extents), waiting at most `wait`;
         // false when it took longer (it finishes anyway, and the Symbols job catches up as usual).
         bool indexNow(const std::string& path, const std::string& text, std::chrono::milliseconds wait);
@@ -219,6 +223,7 @@ namespace CodeToolsVsix
         std::shared_ptr<const ClassSnapshot> classesNow(const std::vector<std::pair<std::string, std::string>>& buffers);
         // The folder's C and C++ files the index doesn't read (a rename lists their uses), at most `limit`.
         std::vector<std::string> unindexedFiles(std::size_t limit) const;
+        static std::vector<std::string> unindexedFilesIn(const std::string& root, const cpptools::ProjectIndex& index, std::size_t limit);
         const cmakemodel::Model* cmake() const { return cmake_.get(); }
         std::shared_ptr<const cmakemodel::Model> cmakeShared() const { return cmake_; }
 
