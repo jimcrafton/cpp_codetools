@@ -22,6 +22,8 @@
 #include "QuickPickController.h"
 #include "ReferencesController.h"
 #include "RunController.h"
+#include "ToolbarTray.h"
+#include "ToolbarsController.h"
 #include "WorkspaceController.h"
 #include "hosts/BuildHostController.h"
 #include "hosts/ClassHostController.h"
@@ -110,9 +112,13 @@ namespace codetools
             {"File/Open Folder...", "file.openFolder"},
             {"File/Open File...", "file.openFile"},
             {"File/Save", "file.save"},
+            {"File/Save All", "file.saveAll"},
             {"File/Close Tab", "file.closeTab"},
             {"File/Exit", "file.exit"},
+            {"Edit/Undo", "edit.undo"},
+            {"Edit/Redo", "edit.redo"},
             {"Edit/Undo Last Class Edit", "edit.undoClassEdit"},
+            {"Edit/Find...", "edit.find"},
             {"Edit/Go to File...", "go.file"},
             {"Edit/Go to Symbol in File...", "go.symbolInFile"},
             {"Edit/Go to Symbol in Workspace...", "go.symbol"},
@@ -332,6 +338,7 @@ namespace codetools
         context_.docks->build();
         context_.docks->restore(workspace_->layoutOf(folder));
         bindMenus();
+        addToolbars();
 
         connect(context_.docks->onStatusText, [this](newui::DockController&, const std::string& text) {
             setStatus(text);
@@ -339,6 +346,7 @@ namespace codetools
         });
         connect(explorer_->onFolderChanged, [this](ExplorerController&, const std::string& folder) {
             setFolderText(folder);
+            context_.commands->invalidate();
             build_->setFolder(folder);
             explorer_->setBuildDir(build_->session().binaryDir().u8string());   // also when the same folder is opened again
             return newui::SyncReturn::Handled;
@@ -453,6 +461,26 @@ namespace codetools
         if (!options_.testClassEdit.empty())
         {
             addTestClassEdit(*bar);
+        }
+    }
+
+    void IdeWindowController::addToolbars()
+    {
+        newui::RootView& root = frame().rootView();
+        auto* tray = new ToolbarTray();
+        root.addChild(tray);
+        root.reorderChild(tray, 1);   // under the menu bar
+        toolbars_ = root.createOwned<ToolbarsController>(*context_.commands, *tray);
+        ToolbarSpec standard;
+        standard.id = "standard";
+        standard.title = "Standard";
+        standard.items = { ToolbarItem::run("file.newFile"), ToolbarItem::run("file.openFolder"), ToolbarItem::run("file.openFile"),
+                           ToolbarItem::separator(), ToolbarItem::run("file.save"), ToolbarItem::run("file.saveAll"),
+                           ToolbarItem::separator(), ToolbarItem::run("edit.undo"), ToolbarItem::run("edit.redo"),
+                           ToolbarItem::separator(), ToolbarItem::run("edit.find") };
+        for (const std::string& id : toolbars_->add(std::move(standard)))
+        {
+            OutputController::append("toolbar command not found: " + id);
         }
     }
 

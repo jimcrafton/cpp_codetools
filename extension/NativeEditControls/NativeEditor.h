@@ -93,6 +93,10 @@ namespace CodeToolsVsix
         virtual bool loadNew(const std::wstring& path, const std::wstring& text) { (void)path; (void)text; return false; }
         virtual bool execCommand(EditorCommand command, std::uint32_t flags, const EditorCommandArgs* args) = 0;
 
+        // Whether EditorCommand::Undo / Redo would do something now; notifyStateChanged() follows a change.
+        virtual bool canUndo() const { return false; }
+        virtual bool canRedo() const { return false; }
+
         // The file this editor currently shows - it can change under the host (a Save As) - or empty
         // if the editor doesn't track one.
         virtual std::wstring currentPath() const { return std::wstring(); }
@@ -143,7 +147,7 @@ namespace CodeToolsVsix
         // Called with the 1-based line when the gutter's mark column is clicked (an editor without one never calls it).
         virtual void setMarginClickedHandler(std::function<void(std::size_t)> handler) { (void)handler; }
 
-        // Called when what a tab label shows (path, dirty state) may have changed.
+        // Called when what a tab label shows (path, dirty state), or canUndo() / canRedo(), may have changed.
         void setStateChangedHandler(std::function<void()> handler) { stateChanged_ = std::move(handler); }
 
     protected:

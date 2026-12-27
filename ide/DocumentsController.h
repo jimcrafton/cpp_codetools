@@ -76,6 +76,11 @@ namespace codetools
         bool saveAll();
         // Closes the selected tab, asking first (save, don't save, cancel) when it has unsaved edits. False when it stays.
         bool closeActive();
+        // Undo in the selected tab; in a class diagram, the last class edit.
+        bool canUndoActive() const;
+        void undoActive();
+        // Opens the selected editor's find box and gives it the keyboard.
+        void findInActive();
         // Asks the same about every tab with unsaved edits, before the window closes; closes nothing. False to stay open.
         bool mayCloseAll();
         // How many tabs have unsaved edits.

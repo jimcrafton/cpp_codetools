@@ -70,6 +70,8 @@ namespace CodeToolsVsix
         newui::Delegate<DocumentTabs, const std::wstring&, bool&> onHiddenChangedOnDisk;
         // A hidden buffer came or went, was saved, or its text changed state (dirty or not).
         newui::Delegate<DocumentTabs> onHiddenChanged;
+        // A tab was opened, closed or selected, or an editor's dirty, undo or redo state changed.
+        newui::Delegate<DocumentTabs> onStateChanged;
 
         // Before the window or folder closes: the unsaved hidden buffers are asked about once (onHiddenSettleAsked,
         // naming their edits), then all hidden buffers close. Save runs `saveAll` (false: nothing closes). False when

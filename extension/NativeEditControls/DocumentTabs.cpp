@@ -619,6 +619,7 @@ namespace CodeToolsVsix
         }
         syncWindows();
         notifyActiveSource();
+        onStateChanged(*this);
         return true;
     }
 
@@ -690,12 +691,14 @@ namespace CodeToolsVsix
         if (hiddenChanged) {
             onHiddenChanged(*this);
         }
+        onStateChanged(*this);
     }
 
     newui::SyncReturn DocumentTabs::handleTabChanged(newui::TabControl&, std::size_t)
     {
         syncWindows();
         notifyActiveSource();
+        onStateChanged(*this);
         return newui::SyncReturn::Handled;
     }
 

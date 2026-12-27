@@ -30,6 +30,8 @@ namespace CodeToolsVsix
         bool save(const wchar_t* filePath, std::size_t filePathLength) override;
         bool isDirty() const override;
         bool execCommand(EditorCommand command, std::uint32_t flags, const EditorCommandArgs* args) override;
+        bool canUndo() const override;
+        bool canRedo() const override;
         std::wstring currentPath() const override;
         // The design as .newui text; a replacement is applied as one "Edit Source" step.
         bool documentText(std::wstring& out) const override;

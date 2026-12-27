@@ -948,6 +948,8 @@ add_executable(codetools
     ide/scripting/ScriptingController.cpp
     ide/Session.cpp
     ide/StateFile.cpp
+    ide/ToolbarTray.cpp
+    ide/ToolbarsController.cpp
     ide/terminal/CommandMatch.cpp
     ide/terminal/CommandQuestion.cpp
     ide/terminal/CommandRun.cpp

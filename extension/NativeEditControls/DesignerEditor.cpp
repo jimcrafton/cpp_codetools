@@ -96,6 +96,16 @@ namespace CodeToolsVsix
         return designer_ != nullptr && designer_->execCommand(command, flags, args);
     }
 
+    bool DesignerEditor::canUndo() const
+    {
+        return designer_ != nullptr && designer_->canUndo();
+    }
+
+    bool DesignerEditor::canRedo() const
+    {
+        return designer_ != nullptr && designer_->canRedo();
+    }
+
     std::wstring DesignerEditor::currentPath() const
     {
         return designer_ != nullptr ? designer_->currentPath() : std::wstring();

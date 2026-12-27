@@ -3843,10 +3843,25 @@ namespace CodeToolsVsix
         return newui::SyncReturn::Ignored;
     }
 
+    bool DesignerView::canUndo() const
+    {
+        return sourceMode_ && workspace_ != nullptr ? workspace_->sourceView()->textControl()->canUndo() : undoStack_.canUndo();
+    }
+
+    bool DesignerView::canRedo() const
+    {
+        return sourceMode_ && workspace_ != nullptr ? workspace_->sourceView()->textControl()->canRedo() : undoStack_.canRedo();
+    }
+
     void DesignerView::refreshUndoRedoButtons()
     {
         if (workspace_ == nullptr) {
             return;
+        }
+        if (canUndo() != couldUndo_ || canRedo() != couldRedo_) {
+            couldUndo_ = canUndo();
+            couldRedo_ = canRedo();
+            notifyStateChanged();
         }
         if (sourceMode_) {
             const newui::TextControl* text = workspace_->sourceView()->textControl();

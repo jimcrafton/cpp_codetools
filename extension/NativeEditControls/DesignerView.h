@@ -410,6 +410,9 @@ namespace CodeToolsVsix
         bool save(const wchar_t* filePath, std::size_t filePathLength);
 
         bool execCommand(EditorCommand command, std::uint32_t flags, const EditorCommandArgs* args);
+        // Of the history that is active: the document's, or the Source page's text while that shows.
+        bool canUndo() const;
+        bool canRedo() const;
 
     protected:
         void beforeDestruction() override;
@@ -609,6 +612,8 @@ namespace CodeToolsVsix
         // Follows whichever history is active: the document's UndoStack, or the Source page's text
         // history while that page is showing.
         void refreshUndoRedoButtons();
+        bool couldUndo_ = false;   // as last told through onStateChanged
+        bool couldRedo_ = false;
 
         // One dragged view's starting state, captured at mouseDown - parent is the view's real
         // parent() (never assumed to be rootViewProxy() - a selected view can be nested inside

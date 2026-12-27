@@ -55,6 +55,7 @@
               { type: "MenuItem", text: "Open File...", shortcutText: "Ctrl+O" },
               { type: "MenuItem", text: "", separator: true },
               { type: "MenuItem", text: "Save", shortcutText: "Ctrl+S" },
+              { type: "MenuItem", text: "Save All", shortcutText: "Ctrl+Shift+S" },
               { type: "MenuItem", text: "Close Tab", shortcutText: "Ctrl+W" },
               { type: "MenuItem", text: "", separator: true },
               { type: "MenuItem", text: "Exit", shortcutText: "Alt+F4" }
@@ -64,11 +65,14 @@
             type: "MenuItem",
             text: "Edit",
             children: [
+              { type: "MenuItem", text: "Undo", shortcutText: "Ctrl+Z" },
+              { type: "MenuItem", text: "Redo", shortcutText: "Ctrl+Y" },
               { type: "MenuItem", text: "Undo Last Class Edit" },
               { type: "MenuItem", text: "", separator: true },
               { type: "MenuItem", text: "Go to File...", shortcutText: "Ctrl+P" },
               { type: "MenuItem", text: "Go to Symbol in File...", shortcutText: "Ctrl+Shift+O" },
               { type: "MenuItem", text: "Go to Symbol in Workspace...", shortcutText: "Ctrl+T" },
+              { type: "MenuItem", text: "Find...", shortcutText: "Ctrl+F" },
               { type: "MenuItem", text: "Find in Files...", shortcutText: "Ctrl+Shift+F" },
               { type: "MenuItem", text: "", separator: true },
               { type: "MenuItem", text: "Go to Definition", shortcutText: "F12" },

@@ -342,9 +342,13 @@ namespace codetools
             return newui::SyncReturn::Handled;
         });
         connect(classEdits_->onChanged, [this](newui::Model&) {
-            tabs_->refreshTitles();
+            tabs_->refreshTitles();   // and with it the commands' state
             showEditDiagnostics();
             refreshStrip();
+            return newui::SyncReturn::Handled;
+        });
+        connect(tabs_->onStateChanged, [this](DocumentTabs&) {
+            context_->commands->invalidate();
             return newui::SyncReturn::Handled;
         });
         context.commands->add({"edit.undoClassEdit", [this]() { undoClassEdit(); }, [this]() { return classEdits_->canUndo(); }});
@@ -356,14 +360,28 @@ namespace codetools
         });
 
         CommandsController& commands = *context.commands;
-        commands.add({"file.openFile", [this]() {
+        commands.add(withIcon("Images/icons/toolbar/open-file.svg", {"file.openFile", [this]() {
             const std::wstring path = showOpenDialog(newui::win32::toHWND(context_->frame->frameHandle()));
             if (!path.empty())
             {
                 open(path);
             }
-        }, {}, newui::vkLetterO, newui::kmCtrl});
-        commands.add(mcpSafe({"file.save", [this]() { saveActive(); }, [this]() { return tabs_->activeEditor() != nullptr; }, newui::vkLetterS, newui::kmCtrl}));
+        }, {}, newui::vkLetterO, newui::kmCtrl}));
+        commands.add(withIcon("Images/icons/toolbar/save.svg", mcpSafe({"file.save", [this]() { saveActive(); },
+                              [this]() { return tabs_->activeEditor() != nullptr; }, newui::vkLetterS, newui::kmCtrl})));
+        commands.add(withIcon("Images/icons/toolbar/save-all.svg", mcpSafe({"file.saveAll", [this]() {
+            if (saveAll())
+            {
+                context_->status("Saved all files");
+            }
+        }, [this]() { return unsavedCount() > 0; }, newui::vkLetterS, newui::kmCtrl | newui::kmShift})));
+        // No keys: Ctrl+Z, Ctrl+Y and Ctrl+F are the focused view's own (a text box's too). These act on the active document.
+        commands.add(withIcon("Images/icons/toolbar/undo.svg", {"edit.undo", [this]() { undoActive(); }, [this]() { return canUndoActive(); }}));
+        commands.add(withIcon("Images/icons/toolbar/redo.svg", {"edit.redo", [this]() {
+            tabs_->activeEditor()->execCommand(EditorCommand::Redo, 0, nullptr);
+        }, [this]() { return tabs_->activeEditor() != nullptr && tabs_->activeEditor()->canRedo(); }}));
+        commands.add(withIcon("Images/icons/misc/search.svg", {"edit.find", [this]() { findInActive(); },
+                              [this]() { return dynamic_cast<CppEditor*>(tabs_->activeEditor()) != nullptr; }}));
         commands.add({"file.closeTab", [this]() { closeActive(); }, [this]() { return tabs_->count() > 0; }, newui::vkLetterW, newui::kmCtrl});
     }
 
@@ -549,6 +567,40 @@ namespace codetools
         args.text1 = span.c_str();
         args.text1Length = span.size();
         editor.execCommand(exact ? EditorCommand::HighlightSpan : EditorCommand::HighlightLines, 0, &args);
+    }
+
+    bool DocumentsController::canUndoActive() const
+    {
+        const NativeEditor* editor = tabs_->activeEditor();
+        // What Ctrl+Z does in a class diagram.
+        return dynamic_cast<const ClassDiagramEditor*>(editor) != nullptr ? classEdits_->canUndo() : editor != nullptr && editor->canUndo();
+    }
+
+    void DocumentsController::undoActive()
+    {
+        NativeEditor* editor = tabs_->activeEditor();
+        if (dynamic_cast<ClassDiagramEditor*>(editor) != nullptr)
+        {
+            undoClassEdit();
+        }
+        else if (editor != nullptr)
+        {
+            editor->execCommand(EditorCommand::Undo, 0, nullptr);
+        }
+    }
+
+    void DocumentsController::findInActive()
+    {
+        auto* editor = dynamic_cast<CppEditor*>(tabs_->activeEditor());
+        if (editor == nullptr || !editor->execCommand(EditorCommand::Find, 0, nullptr))
+        {
+            return;
+        }
+        newui::RootView* root = editor->textControl() != nullptr ? editor->textControl()->rootView() : nullptr;
+        if (root != nullptr && root->focusedSubView() != nullptr)
+        {
+            root->takeKeyboard(root->focusedSubView());   // asked for from outside the editor's window
+        }
     }
 
     bool DocumentsController::saveAll()

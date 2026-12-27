@@ -103,6 +103,8 @@ namespace CodeToolsVsix
         // paste). Find / Replace / GotoLine open the Find and Go to line overlays (a GotoLine that names a
         // line goes straight there; text the command carries seeds the search). Anything else is logged.
         bool execCommand(EditorCommand command, std::uint32_t flags, const EditorCommandArgs* args) override;
+        bool canUndo() const override;
+        bool canRedo() const override;
 
 		// contentHost: see the constructor's own comment above.
 		bool setupUI(newui::RootView* root, newui::SubView* contentHost = nullptr);
@@ -153,6 +155,12 @@ namespace CodeToolsVsix
 
         // The source and the ScrollView that scrolls it, owned by the base's RootView child tree.
         newui::ScrollView* scrollView_ = nullptr;
+        // Tells the tabs when canUndo() or canRedo() turned.
+        void historyChanged();
+        bool couldUndo_ = false;
+        bool couldRedo_ = false;
+        bool settingText_ = false;   // load() is replacing the text
+
         newui::TextFoldingControl* textControl_ = nullptr;   // editable source; keeps its edits for undo
         CompletionController* completion_ = nullptr;         // owned by textControl_
         // Colors, folds and syntax-error squiggles for textControl_, computed off the UI thread.

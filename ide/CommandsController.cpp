@@ -1,6 +1,7 @@
 #include "CommandsController.h"
 
 #include <newui/menus.h>
+#include <newui/runloop.h>
 #include <newui/uiinputmanager.h>
 
 #include <algorithm>
@@ -85,6 +86,7 @@ namespace codetools
         {
             action();
         }
+        invalidate();
         return true;
     }
 
@@ -146,6 +148,59 @@ namespace codetools
         found->second.label.text = text;
     }
 
+    const Command& CommandsController::commandFor(const std::string& id, const char* where) const
+    {
+        const auto found = commands_.find(id);
+        if (found == commands_.end())
+        {
+            throw std::runtime_error(std::string("CommandsController::") + where + ": no command " + id);
+        }
+        return found->second.command;
+    }
+
+    std::string CommandsController::title(const std::string& id) const
+    {
+        const std::string& text = label(id).text;
+        const std::size_t menu = text.find(": ");
+        return text.empty() ? id : menu == std::string::npos ? text : text.substr(menu + 2);
+    }
+
+    std::string CommandsController::tooltip(const std::string& id) const
+    {
+        const std::string& own = commandFor(id, "tooltip").tooltip;
+        const std::string& key = label(id).shortcut;
+        return (own.empty() ? title(id) : own) + (key.empty() ? std::string() : " (" + key + ")");
+    }
+
+    const std::string& CommandsController::icon(const std::string& id) const
+    {
+        return commandFor(id, "icon").icon;
+    }
+
+    std::optional<bool> CommandsController::checked(const std::string& id) const
+    {
+        const Command& command = commandFor(id, "checked");
+        return command.checked ? std::optional<bool>(command.checked()) : std::nullopt;
+    }
+
+    void CommandsController::invalidate()
+    {
+        if (invalidated_)
+        {
+            return;
+        }
+        if (!newui::RunLoop::current())
+        {
+            onStateChanged(*this);
+            return;
+        }
+        invalidated_ = true;
+        newui::RunLoop::current().post(this, [this]() {
+            invalidated_ = false;
+            onStateChanged(*this);
+        });
+    }
+
     newui::MenuItem* CommandsController::findMenuItem(newui::MenuBar& bar, const std::string& path)
     {
         return findItem(bar.menus(), path);
@@ -153,6 +208,10 @@ namespace codetools
 
     void CommandsController::beforeDestruction()
     {
+        if (newui::RunLoop::current())
+        {
+            newui::RunLoop::current().cancelPosts(this);
+        }
         for (auto& entry : commands_)
         {
             if (entry.second.action)

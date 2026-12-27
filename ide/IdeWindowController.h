@@ -46,6 +46,8 @@ namespace codetools
     class GoToController;
     class QuickPickController;
     class ReferencesController;
+    class ToolbarsController;
+    class ToolbarTray;
     class WorkspaceController;
 
     // What the command line asked for.
@@ -90,6 +92,8 @@ namespace codetools
         // Tools > Options: writes the settings file, then loads it.
         void showOptions();
         void bindMenus();
+        // After bindMenus(): the buttons' names and keys are the menu items'.
+        void addToolbars();
         void setStatus(const std::string& text);
         void addTestClassEdit(newui::MenuBar& bar);
         void setFolderText(const std::string& folder);
@@ -132,6 +136,7 @@ namespace codetools
         QuickPickController* quickPick_ = nullptr;
         GoToController* goTo_ = nullptr;
         FindInFilesController* findInFiles_ = nullptr;
+        ToolbarsController* toolbars_ = nullptr;
         newui::StatusPane* statusMessage_ = nullptr;
         newui::StatusPane* statusDebug_ = nullptr;
         newui::StatusPane* statusFolder_ = nullptr;

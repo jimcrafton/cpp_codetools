@@ -360,6 +360,10 @@ namespace CodeToolsVsix
             userTyped();
             return newui::SyncReturn::Handled;
             });
+        textControl->model().onHistoryChanged.add([this](auto&&...) {
+            historyChanged();
+            return newui::SyncReturn::Ignored;
+        });
         textControl->controller().onEditStateChanged.add([this](newui::TextController&) {
             caretMoved();
             return newui::SyncReturn::Ignored;
@@ -1068,9 +1072,12 @@ namespace CodeToolsVsix
             stopLoadingAnimation();
         }
 
+        settingText_ = true;
         textControl_->setText(content);
+        settingText_ = false;
         typingEnded();
         clearDirty();
+        historyChanged();
         if ((kind != FileKind::Cpp || !analyzes()) && status_ != nullptr) {
             status_->refresh();   // no problems to show: the previous file's are gone
         }
@@ -1906,6 +1913,27 @@ namespace CodeToolsVsix
         }
         highlight_->setTargetRanges({ { start, end > start ? end - start : 1, kTargetStyleName } });
         return true;
+    }
+
+    bool CppEditor::canUndo() const
+    {
+        return textControl_ != nullptr && textControl_->canUndo();
+    }
+
+    bool CppEditor::canRedo() const
+    {
+        return textControl_ != nullptr && textControl_->canRedo();
+    }
+
+    void CppEditor::historyChanged()
+    {
+        if (settingText_ || (canUndo() == couldUndo_ && canRedo() == couldRedo_))
+        {
+            return;
+        }
+        couldUndo_ = canUndo();
+        couldRedo_ = canRedo();
+        notifyStateChanged();
     }
 
     bool CppEditor::execCommand(EditorCommand command, std::uint32_t flags, const EditorCommandArgs* args)

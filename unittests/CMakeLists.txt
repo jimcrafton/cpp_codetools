@@ -158,7 +158,8 @@ add_executable(ide_tests test_text_edits.cpp ../ide/hosts/TextEdits.cpp test_wor
     test_fuzzy_matcher.cpp ../ide/FuzzyMatcher.cpp
     test_quick_pick.cpp ../ide/QuickPickModel.cpp
     test_references_model.cpp ../ide/ReferencesModel.cpp ../extension/NativeEditControls/SymbolQueries.cpp
-    test_file_search.cpp ../ide/FileSearch.cpp)
+    test_file_search.cpp ../ide/FileSearch.cpp
+    test_toolbars.cpp ../ide/CommandsController.cpp ../ide/ToolbarTray.cpp ../ide/ToolbarsController.cpp)
 target_include_directories(ide_tests PRIVATE "${CMAKE_SOURCE_DIR}/ide" "${CMAKE_SOURCE_DIR}/include" "${CMAKE_SOURCE_DIR}/extension/NativeEditControls")
 target_link_libraries(ide_tests PRIVATE newui paths cppbuild classmodel claudepanel cmakemodel lex GTest::gtest_main)
 add_dependencies(ide_tests paths_tests)   # test_pty_session runs it for its colours

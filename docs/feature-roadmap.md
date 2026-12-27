@@ -469,6 +469,18 @@ toolbars that areas and editors add. The Designer's toolbar moves there, and Cla
   - hiding the Claude toolbar survives a restart
   - the tray follows a theme switch
 
+**TB-0 as built (2026-12-27):**
+- `ToolbarTray` (rows, tooltips), `ToolbarsController` and `ToolbarSpec` (command and separator items, `shown` as the context); the
+  Standard toolbar under the menu bar. New commands: Save All (Ctrl+Shift+S), Undo, Redo, Find, also in the menus and the palette.
+- A command's title is its menu item's (`bindMenus`), so there is no `title` field; `icon`, `tooltip` and `checked` are on `Command`.
+- `CommandsController::invalidate()` is called when a tab, or its dirty or undo state, changes (`DocumentTabs::onStateChanged`,
+  `NativeEditor::canUndo()` / `canRedo()`), when the folder changes, and after any command.
+- Undo in a class diagram is the last class edit's, as Ctrl+Z is there. Undo, Redo and Find register no keys: those belong to the
+  focused view.
+- newui: `View::setClickTakesFocus(false)` (a press leaves the keyboard where it is), and toolbar icons drawn in `currentColor`
+  take the text color, for dark mode.
+- Not yet: menus don't show the icons; drop-down and custom items come with TB-1 and TB-3.
+
 Viability: Now.
 - Touches `ide/` (window, commands, the build and debug areas) and one option in `DesignerView`.
 - Shares menu and command registration with every lane, so its conflicts are small and frequent: land TB-0 quickly.
