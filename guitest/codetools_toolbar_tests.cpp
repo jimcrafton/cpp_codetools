@@ -114,7 +114,7 @@ TEST(ToolbarGui, FindTakesTheKeyboardAndATooltipNamesTheKey) {
     open(app, "a.txt", "one");
     app.click(kBar + "edit.find");
     app.type(L"on");
-    EXPECT_TRUE(waitFor([&]() { return app.focusedName().find("ind") != std::string::npos; })) << app.focusedName();
+    EXPECT_TRUE(waitFor([&]() { return app.textOf("findInput") == "on"; })) << app.textOf("findInput");
     EXPECT_EQ(app.textOf("cppEditorText").find("one"), 0u) << app.textOf("cppEditorText");
     app.hoverAt(app.find(kBar + "file.save").center());
     EXPECT_TRUE(waitFor([&]() { return app.tooltipText() == "Save (Ctrl+S)"; })) << app.tooltipText();
