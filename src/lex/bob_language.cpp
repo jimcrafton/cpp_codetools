@@ -121,7 +121,7 @@ public:
                     set(s + 1, StyleId::Type);
                 } else if (word(s, L"namespace") && next == bob::Identifier) {
                     set(s, StyleId::Keyword);
-                } else if ((word(s, L"public") || word(s, L"private") || word(s, L"interface") || word(s, L"implementation") ||
+                } else if ((word(s, L"public") || word(s, L"readable") || word(s, L"private") || word(s, L"interface") || word(s, L"implementation") ||
                             word(s, L"error") || word(s, L"pre") || word(s, L"post")) &&
                            next == bob::LBrace) {
                     set(s, StyleId::Keyword);

@@ -142,7 +142,7 @@ namespace codetools
                  "pull|push|move|copy, throughField? (a move with no field to reach the target: the field to add, "
                  "\"std::unique_ptr<Document> document_\")}. Answers what each operation did, the files changed, and the "
                  "diagnostics the edit's checks found (it waits for them). Declarations are written in the class's language; bob classes "
-                 "have add_field, add_method, delete, rename and set_access (public or private) only.",
+                 "have add_field, add_method, delete, rename and set_access (public or private, a field also readable) only.",
                  {{"operations", "array", "The operations (see above)."},
                   {"waitSeconds", "integer", "How long to wait for the edit's checks (default 30, at most 120)."}},
                  {"operations"}},
@@ -188,7 +188,7 @@ namespace codetools
                  {"path", "newName"}},
                 {"diagram_edit",
                  "Changes a class diagram (.ctdiagram, opened in a tab, not saved): operations, each with \"op\": add {class}; "
-                 "add_related {class} (it and the classes it relates to); remove {class}; fold {class, band public|protected|private, "
+                 "add_related {class} (it and the classes it relates to); remove {class}; fold {class, band public|readable (bob)|protected|private, "
                  "folded?}; move {class, x, y} (positions are layout: rarely needed); relayout. All or nothing.",
                  {{"path", "string", "The .ctdiagram's absolute path."}, {"operations", "array", "The operations (see above)."}},
                  {"path", "operations"}},

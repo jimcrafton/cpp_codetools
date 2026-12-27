@@ -427,6 +427,17 @@ TEST(BobLanguage, DeclarationsSelectorsTypesAndAttributesAreStyled) {
     }
 }
 
+TEST(BobLanguage, ReadableIsAKeywordOnlyAtASection) {
+    const std::wstring line = L"readable { count: int64; } msg next { readable := 1; }";
+    std::vector<StyleId> styles;
+    for (const HighlightSpan& s : highlightLine(bobLanguage(), line)) {
+        if (std::wstring_view(line.data() + s.column, s.length) == L"readable") {
+            styles.push_back(s.style);
+        }
+    }
+    EXPECT_EQ(styles, (std::vector<StyleId>{StyleId::Keyword, StyleId::Identifier}));
+}
+
 // ---- outline ----
 
 TEST(BobOutline, AModuleWithImportsClassesSectionsAndMessages) {
@@ -470,6 +481,18 @@ use io.net { Socket };
               "      msg count:= 15-15\n"
               "      msg + [-> Rectangle] 16-16\n"
               "    msg unitSquare [-> Square] 18-21\n");
+}
+
+TEST(BobOutline, ReadableSectionsAndMessagesWithoutABody) {
+    const std::wstring src = L"program p, 1.0.0\n{\n    class Queue {\n        readable { count: int64; }\n        msg area -> int64;\n"
+                             L"        msg next { readable := 1; }\n    }\n}\n";
+    EXPECT_EQ(outlineText(bob::outline(src)),
+              "unit p [program 1.0.0] 1-8\n"
+              "  class Queue 3-7\n"
+              "    section readable 4-4\n"
+              "      field count [int64] 4-4\n"
+              "    msg area [-> int64] 5-5\n"
+              "    msg next 6-6\n");
 }
 
 TEST(BobOutline, ProtocolsRecordsEnumsTypesExtendsAndGlobals) {

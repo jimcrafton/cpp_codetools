@@ -2679,6 +2679,10 @@ namespace CodeToolsVsix
         if (request.op == MemberEditRequest::Op::NewClass) {
             return planNewClass(request, context, edit, error);
         }
+        if (request.access == Access::Readable) {
+            error = "C++ has no readable members";
+            return false;
+        }
         const classmodel::Type* type = context.classes != nullptr ? context.classes->find(request.classId) : nullptr;
         if (type == nullptr) {
             error = "the class isn't in the class model yet";

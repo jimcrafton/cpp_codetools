@@ -169,10 +169,13 @@ namespace codetools
             if (s.op == "fold")
             {
                 const std::string band = argString(op, "band");
-                s.band = band == "private" ? classmodel::Access::Private : band == "protected" ? classmodel::Access::Protected : classmodel::Access::Public;
-                if (band != "public" && band != "protected" && band != "private")
+                s.band = band == "private"     ? classmodel::Access::Private
+                         : band == "protected" ? classmodel::Access::Protected
+                         : band == "readable"  ? classmodel::Access::Readable
+                                               : classmodel::Access::Public;
+                if (band != "public" && band != "readable" && band != "protected" && band != "private")
                 {
-                    refuse("band is public, protected or private");
+                    refuse("band is public, readable (bob), protected or private");
                 }
                 s.folded = argBool(op, "folded", true);
             }

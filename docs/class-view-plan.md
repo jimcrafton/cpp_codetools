@@ -1135,13 +1135,13 @@ CL-6 as built (2026-12-24).
 - **Request.** `BobServer::classes`, asked for a file whenever its diagnostics arrive (bobc pushes them again for the
   importers of a module that changed). While a file has a syntax error (`parse.*`, `lex.*`) its last clean answer stays.
 - **Into the model.** `bobclasses::toModel` makes the `Type`s, `ProjectExplorer::provideTypes(language, byFile)` hands
-  them to the class job. Symbols shows them under module and namespace. Two bands, public and private (one for a record
-  or protocol). Ids are module + namespace + name: two programs with the same unit name and class name collide.
+  them to the class job. Symbols shows them under module and namespace. Three bands, public, readable (fields anyone reads and
+  only the class changes; since 2026-12-27) and private (one for a record or protocol). A message without a body shows as abstract. Ids are module + namespace + name: two programs with the same unit name and class name collide.
 - **Rules.** `RuleTable::bobDefaults()`; a section `bob` in `.codetools/classview.json5` overrides it. A type is spelled
   for the table as its containers (`array`, `fixedArray`, `set`, `dictionary`, `hashtable`, `pointer`, `slice`, `port`,
   `task`), `?`, then the kind of the name (`class`, `protocol`, `record`, `enum`) or `weak` / `unowned`. `lookThrough`
   lets a holder reach the class inside a container (`pointer to: (array of: Shape)`). An unresolved type draws no edge.
-- **Edits.** `BobClassEditBackend`: make public / private, delete, add field, add message, planned on bobc's answers for
+- **Edits.** `BobClassEditBackend`: make public / readable (fields) / private, delete, add field, add message, planned on bobc's answers for
   exactly the file's text (refused while it has a syntax error). A comment above a member goes with it; an emptied
   section goes. `ClassEditBackend::supports(op)` lets the views leave out what a back end can't do. A message in an
   `extends` block can't be made private (bob allows no sections there).

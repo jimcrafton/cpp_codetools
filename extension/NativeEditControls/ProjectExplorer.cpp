@@ -1784,11 +1784,14 @@ namespace CodeToolsVsix
             }
             const ExplorerNode* section = model_->nodeAt(std::vector<std::size_t>(path.begin(), path.begin() + static_cast<std::ptrdiff_t>(n + 1)));
             const std::string& word = section->text;
-            const bool isSection = word == "public" || word == "protected" || word == "private";
+            const bool isSection = word == "public" || word == "readable" || word == "protected" || word == "private";
             if (!isSection) {
                 return false;   // the derived list, nested classes...
             }
-            place.band = word == "public" ? classmodel::Access::Public : word == "protected" ? classmodel::Access::Protected : classmodel::Access::Private;
+            place.band = word == "public"      ? classmodel::Access::Public
+                         : word == "readable"  ? classmodel::Access::Readable
+                         : word == "protected" ? classmodel::Access::Protected
+                                               : classmodel::Access::Private;
             if (n + 1 == path.size()) {
                 place.isBand = true;
                 return true;

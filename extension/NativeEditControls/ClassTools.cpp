@@ -226,6 +226,8 @@ namespace CodeToolsVsix
         {
             if (word.empty() || word == "public") {
                 out = classmodel::Access::Public;
+            } else if (word == "readable") {
+                out = classmodel::Access::Readable;
             } else if (word == "protected") {
                 out = classmodel::Access::Protected;
             } else if (word == "private") {
@@ -332,7 +334,7 @@ namespace CodeToolsVsix
                     return false;
                 }
                 if (!accessOf(str(op, "access"), r.access)) {
-                    error = "access is public, protected or private";
+                    error = "access is public, protected or private (a bob field: public, readable or private)";
                     return false;
                 }
                 if (kind == "add_field" && str(op, "access").empty()) {
@@ -355,7 +357,7 @@ namespace CodeToolsVsix
                     return false;
                 }
                 if (!accessOf(str(op, "access"), r.access) || str(op, "access").empty()) {
-                    error = "set_access needs \"access\": public, protected or private";
+                    error = "set_access needs \"access\": public, protected or private (a bob field: public, readable or private)";
                     return false;
                 }
                 r.moveField = flag(op, "moveField", false);

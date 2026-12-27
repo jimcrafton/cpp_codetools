@@ -22,6 +22,7 @@ namespace CodeToolsVsix
         {
             switch (access) {
                 case classmodel::Access::Public: return "public";
+                case classmodel::Access::Readable: return "readable";
                 case classmodel::Access::Protected: return "protected";
                 case classmodel::Access::Private: return "private";
                 default: return "";
@@ -234,12 +235,13 @@ namespace CodeToolsVsix
             };
             separate();
             for (classmodel::Access level : type->accessLevels) {
-                if (level == current) {
+                if (level == current || (level == classmodel::Access::Readable && !isField)) {
                     continue;
                 }
                 MemberEditAction a = request(MemberEditRequest::Op::Access);
                 a.request.access = level;
                 add(menu, level == classmodel::Access::Public      ? "Make &Public"
+                          : level == classmodel::Access::Readable  ? "Make Rea&dable"
                           : level == classmodel::Access::Protected ? "Make P&rotected"
                                                                     : "Make Pri&vate",
                     a);
@@ -293,6 +295,9 @@ namespace CodeToolsVsix
         field.request.access = access;
         field.ask = MemberEditAction::Ask::AddField;
         add(menu, "Add &Field...", field);
+        if (access == classmodel::Access::Readable) {
+            return;   // fields only
+        }
         MemberEditAction addMethod = request(MemberEditRequest::Op::AddMethod);
         addMethod.request.access = access;
         addMethod.ask = MemberEditAction::Ask::AddMethod;
@@ -467,13 +472,19 @@ namespace CodeToolsVsix
         if (!memberAccess(type, memberId, current, isField)) {
             return false;
         }
-        // Public, protected, private: the levels C++ has, whether or not the class has a section for each yet.
-        const classmodel::Access order[] = { classmodel::Access::Public, classmodel::Access::Protected, classmodel::Access::Private };
-        for (std::size_t i = 0; i < 3; ++i) {
+        // The levels the language has, whether or not the class has a section for each yet.
+        std::vector<classmodel::Access> order = { classmodel::Access::Public, classmodel::Access::Protected, classmodel::Access::Private };
+        if (type.language == "bob") {
+            order = { classmodel::Access::Public, classmodel::Access::Private };
+            if (isField) {
+                order.insert(order.begin() + 1, classmodel::Access::Readable);
+            }
+        }
+        for (std::size_t i = 0; i < order.size(); ++i) {
             if (order[i] != current) {
                 continue;
             }
-            if ((step < 0 && i == 0) || (step > 0 && i == 2)) {
+            if ((step < 0 && i == 0) || (step > 0 && i + 1 == order.size())) {
                 return false;
             }
             request = MemberEditRequest();

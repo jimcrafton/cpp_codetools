@@ -17,7 +17,7 @@
 namespace classmodel {
 
 enum class TypeKind { Class, Struct, Union, Enum, Interface /* bob protocol */, Record /* bob */, Alias };
-enum class Access { Public, Protected, Private, None };
+enum class Access { Public, Readable /* a bob field anyone reads and only its class changes */, Protected, Private, None };
 
 // Where a declaration is: its name (line, column), and the whole of it (firstLine .. endLine:endColumn, a body
 // included; endColumn just past its last character).

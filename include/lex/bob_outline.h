@@ -15,7 +15,7 @@ enum class OutlineKind {
     Import,      // import geometry, 1.4;   detail: the version
     Use,         // use io.net;
     Namespace,
-    Section,     // public { } / private { } / interface { } / implementation { }: name is the word
+    Section,     // public { } / readable { } / private { } / interface { } / implementation { }: name is the word
     Class,       // detail: what follows the name ("inherits Shape implements Drawable")
     Protocol,    // @[protocol] class
     Record,

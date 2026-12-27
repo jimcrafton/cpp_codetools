@@ -31,7 +31,7 @@ namespace {
 enum class Body {
     Unit,       // unit, namespace, interface / implementation: types, messages, globals
     Class,      // sections and messages (extends blocks too)
-    Fields,     // public / private sections, records: fields and messages
+    Fields,     // public / readable / private sections, records: fields and messages
 };
 
 class Parser {
@@ -424,7 +424,7 @@ private:
                 OutlineItem item = declared(OutlineKind::Namespace);
                 body(item, Body::Unit);
                 out.push_back(std::move(item));
-            } else if ((word(L"public") || word(L"private") || word(L"interface") || word(L"implementation")) &&
+            } else if ((word(L"public") || word(L"readable") || word(L"private") || word(L"interface") || word(L"implementation")) &&
                        kindAt(1) == LBrace) {
                 OutlineItem item;
                 item.kind = OutlineKind::Section;

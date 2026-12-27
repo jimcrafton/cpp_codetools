@@ -1,5 +1,7 @@
 #include "BobClassEditBackend.h"
 
+#include <classmodel/diagram.h>
+
 #include <build/bobserve.h>
 
 #include <cpptools/projectindex.h>
@@ -348,7 +350,7 @@ namespace codetools
         {
             case Op::Access:
                 planned = bobclasses::planAccess(source, request.classId, request.memberId, request.access, file.edits, error);
-                edit.label = "Make " + member + (request.access == classmodel::Access::Private ? " private" : " public");
+                edit.label = "Make " + member + " " + classmodel::accessName(request.access);
                 break;
             case Op::Delete:
                 planned = bobclasses::planDelete(source, request.classId, request.memberId, file.edits, error);
