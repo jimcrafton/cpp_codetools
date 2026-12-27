@@ -164,7 +164,21 @@ def references(path, line=0, column=0, name="", timeout=120):
 
     Every use of the C++ or bob symbol at a place (line and column from 1), or of the first symbol called name in the file
     (on line, if given): 'name', 'count', 'references' (file, line, column, kind, text) and 'notSearched'."""
-    return _tree(_references_found(_symbol(lambda: _start_references(str(path), line, column, name), timeout)))
+    return _tree(_symbol_answer(_symbol(lambda: _start_references(str(path), line, column, name), timeout)))
+
+def workspace_symbols(query, limit=50, timeout=120):
+    """workspace_symbols(query: str, limit: int = 50, timeout: float = 120) -> dict
+
+    The folder's C++ and bob declarations whose name fits query, its letters in order ('cmpUnit' finds CompletionUnit), the
+    best first: 'count', 'symbols' (name, kind, file, line, column) and, while files are still being read, 'note'."""
+    return _tree(_symbol_answer(_symbol(lambda: _start_symbols(query, limit), timeout)))
+
+def find_in_files(text, files="", match_case=False, whole_word=False, regex=False, limit=200, timeout=120):
+    """find_in_files(text: str, files: str = '', match_case: bool = False, whole_word: bool = False, regex: bool = False, limit: int = 200, timeout: float = 120) -> dict
+
+    Text in the folder's files, open documents with their unsaved edits: 'count', 'files', 'searched', 'matches' (file, line,
+    column, text; limit at most, 500 at the most) and 'skipped'. files: '*.h; *.cpp; !tests/**'. regex: ECMAScript, by line."""
+    return _tree(_symbol_answer(_symbol(lambda: _start_file_search(text, files, match_case, whole_word, regex, limit), timeout)))
 
 def rename(path, new_name, line=0, column=0, name="", wait=30, timeout=120):
     """rename(path: str, new_name: str, line: int = 0, column: int = 0, name: str = '', wait: float = 30, timeout: float = 120) -> dict
@@ -253,11 +267,18 @@ def rename(path, new_name, line=0, column=0, name="", wait=30, timeout=120):
                                                   const std::string& name) {
             return callHost([&]() { return needHost(ideHosts().symbols).startRename({path, line, column, name}, newName); });
         });
+        defineGuarded(module, "_start_symbols", [](const std::string& query, std::size_t limit) {
+            return callHost([&]() { return needHost(ideHosts().symbols).startWorkspaceSymbols(query, limit); });
+        });
+        defineGuarded(module, "_start_file_search", [](const std::string& text, const std::string& files, bool matchCase, bool wholeWord,
+                                                       bool regex, std::size_t limit) {
+            return callHost([&]() { return needHost(ideHosts().symbols).startFileSearch({text, matchCase, wholeWord, regex, files, limit}); });
+        });
         defineGuarded(module, "_symbol_ready", [](unsigned long long id) {
             return callHost([&]() { return needHost(ideHosts().symbols).symbolReady(id); });
         });
-        defineGuarded(module, "_references_found", [](unsigned long long id) {
-            return callHost([&]() { return needHost(ideHosts().symbols).referencesFound(id); });
+        defineGuarded(module, "_symbol_answer", [](unsigned long long id) {
+            return callHost([&]() { return needHost(ideHosts().symbols).answer(id); });
         });
         defineGuarded(module, "_apply_rename", [](unsigned long long id) {
             const SymbolRenameResult result = callHost([&]() {

@@ -141,4 +141,26 @@ namespace codetools::bobsymbols
         CodeToolsVsix::sortUses(out.changes);
         return out;
     }
+
+    void addEntries(const std::string& file, const std::vector<build::BobOutlineItem>& items, const std::string& within,
+                    std::vector<CodeToolsVsix::SymbolEntry>& out)
+    {
+        for (const build::BobOutlineItem& item : items)
+        {
+            const bool holder = item.kind == "unit" || item.kind == "section";   // what is in it says nothing of it
+            if (!holder && item.kind != "import" && item.kind != "use" && !item.name.empty() && item.range.line > 0)
+            {
+                CodeToolsVsix::SymbolEntry entry;
+                entry.name = item.name;
+                entry.prefix = within.empty() ? std::string() : within + (item.kind == "message" ? ">>" : ".");
+                entry.kind = item.kind;
+                entry.file = pathOf(file);
+                const build::BobRange& at = item.nameRange.line > 0 ? item.nameRange : item.range;
+                entry.line = at.line;
+                entry.column = at.column;
+                out.push_back(std::move(entry));
+            }
+            addEntries(file, item.children, holder ? within : within.empty() ? item.name : within + "." + item.name, out);
+        }
+    }
 }

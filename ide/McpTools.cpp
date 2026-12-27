@@ -156,6 +156,24 @@ namespace codetools
                   {"column", "integer", "1-based column, in characters."},
                   {"name", "string", "Instead of a column: the name, at the first place in the file (or on the line) it is a symbol."}},
                  {"path"}},
+                {"workspace_symbols",
+                 "The open folder's C++ types, functions, members and variables and bob declarations whose name fits query: its letters in "
+                 "order, so \"cmpUnit\" finds CompletionUnit; the best first, each at its definition when there is one. Enumerators and "
+                 "macros aren't among them: use search_files. note says when files are still being read.",
+                 {{"query", "string", "The name, or part of it; it may be qualified (\"Shape::area\", bob's \"Shape>>area\")."},
+                  {"maxResults", "integer", "At most this many (default 50, at most 500); count is how many fit."}},
+                 {"query"}},
+                {"search_files",
+                 "Finds text in the open folder's files, open documents with their unsaved edits: file, line, column and the line of each "
+                 "match, and count, how many there are in all. Skips build folders, names starting with a dot, binary files and links, and "
+                 "says what it skipped. For the uses of a C++ or bob symbol, find_references is exact.",
+                 {{"text", "string", "What to find."},
+                  {"matchCase", "boolean", "Default false."},
+                  {"wholeWord", "boolean", "Default false."},
+                  {"regex", "boolean", "text is a regular expression (ECMAScript), matched a line at a time. Default false."},
+                  {"files", "string", "Which files: \"*.h; *.cpp; !tests/**\". ! leaves files out. Default: all."},
+                  {"maxResults", "integer", "At most this many matches listed (default 200, at most 500)."}},
+                 {"text"}},
                 {"rename_symbol",
                  "Renames a C++ or bob symbol at every use, in the editors (not saved) as ONE undo step over all the files. Refused, with "
                  "the reason and where, when the name isn't valid or is taken, or the symbol is declared outside the open folder; macros "

@@ -74,6 +74,8 @@ namespace codetools
         // Someone needs answers: reads the folder and starts, if it hasn't.
         void want();
         bool running() const { return analysis_ != nullptr && analysis_->running(); }
+        // Whether the folder's .bob files are still being found.
+        bool reading() const { return wanted_ && !scanned_ && !folder_.empty(); }
         // Why it isn't running, for the user.
         std::string whyNot() const;
         // Whether there is a bob to ask at all.

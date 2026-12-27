@@ -29,6 +29,8 @@ namespace codetools
         void references(const CodeToolsVsix::SymbolPlace& place, ReferencesHandler handler) override;
         void prepareRename(const CodeToolsVsix::SymbolPlace& place, RenameStartHandler handler) override;
         void rename(const CodeToolsVsix::SymbolPlace& place, const std::string& newName, RenameHandler handler) override;
+        void outline(const CodeToolsVsix::SymbolPlace& place, SymbolsHandler handler) override;
+        void workspaceSymbols(SymbolsHandler handler) override;
 
         bool handles(const CodeToolsVsix::CppEditor& editor) const override;
         bool goToDefinition(CodeToolsVsix::CppEditor& editor, const std::string& path) override;

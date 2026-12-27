@@ -17,6 +17,9 @@
 #include "NewProjectController.h"
 #include "OptionsDialog.h"
 #include "OutputController.h"
+#include "FindInFilesController.h"
+#include "GoToController.h"
+#include "QuickPickController.h"
 #include "ReferencesController.h"
 #include "RunController.h"
 #include "WorkspaceController.h"
@@ -110,6 +113,10 @@ namespace codetools
             {"File/Close Tab", "file.closeTab"},
             {"File/Exit", "file.exit"},
             {"Edit/Undo Last Class Edit", "edit.undoClassEdit"},
+            {"Edit/Go to File...", "go.file"},
+            {"Edit/Go to Symbol in File...", "go.symbolInFile"},
+            {"Edit/Go to Symbol in Workspace...", "go.symbol"},
+            {"Edit/Find in Files...", "edit.findInFiles"},
             {"Edit/Go to Definition", "edit.goToDefinition"},
             {"Edit/Find All References", "edit.findReferences"},
             {"Edit/Next Reference", "references.next"},
@@ -221,13 +228,17 @@ namespace codetools
         cpp_ = root.createOwned<CppLanguageController>();
         languageCommands_ = root.createOwned<LanguageCommandsController>();
         references_ = root.createOwned<ReferencesController>();
+        quickPick_ = root.createOwned<QuickPickController>();
+        goTo_ = root.createOwned<GoToController>();
+        findInFiles_ = root.createOwned<FindInFilesController>();
         context_.output = output_;
         auto* documentHost = root.createOwned<DocumentHostController>();
         auto* shellHosts = root.createOwned<ShellHostsController>(*build_);
         documentHost->bind(context_);
         auto* buildHost = root.createOwned<BuildHostController>(*build_);
         auto* classHost = root.createOwned<ClassHostController>(*explorer_);
-        auto* symbolHost = root.createOwned<SymbolHostController>(*references_, *explorer_);
+        auto* symbolHost = root.createOwned<SymbolHostController>(*references_, *explorer_, *findInFiles_,
+                                                                    std::vector<LanguageController*>{ cpp_, bob_ });
         auto* designerHost = root.createOwned<DesignerHostController>();
         auto* debuggerHost = root.createOwned<DebuggerHostController>(*debugger_, *run_);
         auto* createHost = root.createOwned<CreateHostController>(*build_, *explorer_);
@@ -275,6 +286,9 @@ namespace codetools
         output_->bind(context_);
         build_->bind(context_);
         references_->bind(context_, { bob_, cpp_ });   // its panel beside Problems
+        quickPick_->bind(context_);
+        goTo_->bind(context_, *quickPick_, *references_, *explorer_, { cpp_, bob_ });
+        findInFiles_->bind(context_, *references_, *explorer_);
         debugger_->bind(context_);
         mcp_->bind(context_);
         claude_->bind(context_);
@@ -594,6 +608,9 @@ namespace codetools
         run_->shutdown();
         terminal_->shutdown();
         scripting_->shutdown();
+        quickPick_->shutdown();
+        goTo_->shutdown();
+        findInFiles_->shutdown();
         references_->shutdown();
         bobService_->shutdown();   // before the languages: nothing it was asked is answered after it
         bob_->shutdown();

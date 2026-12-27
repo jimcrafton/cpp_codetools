@@ -663,10 +663,14 @@ namespace codetools
     }
 
     // Ctrl with a letter or Space is the shell's while one runs here: Ctrl+W deletes a word and does not close a document.
-    // The function keys and what has Shift or Alt too stay the IDE's.
+    // The function keys and what has Shift or Alt too stay the IDE's, but for Ctrl+Shift+F.
     bool TerminalView::claimsKey(const newui::View* target, std::uint32_t keyMask, std::uint32_t key) const
     {
         const newui::RootView* root = rootView();
+        if (keyMask == (newui::kmCtrl | newui::kmShift) && key == newui::vkLetterF)
+        {
+            return root != nullptr && target == root && root->focusedSubView() == this;   // its own Find
+        }
         const bool letter = (key >= newui::vkLetterA && key <= newui::vkLetterZ) || key == newui::vkSpaceBar;
         return letter && keyMask == newui::kmCtrl && model_->running() && root != nullptr && target == root &&
                root->focusedSubView() == this;

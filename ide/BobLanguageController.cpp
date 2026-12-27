@@ -224,6 +224,79 @@ namespace codetools
         });
     }
 
+    void BobLanguageController::outline(const CodeToolsVsix::SymbolPlace& place, SymbolsHandler handler)
+    {
+        std::size_t line = 0;
+        std::size_t column = 0;
+        CodeToolsVsix::SymbolList none;
+        if (!readyFor(place, none.error, line, column))
+        {
+            handler(none);
+            return;
+        }
+        bob_->outline(place.path, [path = place.path, handler](bool ok, std::int64_t, const std::vector<build::BobOutlineItem>& items) {
+            CodeToolsVsix::SymbolList list;
+            if (!ok)
+            {
+                list.error = "bob's front end failed on this file (see Output)";
+            }
+            bobsymbols::addEntries(path, items, std::string(), list.symbols);
+            handler(list);
+        });
+    }
+
+    void BobLanguageController::workspaceSymbols(SymbolsHandler handler)
+    {
+        bob_->want();
+        sync();
+        bob_->refresh();
+        CodeToolsVsix::SymbolList list;
+        if (!bob_->running() || bob_->documents().empty())
+        {
+            list.note = bob_->reading() ? "The .bob files are still being read" : std::string();
+            handler(list);
+            return;
+        }
+        // Every document's outline: they answer one by one.
+        struct Gathered
+        {
+            CodeToolsVsix::SymbolList list;
+            std::size_t left = 0;
+        };
+        const auto gathered = std::make_shared<Gathered>();
+        std::vector<std::string> paths;
+        for (const auto& [key, document] : bob_->documents())
+        {
+            if (bob_->stopped(document.path).empty())
+            {
+                paths.push_back(document.path);
+            }
+        }
+        gathered->left = paths.size();
+        if (paths.empty())
+        {
+            handler(list);
+            return;
+        }
+        for (const std::string& path : paths)
+        {
+            bob_->outline(path, [path, handler, gathered](bool ok, std::int64_t, const std::vector<build::BobOutlineItem>& items) {
+                if (ok)
+                {
+                    bobsymbols::addEntries(path, items, std::string(), gathered->list.symbols);
+                }
+                --gathered->left;
+                gathered->list.done = gathered->left == 0;
+                if (gathered->list.done || gathered->list.symbols.size() >= kSymbolBatch)
+                {
+                    CodeToolsVsix::SymbolList part = std::move(gathered->list);
+                    gathered->list = CodeToolsVsix::SymbolList();
+                    handler(part);
+                }
+            });
+        }
+    }
+
     void BobLanguageController::prepareRename(const CodeToolsVsix::SymbolPlace& place, RenameStartHandler handler)
     {
         std::size_t line = 0;

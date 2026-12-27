@@ -46,6 +46,9 @@ namespace CodeToolsVsix
         SymbolReferences references(const SymbolPlace& place);
         RenameStart prepareRename(const SymbolPlace& place);
         SymbolRename rename(const SymbolPlace& place, const std::string& newName);
+        // What the place's file declares, and every symbol the index has: each once, at its definition when there is one.
+        SymbolList outline(const SymbolPlace& place);
+        SymbolList everySymbol() const;
 
     private:
         struct Site

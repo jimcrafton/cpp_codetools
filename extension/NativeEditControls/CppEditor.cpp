@@ -1609,6 +1609,35 @@ namespace CodeToolsVsix
         return true;
     }
 
+    float CppEditor::scrollTop() const
+    {
+        return scrollView_ != nullptr ? scrollView_->vBar()->value() : 0.0f;
+    }
+
+    void CppEditor::setScrollTop(float top)
+    {
+        if (scrollView_ != nullptr && textControl_ != nullptr)
+        {
+            scrollView_->vBar()->setValue(top > 0.0f ? top : 0.0f);
+            textControl_->keepScrollPosition();
+        }
+    }
+
+    void CppEditor::previewLine(std::size_t line)
+    {
+        if (textControl_ == nullptr || line == 0)
+        {
+            return;
+        }
+        const auto& storage = textControl_->model().storage();
+        const std::size_t last = storage.lineOfOffset(textControl_->model().length());
+        newui::TextController& controller = textControl_->controller();
+        controller.ensureLayoutUpToDate();
+        const newui::text::TextLayoutEngine& layout = controller.layoutEngine();
+        const float top = layout.lineTop(layout.lineAt(storage.lineStart(line - 1 < last ? line - 1 : last)));
+        setScrollTop(top - controller.textArea().height() / 3.0f);
+    }
+
     bool CppEditor::save(const wchar_t* filePath, std::size_t filePathLength)
     {
         if (!textControl_)

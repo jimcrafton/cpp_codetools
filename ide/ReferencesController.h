@@ -13,6 +13,11 @@
 #include <string>
 #include <vector>
 
+namespace newui
+{
+    class SubView;
+}
+
 namespace CodeToolsVsix
 {
     class CppEditor;
@@ -49,6 +54,17 @@ namespace codetools
         LanguageController* languageFor(const std::string& path) const;
         // A file's text now: its editor's, else the disk's.
         std::string textOf(const std::string& path) const;
+        // The selected tab's text and caret; false, off for a large file (said), or when no language has it.
+        bool placeAtCaret(CodeToolsVsix::SymbolPlace& place) const;
+        CodeToolsVsix::CppEditor* activeEditor() const;   // null when no language has the selected tab
+
+        // For Find in Files, whose matches the panel shows too: its model, its place in the dock, and Escape in its list.
+        ReferencesModel& model() { return *model_; }
+        void showPanel();
+        // Puts a view above the panel; the dock panel's body owns it.
+        void addAbove(newui::SubView* view);
+        newui::Delegate<ReferencesController> onEscape;
+
         // Applies a rename worked out: one undo step. False with why: a file changed since, or refused it.
         bool apply(const CodeToolsVsix::SymbolRename& rename, std::string& error);
 
@@ -56,9 +72,6 @@ namespace codetools
         void beforeDestruction() override;
 
     private:
-        CodeToolsVsix::CppEditor* activeEditor() const;   // null when no language has the selected tab
-        // The selected tab's caret, off for a large file (said).
-        bool placeAtCaret(CodeToolsVsix::SymbolPlace& place) const;
         void open(const CodeToolsVsix::SymbolUsePlace* use);
         void showBox(const CodeToolsVsix::SymbolPlace& place, const CodeToolsVsix::RenameStart& start);
         void closeBox();
@@ -76,7 +89,7 @@ namespace codetools
         ReferencesModel* model_ = nullptr;    // owned (createOwned)
         ReferencesPanel* panel_ = nullptr;    // the dock panel's; null once it is gone
         std::uint64_t checked_ = 0;           // the rename's class edit while its checks run; 0 none
-        std::string checkedName_;
+        std::string checkedName_;             // what it did: "rename to size"
         unsigned question_ = 0;               // the last asked: older answers are dropped
 
         // The rename under way. The box is a child of the editor's text; both are null when it goes.

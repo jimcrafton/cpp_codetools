@@ -273,6 +273,29 @@ database, a Release benchmark). Compare within this table, not with the laptop's
 - **Memory** (working set / private): the first unit (`a64assembler.cpp`, small) +60 / +40 MB, the next
   (`test_shapes.cpp`, newui's headers) +85 / +61 MB. The default of two units per window is affordable.
 
+## Find in Files (2026-12-27, feature 25)
+
+The desktop of the completion runs, a Release build, on fresh clones without build folders. Time from the `search_files` request to
+its answer over the MCP pipe (polled every 30 ms, so that is the resolution), while the C++ files were still being indexed.
+
+| Search | cpp_codetools: 1,621 text files read (the clone is 275 MB) | bob: 540 text files read (9 MB) |
+|---|---|---|
+| Text that isn't there, first time | 159 ms | 63 ms |
+| Again | 126 ms | 63 ms |
+| `return`, match case: stopped at 10,000 matches | 203 ms | 74 ms |
+| Regular expression `\bget[A-Z]\w+\(` | 335 ms (1,728 matches) | 112 ms (1,378) |
+| Symbols whose name fits "get" (`workspace_symbols`) | 33-47 ms | 37-47 ms |
+
+The clones had just been written, so Windows still had most of them in memory: a first search after a restart takes longer (not
+measured). Not compared with other editors yet. To repeat, with `CODETOOLS_SEARCH_FOLDER` set to a copy nobody needs:
+
+```
+codetools_guitests --gtest_also_run_disabled_tests --gtest_filter=GoToMcp.DISABLED_TimesSearchingABigFolder
+codetools_guitests --gtest_also_run_disabled_tests --gtest_filter=FindInFilesGui.DISABLED_TimesTypingWhileABigFolderIsSearched
+```
+
+The second takes the keyboard.
+
 ## Smoke run (not comparable)
 
 Checked 2026-12-21 in a Linux container (2 cores, libclang 18.1.3, g++ -O2) on this repo, to prove the console

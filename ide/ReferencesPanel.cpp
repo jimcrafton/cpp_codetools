@@ -115,6 +115,17 @@ namespace codetools
     void ReferencesListController::setRows(std::vector<ReferenceRow> rows)
     {
         rows_ = std::move(rows);
+        markHeadings();
+    }
+
+    void ReferencesListController::appendRows(std::vector<ReferenceRow> rows)
+    {
+        rows_.insert(rows_.end(), std::make_move_iterator(rows.begin()), std::make_move_iterator(rows.end()));
+        markHeadings();
+    }
+
+    void ReferencesListController::markHeadings()
+    {
         std::vector<bool> headings;
         for (const ReferenceRow& row : rows_)
         {
@@ -248,6 +259,11 @@ namespace codetools
             return newui::SyncReturn::Ignored;
         });
         connect(list_->onKeyDown, [this](newui::View&, std::uint32_t, int, int, std::uint32_t key) {
+            if (key == newui::vkEscape)
+            {
+                newui::RunLoop::current().post(this, [this]() { onEscape(*this); });
+                return newui::SyncReturn::Handled;
+            }
             if (key != newui::vkReturn)
             {
                 return newui::SyncReturn::Ignored;
@@ -310,6 +326,25 @@ namespace codetools
         }
     }
 
+    std::vector<ReferenceRow> ReferencesPanel::rowsFrom(std::size_t from, std::string& file) const
+    {
+        std::vector<ReferenceRow> rows;
+        for (std::size_t i = from; i < model_->visible().size(); ++i)
+        {
+            const SymbolUsePlace& use = *model_->use(i);
+            if (use.file != file)
+            {
+                file = use.file;
+                const std::filesystem::path path = std::filesystem::u8path(file).make_preferred();
+                ReferenceRow heading;
+                heading.heading = path.filename().u8string() + "   " + path.parent_path().u8string();
+                rows.push_back(std::move(heading));
+            }
+            rows.push_back(ReferenceRow{ std::string(), use, i });
+        }
+        return rows;
+    }
+
     void ReferencesPanel::refresh()
     {
         if (model_ == nullptr)
@@ -333,56 +368,57 @@ namespace codetools
         kinds->clear();
         kinds->addItem("All kinds");
         std::size_t filter = 0;
-        for (const auto& kind : model_->kinds())
+        const bool ofText = shown != nullptr && shown->ofText;
+        for (const auto& kind : ofText ? std::vector<std::pair<CodeToolsVsix::UseKind, std::size_t>>() : model_->kinds())
         {
             kinds->addItem(std::string(CodeToolsVsix::useKindName(kind.first)) + " (" + std::to_string(kind.second) + ")");
             filter = model_->filter() == kind.first ? kinds->size() - 1 : filter;
         }
         kinds_->setSelectedIndex(filter);
-        kinds_->setVisible(shown == nullptr || !shown->rename);
+        kinds_->setVisible(shown == nullptr || (!shown->rename && !ofText));
         pin_->setText(shown != nullptr && shown->pinned ? "Unpin" : "Pin");
         pin_->setEnabled(shown != nullptr);
         apply_->setVisible(shown != nullptr && shown->rename.has_value());
+        apply_->setText(shown != nullptr && shown->rename && shown->rename->ofText ? "Replace all" : "Apply rename");
 
-        // The rows, only when they changed: a step keeps the list where it is scrolled.
-        std::vector<ReferenceRow> rows;
-        std::string file;
-        std::optional<std::size_t> selected;
-        for (std::size_t i = 0; i < model_->visible().size(); ++i)
-        {
-            const SymbolUsePlace& use = *model_->use(i);
-            if (use.file != file)
-            {
-                file = use.file;
-                const std::filesystem::path path = std::filesystem::u8path(file).make_preferred();
-                ReferenceRow heading;
-                heading.heading = path.filename().u8string() + "   " + path.parent_path().u8string();
-                rows.push_back(std::move(heading));
-            }
-            if (model_->current() == i)
-            {
-                selected = rows.size();
-            }
-            rows.push_back(ReferenceRow{ std::string(), use, i });
-        }
+        // The rows, only when they changed: a step keeps the list where it is scrolled, and what a running search finds is
+        // added below.
+        const std::uint64_t id = shown != nullptr ? shown->id : 0;
+        const std::size_t count = model_->visible().size();
         auto* texts = static_cast<newui::StringListModel*>(list_->model());
-        std::vector<std::string> lines;
-        for (const ReferenceRow& row : rows)
-        {
-            lines.push_back(row.text());
-        }
-        if (lines != texts->items())
+        const bool same = id == listedSearch_ && model_->filter() == listedFilter_ && count >= listed_;
+        if (!same)
         {
             list_->clearSelection();
             selectedRow_ = 0;
-            rows_->setRows(std::move(rows));
-            texts->clear();
-            for (const std::string& line : lines)
+            listedFile_.clear();
+            listed_ = 0;
+            rows_->setRows({});
+            texts->items().clear();
+        }
+        if (!same || count > listed_)
+        {
+            std::vector<ReferenceRow> rows = rowsFrom(listed_, listedFile_);
+            for (const ReferenceRow& row : rows)
             {
-                texts->addItem(line);
+                texts->items().push_back(row.text());
+            }
+            rows_->appendRows(std::move(rows));
+            texts->onChanged(*texts);
+        }
+        listedSearch_ = id;
+        listedFilter_ = model_->filter();
+        listed_ = count;
+        std::optional<std::size_t> selected;
+        for (std::size_t i = 0; model_->current() && i < rows_->rows().size(); ++i)
+        {
+            if (!rows_->isHeading(i) && rows_->rows()[i].position == *model_->current())
+            {
+                selected = i;
+                break;
             }
         }
-        if (selected)
+        if (selected && list_->selectedIndex() != selected)
         {
             list_->setSelectedIndex(selected);
         }

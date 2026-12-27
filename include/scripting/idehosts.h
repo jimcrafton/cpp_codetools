@@ -387,16 +387,32 @@ namespace scripting
         std::vector<std::string> notes;   // what stays as it is and may need a look
     };
 
-    // Find References and Rename. A question is asked, then waited for off the main thread with symbolReady().
+    // Find in Files, in the open folder; documents that are open as they are in their editors.
+    struct TextSearch
+    {
+        std::string text;
+        bool matchCase = false;
+        bool wholeWord = false;
+        bool regex = false;          // ECMAScript, a line at a time
+        std::string files;           // "*.h; *.cpp; !tests/**"; "": all
+        std::size_t limit = 200;     // matches listed, SymbolHost::kMaxListed at most
+    };
+
+    // Find References and Rename, Go to Symbol in Workspace, Find in Files. A question is asked, then waited for off the main thread with symbolReady().
     class SymbolHost
     {
     public:
+        static constexpr std::size_t kMaxListed = 500;
+
         virtual ~SymbolHost() = default;
         virtual unsigned long long startReferences(const SymbolQuery& query) = 0;
         virtual unsigned long long startRename(const SymbolQuery& query, const std::string& newName) = 0;
+        // The folder's symbols whose name fits `query` as Ctrl+T matches it, the best first, `limit` at most.
+        virtual unsigned long long startWorkspaceSymbols(const std::string& query, std::size_t limit) = 0;
+        virtual unsigned long long startFileSearch(const TextSearch& search) = 0;
         virtual bool symbolReady(unsigned long long id) = 0;
-        // The answer, once: a JSON object, as the find_references tool's.
-        virtual std::string referencesFound(unsigned long long id) = 0;
+        // The answer, once: a JSON object, as the find_references, workspace_symbols or search_files tool's.
+        virtual std::string answer(unsigned long long id) = 0;
         // Applies the rename worked out: one undo step that says `who` made it, under the open folder only.
         virtual SymbolRenameResult applyRename(unsigned long long id, const std::string& who) = 0;
     };

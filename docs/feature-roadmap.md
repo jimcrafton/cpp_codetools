@@ -62,8 +62,8 @@ All on the existing libclang session and project index. No new dependency.
 | 21b | Rename in the editor (F2) | An inline box over the name; ClassEdits' one undo step over all files | **Built** 2026-12-27 for C++ and bob, same section |
 | 22 | Code completion and signature help | `clang_codeCompleteAt` on a **separate completion translation unit** per active editor, with `CacheCompletionResults`, refreshed when idle; not on the diagnostics session (benchmark baseline, below) | **Built** 2026-12-24: `cpptools::CompletionSession` on a worker per file (`CompletionUnit.h`, the last 2 files kept, an option), signature help on `(` and `,`. Median 52 ms after an edit ([benchmarks.md](benchmarks.md)) |
 | 23 | Hover info: type, doc comment, size/alignment, constant value | cursor type + `clang_Cursor_getRawCommentText`; folds in feature 14 | Basic hover built (C++ and bob); size, alignment and values are new |
-| 24 | Go to symbol in file / workspace (Ctrl+Shift+O / Ctrl+T) | the outline and the index | New |
-| 25 | Find in files | Find bar's UI over the folder; editable multibuffer (CCE-24) later | New |
+| 24 | Go to symbol in file / workspace (Ctrl+Shift+O / Ctrl+T) | the outline and the index | **Built** 2026-12-27 for C++ and bob, with Go to File (Ctrl+P), see "Go to symbol and find in files as built" |
+| 25 | Find in files | A search on a worker into the References panel; editable multibuffer (CCE-24) later | **Built** 2026-12-27 with Replace all, same section |
 | 26 | Semantic highlighting | Feature 1's overlay | New |
 | 27 | Format document / selection / on save | `clangFormat`, already linked; `.clang-format` wins | New |
 | 28 | Quick fixes from diagnostics (Ctrl+.) | `clang_getDiagnosticFixIt`; bob's fix-its (B-2) use the same UI | New |
@@ -681,6 +681,28 @@ captures everything already). BI-4's MSBuild binary log needs its reader (a docu
 - **Refused for C++**: a name that isn't valid or is taken, a macro, a symbol declared outside the folder or in a system header.
 - **Elsewhere**: `find_references` / `rename_symbol` (MCP), `codetools.references` / `codetools.rename` (Python), the class view's
   rename for bob.
+
+**Go to symbol and find in files as built.**
+- **Quick pick** (`QuickPickController` / `Model` / `View`): one popup for any `QuickPickProvider`, which adds items whenever it has
+  them; the selected one stays selected. `FuzzyMatcher` ranks them (letters in order; word starts, humps and short names first).
+  300 rows, then "more...". The command palette (Ctrl+Shift+P) is one more provider, not written yet.
+- **Ctrl+Shift+O**: the open C++ session's own outline (`cpptools::Session::outline`) or bob's; moving the selection scrolls the
+  editor, Escape scrolls it back. **Open Folder moved to Ctrl+Alt+O.** Grouping by kind ("@:") isn't built.
+- **Ctrl+T**: the project index (each symbol once, at its definition when it has one) and the outline of every document bob has. The
+  index holds no enumerators and no macros, so they aren't found here; Ctrl+Shift+O has the file's enumerators. While files are still
+  being read the bottom line says so; the list doesn't grow by itself, open it again.
+- **Ctrl+P**: the folder's files, the ones with a tab first.
+- **Ctrl+Shift+F** (the terminal keeps its own): a box above the References panel; matches stream into its list, F8 steps, Pin keeps
+  them. Open documents are searched in their editors' text. It skips what the explorer skips, names starting with a dot, binary
+  files, links, and files over an option's size (16 MB), and says how many. It stops at 10,000 matches, or 2,000 in one file.
+  Escape stops it.
+- **Regular expressions** are `std::regex`'s ECMAScript, a line at a time; ignoring case folds ASCII letters only. The editor's own
+  find bar has none.
+- **Replace all**: Enter replaces, Shift+Enter lists the changes first. One `ClassEdits` undo step, closed files too, nothing saved.
+  It is refused when the search was cut short or a file changed meanwhile.
+- **Elsewhere**: `workspace_symbols` / `search_files` (MCP, read-only), `codetools.workspace_symbols` / `codetools.find_in_files`
+  (Python).
+- Times: [benchmarks.md](benchmarks.md#find-in-files-2026-12-27-feature-25).
 
 ### 11. Structural search — *Deferred* (CCE-23)
 - Clang AST matchers (clang-query engine), saved queries per project. Revisit after features 20–28.

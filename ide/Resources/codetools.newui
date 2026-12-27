@@ -44,7 +44,7 @@
                   { type: "MenuItem", text: "Class Diagram" }
                 ]
               },
-              { type: "MenuItem", text: "Open Folder...", shortcutText: "Ctrl+Shift+O" },
+              { type: "MenuItem", text: "Open Folder...", shortcutText: "Ctrl+Alt+O" },
               {
                 type: "MenuItem",
                 text: "Open Recent",
@@ -65,6 +65,11 @@
             text: "Edit",
             children: [
               { type: "MenuItem", text: "Undo Last Class Edit" },
+              { type: "MenuItem", text: "", separator: true },
+              { type: "MenuItem", text: "Go to File...", shortcutText: "Ctrl+P" },
+              { type: "MenuItem", text: "Go to Symbol in File...", shortcutText: "Ctrl+Shift+O" },
+              { type: "MenuItem", text: "Go to Symbol in Workspace...", shortcutText: "Ctrl+T" },
+              { type: "MenuItem", text: "Find in Files...", shortcutText: "Ctrl+Shift+F" },
               { type: "MenuItem", text: "", separator: true },
               { type: "MenuItem", text: "Go to Definition", shortcutText: "F12" },
               { type: "MenuItem", text: "Find All References", shortcutText: "Shift+F12" },

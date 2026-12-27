@@ -194,7 +194,7 @@ namespace codetools
             {
                 openFolder(selected);
             }
-        }, {}, newui::vkLetterO, newui::kmCtrl | newui::kmShift});
+        }, {}, newui::vkLetterO, newui::kmCtrl | newui::kmAlt});
     }
 
     void ExplorerController::openFolder(const std::string& folder)

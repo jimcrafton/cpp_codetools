@@ -176,6 +176,9 @@ TEST_F(ClaudeConversation, ToolSummaries) {
     EXPECT_EQ(Cv::toolSummary("mcp__codetools__class_find", R"({"filter":"shape"})", file, line), "Found classes matching \"shape\"");
     EXPECT_EQ(Cv::toolSummary("mcp__codetools__find_references", R"({"path":"C:\\a\\geo.h","line":4,"column":9})", file, line),
               "Found the uses of the symbol at geo.h:4");
+    EXPECT_EQ(Cv::toolSummary("mcp__codetools__workspace_symbols", R"({"query":"cmpUnit"})", file, line), "Looked for the symbol cmpUnit");
+    EXPECT_EQ(Cv::toolSummary("mcp__codetools__search_files", R"({"text":"area","files":"*.h"})", file, line),
+              "Searched the files for \"area\" in *.h");
     EXPECT_EQ(Cv::toolSummary("mcp__codetools__rename_symbol", R"({"path":"C:\\a\\geo.h","name":"area","newName":"size"})", file, line),
               "Renamed area to size");
     EXPECT_EQ(Cv::toolSummary("mcp__codetools__class_relations", R"({"class":"Canvas"})", file, line), "Read the relations of Canvas");

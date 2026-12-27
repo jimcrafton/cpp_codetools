@@ -38,6 +38,7 @@ namespace CodeToolsVsix
         Send,
         TypeUse,
         Import,
+        Match,        // of a text search
         Other         // an address taken, a namespace named...
     };
     const char* useKindName(UseKind kind);   // "declaration", "type use"
@@ -65,6 +66,27 @@ namespace CodeToolsVsix
         std::vector<std::string> notSearched;   // what may have more uses, in words
 
         std::size_t fileCount() const;
+    };
+
+    // A declaration to go to (Go to Symbol).
+    struct SymbolEntry
+    {
+        std::string name;
+        std::string prefix;      // what it is in, and what joins them: "geometry::Shape::", bob's "Shape>>"
+        std::string kind;        // in CompletionList::iconFor()'s words
+        std::string file;
+        std::size_t line = 0;    // 1-based, as the column
+        std::size_t column = 0;
+
+        std::string text() const { return prefix + name; }
+    };
+
+    struct SymbolList
+    {
+        std::vector<SymbolEntry> symbols;
+        std::string error;       // why there are none
+        std::string note;        // why there may be more: "the project is still being read"
+        bool done = true;        // false: more come with another answer
     };
 
     // Why something can't be renamed, and where, when it is about a place.
@@ -97,6 +119,7 @@ namespace CodeToolsVsix
         std::map<std::string, std::string> texts;   // each changed file's text the edits are into
         std::vector<SymbolUsePlace> changes;        // each place that changes
         std::vector<std::string> notes;             // what stays as it is, in words
+        bool ofText = false;                        // Replace in Files: the names are any text
 
         // The changes as a list of uses, for a preview.
         SymbolReferences preview() const;

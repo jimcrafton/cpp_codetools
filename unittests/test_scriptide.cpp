@@ -84,7 +84,18 @@ public:
         return newName == "taken" ? 23 : 22;
     }
     bool symbolReady(unsigned long long) override { return --checkLooks_ <= 0; }
-    std::string referencesFound(unsigned long long id) override {
+    unsigned long long startWorkspaceSymbols(const std::string& query, std::size_t limit) override {
+        note("symbols " + query + " " + std::to_string(limit));
+        checkLooks_ = 2;
+        return 24;
+    }
+    unsigned long long startFileSearch(const scripting::TextSearch& s) override {
+        note("search " + s.text + " in " + s.files + (s.matchCase ? " case" : "") + (s.wholeWord ? " word" : "") + (s.regex ? " regex" : "") +
+             " " + std::to_string(s.limit));
+        checkLooks_ = 2;
+        return 25;
+    }
+    std::string answer(unsigned long long id) override {
         return "{\"ok\":true,\"name\":\"area\",\"count\":" + std::to_string(id) + "}";
     }
     scripting::SymbolRenameResult applyRename(unsigned long long id, const std::string& who) override {
@@ -611,6 +622,13 @@ TEST_F(IdeModule, FindsReferencesAndRenames) {
                      "    print(e)\n"),
               "area 21 False\n['Renamed area to size'] ['a.h', 'a.cpp'] ['in a macro'] False 1\nthere is already a 'taken' (a.h:3)\n");
     EXPECT_EQ(ide_.log, "references a.h:0:0 area\nrename a.h  size\nrename a.h area taken\n");
+}
+
+TEST_F(IdeModule, FindsSymbolsAndTextInTheFolder) {
+    EXPECT_EQ(output("print(codetools.workspace_symbols('cmpUnit')['count'])\n"
+                     "print(codetools.find_in_files('a+', files='*.h', regex=True, limit=5)['count'])\n"),
+              "24\n25\n");
+    EXPECT_EQ(ide_.log, "symbols cmpUnit 50\nsearch a+ in *.h regex 5\n");
 }
 
 TEST_F(IdeModule, ItsApiIsTheSnapshots) {

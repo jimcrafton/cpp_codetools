@@ -1183,6 +1183,87 @@ std::vector<FunctionExtent> Session::functionDefinitions() const {
     return result;
 }
 
+namespace {
+
+const char* outlineKind(CXCursorKind kind) {
+    switch (kind) {
+        case CXCursor_Namespace: return "namespace";
+        case CXCursor_ClassDecl:
+        case CXCursor_ClassTemplate:
+        case CXCursor_ClassTemplatePartialSpecialization: return "class";
+        case CXCursor_StructDecl:
+        case CXCursor_UnionDecl: return "struct";
+        case CXCursor_EnumDecl: return "enum";
+        case CXCursor_EnumConstantDecl: return "member";
+        case CXCursor_FunctionDecl:
+        case CXCursor_FunctionTemplate: return "function";
+        case CXCursor_CXXMethod:
+        case CXCursor_ConversionFunction: return "method";
+        case CXCursor_Constructor:
+        case CXCursor_Destructor: return "constructor";
+        case CXCursor_FieldDecl: return "field";
+        case CXCursor_VarDecl: return "variable";
+        case CXCursor_TypedefDecl:
+        case CXCursor_TypeAliasDecl:
+        case CXCursor_TypeAliasTemplateDecl: return "type";
+        default: return nullptr;
+    }
+}
+
+bool isOutlineScope(const std::string& kind) {
+    return kind == "namespace" || kind == "class" || kind == "struct" || kind == "enum";
+}
+
+CXChildVisitResult visitForOutline(CXCursor cursor, CXCursor /*parent*/, CXClientData data) {
+    if (clang_Location_isFromMainFile(clang_getCursorLocation(cursor)) == 0) {
+        return CXChildVisit_Continue;
+    }
+    const CXCursorKind cursorKind = clang_getCursorKind(cursor);
+    const char* kindName = outlineKind(cursorKind);
+    if (kindName == nullptr) {
+        return cursorKind == CXCursor_LinkageSpec ? CXChildVisit_Recurse : CXChildVisit_Continue;
+    }
+    OutlineSymbol symbol;
+    symbol.kind = kindName;
+    symbol.name = toStdString(clang_getCursorSpelling(cursor));
+    CXCursor scope = clang_getCursorSemanticParent(cursor);   // of a member defined outside its class: the class
+    while (!clang_Cursor_isNull(scope)) {
+        const char* scopeKind = outlineKind(clang_getCursorKind(scope));
+        if (scopeKind == nullptr || !isOutlineScope(scopeKind)) {
+            break;
+        }
+        const std::string name = toStdString(clang_getCursorSpelling(scope));
+        if (!name.empty() && clang_Cursor_isAnonymous(scope) == 0) {
+            symbol.container = symbol.container.empty() ? name : name + "::" + symbol.container;
+        }
+        scope = clang_getCursorSemanticParent(scope);
+    }
+    const bool named = !symbol.name.empty() && clang_Cursor_isAnonymous(cursor) == 0;
+    if (named) {
+        unsigned line = 0;
+        unsigned column = 0;
+        clang_getExpansionLocation(clang_getCursorLocation(cursor), nullptr, &line, &column, nullptr);
+        symbol.line = line;
+        symbol.column = column;
+    }
+    const bool inside = isOutlineScope(symbol.kind);
+    if (named) {
+        static_cast<std::vector<OutlineSymbol>*>(data)->push_back(std::move(symbol));
+    }
+    return inside ? CXChildVisit_Recurse : CXChildVisit_Continue;
+}
+
+} // namespace
+
+std::vector<OutlineSymbol> Session::outline() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<OutlineSymbol> result;
+    if (unit_) {
+        clang_visitChildren(clang_getTranslationUnitCursor(unit_.get()), &visitForOutline, &result);
+    }
+    return result;
+}
+
 bool Session::isLocalAt(std::size_t offset) const {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!unit_) {

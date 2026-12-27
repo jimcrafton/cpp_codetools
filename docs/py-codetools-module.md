@@ -33,6 +33,8 @@ for p in codetools.problems():
 | `find_classes(filter="", limit=50)`, `class_info(name, inherited=False)`, `class_relations(name, depth=1)` | The class model (dicts, as the `class_*` MCP tools give them) |
 | `on(event, handler=None)`, `off(event=None, handler=None)`, `handlers()` | Handlers for what happens in the IDE (below) |
 | `references(path, line=0, column=0, name="", timeout=120)` | Every use of a C++ or bob symbol, at a place or by its name in a file (a dict, as `find_references` gives it) |
+| `workspace_symbols(query, limit=50, timeout=120)` | The folder's C++ and bob declarations whose name fits, the best first (a dict, as `workspace_symbols` gives it) |
+| `find_in_files(text, files="", match_case=False, whole_word=False, regex=False, limit=200, timeout=120)` | Text in the folder's files, unsaved edits included (a dict, as `search_files` gives it) |
 | `rename(path, new_name, line=0, column=0, name="", wait=30, timeout=120)` | Renames it everywhere under the open folder, one undo step; waits for the compile check |
 | `edit_classes(operations, wait=30)` | Class edits, all or nothing: the operations are `class_edit`'s (`ide/McpTools.cpp`) |
 | `edit_diagram(path, operations)` | Changes a `.ctdiagram`; the operations are `diagram_edit`'s |

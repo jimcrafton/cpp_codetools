@@ -130,6 +130,7 @@ documents() -> list[codetools.Document]
 edit_classes(operations: list[dict], wait: float = 30) -> dict
 edit_diagram(path: str, operations: list[dict]) -> list[str]
 find_classes(filter: str = '', limit: int = 50) -> dict
+find_in_files(text: str, files: str = '', match_case: bool = False, whole_word: bool = False, regex: bool = False, limit: int = 200, timeout: float = 120) -> dict
 handlers() -> list[codetools.Handler]
 new_file(path: object, kind: str = '', add_to_target: str = '', dry_run: bool = False) -> codetools.CreateResult
 new_project(template: str, name: str, folder: object, options: collections.abc.Mapping[str, bool] = {}, fields: dict = {}, open: bool = True, configure: bool = True) -> codetools.CreateResult
@@ -149,3 +150,4 @@ select_build(preset: str = '', target: str = '') -> None
 targets() -> list[codetools.Target]
 templates() -> list[codetools.ProjectTemplate]
 wait_for_build(timeout: float | None = None) -> codetools.BuildState
+workspace_symbols(query: str, limit: int = 50, timeout: float = 120) -> dict

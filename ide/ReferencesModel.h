@@ -5,6 +5,7 @@
 #include <newui/models.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -24,10 +25,17 @@ namespace codetools
             CodeToolsVsix::SymbolReferences found;
             std::optional<CodeToolsVsix::SymbolRename> rename;   // a preview: what Apply applies
             bool pinned = false;
+            bool ofText = false;          // Find in Files: found.uses arrive while it runs
+            bool running = false;
+            std::string scope;            // what was searched: "812 files searched, 2 binary skipped"
+            std::uint64_t id = 0;         // add() gives it
         };
 
         // Shows it, in place of the unpinned one.
-        void add(Search search);
+        std::uint64_t add(Search search);
+        // More of a search that runs, and how far it is; one that is gone is left alone. The use stepped to stays.
+        void append(std::uint64_t id, std::vector<CodeToolsVsix::SymbolUsePlace> uses, const std::string& scope);
+        void finish(std::uint64_t id, const std::string& scope);
         // A line about what goes on ("Searching for uses..."), until the next add().
         void setBusy(const std::string& text);
         const std::string& busy() const { return busy_; }
@@ -62,9 +70,11 @@ namespace codetools
 
     private:
         void refresh();   // visible_ from the filter
+        Search* find(std::uint64_t id);
 
         std::vector<Search> searches_;
         std::size_t shown_ = 0;
+        std::uint64_t lastId_ = 0;
         std::string busy_;
         std::optional<CodeToolsVsix::UseKind> filter_;
         std::vector<std::size_t> visible_;

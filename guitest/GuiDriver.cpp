@@ -720,6 +720,9 @@ void App::bringToFront() {
     if (window == nullptr) {
         throw std::runtime_error("the app has no visible window");
     }
+    if (popupIsForeground()) {
+        return;   // a popup that has the keyboard goes away when the main window takes it
+    }
     if (::IsIconic(window)) {
         ::ShowWindow(window, SW_RESTORE);
     }

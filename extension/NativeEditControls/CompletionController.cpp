@@ -119,7 +119,7 @@ namespace CodeToolsVsix
         else if (kind == "class" || kind == "protocol") {
             name = "symbols/class";
         }
-        else if (kind == "record") {
+        else if (kind == "record" || kind == "struct") {
             name = "symbols/struct";
         }
         else if (kind == "enum" || kind == "member") {

@@ -59,6 +59,11 @@ namespace codetools
         virtual void references(const CodeToolsVsix::SymbolPlace& place, ReferencesHandler handler) = 0;
         virtual void prepareRename(const CodeToolsVsix::SymbolPlace& place, RenameStartHandler handler) = 0;
         virtual void rename(const CodeToolsVsix::SymbolPlace& place, const std::string& newName, RenameHandler handler) = 0;
+        // What a file declares (Go to Symbol in File), and what every file of the folder does; answered as above, the
+        // second perhaps in parts (SymbolList::done). None of them for a language that can't say.
+        using SymbolsHandler = std::function<void(const CodeToolsVsix::SymbolList&)>;
+        virtual void outline(const CodeToolsVsix::SymbolPlace& place, SymbolsHandler handler) = 0;
+        virtual void workspaceSymbols(SymbolsHandler handler) = 0;
         // The UTF-16 offset of a 1-based line and column in code points (what the language servers say); npos when the
         // text is shorter. lineColumnOf() the other way.
         static std::size_t offsetOf(const std::wstring& text, std::size_t line, std::size_t column);

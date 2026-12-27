@@ -48,6 +48,10 @@ namespace codetools
             open(model_->use(position));
             return newui::SyncReturn::Handled;
         });
+        connect(panel_->onEscape, [this](ReferencesPanel&) {
+            onEscape(*this);
+            return newui::SyncReturn::Handled;
+        });
         connect(panel_->onApply, [this](ReferencesPanel&) {
             if (model_->shown() != nullptr && model_->shown()->rename)
             {
@@ -59,7 +63,7 @@ namespace codetools
                 }
                 else
                 {
-                    say("Not renamed: " + error);
+                    say((rename.ofText ? "Not replaced: " : "Not renamed: ") + error);
                 }
             }
             return newui::SyncReturn::Handled;
@@ -103,6 +107,18 @@ namespace codetools
                     }
                     return newui::SyncReturn::Ignored;
                 });
+    }
+
+    void ReferencesController::showPanel()
+    {
+        context_->docks->showPanel("references");
+    }
+
+    void ReferencesController::addAbove(newui::SubView* view)
+    {
+        newui::View* body = panel_->parent();
+        body->addChild(view);
+        body->reorderChild(view, 0);
     }
 
     void ReferencesController::shutdown()
@@ -437,7 +453,7 @@ namespace codetools
         }
         if (first != nullptr)
         {
-            say("The rename to " + checkedName_ + " made " + std::to_string(errors) + (errors == 1 ? " new error: " : " new errors, first: ") +
+            say("The " + checkedName_ + " made " + std::to_string(errors) + (errors == 1 ? " new error: " : " new errors, first: ") +
                 std::filesystem::path(first->path).filename().u8string() + ":" + std::to_string(first->line) + ": " + first->message +
                 " (Undo Last Class Edit takes it back)");
         }
@@ -449,7 +465,7 @@ namespace codetools
         {
             if (textOf(path) != text)
             {
-                error = std::filesystem::u8path(path).filename().u8string() + " changed since the rename was worked out: try again";
+                error = std::filesystem::u8path(path).filename().u8string() + " changed since this was worked out: try again";
                 return false;
             }
         }
@@ -458,10 +474,10 @@ namespace codetools
             return false;
         }
         checked_ = context_->documents->classEdits().lastEditId();
-        checkedName_ = rename.newName;
+        checkedName_ = rename.ofText ? "replacement" : "rename to " + rename.newName;
         context_->documents->tabs().refreshTitles();
         const std::size_t files = rename.edit.files.size();
-        std::string message = "Renamed " + rename.oldName + " to " + rename.newName + ": " + std::to_string(rename.changes.size()) +
+        std::string message = std::string(rename.ofText ? "Replaced " : "Renamed ") + rename.oldName + (rename.ofText ? " with " : " to ") + rename.newName + ": " + std::to_string(rename.changes.size()) +
                               (rename.changes.size() == 1 ? " place in " : " places in ") + std::to_string(files) + (files == 1 ? " file" : " files");
         if (!rename.notes.empty())
         {

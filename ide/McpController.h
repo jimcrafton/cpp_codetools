@@ -63,6 +63,7 @@ namespace codetools
         static constexpr int kClassEditPollMs = 100;
         static constexpr long long kSymbolWaitSeconds = 120;       // a search over a large project
         static constexpr int kSymbolPollMs = 30;
+        static constexpr std::size_t kSymbolsListed = 50;   // by workspace_symbols, unless it says how many
 
         static constexpr int kDefaultBuildWaitSeconds = 600;
         // run_script
@@ -287,7 +288,7 @@ namespace codetools
         // Waits for the checks of the edit in `applied` (its editId): the answer is its `texts` and `lists`, and what they found.
         mcp::JsonReply withEditChecks(const json5::value& args, const mcp::JsonReply& applied, const std::vector<const char*>& texts,
                                       const std::vector<const char*>& lists);
-        // find_references and rename_symbol (McpSymbolTools.cpp): started on the UI thread, finished from the pipe's.
+        // find_references, rename_symbol, workspace_symbols and search_files (McpSymbolTools.cpp): started on the UI thread, finished from the pipe's.
         mcp::JsonReply startSymbols(const std::string& name, const json5::value& args);
         mcp::JsonReply finishSymbols(const std::string& name, const json5::value& args, mcp::JsonReply started);
         mcp::JsonReply renameAnswer(unsigned long long id);

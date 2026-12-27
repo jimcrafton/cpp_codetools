@@ -138,6 +138,13 @@ std::string classSummary(const std::string& tool, const json5::value& in) {
     if (tool == "diagram_edit") {
         return "Edited the diagram";
     }
+    if (tool == "workspace_symbols") {
+        return "Looked for the symbol " + str(in, "query");
+    }
+    if (tool == "search_files") {
+        const std::string files = str(in, "files");
+        return "Searched the files for \"" + str(in, "text") + "\"" + (files.empty() ? "" : " in " + files);
+    }
     if (tool == "find_references" || tool == "rename_symbol") {
         std::string what = str(in, "name");
         const std::string path = str(in, "path");
@@ -270,7 +277,8 @@ std::string Conversation::toolSummary(const std::string& name, const std::string
             return std::string(v.verb) + " " + shown;
         }
     }
-    if (parsed && (tool.rfind("class_", 0) == 0 || tool == "diagram_edit" || tool == "find_references" || tool == "rename_symbol")) {
+    if (parsed && (tool.rfind("class_", 0) == 0 || tool == "diagram_edit" || tool == "find_references" || tool == "rename_symbol" ||
+                   tool == "workspace_symbols" || tool == "search_files")) {
         return cut(classSummary(tool, in), kMaxInputSummaryChars * 2);
     }
     if (parsed && tool.rfind("designer_", 0) == 0) {

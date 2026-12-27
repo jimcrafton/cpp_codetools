@@ -8,8 +8,9 @@ namespace codetools
     using CodeToolsVsix::SymbolUsePlace;
     using CodeToolsVsix::UseKind;
 
-    void ReferencesModel::add(Search search)
+    std::uint64_t ReferencesModel::add(Search search)
     {
+        search.id = ++lastId_;
         busy_.clear();
         for (auto it = searches_.begin(); it != searches_.end();)
         {
@@ -24,6 +25,48 @@ namespace codetools
         filter_.reset();
         refresh();
         onChanged(*this);
+        return lastId_;
+    }
+
+    ReferencesModel::Search* ReferencesModel::find(std::uint64_t id)
+    {
+        for (Search& search : searches_)
+        {
+            if (search.id == id)
+            {
+                return &search;
+            }
+        }
+        return nullptr;
+    }
+
+    void ReferencesModel::append(std::uint64_t id, std::vector<SymbolUsePlace> uses, const std::string& scope)
+    {
+        Search* search = find(id);
+        if (search == nullptr)
+        {
+            return;
+        }
+        search->scope = scope;
+        for (SymbolUsePlace& use : uses)
+        {
+            if (search == shown() && (!filter_ || use.kind == *filter_))
+            {
+                visible_.push_back(search->found.uses.size());
+            }
+            search->found.uses.push_back(std::move(use));
+        }
+        onChanged(*this);
+    }
+
+    void ReferencesModel::finish(std::uint64_t id, const std::string& scope)
+    {
+        if (Search* search = find(id))
+        {
+            search->running = false;
+            search->scope = scope;
+            onChanged(*this);
+        }
     }
 
     void ReferencesModel::setBusy(const std::string& text)
@@ -153,8 +196,19 @@ namespace codetools
         {
             text += " of " + std::to_string(search->found.uses.size());
         }
-        text += search->rename ? (uses == 1 ? " change: " : " changes: ") : (uses == 1 ? " use of " : " uses of ");
+        if (search->ofText)
+        {
+            text += uses == 1 ? " match of " : " matches of ";
+        }
+        else
+        {
+            text += search->rename ? (uses == 1 ? " change: " : " changes: ") : (uses == 1 ? " use of " : " uses of ");
+        }
         text += search->found.name + " in " + std::to_string(files) + (files == 1 ? " file" : " files");
+        if (!search->scope.empty())
+        {
+            text += (search->running ? " so far. " : ". ") + search->scope;
+        }
         if (!search->found.notSearched.empty())
         {
             text += search->rename ? ". Left as it is: " : ". Not searched: ";

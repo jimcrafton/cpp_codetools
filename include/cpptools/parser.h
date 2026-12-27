@@ -49,6 +49,15 @@ struct SymbolLocation {
 
 struct SymbolUse;   // projectindex.h
 
+// A declaration written in a file (Session::outline): "area" in "Shape", with the kind in Completion::kind's words.
+struct OutlineSymbol {
+    std::string name;
+    std::string container;     // qualified: "geometry::Shape"; "" at the top
+    std::string kind;
+    std::size_t line = 0;      // 1-based, of its name; the column in bytes
+    std::size_t column = 0;
+};
+
 // What the name at a place stands for (Session::symbolAt): what Find References and Rename are about.
 struct SymbolAt {
     std::string usr;           // the class's for a constructor or destructor, the template's for a use of an instance
@@ -176,6 +185,8 @@ public:
 
     // Whether the symbol at byte `offset` is a local variable or parameter of a function.
     bool isLocalAt(std::size_t offset) const;
+    // What the file itself declares, in its order: types, functions, members, enumerators, namespace-level variables.
+    std::vector<OutlineSymbol> outline() const;
 
     // What the name at byte `offset` is, for a tooltip: its kind and declaration ("local int total",
     // "method int Item::cost() const", "class Item"), then its brief doc comment on the next line if it has one.

@@ -917,6 +917,14 @@ add_executable(codetools
     ide/OutputController.cpp
     ide/ProjectCreator.cpp
     ide/ProjectTemplates.cpp
+    ide/FileSearch.cpp
+    ide/FindInFilesBar.cpp
+    ide/FindInFilesController.cpp
+    ide/FuzzyMatcher.cpp
+    ide/GoToController.cpp
+    ide/QuickPickController.cpp
+    ide/QuickPickModel.cpp
+    ide/QuickPickView.cpp
     ide/ReferencesController.cpp
     ide/ReferencesModel.cpp
     ide/ReferencesPanel.cpp

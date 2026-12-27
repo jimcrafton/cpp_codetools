@@ -37,6 +37,7 @@ namespace CodeToolsVsix
         case UseKind::Send: return "send";
         case UseKind::TypeUse: return "type use";
         case UseKind::Import: return "import";
+        case UseKind::Match: return "match";
         case UseKind::Other: break;
         }
         return "other";

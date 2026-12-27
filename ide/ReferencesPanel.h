@@ -7,6 +7,7 @@
 #include <newui/subview.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -45,12 +46,15 @@ namespace codetools
     {
     public:
         void setRows(std::vector<ReferenceRow> rows);
+        void appendRows(std::vector<ReferenceRow> rows);
         const std::vector<ReferenceRow>& rows() const { return rows_; }
 
         newui::ListItem* createItem(std::size_t index) override;
         void releaseItem(newui::Item* item) override;
 
     private:
+        void markHeadings();
+
         std::vector<ReferenceRow> rows_;
         std::vector<std::unique_ptr<ReferenceListItem>> pool_;   // painted with, then handed back
     };
@@ -71,6 +75,8 @@ namespace codetools
         newui::Delegate<ReferencesPanel, std::size_t> onOpen;
         // Apply, on a rename's preview.
         newui::Delegate<ReferencesPanel> onApply;
+        // Escape in the list.
+        newui::Delegate<ReferencesPanel> onEscape;
 
     protected:
         void beforeDestruction() override;
@@ -79,6 +85,8 @@ namespace codetools
         template <typename T>
         T* need(const char* name);
         void refresh();
+        // The rows for the model's uses from `from` on; `file`: the last heading's, kept up to date.
+        std::vector<ReferenceRow> rowsFrom(std::size_t from, std::string& file) const;
         void openSelected();
         std::optional<std::size_t> selectedPosition() const;
 
@@ -93,5 +101,10 @@ namespace codetools
         newui::ListView* list_ = nullptr;
         bool filling_ = false;   // the views are being set from the model
         std::size_t selectedRow_ = 0;
+        // What the rows are of: the search, its filter, how many uses, and the last one's file.
+        std::uint64_t listedSearch_ = 0;
+        std::optional<CodeToolsVsix::UseKind> listedFilter_;
+        std::size_t listed_ = 0;
+        std::string listedFile_;
     };
 }

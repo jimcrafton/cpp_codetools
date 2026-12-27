@@ -1,5 +1,5 @@
-// find_references and rename_symbol (docs/feature-roadmap.md row 21): the editor's Find References and Rename, on a file
-// open or not. The search runs off the UI thread, so the pipe's thread starts it there and polls for the answer.
+// find_references, rename_symbol, workspace_symbols and search_files (docs/feature-roadmap.md rows 21, 24 and 25): the
+// editor's Find References and Rename, on a file open or not, Go to Symbol and Find in Files. The search runs off the UI thread, so the pipe's thread starts it there and polls for the answer.
 
 #include "McpController.h"
 
@@ -13,6 +13,28 @@ namespace codetools
 {
     mcp::JsonReply McpController::startSymbols(const std::string& name, const json5::value& args)
     {
+        scripting::SymbolHost& symbols = *context_->hosts.symbols;
+        const auto started = [](unsigned long long id) {
+            mcp::ResultBuilder b;
+            b.num("queryId", static_cast<double>(id));
+            return b.finish();
+        };
+        const long long limit = argInt(args, "maxResults", 0);
+        if (name == "workspace_symbols")
+        {
+            return started(symbols.startWorkspaceSymbols(argString(args, "query"), limit > 0 ? static_cast<std::size_t>(limit) : kSymbolsListed));
+        }
+        if (name == "search_files")
+        {
+            scripting::TextSearch search;
+            search.text = argString(args, "text");
+            search.matchCase = argBool(args, "matchCase", false);
+            search.wholeWord = argBool(args, "wholeWord", false);
+            search.regex = argBool(args, "regex", false);
+            search.files = argString(args, "files");
+            search.limit = limit > 0 ? static_cast<std::size_t>(limit) : search.limit;
+            return started(symbols.startFileSearch(search));
+        }
         scripting::SymbolQuery query;
         query.path = argString(args, "path");
         query.name = argString(args, "name");
@@ -20,11 +42,7 @@ namespace codetools
         const long long column = argInt(args, "column", 0);
         query.line = line > 0 ? static_cast<std::size_t>(line) : 0;
         query.column = column > 0 ? static_cast<std::size_t>(column) : 0;
-        scripting::SymbolHost& symbols = *context_->hosts.symbols;
-        const unsigned long long id = name == "rename_symbol" ? symbols.startRename(query, argString(args, "newName")) : symbols.startReferences(query);
-        mcp::ResultBuilder b;
-        b.num("queryId", static_cast<double>(id));
-        return b.finish();
+        return started(name == "rename_symbol" ? symbols.startRename(query, argString(args, "newName")) : symbols.startReferences(query));
     }
 
     mcp::JsonReply McpController::renameAnswer(unsigned long long id)
@@ -73,7 +91,7 @@ namespace codetools
             inToolCall_ = true;
             try
             {
-                answer->text = name == "rename_symbol" ? mcp::toJsonText(renameAnswer(id)) : context_->hosts.symbols->referencesFound(id);
+                answer->text = name == "rename_symbol" ? mcp::toJsonText(renameAnswer(id)) : context_->hosts.symbols->answer(id);
             }
             catch (const std::exception& e)
             {

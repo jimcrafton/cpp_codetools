@@ -962,7 +962,7 @@ namespace codetools
             return mcp::errorResult(refused);
         }
         OutputController::append(who + name + (subject.empty() ? "" : " " + subject));
-        if (name == "find_references" || name == "rename_symbol")
+        if (name == "find_references" || name == "rename_symbol" || name == "workspace_symbols" || name == "search_files")
         {
             return finishSymbols(name, args, callGuarded(name, args));
         }
@@ -1136,7 +1136,7 @@ namespace codetools
             {
                 return classEdit(args);
             }
-            if (name == "find_references" || name == "rename_symbol")
+            if (name == "find_references" || name == "rename_symbol" || name == "workspace_symbols" || name == "search_files")
             {
                 return startSymbols(name, args);
             }

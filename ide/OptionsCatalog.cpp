@@ -136,6 +136,8 @@ namespace codetools
                       "(from the next time the folder is opened). 0: no limit.", 0, S::kMaxLargeFileMb, "MB"),
             intOption(S::kLargeFileColorsMb, "Text Editor/Large Files", "Colors and folding up to",
                       "Larger files of any language open without those too. 0: no limit.", 0, S::kMaxLargeFileMb, "MB"),
+            intOption(S::kSearchMaxFileMb, "Text Editor/Large Files", "Find in Files up to",
+                      "Larger files are skipped by Find in Files, which says how many. 0: no limit.", 0, S::kMaxLargeFileMb, "MB"),
             choiceOption(S::kBobAnalysis, "Text Editor/bob", "bob analysis",
                          "Where bob's front end runs. In a separate process (bobc --serve) a crash can't harm codetools; it needs a "
                          "built bobc, which can't be rebuilt while it runs.",

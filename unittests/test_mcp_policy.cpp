@@ -73,6 +73,10 @@ TEST(McpPolicy, ClassToolsReadOrEditLikeDocuments) {
 TEST(McpPolicy, SymbolToolsReadAndEditLikeDocuments) {
     EXPECT_EQ(McpPolicy::levelOf("find_references"), PolicyLevel::ReadOnly);
     EXPECT_TRUE(McpPolicy::asksFirst("find_references"));   // only for a file outside the folder
+    EXPECT_EQ(McpPolicy::levelOf("workspace_symbols"), PolicyLevel::ReadOnly);   // the open folder only: nothing to ask
+    EXPECT_FALSE(McpPolicy::asksFirst("workspace_symbols"));
+    EXPECT_EQ(McpPolicy::levelOf("search_files"), PolicyLevel::ReadOnly);
+    EXPECT_FALSE(McpPolicy::asksFirst("search_files"));
     EXPECT_EQ(McpPolicy::levelOf("rename_symbol"), PolicyLevel::Standard);
     EXPECT_TRUE(McpPolicy::asksFirst("rename_symbol"));
     EXPECT_FALSE(McpPolicy::allows("rename_symbol", PolicyLevel::ReadOnly));

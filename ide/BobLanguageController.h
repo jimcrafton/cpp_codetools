@@ -22,6 +22,8 @@ namespace codetools
     public:
         static constexpr const char* kMarkSource = "bob";   // the editors' mark layer
 
+        static constexpr std::size_t kSymbolBatch = 500;   // of workspaceSymbols(), handed on at once
+
         void bind(IdeContext& context, BuildController& build, BobService& bob);
 
         bool handles(const CodeToolsVsix::CppEditor& editor) const override;
@@ -31,6 +33,8 @@ namespace codetools
         void references(const CodeToolsVsix::SymbolPlace& place, ReferencesHandler handler) override;
         void prepareRename(const CodeToolsVsix::SymbolPlace& place, RenameStartHandler handler) override;
         void rename(const CodeToolsVsix::SymbolPlace& place, const std::string& newName, RenameHandler handler) override;
+        void outline(const CodeToolsVsix::SymbolPlace& place, SymbolsHandler handler) override;
+        void workspaceSymbols(SymbolsHandler handler) override;
 
     protected:
         bool requestCompletions(CodeToolsVsix::CppEditor& editor, const CompletionAsk& ask) override;

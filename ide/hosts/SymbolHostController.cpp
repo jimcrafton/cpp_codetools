@@ -2,6 +2,8 @@
 
 #include "../DocumentsController.h"
 #include "../ExplorerController.h"
+#include "../FindInFilesController.h"
+#include "../FuzzyMatcher.h"
 #include "../LanguageController.h"
 #include "../McpPolicy.h"
 #include "../ReferencesController.h"
@@ -9,9 +11,12 @@
 #include <ClassEdits.h>
 #include <mcp/json.h>
 
+#include <newui/runloop.h>
 #include <newui/utils.h>
 
+#include <algorithm>
 #include <filesystem>
+#include <iterator>
 
 using scripting::HostError;
 
@@ -28,7 +33,7 @@ namespace codetools
             path = std::filesystem::u8path(explorer_.folder()) / path;
         }
         Question question;
-        question.renames = renames;
+        question.kind = renames ? Kind::Rename : Kind::References;
         question.newName = newName;
         question.place.path = path.lexically_normal().make_preferred().u8string();
         question.language = references_.languageFor(question.place.path);
@@ -68,13 +73,111 @@ namespace codetools
         {
             throw HostError("say which symbol: a line and column, or a name in the file");
         }
+        const unsigned long long id = keep(std::move(question));
+        ask(id);
+        return id;
+    }
+
+    unsigned long long SymbolHostController::keep(Question question)
+    {
         while (questions_.size() >= kMaxAnswers)
         {
+            if (questions_.begin()->second.cancel != nullptr)
+            {
+                *questions_.begin()->second.cancel = true;
+            }
             questions_.erase(questions_.begin());
         }
         const unsigned long long id = ++lastId_;
         questions_[id] = std::move(question);
-        ask(id);
+        return id;
+    }
+
+    void SymbolHostController::beforeDestruction()
+    {
+        for (auto& [id, question] : questions_)
+        {
+            if (question.cancel != nullptr)
+            {
+                *question.cancel = true;
+            }
+        }
+        worker_.stop();
+        newui::RunLoop::current().cancelPosts(this);
+        newui::Controller::beforeDestruction();
+    }
+
+    unsigned long long SymbolHostController::startWorkspaceSymbols(const std::string& query, std::size_t limit)
+    {
+        if (explorer_.folder().empty())
+        {
+            throw HostError("no folder is open");
+        }
+        Question question;
+        question.kind = Kind::Symbols;
+        question.name = query;
+        question.limit = limit > 0 && limit < kMaxListed ? limit : kMaxListed;
+        question.left = languages_.size();
+        const unsigned long long id = keep(std::move(question));
+        for (LanguageController* language : languages_)
+        {
+            language->workspaceSymbols([this, id](const CodeToolsVsix::SymbolList& list) {
+                const auto it = questions_.find(id);
+                if (it == questions_.end())
+                {
+                    return;   // given up on
+                }
+                CodeToolsVsix::SymbolList& all = it->second.symbols;
+                all.symbols.insert(all.symbols.end(), list.symbols.begin(), list.symbols.end());
+                for (const std::string& said : { list.error, list.note })
+                {
+                    if (!said.empty())
+                    {
+                        all.note += (all.note.empty() ? "" : ". ") + said;
+                    }
+                }
+                it->second.left -= list.done ? 1 : 0;
+                it->second.done = it->second.left == 0;
+            });
+        }
+        return id;
+    }
+
+    unsigned long long SymbolHostController::startFileSearch(const scripting::TextSearch& search)
+    {
+        if (explorer_.folder().empty())
+        {
+            throw HostError("no folder is open");
+        }
+        const TextMatcher::Options what{ search.text, search.matchCase, search.wholeWord, search.regex };
+        std::string error;
+        if (!TextMatcher().set(what, error))
+        {
+            throw HostError(error);
+        }
+        const FileSearch::Query query = files_.query(what, search.files, false);
+        Question question;
+        question.kind = Kind::Files;
+        question.name = search.text;
+        question.limit = search.limit > 0 && search.limit < kMaxListed ? search.limit : kMaxListed;
+        question.maxBytes = query.maxBytes;
+        question.cancel = std::make_shared<std::atomic<bool>>(false);
+        const auto cancel = question.cancel;
+        const unsigned long long id = keep(std::move(question));
+        worker_.add([this, id, cancel, search = FileSearch(query), loop = &newui::RunLoop::current()]() {
+            std::vector<FileSearch::File> files;
+            const FileSearch::Progress progress = search.run(*cancel, [&files](std::vector<FileSearch::File> found, const FileSearch::Progress&) {
+                files.insert(files.end(), std::make_move_iterator(found.begin()), std::make_move_iterator(found.end()));
+            });
+            loop->post(this, [this, id, progress, files = std::move(files)]() mutable {
+                if (const auto it = questions_.find(id); it != questions_.end())
+                {
+                    it->second.files = std::move(files);
+                    it->second.progress = progress;
+                    it->second.done = true;
+                }
+            });
+        });
         return id;
     }
 
@@ -99,7 +202,7 @@ namespace codetools
         };
         const CodeToolsVsix::SymbolPlace place = question.place;
         LanguageController* language = question.language;
-        if (question.renames)
+        if (question.kind == Kind::Rename)
         {
             language->rename(place, question.newName, [this, id, again](const CodeToolsVsix::SymbolRename& rename) {
                 const bool noSymbol = rename.refusal && (rename.refusal->message == kNoSymbol || rename.refusal->code == "rename.nothing" ||
@@ -151,9 +254,94 @@ namespace codetools
         return question;
     }
 
-    std::string SymbolHostController::referencesFound(unsigned long long id)
+    std::string SymbolHostController::answer(unsigned long long id)
     {
         const Question question = take(id);
+        switch (question.kind)
+        {
+        case Kind::Symbols: return symbolsText(question);
+        case Kind::Files: return filesText(question);
+        case Kind::References: return referencesText(question);
+        case Kind::Rename: break;
+        }
+        throw HostError("that is a rename: apply it");
+    }
+
+    std::string SymbolHostController::symbolsText(const Question& question)
+    {
+        const FuzzyMatcher matcher(question.name);
+        std::vector<std::pair<int, const CodeToolsVsix::SymbolEntry*>> fitting;
+        for (const CodeToolsVsix::SymbolEntry& symbol : question.symbols.symbols)
+        {
+            FuzzyMatcher::Match match;
+            if (matcher.match(symbol.text(), symbol.prefix.size(), match))
+            {
+                fitting.push_back({ match.score, &symbol });
+            }
+        }
+        std::stable_sort(fitting.begin(), fitting.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        mcp::ResultBuilder b;
+        b.num("count", static_cast<double>(fitting.size()));
+        b.beginArray("symbols");
+        for (std::size_t i = 0; i < fitting.size() && i < question.limit; ++i)
+        {
+            const CodeToolsVsix::SymbolEntry& symbol = *fitting[i].second;
+            b.beginObject().str("name", symbol.text()).str("kind", symbol.kind);
+            b.str("file", std::filesystem::u8path(symbol.file).make_preferred().u8string());
+            b.num("line", static_cast<double>(symbol.line)).num("column", static_cast<double>(symbol.column)).end();
+        }
+        b.end();
+        if (!question.symbols.note.empty())
+        {
+            b.str("note", question.symbols.note);
+        }
+        if (fitting.size() > question.limit)
+        {
+            b.boolean("truncated", true);
+        }
+        return mcp::toJsonText(b.finish());
+    }
+
+    std::string SymbolHostController::filesText(const Question& question)
+    {
+        const FileSearch::Progress& progress = question.progress;
+        if (!progress.error.empty())
+        {
+            throw HostError(progress.error);
+        }
+        mcp::ResultBuilder b;
+        b.num("count", static_cast<double>(progress.matches)).num("files", static_cast<double>(progress.files));
+        b.num("searched", static_cast<double>(progress.searched));
+        b.beginArray("matches");
+        std::size_t listed = 0;
+        for (const FileSearch::File& file : question.files)
+        {
+            const std::string path = std::filesystem::u8path(file.path).make_preferred().u8string();
+            for (const FileSearch::Match& match : file.matches)
+            {
+                if (listed == question.limit)
+                {
+                    break;
+                }
+                ++listed;
+                b.beginObject().str("file", path).num("line", static_cast<double>(match.line));
+                b.num("column", static_cast<double>(match.column)).str("text", match.lineText).end();
+            }
+        }
+        b.end();
+        if (const std::string skipped = progress.skipped(question.maxBytes); !skipped.empty())
+        {
+            b.str("skipped", skipped);
+        }
+        if (progress.cut || progress.matches > listed)
+        {
+            b.boolean("truncated", true);
+        }
+        return mcp::toJsonText(b.finish());
+    }
+
+    std::string SymbolHostController::referencesText(const Question& question)
+    {
         const CodeToolsVsix::SymbolReferences& found = question.found;
         if (!found.error.empty())
         {

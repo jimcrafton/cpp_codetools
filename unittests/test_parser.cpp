@@ -531,6 +531,38 @@ TEST(SessionRenameConflictTest, NothingToSayWhenTheOffsetIsNotOnASymbol) {
     EXPECT_EQ(session.renameConflict(code.find('='), "count2"), "");
 }
 
+TEST(SessionOutlineTest, ListsWhatTheFileDeclaresByItsScope) {
+    cpptools::Session session;
+    const std::string code =
+        "namespace geometry {\n"
+        "class Shape { public: Shape(); int area() const; int size_ = 0; };\n"
+        "enum class Color { Red };\n"
+        "template <typename T> T twice(T v) { T local = v; return local + v; }\n"
+        "using Alias = int;\n"
+        "}\n"
+        "int geometry::Shape::area() const { int unused = 1; return size_; }\n"
+        "namespace { int hidden = 0; }\n"
+        "extern \"C\" { void plain(); }\n";
+    session.update("outline.cpp", code);
+    std::string got;
+    for (const cpptools::OutlineSymbol& s : session.outline()) {
+        got += s.kind + " " + (s.container.empty() ? "" : s.container + "::") + s.name + " " + std::to_string(s.line) + ":" + std::to_string(s.column) + "\n";
+    }
+    EXPECT_EQ(got,
+              "namespace geometry 1:11\n"
+              "class geometry::Shape 2:7\n"
+              "constructor geometry::Shape::Shape 2:23\n"
+              "method geometry::Shape::area 2:36\n"
+              "field geometry::Shape::size_ 2:54\n"
+              "enum geometry::Color 3:12\n"
+              "member geometry::Color::Red 3:20\n"
+              "function geometry::twice 4:25\n"
+              "type geometry::Alias 5:7\n"
+              "method geometry::Shape::area 7:22\n"
+              "variable hidden 8:17\n"
+              "function plain 9:19\n");
+}
+
 // ---- Session::functionDefinitions / isLocalAt -------------------------------------------------
 
 TEST(SessionFunctionsTest, DefinitionsComeWithTheirWholeExtentInFileOrder) {

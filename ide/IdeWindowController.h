@@ -42,6 +42,9 @@ namespace codetools
     class BobService;
     class CppLanguageController;
     class LanguageCommandsController;
+    class FindInFilesController;
+    class GoToController;
+    class QuickPickController;
     class ReferencesController;
     class WorkspaceController;
 
@@ -125,7 +128,10 @@ namespace codetools
         BobClassesController* bobClasses_ = nullptr;   // owned (createOwned)
         CppLanguageController* cpp_ = nullptr;   // owned (createOwned)
         LanguageCommandsController* languageCommands_ = nullptr;   // owned (createOwned)
-        ReferencesController* references_ = nullptr;   // owned (createOwned)
+        ReferencesController* references_ = nullptr;   // owned (createOwned), as the next three
+        QuickPickController* quickPick_ = nullptr;
+        GoToController* goTo_ = nullptr;
+        FindInFilesController* findInFiles_ = nullptr;
         newui::StatusPane* statusMessage_ = nullptr;
         newui::StatusPane* statusDebug_ = nullptr;
         newui::StatusPane* statusFolder_ = nullptr;

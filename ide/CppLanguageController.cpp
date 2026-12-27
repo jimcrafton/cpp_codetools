@@ -140,6 +140,29 @@ namespace codetools
         });
     }
 
+    void CppLanguageController::outline(const CodeToolsVsix::SymbolPlace& place, SymbolsHandler handler)
+    {
+        ask(place, [place, handler](CodeToolsVsix::CppSymbolQueries& queries) -> std::function<void()> {
+            CodeToolsVsix::SymbolList list;
+            try
+            {
+                list = queries.outline(place);
+            }
+            catch (const std::exception& e)
+            {
+                list.error = std::string("the file couldn't be read: ") + e.what();
+            }
+            return [handler, list = std::move(list)]() { handler(list); };
+        });
+    }
+
+    void CppLanguageController::workspaceSymbols(SymbolsHandler handler)
+    {
+        ask(CodeToolsVsix::SymbolPlace(), [handler](CodeToolsVsix::CppSymbolQueries& queries) -> std::function<void()> {
+            return [handler, list = queries.everySymbol()]() { handler(list); };
+        });
+    }
+
     void CppLanguageController::prepareRename(const CodeToolsVsix::SymbolPlace& place, RenameStartHandler handler)
     {
         ask(place, [place, handler](CodeToolsVsix::CppSymbolQueries& queries) -> std::function<void()> {

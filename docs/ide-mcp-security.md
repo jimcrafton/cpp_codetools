@@ -307,6 +307,10 @@ What one Allow covers (2026-12-24):
   (`McpPolicy::resolvesUnder`, links followed), even when the named file was allowed.
 - It edits the editors' text, not the disk, as one undo step; it counts as MCP's edits, and "Undo this turn" takes it back.
 - `find_references` shows lines of files in the folder the client didn't name. It could read those anyway.
+- `workspace_symbols` and `search_files` are read-only and take no path: they read the open folder only. The search never follows a
+  link or junction, refuses a folder that isn't on this computer (`CheckedPath`), and skips names starting with a dot (`.git`,
+  `.env`). A client's regular expression runs on a worker, a line at a time; a file it is too hard for is skipped and counted. At
+  most 500 matches are listed, each line cut at 400 bytes.
 - A script run by `run_script` can't call `codetools.new_project`: its one Allow doesn't cover a new project in the window. This
   keeps the bar honest, but it isn't a sandbox (see "Not covered" above).
 

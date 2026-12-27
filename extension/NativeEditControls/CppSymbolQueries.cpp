@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <string_view>
+#include <unordered_map>
 
 namespace cg = cpptools_codegen;
 
@@ -83,6 +85,26 @@ namespace CodeToolsVsix
             return refusal;
         }
 
+        const char* entryKind(cpptools::SymbolKind kind)
+        {
+            using Kind = cpptools::SymbolKind;
+            switch (kind) {
+            case Kind::Class:
+            case Kind::ClassTemplate: return "class";
+            case Kind::Struct:
+            case Kind::Union: return "struct";
+            case Kind::Enum: return "enum";
+            case Kind::Function: return "function";
+            case Kind::Method: return "method";
+            case Kind::Constructor:
+            case Kind::Destructor: return "constructor";
+            case Kind::Field: return "field";
+            case Kind::Variable: return "variable";
+            case Kind::Typedef: return "type";
+            default: return "";
+            }
+        }
+
         std::string firstLine(const std::string& text)
         {
             return text.substr(0, text.find('\n'));
@@ -140,6 +162,68 @@ namespace CodeToolsVsix
         }
         why = kNoSymbol;
         return false;
+    }
+
+    SymbolList CppSymbolQueries::outline(const SymbolPlace& place)
+    {
+        SymbolList list;
+        for (cpptools::OutlineSymbol& symbol : sessionFor(place.path, place.text).outline()) {
+            SymbolEntry entry;
+            entry.name = std::move(symbol.name);
+            entry.prefix = symbol.container.empty() ? std::string() : symbol.container + "::";
+            entry.kind = std::move(symbol.kind);
+            entry.file = place.path;
+            entry.line = symbol.line;
+            entry.column = symbol.column;
+            list.symbols.push_back(std::move(entry));
+        }
+        return list;
+    }
+
+    SymbolList CppSymbolQueries::everySymbol() const
+    {
+        SymbolList list;
+        if (context_.index == nullptr) {
+            list.error = "no folder is open";
+            return list;
+        }
+        if (context_.indexing) {
+            list.note = "The C++ files are still being read";
+        }
+        const std::shared_ptr<const cpptools::IndexSnapshot> index = context_.index->snapshot();
+        std::unordered_map<std::string_view, const cpptools::IndexedSymbol*> byUsr;
+        std::vector<std::string_view> order;
+        for (const std::string& file : index->files()) {
+            const cpptools::IndexedFile* read = index->file(file);
+            if (cancelled() || read == nullptr) {
+                continue;
+            }
+            for (const cpptools::IndexedSymbol& symbol : read->symbols) {
+                if (symbol.kind == cpptools::SymbolKind::Namespace || symbol.usr.empty()) {
+                    continue;
+                }
+                const auto [at, added] = byUsr.emplace(symbol.usr, &symbol);
+                if (added) {
+                    order.push_back(symbol.usr);
+                } else if (symbol.isDefinition && !at->second->isDefinition) {
+                    at->second = &symbol;
+                }
+            }
+        }
+        list.symbols.reserve(order.size());
+        for (const std::string_view usr : order) {
+            const cpptools::IndexedSymbol& symbol = *byUsr.at(usr);
+            SymbolEntry entry;
+            entry.name = symbol.name;
+            const std::string& full = symbol.qualifiedName;
+            entry.prefix = full.size() > symbol.name.size() ? full.substr(0, full.size() - symbol.name.size()) : std::string();
+            entry.kind = entryKind(symbol.kind);
+            entry.file = symbol.location.file;
+            entry.line = symbol.location.line;
+            entry.column = symbol.location.column;
+            list.symbols.push_back(std::move(entry));
+        }
+        return list;
     }
 
     const std::string& CppSymbolQueries::textOf(const std::string& file)

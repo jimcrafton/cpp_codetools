@@ -107,6 +107,12 @@ namespace CodeToolsVsix
 		// contentHost: see the constructor's own comment above.
 		bool setupUI(newui::RootView* root, newui::SubView* contentHost = nullptr);
 
+        // Scrolls to a 1-based line, a third down the view; the caret and the focus stay. scrollTop() and back: a preview's
+        // way out.
+        void previewLine(std::size_t line);
+        float scrollTop() const;
+        void setScrollTop(float top);
+
         // IEditableDocument, so other editors (the Designer) can edit this file's live text through
         // documentEditService() - registered under the path of the last load()/save(). Text and edit
         // offsets are UTF-16, the model's own. All edits of one call are a single undo step; the
