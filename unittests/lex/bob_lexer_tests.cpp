@@ -179,15 +179,53 @@ std::wstring stringOf(const json5::ASTNode* node) {
     return node->primitive == json5::PrimitiveKind::String ? json5::decodeString(node->text()) : node->text();
 }
 
+std::size_t numberOf(const json5::ASTNode* node) {
+    return static_cast<std::size_t>(std::stoull(L"0" + stringOf(node)));
+}
+
+// The 1-based line of a declaration's word. bob's range starts at its attributes, which may be on lines of their own; the
+// outline's line is where a click on the name should land.
+std::size_t lineOfWord(const json5::ASTNode* declaration, const std::string& source) {
+    const json5::ASTNode* range = member(declaration, L"range");
+    std::size_t line = numberOf(member(range, L"line"));
+    std::size_t at = numberOf(member(range, L"begin"));
+    std::size_t to = at;
+    if (const json5::ASTNode* children = member(declaration, L"children")) {
+        for (const json5::ASTNodePtr& child : children->children()) {
+            if (stringOf(member(child.get(), L"role")) == L"attribute") {
+                const std::size_t closer = source.find(']', numberOf(member(member(child.get(), L"range"), L"end")));
+                to = closer == std::string::npos ? to : closer + 1;
+            }
+        }
+    }
+    if (to == at) {
+        return line;
+    }
+    while (to < source.size()) {   // the space and comments after them
+        if (source.compare(to, 2, "#{") == 0) {
+            to = source.find("}#", to);
+            to = to == std::string::npos ? to : to + 2;
+        } else if (source[to] == '#') {
+            to = source.find('\n', to);
+        } else if (source[to] == ' ' || source[to] == '\t' || source[to] == '\r' || source[to] == '\n') {
+            ++to;
+        } else {
+            break;
+        }
+    }
+    for (; at < to && at < source.size(); ++at) {
+        line += source[at] == '\n' ? 1 : 0;
+    }
+    return line;
+}
+
 // The declarations bob's parser found ("kind name line"), from bobc --dump-ast=json, in the outline's terms.
-void bobDeclarations(const json5::ASTNode* node, std::vector<std::string>& out) {
+void bobDeclarations(const json5::ASTNode* node, const std::string& source, std::vector<std::string>& out) {
     if (node == nullptr) {
         return;
     }
     const std::wstring kind = stringOf(member(node, L"kind"));
     const json5::ASTNode* properties = member(node, L"properties");
-    const json5::ASTNode* range = member(node, L"range");
-    const std::string line = wideToUtf8(stringOf(member(range, L"line")));
     static const std::pair<const wchar_t*, const char*> kKinds[] = {
         {L"Unit", "unit"}, {L"Import", "import"}, {L"Namespace", "namespace"}, {L"Class", "class"}, {L"Record", "record"},
         {L"Enum", "enum"}, {L"TypeAlias", "type"}, {L"Field", "field"}, {L"Message", "msg"},
@@ -196,12 +234,12 @@ void bobDeclarations(const json5::ASTNode* node, std::vector<std::string>& out) 
         if (kind == bobKind && !(kind == L"Unit" && stringOf(member(properties, L"name")).empty())) {   // a fragment
             const std::wstring name = stringOf(member(properties, kind == L"Message" ? L"selector" : L"name"));
             // A unit's range starts at the file's first byte, before its leading comments: compared by name.
-            out.push_back(std::string(ours) + " " + wideToUtf8(name) + " " + (kind == L"Unit" ? std::string("-") : line));
+            out.push_back(std::string(ours) + " " + wideToUtf8(name) + " " + (kind == L"Unit" ? std::string("-") : std::to_string(lineOfWord(node, source))));
         }
     }
     if (const json5::ASTNode* children = member(node, L"children")) {
         for (const json5::ASTNodePtr& child : children->children()) {
-            bobDeclarations(child.get(), out);
+            bobDeclarations(child.get(), source, out);
         }
     }
 }
@@ -472,6 +510,33 @@ TEST(BobOutline, ProtocolsRecordsEnumsTypesExtendsAndGlobals) {
               "  msg main [-> int32] 15-17\n");
 }
 
+// A click on a name lands on its declaration, not on the attributes above it.
+TEST(BobOutline, ADeclarationsLineIsItsWordsNotItsAttributes) {
+    EXPECT_EQ(outlineText(bob::outline(LR"(program a, 0.1.0
+{
+    @[extern: "C", symbol: "CreateThread"]
+    msg start: (stack: uint64) -> uint64;
+    @[protocol]
+    # says what it is
+    class Named {
+        @[x] @[y]
+        msg name -> string;
+    }
+    @[align: 64]
+    record Line {
+        @[x]
+        a: uint8;
+    }
+}
+)")),
+              "unit a [program 0.1.0] 1-16\n"
+              "  msg start: [-> uint64] 4-4\n"
+              "  protocol Named 7-10\n"
+              "    msg name [-> string] 9-9\n"
+              "  record Line 12-15\n"
+              "    field a [uint8] 14-14\n");
+}
+
 // ---- bob's own programs ----
 
 TEST(BobRepository, EveryTestProgramAndExampleRoundTripsAndMatchesBobsLexer) {
@@ -549,9 +614,10 @@ TEST(BobRepository, TheOutlineFindsTheDeclarationsBobsParserFinds) {
         const json5::ParseResult tree = json5::parse(utf8ToWide(runBobc(compiler, L"--dump-ast=json", file, false)));
         ASSERT_NE(tree.root, nullptr) << name;
         std::vector<std::string> theirs;
-        bobDeclarations(tree.root.get(), theirs);
+        const std::string source = readBytes(file);
+        bobDeclarations(tree.root.get(), source, theirs);
         std::vector<std::string> ours;
-        ourDeclarations(bob::outline(utf8ToWide(readBytes(file))), ours);
+        ourDeclarations(bob::outline(utf8ToWide(source)), ours);
         std::sort(theirs.begin(), theirs.end());
         std::sort(ours.begin(), ours.end());
         std::vector<std::string> onlyTheirs;
