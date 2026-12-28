@@ -74,7 +74,15 @@ bool enabledIs(guitest::App& app, const std::string& command, bool enabled) {
 
 void open(guitest::App& app, const std::string& name, const std::string& text) {
     app.clickSegment("explorerModes", 0);   // Files
-    ASSERT_TRUE(waitFor([&]() { app.findRow("explorerTree", name); return true; }));
+    std::string rows;
+    ASSERT_TRUE(waitFor([&]() {
+        rows.clear();
+        for (const guitest::TreeRowInfo& row : app.tree("explorerTree", 50).rows()) {
+            rows += row.text + "\n";
+        }
+        app.findRow("explorerTree", name);
+        return true;
+    })) << "the tree shows:\n" << rows;
     app.doubleClickRow("explorerTree", name);
     ASSERT_TRUE(waitFor([&]() { return app.textOf("cppEditorText").find(text) != std::string::npos; }));
 }
@@ -136,7 +144,7 @@ TEST(ToolbarGui, TheDesignerToolbarShowsWithADesignerTabAndArrangesTheSelection)
     const auto checked = [&](const std::string& command, const char* wanted) {
         return waitFor([&]() { return app.property(bar + command, "checked") == wanted; });
     };
-    app.resizeWindow(1500, 950);
+    ASSERT_TRUE(waitFor([&]() { app.resizeWindow(1500, 950); return true; })) << "no window";
     open(app, "a.txt", "one");
     ASSERT_FALSE(HasFatalFailure());
     EXPECT_FALSE(app.find("toolbar.designer").visible);
