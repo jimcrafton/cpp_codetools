@@ -12,6 +12,10 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cmath>
+#include <set>
+
 using CodeToolsVsix::EditorAppearance;
 using CodeToolsVsix::Settings;
 using Item = EditorAppearance::Item;
@@ -91,7 +95,9 @@ TEST(EditorAppearance, ALanguageTakesWhatItDoesNotSetFromAllLanguagesThenTheBuil
     EXPECT_EQ(cpp.theme.style(lex::StyleId::Keyword).font, lex::FontFlag_None);
     const EditorAppearance::Resolved bob = appearance.resolved("bob", true);
     EXPECT_EQ(bob.theme.style(lex::StyleId::Keyword).font, lex::FontFlag_Bold);
-    EXPECT_TRUE(cpp.parts.empty()) << "a part nobody set keeps the editor's default";
+    EXPECT_TRUE(std::none_of(cpp.parts.begin(), cpp.parts.end(), [](const auto& part) {
+        return EditorAppearance::info(part.first).group == EditorAppearance::Group::Part;
+    })) << "a part nobody set keeps the editor's default";
 
     appearance.setFont(EditorAppearance::kAll, { "Consolas", 12.0 });
     appearance.setFont("cpp", { "", 9.0 });
@@ -222,4 +228,69 @@ TEST(EditorAppearance, TheEditorPaintsTheBackgroundItIsGiven)
     CodeToolsVsix::applyEditorLook(*control, EditorAppearance().resolved("cpp", true));
     EXPECT_NE(pixelAt(300, 150), 0xFFC81E1Eu);
     EXPECT_FALSE(reddish(pixelAt(3, 150)));
+}
+
+TEST(EditorAppearance, ANameByItsMeaningTakesItsModifiersLookThenItsKinds)
+{
+    using cpptools::SemanticKind;
+    EditorAppearance appearance;
+    EXPECT_FALSE(EditorAppearance::semanticLook(appearance.resolved("cpp", true), SemanticKind::Local, 0)) << "the lexer's, unless set";
+    Source from = Source::Own;
+    appearance.resolve("cpp", true, Item::SemanticLocal, &from);
+    EXPECT_EQ(from, Source::Lexer);
+    appearance.resolve("cpp", true, Item::SemanticField, &from);
+    EXPECT_EQ(from, Source::BuiltIn);
+    appearance.set("cpp", true, Item::SemanticField, Look{ 0xFF111111u });
+    appearance.set("cpp", true, Item::SemanticStatic, Look{ 0xFF222222u, true });
+    const EditorAppearance::Resolved look = appearance.resolved("cpp", true);
+    const std::vector<std::string> styles = EditorAppearance::semanticStyles(look);
+    EXPECT_FALSE(styles[EditorAppearance::semanticIndex(SemanticKind::Field, 0)].empty());
+    EXPECT_NE(styles[EditorAppearance::semanticIndex(SemanticKind::Field, cpptools::SemanticStatic)],
+              styles[EditorAppearance::semanticIndex(SemanticKind::Field, 0)]);
+    EXPECT_TRUE(styles[EditorAppearance::semanticIndex(SemanticKind::Function, 0)].empty());
+    EXPECT_EQ(EditorAppearance::semanticLook(look, SemanticKind::Field, 0)->color, 0xFF111111u);
+    EXPECT_EQ(EditorAppearance::semanticLook(look, SemanticKind::Field, cpptools::SemanticStatic)->color, 0xFF222222u);
+    EXPECT_EQ(EditorAppearance::semanticLook(appearance.resolved("cpp", false), SemanticKind::Field, 0), EditorAppearance::builtIn(false, Item::SemanticField))
+        << "that was the dark one";
+}
+
+TEST(EditorAppearance, TheNamesBuiltInColorsAreReadableAndApartFromTheTokens)
+{
+    const auto brightness = [](std::uint32_t color) {   // WCAG relative luminance
+        double sum = 0.0;
+        const double weights[] = { 0.2126, 0.7152, 0.0722 };
+        for (int i = 0; i < 3; ++i)
+        {
+            const double part = ((color >> (16 - 8 * i)) & 0xFF) / 255.0;
+            sum += weights[i] * (part <= 0.04045 ? part / 12.92 : std::pow((part + 0.055) / 1.055, 2.4));
+        }
+        return sum;
+    };
+    for (const bool dark : { true, false })
+    {
+        std::set<std::uint32_t> seen;
+        const double background = brightness(EditorAppearance::builtIn(dark, Item::Background).color);
+        for (const EditorAppearance::ItemInfo& item : EditorAppearance::items())
+        {
+            if (item.group == EditorAppearance::Group::Token)
+            {
+                seen.insert(EditorAppearance::builtIn(dark, item.item).color);
+            }
+        }
+        std::size_t colored = 0;
+        for (const EditorAppearance::ItemInfo& item : EditorAppearance::items())
+        {
+            if (item.group != EditorAppearance::Group::Semantic || !EditorAppearance::hasBuiltIn(item.item))
+            {
+                continue;
+            }
+            ++colored;
+            const std::uint32_t color = EditorAppearance::builtIn(dark, item.item).color;
+            EXPECT_TRUE(seen.insert(color).second) << item.key;
+            const double own = brightness(color);
+            const double contrast = own > background ? (own + 0.05) / (background + 0.05) : (background + 0.05) / (own + 0.05);
+            EXPECT_GE(contrast, 4.5) << item.key << (dark ? " dark" : " light");
+        }
+        EXPECT_EQ(colored, 4u);
+    }
 }

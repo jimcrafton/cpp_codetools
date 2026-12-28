@@ -4,14 +4,20 @@
 #include "../extension/NativeEditControls/CppDiagnostics.h"
 #include "../extension/NativeEditControls/CppEditor.h"
 
+#include "test_args.h"
+
 #include <cpptools_codegen/formatting.h>
 
 #include <newui/rootview.h>
+#include <newui/runloop.h>
 
 #include <gtest/gtest.h>
 
+#include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <string>
 
 using namespace CodeToolsVsix;
@@ -238,14 +244,14 @@ TEST(CodeFormat, TheLightBulbIsLeftOutWhereTheLineHasAnotherMark) {
         }
         return count;
     };
-    file.editor.setFixLine(1);
-    EXPECT_EQ(bulbs(), 1u);
+    file.editor.setFixLines({2, 1});
+    EXPECT_EQ(bulbs(), 2u);
     const std::wstring breakpoint = L"b:2";   // 1-based
     EditorCommandArgs args{breakpoint.c_str(), breakpoint.size()};
     ASSERT_TRUE(file.editor.execCommand(EditorCommand::SetGutterMarks, 0, &args));
-    EXPECT_EQ(bulbs(), 0u);
-    EXPECT_EQ(file.editor.textControl()->gutterMarks().size(), 1u);
-    file.editor.setFixLine(std::nullopt);
+    EXPECT_EQ(bulbs(), 1u) << "line 3's stays";
+    EXPECT_EQ(file.editor.textControl()->gutterMarks().size(), 2u);
+    file.editor.setFixLines({});
     EXPECT_EQ(bulbs(), 0u);
 }
 
@@ -283,4 +289,41 @@ TEST(CppFixes, AMisspelledMemberAndTheNotesOfAWarning) {
     EXPECT_EQ(assigned[0].fixes[0].with, "(a = 1)");
     EXPECT_EQ(assigned[0].fixes[1].replace, "=");
     EXPECT_EQ(assigned[0].fixes[1].with, "==");
+}
+
+// --format-file=<a C++ file>, in a Release build: Shift+Alt+F on the UI thread, at the largest text it does there.
+TEST(CodeFormat, DISABLED_TimesFormattingInline) {
+    std::string path;
+    if (!testargs::find("format-file", path)) {
+        GTEST_SKIP() << "no --format-file";
+    }
+    std::ifstream in(fs::u8path(path), std::ios::binary);
+    const std::string once((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    ASSERT_FALSE(once.empty());
+    for (const std::size_t size : { CppEditor::kFormatInline / 2, CppEditor::kFormatInline }) {
+        std::string text;
+        while (text.size() < size) {
+            text += once;
+        }
+        text.resize(text.rfind('\n', size) + 1);
+        const Styled folder;
+        // On a run loop: without one the editor parses after each edit.
+        newui::RunLoop::RunLoopThread loopThread = newui::RunLoop::runThreaded();
+        newui::RunLoop& loop = *loopThread.loop;
+        loop.waitForStart();
+        for (int run = 0; run < 3; ++run) {
+            std::promise<void> done;
+            loop.post([&]() {
+                Opened file(folder, text);
+                const auto from = std::chrono::steady_clock::now();
+                const CppEditor::FormatReport report = file.editor.formatNow(file.ask);
+                std::printf("%zu characters: %.0f ms, %zu changes\n", text.size(),
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count(), report.changes);
+                done.set_value();
+            });
+            done.get_future().wait();
+        }
+        loop.quit();
+        loopThread.thread.join();
+    }
 }

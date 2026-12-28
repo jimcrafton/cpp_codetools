@@ -24,8 +24,10 @@
 
 #include <newui/fontmanager.h>
 #include <newui/keyboard_constants.h>
+#include <newui/uiinputmanager.h>
 #include <newui/layout.h>
 #include <newui/menus.h>
+#include <newui/mouse_constants.h>
 #include <newui/runloop.h>
 #include <newui/rootview.h>
 #include <newui/texthistory.h>
@@ -355,6 +357,7 @@ namespace CodeToolsVsix
                 setAnalysis(allowed);
             }
             hideHover();   // what it said may no longer hold
+            clearLink();
             markDirty();
             scheduleCompletionRefresh();
             userTyped();
@@ -379,10 +382,13 @@ namespace CodeToolsVsix
         charTypedConnection_ = textControl->onCharTyped.add(this, &CppEditor::handleCharTyped);
         mouseLeftConnection_ = textControl->onMouseLeft.add(this, &CppEditor::handleMouseLeft);
         mouseDownConnection_ = textControl->onMouseDown.add(this, &CppEditor::handleMouseDown);
+        mouseUpConnection_ = textControl->onMouseUp.add(this, &CppEditor::handleMouseUp);
+        keyUpConnection_ = textControl->onKeyUp.add(this, &CppEditor::handleKeyUp);
+        scrolledConnection_ = textControl->onScrollOffsetChanged.add(this, &CppEditor::handleScrolled);
         textControl->foldingController()->onMarginClicked.add([this](newui::TextFoldingController&, std::size_t line) {
-            if (fixLine_ == line && fixMarkShown())
+            if (fixMarkShown(line))
             {
-                onFixMarkClicked(*this);
+                onFixMarkClicked(*this, line);
                 return newui::SyncReturn::Handled;
             }
             if (marginClicked_)
@@ -498,7 +504,10 @@ namespace CodeToolsVsix
         if (key.rfind("CodeTools.editor.", 0) == 0) {
             applySettings();
         }
-        if (key == Settings::kInactiveNotes.key && highlight_ != nullptr) {
+        if (key == Settings::kSemanticHighlighting.key && highlight_ != nullptr) {
+            highlight_->clearMeanings();
+        }
+        if ((key == Settings::kInactiveNotes.key || key == Settings::kSemanticHighlighting.key) && highlight_ != nullptr) {
             highlight_->rerunOverlay();
         }
         return newui::SyncReturn::Ignored;
@@ -566,8 +575,9 @@ namespace CodeToolsVsix
         switch (kind) {
             case FileKind::Cpp:
                 highlight_->setLexer(cppLexer());
-                highlight_->setOverlayAnalyzer([document = document_](const std::wstring& text) {
-                    return analyzeCppDiagnostics(text, document);
+                highlight_->clearMeanings();
+                highlight_->setStagedOverlayAnalyzer([document = document_](const std::wstring& text, const OverlayAsk& ask) {
+                    return analyzeCppDiagnostics(text, document, {}, ask);
                 });
                 break;
             case FileKind::CMake:
@@ -809,6 +819,9 @@ namespace CodeToolsVsix
             textControl_->onMouseMove.remove(mouseMoveConnection_);
             textControl_->onMouseLeft.remove(mouseLeftConnection_);
             textControl_->onMouseDown.remove(mouseDownConnection_);
+            textControl_->onMouseUp.remove(mouseUpConnection_);
+            textControl_->onKeyUp.remove(keyUpConnection_);
+            textControl_->onScrollOffsetChanged.remove(scrolledConnection_);
         }
         if (loadingProgressTimer_ != newui::RunLoop::kInvalidTimerHandle)
         {
@@ -863,6 +876,16 @@ namespace CodeToolsVsix
     newui::SyncReturn CppEditor::handleTypingKey(newui::TextControl& /*sender*/, std::uint32_t keyMask, std::uint32_t key)
     {
         hideHover();
+        if (key == newui::vkCtrl)
+        {
+            const newui::RootView* root = textControl_ != nullptr ? textControl_->rootView() : nullptr;
+            if (root != nullptr && root->hoveredSubView() == textControl_ && pointerIsOver())
+            {
+                followLink(textControl_->screenToLocal(newui::UIInputManager::instance().pointerScreenPosition()));
+            }
+            return newui::SyncReturn::Ignored;
+        }
+        clearLink();
         if (fileKind_ == FileKind::Plain || textControl_ == nullptr || textControl_->controller().hasExtraCursors()) {
             return newui::SyncReturn::Ignored;
         }
@@ -1291,8 +1314,17 @@ namespace CodeToolsVsix
         return problemMessagesAt({ &there }, offset);
     }
 
-    newui::SyncReturn CppEditor::handleMouseMove(newui::View& /*sender*/, const newui::Point& point, std::uint32_t /*buttons*/, std::uint32_t /*keys*/)
+    newui::SyncReturn CppEditor::handleMouseMove(newui::View& /*sender*/, const newui::Point& point, std::uint32_t buttons, std::uint32_t keys)
     {
+        const std::uint32_t modifiers = keys & (newui::kmShift | newui::kmCtrl | newui::kmAlt);
+        if (modifiers == newui::kmCtrl && (buttons & newui::mbmLeftButton) == 0)
+        {
+            followLink(point);
+        }
+        else if (modifiers != newui::kmCtrl)
+        {
+            clearLink();
+        }
         const newui::TextController& controller = textControl_->controller();
         std::string message;
         if (const std::size_t annotation = controller.annotationAt(point); annotation < controller.lineAnnotations().size())
@@ -1537,15 +1569,136 @@ namespace CodeToolsVsix
         problemTooltip_.hide();
     }
 
-    newui::SyncReturn CppEditor::handleMouseDown(newui::View& /*sender*/, const newui::Point& /*point*/, std::uint32_t /*buttons*/, std::uint32_t /*keys*/)
+    newui::SyncReturn CppEditor::handleMouseDown(newui::View& /*sender*/, const newui::Point& point, std::uint32_t buttons, std::uint32_t keys)
     {
         hideHover();
+        linkPressed_.reset();
+        const std::uint32_t modifiers = keys & (newui::kmShift | newui::kmCtrl | newui::kmAlt);
+        const std::size_t offset = textControl_->controller().characterAt(point);
+        if (modifiers == newui::kmCtrl && (buttons & newui::mbmLeftButton) != 0 && fileKind_ != FileKind::Plain && offset != newui::TextController::npos)
+        {
+            const LinkText link = linkTextAt(textControl_->model().snapshot(), offset, fileKind_ == FileKind::Cpp);
+            if (link.length > 0)
+            {
+                linkPressed_ = link;
+            }
+        }
         return newui::SyncReturn::Ignored;
+    }
+
+    newui::SyncReturn CppEditor::handleMouseUp(newui::View& /*sender*/, const newui::Point& point, std::uint32_t /*buttons*/, std::uint32_t /*keys*/)
+    {
+        // At the button's release: a drag from there selects, and the text may scroll away under a held button.
+        const std::optional<LinkText> pressed = std::exchange(linkPressed_, std::nullopt);
+        const std::size_t offset = pressed ? textControl_->controller().characterAt(point) : newui::TextController::npos;
+        if (offset == newui::TextController::npos || !(linkTextAt(textControl_->model().snapshot(), offset, fileKind_ == FileKind::Cpp) == *pressed))
+        {
+            return newui::SyncReturn::Ignored;
+        }
+        clearLink();
+        textControl_->controller().setCursors({ { offset, offset } });   // the press put it beside the letter
+        onLinkClicked(*this);
+        return newui::SyncReturn::Ignored;
+    }
+
+    newui::SyncReturn CppEditor::handleKeyUp(newui::View& /*sender*/, std::uint32_t /*keyMask*/, int /*character*/, int /*repeats*/, std::uint32_t key)
+    {
+        if (key == newui::vkCtrl)
+        {
+            clearLink();
+        }
+        return newui::SyncReturn::Ignored;
+    }
+
+    newui::SyncReturn CppEditor::handleScrolled(newui::View& /*sender*/, const newui::Point& /*offset*/)
+    {
+        onScrolled(*this);
+        return newui::SyncReturn::Ignored;
+    }
+
+    void CppEditor::followLink(const newui::Point& point)
+    {
+        const std::size_t offset = analyzes() && fileKind_ != FileKind::Plain ? textControl_->controller().characterAt(point) : newui::TextController::npos;
+        const LinkText link = offset != newui::TextController::npos
+            ? linkTextAt(textControl_->model().snapshot(), offset, fileKind_ == FileKind::Cpp) : LinkText{};
+        if (link == link_)
+        {
+            return;
+        }
+        clearLink();
+        link_ = link;
+        if (link.length > 0)
+        {
+            onLinkAsked(*this, offset);
+        }
+    }
+
+    void CppEditor::clearLink()
+    {
+        link_ = LinkText{};
+        if (!linkShown_)
+        {
+            return;
+        }
+        linkShown_ = false;
+        textControl_->setStyleLayer(HighlightController::kLinkLayer, {});
+        textControl_->cursor().setCursorKind(cursorBeforeLink_);
+        if (textControl_->rootView() != nullptr)
+        {
+            textControl_->rootView()->refreshCursor();
+        }
+    }
+
+    void CppEditor::showLink(std::size_t offset, std::uint64_t version)
+    {
+        if (linkShown_ || version != editVersion_ || offset < link_.start || offset >= link_.start + link_.length)
+        {
+            return;
+        }
+        linkShown_ = true;
+        textControl_->setStyleLayer(HighlightController::kLinkLayer, { { link_.start, link_.length, kLinkStyleName } });
+        cursorBeforeLink_ = textControl_->cursorKind();
+        textControl_->cursor().setCursorKind(newui::CursorKind::Hand);
+        if (textControl_->rootView() != nullptr)
+        {
+            textControl_->rootView()->refreshCursor();
+        }
+    }
+
+    void CppEditor::findLink(std::size_t offset)
+    {
+        if (fileKind_ != FileKind::Cpp || !analyzes() || document_ == nullptr || highlight_ == nullptr)
+        {
+            return;
+        }
+        highlight_->requestLookup([this, document = document_, offset, version = editVersion_](const std::wstring& text) -> std::function<void()> {
+            bool found = false;
+            try
+            {
+                const std::string utf8 = wideToUtf8(text);
+                if (!document->session().holds(utf8))
+                {
+                    document->session().update(document->path(), utf8, document->flags().args);
+                }
+                cpptools::SymbolLocation at;
+                found = document->session().definitionAt(utf8LengthOf(text, offset), at);
+            }
+            catch (...)
+            {
+                // a failed parse: nothing to go to
+            }
+            if (!found)
+            {
+                return nullptr;
+            }
+            return [this, offset, version]() { showLink(offset, version); };
+        });
     }
 
     newui::SyncReturn CppEditor::handleMouseLeft(newui::View& /*sender*/, const newui::Point& /*point*/, std::uint32_t /*buttons*/, std::uint32_t /*keys*/)
     {
         hideHover();
+        clearLink();
         return newui::SyncReturn::Ignored;
     }
 
@@ -1877,28 +2030,44 @@ namespace CodeToolsVsix
         return true;
     }
 
-    bool CppEditor::fixMarkShown() const
+    bool CppEditor::fixMarkShown(std::size_t line) const
     {
-        return fixLine_ && std::none_of(hostMarks_.begin(), hostMarks_.end(), [this](const newui::GutterMark& mark) { return mark.line == *fixLine_; });
+        return std::binary_search(fixLines_.begin(), fixLines_.end(), line) &&
+               std::none_of(hostMarks_.begin(), hostMarks_.end(), [line](const newui::GutterMark& mark) { return mark.line == line; });
+    }
+
+    std::pair<std::size_t, std::size_t> CppEditor::linesOnScreen() const
+    {
+        if (textControl_ == nullptr)
+        {
+            return { 0, 0 };
+        }
+        const newui::text::TextRange visible = textControl_->controller().visibleText(textControl_->controller().textArea().height());
+        const newui::text::TextStorage& text = textControl_->model().storage();
+        return { text.lineOfOffset(visible.start()), text.lineOfOffset(visible.end()) };
     }
 
     void CppEditor::showGutterMarks()
     {
         std::vector<newui::GutterMark> marks = hostMarks_;
-        if (fixMarkShown())
+        for (const std::size_t line : fixLines_)
         {
-            marks.push_back({ *fixLine_, newui::GutterMarkKind::Suggestion });
+            if (fixMarkShown(line))
+            {
+                marks.push_back({ line, newui::GutterMarkKind::Suggestion });
+            }
         }
         textControl_->setGutterMarks(std::move(marks));
     }
 
-    void CppEditor::setFixLine(std::optional<std::size_t> line)
+    void CppEditor::setFixLines(std::vector<std::size_t> lines)
     {
-        if (textControl_ == nullptr || line == fixLine_)
+        std::sort(lines.begin(), lines.end());
+        if (textControl_ == nullptr || lines == fixLines_)
         {
             return;
         }
-        fixLine_ = line;
+        fixLines_ = std::move(lines);
         showGutterMarks();
     }
 

@@ -17,6 +17,10 @@ namespace codetools
             const std::string head = path.substr(0, slash);
             for (newui::MenuItem* item : level)
             {
+                if (item->text() == path)   // perhaps with a / of its own
+                {
+                    return item;
+                }
                 if (item->text() == head)
                 {
                     return slash == std::string::npos ? item : findItem(item->children(), path.substr(slash + 1));
@@ -121,7 +125,10 @@ namespace codetools
             // "File/New/Class Diagram" is "File: New Class Diagram"; the dots only say that it asks something.
             const std::size_t menu = path.find('/');
             std::string name = path.substr(menu + 1);
-            std::replace(name.begin(), name.end(), '/', ' ');
+            if (name != item->text())   // (its own / stays: "Switch Header/Source")
+            {
+                std::replace(name.begin(), name.end(), '/', ' ');
+            }
             if (name.size() > 3 && name.compare(name.size() - 3, 3, "...") == 0)
             {
                 name.resize(name.size() - 3);

@@ -853,6 +853,7 @@ namespace codetools
             menu.children().back()->setShortcutText(shortcut);
         };
         addCommand("&Go to Definition", "F12", "edit.goToDefinition");
+        addCommand("Switch &Header/Source", "Alt+O", "go.headerSource");
         addCommand("Find All &References", "Shift+F12", "edit.findReferences");
         addCommand("Re&name...", "F2", "edit.rename");
         addCommand("Quick Fi&x", "Ctrl+.", "edit.quickFix");

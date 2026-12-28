@@ -128,6 +128,8 @@ namespace codetools
         virtual std::size_t pollKey() const { return 0; }
         // The pointer rested on a character: answer with showHover() on the editor, or not at all.
         virtual void pointerRested(CodeToolsVsix::CppEditor& editor, const std::string& path, std::size_t offset) = 0;
+        // Ctrl is held over the name at an offset: answer with showLink() on the editor when it has a definition.
+        virtual void linkAsked(CodeToolsVsix::CppEditor& editor, const std::string& path, std::size_t offset) = 0;
         // A new editor of this language: subscribe to more of its events (kept, and dropped with the editor).
         virtual void connectEditor(CodeToolsVsix::CppEditor& editor, std::vector<newui::ScopedConnection>& connections)
         {
@@ -158,7 +160,7 @@ namespace codetools
         struct Hooks
         {
             std::string path;
-            std::vector<newui::ScopedConnection> connections;   // [0] onPointerRest, [1] onCharTyped; cleared if the editor goes first
+            std::vector<newui::ScopedConnection> connections;   // [0] onPointerRest; cleared if the editor goes first
         };
         void poll();
         void hookEditors(const std::vector<OpenDocument>& documents);

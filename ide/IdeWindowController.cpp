@@ -128,6 +128,7 @@ namespace codetools
             {"Edit/Go to Symbol in Workspace...", "go.symbol"},
             {"Edit/Find in Files...", "edit.findInFiles"},
             {"Edit/Go to Definition", "edit.goToDefinition"},
+            {"Edit/Switch Header/Source", "go.headerSource"},
             {"Edit/Find All References", "edit.findReferences"},
             {"Edit/Next Reference", "references.next"},
             {"Edit/Previous Reference", "references.previous"},

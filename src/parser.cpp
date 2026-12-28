@@ -916,10 +916,82 @@ bool Session::holds(const std::string& content) const {
     return text != nullptr && std::string_view(text, size) == content;
 }
 
+namespace {
+
+// The file an #include names, by its line; "" when the text at `offset` isn't one's file name.
+struct IncludeSearch {
+    CXFile file = nullptr;     // the one the #include is written in
+    unsigned line = 0;
+    std::string name;          // as written, with forward slashes
+    std::string exact;         // the file that line brought in
+    std::string similar;       // one brought in elsewhere (an include guard leaves the second out) with that name
+};
+
+std::string includedAt(CXTranslationUnit unit, const std::string& path, std::size_t offset) {
+    IncludeSearch search;
+    search.file = clang_getFile(unit, path.c_str());
+    std::size_t size = 0;
+    const char* contents = search.file != nullptr ? clang_getFileContents(unit, search.file, &size) : nullptr;
+    const std::string_view text(contents != nullptr ? contents : "", contents != nullptr ? size : 0);
+    if (offset >= text.size()) {
+        return std::string();
+    }
+    const std::size_t before = offset == 0 ? std::string_view::npos : text.rfind('\n', offset - 1);
+    const std::size_t start = before == std::string_view::npos ? 0 : before + 1;
+    const std::size_t end = text.find('\n', offset);
+    const std::string_view line = text.substr(start, end == std::string_view::npos ? end : end - start);
+    std::size_t at = line.find_first_not_of(" \t");
+    if (at == std::string_view::npos || line[at] != '#') {
+        return std::string();
+    }
+    at = line.find_first_not_of(" \t", at + 1);
+    if (at == std::string_view::npos || line.substr(at, 7) != "include") {
+        return std::string();
+    }
+    const std::size_t open = line.find_first_of("\"<", at);
+    const std::size_t close = open == std::string_view::npos ? open : line.find(line[open] == '<' ? '>' : '"', open + 1);
+    if (close == std::string_view::npos || offset - start < open || offset - start > close) {
+        return std::string();
+    }
+    search.name = std::string(line.substr(open + 1, close - open - 1));
+    std::replace(search.name.begin(), search.name.end(), '\\', '/');
+    clang_getSpellingLocation(clang_getLocationForOffset(unit, search.file, static_cast<unsigned>(offset)), nullptr, &search.line, nullptr, nullptr);
+    clang_getInclusions(unit, [](CXFile included, CXSourceLocation* stack, unsigned depth, CXClientData data) {
+        auto* wanted = static_cast<IncludeSearch*>(data);
+        if (depth == 0) {
+            return;   // the file itself
+        }
+        CXFile from = nullptr;
+        unsigned line = 0;
+        clang_getSpellingLocation(stack[0], &from, &line, nullptr, nullptr);
+        const std::string file = toStdString(clang_getFileName(included));
+        std::string slashed = file;
+        std::replace(slashed.begin(), slashed.end(), '\\', '/');
+        if (line == wanted->line && from != nullptr && clang_File_isEqual(from, wanted->file) != 0) {
+            wanted->exact = file;
+        }
+        else if (wanted->similar.empty() && slashed.size() > wanted->name.size() &&
+                 slashed.compare(slashed.size() - wanted->name.size(), std::string::npos, wanted->name) == 0 &&
+                 slashed[slashed.size() - wanted->name.size() - 1] == '/') {
+            wanted->similar = file;
+        }
+    }, &search);
+    return search.exact.empty() ? search.similar : search.exact;
+}
+
+}  // namespace
+
 bool Session::definitionAt(std::size_t offset, SymbolLocation& out) const {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!unit_) {
         return false;
+    }
+    if (const std::string included = includedAt(unit_.get(), path_, offset); !included.empty()) {
+        out = SymbolLocation();
+        out.path = included;
+        out.line = 1;
+        out.column = 1;
+        return true;
     }
     const CXCursor referenced = referencedAt(unit_.get(), path_, offset);
     if (clang_Cursor_isNull(referenced)) {

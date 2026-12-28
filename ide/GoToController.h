@@ -24,7 +24,7 @@ namespace codetools
     class ReferencesController;
 
     // Go to Symbol in File (Ctrl+Shift+O), Go to Symbol in Workspace (Ctrl+T), Go to File (Ctrl+P) and the command palette
-    // (Ctrl+Shift+P): what the quick pick picks from. Base: newui::Controller. Owner: the root view (createOwned).
+    // (Ctrl+Shift+P): what the quick pick picks from. Switch Header/Source (Alt+O) asks it only when it can't tell. Base: newui::Controller. Owner: the root view (createOwned).
     class GoToController : public newui::Controller
     {
     public:
@@ -45,7 +45,10 @@ namespace codetools
         class WorkspaceSymbols;
         class Files;
         class Commands;
+        class HeaderSource;
 
+        void switchHeaderSource();
+        std::vector<QuickPickItem> counterparts_;   // what the pick is among
         void openItem(const QuickPickItem& item);
         // As the quick pick shows a symbol; `withFile`: the detail names the file too.
         static QuickPickItem itemOf(const CodeToolsVsix::SymbolEntry& symbol, bool withFile);
@@ -56,6 +59,7 @@ namespace codetools
         ExplorerController* explorer_ = nullptr;
         std::vector<LanguageController*> languages_;
         std::vector<std::unique_ptr<QuickPickProvider>> providers_;
+        unsigned switchAsked_ = 0;
         unsigned question_ = 0;   // a popup's: answers for an earlier one are dropped
         std::shared_ptr<std::atomic<bool>> cancelList_;   // the files being listed
         WorkerThread worker_;

@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cwctype>
 #include <stdexcept>
 
 namespace codetools
@@ -35,6 +36,8 @@ namespace codetools
                 return "Set for " + languageTitle;
             case Source::All:
                 return "From All languages";
+            case Source::Lexer:
+                return "Not set: looks as if its meaning weren't known";
             default:
                 return "Built in";
             }
@@ -144,18 +147,14 @@ namespace codetools
             {
                 return newui::SyncReturn::Handled;
             }
-            // {group, row}: the groups list the code items, then the editor parts.
-            std::size_t index = (*path)[1];
-            if ((*path)[0] == 1)
+            std::size_t row = 0;   // {group, row}
+            for (const Appearance::ItemInfo& item : Appearance::items())
             {
-                for (const Appearance::ItemInfo& item : Appearance::items())
+                if (static_cast<std::size_t>(item.group) == (*path)[0] && row++ == (*path)[1])
                 {
-                    index += item.code ? 1 : 0;
+                    model_->setItem(item.item);
+                    break;
                 }
-            }
-            if (index < Appearance::items().size())
-            {
-                model_->setItem(Appearance::items()[index].item);
             }
             return newui::SyncReturn::Handled;
         });
@@ -206,12 +205,14 @@ namespace codetools
     void FontsColorsPage::fillItems()
     {
         auto* tree = new newui::StringTreeModel();
-        for (const bool code : { true, false })
+        // In Appearance::Group's order.
+        for (const auto& [group, title] : { std::make_pair(Appearance::Group::Token, "Code"), std::make_pair(Appearance::Group::Part, "Editor"),
+                                            std::make_pair(Appearance::Group::Semantic, "C++ names") })
         {
-            tree->rows().push_back(newui::TreeRow{ 0, code ? "Code" : "Editor" });
+            tree->rows().push_back(newui::TreeRow{ 0, title });
             for (const Appearance::ItemInfo& item : Appearance::items())
             {
-                if (item.code == code)
+                if (item.group == group)
                 {
                     tree->rows().push_back(newui::TreeRow{ 1, item.title });
                 }
@@ -220,6 +221,7 @@ namespace codetools
         items_->setModel(tree);   // adopted
         items_->controller().setExpanded(std::vector<std::size_t>{ 0 }, true);
         items_->controller().setExpanded(std::vector<std::size_t>{ 1 }, true);
+        items_->controller().setExpanded(std::vector<std::size_t>{ 2 }, true);
     }
 
     void FontsColorsPage::fillFonts()
@@ -330,14 +332,14 @@ namespace codetools
         // The item.
         const Item item = model_->item();
         const Appearance::ItemInfo& info = Appearance::info(item);
-        std::vector<std::size_t> path{ info.code ? 0u : 1u, 0 };
+        std::vector<std::size_t> path{ static_cast<std::size_t>(info.group), 0 };
         for (const Appearance::ItemInfo& other : Appearance::items())
         {
             if (other.item == item)
             {
                 break;
             }
-            if (other.code == info.code)
+            if (other.group == info.group)
             {
                 ++path[1];
             }
@@ -365,7 +367,7 @@ namespace codetools
         italic_->setChecked(look.italic);
         underline_->setChecked(look.underline);
         const bool ownsItem = model_->ownLook().has_value();
-        itemReset_->setText(ownsItem ? (isAll ? "Reset to built in" : "Reset to All languages") : "");
+        itemReset_->setText(ownsItem ? (!isAll ? "Reset to All languages" : !Appearance::hasBuiltIn(item) ? "Reset to not set" : "Reset to built in") : "");
         itemReset_->setVisible(ownsItem);
 
         const std::size_t owned = edited.ownCount(language, model_->dark());
@@ -471,6 +473,35 @@ namespace codetools
         };
         if (language == "cpp" || language == Appearance::kAll)
         {
+            // The parse isn't run for it: what the names in the sample are, its declarations first.
+            using Kind = cpptools::SemanticKind;
+            const std::vector<std::string> styles = Appearance::semanticStyles(look);
+            const auto name = [&](const std::wstring& what, Kind kind, std::uint8_t modifiers) {
+                std::uint8_t declaration = cpptools::SemanticDeclaration;
+                for (std::size_t at = text.find(what); at != std::wstring::npos; at = text.find(what, at + what.size()))
+                {
+                    const auto isWord = [&text](std::size_t i) { return i < text.size() && (std::iswalnum(text[i]) != 0 || text[i] == L'_'); };
+                    if (at < text.find(L"namespace") || isWord(at - 1) || isWord(at + what.size()))
+                    {
+                        continue;
+                    }
+                    const std::string& style = styles[Appearance::semanticIndex(kind, modifiers | declaration)];
+                    if (!style.empty())
+                    {
+                        ranges.push_back({ at, what.size(), style });
+                    }
+                    declaration = 0;
+                }
+            };
+            name(L"shop", Kind::Namespace, 0);
+            name(L"Item", Kind::Class, 0);
+            name(L"vector", Kind::Class, 0);
+            name(L"price", Kind::Field, 0);
+            name(L"taxed", Kind::Field, 0);
+            name(L"total", Kind::Function, 0);
+            name(L"items", Kind::Parameter, cpptools::SemanticReadonly);
+            name(L"item", Kind::Local, cpptools::SemanticReadonly);
+            name(L"sum", Kind::Local, 0);
             mark(L"sum", CodeToolsVsix::kOccurrenceStyleName, true);
             mark(L"\"oops\"", CodeToolsVsix::kProblemStyleName, false);
             mark(L"taxed", CodeToolsVsix::kWarningStyleName, false);

@@ -337,6 +337,11 @@ namespace codetools
         editor.describeAt(offset);
     }
 
+    void CppLanguageController::linkAsked(CodeToolsVsix::CppEditor& editor, const std::string& /*path*/, std::size_t offset)
+    {
+        editor.findLink(offset);
+    }
+
     bool CppLanguageController::requestCompletions(CodeToolsVsix::CppEditor& editor, const CompletionAsk& ask)
     {
         sync();   // its events are connected

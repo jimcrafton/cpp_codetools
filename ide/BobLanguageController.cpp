@@ -500,6 +500,24 @@ namespace codetools
                (std::iswalnum(before) != 0);
     }
 
+    void BobLanguageController::linkAsked(CodeToolsVsix::CppEditor& editor, const std::string& path, std::size_t offset)
+    {
+        if (!ready(path, false))
+        {
+            return;
+        }
+        std::size_t line = 0;
+        std::size_t column = 0;
+        lineColumnOf(editor.textControl()->model().snapshot(), offset, line, column);
+        bob_->definition(path, line, column, [this, path, offset, version = editor.editVersion()](bool ok, const std::vector<build::BobLocation>& locations) {
+            CodeToolsVsix::CppEditor* shown = ok && !locations.empty() ? editorFor(path) : nullptr;
+            if (shown != nullptr)
+            {
+                shown->showLink(offset, version);
+            }
+        });
+    }
+
     bool BobLanguageController::goToDefinition(CodeToolsVsix::CppEditor& editor, const std::string& path)
     {
         if (!ready(path, true))

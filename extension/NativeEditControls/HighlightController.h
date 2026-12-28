@@ -10,6 +10,7 @@
 #include <lex/highlight.h>
 
 #include <any>
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <memory>
@@ -33,6 +34,7 @@ namespace CodeToolsVsix
 
     // The squiggle styles' names (see highlightStyleSheet()): red for a problem, green for a warning.
     constexpr const char* kProblemStyleName = "problem";
+    constexpr const char* kLinkStyleName = "link";   // under the pointer with Ctrl held, when it goes somewhere
     constexpr const char* kWarningStyleName = "warning";
     // The same for a line still being typed: the squiggle only, no line tint and no message after the line.
     constexpr const char* kQuietProblemStyleName = "problemQuiet";
@@ -127,6 +129,18 @@ namespace CodeToolsVsix
     };
     using OverlayAnalyzer = std::function<HighlightOverlay(const std::wstring& text)>;
 
+    // What a second pass can give before it ends: the colors of what it knows of the names (EditorAppearance::semanticIndex()
+    // as their kinds), a stretch at a time.
+    struct OverlayAsk
+    {
+        // The lines on screen, UTF-16 offsets into the text; worth doing first. Empty: not known.
+        std::size_t visibleFrom = 0;
+        std::size_t visibleTo = 0;
+        std::function<void(HighlightDocument::Colors colors)> give;
+        std::function<bool()> stale;   // the text changed: what is given now is dropped
+    };
+    using StagedOverlayAnalyzer = std::function<HighlightOverlay(const std::wstring& text, const OverlayAsk& ask)>;
+
     // Keeps a TextFoldingControl highlighted: after each edit, once typing pauses, it hands an O(1)
     // snapshot of the text to a worker running the analyzer, and applies the result on the run loop
     // - the colors and squiggles, and the folds (keeping collapsed the ones still there). A result
@@ -187,6 +201,9 @@ namespace CodeToolsVsix
 
         // The second pass, and how long typing must pause before it starts (default 600 ms).
         void setOverlayAnalyzer(OverlayAnalyzer analyzer, std::chrono::milliseconds delay = std::chrono::milliseconds(600));
+        void setStagedOverlayAnalyzer(StagedOverlayAnalyzer analyzer, std::chrono::milliseconds delay = std::chrono::milliseconds(600));
+        // Drops the colors the second pass gave, and what a running one still gives.
+        void clearMeanings();
         // Changes the second pass's pause; takes effect from the next edit.
         void setOverlayDelay(std::chrono::milliseconds delay) { delays_[kOverlayPass] = delay; }
         // Called on the UI thread after each overlay is applied; the handler may move its extra out.
@@ -235,8 +252,9 @@ namespace CodeToolsVsix
         static constexpr std::size_t kExtraLayer = 2;
         static constexpr std::size_t kOccurrenceLayer = 3;
         static constexpr std::size_t kTargetLayer = 4;
+        static constexpr std::size_t kLinkLayer = 6;    // CppEditor's: the name a Ctrl+click would follow
         static constexpr std::size_t kLexerLayer = 5;   // the first pass's squiggles, apart from its colors
-        static constexpr std::size_t kBuildLayer = 6;   // and the ones after it: CppEditor's build problems, a layer per preset
+        static constexpr std::size_t kBuildLayer = 7;   // and the ones after it: CppEditor's build problems, a layer per preset
 
     private:
         static constexpr int kColorPass = 0;
@@ -255,7 +273,7 @@ namespace CodeToolsVsix
             // never posts to a run loop whose controller (and so, in practice, loop) is already gone.
             std::mutex mutex;
             bool alive = true;
-            std::size_t generation = 0;   // bumped on every text change
+            std::atomic<std::size_t> generation{ 0 };   // bumped on every text change, on the UI thread
             PassState passes[kPasses];
             bool occurrenceRunning = false;
             std::size_t occurrenceRequest = 0;   // bumped on every occurrence request or set
@@ -285,6 +303,9 @@ namespace CodeToolsVsix
         void applyOnScreen();   // what waits for the lines on screen
         void applySettled();
         std::pair<std::size_t, std::size_t> onScreen() const;
+        std::pair<std::size_t, std::size_t> linesOnScreen() const;   // whole ones; empty before the first layout
+        // Some of the second pass's colors, for kApplyFor, the lines on screen first.
+        void applyMeanings(newui::RunLoop* loop);
         void applyProblemsAndFolds(HighlightResult&& result, std::vector<newui::text::TextStyleRange>&& problems);
         bool hasPass(int pass) const;
         void startOccurrenceQuery(newui::RunLoop& loop);
@@ -321,7 +342,10 @@ namespace CodeToolsVsix
         static constexpr std::chrono::milliseconds kLexDelay{ 10 };       // after the first edit not lexed
         static constexpr std::chrono::milliseconds kHandoverEvery{ 100 };
         static constexpr std::size_t kLexLines = 2000;                    // between looks for new edits
-        OverlayAnalyzer overlayAnalyzer_;
+        StagedOverlayAnalyzer overlayAnalyzer_;
+        std::deque<HighlightDocument::Colors> meanings_;   // given by it, not the control's yet
+        std::size_t meaningsTurn_ = 0;                     // bumped by clearMeanings()
+        newui::RunLoop::TimerHandle meaningsTimer_ = newui::RunLoop::kInvalidTimerHandle;
         OccurrenceQuery pendingOccurrence_;   // the latest request not yet started
         std::function<void(HighlightResult&)> onApplied_;
         std::function<void(HighlightOverlay&)> onOverlayApplied_;
@@ -334,6 +358,13 @@ namespace CodeToolsVsix
         bool fadeInactive_ = true;
         int fadeStrength_ = kDefaultFadeStrength;
         std::string language_ = EditorAppearance::kAll;
-        newui::TextStyleSheet* currentSheet() const;
+        struct Sheet
+        {
+            newui::TextStyleSheet* sheet = nullptr;
+            std::vector<std::string> semanticStyles;   // EditorAppearance::semanticStyles()
+        };
+        const Sheet& currentLook() const;
+        newui::TextStyleSheet* currentSheet() const { return currentLook().sheet; }
+        void useSheet();   // the control draws with the current one
     };
 }

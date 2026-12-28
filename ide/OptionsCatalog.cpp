@@ -118,6 +118,9 @@ namespace codetools
     {
         static const std::vector<OptionDef> kOptions = {
             boolOption(S::kWordWrap, "Text Editor/C++", "Word wrap", "Wrap long lines instead of scrolling sideways."),
+            boolOption(S::kSemanticHighlighting, "Text Editor/C++", "Color names by meaning",
+                       "Give the names in C++ files the colors set under \"C++ names\" in Fonts and Colors: a field, a parameter, a macro. "
+                       "Needs the file's analysis."),
             boolOption(S::kInactiveNotes, "Text Editor/C++", "Notes on inactive code",
                        "Show a short note, such as \"inactive: depends on FEATURE_X\", after the first line the preprocessor skips."),
             boolOption(S::kFadeInactive, "Text Editor/C++", "Fade inactive code", "Keep syntax colors in skipped code, faded toward the background."),

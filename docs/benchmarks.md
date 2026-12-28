@@ -320,8 +320,9 @@ the longest the UI thread took to answer the test meanwhile.
 | 1 MB | 706 ms | 32,754 | 64 ms |
 | 10 MB | 8.6 s | 327,370 | 407 ms |
 
-Over MCP the formatting is always off the UI thread. Shift+Alt+F does it there up to 1M characters, so a 1 MB file holds the window for
-about the total (0.7 s); not timed separately. Not compared with other editors yet. To repeat:
+Over MCP the formatting is always off the UI thread. Shift+Alt+F does it there up to 200K characters
+(since 2026-12-28; 1M before, which held the window for about 0.7 s): on `CppEditor.cpp` cut to size, 69-73 ms for 100K characters and
+128-135 ms for 200K, three runs each, applying the edits included. Not compared with other editors yet. To repeat:
 
 ```
 set CODETOOLS_FORMAT_SOURCE=<a C++ file>
@@ -330,6 +331,37 @@ codetools_guitests --gtest_also_run_disabled_tests --gtest_filter=FormatMcp.DISA
 
 **libclang with `-fspell-checking`** ("did you mean"), `CppEditor.cpp`, median reparse of 7, two rounds: unchanged file 219 / 205 ms with,
 231 / 205 ms without; with 20 lines of misspelled names 282 / 272 ms with, 304 / 284 ms without. No measurable cost.
+
+## Names by meaning (2026-12-28, feature 26)
+
+The desktop of the runs above, Release builds, libclang 23.1.2. All of this is on a worker but for "applied".
+
+**In the editor's own pass** (parse, names, preprocessor, problems), four runs each:
+
+| File | Reparse alone | The screen's names known, after the pass began | Whole pass with names | Without | Names | Applied to the text (UI thread), all together |
+|---|---|---|---|---|---|---|
+| `DesignerView.cpp`, 4,214 lines, 0.2 MB | 323-333 ms | 334-339 ms | 645-653 ms | 627-639 ms | 9,581 | 0.14-0.23 ms |
+| `CppEditor.cpp`, 2,308 lines | 203-209 ms | 209-226 ms | 509-531 ms | 499-512 ms | 5,234 | 0.06-0.16 ms |
+| `big_2mb.cpp`, 108,720 lines | 509-512 ms | 511-514 ms | 606-610 ms | 542-545 ms | 78,564 | 0.51-0.59 ms (33 stretches, each at most 0.14 ms) |
+
+So the names add 6 to 29 ms to the pass on the 0.1 and 0.2 MB files and about 65 ms on the 2 MB one, and the screen's are there within about 15 ms of the
+parse. Applying costs nothing worth counting; repainting the lines on the screen is not in it. To repeat:
+
+```
+nativeeditcontrols_tests --gtest_also_run_disabled_tests --gtest_filter=CppEditorMeanings.DISABLED_Timings --meanings-file=<a C++ file> --meanings-build=<the folder of a compile_commands.json>
+nativeeditcontrols_tests --gtest_also_run_disabled_tests --gtest_filter=CodeFormat.DISABLED_TimesFormattingInline --format-file=<a C++ file>
+```
+
+**A cursor walk against `clang_tokenize` + `clang_annotateTokens`**, by a throwaway program on a parsed unit:
+
+| File | annotateTokens: whole file / 60 lines | Walk: whole file / 60 lines |
+|---|---|---|
+| `CppEditor.cpp` | 3.5-4.2 / 0.3 ms | 1.6-2.1 ms (the first after a parse 10-16) / 0.5-0.8 ms |
+| `test_code_format.cpp` (GoogleTest) | 5.4 ms, 367 of 891 names unknown | 2.0 ms, 64 unknown |
+| `big_2mb.cpp` | 65-80 / 0.2 ms | 23 / 0.6 ms |
+
+The walk is what the editor uses. With a detailed preprocessing record it visits 135,000 cursors instead of 16,000, so macros come from the
+preprocessor pass that already runs instead.
 
 ## Smoke run (not comparable)
 

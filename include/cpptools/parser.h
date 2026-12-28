@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "cpptools/diagnostic.h"
+#include "cpptools/semantictokens.h"
 #include "cpptools/symbol.h"
 
 // Opaque libclang handle - avoids pulling <clang-c/Index.h> into every consumer of this header.
@@ -212,6 +213,9 @@ public:
     bool symbolAt(std::size_t offset, SymbolAt& out) const;
     // Every place in the file itself that names the symbol with this USR, declarations included, by offset.
     std::vector<SymbolUse> usesOf(const std::string& usr) const;
+    // What the names in the bytes [from, to) of the file stand for, by offset; those that can't be told are left out (the
+    // ones of a template that depend on its parameters, say).
+    std::vector<SemanticToken> semanticTokens(std::size_t from, std::size_t to, const MacroPlaces& macros = {}) const;
     // The identifier at byte `offset` when the file, or one it includes, #defines a macro of that name; else "".
     std::string macroAt(std::size_t offset) const;
 

@@ -293,6 +293,7 @@ target_link_libraries(classmodel PUBLIC lex)
 
 add_library(cpptools STATIC
     src/parser.cpp
+    src/semantictokens.cpp
     src/clangunit.cpp
     src/clangunit.h
     src/completionsession.cpp
@@ -768,6 +769,7 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/ClassEdits.cpp
     extension/NativeEditControls/CppClassEditBackend.cpp
     extension/NativeEditControls/CppSymbolQueries.cpp
+    extension/NativeEditControls/HeaderSource.cpp
     extension/NativeEditControls/SymbolQueries.cpp
     extension/NativeEditControls/MemberEditMenu.cpp
     extension/NativeEditControls/ClassTools.cpp

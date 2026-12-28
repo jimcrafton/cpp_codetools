@@ -45,6 +45,7 @@ namespace codetools
         void documentsChanged(const std::vector<OpenDocument>& documents) override;
         std::size_t pollKey() const override;
         void pointerRested(CodeToolsVsix::CppEditor& editor, const std::string& path, std::size_t offset) override;
+        void linkAsked(CodeToolsVsix::CppEditor& editor, const std::string& path, std::size_t offset) override;
         void stopLanguage() override;
 
     private:

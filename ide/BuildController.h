@@ -101,7 +101,7 @@ namespace codetools
         bool applyFix(const build::Diagnostic& problem, std::size_t fix, std::string& why);
         // Edit > Quick Fix (Ctrl+., the margin's light bulb): the fixes of the problems on the active editor's caret line, as a
         // menu, and "Fix all" for one that several problems of the file have. A fix for text that has changed is left out.
-        void showQuickFixes();
+        void showQuickFixes(std::optional<std::size_t> line = std::nullopt);   // 0-based; none: the caret's
 
         // The open files' problems as typed, then the last build's others. Any thread.
         std::vector<build::Diagnostic> problems() const;
@@ -152,8 +152,13 @@ namespace codetools
         // The file's fixes for problems like this one (the same but for the names in them), when there are several.
         std::vector<build::FixIt> fixesLike(const CodeToolsVsix::CppEditor& editor, const std::wstring& key, const build::Diagnostic& problem) const;
         static std::string kindOf(const build::Diagnostic& problem);
-        void applyFixes(const std::wstring& path, const std::vector<build::FixIt>& fixes);
-        void updateFixMark();   // the active editor's light bulb
+        // How many were made; the rest had changed since.
+        std::size_t applyFixes(CodeToolsVsix::CppEditor& editor, const std::vector<build::FixIt>& fixes);
+        void reportFixed(std::size_t places, std::size_t files);
+        void fixEverywhere(const build::Diagnostic& problem);   // in every open file, each its own undo step
+        std::vector<std::pair<std::wstring, CodeToolsVsix::CppEditor*>> openEditors() const;   // with their paths
+        void updateFixMarks();      // the active editor's light bulbs, on the lines on its screen
+        void updateFixMarksSoon();
         void connectFixMarks();
         static std::optional<std::size_t> rangedFix(const build::Diagnostic& problem);   // its first fix with a range
 

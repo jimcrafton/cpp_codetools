@@ -43,6 +43,7 @@ namespace codetools
         bool triggersCompletion(const newui::text::PieceTree& text, std::size_t caret, wchar_t typed) const override;
         std::wstring lineCommentStart() const override { return L"//"; }
         void pointerRested(CodeToolsVsix::CppEditor& editor, const std::string& path, std::size_t offset) override;
+        void linkAsked(CodeToolsVsix::CppEditor& editor, const std::string& path, std::size_t offset) override;
         void connectEditor(CodeToolsVsix::CppEditor& editor, std::vector<newui::ScopedConnection>& connections) override;
 
         void documentsChanged(const std::vector<OpenDocument>& documents) override;

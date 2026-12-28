@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -71,6 +72,10 @@ namespace CodeToolsVsix
     std::vector<newui::text::TextStyleRange> inactiveRanges(const std::wstring& text, const std::string& path, const std::string& utf8,
         const std::vector<std::string>& args, bool notes = true);
 
+    // The colors of what `tokens` (bytes into utf8, in order) say of the names, from..to (UTF-16, whole lines) at a time.
+    std::vector<HighlightDocument::Colors> semanticColors(const std::wstring& wide, const std::vector<cpptools::SemanticToken>& tokens,
+        std::size_t from, std::size_t to);
+
     // libclang's function extents (bytes into utf8) as UTF-16 ranges into wide, the same text.
     std::vector<FunctionRange> functionRanges(const std::wstring& wide, const std::string& utf8,
         const std::vector<cpptools::FunctionExtent>& extents);
@@ -102,6 +107,11 @@ namespace CodeToolsVsix
         // worker: calls are serialized.
         cpptools::Session& session();
 
+        // The macros named in the file when it was last looked at for them, so that the next look at its names knows
+        // them before the preprocessor has run.
+        std::set<std::string> macroNames() const;
+        void setMacroNames(std::set<std::string> names);
+
         // Tests: while this file exists, session() waits, as behind a long parse. Set before any editor opens.
         static void setTestHold(std::filesystem::path file);
 
@@ -115,6 +125,7 @@ namespace CodeToolsVsix
         mutable bool flagsValid_ = false;
         mutable unsigned flagsSettingsVersion_ = 0;   // WorkspaceInfo::compileSettingsVersion() when flags_ was looked up
         mutable cpptools::CompileFlags flags_;
+        std::set<std::string> macroNames_;
     };
 
     struct CppAnalysis
@@ -125,6 +136,8 @@ namespace CodeToolsVsix
 
     // What HighlightController's second pass runs: parses the text with libclang and returns
     // squiggles for its syntax errors and tints for skipped #if regions, with a CppAnalysis as the overlay's extra. Thread-safe.
+    // Gives the names' colors to `ask` on the way (Settings::kSemanticHighlighting): the lines on screen right after the parse,
+    // then all of them.
     HighlightOverlay analyzeCppDiagnostics(const std::wstring& text, const std::shared_ptr<CppDocument>& document,
-        const DiagnosticFilter& filter = {});
+        const DiagnosticFilter& filter = {}, const OverlayAsk& ask = {});
 }

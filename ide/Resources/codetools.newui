@@ -76,6 +76,7 @@
               { type: "MenuItem", text: "Find in Files...", shortcutText: "Ctrl+Shift+F" },
               { type: "MenuItem", text: "", separator: true },
               { type: "MenuItem", text: "Go to Definition", shortcutText: "F12" },
+              { type: "MenuItem", text: "Switch Header/Source", shortcutText: "Alt+O" },
               { type: "MenuItem", text: "Find All References", shortcutText: "Shift+F12" },
               { type: "MenuItem", text: "Next Reference", shortcutText: "F8" },
               { type: "MenuItem", text: "Previous Reference", shortcutText: "Shift+F8" },

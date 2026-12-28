@@ -299,14 +299,7 @@ namespace codetools
                               newui::vkPeriod, newui::kmCtrl}));
         updateFixButtons();
         connect(context.documents->onActiveCaretLine, [this](DocumentsController&, const std::wstring&, std::size_t) {
-            if (!fixMarkDue_)
-            {
-                fixMarkDue_ = true;
-                newui::RunLoop::current().post(this, [this]() {   // the edit that moved it is done by then
-                    fixMarkDue_ = false;
-                    updateFixMark();
-                });
-            }
+            updateFixMarksSoon();
             return newui::SyncReturn::Ignored;
         });
         connect(context.documents->onEditorCreated, [this](DocumentsController&) {
@@ -650,7 +643,7 @@ namespace codetools
                                                                           : plural(errors, "error") + ", " + plural(warnings, "warning"));
             }
             updateFixButtons();
-            updateFixMark();
+            updateFixMarks();
         }
         const bool finished = wasRunning_ && !status.running;
         wasRunning_ = status.running;
@@ -941,7 +934,7 @@ namespace codetools
         return true;
     }
 
-    void BuildController::showQuickFixes()
+    void BuildController::showQuickFixes(std::optional<std::size_t> onLine)
     {
         auto* editor = dynamic_cast<CodeToolsVsix::CppEditor*>(context_->documents->tabs().activeEditor());
         if (editor == nullptr || editor->textControl() == nullptr || editor->windowHandle() == nullptr)
@@ -950,7 +943,8 @@ namespace codetools
         }
         const std::wstring path = context_->documents->tabs().activePath();
         const std::wstring key = markKey(std::filesystem::path(path));
-        const std::size_t line = editor->textControl()->model().snapshot().lineOfOffset(editor->textControl()->controller().cursors().front().caret);
+        const std::size_t line = onLine ? *onLine
+            : editor->textControl()->model().snapshot().lineOfOffset(editor->textControl()->controller().cursors().front().caret);
         const std::vector<Choice> choices = fixesOn(*editor, key, line);
         if (choices.empty())
         {
@@ -979,7 +973,15 @@ namespace codetools
         for (const Choice& choice : choices)
         {
             const std::vector<build::FixIt> like = fixesLike(*editor, key, choice.problem);
-            if (like.size() < 2 || std::find(kinds.begin(), kinds.end(), kindOf(choice.problem)) != kinds.end())
+            std::size_t all = 0;
+            std::size_t files = 0;
+            for (const auto& [other, open] : openEditors())
+            {
+                const std::size_t there = fixesLike(*open, markKey(std::filesystem::path(other)), choice.problem).size();
+                all += there;
+                files += there > 0 ? 1 : 0;
+            }
+            if (all < 2 || like.empty() || std::find(kinds.begin(), kinds.end(), kindOf(choice.problem)) != kinds.end())
             {
                 continue;
             }
@@ -989,7 +991,20 @@ namespace codetools
             }
             kinds.push_back(kindOf(choice.problem));
             const std::string what = choices.size() == 1 ? std::string() : ": " + fixLabel(choice.problem.fixes[choice.fix]);
-            add("Fix all " + std::to_string(like.size()) + " like this in the file" + what, [this, path, like]() { applyFixes(path, like); });
+            if (like.size() > 1)
+            {
+                add("Fix all " + std::to_string(like.size()) + " like this in the file" + what, [this, path, like]() {
+                    if (auto* shown = dynamic_cast<CodeToolsVsix::CppEditor*>(context_->documents->open(path)))
+                    {
+                        reportFixed(applyFixes(*shown, like), 1);
+                    }
+                });
+            }
+            if (files > 1)
+            {
+                add("Fix all " + std::to_string(all) + " like this in " + std::to_string(files) + " open files" + what,
+                    [this, problem = choice.problem]() { fixEverywhere(problem); });
+            }
         }
         POINT at{};
         ::GetCursorPos(&at);
@@ -1101,14 +1116,9 @@ namespace codetools
         return fixes;
     }
 
-    void BuildController::applyFixes(const std::wstring& path, const std::vector<build::FixIt>& fixes)
+    std::size_t BuildController::applyFixes(CodeToolsVsix::CppEditor& editor, const std::vector<build::FixIt>& fixes)
     {
-        auto* editor = dynamic_cast<CodeToolsVsix::CppEditor*>(context_->documents->open(path));
-        if (editor == nullptr || editor->textControl() == nullptr)
-        {
-            return;
-        }
-        const newui::text::PieceTree text = editor->textControl()->model().snapshot();
+        const newui::text::PieceTree text = editor.textControl()->model().snapshot();
         std::vector<CodeToolsVsix::TextEdit> edits;
         for (const build::FixIt& fix : fixes)
         {
@@ -1121,9 +1131,44 @@ namespace codetools
                 edits.push_back({ place->start(), place->length(), newui::utf8ToWide(fix.with) });
             }
         }
-        const bool done = !edits.empty() && editor->replaceDocumentEdits(edits);
-        context_->status(done ? "Fixed " + std::to_string(edits.size()) + (edits.size() == 1 ? " place" : " places")
-                              : std::string("Fixes not applied: the text has changed since"));
+        return !edits.empty() && editor.replaceDocumentEdits(edits) ? edits.size() : 0;
+    }
+
+    void BuildController::reportFixed(std::size_t places, std::size_t files)
+    {
+        context_->status(places == 0 ? std::string("Fixes not applied: the text has changed since")
+                                     : "Fixed " + std::to_string(places) + (places == 1 ? " place" : " places") +
+                                           (files > 1 ? " in " + std::to_string(files) + " files" : std::string()));
+    }
+
+    std::vector<std::pair<std::wstring, CodeToolsVsix::CppEditor*>> BuildController::openEditors() const
+    {
+        std::vector<std::pair<std::wstring, CodeToolsVsix::CppEditor*>> editors;
+        const CodeToolsVsix::DocumentTabs& tabs = context_->documents->tabs();
+        for (std::size_t i = 0; i < tabs.count(); ++i)
+        {
+            auto* editor = dynamic_cast<CodeToolsVsix::CppEditor*>(tabs.editorAt(i));
+            if (editor != nullptr && editor->textControl() != nullptr)
+            {
+                editors.emplace_back(tabs.pathAt(i), editor);
+            }
+        }
+        return editors;
+    }
+
+    void BuildController::fixEverywhere(const build::Diagnostic& problem)
+    {
+        std::size_t places = 0;
+        std::size_t files = 0;
+        for (const auto& [path, editor] : openEditors())
+        {
+            const std::vector<build::FixIt> like = fixesLike(*editor, markKey(std::filesystem::path(path)), problem);
+            const std::size_t made = like.empty() ? 0 : applyFixes(*editor, like);
+            places += made;
+            files += made > 0 ? 1 : 0;
+        }
+        reportFixed(places, files);
+        context_->documents->tabs().refreshTitles();
     }
 
     void BuildController::connectFixMarks()
@@ -1134,24 +1179,54 @@ namespace codetools
             auto* editor = dynamic_cast<CodeToolsVsix::CppEditor*>(tabs.editorAt(i));
             if (editor != nullptr && editor->onFixMarkClicked.empty())
             {
-                editor->onFixMarkClicked.add([this](CodeToolsVsix::CppEditor&) {
-                    newui::RunLoop::current().post(this, [this]() { showQuickFixes(); });
+                editor->onFixMarkClicked.add([this](CodeToolsVsix::CppEditor&, std::size_t line) {
+                    newui::RunLoop::current().post(this, [this, line]() { showQuickFixes(line); });
                     return newui::SyncReturn::Handled;
+                });
+                editor->onScrolled.add([this](CodeToolsVsix::CppEditor&) {
+                    updateFixMarksSoon();
+                    return newui::SyncReturn::Ignored;
                 });
             }
         }
     }
 
-    void BuildController::updateFixMark()
+    void BuildController::updateFixMarks()
     {
         auto* editor = dynamic_cast<CodeToolsVsix::CppEditor*>(context_->documents->tabs().activeEditor());
-        if (editor == nullptr || editor->textControl() == nullptr || (fixableProblems_.empty() && !editor->fixLine()))
+        if (editor == nullptr || editor->textControl() == nullptr || (fixableProblems_.empty() && editor->fixLines().empty()))
         {
             return;
         }
-        const std::size_t line = editor->textControl()->model().snapshot().lineOfOffset(editor->textControl()->controller().cursors().front().caret);
-        const std::wstring key = markKey(std::filesystem::path(context_->documents->tabs().activePath()));
-        editor->setFixLine(fixesOn(*editor, key, line).empty() ? std::nullopt : std::optional<std::size_t>(line));
+        const auto [first, last] = editor->linesOnScreen();
+        std::set<std::size_t> lines;
+        const auto found = fixableProblems_.find(markKey(std::filesystem::path(context_->documents->tabs().activePath())));
+        const newui::text::PieceTree text = editor->textControl()->model().snapshot();
+        for (const build::Diagnostic& d : found != fixableProblems_.end() ? found->second : std::vector<build::Diagnostic>())
+        {
+            // On the problem's line, else where the fix is (a missing ; is said of the line after it).
+            for (const build::FixIt& fix : d.fixes)
+            {
+                const std::size_t line = (d.line != 0 ? d.line : fix.line) - 1;
+                if (line >= first && line <= last && lines.count(line) == 0 && placeOf(text, fix))
+                {
+                    lines.insert(line);
+                }
+            }
+        }
+        editor->setFixLines(std::vector<std::size_t>(lines.begin(), lines.end()));
+    }
+
+    void BuildController::updateFixMarksSoon()
+    {
+        if (!fixMarkDue_)
+        {
+            fixMarkDue_ = true;
+            newui::RunLoop::current().post(this, [this]() {   // the edit or the scrolling behind it is done by then
+                fixMarkDue_ = false;
+                updateFixMarks();
+            });
+        }
     }
 
     std::vector<build::Diagnostic> BuildController::shownDiagnostics() const

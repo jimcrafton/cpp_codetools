@@ -277,3 +277,20 @@ TEST(MacroAnalysisTest, AMacroKnowsWhereItWasDefined) {
     EXPECT_FALSE(flag->definedHere);
     EXPECT_EQ(flag->steps.back().text, "2");
 }
+
+TEST(MacroAnalysis, SaysWhereEachMacroIsNamed) {
+    const std::string text = "#define LIMIT 5\n#define TWICE(x) ((x) * 2)\n#ifdef LIMIT\nint a = TWICE(LIMIT + 1);\n#endif\n"
+                             "#if defined(LIMIT) && !defined(NOTHING)\n#undef LIMIT\n#endif\n#ifndef NOTHING\nint b = 0;\n#endif\n";
+    const cpptools_analysis::MacroAnalysis analysis = cpptools_analysis::analyzeMacros(text, "named.cpp", { "-std=c++17", "-xc++" });
+    ASSERT_TRUE(analysis.ok);
+    std::map<std::size_t, bool> places;
+    for (const cpptools_analysis::MacroNamePlace& place : analysis.names) {
+        places[place.offset] = place.definition;
+    }
+    const std::map<std::size_t, bool> expected = {
+        { text.find("LIMIT"), true }, { text.find("TWICE"), true }, { text.find("LIMIT", text.find("#ifdef")), false },
+        { text.find("TWICE(LIMIT"), false }, { text.find("LIMIT + 1"), false }, { text.find("LIMIT) &&"), false },
+        { text.find("LIMIT", text.find("#undef")), false },
+    };
+    EXPECT_EQ(places, expected);
+}

@@ -175,9 +175,9 @@ namespace CodeToolsVsix
         bool setGutterMarks(const EditorCommandArgs* args);
         std::function<void(std::size_t)> marginClicked_;
         void showGutterMarks();
-        bool fixMarkShown() const;
+        bool fixMarkShown(std::size_t line) const;
         std::vector<newui::GutterMark> hostMarks_;   // setGutterMarks()'
-        std::optional<std::size_t> fixLine_;
+        std::vector<std::size_t> fixLines_;
         std::vector<CppProblem> cppProblems_;
         static constexpr std::size_t kFormatEdits = 400;   // more are joined: each one moves folds, colors and layout along
     public:
@@ -213,7 +213,7 @@ namespace CodeToolsVsix
         void formatLater(const FormatAsk& ask);
         newui::Delegate<CppEditor, const FormatReport&> onFormatted;
         FormatReport applyFormat(const std::wstring& text, const FormatPlan& plan);   // `text`: what the plan was made for
-        static constexpr std::size_t kFormatInline = 1024 * 1024;   // characters; more are for formatLater()
+        static constexpr std::size_t kFormatInline = 200 * 1024;   // characters (about 0.15 s); more are for formatLater()
         // The lines (0-based, first and last) the selections touch: the carets' lines when nothing is selected.
         std::vector<std::pair<std::size_t, std::size_t>> selectedLines() const;
 
@@ -221,10 +221,22 @@ namespace CodeToolsVsix
         const std::vector<CppProblem>& cppProblems() const { return cppProblems_; }
         newui::Delegate<CppEditor> onCppProblems;
 
-        // A light bulb in the margin on a 0-based line that has a quick fix, unless the line has another mark there.
-        void setFixLine(std::optional<std::size_t> line);
-        std::optional<std::size_t> fixLine() const { return fixLine_; }
-        newui::Delegate<CppEditor> onFixMarkClicked;
+        // Light bulbs in the margin on the 0-based lines that have a quick fix, but where a line has another mark there.
+        void setFixLines(std::vector<std::size_t> lines);
+        const std::vector<std::size_t>& fixLines() const { return fixLines_; }
+        newui::Delegate<CppEditor, std::size_t> onFixMarkClicked;   // the line
+        // The first and last line on the screen, 0-based.
+        std::pair<std::size_t, std::size_t> linesOnScreen() const;
+        newui::Delegate<CppEditor> onScrolled;
+
+        // Ctrl held over a name (or a C++ #include's file name): who knows its language answers with showLink() when it has
+        // somewhere to go. In a C++ file findLink() does that.
+        newui::Delegate<CppEditor, std::size_t> onLinkAsked;
+        // The name at `offset` underlined, with the hand cursor, if Ctrl is still held over it and the text is `version`'s.
+        void showLink(std::size_t offset, std::uint64_t version);
+        void findLink(std::size_t offset);
+        // Ctrl+clicked, a link shown there or not: the caret is on the name.
+        newui::Delegate<CppEditor> onLinkClicked;
 
         // Where Go to Definition found a name's definition: 1-based line, column in bytes (libclang's). An empty path:
         // the caret isn't on a name.
@@ -319,6 +331,19 @@ namespace CodeToolsVsix
         newui::SyncReturn handleMouseMove(newui::View& sender, const newui::Point& point, std::uint32_t buttons, std::uint32_t keys);
         newui::SyncReturn handleMouseLeft(newui::View& sender, const newui::Point& point, std::uint32_t buttons, std::uint32_t keys);
         newui::SyncReturn handleMouseDown(newui::View& sender, const newui::Point& point, std::uint32_t buttons, std::uint32_t keys);
+        newui::SyncReturn handleMouseUp(newui::View& sender, const newui::Point& point, std::uint32_t buttons, std::uint32_t keys);
+        newui::SyncReturn handleKeyUp(newui::View& sender, std::uint32_t keyMask, int character, int repeats, std::uint32_t key);
+        newui::SyncReturn handleScrolled(newui::View& sender, const newui::Point& offset);
+        // Asks about the name at the point (the text control's), if it isn't the one asked about.
+        void followLink(const newui::Point& point);
+        void clearLink();
+        LinkText link_;              // asked about; length 0: none
+        bool linkShown_ = false;
+        newui::CursorKind cursorBeforeLink_ = newui::CursorKind::IBeam;
+        std::optional<LinkText> linkPressed_;   // the button went down on it, with Ctrl
+        newui::Connection mouseUpConnection_;
+        newui::Connection keyUpConnection_;
+        newui::Connection scrolledConnection_;
         // Hides the tooltip and drops a hover not answered yet: a key, a click, an edit.
         void hideHover();
         // Whether the pointer is on this editor's window (not another tab's, a dialog or another app).

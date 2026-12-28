@@ -30,10 +30,8 @@ built. For the C++ language itself, the editor today has:
 | Macro analysis, inactive-code fade, template instantiations, COFF/COMDAT code size, include graph with header impact and prune hints | `cpptools_analysis`, `includeanalysis.h` |
 | `clangFormat` linked (used to format generated code) | `src/codegen/memberedits.cpp` |
 
-**What a user expects first and the editor still lacks** (2026-12-27; F12, find references, rename, completion and a
-basic hover are built since this was first written): no symbol search, no find in files, no
-format document, no quick fixes for C++, no semantic highlighting. In `ide-plan.md` these sat under "Later" with no
-phase. They are features 20–28 below, and the proposed next milestone.
+**What a user expects first** was missing from the editor when this was written. Features 20–28 below have all been built since
+(2026-12-28), but for the size, alignment and constant values in hover (23) and bob's names by meaning (26: bob has nothing to ask yet).
 
 ### Corrections to the 2026-12-17 draft
 
@@ -57,14 +55,14 @@ All on the existing libclang session and project index. No new dependency.
 
 | # | Feature | How | Status |
 |---|---|---|---|
-| 20 | Go to definition / declaration (F12, Ctrl+click), switch header/source | `clang_getCursorDefinition` on the open session; the index for other files; declaration extents (CL-3a) pair `.h`/`.cpp` | **F12 built** (C++ and bob); Ctrl+click and switch header/source are new |
+| 20 | Go to definition / declaration (F12, Ctrl+click), switch header/source | `clang_getCursorDefinition` on the open session; the index for other files; declaration extents (CL-3a) pair `.h`/`.cpp` | **Built** for C++ and bob: F12, Ctrl+click (2026-12-28); Switch Header/Source (Alt+O, 2026-12-28) for C++, see "Names by meaning, Ctrl+click and Switch Header/Source as built" |
 | 21 | Find references in the editor (Shift+F12), with the kind filter | `ProjectIndex::referencesTo(usr)` (CL-3a) + a results panel; this is most of feature 10 | **Built** 2026-12-27 for C++ and bob, see "Find references and rename as built" |
 | 21b | Rename in the editor (F2) | An inline box over the name; ClassEdits' one undo step over all files | **Built** 2026-12-27 for C++ and bob, same section |
 | 22 | Code completion and signature help | `clang_codeCompleteAt` on a **separate completion translation unit** per active editor, with `CacheCompletionResults`, refreshed when idle; not on the diagnostics session (benchmark baseline, below) | **Built** 2026-12-24: `cpptools::CompletionSession` on a worker per file (`CompletionUnit.h`, the last 2 files kept, an option), signature help on `(` and `,`. Median 52 ms after an edit ([benchmarks.md](benchmarks.md)) |
 | 23 | Hover info: type, doc comment, size/alignment, constant value | cursor type + `clang_Cursor_getRawCommentText`; folds in feature 14 | Basic hover built (C++ and bob); size, alignment and values are new |
 | 24 | Go to symbol in file / workspace (Ctrl+Shift+O / Ctrl+T) | the outline and the index | **Built** 2026-12-27 for C++ and bob, with Go to File (Ctrl+P), see "Go to symbol and find in files as built" |
 | 25 | Find in files | A search on a worker into the References panel; editable multibuffer (CCE-24) later | **Built** 2026-12-27 with Replace all, same section |
-| 26 | Semantic highlighting | Feature 1's overlay | New |
+| 26 | Semantic highlighting | Feature 1's overlay | **Built** 2026-12-28 for C++, same section as 20; bob: when it has `semanticTokens` |
 | 27 | Format document / selection / on save | `clangFormat`, already linked; `.clang-format` wins | **Built** 2026-12-28, see "Format document and quick fixes as built" |
 | 28 | Quick fixes from diagnostics (Ctrl+.) | `clang_getDiagnosticFixIt`; bob's fix-its (B-2) use the same UI | **Built** 2026-12-28, same section |
 
@@ -567,7 +565,7 @@ MSIX only for the Microsoft Store. **WiX is ruled out** (user's decision: too ha
   500 ms), while typing in it costs no more than in a small file. Something runs over the whole file at open
   (highlight application, folds, layout or measuring, the C++ editor's setup): profile it, then fix.
 - Semantic tokens from the libclang session, overlaid when ready, keyed by document version so stale results are
-  dropped: **to build** (feature 26).
+  dropped: **built** 2026-12-28 (feature 26), the lines on the screen first.
 - Preamble reuse: built in libclang (CCE-17). Persisting preambles to disk: `storage-and-caching.md` C1.
 - Rich semantic token kinds live in this async layer, not in `HighlightKind`.
 
@@ -749,13 +747,13 @@ captures everything already). BI-4's MSBuild binary log needs its reader (a docu
 
 - **Format Document** Shift+Alt+F, **Format Selection** Ctrl+K Ctrl+F (a chord; `Command` has `secondKey`): Edit menu, editor context
   menu, palette (`ide/FormatController`). clang-format itself is behind `cpptools_codegen/formatting.h`, `NativeEditControls/CodeFormat`
-  turns it into UTF-16 edits, `CppEditor::formatNow()` / `formatLater()` (over 1M characters: a worker, dropped if the text changed) make
+  turns it into UTF-16 edits, `CppEditor::formatNow()` / `formatLater()` (over 200K characters: a worker, dropped if the text changed) make
   them as one undo step with the caret and selections on their code and the caret's line where it was on the screen.
 - As the clang-format tool, includes are sorted too. Over 400 changes are joined into 400 edits, to keep a big file fast.
 - Style: the `.clang-format` / `_clang-format` above the file, else `editor.formatFallbackStyle` ("none"). One that doesn't parse is
   shown with its file and line and nothing is formatted. bob, CMake, Python and plain text aren't formatted: the items are off and their
   text says why (menu items have no tooltips).
-- `editor.formatOnSave` (off): every save path goes through `DocumentsController::onBeforeSave`. A file over 1M characters is saved at
+- `editor.formatOnSave` (off): every save path goes through `DocumentsController::onBeforeSave`. A file over 200K characters is saved at
   once, formatted on a worker and saved again. Per language: not done.
 - MCP `format_document {path, lines?}`, Python `codetools.format(path, lines=None)`.
 - **Quick fixes**: `cpptools::Diagnostic::fixes` (its own and each note's; hints of one fix are joined into one range). Shown C++
@@ -763,12 +761,34 @@ captures everything already). BI-4's MSBuild binary log needs its reader (a docu
   `Session` passes `-fspell-checking` (libclang leaves it out): no measurable cost per reparse. clang 23 suggests names in most places but
   not for a member after `.` or `->`.
 - `build::FixIt` columns are UTF-16 now, and it keeps the lines it was made for: a fix whose lines changed isn't offered.
-- Ctrl+. has "Fix all N like this in the file" (same option and message but for the quoted names, one fix each), one undo step.
-- A light bulb in the margin (`newui::GutterMarkKind::Suggestion`) on the caret line; clicking it opens the menu. A breakpoint on the line
+- Ctrl+. has "Fix all N like this in the file" (same option and message but for the quoted names, one fix each), one undo step; and "in M open files" when other tabs have some, one undo step in each.
+- A light bulb in the margin (`newui::GutterMarkKind::Suggestion`) on every line on the screen with a fix; clicking it opens that line's menu. A breakpoint on the line
   hides it. While it shows, a click there doesn't set a breakpoint (F9 does).
 - `list_problems` and `codetools.problems()` include the open files' live problems, fixes with their range; a fix is applied with
   `edit_document` (there is no separate tool).
-- Not built: "Fix all" across files, light bulbs on other lines than the caret's.
+- Not built: "Fix all" in files that aren't open. Only open files are parsed for problems, so there is nothing to fix from.
+
+**Names by meaning, Ctrl+click and Switch Header/Source as built.**
+
+- **What a name is** comes from the open libclang session on the overlay pass (`cpptools::Session::semanticTokens`, `semantictokens.h`): 15 kinds
+  (namespace, class, enum, enumerator, alias, template parameter, concept, function, method, field, local, parameter, global, macro,
+  label) and 5 modifiers (declaration, readonly, deprecated, static, virtual). A constructor is a method; a `const` method and a
+  reference to const are readonly.
+- A cursor walk, not `clang_tokenize` + `clang_annotateTokens`: faster on whole files, and annotateTokens leaves names in macro arguments
+  unknown and labels `size_t` in `std::size_t n` as `n`. Times: [benchmarks.md](benchmarks.md#names-by-meaning-2026-12-28-feature-26).
+- Macros come from the preprocessor pass every overlay runs (`MacroAnalysis::names`). For the first lines given, before that pass, the
+  names it found last time are used.
+- Stored as a second `TokenRuns` in newui's `TextControl` (`kParserTokens`, 8 bytes a name), drawn over the lexer's. An edit drops the
+  names it touches; the rest move along. Given in stretches of 64K characters, the ones on the screen first, at most 5 ms at a time.
+- **Colors** are in Fonts and Colors, "C++ names" (a row per kind and modifier, dark and light). Fields, parameters, macros and
+  namespaces have one built in; the others look as the lexer colors them until one is set. `editor.semanticHighlighting` (on) turns the work off. Off above 8 MB, as diagnostics are.
+- bob: left to its lexer. Its `Workspace` has no `semanticTokens` yet.
+- **Ctrl+click** goes where F12 does, at the button's release, so a Ctrl+drag still selects. With Ctrl held over a name that has a
+  definition it is underlined, with the hand cursor (`CppEditor::onLinkAsked` / `showLink`). An `#include`'s file name opens the file,
+  with F12 too. C++ and bob.
+- **Switch Header/Source** (Alt+O, Edit menu, context menu, palette; `HeaderSource.h`, `GoToController`): a source's header by name (the
+  one it includes, if several), else the one that declares most of what it defines; a header's source by what it defines, else by name. When
+  that doesn't settle it, a quick pick. Off for other languages.
 
 **Go to symbol and find in files as built.**
 - **Quick pick** (`QuickPickController` / `Model` / `View`): one popup for any `QuickPickProvider`, which adds items whenever it has

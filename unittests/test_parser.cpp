@@ -727,6 +727,29 @@ TEST(SessionDefinitionTest, GoesFromAUseToTheDefinitionAndFromTheDefinitionToThe
     EXPECT_FALSE(session.definitionAt(kShopCode.find("return"), at));
 }
 
+TEST(SessionDefinitionTest, AnIncludesFileNameGoesToTheFile) {
+    const fs::path folder = fs::temp_directory_path() / "cpptools_definition_include";
+    fs::create_directories(folder / "sub");
+    {
+        std::ofstream(folder / "sub" / "a.h") << "#pragma once\n";
+        std::ofstream(folder / "b.h") << "#pragma once\n#include \"sub/a.h\"\n";
+    }
+    const std::string code = "#include \"b.h\"\n#  include \"sub/a.h\"  // again\n#include \"missing.h\"\nint a;\n";
+    cpptools::Session session;
+    session.update((folder / "main.cpp").string(), code);
+    cpptools::SymbolLocation at;
+    ASSERT_TRUE(session.definitionAt(code.find("b.h"), at));
+    EXPECT_EQ(fs::path(at.path).filename(), "b.h");
+    EXPECT_EQ(at.line, 1u);
+    ASSERT_TRUE(session.definitionAt(code.find("sub/a.h"), at)) << "brought in by b.h already";
+    EXPECT_EQ(fs::path(at.path).filename(), "a.h");
+    EXPECT_FALSE(session.definitionAt(code.find("missing"), at));
+    EXPECT_FALSE(session.definitionAt(code.find("again"), at));
+    EXPECT_FALSE(session.definitionAt(code.find("include"), at));
+    std::error_code ignored;
+    fs::remove_all(folder, ignored);
+}
+
 TEST(SessionDefinitionTest, ADeclarationInAHeaderIsInThatFile) {
     const fs::path folder = fs::temp_directory_path() / "cpptools_definition_header";
     fs::create_directories(folder);

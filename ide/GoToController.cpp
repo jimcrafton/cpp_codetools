@@ -9,7 +9,11 @@
 
 #include <CppEditor.h>
 #include <ExplorerModel.h>
+#include <HeaderSource.h>
+#include <ProjectExplorer.h>
 #include <SymbolQueries.h>
+
+#include <cpptools/projectindex.h>
 
 #include <newui/keyboard_constants.h>
 #include <newui/runloop.h>
@@ -290,6 +294,84 @@ namespace codetools
         std::vector<std::string> recent_;   // ids, the last run first
     };
 
+    class GoToController::HeaderSource : public QuickPickProvider
+    {
+    public:
+        explicit HeaderSource(GoToController& owner) : owner_(owner) {}
+        std::string placeholder() const override { return "Switch to which file?"; }
+        void start(QuickPickModel& model) override { model.add(owner_.counterparts_); }
+        void picked(const QuickPickItem& item) override { owner_.openItem(item); }
+
+    private:
+        GoToController& owner_;
+    };
+
+    void GoToController::switchHeaderSource()
+    {
+        const std::filesystem::path path(context_->documents->tabs().activePath());
+        if (path.empty())
+        {
+            return;
+        }
+        const CodeToolsVsix::ProjectExplorer* explorer = explorer_->folder().empty() ? nullptr : explorer_->explorer();
+        const std::shared_ptr<const cpptools::IndexSnapshot> index = explorer != nullptr ? explorer->sharedIndex()->snapshot() : nullptr;
+        FileSearch::Query query;
+        query.folder = explorer_->folder();
+        query.skips = [](const std::string& name, bool folder) {
+            return folder ? CodeToolsVsix::isSkippedExplorerFolder(name) : CodeToolsVsix::isSkippedExplorerFile(name);
+        };
+        worker_.add([this, path, index, query, asked = ++switchAsked_, loop = &newui::RunLoop::current()]() {
+            // What is beside it, then the folder's.
+            std::vector<std::string> files;
+            std::error_code ignored;
+            for (std::filesystem::directory_iterator it(path.parent_path(), ignored), end; it != end; it.increment(ignored))
+            {
+                files.push_back(it->path().u8string());
+            }
+            if (!query.folder.empty())
+            {
+                const std::filesystem::path folder = std::filesystem::u8path(query.folder);
+                const std::atomic<bool> cancel{ false };
+                for (const std::string& file : FileSearch(query).list(kMaxFiles, cancel))
+                {
+                    files.push_back((folder / std::filesystem::u8path(file)).u8string());
+                }
+            }
+            const CodeToolsVsix::Counterparts found = CodeToolsVsix::counterpartsOf(path.u8string(), files, index.get());
+            loop->post(this, [this, path, found, asked, folder = query.folder]() {
+                if (asked != switchAsked_)
+                {
+                    return;
+                }
+                counterparts_.clear();
+                for (const std::string& file : found.files)
+                {
+                    QuickPickItem item;
+                    item.kind = "file";
+                    item.file = file;
+                    const std::filesystem::path full = std::filesystem::u8path(file);
+                    const std::filesystem::path shorter = full.lexically_relative(folder.empty() ? path.parent_path() : std::filesystem::u8path(folder));
+                    item.text = (shorter.empty() ? full : shorter).generic_u8string();
+                    const std::size_t slash = item.text.rfind('/');
+                    item.nameAt = slash == std::string::npos ? 0 : slash + 1;
+                    counterparts_.push_back(std::move(item));
+                }
+                if (counterparts_.empty())
+                {
+                    context_->status(std::string(CodeToolsVsix::isCppHeader(path.u8string()) ? "No source" : "No header") + " found for " + path.filename().u8string());
+                }
+                else if (found.certain)
+                {
+                    openItem(counterparts_.front());
+                }
+                else
+                {
+                    pick_->open(*providers_[4]);
+                }
+            });
+        });
+    }
+
     void GoToController::bind(IdeContext& context, QuickPickController& pick, ReferencesController& references, ExplorerController& explorer,
                               std::vector<LanguageController*> languages)
     {
@@ -302,6 +384,11 @@ namespace codetools
         providers_.push_back(std::make_unique<WorkspaceSymbols>(*this));
         providers_.push_back(std::make_unique<Files>(*this));
         providers_.push_back(std::make_unique<Commands>(*this));
+        providers_.push_back(std::make_unique<HeaderSource>(*this));
+        context.commands->add({"go.headerSource", [this]() { switchHeaderSource(); }, [this]() {
+            const std::string path = newui::wideToUtf8(context_->documents->tabs().activePath());
+            return CodeToolsVsix::isCppHeader(path) || CodeToolsVsix::isCppSource(path);
+        }, newui::vkLetterO, newui::kmAlt});
         const auto folderOpen = [this]() { return !explorer_->folder().empty(); };
         context.commands->add({"go.symbolInFile", [this]() { pick_->open(*providers_[0]); }, [this]() { return references_->activeEditor() != nullptr; },
                                newui::vkLetterO, newui::kmCtrl | newui::kmShift});
