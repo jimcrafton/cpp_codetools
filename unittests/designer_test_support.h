@@ -11,8 +11,8 @@
 class TestDesigner
 {
 public:
-    explicit TestDesigner(newui::RootView& root, newui::SubView* contentHost = nullptr)
-        : view_(CodeToolsVsix::DesignerView::create(root, contentHost)) {}
+    explicit TestDesigner(newui::RootView& root, newui::SubView* contentHost = nullptr, bool ownBar = true)
+        : view_(CodeToolsVsix::DesignerView::create(root, contentHost, ownBar)) {}
     ~TestDesigner()
     {
         if (view_ != nullptr) {

@@ -496,6 +496,18 @@ toolbars that areas and editors add. The Designer's toolbar moves there, and Cla
 - newui: `clickTakesFocus()` is inherited and a view can turn it on again: a list does take the keyboard, for its arrow keys and
   Escape, and keeps it after a pick.
 
+**TB-2 as built (2026-12-27):**
+- Designer toolbar (`ide/DesignerCommandsController`), last in the tray and shown only while the active tab is a Designer: the
+  surface list (Designer, Fonts), Design, Source | Toolbox, Outline and Properties | six aligns | space evenly | same width,
+  height, size | z-order | Create Controller, Ask Claude.
+- `designer.*` commands work on the active tab's Designer and are in the command palette. Source and the two pane toggles are safe
+  for MCP's `run_command`; the ones that change the design follow the policy, like `designer_edit`.
+- `Workspace(ownBar)`, `DesignerView::create(..., ownBar)`, `DesignerEditor(..., ownBar)`: the IDE passes false; the VSIX and
+  testharness keep their bar. Its zoom label and "Data Flow" were placeholders and are not in the toolbar.
+- The Toolbox and the Outline and Properties can be hidden; the canvas takes the room. Not kept between sessions (TB-4 keeps layout).
+- Create Controller works without wiring an event first (`DesignerView::ensureController()`, taken out of `wireDelegateAs`).
+- Fixed: the IDE made each Designer at 100 x 100, which shrank its Toolbox to about 60 px for good.
+
 Viability: Now.
 - Touches `ide/` (window, commands, the build and debug areas) and one option in `DesignerView`.
 - Shares menu and command registration with every lane, so its conflicts are small and frequent: land TB-0 quickly.

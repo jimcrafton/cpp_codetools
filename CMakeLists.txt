@@ -886,6 +886,7 @@ add_executable(codetools
     ide/FontsColorsPage.cpp
     ide/LanguageCommandsController.cpp
     ide/LanguageController.cpp
+    ide/DesignerCommandsController.cpp
     ide/BuildController.cpp
     ide/ClassEditReviewDialog.cpp
     ide/ClaudeController.cpp

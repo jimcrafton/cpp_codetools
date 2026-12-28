@@ -5532,3 +5532,49 @@ TEST(DesignerEditorToolboxDrop, ADroppedButtonIsCreatedAtTheSizeLayoutsGiveIt)
         }
     }
 }
+
+// The host's own toolbar (the IDE's Designer toolbar) in place of the Workspace's: what it asks, and when it is told to.
+TEST_F(DesignerEditorFileFixture, WithoutItsOwnBarItTellsTheHostWhatItsCommandsCanDo)
+{
+    writeFile(R"({ title: "Form", rootView: { type: "RootView", childViews: [
+        { type: "Label", name: "one", layoutParams: { type: "AnchorLayoutParams", anchors: ["Left", "Top"], leftMargin: 10, topMargin: 10, width: 50, height: 20 } },
+        { type: "Label", name: "two", layoutParams: { type: "AnchorLayoutParams", anchors: ["Left", "Top"], leftMargin: 90, topMargin: 60, width: 50, height: 20 } } ] } })");
+    newui::RootView root(nullptr, newui::Rect(0, 0, 1000, 700), "designerNoBarRoot");
+    TestDesigner testDesigner(root, nullptr, /*ownBar=*/false);
+    CodeToolsVsix::DesignerView& editor = testDesigner.view();
+    int told = 0;
+    editor.onStateChanged.add([&told](CodeToolsVsix::DesignerView&) {
+        ++told;
+        return newui::SyncReturn::Handled;
+    });
+    EXPECT_FALSE(editor.canCreateController()) << "not saved";
+    ASSERT_TRUE(editor.load(filePath().c_str(), filePath().size()));
+    EXPECT_TRUE(editor.canCreateController());
+    EXPECT_FALSE(editor.hasSelection());
+    EXPECT_FALSE(editor.canReorder());
+
+    auto* one = dynamic_cast<newui::SubView*>(root.findView("one"));
+    auto* two = dynamic_cast<newui::SubView*>(root.findView("two"));
+    ASSERT_TRUE(one != nullptr && two != nullptr);
+    told = 0;
+    editor.viewDesignerController().setSelection({ one });
+    EXPECT_GT(told, 0);
+    EXPECT_TRUE(editor.hasSelection());
+    EXPECT_TRUE(editor.canReorder());
+    EXPECT_FALSE(editor.canArrange(2));
+    editor.viewDesignerController().setSelection({ one, two });
+    EXPECT_TRUE(editor.canArrange(2));
+    EXPECT_FALSE(editor.canArrange(3));
+    EXPECT_TRUE(editor.alignSelection(CodeToolsVsix::AlignKind::Left));
+    EXPECT_TRUE(editor.canUndo());
+
+    told = 0;
+    ASSERT_TRUE(editor.setSourceMode(true));
+    EXPECT_GT(told, 0);
+    EXPECT_FALSE(editor.canArrange(2)) << "the canvas is hidden";
+    ASSERT_TRUE(editor.setSourceMode(false));
+    told = 0;
+    ASSERT_TRUE(editor.workspace()->showSurface(CodeToolsVsix::DesignerSurface::Fonts));
+    EXPECT_GT(told, 0);
+    EXPECT_FALSE(editor.canReorder());
+}

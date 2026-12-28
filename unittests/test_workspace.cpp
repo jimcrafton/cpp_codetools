@@ -78,3 +78,41 @@ TEST(Workspace, MiddleAreaCascadesDownToTheFrameProxyAndRootViewProxy) {
 
     delete workspace;
 }
+
+TEST(Workspace, AHiddenDocksRoomGoesToTheCanvasAndItComesBackAtItsWidth) {
+    auto* workspace = new CodeToolsVsix::Workspace(/*ownBar=*/false);
+    workspace->setBounds(newui::Rect(0, 0, 1200, 700));
+    const float toolbox = workspace->toolboxPane()->bounds().size().width;
+    const float properties = workspace->propertiesPanel()->bounds().size().width;
+    const float canvas = workspace->canvasWell()->bounds().size().width;
+
+    workspace->showToolbox(false);
+    EXPECT_FALSE(workspace->toolboxShown());
+    EXPECT_FLOAT_EQ(workspace->canvasWell()->bounds().size().width, canvas + toolbox + CodeToolsVsix::Workspace::kDividerThickness);
+    workspace->showProperties(false);
+    EXPECT_FALSE(workspace->propertiesShown());
+    EXPECT_FLOAT_EQ(workspace->canvasWell()->bounds().size().width, 1200.0f);
+
+    workspace->setBounds(newui::Rect(0, 0, 1300, 700));   // while hidden
+    workspace->showToolbox(true);
+    workspace->showProperties(true);
+    EXPECT_FLOAT_EQ(workspace->toolboxPane()->bounds().size().width, toolbox);
+    EXPECT_FLOAT_EQ(workspace->propertiesPanel()->bounds().size().width, properties);
+    EXPECT_FLOAT_EQ(workspace->canvasWell()->bounds().size().width, canvas + 100.0f);
+
+    delete workspace;
+}
+
+TEST(Workspace, WithoutItsOwnBarTheBodyFillsItAndTheModesStillSwitch) {
+    auto* workspace = new CodeToolsVsix::Workspace(/*ownBar=*/false);
+    workspace->setBounds(newui::Rect(0, 0, 1000, 700));
+    EXPECT_EQ(workspace->topBar(), nullptr);
+    ASSERT_EQ(workspace->childViews().size(), 1u);
+    EXPECT_FLOAT_EQ(workspace->childViews()[0]->bounds().size().height, 700.0f);
+    workspace->showMode(CodeToolsVsix::Workspace::kSourceModeSegment);
+    EXPECT_TRUE(workspace->sourceView()->isVisible());
+    EXPECT_TRUE(workspace->showSurface(CodeToolsVsix::DesignerSurface::Fonts));
+    workspace->showSurfaceMenu();   // no button to hang it on: nothing
+
+    delete workspace;
+}

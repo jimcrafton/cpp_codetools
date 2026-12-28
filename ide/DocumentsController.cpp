@@ -44,6 +44,7 @@ namespace codetools
         std::unique_ptr<NativeEditor> makeEditor(DocumentType type, HWND parent)
         {
             constexpr int kInitialSize = 100;
+            constexpr int kInitialDesignerSize = 1000;   // its splitters shrink their panes for good to fit a smaller one
             std::unique_ptr<NativeEditor> editor;
             if (type == DocumentType::ClassDiagram)
             {
@@ -51,7 +52,7 @@ namespace codetools
             }
             else if (type == DocumentType::Designer)
             {
-                auto designer = std::make_unique<DesignerEditor>(parent, 0, 0, kInitialSize, kInitialSize);
+                auto designer = std::make_unique<DesignerEditor>(parent, 0, 0, kInitialDesignerSize, kInitialDesignerSize, /*ownBar=*/false);
                 designer->installDialogPrompts();
                 editor = std::move(designer);
             }

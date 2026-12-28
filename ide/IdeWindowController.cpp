@@ -4,6 +4,7 @@
 #include "BobLanguageController.h"
 #include "BobService.h"
 #include "CppLanguageController.h"
+#include "DesignerCommandsController.h"
 #include "LanguageCommandsController.h"
 #include "BuildController.h"
 #include "ClaudeController.h"
@@ -235,6 +236,7 @@ namespace codetools
         bobClasses_ = root.createOwned<BobClassesController>();
         cpp_ = root.createOwned<CppLanguageController>();
         languageCommands_ = root.createOwned<LanguageCommandsController>();
+        designerCommands_ = root.createOwned<DesignerCommandsController>();
         references_ = root.createOwned<ReferencesController>();
         quickPick_ = root.createOwned<QuickPickController>();
         goTo_ = root.createOwned<GoToController>();
@@ -323,6 +325,7 @@ namespace codetools
         bobClasses_->bind(context_, *explorer_, *bobService_);
         cpp_->bind(context_, *explorer_);
         languageCommands_->bind(context_, { bob_, cpp_ });
+        designerCommands_->bind(context_);
         // A Designer's controller is a component of the application's own class: its header is where the index
         // finds that class defined.
         connect(context_.documents->onFindClassHeader, [this](DocumentsController&, const std::string& documentPath,
@@ -486,7 +489,7 @@ namespace codetools
                         ToolbarItem::run("debug.stop"), ToolbarItem::run("debug.restart"), ToolbarItem::separator(),
                         ToolbarItem::run("debug.stepOver"), ToolbarItem::run("debug.stepInto"), ToolbarItem::run("debug.stepOut"),
                         ToolbarItem::separator(), ToolbarItem::run("debug.toggleBreakpoint"), ToolbarItem::run("debug.attach") };
-        for (const ToolbarSpec& spec : { standard, build_->toolbar(), debug })
+        for (const ToolbarSpec& spec : { standard, build_->toolbar(), debug, designerCommands_->toolbar() })
         {
             for (const std::string& id : toolbars_->add(spec))
             {

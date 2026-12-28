@@ -24,6 +24,13 @@ public:
         fs::create_directories(project());
         std::ofstream(file("a.txt"), std::ios::binary) << "one\n";
         std::ofstream(file("b.txt"), std::ios::binary) << "two\n";
+        const auto label = [](const char* name, int left, int top) {
+            return std::string("{ type: \"Label\", name: \"") + name + "\", text: \"" + name + "\", layoutParams: { type: \"AnchorLayoutParams\", " +
+                "anchors: [\"Left\", \"Top\"], leftMargin: " + std::to_string(left) + ", topMargin: " + std::to_string(top) + ", width: 90, height: 24 } }";
+        };
+        std::ofstream(file("form.newui"), std::ios::binary)
+            << "{\n  title: \"Form\",\n  rootView: { type: \"RootView\", childViews: [\n    " << label("alphaLabel", 40, 40) << ",\n    "
+            << label("betaLabel", 120, 100) << " ] }\n}\n";
     }
     ~Folder() {
         std::error_code ignored;
@@ -118,4 +125,57 @@ TEST(ToolbarGui, FindTakesTheKeyboardAndATooltipNamesTheKey) {
     EXPECT_EQ(app.textOf("cppEditorText").find("one"), 0u) << app.textOf("cppEditorText");
     app.hoverAt(app.find(kBar + "file.save").center());
     EXPECT_TRUE(waitFor([&]() { return app.tooltipText() == "Save (Ctrl+S)"; })) << app.tooltipText();
+}
+
+// The Designer's toolbar (TB-2): there with a Designer tab, gone with another.
+TEST(ToolbarGui, TheDesignerToolbarShowsWithADesignerTabAndArrangesTheSelection) {
+    Folder folder;
+    guitest::App app(CODETOOLS_EXE, folder.arguments());
+    const std::string bar = "toolbar.designer.designer.";
+    const auto enabled = [&](const std::string& command, bool wanted) { return waitFor([&]() { return app.find(bar + command).enabled == wanted; }); };
+    const auto checked = [&](const std::string& command, const char* wanted) {
+        return waitFor([&]() { return app.property(bar + command, "checked") == wanted; });
+    };
+    app.resizeWindow(1500, 950);
+    open(app, "a.txt", "one");
+    ASSERT_FALSE(HasFatalFailure());
+    EXPECT_FALSE(app.find("toolbar.designer").visible);
+    app.doubleClickRow("explorerTree", "form.newui");
+    ASSERT_TRUE(waitFor([&]() { return app.find("alphaLabel").visible; }));
+    ASSERT_TRUE(waitFor([&]() { return app.find("toolbar.designer").visible; }));
+    EXPECT_THROW(app.find("workspaceTopBar"), std::exception) << "the bar in the tab is gone";
+    EXPECT_EQ(app.textOf("designerSurface"), "View Designer");
+    EXPECT_TRUE(checked("design", "true"));
+
+    EXPECT_GT(app.find("workspaceToolboxPane").w, 200) << "its own width, whatever size the editor was made at";
+    const double canvas = app.find("workspaceCanvasWell").w;
+    app.click(bar + "toolbox");
+    app.click(bar + "properties");
+    EXPECT_TRUE(waitFor([&]() { return app.find("workspaceCanvasWell").w > canvas + 500; })) << app.find("workspaceCanvasWell").w;
+    EXPECT_TRUE(checked("toolbox", "false"));
+    EXPECT_FALSE(app.find("workspaceToolboxPane").visible);
+
+    EXPECT_FALSE(app.find(bar + "alignLeft").enabled);
+    EXPECT_FALSE(app.find(bar + "bringToFront").enabled);
+    app.click("workspaceCanvasWell");   // the first click activates the Designer's window
+    app.clickAt(app.find("alphaLabel").center());
+    EXPECT_TRUE(enabled("bringToFront", true));
+    app.modifiedClickAt(app.find("betaLabel").center(), true, false, false);
+    ASSERT_TRUE(enabled("alignLeft", true));
+    EXPECT_FALSE(app.find(bar + "spaceVertically").enabled) << "that takes three";
+    app.click(bar + "alignLeft");
+    EXPECT_TRUE(waitFor([&]() { return app.find("alphaLabel").x == app.find("betaLabel").x; })) << app.find("alphaLabel").x;
+    ASSERT_TRUE(enabledIs(app, "edit.undo", true));
+    app.click(kBar + "edit.undo");
+    EXPECT_TRUE(waitFor([&]() { return app.find("alphaLabel").x < app.find("betaLabel").x; }));
+
+    app.click(bar + "source");
+    EXPECT_TRUE(checked("source", "true"));
+    EXPECT_TRUE(checked("design", "false"));
+    EXPECT_TRUE(enabled("alignLeft", false));
+    app.click(bar + "design");
+    EXPECT_TRUE(checked("design", "true"));
+
+    app.doubleClickRow("explorerTree", "a.txt");
+    EXPECT_TRUE(waitFor([&]() { return !app.find("toolbar.designer").visible; }));
 }

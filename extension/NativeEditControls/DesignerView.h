@@ -85,11 +85,13 @@ namespace CodeToolsVsix
 
         // Makes a DesignerView owned by root and filling contentHost (root itself when null). root-level concerns (the
         // selection overlay, the global mouse/key hooks) always target root.
-        static DesignerView* create(newui::RootView& root, newui::SubView* contentHost = nullptr);
+        // ownBar false: without the Workspace's toolbar, for a host with its own (Workspace::Workspace).
+        static DesignerView* create(newui::RootView& root, newui::SubView* contentHost = nullptr, bool ownBar = true);
 
         DesignerView() = default;
 
-        // Fired when what a host's tab shows (path, modified state) may have changed.
+        // Fired when what a host's tab shows (path, modified state), or what its commands can do (the selection, undo, the
+        // page or surface shown), may have changed.
         newui::Delegate<DesignerView> onStateChanged;
 
         // Non-owning - workspace_ is owned by the View tree (root->addChild()'d in setupUI()),
@@ -200,6 +202,12 @@ namespace CodeToolsVsix
         bool alignSelection(AlignKind kind);
         bool distributeSelection(DistributeKind kind);
         bool matchSizeSelection(MatchSizeKind kind);
+        // Whether the canvas shows and at least `count` selected controls have a position of their own (aligning takes two,
+        // spacing three).
+        bool canArrange(std::size_t count) const;
+        bool canReorder() const;
+        // A control on the canvas or a component in the tray.
+        bool hasSelection() const;
 
         // The move-drag's cursor feedback: overrides view's own Cursor with a system kind (the
         // four-way arrow / hand), first parking its real one; endDragCursors() puts every parked
@@ -321,6 +329,11 @@ namespace CodeToolsVsix
         // and adds a component of that class to the root view (an undoable step) unless it has one. Adopted =
         // a header of that name already defines the class, so only the component is added.
         CreateControllerStatus createController(const std::string& className, const std::string& header);
+        // Has the document a controller, asking for its name (onNewControllerPrompt) when it has none? What came of it is
+        // in the status bar.
+        bool ensureController();
+        // A saved frame document with no controller, nor several that could be it.
+        bool canCreateController() const;
 
         // Wires `view`'s event to a new handler on the document's controller (see wireDelegate() in
         // ControllerWiringAction.h): the controller's source is edited through the edit service, the
@@ -418,8 +431,9 @@ namespace CodeToolsVsix
         void beforeDestruction() override;
 
     private:
-        bool setupUI(newui::RootView& root);
-        void notifyStateChanged() { onStateChanged(*this); }
+        bool setupUI(newui::RootView& root, bool ownBar);
+        void notifyStateChanged();
+        bool canvasShown() const { return !sourceMode_ && designerSurfaceShown(); }
         // Takes views that are no longer under the design surface (an undo or redo detached them) out of the selection.
         void dropDetachedFromSelection();
         // Drops an open menu edit and drag without committing: the menu they are in is about to go.
