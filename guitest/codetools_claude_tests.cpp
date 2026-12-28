@@ -85,6 +85,19 @@ private:
     fs::path path_;
 };
 
+// The shape of a real account answer (2026-12-15); the numbers are made up.
+std::string accountReply(bool creditsOn) {
+    return std::string(R"({
+ "limits": [
+  {"kind": "session", "percent": 94, "percent_precise": 93.3, "severity": "critical", "resets_at": "2030-01-01T05:00:00+00:00"},
+  {"kind": "weekly_all", "percent": 70, "percent_precise": 69.5, "severity": "normal", "resets_at": "2030-01-03T06:00:00+00:00"}
+ ],
+ "extra_usage": {"is_enabled": )") + (creditsOn ? "true" : "false") + R"(},
+ "spend": {"used": {"amount_minor": 0, "currency": "USD", "exponent": 2}},
+ "seven_day_breakdown": {"rows": [{"display_name": "Claude Code", "percent": 85}, {"display_name": "Chats", "percent": 15}]}
+})";
+}
+
 std::string uniquePipe(const char* kind) {
     return std::string("\\\\.\\pipe\\codetools-guitest-claude-") + kind + "-" + std::to_string(::GetCurrentProcessId()) + "-" +
            std::to_string(::GetTickCount64());
@@ -754,6 +767,44 @@ TEST(CodetoolsClaudeGui, StopEndsARunningTurn) {
         << claudeStatus(app);
 }
 
+// The Claude toolbar (feature 39, TB-3). The fake sidecar and account reply: nothing here reaches Claude.
+TEST(CodetoolsClaudeGui, TheToolbarStopsATurnAsksAboutTheSelectionAndOpensUsage) {
+    ClaudeFolder folder;
+    folder.setAccountReply(accountReply(false));
+    guitest::App app = launchWithFake(folder, "slowTurn");
+    const std::string bar = "toolbar.claude.";
+    const auto becomes = [&](const std::string& command, bool wanted) {
+        return waitFor(std::chrono::seconds(10), [&]() { return app.find(bar + command).enabled == wanted; });
+    };
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    EXPECT_TRUE(becomes("claude.stop", false));
+    EXPECT_TRUE(becomes("claude.newConversation", true));
+    EXPECT_FALSE(app.find(bar + "claude.fixProblem").enabled) << "no problem is selected";
+    EXPECT_FALSE(app.find(bar + "claude.fixBuildErrors").enabled) << "nothing was built";
+    EXPECT_EQ(unquoted(app.property(bar + "view.claudeUsage", "text")), "Usage") << "not read until asked for";
+    EXPECT_EQ(output(app).find("You:"), std::string::npos);
+
+    send(app, L"think");
+    ASSERT_TRUE(conversationShows(app, "thinking...")) << conversation(app);
+    ASSERT_TRUE(becomes("claude.stop", true));
+    EXPECT_TRUE(becomes("claude.newConversation", false));
+    app.click(bar + "claude.stop");
+    EXPECT_TRUE(conversationShows(app, "[stopped]")) << conversation(app);
+    EXPECT_TRUE(becomes("claude.stop", false));
+    ASSERT_TRUE(becomes("claude.newConversation", true));
+    app.click(bar + "claude.newConversation");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return conversation(app).find("think") == std::string::npos; })) << conversation(app);
+
+    app.click(bar + "view.claudeUsage");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return shown(app, "claudeUsageText"); }));
+    EXPECT_TRUE(waitFor(std::chrono::seconds(15), [&]() { return unquoted(app.property(bar + "view.claudeUsage", "text")) == "5h 93%"; }))
+        << app.property(bar + "view.claudeUsage", "text");
+    EXPECT_NE(app.property(bar + "view.claudeUsage", "textRole").find("ErrorText"), std::string::npos) << "near the limit";
+    app.click(bar + "view.claude");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return shown(app, "claudeInput"); }));
+}
+
 TEST(CodetoolsClaudeGui, NewConversationClearsThePanel) {
     ClaudeFolder folder;
     guitest::App app = launchWithFake(folder, "normal");
@@ -1086,19 +1137,6 @@ TEST(CodetoolsClaudeGui, ClickingTheStatusBarItemOpensUsage) {
 }
 
 namespace {
-
-// The shape of a real account answer (2026-12-15); the numbers are made up.
-std::string accountReply(bool creditsOn) {
-    return std::string(R"({
- "limits": [
-  {"kind": "session", "percent": 94, "percent_precise": 93.3, "severity": "critical", "resets_at": "2030-01-01T05:00:00+00:00"},
-  {"kind": "weekly_all", "percent": 70, "percent_precise": 69.5, "severity": "normal", "resets_at": "2030-01-03T06:00:00+00:00"}
- ],
- "extra_usage": {"is_enabled": )") + (creditsOn ? "true" : "false") + R"(},
- "spend": {"used": {"amount_minor": 0, "currency": "USD", "exponent": 2}},
- "seven_day_breakdown": {"rows": [{"display_name": "Claude Code", "percent": 85}, {"display_name": "Chats", "percent": 15}]}
-})";
-}
 
 std::string usageText(guitest::App& app) {
     return app.textOf("claudeUsageText");

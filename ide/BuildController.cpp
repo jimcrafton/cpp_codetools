@@ -798,13 +798,18 @@ namespace codetools
         }
         if (fixAllButton_ != nullptr)
         {
-            const build::Status status = session_.status();
-            fixAllButton_->setEnabled(!status.running && status.errors > 0);
+            fixAllButton_->setEnabled(hasErrorsToFix());
         }
         if (applyFixButton_ != nullptr)
         {
             const std::optional<std::size_t> row = selectedProblem();
             applyFixButton_->setEnabled(row.has_value() && rangedFix(problemsModel_->rows()[*row]).has_value());
+        }
+        const std::pair<bool, bool> fixable{ selectedProblem().has_value(), hasErrorsToFix() };
+        if (fixable != fixable_)
+        {
+            fixable_ = fixable;
+            context_->commands->invalidate();
         }
     }
 
@@ -962,6 +967,12 @@ namespace codetools
             return std::nullopt;
         }
         return problemsView_->activeRow();
+    }
+
+    bool BuildController::hasErrorsToFix() const
+    {
+        const build::Status status = session_.status();
+        return !status.running && status.errors > 0;
     }
 
     void BuildController::openProblem(std::size_t row)

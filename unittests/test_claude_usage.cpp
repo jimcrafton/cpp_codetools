@@ -386,3 +386,31 @@ TEST_F(ClaudeAccountUsage, AnExpiredTokenIsNeverSentOrShown) {
     EXPECT_NE(result.error.find("expired"), std::string::npos) << result.error;
     EXPECT_FALSE(leaks(result.error)) << result.error;
 }
+TEST_F(ClaudeAccountUsage, TheReadoutIsTheNewestFiveHourNumberUntilItsWindowResets) {
+    claudepanel::UsageTracker usage;
+    EXPECT_EQ(usage.readout(kNow).text, "Usage");
+    EXPECT_TRUE(has(usage.readout(kNow).tooltip, "not read yet")) << usage.readout(kNow).tooltip;
+
+    claudepanel::AccountUsage account;
+    std::string error;
+    ASSERT_TRUE(claudepanel::parseAccountUsage(kAccountReply, account, error));
+    usage.setAccountUsage(account, kNow);
+    EXPECT_EQ(usage.readout(kNow).text, "5h 93%");
+    EXPECT_TRUE(usage.readout(kNow).alarm);
+    EXPECT_TRUE(has(usage.readout(kNow).tooltip, "93% of the 5-hour limit; resets ")) << usage.readout(kNow).tooltip;
+
+    // A weekly window is another number; a later 5-hour one replaces the account's.
+    const std::string resets = ",\"resetsAt\":" + std::to_string(kNow + 3600) + "}";
+    usage.onEvent(event("{\"type\":\"rateLimit\",\"window\":\"seven_day\",\"status\":\"allowed\",\"utilization\":0.4" + resets), kNow + 10);
+    EXPECT_EQ(usage.readout(kNow + 10).text, "5h 93%");
+    usage.onEvent(event("{\"type\":\"rateLimit\",\"window\":\"five_hour\",\"status\":\"allowed\",\"utilization\":0.02" + resets), kNow + 20);
+    EXPECT_EQ(usage.readout(kNow + 20).text, "5h 2%");
+    EXPECT_FALSE(usage.readout(kNow + 20).alarm);
+    usage.onEvent(event("{\"type\":\"limitReached\",\"window\":\"five_hour\"" + resets), kNow + 30);
+    EXPECT_EQ(usage.readout(kNow + 30).text, "5h 100%");
+    EXPECT_TRUE(usage.readout(kNow + 30).alarm);
+
+    EXPECT_EQ(usage.readout(kNow + 3600).text, "Usage") << "that window is over";
+    EXPECT_FALSE(usage.readout(kNow + 3600).alarm);
+    EXPECT_TRUE(has(usage.readout(kNow + 3600).tooltip, "has reset")) << usage.readout(kNow + 3600).tooltip;
+}

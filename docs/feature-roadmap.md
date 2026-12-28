@@ -508,6 +508,18 @@ toolbars that areas and editors add. The Designer's toolbar moves there, and Cla
 - Create Controller works without wiring an event first (`DesignerView::ensureController()`, taken out of `wireDelegateAs`).
 - Fixed: the IDE made each Designer at 100 x 100, which shrank its Toolbox to about 60 px for good.
 
+**TB-3 as built (2026-12-27):**
+- Claude toolbar (`ClaudeController::toolbar()`), before the Designer's: Show Claude, New Conversation | Ask About the Selection, Fix
+  the Selected Problem, Fix the Build Errors, Stop | the usage read-out. No `claude.*` command became safe for MCP.
+- The read-out is an item kind of its own, `ToolbarItem::readout(command, ToolbarReadout{widest, text, alarm})`: a command's button
+  with a text of its own, at one width so a change moves nothing. It takes the place of the planned custom view factory.
+- It shows the newest 5-hour number, from the account or from Claude during a turn (`UsageTracker::readout`): "5h 93%", in the
+  error color near the limit; "Usage" before the first read and once that window has reset. It never reads the account itself: a
+  click opens the Usage panel, which does, and a running turn does as before.
+- The commands now have an `enabled`: Fix the Selected Problem needs one selected, Fix the Build Errors a finished build with
+  errors, Stop a turn, New Conversation none running. Their menu items do nothing while disabled.
+- Ask About the Selection also takes the Designer's selection.
+
 Viability: Now.
 - Touches `ide/` (window, commands, the build and debug areas) and one option in `DesignerView`.
 - Shares menu and command registration with every lane, so its conflicts are small and frequent: land TB-0 quickly.

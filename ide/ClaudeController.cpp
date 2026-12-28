@@ -12,6 +12,8 @@
 
 #include <ClassEdits.h>
 #include <CppEditor.h>
+#include <DesignerEditor.h>
+#include <DesignerView.h>
 #include <ExplorerModel.h>
 #include <Settings.h>
 #include <cpptools/projectindex.h>
@@ -200,8 +202,11 @@ namespace codetools
         }
 
         CommandsController& commands = *context.commands;
-        commands.add(mcpSafe({"view.claude", [this]() { context_->docks->showPanel("claude"); }}));
-        commands.add(mcpSafe({"view.claudeUsage", [this]() { showUsage(); }}));
+        const auto withLook = [](const char* icon, const char* tooltip, Command command) {
+            return withTooltip([tooltip = std::string(tooltip)]() { return tooltip; }, withIcon("Images/icons/toolbar/" + std::string(icon) + ".svg", std::move(command)));
+        };
+        commands.add(withLook("claude-show", "Show Claude", mcpSafe({"view.claude", [this]() { context_->docks->showPanel("claude"); }})));
+        commands.add(withTooltip([this]() { return usage_.readout(std::time(nullptr)).tooltip; }, mcpSafe({"view.claudeUsage", [this]() { showUsage(); }})));
         commands.add(mcpSafe({"view.claudeLog", [this]() { context_->docks->showPanel("claudeLog"); }}));
         // The rest are not MCP-safe: they spend the user's Claude usage, or end what Claude is doing.
         commands.add({"claude.ask", [this]() {
@@ -222,7 +227,7 @@ namespace codetools
             ask("In two or three sentences, say what " + newui::wideToUtf8(path) +
                 " is for. Read it with the codetools read_document tool; change nothing.");
         }});
-        commands.add({"claude.askAboutSelection", [this]() { askAboutSelection(nullptr); }});
+        commands.add(withLook("ask-claude", "Ask Claude About the Selection", {"claude.askAboutSelection", [this]() { askAboutSelection(nullptr); }}));
         commands.add({"claude.explainSelection", [this]() { askAboutSelection(kExplainPrompt); }});
         commands.add({"claude.fixSelection", [this]() { askAboutSelection(kFixPrompt); }});
         commands.add({"claude.askWhy", [this]() { askWhy(); }});
@@ -238,10 +243,34 @@ namespace codetools
             return newui::SyncReturn::Handled;
         });
         tickChips();
-        commands.add({"claude.fixProblem", [this]() { fixProblem(); }});
-        commands.add({"claude.fixBuildErrors", [this]() { fixBuildErrors(); }});
-        commands.add({"claude.stop", [this]() { stop(); }});
-        commands.add({"claude.newConversation", [this]() { newConversation(); }});
+        commands.add(withLook("claude-fix", "Fix the Selected Problem with Claude",
+                              {"claude.fixProblem", [this]() { fixProblem(); }, [this]() { return build_.selectedProblem().has_value(); }}));
+        commands.add(withLook("claude-fix-errors", "Fix the Build Errors with Claude",
+                              {"claude.fixBuildErrors", [this]() { fixBuildErrors(); }, [this]() { return build_.hasErrorsToFix(); }}));
+        commands.add(withLook("claude-stop", "Stop Claude", {"claude.stop", [this]() { stop(); }, [this]() { return turnActive(); }}));
+        commands.add(withLook("claude-new", "New Claude Conversation",
+                              {"claude.newConversation", [this]() { newConversation(); }, [this]() { return !working_; }}));
+    }
+
+    ToolbarSpec ClaudeController::toolbar()
+    {
+        ToolbarReadout usage;
+        usage.widest = claudepanel::UsageTracker::kWidestReadout;
+        usage.text = [this]() { return usage_.readout(std::time(nullptr)).text; };
+        usage.alarm = [this]() { return usage_.readout(std::time(nullptr)).alarm; };
+        ToolbarSpec spec;
+        spec.id = "claude";
+        spec.title = "Claude";
+        spec.items = { ToolbarItem::run("view.claude"), ToolbarItem::run("claude.newConversation"), ToolbarItem::separator(),
+                       ToolbarItem::run("claude.askAboutSelection"), ToolbarItem::run("claude.fixProblem"),
+                       ToolbarItem::run("claude.fixBuildErrors"), ToolbarItem::run("claude.stop"), ToolbarItem::separator(),
+                       ToolbarItem::readout("view.claudeUsage", std::move(usage)) };
+        return spec;
+    }
+
+    bool ClaudeController::turnActive() const
+    {
+        return working_ || host_->turnRunning() || !pendingPrompt_.empty();
     }
 
     void ClaudeController::setSidecarOverride(std::filesystem::path exe, std::vector<std::string> args)
@@ -714,7 +743,7 @@ namespace codetools
     void ClaudeController::sendNow(const std::string& prompt, std::vector<claudepanel::Chip> chips)
     {
         context_->docks->showPanel("claude");
-        if (working_ || host_->turnRunning() || !pendingPrompt_.empty())
+        if (turnActive())
         {
             for (claudepanel::Chip& chip : chips)
             {
@@ -743,6 +772,12 @@ namespace codetools
 
     void ClaudeController::askAboutSelection(const char* prompt)
     {
+        auto* designer = dynamic_cast<CodeToolsVsix::DesignerEditor*>(context_->documents->tabs().activeEditor());
+        if (prompt == nullptr && designer != nullptr && designer->designer() != nullptr)
+        {
+            askAboutDesign(context_->documents->tabs().activePath(), designer->designer()->selectionText());
+            return;
+        }
         std::optional<claudepanel::Chip> chip = selectionChip();
         if (!chip)
         {
@@ -1673,6 +1708,12 @@ namespace codetools
 
     void ClaudeController::refreshUsage()
     {
+        const claudepanel::UsageTracker::Readout readout = usage_.readout(std::time(nullptr));
+        if (shownReadout_ != std::make_pair(readout.text, readout.alarm))
+        {
+            shownReadout_ = { readout.text, readout.alarm };
+            context_->commands->invalidate();
+        }
         if (usageText_ == nullptr)
         {
             return;
@@ -2485,6 +2526,7 @@ namespace codetools
 
     void ClaudeController::refreshStatus()
     {
+        context_->commands->invalidate();
         if (status_ == nullptr)
         {
             return;

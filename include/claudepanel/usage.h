@@ -55,6 +55,15 @@ public:
     // "5-hour 93%" from the account's report, or empty.
     std::string sessionUse() const;
 
+    // The toolbar's read-out at `now`: the newest 5-hour number, from the account or from Claude during a turn.
+    struct Readout {
+        std::string text;      // "5h 93%"; "Usage" with no number, or once its window has reset
+        std::string tooltip;
+        bool alarm = false;    // near the limit, or at it
+    };
+    static constexpr const char* kWidestReadout = "5h 100%";
+    Readout readout(std::time_t now) const;
+
     // The Usage view's text at `now` (reset countdowns are relative to it).
     std::string report(std::time_t now) const;
 

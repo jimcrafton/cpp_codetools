@@ -35,17 +35,27 @@ namespace codetools
         std::function<bool()> enabled;   // empty: always
     };
 
+    // A command's button that shows a text of its own, read as a command's state is.
+    struct ToolbarReadout
+    {
+        std::string widest;    // it is always as wide as this, so a change moves nothing
+        std::function<std::string()> text;
+        std::function<bool()> alarm;   // in the error color; empty: never
+    };
+
     struct ToolbarItem
     {
-        enum class Kind { Command, Separator, DropDown };
+        enum class Kind { Command, Separator, DropDown, Readout };
         Kind kind = Kind::Command;
         std::string command;   // its id: what it does, its icon, its tooltip and its state are the command's
 
         ToolbarDropDown dropDown;
+        ToolbarReadout readoutText;
 
-        static ToolbarItem run(const std::string& command) { return ToolbarItem{ Kind::Command, command, {} }; }
-        static ToolbarItem separator() { return ToolbarItem{ Kind::Separator, {}, {} }; }
-        static ToolbarItem list(ToolbarDropDown dropDown) { return ToolbarItem{ Kind::DropDown, {}, std::move(dropDown) }; }
+        static ToolbarItem run(const std::string& command) { return ToolbarItem{ Kind::Command, command, {}, {} }; }
+        static ToolbarItem separator() { return ToolbarItem{ Kind::Separator, {}, {}, {} }; }
+        static ToolbarItem list(ToolbarDropDown dropDown) { return ToolbarItem{ Kind::DropDown, {}, std::move(dropDown), {} }; }
+        static ToolbarItem readout(const std::string& command, ToolbarReadout text) { return ToolbarItem{ Kind::Readout, command, {}, std::move(text) }; }
     };
 
     struct ToolbarSpec
@@ -78,6 +88,8 @@ namespace codetools
         {
             std::string command;
             newui::ToolbarButton* view = nullptr;   // in the tray
+            ToolbarReadout readout;   // no text: the button's icon or name stays
+            std::string textRole;     // the view's own, while there is no alarm
         };
 
         struct List

@@ -489,7 +489,7 @@ namespace codetools
                         ToolbarItem::run("debug.stop"), ToolbarItem::run("debug.restart"), ToolbarItem::separator(),
                         ToolbarItem::run("debug.stepOver"), ToolbarItem::run("debug.stepInto"), ToolbarItem::run("debug.stepOut"),
                         ToolbarItem::separator(), ToolbarItem::run("debug.toggleBreakpoint"), ToolbarItem::run("debug.attach") };
-        for (const ToolbarSpec& spec : { standard, build_->toolbar(), debug, designerCommands_->toolbar() })
+        for (const ToolbarSpec& spec : { standard, build_->toolbar(), debug, claude_->toolbar(), designerCommands_->toolbar() })
         {
             for (const std::string& id : toolbars_->add(spec))
             {

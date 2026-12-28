@@ -98,6 +98,8 @@ namespace codetools
         // What the Problems list was made from, notes included, and its selected row (counting errors and warnings only).
         std::vector<build::Diagnostic> shownDiagnostics() const;
         std::optional<std::size_t> selectedProblem() const;
+        // The last build has errors, and none is running.
+        bool hasErrorsToFix() const;
 
         // The selected preset's build folder is another one, or a run in it has just ended.
         newui::Delegate<BuildController, const std::string&> onBuildTreeChanged;
@@ -162,6 +164,7 @@ namespace codetools
         std::optional<std::size_t> presetRow_;   // selected, in choiceIds_
         std::optional<std::size_t> targetRow_;   // selected, in targetNames_
         bool shownRunning_ = false;
+        std::pair<bool, bool> fixable_{ false, false };   // a problem is selected, there are errors: as last announced
         std::vector<std::string> presetRows_;   // what the lists show, as choiceIds_ and targetNames_
         std::vector<std::string> targetRows_;
 

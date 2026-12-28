@@ -88,7 +88,13 @@ namespace codetools
                 missing.push_back(id);
                 continue;
             }
-            newui::ToolbarButton& button = tray_.addButton(toolbar, "toolbar." + spec.id + "." + id, commands_.icon(id), commands_.title(id));
+            const bool readout = item.kind == ToolbarItem::Kind::Readout;
+            if (readout && !item.readoutText.text)
+            {
+                throw std::runtime_error("ToolbarsController::add: the read-out " + id + " has no text");
+            }
+            newui::ToolbarButton& button = tray_.addButton(toolbar, "toolbar." + spec.id + "." + id, readout ? std::string() : commands_.icon(id),
+                                                           readout ? item.readoutText.widest : commands_.title(id));
             connect(button.onClick, [this, id](newui::Control&) {
                 // After the click: a command may open a dialog, or change what the toolbar shows.
                 newui::RunLoop::current().post(this, [this, id]() {
@@ -97,7 +103,7 @@ namespace codetools
                 });
                 return newui::SyncReturn::Handled;
             });
-            buttons_.push_back(Button{ id, &button });
+            buttons_.push_back(Button{ id, &button, item.readoutText, button.textRole() });
         }
         toolbars_.push_back(&toolbar);
         specs_.push_back(std::move(spec));
@@ -120,6 +126,21 @@ namespace codetools
             {
                 button.view->setToggleButton(true);
                 button.view->setChecked(*checked);
+                button.view->redraw();
+            }
+        }
+        for (const Button& button : buttons_)
+        {
+            if (!button.readout.text)
+            {
+                continue;
+            }
+            const std::string text = button.readout.text();
+            const std::string role = button.readout.alarm && button.readout.alarm() ? "ErrorText" : button.textRole;
+            if (button.view->text() != text || button.view->textRole() != role)
+            {
+                button.view->setText(text);
+                button.view->setTextRole(role);
                 button.view->redraw();
             }
         }

@@ -187,6 +187,49 @@ std::string UsageTracker::sessionUse() const {
     return "";
 }
 
+UsageTracker::Readout UsageTracker::readout(std::time_t now) const {
+    double percent = -1.0;
+    std::int64_t resetsAt = 0;
+    std::time_t seen = 0;
+    bool alarm = false;
+    for (const AccountUsage::Limit& l : accountUsage_.limits) {
+        if (l.label.rfind("Current session", 0) == 0 && l.percent >= 0.0) {
+            percent = l.percent;
+            resetsAt = l.resetsAt;
+            seen = accountFetched_;
+            alarm = l.severity == "critical";
+            break;
+        }
+    }
+    const auto found = windows_.find("five_hour");
+    if (found != windows_.end() && found->second.seen >= seen) {
+        const Window& w = found->second;
+        const bool rejected = w.status == "rejected";
+        if (w.utilization >= 0.0 || rejected) {
+            percent = rejected ? 100.0 : w.utilization * 100.0;
+            resetsAt = w.resetsAt;
+            seen = w.seen;
+            alarm = rejected || w.status == "allowed_warning";
+        }
+    }
+    Readout out;
+    if (percent < 0.0) {
+        out.text = "Usage";
+        out.tooltip = "Claude usage: not read yet. Click to read it from your account.";
+        return out;
+    }
+    if (resetsAt > 0 && resetsAt <= static_cast<std::int64_t>(now)) {
+        out.text = "Usage";
+        out.tooltip = "Claude usage: the 5-hour limit has reset since it was read at " + localTime(seen, "%H:%M") + ". Click to read it again.";
+        return out;
+    }
+    out.text = "5h " + percentText(percent);
+    out.tooltip = "Claude usage: " + percentText(percent) + " of the 5-hour limit" + resetPhrase(resetsAt, now) + "; as of " +
+                  localTime(seen, "%H:%M");
+    out.alarm = alarm;
+    return out;
+}
+
 std::string UsageTracker::report(std::time_t now) const {
     std::string out;
     out += "Account: ";

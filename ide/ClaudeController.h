@@ -1,6 +1,7 @@
 #pragma once
 
 #include "IdeContext.h"
+#include "ToolbarsController.h"
 #include "terminal/FolderWatch.h"
 
 #include <claudepanel/approvals.h>
@@ -75,6 +76,8 @@ namespace codetools
 
         // Adds the panel (right dock) and the claude.* commands (none of the sending ones MCP-safe: they spend usage).
         void bind(IdeContext& context);
+        // After bind().
+        ToolbarSpec toolbar();
         // A terminal_run command of the process `pid` ended: the panel lists what it changed, if the call was its Claude's.
         void commandFinished(unsigned long pid, const FolderChanges& changes);
         // Tests: run this exe (the fake sidecar) with these arguments instead of the bundled Python.
@@ -140,6 +143,7 @@ namespace codetools
         int nextRequest_ = 0;
         void sendLookups();
 
+        bool turnActive() const;   // running, or waiting to start
         bool ensureStarted();
         void startConversation();
         void tryAgain();
@@ -198,6 +202,7 @@ namespace codetools
         void bindUsagePanel();
         void showUsage();
         void refreshUsage();
+        std::pair<std::string, bool> shownReadout_;   // the toolbar's text and alarm, as last announced
         void refreshContext();
         void bindLogPanel();
         // The panel's clicks: a tool row's file (local files only, relative to the open folder) and a link (http/s).

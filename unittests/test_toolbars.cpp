@@ -178,3 +178,27 @@ TEST_F(Toolbars, ATooltipCanSayWhatTheCommandDoesNow) {
     active = true;
     EXPECT_EQ(commands_->tooltip("debug.continue"), "Continue");
 }
+
+TEST_F(Toolbars, AReadoutShowsItsTextAtOneWidthAndItsAlarm) {
+    std::string text = "Usage";
+    bool alarm = false;
+    codetools::ToolbarReadout usage;
+    usage.widest = "5h 100%";
+    usage.text = [&text]() { return text; };
+    usage.alarm = [&alarm]() { return alarm; };
+    EXPECT_TRUE(toolbars_->add(spec({ ToolbarItem::readout("view.grid", usage) })).empty());
+    newui::ToolbarButton* shown = button("view.grid");
+    ASSERT_NE(shown, nullptr);
+    EXPECT_EQ(shown->text(), "Usage");
+    const float width = shown->desiredSize().width;
+    const std::string role = shown->textRole();
+    text = "5h 93%";
+    alarm = true;
+    commands_->invalidate();
+    EXPECT_EQ(shown->text(), "5h 93%");
+    EXPECT_EQ(shown->textRole(), "ErrorText");
+    EXPECT_EQ(shown->desiredSize().width, width);
+    alarm = false;
+    commands_->invalidate();
+    EXPECT_EQ(shown->textRole(), role);
+}
