@@ -352,6 +352,25 @@ nativeeditcontrols_tests --gtest_also_run_disabled_tests --gtest_filter=CppEdito
 nativeeditcontrols_tests --gtest_also_run_disabled_tests --gtest_filter=CodeFormat.DISABLED_TimesFormattingInline --format-file=<a C++ file>
 ```
 
+**Typing with the colors on screen**, `editor_bench.py full` on its 2 MB file (fields and parameters on every screen), the same program with
+`editor.semanticHighlighting` on and off in turns, one session at 144 Hz (a frame is 7 ms), two runs each, median (slowest) ms:
+
+| | On | Off |
+|---|---|---|
+| One letter, top | 14 (15) / 14 (15) | 11 (15) / 13 (15) |
+| One letter, end | 14 (15) / 13 (15) | 12 (15) / 12 (16) |
+| Enter, top | 15 (28) / 16 (22) | 17 (29) / 15 (22) |
+| 40 letters 33 ms apart, top: final after the last | 24 / 24 | 23 / 22 |
+| The same at the end | 24 / 41 | 23 / 16 |
+| Page Down | 15 (15) / 15 (15) | 15 (17) / 14 (17) |
+| Mouse wheel | 14 (16) / 14 (17) | 10 (15) / 11 (15) |
+| Settled after opening | 2.4 / 2.3 s | 2.6 / 2.3 s |
+| Memory | 402 / 409 MB | 402 / 401 MB |
+
+A letter stays at the 14 ms of [large-files.md](large-files.md#where-it-stands-against-the-others). The names may cost 1 to 2 ms a letter and 3 to 4 ms a wheel step, always
+less than a frame; two runs can't say it closer, nor whether the one 41 is more than chance. 10 MB is over the limit for names: 14 ms a
+letter with the option on, 12 and 14 off (the second "on" run there was interrupted by other mouse or keyboard input and isn't counted).
+
 **A cursor walk against `clang_tokenize` + `clang_annotateTokens`**, by a throwaway program on a parsed unit:
 
 | File | annotateTokens: whole file / 60 lines | Walk: whole file / 60 lines |
