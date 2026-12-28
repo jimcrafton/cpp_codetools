@@ -1,6 +1,7 @@
 #pragma once
 
 #include <newui/controllers.h>
+#include <newui/delegate.h>
 
 #include <cstddef>
 #include <functional>
@@ -12,6 +13,7 @@
 namespace newui
 {
     class DropDownList;
+    class MenuItem;
     class StringListModel;
     class SubView;
     class Toolbar;
@@ -66,6 +68,24 @@ namespace codetools
         std::function<bool()> shown;   // its context; empty: always shown
     };
 
+    // Which toolbars the user shows, in what order, and which have text: "standard, build text, debug hidden".
+    struct ToolbarLayout
+    {
+        struct Entry
+        {
+            std::string id;
+            bool shown = true;
+            bool text = false;   // the commands' names beside their icons
+        };
+        std::vector<Entry> entries;   // left to right
+
+        // What can't be read is left out.
+        static ToolbarLayout parse(const std::string& text);
+        std::string format() const;
+        Entry* find(const std::string& id);
+        const Entry* find(const std::string& id) const;
+    };
+
     // The toolbars (docs/feature-roadmap.md 39): makes each spec's buttons in the tray and keeps their state as the commands'.
     // Base: newui::Controller. Owner: the root view (createOwned).
     class ToolbarsController : public newui::Controller
@@ -78,15 +98,43 @@ namespace codetools
         // Every button's enabled and checked state, and which toolbars show; by itself after CommandsController::invalidate().
         void refresh();
 
-        const std::vector<ToolbarSpec>& specs() const { return specs_; }
+        // The user's layout as text; empty: the default (every toolbar, in the order they were added, icons only).
+        std::string layout() const;
+        // Doesn't fire onLayoutChanged. A toolbar it doesn't name follows the others, shown.
+        void setLayout(const std::string& text);
+        newui::Delegate<ToolbarsController> onLayoutChanged;   // the user changed it
+
+        // Fills `item`'s submenu with the toolbars to show or hide, each time it opens.
+        void bindMenu(newui::MenuItem& item);
 
     protected:
         void beforeDestruction() override;
 
     private:
+        struct Bar
+        {
+            ToolbarSpec spec;
+            newui::Toolbar* view = nullptr;         // in the tray
+            std::vector<newui::SubView*> items;     // as spec.items, in the tray; null: a separator, or an unknown command
+        };
+
+        void applyLayout();
+        void changeLayout(const std::string& id, bool ToolbarLayout::Entry::*field);   // the user switches it
+        std::vector<const Bar*> barsInOrder() const;
+        // One checked entry for each toolbar, running "<command>.<id>".
+        void fillMenu(newui::MenuItem& menu, const char* command);
+        void fillToolbarsMenu(newui::MenuItem& menu);   // to show or hide, and "Show Text"
+        void addMenuCommand(newui::MenuItem& menu, const std::string& text, const std::string& command);
+        void showMenu(const newui::Point& at);
+        void showOverflow(const newui::Toolbar& toolbar);
+        static constexpr const char* kShowCommand = "toolbars.show";
+        static constexpr const char* kTextCommand = "toolbars.text";
+        static constexpr const char* kResetCommand = "toolbars.reset";
+
         struct Button
         {
             std::string command;
+            std::string bar;                        // its toolbar's id
             newui::ToolbarButton* view = nullptr;   // in the tray
             ToolbarReadout readout;   // no text: the button's icon or name stays
             std::string textRole;     // the view's own, while there is no alarm
@@ -104,8 +152,8 @@ namespace codetools
 
         CommandsController& commands_;
         ToolbarTray& tray_;
-        std::vector<ToolbarSpec> specs_;
-        std::vector<newui::Toolbar*> toolbars_;   // as specs_, in the tray
+        std::vector<Bar> bars_;   // as added
+        ToolbarLayout layout_;    // every bar's entry, and those of toolbars there aren't
         std::vector<Button> buttons_;
         std::vector<List> lists_;
         bool refreshing_ = false;   // a list's selection is being set, not picked

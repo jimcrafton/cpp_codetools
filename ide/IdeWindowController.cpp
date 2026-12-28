@@ -16,6 +16,7 @@
 #include "AddTargetController.h"
 #include "NewFileController.h"
 #include "NewProjectController.h"
+#include "OptionsCatalog.h"
 #include "OptionsDialog.h"
 #include "OutputController.h"
 #include "FindInFilesController.h"
@@ -52,6 +53,7 @@
 #include <newui/utils.h>
 #include <newui/win32/nativehandles.h>
 #include <paths/paths.h>
+#include <optional>
 
 #include <ClassEdits.h>
 #include <cpptools/classapi.h>
@@ -496,6 +498,42 @@ namespace codetools
                 OutputController::append("toolbar command not found: " + id);
             }
         }
+        auto* bar = need<newui::MenuBar>(frame(), "menuBar");
+        for (const std::string& missing : context_.commands->bindMenus(*bar, { { "View/Reset Toolbars", "toolbars.reset" } }))
+        {
+            OutputController::append("menu binding not found: " + missing);
+        }
+        if (newui::MenuItem* menu = CommandsController::findMenuItem(*bar, "View/Toolbars"))
+        {
+            toolbars_->bindMenu(*menu);
+        }
+        using CodeToolsVsix::Settings;
+        toolbars_->setLayout(newui::wideToUtf8(Settings::instance().getString(Settings::kToolbarsLayout)));
+        connect(Settings::instance().onChanged, [this](Settings& settings, const std::string& key) {
+            if (key == Settings::kToolbarsLayout.key)
+            {
+                toolbars_->setLayout(newui::wideToUtf8(settings.getString(Settings::kToolbarsLayout)));
+            }
+            return newui::SyncReturn::Handled;
+        });
+        connect(toolbars_->onLayoutChanged, [this](ToolbarsController&) {
+            saveToolbars();
+            return newui::SyncReturn::Handled;
+        });
+    }
+
+    void IdeWindowController::saveToolbars()
+    {
+        const std::string layout = toolbars_->layout();
+        const std::optional<std::wstring> value =
+            layout.empty() ? std::nullopt : std::optional<std::wstring>(newui::utf8ToWide("\"" + layout + "\""));   // ids and words only
+        const std::string problem = OptionsCatalog::writeChanges(settingsFile_->path(), {}, { KeyChange{ CodeToolsVsix::Settings::kToolbarsLayout.key, value } });
+        if (!problem.empty())
+        {
+            setStatus("The toolbars are not saved: " + problem);
+            return;
+        }
+        loadSettings();   // the setting is what the file says
     }
 
     // Tests only (--test-class-edit): a class edit read from a file, since nothing in the UI makes one before CL-3b.

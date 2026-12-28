@@ -105,7 +105,16 @@
               { type: "MenuItem", text: "Left Area", shortcutText: "Ctrl+B" },
               { type: "MenuItem", text: "Bottom Area", shortcutText: "Ctrl+J" },
               { type: "MenuItem", text: "", separator: true },
-              { type: "MenuItem", text: "Reset Layout" }
+              {
+                type: "MenuItem",
+                text: "Toolbars",
+                children: [
+                  { type: "MenuItem", text: "Standard" }
+                ]
+              },
+              { type: "MenuItem", text: "", separator: true },
+              { type: "MenuItem", text: "Reset Layout" },
+              { type: "MenuItem", text: "Reset Toolbars" }
             ]
           },
           {

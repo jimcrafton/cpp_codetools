@@ -4,11 +4,17 @@
 #include "ToolbarTray.h"
 
 #include <newui/controls.h>
+#include <newui/menus.h>
 #include <newui/models.h>
+#include <newui/rootview.h>
 #include <newui/runloop.h>
 
+#include <algorithm>
+#include <cctype>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
+#include <utility>
 
 namespace codetools
 {
@@ -22,6 +28,247 @@ namespace codetools
             text = tooltipOf(view);
             return newui::SyncReturn::Handled;
         });
+        connect(tray_.onMenuWanted, [this](ToolbarTray&, const newui::Point& at) {
+            showMenu(at);
+            return newui::SyncReturn::Handled;
+        });
+        connect(tray_.onOverflowClicked, [this](ToolbarTray&, newui::Toolbar& toolbar) {
+            showOverflow(toolbar);
+            return newui::SyncReturn::Handled;
+        });
+        commands_.add({ kResetCommand, [this]() {
+            setLayout(std::string());
+            onLayoutChanged(*this);
+        }, [this]() { return !layout().empty(); } });
+    }
+
+    // ---- the user's layout ----
+
+    ToolbarLayout ToolbarLayout::parse(const std::string& text)
+    {
+        ToolbarLayout layout;
+        std::istringstream entries(text);
+        std::string part;
+        while (std::getline(entries, part, ','))
+        {
+            std::istringstream words(part);
+            Entry entry;
+            words >> entry.id;
+            const bool named = !entry.id.empty() && std::all_of(entry.id.begin(), entry.id.end(), [](unsigned char c) {
+                return std::isalnum(c) != 0 || c == '_' || c == '-';
+            });
+            if (!named || layout.find(entry.id) != nullptr)
+            {
+                continue;
+            }
+            std::string word;
+            while (words >> word)
+            {
+                entry.shown = entry.shown && word != "hidden";
+                entry.text = entry.text || word == "text";
+            }
+            layout.entries.push_back(entry);
+        }
+        return layout;
+    }
+
+    std::string ToolbarLayout::format() const
+    {
+        std::string text;
+        for (const Entry& entry : entries)
+        {
+            text += (text.empty() ? "" : ", ") + entry.id + (entry.text ? " text" : "") + (entry.shown ? "" : " hidden");
+        }
+        return text;
+    }
+
+    ToolbarLayout::Entry* ToolbarLayout::find(const std::string& id)
+    {
+        const auto found = std::find_if(entries.begin(), entries.end(), [&id](const Entry& entry) { return entry.id == id; });
+        return found != entries.end() ? &*found : nullptr;
+    }
+
+    const ToolbarLayout::Entry* ToolbarLayout::find(const std::string& id) const
+    {
+        const auto found = std::find_if(entries.begin(), entries.end(), [&id](const Entry& entry) { return entry.id == id; });
+        return found != entries.end() ? &*found : nullptr;
+    }
+
+    std::string ToolbarsController::layout() const
+    {
+        ToolbarLayout standard;
+        for (const Bar& bar : bars_)
+        {
+            standard.entries.push_back({ bar.spec.id });
+        }
+        const std::string text = layout_.format();
+        return text == standard.format() ? std::string() : text;
+    }
+
+    void ToolbarsController::setLayout(const std::string& text)
+    {
+        layout_ = ToolbarLayout::parse(text);
+        for (const Bar& bar : bars_)
+        {
+            if (layout_.find(bar.spec.id) == nullptr)
+            {
+                layout_.entries.push_back({ bar.spec.id });
+            }
+        }
+        applyLayout();
+    }
+
+    std::vector<const ToolbarsController::Bar*> ToolbarsController::barsInOrder() const
+    {
+        std::vector<const Bar*> order;
+        for (const ToolbarLayout::Entry& entry : layout_.entries)
+        {
+            for (const Bar& bar : bars_)
+            {
+                if (bar.spec.id == entry.id)
+                {
+                    order.push_back(&bar);
+                }
+            }
+        }
+        return order;
+    }
+
+    void ToolbarsController::applyLayout()
+    {
+        std::vector<newui::Toolbar*> order;
+        for (const Bar* bar : barsInOrder())
+        {
+            order.push_back(bar->view);
+        }
+        tray_.setToolbarOrder(order);
+        for (const Button& button : buttons_)
+        {
+            if (!button.readout.text && !button.view->icon().empty())
+            {
+                tray_.setButtonText(*button.view, layout_.find(button.bar)->text ? commands_.title(button.command) : std::string());
+            }
+        }
+        commands_.invalidate();   // the layout's own commands
+        refresh();
+    }
+
+    void ToolbarsController::changeLayout(const std::string& id, bool ToolbarLayout::Entry::*field)
+    {
+        ToolbarLayout::Entry* entry = layout_.find(id);
+        if (entry == nullptr)
+        {
+            throw std::runtime_error("ToolbarsController::changeLayout: no toolbar " + id);
+        }
+        entry->*field = !(entry->*field);
+        applyLayout();
+        onLayoutChanged(*this);
+    }
+
+    // ---- menus ----
+
+    void ToolbarsController::addMenuCommand(newui::MenuItem& menu, const std::string& text, const std::string& command)
+    {
+        auto* entry = new newui::MenuItem(text);
+        entry->state().setEnabled(commands_.enabled(command));
+        entry->setChecked(commands_.checked(command).value_or(false));
+        entry->setShortcutText(commands_.label(command).shortcut);
+        entry->onClick.add([this, command](newui::MenuItem&) {
+            newui::RunLoop::current().post(this, [this, command]() { commands_.run(command); });   // after the menu has closed
+            return newui::SyncReturn::Handled;
+        });
+        menu.addChild(entry);
+    }
+
+    void ToolbarsController::fillMenu(newui::MenuItem& menu, const char* command)
+    {
+        for (const Bar* bar : barsInOrder())
+        {
+            addMenuCommand(menu, bar->spec.title, std::string(command) + "." + bar->spec.id);
+        }
+    }
+
+    void ToolbarsController::fillToolbarsMenu(newui::MenuItem& menu)
+    {
+        fillMenu(menu, kShowCommand);
+        menu.addChild(newui::MenuItem::Separator());
+        auto* text = new newui::MenuItem("Show Text");
+        menu.addChild(text);
+        fillMenu(*text, kTextCommand);
+    }
+
+    void ToolbarsController::bindMenu(newui::MenuItem& item)
+    {
+        connect(item.onBeforeShow, [this](newui::MenuItem& menu) {
+            menu.deleteChildren();
+            fillToolbarsMenu(menu);
+            return newui::SyncReturn::Handled;
+        });
+    }
+
+    void ToolbarsController::showMenu(const newui::Point& at)
+    {
+        if (tray_.rootView() == nullptr)
+        {
+            return;
+        }
+        newui::MenuItem menu;
+        fillToolbarsMenu(menu);
+        menu.addChild(newui::MenuItem::Separator());
+        addMenuCommand(menu, "Reset Toolbars", kResetCommand);
+        newui::ContextMenu().show(tray_.rootView()->windowHandle(), menu, static_cast<int>(at.x), static_cast<int>(at.y));
+    }
+
+    void ToolbarsController::showOverflow(const newui::Toolbar& toolbar)
+    {
+        const auto bar = std::find_if(bars_.begin(), bars_.end(), [&toolbar](const Bar& b) { return b.view == &toolbar; });
+        if (bar == bars_.end() || tray_.rootView() == nullptr)
+        {
+            return;
+        }
+        newui::MenuItem menu;
+        bool separate = false;
+        for (std::size_t i = 0; i < bar->items.size(); ++i)
+        {
+            const ToolbarItem& item = bar->spec.items[i];
+            const newui::SubView* view = bar->items[i];
+            if (view == nullptr || view->isVisible())
+            {
+                separate = separate || (item.kind == ToolbarItem::Kind::Separator && !menu.children().empty());
+                continue;
+            }
+            if (separate)
+            {
+                menu.addChild(newui::MenuItem::Separator());
+                separate = false;
+            }
+            if (item.kind != ToolbarItem::Kind::DropDown)
+            {
+                const std::string name = commands_.title(item.command);
+                addMenuCommand(menu, item.kind == ToolbarItem::Kind::Readout ? name + ": " + item.readoutText.text() : name, item.command);
+                continue;
+            }
+            auto* list = new newui::MenuItem(item.dropDown.tooltip);
+            list->state().setEnabled(!item.dropDown.enabled || item.dropDown.enabled());
+            const std::optional<std::size_t> selected = item.dropDown.selected();
+            const std::vector<std::string> rows = item.dropDown.rows();
+            for (std::size_t row = 0; row < rows.size(); ++row)
+            {
+                auto* entry = new newui::MenuItem(rows[row]);
+                entry->setChecked(selected && *selected == row);
+                entry->onClick.add([this, pick = item.dropDown.pick, row](newui::MenuItem&) {
+                    newui::RunLoop::current().post(this, [this, pick, row]() {
+                        pick(row);
+                        commands_.invalidate();
+                    });
+                    return newui::SyncReturn::Handled;
+                });
+                list->addChild(entry);
+            }
+            menu.addChild(list);
+        }
+        const newui::Point at = tray_.overflowMenuPoint(toolbar);
+        newui::ContextMenu().show(tray_.rootView()->windowHandle(), menu, static_cast<int>(at.x), static_cast<int>(at.y));
     }
 
     std::string ToolbarsController::tooltipOf(const newui::SubView& view) const
@@ -42,7 +289,7 @@ namespace codetools
                 return list.spec.tooltip + (row && *row < rows.size() ? ": " + rows[*row] : std::string());
             }
         }
-        return {};
+        return "More";   // a toolbar's overflow button
     }
 
     void ToolbarsController::addList(newui::Toolbar& toolbar, const ToolbarDropDown& spec)
@@ -70,22 +317,26 @@ namespace codetools
     {
         std::vector<std::string> missing;
         newui::Toolbar& toolbar = tray_.addToolbar("toolbar." + spec.id);
+        std::vector<newui::SubView*> items;
         for (const ToolbarItem& item : spec.items)
         {
             if (item.kind == ToolbarItem::Kind::Separator)
             {
                 tray_.addSeparator(toolbar);
+                items.push_back(nullptr);
                 continue;
             }
             if (item.kind == ToolbarItem::Kind::DropDown)
             {
                 addList(toolbar, item.dropDown);
+                items.push_back(lists_.back().view);
                 continue;
             }
             const std::string& id = item.command;
             if (!commands_.has(id))
             {
                 missing.push_back(id);
+                items.push_back(nullptr);
                 continue;
             }
             const bool readout = item.kind == ToolbarItem::Kind::Readout;
@@ -103,11 +354,24 @@ namespace codetools
                 });
                 return newui::SyncReturn::Handled;
             });
-            buttons_.push_back(Button{ id, &button, item.readoutText, button.textRole() });
+            items.push_back(&button);
+            buttons_.push_back(Button{ id, spec.id, &button, item.readoutText, button.textRole() });
         }
-        toolbars_.push_back(&toolbar);
-        specs_.push_back(std::move(spec));
-        refresh();
+        const std::string id = spec.id;
+        if (layout_.find(id) == nullptr)
+        {
+            layout_.entries.push_back({ id });
+        }
+        Command show{ std::string(kShowCommand) + "." + id, [this, id]() { changeLayout(id, &ToolbarLayout::Entry::shown); } };
+        show.checked = [this, id]() { return layout_.find(id)->shown; };
+        Command text{ std::string(kTextCommand) + "." + id, [this, id]() { changeLayout(id, &ToolbarLayout::Entry::text); } };
+        text.checked = [this, id]() { return layout_.find(id)->text; };
+        commands_.add(std::move(show));
+        commands_.add(std::move(text));
+        commands_.setLabel(std::string(kShowCommand) + "." + id, "View: Show or Hide the " + spec.title + " Toolbar");
+        commands_.setLabel(std::string(kTextCommand) + "." + id, "View: Text on the " + spec.title + " Toolbar");
+        bars_.push_back(Bar{ std::move(spec), &toolbar, std::move(items) });
+        applyLayout();
         return missing;
     }
 
@@ -165,9 +429,9 @@ namespace codetools
             list.view->setSelectedIndex(list.spec.selected());
         }
         refreshing_ = false;
-        for (std::size_t i = 0; i < specs_.size(); ++i)
+        for (const Bar& bar : bars_)
         {
-            tray_.setToolbarShown(*toolbars_[i], !specs_[i].shown || specs_[i].shown());
+            tray_.setToolbarShown(*bar.view, layout_.find(bar.spec.id)->shown && (!bar.spec.shown || bar.spec.shown()));
         }
     }
 

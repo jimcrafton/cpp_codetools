@@ -67,6 +67,9 @@ namespace CodeToolsVsix
         // The terminal's shells (codetools IDE), ';'-separated, the default first: ide/terminal/TerminalProfiles.h.
         static constexpr Def kTerminalProfiles{ "CodeTools.terminal.profiles", "PowerShell; Command Prompt; Developer PowerShell" };
 
+        // The codetools IDE's toolbars as the user arranged them (ide/ToolbarsController.h, ToolbarLayout); empty: the default.
+        static constexpr Def kToolbarsLayout{ "CodeTools.toolbars.layout", "" };
+
         // GUI test automation. Only a DLL built with CPPTOOLS_VS_AUTOMATION acts on it; empty = off.
         static constexpr Def kAutomationPipe{ "CodeTools.automation.pipe", "" };
 

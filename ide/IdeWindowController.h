@@ -95,6 +95,7 @@ namespace codetools
         void bindMenus();
         // After bindMenus(): the buttons' names and keys are the menu items'.
         void addToolbars();
+        void saveToolbars();   // to the user's settings
         void setStatus(const std::string& text);
         void addTestClassEdit(newui::MenuBar& bar);
         void setFolderText(const std::string& folder);

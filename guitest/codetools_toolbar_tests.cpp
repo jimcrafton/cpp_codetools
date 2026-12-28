@@ -44,6 +44,12 @@ public:
         out << in.rdbuf();
         return out.str();
     }
+    std::string settings() const {
+        std::ifstream in(root_ / "settings.json5", std::ios::binary);
+        std::stringstream out;
+        out << in.rdbuf();
+        return out.str();
+    }
     std::vector<std::string> arguments() const {
         return { project().string(), "--session", (root_ / "session.json5").string(), "--settings", (root_ / "settings.json5").string(), "--no-mcp" };
     }
@@ -186,4 +192,56 @@ TEST(ToolbarGui, TheDesignerToolbarShowsWithADesignerTabAndArrangesTheSelection)
 
     app.doubleClickRow("explorerTree", "a.txt");
     EXPECT_TRUE(waitFor([&]() { return !app.find("toolbar.designer").visible; }));
+}
+
+// The user's choice of toolbars (TB-4), kept in the settings file.
+TEST(ToolbarGui, AHiddenToolbarStaysHiddenAfterARestartUntilReset) {
+    Folder folder;
+    {
+        guitest::App app(CODETOOLS_EXE, folder.arguments());
+        ASSERT_TRUE(waitFor([&]() { return app.find("toolbar.debug").visible; }));
+        app.chooseSubmenuItem("menuBar", "View", "Toolbars", "Debug");
+        EXPECT_TRUE(waitFor([&]() { return !app.find("toolbar.debug").visible; }));
+        EXPECT_TRUE(waitFor([&]() { return folder.settings().find("debug hidden") != std::string::npos; })) << folder.settings();
+    }
+    guitest::App app(CODETOOLS_EXE, folder.arguments());
+    ASSERT_TRUE(waitFor([&]() { return app.find("toolbar.standard").visible; }));
+    EXPECT_FALSE(app.find("toolbar.debug").visible);
+    bool listed = false;
+    for (const guitest::MenuEntry& entry : app.openSubmenu("menuBar", "View", "Toolbars")) {
+        listed = listed || entry.text == "Debug";
+        EXPECT_TRUE(entry.separator || entry.hasSubmenu || entry.checked == (entry.text != "Debug")) << entry.text;
+    }
+    EXPECT_TRUE(listed);
+    app.closeMenu(2);
+    app.chooseMenuItem("menuBar", "View", "Reset Toolbars");
+    EXPECT_TRUE(waitFor([&]() { return app.find("toolbar.debug").visible; }));
+    EXPECT_TRUE(waitFor([&]() { return folder.settings().find("hidden") == std::string::npos; })) << folder.settings();
+}
+
+TEST(ToolbarGui, ARightClickOpensTheToolbarMenuAndWhatDoesNotFitGoesInAMenu) {
+    Folder folder;
+    guitest::App app(CODETOOLS_EXE, folder.arguments());
+    open(app, "a.txt", "one");
+    ASSERT_FALSE(HasFatalFailure());
+    app.clickAt(app.textPoint("cppEditorText", 0));
+    app.type(L"x");
+    ASSERT_TRUE(enabledIs(app, "edit.undo", true));
+    // On a button that would do something: a right click only opens the menu.
+    app.chooseContextSubmenuItem(app.find(kBar + "edit.undo").center(), "Show Text", "Standard");
+    EXPECT_TRUE(waitFor([&]() { return app.property(kBar + "edit.undo", "text").find("Undo") != std::string::npos; }))
+        << app.property(kBar + "edit.undo", "text");
+    EXPECT_EQ(app.textOf("cppEditorText").find("xone"), 0u) << "nothing was undone: " << app.textOf("cppEditorText");
+    EXPECT_FALSE(app.find("toolbar.standard.overflow").visible);
+
+    app.resizeWindow(480, 700);
+    ASSERT_TRUE(waitFor([&]() { return app.find("toolbar.standard.overflow").visible; }));
+    EXPECT_FALSE(app.find(kBar + "edit.find").visible);
+    bool find = false;
+    for (const guitest::MenuEntry& entry : app.openPopupBy("toolbar.standard.overflow")) {
+        find = find || (entry.text == "Find" && entry.enabled);
+    }
+    ASSERT_TRUE(find);
+    app.choosePopupItem("Find");
+    EXPECT_TRUE(waitFor([&]() { return app.find("findInput").visible; }));
 }

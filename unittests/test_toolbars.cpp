@@ -202,3 +202,75 @@ TEST_F(Toolbars, AReadoutShowsItsTextAtOneWidthAndItsAlarm) {
     commands_->invalidate();
     EXPECT_EQ(shown->textRole(), role);
 }
+
+TEST(ToolbarLayoutText, RoundTripsAndLeavesOutWhatItCannotRead) {
+    const codetools::ToolbarLayout layout = codetools::ToolbarLayout::parse("build text, debug hidden,, later-one text hidden, build, a\"b, standard wide");
+    EXPECT_EQ(layout.format(), "build text, debug hidden, later-one text hidden, standard");
+    EXPECT_EQ(codetools::ToolbarLayout::parse(layout.format()).format(), layout.format());
+    EXPECT_TRUE(codetools::ToolbarLayout::parse("").entries.empty());
+}
+
+TEST_F(Toolbars, TheUsersLayoutHidesOrdersAndNamesAndResets) {
+    toolbars_->add(spec({ ToolbarItem::run("file.save") }));
+    ToolbarSpec second = spec({ ToolbarItem::run("view.rulers") });
+    second.id = "b";
+    second.title = "B";
+    toolbars_->add(second);
+    tray_->setBounds(newui::Rect(0, 0, 600, 30));
+    int changes = 0;
+    toolbars_->onLayoutChanged.add([&changes](ToolbarsController&) {
+        ++changes;
+        return newui::SyncReturn::Handled;
+    });
+    newui::View* a = root_.findView("toolbar.a");
+    newui::View* b = root_.findView("toolbar.b");
+    EXPECT_EQ(toolbars_->layout(), "");
+    EXPECT_FALSE(commands_->enabled("toolbars.reset"));
+    EXPECT_EQ(commands_->checked("toolbars.show.b"), std::optional<bool>(true));
+
+    commands_->run("toolbars.show.b");
+    EXPECT_FALSE(b->isVisible());
+    EXPECT_EQ(changes, 1);
+    EXPECT_EQ(toolbars_->layout(), "a, b hidden");
+    EXPECT_TRUE(commands_->enabled("toolbars.reset"));
+    commands_->run("toolbars.show.a");
+    EXPECT_FALSE(tray_->isVisible()) << "nothing to show";
+
+    toolbars_->setLayout("b, gone hidden, a text");
+    EXPECT_EQ(changes, 2) << "not the user's change";
+    EXPECT_TRUE(tray_->isVisible());
+    EXPECT_LT(b->bounds().left(), a->bounds().left());
+    EXPECT_EQ(button("file.save")->text(), "file.save");
+    EXPECT_GT(button("file.save")->desiredSize().width, ToolbarTray::kButtonSize);
+    EXPECT_EQ(toolbars_->layout(), "b, gone hidden, a text") << "a toolbar this version doesn't have is kept";
+
+    commands_->run("toolbars.reset");
+    EXPECT_EQ(changes, 3);
+    EXPECT_EQ(toolbars_->layout(), "");
+    EXPECT_LT(a->bounds().left(), b->bounds().left());
+    EXPECT_EQ(button("file.save")->text(), "");
+    EXPECT_EQ(button("file.save")->desiredSize().width, ToolbarTray::kButtonSize);
+}
+
+TEST_F(Toolbars, AToolbarWiderThanARowKeepsWhatFitsAndAButtonForTheRest) {
+    toolbars_->add(spec({ ToolbarItem::run("file.save"), ToolbarItem::separator(), ToolbarItem::run("view.rulers"), ToolbarItem::run("view.grid") }));
+    const newui::View* overflow = root_.findView("toolbar.a.overflow");
+    ASSERT_NE(overflow, nullptr);
+    tray_->setBounds(newui::Rect(0, 0, 600, 30));
+    EXPECT_FALSE(overflow->isVisible());
+    EXPECT_TRUE(button("view.grid")->isVisible());
+
+    tray_->setBounds(newui::Rect(0, 0, 80, 30));
+    EXPECT_TRUE(overflow->isVisible());
+    EXPECT_TRUE(button("file.save")->isVisible());
+    EXPECT_FALSE(button("view.rulers")->isVisible());
+    EXPECT_FALSE(button("view.grid")->isVisible());
+    EXPECT_LE(overflow->bounds().right(), 80.0f);
+    EXPECT_GE(overflow->bounds().left(), root_.findView("toolbar.a")->bounds().right());
+    EXPECT_EQ(tray_->rowCount(), 1u);
+
+    tray_->setBounds(newui::Rect(0, 0, 600, 30));
+    EXPECT_FALSE(overflow->isVisible());
+    EXPECT_TRUE(button("view.rulers")->isVisible());
+    EXPECT_TRUE(button("view.grid")->isVisible());
+}

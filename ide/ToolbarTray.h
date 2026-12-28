@@ -23,8 +23,9 @@ namespace CodeToolsVsix
 
 namespace codetools
 {
-    // The band of toolbars under the menu bar: left to right, on to another row when one doesn't fit. A press on it leaves
-    // the keyboard where it is. Base: newui::SubView. Owner: the window's root view (addChild).
+    // The band of toolbars under the menu bar: left to right, on to another row when one doesn't fit; one wider than a row
+    // gets a button at its end for the items that don't fit. A press on it leaves the keyboard where it is; hidden while no
+    // toolbar shows. Base: newui::SubView. Owner: the window's root view (addChild).
     class ToolbarTray : public newui::SubView
     {
     public:
@@ -33,6 +34,7 @@ namespace codetools
         static constexpr float kPadding = 2.0f;        // the tray's edges, and between rows
         static constexpr float kToolbarGap = 8.0f;
         static constexpr float kDropDownGap = 4.0f;    // after a drop-down list
+        static constexpr const char* kOverflowIcon = "Images/icons/toolbar/overflow.svg";
 
         ToolbarTray();
         ~ToolbarTray() override;
@@ -45,11 +47,22 @@ namespace codetools
         newui::DropDownList& addDropDown(newui::Toolbar& toolbar, const std::string& name, float width);
         void addSeparator(newui::Toolbar& toolbar);
         void setToolbarShown(newui::Toolbar& toolbar, bool shown);
+        // The toolbars left to right; every one of the tray's.
+        void setToolbarOrder(const std::vector<newui::Toolbar*>& order);
+        // An icon button's text beside its icon, sized to it; empty: the icon alone.
+        void setButtonText(newui::ToolbarButton& button, const std::string& text);
 
         std::size_t rowCount() const { return rows_; }
 
         // Query (item, text): what a button's or list's tooltip says, asked when it is about to show.
         newui::Delegate<ToolbarTray, newui::SubView&, std::string&> onTooltipWanted;
+
+        // The button at a toolbar's end, for the items that don't fit (those are not visible), was clicked.
+        newui::Delegate<ToolbarTray, newui::Toolbar&> onOverflowClicked;
+        // A right click on the tray or anything in it, at a point on the screen.
+        newui::Delegate<ToolbarTray, const newui::Point&> onMenuWanted;
+        // Where a menu for the toolbar's overflow button goes, on the screen.
+        newui::Point overflowMenuPoint(const newui::Toolbar& toolbar) const;
 
         void updateLayout() override;
 
@@ -60,12 +73,25 @@ namespace codetools
         static constexpr long kTooltipDelayMs = 500;
         static constexpr float kTooltipGap = 4.0f;
 
+        struct Band
+        {
+            newui::Toolbar* toolbar = nullptr;           // both children
+            newui::ToolbarButton* overflow = nullptr;
+        };
+
+        const Band& bandOf(const newui::Toolbar& toolbar) const;   // throws when it isn't the tray's
+        // Hides the items that don't fit in `room`, for the overflow button; the width of the others.
+        static float fit(newui::Toolbar& toolbar, float room);
+        static void showItem(newui::SubView& item, bool shown);
+        static float textWidthOf(newui::ToolbarButton& button, const std::string& text);
+        void addMenu(newui::SubView& item);
         void addTooltip(newui::SubView& item);
         void startTooltip(newui::SubView& item);
         void hideTooltip();
         static float widthOf(const newui::Toolbar& toolbar);
 
-        std::vector<newui::Toolbar*> toolbars_;   // children
+        std::vector<Band> bands_;   // left to right
+        bool arranging_ = false;    // hiding an item lays its parent out again
         std::size_t rows_ = 1;
         std::unique_ptr<CodeToolsVsix::HoverTooltip> tooltip_;   // a native window, not a component
         newui::RunLoop::TimerHandle tooltipTimer_ = newui::RunLoop::kInvalidTimerHandle;

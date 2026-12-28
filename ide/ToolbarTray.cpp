@@ -3,6 +3,7 @@
 #include <newui/controls.h>
 #include <newui/fontmanager.h>
 #include <newui/layout.h>
+#include <newui/mouse_constants.h>
 #include <newui/rootview.h>
 #include <newui/utils.h>
 #include <newui/viewstyle.h>
@@ -12,6 +13,8 @@
 #include <HoverTooltip.h>
 
 #include <chrono>
+#include <stdexcept>
+#include <utility>
 
 namespace codetools
 {
@@ -24,6 +27,7 @@ namespace codetools
         style->setBackgroundRole("ControlBackground");
         setStyle(std::move(style));
         setDesiredSize(newui::Size(0.0f, kButtonSize + 2.0f * kPadding));
+        addMenu(*this);
     }
 
     ToolbarTray::~ToolbarTray() = default;
@@ -34,9 +38,78 @@ namespace codetools
         toolbar->setName(id);
         toolbar->setStyle(std::make_unique<newui::ViewStyle>());   // the tray's background shows
         toolbar->setDesiredSize(newui::Size(0.0f, kButtonSize));
-        toolbars_.push_back(toolbar);
+        auto* overflow = new newui::ToolbarButton();
+        overflow->setName(id + ".overflow");
+        overflow->setAcceptsFocus(false);
+        overflow->setIcon(kOverflowIcon);
+        overflow->setVisible(false);
+        connect(overflow->onClick, [this, toolbar](newui::Control&) {
+            hideTooltip();
+            // After the click: the menu runs its own loop.
+            newui::RunLoop::current().post(this, [this, toolbar]() { onOverflowClicked(*this, *toolbar); });
+            return newui::SyncReturn::Handled;
+        });
+        addTooltip(*overflow);
+        addMenu(*toolbar);
+        bands_.push_back(Band{ toolbar, overflow });
         addChild(toolbar);
+        addChild(overflow);
         return *toolbar;
+    }
+
+    const ToolbarTray::Band& ToolbarTray::bandOf(const newui::Toolbar& toolbar) const
+    {
+        for (const Band& band : bands_)
+        {
+            if (band.toolbar == &toolbar)
+            {
+                return band;
+            }
+        }
+        throw std::runtime_error("ToolbarTray::bandOf: " + toolbar.name() + " is not in the tray");
+    }
+
+    void ToolbarTray::setToolbarOrder(const std::vector<newui::Toolbar*>& order)
+    {
+        std::vector<Band> bands;
+        for (const newui::Toolbar* toolbar : order)
+        {
+            bands.push_back(bandOf(*toolbar));
+        }
+        if (bands.size() != bands_.size())
+        {
+            throw std::runtime_error("ToolbarTray::setToolbarOrder: not every toolbar");
+        }
+        bands_ = std::move(bands);
+        updateLayout();
+    }
+
+    newui::Point ToolbarTray::overflowMenuPoint(const newui::Toolbar& toolbar) const
+    {
+        newui::ToolbarButton& button = *bandOf(toolbar).overflow;
+        return button.localToScreen(newui::Point(0.0f, button.bounds().size().height));
+    }
+
+    float ToolbarTray::textWidthOf(newui::ToolbarButton& button, const std::string& text)
+    {
+        newui::Font font = button.style().resolvedFont();
+        if (font.blFont() == nullptr || !font.blFont()->is_valid())
+        {
+            return kButtonSize;
+        }
+        return static_cast<float>(newui::textWidth(*font.blFont(), text)) + kTextPadding;
+    }
+
+    void ToolbarTray::setButtonText(newui::ToolbarButton& button, const std::string& text)
+    {
+        if (button.text() == text)
+        {
+            return;
+        }
+        button.setText(text);
+        const float width = text.empty() ? kButtonSize : button.iconSize() + newui::ToolbarButton::kIconGap + textWidthOf(button, text);
+        button.setDesiredSize(newui::Size(width, kButtonSize));
+        updateLayout();
     }
 
     newui::ToolbarButton& ToolbarTray::addButton(newui::Toolbar& toolbar, const std::string& name, const std::string& icon,
@@ -49,11 +122,7 @@ namespace codetools
         if (icon.empty())
         {
             button->setText(text);
-            newui::Font font = button->style().resolvedFont();
-            if (font.blFont() != nullptr && font.blFont()->is_valid())
-            {
-                width = static_cast<float>(newui::textWidth(*font.blFont(), text)) + kTextPadding;
-            }
+            width = textWidthOf(*button, text);
         }
         else
         {
@@ -80,13 +149,28 @@ namespace codetools
         auto* gap = new newui::SubView();
         gap->setVisible(true);
         gap->setDesiredSize(newui::Size(kDropDownGap, 0.0f));
+        addMenu(*gap);
         toolbar.addChild(gap);
         updateLayout();
         return *list;
     }
 
+    void ToolbarTray::addMenu(newui::SubView& item)
+    {
+        connect(item.onMouseDown, [this, &item](newui::View&, const newui::Point& at, std::uint32_t buttons, std::uint32_t) {
+            if ((buttons & newui::mbmRightButton) == 0)
+            {
+                return newui::SyncReturn::Ignored;
+            }
+            // After the press: the menu runs its own loop.
+            newui::RunLoop::current().post(this, [this, screen = item.localToScreen(at)]() { onMenuWanted(*this, screen); });
+            return newui::SyncReturn::Handled;
+        });
+    }
+
     void ToolbarTray::addTooltip(newui::SubView& item)
     {
+        addMenu(item);
         connect(item.onMouseEntered, [this, &item](newui::View&, const newui::Point&, std::uint32_t, std::uint32_t) {
             startTooltip(item);
             return newui::SyncReturn::Ignored;
@@ -103,7 +187,9 @@ namespace codetools
 
     void ToolbarTray::addSeparator(newui::Toolbar& toolbar)
     {
-        toolbar.addChild(new newui::ToolbarSeparator());
+        auto* separator = new newui::ToolbarSeparator();
+        addMenu(*separator);
+        toolbar.addChild(separator);
         updateLayout();
     }
 
@@ -112,8 +198,35 @@ namespace codetools
         if (toolbar.isVisible() != shown)
         {
             toolbar.setVisible(shown);
+            bool any = false;
+            for (const Band& band : bands_)
+            {
+                any = any || band.toolbar->isVisible();
+            }
+            setVisible(any);
             updateLayout();
         }
+    }
+
+    void ToolbarTray::showItem(newui::SubView& item, bool shown)
+    {
+        if (item.isVisible() != shown)
+        {
+            item.setVisible(shown);
+        }
+    }
+
+    float ToolbarTray::fit(newui::Toolbar& toolbar, float room)
+    {
+        float width = 0.0f;
+        bool fits = true;
+        for (newui::SubView* child : toolbar.childViews())
+        {
+            fits = fits && width + child->desiredSize().width <= room;
+            width += fits ? child->desiredSize().width : 0.0f;
+            showItem(*child, fits);
+        }
+        return width;
     }
 
     float ToolbarTray::widthOf(const newui::Toolbar& toolbar)
@@ -121,14 +234,14 @@ namespace codetools
         float width = 0.0f;
         for (const newui::SubView* child : toolbar.childViews())
         {
-            width += child->isVisible() ? child->desiredSize().width : 0.0f;
+            width += child->desiredSize().width;   // also those hidden for want of room
         }
         return width;
     }
 
     void ToolbarTray::updateLayout()
     {
-        if (isDestroying())
+        if (isDestroying() || arranging_)
         {
             return;   // the toolbars go before this does
         }
@@ -138,25 +251,37 @@ namespace codetools
         {
             return;   // not laid out yet
         }
+        arranging_ = true;
         float x = kPadding;
         float y = kPadding;
         rows_ = 1;
-        for (newui::Toolbar* toolbar : toolbars_)
+        for (const Band& band : bands_)
         {
+            newui::Toolbar* toolbar = band.toolbar;
             if (!toolbar->isVisible())
             {
+                showItem(*band.overflow, false);
                 continue;
             }
-            const float width = widthOf(*toolbar);
+            float width = widthOf(*toolbar);
             if (x > kPadding && x + width > right)
             {
                 x = kPadding;
                 y += kButtonSize + kPadding;
                 ++rows_;
             }
+            const bool overflows = x + width > right;   // alone in its row
+            width = fit(*toolbar, overflows ? right - x - kButtonSize : width);
             toolbar->setBounds(newui::Rect(x, y, width, kButtonSize));
+            showItem(*band.overflow, overflows);
+            if (overflows)
+            {
+                band.overflow->setBounds(newui::Rect(x + width, y, kButtonSize, kButtonSize));
+                width += kButtonSize;
+            }
             x += width + kToolbarGap;
         }
+        arranging_ = false;
         const float height = y + kButtonSize + kPadding;
         if (height == desiredSize().height)
         {
@@ -210,7 +335,7 @@ namespace codetools
 
     void ToolbarTray::beforeDestruction()
     {
-        toolbars_.clear();
+        bands_.clear();
         hideTooltip();
         if (newui::RunLoop::current())
         {

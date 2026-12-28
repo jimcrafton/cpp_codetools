@@ -520,6 +520,18 @@ toolbars that areas and editors add. The Designer's toolbar moves there, and Cla
   errors, Stop a turn, New Conversation none running. Their menu items do nothing while disabled.
 - Ask About the Selection also takes the Designer's selection.
 
+**TB-4 as built (2026-12-27):**
+- View > Toolbars, and a right click anywhere on the tray: each toolbar with a check mark, and Show Text with the same list. View >
+  Reset Toolbars is beside Reset Layout, and in the right-click menu. They are commands (`toolbars.show.<id>`,
+  `toolbars.text.<id>`, `toolbars.reset`), so the palette has them; not safe for MCP, since they change settings.
+- Kept in the user's settings as `toolbars.layout`, a line that can be edited by hand: "standard, build text, debug hidden". Its
+  order is the toolbars' order. Nothing in the UI changes the order yet: that comes with dragging, later. Rows are not kept: they
+  follow from the width.
+- A toolbar wider than the window has a button at its end with the rest as a menu (lists as submenus). A toolbar that fits a row of
+  its own goes to one first.
+- Hiding every toolbar hides the tray; View > Toolbars brings them back.
+- newui: only the left button clicks a Control. Before, a right or middle click on a button ran it.
+
 Viability: Now.
 - Touches `ide/` (window, commands, the build and debug areas) and one option in `DesignerView`.
 - Shares menu and command registration with every lane, so its conflicts are small and frequent: land TB-0 quickly.
