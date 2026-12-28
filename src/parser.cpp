@@ -354,7 +354,9 @@ ParseResult Session::update(const std::string& filePath, const std::string& cont
 
     unit_.reset();
     CXErrorCode error = CXError_Success;
-    unit_ = parseFresh(index_.get(), filePath, content, compileArgs, sessionParseOptions(), &error);
+    std::vector<std::string> args = compileArgs;
+    args.push_back("-fspell-checking");   // "did you mean" and its fix: libclang leaves it out unless asked
+    unit_ = parseFresh(index_.get(), filePath, content, args, sessionParseOptions(), &error);
     if (!unit_) {
         return failedParse(filePath, static_cast<int>(error));
     }

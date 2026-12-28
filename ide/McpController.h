@@ -259,6 +259,11 @@ namespace codetools
         mcp::JsonReply openDocument(const json5::value& args);
         mcp::JsonReply readDocument(const json5::value& args);
         mcp::JsonReply editDocument(const json5::value& args);
+        // UI thread: reads the text and keeps the work under "formatId"; finishFormat() has it done, on the client's thread.
+        mcp::JsonReply startFormat(const json5::value& args);
+        mcp::JsonReply finishFormat(const json5::value& args, mcp::JsonReply started);
+        std::map<unsigned long long, scripting::DocumentFormat> formats_;   // UI thread
+        unsigned long long lastFormat_ = 0;
         mcp::JsonReply saveDocument(const json5::value& args);
         mcp::JsonReply closeDocument(const json5::value& args);
         mcp::JsonReply listCommands();

@@ -67,8 +67,12 @@ namespace scripting
                 .def("__repr__", [](const CommandInfo& c) { return shown("Command", c.id); });
             py::class_<ProblemFix>(module, "Fix", "A replacement the tool suggests at the problem's place.")
                 .def_readonly("old", &ProblemFix::replace)
-                .def_readonly("new", &ProblemFix::with);
-            py::class_<Problem>(module, "Problem", "An error or warning of the last build.")
+                .def_readonly("new", &ProblemFix::with)
+                .def_readonly("line", &ProblemFix::line, "Where, for Document.replace_range(); 0 when the tool didn't say.")
+                .def_readonly("column", &ProblemFix::column)
+                .def_readonly("end_line", &ProblemFix::endLine)
+                .def_readonly("end_column", &ProblemFix::endColumn);
+            py::class_<Problem>(module, "Problem", "An error or warning of the last build, or found in an open file as typed.")
                 .def_readonly("severity", &Problem::severity, "error, warning or note")
                 .def_readonly("file", &Problem::file, "Empty when the tool named none.")
                 .def_readonly("line", &Problem::line, "0 when unknown.")
@@ -185,6 +189,30 @@ namespace scripting
                 return Document{callHost([&]() { return needHost(ideHosts().documents).open(file, line, column).path; })};
             }, py::arg("path"), py::arg("line") = 0, py::arg("column") = 1,
                 "Opens a file (an absolute path) in a tab, or selects its tab, and moves the caret to line:column when line is given.");
+            defineGuarded(module, "format", [](const py::object& path, const py::object& lines) {
+                std::optional<std::pair<std::size_t, std::size_t>> range;
+                if (py::isinstance<py::int_>(lines))
+                {
+                    range = { lines.cast<std::size_t>(), lines.cast<std::size_t>() };
+                }
+                else if (!lines.is_none())
+                {
+                    range = lines.cast<std::pair<std::size_t, std::size_t>>();
+                }
+                const std::string file = pathArgument(path);
+                return callHost([&]() {
+                    const DocumentFormat format = needHost(ideHosts().documents).format(file, range);
+                    format.plan();
+                    const DocumentEditResult result = format.apply();
+                    if (result.replacements > 0)
+                    {
+                        detail::scriptEdited({file, result.before, result.after});
+                    }
+                    return result.replacements;
+                });
+            }, py::arg("path"), py::arg("lines") = py::none(),
+                "Formats a file in its editor with clang-format, as one undoable edit: all of it, one line, or lines (first, last). Not saved. "
+                "Returns how many places changed.");
             defineGuarded(module, "documents", []() {
                 std::vector<Document> all;
                 for (const DocumentInfo& d : callHost([]() { return needHost(ideHosts().documents).documents(); }))
@@ -208,7 +236,7 @@ namespace scripting
                           py::arg("id"), "Runs a command by id. One that opens a dialog returns when the dialog closes.");
             defineGuarded(module, "problems", [](bool notes) {
                 return callHost([&]() { return needHost(ideHosts().problems).problems((std::numeric_limits<std::size_t>::max)(), notes); });
-            }, py::arg("notes") = false, "The last build's errors and warnings.");
+            }, py::arg("notes") = false, "The errors and warnings found in the open files as typed, then the last build's.");
             defineGuarded(module, "output", [](std::size_t maxChars) { return callHost([&]() { return needHost(ideHosts().output).output(maxChars); }); },
                           py::arg("max_chars") = 20000, "The end of the Output panel's text.");
             bindProject(module);

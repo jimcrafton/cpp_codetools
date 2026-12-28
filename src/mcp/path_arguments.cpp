@@ -9,7 +9,7 @@ namespace mcp {
 const std::vector<PathArgument>& pathArguments() {
     static const std::vector<PathArgument> table{
         {"open_folder", "path"},        {"open_document", "path"},       {"read_document", "path"},
-        {"edit_document", "path"},      {"save_document", "path"},       {"close_document", "path"},
+        {"edit_document", "path"},      {"format_document", "path"},     {"save_document", "path"},       {"close_document", "path"},
         {"cmake_add_source", "path"},   {"cmake_remove_source", "path"}, {"debug_open_dump", "path"},
         {"debug_launch", "exe"},        {"debug_launch", "cwd"},         {"debug_source", "file"},
         {"debug_set_breakpoint", "file"}, {"debug_run_to", "file"},

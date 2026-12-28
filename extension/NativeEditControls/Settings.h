@@ -36,6 +36,9 @@ namespace CodeToolsVsix
         static constexpr Def kLargeFileColorsMb{ "CodeTools.editor.largeFileColorsMB", "64" };
         static constexpr int kMaxLargeFileMb = 1024;
         static constexpr Def kSearchMaxFileMb{ "CodeTools.search.maxFileMB", "16" };   // Find in Files skips larger ones; 0: none
+        // Formatting (CodeFormat.h): the style without a .clang-format (cpptools_codegen::fallbackStyles()), and whether a save formats.
+        static constexpr Def kFormatFallbackStyle{ "CodeTools.editor.formatFallbackStyle", "none" };
+        static constexpr Def kFormatOnSave{ "CodeTools.editor.formatOnSave", "false" };
         static constexpr Def kPeekTabWidth{ "CodeTools.editor.peekTabWidth", "4" };
         static constexpr Def kMinimapWidth{ "CodeTools.editor.minimapWidth", "28" };   // DIP
 

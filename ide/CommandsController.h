@@ -30,6 +30,9 @@ namespace codetools
         std::function<bool()> enabled;   // empty: always
         newui::VirtualKeyCode key = newui::vkUndefined;
         std::uint32_t keyMask = newui::kmUndefined;
+        // For a chord (Ctrl+K Ctrl+F): what follows `key`.
+        newui::VirtualKeyCode secondKey = newui::vkUndefined;
+        std::uint32_t secondMask = newui::kmUndefined;
         // MCP's run_command may run it at the standard policy: nothing that deletes, closes without saving, changes settings or
         // opens a dialog (docs/ide-mcp-security.md §3). Set it with mcpSafe().
         bool safeForMcp = false;

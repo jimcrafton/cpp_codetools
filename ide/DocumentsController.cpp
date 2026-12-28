@@ -642,7 +642,8 @@ namespace codetools
         {
             return false;   // Save As cancelled
         }
-        if (editor == nullptr || path.empty() || !editor->save(path.c_str(), path.size()))
+        std::string note;
+        if (editor == nullptr || path.empty() || !write(*editor, path, note))
         {
             if (context_ != nullptr && context_->status)
             {
@@ -652,8 +653,18 @@ namespace codetools
         }
         unnamed_.erase(std::remove(unnamed_.begin(), unnamed_.end(), old), unnamed_.end());
         tabs_->editorSaved(editor);
+        if (!note.empty() && context_ != nullptr && context_->status)
+        {
+            context_->status("Saved " + newui::wideToUtf8(path) + " (" + note + ")");
+        }
         onSaved(*this, newui::wideToUtf8(path));
         return true;
+    }
+
+    bool DocumentsController::write(NativeEditor& editor, const std::wstring& path, std::string& note)
+    {
+        onBeforeSave(*this, editor, path, note);
+        return editor.save(path.c_str(), path.size());
     }
 
     std::size_t DocumentsController::indexOf(const NativeEditor* editor) const
@@ -893,7 +904,8 @@ namespace codetools
         std::size_t saved = 0;
         for (std::size_t i = 0; i < editors.size(); ++i)
         {
-            if (editors[i]->save(paths[i].c_str(), paths[i].size()))
+            std::string note;
+            if (write(*editors[i], paths[i], note))
             {
                 tabs_->editorSaved(editors[i]);
                 onSaved(*this, newui::wideToUtf8(paths[i]));
@@ -981,7 +993,8 @@ namespace codetools
         {
             return false;   // Save As cancelled
         }
-        const bool saved = editor->save(path.c_str(), path.size());
+        std::string note;
+        const bool saved = write(*editor, path, note);
         if (saved)
         {
             unnamed_.erase(std::remove(unnamed_.begin(), unnamed_.end(), old), unnamed_.end());
@@ -989,7 +1002,7 @@ namespace codetools
         tabs_->editorSaved(editor);
         if (context_ != nullptr && context_->status)
         {
-            context_->status((saved ? "Saved " : "Couldn't save ") + newui::wideToUtf8(path));
+            context_->status((saved ? "Saved " : "Couldn't save ") + newui::wideToUtf8(path) + (note.empty() ? "" : " (" + note + ")"));
         }
         if (saved)
         {

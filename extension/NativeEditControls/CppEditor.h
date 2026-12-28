@@ -10,6 +10,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -17,6 +18,7 @@
 #include "CallSite.h"
 #include "CompletionController.h"
 #include "CompletionUnit.h"
+#include "CodeFormat.h"
 #include "CppDiagnostics.h"
 #include "ProblemList.h"
 #include "DocumentEditService.h"
@@ -172,6 +174,12 @@ namespace CodeToolsVsix
         // EditorCommand::SetGutterMarks: args->text1 "b:12,20;d:5;c:30", 1-based lines.
         bool setGutterMarks(const EditorCommandArgs* args);
         std::function<void(std::size_t)> marginClicked_;
+        void showGutterMarks();
+        bool fixMarkShown() const;
+        std::vector<newui::GutterMark> hostMarks_;   // setGutterMarks()'
+        std::optional<std::size_t> fixLine_;
+        std::vector<CppProblem> cppProblems_;
+        static constexpr std::size_t kFormatEdits = 400;   // more are joined: each one moves folds, colors and layout along
     public:
         void setMarginClickedHandler(std::function<void(std::size_t)> handler) override { marginClicked_ = std::move(handler); }
         void showBuildProblems(const std::string& source, std::uint64_t run, const std::vector<BuildProblem>& problems) override;
@@ -190,6 +198,33 @@ namespace CodeToolsVsix
         // `version` (editVersion()). Dropped otherwise.
         void showHover(std::size_t offset, std::uint64_t version, const std::string& text);
         static constexpr std::chrono::milliseconds kHoverDelay{ 500 };
+
+        // Formatting (CodeFormat.h), as one undo step: the caret and selections stay on their code, and the caret's line (else the
+        // first one shown) where it is on the screen.
+        struct FormatReport
+        {
+            bool ok = false;           // false: not formatted, `message` says why
+            bool noStyle = false;      // because there is no .clang-format
+            std::size_t changes = 0;
+            std::string message;
+        };
+        FormatReport formatNow(const FormatAsk& ask);
+        // For a large text: worked out on a worker, then made unless the text changed meanwhile, then onFormatted.
+        void formatLater(const FormatAsk& ask);
+        newui::Delegate<CppEditor, const FormatReport&> onFormatted;
+        FormatReport applyFormat(const std::wstring& text, const FormatPlan& plan);   // `text`: what the plan was made for
+        static constexpr std::size_t kFormatInline = 1024 * 1024;   // characters; more are for formatLater()
+        // The lines (0-based, first and last) the selections touch: the carets' lines when nothing is selected.
+        std::vector<std::pair<std::size_t, std::size_t>> selectedLines() const;
+
+        // What the last libclang parse found, with fixes; none for other kinds of file.
+        const std::vector<CppProblem>& cppProblems() const { return cppProblems_; }
+        newui::Delegate<CppEditor> onCppProblems;
+
+        // A light bulb in the margin on a 0-based line that has a quick fix, unless the line has another mark there.
+        void setFixLine(std::optional<std::size_t> line);
+        std::optional<std::size_t> fixLine() const { return fixLine_; }
+        newui::Delegate<CppEditor> onFixMarkClicked;
 
         // Where Go to Definition found a name's definition: 1-based line, column in bytes (libclang's). An empty path:
         // the caret isn't on a name.

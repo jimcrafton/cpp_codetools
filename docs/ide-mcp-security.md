@@ -224,7 +224,7 @@ refusing), and `debug_launch`'s `cwd` (never checked).
   - Dumps keep their question: in the IDE (and any host that calls `setHostChecksSymbolPaths(true)`), a
     `debug_open_dump` path is let through to `check()`, which asks. Standalone `cppdebug_mcp` refuses it.
   - **The table:** `mcp::pathArguments()` lists the path arguments by tool: `path` (`open_folder`, `open_document`,
-    `read_document`, `edit_document`, `save_document`, `close_document`, `cmake_add_source`, `cmake_remove_source`,
+    `read_document`, `edit_document`, `format_document`, `save_document`, `close_document`, `cmake_add_source`, `cmake_remove_source`,
     `debug_open_dump`), `exe` and `cwd` (`debug_launch`), and `file` (`debug_source`, `debug_set_breakpoint`,
     `debug_run_to`); since NP-4 also `path` (`new_file`) and `folder` (`add_target`, `new_project`). It lives in the `mcp` lib, not in `ide/McpPolicy`, because `cppdebug_mcp` needs it too; `mcp` now
     links `paths`. The IDE's tool definitions moved to std-only `ide/McpTools.cpp` (`codetools::ideTools()`), so a unit
@@ -256,7 +256,7 @@ three levels, set in `settings.json5`, applied in `McpController::call` before d
 | Level | Allows |
 |---|---|
 | read-only | `ide_status`, `list_documents`, `read_document`, `list_commands`, `read_output`, `build_presets`, `build_status`, `build_output`, `list_problems`, debugger inspection |
-| standard (default) | adds `open_document`, `edit_document`, `save_document`, `close_document`, `build_select`, `build_configure`, `build_run`, `build_cancel`, debugger run control and breakpoints |
+| standard (default) | adds `open_document`, `edit_document`, `format_document` (counts as an `edit_document`), `save_document`, `close_document`, `build_select`, `build_configure`, `build_run`, `build_cancel`, debugger run control and breakpoints |
 | standard | also `run_script` (asked every time, see "Scripts") and `script_cancel`; `script_status` is read-only |
 | standard | also `new_file`, `add_target` and `new_project` (see "Creating"); `project_templates` is read-only |
 | standard | also `terminal_run` (asked every time unless the user always allows that command, see "Commands") and `terminal_cancel`; `terminal_output` is read-only |

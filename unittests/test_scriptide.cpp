@@ -182,6 +182,16 @@ public:
         note("open " + path + " " + std::to_string(line) + ":" + std::to_string(column));
         return {path, true, false, false};
     }
+    scripting::DocumentFormat format(const std::string& path, std::optional<std::pair<std::size_t, std::size_t>> lines) override {
+        scripting::DocumentFormat format;
+        format.plan = [this, path, lines]() { note("format " + path + (lines ? " " + std::to_string(lines->first) + "-" + std::to_string(lines->second) : "")); };
+        format.apply = []() {
+            scripting::DocumentEditResult result;
+            result.replacements = 2;
+            return result;
+        };
+        return format;
+    }
     scripting::DocumentLines read(const std::string&, long long startLine, std::optional<long long> endLine, bool) override {
         note("read " + std::to_string(startLine) + ".." + (endLine ? std::to_string(*endLine) : "end"));
         return {2, 1, 2, false, "caf\xC3\xA9\n"};
@@ -316,6 +326,11 @@ TEST_F(IdeModule, ListsDocumentsCommandsProblemsAndOutput) {
               "<codetools.Problem C:\\work\\a.cpp:3: error C2065: undeclared> 3 7 b\n");
     EXPECT_EQ(output("codetools.problems(notes=True)[0].severity"), "'note'\n");
     EXPECT_EQ(output("codetools.output(max_chars=5)"), "'tail 5'\n");
+}
+
+TEST_F(IdeModule, FormatsAFileOrSomeOfItsLines) {
+    EXPECT_EQ(output("print(codetools.format('C:/work/a.cpp'), codetools.format('C:/work/a.cpp', 4), codetools.format('C:/work/a.cpp', lines=(2, 9)))"), "2 2 2\n");
+    EXPECT_EQ(ide_.log, "format C:/work/a.cpp\nformat C:/work/a.cpp 4-4\nformat C:/work/a.cpp 2-9\n");
 }
 
 TEST_F(IdeModule, AFailedOperationRaisesError) {

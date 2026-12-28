@@ -333,6 +333,8 @@ add_library(cpptools_codegen STATIC
     src/codegen/classbody.cpp
     include/cpptools_codegen/classbody.h
     src/codegen/memberedits.cpp
+    src/codegen/formatting.cpp
+    include/cpptools_codegen/formatting.h
     include/cpptools_codegen/memberedits.h
     src/codegen/projectedits.cpp
     include/cpptools_codegen/projectedits.h
@@ -720,6 +722,7 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/HighlightDocument.cpp
     extension/NativeEditControls/EditorTyping.cpp
     extension/NativeEditControls/CppDiagnostics.cpp
+    extension/NativeEditControls/CodeFormat.cpp
     extension/NativeEditControls/DesignerClipboard.cpp
     extension/NativeEditControls/DesignerScript.cpp
     extension/NativeEditControls/DesignerArrange.cpp
@@ -884,6 +887,7 @@ add_executable(codetools
     ide/CppLanguageController.cpp
     ide/FontsColorsModel.cpp
     ide/FontsColorsPage.cpp
+    ide/FormatController.cpp
     ide/LanguageCommandsController.cpp
     ide/LanguageController.cpp
     ide/DesignerCommandsController.cpp

@@ -37,6 +37,17 @@ namespace codetools
             return folder.empty() ? std::filesystem::path() : std::filesystem::u8path(folder) / "codetools" / "devenv.txt";
         }
 
+        // Diagnostics compare without their fixes.
+        bool sameFixes(const std::vector<build::Diagnostic>& a, const std::vector<build::Diagnostic>& b)
+        {
+            const auto same = [](const build::FixIt& x, const build::FixIt& y) {
+                return x == y && x.line == y.line && x.column == y.column && x.endLine == y.endLine && x.endColumn == y.endColumn && x.context == y.context;
+            };
+            return std::equal(a.begin(), a.end(), b.begin(), b.end(), [&same](const build::Diagnostic& x, const build::Diagnostic& y) {
+                return std::equal(x.fixes.begin(), x.fixes.end(), y.fixes.begin(), y.fixes.end(), same);
+            });
+        }
+
         // A panel whose body is a view loaded from a .newui fragment; null when the fragment is missing.
         newui::SubView* loadPanelBody(const char* name)
         {
@@ -287,6 +298,21 @@ namespace codetools
                               [this]() { return dynamic_cast<CodeToolsVsix::CppEditor*>(context_->documents->tabs().activeEditor()) != nullptr; },
                               newui::vkPeriod, newui::kmCtrl}));
         updateFixButtons();
+        connect(context.documents->onActiveCaretLine, [this](DocumentsController&, const std::wstring&, std::size_t) {
+            if (!fixMarkDue_)
+            {
+                fixMarkDue_ = true;
+                newui::RunLoop::current().post(this, [this]() {   // the edit that moved it is done by then
+                    fixMarkDue_ = false;
+                    updateFixMark();
+                });
+            }
+            return newui::SyncReturn::Ignored;
+        });
+        connect(context.documents->onEditorCreated, [this](DocumentsController&) {
+            newui::RunLoop::current().post(this, [this]() { connectFixMarks(); });   // the tab has it by then
+            return newui::SyncReturn::Ignored;
+        });
     }
 
     ToolbarSpec BuildController::toolbar()
@@ -595,17 +621,14 @@ namespace codetools
         {
             seenProblems_ = problems.size();
             std::vector<build::Diagnostic> shown = editProblems_;
-            std::vector<build::Diagnostic> live;
-            for (const auto& [key, list] : live_)
+            const std::vector<build::Diagnostic> found = this->problems();
+            shown.insert(shown.end(), found.begin(), found.end());
+            fixableProblems_.clear();
+            for (const build::Diagnostic& d : found)
             {
-                live.insert(live.end(), list.begin(), list.end());
-            }
-            shown.insert(shown.end(), live.begin(), live.end());
-            for (const build::Diagnostic& d : problems)
-            {
-                if (std::find(live.begin(), live.end(), d) == live.end())
+                if (!d.file.empty() && rangedFix(d))
                 {
-                    shown.push_back(d);
+                    fixableProblems_[markKey(d.file)].push_back(d);
                 }
             }
             std::size_t errors = 0;
@@ -627,6 +650,7 @@ namespace codetools
                                                                           : plural(errors, "error") + ", " + plural(warnings, "warning"));
             }
             updateFixButtons();
+            updateFixMark();
         }
         const bool finished = wasRunning_ && !status.running;
         wasRunning_ = status.running;
@@ -816,8 +840,9 @@ namespace codetools
     void BuildController::setLiveProblems(const std::string& source, const std::filesystem::path& file, std::vector<build::Diagnostic> problems)
     {
         const auto key = std::make_pair(source, markKey(file));
+        std::lock_guard<std::mutex> lock(liveMutex_);
         const auto found = live_.find(key);
-        if (problems.empty() ? found == live_.end() : found != live_.end() && found->second == problems)
+        if (problems.empty() ? found == live_.end() : found != live_.end() && found->second == problems && sameFixes(found->second, problems))
         {
             return;
         }
@@ -831,6 +856,41 @@ namespace codetools
         }
         seenProblems_ = static_cast<std::size_t>(-1);   // the next poll shows them
         seenVersion_ = kNoVersion;
+    }
+
+    std::vector<build::Diagnostic> BuildController::problems() const
+    {
+        std::vector<build::Diagnostic> live;
+        {
+            std::lock_guard<std::mutex> lock(liveMutex_);
+            for (const auto& [key, list] : live_)
+            {
+                live.insert(live.end(), list.begin(), list.end());
+            }
+        }
+        std::vector<build::Diagnostic> built = session_.diagnostics();
+        built.erase(std::remove_if(built.begin(), built.end(), [&live](const build::Diagnostic& d) {
+            return std::find(live.begin(), live.end(), d) != live.end();
+        }), built.end());
+        // The compiler and libclang word one problem differently: on the same line it is listed once, as the build said it, with
+        // libclang's fixes.
+        live.erase(std::remove_if(live.begin(), live.end(), [&built](const build::Diagnostic& d) {
+            if (d.tool != "clang")
+            {
+                return false;
+            }
+            const auto same = std::find_if(built.begin(), built.end(), [&d](const build::Diagnostic& b) {
+                return b.tool == "compiler" && b.severity == d.severity && b.line == d.line && markKey(b.file) == markKey(d.file);
+            });
+            if (same == built.end())
+            {
+                return false;
+            }
+            same->fixes.insert(same->fixes.end(), d.fixes.begin(), d.fixes.end());
+            return true;
+        }), live.end());
+        live.insert(live.end(), built.begin(), built.end());
+        return live;
     }
 
     std::optional<std::size_t> BuildController::rangedFix(const build::Diagnostic& problem)
@@ -860,13 +920,11 @@ namespace codetools
             return false;
         }
         newui::TextFoldingControl& text = *editor->textControl();
-        const std::wstring all = newui::toWideString(text.model().text());
-        const std::size_t begin = LanguageController::offsetOf(all, fix.line, fix.column);
-        const std::size_t end = LanguageController::offsetOf(all, fix.endLine, fix.endColumn);
         const std::string where = std::to_string(fix.line) + ":" + std::to_string(fix.column);
-        if (begin == std::wstring::npos || end == std::wstring::npos || end < begin || newui::wideToUtf8(all.substr(begin, end - begin)) != fix.replace)
+        const std::optional<newui::text::TextRange> place = placeOf(text.model().snapshot(), fix);
+        if (!place)
         {
-            why = "the text at " + where + " has changed since ('" + fix.replace + "' isn't there)";
+            why = "the text at " + where + " has changed since" + (fix.replace.empty() ? "" : " ('" + fix.replace + "' isn't there)");
             return false;
         }
         auto* history = dynamic_cast<newui::text::HistoryTextModel*>(&text.model());
@@ -874,12 +932,12 @@ namespace codetools
         {
             history->beginGroup();
         }
-        text.model().replace(newui::text::TextRange(begin, end - begin), newui::utf8ToUtf16(fix.with));
+        text.model().replace(*place, newui::utf8ToUtf16(fix.with));
         if (history != nullptr)
         {
             history->endGroup();
         }
-        context_->status("Fixed at " + where + ": '" + fix.replace + "' is now '" + fix.with + "'");
+        context_->status("Fixed at " + where + ": " + fixLabel(fix));
         return true;
     }
 
@@ -890,68 +948,210 @@ namespace codetools
         {
             return;
         }
-        const std::wstring key = markKey(std::filesystem::path(context_->documents->tabs().activePath()));
-        const std::wstring text = newui::toWideString(editor->textControl()->model().text());
-        const std::size_t caret = editor->textControl()->controller().cursors().front().caret;
-        const std::size_t line = 1 + static_cast<std::size_t>(std::count(text.begin(), text.begin() + (caret < text.size() ? caret : text.size()), L'\n'));
-        struct Choice
-        {
-            build::Diagnostic problem;
-            std::size_t fix = 0;
-            std::string label;
-        };
-        std::vector<Choice> choices;
-        for (const build::Diagnostic& d : shownDiagnostics())
-        {
-            if (d.line != line || d.file.empty() || markKey(d.file) != key)
-            {
-                continue;
-            }
-            for (std::size_t i = 0; i < d.fixes.size(); ++i)
-            {
-                const build::FixIt& fix = d.fixes[i];
-                if (!fix.hasRange())
-                {
-                    continue;
-                }
-                const std::string label = fix.replace.empty() ? "Insert '" + fix.with + "'"
-                                          : fix.with.empty()  ? "Delete '" + fix.replace + "'"
-                                                              : "Replace '" + fix.replace + "' with '" + fix.with + "'";
-                const bool seen = std::any_of(choices.begin(), choices.end(), [&](const Choice& c) {
-                    const build::FixIt& other = c.problem.fixes[c.fix];
-                    return other.line == fix.line && other.column == fix.column && other.endLine == fix.endLine &&
-                           other.endColumn == fix.endColumn && other.with == fix.with;
-                });
-                if (!seen)
-                {
-                    choices.push_back({d, i, label});
-                }
-            }
-        }
+        const std::wstring path = context_->documents->tabs().activePath();
+        const std::wstring key = markKey(std::filesystem::path(path));
+        const std::size_t line = editor->textControl()->model().snapshot().lineOfOffset(editor->textControl()->controller().cursors().front().caret);
+        const std::vector<Choice> choices = fixesOn(*editor, key, line);
         if (choices.empty())
         {
-            context_->status("No quick fixes on line " + std::to_string(line));
+            context_->status("No quick fixes on line " + std::to_string(line + 1));
             return;
         }
         newui::MenuItem menu;
-        for (const Choice& choice : choices)
-        {
-            newui::MenuItem* entry = menu.addChild(new newui::MenuItem(choice.label));
-            entry->onClick.add([this, choice](newui::MenuItem&) {
-                newui::RunLoop::current().post(this, [this, choice]() {   // after the menu has closed
-                    std::string why;
-                    if (!applyFix(choice.problem, choice.fix, why))
-                    {
-                        context_->status("Fix not applied: " + why);
-                    }
-                });
+        const auto add = [this, &menu](const std::string& label, std::function<void()> run) {
+            newui::MenuItem* entry = menu.addChild(new newui::MenuItem(label));
+            entry->onClick.add([this, run = std::move(run)](newui::MenuItem&) {
+                newui::RunLoop::current().post(this, run);   // after the menu has closed
                 return newui::SyncReturn::Handled;
             });
+        };
+        for (const Choice& choice : choices)
+        {
+            add(fixLabel(choice.problem.fixes[choice.fix]), [this, choice]() {
+                std::string why;
+                if (!applyFix(choice.problem, choice.fix, why))
+                {
+                    context_->status("Fix not applied: " + why);
+                }
+            });
+        }
+        std::vector<std::string> kinds;
+        for (const Choice& choice : choices)
+        {
+            const std::vector<build::FixIt> like = fixesLike(*editor, key, choice.problem);
+            if (like.size() < 2 || std::find(kinds.begin(), kinds.end(), kindOf(choice.problem)) != kinds.end())
+            {
+                continue;
+            }
+            if (kinds.empty())
+            {
+                menu.addChild(newui::MenuItem::Separator());
+            }
+            kinds.push_back(kindOf(choice.problem));
+            const std::string what = choices.size() == 1 ? std::string() : ": " + fixLabel(choice.problem.fixes[choice.fix]);
+            add("Fix all " + std::to_string(like.size()) + " like this in the file" + what, [this, path, like]() { applyFixes(path, like); });
         }
         POINT at{};
         ::GetCursorPos(&at);
         newui::ContextMenu contextMenu;
         contextMenu.show(editor->windowHandle(), menu, at.x, at.y);
+    }
+
+    std::optional<newui::text::TextRange> BuildController::placeOf(const newui::text::PieceTree& text, const build::FixIt& fix)
+    {
+        if (!fix.hasRange() || fix.endLine < fix.line || fix.endLine > text.lineCount() || fix.column == 0 || fix.endColumn == 0)
+        {
+            return std::nullopt;
+        }
+        const std::size_t lineStart = text.lineStart(fix.line - 1);
+        const std::size_t begin = lineStart + fix.column - 1;
+        const std::size_t end = text.lineStart(fix.endLine - 1) + fix.endColumn - 1;
+        if (end < begin || end > text.length() || newui::utf16ToUtf8(text.substring(begin, end - begin)) != fix.replace)
+        {
+            return std::nullopt;
+        }
+        if (!fix.context.empty())
+        {
+            std::u16string lines = text.substring(lineStart, text.lineStart(fix.endLine) - lineStart);
+            while (!lines.empty() && (lines.back() == u'\n' || lines.back() == u'\r'))
+            {
+                lines.pop_back();
+            }
+            if (newui::utf16ToUtf8(lines) != fix.context)
+            {
+                return std::nullopt;
+            }
+        }
+        return newui::text::TextRange(begin, end - begin);
+    }
+
+    std::string BuildController::fixLabel(const build::FixIt& fix)
+    {
+        const auto shown = [](const std::string& text) {
+            constexpr std::size_t kMaxChars = 60;
+            std::wstring wide = newui::utf8ToWide(text);
+            const std::size_t end = wide.find_first_of(L"\r\n");
+            if (end != std::wstring::npos || wide.size() > kMaxChars)
+            {
+                wide = wide.substr(0, end != std::wstring::npos && end < kMaxChars ? end : kMaxChars) + L"...";
+            }
+            return "'" + newui::wideToUtf8(wide) + "'";
+        };
+        return fix.replace.empty() ? "Insert " + shown(fix.with)
+               : fix.with.empty()  ? "Delete " + shown(fix.replace)
+                                   : "Replace " + shown(fix.replace) + " with " + shown(fix.with);
+    }
+
+    std::vector<BuildController::Choice> BuildController::fixesOn(const CodeToolsVsix::CppEditor& editor, const std::wstring& key, std::size_t line) const
+    {
+        std::vector<Choice> choices;
+        const auto found = fixableProblems_.find(key);
+        if (found == fixableProblems_.end())
+        {
+            return choices;
+        }
+        for (const build::Diagnostic& d : found->second)
+        {
+            for (std::size_t i = 0; i < d.fixes.size(); ++i)
+            {
+                const build::FixIt& fix = d.fixes[i];
+                const bool here = d.line == line + 1 || (fix.line <= line + 1 && line + 1 <= fix.endLine);
+                const bool seen = std::any_of(choices.begin(), choices.end(), [&fix](const Choice& c) {
+                    const build::FixIt& other = c.problem.fixes[c.fix];
+                    return other.line == fix.line && other.column == fix.column && other.endLine == fix.endLine &&
+                           other.endColumn == fix.endColumn && other.with == fix.with;
+                });
+                if (here && !seen && placeOf(editor.textControl()->model().snapshot(), fix))
+                {
+                    choices.push_back({ d, i });
+                }
+            }
+        }
+        return choices;
+    }
+
+    std::string BuildController::kindOf(const build::Diagnostic& problem)
+    {
+        // libclang has no number for a message: it is the same one but for what is quoted in it.
+        std::string kind = problem.tool + "|" + problem.code + "|";
+        bool quoted = false;
+        for (const char c : problem.message)
+        {
+            quoted = c == '\'' ? !quoted : quoted;
+            if (!quoted)
+            {
+                kind += c;
+            }
+        }
+        return kind;
+    }
+
+    std::vector<build::FixIt> BuildController::fixesLike(const CodeToolsVsix::CppEditor& editor, const std::wstring& key, const build::Diagnostic& problem) const
+    {
+        std::vector<build::FixIt> fixes;
+        const auto found = fixableProblems_.find(key);
+        const std::string kind = kindOf(problem);
+        for (const build::Diagnostic& d : found != fixableProblems_.end() ? found->second : std::vector<build::Diagnostic>())
+        {
+            if (d.fixes.size() == 1 && kindOf(d) == kind && placeOf(editor.textControl()->model().snapshot(), d.fixes.front()))
+            {
+                fixes.push_back(d.fixes.front());
+            }
+        }
+        return fixes;
+    }
+
+    void BuildController::applyFixes(const std::wstring& path, const std::vector<build::FixIt>& fixes)
+    {
+        auto* editor = dynamic_cast<CodeToolsVsix::CppEditor*>(context_->documents->open(path));
+        if (editor == nullptr || editor->textControl() == nullptr)
+        {
+            return;
+        }
+        const newui::text::PieceTree text = editor->textControl()->model().snapshot();
+        std::vector<CodeToolsVsix::TextEdit> edits;
+        for (const build::FixIt& fix : fixes)
+        {
+            const std::optional<newui::text::TextRange> place = placeOf(text, fix);
+            const bool apart = place && std::none_of(edits.begin(), edits.end(), [&place](const CodeToolsVsix::TextEdit& e) {
+                return place->start() <= e.offset + e.length && e.offset <= place->start() + place->length();
+            });
+            if (apart)
+            {
+                edits.push_back({ place->start(), place->length(), newui::utf8ToWide(fix.with) });
+            }
+        }
+        const bool done = !edits.empty() && editor->replaceDocumentEdits(edits);
+        context_->status(done ? "Fixed " + std::to_string(edits.size()) + (edits.size() == 1 ? " place" : " places")
+                              : std::string("Fixes not applied: the text has changed since"));
+    }
+
+    void BuildController::connectFixMarks()
+    {
+        CodeToolsVsix::DocumentTabs& tabs = context_->documents->tabs();
+        for (std::size_t i = 0; i < tabs.count(); ++i)
+        {
+            auto* editor = dynamic_cast<CodeToolsVsix::CppEditor*>(tabs.editorAt(i));
+            if (editor != nullptr && editor->onFixMarkClicked.empty())
+            {
+                editor->onFixMarkClicked.add([this](CodeToolsVsix::CppEditor&) {
+                    newui::RunLoop::current().post(this, [this]() { showQuickFixes(); });
+                    return newui::SyncReturn::Handled;
+                });
+            }
+        }
+    }
+
+    void BuildController::updateFixMark()
+    {
+        auto* editor = dynamic_cast<CodeToolsVsix::CppEditor*>(context_->documents->tabs().activeEditor());
+        if (editor == nullptr || editor->textControl() == nullptr || (fixableProblems_.empty() && !editor->fixLine()))
+        {
+            return;
+        }
+        const std::size_t line = editor->textControl()->model().snapshot().lineOfOffset(editor->textControl()->controller().cursors().front().caret);
+        const std::wstring key = markKey(std::filesystem::path(context_->documents->tabs().activePath()));
+        editor->setFixLine(fixesOn(*editor, key, line).empty() ? std::nullopt : std::optional<std::size_t>(line));
     }
 
     std::vector<build::Diagnostic> BuildController::shownDiagnostics() const

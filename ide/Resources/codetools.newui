@@ -81,7 +81,10 @@
               { type: "MenuItem", text: "Previous Reference", shortcutText: "Shift+F8" },
               { type: "MenuItem", text: "Rename...", shortcutText: "F2" },
               { type: "MenuItem", text: "Quick Fix", shortcutText: "Ctrl+." },
-              { type: "MenuItem", text: "Complete", shortcutText: "Ctrl+Space" }
+              { type: "MenuItem", text: "Complete", shortcutText: "Ctrl+Space" },
+              { type: "MenuItem", text: "", separator: true },
+              { type: "MenuItem", text: "Format Document", shortcutText: "Shift+Alt+F" },
+              { type: "MenuItem", text: "Format Selection", shortcutText: "Ctrl+K Ctrl+F" }
             ]
           },
           {

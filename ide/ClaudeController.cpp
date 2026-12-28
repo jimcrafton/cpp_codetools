@@ -855,6 +855,12 @@ namespace codetools
         addCommand("&Go to Definition", "F12", "edit.goToDefinition");
         addCommand("Find All &References", "Shift+F12", "edit.findReferences");
         addCommand("Re&name...", "F2", "edit.rename");
+        addCommand("Quick Fi&x", "Ctrl+.", "edit.quickFix");
+        menu.addChild(newui::MenuItem::Separator());
+        const std::string unformatted = CodeToolsVsix::formatUnavailable(context_->documents->tabs().activePath());
+        const std::string why = unformatted.empty() ? std::string() : " (" + unformatted + ")";
+        addCommand("Format &Document" + why, "Shift+Alt+F", "edit.formatDocument");
+        addCommand("Format Se&lection" + why, "Ctrl+K Ctrl+F", "edit.formatSelection");
         menu.addChild(newui::MenuItem::Separator());
         add("&Ask Claude", selected, [this]() { askAboutSelection(nullptr); });
         add("&Explain with Claude", selected, [this]() { askAboutSelection(kExplainPrompt); });

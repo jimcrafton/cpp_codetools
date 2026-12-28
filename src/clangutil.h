@@ -45,6 +45,28 @@ inline Severity toSeverity(CXDiagnosticSeverity severity) {
     }
 }
 
+// The diagnostic's hints, when it has some and all are in the main file.
+inline void addFix(CXDiagnostic diagnostic, std::vector<std::vector<FixItHint>>& fixes) {
+    std::vector<FixItHint> hints;
+    for (unsigned i = 0; i < clang_getDiagnosticNumFixIts(diagnostic); ++i) {
+        CXSourceRange range = clang_getNullRange();
+        FixItHint hint;
+        hint.text = toStdString(clang_getDiagnosticFixIt(diagnostic, i, &range));
+        if (clang_Location_isFromMainFile(clang_getRangeStart(range)) == 0) {
+            return;
+        }
+        hint.offset = toSourceLocation(clang_getRangeStart(range)).offset;
+        hint.endOffset = toSourceLocation(clang_getRangeEnd(range)).offset;
+        if (hint.endOffset < hint.offset) {
+            return;
+        }
+        hints.push_back(std::move(hint));
+    }
+    if (!hints.empty()) {
+        fixes.push_back(std::move(hints));
+    }
+}
+
 inline std::vector<Diagnostic> collectDiagnostics(CXTranslationUnit tu) {
     std::vector<Diagnostic> diagnostics;
     unsigned count = clang_getNumDiagnostics(tu);
@@ -59,6 +81,12 @@ inline std::vector<Diagnostic> collectDiagnostics(CXTranslationUnit tu) {
         entry.location = toSourceLocation(clang_getDiagnosticLocation(diagnostic));
         entry.category = toStdString(clang_getDiagnosticCategoryText(diagnostic));
         entry.fromMainFile = clang_Location_isFromMainFile(clang_getDiagnosticLocation(diagnostic)) != 0;
+        entry.option = toStdString(clang_getDiagnosticOption(diagnostic, nullptr));
+        addFix(diagnostic, entry.fixes);
+        CXDiagnosticSet notes = clang_getChildDiagnostics(diagnostic);   // not ours to dispose of
+        for (unsigned n = 0; n < clang_getNumDiagnosticsInSet(notes); ++n) {
+            addFix(clang_getDiagnosticInSet(notes, n), entry.fixes);
+        }
         if (clang_getDiagnosticNumRanges(diagnostic) > 0) {
             entry.rangeEndOffset = toSourceLocation(clang_getRangeEnd(clang_getDiagnosticRange(diagnostic, 0))).offset;
         }

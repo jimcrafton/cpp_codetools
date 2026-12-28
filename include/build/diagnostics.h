@@ -22,7 +22,9 @@ enum class Severity { Error, Warning, Note };
 struct FixIt {
     std::string replace;
     std::string with;
-    // 1-based; columns in code points; end exclusive. line 0: no range.
+    // The whole lines it is on when it was reported, without the last one's break (checked too); empty: not known.
+    std::string context;
+    // 1-based; columns in UTF-16 units; end exclusive. line 0: no range.
     std::uint32_t line = 0;
     std::uint32_t column = 0;
     std::uint32_t endLine = 0;
@@ -42,8 +44,8 @@ struct Diagnostic {
     std::uint32_t column = 0;
     std::string code;             // "C2065", "LNK2019", "" when none
     std::string message;
-    std::string tool;             // compiler | linker | cmake | ninja | bobc
-    std::vector<FixIt> fixes;     // what the tool suggests (bobc)
+    std::string tool;             // compiler | linker | cmake | ninja | bobc | clang
+    std::vector<FixIt> fixes;     // what the tool suggests (bobc, libclang)
 
     bool operator==(const Diagnostic& o) const {
         return std::tie(severity, file, line, column, code, message) == std::tie(o.severity, o.file, o.line, o.column, o.code, o.message);

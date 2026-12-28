@@ -41,6 +41,31 @@ namespace CodeToolsVsix
     std::vector<newui::text::TextStyleRange> diagnosticRanges(const std::wstring& wide, const std::string& utf8,
         const std::vector<cpptools::Diagnostic>& diagnostics, const DiagnosticFilter& filter = {});
 
+    // A replacement a problem suggests: 1-based lines and UTF-16 columns, end exclusive.
+    struct CppFix
+    {
+        std::size_t line = 0;
+        std::size_t column = 0;
+        std::size_t endLine = 0;
+        std::size_t endColumn = 0;
+        std::string replace;   // what is there
+        std::string with;
+        std::string context;   // the whole lines it is on, without the last one's break
+    };
+    // A problem the squiggles show, for the Problems list.
+    struct CppProblem
+    {
+        bool isError = true;
+        std::size_t line = 0;     // 1-based, column in UTF-16 units
+        std::size_t column = 0;
+        std::string message;
+        std::string option;       // "-Wparentheses"
+        std::vector<CppFix> fixes;
+    };
+    // The same problems as diagnosticRanges(), with their fixes; a fix of several places is one from the first to the last.
+    std::vector<CppProblem> cppProblems(const std::wstring& wide, const std::string& utf8,
+        const std::vector<cpptools::Diagnostic>& diagnostics, const DiagnosticFilter& filter = {});
+
     // A line tint (kInactiveStyleName) over every line the preprocessor skips in `text` (the file `path` with `args`); with `notes`, the
     // first line of each region also says what it depends on. Runs the preprocessor, so call it from a worker.
     std::vector<newui::text::TextStyleRange> inactiveRanges(const std::wstring& text, const std::string& path, const std::string& utf8,
@@ -92,9 +117,14 @@ namespace CodeToolsVsix
         mutable cpptools::CompileFlags flags_;
     };
 
+    struct CppAnalysis
+    {
+        std::vector<FunctionRange> functions;   // the file's definitions
+        std::vector<CppProblem> problems;
+    };
+
     // What HighlightController's second pass runs: parses the text with libclang and returns
-    // squiggles for its syntax errors and tints for skipped #if regions, with the file's function
-    // definitions (std::vector<FunctionRange>) as the overlay's extra. Thread-safe.
+    // squiggles for its syntax errors and tints for skipped #if regions, with a CppAnalysis as the overlay's extra. Thread-safe.
     HighlightOverlay analyzeCppDiagnostics(const std::wstring& text, const std::shared_ptr<CppDocument>& document,
         const DiagnosticFilter& filter = {});
 }

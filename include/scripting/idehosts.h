@@ -63,6 +63,14 @@ namespace scripting
         std::wstring after;
     };
 
+    // A document being formatted: `plan` is the slow part and may run on any thread; then `apply` on the UI thread makes the edit
+    // (one undo step, not saved), unless the text changed meanwhile. Both throw HostError.
+    struct DocumentFormat
+    {
+        std::function<void()> plan;
+        std::function<DocumentEditResult()> apply;   // no replacements: it was formatted already
+    };
+
     class DocumentHost
     {
     public:
@@ -74,6 +82,8 @@ namespace scripting
         virtual DocumentLines read(const std::string& path, long long startLine, std::optional<long long> endLine, bool numbered) = 0;
         // Through the editor and its undo history; not saved. Shows the first change.
         virtual DocumentEditResult edit(const std::string& path, const DocumentEdit& edit) = 0;
+        // With clang-format, the whole text or lines first..last (1-based). Opens the file if needed.
+        virtual DocumentFormat format(const std::string& path, std::optional<std::pair<std::size_t, std::size_t>> lines) = 0;
         // The active document when `path` is empty. Returns where it was saved.
         virtual std::string save(const std::string& path) = 0;
         // Fails on unsaved edits unless `discard`.
@@ -102,6 +112,10 @@ namespace scripting
     {
         std::string replace;
         std::string with;
+        std::size_t line = 0;   // where, end exclusive, as DocumentEdit takes it; 0 when the tool didn't say
+        std::size_t column = 0;
+        std::size_t endLine = 0;
+        std::size_t endColumn = 0;
     };
 
     struct Problem
@@ -120,7 +134,7 @@ namespace scripting
     {
     public:
         virtual ~ProblemHost() = default;
-        // The last build's, at most `max`. Any thread.
+        // The open files' as typed (bob, libclang), then the last build's; at most `max`. Any thread.
         virtual std::vector<Problem> problems(std::size_t max, bool notes) = 0;
     };
 

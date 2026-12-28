@@ -308,6 +308,29 @@ codetools_guitests --gtest_also_run_disabled_tests --gtest_filter=FindInFilesGui
 
 The second takes the keyboard.
 
+## Format Document (2026-12-28, feature 27)
+
+The desktop of the runs above, a Release build. `CppEditor.cpp` repeated up to each size and formatted as LLVM, a style it isn't written
+in, so nearly every line changes. Time from the `format_document` request to its answer over the MCP pipe, one run each; "window busy" is
+the longest the UI thread took to answer the test meanwhile.
+
+| File | Total | Places changed | Window busy at most |
+|---|---|---|---|
+| 100 KB | 78 ms | 3,146 | 16 ms |
+| 1 MB | 706 ms | 32,754 | 64 ms |
+| 10 MB | 8.6 s | 327,370 | 407 ms |
+
+Over MCP the formatting is always off the UI thread. Shift+Alt+F does it there up to 1M characters, so a 1 MB file holds the window for
+about the total (0.7 s); not timed separately. Not compared with other editors yet. To repeat:
+
+```
+set CODETOOLS_FORMAT_SOURCE=<a C++ file>
+codetools_guitests --gtest_also_run_disabled_tests --gtest_filter=FormatMcp.DISABLED_TimesFormattingBigFiles
+```
+
+**libclang with `-fspell-checking`** ("did you mean"), `CppEditor.cpp`, median reparse of 7, two rounds: unchanged file 219 / 205 ms with,
+231 / 205 ms without; with 20 lines of misspelled names 282 / 272 ms with, 304 / 284 ms without. No measurable cost.
+
 ## Smoke run (not comparable)
 
 Checked 2026-12-21 in a Linux container (2 cores, libclang 18.1.3, g++ -O2) on this repo, to prove the console

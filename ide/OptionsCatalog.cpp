@@ -2,6 +2,8 @@
 
 #include "StateFile.h"
 
+#include <cpptools_codegen/formatting.h>
+
 #include <lex/json5_edit.h>
 #include <newui/utils.h>
 
@@ -91,6 +93,7 @@ namespace codetools
         static const std::vector<OptionGroup> kGroups = {
             { "Text Editor", "Text Editor", "How the code editors behave." },
             { "Text Editor/C++", "C++", "The C++ editor. Changes apply to open editors." },
+            { "Text Editor/Formatting", "Formatting", "Format Document and Format Selection: clang-format, for C, C++, JSON and the other languages it knows." },
             { "Text Editor/bob", "bob", "The bob editor. bob's own front end checks and completes as you type." },
             { "Text Editor/Large Files", "Large Files",
               "What is turned off in large files, so they open and type fast. A line above the text says so and can turn it back on." },
@@ -131,6 +134,10 @@ namespace codetools
                       "A tab in a source excerpt is shown as this many columns.", 1, 16, "columns"),
             intOption(S::kMinimapWidth, "Text Editor/C++", "Minimap width",
                       "The strip beside the scrollbar that shows matches and problems.", 12, 200, "DIP"),
+            choiceOption(S::kFormatFallbackStyle, "Text Editor/Formatting", "Style without a .clang-format",
+                         "A .clang-format above the file is always used. For a file without one: this style, or none, which leaves it as it is.",
+                         cpptools_codegen::fallbackStyles()),
+            boolOption(S::kFormatOnSave, "Text Editor/Formatting", "Format on save", "Format a file each time it is saved, as an undo step of its own."),
             intOption(S::kLargeFileAnalysisMb, "Text Editor/Large Files", "Analysis up to",
                       "Larger C++ and bob files open without errors, completion and Go to Definition, and a C++ one's symbols aren't read "
                       "(from the next time the folder is opened). 0: no limit.", 0, S::kMaxLargeFileMb, "MB"),

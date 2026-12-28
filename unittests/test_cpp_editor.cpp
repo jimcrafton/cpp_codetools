@@ -737,8 +737,9 @@ TEST(CppDiagnostics, ARealParseReportsTheFunctionsInUtf16Offsets)
     // A non-ASCII character first (2 UTF-8 bytes, 1 UTF-16 unit): the extents must still land on the text.
     const std::wstring text = L"// " + std::wstring(1, wchar_t(0x00E9)) + L"\nint twice(int a) { return a * 2; }\nstruct S { void run() {} };\n";
     const CodeToolsVsix::HighlightOverlay overlay = CodeToolsVsix::analyzeCppDiagnostics(text, document);
-    const auto* functions = std::any_cast<std::vector<CodeToolsVsix::FunctionRange>>(&overlay.extra);
-    ASSERT_NE(functions, nullptr);
+    const auto* analysis = std::any_cast<CodeToolsVsix::CppAnalysis>(&overlay.extra);
+    ASSERT_NE(analysis, nullptr);
+    const std::vector<CodeToolsVsix::FunctionRange>* functions = &analysis->functions;
     ASSERT_EQ(functions->size(), 2u);
     EXPECT_EQ((*functions)[0].name, L"twice");
     EXPECT_EQ(text.substr((*functions)[0].start, (*functions)[0].end - (*functions)[0].start), L"int twice(int a) { return a * 2; }");

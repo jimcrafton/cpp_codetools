@@ -1,5 +1,6 @@
 #include "CppLanguageController.h"
 
+#include "BuildController.h"
 #include "DocumentsController.h"
 #include "ExplorerController.h"
 
@@ -10,16 +11,63 @@
 #include <newui/runloop.h>
 #include <newui/utils.h>
 
+#include <algorithm>
 #include <cwctype>
 #include <exception>
 #include <filesystem>
 
 namespace codetools
 {
-    void CppLanguageController::bind(IdeContext& context, ExplorerController& explorer)
+    void CppLanguageController::bind(IdeContext& context, ExplorerController& explorer, BuildController& build)
     {
         LanguageController::bind(context);
         explorer_ = &explorer;
+        build_ = &build;
+    }
+
+    void CppLanguageController::documentsChanged(const std::vector<OpenDocument>& documents)
+    {
+        for (auto it = listed_.begin(); it != listed_.end();)
+        {
+            const bool open = std::any_of(documents.begin(), documents.end(), [&it](const OpenDocument& d) { return d.path == *it; });
+            if (!open)
+            {
+                build_->setLiveProblems(kProblemSource, std::filesystem::u8path(*it), {});
+            }
+            it = open ? std::next(it) : listed_.erase(it);
+        }
+    }
+
+    void CppLanguageController::showProblems(const std::string& path, const CodeToolsVsix::CppEditor& editor)
+    {
+        const std::filesystem::path file = std::filesystem::u8path(path);
+        std::vector<build::Diagnostic> rows;
+        for (const CodeToolsVsix::CppProblem& problem : editor.cppProblems())
+        {
+            build::Diagnostic row;
+            row.severity = problem.isError ? build::Severity::Error : build::Severity::Warning;
+            row.file = file;
+            row.line = static_cast<std::uint32_t>(problem.line);
+            row.column = static_cast<std::uint32_t>(problem.column);
+            row.code = problem.option;
+            row.message = problem.message;
+            row.tool = kProblemSource;
+            for (const CodeToolsVsix::CppFix& fix : problem.fixes)
+            {
+                build::FixIt out;
+                out.replace = fix.replace;
+                out.with = fix.with;
+                out.context = fix.context;
+                out.line = static_cast<std::uint32_t>(fix.line);
+                out.column = static_cast<std::uint32_t>(fix.column);
+                out.endLine = static_cast<std::uint32_t>(fix.endLine);
+                out.endColumn = static_cast<std::uint32_t>(fix.endColumn);
+                row.fixes.push_back(std::move(out));
+            }
+            rows.push_back(std::move(row));
+        }
+        rows.empty() ? listed_.erase(path) : listed_.insert(path).second;
+        build_->setLiveProblems(kProblemSource, file, std::move(rows));
     }
 
     bool CppLanguageController::handlesFile(const std::string& path) const
@@ -231,6 +279,11 @@ namespace codetools
             return newui::SyncReturn::Handled;
         }));
         const std::string path = pathOf(editor);
+        connections.emplace_back(editor.onCppProblems.add([this, path](CodeToolsVsix::CppEditor& sender) {
+            showProblems(path, sender);
+            return newui::SyncReturn::Handled;
+        }));
+        showProblems(path, editor);   // found before this was connected
         connections.emplace_back(editor.textControl()->onCharTyped.add([this, path, completion = editor.completion()](newui::TextControl&, wchar_t typed) {
             // (A comma in the call shown already: signatureCaretMoved() asks.)
             if (typed == L'(' || (typed == L',' && !completion->signaturesOpen()))

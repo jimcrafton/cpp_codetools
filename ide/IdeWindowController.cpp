@@ -20,6 +20,7 @@
 #include "OptionsDialog.h"
 #include "OutputController.h"
 #include "FindInFilesController.h"
+#include "FormatController.h"
 #include "GoToController.h"
 #include "QuickPickController.h"
 #include "ReferencesController.h"
@@ -133,6 +134,8 @@ namespace codetools
             {"Edit/Rename...", "edit.rename"},
             {"Edit/Quick Fix", "edit.quickFix"},
             {"Edit/Complete", "edit.complete"},
+            {"Edit/Format Document", "edit.formatDocument"},
+            {"Edit/Format Selection", "edit.formatSelection"},
             {"View/Command Palette...", GoToController::kPaletteCommand},
             {"View/Explorer", "view.explorer"},
             {"View/Output", "view.output"},
@@ -238,6 +241,7 @@ namespace codetools
         bobClasses_ = root.createOwned<BobClassesController>();
         cpp_ = root.createOwned<CppLanguageController>();
         languageCommands_ = root.createOwned<LanguageCommandsController>();
+        format_ = root.createOwned<FormatController>();
         designerCommands_ = root.createOwned<DesignerCommandsController>();
         references_ = root.createOwned<ReferencesController>();
         quickPick_ = root.createOwned<QuickPickController>();
@@ -325,9 +329,10 @@ namespace codetools
         bobService_->bind(context_, *explorer_, *build_);
         bob_->bind(context_, *build_, *bobService_);
         bobClasses_->bind(context_, *explorer_, *bobService_);
-        cpp_->bind(context_, *explorer_);
+        cpp_->bind(context_, *explorer_, *build_);
         languageCommands_->bind(context_, { bob_, cpp_ });
         designerCommands_->bind(context_);
+        format_->bind(context_);
         // A Designer's controller is a component of the application's own class: its header is where the index
         // finds that class defined.
         connect(context_.documents->onFindClassHeader, [this](DocumentsController&, const std::string& documentPath,
@@ -499,6 +504,8 @@ namespace codetools
             }
         }
         auto* bar = need<newui::MenuBar>(frame(), "menuBar");
+        format_->bindMenu({ { CommandsController::findMenuItem(*bar, "Edit/Format Document"), "edit.formatDocument" },
+                            { CommandsController::findMenuItem(*bar, "Edit/Format Selection"), "edit.formatSelection" } });
         for (const std::string& missing : context_.commands->bindMenus(*bar, { { "View/Reset Toolbars", "toolbars.reset" } }))
         {
             OutputController::append("menu binding not found: " + missing);

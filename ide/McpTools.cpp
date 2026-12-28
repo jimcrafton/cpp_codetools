@@ -264,6 +264,10 @@ namespace codetools
                   {"replaceAll", "boolean", "Replace every occurrence of oldText."}, {"line", "integer", "Range start line."},
                   {"column", "integer", "Range start column."}, {"endLine", "integer", "Range end line."}, {"endColumn", "integer", "Range end column."}},
                  {"path", "newText"}),
+            tool("format_document",
+                 "Formats a document in its editor with clang-format, as one undoable edit (not saved): the .clang-format above the file, else the "
+                 "user's fallback style. C, C++, JSON and the other languages clang-format knows; not bob, CMake or Python.",
+                 {path, {"lines", "string", "Only these lines: \"12\" or \"12-40\" (default: all)."}}, {"path"}),
             tool("save_document", "Saves a document (default: the active one).", {{"path", "string", "Absolute file path (optional)."}}),
             tool("close_document", "Closes a document's tab.",
                  {path, {"discard", "boolean", "Close even with unsaved edits (they are lost)."}}, {"path"}),
@@ -290,7 +294,8 @@ namespace codetools
                  {{"waitSeconds", "integer", "Wait up to this long for a running build to end (default 0)."}}),
             tool("build_output", "Lines of the current (or last) configure/build output.",
                  {{"maxLines", "integer", "At most this many lines, from the end (default 200)."}}),
-            tool("list_problems", "The errors and warnings of the last configure/build: file, line, column, code, message.",
+            tool("list_problems", "The errors and warnings found in the open files as typed (tool clang or bobc) and by the last configure/build: file, line, "
+                                  "column, code, message. A fix with line/column..endLine/endColumn is applied with edit_document: that range, newText = with.",
                  {{"maxResults", "integer", "At most this many (default 200)."}, {"includeNotes", "boolean", "Also the compiler's notes."}}),
             tool("run_script", "Runs a saved .py file of the open folder in the IDE's own Python, where `import codetools` drives the IDE "
                                "(docs/py-codetools-module.md in the codetools repository). The file opens in the editor and the user is "

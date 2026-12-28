@@ -8,16 +8,23 @@
 #include <ProblemList.h>
 
 #include <newui/controllers.h>
+#include <newui/text.h>
 #include <newui/delegate.h>
 #include <newui/models.h>
 
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <mutex>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
+
+namespace CodeToolsVsix
+{
+    class CppEditor;
+}
 
 namespace newui
 {
@@ -92,9 +99,12 @@ namespace codetools
         // Applies a problem's fix that has a range in its file's editor (opened if need be), as one undo step. False, with
         // `why`, when the fix has no range or the text there is no longer what it was reported against.
         bool applyFix(const build::Diagnostic& problem, std::size_t fix, std::string& why);
-        // Edit > Quick Fix (Ctrl+.): the fixes of the problems on the active editor's caret line, as a menu.
+        // Edit > Quick Fix (Ctrl+., the margin's light bulb): the fixes of the problems on the active editor's caret line, as a
+        // menu, and "Fix all" for one that several problems of the file have. A fix for text that has changed is left out.
         void showQuickFixes();
 
+        // The open files' problems as typed, then the last build's others. Any thread.
+        std::vector<build::Diagnostic> problems() const;
         // What the Problems list was made from, notes included, and its selected row (counting errors and warnings only).
         std::vector<build::Diagnostic> shownDiagnostics() const;
         std::optional<std::size_t> selectedProblem() const;
@@ -129,6 +139,22 @@ namespace codetools
         static std::wstring markKey(const std::filesystem::path& file);
         void showRunning(bool running);
         void updateFixButtons();   // "Fix with Claude" needs a selected problem, "Fix build errors" an error, "Apply fix" a fix
+        struct Choice
+        {
+            build::Diagnostic problem;
+            std::size_t fix = 0;
+        };
+        // The fixes on a 0-based line of the editor's text that still fit it. `key`: markKey() of its file.
+        std::vector<Choice> fixesOn(const CodeToolsVsix::CppEditor& editor, const std::wstring& key, std::size_t line) const;
+        // Where the fix goes in the text; nothing when the text there is no longer what it was made for.
+        static std::optional<newui::text::TextRange> placeOf(const newui::text::PieceTree& text, const build::FixIt& fix);
+        static std::string fixLabel(const build::FixIt& fix);
+        // The file's fixes for problems like this one (the same but for the names in them), when there are several.
+        std::vector<build::FixIt> fixesLike(const CodeToolsVsix::CppEditor& editor, const std::wstring& key, const build::Diagnostic& problem) const;
+        static std::string kindOf(const build::Diagnostic& problem);
+        void applyFixes(const std::wstring& path, const std::vector<build::FixIt>& fixes);
+        void updateFixMark();   // the active editor's light bulb
+        void connectFixMarks();
         static std::optional<std::size_t> rangedFix(const build::Diagnostic& problem);   // its first fix with a range
 
         IdeContext* context_ = nullptr;
@@ -148,7 +174,10 @@ namespace codetools
         std::size_t shownRun_ = 0;   // Status::firstLine of the run the output shows
         std::size_t seenProblems_ = static_cast<std::size_t>(-1);
         std::vector<build::Diagnostic> editProblems_;   // the class edits' checks found these (listed first)
+        mutable std::mutex liveMutex_;   // guards live_
         std::map<std::pair<std::string, std::wstring>, std::vector<build::Diagnostic>> live_;   // by source and markKey()
+        std::map<std::wstring, std::vector<build::Diagnostic>> fixableProblems_;   // the shown ones with a fix that has a place, by markKey()
+        bool fixMarkDue_ = false;
         std::vector<std::string> choiceIds_;
         struct PresetMarks
         {

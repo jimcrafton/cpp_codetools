@@ -270,7 +270,7 @@ std::string Conversation::toolSummary(const std::string& name, const std::string
         const char* tool;
         const char* verb;
     };
-    for (const Verb& v : {Verb{"read_document", "Read"}, Verb{"Read", "Read"}, Verb{"edit_document", "Edited"},
+    for (const Verb& v : {Verb{"read_document", "Read"}, Verb{"Read", "Read"}, Verb{"edit_document", "Edited"}, Verb{"format_document", "Formatted"},
                           Verb{"new_file", "Created"}, Verb{"save_document", "Saved"}, Verb{"open_document", "Opened"},
                           Verb{"close_document", "Closed"}}) {
         if (tool == v.tool && !file.empty()) {

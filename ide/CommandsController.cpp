@@ -40,7 +40,14 @@ namespace codetools
         if (command.key != newui::vkUndefined)
         {
             entry.action = std::make_unique<newui::Action>(command.id);
-            entry.action->setHotkey(command.key, command.keyMask);
+            if (command.secondKey != newui::vkUndefined)
+            {
+                entry.action->addBinding({ newui::ActionContext::global(), command.key, command.keyMask, command.secondKey, command.secondMask });
+            }
+            else
+            {
+                entry.action->setHotkey(command.key, command.keyMask);
+            }
             entry.action->onActionPerformed += [this, id = command.id](newui::Action&) {
                 run(id);
                 return newui::SyncReturn::Handled;

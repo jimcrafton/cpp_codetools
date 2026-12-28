@@ -9,10 +9,12 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <thread>
 
 namespace codetools
 {
+    class BuildController;
     class ExplorerController;
 
     // C++ hover, Go to Definition, completion and signature help, from each editor's own libclang parses (CppEditor::describeAt,
@@ -23,7 +25,7 @@ namespace codetools
     public:
         static constexpr std::size_t kMaxUnindexedFiles = 2000;   // looked through for a rename's old name
 
-        void bind(IdeContext& context, ExplorerController& explorer);
+        void bind(IdeContext& context, ExplorerController& explorer, BuildController& build);
 
         bool handlesFile(const std::string& path) const override;
         void references(const CodeToolsVsix::SymbolPlace& place, ReferencesHandler handler) override;
@@ -43,6 +45,7 @@ namespace codetools
         void pointerRested(CodeToolsVsix::CppEditor& editor, const std::string& path, std::size_t offset) override;
         void connectEditor(CodeToolsVsix::CppEditor& editor, std::vector<newui::ScopedConnection>& connections) override;
 
+        void documentsChanged(const std::vector<OpenDocument>& documents) override;
         void stopLanguage() override;
 
     private:
@@ -51,6 +54,12 @@ namespace codetools
         void ask(const CodeToolsVsix::SymbolPlace& place, SymbolJob job);
         void work();
 
+        // The editor's libclang problems, with their fixes, to the Problems list.
+        void showProblems(const std::string& path, const CodeToolsVsix::CppEditor& editor);
+        static constexpr const char* kProblemSource = "clang";
+        std::set<std::string> listed_;   // files with some there
+
+        BuildController* build_ = nullptr;
         ExplorerController* explorer_ = nullptr;
         std::thread worker_;   // started by the first question
         std::mutex mutex_;     // guards jobs_ and stopping_

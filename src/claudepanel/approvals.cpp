@@ -29,7 +29,7 @@ Approvals::Decision Approvals::decide(const Request& request) {
     // Reads; edits applied live (one undo step each); and the tools the IDE's own bar asks about when it must.
     if (among(tool, {"ide_status", "list_documents", "read_document", "open_document", "list_commands", "read_output",
                      "build_presets", "build_status", "build_output", "list_problems", "cmake_target", "build_cancel",
-                     "edit_document", "save_document", "cmake_add_source", "cmake_remove_source", "cmake_add_link",
+                     "edit_document", "format_document", "save_document", "cmake_add_source", "cmake_remove_source", "cmake_add_link",
                      "cmake_remove_link", "open_folder", "close_document", "debug_attach", "debug_open_dump",
                      "debug_status", "debug_wait", "debug_stack", "debug_locals", "debug_children", "debug_evaluate",
                      "debug_threads", "debug_modules", "debug_registers", "debug_source", "debug_disassemble",

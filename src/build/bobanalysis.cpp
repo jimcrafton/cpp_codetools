@@ -78,6 +78,27 @@ std::string textInRange(const std::string& text, const BobRange& range) {
     return text.substr(begin, end - begin);
 }
 
+// bob counts code points, a FixIt UTF-16 units: the same but for characters outside the BMP before it on the line.
+static std::uint32_t utf16Column(const std::string& text, std::size_t line, std::size_t column) {
+    const std::size_t end = offsetOf(text, line, column);
+    std::size_t units = column;
+    for (std::size_t at = end == std::string::npos ? 0 : end; at > 0 && text[at - 1] != '\n'; --at) {
+        units += static_cast<unsigned char>(text[at - 1]) >= 0xF0 ? 1 : 0;
+    }
+    return static_cast<std::uint32_t>(units);
+}
+
+// The lines a range is on, without the last one's break.
+static std::string linesOf(const std::string& text, const BobRange& range) {
+    const std::size_t begin = offsetOf(text, range.line, 1);
+    const std::size_t end = offsetOf(text, range.endLine, range.endColumn);
+    if (begin == std::string::npos || end == std::string::npos || end < begin) {
+        return std::string();
+    }
+    const std::size_t lineEnd = text.find_first_of("\r\n", end);
+    return text.substr(begin, lineEnd == std::string::npos ? std::string::npos : lineEnd - begin);
+}
+
 Diagnostic toDiagnostic(const std::filesystem::path& file, const BobProblem& problem, const std::string& text) {
     Diagnostic d;
     d.severity = problem.severity == "warning" ? Severity::Warning : problem.severity == "note" ? Severity::Note : Severity::Error;
@@ -92,9 +113,10 @@ Diagnostic toDiagnostic(const std::filesystem::path& file, const BobProblem& pro
         fixIt.replace = textInRange(text, fix.range);
         fixIt.with = fix.text;
         fixIt.line = static_cast<std::uint32_t>(fix.range.line);
-        fixIt.column = static_cast<std::uint32_t>(fix.range.column);
+        fixIt.column = utf16Column(text, fix.range.line, fix.range.column);
+        fixIt.context = linesOf(text, fix.range);
         fixIt.endLine = static_cast<std::uint32_t>(fix.range.endLine);
-        fixIt.endColumn = static_cast<std::uint32_t>(fix.range.endColumn);
+        fixIt.endColumn = utf16Column(text, fix.range.endLine, fix.range.endColumn);
         d.fixes.push_back(std::move(fixIt));
     }
     return d;

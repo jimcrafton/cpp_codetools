@@ -146,6 +146,84 @@ namespace CodeToolsVsix
         return ranges;
     }
 
+    std::vector<CppProblem> cppProblems(const std::wstring& wide, const std::string& utf8,
+        const std::vector<cpptools::Diagnostic>& diagnostics, const DiagnosticFilter& filter)
+    {
+        std::vector<const cpptools::Diagnostic*> chosen;
+        std::vector<std::size_t> bytes;
+        for (const cpptools::Diagnostic& diagnostic : diagnostics) {
+            if (!wanted(diagnostic, filter)) {
+                continue;
+            }
+            chosen.push_back(&diagnostic);
+            bytes.push_back(diagnostic.location.offset);
+            for (const std::vector<cpptools::FixItHint>& fix : diagnostic.fixes) {
+                for (const cpptools::FixItHint& hint : fix) {
+                    bytes.push_back(hint.offset);
+                    bytes.push_back(hint.endOffset);
+                }
+            }
+        }
+        std::vector<CppProblem> problems;
+        if (chosen.empty()) {
+            return problems;
+        }
+        const std::vector<std::size_t> offsets = utf8ToWideOffsets(utf8, wide, bytes);
+        std::vector<std::size_t> starts{ 0 };
+        for (std::size_t at = wide.find(L'\n'); at != std::wstring::npos; at = wide.find(L'\n', at + 1)) {
+            starts.push_back(at + 1);
+        }
+        const auto lineOf = [&starts](std::size_t offset) {
+            return static_cast<std::size_t>(std::upper_bound(starts.begin(), starts.end(), offset) - starts.begin());
+        };
+        std::size_t next = 0;
+        for (const cpptools::Diagnostic* diagnostic : chosen) {
+            CppProblem problem;
+            problem.isError = diagnostic->severity != cpptools::Severity::Warning;
+            problem.message = diagnostic->message;
+            problem.option = diagnostic->option;
+            const std::size_t where = offsets[next++];
+            problem.line = lineOf(where);
+            problem.column = where - starts[problem.line - 1] + 1;
+            for (const std::vector<cpptools::FixItHint>& hints : diagnostic->fixes) {
+                struct Piece { std::size_t begin; std::size_t end; const std::string* text; };
+                std::vector<Piece> pieces;
+                for (const cpptools::FixItHint& hint : hints) {
+                    pieces.push_back({ offsets[next], offsets[next + 1], &hint.text });
+                    next += 2;
+                }
+                std::stable_sort(pieces.begin(), pieces.end(), [](const Piece& a, const Piece& b) { return a.begin < b.begin; });
+                CppFix fix;
+                const std::size_t begin = pieces.front().begin;
+                std::size_t end = begin;
+                bool apart = true;
+                for (const Piece& piece : pieces) {
+                    if (piece.begin < end) {
+                        apart = false;
+                        break;
+                    }
+                    fix.with += wideToUtf8(wide.substr(end, piece.begin - end)) + *piece.text;
+                    end = piece.end;
+                }
+                if (!apart) {
+                    continue;
+                }
+                fix.replace = wideToUtf8(wide.substr(begin, end - begin));
+                fix.line = lineOf(begin);
+                fix.column = begin - starts[fix.line - 1] + 1;
+                fix.endLine = lineOf(end);
+                fix.endColumn = end - starts[fix.endLine - 1] + 1;
+                const std::size_t from = starts[fix.line - 1];
+                std::size_t to = wide.find_first_of(L"\r\n", end);
+                to = to == std::wstring::npos ? wide.size() : to;
+                fix.context = wideToUtf8(wide.substr(from, to - from));
+                problem.fixes.push_back(std::move(fix));
+            }
+            problems.push_back(std::move(problem));
+        }
+        return problems;
+    }
+
     std::vector<FunctionRange> functionRanges(const std::wstring& wide, const std::string& utf8,
         const std::vector<cpptools::FunctionExtent>& extents)
     {
@@ -288,7 +366,8 @@ namespace CodeToolsVsix
             const std::vector<newui::text::TextStyleRange> skipped = inactiveRanges(text, document->path(), utf8, flags.args,
                 Settings::instance().getBool(Settings::kInactiveNotes));
             overlay.ranges.insert(overlay.ranges.end(), skipped.begin(), skipped.end());
-            overlay.extra = functionRanges(text, utf8, document->session().functionDefinitions());
+            overlay.extra = CppAnalysis{ functionRanges(text, utf8, document->session().functionDefinitions()),
+                cppProblems(text, utf8, result.diagnostics, effective) };
         } catch (...) {
             // A failed parse: no squiggles this time.
         }

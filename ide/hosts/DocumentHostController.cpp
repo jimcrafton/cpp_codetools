@@ -1,9 +1,11 @@
 #include "DocumentHostController.h"
 
 #include "../DocumentsController.h"
+#include "../FormatController.h"
 #include "DocumentLookup.h"
 #include "TextEdits.h"
 
+#include <CppEditor.h>
 #include <DesignerEditor.h>
 #include <DocumentTabs.h>
 #include <NativeEditor.h>
@@ -12,6 +14,7 @@
 #include <newui/utils.h>
 
 #include <filesystem>
+#include <memory>
 
 using namespace CodeToolsVsix;
 using scripting::HostError;
@@ -144,6 +147,71 @@ namespace codetools
         }
         context_->documents->tabs().refreshTitles();
         return result;
+    }
+
+    scripting::DocumentFormat DocumentHostController::format(const std::string& path, std::optional<std::pair<std::size_t, std::size_t>> lines)
+    {
+        const std::wstring wide = absolutePath(path);
+        if (const std::string why = formatUnavailable(wide); !why.empty())
+        {
+            throw HostError(path + ": " + why);
+        }
+        auto* editor = dynamic_cast<CppEditor*>(&editorFor(path));
+        struct Work
+        {
+            FormatAsk ask;
+            std::wstring text;
+            FormatPlan plan;
+        };
+        auto work = std::make_shared<Work>();
+        if (editor == nullptr || !editor->documentText(work->text))
+        {
+            throw HostError(path + " is not a text document");
+        }
+        work->ask = FormatController::askFor(wide);
+        if (lines)
+        {
+            if (lines->first == 0 || lines->second < lines->first)
+            {
+                throw HostError("lines: first to last, from 1");
+            }
+            work->ask.lines.push_back({ lines->first - 1, lines->second - 1 });
+        }
+        scripting::DocumentFormat format;
+        format.plan = [work]() {
+            work->plan = planFormat(work->text, work->ask);
+            if (!work->plan.ok)
+            {
+                throw HostError("not formatted: " + work->plan.message);
+            }
+        };
+        format.apply = [this, path, work]() {
+            auto* target = dynamic_cast<CppEditor*>(&editorFor(path));
+            scripting::DocumentEditResult result;
+            if (target == nullptr || !target->documentText(result.before) || result.before != work->text)
+            {
+                throw HostError("not formatted: the text changed meanwhile");
+            }
+            result.wasDirty = target->isDirty();
+            const CppEditor::FormatReport done = target->applyFormat(work->text, work->plan);
+            if (!done.ok)
+            {
+                throw HostError("not formatted: " + done.message);
+            }
+            target->documentText(result.after);
+            result.replacements = done.changes;
+            const std::vector<std::size_t> starts = lineStarts(result.after);
+            result.lineCount = starts.size();
+            if (!work->plan.edits.empty())
+            {
+                const TextEdit& last = work->plan.edits.back();
+                result.startLine = lineOf(starts, work->plan.edits.front().offset);
+                result.endLine = lineOf(starts, mapThroughEdits(work->text, work->plan.edits, last.offset + last.length));
+            }
+            context_->documents->tabs().refreshTitles();
+            return result;
+        };
+        return format;
     }
 
     std::string DocumentHostController::save(const std::string& path)

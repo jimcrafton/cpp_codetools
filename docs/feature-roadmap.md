@@ -65,8 +65,8 @@ All on the existing libclang session and project index. No new dependency.
 | 24 | Go to symbol in file / workspace (Ctrl+Shift+O / Ctrl+T) | the outline and the index | **Built** 2026-12-27 for C++ and bob, with Go to File (Ctrl+P), see "Go to symbol and find in files as built" |
 | 25 | Find in files | A search on a worker into the References panel; editable multibuffer (CCE-24) later | **Built** 2026-12-27 with Replace all, same section |
 | 26 | Semantic highlighting | Feature 1's overlay | New |
-| 27 | Format document / selection / on save | `clangFormat`, already linked; `.clang-format` wins | New |
-| 28 | Quick fixes from diagnostics (Ctrl+.) | `clang_getDiagnosticFixIt`; bob's fix-its (B-2) use the same UI | New |
+| 27 | Format document / selection / on save | `clangFormat`, already linked; `.clang-format` wins | **Built** 2026-12-28, see "Format document and quick fixes as built" |
+| 28 | Quick fixes from diagnostics (Ctrl+.) | `clang_getDiagnosticFixIt`; bob's fix-its (B-2) use the same UI | **Built** 2026-12-28, same section |
 
 ### 34. New Project, New File, Add Target — *New* (2026-12-21); **priority raised 2026-12-22**
 
@@ -744,6 +744,31 @@ captures everything already). BI-4's MSBuild binary log needs its reader (a docu
 - **Refused for C++**: a name that isn't valid or is taken, a macro, a symbol declared outside the folder or in a system header.
 - **Elsewhere**: `find_references` / `rename_symbol` (MCP), `codetools.references` / `codetools.rename` (Python), the class view's
   rename for bob.
+
+**Format document and quick fixes as built.**
+
+- **Format Document** Shift+Alt+F, **Format Selection** Ctrl+K Ctrl+F (a chord; `Command` has `secondKey`): Edit menu, editor context
+  menu, palette (`ide/FormatController`). clang-format itself is behind `cpptools_codegen/formatting.h`, `NativeEditControls/CodeFormat`
+  turns it into UTF-16 edits, `CppEditor::formatNow()` / `formatLater()` (over 1M characters: a worker, dropped if the text changed) make
+  them as one undo step with the caret and selections on their code and the caret's line where it was on the screen.
+- As the clang-format tool, includes are sorted too. Over 400 changes are joined into 400 edits, to keep a big file fast.
+- Style: the `.clang-format` / `_clang-format` above the file, else `editor.formatFallbackStyle` ("none"). One that doesn't parse is
+  shown with its file and line and nothing is formatted. bob, CMake, Python and plain text aren't formatted: the items are off and their
+  text says why (menu items have no tooltips).
+- `editor.formatOnSave` (off): every save path goes through `DocumentsController::onBeforeSave`. A file over 1M characters is saved at
+  once, formatted on a worker and saved again. Per language: not done.
+- MCP `format_document {path, lines?}`, Python `codetools.format(path, lines=None)`.
+- **Quick fixes**: `cpptools::Diagnostic::fixes` (its own and each note's; hints of one fix are joined into one range). Shown C++
+  diagnostics are now rows in Problems (tool `clang`), and one the compiler also reported on that line stays one row, with clang's fixes.
+  `Session` passes `-fspell-checking` (libclang leaves it out): no measurable cost per reparse. clang 23 suggests names in most places but
+  not for a member after `.` or `->`.
+- `build::FixIt` columns are UTF-16 now, and it keeps the lines it was made for: a fix whose lines changed isn't offered.
+- Ctrl+. has "Fix all N like this in the file" (same option and message but for the quoted names, one fix each), one undo step.
+- A light bulb in the margin (`newui::GutterMarkKind::Suggestion`) on the caret line; clicking it opens the menu. A breakpoint on the line
+  hides it. While it shows, a click there doesn't set a breakpoint (F9 does).
+- `list_problems` and `codetools.problems()` include the open files' live problems, fixes with their range; a fix is applied with
+  `edit_document` (there is no separate tool).
+- Not built: "Fix all" across files, light bulbs on other lines than the caret's.
 
 **Go to symbol and find in files as built.**
 - **Quick pick** (`QuickPickController` / `Model` / `View`): one popup for any `QuickPickProvider`, which adds items whenever it has

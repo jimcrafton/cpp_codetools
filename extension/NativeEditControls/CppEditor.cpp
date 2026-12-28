@@ -380,6 +380,11 @@ namespace CodeToolsVsix
         mouseLeftConnection_ = textControl->onMouseLeft.add(this, &CppEditor::handleMouseLeft);
         mouseDownConnection_ = textControl->onMouseDown.add(this, &CppEditor::handleMouseDown);
         textControl->foldingController()->onMarginClicked.add([this](newui::TextFoldingController&, std::size_t line) {
+            if (fixLine_ == line && fixMarkShown())
+            {
+                onFixMarkClicked(*this);
+                return newui::SyncReturn::Handled;
+            }
             if (marginClicked_)
             {
                 marginClicked_(line + 1);
@@ -408,8 +413,12 @@ namespace CodeToolsVsix
             return holdProblems(layer, ranges);
         });
         highlight_->setOnOverlayApplied([this](HighlightOverlay& overlay) {
-            if (const auto* functions = std::any_cast<std::vector<FunctionRange>>(&overlay.extra); functions != nullptr && find_ != nullptr) {
-                find_->setFunctionRanges(*functions);
+            if (auto* analysis = std::any_cast<CppAnalysis>(&overlay.extra); analysis != nullptr) {
+                if (find_ != nullptr) {
+                    find_->setFunctionRanges(analysis->functions);
+                }
+                cppProblems_ = std::move(analysis->problems);
+                onCppProblems(*this);
             }
             stopLoadingAnimation();
             if (status_ != nullptr) {
@@ -580,6 +589,10 @@ namespace CodeToolsVsix
         }
         if (analysis_ != Analysis::Full) {
             highlight_->clearOverlayAnalyzer();
+        }
+        if (!cppProblems_.empty()) {
+            cppProblems_.clear();   // another file's, or no longer looked for
+            onCppProblems(*this);
         }
         if (analysis_ == Analysis::None) {
             highlight_->clearAnalyzer();
@@ -1859,8 +1872,116 @@ namespace CodeToolsVsix
             pos = end + 1;
         }
         textControl_->setMarkColumnVisible(true);
-        textControl_->setGutterMarks(std::move(marks));
+        hostMarks_ = std::move(marks);
+        showGutterMarks();
         return true;
+    }
+
+    bool CppEditor::fixMarkShown() const
+    {
+        return fixLine_ && std::none_of(hostMarks_.begin(), hostMarks_.end(), [this](const newui::GutterMark& mark) { return mark.line == *fixLine_; });
+    }
+
+    void CppEditor::showGutterMarks()
+    {
+        std::vector<newui::GutterMark> marks = hostMarks_;
+        if (fixMarkShown())
+        {
+            marks.push_back({ *fixLine_, newui::GutterMarkKind::Suggestion });
+        }
+        textControl_->setGutterMarks(std::move(marks));
+    }
+
+    void CppEditor::setFixLine(std::optional<std::size_t> line)
+    {
+        if (textControl_ == nullptr || line == fixLine_)
+        {
+            return;
+        }
+        fixLine_ = line;
+        showGutterMarks();
+    }
+
+    std::vector<std::pair<std::size_t, std::size_t>> CppEditor::selectedLines() const
+    {
+        std::vector<std::pair<std::size_t, std::size_t>> lines;
+        if (textControl_ == nullptr)
+        {
+            return lines;
+        }
+        const newui::text::PieceTree text = textControl_->model().snapshot();
+        for (const newui::text::TextCursor& cursor : textControl_->controller().cursors())
+        {
+            const std::size_t first = text.lineOfOffset(cursor.start());
+            std::size_t last = text.lineOfOffset(cursor.end());
+            if (last > first && text.lineStart(last) == cursor.end())
+            {
+                --last;   // the selection ends before that line
+            }
+            lines.push_back({ first, last });
+        }
+        return lines;
+    }
+
+    CppEditor::FormatReport CppEditor::formatNow(const FormatAsk& ask)
+    {
+        if (textControl_ == nullptr)
+        {
+            return { false, false, 0, "there is no text" };
+        }
+        const std::wstring text = newui::toWideString(textControl_->text());
+        return applyFormat(text, planFormat(text, ask));
+    }
+
+    void CppEditor::formatLater(const FormatAsk& ask)
+    {
+        if (highlight_ == nullptr)
+        {
+            onFormatted(*this, formatNow(ask));
+            return;
+        }
+        highlight_->requestLookup([this, ask, version = editVersion_](const std::wstring& text) -> std::function<void()> {
+            return [this, version, text, plan = planFormat(text, ask)]() {
+                onFormatted(*this, version == editVersion_ ? applyFormat(text, plan)
+                                                           : FormatReport{ false, false, 0, "Not formatted: the text changed meanwhile" });
+            };
+        }, true);
+    }
+
+    CppEditor::FormatReport CppEditor::applyFormat(const std::wstring& text, const FormatPlan& plan)
+    {
+        FormatReport report{ plan.ok, plan.noStyle, plan.edits.size(), plan.message };
+        if (!plan.ok || plan.edits.empty())
+        {
+            return report;
+        }
+        newui::TextController& controller = textControl_->controller();
+        std::vector<newui::text::TextCursor> cursors = controller.cursors();
+        // What stays where it is on the screen: the caret's line, or the first one shown when the caret isn't.
+        controller.ensureLayoutUpToDate();
+        const float top = scrollTop();
+        std::size_t anchor = cursors.empty() ? 0 : cursors.front().caret;
+        float anchorTop = controller.layoutEngine().lineTop(controller.layoutEngine().lineAt(anchor));
+        if (anchorTop < top || anchorTop >= top + controller.textArea().height())
+        {
+            const std::size_t first = controller.layoutEngine().lineAtY(top + kFirstLineSlack);
+            anchor = controller.layoutEngine().lineStart(first);
+            anchorTop = controller.layoutEngine().lineTop(first);
+        }
+        if (!replaceDocumentEdits(joinEdits(text, plan.edits, kFormatEdits)))
+        {
+            return { false, false, 0, "the editor refused the change (read-only?)" };
+        }
+        for (newui::text::TextCursor& cursor : cursors)
+        {
+            cursor.anchor = mapThroughEdits(text, plan.edits, cursor.anchor);
+            cursor.caret = mapThroughEdits(text, plan.edits, cursor.caret);
+        }
+        controller.setCursors(cursors);
+        controller.ensureLayoutUpToDate();
+        const newui::text::TextLayoutEngine& layout = controller.layoutEngine();
+        setScrollTop(layout.lineTop(layout.lineAt(mapThroughEdits(text, plan.edits, anchor))) - (anchorTop - top));
+        return report;
     }
 
     bool CppEditor::highlightLines(const EditorCommandArgs* args)

@@ -34,7 +34,7 @@ TEST(McpPolicy, ReadOnlyOnlyReads) {
                              "build_status", "build_output", "list_problems", "cmake_target", "debug_stack", "debug_locals"}) {
         EXPECT_EQ(McpPolicy::levelOf(tool), PolicyLevel::ReadOnly) << tool;
     }
-    for (const char* tool : {"open_folder", "open_document", "edit_document", "save_document", "close_document", "run_command",
+    for (const char* tool : {"open_folder", "open_document", "edit_document", "format_document", "save_document", "close_document", "run_command",
                              "build_select", "build_configure", "build_run", "build_cancel", "cmake_add_source", "cmake_remove_source",
                              "cmake_add_link", "cmake_remove_link"}) {
         EXPECT_EQ(McpPolicy::levelOf(tool), PolicyLevel::Standard) << tool;
@@ -107,7 +107,7 @@ TEST(McpPolicy, CommandsAndAskingTheUser) {
     EXPECT_TRUE(McpPolicy::allowsCommand(false, PolicyLevel::Full));
     EXPECT_TRUE(McpPolicy::asksUser(PolicyLevel::Standard));
     EXPECT_FALSE(McpPolicy::asksUser(PolicyLevel::Full));
-    for (const char* tool : {"open_folder", "edit_document", "save_document", "cmake_add_source", "cmake_remove_link", "close_document",
+    for (const char* tool : {"open_folder", "edit_document", "format_document", "save_document", "cmake_add_source", "cmake_remove_link", "close_document",
                              "debug_attach", "debug_open_dump", "debug_launch", "read_document", "open_document", "debug_source"}) {
         EXPECT_TRUE(McpPolicy::asksFirst(tool)) << tool;
     }

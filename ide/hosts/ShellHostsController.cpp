@@ -44,7 +44,7 @@ namespace codetools
     std::vector<scripting::Problem> ShellHostsController::problems(std::size_t max, bool notes)
     {
         std::vector<scripting::Problem> result;
-        for (const build::Diagnostic& d : build_.session().diagnostics())
+        for (const build::Diagnostic& d : build_.problems())
         {
             if (result.size() >= max)
             {
@@ -57,7 +57,7 @@ namespace codetools
             scripting::Problem problem{build::severityName(d.severity), d.file.u8string(), d.line, d.column, d.code, d.message, d.tool, {}};
             for (const build::FixIt& fix : d.fixes)
             {
-                problem.fixes.push_back({fix.replace, fix.with});
+                problem.fixes.push_back({fix.replace, fix.with, fix.line, fix.column, fix.endLine, fix.endColumn});
             }
             result.push_back(std::move(problem));
         }
