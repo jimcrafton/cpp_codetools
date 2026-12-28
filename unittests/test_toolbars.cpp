@@ -6,11 +6,15 @@
 
 #include <newui/controls.h>
 #include <newui/menus.h>
+#include <newui/models.h>
 #include <newui/rootview.h>
 
 #include <gtest/gtest.h>
 
 #include <memory>
+#include <optional>
+#include <string>
+#include <vector>
 
 using codetools::CommandsController;
 using codetools::ToolbarItem;
@@ -119,4 +123,58 @@ TEST_F(Toolbars, AToolbarThatDoesNotFitGoesToAnotherRow) {
     EXPECT_GT(root_.findView("toolbar.b")->bounds().top(), root_.findView("toolbar.a")->bounds().top());
     tray_->setBounds(newui::Rect(0, 0, 400, 60));
     EXPECT_EQ(tray_->rowCount(), 1u);
+}
+
+TEST_F(Toolbars, AListShowsAndPicksItsOwnersRow) {
+    std::vector<std::string> rows{ "Debug", "Release" };
+    std::optional<std::size_t> selected;
+    bool enabled = false;
+    int picks = 0;
+    codetools::ToolbarDropDown presets;
+    presets.name = "presets";
+    presets.tooltip = "Preset";
+    presets.width = 120.0f;
+    presets.rows = [&]() { return rows; };
+    presets.selected = [&]() { return selected; };
+    presets.pick = [&](std::size_t row) {
+        selected = row;
+        ++picks;
+    };
+    presets.enabled = [&]() { return enabled; };
+    toolbars_->add(spec({ ToolbarItem::list(presets), ToolbarItem::run("file.save") }));
+    auto* list = dynamic_cast<newui::DropDownList*>(root_.findView("presets"));
+    ASSERT_NE(list, nullptr);
+    EXPECT_TRUE(list->clickTakesFocus()) << "its arrow keys and Escape";
+    EXPECT_FALSE(button("file.save")->clickTakesFocus());
+    EXPECT_FALSE(list->isEnabled());
+    EXPECT_EQ(list->selectedIndex(), std::nullopt);
+
+    selected = 0;
+    enabled = true;
+    commands_->invalidate();
+    EXPECT_TRUE(list->isEnabled());
+    EXPECT_EQ(list->selectedIndex(), std::optional<std::size_t>(0));
+    EXPECT_EQ(picks, 0) << "shown, not picked";
+    std::string tooltip;
+    tray_->onTooltipWanted.syncCallFirst(*tray_, *list, tooltip);
+    EXPECT_EQ(tooltip, "Preset: Debug");
+
+    list->setSelectedIndex(1);
+    EXPECT_EQ(picks, 1);
+    EXPECT_EQ(selected, std::optional<std::size_t>(1));
+
+    rows = { "Release" };
+    selected = 0;
+    commands_->invalidate();
+    EXPECT_EQ(list->model()->size(), 1u);
+    EXPECT_EQ(list->selectedIndex(), std::optional<std::size_t>(0));
+    EXPECT_EQ(picks, 1);
+}
+
+TEST_F(Toolbars, ATooltipCanSayWhatTheCommandDoesNow) {
+    bool active = false;
+    commands_->add(codetools::withTooltip([&active]() { return std::string(active ? "Continue" : "Start"); }, {"debug.continue", []() {}}));
+    EXPECT_EQ(commands_->tooltip("debug.continue"), "Start");
+    active = true;
+    EXPECT_EQ(commands_->tooltip("debug.continue"), "Continue");
 }

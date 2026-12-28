@@ -1,6 +1,7 @@
 #pragma once
 
 #include "IdeContext.h"
+#include "ToolbarsController.h"
 
 #include <build/session.h>
 
@@ -21,9 +22,7 @@
 namespace newui
 {
     class Button;
-    class DropDownList;
     class Label;
-    class StringListModel;
     class TableView;
     class TextControl;
 }
@@ -49,19 +48,23 @@ namespace codetools
         std::vector<build::Diagnostic> rows_;
     };
 
-    // The build (docs/ide-plan.md, I-3/I-4): the "build" panel (preset picker, Configure/Build/Rebuild/Clean/Cancel, the
-    // output), the "problems" panel, and the build.* commands. The work runs in a build::BuildSession, which MCP drives too;
+    // The build (docs/ide-plan.md, I-3/I-4): the "build" panel (the output), the "problems" panel, the build.* commands and
+    // their toolbar with the preset and target lists. The work runs in a build::BuildSession, which MCP drives too;
     // this polls it.
     class BuildController : public newui::Controller
     {
     public:
         static constexpr int kPollMs = 100;
+        static constexpr float kPresetWidth = 200.0f;   // of the toolbar's lists
+        static constexpr float kTargetWidth = 200.0f;
         static constexpr std::size_t kMaxOutputChars = 2u << 20;   // older text is dropped past this
 
         BuildController();
         ~BuildController() override;
 
         void bind(IdeContext& context);
+        // The Build toolbar. After bind().
+        ToolbarSpec toolbar();
         // Starts polling the session (needs the run loop).
         void start();
         // Cancels a run and lets go of the views (the window is closing).
@@ -113,15 +116,16 @@ namespace codetools
         void applyDirectories();
         // "Create bob.json5": a draft from the folder's bob files, as an unsaved tab.
         void createBobProject();
-        void syncPresets();
-        void syncTargets();
+        // The toolbar's lists, from the session; true when something in them changed.
+        bool syncPresets();
+        bool syncTargets();
         void appendOutput(const std::vector<std::string>& lines);
         void openProblem(std::size_t row);
         // The build's errors and warnings in the open editors. Each preset keeps its last build's until it is built again.
         void collectMarks(const build::Status& status, const std::vector<build::Diagnostic>& problems);
         void showMarks();
         static std::wstring markKey(const std::filesystem::path& file);
-        void updateButtons(bool running);
+        void showRunning(bool running);
         void updateFixButtons();   // "Fix with Claude" needs a selected problem, "Fix build errors" an error, "Apply fix" a fix
         static std::optional<std::size_t> rangedFix(const build::Diagnostic& problem);   // its first fix with a range
 
@@ -155,12 +159,13 @@ namespace codetools
         std::size_t markedRun_ = static_cast<std::size_t>(-1);   // Status::firstLine of the run marks_ has last
         bool wasRunning_ = false;
         bool updating_ = false;
+        std::optional<std::size_t> presetRow_;   // selected, in choiceIds_
+        std::optional<std::size_t> targetRow_;   // selected, in targetNames_
+        bool shownRunning_ = false;
+        std::vector<std::string> presetRows_;   // what the lists show, as choiceIds_ and targetNames_
+        std::vector<std::string> targetRows_;
 
         // Owned by the panels' view trees.
-        newui::DropDownList* presetList_ = nullptr;
-        newui::StringListModel* presetModel_ = nullptr;
-        newui::DropDownList* targetList_ = nullptr;
-        newui::StringListModel* targetModel_ = nullptr;
         newui::Label* statusLabel_ = nullptr;
         newui::TextControl* output_ = nullptr;
         newui::Label* problemsSummary_ = nullptr;
@@ -170,6 +175,6 @@ namespace codetools
         newui::Button* fixButton_ = nullptr;
         newui::Button* fixAllButton_ = nullptr;
         newui::Button* applyFixButton_ = nullptr;
-        std::vector<std::pair<newui::Button*, std::string>> buttons_;   // button, command id
+        newui::Button* cancelButton_ = nullptr;   // shows while something runs
     };
 }

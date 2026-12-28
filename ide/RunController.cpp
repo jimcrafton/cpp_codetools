@@ -13,6 +13,7 @@
 
 #include <newui/dockcontroller.h>
 #include <newui/frame.h>
+#include <newui/runloop.h>
 
 #include <chrono>
 #include <cstdio>
@@ -42,16 +43,20 @@ namespace codetools
             return newui::SyncReturn::Handled;
         });
         CommandsController& commands = *context.commands;
-        commands.add({"debug.continue", [this]() {
+        commands.add(withIcon("Images/icons/toolbar/debug-start.svg", withTooltip([this]() {
+            return std::string(debugger_->active() ? "Continue" : "Start Debugging");
+        }, {"debug.continue", [this]() {
             if (debugger_->active())
             {
                 debugger_->resume();
                 return;
             }
             begin(Mode::Debug);
-        }, {}, newui::vkF5});
-        commands.add({"run.start", [this]() { begin(Mode::Run); }, [this]() { return !debugger_->active(); }, newui::vkF5, newui::kmCtrl});
-        commands.add(mcpSafe({"debug.stop", [this]() { stop(); }, [this]() { return busy(); }, newui::vkF5, newui::kmShift}));
+        }, [this]() { return !debugger_->active() || debugger_->paused(); }, newui::vkF5})));
+        commands.add(withIcon("Images/icons/toolbar/run-start.svg", {"run.start", [this]() { begin(Mode::Run); }, [this]() { return !debugger_->active(); }, newui::vkF5, newui::kmCtrl}));
+        commands.add(withIcon("Images/icons/toolbar/debug-stop.svg", mcpSafe({"debug.stop", [this]() { stop(); }, [this]() { return busy(); }, newui::vkF5, newui::kmShift})));
+        commands.add(withIcon("Images/icons/toolbar/debug-restart.svg", {"debug.restart", [this]() { restart(); },
+                              [this]() { return debugger_->active() && debugger_->launched().has_value(); }, newui::vkF5, newui::kmCtrl | newui::kmShift}));
         commands.add({"run.settings", [this]() { editSettings(); }});
     }
 
@@ -68,6 +73,7 @@ namespace codetools
         {
             pending_.reset();
             notStarted_ = why;
+            context_->commands->invalidate();
         }
     }
 
@@ -125,9 +131,15 @@ namespace codetools
             }
             name = target->name;
         }
+        beginTarget(mode, name);
+    }
+
+    void RunController::beginTarget(Mode mode, const std::string& target)
+    {
         // With no targets known yet, the build configures first and then there are some.
-        pending_ = Pending{mode, name, std::nullopt};
-        if (!build_->run(build::Action::Build, name, error))
+        pending_ = Pending{mode, target, std::nullopt};
+        std::string error;
+        if (!build_->run(build::Action::Build, target, error))
         {
             pending_.reset();
             say(error);
@@ -135,7 +147,27 @@ namespace codetools
         }
         if (pending_)
         {
-            pending_->firstLine = session.status().firstLine;
+            pending_->firstLine = build_->session().status().firstLine;
+        }
+        context_->commands->invalidate();
+    }
+
+    void RunController::restart()
+    {
+        if (!debugger_->launched())
+        {
+            return;
+        }
+        const DebuggerController::Launch again = *debugger_->launched();
+        debugger_->stop();
+        notStarted_.clear();
+        if (again.target.empty())
+        {
+            notStarted_ = debugger_->launch(again.options).error;
+        }
+        else
+        {
+            beginTarget(Mode::Debug, again.target);
         }
     }
 
@@ -147,6 +179,7 @@ namespace codetools
         }
         const Pending pending = *pending_;
         pending_.reset();
+        context_->commands->invalidate();
         if (!status.succeeded)
         {
             notStarted_ = "not started, the build did not succeed";
@@ -169,7 +202,7 @@ namespace codetools
             say(error);
             return;
         }
-        launch(pending.mode, *plan);
+        launch(pending.mode, *plan, pending.target);
     }
 
     void RunController::beginLaunchChoice(Mode mode)
@@ -199,7 +232,7 @@ namespace codetools
         runProgram(plan);
     }
 
-    void RunController::launch(Mode mode, const LaunchPlan& plan)
+    void RunController::launch(Mode mode, const LaunchPlan& plan, const std::string& target)
     {
         if (debugger_->active())
         {
@@ -226,7 +259,7 @@ namespace codetools
                 options.environment.push_back(name + "=" + value);
             }
         }
-        notStarted_ = debugger_->launch(options).error;
+        notStarted_ = debugger_->launch(options, target).error;
     }
 
     void RunController::runProgram(const LaunchPlan& plan)
@@ -246,11 +279,12 @@ namespace codetools
         context_->output->showProgram();
         std::string error;
         // The end is said on the process's thread, after its last line.
-        const auto ended = [name = programName_, started = std::chrono::steady_clock::now()](int code) {
+        const auto ended = [this, loop = &newui::RunLoop::current(), name = programName_, started = std::chrono::steady_clock::now()](int code) {
             char seconds[32];
             std::snprintf(seconds, sizeof(seconds), " (%.1f s)", std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
             const bool stopped = code == build::Process::kKilledExitCode;
             OutputController::appendProgram("== " + name + (stopped ? " stopped" : " exited with code " + exitText(code)) + seconds + " ==");
+            loop->post(this, [this]() { context_->commands->invalidate(); });   // withdrawn by shutdown()
         };
         if (!program_.start(options, [](const std::string& line) { OutputController::appendProgram(line); }, ended, error))
         {
@@ -258,6 +292,7 @@ namespace codetools
             return;
         }
         context_->status(programName_ + " started");
+        context_->commands->invalidate();
     }
 
     bool RunController::bobFolder() const
@@ -345,6 +380,10 @@ namespace codetools
         pending_.reset();
         program_.kill();
         program_.wait();
+        if (newui::RunLoop::current())
+        {
+            newui::RunLoop::current().cancelPosts(this);   // the program's end
+        }
     }
 
     void RunController::beforeDestruction()

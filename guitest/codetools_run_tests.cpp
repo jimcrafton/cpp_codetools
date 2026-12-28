@@ -238,3 +238,96 @@ TEST(CodetoolsRunGui, ACompileErrorStartsNothingAndIsMarkedInTheEditorUntilAClea
     })) << app.property("cppEditorStatusProblems", "text");
     EXPECT_EQ(app.textOf("debugStatus").find("Running"), std::string::npos) << "a plain build starts nothing";
 }
+
+namespace {
+
+bool enabledIs(guitest::App& app, const std::string& view, bool enabled, std::chrono::milliseconds timeout = std::chrono::seconds(20)) {
+    return waitFor(timeout, [&]() { return app.find(view).enabled == enabled; });
+}
+
+} // namespace
+
+// The Build toolbar (docs/feature-roadmap.md 39, TB-1): the lists, Build, and Cancel in the toolbar and beside the output.
+TEST(CodetoolsRunGui, TheBuildToolbarBuildsCancelsAndPicksTheTarget) {
+    RunProject project(kMain);
+    // A configure long enough to be cancelled.
+    std::ofstream(project.project() / "CMakeLists.txt", std::ios::app) << "if(EXISTS \"${CMAKE_SOURCE_DIR}/slow\")\n"
+        "  execute_process(COMMAND ${CMAKE_COMMAND} -E sleep 60)\nendif()\n";
+    project.write("slow", "");
+    guitest::App app(CODETOOLS_EXE, project.arguments());
+    ASSERT_TRUE(textShows(app, "buildPreset", "Ninja Debug")) << app.textOf("buildPreset");
+    ASSERT_TRUE(enabledIs(app, "toolbar.build.build.build", true));
+    EXPECT_FALSE(app.find("toolbar.build.build.cancel").enabled);
+    EXPECT_FALSE(app.find("buildCancelButton").visible);
+
+    app.click("toolbar.build.build.configure");
+    EXPECT_TRUE(enabledIs(app, "toolbar.build.build.cancel", true));
+    EXPECT_TRUE(enabledIs(app, "toolbar.build.build.build", false));
+    EXPECT_FALSE(app.find("buildPreset").enabled);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.find("buildCancelButton").visible; }));
+    app.click("buildCancelButton");
+    ASSERT_TRUE(enabledIs(app, "toolbar.build.build.build", true, std::chrono::seconds(60))) << app.property("buildStatus", "text");
+    EXPECT_FALSE(app.find("toolbar.build.build.cancel").enabled);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return !app.find("buildCancelButton").visible; }));
+
+    fs::remove(project.project() / "slow");
+    app.click("toolbar.build.build.build");
+    ASSERT_TRUE(buildShows(app, "Build succeeded")) << app.property("buildStatus", "text") << "\n" << app.textOf("buildOutput");
+    EXPECT_TRUE(fs::exists(project.exe()));
+    app.click("buildTarget");
+    app.key(VK_ESCAPE);   // the list closed, the control focused
+    app.key(VK_DOWN);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.textOf("buildTarget").rfind("All targets", 0) != 0; })) << app.textOf("buildTarget");
+}
+
+// The Debug toolbar: steps only while stopped, one button that starts and continues, Restart.
+TEST(CodetoolsRunGui, TheDebugToolbarFollowsTheDebugger) {
+    RunProject project(kMain);
+    guitest::App app(CODETOOLS_EXE, project.arguments());
+    const std::string bar = "toolbar.debug.";
+    for (const char* command : { "debug.break", "debug.stop", "debug.restart", "debug.stepOver", "debug.stepInto", "debug.stepOut", "debug.toggleBreakpoint" }) {
+        EXPECT_TRUE(enabledIs(app, bar + command, false)) << command << ": nothing is debugged, nothing is open";
+    }
+    const auto tooltipIs = [&](const std::string& command, const std::string& text) {
+        app.hoverAt(app.find("buildStatus").center());
+        app.hoverAt(app.find(bar + command).center());
+        return waitFor(std::chrono::seconds(5), [&]() { return app.tooltipText() == text; });
+    };
+    EXPECT_TRUE(tooltipIs("debug.continue", "Start Debugging (F5)")) << app.tooltipText();
+    openMain(app, "helper()");
+    ASSERT_FALSE(HasFatalFailure());
+    caretTo(app, 10);
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(enabledIs(app, bar + "debug.toggleBreakpoint", true));
+    app.click(bar + "debug.toggleBreakpoint");
+
+    app.click(bar + "debug.continue");
+    EXPECT_TRUE(enabledIs(app, bar + "debug.stop", true)) << "while it builds";
+    ASSERT_TRUE(textShows(app, "debugStatus", "main.cpp:10", kBuildTime)) << app.textOf("debugStatus") << "\n" << app.textOf("outputText");
+    ASSERT_TRUE(enabledIs(app, bar + "debug.stepOver", true));
+    EXPECT_FALSE(app.find(bar + "debug.break").enabled);
+    EXPECT_FALSE(app.find(bar + "run.start").enabled);
+    EXPECT_TRUE(tooltipIs("debug.continue", "Continue (F5)")) << app.tooltipText();
+    app.click(bar + "debug.stepOver");
+    ASSERT_TRUE(textShows(app, "debugStatus", "main.cpp:11")) << app.textOf("debugStatus");
+
+    ASSERT_TRUE(enabledIs(app, bar + "debug.restart", true));
+    app.click(bar + "debug.restart");
+    ASSERT_TRUE(textShows(app, "debugStatus", "main.cpp:10", kBuildTime)) << app.textOf("debugStatus") << "\n" << app.textOf("outputText");
+    ASSERT_TRUE(enabledIs(app, bar + "debug.continue", true));
+    app.click(bar + "debug.stop");
+    EXPECT_TRUE(enabledIs(app, bar + "debug.stepOver", false));
+    EXPECT_TRUE(enabledIs(app, bar + "debug.stop", false));
+    EXPECT_TRUE(enabledIs(app, bar + "run.start", true));
+}
+
+// A program run without the debugger: Stop goes out by itself when it ends.
+TEST(CodetoolsRunGui, StopFollowsARunProgramToItsEnd) {
+    RunProject project(kMain);
+    guitest::App app(CODETOOLS_EXE, project.arguments());
+    ASSERT_TRUE(textShows(app, "buildPreset", "Ninja Debug"));
+    app.click("toolbar.debug.run.start");
+    EXPECT_TRUE(enabledIs(app, "toolbar.debug.debug.stop", true));
+    ASSERT_TRUE(waitFor(kBuildTime, [&]() { return fs::exists(project.exe()); }));
+    EXPECT_TRUE(enabledIs(app, "toolbar.debug.debug.stop", false, kBuildTime));
+}

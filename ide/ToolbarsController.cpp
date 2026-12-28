@@ -4,9 +4,11 @@
 #include "ToolbarTray.h"
 
 #include <newui/controls.h>
+#include <newui/models.h>
 #include <newui/runloop.h>
 
 #include <optional>
+#include <stdexcept>
 
 namespace codetools
 {
@@ -16,17 +18,52 @@ namespace codetools
             refresh();
             return newui::SyncReturn::Handled;
         });
-        connect(tray_.onTooltipWanted, [this](ToolbarTray&, newui::ToolbarButton& button, std::string& text) {
-            for (const Button& known : buttons_)
-            {
-                if (known.view == &button)
-                {
-                    text = commands_.tooltip(known.command);
-                    return newui::SyncReturn::Handled;
-                }
-            }
-            return newui::SyncReturn::Ignored;
+        connect(tray_.onTooltipWanted, [this](ToolbarTray&, newui::SubView& view, std::string& text) {
+            text = tooltipOf(view);
+            return newui::SyncReturn::Handled;
         });
+    }
+
+    std::string ToolbarsController::tooltipOf(const newui::SubView& view) const
+    {
+        for (const Button& button : buttons_)
+        {
+            if (button.view == &view)
+            {
+                return commands_.tooltip(button.command);
+            }
+        }
+        for (const List& list : lists_)
+        {
+            if (list.view == &view)
+            {
+                const std::optional<std::size_t> row = list.view->selectedIndex();
+                const std::vector<std::string>& rows = list.model->items();
+                return list.spec.tooltip + (row && *row < rows.size() ? ": " + rows[*row] : std::string());
+            }
+        }
+        return {};
+    }
+
+    void ToolbarsController::addList(newui::Toolbar& toolbar, const ToolbarDropDown& spec)
+    {
+        if (!spec.rows || !spec.selected || !spec.pick)
+        {
+            throw std::runtime_error("ToolbarsController::addList: " + spec.name + " has no rows, selected or pick");
+        }
+        newui::DropDownList& view = tray_.addDropDown(toolbar, spec.name, spec.width);
+        auto* model = new newui::StringListModel();
+        view.setModel(model);
+        connect(view.onSelectionChanged, [this, pick = spec.pick](newui::DropDownList& list) {
+            if (refreshing_ || !list.selectedIndex())
+            {
+                return newui::SyncReturn::Ignored;
+            }
+            pick(*list.selectedIndex());
+            commands_.invalidate();
+            return newui::SyncReturn::Handled;
+        });
+        lists_.push_back(List{ spec, &view, model });
     }
 
     std::vector<std::string> ToolbarsController::add(ToolbarSpec spec)
@@ -38,6 +75,11 @@ namespace codetools
             if (item.kind == ToolbarItem::Kind::Separator)
             {
                 tray_.addSeparator(toolbar);
+                continue;
+            }
+            if (item.kind == ToolbarItem::Kind::DropDown)
+            {
+                addList(toolbar, item.dropDown);
                 continue;
             }
             const std::string& id = item.command;
@@ -81,6 +123,27 @@ namespace codetools
                 button.view->redraw();
             }
         }
+        refreshing_ = true;
+        for (const List& list : lists_)
+        {
+            const bool enabled = !list.spec.enabled || list.spec.enabled();
+            if (list.view->isEnabled() != enabled)
+            {
+                list.view->setEnabled(enabled);
+                list.view->redraw();
+            }
+            const std::vector<std::string> rows = list.spec.rows();
+            if (rows != list.model->items())
+            {
+                list.model->clear();
+                for (const std::string& row : rows)
+                {
+                    list.model->addItem(row);
+                }
+            }
+            list.view->setSelectedIndex(list.spec.selected());
+        }
+        refreshing_ = false;
         for (std::size_t i = 0; i < specs_.size(); ++i)
         {
             tray_.setToolbarShown(*toolbars_[i], !specs_[i].shown || specs_[i].shown());

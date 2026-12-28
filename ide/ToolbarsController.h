@@ -4,11 +4,16 @@
 
 #include <cstddef>
 #include <functional>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace newui
 {
+    class DropDownList;
+    class StringListModel;
+    class SubView;
     class Toolbar;
     class ToolbarButton;
 }
@@ -18,14 +23,29 @@ namespace codetools
     class CommandsController;
     class ToolbarTray;
 
+    // A list to pick from in a toolbar. Its state is read as a command's is: after CommandsController::invalidate().
+    struct ToolbarDropDown
+    {
+        std::string name;      // its view's
+        std::string tooltip;   // the picked row's text is added
+        float width = 0.0f;
+        std::function<std::vector<std::string>()> rows;
+        std::function<std::optional<std::size_t>()> selected;
+        std::function<void(std::size_t)> pick;
+        std::function<bool()> enabled;   // empty: always
+    };
+
     struct ToolbarItem
     {
-        enum class Kind { Command, Separator };
+        enum class Kind { Command, Separator, DropDown };
         Kind kind = Kind::Command;
         std::string command;   // its id: what it does, its icon, its tooltip and its state are the command's
 
-        static ToolbarItem run(const std::string& command) { return ToolbarItem{ Kind::Command, command }; }
-        static ToolbarItem separator() { return ToolbarItem{ Kind::Separator, std::string() }; }
+        ToolbarDropDown dropDown;
+
+        static ToolbarItem run(const std::string& command) { return ToolbarItem{ Kind::Command, command, {} }; }
+        static ToolbarItem separator() { return ToolbarItem{ Kind::Separator, {}, {} }; }
+        static ToolbarItem list(ToolbarDropDown dropDown) { return ToolbarItem{ Kind::DropDown, {}, std::move(dropDown) }; }
     };
 
     struct ToolbarSpec
@@ -60,10 +80,22 @@ namespace codetools
             newui::ToolbarButton* view = nullptr;   // in the tray
         };
 
+        struct List
+        {
+            ToolbarDropDown spec;
+            newui::DropDownList* view = nullptr;   // in the tray
+            newui::StringListModel* model = nullptr;   // the view's, a copy of rows()
+        };
+
+        void addList(newui::Toolbar& toolbar, const ToolbarDropDown& spec);
+        std::string tooltipOf(const newui::SubView& view) const;
+
         CommandsController& commands_;
         ToolbarTray& tray_;
         std::vector<ToolbarSpec> specs_;
         std::vector<newui::Toolbar*> toolbars_;   // as specs_, in the tray
         std::vector<Button> buttons_;
+        std::vector<List> lists_;
+        bool refreshing_ = false;   // a list's selection is being set, not picked
     };
 }

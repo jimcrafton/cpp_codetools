@@ -159,6 +159,7 @@ namespace codetools
             {"Debug/Break", "debug.break"},
             {"Debug/Detach", "debug.detach"},
             {"Debug/Stop", "debug.stop"},
+            {"Debug/Restart", "debug.restart"},
             {"Debug/Toggle Breakpoint", "debug.toggleBreakpoint"},
             {"View/Claude", "view.claude"},
             {"View/Claude Usage", "view.claudeUsage"},
@@ -478,9 +479,19 @@ namespace codetools
                            ToolbarItem::separator(), ToolbarItem::run("file.save"), ToolbarItem::run("file.saveAll"),
                            ToolbarItem::separator(), ToolbarItem::run("edit.undo"), ToolbarItem::run("edit.redo"),
                            ToolbarItem::separator(), ToolbarItem::run("edit.find") };
-        for (const std::string& id : toolbars_->add(std::move(standard)))
+        ToolbarSpec debug;
+        debug.id = "debug";
+        debug.title = "Debug";
+        debug.items = { ToolbarItem::run("debug.continue"), ToolbarItem::run("run.start"), ToolbarItem::run("debug.break"),
+                        ToolbarItem::run("debug.stop"), ToolbarItem::run("debug.restart"), ToolbarItem::separator(),
+                        ToolbarItem::run("debug.stepOver"), ToolbarItem::run("debug.stepInto"), ToolbarItem::run("debug.stepOut"),
+                        ToolbarItem::separator(), ToolbarItem::run("debug.toggleBreakpoint"), ToolbarItem::run("debug.attach") };
+        for (const ToolbarSpec& spec : { standard, build_->toolbar(), debug })
         {
-            OutputController::append("toolbar command not found: " + id);
+            for (const std::string& id : toolbars_->add(spec))
+            {
+                OutputController::append("toolbar command not found: " + id);
+            }
         }
     }
 

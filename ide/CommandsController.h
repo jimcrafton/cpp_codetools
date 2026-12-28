@@ -36,7 +36,7 @@ namespace codetools
         // MCP may not run it at any policy: what it does is asked about each time (run_script). Set it with userOnly().
         bool userOnly = false;
         std::string icon;      // Resources/-relative, for its toolbar button; empty: the button shows its name
-        std::string tooltip;   // empty: its name (CommandsController::title()) and key
+        std::function<std::string()> tooltip;   // what it does now (its key is added); empty: its name, CommandsController::title()
         std::function<bool()> checked;   // a command that is on or off; empty for the others
     };
 
@@ -50,6 +50,13 @@ namespace codetools
     inline Command withIcon(const std::string& icon, Command command)
     {
         command.icon = icon;
+        return command;
+    }
+
+    // For a command whose button says what it does now: "Start Debugging", "Continue".
+    inline Command withTooltip(std::function<std::string()> tooltip, Command command)
+    {
+        command.tooltip = std::move(tooltip);
         return command;
     }
 

@@ -127,6 +127,7 @@
               { type: "MenuItem", text: "Start or Continue", shortcutText: "F5" },
               { type: "MenuItem", text: "Start Without Debugging", shortcutText: "Ctrl+F5" },
               { type: "MenuItem", text: "Stop", shortcutText: "Shift+F5" },
+              { type: "MenuItem", text: "Restart", shortcutText: "Ctrl+Shift+F5" },
               { type: "MenuItem", text: "Launch Settings..." },
               { type: "MenuItem", text: "", separator: true },
               { type: "MenuItem", text: "Start Debugging..." },

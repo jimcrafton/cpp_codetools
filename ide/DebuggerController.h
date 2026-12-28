@@ -45,7 +45,17 @@ namespace codetools
         // RunController's F5 and Shift+F5 end up here.
         bool active() const { return debug_.active(); }
         dbg::Result startLaunch();   // launchChoice()
-        dbg::Result launch(const dbg::LaunchOptions& options);   // a failure is in the Output panel too
+        // A failure is in the Output panel too. `target`: what was built for it, empty for a program that was picked.
+        dbg::Result launch(const dbg::LaunchOptions& options, const std::string& target = {});
+        struct Launch
+        {
+            dbg::LaunchOptions options;
+            std::string target;
+        };
+        // What launch() started, while it is debugged: what Restart starts again. Nothing for an attached process or a dump.
+        const std::optional<Launch>& launched() const { return launched_; }
+        // Stopped somewhere, as the panel shows it (the steps a program takes in between don't count).
+        bool paused() const { return shownState_ == dbg::SessionState::Paused; }
         // Launched, and not yet past the loader's first stop.
         bool launching() const { return debug_.passingInitialBreak(); }
         void resume() { debug_.resume(); }
@@ -82,6 +92,8 @@ namespace codetools
         dbg::SourceLocation current_;
         std::size_t markedTabs_ = static_cast<std::size_t>(-1);
         bool wasIdle_ = true;
+        dbg::SessionState shownState_ = dbg::SessionState::Idle;   // as last reported
+        std::optional<Launch> launched_;
         newui::Button* askClaude_ = nullptr;
     };
 }

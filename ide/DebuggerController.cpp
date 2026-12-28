@@ -107,6 +107,15 @@ namespace codetools
                 context_->docks->showPanel("debug");
             }
             wasIdle_ = idle;
+            if (report.state != shownState_)
+            {
+                shownState_ = report.state;
+                if (!debug_.active())
+                {
+                    launched_.reset();
+                }
+                context_->commands->invalidate();
+            }
             panels_->update(report);
             if (askClaude_ != nullptr)
             {
@@ -130,6 +139,7 @@ namespace codetools
         CommandsController& commands = *context.commands;
         const auto notDebugging = [this]() { return !debug_.active(); };
         const auto debugging = [this]() { return debug_.active(); };
+        const auto stopped = [this]() { return debug_.active() && paused(); };
         commands.add({"debug.start", [this]() {
             DebugLaunchDialog dialog;
             dialog.setContext(launch_);
@@ -140,7 +150,7 @@ namespace codetools
                 startLaunch();
             }
         }, notDebugging});
-        commands.add({"debug.attach", [this]() {
+        commands.add(withIcon("Images/icons/toolbar/attach.svg", {"debug.attach", [this]() {
             DebugAttachDialog dialog;
             dialog.setContext(attachSymbols_);
             if (dialog.showModal(context_->frame) == newui::DialogResult::Ok && dialog.choice())
@@ -148,7 +158,7 @@ namespace codetools
                 attachSymbols_ = dialog.choice()->symbolPath;
                 report("Attach", debug_.attach(dialog.choice()->pid, paths::SymbolPath::parse(attachSymbols_)));
             }
-        }, notDebugging});
+        }, notDebugging}));
         commands.add({"debug.openDump", [this]() {
             const std::filesystem::path dump = showOpenDialog(newui::win32::toHWND(context_->frame->frameHandle()));
             if (!dump.empty())
@@ -157,19 +167,19 @@ namespace codetools
             }
         }, notDebugging});
         // debug.continue and debug.stop are RunController's: F5 also builds and starts, Shift+F5 also stops a run program.
-        commands.add(mcpSafe({"debug.stepOver", [this]() { debug_.stepOver(); }, debugging, newui::vkF10}));
-        commands.add(mcpSafe({"debug.stepInto", [this]() { debug_.stepInto(); }, debugging, newui::vkF11}));
-        commands.add(mcpSafe({"debug.stepOut", [this]() { debug_.stepOut(); }, debugging, newui::vkF11, newui::kmShift}));
-        commands.add(mcpSafe({"debug.break", [this]() { debug_.pause(); }, debugging}));
+        commands.add(withIcon("Images/icons/toolbar/step-over.svg", mcpSafe({"debug.stepOver", [this]() { debug_.stepOver(); }, stopped, newui::vkF10})));
+        commands.add(withIcon("Images/icons/toolbar/step-into.svg", mcpSafe({"debug.stepInto", [this]() { debug_.stepInto(); }, stopped, newui::vkF11})));
+        commands.add(withIcon("Images/icons/toolbar/step-out.svg", mcpSafe({"debug.stepOut", [this]() { debug_.stepOut(); }, stopped, newui::vkF11, newui::kmShift})));
+        commands.add(withIcon("Images/icons/toolbar/debug-break.svg", mcpSafe({"debug.break", [this]() { debug_.pause(); }, [this]() { return debug_.active() && !paused(); }})));
         commands.add(mcpSafe({"debug.detach", [this]() { report("Detach", debug_.detach()); }, debugging}));
-        commands.add(mcpSafe({"debug.toggleBreakpoint", [this]() {
+        commands.add(withIcon("Images/icons/toolbar/breakpoint.svg", mcpSafe({"debug.toggleBreakpoint", [this]() {
             const std::uint32_t line = caretLine();
             if (line > 0)
             {
                 debug_.toggleBreakpoint(std::filesystem::path(context_->documents->tabs().activePath()), line);
                 refreshMarks();
             }
-        }, {}, newui::vkF9}));
+        }, [this]() { return dynamic_cast<CppEditor*>(context_->documents->tabs().activeEditor()) != nullptr; }, newui::vkF9})));
     }
 
     void DebuggerController::start()
@@ -219,9 +229,10 @@ namespace codetools
         return launch(options);
     }
 
-    dbg::Result DebuggerController::launch(const dbg::LaunchOptions& options)
+    dbg::Result DebuggerController::launch(const dbg::LaunchOptions& options, const std::string& target)
     {
         const dbg::Result result = debug_.start(options);
+        launched_ = result.ok ? std::optional<Launch>(Launch{options, target}) : std::nullopt;
         report("Debug start", result);
         return result;
     }

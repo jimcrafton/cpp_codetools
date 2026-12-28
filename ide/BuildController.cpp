@@ -169,8 +169,6 @@ namespace codetools
         }
         if (buildBody != nullptr)
         {
-            presetList_ = buildBody->findView<newui::DropDownList>("buildPreset");
-            targetList_ = buildBody->findView<newui::DropDownList>("buildTarget");
             statusLabel_ = buildBody->findView<newui::Label>("buildStatus");
             createBobButton_ = buildBody->findView<newui::Button>("buildCreateBobButton");
             if (createBobButton_ != nullptr)
@@ -186,47 +184,14 @@ namespace codetools
                 scroll->vBar()->useFluentStyle(true);
                 scroll->hBar()->useFluentStyle(true);
             }
-            const std::pair<const char*, const char*> buttons[] = {
-                {"buildConfigureButton", "build.configure"}, {"buildBuildButton", "build.build"}, {"buildRebuildButton", "build.rebuild"},
-                {"buildCleanButton", "build.clean"}, {"buildCancelButton", "build.cancel"}};
-            for (const auto& [name, command] : buttons)
+            cancelButton_ = buildBody->findView<newui::Button>("buildCancelButton");
+            if (cancelButton_ != nullptr)
             {
-                if (auto* button = buildBody->findView<newui::Button>(name))
-                {
-                    buttons_.push_back({button, command});
-                    button->onClick.add([this, id = std::string(command)](newui::Control&) {
-                        context_->commands->run(id);
-                        return newui::SyncReturn::Handled;
-                    });
-                }
+                connect(cancelButton_->onClick, [this](newui::Control&) {
+                    context_->commands->run("build.cancel");
+                    return newui::SyncReturn::Handled;
+                });
             }
-        }
-        if (presetList_ != nullptr)
-        {
-            presetModel_ = new newui::StringListModel();
-            presetList_->setModel(presetModel_);
-            presetList_->onSelectionChanged.add([this](newui::DropDownList& list) {
-                if (updating_ || !list.selectedIndex() || *list.selectedIndex() >= choiceIds_.size())
-                {
-                    return newui::SyncReturn::Ignored;
-                }
-                preferred_ = choiceIds_[*list.selectedIndex()];
-                session_.select(preferred_);
-                return newui::SyncReturn::Handled;
-            });
-        }
-        if (targetList_ != nullptr)
-        {
-            targetModel_ = new newui::StringListModel();
-            targetList_->setModel(targetModel_);
-            targetList_->onSelectionChanged.add([this](newui::DropDownList& list) {
-                if (updating_ || !list.selectedIndex() || *list.selectedIndex() >= targetNames_.size())
-                {
-                    return newui::SyncReturn::Ignored;
-                }
-                selectTarget(targetNames_[*list.selectedIndex()]);
-                return newui::SyncReturn::Handled;
-            });
         }
         if (output_ != nullptr)
         {
@@ -310,18 +275,56 @@ namespace codetools
                 }
             };
         };
-        commands.add(mcpSafe({"build.configure", start(build::Action::Configure), idle}));
-        commands.add(mcpSafe({"build.build", start(build::Action::Build), idle, newui::vkLetterB, newui::kmCtrl | newui::kmShift}));
-        commands.add(mcpSafe({"build.rebuild", start(build::Action::Rebuild), idle}));
-        commands.add(mcpSafe({"build.clean", start(build::Action::Clean), idle}));
-        commands.add(mcpSafe({"build.cancel", [this]() { session_.cancel(); }, [this]() { return session_.status().running; }}));
+        commands.add(withIcon("Images/icons/toolbar/configure.svg", mcpSafe({"build.configure", start(build::Action::Configure), idle})));
+        commands.add(withIcon("Images/icons/toolbar/build.svg", mcpSafe({"build.build", start(build::Action::Build), idle, newui::vkLetterB, newui::kmCtrl | newui::kmShift})));
+        commands.add(withIcon("Images/icons/toolbar/rebuild.svg", mcpSafe({"build.rebuild", start(build::Action::Rebuild), idle})));
+        commands.add(withIcon("Images/icons/toolbar/clean.svg", mcpSafe({"build.clean", start(build::Action::Clean), idle})));
+        commands.add(withIcon("Images/icons/toolbar/cancel.svg", mcpSafe({"build.cancel", [this]() { session_.cancel(); }, [this]() { return session_.status().running; }})));
         commands.add(mcpSafe({"build.createBobProject", [this]() { createBobProject(); }, [this]() { return !session_.folder().empty(); }}));
         commands.add(mcpSafe({"view.build", [this]() { context_->docks->showPanel("build"); }}));
         commands.add(mcpSafe({"view.problems", [this]() { context_->docks->showPanel("problems"); }}));
         commands.add(mcpSafe({"edit.quickFix", [this]() { showQuickFixes(); },
                               [this]() { return dynamic_cast<CodeToolsVsix::CppEditor*>(context_->documents->tabs().activeEditor()) != nullptr; },
                               newui::vkPeriod, newui::kmCtrl}));
-        updateButtons(false);
+        updateFixButtons();
+    }
+
+    ToolbarSpec BuildController::toolbar()
+    {
+        const auto idle = [this]() { return !session_.status().running; };
+        ToolbarDropDown presets;
+        presets.name = "buildPreset";
+        presets.tooltip = "Preset to build with";
+        presets.width = kPresetWidth;
+        presets.rows = [this]() { return presetRows_; };
+        presets.selected = [this]() { return presetRow_; };
+        presets.pick = [this](std::size_t row) {
+            if (row < choiceIds_.size())
+            {
+                select(std::string(choiceIds_[row]));   // a copy: selecting may read the choices again
+            }
+        };
+        presets.enabled = idle;
+        ToolbarDropDown targets;
+        targets.name = "buildTarget";
+        targets.tooltip = "Target to build and start";
+        targets.width = kTargetWidth;
+        targets.rows = [this]() { return targetRows_; };
+        targets.selected = [this]() { return targetRow_; };
+        targets.pick = [this](std::size_t row) {
+            if (row < targetNames_.size())
+            {
+                selectTarget(std::string(targetNames_[row]));
+            }
+        };
+        targets.enabled = idle;
+        ToolbarSpec spec;
+        spec.id = "build";
+        spec.title = "Build";
+        spec.items = { ToolbarItem::list(std::move(presets)), ToolbarItem::list(std::move(targets)), ToolbarItem::run("build.configure"),
+                       ToolbarItem::run("build.build"), ToolbarItem::run("build.rebuild"), ToolbarItem::run("build.clean"),
+                       ToolbarItem::run("build.cancel") };
+        return spec;
     }
 
     void BuildController::start()
@@ -341,10 +344,6 @@ namespace codetools
         session_.cancel();
         session_.waitIdle(std::chrono::seconds(10));
         cpptools::setProjectCompileDatabase("", "");
-        presetList_ = nullptr;
-        presetModel_ = nullptr;
-        targetList_ = nullptr;
-        targetModel_ = nullptr;
         statusLabel_ = nullptr;
         createBobButton_ = nullptr;
         output_ = nullptr;
@@ -354,7 +353,7 @@ namespace codetools
         fixButton_ = nullptr;
         fixAllButton_ = nullptr;
         applyFixButton_ = nullptr;
-        buttons_.clear();
+        cancelButton_ = nullptr;
     }
 
     void BuildController::beforeDestruction()
@@ -524,8 +523,12 @@ namespace codetools
             return;
         }
         seenVersion_ = version;
-        syncPresets();
-        syncTargets();
+        const bool presetsChanged = syncPresets();
+        const bool targetsChanged = syncTargets();
+        if (presetsChanged || targetsChanged)
+        {
+            context_->commands->invalidate();
+        }
         onSessionChanged(*this);
         // The editors parse with the selected preset's compile_commands.json.
         const std::filesystem::path database = session_.binaryDir();
@@ -580,7 +583,7 @@ namespace codetools
             }
             statusLabel_->setText(text);
         }
-        updateButtons(status.running);
+        showRunning(status.running);
 
         const std::vector<build::Diagnostic> problems = session_.diagnostics();
         if (status.running || status.hasRun)
@@ -691,42 +694,33 @@ namespace codetools
         }
     }
 
-    void BuildController::syncPresets()
+    bool BuildController::syncPresets()
     {
-        if (presetList_ == nullptr || presetModel_ == nullptr)
-        {
-            return;
-        }
         const std::vector<build::Choice> choices = session_.choices();
         std::vector<std::string> ids;
         for (const build::Choice& c : choices)
         {
             ids.push_back(c.id);
         }
-        updating_ = true;
+        bool changed = false;
         if (ids != choiceIds_)
         {
+            changed = true;
             choiceIds_ = ids;
-            presetModel_->clear();
+            presetRows_.clear();
             for (const build::Choice& c : choices)
             {
-                presetModel_->addItem(c.displayName);
+                presetRows_.push_back(c.displayName);
             }
         }
-        const std::string selected = session_.selected();
-        std::optional<std::size_t> index;
-        for (std::size_t i = 0; i < choiceIds_.size(); ++i)
-        {
-            if (choiceIds_[i] == selected)
-            {
-                index = i;
-            }
-        }
-        presetList_->setSelectedIndex(index);
-        updating_ = false;
+        const auto it = std::find(choiceIds_.begin(), choiceIds_.end(), session_.selected());
+        const std::optional<std::size_t> row = it == choiceIds_.end() ? std::nullopt : std::optional<std::size_t>(it - choiceIds_.begin());
+        changed = changed || row != presetRow_;
+        presetRow_ = row;
+        return changed;
     }
 
-    void BuildController::syncTargets()
+    bool BuildController::syncTargets()
     {
         const std::vector<build::TargetInfo> targets = session_.targets();
         // The user's pick comes back once a configure lists it again.
@@ -735,30 +729,28 @@ namespace codetools
         {
             session_.selectTarget(preferredTarget_);
         }
-        if (targetList_ == nullptr || targetModel_ == nullptr)
-        {
-            return;
-        }
         std::vector<std::string> names{""};
         for (const build::TargetInfo& t : targets)
         {
             names.push_back(t.name);
         }
-        updating_ = true;
+        bool changed = false;
         if (names != targetNames_)
         {
+            changed = true;
             targetNames_ = names;
-            targetModel_->clear();
-            targetModel_->addItem(targets.empty() ? "All targets (configure to list them)" : "All targets");
+            targetRows_.clear();
+            targetRows_.push_back(targets.empty() ? "All targets (configure to list them)" : "All targets");
             for (const build::TargetInfo& t : targets)
             {
-                targetModel_->addItem(t.name + "  (" + t.kind + ")");
+                targetRows_.push_back(t.name + "  (" + t.kind + ")");
             }
         }
-        const std::string selected = session_.selectedTarget();
-        const auto it = std::find(targetNames_.begin(), targetNames_.end(), selected);
-        targetList_->setSelectedIndex(it == targetNames_.end() ? std::optional<std::size_t>(0) : std::optional<std::size_t>(it - targetNames_.begin()));
-        updating_ = false;
+        const auto it = std::find(targetNames_.begin(), targetNames_.end(), session_.selectedTarget());
+        const std::size_t row = it == targetNames_.end() ? 0 : static_cast<std::size_t>(it - targetNames_.begin());
+        changed = changed || targetRow_ != row;
+        targetRow_ = row;
+        return changed;
     }
 
     void BuildController::appendOutput(const std::vector<std::string>& lines)
@@ -784,19 +776,16 @@ namespace codetools
         output_->caret().setPosition(newui::text::TextPosition(model.length()));
     }
 
-    void BuildController::updateButtons(bool running)
+    void BuildController::showRunning(bool running)
     {
-        for (const auto& [button, command] : buttons_)
+        if (cancelButton_ != nullptr && cancelButton_->isVisible() != running)
         {
-            button->setEnabled(command == "build.cancel" ? running : !running);
+            cancelButton_->setVisible(running);
         }
-        if (presetList_ != nullptr)
+        if (shownRunning_ != running)
         {
-            presetList_->setEnabled(!running);
-        }
-        if (targetList_ != nullptr)
-        {
-            targetList_->setEnabled(!running);
+            shownRunning_ = running;
+            context_->commands->invalidate();
         }
         updateFixButtons();
     }

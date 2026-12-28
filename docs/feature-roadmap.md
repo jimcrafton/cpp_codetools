@@ -479,7 +479,22 @@ toolbars that areas and editors add. The Designer's toolbar moves there, and Cla
   focused view.
 - newui: `View::setClickTakesFocus(false)` (a press leaves the keyboard where it is), and toolbar icons drawn in `currentColor`
   take the text color, for dark mode.
-- Not yet: menus don't show the icons; drop-down and custom items come with TB-1 and TB-3.
+- Not yet: menus don't show the icons; custom items come with TB-3.
+
+**TB-1 as built (2026-12-27):**
+- Build toolbar (`BuildController::toolbar()`): the preset and target lists, Configure, Build, Rebuild, Clean, Cancel. The Build
+  panel keeps a status row: the status, "Create bob.json5", and a Cancel that shows while something runs.
+- Debug toolbar: Start Debugging / Continue, Start Without Debugging, Break, Stop, Restart | Step Over, Into, Out | Toggle
+  Breakpoint, Attach.
+- `ToolbarItem::list(ToolbarDropDown)`: rows, selected row and enabled are functions read at each refresh, as a command's state is;
+  the list keeps its own copy of the rows, so nothing depends on which goes first when the window closes.
+- New: `debug.restart` (Ctrl+Shift+F5). What F5 built is built again; a program that was picked is just started again. Off for
+  an attached process, a dump, and a program MCP started.
+- Changed: the steps need a stopped program, Break a running one, F5 is off while the program runs, and Toggle Breakpoint needs a
+  C++ or text editor.
+- `Command::tooltip` is a function, for a button whose meaning changes ("Start Debugging", "Continue").
+- newui: `clickTakesFocus()` is inherited and a view can turn it on again: a list does take the keyboard, for its arrow keys and
+  Escape, and keeps it after a pick.
 
 Viability: Now.
 - Touches `ide/` (window, commands, the build and debug areas) and one option in `DesignerView`.

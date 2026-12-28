@@ -27,7 +27,7 @@ namespace codetools
 
         ~RunController() override;
 
-        // Adds debug.continue, debug.stop, run.start and run.settings. After the other controllers' bind().
+        // Adds debug.continue, debug.stop, debug.restart, run.start and run.settings. After the other controllers' bind().
         void bind(IdeContext& context, BuildController& build, DebuggerController& debugger, WorkspaceController& workspace);
         // F5 starts the debugger's launch choice whatever the build has (--debug-exe).
         void setAlwaysLaunchChoice(bool always) { alwaysLaunchChoice_ = always; }
@@ -57,9 +57,13 @@ namespace codetools
         };
 
         void begin(Mode mode);
+        // Builds `target` ("all" while the targets are not known yet), then starts it.
+        void beginTarget(Mode mode, const std::string& target);
+        // Ends what is debugged and starts it again: built first if it was then.
+        void restart();
         void beginLaunchChoice(Mode mode);
         void buildFinished(const build::Status& status);
-        void launch(Mode mode, const LaunchPlan& plan);
+        void launch(Mode mode, const LaunchPlan& plan, const std::string& target);
         void runProgram(const LaunchPlan& plan);
         // A bob uefi target: under QEMU with OVMF, or why not.
         void runUefi(Mode mode, const std::string& target);

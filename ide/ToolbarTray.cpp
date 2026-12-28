@@ -60,21 +60,45 @@ namespace codetools
             button->setIcon(icon);
         }
         button->setDesiredSize(newui::Size(width, kButtonSize));
-        connect(button->onMouseEntered, [this, button](newui::View&, const newui::Point&, std::uint32_t, std::uint32_t) {
-            startTooltip(*button);
-            return newui::SyncReturn::Ignored;
-        });
-        connect(button->onMouseLeft, [this](newui::View&, const newui::Point&, std::uint32_t, std::uint32_t) {
-            hideTooltip();
-            return newui::SyncReturn::Ignored;
-        });
-        connect(button->onMouseDown, [this](newui::View&, const newui::Point&, std::uint32_t, std::uint32_t) {
-            hideTooltip();
-            return newui::SyncReturn::Ignored;
-        });
+        addTooltip(*button);
         toolbar.addChild(button);
         updateLayout();
         return *button;
+    }
+
+    newui::DropDownList& ToolbarTray::addDropDown(newui::Toolbar& toolbar, const std::string& name, float width)
+    {
+        auto* list = new newui::DropDownList();
+        list->setName(name);
+        list->setClickTakesFocus(true);
+        list->setDesiredSize(newui::Size(width, kButtonSize));
+        auto params = std::make_unique<newui::FlexLayoutParams>();
+        params->setCrossAxisAlignment(newui::CrossAxisAlignment::Center);
+        list->setLayoutParams(std::move(params));
+        addTooltip(*list);
+        toolbar.addChild(list);
+        auto* gap = new newui::SubView();
+        gap->setVisible(true);
+        gap->setDesiredSize(newui::Size(kDropDownGap, 0.0f));
+        toolbar.addChild(gap);
+        updateLayout();
+        return *list;
+    }
+
+    void ToolbarTray::addTooltip(newui::SubView& item)
+    {
+        connect(item.onMouseEntered, [this, &item](newui::View&, const newui::Point&, std::uint32_t, std::uint32_t) {
+            startTooltip(item);
+            return newui::SyncReturn::Ignored;
+        });
+        connect(item.onMouseLeft, [this](newui::View&, const newui::Point&, std::uint32_t, std::uint32_t) {
+            hideTooltip();
+            return newui::SyncReturn::Ignored;
+        });
+        connect(item.onMouseDown, [this](newui::View&, const newui::Point&, std::uint32_t, std::uint32_t) {
+            hideTooltip();
+            return newui::SyncReturn::Ignored;
+        });
     }
 
     void ToolbarTray::addSeparator(newui::Toolbar& toolbar)
@@ -152,7 +176,7 @@ namespace codetools
         }
     }
 
-    void ToolbarTray::startTooltip(newui::ToolbarButton& button)
+    void ToolbarTray::startTooltip(newui::SubView& item)
     {
         hideTooltip();
         newui::RunLoop& loop = newui::RunLoop::current();
@@ -160,13 +184,13 @@ namespace codetools
         {
             return;
         }
-        tooltipTimer_ = loop.postDelayed(this, std::chrono::milliseconds(kTooltipDelayMs), [this, &button]() {
+        tooltipTimer_ = loop.postDelayed(this, std::chrono::milliseconds(kTooltipDelayMs), [this, &item]() {
             tooltipTimer_ = newui::RunLoop::kInvalidTimerHandle;
             std::string text;
-            onTooltipWanted.syncCallFirst(*this, button, text);
+            onTooltipWanted.syncCallFirst(*this, item, text);
             if (!text.empty() && rootView() != nullptr)
             {
-                const newui::Point at = button.localToScreen(newui::Point(0.0f, button.bounds().size().height + kTooltipGap));
+                const newui::Point at = item.localToScreen(newui::Point(0.0f, item.bounds().size().height + kTooltipGap));
                 tooltip_->show(newui::win32::toHWND(rootView()->windowHandle()), static_cast<long>(at.x), static_cast<long>(at.y),
                               newui::utf8ToWide(text));
             }

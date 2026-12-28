@@ -167,9 +167,9 @@ namespace codetools
 
     std::string CommandsController::tooltip(const std::string& id) const
     {
-        const std::string& own = commandFor(id, "tooltip").tooltip;
+        const std::function<std::string()>& own = commandFor(id, "tooltip").tooltip;
         const std::string& key = label(id).shortcut;
-        return (own.empty() ? title(id) : own) + (key.empty() ? std::string() : " (" + key + ")");
+        return (own ? own() : title(id)) + (key.empty() ? std::string() : " (" + key + ")");
     }
 
     const std::string& CommandsController::icon(const std::string& id) const
