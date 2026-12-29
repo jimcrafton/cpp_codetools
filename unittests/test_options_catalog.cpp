@@ -153,7 +153,7 @@ TEST(OptionsCatalog, ToolsAndDirectoriesHasTheFolderListsAndBobsPathsUnderTheirO
         }
     }
     EXPECT_EQ(keys, (std::vector<std::string>{"CodeTools.build.toolFolders", "CodeTools.build.includeFolders", "CodeTools.build.libraryFolders",
-                                              "CodeTools.build.namedFolders", "CodeTools.bob.root", "CodeTools.bob.qemu", "CodeTools.bob.ovmf"}));
+                                              "CodeTools.build.namedFolders", "CodeTools.build.winstaller", "CodeTools.bob.root", "CodeTools.bob.qemu", "CodeTools.bob.ovmf"}));
     std::wstring list;
     for (int i = 0; i < 40; ++i)
     {

@@ -276,18 +276,19 @@ void BuildSession::line(const std::string& text) {
     bump();
 }
 
-void BuildSession::fail(const std::string& message) {
-    line("error: " + message);
+void BuildSession::report(Severity severity, const std::string& message) {
+    line(std::string(severityName(severity)) + ": " + message);
     Diagnostic d;
+    d.severity = severity;
     d.message = message;
     d.tool = "ide";
     std::lock_guard<std::mutex> lock(mutex_);
-    ++status_.errors;
+    ++(severity == Severity::Error ? status_.errors : status_.warnings);
     diagnostics_.push_back(std::move(d));
     bump();
 }
 
-bool BuildSession::step(Backend& backend, const std::string& choice, const std::vector<std::string>& args, const Environment& env,
+bool BuildSession::step(const Backend& backend, const std::vector<std::string>& args, OutputParser& parser, const Environment& env,
                         int& exitCode) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -296,7 +297,6 @@ bool BuildSession::step(Backend& backend, const std::string& choice, const std::
         }
     }
     line("> " + commandLine(args));
-    const std::unique_ptr<OutputParser> parser = backend.parser(choice);
     const auto addDiagnostics = [this](std::vector<Diagnostic> found) {
         if (found.empty()) {
             return;
@@ -319,8 +319,10 @@ bool BuildSession::step(Backend& backend, const std::string& choice, const std::
     std::string error;
     exitCode = -1;
     if (!process_.start(options, [&](const std::string& text) {
-            line(text);
-            addDiagnostics(parser->feed(text));
+            if (const std::optional<std::string> shown = parser.shown(text)) {
+                line(*shown);
+            }
+            addDiagnostics(parser.feed(text));
         }, [&](int code) { exitCode = code; }, error)) {
         fail(error);
         return false;
@@ -333,7 +335,7 @@ bool BuildSession::step(Backend& backend, const std::string& choice, const std::
         }
     }
     process_.wait();
-    addDiagnostics(parser->finish());
+    addDiagnostics(parser.finish());
     return exitCode == 0;
 }
 
@@ -352,7 +354,7 @@ void BuildSession::run(Action action, std::shared_ptr<Backend> backend, Choice c
         if (configure.empty()) {
             line("Nothing to configure.");
         } else {
-            ok = step(*backend, choice.id, configure, env, exitCode);
+            ok = step(*backend, configure, *backend->parser(choice.id), env, exitCode);
         }
     }
     if (ok && action != Action::Configure) {
@@ -367,6 +369,9 @@ void BuildSession::run(Action action, std::shared_ptr<Backend> backend, Choice c
             if (!steps[i].note.empty()) {
                 line(steps[i].note);
             }
+            if (!steps[i].warning.empty()) {
+                report(Severity::Warning, steps[i].warning);
+            }
             if (steps[i].work) {
                 error.clear();
                 ok = steps[i].work([this](const std::string& text) { line(text); }, error);
@@ -374,7 +379,8 @@ void BuildSession::run(Action action, std::shared_ptr<Backend> backend, Choice c
                     fail(error);
                 }
             } else if (!steps[i].command.empty()) {
-                ok = step(*backend, choice.id, steps[i].command, env, exitCode);
+                const std::unique_ptr<OutputParser> parser = steps[i].parser ? steps[i].parser() : backend->parser(choice.id);
+                ok = step(*backend, steps[i].command, *parser, env, exitCode);
             }
             std::lock_guard<std::mutex> lock(mutex_);
             ok = ok && !cancelRequested_;

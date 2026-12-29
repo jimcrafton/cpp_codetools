@@ -1,4 +1,5 @@
 #include "build/bobbackend.h"
+#include "build/installer.h"
 #include "build/process.h"
 
 #include <algorithm>
@@ -243,6 +244,14 @@ bool BobBackend::upToDate(const bob::Project& project, const bob::Profile& profi
 
 bool BobBackend::buildSteps(const std::string& choice, Action action, const std::string& target, std::vector<BuildStep>& steps,
                             std::string& error) {
+    if (action == Action::Installer) {
+        InstallerPlan plan;   // bob has no install step: the config's own "source" says what ships
+        if (!plan.prepare(folder_, buildDir(choice), error) || !buildSteps(choice, Action::Build, "", steps, error)) {
+            return false;
+        }
+        plan.addPackageStep(false, steps);
+        return true;
+    }
     bob::Project project;
     std::filesystem::path bobc;
     bool json = false;

@@ -102,11 +102,12 @@ public:
 
 private:
     void run(Action action, std::shared_ptr<Backend> backend, Choice choice, std::string target);
-    // One child process to its end; false when it failed or was cancelled.
-    bool step(Backend& backend, const std::string& choice, const std::vector<std::string>& args, const Environment& env, int& exitCode);
+    // One child process to its end, its output read by `parser`; false when it failed or was cancelled.
+    bool step(const Backend& backend, const std::vector<std::string>& args, OutputParser& parser, const Environment& env, int& exitCode);
     void line(const std::string& text);
-    // An error of the IDE's own (no tool to run): to the output and the problems.
-    void fail(const std::string& message);
+    // An error or warning of the IDE's own (no tool to run): to the output and the problems.
+    void report(Severity severity, const std::string& message);
+    void fail(const std::string& message) { report(Severity::Error, message); }
     void bump() { ++version_; }
 
     const std::shared_ptr<DevEnvironmentSource> devEnv_;

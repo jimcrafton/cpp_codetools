@@ -474,7 +474,9 @@ Viability: Now.
 - Shares menu and command registration with every lane, so its conflicts are small and frequent: land TB-0 quickly.
 - TB-1's preset and target drop-downs are the Build panel's existing controls moved, not new code.
 
-### 40. Build Installer (Windows) — *New* (2026-12-21)
+### 40. Build Installer (Windows) — *MSI built* (2026-12-26); Inno Setup and zip not started
+
+**Built:** Build > Build Installer makes an MSI with `winstaller.exe`; see `ide-plan.md`, "Build Installer".
 
 A GUI app usually needs an installer. The IDE drives existing packagers and our own small MSI tool; no installer engine
 or visual installer designer in the IDE.

@@ -17,7 +17,7 @@ namespace build {
 
 class DevEnvironmentSource;
 
-enum class Action { Configure, Build, Rebuild, Clean };
+enum class Action { Configure, Build, Rebuild, Clean, Installer };
 
 const char* actionName(Action action);
 
@@ -40,10 +40,12 @@ struct TargetInfo {
 };
 
 // One step of a run: a child process (`command`), or work done in the IDE's process (`work`: bob's Clean deletes
-// files); `note` goes to the output first. A run stops at the first step that fails.
+// files); `note` goes to the output first, and `warning` to the problems too. A run stops at the first step that fails.
 struct BuildStep {
     std::string note;
+    std::string warning;
     std::vector<std::string> command;
+    std::function<std::unique_ptr<OutputParser>()> parser;   // what reads the command's output; empty: the backend's
     std::function<bool(const std::function<void(const std::string&)>& say, std::string& error)> work;
 };
 
@@ -84,7 +86,8 @@ public:
     virtual bool needsConfigure(const std::string& choice) const = 0;
     // Also makes the build folder ready for it. Empty: nothing to configure (bob).
     virtual std::vector<std::string> configureCommand(const std::string& choice) = 0;
-    // The steps of an action (Build, Rebuild or Clean; target "" = all), in order; none when there is nothing to do.
+    // The steps of an action (Build, Rebuild, Clean or Installer; target "" = all), in order; none when there is nothing
+    // to do. Installer builds everything, then makes the MSI (build/installer.h).
     // False, with `error`, when it can't be planned (bob: a module that can't be found, an import cycle).
     virtual bool buildSteps(const std::string& choice, Action action, const std::string& target, std::vector<BuildStep>& steps,
                             std::string& error) = 0;

@@ -22,6 +22,8 @@ REQUIRED = ["codetools.exe", "codetools_mcp.exe", "libclang.dll", "dbgeng.dll", 
             "vcruntime140_1.dll", "Resources/codetools.newui", "Resources/explorer.newui", "Resources/textinputdialog.newui",
             "Resources/templates/console/template.json5"]
 UNWANTED = re.compile(r"\.(pdb|ilk|lib|exp|bak)$|(^|/)__pycache__(/|$)|_tests?\.exe$|^testharness", re.IGNORECASE)
+# In a program with the static Debug runtime, which winstaller.exe has when it is built for Debug.
+STATIC_DEBUG_RUNTIME = b"Run-Time Check Failure"
 DEBUG_RUNTIME = re.compile(rb"(?i)\b(msvcp140d|vcruntime140d|ucrtbased)\.dll")
 
 
@@ -43,6 +45,13 @@ def cache_value(build_dir, name):
     return found[1] if found else ""
 
 
+def add_winstaller(exe, stage):
+    """Ships the winstaller.exe that builds this MSI: the IDE's Build Installer looks for it beside codetools.exe."""
+    if STATIC_DEBUG_RUNTIME in exe.read_bytes():
+        sys.exit(f"{exe} is a Debug build, and it ships with codetools. Give a Release one.")
+    shutil.copyfile(exe, stage / "winstaller.exe")
+
+
 def check_stage(stage):
     files = [path.relative_to(stage).as_posix() for path in stage.rglob("*") if path.is_file()]
     present = {file.lower() for file in files}
@@ -62,7 +71,8 @@ def check_stage(stage):
 def main():
     parser = argparse.ArgumentParser(description="Builds the codetools MSI from a Release build.")
     parser.add_argument("--build-dir", type=Path, default=ROOT / "out/ninja/ninja-release")
-    parser.add_argument("--winstaller", type=Path, help="winstaller.exe; not needed with --stage-only")
+    parser.add_argument("--winstaller", type=Path, help="a Release winstaller.exe: it makes the MSI, and ships in it "
+                        "for Build Installer; not needed with --stage-only")
     parser.add_argument("--cmake", default="cmake")
     parser.add_argument("--stage-only", action="store_true", help="stop before building the MSI")
     options = parser.parse_args()
@@ -83,6 +93,8 @@ def main():
     for component in COMPONENTS:
         subprocess.run([options.cmake, "--install", str(build_dir), "--prefix", str(stage), "--component", component],
                        check=True, stdout=subprocess.DEVNULL)
+    if options.winstaller is not None:
+        add_winstaller(options.winstaller, stage)
     check_stage(stage)
     print(f"Version {version}")
     if options.stage_only:

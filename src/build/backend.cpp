@@ -15,6 +15,8 @@ const char* actionName(Action action) {
         return "Rebuild";
     case Action::Clean:
         return "Clean";
+    case Action::Installer:
+        return "Build Installer";
     }
     return "";
 }

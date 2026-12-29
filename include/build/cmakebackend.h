@@ -44,7 +44,7 @@ public:
     std::vector<std::string> configureCommand(const std::string& choice) override;
     bool buildSteps(const std::string& choice, Action action, const std::string& target, std::vector<BuildStep>& steps,
                     std::string& error) override;
-    // The one step's command: cmake --build.
+    // Build, Rebuild and Clean's one command: cmake --build.
     std::vector<std::string> buildCommand(const std::string& choice, Action action, const std::string& target);
     std::unique_ptr<OutputParser> parser(const std::string& choice) const override;
 
@@ -59,6 +59,7 @@ private:
     // The presets a choice names (call with mutex_ held).
     ConfigurePreset configureOf(const std::string& choice) const;
     std::optional<BuildPreset> buildPresetOf(const std::string& choice) const;
+    std::string configurationOf(const std::string& choice) const;   // Debug, Release, ...
     void loaderMain();
     void bump() { ++version_; }
 
