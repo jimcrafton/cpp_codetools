@@ -7,6 +7,7 @@
 #include <dbgeng.h>
 #include <wrl/client.h>
 
+#include "dbg/bobruntime.h"
 #include "dbg/codeview.h"
 
 #include <algorithm>
@@ -169,14 +170,45 @@ std::vector<DxRow> parseDx(const std::string& text) {
             }
         }
         row.var.hasChildren = row.var.value.empty() || !isPrimitiveType(row.var.type);
+        if (row.var.value.rfind("Value unavailable error", 0) == 0) { // optimized away, or before the function's first line
+            row.var.value = "not available here";
+            row.var.hasChildren = false;
+        }
         rows.push_back(std::move(row));
     }
     return rows;
 }
 
+// dx reads C++, so a bob name such as `double` or `short` needs its quoted form; so does a Natvis item ("[count]").
+bool isPlainDxName(const std::string& name) {
+    static const std::set<std::string> keywords = {
+        "alignas", "alignof", "and", "asm", "auto", "bool", "break", "case", "catch", "char", "char16_t", "char32_t", "class",
+        "const", "constexpr", "const_cast", "continue", "decltype", "default", "delete", "do", "double", "dynamic_cast",
+        "else", "enum", "explicit", "export", "extern", "false", "float", "for", "friend", "goto", "if", "inline", "int",
+        "long", "mutable", "namespace", "new", "noexcept", "not", "nullptr", "operator", "or", "private", "protected",
+        "public", "register", "reinterpret_cast", "return", "short", "signed", "sizeof", "static", "static_assert",
+        "static_cast", "struct", "switch", "template", "thread_local", "throw", "true", "try", "typedef", "typeid",
+        "typename", "union", "unsigned", "using", "var", "virtual", "void", "volatile", "wchar_t", "while", "xor"};
+    if (name.empty() || isdigit((unsigned char)name[0]) || keywords.count(name) != 0) {
+        return false;
+    }
+    for (const char c : name) {
+        if (!isalnum((unsigned char)c) && c != '_') {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string dxMember(const std::string& parent, bool pointer, const std::string& name) {
+    return parent + (pointer ? "->" : ".") + (isPlainDxName(name) ? name : "@\"" + name + "\"");
+}
+
 // Child rows (the shallowest indented ones) of a `dx -r1` result.
 std::vector<Variable> childRows(const std::string& text, const std::string& parentExpr, size_t maxChildren) {
     auto rows = parseDx(text);
+    const std::string parentType = rows.empty() || rows[0].indent != 0 ? std::string() : rows[0].var.type;
+    const bool pointer = !parentType.empty() && parentType.back() == '*';
     size_t minIndent = std::string::npos;
     for (auto& r : rows) {
         if (r.indent > 0) {
@@ -192,18 +224,50 @@ std::vector<Variable> childRows(const std::string& text, const std::string& pare
             break;
         }
         bool index = r.var.name.size() > 1 && r.var.name[0] == '[' && isdigit((unsigned char)r.var.name[1]);
-        r.var.expression = parentExpr + (index ? "" : ".") + r.var.name;
+        r.var.expression = index ? parentExpr + r.var.name : dxMember(parentExpr, pointer, r.var.name);
         out.push_back(std::move(r.var));
     }
     return out;
 }
 
+// Compares equal for the same file however its path is spelled.
+std::wstring pathKey(const std::filesystem::path& path) {
+    std::wstring key = path.lexically_normal().wstring();
+    for (wchar_t& c : key) {
+        c = c == L'/' ? L'\\' : (wchar_t)::towlower(c);
+    }
+    return key;
+}
+
+// How many trailing parts (the file name first) two pathKey()s share.
+size_t commonTail(const std::wstring& a, const std::wstring& b) {
+    size_t parts = 0;
+    size_t i = 0;
+    for (; i < a.size() && i < b.size() && a[a.size() - 1 - i] == b[b.size() - 1 - i]; ++i) {
+        if (a[a.size() - 1 - i] == L'\\') {
+            ++parts;
+        }
+    }
+    const bool aEnds = i == a.size() || a[a.size() - 1 - i] == L'\\';
+    const bool bEnds = i == b.size() || b[b.size() - 1 - i] == L'\\';
+    return parts + (aEnds && bEnds && i > 0 ? 1 : 0);
+}
+
+bool endsWith(const std::wstring& s, const std::wstring& tail) {
+    return s.size() >= tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
+}
+
 bool dxError(const std::string& text, std::string& message) {
-    if (text.find("***") != std::string::npos) {
+    // At the start of a line: a string's value may say "Error:" too.
+    const auto lineStart = [&text](const char* what) {
+        const size_t at = text.rfind(what, 0) == 0 ? 0 : text.find(std::string("\n") + what);
+        return at == 0 || at == std::string::npos ? at : at + 1;
+    };
+    if (lineStart("***") != std::string::npos) {
         message = "unknown symbol or type information missing";
         return true;
     }
-    size_t e = text.find("Error:");
+    size_t e = lineStart("Error:");
     if (e != std::string::npos) {
         size_t eol = text.find('\n', e);
         message = trim(text.substr(e + 6, eol == std::string::npos ? std::string::npos : eol - e - 6));
@@ -222,8 +286,8 @@ struct DebugSession::Impl {
     // Engine-thread data (the COM objects of one live session).
     struct Engine {
         ComPtr<IDebugClient5> client;
-        ComPtr<IDebugControl4> control;
-        ComPtr<IDebugSymbols3> symbols;
+        ComPtr<IDebugControl5> control;
+        ComPtr<IDebugSymbols5> symbols;
         ComPtr<IDebugDataSpaces4> data;
         bool running = false;
         bool initialDone = false;
@@ -231,6 +295,15 @@ struct DebugSession::Impl {
         std::set<ULONG64> pdbChecked;           // module bases whose recorded PDB path was looked at
         std::set<std::wstring> symbolFolders;   // folders appended to the symbol path (lower case)
         std::map<ULONG64, std::string> dumpPdbPaths;   // a dump's module list: base -> recorded PDB path
+        std::map<ULONG64, std::wstring> bobModules;   // base -> pathKey() of the folder bob's runtime was built from
+    };
+
+    // One engine breakpoint: an address of a BpRec's line.
+    struct Place {
+        IDebugBreakpoint2* bp = nullptr;   // owned by the engine, dead after EndSession
+        ULONG engineId = DEBUG_ANY_ID;
+        uint64_t address = 0;
+        uint64_t module = 0;
     };
 
     struct BpRec {
@@ -243,7 +316,11 @@ struct DebugSession::Impl {
         uint64_t address = 0; // data breakpoints
         uint32_t size = 0;
         DataAccess access = DataAccess::Write;
-        IDebugBreakpoint2* bp = nullptr; // owned by the engine; null until inserted, dead after EndSession
+        bool enabled = true;
+        std::vector<Place> places; // none until the line is found in a loaded module
+        SourceLocation bound;
+        std::string note;
+        uint32_t hits = 0; // this session, where the condition held
     };
 
     struct EventCb : IDebugEventCallbacksWide {
@@ -260,22 +337,15 @@ struct DebugSession::Impl {
         STDMETHOD_(ULONG, Release)() override { return 1; }
         STDMETHOD(GetInterestMask)(PULONG mask) override {
             *mask = DEBUG_EVENT_BREAKPOINT | DEBUG_EVENT_EXCEPTION | DEBUG_EVENT_EXIT_PROCESS | DEBUG_EVENT_CREATE_PROCESS |
-                    DEBUG_EVENT_LOAD_MODULE;
+                    DEBUG_EVENT_LOAD_MODULE | DEBUG_EVENT_UNLOAD_MODULE;
             return S_OK;
         }
         STDMETHOD(Breakpoint)(PDEBUG_BREAKPOINT2 bp) override {
-            owner->pending.kind = StopKind::Breakpoint;
             ULONG engineId = 0;
-            if (bp && SUCCEEDED(bp->GetId(&engineId))) {
-                for (auto& r : owner->bps) {
-                    ULONG rid = 0;
-                    if (r.bp && SUCCEEDED(r.bp->GetId(&rid)) && rid == engineId) {
-                        owner->pending.breakpointId = r.id;
-                    }
-                }
+            if (bp == nullptr || FAILED(bp->GetId(&engineId))) {
+                return DEBUG_STATUS_BREAK;
             }
-            // Not BREAK: let the engine run the breakpoint's command (conditions) and pass count first.
-            return DEBUG_STATUS_NO_CHANGE;
+            return owner->breakpointHit(engineId) ? DEBUG_STATUS_BREAK : DEBUG_STATUS_IGNORE_EVENT;
         }
         STDMETHOD(Exception)(PEXCEPTION_RECORD64 rec, ULONG firstChance) override {
             DWORD code = (DWORD)rec->ExceptionCode;
@@ -336,9 +406,13 @@ struct DebugSession::Impl {
         }
         STDMETHOD(LoadModule)(ULONG64 file, ULONG64 base, ULONG, PCWSTR, PCWSTR image, ULONG, ULONG) override {
             owner->followRecordedPdb(base, imageName(file, image));
+            owner->moduleLoaded(base);
             return DEBUG_STATUS_NO_CHANGE;
         }
-        STDMETHOD(UnloadModule)(PCWSTR, ULONG64) override { return DEBUG_STATUS_NO_CHANGE; }
+        STDMETHOD(UnloadModule)(PCWSTR, ULONG64 base) override {
+            owner->moduleUnloaded(base);
+            return DEBUG_STATUS_NO_CHANGE;
+        }
         STDMETHOD(SystemError)(ULONG, ULONG) override { return DEBUG_STATUS_NO_CHANGE; }
         STDMETHOD(SessionStatus)(ULONG) override { return S_OK; }
         STDMETHOD(ChangeDebuggeeState)(ULONG, ULONG64) override { return S_OK; }
@@ -387,6 +461,8 @@ struct DebugSession::Impl {
     bool dumpMode = false;
     std::atomic<bool> policyCpp{false};
     std::atomic<bool> policyOther{false};
+    std::atomic<bool> policyBobTraps{true};
+    std::atomic<bool> policyBobContracts{true};
 
     // The target's process handle, for breakNow() from any thread (valid until EndSession).
     std::mutex ctlMu;
@@ -399,8 +475,19 @@ struct DebugSession::Impl {
     StopInfo pending;
     StopKind lastStopKind = StopKind::None;
     StopKind defaultStop = StopKind::Break;
-    int stepIntoBudget = 0;   // > 0 while a step into may still move past code without source
-    static constexpr int kStepIntoBudget = 16;
+    enum class StepKind { None, Into, Over, Out };
+    // A step on its way: it goes on when it ends in code that is not the user's (keepStepping).
+    struct StepRun {
+        StepKind kind = StepKind::None;
+        ULONG64 function = 0;   // the start of the function it began in, and the line
+        ULONG line = 0;
+        bool wasOutside = false;   // it has been in other code since
+        int budget = 0;
+    };
+    static constexpr int kStepBudget = 512;   // moves of one step; generated code is walked an instruction at a time
+    StepRun step;
+    std::vector<Place> trapPlaces;       // bobRuntimeTrap in every bob module
+    std::vector<Place> contractPlaces;   // bobContractFailed
     bool exited = false;
     uint32_t exitCode = 0;
     EventCb events;
@@ -487,16 +574,12 @@ struct DebugSession::Impl {
             info.condition = r.condition;
             info.hitCount = r.hitCount;
             info.size = r.size;
-            info.pending = true;
-            if (r.bp) {
-                ULONG flags = 0;
-                ULONG64 addr = 0;
-                if (SUCCEEDED(r.bp->GetFlags(&flags)) && !(flags & DEBUG_BREAKPOINT_DEFERRED) &&
-                    SUCCEEDED(r.bp->GetOffset(&addr))) {
-                    info.pending = false;
-                    info.bound.address = addr;
-                    lineAt(addr, info.bound);
-                }
+            info.pending = r.places.empty();
+            info.enabled = r.enabled;
+            info.note = r.note;
+            info.bound = r.bound;
+            for (const Place& p : r.places) {
+                info.addresses.push_back(p.address);
             }
             out.push_back(std::move(info));
         }
@@ -517,9 +600,9 @@ struct DebugSession::Impl {
 
     std::vector<StackFrame> readStack() {
         std::vector<StackFrame> out;
-        DEBUG_STACK_FRAME frames[kMaxFrames] = {};
+        DEBUG_STACK_FRAME_EX frames[kMaxFrames] = {};
         ULONG filled = 0;
-        if (FAILED(eng->control->GetStackTrace(0, 0, 0, frames, kMaxFrames, &filled))) {
+        if (FAILED(eng->control->GetStackTraceEx(0, 0, 0, frames, kMaxFrames, &filled))) {
             return out;
         }
         for (ULONG i = 0; i < filled; ++i) {
@@ -527,15 +610,24 @@ struct DebugSession::Impl {
             f.index = i;
             f.ip = frames[i].InstructionOffset;
             uint64_t lookup = i == 0 ? f.ip : f.ip - 1; // caller frames: the call, not the return address
-            wchar_t name[512] = {};
-            if (SUCCEEDED(eng->symbols->GetNameByOffsetWide(lookup, name, 512, nullptr, nullptr))) {
+            const ULONG inlined = frames[i].InlineFrameContext;   // an inlined function is a frame of its own
+            wchar_t name[1024] = {};
+            if (SUCCEEDED(eng->symbols->GetNameByInlineContextWide(lookup, inlined, name, 1024, nullptr, nullptr))) {
                 std::string full = toUtf8(name);
                 size_t bang = full.find('!');
                 f.module = bang == std::string::npos ? std::string() : full.substr(0, bang);
                 f.function = bang == std::string::npos ? full : full.substr(bang + 1);
             }
-            lineAt(lookup, f.where);
+            wchar_t file[1024] = {};
+            ULONG line = 0;
+            if (SUCCEEDED(eng->symbols->GetLineByInlineContextWide(lookup, inlined, &line, file, 1024, nullptr, nullptr))) {
+                f.where.file = std::filesystem::path(file);
+                f.where.line = line;
+            }
             f.where.address = f.ip;
+            f.external = !isUserCode(lookup, f.where, f.function);
+            const std::wstring extension = pathKey(f.where.file.extension());
+            f.language = f.where.line == 0 ? "" : extension == L".bob" || extension == L".bobi" ? "bob" : "cpp";
             out.push_back(std::move(f));
         }
         return out;
@@ -559,9 +651,14 @@ struct DebugSession::Impl {
             eng->client->SetEventCallbacksWide(nullptr);
             eng->client->SetOutputCallbacksWide(nullptr);
         }
-        for (auto& r : bps) {
-            r.bp = nullptr; // the engine freed them
+        for (auto& r : bps) {   // the engine freed them
+            r.places.clear();
+            r.bound = {};
+            r.note.clear();
         }
+        trapPlaces.clear();
+        contractPlaces.clear();
+        step = {};
         eng.reset();
     }
 
@@ -583,8 +680,8 @@ struct DebugSession::Impl {
             *error = hrText("DebugCreate failed", hr);
             return nullptr;
         }
-        e->client->QueryInterface(IID_IDebugControl4, (void**)e->control.GetAddressOf());
-        e->client->QueryInterface(IID_IDebugSymbols3, (void**)e->symbols.GetAddressOf());
+        e->client->QueryInterface(IID_IDebugControl5, (void**)e->control.GetAddressOf());
+        e->client->QueryInterface(IID_IDebugSymbols5, (void**)e->symbols.GetAddressOf());
         e->client->QueryInterface(IID_IDebugDataSpaces4, (void**)e->data.GetAddressOf());
         if (!e->control || !e->symbols || !e->data) {
             *error = "dbgeng interfaces unavailable";
@@ -654,23 +751,9 @@ struct DebugSession::Impl {
                           "; add a local symbol folder to load them\n");
             return;
         }
-        if (appendSymbolFolder(*folder)) {
-            rebindPending();
-        }
+        appendSymbolFolder(*folder);
     }
 
-    // A source breakpoint waiting for a module was evaluated before its load event reached followRecordedPdb, so it
-    // missed the folder just added: evaluating it again finds the module's (still deferred) symbols there.
-    void rebindPending() {
-        for (auto& r : bps) {
-            ULONG flags = 0;
-            if (r.bp == nullptr || r.kind != BreakpointKind::Source || FAILED(r.bp->GetFlags(&flags)) ||
-                !(flags & DEBUG_BREAKPOINT_DEFERRED)) {
-                continue;
-            }
-            r.bp->SetOffsetExpressionWide(lineExpression(r).c_str());
-        }
-    }
     // Every loaded module not seen in a load event yet (a dump's, or one loaded before attaching).
     void followAllRecordedPdbs() {
         ULONG loaded = 0;
@@ -694,6 +777,9 @@ struct DebugSession::Impl {
         defaultStop = StopKind::InitialBreak;
         pending = {};
         exited = false;
+        for (auto& r : bps) {
+            r.hits = 0;
+        }
         eng = std::move(e);
     }
 
@@ -765,70 +851,492 @@ struct DebugSession::Impl {
         }
     }
 
-    // After the first stop: breakpoints requested before launch.
-    void insertAll() {
-        for (auto& r : bps) {
-            if (!r.bp) {
-                insert(r);
+    // ---- breakpoints ------------------------------------------------------------------
+
+    void removePlaces(std::vector<Place>& places) {
+        for (const Place& p : places) {
+            if (eng) {
+                eng->control->RemoveBreakpoint2(p.bp);
             }
         }
+        places.clear();
     }
 
-    // A resolved source breakpoint must land on a real line of the requested file (a line past the end
-    // otherwise binds to a compiler "hidden line" marker). Deferred ones are fine: they bind later.
-    bool boundToRealLine(IDebugBreakpoint2* bp, const BpRec& r) {
-        ULONG flags = 0;
-        ULONG64 addr = 0;
-        if (FAILED(bp->GetFlags(&flags)) || (flags & DEBUG_BREAKPOINT_DEFERRED)) {
+    ULONG64 moduleOf(uint64_t address) {
+        ULONG64 base = 0;
+        return SUCCEEDED(eng->symbols->GetModuleByOffset(address, 0, nullptr, &base)) ? base : 0;
+    }
+
+    bool addPlace(std::vector<Place>& places, uint64_t address, bool enabled) {
+        Place p;
+        if (FAILED(eng->control->AddBreakpoint2(DEBUG_BREAKPOINT_CODE, DEBUG_ANY_ID, &p.bp)) || p.bp == nullptr) {
+            return false;
+        }
+        if (FAILED(p.bp->SetOffset(address)) || FAILED(p.bp->GetId(&p.engineId))) {
+            eng->control->RemoveBreakpoint2(p.bp);
+            return false;
+        }
+        p.address = address;
+        p.module = moduleOf(address);
+        if (enabled) {
+            p.bp->AddFlags(DEBUG_BREAKPOINT_ENABLED);
+        }
+        places.push_back(p);
+        return true;
+    }
+
+    // Inside the engine's callback: whether this hit is a stop. Conditions and counts are the user breakpoint's, whichever
+    // of its addresses was reached.
+    bool breakpointHit(ULONG engineId) {
+        const auto has = [engineId](const std::vector<Place>& places) {
+            return std::any_of(places.begin(), places.end(), [engineId](const Place& p) { return p.engineId == engineId; });
+        };
+        if (has(trapPlaces) || has(contractPlaces)) {
+            const bool contract = has(contractPlaces);
+            if (!(contract ? policyBobContracts : policyBobTraps)) {
+                return false;
+            }
+            pending = {};
+            pending.kind = StopKind::Trap;
+            pending.text = contract ? contractText() : trapText();
             return true;
         }
-        if (FAILED(bp->GetOffset(&addr))) {
-            return false;
+        for (BpRec& r : bps) {
+            if (!has(r.places)) {
+                continue;
+            }
+            if (!conditionHolds(r)) {
+                return false;
+            }
+            ++r.hits;
+            if (r.hits < r.hitCount) {
+                return false;
+            }
+            if (pending.kind != StopKind::Trap) {
+                pending = {};
+                pending.kind = StopKind::Breakpoint;
+                pending.breakpointId = r.id;
+            }
+            return true;
         }
+        // Not ours: a step's or `gu`'s own, or one set with a raw engine command.
+        return true;
+    }
+
+    // A condition that can't be evaluated stops, and says so.
+    bool conditionHolds(const BpRec& r) {
+        if (r.condition.empty()) {
+            return true;
+        }
+        eng->symbols->ResetScope();
+        DEBUG_VALUE value = {};
+        if (FAILED(eng->control->EvaluateWide((L"@@c++(" + toWide(r.condition) + L")").c_str(), DEBUG_VALUE_INT64, &value, nullptr))) {
+            appendConsole("breakpoint " + std::to_string(r.id) + ": can't evaluate its condition: " + r.condition + "\n");
+            return true;
+        }
+        return value.I64 != 0;
+    }
+
+    // At a function's first instruction, before its prologue moves anything: argument `index` (0-based) of the x64 ABI.
+    uint64_t argumentAtEntry(size_t index) {
+        static const char* const names[] = {"rcx", "rdx", "r8", "r9"};
+        ComPtr<IDebugRegisters2> regs;
+        if (FAILED(eng->client.As(&regs))) {
+            return 0;
+        }
+        ULONG number = 0;
+        DEBUG_VALUE value = {};
+        if (index < 4) {
+            return SUCCEEDED(regs->GetIndexByName(names[index], &number)) && SUCCEEDED(regs->GetValue(number, &value)) ? value.I64 : 0;
+        }
+        ULONG64 stack = 0;
+        uint64_t slot = 0;
+        ULONG got = 0;
+        regs->GetStackOffset(&stack);
+        const uint64_t at = stack + 8 + 8 * index;
+        return SUCCEEDED(eng->data->ReadVirtual(at, &slot, sizeof slot, &got)) && got == sizeof slot ? slot : 0;
+    }
+
+    std::string stringAt(uint64_t address) {
+        constexpr ULONG kMaxText = 1024;
+        char text[kMaxText] = {};
+        if (address == 0 || FAILED(eng->data->ReadMultiByteStringVirtual(address, kMaxText, text, kMaxText, nullptr))) {
+            return {};
+        }
+        text[kMaxText - 1] = '\0';
+        return text;
+    }
+
+    std::string trapText() { return bobTrapText(static_cast<int32_t>(argumentAtEntry(0))); }
+
+    std::string contractText() {
+        return bobContractText(static_cast<int32_t>(argumentAtEntry(0)), stringAt(argumentAtEntry(1)), stringAt(argumentAtEntry(2)));
+    }
+
+    // Loads the module's symbols (deferred until now), and finds out whether it is a bob program. Windows' own modules are
+    // left alone: nobody sets breakpoints there, and with a symbol server each would be a download.
+    void lookAtModule(ULONG64 base) {
+        ULONG index = 0;
+        wchar_t image[1024] = {};
+        wchar_t name[256] = {};
+        if (FAILED(eng->symbols->GetModuleByOffset(base, 0, &index, nullptr)) ||
+            FAILED(eng->symbols->GetModuleNameStringWide(DEBUG_MODNAME_MODULE, index, base, name, 256, nullptr))) {
+            return;
+        }
+        eng->symbols->GetModuleNameStringWide(DEBUG_MODNAME_IMAGE, index, base, image, 1024, nullptr);
+        wchar_t windows[MAX_PATH] = {};
+        ::GetWindowsDirectoryW(windows, MAX_PATH);
+        if (pathKey(image).rfind(pathKey(windows) + L"\\", 0) == 0) {
+            return;
+        }
+        const auto address = [&](const char* function) {
+            ULONG64 at = 0;
+            const std::wstring symbol = std::wstring(name) + L"!" + toWide(function);
+            return SUCCEEDED(eng->symbols->GetOffsetByNameWide(symbol.c_str(), &at)) ? at : 0;
+        };
+        const ULONG64 trap = address(kBobTrapFunction);
+        if (trap == 0) {
+            return;
+        }
+        // <bob>/src/runtime/core/trap.cpp: everything in C++ under <bob>/src is bob's own.
         SourceLocation where;
-        if (!lineAt(addr, where) || where.line == 0xFEEFEE || where.line == 0xF00F00) {
-            return false;
+        lineAt(trap, where);
+        const std::filesystem::path source = pathKey(where.file);
+        const bool known = endsWith(source.wstring(), L"\\src\\runtime\\core\\trap.cpp");
+        eng->bobModules[base] = known ? source.parent_path().parent_path().parent_path().wstring() + L"\\" : std::wstring();
+        if (eng->isDump) {
+            return;
         }
-        return _wcsicmp(where.file.filename().c_str(), r.file.filename().c_str()) == 0;
+        addPlace(trapPlaces, trap, true);
+        if (const ULONG64 contract = address(kBobContractFunction)) {
+            addPlace(contractPlaces, contract, true);
+        }
     }
 
-    // Backtick source-line form; a not-yet-loaded module leaves it deferred until the module loads.
-    static std::wstring lineExpression(const BpRec& r) {
-        return L"`" + r.file.filename().wstring() + L":" + std::to_wstring(r.line) + L"`";
+    void lookAtAllModules() {
+        ULONG loaded = 0;
+        ULONG unloaded = 0;
+        if (FAILED(eng->symbols->GetNumberModules(&loaded, &unloaded))) {
+            return;
+        }
+        for (ULONG i = 0; i < loaded; ++i) {
+            ULONG64 base = 0;
+            if (SUCCEEDED(eng->symbols->GetModuleByIndex(i, &base))) {
+                lookAtModule(base);
+            }
+        }
     }
 
-    bool insert(BpRec& r) {
-        bool data = r.kind == BreakpointKind::Data;
-        IDebugBreakpoint2* bp = nullptr;
-        if (FAILED(eng->control->AddBreakpoint2(data ? DEBUG_BREAKPOINT_DATA : DEBUG_BREAKPOINT_CODE, DEBUG_ANY_ID,
-                                                &bp)) ||
-            !bp) {
+    // From the engine's load event, before any of the module's code runs. Before the initial stop, lookAtAllModules does it.
+    void moduleLoaded(ULONG64 base) {
+        if (!eng || !eng->initialDone) {
+            return;
+        }
+        lookAtModule(base);
+        if (resolveAll()) {
+            auto infos = breakpointInfos();
+            publish([&](Snapshot& s) { s.breakpoints = std::move(infos); });
+        }
+    }
+
+    // Its addresses are gone: an engine breakpoint left there would keep the target from going on.
+    void moduleUnloaded(ULONG64 base) {
+        if (!eng) {
+            return;
+        }
+        eng->bobModules.erase(base);
+        eng->pdbChecked.erase(base);
+        bool changed = false;
+        const auto drop = [&](std::vector<Place>& places) {
+            for (size_t i = places.size(); i-- > 0;) {
+                if (places[i].module == base) {
+                    eng->control->RemoveBreakpoint2(places[i].bp);
+                    places.erase(places.begin() + (std::ptrdiff_t)i);
+                    changed = true;
+                }
+            }
+        };
+        drop(trapPlaces);
+        drop(contractPlaces);
+        for (BpRec& r : bps) {
+            drop(r.places);
+            if (r.kind == BreakpointKind::Source && r.places.empty()) {
+                r.bound = {};
+                r.note.clear();
+            }
+        }
+        if (changed) {
+            auto infos = breakpointInfos();
+            publish([&](Snapshot& s) { s.breakpoints = std::move(infos); });
+        }
+    }
+
+    // An address of a line, as the engine lists it.
+    struct LineEntry {
+        uint64_t address = 0;
+        uint32_t line = 0;
+        bool inlined = false;
+        SourceLocation where;   // empty for an inlined one: its address belongs to the function it was inlined into
+    };
+
+    // Every entry for `file` (a full path, or a name alone; the engine takes a path no module has for its name alone) and
+    // the line. nearest: DEBUG_GSEL_ALLOW_LOWER and/or _HIGHER.
+    std::vector<LineEntry> entriesFor(const std::wstring& file, uint32_t line, ULONG nearest = 0) {
+        std::vector<LineEntry> out;
+        // Ordinary and inlined places come from separate calls.
+        for (const ULONG inlined : {0ul, (ULONG)DEBUG_GSEL_INLINE_CALLSITE}) {
+            const ULONG flags = DEBUG_GSEL_NO_SYMBOL_LOADS | inlined | (nearest != 0 ? nearest | DEBUG_GSEL_NEAREST_ONLY : 0);
+            std::vector<DEBUG_SYMBOL_SOURCE_ENTRY> entries(64);
+            ULONG count = 0;
+            HRESULT hr = eng->symbols->GetSourceEntriesByLineWide(line, file.c_str(), flags, entries.data(), (ULONG)entries.size(), &count);
+            if (SUCCEEDED(hr) && count > entries.size()) {
+                entries.resize(count);
+                hr = eng->symbols->GetSourceEntriesByLineWide(line, file.c_str(), flags, entries.data(), (ULONG)entries.size(), &count);
+            }
+            if (FAILED(hr)) {
+                continue;
+            }
+            for (size_t i = 0; i < count && i < entries.size(); ++i) {
+                LineEntry e;
+                e.address = entries[i].Offset;
+                e.line = entries[i].StartLine;
+                e.inlined = inlined != 0;
+                // The compiler's "hidden line" markers are no lines.
+                if (e.line == 0xFEEFEE || e.line == 0xF00F00 || (nearest == 0 && (line < e.line || line > entries[i].EndLine))) {
+                    continue;
+                }
+                if (!e.inlined && !lineAt(e.address, e.where)) {
+                    continue;
+                }
+                out.push_back(std::move(e));
+            }
+        }
+        return out;
+    }
+
+    static std::vector<LineEntry> inFile(std::vector<LineEntry> entries, const std::wstring& key) {
+        std::vector<LineEntry> out;
+        for (LineEntry& e : entries) {
+            if (e.inlined || pathKey(e.where.file) == key) {
+                out.push_back(std::move(e));
+            }
+        }
+        return out;
+    }
+
+    // Where the function around `address` starts (0: no symbol).
+    uint64_t functionStart(uint64_t address) {
+        ULONG64 displacement = 0;
+        wchar_t name[8] = {};
+        return SUCCEEDED(eng->symbols->GetNameByOffsetWide(address, name, 8, nullptr, &displacement)) ? address - displacement : 0;
+    }
+
+    // The next line below `line` that has code in a function `line` is in: one that starts at or above it.
+    std::vector<LineEntry> nextInFunction(const std::wstring& file, const std::wstring& key, uint32_t line) {
+        constexpr int kMaxLines = 64;
+        uint32_t at = line + 1;
+        for (int i = 0; i < kMaxLines; ++i) {
+            uint32_t next = 0;
+            for (const LineEntry& e : inFile(entriesFor(file, at, DEBUG_GSEL_ALLOW_HIGHER), key)) {
+                if (!e.inlined && e.line >= at && (next == 0 || e.line < next)) {
+                    next = e.line;
+                }
+            }
+            if (next == 0) {
+                break;
+            }
+            std::vector<LineEntry> found;
+            for (LineEntry& e : inFile(entriesFor(file, next), key)) {
+                SourceLocation start;
+                const uint64_t function = e.inlined ? 0 : functionStart(e.address);
+                if (function != 0 && lineAt(function, start) && start.line <= line && pathKey(start.file) == key) {
+                    found.push_back(std::move(e));
+                }
+            }
+            if (!found.empty()) {
+                return found;
+            }
+            at = next + 1;
+        }
+        return {};
+    }
+
+    // No jump, call or return between two addresses of a function.
+    bool runsStraight(uint64_t from, uint64_t to) {
+        constexpr uint64_t kMaxPrologue = 256;
+        if (to - from > kMaxPrologue) {
             return false;
         }
-        if (data) {
-            ULONG access = r.access == DataAccess::Write       ? DEBUG_BREAK_WRITE
-                           : r.access == DataAccess::ReadWrite ? (DEBUG_BREAK_READ | DEBUG_BREAK_WRITE)
-                                                               : DEBUG_BREAK_EXECUTE;
-            if (FAILED(bp->SetOffset(r.address)) || FAILED(bp->SetDataParameters(r.size, access))) {
-                eng->control->RemoveBreakpoint2(bp);
+        for (ULONG64 at = from; at < to;) {
+            char text[256] = {};
+            ULONG64 next = 0;
+            if (FAILED(eng->control->Disassemble(at, 0, text, sizeof text, nullptr, &next)) || next <= at) {
                 return false;
             }
-        } else {
-            bp->SetOffsetExpressionWide(lineExpression(r).c_str());
-            if (!boundToRealLine(bp, r)) {
-                eng->control->RemoveBreakpoint2(bp);
+            // "00007ff6`f20d1244 7502            jne     ..."
+            const std::string line = text;
+            const size_t code = line.find(' ');
+            const size_t gap = code == std::string::npos ? code : line.find(' ', code + 1);
+            const size_t name = gap == std::string::npos ? gap : line.find_first_not_of(' ', gap);
+            if (name == std::string::npos || line[name] == 'j' || line.compare(name, 4, "call") == 0 || line.compare(name, 3, "ret") == 0) {
                 return false;
             }
+            at = next;
         }
-        if (!r.condition.empty()) {
-            std::wstring cmd = L"j (@@c++(" + toWide(r.condition) + L")) '';'gc'";
-            bp->SetCommandWide(cmd.c_str());
+        return true;
+    }
+
+    // Two entries of a line with only that line's code between them are one place: a one-line function's header and body.
+    // At a function's start the last one straight-line code reaches counts (the arguments are in place there), else the first.
+    std::vector<uint64_t> placesOf(std::vector<LineEntry> entries) {
+        std::sort(entries.begin(), entries.end(), [](const LineEntry& a, const LineEntry& b) { return a.address < b.address; });
+        std::vector<uint64_t> out;
+        for (const LineEntry& e : entries) {
+            if (!out.empty() && out.back() == e.address) {
+                continue;
+            }
+            const uint64_t function = e.inlined ? 0 : functionStart(e.address);
+            SourceLocation before;
+            if (!out.empty() && function != 0 && function < e.address && functionStart(out.back()) == function &&
+                lineAt(e.address - 1, before) && before.line == e.line) {
+                if (runsStraight(function, e.address)) {
+                    out.back() = e.address;
+                }
+                continue;
+            }
+            out.push_back(e.address);
         }
-        if (r.hitCount > 0) {
-            bp->SetPassCount(r.hitCount);
+        return out;
+    }
+
+    // Puts a source breakpoint wherever its line is now, keeping the places it has that still count. True when it changed.
+    bool resolve(BpRec& r) {
+        const std::wstring key = pathKey(r.file);
+        const std::wstring full = r.file.lexically_normal().make_preferred().wstring();
+        std::string note;
+        std::vector<LineEntry> entries;
+        const bool hasFolder = r.file.is_absolute();
+        // The full path, when some module has it.
+        if (hasFolder) {
+            entries = inFile(entriesFor(full, r.line), key);
+            const bool exact = std::any_of(entries.begin(), entries.end(), [](const LineEntry& e) { return !e.inlined; });
+            bool known = exact;
+            if (!known) {
+                const auto around = inFile(entriesFor(full, r.line, DEBUG_GSEL_ALLOW_LOWER | DEBUG_GSEL_ALLOW_HIGHER), key);
+                known = std::any_of(around.begin(), around.end(), [](const LineEntry& e) { return !e.inlined; });
+            }
+            if (known) {
+                if (entries.empty()) {
+                    entries = nextInFunction(full, key, r.line);
+                }
+                return place(r, entries, note);
+            }
+            entries.clear();
         }
-        bp->AddFlags(DEBUG_BREAKPOINT_ENABLED);
-        r.bp = bp;
+        // By name: of several files with it, the one whose folders fit best.
+        const std::wstring name = r.file.filename().wstring();
+        std::vector<LineEntry> named = entriesFor(name, r.line);
+        const bool exact = !named.empty();
+        if (!exact) {
+            named = entriesFor(name, r.line, DEBUG_GSEL_ALLOW_LOWER | DEBUG_GSEL_ALLOW_HIGHER);
+        }
+        size_t best = 0;
+        std::set<std::wstring> files;
+        for (const LineEntry& e : named) {
+            if (e.inlined) {
+                continue;
+            }
+            const std::wstring file = pathKey(e.where.file);
+            const size_t tail = commonTail(file, key);
+            if (tail > best) {
+                best = tail;
+                files.clear();
+            }
+            if (tail == best && tail > 0) {
+                files.insert(file);
+            }
+        }
+        for (const std::wstring& file : files) {
+            for (LineEntry& e : exact ? inFile(named, file) : nextInFunction(file, file, r.line)) {
+                if (!e.inlined) {
+                    entries.push_back(std::move(e));
+                }
+            }
+        }
+        if (files.empty()) {   // only inlined code has the line
+            entries = exact ? named : std::vector<LineEntry>{};
+        }
+        if (hasFolder && !entries.empty()) {
+            note = "matched by file name only";
+            if (files.size() == 1) {
+                note += ": the program was built from " + toUtf8(entries.front().where.file.wstring());
+            } else if (files.size() > 1) {
+                note += ": " + std::to_string(files.size()) + " files have it";
+            }
+        }
+        return place(r, entries, note);
+    }
+
+    bool place(BpRec& r, const std::vector<LineEntry>& entries, const std::string& note) {
+        const std::vector<uint64_t> addresses = placesOf(entries);
+        bool changed = note != r.note;
+        r.note = note;
+        for (size_t i = r.places.size(); i-- > 0;) {
+            if (std::find(addresses.begin(), addresses.end(), r.places[i].address) == addresses.end()) {
+                eng->control->RemoveBreakpoint2(r.places[i].bp);
+                r.places.erase(r.places.begin() + (std::ptrdiff_t)i);
+                changed = true;
+            }
+        }
+        for (const uint64_t address : addresses) {
+            const bool there = std::any_of(r.places.begin(), r.places.end(), [address](const Place& p) { return p.address == address; });
+            if (!there && addPlace(r.places, address, r.enabled)) {
+                changed = true;
+            }
+        }
+        r.bound = {};
+        if (!r.places.empty()) {
+            r.bound.address = r.places.front().address;
+            r.bound.file = r.file;
+            r.bound.line = r.line;
+            for (const LineEntry& e : entries) {
+                if (e.address == r.bound.address) {
+                    r.bound.line = e.line;
+                    if (!e.inlined) {
+                        r.bound.file = e.where.file;
+                    }
+                }
+            }
+        }
+        return changed;
+    }
+
+    bool resolveAll() {
+        bool changed = false;
+        for (BpRec& r : bps) {
+            if (r.kind == BreakpointKind::Source) {
+                changed = resolve(r) || changed;
+            }
+        }
+        return changed;
+    }
+
+    bool insertData(BpRec& r) {
+        Place p;
+        if (FAILED(eng->control->AddBreakpoint2(DEBUG_BREAKPOINT_DATA, DEBUG_ANY_ID, &p.bp)) || p.bp == nullptr) {
+            return false;
+        }
+        ULONG access = r.access == DataAccess::Write       ? DEBUG_BREAK_WRITE
+                       : r.access == DataAccess::ReadWrite ? (DEBUG_BREAK_READ | DEBUG_BREAK_WRITE)
+                                                           : DEBUG_BREAK_EXECUTE;
+        if (FAILED(p.bp->SetOffset(r.address)) || FAILED(p.bp->SetDataParameters(r.size, access)) || FAILED(p.bp->GetId(&p.engineId))) {
+            eng->control->RemoveBreakpoint2(p.bp);
+            return false;
+        }
+        p.address = r.address;
+        p.bp->AddFlags(DEBUG_BREAKPOINT_ENABLED);
+        r.places.push_back(p);
+        r.bound.address = r.address;
         return true;
     }
 
@@ -866,50 +1374,150 @@ struct DebugSession::Impl {
             stop.kind = defaultStop;
         }
         pending = {};
-        if (stop.kind == StopKind::Step && stepIntoBudget > 0 && stepPastCodeWithoutSource()) {
-            return;   // still stepping
+        if (stop.kind == StopKind::Step && step.kind != StepKind::None && keepStepping()) {
+            return;   // still on its way
         }
-        stepIntoBudget = 0;
+        step = {};
         lastStopKind = stop.kind;
         if (!eng->initialDone) {
             eng->initialDone = true;
             stop.kind = StopKind::InitialBreak;
             followAllRecordedPdbs();   // before anything loads symbols
             loadNatvis();
-            insertAll();
+            lookAtAllModules();
+            resolveAll();
             recordTargetProcess();
         }
-        eng->symbols->SetScopeFrameByIndex(0); // dx/locals scope follows the top frame after every stop
         auto stack = readStack();
+        // dx/locals scope: the top frame, or at a trap the code that failed, below the runtime's own frames.
+        uint32_t selected = 0;
+        if (stop.kind == StopKind::Trap) {
+            for (const StackFrame& f : stack) {
+                if (!f.external) {
+                    selected = f.index;
+                    break;
+                }
+            }
+        }
+        eng->symbols->SetScopeFrameByIndexEx(DEBUG_FRAME_DEFAULT, selected);
         auto infos = breakpointInfos();
         publish([&](Snapshot& s) {
             s.state = SessionState::Paused;
             s.stop = stop;
-            s.current = stack.empty() ? SourceLocation{} : stack.front().where;
+            s.selectedFrame = selected;
+            ++s.stops;
+            s.current = selected < stack.size() ? stack[selected].where : SourceLocation{};
             s.stack = std::move(stack);
             s.breakpoints = std::move(infos);
         });
     }
 
-    // A step into that stopped where there is no source line goes on: through a jump stub (an incremental-link ILT
-    // entry or an import thunk) into its target, out of any other function. False: stop here.
-    bool stepPastCodeWithoutSource() {
-        --stepIntoBudget;
-        DEBUG_STACK_FRAME frame{};
-        ULONG filled = 0;
-        if (FAILED(eng->control->GetStackTrace(0, 0, 0, &frame, 1, &filled)) || filled == 0) {
+    // ---- whose code, and stepping through it ------------------------------------------
+
+    // The bob program or DLL an address is in; null for any other module.
+    const std::wstring* bobModule(uint64_t address) {
+        const auto it = eng->bobModules.find(moduleOf(address));
+        return it == eng->bobModules.end() ? nullptr : &it->second;
+    }
+
+    // The user's code: it has source lines, and is neither bob's runtime (which has them too) nor what starts a program.
+    bool isUserCode(uint64_t address, const SourceLocation& where, const std::string& function) {
+        static const std::set<std::string> startup = {"mainCRTStartup", "wmainCRTStartup", "WinMainCRTStartup", "wWinMainCRTStartup",
+                                                      "_DllMainCRTStartup", "dllmain_dispatch", "invoke_main", "__scrt_common_main",
+                                                      "__scrt_common_main_seh"};
+        if (where.line == 0 || startup.count(function) != 0) {
             return false;
         }
+        const std::wstring* bob = bobModule(address);
+        if (bob == nullptr) {
+            return true;
+        }
+        const std::wstring file = pathKey(where.file);
+        if (endsWith(file, L".bob")) {
+            return function != "bobMain";   // compiled around `main`, on its line
+        }
+        return bob->empty() || file.rfind(*bob, 0) != 0;
+    }
+
+    // Where the target is, for a step.
+    struct Position {
+        uint64_t ip = 0;
+        ULONG64 function = 0;
+        SourceLocation where;
+        bool user = false;
+        bool lineStart = false;   // on the first instruction of a line's code
+    };
+
+    Position here() {
+        Position p;
+        ComPtr<IDebugRegisters2> regs;
+        ULONG64 ip = 0;
+        if (FAILED(eng->client.As(&regs)) || FAILED(regs->GetInstructionOffset(&ip))) {
+            return p;
+        }
+        p.ip = ip;
+        wchar_t file[1024] = {};
+        wchar_t name[1024] = {};
         ULONG line = 0;
-        if (SUCCEEDED(eng->symbols->GetLineByOffset(frame.InstructionOffset, &line, nullptr, 0, nullptr, nullptr)) && line != 0) {
+        ULONG64 intoLine = 0;
+        ULONG64 intoFunction = 0;
+        if (SUCCEEDED(eng->symbols->GetNameByOffsetWide(ip, name, 1024, nullptr, &intoFunction))) {
+            p.function = ip - intoFunction;
+        }
+        if (SUCCEEDED(eng->symbols->GetLineByOffsetWide(ip, &line, file, 1024, nullptr, &intoLine))) {
+            p.where.file = std::filesystem::path(file);
+            p.where.line = line;
+            p.lineStart = intoLine == 0;
+        }
+        const std::string full = toUtf8(name);
+        const size_t bang = full.find('!');
+        p.user = isUserCode(ip, p.where, bang == std::string::npos ? full : full.substr(bang + 1));
+        return p;
+    }
+
+    void beginStep(StepKind kind) {
+        const Position p = here();
+        // Out of code without source, one step is what was asked for.
+        if (!p.user && kind != StepKind::Into) {
+            return;
+        }
+        step.kind = kind;
+        step.function = p.function;
+        step.line = p.where.line;
+        step.budget = kStepBudget;
+    }
+
+    HRESULT runOut() { return eng->control->ExecuteWide(DEBUG_OUTCTL_THIS_CLIENT, L"gu", DEBUG_EXECUTE_NOT_LOGGED); }
+
+    // A step stopped here: when this is not the user's code it goes on, and true comes back. Into: through a jump stub (an
+    // incremental-link entry, an import thunk) and bob's generated code (dispatch, thunks) into what they call, back out of
+    // anything else, and on along the line. Over and out: to the nearest caller that is the user's.
+    bool keepStepping() {
+        if (--step.budget <= 0) {
             return false;
         }
-        unsigned char code[2] = {};
-        ULONG got = 0;
-        const bool read = SUCCEEDED(eng->data->ReadVirtual(frame.InstructionOffset, code, sizeof code, &got)) && got == sizeof code;
-        const bool jump = read && (code[0] == 0xE9 || code[0] == 0xEB || (code[0] == 0xFF && code[1] == 0x25));   // jmp rel32/rel8/[rip+x]
-        const HRESULT hr = jump ? eng->control->SetExecutionStatus(DEBUG_STATUS_STEP_INTO)
-                                : eng->control->ExecuteWide(DEBUG_OUTCTL_THIS_CLIENT, L"gu", DEBUG_EXECUTE_NOT_LOGGED);
+        const Position p = here();
+        const bool into = step.kind == StepKind::Into;
+        HRESULT hr = E_FAIL;
+        if (p.user) {
+            // Back from code that was skipped, in the middle of the line the step began on: there may be more calls in it.
+            if (!into || !step.wasOutside || p.lineStart || p.function != step.function || p.where.line != step.line) {
+                return false;
+            }
+            hr = eng->control->SetExecutionStatus(DEBUG_STATUS_STEP_INTO);
+        } else {
+            step.wasOutside = true;
+            if (into && (isJump(p.ip) || (p.where.line == 0 && bobModule(p.ip) != nullptr))) {
+                hr = eng->control->SetExecutionStatus(DEBUG_STATUS_STEP_INTO);   // one instruction: there are no lines
+            } else if (userCallerBelow()) {
+                hr = runOut();
+            } else if (step.line != 0) {
+                // The last of the user's code has returned (out of main, or of a callback): the program runs on.
+                step = {};
+                defaultStop = StopKind::Break;
+                hr = eng->control->SetExecutionStatus(DEBUG_STATUS_GO);
+            }
+        }
         if (FAILED(hr)) {
             return false;
         }
@@ -917,10 +1525,26 @@ struct DebugSession::Impl {
         return true;
     }
 
+    bool isJump(uint64_t address) {
+        unsigned char code[2] = {};
+        ULONG got = 0;
+        const bool read = SUCCEEDED(eng->data->ReadVirtual(address, code, sizeof code, &got)) && got == sizeof code;
+        return read && (code[0] == 0xE9 || code[0] == 0xEB || (code[0] == 0xFF && code[1] == 0x25));   // jmp rel32/rel8/[rip+x]
+    }
+
+    bool userCallerBelow() {
+        for (const StackFrame& f : readStack()) {
+            if (f.index > 0 && !f.external) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // Starts the target moving; the caller already set the state to Running.
     void go(StopKind expected, const std::function<HRESULT(Engine&)>& action) {
         defaultStop = expected;
-        stepIntoBudget = 0;
+        step = {};
         pending = {};
         HRESULT hr = action(*eng);
         if (FAILED(hr)) {
@@ -1096,6 +1720,8 @@ Result DebugSession::breakNow() {
 void DebugSession::setExceptionPolicy(const ExceptionPolicy& policy) {
     impl_->policyCpp = policy.breakOnCpp;
     impl_->policyOther = policy.breakOnOtherFirstChance;
+    impl_->policyBobTraps = policy.breakOnBobTraps;
+    impl_->policyBobContracts = policy.breakOnBobContracts;
 }
 
 void DebugSession::terminate() {
@@ -1125,21 +1751,26 @@ Result DebugSession::resume() {
 }
 
 Result DebugSession::stepOver() {
-    return impl_->runControl(StopKind::Step,
-                             [](Impl::Engine& e) { return e.control->SetExecutionStatus(DEBUG_STATUS_STEP_OVER); });
+    Impl* impl = impl_.get();
+    return impl->runControl(StopKind::Step, [impl](Impl::Engine& e) {
+        impl->beginStep(Impl::StepKind::Over);
+        return e.control->SetExecutionStatus(DEBUG_STATUS_STEP_OVER);
+    });
 }
 
 Result DebugSession::stepInto() {
     Impl* impl = impl_.get();
     return impl->runControl(StopKind::Step, [impl](Impl::Engine& e) {
-        impl->stepIntoBudget = Impl::kStepIntoBudget;
+        impl->beginStep(Impl::StepKind::Into);
         return e.control->SetExecutionStatus(DEBUG_STATUS_STEP_INTO);
     });
 }
 
 Result DebugSession::stepOut() {
-    return impl_->runControl(StopKind::Step, [](Impl::Engine& e) {
-        return e.control->ExecuteWide(DEBUG_OUTCTL_THIS_CLIENT, L"gu", DEBUG_EXECUTE_NOT_LOGGED);
+    Impl* impl = impl_.get();
+    return impl->runControl(StopKind::Step, [impl](Impl::Engine&) {
+        impl->beginStep(Impl::StepKind::Out);
+        return impl->runOut();
     });
 }
 
@@ -1163,7 +1794,7 @@ Result DebugSession::addBreakpoint(const BreakpointSpec& spec, uint32_t* id) {
         rec.condition = spec.condition;
         rec.hitCount = spec.hitCount;
         if (impl->eng && impl->eng->initialDone) {
-            impl->insert(rec);
+            impl->resolve(rec);
         }
         uint32_t result = rec.id;
         impl->bps.push_back(std::move(rec));
@@ -1189,7 +1820,7 @@ Result DebugSession::addDataBreakpoint(const DataBreakpointSpec& spec, uint32_t*
         rec.address = spec.address;
         rec.size = spec.size;
         rec.access = spec.access;
-        if (!impl->insert(rec)) {
+        if (!impl->insertData(rec)) {
             return Result::fail("the engine rejected the data breakpoint (size/alignment/hardware slots)");
         }
         if (id) {
@@ -1207,14 +1838,36 @@ Result DebugSession::removeBreakpoint(uint32_t id) {
     bool found = impl->call([impl, id] {
         for (size_t i = 0; i < impl->bps.size(); ++i) {
             if (impl->bps[i].id == id) {
-                if (impl->bps[i].bp && impl->eng) {
-                    impl->eng->control->RemoveBreakpoint2(impl->bps[i].bp);
-                }
+                impl->removePlaces(impl->bps[i].places);
                 impl->bps.erase(impl->bps.begin() + (std::ptrdiff_t)i);
                 auto infos = impl->breakpointInfos();
                 impl->publish([&](Snapshot& s) { s.breakpoints = std::move(infos); });
                 return true;
             }
+        }
+        return false;
+    });
+    return found ? Result{} : Result::fail("no such breakpoint");
+}
+
+Result DebugSession::setBreakpointEnabled(uint32_t id, bool enabled) {
+    Impl* impl = impl_.get();
+    bool found = impl->call([impl, id, enabled] {
+        for (auto& r : impl->bps) {
+            if (r.id != id) {
+                continue;
+            }
+            r.enabled = enabled;
+            for (const Impl::Place& p : r.places) {
+                if (enabled) {
+                    p.bp->AddFlags(DEBUG_BREAKPOINT_ENABLED);
+                } else {
+                    p.bp->RemoveFlags(DEBUG_BREAKPOINT_ENABLED);
+                }
+            }
+            auto infos = impl->breakpointInfos();
+            impl->publish([&](Snapshot& s) { s.breakpoints = std::move(infos); });
+            return true;
         }
         return false;
     });
@@ -1246,6 +1899,7 @@ Result DebugSession::selectThread(uint32_t engineId) {
         impl->eng->symbols->SetScopeFrameByIndex(0);
         auto stack = impl->readStack();
         impl->publish([&](Snapshot& s) {
+            s.selectedFrame = 0;
             s.current = stack.empty() ? SourceLocation{} : stack.front().where;
             s.stack = std::move(stack);
         });
@@ -1256,8 +1910,13 @@ Result DebugSession::selectThread(uint32_t engineId) {
 Result DebugSession::selectFrame(uint32_t index) {
     Impl* impl = impl_.get();
     return impl->whenPaused([impl, index] {
-        HRESULT hr = impl->eng->symbols->SetScopeFrameByIndex(index);
-        return FAILED(hr) ? Result::fail(hrText("no such frame", hr)) : Result{};
+        HRESULT hr = impl->eng->symbols->SetScopeFrameByIndexEx(DEBUG_FRAME_DEFAULT, index);
+        if (FAILED(hr)) {
+            return Result::fail(hrText("no such frame", hr));
+        }
+        std::lock_guard<std::mutex> lock(impl->mu);
+        impl->snap.selectedFrame = index;   // the target did not move: the version stays
+        return Result{};
     });
 }
 
@@ -1268,10 +1927,13 @@ Result DebugSession::locals(std::vector<Variable>& out) {
         for (const char* group : {"@$curframe.Parameters", "@$curframe.LocalVariables"}) {
             std::string text = impl->runCaptured(std::string("dx -r1 ") + group);
             for (auto& v : childRows(text, "", 1000)) {
-                v.expression = v.name; // plain names resolve in the current scope
+                // Plain names resolve in the current scope.
+                v.expression = isPlainDxName(v.name) ? v.name : std::string(group) + ".@\"" + v.name + "\"";
                 out.push_back(std::move(v));
             }
         }
+        // dx sorts by name; a bob message's receiver comes first.
+        std::stable_partition(out.begin(), out.end(), [](const Variable& v) { return v.name == "self"; });
         return Result{};
     });
 }

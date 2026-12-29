@@ -88,6 +88,61 @@ TEST(StackTableModel, ShowsMarkerFunctionLocationAndModule) {
     EXPECT_EQ(cell(model, 5, 0), "<none>");   // past the end
 }
 
+// Runs of frames that are not the user's are one row, which opens; the selected frame is never hidden.
+TEST(StackTableModel, ExternalFramesAreBehindOneRow) {
+    std::vector<dbg::StackFrame> frames(5);
+    const char* const names[] = {"bobContractFailed", "half:", "main", "bobMain", "BaseThreadInitThunk"};
+    for (std::uint32_t i = 0; i < 5; ++i) {
+        frames[i].index = i;
+        frames[i].function = names[i];
+        frames[i].external = i == 0 || i > 2;
+    }
+    StackTableModel model;
+    model.set(frames, 1);
+    ASSERT_EQ(model.rowCount(), 4u);
+    EXPECT_EQ(cell(model, 0, 1), "External code (1 frame)");
+    EXPECT_EQ(cell(model, 1, 1), "half:");
+    EXPECT_EQ(cell(model, 3, 1), "External code (2 frames)");
+    EXPECT_EQ(model.frameAt(3), nullptr);
+    EXPECT_EQ(model.rowOf(1).value_or(99), 1u);
+    EXPECT_FALSE(model.rowOf(4).has_value());
+
+    model.toggleGroup(3);
+    ASSERT_EQ(model.rowCount(), 6u);
+    EXPECT_TRUE(model.groupOpen(3));
+    EXPECT_EQ(cell(model, 5, 1), "BaseThreadInitThunk");
+    model.set(frames, 1, false);   // the same stop, reported again
+    EXPECT_EQ(model.rowCount(), 6u);
+    model.toggleGroup(3);
+    EXPECT_EQ(model.rowCount(), 4u);
+
+    model.set(frames, 4);   // the user picked one of them
+    EXPECT_TRUE(model.rowOf(4).has_value());
+    model.set(frames, 1);
+    EXPECT_EQ(model.rowCount(), 4u);
+    model.setShowExternal(true);
+    EXPECT_EQ(model.rowCount(), 5u);
+    EXPECT_EQ(cell(model, 0, 1), "bobContractFailed");
+}
+
+TEST(BreakpointTableModel, SaysHowItWasPlaced) {
+    dbg::BreakpointInfo bp;
+    bp.requested.file = "C:/src/app.bob";
+    bp.requested.line = 9;
+    bp.bound.file = bp.requested.file;
+    bp.bound.line = 11;
+    bp.pending = false;
+    bp.addresses = {1, 2, 3};
+    bp.enabled = false;
+    BreakpointTableModel model;
+    model.set({bp});
+    EXPECT_EQ(cell(model, 0, 0), "(off) app.bob:9");
+    EXPECT_EQ(cell(model, 0, 2), "app.bob:11, 3 addresses");
+    bp.note = "matched by file name only";
+    model.set({bp});
+    EXPECT_EQ(cell(model, 0, 2), "app.bob:11, 3 addresses (matched by file name only)");
+}
+
 TEST(BreakpointTableModel, ShowsPendingConditionAndBoundLocation) {
     dbg::BreakpointInfo bound;
     bound.requested.file = "C:/src/target.cpp";

@@ -188,15 +188,27 @@ if(MSVC)
     target_link_options(cppdebug_fixture_dll PRIVATE /DEBUG)
 endif()
 
-add_executable(cppdebug_tests test_debug_session.cpp test_debug_service.cpp test_debug_controller.cpp test_mcp.cpp
+# Breakpoint placement: a line with code in several places, two files with one name, lines without code.
+add_executable(cppdebug_lines_fixture fixtures/debug_target/lines/main.cpp fixtures/debug_target/lines/one.cpp
+    fixtures/debug_target/lines/two.cpp fixtures/debug_target/lines/a/same.cpp fixtures/debug_target/lines/b/same.cpp)
+set_target_properties(cppdebug_lines_fixture PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded")
+if(MSVC)
+    target_compile_options(cppdebug_lines_fixture PRIVATE /Zi /Od /JMC-)
+    target_link_options(cppdebug_lines_fixture PRIVATE /DEBUG)
+endif()
+
+add_executable(cppdebug_tests test_debug_session.cpp test_debug_lines.cpp test_debug_bob.cpp test_debug_service.cpp test_debug_controller.cpp test_mcp.cpp
     test_mcp_policy.cpp test_mcp_path_arguments.cpp ../extension/NativeEditControls/DebugController.cpp ../ide/McpPolicy.cpp
     ../ide/McpTools.cpp)
-add_dependencies(cppdebug_tests cppdebug_fixture cppdebug_fixture_dll)
+add_dependencies(cppdebug_tests cppdebug_fixture cppdebug_fixture_dll cppdebug_lines_fixture)
 target_link_libraries(cppdebug_tests PRIVATE cppdebug GTest::gtest_main Threads::Threads)
 target_compile_definitions(cppdebug_tests PRIVATE
     DEBUG_FIXTURE_EXE="$<TARGET_FILE:cppdebug_fixture>"
     DEBUG_FIXTURE_DLL_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/debug_target/dll.cpp"
-    DEBUG_FIXTURE_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/debug_target/target.cpp")
+    DEBUG_FIXTURE_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/debug_target/target.cpp"
+    DEBUG_LINES_EXE="$<TARGET_FILE:cppdebug_lines_fixture>"
+    DEBUG_LINES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/debug_target/lines"
+    BOB_TEST_ROOT="${CPPCODETOOLS_BOB_ROOT}")
 cppdebug_copy_dbgeng(cppdebug_tests)
 
 # PropertyEditor (extension/NativeEditControls/) needs real newui::reflection

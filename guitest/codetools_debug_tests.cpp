@@ -184,3 +184,73 @@ TEST(CodetoolsDebugGui, ABreakpointInALaterDllBindsWhenItLoads) {
     app.key(VK_F5);
     EXPECT_TRUE(statusShows(app, "Exited")) << status(app);
 }
+
+// B-6's exit test: F5 on a bob target builds it with -g (its profile has none, which the output says), stops in the
+// message with bob's names in the stack and what starts the program behind one row; then a trap stops at its own line.
+TEST(CodetoolsDebugGui, ABobProgramStopsInItsMessageAndAtItsTrap) {
+    fs::path bobc;
+    for (const char* build : { "x64-release", "x64-debug" }) {
+        const fs::path candidate = fs::path(BOB_TEST_ROOT) / "out" / "build" / build / "bin" / "bobc.exe";
+        if (bobc.empty() && fs::exists(candidate)) {
+            bobc = candidate;
+        }
+    }
+    if (bobc.empty()) {
+        GTEST_SKIP() << "no built bobc under " << BOB_TEST_ROOT;
+    }
+    const fs::path project = fs::canonical(fs::temp_directory_path()) / ("codetools_gui_bobdebug_" + std::to_string(::GetTickCount64()));
+    fs::create_directories(project);
+    struct Remove {
+        fs::path dir;
+        ~Remove() {
+            std::error_code ignored;
+            fs::remove_all(dir, ignored);
+        }
+    } remove{ project };
+    std::ofstream(project / "bob.json5", std::ios::binary)
+        << "{\n  bobc: \"" << bobc.generic_string() << "\",\n  profiles: { debug: { flags: [\"-O0\"] } },\n"
+        << "  targets: [{ name: \"shapes\", main: \"shapes.bob\" }],\n}\n";
+    std::ofstream(project / "shapes.bob", std::ios::binary)
+        << "program shapes, 0.1.0\n{\n    class Shape {\n        public { label: string := \"box\"; }\n\n"
+        << "        msg areaOf: (w: int32) scale: (n: int32) -> int32 {\n            area := w * n;\n            return area + 1;\n        }\n    }\n\n"
+        << "    msg main -> int32 {\n        shape := Shape label: \"box\";\n        shape areaOf: 3 scale: 4;\n"
+        << "        shape areaOf: 2147483647 scale: 2;\n        return 0;\n    }\n}\n";
+    const std::string source = (project / "shapes.bob").string();
+    const std::uint32_t areaLine = lineOf(source.c_str(), "area := ");
+    DebugSessionFile session("{}");
+    guitest::App app(CODETOOLS_EXE, { project.string(), "--session", session.path().string(), "--no-mcp" });
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("buildPreset").find("debug") != std::string::npos; }));
+    openSource(app, "shapes.bob", "program shapes");
+    breakpointAt(app, areaLine);
+
+    app.key(VK_F5);
+    ASSERT_TRUE(waitFor(std::chrono::minutes(1), [&]() {
+        return status(app).find("Paused") != std::string::npos || app.textOf("buildOutput").find("Build failed") != std::string::npos;
+    }));
+    ASSERT_NE(status(app).find("Paused"), std::string::npos)
+        << status(app) << "\n" << app.textOf("buildOutput");
+    EXPECT_NE(app.textOf("buildOutput").find("profile 'debug' has no -g"), std::string::npos) << app.textOf("buildOutput");
+    EXPECT_NE(status(app).find("shapes.bob:" + std::to_string(areaLine)), std::string::npos) << status(app);
+    std::string stack = stackText(app);
+    EXPECT_NE(stack.find("Shape>>areaOf:scale:"), std::string::npos) << stack;
+    EXPECT_NE(stack.find("main"), std::string::npos) << stack;
+    EXPECT_NE(stack.find("External code ("), std::string::npos) << stack;
+    EXPECT_EQ(stack.find("BaseThreadInitThunk"), std::string::npos) << stack;
+    app.clickTableRow("debugStack", "External code (");
+    EXPECT_NE(stackText(app).find("BaseThreadInitThunk"), std::string::npos) << stackText(app);
+    app.clickTableRow("debugStack", "External code (");
+    EXPECT_EQ(stackText(app).find("BaseThreadInitThunk"), std::string::npos) << stackText(app);
+
+    app.click("cppEditorText");
+    app.key(VK_F5);   // the second call, at the same line
+    ASSERT_TRUE(statusShows(app, "Paused")) << status(app);
+    app.key(VK_F5);   // 2147483647 * 2 traps there
+    ASSERT_TRUE(statusShows(app, "integer overflow")) << status(app);
+    EXPECT_NE(status(app).find("shapes.bob:" + std::to_string(areaLine)), std::string::npos) << status(app);
+    const guitest::Reply table = app.table("debugStack");
+    const std::size_t active = static_cast<std::size_t>(table.number("activeRow"));
+    ASSERT_LT(active, table.objects("rows").size()) << table.raw();
+    EXPECT_NE(table.objects("rows")[active].text("text").find("Shape>>areaOf:scale:"), std::string::npos) << table.raw();
+    app.key(VK_F5);
+    EXPECT_TRUE(statusShows(app, "Exited")) << status(app);
+}

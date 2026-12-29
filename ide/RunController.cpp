@@ -139,6 +139,11 @@ namespace codetools
         // With no targets known yet, the build configures first and then there are some.
         pending_ = Pending{mode, target, std::nullopt};
         std::string error;
+        const auto bob = std::dynamic_pointer_cast<build::BobBackend>(build_->session().backend());
+        if (bob)
+        {
+            bob->debugNextBuild(mode == Mode::Debug);
+        }
         if (!build_->run(build::Action::Build, target, error))
         {
             pending_.reset();
@@ -246,7 +251,13 @@ namespace codetools
         }
         if (bobFolder())
         {
-            say("debugging " + plan.exe.filename().u8string() + " without symbols: bobc writes no debug info yet, and bob-aware debugging comes in B-6");
+            std::filesystem::path pdb = plan.exe;
+            std::error_code ec;
+            if (!std::filesystem::exists(pdb.replace_extension(".pdb"), ec))
+            {
+                say("debugging " + plan.exe.filename().u8string() + " without symbols: there is no " + pdb.filename().u8string() +
+                    " beside it (bobc writes one with -g)");
+            }
         }
         dbg::LaunchOptions options;
         options.exe = plan.exe;

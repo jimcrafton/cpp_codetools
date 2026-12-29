@@ -6,6 +6,7 @@
 
 #include <CppEditor.h>
 #include <DebugPanels.h>
+#include <Settings.h>
 
 #include <paths/paths.h>
 
@@ -136,6 +137,15 @@ namespace codetools
             }
         });
 
+        applySettings();
+        connect(Settings::instance().onChanged, [this](Settings&, const std::string& key) {
+            if (key.rfind("CodeTools.debug.", 0) == 0)
+            {
+                applySettings();
+            }
+            return newui::SyncReturn::Handled;
+        });
+
         CommandsController& commands = *context.commands;
         const auto notDebugging = [this]() { return !debug_.active(); };
         const auto debugging = [this]() { return debug_.active(); };
@@ -180,6 +190,26 @@ namespace codetools
                 refreshMarks();
             }
         }, [this]() { return dynamic_cast<CppEditor*>(context_->documents->tabs().activeEditor()) != nullptr; }, newui::vkF9})));
+        commands.add(mcpSafe({"debug.toggleBreakpointEnabled", [this]() {
+            const std::uint32_t line = caretLine();
+            if (line > 0 && debug_.toggleBreakpointEnabled(std::filesystem::path(context_->documents->tabs().activePath()), line))
+            {
+                refreshMarks();
+            }
+        }, [this]() { return dynamic_cast<CppEditor*>(context_->documents->tabs().activeEditor()) != nullptr; }, newui::vkF9, newui::kmCtrl}));
+    }
+
+    void DebuggerController::applySettings()
+    {
+        const Settings& settings = Settings::instance();
+        dbg::ExceptionPolicy policy;
+        policy.breakOnBobTraps = settings.getBool(Settings::kBreakOnBobTraps);
+        policy.breakOnBobContracts = settings.getBool(Settings::kBreakOnBobContracts);
+        debug_.setExceptionPolicy(policy);
+        if (panels_)
+        {
+            panels_->setShowExternalCode(settings.getBool(Settings::kShowExternalCode));
+        }
     }
 
     void DebuggerController::start()
@@ -237,7 +267,7 @@ namespace codetools
         return result;
     }
 
-    // The gutter's mark column in every open C++ tab: its breakpoints and, while paused, the current line. A click in the column
+    // The gutter's mark column in every open source tab (C++ and bob): its breakpoints and, while paused, the current line. A click in the column
     // toggles a breakpoint.
     void DebuggerController::refreshMarks()
     {
@@ -254,10 +284,17 @@ namespace codetools
                 debug_.toggleBreakpoint(path, static_cast<std::uint32_t>(line));
                 refreshMarks();
             });
-            std::string spec;
-            for (std::uint32_t line : debug_.breakpointLines(path))
+            std::string on;
+            std::string off;
+            for (const DebugController::Mark& mark : debug_.breakpointMarks(path))
             {
-                spec += (spec.empty() ? "b:" : ",") + std::to_string(line);
+                std::string& lines = mark.enabled ? on : off;
+                lines += (lines.empty() ? "" : ",") + std::to_string(mark.line);
+            }
+            std::string spec = on.empty() ? "" : "b:" + on;
+            if (!off.empty())
+            {
+                spec += (spec.empty() ? "d:" : ";d:") + off;
             }
             std::error_code ec;
             if (current_.line > 0 && std::filesystem::equivalent(current_.file, path, ec) && !ec)
@@ -300,6 +337,8 @@ namespace codetools
             return "the program's start";
         case dbg::StopKind::ProcessExited:
             return "the program exited";
+        case dbg::StopKind::Trap:
+            return "bob trap: " + stop.text;
         case dbg::StopKind::Exception:
         {
             char code[16];

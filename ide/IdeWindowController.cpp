@@ -168,6 +168,7 @@ namespace codetools
             {"Debug/Stop", "debug.stop"},
             {"Debug/Restart", "debug.restart"},
             {"Debug/Toggle Breakpoint", "debug.toggleBreakpoint"},
+            {"Debug/Enable or Disable Breakpoint", "debug.toggleBreakpointEnabled"},
             {"View/Claude", "view.claude"},
             {"View/Claude Usage", "view.claudeUsage"},
             {"View/Claude Log", "view.claudeLog"},

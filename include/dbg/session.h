@@ -33,15 +33,21 @@ public:
 
     // Legal only while Paused.
     Result resume();
+    // Steps from a source line never end in code without source or in bob's runtime: into goes on to the next function
+    // with source (or the next line), over and out to the nearest caller with source, or on when there is none.
     Result stepOver();
     Result stepInto();
     Result stepOut();
 
-    // Source-line breakpoints; fine before launch (applied at the initial break). Returns the id in `id`.
+    // Source-line breakpoints; fine before launch (applied at the initial break). Returns the id in `id`. One breakpoint
+    // covers every address of its line in every module whose source has that full path (by file name alone when no module
+    // has it: see BreakpointInfo::note); a line without code moves to the next one with code in the same function.
+    // Modules are looked at again as they load and unload. Condition and hit count are the breakpoint's, not an address's.
     Result addBreakpoint(const std::filesystem::path& file, uint32_t line, uint32_t* id = nullptr);
     Result addBreakpoint(const BreakpointSpec& spec, uint32_t* id = nullptr);
     Result addDataBreakpoint(const DataBreakpointSpec& spec, uint32_t* id = nullptr); // Paused only
     Result removeBreakpoint(uint32_t id);
+    Result setBreakpointEnabled(uint32_t id, bool enabled);
 
     Snapshot snapshot() const;
     // Blocks until the state is Paused/Exited/Idle or the timeout passes; returns the latest snapshot.

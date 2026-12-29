@@ -137,35 +137,92 @@ namespace CodeToolsVsix
         return state != dbg::SessionState::Idle && state != dbg::SessionState::Exited;
     }
 
+    std::uint32_t DebugController::shownLine(const dbg::BreakpointInfo& bp)
+    {
+        // Matched by name alone it is another file's line: the one asked for stays.
+        const bool here = !bp.pending && bp.note.empty() && bp.bound.line != 0;
+        return here ? bp.bound.line : bp.requested.line;
+    }
+
+    // The breakpoint whose mark is on the line; else one asked for there that moved away.
+    const dbg::BreakpointInfo* DebugController::breakpointAt(const dbg::Snapshot& snapshot, const std::filesystem::path& file,
+                                                             std::uint32_t line) const
+    {
+        const dbg::BreakpointInfo* moved = nullptr;
+        for (const dbg::BreakpointInfo& bp : snapshot.breakpoints)
+        {
+            if (bp.kind != dbg::BreakpointKind::Source || (shownLine(bp) != line && bp.requested.line != line) || !samePath(bp.requested.file, file))
+            {
+                continue;
+            }
+            if (shownLine(bp) == line)
+            {
+                return &bp;
+            }
+            moved = &bp;
+        }
+        return moved;
+    }
+
     dbg::Result DebugController::toggleBreakpoint(const std::filesystem::path& file, std::uint32_t line)
     {
         const dbg::Snapshot snapshot = session_.snapshot();
-        for (const dbg::BreakpointInfo& bp : snapshot.breakpoints)
+        if (const dbg::BreakpointInfo* bp = breakpointAt(snapshot, file, line))
         {
-            if (bp.kind == dbg::BreakpointKind::Source && bp.requested.line == line && samePath(bp.requested.file, file))
-            {
-                return session_.removeBreakpoint(bp.id);
-            }
+            return session_.removeBreakpoint(bp->id);
         }
         return session_.addBreakpoint(file, line);
+    }
+
+    bool DebugController::toggleBreakpointEnabled(const std::filesystem::path& file, std::uint32_t line)
+    {
+        const dbg::Snapshot snapshot = session_.snapshot();
+        const dbg::BreakpointInfo* bp = breakpointAt(snapshot, file, line);
+        return bp != nullptr && session_.setBreakpointEnabled(bp->id, !bp->enabled).ok;
+    }
+
+    std::vector<DebugController::Mark> DebugController::breakpointMarks(const std::filesystem::path& file) const
+    {
+        std::vector<Mark> marks;
+        for (const dbg::BreakpointInfo& bp : session_.snapshot().breakpoints)
+        {
+            if (bp.kind == dbg::BreakpointKind::Source && samePath(bp.requested.file, file))
+            {
+                marks.push_back({ shownLine(bp), bp.enabled });
+            }
+        }
+        return marks;
     }
 
     std::vector<std::uint32_t> DebugController::breakpointLines(const std::filesystem::path& file) const
     {
         std::vector<std::uint32_t> lines;
-        for (const dbg::BreakpointInfo& bp : session_.snapshot().breakpoints)
+        for (const Mark& mark : breakpointMarks(file))
         {
-            if (bp.kind == dbg::BreakpointKind::Source && samePath(bp.requested.file, file))
-            {
-                lines.push_back(bp.requested.line);
-            }
+            lines.push_back(mark.line);
         }
         return lines;
+    }
+
+    std::string DebugController::selectedLanguage() const
+    {
+        for (const dbg::StackFrame& frame : last_.stack)
+        {
+            if (frame.index == selectedFrame_)
+            {
+                return frame.language;
+            }
+        }
+        return {};
     }
 
     std::string DebugController::describe(const dbg::Snapshot& snapshot, const std::vector<dbg::Variable>& locals)
     {
         std::string text = stateName(snapshot.state);
+        if (snapshot.state == dbg::SessionState::Paused && !snapshot.stop.text.empty())
+        {
+            text += ": " + snapshot.stop.text;
+        }
         if (snapshot.exitCode)
         {
             text += " (exit code " + std::to_string(*snapshot.exitCode) + ")";
@@ -484,7 +541,7 @@ namespace CodeToolsVsix
         }
 
         // A snapshot bump at the same stop (a breakpoint list change) keeps the frame the user picked.
-        const bool newStop = snapshot.state != last_.state || snapshot.stack.empty() != last_.stack.empty() ||
+        const bool newStop = snapshot.state != last_.state || snapshot.stops != last_.stops || snapshot.stack.empty() != last_.stack.empty() ||
             (!snapshot.stack.empty() && !last_.stack.empty() && snapshot.stack.front().ip != last_.stack.front().ip);
         last_ = snapshot;
         if (snapshot.state != dbg::SessionState::Paused)
@@ -498,7 +555,7 @@ namespace CodeToolsVsix
         }
         else if (newStop)
         {
-            selectedFrame_ = 0;
+            selectedFrame_ = snapshot.selectedFrame;   // the session's scope is there already
             reloadInspection(true);
         }
         report(snapshot, newStop && snapshot.state == dbg::SessionState::Paused);

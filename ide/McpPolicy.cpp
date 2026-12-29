@@ -44,7 +44,7 @@ namespace codetools
                                                      "debug_stop",          "debug_continue",       "debug_step_over",
                                                      "debug_step_into",     "debug_step_out",       "debug_run_to",
                                                      "debug_break",         "debug_set_breakpoint", "debug_set_data_breakpoint",
-                                                     "debug_remove_breakpoint"};
+                                                     "debug_remove_breakpoint", "debug_enable_breakpoint"};
             return tools;
         }
     }

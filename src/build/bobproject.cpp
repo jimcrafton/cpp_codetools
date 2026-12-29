@@ -230,7 +230,7 @@ bool parseProject(const std::string& content, const std::filesystem::path& folde
 
     const json5::value profiles = get(doc, "profiles");
     if (profiles.is_null()) {
-        out.profiles = {{"debug", {"-O0"}}, {"release", {"-O2"}}};
+        out.profiles = {{"debug", {"-O0", "-g"}}, {"release", {"-O2"}}};
     } else if (!profiles.is_object()) {
         errors.push_back(std::string(Project::kFile) + ": profiles must be an object, { debug: { flags: [\"-O0\"] } }");
     } else {
@@ -551,7 +551,7 @@ std::string draftProject(const std::filesystem::path& folder) {
     out += "],   // folders holding module / lib sources (a target's own folder is always searched)\n";
     out += "  output: \"out/${profile}\",\n"
            "  profiles: {\n"
-           "    debug: { flags: [\"-O0\"] },\n"
+           "    debug: { flags: [\"-O0\", \"-g\"] },   // -g: lines, names and a PDB for the debugger\n"
            "    release: { flags: [\"-O2\"] },\n"
            "  },\n"
            "  targets: [\n";

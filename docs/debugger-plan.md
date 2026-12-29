@@ -363,12 +363,22 @@ Not built: list-model panels (call stack, locals, watch, breakpoints, replacing 
 - **Engine loop**: 1 ms `WaitForEvent` poll as planned in section 8.
 - **`evaluate`** is `dx -r0` only (no `EvaluateWide`-first).
 - **`breakNow`** uses `DebugBreakProcess` on the engine's process handle: `SetInterrupt` does nothing while the engine thread polls. The break lands in an injected thread, so `selectThread` is needed to reach main.
-- **Engine default syntax stays MASM** (dx and `@@c++` do not care), so deferred breakpoints re-evaluate. Source-line breakpoints use the backtick MASM form; conditions use a bp command `j (@@c++(cond)) '';'gc'`.
+- **Engine default syntax stays MASM** (dx and `@@c++` do not care), so deferred breakpoints re-evaluate. (Source-line breakpoints and conditions changed on 2026-12-28, see below.)
 - **NatVis is not active until `.nvload`**; `cppdebug_copy_dbgeng` copies the `Visualizers` folder and the session loads the stl and windows files at the initial break.
 - **Resume after an exception stop** must use GO_NOT_HANDLED, or the fault retries forever. `Breakpoint` callbacks must return NO_CHANGE.
 - **Phase 3 JSON** is newui's vendored json5, not a custom type (user preference). Its gotchas, all handled in `service.cpp`: `json5::document` must never be moved (replies are boxed in `JsonReply`), a missing key reads as the number 0 (use `jget`), the builder needs children popped before their key slot, and the writer needs `sanitizeUtf8`.
 - **Tool surface**: tool names are the service command names (`debug_*`); addresses are `"0x..."` strings; `ifVersion` stale guard on mutating commands; `debug_run_to` uses a temporary breakpoint; `debug_children` added for lazy expansion. Policy levels read-only / standard / full (`debug_execute` is full); `debug_launch` is restricted to `--allow-dir` folders (default: working directory). Options are command-line args, not environment variables.
 - **Not built from section 5**: watches, function/address breakpoints, resource subscriptions (`notifications/resources/updated`), the `verbose` flag, JSON-RPC batches (dropped by MCP in 2025-06-18).
+
+### Source breakpoints by address, external code, bob (2026-12-28)
+- **Source breakpoints** no longer use a `` `file:line` `` expression. The session asks each module for the line's addresses
+  (`GetSourceEntriesByLineWide`, each entry's own file checked, since the engine falls back to the bare name silently, plus
+  inline call sites) and sets one engine breakpoint per address under one user breakpoint. Adjacent entries of one line are
+  one place. Modules are looked at on load and dropped on unload.
+- **Conditions and hit counts** are judged in the engine callback per user breakpoint, not by a breakpoint command string.
+- **External frames** (`StackFrame::external`): no source line, or bob's runtime. Steps don't stop in them. The panel groups them.
+- **Trap stops** (`StopKind::Trap`, `Snapshot::selectedFrame`): see "B-6 as built" in ide-bob-plan.md.
+- `debug_enable_breakpoint` is built.
 
 ### Open items
 1. Phase 3 exit check: restart Claude Code so `.mcp.json` loads, then drive the fixture through the `cppdebug` server.

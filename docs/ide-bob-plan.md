@@ -71,8 +71,8 @@ Its keys are what bobc's command line takes; nothing in it is IDE-only except wh
   bobc: "C:/bob/out/build/x64-release/bin/bobc.exe",   // optional, see below
   modules: ["lib", "C:/shared/bob"],    // --module-path=; module / lib sources are looked for here, not in subfolders
   output: "out/${profile}",             // default; every .lib / .bobi / .exe of a profile goes here
-  profiles: {                           // default: debug ["-O0"], release ["-O2"]
-    debug:   { flags: ["-O0"] },
+  profiles: {                           // default: debug ["-O0", "-g"], release ["-O2"]
+    debug:   { flags: ["-O0", "-g"] },
     release: { flags: ["-O2", "--contracts=off"] },
   },
   targets: [
@@ -169,11 +169,8 @@ Things a plain editor can't show, and that bob's design makes cheap. Each is a b
 
 ## 6. Debugging
 
-`cppdebug` can launch bob programs as native code, but checked 2026-12-20 bobc writes **no PDB or debug info** (no
-`-g`, no `/debug` to lld-link), so there are no source breakpoints, stepping by line or locals yet; B-2's Start
-Debugging launches the exe without symbols and says so. Debug info is bobc work before B-6. Everything bob-specific is in `bob-proposal-debugging.md` §6 (Natvis loading,
-frame names from the sidecar, `bob_*` MCP tools, the bob expression evaluator). Nothing extra is needed in the IDE
-beyond those.
+Built 2026-12-28 on bobc's `-g` (CodeView, a PDB and a Natvis; bob's `docs/debugging.md`): see "B-6 as built" below.
+Still ahead, in `bob-proposal-debugging.md` §6: the sidecar, the `bob_*` MCP tools and bob expressions.
 
 ## 7. Designer
 
@@ -192,7 +189,7 @@ planners use libclang. Later than everything above.
 | B-3 bobc server (**built 2026-12-21**, see "B-3 as built") | `bobc --serve`: diagnostics while typing, outline, definition, hover. | Typing an error shows a squiggle within a second; F12 on a selector opens its declaration. |
 | B-4 Navigation and refactoring | References, rename, completion after a send. | Rename a selector across modules as one undo step. |
 | B-5 bob views | Dispatch, effects, ownership, layout (§5). | Each view on the bob test programs. |
-| B-6 Debugging | `bob-proposal-debugging.md` §6 inside the IDE. | Break in a bob method and see `Window>>draw:` in the call stack. |
+| B-6 Debugging (**built 2026-12-28**, see "B-6 as built") | `bob-proposal-debugging.md` §6 inside the IDE. | Break in a bob method and see `Window>>draw:` in the call stack. |
 
 B-1 (built) and B-2 are small and independent of bobc changes beyond the diagnostics format. B-3 onwards needs bobc work,
 so its order follows the bob roadmap.
@@ -404,8 +401,7 @@ B-2 as built (2026-12-20; bob `abc8ef9`, read only).
     - A uefi target (`EFI application`) runs under QEMU (bob's docs/boot.md command line, `-serial stdio`, output in
       the Program tab). Its `.efi` is copied to `<output>/<target>.esp/EFI/BOOT/BOOTX64.EFI`.
     - Without QEMU or OVMF, the message names what is missing and where it looked.
-  - **Start Debugging:** on a bob exe it launches it under the debugger, saying that bobc writes no debug info yet and
-    bob-aware debugging is B-6. On a uefi target it runs under QEMU and says it can't be debugged yet.
+  - **Start Debugging:** on a bob exe it builds with `-g` and launches it under the debugger (B-6). On a uefi target it runs under QEMU and says it can't be debugged yet.
 - **MCP:**
   - `build_presets` has `kind` (cmake / bob) and the profiles as choices, plus bob.json5's errors in `errors` and a
     note when there is no bob.json5.
@@ -702,6 +698,34 @@ Crash containment as built (2026-12-26). A fault in bob costs one file its analy
     fields (name, type name, access). For messages: selector, parameters (label, name, type), return type, access,
     instance or class side, and where each is declared. All of that is in `query::Session::classes()` / `ClassInfo`
     already: a request handler and its JSON, not front-end work.
+
+### B-6 as built (2026-12-28)
+
+- **Start Debugging builds with `-g`.** The default debug profile, the templates and "Create bob.json5" have it. A profile
+  without it gets it for that build, and the build output says so; what was built without debug info is built again. An
+  image with no PDB beside it still says it has no symbols.
+- **Breakpoints** (C++ too): one row is one engine breakpoint per address of the line, matched on the full path. A line
+  without code moves to the next one with code in the same function. No module with the full path: matched by file name,
+  and the row says so. Modules loaded later are looked at as they load. Space in the Breakpoints panel or Ctrl+F9 in
+  the editor turns one off and on.
+- **Call stack:** bob's names from the PDB. Frames without source, and C++ under bob's own `src/`, are "external": dimmed,
+  one "External code (N frames)" row that a click, Space or Enter opens. Options > Debugger > "Show external code" lists them all.
+- **Values:** locals, children and watches were already read through the data model (`dx`), so Natvis applies: strings,
+  arrays, optionals, enums with payloads, a base-class variable's real class. `self` is first. Watch takes C++
+  expressions and says so in a bob frame.
+- **Stepping** passes code without lines and bob's runtime. A runtime callback into user code (`destroy` from a release)
+  is stepped over; a breakpoint in it stops.
+- **Traps:** `bobRuntimeTrap(int32 reason)` and `bobContractFailed(part, message, text, file, line, column)` stop with the
+  bob line's frame selected and the message in the status line. The runtime passes a trap only its reason number, so its
+  text comes from a copy of bob's table (`src/dbg/bobruntime.cpp`; a new reason shows as its number until added). Both
+  are options, on by default.
+- **MCP and Python:** `debug_*` frames have `language` and `external`, stops have `selectedFrame` and a trap's `text`, and
+  breakpoints have `addresses`, `enabled` and `note`. New: `debug_enable_breakpoint`.
+- **Known gaps:** a breakpoint on a bob `for` header stops each time round (bobc gives the increment the same line);
+  right after Step Into, on the message's header line, variables may be "not available here"; `dx` prints `.` for
+  characters beyond Latin-1.
+- Tests: `DebugLines.*`, `DebugBob.*` (cppdebug_tests), `ABuildForDebuggingHasDebugInformation` (cppbuild_tests),
+  `CodetoolsDebugGui.ABobProgramStopsInItsMessageAndAtItsTrap`.
 
 ## 9. Open questions
 

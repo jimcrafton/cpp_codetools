@@ -1,5 +1,5 @@
 // Debuggee for cppdebug_tests. Tests find lines by the MARK_ comments, so edit freely.
-// Modes (argv[1]): none = compute() and exit 0; spin; loop; crash; throw; dll; env (exit 0 if DEBUG_FIXTURE_ENV is "set here").
+// Modes (argv[1]): none = compute() and exit 0; spin; loop; crash; throw; dll; reload (loads the DLL twice); env (exit 0 if DEBUG_FIXTURE_ENV is "set here").
 #include <windows.h>
 
 #include <string>
@@ -52,6 +52,19 @@ int main(int argc, char** argv) {
         HMODULE lib = ::LoadLibraryA((dir + "cppdebug_fixture_dll.dll").c_str());
         auto work = lib ? (int (*)(int))::GetProcAddress(lib, "dll_work") : nullptr;
         return work && work(3) == 6 ? 0 : 1;
+    }
+    if (mode == "reload") {
+        char path[MAX_PATH] = {};
+        ::GetModuleFileNameA(nullptr, path, MAX_PATH);
+        std::string dir(path);
+        dir.erase(dir.find_last_of('\\') + 1);
+        int sum = 0;
+        for (int i = 1; i <= 2; ++i) {
+            HMODULE lib = ::LoadLibraryA((dir + "cppdebug_fixture_dll.dll").c_str());
+            sum += ((int (*)(int))::GetProcAddress(lib, "dll_work"))(i);
+            ::FreeLibrary(lib); // MARK_FREE
+        }
+        return sum == 6 ? 0 : 1;
     }
     if (mode == "env") {
         char value[64] = {};

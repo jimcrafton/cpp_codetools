@@ -81,6 +81,7 @@ namespace codetools
 
     private:
         void refreshMarks();
+        void applySettings();
         void showLocation(const dbg::SourceLocation& where);
         std::uint32_t caretLine() const;
 

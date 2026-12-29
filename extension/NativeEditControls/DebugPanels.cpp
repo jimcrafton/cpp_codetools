@@ -2,6 +2,7 @@
 
 #include "PaintUtils.h"
 
+#include <newui/mouse_constants.h>
 #include <newui/layout.h>
 #include <newui/uicolormanager.h>
 #include <newui/utils.h>
@@ -32,8 +33,8 @@ namespace CodeToolsVsix
             return false;
         }
 
-        // A vertical page: the given view (scrollable) fills it, optionally under a header view.
-        newui::SubView* makePage(const char* name, newui::SubView* header, newui::SubView* body)
+        // A vertical page: the given view (scrollable) fills it, under the header views.
+        newui::SubView* makePage(const char* name, std::initializer_list<newui::SubView*> headers, newui::SubView* body)
         {
             auto* page = new newui::SubView();
             page->setName(name);
@@ -42,7 +43,7 @@ namespace CodeToolsVsix
             layout->setSpacing(0.0f);
             layout->setPadding(0.0f);
             page->setLayout(std::move(layout));
-            if (header != nullptr)
+            for (newui::SubView* header : headers)
             {
                 header->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(0.0f));
                 page->addChild(header);
@@ -62,9 +63,104 @@ namespace CodeToolsVsix
 
     // ---- StackTableModel ----
 
-    void StackTableModel::set(std::vector<dbg::StackFrame> frames)
+    void StackTableModel::set(std::vector<dbg::StackFrame> frames, std::size_t selected, bool newStop)
     {
         frames_ = std::move(frames);
+        selected_ = selected;
+        if (newStop)
+        {
+            open_.clear();
+        }
+        rebuild();
+        onChanged(*this);
+    }
+
+    void StackTableModel::setShowExternal(bool show)
+    {
+        if (show == showExternal_)
+        {
+            return;
+        }
+        showExternal_ = show;
+        rebuild();
+        onChanged(*this);
+    }
+
+    void StackTableModel::rebuild()
+    {
+        rows_.clear();
+        for (std::size_t i = 0; i < frames_.size();)
+        {
+            std::size_t end = i;
+            while (!showExternal_ && end < frames_.size() && frames_[end].external)
+            {
+                ++end;
+            }
+            if (end == i)
+            {
+                rows_.push_back({ i, 0 });
+                ++i;
+                continue;
+            }
+            for (std::size_t f = i; f < end; ++f)
+            {
+                if (frames_[f].index == selected_)
+                {
+                    open_.insert(i);
+                }
+            }
+            rows_.push_back({ i, end - i });
+            if (open_.count(i) != 0)
+            {
+                for (std::size_t f = i; f < end; ++f)
+                {
+                    rows_.push_back({ f, 0 });
+                }
+            }
+            i = end;
+        }
+    }
+
+    const dbg::StackFrame* StackTableModel::frameAt(std::size_t row) const
+    {
+        return row < rows_.size() && rows_[row].group == 0 ? &frames_[rows_[row].frame] : nullptr;
+    }
+
+    std::optional<std::size_t> StackTableModel::rowOf(std::size_t frameIndex) const
+    {
+        for (std::size_t row = 0; row < rows_.size(); ++row)
+        {
+            const dbg::StackFrame* frame = frameAt(row);
+            if (frame != nullptr && frame->index == frameIndex)
+            {
+                return row;
+            }
+        }
+        return std::nullopt;
+    }
+
+    std::size_t StackTableModel::groupSize(std::size_t row) const
+    {
+        return row < rows_.size() ? rows_[row].group : 0;
+    }
+
+    bool StackTableModel::groupOpen(std::size_t row) const
+    {
+        return groupSize(row) != 0 && open_.count(rows_[row].frame) != 0;
+    }
+
+    void StackTableModel::toggleGroup(std::size_t row)
+    {
+        if (groupSize(row) == 0)
+        {
+            return;
+        }
+        const std::size_t first = rows_[row].frame;
+        if (open_.erase(first) == 0)
+        {
+            open_.insert(first);
+        }
+        rebuild();   // the selected frame's own stays open
         onChanged(*this);
     }
 
@@ -78,11 +174,15 @@ namespace CodeToolsVsix
     {
         std::size_t row = 0;
         std::size_t column = 0;
-        if (!rowKey(key, row, column) || row >= frames_.size())
+        if (!rowKey(key, row, column) || row >= rows_.size())
         {
             return std::any();
         }
-        const dbg::StackFrame& frame = frames_[row];
+        if (const std::size_t count = rows_[row].group; count != 0)
+        {
+            return column == 1 ? std::string("External code (") + std::to_string(count) + (count == 1 ? " frame)" : " frames)") : std::string();
+        }
+        const dbg::StackFrame& frame = frames_[rows_[row].frame];
         switch (column)
         {
         case 0: return std::string(frame.index == 0 ? "=>" : "");
@@ -121,9 +221,9 @@ namespace CodeToolsVsix
         case 0:
             if (bp.kind == dbg::BreakpointKind::Data)
             {
-                return "data, " + std::to_string(bp.size) + " bytes";
+                return (bp.enabled ? "" : "(off) ") + ("data, " + std::to_string(bp.size) + " bytes");
             }
-            return locationText(bp.requested);
+            return (bp.enabled ? "" : "(off) ") + locationText(bp.requested);
         case 1:
             return bp.condition.empty() ? std::string("none") : bp.condition;
         case 2:
@@ -131,7 +231,18 @@ namespace CodeToolsVsix
             {
                 return std::string("pending");
             }
-            return bp.kind == dbg::BreakpointKind::Data ? std::string("bound") : locationText(bp.bound);
+            if (bp.kind == dbg::BreakpointKind::Data)
+            {
+                return std::string("bound");
+            }
+            {
+                std::string text = locationText(bp.bound);
+                if (bp.addresses.size() > 1)
+                {
+                    text += ", " + std::to_string(bp.addresses.size()) + " addresses";
+                }
+                return bp.note.empty() ? text : text + " (" + bp.note + ")";
+            }
         }
         return std::any();
     }
@@ -208,6 +319,56 @@ namespace CodeToolsVsix
 
     namespace
     {
+        void paintTreeGlyph(BLContext& ctx, double cx, double cy, double size, bool expanded, const newui::Color& color)
+        {
+            const double half = size * 0.5;
+            BLPath path;
+            if (expanded)
+            {
+                path.move_to(cx - half, cy - half * 0.6);
+                path.line_to(cx + half, cy - half * 0.6);
+                path.line_to(cx, cy + half * 0.6);
+            }
+            else
+            {
+                path.move_to(cx - half * 0.6, cy - half);
+                path.line_to(cx - half * 0.6, cy + half);
+                path.line_to(cx + half * 0.6, cy);
+            }
+            path.close();
+            ctx.save();
+            ctx.set_fill_style(color.toBLRgba32());
+            ctx.fill_path(path);
+            ctx.restore();
+        }
+
+        // One cell of the call stack: a frame that is not the user's is dim, and so is the row that stands for several.
+        class StackItem : public newui::TableItem
+        {
+        public:
+            void paint(BLContext& ctx, const newui::Rect& rect, std::size_t row, std::size_t col, newui::TableController& controller) override
+            {
+                auto* model = dynamic_cast<StackTableModel*>(controller.model());
+                const std::size_t group = model != nullptr ? model->groupSize(row) : 0;
+                const dbg::StackFrame* frame = model != nullptr ? model->frameAt(row) : nullptr;
+                if (isSelected() || (group == 0 && (frame == nullptr || !frame->external)))
+                {
+                    newui::TableItem::paint(ctx, rect, row, col, controller);
+                    return;
+                }
+                Item::paint(ctx, rect);
+                const newui::Rect cell = clientBounds();
+                const newui::Color dim = newui::UIColorManager::colorFor(newui::UIColorRole::DisabledText);
+                if (group != 0 && col == 0)
+                {
+                    paintTreeGlyph(ctx, cell.left() + newui::kTreeGlyphWidth * 0.5, cell.top() + cell.size().height * 0.5,
+                        newui::kTreeGlyphWidth * 0.8, model->groupOpen(row), dim);
+                    return;
+                }
+                paintText(ctx, cell, std::any_cast<std::string>(model->value(std::make_pair(row, col))), dim);
+            }
+        };
+
         // Paint-only row: expand glyph, then name | value | type as separate columns; a value that changed
         // since the last stop gets a tint behind it (the Designer grid's PropertyItem shape).
         class VariableItem : public newui::TreeItem
@@ -235,7 +396,7 @@ namespace CodeToolsVsix
 
                 if (hasChildren)
                 {
-                    paintGlyph(ctx, row.left() + indent + newui::kTreeGlyphWidth * 0.5,
+                    paintTreeGlyph(ctx, row.left() + indent + newui::kTreeGlyphWidth * 0.5,
                         row.top() + row.size().height * 0.5, newui::kTreeGlyphWidth * 0.8, controller.isExpanded(path), text);
                 }
 
@@ -283,30 +444,12 @@ namespace CodeToolsVsix
                 paintText(ctx, newui::Rect(typeLeft + pad, top, row.right() - typeLeft - pad, height), node->var.type, dim);
             }
 
-        private:
-            static void paintGlyph(BLContext& ctx, double cx, double cy, double size, bool expanded, const newui::Color& color)
-            {
-                const double half = size * 0.5;
-                BLPath path;
-                if (expanded)
-                {
-                    path.move_to(cx - half, cy - half * 0.6);
-                    path.line_to(cx + half, cy - half * 0.6);
-                    path.line_to(cx, cy + half * 0.6);
-                }
-                else
-                {
-                    path.move_to(cx - half * 0.6, cy - half);
-                    path.line_to(cx - half * 0.6, cy + half);
-                    path.line_to(cx + half * 0.6, cy);
-                }
-                path.close();
-                ctx.save();
-                ctx.set_fill_style(color.toBLRgba32());
-                ctx.fill_path(path);
-                ctx.restore();
-            }
         };
+    }
+
+    newui::TableItem* StackTableController::createItem(std::size_t /*row*/, std::size_t /*col*/)
+    {
+        return new StackItem();
     }
 
     newui::TreeItem* VariableTreeController::createItem(const std::vector<std::size_t>& /*path*/)
@@ -323,9 +466,13 @@ namespace CodeToolsVsix
         tabs_->setVisible(true);
         tabs_->useFluentStyle(true);
 
-        auto makeTable = [](const char* name, std::unique_ptr<newui::TableModel> model)
+        auto makeTable = [](const char* name, std::unique_ptr<newui::TableModel> model, newui::TableController* controller = nullptr)
         {
             auto* table = new newui::TableView();
+            if (controller != nullptr)
+            {
+                table->setController(controller);
+            }
             table->setName(name);
             table->setVisible(true);
             table->controller().setRowHeaderWidth(0.0f);
@@ -338,7 +485,7 @@ namespace CodeToolsVsix
         {
             auto model = std::make_unique<StackTableModel>();
             stackModel_ = model.get();
-            stackView_ = makeTable("debugStack", std::move(model));
+            stackView_ = makeTable("debugStack", std::move(model), new StackTableController());
             stackView_->controller().setColumnWidth(0, 28.0f);
             stackView_->controller().setColumnWidth(1, 260.0f);
             stackView_->controller().setColumnWidth(2, 160.0f);
@@ -350,14 +497,49 @@ namespace CodeToolsVsix
                     return newui::SyncReturn::Ignored;
                 }
                 const std::size_t row = view.activeRow();
-                if (row >= stackModel_->frames().size() || row == debug_.selectedFrame())
+                const dbg::StackFrame* frame = stackModel_->frameAt(row);
+                if (frame == nullptr || frame->index == debug_.selectedFrame())
                 {
                     return newui::SyncReturn::Ignored;
                 }
-                debug_.selectFrame(stackModel_->frames()[row].index);   // reports back through update()
+                debug_.selectFrame(frame->index);   // reports back through update()
                 return newui::SyncReturn::Handled;
             });
-            tabs_->addTab("Call Stack", makePage("debugStackPage", nullptr, stackView_));
+            // An "External code" row opens on a click, Space or Enter, not when it is selected: the arrow keys pass it.
+            const auto toggleGroup = [this](std::size_t row)
+            {
+                if (stackModel_->groupSize(row) == 0)
+                {
+                    return newui::SyncReturn::Ignored;
+                }
+                updating_ = true;
+                stackModel_->toggleGroup(row);
+                updating_ = false;
+                return newui::SyncReturn::Handled;
+            };
+            stackView_->onMouseDown.add([this, toggleGroup](newui::View&, const newui::Point& pt, std::uint32_t buttons, std::uint32_t)
+            {
+                if ((buttons & newui::mbmLeftButton) == 0 || pt.y < stackView_->getClientBounds().top() + stackView_->controller().headerHeight())
+                {
+                    return newui::SyncReturn::Ignored;
+                }
+                // Anywhere across the row: its text is only in one column.
+                for (std::size_t row = 0; row < stackModel_->rowCount(); ++row)
+                {
+                    const newui::Rect cell = stackView_->cellBounds(row, 0);
+                    if (pt.y >= cell.top() && pt.y < cell.top() + cell.size().height)
+                    {
+                        return toggleGroup(row);
+                    }
+                }
+                return newui::SyncReturn::Ignored;
+            });
+            stackView_->onKeyDown.add([this, toggleGroup](newui::View&, std::uint32_t, int, int, std::uint32_t vk)
+            {
+                const bool opens = vk == newui::vkSpaceBar || vk == newui::vkReturn;
+                return opens && stackView_->hasActiveCell() ? toggleGroup(stackView_->activeRow()) : newui::SyncReturn::Ignored;
+            });
+            tabs_->addTab("Call Stack", makePage("debugStackPage", {}, stackView_));
         }
 
         auto makeTree = [this](const char* name, bool watch, VariableTreeModel*& modelOut)
@@ -379,7 +561,7 @@ namespace CodeToolsVsix
 
         // Locals
         localsView_ = makeTree("debugLocals", false, localsModel_);
-        tabs_->addTab("Locals", makePage("debugLocalsPage", nullptr, localsView_));
+        tabs_->addTab("Locals", makePage("debugLocalsPage", {}, localsView_));
 
         // Watch: an input row above the tree; Delete removes the selected watch.
         {
@@ -407,7 +589,13 @@ namespace CodeToolsVsix
                 }
                 return newui::SyncReturn::Ignored;
             });
-            tabs_->addTab("Watch", makePage("debugWatchPage", watchInput_, watchView_));
+            watchNote_ = new newui::Label();
+            watchNote_->setName("debugWatchNote");
+            watchNote_->setText("bob frame: watch takes C++ expressions, such as self->size.w (not self size w)");
+            watchNote_->setTextAlignment(newui::TextAlignment::Left);
+            watchNote_->setBounds(newui::Rect(0, 0, 100, kNoteHeight));
+            watchNote_->setVisible(false);
+            tabs_->addTab("Watch", makePage("debugWatchPage", { watchInput_, watchNote_ }, watchView_));
         }
 
         // Breakpoints
@@ -417,7 +605,7 @@ namespace CodeToolsVsix
             breakpointsView_ = makeTable("debugBreakpoints", std::move(model));
             breakpointsView_->controller().setColumnWidth(0, 220.0f);
             breakpointsView_->controller().setColumnWidth(1, 200.0f);
-            breakpointsView_->controller().setColumnWidth(2, 200.0f);
+            breakpointsView_->controller().setColumnWidth(2, 420.0f);
             breakpointsView_->onSelectionChanged.add([this](newui::TableView& view)
             {
                 if (updating_ || !view.hasActiveCell() || !onShowSource)
@@ -434,11 +622,17 @@ namespace CodeToolsVsix
             });
             breakpointsView_->onKeyDown.add([this](newui::View&, std::uint32_t, int, int, std::uint32_t vk)
             {
-                if (vk != newui::vkDelete || !breakpointsView_->hasActiveCell())
+                if ((vk != newui::vkDelete && vk != newui::vkSpaceBar) || !breakpointsView_->hasActiveCell())
                 {
                     return newui::SyncReturn::Ignored;
                 }
                 const std::size_t row = breakpointsView_->activeRow();
+                if (row < breakpointModel_->breakpoints().size() && vk == newui::vkSpaceBar)
+                {
+                    const dbg::BreakpointInfo& bp = breakpointModel_->breakpoints()[row];
+                    debug_.setBreakpointEnabled(bp.id, !bp.enabled);
+                    return newui::SyncReturn::Handled;
+                }
                 if (row < breakpointModel_->breakpoints().size())
                 {
                     debug_.removeBreakpoint(breakpointModel_->breakpoints()[row].id);
@@ -446,7 +640,7 @@ namespace CodeToolsVsix
                 }
                 return newui::SyncReturn::Ignored;
             });
-            tabs_->addTab("Breakpoints", makePage("debugBreakpointsPage", nullptr, breakpointsView_));
+            tabs_->addTab("Breakpoints", makePage("debugBreakpointsPage", {}, breakpointsView_));
         }
 
         // Console
@@ -456,7 +650,7 @@ namespace CodeToolsVsix
             console_->setVisible(true);
             console_->inputTraits().setReadOnly(true);
             console_->style().setBackgroundColor(newui::UIColorManager::colorFor(newui::UIColorRole::ControlBackground));
-            tabs_->addTab("Console", makePage("debugConsolePage", nullptr, console_));
+            tabs_->addTab("Console", makePage("debugConsolePage", {}, console_));
         }
 
         // The dock: tabs over a one-line status field.
@@ -523,26 +717,38 @@ namespace CodeToolsVsix
         syncing_ = false;
     }
 
-    void DebugPanels::update(const DebugController::Report& report)
+    void DebugPanels::selectStackRow()
     {
-        updating_ = true;
-        stackModel_->set(report.stack);
-        if (report.stack.empty())
+        if (const std::optional<std::size_t> row = stackModel_->rowOf(debug_.selectedFrame()))
         {
-            stackView_->clearSelection();
+            stackView_->setActiveCell(*row, 1);
         }
         else
         {
-            for (std::size_t i = 0; i < report.stack.size(); ++i)
-            {
-                if (report.stack[i].index == report.selectedFrame)
-                {
-                    stackView_->setActiveCell(i, 1);
-                }
-            }
+            stackView_->clearSelection();
         }
+    }
+
+    void DebugPanels::setShowExternalCode(bool show)
+    {
+        updating_ = true;
+        stackModel_->setShowExternal(show);
+        selectStackRow();
+        updating_ = false;
+    }
+
+    void DebugPanels::update(const DebugController::Report& report)
+    {
+        updating_ = true;
+        stackModel_->set(report.stack, report.selectedFrame, report.newStop || report.stack.empty());
+        selectStackRow();
+        watchNote_->setVisible(debug_.selectedLanguage() == "bob");
         breakpointModel_->set(report.breakpoints);
         std::string status = DebugController::stateName(report.state);
+        if (report.state == dbg::SessionState::Paused && !report.stop.text.empty())
+        {
+            status += ": " + report.stop.text;   // a bob trap's
+        }
         for (const dbg::StackFrame& frame : report.stack)
         {
             if (frame.index == report.selectedFrame)

@@ -537,6 +537,8 @@ Reply App::table(const std::string& name, int limit) {
 
 void App::clickTableRow(const std::string& name, const std::string& text) {
     // As a user would: wheel the row into view first (a row's rect is where it is, scrolled out or not).
+    double wheeledDownFrom = -1.0e9;
+    std::string where;
     for (int attempt = 0; attempt < kMaxRowScrolls; ++attempt) {
         const ScreenRect box = find(name);
         bool found = false;
@@ -549,7 +551,11 @@ void App::clickTableRow(const std::string& name, const std::string& text) {
             const double height = row.number("h");
             if (top < box.y + height) {   // under the header row, or above it
                 wheel(name, 1);
-            } else if (top + 2 * height > box.y + box.h) {   // under the bottom edge (or a scrollbar there)
+            } else if (top + 2 * height > box.y + box.h && !(top == wheeledDownFrom && top + height <= box.y + box.h)) {
+                // Under the bottom edge (or a scrollbar there); the last row, in view and scrolled as far as it goes, is not.
+                wheeledDownFrom = top;
+                where = "row at " + std::to_string(top) + "+" + std::to_string(height) + ", table at " + std::to_string(box.y) + "+" +
+                        std::to_string(box.h);
                 wheel(name, -1);
             } else {
                 clickAt(POINT{ static_cast<LONG>(row.number("x") + row.number("w") / 2), static_cast<LONG>(top + height / 2) });
@@ -561,7 +567,7 @@ void App::clickTableRow(const std::string& name, const std::string& text) {
             throw std::runtime_error("no row containing '" + text + "' in " + name);
         }
     }
-    throw std::runtime_error("could not scroll the row containing '" + text + "' into view in " + name);
+    throw std::runtime_error("could not scroll the row containing '" + text + "' into view in " + name + (where.empty() ? "" : " (" + where + ")"));
 }
 
 void App::clickSegment(const std::string& name, int index) {

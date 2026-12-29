@@ -114,7 +114,10 @@ TEST(CodetoolsBobGui, ABobProgramIsHighlightedFoldedAndOutlinedAndTypingKeepsIts
     const guitest::Reply styles = app.textStyles("cppEditorText");
     EXPECT_EQ(styleAt(styles, text.find(L"# expect-exit")), "comment");
     EXPECT_EQ(styleAt(styles, text.find(L"program")), "keyword");
-    EXPECT_EQ(styleAt(styles, text.find(L"setters,")), "type");
+    // bob says what this one is, a moment after the lexer's colors.
+    EXPECT_TRUE(waitFor(std::chrono::seconds(20), [&]() {
+        return styleAt(app.textStyles("cppEditorText"), text.find(L"setters,")) == "semanticNamespace";
+    }));
     EXPECT_EQ(styleAt(styles, text.find(L"0.1.0")), "number");
     EXPECT_EQ(styleAt(styles, text.find(L"@[protocol]")), "preprocessor");
     EXPECT_EQ(styleAt(styles, text.find(L"protocol]")), "preprocessor");

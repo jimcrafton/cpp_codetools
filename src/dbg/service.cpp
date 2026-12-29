@@ -79,6 +79,7 @@ const char* stopName(StopKind k) {
     case StopKind::Break: return "break";
     case StopKind::Exception: return "exception";
     case StopKind::ProcessExited: return "processExited";
+    case StopKind::Trap: return "trap";
     }
     return "unknown";
 }
@@ -100,6 +101,11 @@ json5::value breakpointValue(B& b, const BreakpointInfo& bp) {
     putVal(b, "requested", requested);
     putVal(b, "bound", bound);
     putBool(b, "pending", bp.pending);
+    putNum(b, "addresses", static_cast<double>(bp.addresses.size()));
+    putBool(b, "enabled", bp.enabled);
+    if (!bp.note.empty()) {
+        putStr(b, "note", bp.note);
+    }
     if (!bp.condition.empty()) {
         putStr(b, "condition", bp.condition);
     }
@@ -123,6 +129,12 @@ json5::value framesValue(B& b, const std::vector<StackFrame>& stack, size_t cap)
         putStr(b, "file", utf8Path(f.where.file));
         putNum(b, "line", f.where.line);
         putStr(b, "ip", hex(f.ip));
+        if (!f.language.empty()) {
+            putStr(b, "language", f.language);
+        }
+        if (f.external) {
+            putBool(b, "external", true);
+        }
         json5::value one = b.pop();
         b += one;
     }
@@ -142,12 +154,16 @@ void snapshotMembers(B& b, const Snapshot& snap) {
         putStr(b, "exceptionCode", hex(snap.stop.exceptionCode));
         putBool(b, "firstChance", snap.stop.firstChance);
     }
+    if (!snap.stop.text.empty()) {
+        putStr(b, "text", snap.stop.text);
+    }
     putVal(b, "stop", b.pop());
     if (snap.exitCode) {
         putNum(b, "exitCode", *snap.exitCode);
     }
     if (snap.state == SessionState::Paused) {
         putVal(b, "current", locationValue(b, snap.current));
+        putNum(b, "selectedFrame", snap.selectedFrame);
     }
     putVal(b, "stack", framesValue(b, snap.stack, std::numeric_limits<size_t>::max()));
     b.push_array();
@@ -479,7 +495,9 @@ std::vector<Entry> buildTable() {
 
     // ---- breakpoints ----
     add("debug_set_breakpoint",
-        "Set a source-line breakpoint (fine before launch). Reports requested vs bound location and pending state.",
+        "Set a source-line breakpoint (fine before launch), at every address the line has code. Reports requested vs bound location "
+        "(a line without code moves down to one that has some), the number of addresses, and pending state. Give the full path: a bare "
+        "name matches every file called that.",
         {{"file", "string", "Source file"},
          {"line", "integer", "1-based line"},
          {"condition", "string", "C++ condition evaluated at the hit"},
@@ -544,6 +562,12 @@ std::vector<Entry> buildTable() {
             return r.ok ? ok(c) : fail(c, r.error);
         });
 
+    add("debug_enable_breakpoint", "Turn a breakpoint off, or on again, keeping it.",
+        {{"id", "integer", "Breakpoint id"}, {"enabled", "boolean", "Default true"}, kIfVersion}, {"id"}, RO, true, [](Ctx& c) {
+            Result r = c.s.setBreakpointEnabled(static_cast<uint32_t>(c.integer("id", 0)), c.boolean("enabled", true));
+            return r.ok ? ok(c) : fail(c, r.error);
+        });
+
     // ---- inspection (paused) ----
     add("debug_stack", "Call stack of the selected thread.", {{"maxFrames", "integer", "Cap (default 50)"}}, {}, RO, false,
         [](Ctx& c) {
@@ -605,7 +629,7 @@ std::vector<Entry> buildTable() {
             putBool(c.b, "truncated", kids.size() >= cap);
             putStr(c.b, "note", kUntrustedNote);
         });
-    add("debug_evaluate", "Evaluate a C++ expression in the selected frame.", {{"expression", "string", "C++ expression"}},
+    add("debug_evaluate", "Evaluate a C++ expression in the selected frame (C++ syntax in a bob frame too: self->size.w).", {{"expression", "string", "C++ expression"}},
         {"expression"}, STD, false, [](Ctx& c) {
             EvalResult e = c.s.evaluate(c.str("expression"));
             if (!e.ok) {

@@ -47,7 +47,7 @@ Approvals::Decision Approvals::decide(const Request& request) {
     }
     if (among(tool, {"debug_launch", "debug_stop", "debug_continue", "debug_step_over", "debug_step_into",
                      "debug_step_out", "debug_run_to", "debug_break", "debug_set_breakpoint",
-                     "debug_set_data_breakpoint", "debug_remove_breakpoint"})) {
+                     "debug_set_data_breakpoint", "debug_remove_breakpoint", "debug_enable_breakpoint"})) {
         return {Rule::AskOnce, kDebugGroup, {}};
     }
     if (tool == "run_command" && request.commandSafe) {

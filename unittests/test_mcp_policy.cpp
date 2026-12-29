@@ -86,7 +86,7 @@ TEST(McpPolicy, SymbolToolsReadAndEditLikeDocuments) {
 TEST(McpPolicy, DebuggerRunControlNeedsStandard) {
     for (const char* tool : {"debug_launch", "debug_attach", "debug_open_dump", "debug_continue", "debug_step_over", "debug_step_into",
                              "debug_step_out", "debug_run_to", "debug_break", "debug_stop", "debug_set_breakpoint",
-                             "debug_set_data_breakpoint", "debug_remove_breakpoint"}) {
+                             "debug_set_data_breakpoint", "debug_remove_breakpoint", "debug_enable_breakpoint"}) {
         EXPECT_EQ(McpPolicy::levelOf(tool), PolicyLevel::Standard) << tool;
     }
 }

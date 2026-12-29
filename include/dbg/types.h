@@ -14,7 +14,8 @@ namespace dbg {
 
 enum class SessionState { Idle, Launching, Running, Paused, Exited };
 
-enum class StopKind { None, InitialBreak, Breakpoint, Step, Break, Exception, ProcessExited };
+// Trap: a bob program's runtime trap or failed contract, about to end it.
+enum class StopKind { None, InitialBreak, Breakpoint, Step, Break, Exception, ProcessExited, Trap };
 
 struct SourceLocation {
     std::filesystem::path file;
@@ -25,9 +26,11 @@ struct SourceLocation {
 struct StackFrame {
     uint32_t index = 0;
     uint64_t ip = 0;
-    std::string function;
+    std::string function; // bob's names as the PDB has them: "Shape>>areaOf:scale:", "[] in main"
     std::string module;
     SourceLocation where;
+    std::string language; // from the source file: "bob", "cpp", or "" without one
+    bool external = false; // not the user's code: no source lines, the C runtime's startup, or bob's runtime
 };
 
 struct Variable {
@@ -85,7 +88,10 @@ struct BreakpointInfo {
     uint32_t id = 0;
     BreakpointKind kind = BreakpointKind::Source;
     SourceLocation requested;
-    SourceLocation bound;
+    SourceLocation bound; // the first address; a line further down when the requested one has no code
+    std::vector<uint64_t> addresses; // everywhere the line has code (a defer body, an inline function, a template)
+    bool enabled = true;
+    std::string note; // how it was placed when that is not plain: matched by file name alone
     std::string condition;
     uint32_t hitCount = 0;
     uint32_t size = 0; // data breakpoints
@@ -97,6 +103,8 @@ struct BreakpointInfo {
 struct ExceptionPolicy {
     bool breakOnCpp = false; // first-chance C++ throw (0xE06D7363)
     bool breakOnOtherFirstChance = false;
+    bool breakOnBobTraps = true; // a bob program's runtime traps (an index out of range, an overflow, ...)
+    bool breakOnBobContracts = true; // a failed `pre`, `post` or `check that:`
 };
 
 struct StopInfo {
@@ -104,6 +112,7 @@ struct StopInfo {
     uint32_t breakpointId = 0;
     uint32_t exceptionCode = 0;
     bool firstChance = false;
+    std::string text; // Trap: what the runtime will say ("index out of range")
 };
 
 struct Snapshot {
@@ -111,7 +120,9 @@ struct Snapshot {
     SessionState state = SessionState::Idle;
     StopInfo stop;
     std::optional<uint32_t> exitCode;
-    SourceLocation current; // top frame
+    SourceLocation current; // the selected frame's: the top one, but the bob line that failed at a Trap
+    uint32_t selectedFrame = 0; // where locals and evaluate look; a stop sets it
+    uint64_t stops = 0; // counts stops, so two at one address can be told apart
     std::vector<StackFrame> stack;
     std::vector<BreakpointInfo> breakpoints;
     std::string error; // last launch/command failure

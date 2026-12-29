@@ -2,6 +2,7 @@
 #include "build/process.h"
 
 #include <algorithm>
+#include <fstream>
 #include <set>
 
 namespace build {
@@ -59,6 +60,10 @@ std::vector<std::filesystem::path> writtenFiles(const bob::Project& project, con
         beside(".h");
         beside(".exp");
     }
+    if (unit.isMain && target.kind != bob::TargetKind::Lib) {   // with -g
+        beside(".pdb");
+        beside(".natvis");
+    }
     return files;
 }
 
@@ -72,6 +77,27 @@ void setBobToolOptions(const BobToolOptions& options) {
 BobToolOptions bobToolOptions() {
     std::lock_guard<std::mutex> lock(toolOptionsMutex());
     return toolOptions();
+}
+
+bool hasBobDebugInfo(const std::filesystem::path& file) {
+    constexpr std::size_t kChunk = 1u << 20;
+    const std::string marks[] = {"RSDS", ".debug$S"};
+    constexpr std::size_t kLongest = 8;
+    std::ifstream in(file, std::ios::binary);
+    std::string text;
+    while (in) {
+        const std::size_t kept = text.size() < kLongest ? text.size() : kLongest;
+        text.erase(0, text.size() - kept);   // a mark may lie across two chunks
+        text.resize(kept + kChunk);
+        in.read(&text[kept], static_cast<std::streamsize>(kChunk));
+        text.resize(kept + static_cast<std::size_t>(in.gcount()));
+        for (const std::string& mark : marks) {
+            if (text.find(mark) != std::string::npos) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 BobBackend::BobBackend(std::filesystem::path folder) : folder_(std::move(folder)) {
@@ -198,11 +224,15 @@ bool BobBackend::prepare(const std::string& /*choice*/, Environment& env, const 
 }
 
 bool BobBackend::upToDate(const bob::Project& project, const bob::Profile& profile, const bob::Target& target,
-                          const std::vector<bob::BuildUnit>& order, std::size_t index, const std::set<std::string>& rebuilt) {
+                          const std::vector<bob::BuildUnit>& order, std::size_t index, const std::set<std::string>& rebuilt,
+                          bool needsDebugInfo) {
     const bob::BuildUnit& unit = order[index];
     bool exists = false;
     const auto built = modified(bob::unitOutput(project, profile, target, unit), exists);
     if (!exists) {
+        return false;
+    }
+    if (needsDebugInfo && !hasBobDebugInfo(bob::unitOutput(project, profile, target, unit))) {
         return false;
     }
     if (!unit.isMain) {
@@ -246,6 +276,7 @@ bool BobBackend::buildSteps(const std::string& choice, Action action, const std:
     bob::Project project;
     std::filesystem::path bobc;
     bool json = false;
+    const bool debugging = action != Action::Clean && debugNext_.exchange(false);
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!errors_.empty()) {
@@ -311,7 +342,12 @@ bool BobBackend::buildSteps(const std::string& choice, Action action, const std:
     std::filesystem::create_directories(project.moduleDir(profile->name), ec);
     std::set<std::filesystem::path> planned;   // outputs this run already builds (a module two targets share)
     std::set<std::string> rebuilt;             // modules this run compiles
+    bool saidDebug = false;
     for (const bob::Target* t : targets) {
+        // An EFI application or freestanding image isn't started under the debugger.
+        const bool debugTarget = debugging && t->kind != bob::TargetKind::Uefi && t->kind != bob::TargetKind::Freestanding;
+        const auto hasG = [](const std::vector<std::string>& flags) { return std::find(flags.begin(), flags.end(), "-g") != flags.end(); };
+        const bool addG = debugTarget && !hasG(profile->flags) && !hasG(t->flags);
         std::vector<bob::BuildUnit> order;
         if (!bob::buildOrder(project, *t, order, error)) {
             return false;
@@ -322,12 +358,19 @@ bool BobBackend::buildSteps(const std::string& choice, Action action, const std:
                 continue;
             }
             planned.insert(out);
-            if (action == Action::Build && upToDate(project, *profile, *t, order, i, rebuilt)) {
+            if (action == Action::Build && upToDate(project, *profile, *t, order, i, rebuilt, debugTarget)) {
                 continue;
             }
             rebuilt.insert(order[i].unit.name);   // a target's main file too: another target may import it
             BuildStep step;
             step.command = bob::bobcCommand(project, bobc, *profile, *t, order[i]);
+            if (addG) {
+                step.command.push_back("-g");
+                if (!saidDebug) {
+                    saidDebug = true;
+                    step.note = "bob.json5's profile '" + profile->name + "' has no -g: added for this build, to debug it";
+                }
+            }
             if (json) {
                 step.command.push_back("--diagnostics=json");   // ranges and ranged fixes (the text parser reads an older bobc)
             }

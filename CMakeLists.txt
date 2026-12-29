@@ -481,10 +481,12 @@ set(CPPDEBUG_DBGENG_DIR "$ENV{ProgramFiles\(x86\)}/Windows Kits/10/Debuggers/x64
     "Debugging Tools for Windows x64 folder (dbgeng.dll and friends, copied next to debugger executables)")
 add_library(cppdebug STATIC
     src/dbg/session.cpp
+    src/dbg/bobruntime.cpp
     src/dbg/codeview.cpp
     src/dbg/service.cpp
     src/dbg/mcp_server.cpp
     include/dbg/types.h
+    include/dbg/bobruntime.h
     include/dbg/codeview.h
     include/dbg/session.h
     include/dbg/service.h

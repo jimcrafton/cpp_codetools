@@ -74,6 +74,11 @@ namespace CodeToolsVsix
         // The codetools IDE's toolbars as the user arranged them (ide/ToolbarsController.h, ToolbarLayout); empty: the default.
         static constexpr Def kToolbarsLayout{ "CodeTools.toolbars.layout", "" };
 
+        // The debugger (codetools IDE): stop where a bob program traps or breaks a contract; every frame in the call stack.
+        static constexpr Def kBreakOnBobTraps{ "CodeTools.debug.breakOnBobTraps", "true" };
+        static constexpr Def kBreakOnBobContracts{ "CodeTools.debug.breakOnBobContracts", "true" };
+        static constexpr Def kShowExternalCode{ "CodeTools.debug.showExternalCode", "false" };
+
         // GUI test automation. Only a DLL built with CPPTOOLS_VS_AUTOMATION acts on it; empty = off.
         static constexpr Def kAutomationPipe{ "CodeTools.automation.pipe", "" };
 
