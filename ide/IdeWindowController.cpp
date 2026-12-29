@@ -318,7 +318,7 @@ namespace codetools
         parts.claude = claude_;
         parts.bob = bobService_;
         workspace_->bind(context_, parts);
-        run_->bind(context_, *build_, *debugger_, *workspace_);
+        run_->bind(context_, *build_, *debugger_, *workspace_, *explorer_);
         newFile_->bind(context_, *createHost, *explorer_);
         newProject_->bind(context_, *createHost, *explorer_, session_);
         addTarget_->bind(context_, *build_, *explorer_, *createHost);

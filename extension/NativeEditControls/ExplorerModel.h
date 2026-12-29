@@ -18,6 +18,7 @@ namespace cpptools { class ProjectIndex; }
 namespace CodeToolsVsix
 {
     struct ProjectAdd;
+    enum class ProductRole;
     struct ProjectDescription;
     struct ProjectPending;
 
@@ -126,6 +127,8 @@ namespace CodeToolsVsix
         std::string problems;
         bool muted = false;
         std::shared_ptr<const ProjectAdd> add;   // Products: the row has a "+", and what it adds to
+        ProductRole role{};                      // a Product row's (Other: 0)
+        bool runButtons = false;                 // Products: Run and Debug at the right edge, on the hovered and the selected row
         enum class AddRow { None, Draft, Pending } addRow = AddRow::None;   // Products: ProductsTreeOptions' two rows
         bool expandByDefault = false;
         bool isDerivedList = false;   // a class's Derived node (Find Derived Classes opens it)
@@ -156,6 +159,8 @@ namespace CodeToolsVsix
 
         // The node a tree path names, or null if it no longer exists. Loads a lazy folder on the way.
         const ExplorerNode* nodeAt(const std::vector<std::size_t>& path) const;
+        // The Product row a row stands for: itself, or the nearest one above it (a source file's program). Null for none.
+        const ExplorerNode* productAt(std::vector<std::size_t> path) const;
 
     private:
         void ensureLoaded(const ExplorerNode& node) const;
@@ -225,6 +230,7 @@ namespace CodeToolsVsix
         bool canAdd = false;                       // rows that can be added to get their "+" (never while filtering)
         const ProjectAdd* draft = nullptr;         // an empty first row there: where a new name is being typed
         const ProjectPending* pending = nullptr;   // the first row there
+        bool canRun = false;                       // programs get their Run and Debug buttons
     };
     ExplorerNode buildProductsTree(const ProjectDescription& project, const std::string& filter = std::string(),
                                    const ProductsTreeOptions& options = {});

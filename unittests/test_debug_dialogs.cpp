@@ -50,6 +50,44 @@ TEST(DebugLaunchDialogTest, StartIsGatedOnAnExistingExeAndCapturesAllFields) {
     EXPECT_EQ(d.choice()->symbolPath, previous.symbolPath);
 }
 
+// Opened for a target: its two choices show while the program is still the target's, and "Build first" lets it be missing.
+TEST(DebugLaunchDialogTest, ATargetCanBeBuiltFirstAndItsSettingsSaved) {
+    DebugLaunchDialog d;
+    d.setContext({});
+    ASSERT_NE(d.sourceLabel(), nullptr);
+    ASSERT_NE(d.buildToggle(), nullptr);
+    ASSERT_NE(d.saveToggle(), nullptr);
+    EXPECT_FALSE(d.sourceLabel()->isVisible());
+    EXPECT_FALSE(d.buildToggle()->parent()->isVisible());
+
+    DebugLaunchChoice choice;
+    choice.exe = "C:\\nope\\app.exe";
+    d.setContext(choice, { "From the Products tab: app", true, false });
+    EXPECT_EQ(d.sourceLabel()->text(), "From the Products tab: app");
+    EXPECT_TRUE(d.sourceLabel()->isVisible());
+    EXPECT_TRUE(d.buildToggle()->parent()->isVisible());
+    EXPECT_TRUE(d.buildToggle()->isChecked()) << "it is not built yet";
+    EXPECT_TRUE(d.canStart());
+    d.buildToggle()->setChecked(false);
+    EXPECT_FALSE(d.canStart());
+    d.buildToggle()->setChecked(true);
+
+    d.exeField()->setText(u"C:\\Windows\\System32\\cmd.exe");
+    EXPECT_FALSE(d.buildToggle()->parent()->isVisible()) << "another program";
+    d.saveToggle()->setChecked(true);
+    ASSERT_TRUE(d.accept());
+    EXPECT_FALSE(d.startsTarget());
+    EXPECT_FALSE(d.buildFirst());
+    EXPECT_FALSE(d.saveSettings());
+
+    DebugLaunchDialog again;
+    again.setContext(choice, { "From the Products tab: app", true, false });
+    ASSERT_TRUE(again.accept());
+    EXPECT_TRUE(again.startsTarget());
+    EXPECT_TRUE(again.buildFirst());
+    EXPECT_FALSE(again.saveSettings());
+}
+
 TEST(DebugLaunchDialogTest, TypingAMissingExeUpdatesTheHint) {
     DebugLaunchDialog d;
     DebugLaunchChoice previous;

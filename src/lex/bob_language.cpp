@@ -134,6 +134,15 @@ public:
                 } else if (word(s, L"requires") && next == bob::Identifier && kindAt(s + 2) == bob::LBrace) {
                     set(s, StyleId::Keyword);
                     set(s + 1, StyleId::Type);
+                } else if (word(s, L"requires") && next == bob::KeywordSelector && kindAt(s + 2) == bob::Identifier) {
+                    std::size_t end = s + 3;   // `requires T: ui.View {`; without the brace it can be a send to a `requires`
+                    while (kindAt(end) == bob::Dot && kindAt(end + 1) == bob::Identifier) {
+                        end += 2;
+                    }
+                    if (kindAt(end) == bob::LBrace) {
+                        set(s, StyleId::Keyword);
+                        typeList(s + 2);
+                    }
                 } else if (word(s, L"namespace") && next == bob::Identifier) {
                     set(s, StyleId::Keyword);
                 } else if ((word(s, L"public") || word(s, L"readable") || word(s, L"private") || word(s, L"interface") || word(s, L"implementation") ||

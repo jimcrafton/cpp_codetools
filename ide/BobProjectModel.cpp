@@ -163,6 +163,9 @@ namespace codetools
             ProjectTarget shown;
             shown.name = target.name;
             shown.detail = describe(target.kind);
+            // A uefi program runs under QEMU; a freestanding one is started by nothing here.
+            shown.role = !bob::isProgramKind(target.kind) ? ProductRole::Library
+                       : target.kind == bob::TargetKind::Freestanding ? ProductRole::Other : ProductRole::Program;
             shown.path = target.main.u8string();
             ProjectList modules{"modules", "Modules", true, {}};
             std::vector<bob::BuildUnit> order;

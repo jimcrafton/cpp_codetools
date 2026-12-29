@@ -184,7 +184,9 @@ namespace CodeToolsVsix
         }
         const std::size_t shownCells = endShown - firstShown;
         const double cellsLeft = right - kEdgePad - cellWidth * double(shownCells);
-        const double limit = node->add != nullptr ? row.left() + addLeft(row.size().width) - kNameGap
+        const bool runButtons = node->runButtons && (selected || isHighlighted());
+        const double limit = runButtons ? row.left() + runLeft(row.size().width) - kNameGap
+                           : node->add != nullptr ? row.left() + addLeft(row.size().width) - kNameGap
                            : shownCells == 0 ? right : cellsLeft - kNameGap;
         ctx.clip_to_rect(BLRect(x, row.top(), std::max(0.0, limit - x), row.size().height));
 
@@ -224,6 +226,16 @@ namespace CodeToolsVsix
             }
         }
         ctx.restore_clipping();
+
+        if (runButtons) {
+            double left = row.left() + runLeft(row.size().width) + (kAddSize - kButtonIconSize) * 0.5;
+            for (const char* name : { kRunIcon, kDebugIcon }) {
+                if (const BLImage* image = tintedIcon(name, kButtonIconSize, nameColor)) {
+                    ctx.blit_image(BLPoint(left, centerY - kButtonIconSize * 0.5), *image);
+                }
+                left += kAddSize;
+            }
+        }
 
         if (node->add != nullptr) {
             const double plusX = row.left() + addLeft(row.size().width) + double(kAddSize) * 0.5;

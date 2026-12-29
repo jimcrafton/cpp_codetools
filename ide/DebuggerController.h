@@ -54,6 +54,20 @@ namespace codetools
         };
         // What launch() started, while it is debugged: what Restart starts again. Nothing for an attached process or a dump.
         const std::optional<Launch>& launched() const { return launched_; }
+        // What "Start Debugging..." opens with, and with what it was left.
+        struct LaunchRequest
+        {
+            CodeToolsVsix::DebugLaunchChoice choice;
+            CodeToolsVsix::DebugLaunchSource source;
+            std::string target;             // empty: a program that was picked
+            std::vector<std::string> env;   // the target's launch settings' entries
+            bool buildFirst = false;
+            bool saveSettings = false;
+        };
+        // Query: the target to open the dialog with; unanswered, it opens with the last launch.
+        newui::Delegate<DebuggerController, LaunchRequest&> onLaunchWanted;
+        // A target's program is to be started as the dialog says.
+        newui::Delegate<DebuggerController, const LaunchRequest&> onLaunchChosen;
         // Stopped somewhere, as the panel shows it (the steps a program takes in between don't count).
         bool paused() const { return shownState_ == dbg::SessionState::Paused; }
         // Launched, and not yet past the loader's first stop.
@@ -81,6 +95,7 @@ namespace codetools
 
     private:
         void refreshMarks();
+        void askLaunch();   // Start Debugging...
         void applySettings();
         void showLocation(const dbg::SourceLocation& where);
         std::uint32_t caretLine() const;

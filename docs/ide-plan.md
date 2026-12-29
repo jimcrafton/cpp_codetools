@@ -277,6 +277,18 @@ shows only libclang's message; the build's is only in the tooltip and Problems. 
 Products tab should let the user run it with or without the debugger, and Debug → Start Debugging... should fill in
 the selected product. Today nothing in the Products tab runs anything, and the dialog (`DebugLaunchDialog`, from
 `debug.start` in `DebuggerController`) opens with the last free-form launch (`launch_`), ignoring the selection.
+- **As built (2026-12-28).** GUI tests `CodetoolsRunGui.AProduct*` and `ABobProduct*`. As below, except:
+  - `onRunProduct(explorer, target, ProductAction)`: Debug, Run, Build, LaunchSettings or MakeStartup, not only a bool.
+  - A library's disabled items say "(a library, not a program)": Launch Settings has no host-program field to point to yet.
+  - The dialog's source line, "Build first" and "Save as this target's launch settings" are `DebugLaunchSource`; other callers
+    don't pass one and see none of it. Picking another exe hides the two check boxes: it is no longer the target's.
+  - The pre-fill order is `prefillLaunch` (`ide/RunTarget.h`). Settings that a start would refuse (another computer) are left
+    out of the dialog, and its source line says why.
+  - "Has the focus or was the last panel used" is `ProjectExplorer::hasFocus()`: newui's menu bar no longer clears the focus
+    when a menu is opened, as toolbars already didn't.
+  - A one-off launch belongs to no target, so Restart repeats it as it was, not with the target's launch settings.
+  - bob: exe and windows targets are applications with everything above; uefi ones run (QEMU) but can't be debugged, and a
+    freestanding one has no actions, because nothing here can start it.
 - **The product a row stands for:** the selected row, or the nearest product row above it (a source file under an
   application counts as that application). It counts only for `ProductKind::Application`, and for `Test`, which is
   an executable too. Libraries, tools and inputs are not runnable.

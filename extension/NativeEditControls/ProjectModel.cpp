@@ -33,6 +33,8 @@ namespace CodeToolsVsix
             out.detail = cmakemodel::toString(target.type);
             out.iconHint = target.kind == cmakemodel::ProductKind::Test ? "test"
                          : target.kind == cmakemodel::ProductKind::Tool ? "custom-command" : std::string();
+            out.role = target.kind == cmakemodel::ProductKind::Application || target.kind == cmakemodel::ProductKind::Test ? ProductRole::Program
+                     : target.kind == cmakemodel::ProductKind::Library ? ProductRole::Library : ProductRole::Other;
             out.path = target.defined.valid() ? absoluteIn(model.sourceDir, target.defined.file) : std::string();
             out.line = static_cast<std::size_t>(target.defined.line);
             const bool editable = canAdd && target.defined.valid() && target.type != cmakemodel::TargetType::Utility &&

@@ -441,6 +441,8 @@ TEST(BobLanguage, GenericAndRequiresAreKeywordsOnlyWhereTheyDeclare) {
     EXPECT_EQ(styled(L"generic [T: type, size: int32] { requires T {"),
               (Styled{{L"generic", StyleId::Keyword}, {L"type", StyleId::Keyword}, {L"int32", StyleId::Type},
                       {L"requires", StyleId::Keyword}, {L"T", StyleId::Type}}));
+    EXPECT_EQ(styled(L"requires T: View {"), (Styled{{L"requires", StyleId::Keyword}, {L"View", StyleId::Type}}));
+    EXPECT_EQ(styled(L"requires add: item;"), Styled{});
     EXPECT_EQ(styled(L"generic := 1; requires := generic; x requires;"), Styled{});
 }
 
@@ -582,6 +584,16 @@ TEST(BobOutline, GenericBlocksHoldTheirRequirementsClassesAndExtensions) {
               "      msg first [-> T?] 11-11\n"
               "  global generic 13-13\n"
               "  msg main [-> int32] 14-14\n");
+}
+
+TEST(BobOutline, ARequirementCanNameAClass) {
+    EXPECT_EQ(outlineText(bob::outline(L"program g, 1.0.0\n{\n    generic [M: type] {\n        requires M: View { msg text -> string; }\n"
+                                       L"        class Rows { }\n    }\n}\n")),
+              "unit g [program 1.0.0] 1-7\n"
+              "  generic [M: type] 3-6\n"
+              "    requires M 4-4\n"
+              "      msg text [-> string] 4-4\n"
+              "    class Rows 5-5\n");
 }
 
 // Half typed: what follows the block's } is still found.

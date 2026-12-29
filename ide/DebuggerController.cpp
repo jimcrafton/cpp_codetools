@@ -150,16 +150,7 @@ namespace codetools
         const auto notDebugging = [this]() { return !debug_.active(); };
         const auto debugging = [this]() { return debug_.active(); };
         const auto stopped = [this]() { return debug_.active() && paused(); };
-        commands.add({"debug.start", [this]() {
-            DebugLaunchDialog dialog;
-            dialog.setContext(launch_);
-            dialog.setBrowseHandler([this]() { return showOpenDialog(newui::win32::toHWND(context_->frame->frameHandle())); });
-            if (dialog.showModal(context_->frame) == newui::DialogResult::Ok && dialog.choice())
-            {
-                launch_ = *dialog.choice();
-                startLaunch();
-            }
-        }, notDebugging});
+        commands.add({"debug.start", [this]() { askLaunch(); }, notDebugging});
         commands.add(withIcon("Images/icons/toolbar/attach.svg", {"debug.attach", [this]() {
             DebugAttachDialog dialog;
             dialog.setContext(attachSymbols_);
@@ -197,6 +188,31 @@ namespace codetools
                 refreshMarks();
             }
         }, [this]() { return dynamic_cast<CppEditor*>(context_->documents->tabs().activeEditor()) != nullptr; }, newui::vkF9, newui::kmCtrl}));
+    }
+
+    void DebuggerController::askLaunch()
+    {
+        LaunchRequest request;
+        request.choice = launch_;
+        request.source.text = launch_.exe.empty() ? "" : "From the last launch";
+        onLaunchWanted.syncCallFirst(*this, request);
+        DebugLaunchDialog dialog;
+        dialog.setContext(request.choice, request.source);
+        dialog.setBrowseHandler([this]() { return showOpenDialog(newui::win32::toHWND(context_->frame->frameHandle())); });
+        if (dialog.showModal(context_->frame) != newui::DialogResult::Ok || !dialog.choice())
+        {
+            return;
+        }
+        launch_ = *dialog.choice();
+        if (request.target.empty() || !dialog.startsTarget())
+        {
+            startLaunch();
+            return;
+        }
+        request.choice = launch_;
+        request.buildFirst = dialog.buildFirst();
+        request.saveSettings = dialog.saveSettings();
+        onLaunchChosen(*this, request);
     }
 
     void DebuggerController::applySettings()

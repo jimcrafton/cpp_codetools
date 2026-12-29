@@ -352,6 +352,13 @@ namespace CodeToolsVsix
             return files;
         }
 
+        // What the button at x of a program's row does.
+        std::string runButtonTip(float x, float rowWidth)
+        {
+            if (x < ExplorerItem::runLeft(rowWidth) || x >= rowWidth - ExplorerItem::kEdgePad) return std::string();
+            return x < ExplorerItem::addLeft(rowWidth) ? "Start Without Debugging" : "Start Debugging";
+        }
+
         ExplorerMode modeFromName(const std::wstring& name)
         {
             const std::string n = lowered(wideToUtf8(name));
@@ -524,10 +531,18 @@ namespace CodeToolsVsix
         tree_->controller().onDataChanged.add(this, &ProjectExplorer::handleTreeDataChanged);
         ownProject_ = sub->createOwned<ProjectModel>();
         setProjectModel(nullptr);
-        // The "+" of a Products row; the press leaves the selection as it is.
+        // The "+" of a Products row, a program's Run and Debug; the press leaves the selection as it is.
         addPressed_ = tree_->onRowPressed.add([this](newui::TreeView&, const std::vector<std::size_t>& path, const newui::Point& at, std::uint32_t, bool& claimed) {
             const ExplorerNode* node = model_->nodeAt(path);
             const std::optional<newui::Rect> row = tree_->rectForPath(path);
+            if (node != nullptr && node->runButtons && row && loop_ != nullptr && at.x >= ExplorerItem::runLeft(row->width()) &&
+                at.x < row->width() - ExplorerItem::kEdgePad) {
+                claimed = true;
+                rowTooltip_.hide();
+                const ProductAction action = at.x < ExplorerItem::addLeft(row->width()) ? ProductAction::Run : ProductAction::Debug;
+                loop_->post(this, [this, target = node->text, action]() { onRunProduct(*this, target, action); });
+                return newui::SyncReturn::Handled;
+            }
             if (node == nullptr || node->add == nullptr || !row || loop_ == nullptr || at.x < ExplorerItem::addLeft(row->width())) {
                 return newui::SyncReturn::Ignored;
             }
@@ -557,8 +572,10 @@ namespace CodeToolsVsix
             const newui::TreeController& rows = tree_->controller();
             const std::size_t row = point.y >= 0.0f ? rows.indexAt(point.y) : rows.visibleCount();
             const ExplorerNode* node = row < rows.visibleCount() ? model_->nodeAt(rows.pathAt(row)) : nullptr;
-            const std::optional<newui::Rect> at = node != nullptr && node->add != nullptr ? tree_->rectForPath(rows.pathAt(row)) : std::nullopt;
-            const std::string tip = at && point.x - at->left() >= ExplorerItem::addLeft(at->width()) ? "Add to " + node->text
+            const std::optional<newui::Rect> at = node != nullptr && (node->add != nullptr || node->runButtons) ? tree_->rectForPath(rows.pathAt(row))
+                                                                                                                 : std::nullopt;
+            const std::string tip = at && node->runButtons ? runButtonTip(point.x - at->left(), at->width())
+                                  : at && point.x - at->left() >= ExplorerItem::addLeft(at->width()) ? "Add to " + node->text
                                   : node != nullptr ? node->problems : std::string();
             if (tip.empty() || draft_ || tree_->rootView() == nullptr) {
                 rowTooltip_.hide();
@@ -1129,6 +1146,7 @@ namespace CodeToolsVsix
                 if (project_->description() != nullptr) {
                     ProductsTreeOptions options;
                     options.canAdd = !onAddToProject.empty();
+                    options.canRun = !onRunProduct.empty();
                     options.draft = draft_ ? &*draft_ : nullptr;
                     options.pending = project_->pending() ? &*project_->pending() : nullptr;
                     top = buildProductsTree(*project_->description(), text, options);
@@ -1619,6 +1637,13 @@ namespace CodeToolsVsix
             loop_->post(this, [this, folder]() { showFolderMenu(folder); });
             return newui::SyncReturn::Handled;
         }
+        if ((buttons & newui::mbmRightButton) != 0 && loop_ != nullptr && mode_ == ExplorerMode::Products && !onRunProduct.empty()) {
+            if (tree_->controller().indexAt(point.y) >= tree_->controller().visibleCount()) {
+                return newui::SyncReturn::Ignored;   // under the rows: the selected one is not meant
+            }
+            loop_->post(this, [this]() { showProductMenu(); });
+            return newui::SyncReturn::Handled;
+        }
         // The tree has selected the row under the press already; the menu comes after the press.
         if ((buttons & newui::mbmRightButton) == 0 || loop_ == nullptr || mode_ != ExplorerMode::Symbols) {
             return newui::SyncReturn::Ignored;
@@ -1674,6 +1699,58 @@ namespace CodeToolsVsix
         };
         add("New &File...", onNewFile);
         add("New F&older...", onNewFolder);
+        POINT at{};
+        ::GetCursorPos(&at);
+        newui::ContextMenu contextMenu;
+        contextMenu.show(rootView->windowHandle(), *menu, at.x, at.y);
+        menu->free();
+    }
+
+    std::string ProjectExplorer::selectedProduct() const
+    {
+        const std::optional<std::vector<std::size_t>> selected = tree_ != nullptr ? tree_->selectedPath() : std::nullopt;
+        const ExplorerNode* product = selected && mode_ == ExplorerMode::Products && !showInfo_ ? model_->productAt(*selected) : nullptr;
+        return product != nullptr && product->role == ProductRole::Program ? product->text : std::string();
+    }
+
+    bool ProjectExplorer::hasFocus() const
+    {
+        const newui::RootView* root = tree_ != nullptr ? tree_->rootView() : nullptr;
+        if (root == nullptr || root->windowHandle() == nullptr || ::GetFocus() != newui::win32::toHWND(root->windowHandle())) {
+            return false;   // the editors have windows of their own
+        }
+        for (const newui::View* view = root->focusedSubView(); view != nullptr; view = view->parent()) {
+            if (view == view_) return true;
+        }
+        return false;
+    }
+
+    void ProjectExplorer::showProductMenu()
+    {
+        const std::optional<std::vector<std::size_t>> selected = tree_->selectedPath();
+        const ExplorerNode* product = selected ? model_->productAt(*selected) : nullptr;
+        const newui::RootView* rootView = tree_->rootView();
+        if (product == nullptr || product->role == ProductRole::Other || rootView == nullptr) return;
+        auto* menu = view_->createOwned<newui::MenuItem>();
+        const auto add = [this, menu, target = product->text](const std::string& label, ProductAction action) {
+            newui::MenuItem* entry = menu->addChild(new newui::MenuItem(label));
+            entry->onClick.add([this, target, action](newui::MenuItem&) {
+                loop_->post(this, [this, target, action]() { onRunProduct(*this, target, action); });   // after the menu has closed
+                return newui::SyncReturn::Handled;
+            });
+            return entry;
+        };
+        if (product->role == ProductRole::Library) {
+            add("Start &Debugging (a library, not a program)", ProductAction::Debug)->state().setEnabled(false);
+            add("Start &Without Debugging (a library, not a program)", ProductAction::Run)->state().setEnabled(false);
+        } else {
+            add("Start &Debugging", ProductAction::Debug);
+            add("Start &Without Debugging", ProductAction::Run);
+            add("&Build", ProductAction::Build);
+            menu->addChild(new newui::MenuItem("-"))->setSeparator(true);
+            add("&Launch Settings...", ProductAction::LaunchSettings);
+            add("&Set as Startup Target", ProductAction::MakeStartup);
+        }
         POINT at{};
         ::GetCursorPos(&at);
         newui::ContextMenu contextMenu;

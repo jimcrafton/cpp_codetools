@@ -450,7 +450,7 @@ private:
                 item.name = slice(from, i_);
                 body(item, Body::Generic);
                 out.push_back(std::move(item));
-            } else if (kind == Body::Generic && word(L"requires") && kindAt(1) == Identifier) {
+            } else if (kind == Body::Generic && word(L"requires") && (kindAt(1) == Identifier || kindAt(1) == KeywordSelector)) {   // `T {`, `T: Base {`
                 OutlineItem item = declared(OutlineKind::Requires);
                 body(item, Body::Class);
                 out.push_back(std::move(item));

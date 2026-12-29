@@ -50,6 +50,9 @@ namespace CodeToolsVsix
     // host only through the open handler - it knows nothing of VS.
     class InlineEditField;
 
+    // What is asked of a product in the Products view.
+    enum class ProductAction { Debug, Run, Build, LaunchSettings, MakeStartup };
+
     class ProjectExplorer
     {
     public:
@@ -140,6 +143,13 @@ namespace CodeToolsVsix
         // Query (where, name, error): a Products row's "+" was given a name; `error` keeps the name field open with the
         // reason. The "+"es show only while something listens.
         newui::Delegate<ProjectExplorer, const ProjectAdd&, const std::string&, std::string&> onAddToProject;
+        // A program in the Products view (an application or a test), by name: started, built, ... Its menu and the row's
+        // buttons are there only while something listens.
+        newui::Delegate<ProjectExplorer, const std::string&, ProductAction> onRunProduct;
+        // The program the selected row stands for (the row, or the product it is part of); "" for none, and in the other views.
+        std::string selectedProduct() const;
+        // The user is working here: the keyboard is in the explorer. Menus and toolbars leave it where it is.
+        bool hasFocus() const;
         // What the Products view shows: a build system's model, owned by the caller; null for the explorer's own (CMake's
         // description of the folder, read only).
         void setProjectModel(ProjectModel* model);
@@ -324,6 +334,7 @@ namespace CodeToolsVsix
         newui::SyncReturn handleTreeMouseDown(newui::View& sender, const newui::Point& pt, std::uint32_t buttons, std::uint32_t keys);
         void showContextMenu();
         void showFolderMenu(const std::string& folder);
+        void showProductMenu();
         void showOwnershipMenu(const std::vector<std::size_t>& path);   // a field's relationship badge clicked (CL-4)
         // Member edits: what the Symbols row at `path` is (a member, a section, a class); false for anything else.
         bool memberPlaceAt(const std::vector<std::size_t>& path, MemberMenuPlace& place) const;

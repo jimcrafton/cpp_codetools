@@ -489,6 +489,29 @@ TEST(ExplorerProducts, ProductsAreGroupedAndThirdPartyTargetsAreLeftOut) {
     EXPECT_EQ(groups[3], "Tools   (1)") << "the LLVM target is outside the project";
 }
 
+// Running from the Products tab: a row stands for its product, and only programs get the buttons.
+TEST(ExplorerProducts, ARowStandsForTheProductItIsPartOf) {
+    ProductsTreeOptions options;
+    options.canRun = true;
+    ExplorerTreeModel model;
+    model.setRoot(buildProductsTree(describeCMakeProject(sampleModel()), std::string(), options));
+    ASSERT_NE(model.productAt({ 0, 0 }), nullptr);
+    EXPECT_EQ(model.productAt({ 0, 0 })->text, "app");
+    ASSERT_EQ(model.nodeAt({ 0, 0, 0, 0, 0 })->text, "main.cpp");
+    EXPECT_EQ(model.productAt({ 0, 0, 0, 0, 0 }), model.nodeAt({ 0, 0 })) << "a source file under it";
+    EXPECT_EQ(model.productAt({ 0 }), nullptr) << "a heading";
+    EXPECT_EQ(model.productAt({}), nullptr) << "nothing selected";
+    EXPECT_EQ(model.nodeAt({ 0, 0 })->role, ProductRole::Program);
+    EXPECT_EQ(model.nodeAt({ 1, 0 })->role, ProductRole::Library);
+    EXPECT_EQ(model.nodeAt({ 2, 0 })->role, ProductRole::Program) << "a test is a program too";
+    EXPECT_EQ(model.nodeAt({ 3, 0 })->role, ProductRole::Other);
+    EXPECT_TRUE(model.nodeAt({ 0, 0 })->runButtons);
+    EXPECT_FALSE(model.nodeAt({ 1, 0 })->runButtons);
+    EXPECT_FALSE(model.nodeAt({ 3, 0 })->runButtons);
+    model.setRoot(buildProductsTree(describeCMakeProject(sampleModel())));
+    EXPECT_FALSE(model.nodeAt({ 0, 0 })->runButtons) << "nothing listens (the VS extension)";
+}
+
 TEST(ExplorerProducts, AProductSplitsIntoBuildTimeAndRuntime) {
     ExplorerTreeModel model;
     model.setRoot(buildProductsTree(describeCMakeProject(sampleModel())));

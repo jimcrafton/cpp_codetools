@@ -5,14 +5,23 @@
   type: "Frame",
   title: "Start Debugging",
   name: "debuglaunch",
-  bounds: { type: "Rect", pos: { type: "Point", x: 200, y: 200 }, size: { type: "Size", width: 520, height: 408 } },
+  bounds: { type: "Rect", pos: { type: "Point", x: 200, y: 200 }, size: { type: "Size", width: 520, height: 484 } },
   rootView: {
     type: "RootView",
-    bounds: { type: "Rect", pos: { type: "Point", x: 0, y: 0 }, size: { type: "Size", width: 520, height: 370 } },
+    bounds: { type: "Rect", pos: { type: "Point", x: 0, y: 0 }, size: { type: "Size", width: 520, height: 446 } },
     visible: true,
     name: "rootview",
     layout: { type: "FlexLayout", orientation: "Vertical", spacing: 6, padding: 16, crossAxisAlignment: "Stretch" },
     childViews: [
+      {
+        type: "Label",
+        name: "sourceLabel",
+        text: "",
+        visible: false,
+        style: { type: "LabelStyle", text: "", wordWrap: true, textColor: "WindowText" },
+        desiredSize: { type: "Size", width: 0, height: 36 },
+        desiredSizeOverride: true
+      },
       {
         type: "Label",
         name: "exeLabel",
@@ -86,6 +95,46 @@
         name: "symbolsInput",
         desiredSize: { type: "Size", width: 0, height: 26 },
         desiredSizeOverride: true
+      },
+      {
+        type: "SubView",
+        visible: false,
+        name: "targetRow",
+        layout: { type: "FlexLayout", orientation: "Horizontal", spacing: 8, crossAxisAlignment: "Center" },
+        desiredSize: { type: "Size", width: 0, height: 28 },
+        desiredSizeOverride: true,
+        childViews: [
+          {
+            type: "Toggle",
+            name: "buildFirst",
+            desiredSize: { type: "Size", width: 18, height: 18 },
+            desiredSizeOverride: true
+          },
+          {
+            type: "Label",
+            name: "buildFirstLabel",
+            text: "Build first",
+            style: { type: "LabelStyle", text: "Build first", textColor: "WindowText" },
+            layoutParams: { type: "FlexLayoutParams", weight: 1 },
+            desiredSize: { type: "Size", width: 0, height: 20 },
+            desiredSizeOverride: true
+          },
+          {
+            type: "Toggle",
+            name: "saveSettings",
+            desiredSize: { type: "Size", width: 18, height: 18 },
+            desiredSizeOverride: true
+          },
+          {
+            type: "Label",
+            name: "saveSettingsLabel",
+            text: "Save as this target's launch settings",
+            style: { type: "LabelStyle", text: "Save as this target's launch settings", textColor: "WindowText" },
+            layoutParams: { type: "FlexLayoutParams", weight: 2 },
+            desiredSize: { type: "Size", width: 0, height: 20 },
+            desiredSizeOverride: true
+          }
+        ]
       },
       {
         type: "Label",

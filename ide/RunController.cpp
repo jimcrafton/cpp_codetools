@@ -3,6 +3,7 @@
 #include "BuildController.h"
 #include "CommandsController.h"
 #include "DebuggerController.h"
+#include "ExplorerController.h"
 #include "LaunchSettingsDialog.h"
 #include "OutputController.h"
 #include "WorkspaceController.h"
@@ -32,12 +33,25 @@ namespace codetools
 
     RunController::~RunController() = default;
 
-    void RunController::bind(IdeContext& context, BuildController& build, DebuggerController& debugger, WorkspaceController& workspace)
+    void RunController::bind(IdeContext& context, BuildController& build, DebuggerController& debugger, WorkspaceController& workspace,
+                             ExplorerController& explorer)
     {
         context_ = &context;
         build_ = &build;
         debugger_ = &debugger;
         workspace_ = &workspace;
+        explorer_ = &explorer;
+        connect(explorer.explorer()->onRunProduct, [this](CodeToolsVsix::ProjectExplorer&, const std::string& target, CodeToolsVsix::ProductAction action) {
+            runProduct(target, action);
+            return newui::SyncReturn::Handled;
+        });
+        connect(debugger.onLaunchWanted, [this](DebuggerController&, DebuggerController::LaunchRequest& request) {
+            return fillLaunch(request) ? newui::SyncReturn::Handled : newui::SyncReturn::Ignored;
+        });
+        connect(debugger.onLaunchChosen, [this](DebuggerController&, const DebuggerController::LaunchRequest& request) {
+            launchOnce(request);
+            return newui::SyncReturn::Handled;
+        });
         connect(build.onRunFinished, [this](BuildController&, const build::Status& status) {
             buildFinished(status);
             return newui::SyncReturn::Handled;
@@ -57,7 +71,7 @@ namespace codetools
         commands.add(withIcon("Images/icons/toolbar/debug-stop.svg", mcpSafe({"debug.stop", [this]() { stop(); }, [this]() { return busy(); }, newui::vkF5, newui::kmShift})));
         commands.add(withIcon("Images/icons/toolbar/debug-restart.svg", {"debug.restart", [this]() { restart(); },
                               [this]() { return debugger_->active() && debugger_->launched().has_value(); }, newui::vkF5, newui::kmCtrl | newui::kmShift}));
-        commands.add({"run.settings", [this]() { editSettings(); }});
+        commands.add({"run.settings", [this]() { editSettings({}); }});
     }
 
     void RunController::say(const std::string& text)
@@ -99,7 +113,7 @@ namespace codetools
         return debugger_->active() || program_.running() || pending_.has_value();
     }
 
-    void RunController::begin(Mode mode)
+    void RunController::begin(Mode mode, const std::string& product)
     {
         if (program_.running())
         {
@@ -112,13 +126,18 @@ namespace codetools
         }
         notStarted_.clear();
         const build::BuildSession& session = build_->session();
-        if (alwaysLaunchChoice_ || session.choices().empty())
+        if (!product.empty() && debugger_->active())
+        {
+            say(product + " was not started: something is being debugged already (Shift+F5 stops it)");
+            return;
+        }
+        if (product.empty() && (alwaysLaunchChoice_ || session.choices().empty()))
         {
             beginLaunchChoice(mode);
             return;
         }
         const std::vector<build::TargetInfo> targets = session.targets();
-        std::string name = session.selectedTarget().empty() ? "all" : session.selectedTarget();
+        std::string name = !product.empty() ? product : session.selectedTarget().empty() ? "all" : session.selectedTarget();
         std::string error;
         if (!targets.empty())
         {
@@ -134,10 +153,109 @@ namespace codetools
         beginTarget(mode, name);
     }
 
-    void RunController::beginTarget(Mode mode, const std::string& target)
+    void RunController::runProduct(const std::string& target, CodeToolsVsix::ProductAction action)
+    {
+        using CodeToolsVsix::ProductAction;
+        std::string error;
+        switch (action)
+        {
+        case ProductAction::Debug:
+            begin(Mode::Debug, target);
+            break;
+        case ProductAction::Run:
+            begin(Mode::Run, target);
+            break;
+        case ProductAction::Build:
+            if (!build_->run(build::Action::Build, target, error))
+            {
+                say(error);
+            }
+            break;
+        case ProductAction::LaunchSettings:
+            editSettings(target);
+            break;
+        case ProductAction::MakeStartup:
+            if (build_->selectTarget(target))
+            {
+                context_->status(target + " is what F5 and Ctrl+F5 start now");
+            }
+            else
+            {
+                say("the target " + target + " is not in this preset");
+            }
+            break;
+        }
+    }
+
+    bool RunController::fillLaunch(DebuggerController::LaunchRequest& request) const
+    {
+        const CodeToolsVsix::ProjectExplorer* explorer = explorer_->explorer();
+        const std::string product = explorer != nullptr && explorer->hasFocus() ? explorer->selectedProduct() : std::string();
+        const build::BuildSession& session = build_->session();
+        const std::optional<LaunchPrefill> found = prefillLaunch(session.targets(), product, session.selectedTarget(),
+            [this](const std::string& target) { return workspace_->launchSettings(target); }, session.folder());
+        if (!found)
+        {
+            return false;
+        }
+        request.choice.exe = found->exe;
+        request.choice.args = found->args;
+        request.choice.cwd = found->cwd;
+        request.target = found->target;
+        request.env = found->env;
+        request.source.text = found->source;
+        request.source.target = true;
+        request.source.built = found->built;
+        return true;
+    }
+
+    void RunController::launchOnce(const DebuggerController::LaunchRequest& request)
+    {
+        if (pending_ || program_.running())
+        {
+            say(pending_ ? "a program is being built to start already" : programName_ + " is still running; Shift+F5 stops it");
+            return;
+        }
+        notStarted_.clear();
+        const std::filesystem::path folder = build_->session().folder();
+        if (request.saveSettings)
+        {
+            LaunchSettings settings = workspace_->launchSettings(request.target);
+            settings.args = request.choice.args;
+            settings.cwd = settingsFolder(request.choice.cwd, settings.cwd, folder);
+            const std::string problem = checkLaunchSettings(settings, folder);
+            if (!problem.empty())
+            {
+                say("not started, and the launch settings were not saved: " + problem);
+                return;
+            }
+            workspace_->setLaunchSettings(settings);
+        }
+        dbg::LaunchOptions options;
+        options.exe = request.choice.exe;
+        options.args = request.choice.args;
+        options.cwd = request.choice.cwd.empty() ? request.choice.exe.parent_path() : request.choice.cwd;
+        options.symbolPath = paths::SymbolPath::parse(request.choice.symbolPath);
+        if (!request.env.empty())
+        {
+            for (const auto& [name, value] : withOverrides(build::currentEnvironment(), request.env))
+            {
+                options.environment.push_back(name + "=" + value);
+            }
+        }
+        if (request.buildFirst)
+        {
+            beginTarget(Mode::Debug, request.target, options);
+            return;
+        }
+        warnWithoutSymbols(options.exe);
+        notStarted_ = debugger_->launch(options).error;
+    }
+
+    void RunController::beginTarget(Mode mode, const std::string& target, std::optional<dbg::LaunchOptions> once)
     {
         // With no targets known yet, the build configures first and then there are some.
-        pending_ = Pending{mode, target, std::nullopt};
+        pending_ = Pending{mode, target, std::nullopt, std::move(once)};
         std::string error;
         const auto bob = std::dynamic_pointer_cast<build::BobBackend>(build_->session().backend());
         if (bob)
@@ -189,6 +307,17 @@ namespace codetools
         {
             notStarted_ = "not started, the build did not succeed";
             OutputController::append("run: " + notStarted_);
+            return;
+        }
+        if (pending.once)
+        {
+            if (debugger_->active())
+            {
+                say("not started: something is being debugged already");
+                return;
+            }
+            warnWithoutSymbols(pending.once->exe);
+            notStarted_ = debugger_->launch(*pending.once).error;   // no target: Restart starts it as it was, not with the settings
             return;
         }
         std::string error;
@@ -249,16 +378,7 @@ namespace codetools
             runProgram(plan);
             return;
         }
-        if (bobFolder())
-        {
-            std::filesystem::path pdb = plan.exe;
-            std::error_code ec;
-            if (!std::filesystem::exists(pdb.replace_extension(".pdb"), ec))
-            {
-                say("debugging " + plan.exe.filename().u8string() + " without symbols: there is no " + pdb.filename().u8string() +
-                    " beside it (bobc writes one with -g)");
-            }
-        }
+        warnWithoutSymbols(plan.exe);
         dbg::LaunchOptions options;
         options.exe = plan.exe;
         options.args = plan.args;
@@ -271,6 +391,17 @@ namespace codetools
             }
         }
         notStarted_ = debugger_->launch(options, target).error;
+    }
+
+    void RunController::warnWithoutSymbols(const std::filesystem::path& exe)
+    {
+        std::filesystem::path pdb = exe;
+        std::error_code ec;
+        if (bobFolder() && !std::filesystem::exists(pdb.replace_extension(".pdb"), ec))
+        {
+            say("debugging " + exe.filename().u8string() + " without symbols: there is no " + pdb.filename().u8string() +
+                " beside it (bobc writes one with -g)");
+        }
     }
 
     void RunController::runProgram(const LaunchPlan& plan)
@@ -367,12 +498,12 @@ namespace codetools
         }
     }
 
-    void RunController::editSettings()
+    void RunController::editSettings(const std::string& product)
     {
         const build::BuildSession& session = build_->session();
         const std::vector<build::TargetInfo> targets = session.targets();
         std::string error;
-        const std::optional<build::TargetInfo> target = pickRunTarget(targets, session.selectedTarget(), error);
+        const std::optional<build::TargetInfo> target = pickRunTarget(targets, product.empty() ? session.selectedTarget() : product, error);
         if (!target)
         {
             say(targets.empty() ? "configure the project first: its programs are not known yet" : error);

@@ -331,3 +331,166 @@ TEST(CodetoolsRunGui, StopFollowsARunProgramToItsEnd) {
     ASSERT_TRUE(waitFor(kBuildTime, [&]() { return fs::exists(project.exe()); }));
     EXPECT_TRUE(enabledIs(app, "toolbar.debug.debug.stop", false, kBuildTime));
 }
+
+// Running from the Products tab (docs/ide-plan.md): a product is started, debugged and built whatever target is selected.
+namespace {
+
+const char* const kTree = "explorerTree";
+
+// The Products tab with a product's row in sight: its heading opened if it is closed.
+bool showProduct(guitest::App& app, const std::string& heading, const std::string& product) {
+    app.clickSegment("explorerModes", 2);
+    return waitFor(std::chrono::seconds(30), [&]() {
+        if (!app.findRow(kTree, heading + "   (").expanded) {
+            app.toggleRow(kTree, heading + "   (");
+        }
+        app.findRow(kTree, product);
+        return true;
+    });
+}
+
+// A second program beside `tiny`, and the build tree configured so that the Products tab has rows.
+void openProducts(guitest::App& app, const RunProject& project) {
+    std::ofstream(project.project() / "CMakeLists.txt", std::ios::app) << "add_executable(second second.cpp)\n";
+    project.write("second.cpp", "#include <cstdio>\nint main(int argc, char** argv)\n{\n    std::printf(\"second ran %s\\n\", argc > 1 ? argv[1] : \"-\");\n"
+                                "    return 5;\n}\n");
+    ASSERT_TRUE(enabledIs(app, "toolbar.build.build.configure", true));
+    app.click("toolbar.build.build.configure");
+    ASSERT_TRUE(buildShows(app, "succeeded")) << app.property("buildStatus", "text");
+    ASSERT_TRUE(showProduct(app, "Applications", "second   executable")) << ::testing::PrintToString(app.tree(kTree).rowTexts());
+}
+
+POINT rowPoint(guitest::App& app, const std::string& text) {
+    const guitest::TreeRowInfo row = app.findRow(kTree, text);
+    return POINT{ static_cast<LONG>(row.x + 80), static_cast<LONG>(row.y + row.h / 2) };
+}
+
+// The row's buttons: 0 the edge one (debug), 1 the one before it (run).
+POINT rowButton(guitest::App& app, const std::string& text, int fromEdge) {
+    const guitest::TreeRowInfo row = app.findRow(kTree, text);
+    const double scale = row.h / 22.0;   // ExplorerController::kRowHeight
+    return POINT{ static_cast<LONG>(row.x + row.w - (8.0 + 9.0 + 18.0 * fromEdge) * scale), static_cast<LONG>(row.y + row.h / 2) };
+}
+
+bool dialogOpen(guitest::App& app, const std::string& field) {
+    return waitFor(std::chrono::seconds(10), [&]() { return app.find(field).visible; });
+}
+
+} // namespace
+
+TEST(CodetoolsRunGui, AProductRunsFromItsRowAndTheSelectedTargetStays) {
+    RunProject project(kMain);
+    guitest::App app(CODETOOLS_EXE, project.arguments());
+    openProducts(app, project);
+    ASSERT_FALSE(HasFatalFailure());
+    const std::string target = app.textOf("buildTarget");
+    const fs::path second = project.exe().parent_path() / "second.exe";
+
+    app.chooseContextMenuItem(rowPoint(app, "second   executable"), "Start Without Debugging");
+    ASSERT_TRUE(textShows(app, "programText", "exited with code 5", kBuildTime)) << app.textOf("programText") << "\n" << app.textOf("outputText");
+    EXPECT_NE(app.textOf("programText").find("second ran -"), std::string::npos) << app.textOf("programText");
+    EXPECT_TRUE(fs::exists(second));
+    EXPECT_FALSE(fs::exists(project.exe())) << "only that product is built";
+    EXPECT_EQ(app.textOf("buildTarget"), target);
+
+    // A library has no way to start; the reason is in the item.
+    ASSERT_TRUE(showProduct(app, "Libraries", "helper   "));
+    EXPECT_THROW(app.chooseContextMenuItem(rowPoint(app, "helper   "), "Start Debugging (a library, not a program)"), std::exception);
+    app.closeMenu();
+
+    // The buttons say what they do, and act on their row.
+    const POINT run = rowButton(app, "tiny   executable", 1);
+    app.hoverAt(rowPoint(app, "tiny   executable"));
+    app.hoverAt(run);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.tooltipText() == "Start Without Debugging"; })) << app.tooltipText();
+    app.hoverAt(rowButton(app, "tiny   executable", 0));
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.tooltipText() == "Start Debugging"; })) << app.tooltipText();
+    app.clickAt(run);
+    ASSERT_TRUE(textShows(app, "programText", "exited with code 3", kBuildTime)) << app.textOf("programText") << "\n" << app.textOf("outputText");
+    EXPECT_EQ(app.textOf("buildTarget"), target);
+
+    app.chooseContextMenuItem(rowPoint(app, "second   executable"), "Set as Startup Target");
+    EXPECT_TRUE(textShows(app, "buildTarget", "second")) << app.textOf("buildTarget");
+}
+
+TEST(CodetoolsRunGui, AProductIsDebuggedFromItsRowAndFillsStartDebugging) {
+    RunProject project(kMain);
+    guitest::App app(CODETOOLS_EXE, project.arguments());
+    openProducts(app, project);
+    ASSERT_FALSE(HasFatalFailure());
+    openMain(app, "helper()");
+    ASSERT_FALSE(HasFatalFailure());
+    caretTo(app, 10);
+    ASSERT_FALSE(HasFatalFailure());
+    app.key(VK_F9);
+    ASSERT_TRUE(showProduct(app, "Applications", "tiny   executable"));
+
+    // Its launch settings, then Start Debugging... with the row selected: its program and its arguments.
+    app.chooseContextMenuItem(rowPoint(app, "tiny   executable"), "Launch Settings...");
+    ASSERT_TRUE(dialogOpen(app, "launchArgs"));
+    app.click("launchArgs");
+    app.type(L"from-row");
+    app.click("launchSave");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() {
+        try {
+            app.find("launchArgs");
+            return false;
+        } catch (const std::exception&) {
+            return true;
+        }
+    }));
+    app.clickRow(kTree, "tiny   executable");
+    app.chooseMenuItem("menuBar", "Debug", "Start Debugging...");
+    ASSERT_TRUE(dialogOpen(app, "exeInput"));
+    ASSERT_NE(app.textOf("exeInput").find("tiny.exe"), std::string::npos) << app.textOf("exeInput") << "\n" << app.textOf("outputText");
+    EXPECT_EQ(app.textOf("argsInput"), "from-row");
+    EXPECT_NE(app.property("sourceLabel", "text").find("From the Products tab: tiny"), std::string::npos) << app.property("sourceLabel", "text");
+    EXPECT_FALSE(fs::exists(project.exe()));
+    app.click("startButton");   // "Build first" is on: it isn't built
+    ASSERT_TRUE(textShows(app, "debugStatus", "main.cpp:10", kBuildTime)) << app.textOf("debugStatus") << "\n" << app.textOf("outputText");
+    app.key(VK_F5, false, true);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("debugStatus").find("Paused") == std::string::npos; }));
+
+    ASSERT_TRUE(showProduct(app, "Applications", "tiny   executable"));
+    app.chooseContextMenuItem(rowPoint(app, "tiny   executable"), "Start Debugging");
+    EXPECT_TRUE(textShows(app, "debugStatus", "main.cpp:10", kBuildTime)) << app.textOf("debugStatus") << "\n" << app.textOf("outputText");
+    app.key(VK_F5, false, true);
+}
+
+TEST(CodetoolsRunGui, ABobProductRunsAndIsDebuggedFromItsRow) {
+    fs::path bobc;
+    for (const char* build : { "x64-release", "x64-debug" }) {
+        const fs::path candidate = fs::path(BOB_TEST_ROOT) / "out" / "build" / build / "bin" / "bobc.exe";
+        if (bobc.empty() && fs::exists(candidate)) {
+            bobc = candidate;
+        }
+    }
+    if (bobc.empty()) {
+        GTEST_SKIP() << "no built bobc under " << BOB_TEST_ROOT;
+    }
+    RunProject project(kMain);
+    fs::remove(project.project() / "CMakeLists.txt");
+    fs::remove(project.project() / "CMakePresets.json");
+    project.write("bob.json5", "{\n  bobc: \"" + bobc.generic_string() + "\",\n  profiles: { debug: { flags: [\"-O0\"] } },\n"
+                               "  targets: [{ name: \"three\", main: \"three.bob\" }, { name: \"four\", main: \"four.bob\" }],\n}\n");
+    project.write("three.bob", "program three, 0.1.0\n{\n    msg main -> int32 {\n        n := 3;\n        return n;\n    }\n}\n");
+    project.write("four.bob", "program four, 0.1.0\n{\n    msg main -> int32 {\n        n := 4;\n        return n;\n    }\n}\n");
+    guitest::App app(CODETOOLS_EXE, project.arguments());
+    ASSERT_TRUE(textShows(app, "buildPreset", "debug")) << app.textOf("buildPreset");
+    app.clickSegment("explorerModes", 0);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.findRow(kTree, "four.bob"); return true; }));
+    app.doubleClickRow(kTree, "four.bob");
+    ASSERT_TRUE(textShows(app, "cppEditorText", "program four"));
+    caretTo(app, 5);
+    ASSERT_FALSE(HasFatalFailure());
+    app.key(VK_F9);
+    ASSERT_TRUE(showProduct(app, "Applications", "four   ")) << ::testing::PrintToString(app.tree(kTree).rowTexts());
+    const std::string target = app.textOf("buildTarget");
+
+    app.chooseContextMenuItem(rowPoint(app, "three   "), "Start Without Debugging");
+    ASSERT_TRUE(textShows(app, "programText", "exited with code 3", kBuildTime)) << app.textOf("programText") << "\n" << app.textOf("outputText");
+    app.clickAt(rowButton(app, "four   ", 0));
+    ASSERT_TRUE(textShows(app, "debugStatus", "four.bob:5", kBuildTime)) << app.textOf("debugStatus") << "\n" << app.textOf("buildOutput");
+    EXPECT_EQ(app.textOf("buildTarget"), target);
+    app.key(VK_F5, false, true);
+}

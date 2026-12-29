@@ -172,6 +172,8 @@ TEST(ProjectModelTest, BobListsItsTargetsAndTheirModules) {
     ASSERT_EQ(headings[0].targets.size(), 2u);
     ASSERT_EQ(headings[1].targets.size(), 1u);
     EXPECT_EQ(headings[1].targets[0].detail, "shared library");
+    EXPECT_EQ(headings[0].targets[0].role, ProductRole::Program);
+    EXPECT_EQ(headings[1].targets[0].role, ProductRole::Library);
     const ProjectList& modules = headings[0].targets[0].lists.at(0);
     ASSERT_EQ(modules.items.size(), 2u);
     EXPECT_EQ(modules.items[0].text, "base") << "through shapes";

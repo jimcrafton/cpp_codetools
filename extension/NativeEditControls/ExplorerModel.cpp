@@ -416,6 +416,15 @@ namespace CodeToolsVsix
         return node->children.size();
     }
 
+    const ExplorerNode* ExplorerTreeModel::productAt(std::vector<std::size_t> path) const
+    {
+        for (; !path.empty(); path.pop_back()) {
+            const ExplorerNode* node = nodeAt(path);
+            if (node != nullptr && node->kind == ExplorerNode::Kind::Product) return node;
+        }
+        return nullptr;
+    }
+
     std::any ExplorerTreeModel::value(const std::any& key)
     {
         const auto path = std::any_cast<std::vector<std::size_t>>(key);
@@ -795,6 +804,8 @@ namespace CodeToolsVsix
                 product.text = target.name;
                 product.detail = target.detail;
                 product.iconHint = target.iconHint;
+                product.role = target.role;
+                product.runButtons = options.canRun && target.role == ProductRole::Program;
                 product.path = target.path;
                 product.line = target.line;
                 product.search = lowered(target.name);
