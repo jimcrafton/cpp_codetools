@@ -169,6 +169,8 @@
               { type: "MenuItem", text: "", separator: true },
               { type: "MenuItem", text: "Next Change", shortcutText: "Alt+F5" },
               { type: "MenuItem", text: "Previous Change", shortcutText: "Shift+Alt+F5" },
+              { type: "MenuItem", text: "Next Change in Diff", shortcutText: "F7" },
+              { type: "MenuItem", text: "Previous Change in Diff", shortcutText: "Shift+F7" },
               { type: "MenuItem", text: "Show Change at Caret" },
               { type: "MenuItem", text: "", separator: true },
               { type: "MenuItem", text: "Switch Branch..." },

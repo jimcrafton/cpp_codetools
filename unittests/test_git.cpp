@@ -1,4 +1,5 @@
 // The git library: parsers, patches, and what the IDE's own git calls may run (docs/ide-mcp-security.md §7).
+#include <git/alignment.h>
 #include <git/changes.h>
 #include <git/client.h>
 #include <git/repository.h>
@@ -207,6 +208,114 @@ TEST(GitChanges, MarksTheWordsThatDiffer) {
     EXPECT_TRUE(git::wordChanges(L"return total;", L"while (next()) {").before.empty());
 }
 
+TEST(GitChanges, OfALongNameOnlyWhatDiffersIsMarked) {
+    const git::WordChanges words = git::wordChanges(L"use(characterOffsetInLine);", L"use(characterCountInLine);");
+    ASSERT_EQ(words.before.size(), 1u);
+    EXPECT_EQ(words.before[0], (std::pair<std::size_t, std::size_t>(13, 6)));
+    ASSERT_EQ(words.after.size(), 1u);
+    EXPECT_EQ(words.after[0], (std::pair<std::size_t, std::size_t>(13, 5)));
+    // Indentation only when asked for, and a short name as a whole.
+    EXPECT_EQ(git::wordChanges(L"  f(total);", L"f(totals);").before, (std::vector<std::pair<std::size_t, std::size_t>>{{4, 5}}));
+    EXPECT_EQ(git::wordChanges(L"  f();", L"f();", true).before, (std::vector<std::pair<std::size_t, std::size_t>>{{0, 2}}));
+}
+
+namespace {
+
+// "=" the same, "~" re-indented, "*" became the other, "-" and "+".
+std::string shape(const git::Alignment& alignment) {
+    std::string all;
+    for (const git::AlignedLine& line : alignment.lines) {
+        all += "=~*-+"[static_cast<std::size_t>(line.kind)];
+    }
+    return all;
+}
+
+std::string shape(const std::wstring& before, const std::wstring& after) {
+    return shape(git::align(before, after));
+}
+
+}  // namespace
+
+TEST(GitAlignment, LinesArePairedByWhatTheySay) {
+    EXPECT_EQ(shape(L"a\nb\n", L"a\nb\n"), "==");
+    EXPECT_EQ(shape(L"", L"a\n"), "+");
+    // By position the call would be paired with the comment.
+    EXPECT_EQ(shape(L"start();\nint total = sum(a, b);\nend();\n", L"start();\n// Says why.\nint total = sum(a, b, c);\nend();\n"), "=+*=");
+    EXPECT_EQ(shape(L"start();\nint total = sum(a);\nend();\n", L"start();\nwhile (next()) {\nend();\n"), "=-+=");
+    // The names decide, not how many brackets are alike.
+    EXPECT_EQ(shape(L"info.message = nameOf(context_.message);\n",
+                    L"info.message = context_.message != nullptr ? nameOf(context_.message) : \"\";\n"
+                    L"info.enabled = context_.message == nullptr || on(context_.message);\n"), "*+");
+}
+
+TEST(GitAlignment, AWrapperTakenAwayLeavesItsLinesReindented) {
+    const std::wstring before = L"class A {\n    void f() {\n        one();\n    }\n\n    void g() {\n        two();\n    }\n}\n";
+    const std::wstring after = L"void f() {\n    one();\n}\n\nvoid g() {\n    two();\n}\n";
+    const git::Alignment alignment = git::align(before, after);
+    EXPECT_EQ(shape(alignment), "-~~~=~~-=") << "the last brace is where one was";
+    EXPECT_EQ(alignment.changes.size(), 1u);
+    EXPECT_EQ(shape(L"f(a);  \n", L"f(a);\n"), "*") << "spaces after the text aren't indentation";
+}
+
+// Whatever the texts: every line once and in order, and the changes make one text the other.
+TEST(GitAlignment, ItsChangesTakeOneTextIntoTheOther) {
+    std::uint32_t seed = 7;
+    const auto next = [&seed](std::uint32_t below) {
+        seed = seed * 1664525u + 1013904223u;
+        return (seed >> 8) % below;
+    };
+    const char* kLines[] = {"", "}", "{", "one();", "two(a, b);", "two(a, c);", "// words of a comment", "return total;", "return count;", "  "};
+    for (int round = 0; round < 400; ++round) {
+        std::vector<std::string> lines;
+        for (std::uint32_t i = next(40); i > 0; --i) {
+            lines.push_back(std::string(4 * next(3), ' ') + kLines[next(10)]);
+        }
+        std::string before;
+        std::string after;
+        for (const std::string& line : lines) {
+            before += line + "\n";
+            switch (next(6)) {
+                case 0: break;
+                case 1: after += "    " + line + "\n"; break;
+                case 2: after += std::string(kLines[next(10)]) + "\n" + line + "\n"; break;
+                default: after += line + "\n"; break;
+            }
+        }
+        std::wstring a;
+        std::wstring b;
+        ASSERT_TRUE(git::textOf(before, a) && git::textOf(after, b));
+        const git::Alignment alignment = git::align(a, b);
+        std::size_t i = 0;
+        std::size_t j = 0;
+        for (const git::AlignedLine& line : alignment.lines) {
+            ASSERT_EQ(line.oldLine, i);
+            ASSERT_EQ(line.newLine, j);
+            i += line.kind == git::AlignedLine::Kind::Added ? 0 : 1;
+            j += line.kind == git::AlignedLine::Kind::Removed ? 0 : 1;
+        }
+        std::string now = before;
+        for (auto change = alignment.changes.rbegin(); change != alignment.changes.rend(); ++change) {
+            now = git::withChange(now, after, *change);
+        }
+        ASSERT_EQ(now, after) << before;
+    }
+}
+
+TEST(GitAlignment, LargeTextsDoNotTakeLong) {
+    std::wstring before;
+    std::wstring after;
+    for (int i = 0; i < 5000; ++i) {
+        const std::wstring number = std::to_wstring(i);
+        before += L"    call(first" + number + L", second);\n";
+        after += i % 5 == 0 ? L"call(third" + number + L", second);\n" : L"call(first" + number + L", second);\n";
+    }
+    const auto from = std::chrono::steady_clock::now();
+    const std::string found = shape(before, after);
+    EXPECT_EQ(std::count(found.begin(), found.end(), '~'), 4000);
+    EXPECT_EQ(std::count(found.begin(), found.end(), '*'), 1000);
+    EXPECT_LT(std::chrono::steady_clock::now() - from, std::chrono::seconds(5));
+}
+
 TEST(GitChanges, LineEndsFollowTheOtherText) {
     EXPECT_EQ(git::withLineEndsOf("a\r\nb\r\nc", "x\ny\n"), "a\nb\nc");
     EXPECT_EQ(git::withLineEndsOf("a\nb\n", "x\r\ny\r\n"), "a\r\nb\r\n");
@@ -228,8 +337,11 @@ TEST_F(GitRepo, PatchesApply) {
         {"1\n2\n", ""},
         {"1\r\n2\r\n3\r\n", "1\r\nzwei\r\n3\r\n"},
         {"1\n2\n3\n", "1\r\nzwei\r\n3\r\n"},   // a work tree with CRLF, a repository with LF
+        {"a {\n  one\n\n  two\n}\n", "one\n\ntwo\n"},
+        {"one\n\ntwo", "a {\n  one\n\n  two\n}\n"},
     };
-    for (const std::string name : {"plain.txt", "with space.txt", "n\xC3\xA4me.txt"}) {
+    for (const std::string name : {"plain.txt", "with space.txt", "n\xC3\xA4me.txt", "aligned.txt"}) {
+        const bool aligned = name == "aligned.txt";
         for (const auto& [before, after] : pairs) {
             write(name, before);
             run({"add", "--", name});
@@ -238,7 +350,7 @@ TEST_F(GitRepo, PatchesApply) {
             std::wstring b;
             for (int step = 0; step < 10; ++step) {
                 ASSERT_TRUE(git::textOf(now, a) && git::textOf(after, b));
-                const std::vector<git::LineChange> changes = git::changesOf(a, b);
+                const std::vector<git::LineChange> changes = aligned ? git::align(a, b).changes : git::changesOf(a, b);
                 if (changes.empty()) {
                     break;
                 }

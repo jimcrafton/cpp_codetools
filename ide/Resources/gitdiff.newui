@@ -1,4 +1,4 @@
-// A tab with two versions of a file as one text (ide/git/DiffView).
+// A tab with two versions of a file, as one text or side by side (ide/git/DiffView).
 {
   meta: { author: "", date: "2026-12-28", copyright: "", version: "0.1.0" },
   type: "SubView",
@@ -24,9 +24,25 @@
           desiredSizeOverride: true
         },
         {
+          type: "SegmentedControl",
+          visible: true,
+          name: "gitDiffLayout",
+          desiredSize: { type: "Size", width: 164, height: 24 },
+          desiredSizeOverride: true,
+          segments: ["Unified", "Side by Side"],
+          selectedIndex: 0
+        },
+        {
           type: "Button",
           name: "gitDiffStage",
           text: "Stage Change",
+          desiredSize: { type: "Size", width: 120, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "gitDiffRevert",
+          text: "Revert Change",
           desiredSize: { type: "Size", width: 120, height: 24 },
           desiredSizeOverride: true
         },
@@ -54,12 +70,85 @@
       ]
     },
     {
-      type: "ScrollView",
+      type: "SubView",
       visible: true,
-      name: "gitDiffScroll",
+      name: "gitDiffBody",
+      layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Stretch" },
       layoutParams: { type: "FlexLayoutParams", weight: 1 },
+      // After the text comes an overview strip (DiffView).
       childViews: [
-        { type: "TextControl", visible: true, name: "gitDiffText" }
+        {
+          type: "ScrollView",
+          visible: true,
+          name: "gitDiffScroll",
+          layoutParams: { type: "FlexLayoutParams", weight: 1 },
+          childViews: [
+            { type: "TextFoldingControl", visible: true, name: "gitDiffText" }
+          ]
+        },
+        {
+          type: "SubView",
+          visible: false,
+          name: "gitDiffSides",
+          layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Stretch", spacing: 3 },
+          layoutParams: { type: "FlexLayoutParams", weight: 1 },
+          childViews: [
+            {
+              type: "SubView",
+              visible: true,
+              name: "gitDiffOldSide",
+              layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
+              layoutParams: { type: "FlexLayoutParams", weight: 1 },
+              childViews: [
+                {
+                  type: "Label",
+                  name: "gitDiffOldTitle",
+                  text: "",
+                  style: { type: "LabelStyle", text: "", textRole: "MutedText", textAlignment: "Left" },
+                  desiredSize: { type: "Size", width: 0, height: 20 },
+                  desiredSizeOverride: true
+                },
+                {
+                  type: "ScrollView",
+                  visible: true,
+                  name: "gitDiffOldScroll",
+                  hBarAlwaysShown: true,
+                  layoutParams: { type: "FlexLayoutParams", weight: 1 },
+                  childViews: [
+                    { type: "TextFoldingControl", visible: true, name: "gitDiffOld" }
+                  ]
+                }
+              ]
+            },
+            {
+              type: "SubView",
+              visible: true,
+              name: "gitDiffNewSide",
+              layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
+              layoutParams: { type: "FlexLayoutParams", weight: 1 },
+              childViews: [
+                {
+                  type: "Label",
+                  name: "gitDiffNewTitle",
+                  text: "",
+                  style: { type: "LabelStyle", text: "", textRole: "MutedText", textAlignment: "Left" },
+                  desiredSize: { type: "Size", width: 0, height: 20 },
+                  desiredSizeOverride: true
+                },
+                {
+                  type: "ScrollView",
+                  visible: true,
+                  name: "gitDiffNewScroll",
+                  hBarAlwaysShown: true,
+                  layoutParams: { type: "FlexLayoutParams", weight: 1 },
+                  childViews: [
+                    { type: "TextFoldingControl", visible: true, name: "gitDiffNew" }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
       ]
     }
   ]

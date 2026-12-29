@@ -399,6 +399,20 @@ LLVM is an unpacked source archive, indexed for this into a scratch git folder, 
 as in the IDE. The time to read the answer and update the explorer isn't in it. A read starts about 300 ms after a
 change, one at a time.
 
+## Pairing lines in a diff (2026-12-29, feature 35)
+
+`git::align` on both versions of every source and text file changed by the last 120 commits of bob, cpp_codetools and newui (4,603 pairs),
+Release options, a scratch program. It includes the exact line diff it starts from.
+
+| | |
+|---|---|
+| Median | 0.24 ms |
+| 95th percentile | 2.5 ms |
+| Longest (DesignerEditor.cpp, 3,292 lines in both versions together) | 18.7 ms, 14.3 of it the exact diff |
+
+Each pair's changes, applied one by one, gave the new version. Lexing for the colors, and drawing, aren't in it. Finding the methods for the
+headings (`ide/git/Declarations`) took 0.11 ms a file on average over 1,245 C++ files, 3.0 ms at most.
+
 ## Smoke run (not comparable)
 
 Checked 2026-12-21 in a Linux container (2 cores, libclang 18.1.3, g++ -O2) on this repo, to prove the console

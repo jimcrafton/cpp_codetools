@@ -7,6 +7,7 @@
 #include <newui/delegate.h>
 #include <newui/subview.h>
 
+#include <array>
 #include <cstddef>
 #include <memory>
 #include <string>
@@ -16,7 +17,13 @@ namespace newui
     class Button;
     class Label;
     class ScrollView;
-    class TextControl;
+    class SegmentedControl;
+    class TextFoldingControl;
+}
+
+namespace CodeToolsVsix
+{
+    class MinimapStrip;
 }
 
 namespace codetools
@@ -37,7 +44,7 @@ namespace codetools
         std::string title;
     };
 
-    // Two versions of a file as one text that is only read (gitdiff.newui). It says what the user wants; GitDiffController does it
+    // Two versions of a file, as one text or side by side, that is only read (gitdiff.newui). It says what the user wants; GitDiffController does it
     // and fills it. Base: newui::SubView. Owner: its editor's root view.
     class DiffView : public newui::SubView
     {
@@ -53,36 +60,77 @@ namespace codetools
         DiffKind kind() const { return kind_; }
 
         // `note` stands in for a diff with nothing in it, or that can't be shown. The caret stays with the change it was at.
-        void setDiff(DiffText diff, const std::string& note);
-        const DiffText& diff() const { return diff_; }
+        void setDiff(DiffTexts diff, const std::string& note);
+        const DiffText& diff() const { return diff_.unified; }
+        bool sideBySide() const;
+        void copy();   // from the text used last
+        // What the text is written in: its colors, and whose font (EditorAppearance).
+        void setLook(const std::string& appearanceLanguage);
         std::size_t currentChange() const;   // at the caret; DiffText::kNoChange without any
         void step(int direction);
         std::wstring text() const;
 
+        newui::Delegate<DiffView> onLayoutChosen;   // unified or side by side, by the user
         newui::Delegate<DiffView> onStage;      // the change at the caret: stage it, or take it out of the staging area
+        newui::Delegate<DiffView> onRevert;     // the same: make the file have the old lines again
         newui::Delegate<DiffView, std::size_t> onOpen;   // the file, at a line (1-based)
 
         void automationItems(std::vector<newui::AutomationItem>& out) const override;
 
+    protected:
+        void beforeDestruction() override;
+
     private:
+        static constexpr float kStripWidth = 14.0f;
+        static constexpr std::size_t kShortCommit = 8;   // characters
+        struct Pane
+        {
+            newui::ScrollView* scroll = nullptr;
+            newui::TextFoldingControl* text = nullptr;
+            const DiffText* diff = nullptr;   // in diff_
+        };
+        enum PaneIndex : std::size_t
+        {
+            kUnified,
+            kOld,
+            kNew
+        };
+
         template <typename T>
         T* need(const char* name);
         void goTo(std::size_t change);
-        void applyColors();
+        void applyLook();
+        void hook(std::size_t index, const char* scroll, const char* text, const DiffText& diff);
+        void showLayout();
+        void fill();   // the texts that are shown
+        void setScroll(Pane& pane, float top);
+        void follow(const Pane& from, Pane& to);   // scrolled to the same row
+        void applyColors(Pane& pane);
+        void colorStrip();
+        void useCaret(std::size_t index);
+        void showCurrent();   // the change at the caret, beside the text and in the strip
         std::size_t openLine() const;
 
         std::string relative_;
         DiffKind kind_ = DiffKind::Committed;
         DiffPair pair_;
-        DiffText diff_;
+        DiffTexts diff_;
         bool filled_ = false;
+        std::string language_;
+        bool lookPending_ = false;
+        std::size_t used_ = kUnified;   // the pane the caret was moved in last
+        std::size_t row_ = 0;           // that caret's: the same in both of two panes
+        bool filling_ = false;
+        bool following_ = false;
         // In the loaded child.
         newui::Label* title_ = nullptr;
         newui::Button* stage_ = nullptr;
+        newui::Button* revert_ = nullptr;
         newui::Button* previous_ = nullptr;
         newui::Button* next_ = nullptr;
-        newui::ScrollView* scroll_ = nullptr;
-        newui::TextControl* text_ = nullptr;
+        newui::SegmentedControl* layout_ = nullptr;
+        std::array<Pane, 3> panes_;
+        CodeToolsVsix::MinimapStrip* strip_ = nullptr;
     };
 
     // The tab around a DiffView. A NativeEditor (owned by its DocumentTabs tab); its RootView owns the view. Nothing in it is saved.

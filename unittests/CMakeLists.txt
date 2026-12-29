@@ -170,9 +170,10 @@ add_executable(ide_tests test_text_edits.cpp ../ide/hosts/TextEdits.cpp test_wor
     test_quick_pick.cpp ../ide/QuickPickModel.cpp
     test_references_model.cpp ../ide/ReferencesModel.cpp ../extension/NativeEditControls/SymbolQueries.cpp
     test_file_search.cpp ../ide/FileSearch.cpp
+    test_diff_text.cpp ../ide/git/DiffText.cpp ../ide/git/Declarations.cpp
     test_toolbars.cpp ../ide/CommandsController.cpp ../ide/ToolbarTray.cpp ../ide/ToolbarsController.cpp)
 target_include_directories(ide_tests PRIVATE "${CMAKE_SOURCE_DIR}/ide" "${CMAKE_SOURCE_DIR}/include" "${CMAKE_SOURCE_DIR}/extension/NativeEditControls")
-target_link_libraries(ide_tests PRIVATE newui paths cppbuild classmodel claudepanel cmakemodel lex cpptools cpptools_codegen GTest::gtest_main)
+target_link_libraries(ide_tests PRIVATE newui paths cppbuild classmodel claudepanel cmakemodel lex git cpptools cpptools_codegen GTest::gtest_main)
 cpptools_copy_libclang_dll(ide_tests)
 add_dependencies(ide_tests paths_tests)   # test_pty_session runs it for its colours
 target_compile_definitions(ide_tests PRIVATE COLOUR_TEST_EXE="$<TARGET_FILE:paths_tests>"

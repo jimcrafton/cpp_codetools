@@ -25,6 +25,8 @@ namespace codetools
     public:
         static constexpr std::uintmax_t kMaxFileBytes = 32u << 20;
 
+        newui::Delegate<GitDiffController, bool> onSideBySideChosen;   // for the diffs opened from now on
+
         void bind(IdeContext& context, GitController& git);
         void shutdown();
 
@@ -66,8 +68,10 @@ namespace codetools
         bool isOpen(const DiffView* view) const;
         DiffView* active() const;
         void stageShown(DiffView& view);
+        // In the file's editor, as one undo step; saved when the file was.
+        void revertShown(DiffView& view);
         // The changes `pick` picks from those between the sides, made in the staging area.
-        void applyChanges(const std::string& relative, DiffKind kind, std::function<std::vector<git::LineChange>(const std::vector<git::LineChange>&)> pick);
+        void applyChanges(const std::string& relative, DiffKind kind, std::function<std::vector<git::LineChange>(const std::wstring&, const std::wstring&)> pick);
         std::string oldPathOf(const std::string& relative) const;
 
         IdeContext* context_ = nullptr;

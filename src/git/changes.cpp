@@ -2,7 +2,10 @@
 
 #include <claudepanel/text_diff.h>
 
+#include "words.h"
+
 #include <algorithm>
+#include <cstdint>
 #include <cwctype>
 #include <stdexcept>
 
@@ -89,19 +92,44 @@ void addLine(std::string& patch, char mark, const std::string& line) {
     }
 }
 
-std::vector<std::pair<std::size_t, std::size_t>> wordsOf(const std::wstring& line) {
-    std::vector<std::pair<std::size_t, std::size_t>> words;
-    const auto kindOf = [](wchar_t c) { return std::iswalnum(c) || c == L'_' || c >= 0x80 ? 1 : std::iswspace(c) ? 2 : 0; };
-    for (std::size_t i = 0; i < line.size();) {
-        const int kind = kindOf(line[i]);
-        std::size_t end = i + 1;
-        while (kind != 0 && end < line.size() && kindOf(line[end]) == kind) {
-            ++end;
-        }
-        words.emplace_back(i, end - i);
-        i = end;
+// Of two words opposite each other only the parts that differ, when they are long names: "characterOffset" and "characterCount".
+void narrow(const std::wstring& a, Word& x, const std::wstring& b, Word& y) {
+    constexpr std::size_t kLong = 12;
+    constexpr std::size_t kSameEnds = 4;
+    const std::size_t shorter = x.length < y.length ? x.length : y.length;
+    if ((x.length <= kLong && y.length <= kLong) || x.space || y.space) {
+        return;
     }
-    return words;
+    // Where a part of a name starts: "Offset", "_offset".
+    const auto partAt = [](const std::wstring& line, const Word& word, std::size_t at) {
+        if (at == 0 || at == word.length) {
+            return true;
+        }
+        const wchar_t last = line[word.offset + at - 1];
+        const wchar_t here = line[word.offset + at];
+        return (std::iswupper(here) && !std::iswupper(last)) || here == L'_' || last == L'_';
+    };
+    std::size_t front = 0;
+    while (front < shorter && a[x.offset + front] == b[y.offset + front]) {
+        ++front;
+    }
+    while (!partAt(a, x, front) || !partAt(b, y, front)) {
+        --front;
+    }
+    std::size_t back = 0;
+    while (back < shorter - front && a[x.offset + x.length - 1 - back] == b[y.offset + y.length - 1 - back]) {
+        ++back;
+    }
+    while (!partAt(a, x, x.length - back) || !partAt(b, y, y.length - back)) {
+        --back;
+    }
+    if (front + back < kSameEnds) {
+        return;
+    }
+    for (Word* word : {&x, &y}) {
+        word->offset += front;
+        word->length -= front + back;
+    }
 }
 
 }  // namespace
@@ -274,44 +302,157 @@ Replacement takeBack(const std::wstring& before, const std::wstring& after, cons
     return result;
 }
 
-WordChanges wordChanges(const std::wstring& before, const std::wstring& after) {
-    using Kind = TextDiff::Line::Kind;
-    const auto a = wordsOf(before);
-    const auto b = wordsOf(after);
-    const auto asLines = [](const std::wstring& line, const std::vector<std::pair<std::size_t, std::size_t>>& words) {
-        std::wstring out;
-        for (const auto& [at, length] : words) {
-            out += line.substr(at, length) + L"\n";
+std::vector<Word> wordsOf(const std::wstring& line) {
+    enum class Class { Other, Letters, Space };
+    const auto classOf = [](wchar_t c) { return std::iswalnum(c) || c == L'_' || c >= 0x80 ? Class::Letters : std::iswspace(c) ? Class::Space : Class::Other; };
+    std::vector<Word> words;
+    for (std::size_t i = 0; i < line.size();) {
+        const Class what = classOf(line[i]);
+        std::size_t end = i + 1;
+        while (what != Class::Other && end < line.size() && classOf(line[end]) == what) {
+            ++end;
         }
-        return out;
-    };
-    WordChanges changes;
-    std::size_t same = 0;
-    std::size_t i = 0;
-    std::size_t j = 0;
-    const auto add = [](std::vector<std::pair<std::size_t, std::size_t>>& parts, const std::pair<std::size_t, std::size_t>& word) {
-        if (!parts.empty() && parts.back().first + parts.back().second == word.first) {
-            parts.back().second += word.second;
-        } else {
-            parts.push_back(word);
-        }
-    };
-    for (const TextDiff::Line& line : TextDiff::diff(asLines(before, a), asLines(after, b))) {
-        if (line.kind == Kind::Removed) {
-            add(changes.before, a[i++]);
-        } else if (line.kind == Kind::Added) {
-            add(changes.after, b[j++]);
-        } else {
-            same += std::iswspace(before[a[i].first]) ? 0 : a[i].second;
-            ++i;
-            ++j;
+        words.push_back({i, end - i, what == Class::Space, what == Class::Letters});
+        i = end;
+    }
+    return words;
+}
+
+WordChanges wordChanges(const std::wstring& before, const std::wstring& after, bool indentation) {
+    constexpr std::size_t kLargestTable = 1000000;   // words of one line times the other's
+    constexpr std::size_t kLeastSame = 4;            // a part this small of the longer line isn't worth telling apart
+    std::vector<Word> a = wordsOf(before);
+    std::vector<Word> b = wordsOf(after);
+    if (!indentation) {
+        for (std::vector<Word>* words : {&a, &b}) {
+            if (!words->empty() && words->front().space) {
+                words->erase(words->begin());
+            }
         }
     }
-    const std::size_t longer = before.size() > after.size() ? before.size() : after.size();
-    if (same * 4 < longer) {
+    const auto same = [&](std::size_t i, std::size_t j) {
+        return a[i].length == b[j].length && before.compare(a[i].offset, a[i].length, after, b[j].offset, b[j].length) == 0;
+    };
+    std::size_t front = 0;
+    while (front < a.size() && front < b.size() && same(front, front)) {
+        ++front;
+    }
+    std::size_t back = 0;
+    while (back < a.size() - front && back < b.size() - front && same(a.size() - 1 - back, b.size() - 1 - back)) {
+        ++back;
+    }
+    const std::size_t oldCount = a.size() - front - back;
+    const std::size_t newCount = b.size() - front - back;
+    std::vector<std::pair<std::size_t, std::size_t>> pairs;
+    for (std::size_t i = 0; i < front; ++i) {
+        pairs.emplace_back(i, i);
+    }
+    if (oldCount * newCount <= kLargestTable) {
+        for (const auto& [i, j] : heaviest<std::uint32_t>(oldCount, newCount, [&](std::size_t i, std::size_t j) -> std::uint32_t {
+                 constexpr std::uint32_t kWord = 10;   // a space is only worth keeping when no word is lost for it
+                 return !same(front + i, front + j) ? 0 : a[front + i].space ? 1 : kWord;
+             })) {
+            pairs.emplace_back(front + i, front + j);
+        }
+    }
+    for (std::size_t i = 0; i < back; ++i) {
+        pairs.emplace_back(a.size() - back + i, b.size() - back + i);
+    }
+
+    WordChanges changes;
+    const auto add = [](std::vector<std::pair<std::size_t, std::size_t>>& parts, const Word& word) {
+        if (word.length == 0) {
+            return;
+        }
+        if (!parts.empty() && parts.back().first + parts.back().second == word.offset) {
+            parts.back().second += word.length;
+        } else {
+            parts.emplace_back(word.offset, word.length);
+        }
+    };
+    std::size_t kept = 0;   // characters, without spaces
+    std::size_t i = 0;
+    std::size_t j = 0;
+    pairs.emplace_back(a.size(), b.size());
+    for (const auto& [x, y] : pairs) {
+        if (x == i + 1 && y == j + 1) {
+            narrow(before, a[i], after, b[j]);
+        }
+        for (; i < x; ++i) {
+            add(changes.before, a[i]);
+        }
+        for (; j < y; ++j) {
+            add(changes.after, b[j]);
+        }
+        kept += x < a.size() && !a[x].space ? a[x].length : 0;
+        i = x + 1;
+        j = y + 1;
+    }
+    std::size_t longer = 0;
+    for (const std::vector<Word>* words : {&a, &b}) {
+        std::size_t length = 0;
+        for (const Word& word : *words) {
+            length += word.space ? 0 : word.length;
+        }
+        longer = length > longer ? length : longer;
+    }
+    if (kept * kLeastSame < longer) {
         return {};
     }
     return changes;
+}
+
+namespace {
+
+// Lines as one, a space between them.
+struct JoinedLines {
+    explicit JoinedLines(const std::vector<std::wstring>& lines) {
+        for (const std::wstring& line : lines) {
+            const std::size_t from = line.find_first_not_of(L" \t");
+            const std::size_t to = line.find_last_not_of(L" \t");
+            if (from != std::wstring::npos && !text.empty()) {
+                text += L' ';
+            }
+            starts.push_back(text.size());
+            indents.push_back(from == std::wstring::npos ? 0 : from);
+            text += from == std::wstring::npos ? std::wstring() : line.substr(from, to - from + 1);
+        }
+    }
+
+    // Parts of the text as parts of the lines, without the spaces around them.
+    std::vector<std::vector<std::pair<std::size_t, std::size_t>>> split(const std::vector<std::pair<std::size_t, std::size_t>>& parts) const {
+        std::vector<std::vector<std::pair<std::size_t, std::size_t>>> lines(starts.size());
+        for (const auto& [offset, length] : parts) {
+            for (std::size_t i = 0; i < starts.size(); ++i) {
+                const std::size_t end = i + 1 < starts.size() ? starts[i + 1] : text.size();
+                std::size_t from = offset > starts[i] ? offset : starts[i];
+                std::size_t to = offset + length < end ? offset + length : end;
+                while (from < to && (text[from] == L' ' || text[from] == L'\t')) {
+                    ++from;
+                }
+                while (from < to && (text[to - 1] == L' ' || text[to - 1] == L'\t')) {
+                    --to;
+                }
+                if (from < to) {
+                    lines[i].emplace_back(from - starts[i] + indents[i], to - from);
+                }
+            }
+        }
+        return lines;
+    }
+
+    std::wstring text;
+    std::vector<std::size_t> starts;
+    std::vector<std::size_t> indents;
+};
+
+}  // namespace
+
+LinesWordChanges wordChanges(const std::vector<std::wstring>& before, const std::vector<std::wstring>& after) {
+    const JoinedLines old(before);
+    const JoinedLines now(after);
+    const WordChanges changes = wordChanges(old.text, now.text);
+    return {old.split(changes.before), now.split(changes.after)};
 }
 
 }  // namespace git

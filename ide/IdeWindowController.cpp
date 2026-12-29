@@ -162,6 +162,8 @@ namespace codetools
             {"Git/Changes Not Staged Yet", "git.diffStaging"},
             {"Git/Next Change", "git.nextChange"},
             {"Git/Previous Change", "git.previousChange"},
+            {"Git/Next Change in Diff", "git.nextInDiff"},
+            {"Git/Previous Change in Diff", "git.previousInDiff"},
             {"Git/Show Change at Caret", "git.showChange"},
             {"Git/Switch Branch...", "git.switchBranch"},
             {"Git/Create Branch...", "git.createBranch"},
@@ -606,6 +608,10 @@ namespace codetools
             }
             return newui::SyncReturn::Ignored;
         });
+        connect(gitDiffs_->onSideBySideChosen, [this](GitDiffController&, bool sideBySide) {
+            saveSetting(CodeToolsVsix::Settings::kDiffLayout.key, sideBySide ? L"\"side by side\"" : L"\"unified\"", "How diffs open is not saved: ");
+            return newui::SyncReturn::Handled;
+        });
         connect(toolbars_->onLayoutChanged, [this](ToolbarsController&) {
             saveToolbars();
             return newui::SyncReturn::Handled;
@@ -617,10 +623,15 @@ namespace codetools
         const std::string layout = toolbars_->layout();
         const std::optional<std::wstring> value =
             layout.empty() ? std::nullopt : std::optional<std::wstring>(newui::utf8ToWide("\"" + layout + "\""));   // ids and words only
-        const std::string problem = OptionsCatalog::writeChanges(settingsFile_->path(), {}, { KeyChange{ CodeToolsVsix::Settings::kToolbarsLayout.key, value } });
+        saveSetting(CodeToolsVsix::Settings::kToolbarsLayout.key, value, "The toolbars are not saved: ");
+    }
+
+    void IdeWindowController::saveSetting(const std::string& key, const std::optional<std::wstring>& value, const std::string& failed)
+    {
+        const std::string problem = OptionsCatalog::writeChanges(settingsFile_->path(), {}, { KeyChange{ key, value } });
         if (!problem.empty())
         {
-            setStatus("The toolbars are not saved: " + problem);
+            setStatus(failed + problem);
             return;
         }
         loadSettings();   // the setting is what the file says

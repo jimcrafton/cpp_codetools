@@ -488,6 +488,110 @@ TEST(GitGui, StagingOneChangeStagesOnlyItAndCommitClearsTheLists) {
     EXPECT_EQ(repo.git("status --porcelain"), "");
 }
 
+TEST(GitGui, AReindentedBlockIsShownOnceAndStagedAsOneChange) {
+    Repo repo;
+    repo.write("b.cpp", "int f() {\n    one();\n\n    two();\n    return 1;\n}\n");
+    repo.git("commit -q -a -m Plain");
+    const std::string after = "int f() {\n    if (x) {\n        one();\n\n        two();\n    }\n    return 1;\n}\n";
+    repo.write("b.cpp", after);
+    guitest::App app(CODETOOLS_EXE, repo.arguments());
+    ASSERT_TRUE(rowShown(app, "b.cpp", "modified")) << state(app);
+    app.chooseMenuItem("menuBar", "Git", "Commit...");
+    ASSERT_TRUE(changesAre(app, "unstaged b.cpp modified")) << state(app);
+    clickChange(app, "unstaged", "b.cpp");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(15), [&]() { return has(app.textOf("gitDiffText"), "two();"); })) << state(app);
+    std::string rows;
+    for (const guitest::DrawnItem& row : app.items("gitDiffView")) {
+        rows += row.kind == "reindented" ? row.text + "|" + row.detail + ";" : row.kind == "added" || row.kind == "removed" ? row.text + ";" : "";
+    }
+    EXPECT_EQ(rows, "    if (x) {;        one();|indent +4 \xC2\xB7 2 lines;        two();|;    };");
+    app.clickAt(app.textPoint("gitDiffText", app.textOf("gitDiffText").find("two();")));
+    ASSERT_TRUE(enabled(app, "gitDiffStage")) << state(app);
+    app.click("gitDiffStage");
+    ASSERT_TRUE(changesAre(app, "staged b.cpp modified")) << state(app);
+    EXPECT_EQ(repo.git("show :b.cpp"), after);
+}
+
+TEST(GitGui, SideBySideStaysLevelAndOpensThatWayNextTime) {
+    Repo repo;
+    std::string before;
+    std::string after;
+    for (int i = 0; i < 60; ++i) {
+        const std::string n = std::to_string(i);
+        before += "int f" + n + "(int a) { return a + " + n + "; }\n";
+        after += "int f" + n + "(int a) {\n    return a + " + n + ";\n}\n";
+    }
+    repo.write("b.cpp", before);
+    repo.git("add b.cpp");
+    repo.git("commit -q -m Plain");
+    repo.write("b.cpp", after);
+    repo.write("a.cpp", kChanged);
+    guitest::App app(CODETOOLS_EXE, repo.arguments());
+    ASSERT_TRUE(rowShown(app, "b.cpp", "modified")) << state(app);
+    app.chooseMenuItem("menuBar", "Git", "Commit...");
+    ASSERT_TRUE(changesAre(app, "unstaged a.cpp modified, unstaged b.cpp modified")) << state(app);
+    clickChange(app, "unstaged", "b.cpp");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(15), [&]() { return has(app.textOf("gitDiffText"), "f59"); })) << state(app);
+    app.clickSegment("gitDiffLayout", 1);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return has(app.textOf("gitDiffOld"), "f59") && has(app.textOf("gitDiffNew"), "f59"); })) << state(app);
+    std::string rows;
+    const std::vector<guitest::DrawnItem> items = app.items("gitDiffView");
+    for (std::size_t i = 2; i < 8 && i < items.size(); ++i) {   // after the heading
+        rows += items[i].kind + " " + items[i].text + ";";
+    }
+    EXPECT_EQ(rows, "removed int f0(int a) { return a + 0; };added int f0(int a) {;filler ;added     return a + 0;;filler ;added };");
+
+    const auto apart = [&app]() {
+        const double old = app.textPoint("gitDiffOld", app.textOf("gitDiffOld").find("int f10(")).y;
+        const double now = app.textPoint("gitDiffNew", app.textOf("gitDiffNew").find("int f10(")).y;
+        return old > now ? old - now : now - old;
+    };
+    const double start = app.textPoint("gitDiffOld", 0).y;
+    app.wheel("gitDiffNew", -4);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.textPoint("gitDiffOld", 0).y < start; })) << "the old text follows the new one";
+    EXPECT_LE(apart(), 1.0);
+    app.wheel("gitDiffOld", 2);
+    EXPECT_LE(apart(), 1.0);
+
+    clickChange(app, "unstaged", "a.cpp");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(15), [&]() { return has(app.textOf("gitDiffOld"), "return 1;") && has(app.textOf("gitDiffNew"), "return 100;"); })) << state(app);
+    app.click("gitDiffStage");   // the first change
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return has(repo.git("diff --cached"), "return 100"); })) << state(app);
+}
+
+TEST(GitGui, TheDiffStepsWithF7CopiesCodeAndTakesAChangeBack) {
+    Repo repo;
+    repo.write("a.cpp", kChanged);
+    guitest::App app(CODETOOLS_EXE, repo.arguments());
+    ASSERT_TRUE(rowShown(app, "a.cpp", "modified")) << state(app);
+    app.chooseMenuItem("menuBar", "Git", "Commit...");
+    ASSERT_TRUE(changesAre(app, "unstaged a.cpp modified")) << state(app);
+    clickChange(app, "unstaged", "a.cpp");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(15), [&]() { return has(app.textOf("gitDiffText"), "return 100"); })) << state(app);
+    const auto caretIn = [&app](const std::string& text) {
+        return waitFor(std::chrono::seconds(5), [&]() {
+            const std::string all = app.textOf("gitDiffText");
+            std::size_t line = 1;
+            for (const char c : all.substr(0, all.find(text))) {
+                line += c == '\n' ? 1 : 0;
+            }
+            const double at = app.caret("gitDiffText").number("line");
+            return at == static_cast<double>(line);
+        });
+    };
+    app.clickAt(app.textPoint("gitDiffText", app.textOf("gitDiffText").find("return 100")));
+    app.key(VK_F7);
+    EXPECT_TRUE(caretIn("int five")) << app.caret("gitDiffText").raw() << app.textOf("gitDiffText");
+    app.key(VK_F7, false, true);
+    EXPECT_TRUE(caretIn("return 1;")) << app.caret("gitDiffText").raw() << app.textOf("gitDiffText");
+
+    ASSERT_TRUE(enabled(app, "gitDiffRevert")) << state(app);
+    app.click("gitDiffRevert");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return !has(app.textOf("gitDiffText"), "return 100"); })) << app.textOf("gitDiffText");
+    const std::string left = repo.git("diff");
+    EXPECT_TRUE(has(left, "five") && !has(left, "return 100")) << "the other change stays, and it is saved: " << left;
+}
+
 TEST(GitGui, TheBranchPickerSwitchesAndStashesWhatIsInTheWay) {
     Repo repo;
     repo.git("switch -q -c other");

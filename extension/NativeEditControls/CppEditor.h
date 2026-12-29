@@ -73,6 +73,8 @@ namespace CodeToolsVsix
         // plain text.
         enum class FileKind { Cpp, CMake, Bob, Python, Plain };
         static FileKind fileKindFor(const std::wstring& path);
+        // Whose colors and font it takes (EditorAppearance::languages()).
+        static const char* appearanceLanguage(FileKind kind);
         FileKind fileKind() const { return fileKind_; }
         // How much is worked out for the text: less for a large file (Settings::kLargeFileAnalysisMb, kLargeFileColorsMb;
         // docs/large-files.md), decided when it is loaded and when it grows past a limit. A notice above the text says what is off.
@@ -392,7 +394,6 @@ namespace CodeToolsVsix
         // The language's font and colors (EditorAppearance) in the current theme. A change of several appearance
         // settings at once is applied once, after them.
         void applyAppearance();
-        static const char* appearanceLanguage(FileKind kind);
         bool appearancePending_ = false;
 
         // The host's theme changed: take the colors that were set when this editor was built again.

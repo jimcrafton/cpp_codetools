@@ -6,6 +6,15 @@
 #include "GitController.h"
 #include "GitModel.h"
 
+#include <CppEditor.h>
+
+#include <git/alignment.h>
+
+#include <lex/bob_language.h>
+#include <lex/cmake_language.h>
+#include <lex/cpp_language.h>
+#include <lex/python_language.h>
+
 #include <paths/paths.h>
 
 #include <newui/dialogs.h>
@@ -32,6 +41,17 @@ namespace codetools
             args.push_back("--");
             args.insert(args.end(), files.begin(), files.end());
             return args;
+        }
+
+        DiffText::Syntax syntaxOf(const std::string& path)
+        {
+            using Editor = CodeToolsVsix::CppEditor;
+            const Editor::FileKind kind = Editor::fileKindFor(newui::utf8ToWide(path));
+            const lex::Language* language = kind == Editor::FileKind::Cpp ? &lex::cppLanguage()
+                                          : kind == Editor::FileKind::CMake ? &lex::cmakeLanguage()
+                                          : kind == Editor::FileKind::Bob ? &lex::bobLanguage()
+                                          : kind == Editor::FileKind::Python ? &lex::pythonLanguage() : nullptr;
+            return { language, DiffText::indentMattersIn(path) };
         }
 
         const char* tabSuffix(DiffKind kind)
@@ -72,6 +92,9 @@ namespace codetools
         };
         add("git.diffFile", DiffKind::Committed);
         add("git.diffStaging", DiffKind::Unstaged);
+        const auto stepping = [this]() { return active() != nullptr && !active()->diff().changes.empty(); };
+        context_->commands->add(mcpSafe({ "git.nextInDiff", [this]() { active()->step(1); }, stepping, newui::vkF7 }));
+        context_->commands->add(mcpSafe({ "git.previousInDiff", [this]() { active()->step(-1); }, stepping, newui::vkF7, newui::kmShift }));
     }
 
     void GitDiffController::shutdown()
@@ -227,6 +250,7 @@ namespace codetools
                 return false;
             }
             set(*editor->view());
+            editor->view()->setLook(CodeToolsVsix::CppEditor::appearanceLanguage(CodeToolsVsix::CppEditor::fileKindFor(newui::utf8ToWide(editor->view()->relative()))));
             hook(*editor->view());
             reload(*editor->view());
             return true;
@@ -243,6 +267,19 @@ namespace codetools
                     stageShown(*at);
                 }
             });
+            return newui::SyncReturn::Handled;
+        });
+        connect(view.onRevert, [this, &loop](DiffView& sender) {
+            loop.post(this, [this, at = &sender]() {
+                if (isOpen(at))
+                {
+                    revertShown(*at);
+                }
+            });
+            return newui::SyncReturn::Handled;
+        });
+        connect(view.onLayoutChosen, [this](DiffView& sender) {
+            onSideBySideChosen(*this, sender.sideBySide());
             return newui::SyncReturn::Handled;
         });
         connect(view.onOpen, [this, &loop](DiffView& sender, std::size_t line) {
@@ -289,10 +326,11 @@ namespace codetools
         }
         struct Shown
         {
-            DiffText diff;
+            DiffTexts diff;
             std::string note;
         };
-        git_->read<std::shared_ptr<Shown>>(this, [relative = view.relative(), old = oldPathOf(view.relative()), kind = view.kind(), pair = view.pair(), live](git::Client& client) {
+        git_->read<std::shared_ptr<Shown>>(this, [relative = view.relative(), old = oldPathOf(view.relative()), kind = view.kind(), pair = view.pair(), live,
+                                               syntax = syntaxOf(view.relative())](git::Client& client) {
             auto shown = std::make_shared<Shown>();
             const Sides sides = kind == DiffKind::Compared ? readCompared(client, relative, pair) : readSides(client, relative, old, kind, false, live);
             shown->note = sides.note.empty() ? "No changes" : sides.note;
@@ -302,7 +340,7 @@ namespace codetools
                 std::wstring after;
                 git::textOf(sides.before, before);
                 git::textOf(sides.after, after);
-                shown->diff = DiffText::of(before, after);
+                shown->diff = DiffTexts::of(before, after, syntax);
             }
             return shown;
         }, [this, at = &view, relative = view.relative()](std::shared_ptr<Shown> shown) {
@@ -320,16 +358,86 @@ namespace codetools
         {
             return;
         }
-        applyChanges(view.relative(), view.kind(), [wanted = view.diff().changes[at]](const std::vector<git::LineChange>& changes) {
+        applyChanges(view.relative(), view.kind(), [wanted = view.diff().changes[at]](const std::wstring& before, const std::wstring& after) {
+            const std::vector<git::LineChange> changes = git::align(before, after).changes;   // as DiffText has them
             return std::find(changes.begin(), changes.end(), wanted) != changes.end() ? std::vector<git::LineChange>{ wanted } : std::vector<git::LineChange>();
+        });
+    }
+
+    void GitDiffController::revertShown(DiffView& view)
+    {
+        const std::size_t at = view.currentChange();
+        if (at >= view.diff().changes.size())
+        {
+            return;
+        }
+        const std::string relative = view.relative();
+        const git::StatusEntry* entry = git_->model().entryOf(relative);
+        const bool committed = view.kind() == DiffKind::Committed;
+        if (entry != nullptr && (entry->untracked || (committed && entry->stagedState() == git::FileState::Added)))
+        {
+            git_->say("The whole file is new: discard it in the Changes panel");
+            return;
+        }
+        if (entry != nullptr && (entry->unstagedState() == git::FileState::Deleted || (committed && entry->stagedState() == git::FileState::Deleted)))
+        {
+            git_->say("The file was deleted: discard that in the Changes panel");
+            return;
+        }
+        const std::wstring path = newui::utf8ToWide(git_->model().absolute(relative));
+        // Behind the diff: Undo is there.
+        auto* editor = dynamic_cast<CodeToolsVsix::CppEditor*>(context_->documents->tabs().openInBackground(path, DocumentsController::typeFor(path)));
+        if (editor == nullptr)
+        {
+            git_->say("This file can't be edited as text");
+            return;
+        }
+        if (!committed && editor->isDirty())
+        {
+            git_->say("Save the file first: this compares what is saved");
+            return;
+        }
+        git_->read<Sides>(this, [relative, old = oldPathOf(relative), kind = view.kind()](git::Client& client) {
+            return readSides(client, relative, old, kind, false, std::string());   // the old one is all that is asked for
+        }, [this, path, relative, at = &view, wanted = view.diff().changes[at]](Sides sides) {
+            auto* editor = dynamic_cast<CodeToolsVsix::CppEditor*>(context_->documents->tabs().bufferFor(path));
+            std::wstring before;
+            if (editor == nullptr || !sides.note.empty() || !git::textOf(sides.before, before))
+            {
+                git_->say(sides.note.empty() ? "The change can't be taken back" : sides.note);
+                return;
+            }
+            const CodeToolsVsix::DocumentSnapshot now = editor->snapshot();
+            const std::vector<git::LineChange> changes = git::align(before, now.text).changes;
+            if (std::find(changes.begin(), changes.end(), wanted) == changes.end())
+            {
+                git_->say("That change isn't there any more");
+                return;
+            }
+            const bool saved = !editor->isDirty();
+            const git::Replacement back = git::takeBack(before, now.text, wanted);
+            if (editor->applyEdits(now.version, { { back.offset, back.length, back.text } }) != CodeToolsVsix::EditStatus::Ok)
+            {
+                git_->say("The change can't be taken back: the text can't be edited");
+                return;
+            }
+            if (saved)
+            {
+                context_->documents->saveFile(path);   // a saved file stays one, and git sees it
+            }
+            git_->say("The change was taken back; Undo in the file's tab brings it again");
+            if (isOpen(at) && at->relative() == relative)
+            {
+                reload(*at);
+            }
         });
     }
 
     void GitDiffController::stageLines(const std::string& relative, const git::LineChange& change)
     {
-        applyChanges(relative, DiffKind::Unstaged, [change](const std::vector<git::LineChange>& changes) {
+        applyChanges(relative, DiffKind::Unstaged, [change](const std::wstring& before, const std::wstring& after) {
             std::vector<git::LineChange> picked;
-            for (const git::LineChange& one : changes)
+            for (const git::LineChange& one : git::changesOf(before, after))
             {
                 // Lines in common, or for deleted ones the same place.
                 const std::size_t end = change.newFirst + change.newCount;
@@ -344,7 +452,7 @@ namespace codetools
     }
 
     void GitDiffController::applyChanges(const std::string& relative, DiffKind kind,
-                                         std::function<std::vector<git::LineChange>(const std::vector<git::LineChange>&)> pick)
+                                         std::function<std::vector<git::LineChange>(const std::wstring&, const std::wstring&)> pick)
     {
         const git::StatusEntry* entry = git_->model().entryOf(relative);
         const bool staged = kind == DiffKind::Staged;
@@ -373,7 +481,7 @@ namespace codetools
             std::wstring after;
             git::textOf(sides.before, before);
             git::textOf(sides.after, after);
-            std::vector<git::LineChange> changes = pick(git::changesOf(before, after));
+            std::vector<git::LineChange> changes = pick(before, after);
             if (changes.empty())
             {
                 result.note = "That change isn't there any more, or is staged already";

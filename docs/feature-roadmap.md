@@ -162,6 +162,20 @@ Things to get right from the start:
 - **Change bars** in their own lane, against the last commit. A click on one shows the old
   lines with Revert (one undo step), Stage, Show Diff and next/previous. **Alt+F5 / Shift+Alt+F5** go to the next/previous change.
   Deleted lines are only in that window, not inline.
+- **Diff tab, lines paired by what they say** (2026-12-29; `git::align`, `ide/git/DiffText`; mockup bluesky/mockups/diff-viewer.html): a line
+  whose indentation alone changed is shown once, tinted, with one badge a run ("indent -4, 16 lines"). In Python, YAML, makefiles and the like,
+  and inside strings, it counts as changed. "Stage Change" works on `git::align`'s changes; the margin's bars still use the exact line diff.
+- **Diff tab, easier to read** (2026-12-29): the editor's font and syntax colors, each version lexed whole; old and new line numbers and the
+  sign in the margin (newui `GutterLabel`), so a copy is code only, without the headings; a heading names the method or class it is in
+  (`ide/git/Declarations`, from the tokens: C++, bob, Python); an overview strip; **F7 / Shift+F7** for the next/previous change (Alt+F5 stays the
+  editor's). Revert Change edits the file's tab behind the diff as one undo step, and saves it when it had no unsaved edits. Not for a
+  file that is new or deleted as a whole.
+- **Diff tab, side by side** (2026-12-29): the switch in the header, or Options > Text Editor > Git > Diffs open (`git.diffLayout`); a diff opens
+  with the one used last. Each row has one on the other side, with hatched ones where that version has no such line; the two scroll up and
+  down together by row, sideways each on its own. Stage, Revert, F7 and Copy work from the side the caret is in.
+- **One line that became several, or back** (2026-12-29; `AlignedLine::oldCount`/`newCount`): opening up `{ }` pairs the line with all of them, for
+  60% of the words the same. Words are compared across the lines, so only real edits are marked; a "line breaks only" badge says there are
+  none. Cases: `DiffBraces` in test_diff_text.cpp. Later, if wanted: curved connectors, Ctrl+click to a definition.
 - **Diff tab**: read-only, unified, words marked inside changed lines; against the last commit, or either side of the staging area.
   "Stage Change" / "Unstage Change" there is how a hunk is staged. What is staged is the saved file, never unsaved text.
 - **Changes panel** (View or Git menu): staged and unstaged files, stage, discard (asks), message with the first line counted to 72,

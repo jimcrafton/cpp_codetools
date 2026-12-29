@@ -56,12 +56,19 @@ struct Replacement {
 };
 Replacement takeBack(const std::wstring& before, const std::wstring& after, const LineChange& change);
 
-// In two versions of a line, the parts (offset, length) that aren't in the other: whole words. Empty for both when hardly
-// anything is the same: the whole line changed.
+// In two versions of a line, the parts (offset, length) that aren't in the other: whole words, and of a long name only what differs.
+// Empty for both when hardly anything is the same: the whole line changed. What is before the text counts with `indentation`.
 struct WordChanges {
     std::vector<std::pair<std::size_t, std::size_t>> before;
     std::vector<std::pair<std::size_t, std::size_t>> after;
 };
-WordChanges wordChanges(const std::wstring& before, const std::wstring& after);
+WordChanges wordChanges(const std::wstring& before, const std::wstring& after, bool indentation = false);
+
+// The same for lines that together became others: for each line, its parts. Where the lines end, and the spaces there, don't count.
+struct LinesWordChanges {
+    std::vector<std::vector<std::pair<std::size_t, std::size_t>>> before;
+    std::vector<std::vector<std::pair<std::size_t, std::size_t>>> after;
+};
+LinesWordChanges wordChanges(const std::vector<std::wstring>& before, const std::vector<std::wstring>& after);
 
 }  // namespace git

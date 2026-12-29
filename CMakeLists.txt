@@ -650,11 +650,14 @@ add_library(git STATIC
     src/git/client.cpp
     src/git/status.cpp
     src/git/changes.cpp
+    src/git/alignment.cpp
+    src/git/words.h
     src/git/repository.cpp
     src/git/sshkeys.cpp
     include/git/client.h
     include/git/status.h
     include/git/changes.h
+    include/git/alignment.h
     include/git/repository.h
     include/git/sshkeys.h)
 target_include_directories(git PUBLIC include)
@@ -971,6 +974,7 @@ add_executable(codetools
     ide/git/ChangesController.cpp
     ide/git/ChangesPanel.cpp
     ide/git/DiffText.cpp
+    ide/git/Declarations.cpp
     ide/git/DiffView.cpp
     ide/git/GitController.cpp
     ide/git/GitCredentials.cpp
