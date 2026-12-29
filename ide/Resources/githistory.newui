@@ -1,0 +1,176 @@
+// A tab with the repository's commits as a graph, and the one that is selected beside it (ide/git/HistoryView).
+{
+  meta: { author: "", date: "2026-12-29", copyright: "", version: "0.1.0" },
+  type: "SubView",
+  visible: true,
+  name: "historyContent",
+  layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
+  childViews: [
+    {
+      type: "SubView",
+      visible: true,
+      name: "historyHeader",
+      layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6, padding: 3 },
+      desiredSize: { type: "Size", width: 0, height: 32 },
+      desiredSizeOverride: true,
+      childViews: [
+        {
+          type: "SegmentedControl",
+          visible: true,
+          name: "historyFolds",
+          desiredSize: { type: "Size", width: 242, height: 24 },
+          desiredSizeOverride: true,
+          segments: ["Branches and Merges", "Every Commit"],
+          selectedIndex: 0
+        },
+        {
+          type: "DropDownList",
+          name: "historyBranch",
+          desiredSize: { type: "Size", width: 190, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "TextField",
+          name: "historyFind",
+          placeholder: "Find a commit",
+          layoutParams: { type: "FlexLayoutParams", weight: 1 },
+          desiredSize: { type: "Size", width: 0, height: 24 },
+          desiredSizeOverride: true
+        }
+      ]
+    },
+    {
+      type: "Label",
+      name: "historyAbout",
+      text: "",
+      style: { type: "LabelStyle", text: "", textRole: "MutedText", textAlignment: "Left" },
+      desiredSize: { type: "Size", width: 0, height: 22 },
+      desiredSizeOverride: true
+    },
+    {
+      type: "Splitter",
+      visible: true,
+      name: "historySplitter",
+      orientation: "Horizontal",
+      fixedPane: "Second",
+      splitPosition: 320,
+      dividerThickness: 4,
+      minPaneSize: 120,
+      layoutParams: { type: "FlexLayoutParams", weight: 1 },
+      childViews: [
+        {
+          type: "ScrollView",
+          visible: true,
+          name: "historyScroll",
+          childViews: [
+            { type: "ListView", visible: true, name: "historyList" }
+          ]
+        },
+        {
+          type: "SubView",
+          visible: true,
+          name: "historyDetails",
+          layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch", spacing: 4, padding: 8 },
+          childViews: [
+            {
+              type: "Label",
+              name: "historySubject",
+              text: "",
+              style: { type: "LabelStyle", text: "", textRole: "WindowText", textAlignment: "Left", wordWrap: true, verticalTextAlignment: "Top" },
+              desiredSize: { type: "Size", width: 0, height: 56 },
+              desiredSizeOverride: true
+            },
+            {
+              type: "Label",
+              name: "historyFacts",
+              text: "",
+              style: { type: "LabelStyle", text: "", textRole: "MutedText", textAlignment: "Left" },
+              desiredSize: { type: "Size", width: 0, height: 20 },
+              desiredSizeOverride: true
+            },
+            {
+              type: "Label",
+              name: "historyAuthor",
+              text: "",
+              style: { type: "LabelStyle", text: "", textRole: "MutedText", textAlignment: "Left" },
+              desiredSize: { type: "Size", width: 0, height: 20 },
+              desiredSizeOverride: true
+            },
+            {
+              type: "Label",
+              name: "historyWhere",
+              text: "",
+              style: { type: "LabelStyle", text: "", textRole: "MutedText", textAlignment: "Left" },
+              desiredSize: { type: "Size", width: 0, height: 20 },
+              desiredSizeOverride: true
+            },
+            {
+              type: "Label",
+              name: "historyParent",
+              text: "",
+              style: { type: "LabelStyle", text: "", textRole: "MutedText", textAlignment: "Left" },
+              desiredSize: { type: "Size", width: 0, height: 20 },
+              desiredSizeOverride: true
+            },
+            {
+              type: "Label",
+              name: "historyParent2",
+              text: "",
+              style: { type: "LabelStyle", text: "", textRole: "MutedText", textAlignment: "Left" },
+              desiredSize: { type: "Size", width: 0, height: 20 },
+              desiredSizeOverride: true
+            },
+            {
+              type: "SubView",
+              visible: true,
+              name: "historyButtons",
+              layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6 },
+              desiredSize: { type: "Size", width: 0, height: 28 },
+              desiredSizeOverride: true,
+              childViews: [
+                {
+                  type: "Button",
+                  name: "historyShowChanges",
+                  text: "Show Changes",
+                  desiredSize: { type: "Size", width: 100, height: 24 },
+                  desiredSizeOverride: true
+                },
+                {
+                  type: "Button",
+                  name: "historyCompare",
+                  text: "Compare...",
+                  desiredSize: { type: "Size", width: 84, height: 24 },
+                  desiredSizeOverride: true
+                },
+                {
+                  type: "Button",
+                  name: "historyBranchFrom",
+                  text: "Branch...",
+                  desiredSize: { type: "Size", width: 80, height: 24 },
+                  desiredSizeOverride: true
+                }
+              ]
+            },
+            {
+              type: "Label",
+              name: "historyFileCount",
+              text: "",
+              style: { type: "LabelStyle", text: "", textRole: "MutedText", textAlignment: "Left" },
+              desiredSize: { type: "Size", width: 0, height: 22 },
+              desiredSizeOverride: true
+            },
+            {
+              type: "ScrollView",
+              visible: true,
+              name: "historyFilesScroll",
+              layoutParams: { type: "FlexLayoutParams", weight: 1 },
+              childViews: [
+                { type: "ListView", visible: true, name: "historyFiles" }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
