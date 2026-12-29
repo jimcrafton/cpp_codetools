@@ -4,7 +4,7 @@
 #   cmake --install <build dir> --prefix <folder> --component codetools
 #
 # Everything is named here on purpose: the build folder also holds tests, symbols and leftovers. Something new that the IDE
-# looks for beside its exe needs a line here too.
+# looks for beside its exe needs a line here too. (winstaller.exe, for Build Installer, is added by package.py.)
 
 install(TARGETS codetools codetools_mcp codetools_askpass RUNTIME DESTINATION . COMPONENT codetools)
 install(FILES "${CPPCODETOOLS_LIBCLANG_DLL}" DESTINATION . COMPONENT codetools)

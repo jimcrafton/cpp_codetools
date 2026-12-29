@@ -42,3 +42,9 @@ target_compile_options({{name}} PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W4>)
 add_custom_command(TARGET {{name}} POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:{{name}}> $<TARGET_FILE_DIR:{{name}}>
     COMMAND_EXPAND_LISTS VERBATIM)
+
+# What Build > Build Installer ships: the C++ runtime too, for PCs that don't have it.
+set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION bin)
+include(InstallRequiredSystemLibraries)
+install(TARGETS {{name}} RUNTIME DESTINATION bin)
+install(FILES $<TARGET_RUNTIME_DLLS:{{name}}> DESTINATION bin)

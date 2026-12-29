@@ -1,0 +1,42 @@
+#pragma once
+
+#include <build/installerconfig.h>
+
+#include <newui/controls.h>
+#include <newui/dialogs.h>
+
+#include <optional>
+
+namespace codetools
+{
+    // Build > Installer Settings: the common part of installer.json5 (build/installerconfig.h). The chrome is
+    // Resources/installersettings.newui; result() is captured when Save is pressed, and the caller writes the file.
+    // @ui role=dialog: a modal dialog on the stack that wires the controls its .newui loaded
+    class InstallerSettingsDialog : public newui::Dialog
+    {
+    public:
+        // config: the file's, or suggestions for a new one. What the file says and the dialog can't show is disabled.
+        explicit InstallerSettingsDialog(const build::InstallerConfig& config);
+        const std::optional<build::InstallerSettings>& result() const { return result_; }
+
+    private:
+        build::InstallerSettings read() const;
+        void refresh();
+        void accept();
+
+        std::optional<build::InstallerSettings> result_;
+        std::string note_;   // what the hint says while nothing is wrong
+        // Owned by the dialog's view tree.
+        newui::TextField* id_ = nullptr;
+        newui::TextField* name_ = nullptr;
+        newui::TextField* publisher_ = nullptr;
+        newui::TextField* version_ = nullptr;
+        newui::DropDownList* scope_ = nullptr;
+        newui::TextField* icon_ = nullptr;
+        newui::TextField* program_ = nullptr;
+        newui::TextField* extension_ = nullptr;
+        newui::TextField* typeName_ = nullptr;
+        newui::Label* hint_ = nullptr;
+        newui::Button* save_ = nullptr;
+    };
+}

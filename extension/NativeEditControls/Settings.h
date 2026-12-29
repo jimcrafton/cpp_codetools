@@ -61,6 +61,8 @@ namespace CodeToolsVsix
         static constexpr Def kIncludeFolders{ "CodeTools.build.includeFolders", "" };
         static constexpr Def kLibraryFolders{ "CodeTools.build.libraryFolders", "" };
         static constexpr Def kNamedFolders{ "CodeTools.build.namedFolders", "" };
+        // winstaller.exe, for Build Installer (build/installer.h). Empty: beside codetools.exe, then PATH.
+        static constexpr Def kWinstaller{ "CodeTools.build.winstaller", "" };
 
         // bob (codetools IDE, B-2): a bob checkout whose out/build/x64-release (or x64-debug)/bin has bobc.exe, used when
         // bob.json5 names no bobc (then BOB_ROOT, then PATH); QEMU and OVMF firmware for running uefi targets.

@@ -90,6 +90,8 @@ namespace codetools
 
         // Saves the open documents, re-reads the presets and starts the action; false (and why) when it cannot start.
         bool run(build::Action action, const std::string& target, std::string& error);
+        // Installer Settings...: makes or changes the folder's installer.json5. False when nothing was saved.
+        bool editInstallerSettings();
         build::BuildSession& session() { return session_; }
 
         // Problems from a language's analysis of one open document as it is typed (bob: bobc --serve), listed after the
@@ -128,6 +130,10 @@ namespace codetools
         void applyDirectories();
         // "Create bob.json5": a draft from the folder's bob files, as an unsaved tab.
         void createBobProject();
+        void buildInstaller();   // asks for the settings first when there is no installer.json5
+        std::filesystem::path installerConfig() const;
+        std::filesystem::path installerFile() const;   // where the selected preset's MSI is made
+        void showInstaller();
         // The toolbar's lists, from the session; true when something in them changed.
         bool syncPresets();
         bool syncTargets();

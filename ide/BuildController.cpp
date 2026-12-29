@@ -2,16 +2,20 @@
 
 #include "CommandsController.h"
 #include "DocumentsController.h"
+#include "InstallerSettingsDialog.h"
 #include "LanguageController.h"
 #include "OutputController.h"
 
 #include <ClassEdits.h>
 #include <CppEditor.h>
+#include <DocumentEditService.h>
 #include <Settings.h>
 #include <WorkspaceInfo.h>
 
 #include <build/bobbackend.h>
 #include <build/directories.h>
+#include <build/installer.h>
+#include <build/installerconfig.h>
 
 #include <cpptools/compileflags.h>
 
@@ -25,7 +29,10 @@
 #include <newui/texthistory.h>
 #include <newui/utils.h>
 
+#include <shellapi.h>
+
 #include <algorithm>
+#include <fstream>
 
 namespace codetools
 {
@@ -290,6 +297,13 @@ namespace codetools
         commands.add(withIcon("Images/icons/toolbar/build.svg", mcpSafe({"build.build", start(build::Action::Build), idle, newui::vkLetterB, newui::kmCtrl | newui::kmShift})));
         commands.add(withIcon("Images/icons/toolbar/rebuild.svg", mcpSafe({"build.rebuild", start(build::Action::Rebuild), idle})));
         commands.add(withIcon("Images/icons/toolbar/clean.svg", mcpSafe({"build.clean", start(build::Action::Clean), idle})));
+        // Not for MCP: the first two can open a dialog.
+        commands.add({"build.installer", [this]() { buildInstaller(); }, [this, idle]() { return idle() && session_.backend() != nullptr; }});
+        commands.add({"build.installerSettings", [this]() { editInstallerSettings(); }, [this]() { return !session_.folder().empty(); }});
+        commands.add({"build.showInstaller", [this]() { showInstaller(); }, [this]() {
+            std::error_code ec;
+            return !installerFile().empty() && std::filesystem::exists(installerFile(), ec);
+        }});
         commands.add(withIcon("Images/icons/toolbar/cancel.svg", mcpSafe({"build.cancel", [this]() { session_.cancel(); }, [this]() { return session_.status().running; }})));
         commands.add(mcpSafe({"build.createBobProject", [this]() { createBobProject(); }, [this]() { return !session_.folder().empty(); }}));
         commands.add(mcpSafe({"view.build", [this]() { context_->docks->showPanel("build"); }}));
@@ -457,6 +471,7 @@ namespace codetools
         using Settings = CodeToolsVsix::Settings;
         const auto path = [](const Settings::Def& def) { return std::filesystem::path(Settings::instance().getString(def)); };
         build::setBobToolOptions({path(Settings::kBobRoot), path(Settings::kBobQemu), path(Settings::kBobOvmf)});
+        build::setWinstallerOption(path(Settings::kWinstaller));
         applyDirectories();
         session_.setFolder(session_.folder());   // its project files (CMakePresets.json, ...) may have changed
         if (!preferred_.empty())
@@ -480,7 +495,7 @@ namespace codetools
 
     void BuildController::collectMarks(const build::Status& status, const std::vector<build::Diagnostic>& problems)
     {
-        if (status.action != build::Action::Build && status.action != build::Action::Rebuild)
+        if (status.action == build::Action::Configure || status.action == build::Action::Clean)
         {
             return;   // configuring or cleaning says nothing about the code
         }
@@ -650,7 +665,8 @@ namespace codetools
         if (finished)
         {
             onBuildTreeChanged(*this, session_.binaryDir().u8string());
-            context_->status(status.summary);
+            const bool madeInstaller = status.succeeded && status.action == build::Action::Installer;
+            context_->status(status.summary + (madeInstaller ? ": " + installerFile().u8string() : std::string()));
             OutputController::append("build: " + status.summary);
             if (status.errors > 0)
             {
@@ -709,6 +725,122 @@ namespace codetools
         {
             context_->status("A draft bob.json5 from the folder's .bob files: check it, then save it to build.");
         }
+    }
+
+    std::filesystem::path BuildController::installerConfig() const
+    {
+        return session_.folder() / build::kInstallerConfig;
+    }
+
+    std::filesystem::path BuildController::installerFile() const
+    {
+        const std::filesystem::path buildDir = session_.binaryDir();
+        return buildDir.empty() ? std::filesystem::path() : build::installerFiles(session_.folder(), buildDir).msi;
+    }
+
+    void BuildController::buildInstaller()
+    {
+        std::error_code ec;
+        if (!std::filesystem::exists(installerConfig(), ec) && !editInstallerSettings())
+        {
+            return;
+        }
+        std::string error;
+        if (!run(build::Action::Installer, "", error))
+        {
+            context_->status(error);
+        }
+    }
+
+    void BuildController::showInstaller()
+    {
+        // explorer.exe reads its command line its own way: the quotes go around the path alone.
+        const std::wstring select = L"/select,\"" + installerFile().wstring() + L"\"";
+        ::ShellExecuteW(nullptr, L"open", L"explorer.exe", select.c_str(), nullptr, SW_SHOWNORMAL);
+    }
+
+    bool BuildController::editInstallerSettings()
+    {
+        using CodeToolsVsix::EditStatus;
+        const std::filesystem::path folder = session_.folder();
+        const std::filesystem::path file = installerConfig();
+        std::error_code ec;
+        const bool exists = std::filesystem::exists(file, ec);
+        build::InstallerConfig config;
+        CodeToolsVsix::DocumentSnapshot was;
+        std::string shipped;   // a new file's "source"
+        if (exists)
+        {
+            // The live text: an open tab's, else the file's. Both answer before getText returns.
+            EditStatus status = EditStatus::IoError;
+            CodeToolsVsix::documentEditService().getText(file, [&](EditStatus got, CodeToolsVsix::DocumentSnapshot snapshot) {
+                status = got;
+                was = std::move(snapshot);
+            });
+            std::string error = file.u8string() + " can't be read (is it UTF-8?)";
+            if (status != EditStatus::Ok || !build::readInstallerConfig(was.text, config, error))
+            {
+                context_->documents->open(file.wstring());
+                context_->status(error);
+                return false;
+            }
+        }
+        else
+        {
+            const std::shared_ptr<build::Backend> backend = session_.backend();
+            const bool bob = backend != nullptr && backend->kind() == build::BobBackend::kKind;
+            config.settings.name = folder.filename().u8string();
+            config.settings.version = "1.0.0";
+            for (const build::TargetInfo& t : session_.targets())
+            {
+                if (t.kind == "application" && !t.artifact.empty())
+                {
+                    config.settings.program = (bob ? "" : "bin/") + std::filesystem::u8path(t.artifact).filename().u8string();
+                    break;
+                }
+            }
+            if (bob)
+            {
+                shipped = session_.binaryDir().lexically_relative(folder).generic_u8string();
+            }
+        }
+
+        InstallerSettingsDialog dialog(config);
+        if (dialog.showModal(context_->frame) != newui::DialogResult::Ok || !dialog.result())
+        {
+            return false;
+        }
+        if (!exists)
+        {
+            std::ofstream out(file, std::ios::binary);
+            out << newui::wideToUtf8(build::newInstallerConfig(*dialog.result(), shipped));
+            out.close();
+            if (!out)
+            {
+                context_->status("can't write " + file.u8string());
+                return false;
+            }
+            context_->documents->open(file.wstring());
+            context_->status("Made installer.json5.");
+            return true;
+        }
+        const std::optional<std::wstring> changed = build::changeInstallerConfig(was.text, config, *dialog.result());
+        EditStatus status = EditStatus::Rejected;
+        if (changed && *changed == was.text)
+        {
+            status = EditStatus::Ok;
+        }
+        else if (changed)
+        {
+            CodeToolsVsix::documentEditService().applyEdits(file, was.version, {{0, was.text.size(), *changed}}, [&status](EditStatus done) { status = done; });
+        }
+        if (status != EditStatus::Ok || !context_->documents->saveFile(file.wstring()))
+        {
+            context_->status("installer.json5 could not be changed" + std::string(status == EditStatus::VersionMismatch ? ": it changed meanwhile, try again" : ""));
+            return false;
+        }
+        context_->status("Changed installer.json5.");
+        return true;
     }
 
     bool BuildController::syncPresets()

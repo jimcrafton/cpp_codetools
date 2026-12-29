@@ -42,6 +42,7 @@ add_executable(codetools_guitests codetools_tests.cpp codetools_mcp_tests.cpp co
     codetools_addtarget_tests.cpp
     codetools_terminal_tests.cpp
     codetools_command_tests.cpp
+    codetools_installer_tests.cpp
     codetools_scripting_tests.cpp
     codetools_theme_tests.cpp)
 # mcp: the MCP tests talk to the IDE over its pipe as a client would.
@@ -57,4 +58,6 @@ target_compile_definitions(codetools_guitests PRIVATE CODETOOLS_EXE="$<TARGET_FI
     DEBUG_FIXTURE_SOURCE="${CMAKE_SOURCE_DIR}/unittests/fixtures/debug_target/target.cpp"
     DEBUG_FIXTURE_DLL_SOURCE="${CMAKE_SOURCE_DIR}/unittests/fixtures/debug_target/dll.cpp"
     # the bob test opens one of bob's own test programs (skipped without a checkout)
-    BOB_TEST_ROOT="${CPPCODETOOLS_BOB_ROOT}")
+    BOB_TEST_ROOT="${CPPCODETOOLS_BOB_ROOT}"
+    # the installer tests make MSIs with it (skipped without a built one)
+    WINSTALLER_TEST_ROOT="${CPPCODETOOLS_WINSTALLER_ROOT}")

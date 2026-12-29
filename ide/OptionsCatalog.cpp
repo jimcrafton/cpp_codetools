@@ -181,6 +181,8 @@ namespace codetools
                        "written into the project's own CMakeUserPresets.json instead.", "Prefer named folders"),
             textOption(S::kNamedFolders, "Build/Tools and Directories", "Named folders",
                        "name=folder, such as newui=D:\\code\\newui. New Project offers them for the libraries it can use."),
+            textOption(S::kWinstaller, "Build/Tools and Directories", "winstaller.exe",
+                       "The program that makes the MSI for Build Installer. Empty: beside codetools.exe, then the tool folders and PATH."),
             textOption(S::kBobRoot, "Build/Tools and Directories", "bob root",
                        "A bob checkout; its out/build/x64-release/bin/bobc.exe builds bob projects whose bob.json5 names no bobc. "
                        "Empty: BOB_ROOT, then PATH."),

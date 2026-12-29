@@ -576,6 +576,23 @@ folders used for every project, in the user's `settings.json5`; an opened folder
 - Tests: cppbuild_tests `BuildDirectories*` (one builds with Ninja), nativeeditcontrols_tests `WorkspaceInfoTest*`, ide_tests
   `OptionsCatalog*`, codetools_guitests `CodetoolsOptionsGui*`.
 
+**Status 2026-12-26: Build Installer is built** (feature 40, MSI only). `build/installer.h`, `build/installerconfig.h`,
+`ide/InstallerSettingsDialog`.
+- Build > **Build Installer** builds the preset's `all`, collects the files with the project's `install()` rules, and runs
+  `winstaller build installer.json5`. The MSI is `<build folder>/installer/<opened folder's name>.msi`; **Show Installer in
+  Explorer** selects it. The IDE never installs it, and signing is done outside the IDE.
+- The files are collected in `installer/codetools-stage` in the build folder, emptied by every run. An `install()` rule with an
+  absolute `DESTINATION` is an error: it would write outside that folder.
+- bob has no install step: the config's own `source` is what ships.
+- winstaller's errors go to Problems, at their line in `installer.json5`. A Debug build gives a warning.
+- Build > **Installer Settings...** makes or changes `installer.json5`; comments and other keys stay. The id is locked once the
+  file has one. Two or more shortcuts or file types are edited in the file.
+- `winstaller.exe`: the option in Tools and Directories, then beside `codetools.exe` (the installer puts it there), then `PATH`.
+- The templates with a program have `install()` rules, with the C++ runtime. The static library has none.
+- MCP's `run_command` can't run these commands at the standard policy: they can open a dialog.
+- Tests: cppbuild_tests `Installer*` (real MSIs, never installed), ide_tests `ProjectTemplates*`, codetools_guitests
+  `CodetoolsInstallerGui*`.
+
 **Status 2026-12-23: NP-3's templates are built** (feature 34): shared library with a program that uses it, bob library with a
 program that imports it, C++ app + bob DLL, and newui app.
 - `template.json5` can now name the program F5 starts (`run`), target names the project already has (`taken`), and a folder of

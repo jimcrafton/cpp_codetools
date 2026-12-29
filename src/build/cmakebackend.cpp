@@ -1,5 +1,6 @@
 #include "build/cmakebackend.h"
 
+#include "build/installer.h"
 #include "text.h"
 
 #include <cmakemodel/fileapi.h>
@@ -49,6 +50,16 @@ std::optional<BuildPreset> CMakeBackend::buildPresetOf(const std::string& choice
     const std::optional<BuildChoice> c = presets_.choice(choice);
     const BuildPreset* preset = c ? presets_.findBuild(c->buildPreset) : nullptr;
     return preset != nullptr ? std::optional<BuildPreset>(*preset) : std::nullopt;
+}
+
+std::string CMakeBackend::configurationOf(const std::string& choice) const {
+    const std::optional<BuildPreset> build = buildPresetOf(choice);
+    if (build && !build->configuration.empty()) {
+        return build->configuration;
+    }
+    const ConfigurePreset configure = configureOf(choice);
+    const auto type = configure.cacheVariables.find("CMAKE_BUILD_TYPE");
+    return type != configure.cacheVariables.end() && !type->second.empty() ? type->second : "Debug";
 }
 
 std::filesystem::path CMakeBackend::buildDir(const std::string& choice) const {
@@ -119,19 +130,13 @@ void CMakeBackend::readTargetsNow(const std::string& choice) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         read = ++targetReads_;
-        const ConfigurePreset c = configureOf(choice);
-        buildDir = c.binaryDir;
-        auto type = c.cacheVariables.find("CMAKE_BUILD_TYPE");
-        configuration = type != c.cacheVariables.end() ? type->second : "";
-        const std::optional<BuildPreset> b = buildPresetOf(choice);
-        if (b && !b->configuration.empty()) {
-            configuration = b->configuration;
-        }
+        buildDir = configureOf(choice).binaryDir;
+        configuration = configurationOf(choice);
     }
     std::vector<TargetInfo> targets;
     std::shared_ptr<const cmakemodel::Model> model;
     if (!buildDir.empty()) {
-        const cmakemodel::LoadResult loaded = cmakemodel::loadFileApi(buildDir.u8string(), configuration.empty() ? "Debug" : configuration);
+        const cmakemodel::LoadResult loaded = cmakemodel::loadFileApi(buildDir.u8string(), configuration);
         if (loaded.ok()) {
             model = std::make_shared<const cmakemodel::Model>(loaded.model);
         }
@@ -306,10 +311,37 @@ std::vector<std::string> CMakeBackend::buildCommand(const std::string& choice, A
 }
 
 bool CMakeBackend::buildSteps(const std::string& choice, Action action, const std::string& target, std::vector<BuildStep>& steps,
-                              std::string& /*error*/) {
+                              std::string& error) {
     BuildStep step;
-    step.command = buildCommand(choice, action, target);
+    if (action != Action::Installer) {
+        step.command = buildCommand(choice, action, target);
+        steps.push_back(std::move(step));
+        return true;
+    }
+
+    std::filesystem::path binaryDir;
+    std::string configuration;
+    std::string cmake;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        binaryDir = configureOf(choice).binaryDir;
+        configuration = configurationOf(choice);
+        cmake = cmake_.u8string();
+    }
+    InstallerPlan plan;
+    if (!plan.prepare(folder_, binaryDir, error)) {
+        return false;
+    }
+    if (text::lower(configuration) == "debug") {
+        step.warning = "this is a Debug build, which can need DLLs that other PCs don't have; use a Release preset for an installer people get";
+    }
+    step.command = buildCommand(choice, Action::Build, "");
     steps.push_back(std::move(step));
+    // What `cmake --install` runs, but told to refuse a rule with an absolute DESTINATION: that would write outside the stage.
+    plan.addCollectSteps({cmake, "-DCMAKE_INSTALL_PREFIX=" + plan.files().stage.generic_u8string(), "-DCMAKE_INSTALL_CONFIG_NAME=" + configuration,
+                          "-DCMAKE_ERROR_ON_ABSOLUTE_INSTALL_DESTINATION=ON", "-P", (binaryDir / "cmake_install.cmake").u8string()},
+                         "install(TARGETS <your program> RUNTIME DESTINATION bin)", steps);
+    plan.addPackageStep(true, steps);
     return true;
 }
 

@@ -44,7 +44,7 @@ struct Diagnostic {
     std::uint32_t column = 0;
     std::string code;             // "C2065", "LNK2019", "" when none
     std::string message;
-    std::string tool;             // compiler | linker | cmake | ninja | bobc | clang
+    std::string tool;             // compiler | linker | cmake | ninja | bobc | clang | winstaller
     std::vector<FixIt> fixes;     // what the tool suggests (bobc, libclang)
 
     bool operator==(const Diagnostic& o) const {
@@ -60,6 +60,8 @@ public:
     virtual std::vector<Diagnostic> feed(const std::string& line) = 0;
     // What was still collecting when the output ended.
     virtual std::vector<Diagnostic> finish() = 0;
+    // The line as the output shows it (a tool may write for programs, not people); nullopt: not shown.
+    virtual std::optional<std::string> shown(const std::string& line) const { return line; }
 };
 
 // The CMake backend's: MSVC, clang, the linker, CMake and ninja.

@@ -131,6 +131,10 @@
               { type: "MenuItem", text: "Rebuild" },
               { type: "MenuItem", text: "Clean" },
               { type: "MenuItem", text: "", separator: true },
+              { type: "MenuItem", text: "Build Installer" },
+              { type: "MenuItem", text: "Installer Settings..." },
+              { type: "MenuItem", text: "Show Installer in Explorer" },
+              { type: "MenuItem", text: "", separator: true },
               { type: "MenuItem", text: "Cancel Build" }
             ]
           },

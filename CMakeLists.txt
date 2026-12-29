@@ -542,6 +542,8 @@ add_library(cppbuild STATIC
     src/build/bobproject.cpp
     src/build/bobbackend.cpp
     src/build/bobanalysis.cpp
+    src/build/installer.cpp
+    src/build/installerconfig.cpp
     src/build/bobjson.h
     src/build/bobserve.cpp
     src/build/session.cpp
@@ -555,6 +557,8 @@ add_library(cppbuild STATIC
     include/build/diagnostics.h
     include/build/process.h
     include/build/devenv.h
+    include/build/installer.h
+    include/build/installerconfig.h
     include/build/session.h
     )
 target_include_directories(cppbuild PUBLIC include PRIVATE "${newui_SOURCE_DIR}/3rdparty/json5/include")
@@ -576,6 +580,8 @@ endif()
 if(MSVC)
     target_compile_options(cppbuild PRIVATE /utf-8)
 endif()
+# winstaller.exe makes the installers (Build > Build Installer). The IDE finds it when it runs; this one is for the tests.
+set(CPPCODETOOLS_WINSTALLER_ROOT "D:/code/winstaller" CACHE PATH "A winstaller checkout with a built winstaller.exe")
 
 # The bundled Python (cmake/python.cmake): the Claude panel's sidecar and the embedded interpreter.
 option(CPPTOOLS_CLAUDE_PANEL "Bundle the Claude panel's Python sidecar with codetools" ON)
@@ -948,6 +954,7 @@ add_executable(codetools
     ide/McpPolicy.cpp
     ide/McpTools.cpp
     ide/LaunchSettingsDialog.cpp
+    ide/InstallerSettingsDialog.cpp
     ide/NewFile.cpp
     ide/NewFileController.cpp
     ide/NewFileDialog.cpp

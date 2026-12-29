@@ -17,5 +17,10 @@ add_executable({{name}}_app
     app/main.cpp)
 target_link_libraries({{name}}_app PRIVATE {{name}})
 target_compile_options({{name}}_app PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W4>)
+
+# What Build > Build Installer ships: the C++ runtime too, for PCs that don't have it.
+set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION bin)
+include(InstallRequiredSystemLibraries)
+install(TARGETS {{name}} {{name}}_app RUNTIME DESTINATION bin)
 {{if tests}}
 {{if tests}}add_subdirectory(tests)

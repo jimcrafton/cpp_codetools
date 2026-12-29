@@ -11,6 +11,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -153,7 +154,7 @@ TEST(ProjectTemplates, TheTickAddsItsFolderAndLines) {
     const ProjectTemplate console = shipped("Console app");
     EXPECT_EQ(files(console, request("app", "C:\\p")).at("CMakeLists.txt").find("add_subdirectory"), std::string::npos);
     const auto ticked = files(console, request("app", "C:\\p", true));
-    EXPECT_NE(ticked.at("CMakeLists.txt").find("/W4>)\n\nadd_subdirectory(tests)\n"), std::string::npos) << ticked.at("CMakeLists.txt");
+    EXPECT_NE(ticked.at("CMakeLists.txt").find("DESTINATION bin)\n\nadd_subdirectory(tests)\n"), std::string::npos) << ticked.at("CMakeLists.txt");
     EXPECT_NE(ticked.at("tests/CMakeLists.txt").find("52eb8108c5bdec04579160ae17225d66034bd723"), std::string::npos);
     EXPECT_EQ(ticked.count("tests/app_tests.cpp"), 1u);
 }
@@ -267,13 +268,30 @@ TEST(ProjectTemplates, TheCMakeOnesConfigureBuildAndRun) {
         ASSERT_TRUE(writeNewFiles(project.files, error)) << error;
         const std::string line = "cmd /c \"\"" + std::string(vcvars) + "\" >nul 2>nul && cd /d \"" + (folder.path / c.name).u8string() +
                                  "\" && (cmake --preset debug \"-DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=" + (folder.path / "stub").generic_u8string() +
-                                 "\" -DCMAKE_COMPILE_WARNING_AS_ERROR=ON && cmake --build --preset debug && " + c.runs + ") > log.txt 2>&1\"";
+                                 "\" -DCMAKE_COMPILE_WARNING_AS_ERROR=ON && cmake --build --preset debug && " + c.runs + " && cmake --install out/debug --prefix shipped) > log.txt 2>&1\"";
         running.push_back(std::async(std::launch::async, [line]() { return std::system(line.c_str()); }));
     }
     for (std::size_t i = 0; i < cases.size(); ++i) {
         EXPECT_EQ(running[i].get(), 0) << cases[i].name << "\n" << folder.read(std::string(cases[i].name) + "/log.txt");
     }
     EXPECT_NE(folder.read("plain/log.txt").find("Hello from plain"), std::string::npos);
+
+    // What Build Installer would ship: the program with its DLLs and the C++ runtime, no tests and no import library.
+    const auto shipped = [&folder](const std::string& name) {
+        Names found;
+        for (const fs::directory_entry& e : fs::recursive_directory_iterator(folder.path / name / "shipped")) {
+            const std::string file = e.path().lexically_relative(folder.path / name / "shipped").generic_u8string();
+            if (!e.is_directory() && file.rfind("bin/msvcp140", 0) != 0 && file.rfind("bin/vcruntime140", 0) != 0 && file.rfind("bin/concrt140", 0) != 0) {
+                found.push_back(file);
+            }
+        }
+        std::sort(found.begin(), found.end());
+        return found;
+    };
+    EXPECT_EQ(shipped("plain"), (Names{"bin/plain.exe"}));
+    EXPECT_EQ(shipped("tested"), (Names{"bin/tested.exe"}));
+    EXPECT_EQ(shipped("my-dll"), (Names{"bin/my-dll.dll", "bin/my-dll_app.exe"}));
+    EXPECT_TRUE(fs::exists(folder.path / "plain/shipped/bin/vcruntime140.dll"));
 }
 
 TEST(ProjectTemplates, AFolderOfOnesOwnIsCheckedAndGoesInTheUserPresets) {
@@ -330,7 +348,7 @@ TEST(ProjectTemplates, TheOnesWithAFolderOfOnesOwnConfigure) {
         fs::path local;
         std::string then;
     };
-    const std::vector<Case> cases = {{"C++ app + bob DLL", "my-app", fs::u8path(BOB_TEST_ROOT), " && cmake --build --preset debug-local && out\\debug-local\\my-app.exe"},
+    const std::vector<Case> cases = {{"C++ app + bob DLL", "my-app", fs::u8path(BOB_TEST_ROOT), " && cmake --build --preset debug-local && out\\debug-local\\my-app.exe && cmake --install out/debug-local --prefix shipped"},
                                      {"newui app", "window", fs::u8path(NEWUI_TEST_ROOT), ""}};
     std::vector<std::pair<std::string, std::future<int>>> running;
     for (const Case& c : cases) {
@@ -352,6 +370,8 @@ TEST(ProjectTemplates, TheOnesWithAFolderOfOnesOwnConfigure) {
         EXPECT_EQ(result.get(), 0) << name << "\n" << folder.read(name + "/log.txt");
         if (name == "my-app") {
             EXPECT_NE(folder.read("my-app/log.txt").find("bob says 1"), std::string::npos) << folder.read("my-app/log.txt");
+            EXPECT_TRUE(fs::exists(folder.path / "my-app/shipped/bin/my-app.exe"));
+            EXPECT_TRUE(fs::exists(folder.path / "my-app/shipped/bin/my_app_lib.dll"));
         }
     }
 }
