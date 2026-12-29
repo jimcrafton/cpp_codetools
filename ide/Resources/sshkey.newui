@@ -1,0 +1,135 @@
+// An SSH key for a site: use one, or make one, add it there, try it (ide/git/SshKeyDialog). One sshPage* shows at a time.
+{
+  meta: { author: "", date: "2026-12-29", copyright: "", version: "0.1.0" },
+  type: "Frame",
+  title: "SSH Key",
+  name: "sshkey",
+  bounds: { type: "Rect", pos: { type: "Point", x: 200, y: 200 }, size: { type: "Size", width: 600, height: 460 } },
+  rootView: {
+    type: "RootView",
+    bounds: { type: "Rect", pos: { type: "Point", x: 0, y: 0 }, size: { type: "Size", width: 600, height: 422 } },
+    visible: true,
+    name: "rootview",
+    layout: { type: "FlexLayout", orientation: "Vertical", spacing: 8, padding: 16, crossAxisAlignment: "Stretch" },
+    style: { type: "ViewStyle", backgroundRole: "WindowBackground" },
+    childViews: [
+      { type: "Label", name: "sshKeyTitle", text: "", style: { type: "LabelStyle", text: "", textAlignment: "Left", textRole: "WindowText", font: { type: "Font", name: "Segoe UI", size: 16, bold: true } }, desiredSize: { type: "Size", width: 0, height: 26 }, desiredSizeOverride: true },
+      { type: "Label", name: "sshKeyText", text: "", style: { type: "LabelStyle", text: "", textAlignment: "Left", wordWrap: true, textRole: "WindowText" }, desiredSize: { type: "Size", width: 0, height: 60 }, desiredSizeOverride: true },
+      { type: "SubView", visible: false, name: "sshPageChoose",
+      layout: { type: "FlexLayout", orientation: "Vertical", spacing: 8, crossAxisAlignment: "Stretch" },
+      desiredSize: { type: "Size", width: 0, height: 96 }, desiredSizeOverride: true,
+      childViews: [
+        { type: "DropDownList", name: "sshKeyPick", desiredSize: { type: "Size", width: 0, height: 26 }, desiredSizeOverride: true },
+        { type: "Label", name: "sshKeyAbout", text: "", style: { type: "LabelStyle", text: "", textAlignment: "Left", textRole: "DisabledText" }, desiredSize: { type: "Size", width: 0, height: 22 }, desiredSizeOverride: true },
+        { type: "SubView", visible: true, name: "sshKeyPickRow",
+      layout: { type: "FlexLayout", orientation: "Horizontal", spacing: 8, crossAxisAlignment: "Center" },
+      desiredSize: { type: "Size", width: 0, height: 28 }, desiredSizeOverride: true,
+      childViews: [
+        { type: "Button", name: "sshKeyCopyPicked", text: "Copy Public Key", desiredSize: { type: "Size", width: 130, height: 26 }, desiredSizeOverride: true },
+        { type: "Button", name: "sshKeyCreate", text: "Create a New Key...", desiredSize: { type: "Size", width: 150, height: 26 }, desiredSizeOverride: true }
+      ] }
+      ] },
+      { type: "SubView", visible: false, name: "sshPageCreate",
+      layout: { type: "FlexLayout", orientation: "Vertical", spacing: 8, crossAxisAlignment: "Stretch" },
+      desiredSize: { type: "Size", width: 0, height: 172 }, desiredSizeOverride: true,
+      childViews: [
+        { type: "SubView", visible: true, name: "sshKeyLabelRow",
+      layout: { type: "FlexLayout", orientation: "Horizontal", spacing: 8, crossAxisAlignment: "Center" },
+      desiredSize: { type: "Size", width: 0, height: 28 }, desiredSizeOverride: true,
+      childViews: [
+        { type: "Label", name: "sshKeyLabelRowLabel", text: "Label", style: { type: "LabelStyle", text: "Label", textAlignment: "Left", textRole: "WindowText" }, desiredSize: { type: "Size", width: 84, height: 20 }, desiredSizeOverride: true },
+        { type: "TextField", name: "sshKeyLabel", layoutParams: { type: "FlexLayoutParams", weight: 1 }, desiredSize: { type: "Size", width: 0, height: 26 }, desiredSizeOverride: true }
+      ] },
+        { type: "SubView", visible: true, name: "sshKeyFileRow",
+      layout: { type: "FlexLayout", orientation: "Horizontal", spacing: 8, crossAxisAlignment: "Center" },
+      desiredSize: { type: "Size", width: 0, height: 28 }, desiredSizeOverride: true,
+      childViews: [
+        { type: "Label", name: "sshKeyFileRowLabel", text: "Save as", style: { type: "LabelStyle", text: "Save as", textAlignment: "Left", textRole: "WindowText" }, desiredSize: { type: "Size", width: 84, height: 20 }, desiredSizeOverride: true },
+        { type: "TextField", name: "sshKeyFile", layoutParams: { type: "FlexLayoutParams", weight: 1 }, desiredSize: { type: "Size", width: 0, height: 26 }, desiredSizeOverride: true }
+      ] },
+        { type: "SubView", visible: true, name: "sshKeyTypeRow",
+      layout: { type: "FlexLayout", orientation: "Horizontal", spacing: 8, crossAxisAlignment: "Center" },
+      desiredSize: { type: "Size", width: 0, height: 28 }, desiredSizeOverride: true,
+      childViews: [
+        { type: "Label", name: "sshKeyTypeRowLabel", text: "Type", style: { type: "LabelStyle", text: "Type", textAlignment: "Left", textRole: "WindowText" }, desiredSize: { type: "Size", width: 84, height: 20 }, desiredSizeOverride: true },
+        { type: "DropDownList", name: "sshKeyType", layoutParams: { type: "FlexLayoutParams", weight: 1 }, desiredSize: { type: "Size", width: 0, height: 26 }, desiredSizeOverride: true }
+      ] },
+        { type: "SubView", visible: true, name: "sshKeyPassRow",
+      layout: { type: "FlexLayout", orientation: "Horizontal", spacing: 8, crossAxisAlignment: "Center" },
+      desiredSize: { type: "Size", width: 0, height: 28 }, desiredSizeOverride: true,
+      childViews: [
+        { type: "Label", name: "sshKeyPassRowLabel", text: "Passphrase", style: { type: "LabelStyle", text: "Passphrase", textAlignment: "Left", textRole: "WindowText" }, desiredSize: { type: "Size", width: 84, height: 20 }, desiredSizeOverride: true },
+        { type: "TextField", name: "sshKeyPass", layoutParams: { type: "FlexLayoutParams", weight: 1 }, desiredSize: { type: "Size", width: 0, height: 26 }, desiredSizeOverride: true }
+      ] },
+        { type: "SubView", visible: true, name: "sshKeyAgainRow",
+      layout: { type: "FlexLayout", orientation: "Horizontal", spacing: 8, crossAxisAlignment: "Center" },
+      desiredSize: { type: "Size", width: 0, height: 28 }, desiredSizeOverride: true,
+      childViews: [
+        { type: "Label", name: "sshKeyAgainRowLabel", text: "Again", style: { type: "LabelStyle", text: "Again", textAlignment: "Left", textRole: "WindowText" }, desiredSize: { type: "Size", width: 84, height: 20 }, desiredSizeOverride: true },
+        { type: "TextField", name: "sshKeyAgain", layoutParams: { type: "FlexLayoutParams", weight: 1 }, desiredSize: { type: "Size", width: 0, height: 26 }, desiredSizeOverride: true }
+      ] }
+      ] },
+      { type: "SubView", visible: false, name: "sshPageAdd",
+      layout: { type: "FlexLayout", orientation: "Vertical", spacing: 8, crossAxisAlignment: "Stretch" },
+      desiredSize: { type: "Size", width: 0, height: 136 }, desiredSizeOverride: true,
+      childViews: [
+        { type: "SubView", visible: true, name: "sshKeySiteRow",
+      layout: { type: "FlexLayout", orientation: "Horizontal", spacing: 8, crossAxisAlignment: "Center" },
+      desiredSize: { type: "Size", width: 0, height: 28 }, desiredSizeOverride: true,
+      childViews: [
+        { type: "Label", name: "sshKeySiteRowLabel", text: "Site", style: { type: "LabelStyle", text: "Site", textAlignment: "Left", textRole: "WindowText" }, desiredSize: { type: "Size", width: 84, height: 20 }, desiredSizeOverride: true },
+        { type: "DropDownList", name: "sshKeySite", layoutParams: { type: "FlexLayoutParams", weight: 1 }, desiredSize: { type: "Size", width: 0, height: 26 }, desiredSizeOverride: true }
+      ] },
+        { type: "SubView", visible: true, name: "sshKeyHostRow",
+      layout: { type: "FlexLayout", orientation: "Horizontal", spacing: 8, crossAxisAlignment: "Center" },
+      desiredSize: { type: "Size", width: 0, height: 28 }, desiredSizeOverride: true,
+      childViews: [
+        { type: "Label", name: "sshKeyHostRowLabel", text: "Host", style: { type: "LabelStyle", text: "Host", textAlignment: "Left", textRole: "WindowText" }, desiredSize: { type: "Size", width: 84, height: 20 }, desiredSizeOverride: true },
+        { type: "TextField", name: "sshKeyHost", layoutParams: { type: "FlexLayoutParams", weight: 1 }, desiredSize: { type: "Size", width: 0, height: 26 }, desiredSizeOverride: true }
+      ] },
+        { type: "SubView", visible: true, name: "sshKeyPublicRow",
+      layout: { type: "FlexLayout", orientation: "Horizontal", spacing: 8, crossAxisAlignment: "Center" },
+      desiredSize: { type: "Size", width: 0, height: 28 }, desiredSizeOverride: true,
+      childViews: [
+        { type: "Label", name: "sshKeyPublicRowLabel", text: "Public key", style: { type: "LabelStyle", text: "Public key", textAlignment: "Left", textRole: "WindowText" }, desiredSize: { type: "Size", width: 84, height: 20 }, desiredSizeOverride: true },
+        { type: "TextField", name: "sshKeyPublic", layoutParams: { type: "FlexLayoutParams", weight: 1 }, desiredSize: { type: "Size", width: 0, height: 26 }, desiredSizeOverride: true }
+      ] },
+        { type: "SubView", visible: true, name: "sshKeyAddRow",
+      layout: { type: "FlexLayout", orientation: "Horizontal", spacing: 8, crossAxisAlignment: "Center" },
+      desiredSize: { type: "Size", width: 0, height: 28 }, desiredSizeOverride: true,
+      childViews: [
+        { type: "Button", name: "sshKeyCopy", text: "Copy Public Key", desiredSize: { type: "Size", width: 130, height: 26 }, desiredSizeOverride: true },
+        { type: "Button", name: "sshKeyOpenPage", text: "Open Key Page", desiredSize: { type: "Size", width: 130, height: 26 }, desiredSizeOverride: true }
+      ] }
+      ] },
+      { type: "SubView", visible: false, name: "sshPageServer",
+      layout: { type: "FlexLayout", orientation: "Vertical", spacing: 8, crossAxisAlignment: "Stretch" },
+      desiredSize: { type: "Size", width: 0, height: 62 }, desiredSizeOverride: true,
+      childViews: [
+        { type: "TextField", name: "sshKeyFingerprint", desiredSize: { type: "Size", width: 0, height: 26 }, desiredSizeOverride: true },
+        { type: "SubView", visible: true, name: "sshKeyServerRow",
+      layout: { type: "FlexLayout", orientation: "Horizontal", spacing: 8, crossAxisAlignment: "Center" },
+      desiredSize: { type: "Size", width: 0, height: 28 }, desiredSizeOverride: true,
+      childViews: [
+        { type: "Button", name: "sshKeyOpenServer", text: "Open the Site's Fingerprints", desiredSize: { type: "Size", width: 200, height: 26 }, desiredSizeOverride: true }
+      ] }
+      ] },
+      { type: "SubView", visible: false, name: "sshPageAddress",
+      layout: { type: "FlexLayout", orientation: "Vertical", spacing: 8, crossAxisAlignment: "Stretch" },
+      desiredSize: { type: "Size", width: 0, height: 52 }, desiredSizeOverride: true,
+      childViews: [
+        { type: "Label", name: "sshKeyNow", text: "", style: { type: "LabelStyle", text: "", textAlignment: "Left", textRole: "WindowText" }, desiredSize: { type: "Size", width: 0, height: 22 }, desiredSizeOverride: true },
+        { type: "Label", name: "sshKeyAfter", text: "", style: { type: "LabelStyle", text: "", textAlignment: "Left", textRole: "WindowText" }, desiredSize: { type: "Size", width: 0, height: 22 }, desiredSizeOverride: true }
+      ] },
+      { type: "Label", name: "sshKeyNote", text: "", style: { type: "LabelStyle", text: "", textAlignment: "Left", verticalTextAlignment: "Top", wordWrap: true, textRole: "DisabledText" }, layoutParams: { type: "FlexLayoutParams", weight: 1 }, desiredSize: { type: "Size", width: 0, height: 60 }, desiredSizeOverride: true },
+      { type: "SubView", visible: true, name: "sshKeyFooter",
+      layout: { type: "FlexLayout", orientation: "Horizontal", spacing: 8, crossAxisAlignment: "Center", mainAxisAlignment: "End", padding: 4 },
+      desiredSize: { type: "Size", width: 0, height: 40 }, desiredSizeOverride: true,
+      childViews: [
+        { type: "Button", name: "sshKeyBack", text: "Back", desiredSize: { type: "Size", width: 80, height: 26 }, desiredSizeOverride: true },
+        { type: "Button", name: "sshKeyClose", text: "Cancel", desiredSize: { type: "Size", width: 90, height: 26 }, desiredSizeOverride: true },
+        { type: "Button", name: "sshKeyNext", text: "Next", desiredSize: { type: "Size", width: 190, height: 26 }, desiredSizeOverride: true }
+      ] }
+    ]
+  }
+}

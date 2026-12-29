@@ -1,0 +1,22 @@
+// The switch at the top of the Changes panel (ide/git/GitPanel).
+{
+  meta: { author: "", date: "2026-12-29", copyright: "", version: "0.1.0" },
+  type: "SubView",
+  visible: true,
+  name: "gitViewsHeader",
+  layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6, padding: 4 },
+  desiredSize: { type: "Size", width: 0, height: 34 },
+  desiredSizeOverride: true,
+  childViews: [
+    {
+      type: "SegmentedControl",
+      visible: true,
+      name: "gitViews",
+      layoutParams: { type: "FlexLayoutParams", weight: 1 },
+      desiredSize: { type: "Size", width: 0, height: 24 },
+      desiredSizeOverride: true,
+      segments: ["Changes", "Repository"],
+      selectedIndex: 0
+    }
+  ]
+}
