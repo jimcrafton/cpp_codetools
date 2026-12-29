@@ -21,6 +21,8 @@ namespace codetools
     public:
         static constexpr const char* kPanel = "changes";   // the dock's
 
+        newui::Delegate<ChangesController, const std::string&> onHistory;   // of a file (its path in the repository), from a menu
+
         void bind(IdeContext& context, GitController& git, GitDiffController& diffs, ExplorerController& explorer, ClaudeController& claude,
                   RepositoryModel& repository);
         // The dock panel's body, after bind().

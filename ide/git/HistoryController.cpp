@@ -32,23 +32,34 @@ namespace codetools
         diffs_ = &diffs;
         branches_ = &branches;
         quickPick_ = &quickPick;
-        model_ = createOwned<HistoryModel>();
-        connect(model_->onSelected, [this](HistoryModel&) {
-            readFiles();
-            return newui::SyncReturn::Ignored;
-        });
         for (auto* changed : { &git.onStatusRead, &git.onCommittedChanged })
         {
             connect(*changed, [this](GitController&) {
-                refresh();
+                for (const std::unique_ptr<Tab>& tab : tabs_)
+                {
+                    refresh(*tab);
+                }
                 return newui::SyncReturn::Ignored;
             });
         }
         context_->commands->add(mcpSafe({ "git.history", [this]() { show(); }, [this]() { return git_->model().ready(); } }));
+        context_->commands->add(mcpSafe({ "git.fileHistory", [this]() {
+            const std::string relative = git_->model().relative(newui::wideToUtf8(context_->documents->tabs().activePath()));
+            if (relative.empty())
+            {
+                git_->say("This file isn't in the repository");
+                return;
+            }
+            showFile(relative);
+        }, [this]() {
+            const auto type = context_->documents->tabs().activeType();   // none: no tab
+            return git_->model().ready() && (type == DocumentType::CppSource || type == DocumentType::Designer || type == DocumentType::ClassDiagram);
+        } }));
     }
 
     void HistoryController::shutdown()
     {
+        closing_ = true;
         if (context_ != nullptr)
         {
             newui::RunLoop::current().cancelPosts(this);
@@ -61,197 +72,292 @@ namespace codetools
         newui::Controller::beforeDestruction();
     }
 
-    HistoryView* HistoryController::view() const
+    HistoryController::Tab* HistoryController::tabOf(std::uint64_t id)
     {
-        CodeToolsVsix::DocumentTabs& tabs = context_->documents->tabs();
-        for (std::size_t i = 0; i < tabs.count(); ++i)
+        for (const std::unique_ptr<Tab>& tab : tabs_)
         {
-            if (const auto* editor = dynamic_cast<HistoryEditor*>(tabs.editorAt(i)))
+            if (tab->id == id)
             {
-                return editor->view();
+                return tab.get();
             }
         }
         return nullptr;
     }
 
-    std::wstring HistoryController::tabPath() const
+    HistoryController::Tab* HistoryController::tabOf(const HistoryView& view)
+    {
+        for (const std::unique_ptr<Tab>& tab : tabs_)
+        {
+            if (tab->model == view.model())
+            {
+                return tab.get();
+            }
+        }
+        return nullptr;
+    }
+
+    HistoryView* HistoryController::viewOf(const Tab& tab) const
+    {
+        CodeToolsVsix::DocumentTabs& tabs = context_->documents->tabs();
+        for (std::size_t i = 0; i < tabs.count(); ++i)
+        {
+            const auto* editor = dynamic_cast<HistoryEditor*>(tabs.editorAt(i));
+            HistoryView* view = editor != nullptr ? editor->view() : nullptr;
+            if (view != nullptr && view->model() == tab.model)
+            {
+                return view;
+            }
+        }
+        return nullptr;
+    }
+
+    std::wstring HistoryController::tabPath(const std::string& file) const
     {
         const std::filesystem::path& root = git_->model().root();
-        return (root / (L"History of " + root.filename().wstring())).wstring();
+        const std::filesystem::path of = file.empty() ? root / root.filename() : std::filesystem::u8path(git_->model().absolute(file));
+        return (of.parent_path() / (L"History of " + of.filename().wstring())).wstring();
+    }
+
+    void HistoryController::forgetClosed()
+    {
+        for (std::size_t i = tabs_.size(); i-- > 0;)
+        {
+            if (viewOf(*tabs_[i]) == nullptr)
+            {
+                ++*tabs_[i]->filesWanted;
+                tabs_[i]->model->free();
+                tabs_.erase(tabs_.begin() + static_cast<std::ptrdiff_t>(i));
+            }
+        }
+    }
+
+    HistoryController::Tab& HistoryController::openTab(const std::string& file)
+    {
+        CodeToolsVsix::DocumentTabs& tabs = context_->documents->tabs();
+        const std::wstring path = tabPath(file);
+        for (const std::unique_ptr<Tab>& tab : tabs_)
+        {
+            if (tab->model->file() == file && viewOf(*tab) != nullptr && tabs.find(path))
+            {
+                tabs.open(path, DocumentType::History);   // selects it
+                return *tab;
+            }
+        }
+        tabs_.push_back(std::make_unique<Tab>());
+        Tab& tab = *tabs_.back();
+        tab.id = ++lastId_;
+        tab.model = createOwned<HistoryModel>(file);
+        tab.model->setNote("Reading...");
+        tab.model->setFolded(file.empty() && Settings::instance().getString(Settings::kHistoryShows) != L"every commit");
+        connect(tab.model->onSelected, [this, id = tab.id](HistoryModel&) {
+            if (Tab* changed = tabOf(id))
+            {
+                readFiles(*changed);
+            }
+            return newui::SyncReturn::Ignored;
+        });
+        tabs.openNew(path, DocumentType::History, [this, &tab](CodeToolsVsix::NativeEditor& made) {
+            auto* editor = dynamic_cast<HistoryEditor*>(&made);
+            if (editor == nullptr || editor->view() == nullptr)
+            {
+                return false;
+            }
+            HistoryView& view = *editor->view();
+            view.bind(*tab.model);
+            connect(view.onAction, [this](HistoryView& sender, HistoryView::Action action, const newui::Point& at) {
+                act(sender, action, at);
+                return newui::SyncReturn::Handled;
+            });
+            connect(view.onFoldChosen, [this](HistoryView&, bool folded) {
+                onFoldChosen(*this, folded);
+                return newui::SyncReturn::Handled;
+            });
+            connect(view.onFreeing(), [this](newui::Component&) {
+                if (!closing_)
+                {
+                    newui::RunLoop::current().post(this, [this]() { forgetClosed(); });   // once it is gone
+                }
+                return newui::SyncReturn::Ignored;
+            });
+            return true;
+        });
+        return tab;
     }
 
     void HistoryController::show(const std::string& branch)
     {
-        if (!git_->model().ready())
+        if (git_->model().ready())
         {
-            return;
+            Tab& tab = openTab({});
+            tab.wantedBranch = branch;
+            refresh(tab);
         }
-        wantedBranch_ = branch;
-        CodeToolsVsix::DocumentTabs& tabs = context_->documents->tabs();
-        if (view() != nullptr && tabs.find(tabPath()))
-        {
-            tabs.open(tabPath(), DocumentType::History);   // selects it
-        }
-        else
-        {
-            startOver();
-            model_->setNote("Reading...");
-            const bool folded = Settings::instance().getString(Settings::kHistoryShows) != L"every commit";
-            model_->setFolded(folded);
-            tabs.openNew(tabPath(), DocumentType::History, [this](CodeToolsVsix::NativeEditor& made) {
-                auto* editor = dynamic_cast<HistoryEditor*>(&made);
-                if (editor == nullptr || editor->view() == nullptr)
-                {
-                    return false;
-                }
-                HistoryView& view = *editor->view();
-                view.bind(*model_);
-                connect(view.onAction, [this](HistoryView& sender, HistoryView::Action action, const newui::Point& at) {
-                    act(sender, action, at);
-                    return newui::SyncReturn::Handled;
-                });
-                connect(view.onFoldChosen, [this](HistoryView&, bool folded) {
-                    onFoldChosen(*this, folded);
-                    return newui::SyncReturn::Handled;
-                });
-                return true;
-            });
-        }
-        refresh();
     }
 
-    void HistoryController::refresh()
+    void HistoryController::showFile(const std::string& relative)
     {
-        if (view() == nullptr)
+        if (git_->model().ready() && !relative.empty())
         {
-            return;
+            refresh(openTab(relative));
         }
+    }
+
+    void HistoryController::refresh(Tab& tab)
+    {
         if (!git_->model().ready())
         {
-            startOver();
-            model_->setNote("No repository is open");
+            tab.stamp.clear();
+            tab.model->setNote("No repository is open");
+            tab.reading = false;   // what is being read is of a folder that was closed, and is dropped
             return;
         }
-        if (reading_)   // one at a time, and it is let finish: the status may be read more often than a long history can be
+        if (tab.reading)   // one at a time, and it is let finish: the status may be read more often than a long history can be
         {
-            again_ = true;
+            tab.again = true;
             return;
         }
-        reading_ = true;
+        tab.reading = true;
         struct Read
         {
             std::string stamp;
             std::optional<git::History> history;   // none: as it was
         };
-        git_->read<std::shared_ptr<Read>>(this, [was = stamp_](git::Client& client) {
+        git_->read<std::shared_ptr<Read>>(this, [was = tab.stamp, file = tab.model->file()](git::Client& client) {
             auto read = std::make_shared<Read>();
-            read->stamp = git::historyStamp(client);
-            if (read->stamp != was || was.empty())
+            read->stamp = "read " + (file.empty() ? git::historyStamp(client) : git::headOf(client));
+            if (read->stamp != was)
             {
-                read->history = git::readHistory(client);
+                read->history = file.empty() ? git::readHistory(client) : git::readFileHistory(client, file);
             }
             return read;
-        }, [this, asked = readings_](std::shared_ptr<Read> read) {
-            if (asked != readings_)
+        }, [this, id = tab.id](std::shared_ptr<Read> read) {
+            Tab* at = tabOf(id);
+            if (at == nullptr)
             {
                 return;
             }
-            reading_ = false;
+            at->reading = false;
+            HistoryModel& model = *at->model;
             if (read->history)
             {
-                stamp_ = read->stamp;
-                model_->set(std::move(*read->history), static_cast<std::int64_t>(std::time(nullptr)));
+                at->stamp = read->stamp;
+                model.set(std::move(*read->history), static_cast<std::int64_t>(std::time(nullptr)));
             }
-            if (!wantedBranch_.empty())
+            const std::string branch = std::exchange(at->wantedBranch, {});
+            const git::Ref* ref = branch.empty() ? nullptr : model.history().refNamed(branch);
+            const std::string commit = ref != nullptr ? ref->commit : std::exchange(at->wantedCommit, {});
+            const std::size_t wanted = commit.empty() ? git::CommitGraph::kNone : model.graph().indexOf(commit);
+            if (wanted != git::CommitGraph::kNone)
             {
-                const git::Ref* ref = model_->history().refNamed(wantedBranch_);
-                const std::size_t tip = ref != nullptr ? model_->graph().indexOf(ref->commit) : git::CommitGraph::kNone;
-                if (tip != git::CommitGraph::kNone)
-                {
-                    model_->setBranch(wantedBranch_);
-                    model_->select(tip);
-                }
-                wantedBranch_.clear();
+                model.setBranch(branch);
+                model.select(wanted);
             }
-            if (std::exchange(again_, false))
+            if (std::exchange(at->again, false))
             {
-                refresh();
+                refresh(*at);
             }
         });
     }
 
-    void HistoryController::startOver()
+    void HistoryController::readFiles(Tab& tab)
     {
-        stamp_.clear();
-        ++readings_;
-        reading_ = false;
-        again_ = false;
-    }
-
-    void HistoryController::readFiles()
-    {
-        const std::uint64_t asked = ++*filesWanted_;
-        const std::optional<std::size_t> at = model_->selected();
+        const std::uint64_t asked = ++*tab.filesWanted;
+        const std::optional<std::size_t> at = tab.model->selected();
         if (!at)
         {
             return;
         }
-        git_->read<git::Comparison>(this, [commit = model_->history().commits[*at], asked, wanted = filesWanted_](git::Client& client) {
+        git_->read<git::Comparison>(this, [commit = tab.model->history().commits[*at], asked, wanted = tab.filesWanted](git::Client& client) {
             return *wanted == asked ? git::filesOf(client, commit) : git::Comparison();
-        }, [this, asked, at = *at](git::Comparison comparison) {
-            if (*filesWanted_ == asked)
+        }, [this, asked, id = tab.id, at = *at](git::Comparison comparison) {
+            Tab* tab = tabOf(id);
+            if (tab != nullptr && *tab->filesWanted == asked)
             {
-                model_->setFiles(at, std::move(comparison.files));
+                tab->model->setFiles(at, std::move(comparison.files));
             }
         });
     }
 
     void HistoryController::act(HistoryView& view, HistoryView::Action action, const newui::Point& at)
     {
-        const git::Commit& commit = model_->history().commits[*model_->selected()];
+        using Action = HistoryView::Action;
+        Tab* tab = tabOf(view);
+        if (tab == nullptr || !tab->model->selected())
+        {
+            return;
+        }
+        const HistoryModel& model = *tab->model;
+        const git::Commit commit = model.history().commits[*model.selected()];
         const std::string shown = commit.id.substr(0, HistoryModel::kShortId);
+        const git::ComparedFile* file = view.selectedFile() < model.files().size() ? &model.files()[view.selectedFile()] : model.change();
         switch (action)
         {
-        case HistoryView::Action::ShowChanges:
-            if (view.selectedFile() < model_->files().size())
+        case Action::ShowChanges:
+            if (file != nullptr)
             {
-                diffs_->showCompared(model_->files()[view.selectedFile()], shown + " " + commit.subject);
+                diffs_->showCompared(*file, shown + " " + commit.subject);
             }
             else
             {
-                git_->say(model_->filesRead() ? "The commit changed no files" : "Its files are still being read");
+                git_->say(model.filesRead() ? "The commit changed no files" : "Its files are still being read");
             }
             break;
-        case HistoryView::Action::Compare:
-            compare(commit);
+        case Action::Compare:
+            if (model.isOfFile())
+            {
+                compareFile(model);
+            }
+            else
+            {
+                compare(model);
+            }
             break;
-        case HistoryView::Action::Branch:
+        case Action::Branch:
             branches_->createFrom(commit.id, shown);
             break;
-        case HistoryView::Action::CopyId:
+        case Action::Graph:
+        {
+            Tab& graph = openTab({});
+            graph.wantedCommit = commit.id;
+            refresh(graph);
+            break;
+        }
+        case Action::FileHistory:
+            if (file != nullptr)
+            {
+                showFile(file->path);
+            }
+            break;
+        case Action::CopyId:
             newui::ClipboardManager::setText(newui::utf8ToUtf16(commit.id), &view);
             git_->say("Copied " + commit.id);
             break;
-        case HistoryView::Action::Menu:
-            showMenu(view, at);
+        case Action::Menu:
+            showMenu(view, { { "&Show Changes", Action::ShowChanges }, { "&Compare With What Is Checked Out", Action::Compare },
+                             model.isOfFile() ? std::pair<std::string, Action>{ "Show in &Graph", Action::Graph } : std::pair<std::string, Action>{ "&Branch From Here...", Action::Branch },
+                             { "Copy &Id", Action::CopyId } }, at);
+            break;
+        case Action::FileMenu:
+            showMenu(view, { { "&Show Changes", Action::ShowChanges }, { "&History of This File", Action::FileHistory } }, at);
             break;
         }
     }
 
-    void HistoryController::showMenu(HistoryView& view, const newui::Point& at)
+    void HistoryController::showMenu(HistoryView& view, const std::vector<std::pair<std::string, HistoryView::Action>>& entries, const newui::Point& at)
     {
-        using Action = HistoryView::Action;
+        const std::uint64_t id = tabOf(view)->id;
         auto* menu = createOwned<newui::MenuItem>();
-        for (const auto& [text, action] : { std::pair<const char*, Action>{ "&Show Changes", Action::ShowChanges }, { "&Compare With What Is Checked Out...", Action::Compare },
-                                            { "&Branch From Here...", Action::Branch }, { "Copy &Id", Action::CopyId } })
+        for (const auto& [text, action] : entries)
         {
             auto* item = new newui::MenuItem(text);
             menu->addChild(item);
-            item->onClick.add([this, action = action, at = &view](newui::MenuItem&) {
-                newui::RunLoop::current().post(this, [this, action, at]() {   // after the menu has closed
-                    if (HistoryController::view() == at && model_->selected())
+            item->onClick.add([this, action = action, id](newui::MenuItem&) {
+                newui::RunLoop::current().post(this, [this, action, id]() {   // after the menu has closed
+                    const Tab* tab = tabOf(id);
+                    HistoryView* shown = tab != nullptr ? viewOf(*tab) : nullptr;
+                    if (shown != nullptr)
                     {
-                        act(*at, action, newui::Point());
+                        act(*shown, action, newui::Point());
                     }
                 });
                 return newui::SyncReturn::Handled;
@@ -262,9 +368,28 @@ namespace codetools
         menu->free();
     }
 
-    void HistoryController::compare(const git::Commit& commit)
+    void HistoryController::compareFile(const HistoryModel& model)
     {
-        const std::string& head = model_->history().head;
+        const git::ComparedFile& change = *model.change();
+        if (*model.selected() == 0)
+        {
+            git_->say("Nothing has changed the file since");
+            return;
+        }
+        git::ComparedFile file;
+        file.state = git::FileState::Modified;
+        file.path = model.file();
+        file.oldPath = change.path != model.file() ? change.path : std::string();
+        file.from = change.state == git::FileState::Deleted ? std::string() : change.to;
+        file.to = model.history().changes.front().state == git::FileState::Deleted ? std::string() : model.history().head;
+        const git::Commit& commit = model.history().commits[*model.selected()];
+        diffs_->showCompared(file, "Changed since " + commit.id.substr(0, HistoryModel::kShortId) + " " + commit.subject);
+    }
+
+    void HistoryController::compare(const HistoryModel& model)
+    {
+        const git::Commit& commit = model.history().commits[*model.selected()];
+        const std::string& head = model.history().head;
         if (head.empty() || head == commit.id)
         {
             git_->say("That is the commit that is checked out");

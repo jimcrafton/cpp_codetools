@@ -169,6 +169,7 @@
               { type: "MenuItem", text: "Commit..." },
               { type: "MenuItem", text: "Repository" },
               { type: "MenuItem", text: "History" },
+              { type: "MenuItem", text: "History of This File" },
               { type: "MenuItem", text: "Changes in This File" },
               { type: "MenuItem", text: "Changes Not Staged Yet" },
               { type: "MenuItem", text: "", separator: true },

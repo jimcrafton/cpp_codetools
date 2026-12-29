@@ -103,9 +103,14 @@ namespace codetools
             const GitModel& model = git_->model();
             const std::string relative = model.ready() ? model.relative(path) : std::string();
             const git::StatusEntry* entry = relative.empty() ? nullptr : model.entryOf(relative);
-            if (entry == nullptr || entry->ignored)
+            if (relative.empty() || (entry != nullptr && entry->ignored))
             {
                 return newui::SyncReturn::Ignored;
+            }
+            if (entry == nullptr)   // as it was committed
+            {
+                entries.push_back({ "history", "&History" });
+                return newui::SyncReturn::Handled;
             }
             entries.push_back({ "diff", "Changes Since Last &Commit" });
             if (entry->isUnstaged())
@@ -121,6 +126,7 @@ namespace codetools
             {
                 entries.push_back({ "discard", "&Discard Changes..." });
             }
+            entries.push_back({ "history", "&History" });
             return newui::SyncReturn::Handled;
         });
         connect(explorer.explorer()->onFileMenuPicked, [this](ProjectExplorer&, const std::string& path, const std::string& id) {
@@ -132,6 +138,10 @@ namespace codetools
             if (id == "diff" || id == "diffStaging")
             {
                 diffs_->show(relative, id == "diff" ? DiffKind::Committed : DiffKind::Unstaged);
+            }
+            else if (id == "history")
+            {
+                onHistory(*this, relative);
             }
             else if (id == "stage")
             {
@@ -212,6 +222,7 @@ namespace codetools
         add("&Open File", [this, file = git_->model().absolute(row.file)]() { context_->documents->open(newui::utf8ToWide(file)); });
         add("Show &Diff", [this]() { act(ChangesPanel::Action::Diff); });
         add("Changes Since Last &Commit", [this, file = row.file]() { diffs_->show(file, DiffKind::Committed); });
+        add("Histor&y", [this, file = row.file]() { onHistory(*this, file); });
         add(row.staged ? "&Unstage" : "&Stage", [this]() { act(ChangesPanel::Action::Stage); });
         if (!row.staged)
         {

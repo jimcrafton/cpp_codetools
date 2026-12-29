@@ -398,8 +398,30 @@ namespace codetools
             ask(Action::ShowChanges);
             return newui::SyncReturn::Handled;
         });
+        connect(files_->onMouseUp, [this](newui::View&, const newui::Point& at, std::uint32_t buttons, std::uint32_t) {
+            if ((buttons & newui::mbmRightButton) != 0 && files_->selectedIndex())
+            {
+                ask(Action::FileMenu, files_->localToScreen(at));
+            }
+            return newui::SyncReturn::Ignored;
+        });
+        connect(list_->onMouseDblClick, [this](newui::View&, const newui::Point& at, std::uint32_t, std::uint32_t) {
+            const std::optional<std::size_t> row = rowAt(at.y);
+            if (row && !model_->layout().rows[*row].folded())
+            {
+                ask(Action::ShowChanges);
+            }
+            return newui::SyncReturn::Ignored;
+        });
+        if (model.isOfFile())
+        {
+            folds_->setVisible(false);
+            branches_->setVisible(false);
+            need<newui::Button>("historyCompare")->setText("Compare");
+            need<newui::Button>("historyBranchFrom")->setText("In Graph");
+        }
         for (const auto& [name, action] : { std::pair<const char*, Action>{ "historyShowChanges", Action::ShowChanges }, { "historyCompare", Action::Compare },
-                                            { "historyBranchFrom", Action::Branch } })
+                                            { "historyBranchFrom", model.isOfFile() ? Action::Graph : Action::Branch } })
         {
             buttons_.push_back(need<newui::Button>(name));
             connect(buttons_.back()->onClick, [this, action = action](newui::Control&) {
@@ -415,7 +437,7 @@ namespace codetools
                     {
                         return;
                     }
-                    const std::vector<std::string>& ids = model_->history().commits[*model_->selected()].parents;
+                    const std::vector<std::string> ids = model_->beforeIt(*model_->selected());
                     const std::size_t parent = i < ids.size() ? model_->graph().indexOf(ids[i]) : git::CommitGraph::kNone;
                     if (parent != git::CommitGraph::kNone)   // else older than what was read
                     {
@@ -527,7 +549,14 @@ namespace codetools
             facts = commit.id.substr(0, HistoryModel::kShortId) + ", " + HistoryModel::timeOf(commit.time);
             author = "By " + model_->authorOf(*at);
             where = commit.parents.empty() ? "The first commit" : main.empty() ? "" : (model_->inMain(*at) ? "In " : "Not in ") + main;
-            for (const std::string& id : commit.parents)
+            if (const git::ComparedFile* change = model_->change())
+            {
+                where = change->state == git::FileState::Added     ? "Added the file"
+                        : change->state == git::FileState::Deleted ? "Deleted the file"
+                        : !change->oldPath.empty()                 ? "Renamed it from " + change->oldPath
+                                                                   : "";
+            }
+            for (const std::string& id : model_->beforeIt(*at))
             {
                 const std::size_t parent = model_->graph().indexOf(id);
                 parents.push_back((parents.empty() ? "After " : "Merges ") + id.substr(0, HistoryModel::kShortId) +
@@ -538,6 +567,7 @@ namespace codetools
         facts_->setText(facts);
         author_->setText(author);
         where_->setText(where);
+        where_->setVisible(!where.empty());
         for (std::size_t i = 0; i < parents_.size(); ++i)
         {
             parents_[i]->setText(i < parents.size() ? parents[i] : "");
@@ -565,7 +595,19 @@ namespace codetools
         }
         fileCount_->setText(count);
         files_->clearSelection();
+        std::optional<std::size_t> shown;   // a file's history: that file
+        if (const git::ComparedFile* change = model_ != nullptr ? model_->change() : nullptr)
+        {
+            for (std::size_t i = 0; i < names.size(); ++i)
+            {
+                shown = model_->files()[i].path == change->path ? std::optional<std::size_t>(i) : shown;
+            }
+        }
         fillItems(*static_cast<newui::StringListModel*>(files_->model()), std::move(names));
+        if (shown)
+        {
+            files_->setSelectedIndex(shown);
+        }
     }
 
     void HistoryView::automationItems(std::vector<newui::AutomationItem>& out) const

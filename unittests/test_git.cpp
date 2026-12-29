@@ -695,6 +695,53 @@ TEST_F(GitRepo, ReadsMuchOutputWithoutWaiting) {
     EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(10));
 }
 
+TEST_F(GitRepo, AFilesHistoryGoesThroughItsRenames) {
+    const auto lines = [](int from) {
+        std::string text;
+        for (int i = from; i < from + 20; ++i) {
+            text += "line " + std::to_string(i) + "\n";
+        }
+        return text;
+    };
+    write("old [x].txt", lines(0));
+    write("other.txt", "a\n");
+    commit("Added");
+    write("other.txt", "b\n");
+    commit("Not it");
+    run({"mv", "old [x].txt", "new.txt"});
+    commit("Renamed");
+    write("new.txt", lines(1));
+    commit("Changed");
+    const git::History history = git::readFileHistory(client(), "new.txt");
+    ASSERT_EQ(history.commits.size(), 3u);
+    ASSERT_EQ(history.changes.size(), 3u);
+    EXPECT_EQ(history.commits[0].subject, "Changed");
+    EXPECT_EQ(history.head, history.commits[0].id);
+    EXPECT_EQ(history.changes[0].path, "new.txt");
+    EXPECT_EQ(history.changes[0].from, history.commits[1].id);
+    EXPECT_EQ(history.changes[1].state, git::FileState::Renamed);
+    EXPECT_EQ(history.changes[1].oldPath, "old [x].txt");
+    EXPECT_EQ(history.changes[2].state, git::FileState::Added);
+    EXPECT_EQ(history.changes[2].path, "old [x].txt");
+    EXPECT_EQ(history.changes[2].from, "");
+    const git::History cut = git::readFileHistory(client(), "new.txt", 2);
+    EXPECT_TRUE(cut.more);
+    EXPECT_EQ(cut.changes.size(), 2u);
+    EXPECT_TRUE(git::readFileHistory(client(), "none.txt").commits.empty());
+    EXPECT_TRUE(git::readFileHistory(client(), "*.txt").commits.empty()) << "a name, not a pattern";
+}
+
+TEST(FileHistory, AMergeWithoutAChangeListedIsStillOfTheFile) {
+    const auto record = [](const std::string& id, const std::string& parents) { return "\x02" + id + "\x01" + parents + "\x01" "5\x01" "A\x01" "a@example.invalid\x01S" + std::string(1, '\0'); };
+    const std::string z(1, '\0');
+    const git::History history = git::parseFileHistory(record("m", "b c") + record("b", "a") + "\nR090" + z + "x.txt" + z + "y.txt" + z + record("a", "") + "\nA" + z + "x.txt" + z, "y.txt");
+    ASSERT_EQ(history.changes.size(), 3u);
+    EXPECT_EQ(history.changes[0].path, "y.txt");
+    EXPECT_EQ(history.changes[0].from, "b");
+    EXPECT_EQ(history.changes[1].oldPath, "x.txt");
+    EXPECT_EQ(history.changes[2].path, "x.txt");
+}
+
 TEST_F(GitRepo, HowBranchesStandAgainstTheMainOne) {
     write("a.txt", "one\n");
     commit("First");

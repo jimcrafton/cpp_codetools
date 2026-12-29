@@ -187,3 +187,28 @@ TEST(HistoryModel, SelectingInAFoldOpensIt)
     EXPECT_LE(rows, 10u);
     EXPECT_THROW(model->select(10), std::runtime_error);
 }
+
+TEST(HistoryModel, AFilesCommitsAreOneLine)
+{
+    git::History history = sample();
+    history.commits = { history.commits[0], history.commits[2], history.commits[6] };   // e, x and a: none the parent of another
+    history.refs.clear();
+    history.main.clear();
+    history.changes.resize(3);
+    history.changes[1].oldPath = "old.cpp";
+    TestOwner owner;
+    auto* model = owner.make<HistoryModel>("new.cpp");
+    model->setFolded(false);
+    model->set(history, kNow);
+    ASSERT_EQ(model->size(), 3u);
+    EXPECT_EQ(model->layout().lanes, 1u);
+    EXPECT_EQ(model->beforeIt(0), std::vector<std::string>{ "x" });
+    EXPECT_TRUE(model->beforeIt(2).empty());
+    EXPECT_EQ(model->textOf(1), "Work two  (was old.cpp)");
+    EXPECT_EQ(model->dateOf(0).rfind("You, ", 0), 0u) << model->dateOf(0);
+    EXPECT_EQ(model->about().rfind("new.cpp: 3 commits by 2 people since ", 0), 0u) << model->about();
+    ASSERT_NE(model->change(), nullptr);
+    model->set(git::History(), kNow);
+    EXPECT_EQ(model->change(), nullptr);
+    EXPECT_EQ(model->about(), "No commit has new.cpp");
+}

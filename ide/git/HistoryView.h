@@ -83,14 +83,18 @@ namespace codetools
             ShowChanges,   // of the file that is selected, else the first
             Compare,       // with what is checked out
             Branch,        // from the commit
+            Graph,         // the commit among the repository's (a file's history)
+            FileHistory,   // of the file that is selected
             CopyId,
-            Menu           // at the point
+            Menu,          // at the point
+            FileMenu       // the same, for the file
         };
         // Posted: outside the views' own events. The point is on the screen.
         newui::Delegate<HistoryView, Action, const newui::Point&> onAction;
         newui::Delegate<HistoryView, bool> onFoldChosen;   // by the user
 
         std::size_t selectedFile() const;
+        const HistoryModel* model() const { return model_; }
 
         void automationItems(std::vector<newui::AutomationItem>& out) const override;
 

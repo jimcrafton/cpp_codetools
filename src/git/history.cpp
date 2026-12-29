@@ -8,6 +8,8 @@ namespace git {
 
 namespace {
 
+constexpr const char* kCommitFormat = "%H%x01%P%x01%ct%x01%an%x01%ae%x01%s";
+
 std::vector<std::string> split(const std::string& text, char end) {
     std::vector<std::string> parts;
     for (std::size_t from = 0; from <= text.size();) {
@@ -39,26 +41,34 @@ const Ref* History::refNamed(const std::string& name) const {
     return it != refs.end() ? &*it : nullptr;
 }
 
+// The fields of kCommitFormat.
+bool parseCommit(const std::string& record, Commit& commit) {
+    const std::vector<std::string> parts = split(record, '\x01');
+    if (parts.size() < 6 || parts[0].empty()) {
+        return false;
+    }
+    commit = Commit();
+    commit.id = parts[0];
+    if (!parts[1].empty()) {
+        commit.parents = split(parts[1], ' ');
+    }
+    commit.time = std::strtoll(parts[2].c_str(), nullptr, 10);
+    commit.author = parts[3];
+    commit.email = parts[4];
+    commit.subject = parts[5];
+    return true;
+}
+
 std::vector<Commit> parseCommits(const std::string& output) {
     std::vector<Commit> commits;
     for (std::size_t from = 0; from < output.size();) {
         std::size_t end = output.find('\0', from);
         end = end == std::string::npos ? output.size() : end;
-        std::vector<std::string> parts = split(output.substr(from, end - from), '\x01');
-        from = end + 1;
-        if (parts.size() < 6 || parts[0].empty()) {
-            continue;
-        }
         Commit commit;
-        commit.id = parts[0];
-        if (!parts[1].empty()) {
-            commit.parents = split(parts[1], ' ');
+        if (parseCommit(output.substr(from, end - from), commit)) {
+            commits.push_back(std::move(commit));
         }
-        commit.time = std::strtoll(parts[2].c_str(), nullptr, 10);
-        commit.author = parts[3];
-        commit.email = parts[4];
-        commit.subject = parts[5];
-        commits.push_back(std::move(commit));
+        from = end + 1;
     }
     return commits;
 }
@@ -132,9 +142,9 @@ History readHistory(Client& client, std::size_t limit) {
         history.refs.push_back(std::move(ref));
     }
     history.main = mainBranchOf(history.refs, remoteHead);
-    history.head = firstLine(asked(client, {"rev-parse", "-q", "--verify", "HEAD^{commit}"}));
+    history.head = headOf(client);
     history.userEmail = firstLine(asked(client, {"config", "user.email"}));
-    std::vector<std::string> args = {"log", "-z", "--format=%H%x01%P%x01%ct%x01%an%x01%ae%x01%s", "--max-count=" + std::to_string(limit + 1),
+    std::vector<std::string> args = {"log", "-z", std::string("--format=") + kCommitFormat, "--max-count=" + std::to_string(limit + 1),
                                      "--branches", "--remotes", "--tags"};
     if (!history.head.empty()) {
         args.push_back("HEAD");
@@ -146,6 +156,55 @@ History readHistory(Client& client, std::size_t limit) {
         commits.resize(limit);
     }
     history.commits = inGraphOrder(std::move(commits));
+    return history;
+}
+
+std::string headOf(Client& client) {
+    return firstLine(asked(client, {"rev-parse", "-q", "--verify", "HEAD^{commit}"}));
+}
+
+History parseFileHistory(const std::string& output, const std::string& path) {
+    History history;
+    std::string name = path;   // the file's, in the commits from here on
+    const std::vector<std::string> parts = split(output, '\0');
+    for (std::size_t at = 0; at < parts.size();) {
+        Commit commit;
+        if (parts[at].empty() || parts[at][0] != '\x02' || !parseCommit(parts[at].substr(1), commit)) {
+            ++at;
+            continue;
+        }
+        std::string status;
+        for (++at; at < parts.size() && (parts[at].empty() || parts[at][0] != '\x02'); ++at) {
+            status += (status.empty() ? parts[at].substr(parts[at].rfind('\n') == 0 ? 1 : 0) : parts[at]) + '\0';
+        }
+        const std::string parent = commit.parents.empty() ? std::string() : commit.parents.front();
+        std::vector<ComparedFile> files = parseNameStatus(status, parent, commit.id);
+        ComparedFile file;   // a merge says nothing of what it did to it
+        file.state = FileState::Modified;
+        file.path = name;
+        file.from = parent;
+        file.to = commit.id;
+        if (!files.empty()) {
+            file = std::move(files.front());
+        }
+        name = file.oldPath.empty() ? file.path : file.oldPath;
+        history.commits.push_back(std::move(commit));
+        history.changes.push_back(std::move(file));
+    }
+    return history;
+}
+
+History readFileHistory(Client& client, const std::string& path, std::size_t limit) {
+    History history = parseFileHistory(asked(client, {"--literal-pathspecs", "log", "--follow", "-z", "--name-status", "--no-ext-diff", "--no-textconv",
+                                                      std::string("--format=%x02") + kCommitFormat, "--max-count=" + std::to_string(limit + 1), "HEAD", "--", path}),
+                                       path);
+    history.more = history.commits.size() > limit;
+    if (history.more) {
+        history.commits.resize(limit);
+        history.changes.resize(limit);
+    }
+    history.head = headOf(client);
+    history.userEmail = firstLine(asked(client, {"config", "user.email"}));
     return history;
 }
 
@@ -164,7 +223,7 @@ Comparison filesOf(Client& client, const Commit& commit) {
 
 std::string historyStamp(Client& client) {
     return asked(client, {"for-each-ref", "--format=%(refname)%(objectname)%(HEAD)%(symref)", "refs/heads", "refs/remotes", "refs/tags"}) +
-           asked(client, {"rev-parse", "-q", "--verify", "HEAD^{commit}"});
+           headOf(client);
 }
 
 CommitGraph::CommitGraph(const std::vector<Commit>& commits) : parents_(commits.size()), children_(commits.size()) {

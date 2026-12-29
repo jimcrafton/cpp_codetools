@@ -160,6 +160,7 @@ namespace codetools
             {"Git/Commit...", "view.changes"},
             {"Git/Repository", "view.repository"},
             {"Git/History", "git.history"},
+            {"Git/History of This File", "git.fileHistory"},
             {"Git/Changes in This File", "git.diffFile"},
             {"Git/Changes Not Staged Yet", "git.diffStaging"},
             {"Git/Next Change", "git.nextChange"},
@@ -617,6 +618,10 @@ namespace codetools
         });
         connect(gitDiffs_->onSideBySideChosen, [this](GitDiffController&, bool sideBySide) {
             saveSetting(CodeToolsVsix::Settings::kDiffLayout.key, sideBySide ? L"\"side by side\"" : L"\"unified\"", "How diffs open is not saved: ");
+            return newui::SyncReturn::Handled;
+        });
+        connect(changes_->onHistory, [this](ChangesController&, const std::string& file) {
+            history_->showFile(file);
             return newui::SyncReturn::Handled;
         });
         connect(history_->onFoldChosen, [this](HistoryController&, bool folded) {

@@ -819,6 +819,60 @@ TEST(GitGui, TheHistoryTabShowsBranchesAndTheirCommits) {
     EXPECT_TRUE(shows(app, "commit Later [main")) << rows(app);
 }
 
+TEST(GitGui, AFilesHistoryFollowsItsRenameAndLeadsToTheGraph) {
+    Repo repo;
+    repo.git("mv a.cpp moved.cpp");
+    repo.git("commit -q -m Moved");
+    repo.write("moved.cpp", kChanged);
+    repo.git("commit -q -a -m Changed");
+    repo.write("b.cpp", "int other;\n");
+    repo.git("add -A");
+    repo.git("commit -q -m Not-it");
+    const auto rows = [](guitest::App& app) {
+        std::string all;
+        for (const guitest::DrawnItem& item : app.items("gitHistoryView")) {
+            all += item.text + (item.selected ? " selected" : "") + "\n";
+        }
+        return all;
+    };
+    const auto shows = [&rows](guitest::App& app, const std::string& part) {
+        return waitFor(std::chrono::seconds(20), [&]() { return has(rows(app), part); });
+    };
+    const auto tab = [](guitest::App& app, const std::string& part) {
+        return waitFor(std::chrono::seconds(10), [&]() {
+            for (const guitest::DrawnItem& one : app.items("documentTabs")) {
+                if (one.selected && has(one.text, part)) {
+                    return true;
+                }
+            }
+            return false;
+        });
+    };
+    guitest::App app(CODETOOLS_EXE, repo.arguments());
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.property("statusBranch", "text") == "\"main\""; })) << state(app);
+    ASSERT_TRUE(rowShown(app, "moved.cpp")) << state(app);
+    open(app, "moved.cpp", "return 100");
+    app.chooseMenuItem("menuBar", "Git", "History of This File");
+    ASSERT_TRUE(tab(app, "History of moved.cpp")) << state(app);
+    ASSERT_TRUE(shows(app, "Changed selected")) << rows(app);
+    EXPECT_TRUE(has(rows(app), "Moved  (was a.cpp)") && has(rows(app), "First") && !has(rows(app), "Not-it")) << rows(app);
+    EXPECT_FALSE(app.find("historyFolds").visible);
+
+    // Two versions, over the rename.
+    for (const guitest::DrawnItem& item : app.items("gitHistoryView")) {
+        if (has(item.text, "First")) {
+            app.clickAt(item.center());
+        }
+    }
+    ASSERT_TRUE(shows(app, "First selected")) << rows(app);
+    app.click("historyCompare");
+    EXPECT_TRUE(tab(app, "moved.cpp (")) << state(app);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return has(app.property("gitDiffTitle", "text"), "2 changes"); })) << app.property("gitDiffTitle", "text");
+
+    app.chooseMenuItem("menuBar", "Git", "History");
+    ASSERT_TRUE(shows(app, "Not-it selected")) << rows(app);
+}
+
 TEST(GitGui, AnSshKeyIsMadeWithItsPassphrase) {
     Repo repo;
     repo.git("remote add origin https://example.invalid/team/app.git");

@@ -51,8 +51,21 @@ namespace codetools
         const bool first = !selected_.has_value();
         history_ = std::move(history);
         now_ = now;
-        note_ = history_.commits.empty() ? "No commit yet" : "";
-        graph_ = git::CommitGraph(history_.commits);
+        note_ = !history_.commits.empty() ? "" : isOfFile() ? "No commit has " + file_ : "No commit yet";
+        if (isOfFile())
+        {
+            std::vector<git::Commit> line(history_.commits.size());   // each after the next
+            for (std::size_t i = 0; i < line.size(); ++i)
+            {
+                line[i].id = history_.commits[i].id;
+                line[i].parents = beforeIt(i);
+            }
+            graph_ = git::CommitGraph(line);
+        }
+        else
+        {
+            graph_ = git::CommitGraph(history_.commits);
+        }
         inMain_ = graph_.reachable(tipOf(history_.main));
         labels_.clear();
         for (const git::Ref& ref : history_.refs)
@@ -123,7 +136,7 @@ namespace codetools
         {
             keep.insert(*selected_);
         }
-        layout_ = git::layOut(graph_, tipOf(history_.main), folded_, keep);
+        layout_ = git::layOut(graph_, isOfFile() ? 0 : tipOf(history_.main), folded_, keep);
         rowOf_.assign(graph_.size(), 0);
         for (std::size_t r = 0; r < layout_.rows.size(); ++r)
         {
@@ -253,6 +266,20 @@ namespace codetools
         }
     }
 
+    const git::ComparedFile* HistoryModel::change() const
+    {
+        return isOfFile() && selected_ ? &history_.changes[*selected_] : nullptr;
+    }
+
+    std::vector<std::string> HistoryModel::beforeIt(std::size_t commit) const
+    {
+        if (!isOfFile())
+        {
+            return history_.commits[commit].parents;
+        }
+        return commit + 1 < history_.commits.size() ? std::vector<std::string>{ history_.commits[commit + 1].id } : std::vector<std::string>();
+    }
+
     const std::vector<HistoryModel::Label>& HistoryModel::labelsOf(std::size_t commit) const
     {
         static const std::vector<Label> kNoLabels;
@@ -284,6 +311,10 @@ namespace codetools
     {
         const git::GraphRow& shown = layout_.rows[row];
         const std::string& newest = history_.commits[shown.commits.front()].subject;
+        if (isOfFile() && !shown.folded() && !history_.changes[shown.commits.front()].oldPath.empty())
+        {
+            return newest + "  (was " + history_.changes[shown.commits.front()].oldPath + ")";
+        }
         return shown.folded() ? counted(shown.commits.size()) + " in a row: " + history_.commits[shown.commits.back()].subject + " ... " + newest : newest;
     }
 
@@ -292,6 +323,10 @@ namespace codetools
         const git::GraphRow& shown = layout_.rows[row];
         const std::string newest = dayOf(history_.commits[shown.commits.front()].time, now_);
         const std::string oldest = dayOf(history_.commits[shown.commits.back()].time, now_);
+        if (isOfFile() && !shown.folded())
+        {
+            return authorOf(shown.commits.front()) + ", " + newest;
+        }
         return newest == oldest ? newest : oldest + " - " + newest;
     }
 
@@ -310,6 +345,16 @@ namespace codetools
         if (!find_.empty())
         {
             return found_ == 0 ? "No commit has \"" + find_ + "\"" : counted(found_) + (found_ == 1 ? " has \"" : " have \"") + find_ + "\"" + (branch_.empty() ? "" : " in " + branch_);
+        }
+        if (isOfFile())
+        {
+            std::unordered_set<std::string> people;
+            for (const git::Commit& commit : history_.commits)
+            {
+                people.insert(commit.email);
+            }
+            return file_ + ": " + (history_.more ? "the last " : "") + counted(graph_.size()) + (people.size() > 1 ? " by " + std::to_string(people.size()) + " people" : "") +
+                   " since " + dayOf(history_.commits.back().time, now_) + ".";
         }
         if (branch_.empty() || branch_ == history_.main)
         {

@@ -139,7 +139,7 @@ that only if profiling on LLVM shows spawning git is too slow for gutter diffs.
 | 35c | Merge conflicts: marker highlighting with keep mine / theirs / both | Small | Lexer-level |
 | 35c | Three-way merge editor | Large | |
 | 35c | Branch graph | Medium–large | Built 2026-12-29 (the History tab, below) |
-| 35c | History of one file | Small | |
+| 35c | History of one file | Small | Built 2026-12-29 (below) |
 
 Things to get right from the start:
 - **Line endings:** fetch the committed text with `git cat-file --filters`, so `core.autocrlf` doesn't mark every line
@@ -198,6 +198,9 @@ Things to get right from the start:
   all branches, the main one always the straight line on the left. It opens with commits in a row folded; the switch is remembered. Picking a
   branch, or clicking its label, fades the rest and says when the main branch got it and by which commit. A commit's files open as diffs; it can
   be compared with what is checked out, or branched from. Read only otherwise: no rebase or cherry-pick. The last 50,000 commits.
+- **History of one file** (Git > History of This File, or a file's menu in the explorer, the Changes panel and a commit's list of files): the
+  commits that changed it, through its renames (`git log --follow`), in a tab of its own. Compare shows the file then and as it is checked
+  out; In Graph shows the commit in the History tab.
 - **The Repository view's branches** are grouped by whether the main branch has them, with how many commits it lacks, or since when it has them;
   "Delete the N merged branches..." asks, then uses `git branch -d`.
 - **Not there**: deleted lines inline, what changed inside a submodule, staging single lines, the rest of 35c.

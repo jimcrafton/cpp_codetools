@@ -235,7 +235,7 @@ namespace codetools
         setSource(relative, DiffKind::Compared);
         pair_ = std::move(pair);
         const auto name = [](const std::string& commit, const std::string& file) { return commit.empty() ? std::string("No such file") : file + " in " + commit.substr(0, kShortCommit); };
-        need<newui::Label>("gitDiffOldTitle")->setText(name(pair_.from, pair_.oldRelative));
+        need<newui::Label>("gitDiffOldTitle")->setText(name(pair_.from, pair_.oldRelative.empty() ? relative : pair_.oldRelative));
         need<newui::Label>("gitDiffNewTitle")->setText(name(pair_.to, relative));
     }
 

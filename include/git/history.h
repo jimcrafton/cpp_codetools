@@ -43,18 +43,24 @@ struct History {
     std::string head;              // the commit that is checked out
     std::string userEmail;
     bool more = false;             // older ones were left out
+    std::vector<ComparedFile> changes;   // of one file, by commit: what each did to it
 
     const Ref* refNamed(const std::string& name) const;
 };
 
 constexpr std::size_t kMaxHistory = 50000;
 History readHistory(Client& client, std::size_t limit = kMaxHistory);
+// The commits that changed one file (its path in the repository), newest first, through its renames. No refs, no main branch.
+History readFileHistory(Client& client, const std::string& path, std::size_t limit = kMaxHistory);
 // What a commit changed, against its first parent; for the first commit, all it has.
 Comparison filesOf(Client& client, const Commit& commit);
 // Changes when a branch, a tag or what is checked out does.
 std::string historyStamp(Client& client);
+std::string headOf(Client& client);
 // The parts of it, for tests. `output`: records that end in a zero byte, of fields separated by \x01.
 std::vector<Commit> parseCommits(const std::string& output);
+// Of log --name-status -z, where each commit's fields come after \x02. `path`: the file's name now.
+History parseFileHistory(const std::string& output, const std::string& path);
 // Commits before their parents, one line of work after the other; those given first come first where nothing decides.
 std::vector<Commit> inGraphOrder(std::vector<Commit> commits);
 

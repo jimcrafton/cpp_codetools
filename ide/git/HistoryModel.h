@@ -11,6 +11,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace codetools
@@ -28,6 +29,11 @@ namespace codetools
             bool tag = false;
             bool current = false;   // the branch that is checked out
         };
+
+        // `file`: its commits only (git::readFileHistory()), in one line; empty: the repository's.
+        explicit HistoryModel(std::string file = {}) : file_(std::move(file)) {}
+        const std::string& file() const { return file_; }
+        bool isOfFile() const { return !file_.empty(); }
 
         newui::Delegate<HistoryModel> onSelected;       // another commit
         newui::Delegate<HistoryModel> onFilesChanged;
@@ -69,6 +75,10 @@ namespace codetools
         bool filesRead() const { return filesRead_; }
         void setFiles(std::size_t commit, std::vector<git::ComparedFile> files);
 
+        // What the selected commit did to file(); null: none selected, or not of a file.
+        const git::ComparedFile* change() const;
+        // Those a commit comes after: its parents, or the one that changed file() before it.
+        std::vector<std::string> beforeIt(std::size_t commit) const;
         const std::vector<Label>& labelsOf(std::size_t commit) const;
         std::vector<std::string> branchNames() const;   // the main one first, then those here, then those on remotes
         std::string textOf(std::size_t row) const;
@@ -85,6 +95,7 @@ namespace codetools
         void lay();
         void fade();
 
+        std::string file_;
         git::History history_;
         git::CommitGraph graph_;
         git::GraphLayout layout_;
