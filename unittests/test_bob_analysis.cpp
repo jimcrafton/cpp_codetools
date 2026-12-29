@@ -333,6 +333,48 @@ TEST(BobAnalysis, ReferencesAndRename) {
     EXPECT_FALSE(renamed.items()[1].refusal->message.empty());
 }
 
+TEST(BobAnalysis, SaysWhatEachNameIs) {
+    if (!BobAnalysis::available()) {
+        GTEST_SKIP() << "built without bob";
+    }
+    BobAnalysis bob;
+    ASSERT_TRUE(bob.start({}, nullptr));
+    const std::string text = kShop;
+    bob.open("shop.bob", text, 3);
+    Inbox<std::pair<std::int64_t, std::vector<BobToken>>> got;
+    const auto ask = [&]() {
+        bob.semanticTokens("shop.bob", [&](bool ok, std::int64_t version, const std::vector<BobToken>& tokens) {
+            EXPECT_TRUE(ok);
+            got.put({ version, tokens });
+        });
+    };
+    ask();
+    const std::string broken = text.substr(0, text.rfind("return total")) + "return ; ( }\n}\n";   // the last line no longer parses
+    bob.change("shop.bob", broken, 4);
+    ask();
+    ASSERT_TRUE(got.waitFor(2));
+    const auto said = [](const std::string& source, const std::vector<BobToken>& tokens) {
+        std::vector<std::string> out;
+        for (const BobToken& t : tokens) {
+            out.push_back(source.substr(t.offset, t.endOffset - t.offset) + " " + t.kind + (t.isDeclaration ? " declared" : ""));
+        }
+        return out;
+    };
+    const auto has = [](const std::vector<std::string>& all, const char* one) { return std::find(all.begin(), all.end(), one) != all.end(); };
+    const auto [version, tokens] = got.items()[0];
+    const std::vector<std::string> names = said(text, tokens);
+    EXPECT_EQ(version, 3);
+    for (const char* each : { "Item class declared", "price field declared", "price field", "cost message declared", "cost message",
+                              "args parameter declared", "item local declared", "total local" }) {
+        EXPECT_TRUE(has(names, each)) << each;
+    }
+    const auto [after, left] = got.items()[1];
+    const std::vector<std::string> kept = said(broken, left);
+    EXPECT_EQ(after, 4);
+    EXPECT_TRUE(has(kept, "price field")) << "a line still as it was";
+    EXPECT_FALSE(has(kept, "total local declared")) << "a changed one";
+}
+
 TEST(BobAnalysis, StoppingAnswersWhatWaits) {
     if (!BobAnalysis::available()) {
         GTEST_SKIP() << "built without bob";

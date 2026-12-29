@@ -466,6 +466,38 @@ void BobServer::outline(const std::string& path, OutlineHandler handler) {
     });
 }
 
+void BobServer::semanticTokens(const std::string& path, TokensHandler handler) {
+    request("semanticTokens", path, pathParams(path), [handler](bool ok, const std::string& answer) {
+        std::vector<BobToken> tokens;
+        std::int64_t version = 0;
+        if (ok) {
+            mcp::JsonReply doc;
+            if (!json5::from_string(answer, doc.doc())) {
+                const json5::value result = mcp::jget(doc.doc(), "result");
+                const json5::value stamp = mcp::jget(result, "version");
+                version = stamp.is_number() ? static_cast<std::int64_t>(stamp.get<double>()) : 0;
+                if (const json5::value list = mcp::jget(result, "tokens"); list.is_array()) {
+                    for (const json5::value& item : json5::array_view(list)) {
+                        const BobRange range = rangeOf(mcp::jget(item, "range"));
+                        BobToken token{range.offset, range.endOffset, text(item, "kind")};
+                        if (const json5::value modifiers = mcp::jget(item, "modifiers"); modifiers.is_array()) {
+                            for (const json5::value& modifier : json5::array_view(modifiers)) {
+                                const std::string name = modifier.is_string() ? modifier.get_c_str() : "";
+                                token.isDeclaration = token.isDeclaration || name == "declaration";
+                                token.isReadonly = token.isReadonly || name == "readonly";
+                                token.isMutating = token.isMutating || name == "mutating";
+                                token.isAbstract = token.isAbstract || name == "abstract";
+                            }
+                        }
+                        tokens.push_back(std::move(token));
+                    }
+                }
+            }
+        }
+        handler(ok, version, tokens);
+    });
+}
+
 void BobServer::classes(const std::string& path, ClassesHandler handler) {
     request("classes", path, pathParams(path), [handler](bool ok, const std::string& answer) {
         std::vector<BobType> types;

@@ -431,6 +431,13 @@ namespace CodeToolsVsix
         control_.clearTokens(newui::TextControl::kParserTokens);
     }
 
+    void HighlightController::setMeanings(std::vector<HighlightDocument::Colors> stretches)
+    {
+        meanings_.assign(std::make_move_iterator(stretches.begin()), std::make_move_iterator(stretches.end()));
+        newui::RunLoop& loop = newui::RunLoop::current();
+        applyMeanings(loop ? &loop : nullptr);
+    }
+
     void HighlightController::setAnalyzer(HighlightAnalyzer analyzer)
     {
         dropLexer();

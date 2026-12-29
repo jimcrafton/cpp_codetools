@@ -119,6 +119,21 @@ public:
                 } else if ((word(s, L"enum") || word(s, L"type")) && (next == bob::Identifier || next == bob::KeywordSelector)) {
                     set(s, StyleId::Keyword);
                     set(s + 1, StyleId::Type);
+                } else if (word(s, L"generic") && next == bob::LBracket) {
+                    // The blanks: `T: type`, or a value's `size: int32`.
+                    set(s, StyleId::Keyword);
+                    for (std::size_t k = s + 2; k < sig.size() && kindAt(k) != bob::RBracket; ++k) {
+                        if (tok(k).kind == bob::KeywordSelector && kindAt(k + 1) == bob::Identifier) {
+                            if (word(k + 1, L"type")) {
+                                set(k + 1, StyleId::Keyword);
+                            } else {
+                                typeList(k + 1);
+                            }
+                        }
+                    }
+                } else if (word(s, L"requires") && next == bob::Identifier && kindAt(s + 2) == bob::LBrace) {
+                    set(s, StyleId::Keyword);
+                    set(s + 1, StyleId::Type);
                 } else if (word(s, L"namespace") && next == bob::Identifier) {
                     set(s, StyleId::Keyword);
                 } else if ((word(s, L"public") || word(s, L"readable") || word(s, L"private") || word(s, L"interface") || word(s, L"implementation") ||

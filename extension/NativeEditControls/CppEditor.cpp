@@ -955,6 +955,22 @@ namespace CodeToolsVsix
         refreshOutline();
     }
 
+    void CppEditor::setServerMeanings(std::uint64_t version, const std::vector<cpptools::SemanticToken>& tokens)
+    {
+        if (version != editVersion_ || highlight_ == nullptr || !Settings::instance().getBool(Settings::kSemanticHighlighting)) {
+            return;
+        }
+        const std::wstring text = newui::toWideString(textControl_->model().text());
+        highlight_->setMeanings(semanticColors(text, tokens, 0, text.size()));
+    }
+
+    void CppEditor::clearServerMeanings()
+    {
+        if (highlight_ != nullptr) {
+            highlight_->clearMeanings();
+        }
+    }
+
     void CppEditor::refreshBreadcrumb()
     {
         if (breadcrumb_ == nullptr || fileKind_ != FileKind::Bob || textControl_ == nullptr) {

@@ -427,6 +427,23 @@ TEST(BobLanguage, DeclarationsSelectorsTypesAndAttributesAreStyled) {
     }
 }
 
+TEST(BobLanguage, GenericAndRequiresAreKeywordsOnlyWhereTheyDeclare) {
+    const auto styled = [](const std::wstring& line) {
+        std::vector<std::pair<std::wstring, StyleId>> out;
+        for (const HighlightSpan& s : highlightLine(bobLanguage(), line)) {
+            if (s.style == StyleId::Keyword || s.style == StyleId::Type) {
+                out.push_back({ line.substr(s.column, s.length), s.style });
+            }
+        }
+        return out;
+    };
+    using Styled = std::vector<std::pair<std::wstring, StyleId>>;
+    EXPECT_EQ(styled(L"generic [T: type, size: int32] { requires T {"),
+              (Styled{{L"generic", StyleId::Keyword}, {L"type", StyleId::Keyword}, {L"int32", StyleId::Type},
+                      {L"requires", StyleId::Keyword}, {L"T", StyleId::Type}}));
+    EXPECT_EQ(styled(L"generic := 1; requires := generic; x requires;"), Styled{});
+}
+
 TEST(BobLanguage, ReadableIsAKeywordOnlyAtASection) {
     const std::wstring line = L"readable { count: int64; } msg next { readable := 1; }";
     std::vector<StyleId> styles;
@@ -531,6 +548,50 @@ TEST(BobOutline, ProtocolsRecordsEnumsTypesExtendsAndGlobals) {
               "  namespace io.files 12-14\n"
               "    class Reader [inherits Stream] 13-13\n"
               "  msg main [-> int32] 15-17\n");
+}
+
+TEST(BobOutline, GenericBlocksHoldTheirRequirementsClassesAndExtensions) {
+    EXPECT_EQ(outlineText(bob::outline(LR"(program g, 1.0.0
+{
+    generic [T: type,
+             size: int32] {
+        requires T { msg < (other: T) -> bool; msg rank -> int32; }
+        @[protocol] class Source { msg next -> T?; }
+        class Ring inherits Base {
+            private { slots: array of: T? by: [0 to: size - 1]; }
+            msg push: (v: T) { requires := v; }
+        }
+        extends array of: [name: string, value: T] { msg first -> T? { return nil; } }
+    }
+    generic := 3;
+    msg main -> int32 { return 0; }
+}
+)")),
+              "unit g [program 1.0.0] 1-15\n"
+              "  generic [T: type, size: int32] 3-12\n"
+              "    requires T 5-5\n"
+              "      msg < [-> bool] 5-5\n"
+              "      msg rank [-> int32] 5-5\n"
+              "    protocol Source 6-6\n"
+              "      msg next [-> T?] 6-6\n"
+              "    class Ring [inherits Base] 7-10\n"
+              "      section private 8-8\n"
+              "        field slots [array of: T? by: [0 to: size - 1]] 8-8\n"
+              "      msg push: 9-9\n"
+              "    extends array of: [name: string, value: T] 11-11\n"
+              "      msg first [-> T?] 11-11\n"
+              "  global generic 13-13\n"
+              "  msg main [-> int32] 14-14\n");
+}
+
+// Half typed: what follows the block's } is still found.
+TEST(BobOutline, AnUnfinishedGenericBlockKeepsWhatFollows) {
+    EXPECT_EQ(outlineText(bob::outline(L"program g, 1.0.0\n{\n    generic [T: type] {\n        class A { msg x\n        }\n    }\n    msg main { }\n}\n")),
+              "unit g [program 1.0.0] 1-8\n"
+              "  generic [T: type] 3-6\n"
+              "    class A 4-5\n"
+              "      msg x 4-5\n"
+              "  msg main 7-7\n");
 }
 
 // A click on a name lands on its declaration, not on the attributes above it.

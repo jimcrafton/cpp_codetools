@@ -286,6 +286,8 @@ B-1 as built (2026-12-20; bob `abc8ef9`, read only).
   aliases, `extends`, `public { }` / `private { }` sections, fields (with their type), messages by selector (`frame`,
   `at:put:`, `count:=`, `+`, with `-> T`; also the `at :` and old `at: i:T` forms), and unit-level globals; each with
   its first and last line.
+  Since 2026-12-28 also `generic [T: type] { }` (named by its blanks) with `requires T { }`, classes and extensions in it; an extension's name is its
+  whole target (`array of: T`). Both as bob's own outline has them, which the IDE now takes over too.
 - **The editor** (CppEditor):
   - `.bob` and `.bobi` are `FileKind::Bob`: `analyzeBob` colours them and folds every multi-line `{ }`, multi-line
     `#{ }#`, and run of two or more comment-only `#` lines. No libclang pass. The explorer counts their lines; `.bob`

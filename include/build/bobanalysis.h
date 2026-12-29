@@ -54,7 +54,7 @@ struct BobLocation {
 };
 
 // One of a document's declarations (bob's docs/serve.md "Outline items"). kind: unit, import, namespace, class, protocol, record,
-// enum, member, type, extends, field, message, section.
+// enum, member, type, extends, field, message, section, generic, requires.
 struct BobOutlineItem {
     std::string kind;
     std::string name;
@@ -62,6 +62,19 @@ struct BobOutlineItem {
     BobRange range;
     BobRange nameRange;
     std::vector<BobOutlineItem> children;
+};
+
+// What an identifier, or one keyword of a selector, stands for (bob's docs/tooling.md "Semantic tokens"). kind: class, protocol,
+// record, enum, enumCase, alias, distinctType, message, classMessage, field, local, parameter, blockParameter, constant, module,
+// namespace.
+struct BobToken {
+    std::size_t offset = 0;      // UTF-8 bytes
+    std::size_t endOffset = 0;
+    std::string kind;
+    bool isDeclaration = false;
+    bool isReadonly = false;
+    bool isMutating = false;
+    bool isAbstract = false;
 };
 
 // A type where it is used (bob's docs/serve.md "Classes"): a container with its parts, or a name.
@@ -226,6 +239,7 @@ public:
     using HoverHandler = std::function<void(bool ok, const std::optional<BobHover>& hover)>;
     // version: the document version the answer describes.
     using OutlineHandler = std::function<void(bool ok, std::int64_t version, const std::vector<BobOutlineItem>& items)>;
+    using TokensHandler = std::function<void(bool ok, std::int64_t version, const std::vector<BobToken>& tokens)>;
     using ClassesHandler = std::function<void(bool ok, std::int64_t version, const std::vector<BobType>& types)>;
     using DiagnosticsAnswer = std::function<void(bool ok, const BobDiagnostics& diagnostics)>;
     using ReferencesHandler = std::function<void(bool ok, const BobReferences& found)>;
@@ -261,6 +275,8 @@ public:
     virtual void hover(const std::string& path, std::size_t line, std::size_t column, HoverHandler handler) = 0;
     virtual void outline(const std::string& path, OutlineHandler handler) = 0;
     virtual void diagnostics(const std::string& path, DiagnosticsAnswer handler) = 0;
+    // What the names in the document are, in order. After a syntax error: those of the lines unchanged since the last text without.
+    virtual void semanticTokens(const std::string& path, TokensHandler handler) = 0;
     // Every type the document declares, for the class view.
     virtual void classes(const std::string& path, ClassesHandler handler) = 0;
     virtual void complete(const std::string& path, std::size_t line, std::size_t column, CompleteHandler handler) = 0;
@@ -305,6 +321,7 @@ public:
     void definition(const std::string& path, std::size_t line, std::size_t column, DefinitionHandler handler) override;
     void hover(const std::string& path, std::size_t line, std::size_t column, HoverHandler handler) override;
     void outline(const std::string& path, OutlineHandler handler) override;
+    void semanticTokens(const std::string& path, TokensHandler handler) override;
     void diagnostics(const std::string& path, DiagnosticsAnswer handler) override;
     void classes(const std::string& path, ClassesHandler handler) override;
     void complete(const std::string& path, std::size_t line, std::size_t column, CompleteHandler handler) override;

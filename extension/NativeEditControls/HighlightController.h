@@ -202,6 +202,8 @@ namespace CodeToolsVsix
         // The second pass, and how long typing must pause before it starts (default 600 ms).
         void setOverlayAnalyzer(OverlayAnalyzer analyzer, std::chrono::milliseconds delay = std::chrono::milliseconds(600));
         void setStagedOverlayAnalyzer(StagedOverlayAnalyzer analyzer, std::chrono::milliseconds delay = std::chrono::milliseconds(600));
+        // The same colors from elsewhere (bob's front end) for the text as it is now, in place of all there are. UI thread.
+        void setMeanings(std::vector<HighlightDocument::Colors> stretches);
         // Drops the colors the second pass gave, and what a running one still gives.
         void clearMeanings();
         // Changes the second pass's pause; takes effect from the next edit.

@@ -162,6 +162,56 @@ TEST(MeaningsGui, TheOptionTurnsThemOff) {
     ASSERT_TRUE(app.closeWindow());
 }
 
+// bob's front end says what its names are; no color is set here: the built-in ones.
+TEST(MeaningsGui, BobNamesHaveThemTooAndFollowTheModuleTheyComeFrom) {
+    const Folder folder;
+    const std::string shape = "module shapes, 1.0.0\n{\n    interface {\n        class Shape { public { width: int32 := 1; } }\n    }\n}\n";
+    const std::string use = "program use, 1.0.0\nimport shapes, 1.0;\n{\n    msg twice: (scale: int32) -> int32 {\n        one: Shape;\n"
+                            "        return one.width * scale;\n    }\n    msg main: (args: array) -> int32 { return 0; }\n}\n";
+    folder.write("bob.json5", "{ targets: [{ name: \"use\", main: \"use.bob\" }] }\n");
+    folder.write("shapes.bob", shape);
+    folder.write("use.bob", use);
+    guitest::App app(CODETOOLS_EXE, folder.arguments());
+    open(app, "use.bob", "program use");
+    const std::size_t field = use.find("one.width") + 4;
+    const std::size_t parameter = use.find("* scale") + 2;
+    if (!waitFor(std::chrono::seconds(20), [&]() { return has(stylesAt(app, parameter, 5), "semanticParameter"); })) {
+        FAIL() << app.textStyles(kText).raw();
+    }
+    EXPECT_TRUE(has(stylesAt(app, field, 5), "semanticField")) << app.textStyles(kText).raw();
+    EXPECT_FALSE(has(stylesAt(app, use.find("one.width"), 3), "semantic")) << "no color set for locals";
+
+    // A syntax error on another line leaves these; so does what is typed there.
+    app.clickAt(app.textPoint(kText, use.find("return 0") + 8));
+    app.type(L" (");
+    ::Sleep(2000);
+    EXPECT_TRUE(has(stylesAt(app, parameter, 5), "semanticParameter")) << app.textStyles(kText).raw();
+    app.key('Z', true);
+    app.key('Z', true);
+
+    // The module's field gets another name, in its own tab: here it is no field any more, without an edit.
+    open(app, "shapes.bob", "module shapes");
+    app.clickAt(app.textPoint(kText, shape.find("width") + 5));
+    app.type(L"s");
+    app.key('S', true);
+    open(app, "use.bob", "program use");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return !has(stylesAt(app, field, 5), "semantic"); })) << app.textStyles(kText).raw();
+    EXPECT_TRUE(has(stylesAt(app, parameter, 5), "semanticParameter"));
+    app.key('S', true);
+    ASSERT_TRUE(app.closeWindow());
+}
+
+TEST(MeaningsGui, TheOptionTurnsThemOffInBobToo) {
+    const Folder folder("semanticHighlighting: false");
+    folder.write("a.bob", "program a, 1.0.0\n{\n    msg twice: (scale: int32) -> int32 { return scale * missing; }\n}\n");
+    guitest::App app(CODETOOLS_EXE, folder.arguments());
+    open(app, "a.bob", "program a");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return has(app.textStyles(kText).raw(), "problem"); }));
+    ::Sleep(1000);
+    EXPECT_FALSE(has(app.textStyles(kText).raw(), "semanticParameter"));
+    ASSERT_TRUE(app.closeWindow());
+}
+
 TEST(LinksGui, CtrlOverANameWithADefinitionUnderlinesItAndAClickGoesThere) {
     const Folder folder;
     folder.write("shape.h", "#pragma once\nstruct Shape {\n    int area() const;\n};\n");

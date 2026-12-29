@@ -20,6 +20,8 @@ const char* outlineKindName(OutlineKind kind) {
     case OutlineKind::Field: return "field";
     case OutlineKind::Message: return "msg";
     case OutlineKind::Global: return "global";
+    case OutlineKind::Generic: return "generic";
+    case OutlineKind::Requires: return "requires";
     case OutlineKind::Member: return "member";
     }
     return "";
@@ -30,7 +32,8 @@ namespace {
 // What may stand in a { } body.
 enum class Body {
     Unit,       // unit, namespace, interface / implementation: types, messages, globals
-    Class,      // sections and messages (extends blocks too)
+    Generic,    // requires blocks, classes and extends blocks
+    Class,      // sections and messages (extends and requires blocks too)
     Fields,     // public / readable / private sections, records: fields and messages
 };
 
@@ -372,7 +375,20 @@ private:
             item.name = std::wstring(name);
             ++i_;
         } else {
+            const std::size_t nameFrom = i_;
             item.name = qualifiedName();
+            if (kind == OutlineKind::Extends) {
+                // The whole target, as bob names it: `array of: T`.
+                while (i_ < tokens_.size() && kindAt(0) != LBrace && kindAt(0) != Semicolon && kindAt(0) != RBrace &&
+                       !word(L"implements")) {
+                    if (kindAt(0) == LBracket || kindAt(0) == LParen) {
+                        skipGroup();
+                    } else {
+                        ++i_;
+                    }
+                }
+                item.name = slice(nameFrom, i_);
+            }
         }
         const std::size_t from = i_;
         while (i_ < tokens_.size() && kindAt(0) != LBrace && kindAt(0) != Semicolon && kindAt(0) != RBrace && kindAt(0) != Assign) {
@@ -423,6 +439,20 @@ private:
             } else if (kind == Body::Unit && word(L"namespace") && kindAt(1) == Identifier) {
                 OutlineItem item = declared(OutlineKind::Namespace);
                 body(item, Body::Unit);
+                out.push_back(std::move(item));
+            } else if (kind == Body::Unit && word(L"generic") && kindAt(1) == LBracket) {
+                OutlineItem item;
+                item.kind = OutlineKind::Generic;
+                item.line = line();
+                ++i_;
+                const std::size_t from = i_;
+                skipGroup();
+                item.name = slice(from, i_);
+                body(item, Body::Generic);
+                out.push_back(std::move(item));
+            } else if (kind == Body::Generic && word(L"requires") && kindAt(1) == Identifier) {
+                OutlineItem item = declared(OutlineKind::Requires);
+                body(item, Body::Class);
                 out.push_back(std::move(item));
             } else if ((word(L"public") || word(L"readable") || word(L"private") || word(L"interface") || word(L"implementation")) &&
                        kindAt(1) == LBrace) {

@@ -823,6 +823,19 @@ namespace codetools
                           });
     }
 
+    void BobService::semanticTokens(const std::string& path, build::BobFrontEnd::TokensHandler handler)
+    {
+        if (!running())
+        {
+            handler(false, 0, {});
+            return;
+        }
+        analysis_->semanticTokens(normalized(fs::u8path(path)),
+                                  [this, run = run_, handler](bool ok, std::int64_t version, const std::vector<build::BobToken>& found) {
+                                      later(run, [handler, ok, version, found]() { handler(ok, version, found); });
+                                  });
+    }
+
     void BobService::classes(const std::string& path, build::BobFrontEnd::ClassesHandler handler)
     {
         if (!running())

@@ -142,6 +142,39 @@ namespace codetools::bobsymbols
         return out;
     }
 
+    std::vector<cpptools::SemanticToken> toSemanticTokens(const std::vector<build::BobToken>& tokens)
+    {
+        using Kind = cpptools::SemanticKind;
+        static const std::map<std::string, Kind> kinds = {
+            { "class", Kind::Class },         { "protocol", Kind::Concept },    { "record", Kind::Class },
+            { "enum", Kind::Enum },           { "enumCase", Kind::Enumerator }, { "alias", Kind::TypeAlias },
+            { "distinctType", Kind::TypeAlias }, { "message", Kind::Method },   { "classMessage", Kind::Method },
+            { "field", Kind::Field },         { "local", Kind::Local },         { "parameter", Kind::Parameter },
+            { "blockParameter", Kind::Parameter }, { "constant", Kind::Global }, { "module", Kind::Namespace },
+            { "namespace", Kind::Namespace },
+        };
+        std::vector<cpptools::SemanticToken> out;
+        out.reserve(tokens.size());
+        for (const build::BobToken& token : tokens)
+        {
+            const auto kind = kinds.find(token.kind);
+            if (kind == kinds.end() || token.endOffset <= token.offset)
+            {
+                continue;   // a kind this IDE doesn't know yet
+            }
+            std::uint8_t modifiers = 0;
+            const auto mark = [&modifiers](bool on, cpptools::SemanticModifier modifier) {
+                modifiers = static_cast<std::uint8_t>(modifiers | (on ? modifier : 0));
+            };
+            mark(token.isDeclaration, cpptools::SemanticDeclaration);
+            mark(token.isReadonly, cpptools::SemanticReadonly);
+            mark(token.isAbstract, cpptools::SemanticVirtual);
+            mark(token.kind == "classMessage", cpptools::SemanticStatic);
+            out.push_back({ token.offset, token.endOffset - token.offset, kind->second, modifiers });
+        }
+        return out;
+    }
+
     void addEntries(const std::string& file, const std::vector<build::BobOutlineItem>& items, const std::string& within,
                     std::vector<CodeToolsVsix::SymbolEntry>& out)
     {

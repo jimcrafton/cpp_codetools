@@ -32,6 +32,7 @@ public:
     void definition(const std::string& path, std::size_t line, std::size_t column, DefinitionHandler handler) override;
     void hover(const std::string& path, std::size_t line, std::size_t column, HoverHandler handler) override;
     void outline(const std::string& path, OutlineHandler handler) override;
+    void semanticTokens(const std::string& path, TokensHandler handler) override;
     void diagnostics(const std::string& path, DiagnosticsAnswer handler) override;
     void classes(const std::string& path, ClassesHandler handler) override;
     void complete(const std::string& path, std::size_t line, std::size_t column, CompleteHandler handler) override;

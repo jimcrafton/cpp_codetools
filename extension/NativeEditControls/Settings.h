@@ -28,7 +28,7 @@ namespace CodeToolsVsix
         static constexpr Def kDiagnosticsDelayMs{ "CodeTools.editor.diagnosticsDelayMs", "600" };
         static constexpr Def kWordWrap{ "CodeTools.editor.wordWrap", "false" };
         static constexpr Def kInactiveNotes{ "CodeTools.editor.inactiveNotes", "true" };   // "inactive: depends on X" after skipped code
-        static constexpr Def kSemanticHighlighting{ "CodeTools.editor.semanticHighlighting", "true" };   // names colored by what they stand for
+        static constexpr Def kSemanticHighlighting{ "CodeTools.editor.semanticHighlighting", "true" };   // names colored by what they stand for (C++, bob)
         static constexpr Def kFadeInactive{ "CodeTools.editor.fadeInactive", "true" };   // skipped code keeps its colors, faded
         static constexpr Def kFadeStrength{ "CodeTools.editor.fadeStrength", "70" };   // percent, 0..100
         static constexpr Def kCompletionUnits{ "CodeTools.editor.completionUnits", "2" };   // files kept parsed for completion, 1..8

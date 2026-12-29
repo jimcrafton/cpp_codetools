@@ -146,6 +146,30 @@ static_assert(bob::tooling::kApiVersion == 1, "bob::tooling's public headers cha
 
 namespace {
 
+// As `bobc --serve` writes them.
+const char* kindName(bob::tooling::SemanticKind kind) {
+    using Kind = bob::tooling::SemanticKind;
+    switch (kind) {
+    case Kind::classType: return "class";
+    case Kind::protocol: return "protocol";
+    case Kind::record: return "record";
+    case Kind::enumType: return "enum";
+    case Kind::enumCase: return "enumCase";
+    case Kind::alias: return "alias";
+    case Kind::distinctType: return "distinctType";
+    case Kind::message: return "message";
+    case Kind::classMessage: return "classMessage";
+    case Kind::field: return "field";
+    case Kind::local: return "local";
+    case Kind::parameter: return "parameter";
+    case Kind::blockParameter: return "blockParameter";
+    case Kind::constant: return "constant";
+    case Kind::module: return "module";
+    case Kind::nameSpace: return "namespace";
+    }
+    return "";
+}
+
 BobRange toRange(const bob::tooling::Range& r) {
     return BobRange{r.start.line, r.start.column, r.end.line, r.end.column, r.offset, r.endOffset};
 }
@@ -970,6 +994,24 @@ void BobAnalysis::outline(const std::string& path, OutlineHandler handler) {
         [handler = std::move(handler)](bool ok, const Found& found) { handler(ok, found.first, found.second); });
 }
 
+void BobAnalysis::semanticTokens(const std::string& path, TokensHandler handler) {
+    using Found = std::pair<std::int64_t, std::vector<BobToken>>;
+    if (worker_ == nullptr) {
+        handler(false, 0, {});
+        return;
+    }
+    worker_->ask<Found>(
+        "semanticTokens", path,
+        [path](Worker::BobWorkspace& workspace, Found& out) {
+            out.first = workspace.version(path);
+            for (const bob::tooling::SemanticToken& t : workspace.semanticTokens(path)) {
+                const BobRange range = toRange(t.range);
+                out.second.push_back(BobToken{range.offset, range.endOffset, kindName(t.kind), t.isDeclaration, t.isReadonly, t.isMutating, t.isAbstract});
+            }
+        },
+        [handler = std::move(handler)](bool ok, const Found& found) { handler(ok, found.first, found.second); });
+}
+
 void BobAnalysis::diagnostics(const std::string& path, DiagnosticsAnswer handler) {
     if (worker_ == nullptr) {
         handler(false, BobDiagnostics{});
@@ -1119,6 +1161,10 @@ void BobAnalysis::hover(const std::string&, std::size_t, std::size_t, HoverHandl
 }
 
 void BobAnalysis::outline(const std::string&, OutlineHandler handler) {
+    handler(false, 0, {});
+}
+
+void BobAnalysis::semanticTokens(const std::string&, TokensHandler handler) {
     handler(false, 0, {});
 }
 

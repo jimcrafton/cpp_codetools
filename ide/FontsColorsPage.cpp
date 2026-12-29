@@ -207,7 +207,7 @@ namespace codetools
         auto* tree = new newui::StringTreeModel();
         // In Appearance::Group's order.
         for (const auto& [group, title] : { std::make_pair(Appearance::Group::Token, "Code"), std::make_pair(Appearance::Group::Part, "Editor"),
-                                            std::make_pair(Appearance::Group::Semantic, "C++ names") })
+                                            std::make_pair(Appearance::Group::Semantic, "Names (C++, bob)") })
         {
             tree->rows().push_back(newui::TreeRow{ 0, title });
             for (const Appearance::ItemInfo& item : Appearance::items())
@@ -471,28 +471,30 @@ namespace codetools
                 at = text.find(what, at + what.size());
             }
         };
+        // The parse isn't run for it: what the names in the sample are, its declarations first. They start at `code`, after
+        // the comments.
+        using Kind = cpptools::SemanticKind;
+        const std::vector<std::string> styles = Appearance::semanticStyles(look);
+        const std::size_t code = text.find(language == "bob" ? L"program" : L"namespace");
+        const auto name = [&](const std::wstring& what, Kind kind, std::uint8_t modifiers) {
+            std::uint8_t declaration = cpptools::SemanticDeclaration;
+            for (std::size_t at = text.find(what); at != std::wstring::npos; at = text.find(what, at + what.size()))
+            {
+                const auto isWord = [&text](std::size_t i) { return i < text.size() && (std::iswalnum(text[i]) != 0 || text[i] == L'_'); };
+                if (at < code || (at > 0 && isWord(at - 1)) || isWord(at + what.size()))
+                {
+                    continue;
+                }
+                const std::string& style = styles[Appearance::semanticIndex(kind, modifiers | declaration)];
+                if (!style.empty())
+                {
+                    ranges.push_back({ at, what.size(), style });
+                }
+                declaration = 0;
+            }
+        };
         if (language == "cpp" || language == Appearance::kAll)
         {
-            // The parse isn't run for it: what the names in the sample are, its declarations first.
-            using Kind = cpptools::SemanticKind;
-            const std::vector<std::string> styles = Appearance::semanticStyles(look);
-            const auto name = [&](const std::wstring& what, Kind kind, std::uint8_t modifiers) {
-                std::uint8_t declaration = cpptools::SemanticDeclaration;
-                for (std::size_t at = text.find(what); at != std::wstring::npos; at = text.find(what, at + what.size()))
-                {
-                    const auto isWord = [&text](std::size_t i) { return i < text.size() && (std::iswalnum(text[i]) != 0 || text[i] == L'_'); };
-                    if (at < text.find(L"namespace") || isWord(at - 1) || isWord(at + what.size()))
-                    {
-                        continue;
-                    }
-                    const std::string& style = styles[Appearance::semanticIndex(kind, modifiers | declaration)];
-                    if (!style.empty())
-                    {
-                        ranges.push_back({ at, what.size(), style });
-                    }
-                    declaration = 0;
-                }
-            };
             name(L"shop", Kind::Namespace, 0);
             name(L"Item", Kind::Class, 0);
             name(L"vector", Kind::Class, 0);
@@ -509,6 +511,14 @@ namespace codetools
         }
         else if (language == "bob")
         {
+            name(L"shop", Kind::Namespace, 0);
+            name(L"Item", Kind::Class, 0);
+            name(L"price", Kind::Field, 0);
+            name(L"taxed", Kind::Field, 0);
+            name(L"cost", Kind::Method, 0);
+            name(L"args", Kind::Parameter, cpptools::SemanticReadonly);
+            name(L"item", Kind::Local, 0);
+            name(L"total", Kind::Local, 0);
             mark(L"total", CodeToolsVsix::kOccurrenceStyleName, true);
             mark(L"taxed", CodeToolsVsix::kWarningStyleName, false);
         }

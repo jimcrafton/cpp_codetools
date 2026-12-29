@@ -404,7 +404,8 @@ TEST(CodetoolsBobGui, TheBreadcrumbShowsBobcsOutline) {
     std::ofstream(folder.project() / "bob.json5", std::ios::binary)
         << "{\n  bobc: \"" + bobc.generic_string() + "\",\n  targets: [{ name: \"kinds\", main: \"kinds.bob\" }],\n}\n";
     std::ofstream(folder.project() / "kinds.bob", std::ios::binary)
-        << "program kinds, 1.0.0\n{\n    enum Color { red; green; }\n    msg main: (args: array) -> int32 { return 0; }\n}\n";
+        << "program kinds, 1.0.0\n{\n    enum Color { red; green; }\n    msg main: (args: array) -> int32 { return 0; }\n"
+           "    generic [T: type] { class Crate { public { item: T?; } } }\n}\n";
     guitest::App app(CODETOOLS_EXE, { folder.project().string(), "--session", folder.session().string(), "--no-mcp" });
     openBobFile(app, "kinds.bob", L"enum Color");
     ASSERT_FALSE(HasFatalFailure());
@@ -414,6 +415,12 @@ TEST(CodetoolsBobGui, TheBreadcrumbShowsBobcsOutline) {
     app.clickAt(app.textPoint("cppEditorText", text.find(L"green") + 2));
     EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() {
         return app.property("cppEditorBreadcrumb", "text").find("kinds > Color > green") != std::string::npos;
+    })) << app.property("cppEditorBreadcrumb", "text");
+
+    // bob has answered for this text, so this is its outline too, not the lexer's.
+    app.clickAt(app.textPoint("cppEditorText", text.find(L"Crate") + 2));
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() {
+        return app.property("cppEditorBreadcrumb", "text").find("kinds > [T: type] > Crate") != std::string::npos;
     })) << app.property("cppEditorBreadcrumb", "text");
 
     std::vector<std::string> entries;

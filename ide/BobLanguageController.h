@@ -65,6 +65,8 @@ namespace codetools
         void showDiagnostics(const build::BobDiagnostics& diagnostics);
         // Asks for the document's outline; the editor takes it if its text is still the one sent.
         void requestOutline(const std::string& path);
+        // Asks what the document's names are, for their colors (Settings::kSemanticHighlighting).
+        void requestMeanings(const std::string& path);
         static std::vector<lex::bob::OutlineItem> toOutline(const std::vector<build::BobOutlineItem>& items);
         // The line on the tab of each document bob is stopped for.
         void showStopped();

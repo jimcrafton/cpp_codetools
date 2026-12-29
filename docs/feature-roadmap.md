@@ -62,7 +62,7 @@ All on the existing libclang session and project index. No new dependency.
 | 23 | Hover info: type, doc comment, size/alignment, constant value | cursor type + `clang_Cursor_getRawCommentText`; folds in feature 14 | Basic hover built (C++ and bob); size, alignment and values are new |
 | 24 | Go to symbol in file / workspace (Ctrl+Shift+O / Ctrl+T) | the outline and the index | **Built** 2026-12-27 for C++ and bob, with Go to File (Ctrl+P), see "Go to symbol and find in files as built" |
 | 25 | Find in files | A search on a worker into the References panel; editable multibuffer (CCE-24) later | **Built** 2026-12-27 with Replace all, same section |
-| 26 | Semantic highlighting | Feature 1's overlay | **Built** 2026-12-28 for C++, same section as 20; bob: when it has `semanticTokens` |
+| 26 | Semantic highlighting | Feature 1's overlay | **Built** 2026-12-28 for C++ and bob, same section as 20 |
 | 27 | Format document / selection / on save | `clangFormat`, already linked; `.clang-format` wins | **Built** 2026-12-28, see "Format document and quick fixes as built" |
 | 28 | Quick fixes from diagnostics (Ctrl+.) | `clang_getDiagnosticFixIt`; bob's fix-its (B-2) use the same UI | **Built** 2026-12-28, same section |
 
@@ -780,9 +780,12 @@ captures everything already). BI-4's MSBuild binary log needs its reader (a docu
   names it found last time are used.
 - Stored as a second `TokenRuns` in newui's `TextControl` (`kParserTokens`, 8 bytes a name), drawn over the lexer's. An edit drops the
   names it touches; the rest move along. Given in stretches of 64K characters, the ones on the screen first, at most 5 ms at a time.
-- **Colors** are in Fonts and Colors, "C++ names" (a row per kind and modifier, dark and light). Fields, parameters, macros and
+- **Colors** are in Fonts and Colors, "Names (C++, bob)" (a row per kind and modifier, dark and light). Fields, parameters, macros and
   namespaces have one built in; the others look as the lexer colors them until one is set. `editor.semanticHighlighting` (on) turns the work off. Off above 8 MB, as diagnostics are.
-- bob: left to its lexer. Its `Workspace` has no `semanticTokens` yet.
+- **bob** (2026-12-28): `Workspace::semanticTokens` (bob `docs/tooling.md`), or the request of that name to `bobc --serve`, asked each time bob has checked a document,
+  so also when a module it imports changed. The same storage, colors and option as C++, bob's kinds in ours (`bobsymbols::toSemanticTokens`): a record is a class, a protocol
+  a concept, a message a method, a constant a read-only global, a module a namespace; a message sent to a type is static, abstract is virtual. `mutating` has no mark yet.
+  With a syntax error the lines that didn't change keep their colors. A `bobc` from before the request leaves the names to the lexer. The lexer now has `generic` and `requires` as keywords.
 - **Ctrl+click** goes where F12 does, at the button's release, so a Ctrl+drag still selects. With Ctrl held over a name that has a
   definition it is underlined, with the hand cursor (`CppEditor::onLinkAsked` / `showLink`). An `#include`'s file name opens the file,
   with F12 too. C++ and bob.

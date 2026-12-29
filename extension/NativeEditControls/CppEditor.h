@@ -143,6 +143,9 @@ namespace CodeToolsVsix
         // bobc's outline (bobc --serve) for the text at `version` (editVersion()). The breadcrumb and outline menu use
         // it while the text is that version, and the lexer's outline otherwise.
         void setServerOutline(std::uint64_t version, std::vector<lex::bob::OutlineItem> items);
+        // What the names are, from bob, for the text of edit `version` (bytes into it as UTF-8, in order).
+        void setServerMeanings(std::uint64_t version, const std::vector<cpptools::SemanticToken>& tokens);
+        void clearServerMeanings();
         bool outlineFromServer() const { return outlineFromServer_; }
     private:
         static constexpr float kFirstLineSlack = 1.0f;   // a first line cut by less than this still counts as the first

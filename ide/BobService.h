@@ -104,6 +104,7 @@ namespace codetools
         void definition(const std::string& path, std::size_t line, std::size_t column, build::BobFrontEnd::DefinitionHandler handler);
         void hover(const std::string& path, std::size_t line, std::size_t column, build::BobFrontEnd::HoverHandler handler);
         void outline(const std::string& path, build::BobFrontEnd::OutlineHandler handler);
+        void semanticTokens(const std::string& path, build::BobFrontEnd::TokensHandler handler);
         void classes(const std::string& path, build::BobFrontEnd::ClassesHandler handler);
         void complete(const std::string& path, std::size_t line, std::size_t column, build::BobFrontEnd::CompleteHandler handler);
 

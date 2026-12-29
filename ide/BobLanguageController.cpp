@@ -9,6 +9,7 @@
 
 #include <CppEditor.h>
 #include <ProblemList.h>
+#include <Settings.h>
 
 #include <newui/utils.h>
 
@@ -23,6 +24,16 @@ namespace codetools
         bob_ = &bob;
         connect(bob.onChecked, [this](BobService&, const build::BobDiagnostics& diagnostics) {
             showDiagnostics(diagnostics);
+            return newui::SyncReturn::Ignored;
+        });
+        connect(CodeToolsVsix::Settings::instance().onChanged, [this](CodeToolsVsix::Settings&, const std::string& key) {
+            if (key == CodeToolsVsix::Settings::kSemanticHighlighting.key)
+            {
+                for (const auto& document : documents_)
+                {
+                    requestMeanings(document.first);   // off: the editor drops them itself
+                }
+            }
             return newui::SyncReturn::Ignored;
         });
         connect(bob.onStoppedChanged, [this](BobService&) {
@@ -359,6 +370,7 @@ namespace codetools
         if (CodeToolsVsix::CppEditor* editor = editorFor(path))
         {
             editor->showLiveProblems(kMarkSource, {});
+            editor->clearServerMeanings();
         }
         build_->setLiveProblems(kMarkSource, std::filesystem::u8path(path), {});
         document.shown = false;
@@ -395,7 +407,27 @@ namespace codetools
             editor->showLiveProblems(kMarkSource, problems);
             build_->setLiveProblems(kMarkSource, file, std::move(rows));
             document.shown = true;
+            requestMeanings(path);   // here, as a change to what this file imports checks it again too
         }
+    }
+
+    void BobLanguageController::requestMeanings(const std::string& path)
+    {
+        if (!CodeToolsVsix::Settings::instance().getBool(CodeToolsVsix::Settings::kSemanticHighlighting))
+        {
+            return;
+        }
+        bob_->semanticTokens(path, [this, path](bool ok, std::int64_t version, const std::vector<build::BobToken>& tokens) {
+            const auto found = documents_.find(path);
+            if (!ok || found == documents_.end() || found->second.version != version || !found->second.shown)
+            {
+                return;   // closed, stopped, or text sent since
+            }
+            if (CodeToolsVsix::CppEditor* editor = editorFor(path))
+            {
+                editor->setServerMeanings(found->second.editVersion, bobsymbols::toSemanticTokens(tokens));
+            }
+        });
     }
 
     void BobLanguageController::requestOutline(const std::string& path)
@@ -420,7 +452,7 @@ namespace codetools
             {"unit", Kind::Unit},         {"import", Kind::Import},   {"namespace", Kind::Namespace}, {"class", Kind::Class},
             {"protocol", Kind::Protocol}, {"record", Kind::Record},   {"enum", Kind::Enum},           {"member", Kind::Member},
             {"type", Kind::TypeAlias},    {"extends", Kind::Extends}, {"field", Kind::Field},         {"message", Kind::Message},
-            {"section", Kind::Section},
+            {"section", Kind::Section},   {"generic", Kind::Generic}, {"requires", Kind::Requires},
         };
         std::vector<lex::bob::OutlineItem> out;
         for (const build::BobOutlineItem& item : items)

@@ -227,6 +227,37 @@ TEST(BobServe, ClassesOfADocumentAndWhetherItParses) {
     EXPECT_TRUE(hasSyntaxError(found.items().at(1)));
 }
 
+TEST(BobServe, SaysWhatEachNameIs) {
+    const fs::path bobc = serveBobc();
+    if (bobc.empty()) {
+        GTEST_SKIP() << "no bobc with --serve under " << BOB_TEST_ROOT;
+    }
+    BobServer server(bobc);
+    std::string error;
+    ASSERT_TRUE(server.start({}, nullptr, BobContainment(), error)) << error;
+    server.open("shop.bob", kShop, 7);
+    Inbox<std::pair<bool, std::vector<BobToken>>> got;
+    server.semanticTokens("shop.bob", [&](bool ok, std::int64_t, const std::vector<BobToken>& tokens) { got.put({ ok, tokens }); });
+    ASSERT_TRUE(got.waitFor(1));
+    const auto [ok, tokens] = got.items()[0];
+    if (!ok) {
+        GTEST_SKIP() << "that bobc is from before semanticTokens";
+    }
+    const std::string text = kShop;
+    bool declared = false;
+    bool used = false;
+    bool readonly = false;
+    for (const BobToken& token : tokens) {
+        const std::string name = text.substr(token.offset, token.endOffset - token.offset);
+        declared = declared || (name == "price" && token.kind == "field" && token.isDeclaration);
+        used = used || (name == "price" && token.kind == "field" && !token.isDeclaration);
+        readonly = readonly || (name == "args" && token.kind == "parameter" && token.isReadonly);
+    }
+    EXPECT_TRUE(declared);
+    EXPECT_TRUE(used);
+    EXPECT_TRUE(readonly);
+}
+
 TEST(BobServe, ReferencesAndRenameFromBobc) {
     const fs::path bobc = serveBobc();
     if (bobc.empty()) {
