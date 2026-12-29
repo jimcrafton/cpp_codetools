@@ -18,7 +18,7 @@
         name: "sourceLabel",
         text: "",
         visible: false,
-        style: { type: "LabelStyle", text: "", wordWrap: true, textColor: "WindowText" },
+        style: { type: "LabelStyle", text: "", wordWrap: true, textRole: "WindowText" },
         desiredSize: { type: "Size", width: 0, height: 36 },
         desiredSizeOverride: true
       },
@@ -26,7 +26,7 @@
         type: "Label",
         name: "exeLabel",
         text: "Program",
-        style: { type: "LabelStyle", text: "Program", textColor: "WindowText" },
+        style: { type: "LabelStyle", text: "Program", textRole: "WindowText" },
         desiredSize: { type: "Size", width: 0, height: 20 },
         desiredSizeOverride: true
       },
@@ -58,7 +58,7 @@
         type: "Label",
         name: "argsLabel",
         text: "Arguments",
-        style: { type: "LabelStyle", text: "Arguments", textColor: "WindowText" },
+        style: { type: "LabelStyle", text: "Arguments", textRole: "WindowText" },
         desiredSize: { type: "Size", width: 0, height: 20 },
         desiredSizeOverride: true
       },
@@ -72,7 +72,7 @@
         type: "Label",
         name: "cwdLabel",
         text: "Working folder (blank: the program's folder)",
-        style: { type: "LabelStyle", text: "Working folder (blank: the program's folder)", textColor: "WindowText" },
+        style: { type: "LabelStyle", text: "Working folder (blank: the program's folder)", textRole: "WindowText" },
         desiredSize: { type: "Size", width: 0, height: 20 },
         desiredSizeOverride: true
       },
@@ -86,7 +86,7 @@
         type: "Label",
         name: "symbolsLabel",
         text: "Symbol path (blank: default)",
-        style: { type: "LabelStyle", text: "Symbol path (blank: default)", textColor: "WindowText" },
+        style: { type: "LabelStyle", text: "Symbol path (blank: default)", textRole: "WindowText" },
         desiredSize: { type: "Size", width: 0, height: 20 },
         desiredSizeOverride: true
       },
@@ -114,7 +114,7 @@
             type: "Label",
             name: "buildFirstLabel",
             text: "Build first",
-            style: { type: "LabelStyle", text: "Build first", textColor: "WindowText" },
+            style: { type: "LabelStyle", text: "Build first", textRole: "WindowText" },
             layoutParams: { type: "FlexLayoutParams", weight: 1 },
             desiredSize: { type: "Size", width: 0, height: 20 },
             desiredSizeOverride: true
@@ -129,7 +129,7 @@
             type: "Label",
             name: "saveSettingsLabel",
             text: "Save as this target's launch settings",
-            style: { type: "LabelStyle", text: "Save as this target's launch settings", textColor: "WindowText" },
+            style: { type: "LabelStyle", text: "Save as this target's launch settings", textRole: "WindowText" },
             layoutParams: { type: "FlexLayoutParams", weight: 2 },
             desiredSize: { type: "Size", width: 0, height: 20 },
             desiredSizeOverride: true
@@ -140,7 +140,7 @@
         type: "Label",
         name: "hintLabel",
         text: "",
-        style: { type: "LabelStyle", text: "", wordWrap: true, textColor: "DisabledText" },
+        style: { type: "LabelStyle", text: "", wordWrap: true, textRole: "DisabledText" },
         desiredSize: { type: "Size", width: 0, height: 40 },
         desiredSizeOverride: true
       },

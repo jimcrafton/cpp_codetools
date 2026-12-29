@@ -42,6 +42,7 @@
 
 #include <Settings.h>
 #include <SettingsFile.h>
+#include <ThemeEvents.h>
 
 #include <newui/application.h>
 #include <newui/controls.h>
@@ -51,6 +52,7 @@
 #include <newui/menus.h>
 #include <newui/rootview.h>
 #include <newui/runloop.h>
+#include <newui/uicolormanager.h>
 #include <newui/utils.h>
 #include <newui/win32/nativehandles.h>
 #include <paths/paths.h>
@@ -524,6 +526,19 @@ namespace codetools
                 toolbars_->setLayout(newui::wideToUtf8(settings.getString(Settings::kToolbarsLayout)));
             }
             return newui::SyncReturn::Handled;
+        });
+        // Views re-read their roles by themselves; what built colors of its own (editors, the Claude panel) hears of it here. Once
+        // for a switch: every window of the application passes the system's message on.
+        connect(newui::UIColorManager::instance().onThemeChanged, [this](newui::UIColorManager&) {
+            if (!themePosted_)
+            {
+                themePosted_ = true;
+                newui::RunLoop::current().post(this, [this]() {
+                    themePosted_ = false;
+                    CodeToolsVsix::ThemeEvents::instance().onChanged(CodeToolsVsix::ThemeEvents::instance());
+                });
+            }
+            return newui::SyncReturn::Ignored;
         });
         connect(toolbars_->onLayoutChanged, [this](ToolbarsController&) {
             saveToolbars();

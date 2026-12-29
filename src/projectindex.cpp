@@ -1247,22 +1247,14 @@ IndexedFile indexOne(CXIndex index, const std::string& path, const std::vector<s
     if (content == nullptr) file.contentHash = hashFile(path);
     file.textHash = content != nullptr ? hashText(*content) : file.contentHash;
 
-    std::vector<const char*> argv;
-    argv.reserve(args.size());
-    for (const std::string& arg : args) argv.push_back(arg.c_str());
-
-    CXUnsavedFile unsaved;
-    unsaved.Filename = path.c_str();
-    if (content != nullptr) {
-        unsaved.Contents = content->c_str();
-        unsaved.Length = static_cast<unsigned long>(content->size());
-    }
-
     CXTranslationUnit unit = nullptr;
-    const CXErrorCode error = clang_parseTranslationUnit2(index, path.c_str(), argv.data(), static_cast<int>(argv.size()),
-        content != nullptr ? &unsaved : nullptr, content != nullptr ? 1u : 0u, CXTranslationUnit_KeepGoing, &unit);
+    std::vector<CXUnsavedFile> unsaved;
+    if (content != nullptr) {
+        unsaved.push_back(detail::unsavedFileFor(path, *content));
+    }
+    const CXErrorCode error = detail::parseUnit(index, "index", path, args, unsaved, CXTranslationUnit_KeepGoing, &unit);
     if (error != CXError_Success || unit == nullptr) {
-        file.error = "libclang could not parse the file (error " + std::to_string(static_cast<int>(error)) + ")";
+        file.error = error == CXError_Crashed ? "libclang crashed on this text" : "libclang could not parse the file (error " + std::to_string(static_cast<int>(error)) + ")";
         return file;
     }
 

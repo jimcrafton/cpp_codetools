@@ -6,7 +6,7 @@
 namespace dbg {
 
 std::string bobTrapText(std::int32_t reason) {
-    // By bob::abi::TrapReason; the words are reasonText()'s in bob's src/runtime/core/trap.cpp (a test compares them).
+    // By bob::abi::TrapReason; the words are the first of bobTrapReasonText in bob's src/runtime/core/trap.cpp (a test compares).
     static const char* const texts[] = {
         "",
         "integer overflow",

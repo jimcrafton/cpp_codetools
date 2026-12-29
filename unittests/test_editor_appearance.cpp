@@ -8,6 +8,7 @@
 
 #include <newui/rootview.h>
 #include <newui/textfolding.h>
+#include <newui/uicolormanager.h>
 #include <newui/viewstyle.h>
 
 #include <gtest/gtest.h>
@@ -293,4 +294,31 @@ TEST(EditorAppearance, TheNamesBuiltInColorsAreReadableAndApartFromTheTokens)
         }
         EXPECT_EQ(colored, 4u);
     }
+}
+
+TEST(EditorAppearanceLook, CodeOutsideAnEditorHasATextThatShowsOnItsBackground)
+{
+    const auto brightness = [](const newui::Color& color) { return color.luminosity(); };
+    const auto contrast = [&](const CodeToolsVsix::CodeColors& colors) {
+        const float a = brightness(colors.background);
+        const float b = brightness(colors.text);
+        return a > b ? (a + 0.05f) / (b + 0.05f) : (b + 0.05f) / (a + 0.05f);
+    };
+    for (const bool dark : { false, true })
+    {
+        newui::UIColorManager::setDarkModeOverride(dark);
+        EditorAppearance::Resolved look;
+        const CodeToolsVsix::CodeColors plain = CodeToolsVsix::codeColors(look);
+        EXPECT_FALSE(plain.text.isNull());
+        EXPECT_EQ(brightness(plain.background) < brightness(plain.text), dark);
+        EXPECT_GE(contrast(plain), 4.5f) << dark;
+        for (const std::uint32_t background : { 0xFFFFFFFFu, 0xFF202020u, 0xFF3060C0u })
+        {
+            look.parts[Item::Background].color = background;
+            EXPECT_GE(contrast(CodeToolsVsix::codeColors(look)), 4.5f) << std::hex << background;
+        }
+        look.parts[Item::Text].color = 0xFF112233u;
+        EXPECT_EQ(CodeToolsVsix::argbFromColor(CodeToolsVsix::codeColors(look).text), 0xFF112233u);
+    }
+    newui::UIColorManager::setDarkModeOverride(std::nullopt);
 }

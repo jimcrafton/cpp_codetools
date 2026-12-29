@@ -17,11 +17,7 @@
   },
   style: {
     type: "ViewStyle",
-    backgroundFill: {
-      type: "Fill",
-      kind: "Color",
-      color: "ControlBackground"
-    }
+    backgroundRole: "ControlBackground"
   },
   childViews: [
     {
@@ -32,7 +28,7 @@
       style: {
         type: "LabelStyle",
         text: "C++ PROJECT EXPLORER",
-        textColor: "DisabledText",
+        textRole: "DisabledText",
         font: {
           type: "Font",
           name: "Segoe UI",
@@ -145,7 +141,7 @@
         name: "Segoe UI",
         size: 12
       },
-      textColor: "ControlText",
+      textRole: "ControlText",
       desiredSize: {
         type: "Size",
         width: 200,
@@ -189,7 +185,7 @@
           style: {
             type: "LabelStyle",
             text: "",
-            textColor: "ControlText",
+            textRole: "ControlText",
             font: {
               type: "Font",
               name: "Segoe UI",
@@ -211,7 +207,7 @@
           style: {
             type: "LabelStyle",
             text: "",
-            textColor: "DisabledText",
+            textRole: "DisabledText",
             font: {
               type: "Font",
               name: "Segoe UI",
@@ -338,7 +334,7 @@
       style: {
         type: "LabelStyle",
         text: "",
-        textColor: "DisabledText",
+        textRole: "DisabledText",
         font: {
           type: "Font",
           name: "Segoe UI",

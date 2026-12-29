@@ -53,7 +53,7 @@
                 type: "Label",
                 name: "optionsTitle",
                 text: "",
-                style: { type: "LabelStyle", text: "", textAlignment: "Left", textColor: "WindowText", font: { type: "Font", name: "Segoe UI", size: 17, bold: true } },
+                style: { type: "LabelStyle", text: "", textAlignment: "Left", textRole: "WindowText", font: { type: "Font", name: "Segoe UI", size: 17, bold: true } },
                 desiredSize: { type: "Size", width: 0, height: 24 },
                 desiredSizeOverride: true
               },

@@ -297,6 +297,10 @@ add_library(cpptools STATIC
     src/clangunit.cpp
     src/clangunit.h
     src/completionsession.cpp
+    src/localfiles.cpp
+    include/cpptools/localfiles.h
+    src/quarantine.cpp
+    include/cpptools/quarantine.h
     include/cpptools/completionsession.h
     src/classprovider.cpp
     include/cpptools/classprovider.h
@@ -317,7 +321,7 @@ add_library(cpptools STATIC
     include/cpptools/log.h)
 
 target_include_directories(cpptools PUBLIC include ${CMAKE_CURRENT_BINARY_DIR}/include)
-target_link_libraries(cpptools PUBLIC libclang::libclang classmodel)
+target_link_libraries(cpptools PUBLIC libclang::libclang classmodel paths)
 add_dependencies(cpptools cpptools_version)
 
 # cpptools_codegen - Clang LibTooling-based C++ source generation (bluesky/cpp-codegen-plan.md).

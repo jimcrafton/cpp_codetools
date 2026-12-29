@@ -237,6 +237,9 @@ namespace CodeToolsVsix
         const cmakemodel::Model* cmake() const { return cmake_.get(); }
         std::shared_ptr<const cmakemodel::Model> cmakeShared() const { return cmake_; }
 
+        // Indexes one file of the project again, though it hasn't changed on disk.
+        void readAgain(const std::string& path);
+
     private:
         struct Alive;
         struct Found;

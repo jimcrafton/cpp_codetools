@@ -14,6 +14,8 @@
 #include <cmakemodel/fileapi.h>
 #include <cmakemodel/model.h>
 #include <cmakemodel/objectfiles.h>
+#include <cpptools/localfiles.h>
+#include <cpptools/quarantine.h>
 #include <cpptools/compileflags.h>
 #include <cpptools/includeanalysis.h>
 #include <cpptools/classprovider.h>
@@ -2469,7 +2471,9 @@ namespace CodeToolsVsix
                 }
                 MacroFile file;
                 file.path = job.path;
-                file.analysis = cpptools_analysis::analyzeMacros(content, job.path, job.args);
+                if (!cpptools::Quarantine::instance().holds(job.path, content, job.args, false)) {   // nothing recovers from a crash here
+                    file.analysis = cpptools_analysis::analyzeMacros(content, job.path, cpptools::LocalFiles::instance().guard(job.path, job.args));
+                }
                 result->push_back(std::move(file));
             }
         };
@@ -2620,8 +2624,10 @@ namespace CodeToolsVsix
                         file.object.status = ObjectChoice::Status::OutOfDate;
                     }
                 }
-                file.analysis = cpptools_analysis::analyzeTemplates(content, job.path, job.args, declaredUnder,
-                                                                    file.object.status == ObjectChoice::Status::Found ? file.object.path : std::string());
+                if (!cpptools::Quarantine::instance().holds(job.path, content, job.args, false)) {
+                    file.analysis = cpptools_analysis::analyzeTemplates(content, job.path, cpptools::LocalFiles::instance().guard(job.path, job.args), declaredUnder,
+                                                                        file.object.status == ObjectChoice::Status::Found ? file.object.path : std::string());
+                }
                 result->push_back(std::move(file));
             }
         };
@@ -2900,6 +2906,16 @@ namespace CodeToolsVsix
         else refreshModified(std::move(modified));
     }
 
+    void ProjectExplorer::readAgain(const std::string& path)
+    {
+        const std::set<std::string> files{ cpptools::ProjectIndex::normalizePath(path) };
+        if (loading_) {
+            refreshModified_.insert(files.begin(), files.end());
+        } else {
+            refreshModified(files);
+        }
+    }
+
     void ProjectExplorer::refreshModified(std::set<std::string> modified)
     {
         std::vector<std::string> files;
@@ -3001,6 +3017,7 @@ namespace CodeToolsVsix
         loop_ = current ? &current : nullptr;
 
         const std::string root = root_;
+        cpptools::LocalFiles::instance().setRoots({ root });   // before any parse of its files
         const std::string preferredBuildDir = preferredBuildDir_;
         loadedTreeKey_ = findBuildTree(root, preferredBuildDir).key();
         const std::string configuration = WorkspaceInfo::instance().configuration();

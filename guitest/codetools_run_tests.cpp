@@ -494,3 +494,37 @@ TEST(CodetoolsRunGui, ABobProductRunsAndIsDebuggedFromItsRow) {
     EXPECT_EQ(app.textOf("buildTarget"), target);
     app.key(VK_F5, false, true);
 }
+
+// libclang's own "crash now" pragma: the file is left alone until its text changes, and the IDE goes on.
+TEST(CodetoolsRunGui, ACrashInLibclangStopsOneFileUntilItsTextChanges) {
+    RunProject project(std::string("#pragma clang __debug crash\n") + kMain);
+    guitest::App app(CODETOOLS_EXE, project.arguments());
+    const auto noticeShows = [&](bool shown) {
+        return waitFor(std::chrono::seconds(30), [&]() {
+            return app.find("editorNotice").visible == shown &&
+                   (!shown || app.property("editorNoticeText", "text").find("C++ analysis stopped for this file: libclang crashed") != std::string::npos);
+        });
+    };
+    openMain(app, "helper()");
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(noticeShows(true)) << app.textOf("outputText");
+    EXPECT_TRUE(textShows(app, "outputText", "libclang crashed (")) << app.textOf("outputText");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.table("problemsTable").raw().find("libclang crashed") != std::string::npos; }))
+        << app.table("problemsTable").raw();
+
+    app.click("editorNoticeAction");   // Try again: the same text, the same crash
+    EXPECT_TRUE(waitFor(std::chrono::seconds(30), [&]() {
+        const std::string output = app.textOf("outputText");
+        const std::size_t first = output.find("libclang crashed (");
+        return first != std::string::npos && output.find("libclang crashed (", first + 1) != std::string::npos;
+    })) << app.textOf("outputText");
+    ASSERT_TRUE(noticeShows(true));
+
+    caretTo(app, 1);
+    ASSERT_FALSE(HasFatalFailure());
+    app.type(L"//");
+    EXPECT_TRUE(noticeShows(false)) << app.textOf("outputText");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.table("problemsTable").raw().find("libclang crashed") == std::string::npos; }));
+    app.key('S', true);   // nothing to ask about on closing
+    ASSERT_TRUE(app.closeWindow());
+}

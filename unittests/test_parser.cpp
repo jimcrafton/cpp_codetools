@@ -699,13 +699,77 @@ TEST(SessionHoverTest, SaysWhatEachKindOfNameIs) {
     session.update("hover.cpp", kShopCode);
     EXPECT_EQ(session.describeAt(nth(kShopCode, "sum", 1)), "local int sum");
     EXPECT_EQ(session.describeAt(nth(kShopCode, "count", 1)), "parameter int count");
-    EXPECT_EQ(session.describeAt(nth(kShopCode, "price", 1)), "field int shop::Item::price");
+    EXPECT_EQ(session.describeAt(nth(kShopCode, "price", 1)), "field int shop::Item::price\noffset 0 bytes, size 4 bytes");
     EXPECT_EQ(session.describeAt(nth(kShopCode, "cost", 2)), "method int shop::Item::cost() const");
-    EXPECT_EQ(session.describeAt(kShopCode.find("Item&")), "struct shop::Item\nOne thing for sale.");
+    EXPECT_EQ(session.describeAt(kShopCode.find("Item&")), "struct shop::Item\nsize 4 bytes, alignment 4\nOne thing for sale.");
     EXPECT_EQ(session.describeAt(kShopCode.find("total")), "function int total(const shop::Item &, int)");
     EXPECT_EQ(session.describeAt(kShopCode.find("shop::Item&")), "namespace shop");
     EXPECT_EQ(session.describeAt(kShopCode.find("return price")), "");   // a keyword
     EXPECT_EQ(session.describeAt(kShopCode.find("* 2")), "");
+}
+
+TEST(SessionHoverTest, GivesSizesOffsetsAndValues) {
+    const std::string code = R"(struct Later;
+struct Pair { char tag; double value; unsigned low : 3; unsigned high : 5; int& ref; };
+template <class T, int N> struct Box { T item; static constexpr int room = N * 2; static constexpr int four = 4; };
+enum Color { Red = -1, Green = 18 };
+enum class Mask : unsigned char { All = 0xFF };
+using Alias = Pair;
+constexpr int kAnswer = 6 * 7;
+const long long kBig = -2;
+constexpr unsigned kMask = 0xFFFFFFFFu;
+constexpr bool kOn = 1 < 2;
+constexpr double kHalf = 0.5;
+constexpr float kTenth = 0.1f;
+const char* const kText = "words";
+int roll();
+const int kRolled = roll();
+int plain = 5;
+struct Holder { static constexpr int count = 9; };
+constexpr int twice(int n) { return n * 2; }
+void use() { const int local = twice(kAnswer); (void)local; }
+)";
+    cpptools::Session session;
+    session.update("facts.cpp", code);
+    const auto at = [&](const std::string& word) { return session.describeAt(code.find(word)); };
+    EXPECT_EQ(at("Later"), "struct Later") << "incomplete";
+    EXPECT_EQ(at("Pair"), "struct Pair\nsize 32 bytes, alignment 8");
+    EXPECT_EQ(at("tag"), "field char Pair::tag\noffset 0 bytes, size 1 byte");
+    EXPECT_EQ(at("value"), "field double Pair::value\noffset 8 bytes, size 8 bytes");
+    EXPECT_EQ(at("low"), "field unsigned int Pair::low\noffset 16 bytes, bit 0, 3 bits wide");
+    EXPECT_EQ(at("high"), "field unsigned int Pair::high\noffset 16 bytes, bit 3, 5 bits wide");
+    EXPECT_EQ(at("ref;"), "field int & Pair::ref\noffset 24 bytes") << "not the int's size";
+    EXPECT_EQ(at("Box"), "class Box") << "depends on its parameters";
+    EXPECT_EQ(at("item"), "field T Box::item");
+    EXPECT_EQ(at("room"), "variable const int Box::room");
+    EXPECT_EQ(at("Color"), "enum Color\nsize 4 bytes, alignment 4");
+    EXPECT_EQ(at("Red"), "enumerator Color::Red = -1 (0xFFFFFFFF)");
+    EXPECT_EQ(at("Green"), "enumerator Color::Green = 18 (0x12)");
+    EXPECT_EQ(at("Mask"), "enum class Mask\nsize 1 byte, alignment 1");
+    EXPECT_EQ(at("All"), "enumerator Mask::All = 255 (0xFF)");
+    EXPECT_EQ(at("Alias"), "type Alias = Pair\nsize 32 bytes, alignment 8");
+    EXPECT_EQ(at("kAnswer"), "variable const int kAnswer\nvalue 42 (0x2A)");
+    EXPECT_EQ(at("kBig"), "variable const long long kBig\nvalue -2 (0xFFFFFFFFFFFFFFFE)");
+    EXPECT_EQ(at("kMask"), "variable const unsigned int kMask\nvalue 4294967295 (0xFFFFFFFF)");
+    EXPECT_EQ(at("kOn"), "variable const bool kOn\nvalue true");
+    EXPECT_EQ(at("kHalf"), "variable const double kHalf\nvalue 0.5");
+    EXPECT_EQ(at("kTenth"), "variable const float kTenth\nvalue 0.1");
+    EXPECT_EQ(at("kText"), "variable const char *const kText");
+    EXPECT_EQ(at("kRolled"), "variable const int kRolled") << "known only when it runs";
+    EXPECT_EQ(at("plain"), "variable int plain") << "it can change";
+    EXPECT_EQ(at("count"), "variable const int Holder::count\nvalue 9 (0x9)");
+    EXPECT_EQ(at("local"), "local const int local\nvalue 84 (0x54)");
+}
+
+// An unfinished declaration has no layout or value to ask for, and must not stop the hover.
+TEST(SessionHoverTest, BrokenCodeHasNoFacts) {
+    const std::string code = "struct Bad { Missing m; int after; };\nconstexpr int kBad = missing(3);\nconst int kDiv = 1 / 0;\nstruct Self { Self me; };\n";
+    cpptools::Session session;
+    session.update("bad.cpp", code);
+    for (std::size_t i = 0; i < code.size(); ++i) {
+        session.describeAt(i);
+    }
+    EXPECT_EQ(session.describeAt(code.find("kDiv")), "variable const int kDiv");
 }
 
 TEST(SessionDefinitionTest, GoesFromAUseToTheDefinitionAndFromTheDefinitionToTheDeclaration) {

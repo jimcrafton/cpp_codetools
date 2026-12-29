@@ -967,7 +967,26 @@ struct DebugSession::Impl {
         return text;
     }
 
-    std::string trapText() { return bobTrapText(static_cast<int32_t>(argumentAtEntry(0))); }
+    // From the program's own table (bob's docs/debugging.md "A trap's text"); an older bobc's has none.
+    std::string trapText() {
+        const int32_t reason = static_cast<int32_t>(argumentAtEntry(0));
+        ULONG64 countAt = 0;
+        ULONG64 textsAt = 0;
+        int32_t count = 0;
+        ULONG got = 0;
+        if (SUCCEEDED(eng->symbols->GetOffsetByName("bobTrapReasonCount", &countAt)) &&
+            SUCCEEDED(eng->symbols->GetOffsetByName("bobTrapReasonText", &textsAt)) &&
+            SUCCEEDED(eng->data->ReadVirtual(countAt, &count, sizeof count, &got)) && got == sizeof count && reason > 0 && reason < count) {
+            uint64_t text = 0;
+            if (SUCCEEDED(eng->data->ReadVirtual(textsAt + 8 * static_cast<uint64_t>(reason), &text, sizeof text, &got)) && got == sizeof text) {
+                const std::string own = stringAt(text);
+                if (!own.empty()) {
+                    return own;
+                }
+            }
+        }
+        return bobTrapText(reason);
+    }
 
     std::string contractText() {
         return bobContractText(static_cast<int32_t>(argumentAtEntry(0)), stringAt(argumentAtEntry(1)), stringAt(argumentAtEntry(2)));

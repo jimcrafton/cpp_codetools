@@ -17,7 +17,7 @@
         type: "Label",
         name: "tracksLabel",
         text: "Rows",
-        style: { type: "LabelStyle", text: "Rows", textColor: "WindowText" },
+        style: { type: "LabelStyle", text: "Rows", textRole: "WindowText" },
         desiredSize: { type: "Size", width: 0, height: 20 },
         desiredSizeOverride: true
       },
@@ -45,7 +45,7 @@
                 type: "Label",
                 name: "kindLabel",
                 text: "Kind",
-                style: { type: "LabelStyle", text: "Kind", textColor: "WindowText" },
+                style: { type: "LabelStyle", text: "Kind", textRole: "WindowText" },
                 desiredSize: { type: "Size", width: 0, height: 20 },
                 desiredSizeOverride: true
               },
@@ -59,7 +59,7 @@
                 type: "Label",
                 name: "valueLabel",
                 text: "Size",
-                style: { type: "LabelStyle", text: "Size", textColor: "WindowText" },
+                style: { type: "LabelStyle", text: "Size", textRole: "WindowText" },
                 desiredSize: { type: "Size", width: 0, height: 20 },
                 desiredSizeOverride: true
               },
@@ -111,7 +111,7 @@
         type: "Label",
         name: "hintLabel",
         text: "",
-        style: { type: "LabelStyle", text: "", wordWrap: true, textColor: "DisabledText" },
+        style: { type: "LabelStyle", text: "", wordWrap: true, textRole: "DisabledText" },
         desiredSize: { type: "Size", width: 0, height: 34 },
         desiredSizeOverride: true
       },

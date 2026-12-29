@@ -16,7 +16,7 @@
         type: "Label",
         name: "newProjectTemplateLabel",
         text: "Template",
-        style: { type: "LabelStyle", text: "Template", textColor: "WindowText" },
+        style: { type: "LabelStyle", text: "Template", textRole: "WindowText" },
         desiredSize: { type: "Size", width: 0, height: 20 },
         desiredSizeOverride: true
       },
@@ -30,7 +30,7 @@
         type: "Label",
         name: "newProjectNameLabel",
         text: "Name",
-        style: { type: "LabelStyle", text: "Name", textColor: "WindowText" },
+        style: { type: "LabelStyle", text: "Name", textRole: "WindowText" },
         desiredSize: { type: "Size", width: 0, height: 20 },
         desiredSizeOverride: true
       },
@@ -44,7 +44,7 @@
         type: "Label",
         name: "newProjectLocationLabel",
         text: "Location",
-        style: { type: "LabelStyle", text: "Location", textColor: "WindowText" },
+        style: { type: "LabelStyle", text: "Location", textRole: "WindowText" },
         desiredSize: { type: "Size", width: 0, height: 20 },
         desiredSizeOverride: true
       },
@@ -90,7 +90,7 @@
             type: "Label",
             name: "newProjectOptionLabel",
             text: "",
-            style: { type: "LabelStyle", text: "", textColor: "WindowText" },
+            style: { type: "LabelStyle", text: "", textRole: "WindowText" },
             layoutParams: { type: "FlexLayoutParams", weight: 1 },
             desiredSize: { type: "Size", width: 0, height: 20 },
             desiredSizeOverride: true
@@ -101,7 +101,7 @@
         type: "Label",
         name: "newProjectLocalLabel",
         text: "",
-        style: { type: "LabelStyle", text: "", textColor: "WindowText" },
+        style: { type: "LabelStyle", text: "", textRole: "WindowText" },
         desiredSize: { type: "Size", width: 0, height: 20 },
         desiredSizeOverride: true
       },
@@ -133,7 +133,7 @@
         type: "Label",
         name: "newProjectHint",
         text: "",
-        style: { type: "LabelStyle", text: "", wordWrap: true, textColor: "DisabledText" },
+        style: { type: "LabelStyle", text: "", wordWrap: true, textRole: "DisabledText" },
         layoutParams: { type: "FlexLayoutParams", weight: 1 }
       },
       {

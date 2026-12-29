@@ -205,9 +205,10 @@ TEST_F(DebugBob, StepIntoASendLandsInTheMessage) {
     breakAt("call");
     ASSERT_EQ(go(), "main");
     EXPECT_EQ(go(&DebugSession::stepInto), "Shape>>areaOf:scale:");
-    EXPECT_EQ(snap.current.line, at("areaOf"));
-    EXPECT_EQ(go(&DebugSession::stepOver), "Shape>>areaOf:scale:");
-    EXPECT_EQ(snap.current.line, at("area"));
+    EXPECT_EQ(snap.current.line, at("area")) << "the first statement: the header is only the prologue";
+    std::map<std::string, Variable> vars = locals();
+    EXPECT_EQ(vars["size"].value, "(w = 3, h = 4)");
+    EXPECT_NE(vars["self"].value.find("Shape"), std::string::npos) << vars["self"].value;
     EXPECT_EQ(go(&DebugSession::stepOut), "main");
     EXPECT_EQ(snap.current.line, at("call"));
     // `named: Named := shape` only counts a reference: into goes to the next line, not into the runtime.
@@ -217,6 +218,23 @@ TEST_F(DebugBob, StepIntoASendLandsInTheMessage) {
     EXPECT_EQ(snap.current.line, at("call") + 2);
     // Through a protocol: its dispatch code has no lines.
     EXPECT_NE(go(&DebugSession::stepInto).find("label"), std::string::npos) << snap.stack[0].function;
+}
+
+TEST_F(DebugBob, ABreakpointOnAForHeaderStopsOnce) {
+    startText("looping", "program looping, 0.1.0\n{\n    msg main -> int32 {\n        total := 0;\n"
+                         "        for i in 1 to: 3 {   # at: header\n            total := total + i;   # at: body\n        }\n"
+                         "        return total - 6;   # at: end\n    }\n}\n");
+    if (IsSkipped() || HasFatalFailure()) {
+        return;
+    }
+    breakAt("header");
+    const uint32_t end = breakAt("end");
+    ASSERT_EQ(go(), "main") << s.console();
+    EXPECT_EQ(snap.current.line, at("header"));
+    ASSERT_EQ(go(), "main");
+    EXPECT_EQ(snap.current.line, at("end")) << "not again each time round";
+    EXPECT_EQ(snap.stop.breakpointId, end);
+    EXPECT_EQ(locals()["total"].value, "6");
 }
 
 TEST_F(DebugBob, StepOverABlockCallStaysInTheMessage) {
@@ -312,6 +330,7 @@ TEST_F(DebugBob, ATrapSaysWhatWentWrongUnlessTurnedOff) {
     ASSERT_EQ(go(), "bobRuntimeTrap");
     EXPECT_EQ(snap.stop.kind, StopKind::Trap);
     EXPECT_EQ(snap.stop.text, "integer overflow");
+    EXPECT_FALSE(s.evaluate("bobTrapReasonCount").value.empty()) << "the program has the texts";
     EXPECT_EQ(snap.stack.at(snap.selectedFrame).function, "add:");
     EXPECT_EQ(snap.current.line, at("overflow"));
     std::map<std::string, Variable> vars = locals();
@@ -347,7 +366,7 @@ TEST_F(DebugBob, TheDebugToolsShowBobsNamesAndValues) {
     EXPECT_NE(call("debug_list_breakpoints", "{}").find("\"enabled\":false"), std::string::npos);
 }
 
-// The table is a copy: every text of the runtime's is in it.
+// The copy for older programs: the runtime's table starts with it (new reasons go at the end).
 TEST(DebugBobTraps, TheTextsAreTheRuntimes) {
     std::ifstream in(fs::path(BOB_TEST_ROOT) / "src" / "runtime" / "core" / "trap.cpp");
     if (!in) {
@@ -355,18 +374,22 @@ TEST(DebugBobTraps, TheTextsAreTheRuntimes) {
     }
     std::stringstream all;
     all << in.rdbuf();
-    std::string text = all.str();
-    text = text.substr(text.find("reasonText"));
+    const std::string text = all.str();
+    const std::size_t table = text.find("bobTrapReasonText[] = {");
+    ASSERT_NE(table, std::string::npos);
+    const std::size_t end = text.find("};", table);
     std::vector<std::string> theirs;
-    for (std::size_t i = text.find("return \""); i != std::string::npos; i = text.find("return \"", i + 1)) {
-        theirs.push_back(text.substr(i + 8, text.find("\";", i) - i - 8));
+    for (std::size_t i = text.find('"', table); i < end; i = text.find('"', i + 1)) {
+        const std::size_t close = text.find('"', i + 1);
+        theirs.push_back(text.substr(i + 1, close - i - 1));
+        i = close;
     }
     ASSERT_FALSE(theirs.empty());
-    EXPECT_EQ(theirs.back(), "unknown trap");
-    theirs.pop_back();
-    std::vector<std::string> ours;
-    for (std::int32_t i = 1; bobTrapText(i).rfind("trap reason", 0) != 0; ++i) {
-        ours.push_back(bobTrapText(i));
+    EXPECT_EQ(theirs.front(), "unknown trap");
+    std::size_t count = 0;
+    for (std::int32_t i = 1; bobTrapText(i).rfind("trap reason", 0) != 0; ++i, ++count) {
+        ASSERT_LT(static_cast<std::size_t>(i), theirs.size());
+        EXPECT_EQ(bobTrapText(i), theirs[static_cast<std::size_t>(i)]);
     }
-    EXPECT_EQ(ours, theirs);
+    EXPECT_GT(count, 30u);
 }

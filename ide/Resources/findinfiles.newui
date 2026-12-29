@@ -73,7 +73,7 @@
         },
         {
           type: "Label", name: "findInFilesHint", text: "",
-          style: { type: "LabelStyle", text: "", textColor: "MutedText", textAlignment: "Left" },
+          style: { type: "LabelStyle", text: "", textRole: "MutedText", textAlignment: "Left" },
           layoutParams: { type: "FlexLayoutParams", weight: 2 },
           desiredSize: { type: "Size", width: 0, height: 22 }, desiredSizeOverride: true
         }

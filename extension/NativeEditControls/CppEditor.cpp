@@ -654,6 +654,13 @@ namespace CodeToolsVsix
         setAnalysis(Analysis::Full);
     }
 
+    void CppEditor::analyzeAgain()
+    {
+        if (highlight_ != nullptr) {
+            highlight_->rerunOverlay();
+        }
+    }
+
     std::string CppEditor::largeFileMessage() const
     {
         const bool analyzed = fileKind_ == FileKind::Cpp || fileKind_ == FileKind::Bob;   // by more than a lexer

@@ -83,6 +83,15 @@ namespace CodeToolsVsix
     // The same with the editor parts a user set (Options > Fonts and Colors).
     std::unique_ptr<newui::TextStyleSheet> highlightStyleSheet(const EditorAppearance::Resolved& look, int fadeStrength = kDefaultFadeStrength);
 
+    // The background and text of code shown outside an editor (the Claude panel), always both: from Fonts and Colors where they
+    // are set, else the theme's. A background set without a text gets the black or white that shows on it.
+    struct CodeColors
+    {
+        newui::Color background;
+        newui::Color text;
+    };
+    CodeColors codeColors(const EditorAppearance::Resolved& look);
+
     // A squiggle (kProblemStyleName, or kWarningStyleName) over [start, start + length) of a text
     // textSize long - at least one character, so a zero-length problem (say "unexpected end of
     // input") still shows, on the last character when it is at the very end. Nothing for an empty

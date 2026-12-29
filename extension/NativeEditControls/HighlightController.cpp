@@ -85,6 +85,24 @@ namespace CodeToolsVsix
         control.redraw();
     }
 
+    CodeColors codeColors(const EditorAppearance::Resolved& look)
+    {
+        using Item = EditorAppearance::Item;
+        const auto background = look.parts.find(Item::Background);
+        const auto text = look.parts.find(Item::Text);
+        CodeColors colors;
+        colors.background = background != look.parts.end() ? colorFromArgb(background->second.color)
+                                                           : newui::UIColorManager::colorFor(newui::UIColorRole::TitleBackground);   // closest fit for a code panel
+        if (text != look.parts.end()) {
+            colors.text = colorFromArgb(text->second.color);
+        } else if (background != look.parts.end()) {
+            colors.text = newui::Color(colors.background.luminosity() > 0.18f ? 0x000000u : 0xFFFFFFu, false);
+        } else {
+            colors.text = newui::UIColorManager::colorFor(newui::UIColorRole::WindowText);
+        }
+        return colors;
+    }
+
     std::unique_ptr<newui::TextStyleSheet> highlightStyleSheet(const lex::Theme& theme, int fadeStrength)
     {
         EditorAppearance::Resolved look;

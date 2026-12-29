@@ -2,6 +2,7 @@
 
 #include <Logging.h>
 
+#include <cpptools/log.h>
 #include <newui/bundle.h>
 #include <newui/controls.h>
 #include <newui/dockcontroller.h>
@@ -110,6 +111,8 @@ namespace codetools
         spec.panel = panel;
         context.docks->add(spec);
         CodeToolsVsix::setManagedLogSink(&logSink);
+        // An editor does this too, but the index parses before the first one opens.
+        cpptools::setLogSink([](cpptools::Severity severity, const std::string& message) { CodeToolsVsix::log(severity, message); });
     }
 
     void OutputController::start()

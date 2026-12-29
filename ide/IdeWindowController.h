@@ -87,6 +87,7 @@ namespace codetools
         void frameWillClose() override;
 
     private:
+        bool themePosted_ = false;   // ThemeEvents is to be fired
         // Windows is shutting down or signing out: held up while files have unsaved edits. Windows then shows the user our
         // reason, with "shut down anyway" and "cancel"; no question of our own can be up at that point.
         void sessionMayEnd(bool& canEnd);

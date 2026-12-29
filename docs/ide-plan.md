@@ -406,6 +406,15 @@ Moving the folder out of `extension/` is a separate rename, after the delete.
   - Test: a GUI test that switches the IDE's mode (a test hook, not the real Windows setting) and reads the background
     colours of the views above through automation; a unit test that `applyStyles` sets the code text colour whenever
     it sets the code background.
+  - **As built (2026-12-28), IDE-08.** newui's `Frame` re-reads the mode on `WM_SETTINGCHANGE` "ImmersiveColorSet" and every view
+    follows its roles; it now also sets `DWMWA_USE_IMMERSIVE_DARK_MODE` on every window it makes (dialogs too), at creation
+    and on each change. `IdeWindowController` passes the change on as `ThemeEvents`, once per switch. The Explorer stayed
+    light because `explorer.newui` gave its fill a role's *name as a colour*, which is read once, at load: such fills and
+    text colours in all `.newui` files are now `backgroundRole` / `borderRole` / `textRole`, which are read again. Use those
+    in new files. The tab strips and toolbars already followed. The Claude panel's code takes background and text together
+    (`codeColors` in HighlightController). Tests: `ThemeMcp.EveryViewFollowsASwitch` (no input; newui automation's `darkMode`
+    command, then no 16-pixel cell of the window or the editor may still have the other mode's background),
+    `FrameDarkTitleBar`, `EditorAppearanceLook.CodeOutsideAnEditor...`. Not covered: dialogs and panels that weren't open.
 - Anything the user still opens in VS with codetools++ day to day: ask before deleting.
 
 **newui bug: a menu-bar item stays highlighted (found by the user 2026-12-22, screenshot
@@ -439,6 +448,25 @@ and saving it through the editor could change its encoding).
   Debug, the Debug menu opens.
 - **Timing:** newui changes wait for lane 2 (the newui branch merge, `feature-roadmap.md` "Parallel work"). Fix 1 is a
   one-line change, worth a small separate commit agreed with that merge, since it affects every hover in every app.
+
+- **As built (2026-12-28).** Fixes 1 and 2: `WM_MOUSELEAVE` re-arms the tracking (`RootViewHover.*`); the open menu's item is
+  drawn pressed, and `ContextMenu::onClosed` clears that and calls `RootView::refreshHover()` before the chosen command runs
+  (`MenuBarGui.*`). **Not built:** fix 3 (moving to another item, or Left / Right, with a menu open).
+
+### libclang quarantine (2026-12-28; part A of bob's crash containment plan)
+
+libclang recovers from a crash in a parse, a reparse or a completion, but the same text would crash it again on every pass.
+`cpptools::Quarantine` holds a text it crashed on (a hash of the text and of the flags, 8 per file) and every libclang parse in
+the process goes through `detail::parseUnit` / `reparseUnit` / `codeCompleteAt` (`src/clangunit.cpp`), which refuse it: the
+editor, completion, the index, the class API, edit checks and the Designer's binding check. Lifted by other text or flags, or by
+"Try again" on the tab's line ("C++ analysis stopped for this file: libclang crashed"); Problems has one row, Output the call,
+the file and the flags. Find References says which files were left out. An edit check of such a file reports "not checked"
+rather than no errors.
+- The LibTooling passes (inactive `#if` code, Analysis) don't run on a held text, but have no recovery of their own: a crash in
+  one that libclang survived ends the IDE. So does one in a walk over the tree (`clang_visitChildren`, hover, colors by
+  meaning). Moving C++ analysis to another process would fix both.
+- Tests: `QuarantineTest.*` (a fault hook, and a real crash with `#pragma clang __debug crash`),
+  `CodetoolsRunGui.ACrashInLibclang...`.
 
 ## This repository's own presets
 

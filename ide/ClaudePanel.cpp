@@ -515,7 +515,6 @@ namespace codetools
             return;
         }
         using Role = newui::UIColorRole;
-        using Item = CodeToolsVsix::EditorAppearance::Item;
         const bool dark = newui::UIColorManager::isDarkMode();
         // Code blocks mix languages, so they take Fonts and Colors' All languages look (its font family, not its size).
         const CodeToolsVsix::EditorAppearance::Resolved look =
@@ -524,12 +523,7 @@ namespace codetools
         auto add = [sheet](const char* name) { return sheet->addStyle(new newui::TextStyle(name)); };
         const newui::Color muted = newui::UIColorManager::colorFor(Role::MutedText);
         const newui::Color link = newui::UIColorManager::colorFor(Role::LinkText);
-        const auto part = [&look](Item item, const newui::Color& otherwise) {
-            const auto it = look.parts.find(item);
-            return it == look.parts.end() ? otherwise : CodeToolsVsix::colorFromArgb(it->second.color);
-        };
-        const newui::Color codeBack = part(Item::Background, newui::UIColorManager::colorFor(Role::TitleBackground));   // closest fit for a code panel
-        const newui::Color codeText = part(Item::Text, newui::Color::null());
+        const auto [codeBack, codeText] = CodeToolsVsix::codeColors(look);
         const std::string codeFont = look.family.empty() ? std::string(kCodeFont) : look.family;
 
         add(newui::Markdown::kBoldStyle)->setBold(true);

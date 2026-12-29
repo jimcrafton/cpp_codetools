@@ -47,6 +47,7 @@ namespace codetools
         void connectEditor(CodeToolsVsix::CppEditor& editor, std::vector<newui::ScopedConnection>& connections) override;
 
         void documentsChanged(const std::vector<OpenDocument>& documents) override;
+        std::size_t pollKey() const override;   // the libclang quarantine's
         void stopLanguage() override;
 
     private:
@@ -59,6 +60,14 @@ namespace codetools
         void showProblems(const std::string& path, const CodeToolsVsix::CppEditor& editor);
         static constexpr const char* kProblemSource = "clang";
         std::set<std::string> listed_;   // files with some there
+
+        // The files libclang crashed on (cpptools::Quarantine): a line and "Try again" on their tabs, a row in Problems.
+        void showStopped(const std::vector<OpenDocument>& documents);
+        void tryAgain(const std::string& path);
+        static constexpr const char* kStoppedSource = "clang stopped";
+        static constexpr const char* kStoppedNote = "C++ analysis stopped for this file: libclang crashed";
+        std::map<std::string, std::string> stopped_;   // the ones with a row there: lower-case key -> path
+        std::set<std::string> noticed_;                // the tabs with the line
 
         BuildController* build_ = nullptr;
         ExplorerController* explorer_ = nullptr;

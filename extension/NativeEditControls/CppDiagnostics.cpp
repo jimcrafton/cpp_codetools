@@ -3,6 +3,7 @@
 #include "TextEncoding.h"
 #include "WorkspaceInfo.h"
 
+#include <cpptools/localfiles.h>
 #include <cpptools_analysis/macroanalysis.h>
 #include <lex/cpp_lexer.h>
 
@@ -324,7 +325,7 @@ namespace CodeToolsVsix
     std::vector<newui::text::TextStyleRange> inactiveRanges(const std::wstring& text, const std::string& path, const std::string& utf8,
         const std::vector<std::string>& args, bool notes)
     {
-        return inactiveRanges(text, cpptools_analysis::analyzeMacros(utf8, path, args), notes);
+        return inactiveRanges(text, cpptools_analysis::analyzeMacros(utf8, path, cpptools::LocalFiles::instance().guard(path, args)), notes);
     }
 
     static std::vector<newui::text::TextStyleRange> inactiveRanges(const std::wstring& text, const cpptools_analysis::MacroAnalysis& analysis,
@@ -426,6 +427,10 @@ namespace CodeToolsVsix
             const std::string utf8 = wideToUtf8(text);
             const cpptools::CompileFlags flags = document->flags();
             const cpptools::ParseResult result = document->session().update(document->path(), utf8, flags.args);
+            if (result.stopped) {   // not the preprocessor below either: it is the same clang, with nothing to recover from a crash
+                overlay.extra = CppAnalysis{};
+                return overlay;
+            }
             const bool meanings = ask.give && Settings::instance().getBool(Settings::kSemanticHighlighting);
             cpptools::MacroPlaces macros;
             if (meanings && ask.visibleTo > ask.visibleFrom && ask.visibleTo <= text.size()) {
@@ -438,7 +443,8 @@ namespace CodeToolsVsix
                 effective.syntaxOnly = false;
             }
             overlay.ranges = diagnosticRanges(text, utf8, result.diagnostics, effective);
-            const cpptools_analysis::MacroAnalysis preprocessed = cpptools_analysis::analyzeMacros(utf8, document->path(), flags.args);
+            const cpptools_analysis::MacroAnalysis preprocessed = cpptools_analysis::analyzeMacros(utf8, document->path(),
+                cpptools::LocalFiles::instance().guard(document->path(), flags.args));
             if (meanings && !(ask.stale && ask.stale())) {
                 if (preprocessed.ok) {
                     macros.names.clear();

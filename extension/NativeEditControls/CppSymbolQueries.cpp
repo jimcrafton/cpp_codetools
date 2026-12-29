@@ -2,6 +2,7 @@
 
 #include "CppRenameChecks.h"
 
+#include <cpptools/quarantine.h>
 #include <cpptools/compileflags.h>
 #include <newui/utils.h>
 
@@ -160,7 +161,7 @@ namespace CodeToolsVsix
                 return false;
             }
         }
-        why = kNoSymbol;
+        why = cpptools::Quarantine::instance().isStopped(place.path) ? "C++ analysis stopped for this file: libclang crashed" : kNoSymbol;
         return false;
     }
 
@@ -509,6 +510,13 @@ namespace CodeToolsVsix
                 out.notSearched.push_back("files the project index hasn't read yet");
             } else if (snapshot_->file(normalized(place.path)) == nullptr) {
                 out.notSearched.push_back("other files outside the project index");
+            }
+            if (snapshot_ != nullptr) {
+                for (const cpptools::Quarantine::Stopped& file : cpptools::Quarantine::instance().stopped()) {
+                    if (snapshot_->file(normalized(file.path)) != nullptr) {
+                        out.notSearched.push_back(std::filesystem::u8path(file.path).filename().u8string() + " (libclang crashed on it)");
+                    }
+                }
             }
         }
         return out;

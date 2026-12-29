@@ -412,13 +412,27 @@ lines. Checked live through `codetools_mcp.exe` (python as the driver).
 ## 7. Opening a folder you don't trust
 
 The checks above cover what a tool is asked to open, and the Designer's controller header (a `\\server` header is never
-read). They don't cover the code itself. libclang follows a file's `#include` lines and its compile flags (`-I`,
-`-include`, `compile_flags.txt`, `compile_commands.json`), and a `\\host\share` path there is opened like any other.
-The explorer's index, highlighting and the Designer's binding check all parse the folder's code as soon as it opens. So a
-hostile repository can make Windows send your NTLM sign-in to its host before anything else runs: before Claude, before
-any tool call, and before you open a file.
+read). The code itself is a second way out: clang follows a file's `#include` lines and its flags (`-I`, `-include`,
+`compile_flags.txt`, `compile_commands.json`), and the explorer's index, the editors and the Designer's binding check parse the
+folder's code as soon as it opens. A `\\host\share` path there would make Windows send your NTLM sign-in to that host before
+Claude, before any tool call, and before you open a file. Checked 2026-12-28: libclang did open such an `#include`.
 
-The safety net is in Windows, not in the IDE: block outgoing NTLM over SMB.
+Since then `cpptools::LocalFiles` keeps every parse on this computer:
+
+- Flags that name a place elsewhere (`paths::CheckedPath`: a share, a mapped network drive, a device, a link that leads to one)
+  are left out, said once each in Output. A folder's own `-ivfsoverlay` is left out too.
+- clang gets an overlay (`-ivfsoverlay`) that holds only this computer's drives. An `#include` of `\\server\x.h`, one built by a
+  macro, `__has_include` and an `#include` in a header all find no file; nothing is asked of the network.
+- Links inside the opened folder that lead away (looked for each time the folder is loaded) are masked in that overlay.
+- Ctrl+click and F12 on an `#include` go to the file clang read, so for these they have nowhere to go.
+
+What it doesn't cover: a link made after the folder was loaded, or reached by its short (8.3) name; links outside the opened
+folder; a file you opened from a share yourself (its flags are checked, but its `#include` lines may name any host); and
+other programs the IDE runs, such as CMake, the compiler and `bobc`. Tests: `LocalFilesTest.*`.
+
+So the setting below is still worth having.
+
+The safety net is in Windows: block outgoing NTLM over SMB.
 
 - Windows 11 24H2 and later: `Set-SmbClientConfiguration -BlockNTLM $true` (elevated PowerShell). Servers that still need
   NTLM can be listed in `-BlockNTLMServerExceptionList`.

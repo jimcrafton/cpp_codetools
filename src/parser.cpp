@@ -229,15 +229,6 @@ CXChildVisitResult visitCursor(CXCursor cursor, CXCursor /*parent*/, CXClientDat
     return CXChildVisit_Continue;
 }
 
-std::vector<const char*> toCStrings(const std::vector<std::string>& args) {
-    std::vector<const char*> result;
-    result.reserve(args.size());
-    for (const std::string& arg : args) {
-        result.push_back(arg.c_str());
-    }
-    return result;
-}
-
 } // namespace
 
 ClangIndex::ClangIndex() {
@@ -285,6 +276,10 @@ namespace {
 // A parse that produced no translation unit, as a result.
 ParseResult failedParse(const std::string& filePath, int errorCode) {
     ParseResult result;
+    if (errorCode == CXError_Crashed) {
+        result.stopped = true;   // said by the quarantine
+        return result;
+    }
     Diagnostic diagnostic;
     diagnostic.severity = Severity::Fatal;
     diagnostic.message = "failed to parse translation unit (libclang error code " + std::to_string(errorCode) + ")";
@@ -325,13 +320,18 @@ std::vector<Diagnostic> Parser::diagnose(const std::string& filePath, const std:
     for (const UnsavedFile& b : buffers) {
         unsaved.push_back(unsavedFileFor(b.path, b.text));
     }
-    std::vector<const char*> args = toCStrings(compileArgs);
     CXTranslationUnit raw = nullptr;
-    const CXErrorCode error = clang_parseTranslationUnit2(index_.get(), filePath.c_str(), args.data(), static_cast<int>(args.size()),
-                                                          unsaved.empty() ? nullptr : unsaved.data(),
-                                                          static_cast<unsigned>(unsaved.size()), CXTranslationUnit_KeepGoing, &raw);
+    const CXErrorCode error = detail::parseUnit(index_.get(), "check", filePath, compileArgs, unsaved, CXTranslationUnit_KeepGoing, &raw);
     if (error != CXError_Success || raw == nullptr) {
-        return failedParse(filePath, static_cast<int>(error)).diagnostics;
+        std::vector<Diagnostic> failed = failedParse(filePath, static_cast<int>(error)).diagnostics;
+        if (error == CXError_Crashed) {   // an empty list would say the code is fine
+            Diagnostic crashed;
+            crashed.severity = Severity::Fatal;
+            crashed.message = "not checked: libclang crashed on this file";
+            crashed.location.file = filePath;
+            failed.push_back(std::move(crashed));
+        }
+        return failed;
     }
     UniqueTranslationUnit tu(raw);
     return collectDiagnostics(tu.get());
@@ -343,9 +343,11 @@ ParseResult Session::update(const std::string& filePath, const std::string& cont
                             const std::vector<std::string>& compileArgs) {
     std::lock_guard<std::mutex> lock(mutex_);
 
-    if (unit_ && path_ == filePath && args_ == compileArgs) {
-        CXUnsavedFile unsavedFile = unsavedFileFor(filePath, content);
-        if (clang_reparseTranslationUnit(unit_.get(), 1, &unsavedFile, clang_defaultReparseOptions(unit_.get())) == 0) {
+    std::vector<std::string> spelled = compileArgs;
+    spelled.push_back("-fspell-checking");   // "did you mean" and its fix: libclang leaves it out unless asked
+    if (unit_ && path_ == filePath && args_ == spelled) {
+        const CXErrorCode error = detail::reparseUnit(unit_.get(), "reparse", filePath, content, spelled);
+        if (error == CXError_Success) {
             ++reparses_;
             return readTranslationUnit(unit_.get());
         }
@@ -354,14 +356,12 @@ ParseResult Session::update(const std::string& filePath, const std::string& cont
 
     unit_.reset();
     CXErrorCode error = CXError_Success;
-    std::vector<std::string> args = compileArgs;
-    args.push_back("-fspell-checking");   // "did you mean" and its fix: libclang leaves it out unless asked
-    unit_ = parseFresh(index_.get(), filePath, content, args, sessionParseOptions(), &error);
+    unit_ = parseFresh(index_.get(), filePath, content, spelled, sessionParseOptions(), &error);
     if (!unit_) {
         return failedParse(filePath, static_cast<int>(error));
     }
     path_ = filePath;
-    args_ = compileArgs;
+    args_ = std::move(spelled);
     ++parses_;
     return readTranslationUnit(unit_.get());
 }
@@ -450,6 +450,111 @@ std::string typeOf(CXCursor cursor) {
     return toStdString(clang_getTypeSpelling(clang_getCursorType(cursor)));
 }
 
+// "18 (0x12)"; a negative number's hex is its bits in `bytes` bytes.
+std::string integerText(unsigned long long bits, bool isSigned, long long bytes) {
+    const unsigned long long mask = bytes > 0 && bytes < 8 ? (1ull << (bytes * 8)) - 1 : ~0ull;
+    char hex[32];
+    std::snprintf(hex, sizeof(hex), " (0x%llX)", bits & mask);
+    return (isSigned ? std::to_string(static_cast<long long>(bits)) : std::to_string(bits)) + hex;
+}
+
+bool isUnsignedKind(CXTypeKind kind) {
+    return kind >= CXType_Bool && kind <= CXType_UInt128;
+}
+
+std::string enumeratorValue(CXCursor enumerator) {
+    const CXType type = clang_getCanonicalType(clang_getEnumDeclIntegerType(clang_getCursorSemanticParent(enumerator)));
+    const bool isSigned = !isUnsignedKind(type.kind);
+    const unsigned long long bits = isSigned ? static_cast<unsigned long long>(clang_getEnumConstantDeclValue(enumerator))
+                                             : clang_getEnumConstantDeclUnsignedValue(enumerator);
+    return integerText(bits, isSigned, clang_Type_getSizeOf(type));
+}
+
+// Whether the declaration is in a template, where a value may depend on its parameters.
+bool isInTemplate(CXCursor cursor) {
+    for (; !clang_Cursor_isNull(cursor) && !clang_isInvalid(clang_getCursorKind(cursor)) && !clang_isTranslationUnit(clang_getCursorKind(cursor));
+         cursor = clang_getCursorSemanticParent(cursor)) {
+        const CXCursorKind kind = clang_getCursorKind(cursor);
+        if (kind == CXCursor_ClassTemplate || kind == CXCursor_ClassTemplatePartialSpecialization || kind == CXCursor_FunctionTemplate) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The value of a const or constexpr variable; "" for one that isn't, or that only running the program can tell.
+std::string constantValue(CXCursor variable) {
+    const CXType type = clang_getCanonicalType(clang_getCursorType(variable));
+    const long long bytes = clang_Type_getSizeOf(type);
+    if (!clang_isConstQualifiedType(type) || bytes <= 0 || isInTemplate(variable)) {
+        return std::string();
+    }
+    const std::unique_ptr<void, void (*)(CXEvalResult)> result(clang_Cursor_Evaluate(variable), [](CXEvalResult r) { clang_EvalResult_dispose(r); });
+    if (result == nullptr) {
+        return std::string();
+    }
+    switch (clang_EvalResult_getKind(result.get())) {
+        case CXEval_Int: {
+            const bool isUnsigned = clang_EvalResult_isUnsignedInt(result.get()) != 0;
+            const unsigned long long bits = isUnsigned ? clang_EvalResult_getAsUnsigned(result.get())
+                                                       : static_cast<unsigned long long>(clang_EvalResult_getAsLongLong(result.get()));
+            if (type.kind == CXType_Bool) {
+                return bits != 0 ? "true" : "false";
+            }
+            return bytes > 8 ? std::string() : integerText(bits, !isUnsigned, bytes);
+        }
+        case CXEval_Float: {
+            char text[64];
+            std::snprintf(text, sizeof(text), type.kind == CXType_Float ? "%.7g" : "%.15g", clang_EvalResult_getAsDouble(result.get()));
+            return text;
+        }
+        default:
+            return std::string();
+    }
+}
+
+std::string bytesText(long long bytes) {
+    return std::to_string(bytes) + (bytes == 1 ? " byte" : " bytes");
+}
+
+// What the compiler knows beyond the declaration: a type's size and alignment, a field's place, a constant's value.
+// "" when it knows nothing (an incomplete type, one that depends on a template's parameters).
+std::string factsOf(CXCursor cursor) {
+    const CXType type = clang_getCursorType(cursor);
+    const long long size = clang_Type_getSizeOf(type);
+    switch (clang_getCursorKind(cursor)) {
+        case CXCursor_ClassDecl:
+        case CXCursor_StructDecl:
+        case CXCursor_UnionDecl:
+        case CXCursor_EnumDecl:
+        case CXCursor_TypedefDecl:
+        case CXCursor_TypeAliasDecl: {
+            const long long align = clang_Type_getAlignOf(type);
+            return size < 0 || align < 0 ? std::string() : "size " + bytesText(size) + ", alignment " + std::to_string(align);
+        }
+        case CXCursor_FieldDecl: {
+            const long long offset = clang_Cursor_getOffsetOfField(cursor);   // in bits
+            if (offset < 0) {
+                return std::string();
+            }
+            std::string text = "offset " + bytesText(offset / 8);
+            if (clang_Cursor_isBitField(cursor)) {
+                const int width = clang_getFieldDeclBitWidth(cursor);
+                return text + ", bit " + std::to_string(offset % 8) + (width < 0 ? "" : ", " + std::to_string(width) + (width == 1 ? " bit" : " bits") + " wide");
+            }
+            // For a reference libclang gives the size of what it refers to, not of the field.
+            const CXTypeKind kind = clang_getCanonicalType(type).kind;
+            return size < 0 || kind == CXType_LValueReference || kind == CXType_RValueReference ? text : text + ", size " + bytesText(size);
+        }
+        case CXCursor_VarDecl: {
+            const std::string value = constantValue(cursor);
+            return value.empty() ? value : "value " + value;
+        }
+        default:
+            return std::string();
+    }
+}
+
 std::string describe(CXCursor cursor) {
     const CXCursorKind kind = clang_getCursorKind(cursor);
     const std::string name = toStdString(clang_getCursorSpelling(cursor));
@@ -466,7 +571,7 @@ std::string describe(CXCursor cursor) {
             text = "field " + typeOf(cursor) + " " + qualified;
             break;
         case CXCursor_EnumConstantDecl:
-            text = "enumerator " + qualified + " = " + std::to_string(clang_getEnumConstantDeclValue(cursor));
+            text = "enumerator " + qualified + " = " + enumeratorValue(cursor);
             break;
         case CXCursor_FunctionDecl:
         case CXCursor_CXXMethod:
@@ -515,6 +620,10 @@ std::string describe(CXCursor cursor) {
             }
             text = qualified;
             break;
+    }
+    const std::string facts = factsOf(cursor);
+    if (!facts.empty()) {
+        text += "\n" + facts;
     }
     const std::string brief = toStdString(clang_Cursor_getBriefCommentText(cursor));
     if (!brief.empty()) {
@@ -897,12 +1006,12 @@ std::string Session::describeAt(std::size_t offset) const {
 
 std::vector<Completion> Session::completeAt(const std::string& content, std::size_t offset) const {
     std::lock_guard<std::mutex> lock(mutex_);
-    return unit_ ? detail::completionsAt(unit_.get(), path_, content, offset) : std::vector<Completion>();
+    return unit_ ? detail::completionsAt(unit_, path_, content, args_, offset) : std::vector<Completion>();
 }
 
 std::vector<Signature> Session::signaturesAt(const std::string& content, std::size_t offset) const {
     std::lock_guard<std::mutex> lock(mutex_);
-    return unit_ ? detail::signaturesAt(unit_.get(), path_, content, offset) : std::vector<Signature>();
+    return unit_ ? detail::signaturesAt(unit_, path_, content, args_, offset) : std::vector<Signature>();
 }
 
 bool Session::holds(const std::string& content) const {

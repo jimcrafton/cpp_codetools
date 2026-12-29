@@ -716,14 +716,13 @@ Crash containment as built (2026-12-26). A fault in bob costs one file its analy
 - **Stepping** passes code without lines and bob's runtime. A runtime callback into user code (`destroy` from a release)
   is stepped over; a breakpoint in it stops.
 - **Traps:** `bobRuntimeTrap(int32 reason)` and `bobContractFailed(part, message, text, file, line, column)` stop with the
-  bob line's frame selected and the message in the status line. The runtime passes a trap only its reason number, so its
-  text comes from a copy of bob's table (`src/dbg/bobruntime.cpp`; a new reason shows as its number until added). Both
-  are options, on by default.
+  bob line's frame selected and the message in the status line. The runtime passes a trap only its reason number; its
+  text is read from the program's `bobTrapReasonText` (bob P12-48, 2026-12-28). A program from an older bobc has none: then from
+  a copy (`src/dbg/bobruntime.cpp`), which no longer grows. Both are options, on by default.
 - **MCP and Python:** `debug_*` frames have `language` and `external`, stops have `selectedFrame` and a trap's `text`, and
   breakpoints have `addresses`, `enabled` and `note`. New: `debug_enable_breakpoint`.
-- **Known gaps:** a breakpoint on a bob `for` header stops each time round (bobc gives the increment the same line);
-  right after Step Into, on the message's header line, variables may be "not available here"; `dx` prints `.` for
-  characters beyond Latin-1.
+- **Known gap:** `dx` prints `.` for characters beyond Latin-1. Fixed in bobc 2026-12-28 (P12-46, P12-47), with tests here: a
+  breakpoint on a `for` header stops once, and Step Into lands on the message's first statement, where its variables show.
 - Tests: `DebugLines.*`, `DebugBob.*` (cppdebug_tests), `ABuildForDebuggingHasDebugInformation` (cppbuild_tests),
   `CodetoolsDebugGui.ABobProgramStopsInItsMessageAndAtItsTrap`.
 

@@ -20,6 +20,8 @@ add_executable(cpptools_tests
     test_projectindex.cpp
     test_includeanalysis.cpp
     test_completionsession.cpp
+    test_quarantine.cpp
+    test_localfiles.cpp
     test_classprovider.cpp
 )
 

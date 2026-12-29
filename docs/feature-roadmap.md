@@ -59,7 +59,7 @@ All on the existing libclang session and project index. No new dependency.
 | 21 | Find references in the editor (Shift+F12), with the kind filter | `ProjectIndex::referencesTo(usr)` (CL-3a) + a results panel; this is most of feature 10 | **Built** 2026-12-27 for C++ and bob, see "Find references and rename as built" |
 | 21b | Rename in the editor (F2) | An inline box over the name; ClassEdits' one undo step over all files | **Built** 2026-12-27 for C++ and bob, same section |
 | 22 | Code completion and signature help | `clang_codeCompleteAt` on a **separate completion translation unit** per active editor, with `CacheCompletionResults`, refreshed when idle; not on the diagnostics session (benchmark baseline, below) | **Built** 2026-12-24: `cpptools::CompletionSession` on a worker per file (`CompletionUnit.h`, the last 2 files kept, an option), signature help on `(` and `,`. Median 52 ms after an edit ([benchmarks.md](benchmarks.md)) |
-| 23 | Hover info: type, doc comment, size/alignment, constant value | cursor type + `clang_Cursor_getRawCommentText`; folds in feature 14 | Basic hover built (C++ and bob); size, alignment and values are new |
+| 23 | Hover info: type, doc comment, size/alignment, constant value | cursor type + `clang_Cursor_getRawCommentText`; folds in feature 14 | **Built** 2026-12-28 for C++: size and alignment of a type, offset and size of a field (bits for a bit-field), the value of an enumerator and of a constant (hex too for integers); nothing for incomplete or dependent types. bob shows what its own hover says, which has no sizes or offsets |
 | 24 | Go to symbol in file / workspace (Ctrl+Shift+O / Ctrl+T) | the outline and the index | **Built** 2026-12-27 for C++ and bob, with Go to File (Ctrl+P), see "Go to symbol and find in files as built" |
 | 25 | Find in files | A search on a worker into the References panel; editable multibuffer (CCE-24) later | **Built** 2026-12-27 with Replace all, same section |
 | 26 | Semantic highlighting | Feature 1's overlay | **Built** 2026-12-28 for C++ and bob, same section as 20 |
@@ -623,6 +623,8 @@ read than in the Output panel. The win is splitting it by target and step, so ea
 - **Kept per folder:** the last 20 records, in the folder's private state, so "slower than last time" and "was this
   failing before" can be answered.
 
+**Run and debug from the Products tab** is built (2026-12-28, [ide-plan.md](ide-plan.md) "As built (2026-12-28)"); the build log below is not.
+
 **In the Products tab:** under each product's Build Time, a **Last build** node beside Sources and Links, for example
 "failed, 2 errors · 41 s · 12:03". Its children:
 - **Errors and warnings:** that target's only, grouped by file, the first error marked (below).
@@ -831,7 +833,9 @@ captures everything already). BI-4's MSBuild binary log needs its reader (a docu
 - Built: COMDAT sizes per instantiation from the `.obj` files. To build: rank by emitted size across the target;
   the config selector (ide-plan table: "still open").
 
-### 14. Constant evaluation on hover — *Planned*, part of feature 23.
+### 14. Constant evaluation on hover — **Built** 2026-12-28, part of feature 23.
+- `clang_EvalResult` on `const`/`constexpr` variables and the enumerator's value, in the hover's facts line (`src/parser.cpp`
+  `factsOf`). Not the value of any expression under the pointer, and not strings.
 
 ### 15. Build-configuration switcher — *Partly built*
 - Built: inactive `#if` fade for the current flags. To build: switch configuration (preset, Debug/Release, later

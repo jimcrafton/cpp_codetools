@@ -8,6 +8,8 @@
 #include <ProjectExplorer.h>
 #include <WorkspaceInfo.h>
 
+#include <cpptools/quarantine.h>
+
 #include <newui/runloop.h>
 #include <newui/utils.h>
 
@@ -36,6 +38,87 @@ namespace codetools
             }
             it = open ? std::next(it) : listed_.erase(it);
         }
+        showStopped(documents);
+    }
+
+    std::size_t CppLanguageController::pollKey() const
+    {
+        return static_cast<std::size_t>(cpptools::Quarantine::instance().revision());
+    }
+
+    void CppLanguageController::showStopped(const std::vector<OpenDocument>& documents)
+    {
+        const auto keyOf = [](const std::string& path) { return newui::toLowerCase(newui::normalizePath(path)); };
+        const std::string folder = explorer_->folder().empty() ? std::string() : keyOf(explorer_->folder()) + "/";
+        std::set<std::string> open;
+        for (const OpenDocument& document : documents)
+        {
+            open.insert(keyOf(document.path));
+        }
+        std::map<std::string, std::string> now;
+        for (const cpptools::Quarantine::Stopped& file : cpptools::Quarantine::instance().stopped())
+        {
+            const std::string key = keyOf(file.path);
+            if (open.count(key) != 0 || (!folder.empty() && key.rfind(folder, 0) == 0))   // not another folder's
+            {
+                now[key] = file.path;
+            }
+        }
+        for (const auto& [key, path] : stopped_)
+        {
+            if (now.count(key) == 0)
+            {
+                build_->setLiveProblems(kStoppedSource, std::filesystem::u8path(path), {});
+            }
+        }
+        for (const auto& [key, path] : now)
+        {
+            if (stopped_.count(key) != 0)
+            {
+                continue;
+            }
+            build::Diagnostic row;
+            row.severity = build::Severity::Warning;   // Problems doesn't list notes
+            row.file = std::filesystem::u8path(path);
+            row.line = 1;
+            row.column = 1;
+            row.code = "clang.stopped";
+            row.message = kStoppedNote;
+            row.tool = kStoppedSource;
+            build_->setLiveProblems(kStoppedSource, row.file, {row});
+        }
+        for (const OpenDocument& document : documents)
+        {
+            const bool stopped = now.count(keyOf(document.path)) != 0;
+            if (stopped)
+            {
+                document.editor->setNotice(std::string(kStoppedNote) + ". It is analyzed again when its text changes.", "Try again");
+                noticed_.insert(document.path);
+            }
+            else if (noticed_.erase(document.path) != 0)
+            {
+                document.editor->setNotice("", "");
+            }
+        }
+        stopped_ = std::move(now);
+    }
+
+    void CppLanguageController::tryAgain(const std::string& path)
+    {
+        if (!cpptools::Quarantine::instance().isStopped(path))
+        {
+            return;
+        }
+        cpptools::Quarantine::instance().release(path);
+        if (CodeToolsVsix::CppEditor* editor = editorFor(path))
+        {
+            editor->analyzeAgain();
+        }
+        if (CodeToolsVsix::ProjectExplorer* explorer = explorer_->explorer())
+        {
+            explorer->readAgain(path);   // the index left it out too
+        }
+        sync();
     }
 
     void CppLanguageController::showProblems(const std::string& path, const CodeToolsVsix::CppEditor& editor)
@@ -284,6 +367,10 @@ namespace codetools
             return newui::SyncReturn::Handled;
         }));
         showProblems(path, editor);   // found before this was connected
+        connections.emplace_back(editor.onNoticeAction.add([this, path](CodeToolsVsix::CppEditor&) {
+            loop_->post(this, [this, path]() { tryAgain(path); });   // not inside the button's own event: the notice goes
+            return newui::SyncReturn::Handled;
+        }));
         connections.emplace_back(editor.textControl()->onCharTyped.add([this, path, completion = editor.completion()](newui::TextControl&, wchar_t typed) {
             // (A comma in the call shown already: signatureCaretMoved() asks.)
             if (typed == L'(' || (typed == L',' && !completion->signaturesOpen()))

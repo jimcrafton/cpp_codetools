@@ -51,7 +51,7 @@
           type: "Label",
           name: "fcFontLabel",
           text: "Font",
-          style: { type: "LabelStyle", text: "Font", textAlignment: "Left", textColor: "WindowText" },
+          style: { type: "LabelStyle", text: "Font", textAlignment: "Left", textRole: "WindowText" },
           desiredSize: { type: "Size", width: 36, height: 20 },
           desiredSizeOverride: true
         },
@@ -66,7 +66,7 @@
           type: "Label",
           name: "fcSizeLabel",
           text: "Size",
-          style: { type: "LabelStyle", text: "Size", textAlignment: "Left", textColor: "WindowText" },
+          style: { type: "LabelStyle", text: "Size", textAlignment: "Left", textRole: "WindowText" },
           desiredSize: { type: "Size", width: 32, height: 20 },
           desiredSizeOverride: true
         },
@@ -120,7 +120,7 @@
               type: "Label",
               name: "fcItemTitle",
               text: "",
-              style: { type: "LabelStyle", text: "", textAlignment: "Left", textColor: "WindowText", font: { type: "Font", name: "Segoe UI", size: 13, bold: true } },
+              style: { type: "LabelStyle", text: "", textAlignment: "Left", textRole: "WindowText", font: { type: "Font", name: "Segoe UI", size: 13, bold: true } },
               desiredSize: { type: "Size", width: 0, height: 20 },
               desiredSizeOverride: true
             },
@@ -174,19 +174,19 @@
                 { type: "Toggle", name: "fcBold", desiredSize: { type: "Size", width: 18, height: 18 }, desiredSizeOverride: true },
                 {
                   type: "Label", name: "fcBoldLabel", text: "Bold",
-                  style: { type: "LabelStyle", text: "Bold", textAlignment: "Left", textColor: "WindowText" },
+                  style: { type: "LabelStyle", text: "Bold", textAlignment: "Left", textRole: "WindowText" },
                   desiredSize: { type: "Size", width: 44, height: 20 }, desiredSizeOverride: true
                 },
                 { type: "Toggle", name: "fcItalic", desiredSize: { type: "Size", width: 18, height: 18 }, desiredSizeOverride: true },
                 {
                   type: "Label", name: "fcItalicLabel", text: "Italic",
-                  style: { type: "LabelStyle", text: "Italic", textAlignment: "Left", textColor: "WindowText" },
+                  style: { type: "LabelStyle", text: "Italic", textAlignment: "Left", textRole: "WindowText" },
                   desiredSize: { type: "Size", width: 44, height: 20 }, desiredSizeOverride: true
                 },
                 { type: "Toggle", name: "fcUnderline", desiredSize: { type: "Size", width: 18, height: 18 }, desiredSizeOverride: true },
                 {
                   type: "Label", name: "fcUnderlineLabel", text: "Underline",
-                  style: { type: "LabelStyle", text: "Underline", textAlignment: "Left", textColor: "WindowText" },
+                  style: { type: "LabelStyle", text: "Underline", textAlignment: "Left", textRole: "WindowText" },
                   desiredSize: { type: "Size", width: 70, height: 20 }, desiredSizeOverride: true
                 },
                 {

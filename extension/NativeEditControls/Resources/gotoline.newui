@@ -17,12 +17,8 @@
   },
   style: {
     type: "ViewStyle",
-    backgroundFill: {
-      type: "Fill",
-      kind: "Color",
-      color: "ControlBackground"
-    },
-    borderFill: "ControlBorder",
+    backgroundRole: "ControlBackground",
+    borderRole: "ControlBorder",
     borderWidth: 1,
     rectRadius: 10,
     elevation: 32.0
@@ -54,7 +50,7 @@
           style: {
             type: "LabelStyle",
             text: "Go to line",
-            textColor: "DisabledText",
+            textRole: "DisabledText",
             font: {
               type: "Font",
               name: "Segoe UI",
@@ -77,7 +73,7 @@
             name: "Consolas",
             size: 13
           },
-          textColor: "ControlText",
+          textRole: "ControlText",
           desiredSize: {
             type: "Size",
             width: 190,
@@ -105,7 +101,7 @@
       style: {
         type: "LabelStyle",
         text: "",
-        textColor: "DisabledText",
+        textRole: "DisabledText",
         font: {
           type: "Font",
           name: "Segoe UI",

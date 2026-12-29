@@ -195,7 +195,7 @@ TEST(CodetoolsGui, HoverSaysWhatACppNameIsAndF12OpensItsDefinition) {
         });
     };
     EXPECT_TRUE(hoverSays(text.find("total;") + 1, "local int total")) << "tooltip: '" << app.tooltipText() << "'";
-    EXPECT_TRUE(hoverSays(text.find("Item item") + 1, "struct Item\nOne thing for sale.")) << "tooltip: '" << app.tooltipText() << "'";
+    EXPECT_TRUE(hoverSays(text.find("Item item") + 1, "struct Item\nsize 4 bytes, alignment 4\nOne thing for sale.")) << "tooltip: '" << app.tooltipText() << "'";
     EXPECT_TRUE(hoverSays(text.find("cost") + 1, "method int Item::cost() const")) << "tooltip: '" << app.tooltipText() << "'";
 
     app.clickAt(app.textPoint("cppEditorText", text.find("cost") + 1));

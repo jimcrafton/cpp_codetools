@@ -22,7 +22,7 @@
           type: "Label",
           name: "buildStatus",
           text: "",
-          style: { type: "LabelStyle", text: "", textColor: "WindowText" },
+          style: { type: "LabelStyle", text: "", textRole: "WindowText" },
           layoutParams: { type: "FlexLayoutParams", weight: 1 },
           desiredSize: { type: "Size", width: 0, height: 20 },
           desiredSizeOverride: true

@@ -82,6 +82,8 @@ namespace CodeToolsVsix
         bool analyzes() const { return analysis_ == Analysis::Full; }
         // The user wants all of it for this file whatever its size, until another is loaded or it is closed.
         void analyzeAnyway();
+        // Runs the pass that parses the text again, though it hasn't changed.
+        void analyzeAgain();
         // The line comment Ctrl+/ toggles: "//" for C++, "#" for CMake, bob and Python, none (no toggle) for plain text.
         static std::wstring lineCommentFor(FileKind kind);
 

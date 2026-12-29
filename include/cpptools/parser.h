@@ -32,6 +32,7 @@ struct UnsavedFile {
 struct ParseResult {
     std::vector<Symbol> symbols;
     std::vector<Diagnostic> diagnostics;
+    bool stopped = false;   // libclang crashed on this text, now or before (Quarantine): there is nothing else here
 };
 
 // A byte range [offset, offset + length) in the file a Session is holding, for a rename.
@@ -190,7 +191,8 @@ public:
     std::vector<OutlineSymbol> outline() const;
 
     // What the name at byte `offset` is, for a tooltip: its kind and declaration ("local int total",
-    // "method int Item::cost() const", "class Item"), then its brief doc comment on the next line if it has one.
+    // "method int Item::cost() const", "class Item"), then a line of what the compiler knows (a type's size and alignment, a field's offset
+    // and size, a constant's value; an enumerator's is in its declaration), then its brief doc comment, each if there is one.
     // Empty when the offset isn't on a name (or nothing is parsed). Macros aren't seen (no preprocessing record).
     std::string describeAt(std::size_t offset) const;
     // Whether the last update() parsed exactly `content` (else offsets into it may point elsewhere).
@@ -224,7 +226,7 @@ private:
 
     mutable std::mutex mutex_;
     ClangIndex index_;
-    std::unique_ptr<CXTranslationUnitImpl, TranslationUnitDeleter> unit_;
+    mutable std::unique_ptr<CXTranslationUnitImpl, TranslationUnitDeleter> unit_;   // a crash in a completion drops it
     std::string path_;
     std::vector<std::string> args_;
     std::size_t parses_ = 0;
