@@ -50,6 +50,13 @@
           text: "Push",
           desiredSize: { type: "Size", width: 64, height: 24 },
           desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "repositoryHistory",
+          text: "History",
+          desiredSize: { type: "Size", width: 64, height: 24 },
+          desiredSizeOverride: true
         }
       ]
     },

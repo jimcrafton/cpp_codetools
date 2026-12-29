@@ -22,6 +22,7 @@ namespace codetools
     class GitController;
     class GitDiffController;
     class GitPanel;
+    class HistoryController;
     class SshKeyController;
 
     // The files two commits differ in, in a quick pick: picking one shows its diff. Plain: RepositoryController's own member.
@@ -49,7 +50,7 @@ namespace codetools
 
         // Before ChangesController::bind(), whose panel shows it.
         RepositoryModel& model();
-        void bind(IdeContext& context, GitController& git, GitDiffController& diffs, BranchController& branches, ChangesController& changes,
+        void bind(IdeContext& context, GitController& git, GitDiffController& diffs, HistoryController& history, BranchController& branches, ChangesController& changes,
                   QuickPickController& quickPick, SshKeyController& sshKeys);
         void shutdown();
 
@@ -75,6 +76,7 @@ namespace codetools
 
         void merge(const std::string& branch);
         void giveUpMerge();
+        void deleteMerged();
         void renameBranch(const std::string& branch);
         void pushBranch(const git::Branch& branch);
         void compareWithCurrent(const std::string& branch);
@@ -104,11 +106,13 @@ namespace codetools
         IdeContext* context_ = nullptr;
         GitController* git_ = nullptr;
         GitDiffController* diffs_ = nullptr;
+        HistoryController* history_ = nullptr;
         BranchController* branches_ = nullptr;
         QuickPickController* quickPick_ = nullptr;
         SshKeyController* sshKeys_ = nullptr;
         RepositoryModel* model_ = nullptr;   // owned (createOwned)
         GitPanel* panel_ = nullptr;          // the dock's; null once it is gone
+        static constexpr std::size_t kNamesShown = 15;   // in a question
         ComparePicker picker_;
         std::uint64_t question_ = 0;         // an answer to an older one is dropped
     };

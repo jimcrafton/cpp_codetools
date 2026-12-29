@@ -138,7 +138,8 @@ that only if profiling on LLVM shows spawning git is too slow for gutter diffs.
 | 35b | "Write the commit message" button | Small | Claude panel (Zed ships the same) |
 | 35c | Merge conflicts: marker highlighting with keep mine / theirs / both | Small | Lexer-level |
 | 35c | Three-way merge editor | Large | |
-| 35c | File history, branch graph | Medium–large | |
+| 35c | Branch graph | Medium–large | Built 2026-12-29 (the History tab, below) |
+| 35c | History of one file | Small | |
 
 Things to get right from the start:
 - **Line endings:** fetch the committed text with `git cat-file --filters`, so `core.autocrlf` doesn't mark every line
@@ -193,7 +194,13 @@ Things to get right from the start:
   `core.sshCommand`. Azure DevOps takes only RSA; Bitbucket's SSH host is `ssh.bitbucket.org`.
 - **MCP**: `git_status`, `git_diff`, `git_log`, `git_blame` read; `git_commit` asks every time. Fetch, pull, push and branches are left
   to the user. **Python**: `codetools.git`.
-- **Not there**: deleted lines inline, what changed inside a submodule, staging single lines, side by side, 35c.
+- **History tab** (`git/history`, `ide/git/History*`; Git > History, the Repository view's button, a branch's "Show in History"): the graph of
+  all branches, the main one always the straight line on the left. It opens with commits in a row folded; the switch is remembered. Picking a
+  branch, or clicking its label, fades the rest and says when the main branch got it and by which commit. A commit's files open as diffs; it can
+  be compared with what is checked out, or branched from. Read only otherwise: no rebase or cherry-pick. The last 50,000 commits.
+- **The Repository view's branches** are grouped by whether the main branch has them, with how many commits it lacks, or since when it has them;
+  "Delete the N merged branches..." asks, then uses `git branch -d`.
+- **Not there**: deleted lines inline, what changed inside a submodule, staging single lines, the rest of 35c.
 
 ### 36. Linux and macOS — *New* (2026-12-21)
 
@@ -237,7 +244,8 @@ inline peek.
 | CMake | MSVC options (`/utf-8`, `/MD`, DLL copy helper) | Guard per platform | Small |
 
 **Order:**
-1. Merge newui `cpptools` with `linuxport` and `macport`; Windows stays green.
+1. Merge newui `cpptools` with `linuxport` and `macport`; Windows stays green. **Done 2026-12-27:** cpp_codetools builds
+   against newui's `main`, so the branch counts above are history.
 2. Headless cpp_codetools on Linux (WSL): libraries, unit tests, `cpptools_bench`; process and socket ports.
 3. Editors into the view tree, on Windows.
 4. The IDE window on Linux, then macOS (the platform glue above).
@@ -996,11 +1004,13 @@ milestone 4 on 2026-12-15, since those views land better in an editor people alr
 Four lanes can run at once on separate branches (git worktrees, one Claude Code session each): they touch different
 files, or a different repo.
 
+**Status 2026-12-29:** lanes 1 and 2 are done. Lane 3 has its feature 34 part done, the rest is open. Lane 4 is open.
+
 | Lane | Work | Files / repo | Start | Must land before |
 |---|---|---|---|---|
-| **1. Scripting** (main line) | 37: PY-0 → PY-3 | New `src/scripting/`, console panel, Python CMake, `lex` Python lexer; PY-1 refactors `ide/Mcp*.cpp` | Now | Anything that adds MCP tools |
-| **2. newui branch merge** | 36 step 1: newui `cpptools` + `linuxport` + `macport` | **The newui repo** | Now | cpp_codetools moving to the merged branch (a short adaptation branch after, mostly newui's text API changes) |
-| **3. Self-contained new code** | 34 first (NP-0 New File, NP-1 Add Target, NP-2 New Project, NP-3 templates; priority raised 2026-12-22); COFF → LLVM object library; 36 step 2 pieces (`process.cpp` on POSIX, MCP pipe → Unix socket, CMake guards); doc and tracker drift fixes | `src/cmakemodel`, templates, `src/analysis/coffobj.cpp`, `src/build/process.cpp`, `src/mcp/pipe.cpp` | Now | — (34's MCP tool after PY-1) |
+| **1. Scripting** (main line) | 37: PY-0 → PY-3 | New `src/scripting/`, console panel, Python CMake, `lex` Python lexer; PY-1 refactors `ide/Mcp*.cpp` | **Done** 2026-12-24, PY-4 too | Anything that adds MCP tools |
+| **2. newui branch merge** | 36 step 1: newui `cpptools` + `linuxport` + `macport` | **The newui repo** | **Done** 2026-12-27, all in newui's `main` | cpp_codetools moving to the merged branch (a short adaptation branch after, mostly newui's text API changes) |
+| **3. Self-contained new code** | 34 first (NP-0 New File, NP-1 Add Target, NP-2 New Project, NP-3 templates; priority raised 2026-12-22); COFF → LLVM object library; 36 step 2 pieces (`process.cpp` on POSIX, MCP pipe → Unix socket, CMake guards); doc and tracker drift fixes | `src/cmakemodel`, templates, `src/analysis/coffobj.cpp`, `src/build/process.cpp`, `src/mcp/pipe.cpp` | 34 **done** 2026-12-24 (NP-0 to NP-4); the rest now | — (34's MCP tool after PY-1) |
 | **4. Editors into the view tree** | `ide-plan.md` open question 3; 36 step 3 | `NativeEditor` and its four subclasses, `DocumentTabs` | Now | Every editor feature: 20–28 in the editor, 35a's gutter |
 
 Later, also separate: the LLDB backend (a new file behind `include/dbg/session.h`; needs a Linux or Mac machine),
@@ -1010,13 +1020,10 @@ lane 4 in particular).
 **Keep serial:**
 - **Editors:** lane 4 → M4's editor features → 35a's gutter. In parallel, every merge collides in `CppEditor` and
   `DocumentTabs`.
-- **MCP layer:** PY-1 moves all ~50 tools; new tools (New Project, git, assembly view) wait for it or are written
-  against the host interfaces from the start.
-- **newui text APIs:** lane 2's cpp_codetools adaptation and lane 4 both touch editor text calls; land lane 2's
-  adaptation first (likely the smaller).
+- **MCP layer:** done with PY-1; new tools are written against the host interfaces.
+- **newui text APIs:** lane 2's cpp_codetools adaptation has landed, so lane 4 no longer waits for it.
 
 Shared files between lanes: the root `CMakeLists.txt` and menu/command registration in `ide/` (small, quick conflicts).
-Lane 2 is the most time-sensitive: every commit on newui's `cpptools` branch or either port makes the merge harder.
 
 Other tracks continue on their own plans: bob B-3 onward (needs bobc work), Claude panel C-7, CL-6, the debugger
 leftovers (watches, function breakpoints, data tips, shared MCP mode, and a host program for DLL targets, feature 34),

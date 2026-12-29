@@ -653,12 +653,14 @@ add_library(git STATIC
     src/git/alignment.cpp
     src/git/words.h
     src/git/repository.cpp
+    src/git/history.cpp
     src/git/sshkeys.cpp
     include/git/client.h
     include/git/status.h
     include/git/changes.h
     include/git/alignment.h
     include/git/repository.h
+    include/git/history.h
     include/git/sshkeys.h)
 target_include_directories(git PUBLIC include)
 target_link_libraries(git PUBLIC cppbuild PRIVATE claudepanel paths)
@@ -976,6 +978,9 @@ add_executable(codetools
     ide/git/DiffText.cpp
     ide/git/Declarations.cpp
     ide/git/DiffView.cpp
+    ide/git/HistoryController.cpp
+    ide/git/HistoryModel.cpp
+    ide/git/HistoryView.cpp
     ide/git/GitController.cpp
     ide/git/GitCredentials.cpp
     ide/git/GitDiffController.cpp

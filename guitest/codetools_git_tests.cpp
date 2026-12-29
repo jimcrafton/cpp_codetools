@@ -713,8 +713,110 @@ TEST(GitGui, TheRepositoryViewListsAndChangesTheRepository) {
     EXPECT_TRUE(rowsHave(app, "tag v1")) << repositoryRows(app);
 
     app.doubleClickAt(repositoryRow(app, "branch", "other"));
-    EXPECT_TRUE(rowsHave(app, "branch other no upstream, current")) << repositoryRows(app);
+    EXPECT_TRUE(rowsHave(app, "branch other 1 commit, not pushed, current")) << repositoryRows(app);
     EXPECT_TRUE(has(repo.git("branch --show-current"), "other"));
+}
+
+TEST(GitGui, MergedBranchesAreDeletedTogether) {
+    Repo repo;
+    for (const std::string name : { "one", "two" }) {
+        repo.git("switch -q -c " + name + " main");
+        repo.write(name + ".cpp", "int x;\n");
+        repo.git("add -A");
+        repo.git("commit -q -m " + name);
+        repo.git("switch -q main");
+        repo.git("merge -q --no-ff -m Merge-" + name + " " + name);
+    }
+    repo.git("switch -q -c open");
+    repo.write("a.cpp", kChanged);
+    repo.git("commit -q -a -m Open");
+    repo.git("switch -q main");
+    guitest::App app(CODETOOLS_EXE, repo.arguments());
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.property("statusBranch", "text") == "\"main\""; })) << state(app);
+    app.chooseMenuItem("menuBar", "Git", "Repository");
+    ASSERT_TRUE(rowsHave(app, "command Delete the 2 merged branches")) << repositoryRows(app);
+    for (const guitest::DrawnItem& item : app.items("repositoryView")) {
+        if (item.kind == "command") {
+            app.clickAt(item.center(), true, false);   // a message box: it doesn't get idle
+            break;
+        }
+    }
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return has(app.messageBoxText(), "Delete these 2 branches?"); })) << app.messageBoxText();
+    app.pressKey('Y');
+    EXPECT_TRUE(rowsHave(app, "branch one", false)) << repositoryRows(app);
+    const std::string left = repo.git("branch --format=%(refname:short)");
+    EXPECT_TRUE(!has(left, "one") && !has(left, "two") && has(left, "open") && has(left, "main")) << left;
+}
+
+TEST(GitGui, TheHistoryTabShowsBranchesAndTheirCommits) {
+    Repo repo;
+    repo.git("switch -q -c work");
+    repo.write("w.cpp", "int w;\n");
+    repo.git("add -A");
+    repo.git("commit -q -m Work-one");
+    repo.git("switch -q main");
+    for (int i = 0; i < 6; ++i) {
+        repo.write("a.cpp", "int a" + std::to_string(i) + ";\n");
+        repo.git("commit -q -a -m Main-" + std::to_string(i));
+    }
+    repo.git("merge -q --no-ff -m Merge-work work");
+    const auto rows = [](guitest::App& app) {
+        std::string all;
+        for (const guitest::DrawnItem& item : app.items("gitHistoryView")) {
+            all += item.kind + " " + item.text + " [" + item.detail + "]" + (item.selected ? " selected" : "") + "\n";
+        }
+        return all;
+    };
+    const auto shows = [&rows](guitest::App& app, const std::string& part) {
+        return waitFor(std::chrono::seconds(20), [&]() { return has(rows(app), part); });
+    };
+    guitest::App app(CODETOOLS_EXE, repo.arguments());
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.property("statusBranch", "text") == "\"main\""; })) << state(app);
+    app.chooseMenuItem("menuBar", "Git", "History");
+    ASSERT_TRUE(shows(app, "merge Merge-work [main] selected")) << rows(app);
+    EXPECT_TRUE(has(rows(app), "fold ")) << rows(app);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return has(app.property("historyFileCount", "text"), "1 file"); }));
+
+    // A fold opens at a click, and all of them with the switch.
+    for (const guitest::DrawnItem& item : app.items("gitHistoryView")) {
+        if (item.kind == "fold") {
+            app.clickAt(item.center());
+            break;
+        }
+    }
+    EXPECT_TRUE(shows(app, "commit Main-5 [] selected") || shows(app, "commit Main-4 [] selected")) << rows(app);
+    app.clickSegment("historyFolds", 1);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return !has(rows(app), "fold "); })) << rows(app);
+    EXPECT_TRUE(shows(app, "commit First")) << rows(app);
+
+    // Finding: the first that has it is selected.
+    app.click("historyFind");
+    app.type(L"work-one");
+    EXPECT_TRUE(shows(app, "commit Work-one [work] selected")) << rows(app);
+    EXPECT_TRUE(has(app.property("historyAbout", "text"), "1 commit has")) << app.property("historyAbout", "text");
+    app.key(VK_ESCAPE);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return !has(rows(app), "faded"); })) << rows(app);
+
+    // What the commit changed.
+    app.click("historyShowChanges");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() {
+        for (const guitest::DrawnItem& tab : app.items("documentTabs")) {
+            if (tab.selected && has(tab.text, "w.cpp (")) {
+                return true;
+            }
+        }
+        return false;
+    })) << state(app);
+
+    // From the Repository view, for one branch; and it follows what is committed elsewhere.
+    app.chooseMenuItem("menuBar", "Git", "Repository");
+    ASSERT_TRUE(rowsHave(app, "branch work")) << repositoryRows(app);
+    app.chooseContextMenuItem(repositoryRow(app, "branch", "work"), "Show in History");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return has(app.property("historyAbout", "text"), "work: 1 commit, in main since"); }))
+        << app.property("historyAbout", "text");
+    repo.write("a.cpp", "int later;\n");
+    repo.git("commit -q -a -m Later");
+    EXPECT_TRUE(shows(app, "commit Later [main")) << rows(app);
 }
 
 TEST(GitGui, AnSshKeyIsMadeWithItsPassphrase) {

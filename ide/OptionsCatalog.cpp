@@ -126,6 +126,8 @@ namespace codetools
             boolOption(S::kGitBlame, "Text Editor/Git", "Who changed the line",
                        "Show who last changed the caret's line, when, and the commit's summary at the end of the line."),
             choiceOption(S::kDiffLayout, "Text Editor/Git", "Diffs open", "As one text or as two. The switch in a diff changes this too.", { "unified", "side by side" }),
+            choiceOption(S::kHistoryShows, "Text Editor/Git", "History shows", "Commits in a row as one line, or each. The switch in the History tab changes this too.",
+                         { "branches and merges", "every commit" }),
             boolOption(S::kInactiveNotes, "Text Editor/C++", "Notes on inactive code",
                        "Show a short note, such as \"inactive: depends on FEATURE_X\", after the first line the preprocessor skips."),
             boolOption(S::kFadeInactive, "Text Editor/C++", "Fade inactive code", "Keep syntax colors in skipped code, faded toward the background."),

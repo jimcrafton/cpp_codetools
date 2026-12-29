@@ -9,6 +9,7 @@
 #include "GitDiffController.h"
 #include "GitModel.h"
 #include "GitPanel.h"
+#include "HistoryController.h"
 #include "RepositoryView.h"
 #include "SshKeyController.h"
 
@@ -87,12 +88,13 @@ namespace codetools
         return *model_;
     }
 
-    void RepositoryController::bind(IdeContext& context, GitController& git, GitDiffController& diffs, BranchController& branches, ChangesController& changes,
+    void RepositoryController::bind(IdeContext& context, GitController& git, GitDiffController& diffs, HistoryController& history, BranchController& branches, ChangesController& changes,
                                     QuickPickController& quickPick, SshKeyController& sshKeys)
     {
         context_ = &context;
         git_ = &git;
         diffs_ = &diffs;
+        history_ = &history;
         branches_ = &branches;
         quickPick_ = &quickPick;
         sshKeys_ = &sshKeys;
@@ -182,7 +184,7 @@ namespace codetools
         {
             return;
         }
-        git_->read<git::RepositoryInfo>(this, [](git::Client& client) { return git::readRepository(client); }, [this, asked](git::RepositoryInfo info) {
+        git_->read<git::RepositoryInfo>(this, [before = model_->ready() ? model_->info() : git::RepositoryInfo()](git::Client& client) { return git::readRepository(client, &before); }, [this, asked](git::RepositoryInfo info) {
             if (asked == question_ && git_->client() != nullptr)
             {
                 model_->set(std::move(info), git_->model().root().u8string(), git_->client()->trusted(), static_cast<std::int64_t>(std::time(nullptr)));
@@ -250,6 +252,7 @@ namespace codetools
             context_->commands->run("git.addWorktree");
             break;
         case Kind::Setting:
+        case Kind::Command:
             break;
         }
     }
@@ -273,6 +276,9 @@ namespace codetools
         case Kind::Setting:
             row.id == RepositoryModel::kTrust ? static_cast<void>(context_->commands->run(GitController::kTrustCommand)) : changeIdentity();
             break;
+        case Kind::Command:
+            deleteMerged();
+            break;
         case Kind::Remote:
         case Kind::Tag:
             break;   // nothing that is meant by it: the menu has it all
@@ -281,6 +287,10 @@ namespace codetools
 
     void RepositoryController::showMenu(const RepositoryRow& row, const newui::Point& at)
     {
+        if (row.kind == Kind::Command)
+        {
+            return;
+        }
         auto* menu = createOwned<newui::MenuItem>();
         for (MenuEntry& entry : menuOf(row))
         {
@@ -375,7 +385,9 @@ namespace codetools
         const std::string here = git_->model().branchText();
         if (row.current)
         {
-            std::vector<MenuEntry> entries = { { "Pu&ll", [this]() { context_->commands->run("git.pull"); } },
+            std::vector<MenuEntry> entries = { { "Show in &History", [this, row]() { history_->show(row.id); } },
+                                               line,
+                                               { "Pu&ll", [this]() { context_->commands->run("git.pull"); } },
                                                { "&Push", [this]() { context_->commands->run("git.push"); } },
                                                line,
                                                { "&Rename...", [this, row]() { renameBranch(row.id); } },
@@ -386,7 +398,9 @@ namespace codetools
             }
             return entries;
         }
-        std::vector<MenuEntry> entries = { { row.remote ? "&Switch to a Local Copy" : "&Switch to " + row.text, [this, row]() { branches_->switchToBranch(row.id, row.remote); } },
+        std::vector<MenuEntry> entries = { { "Show in &History", [this, row]() { history_->show(row.id); } },
+                                           line,
+                                           { row.remote ? "&Switch to a Local Copy" : "&Switch to " + row.text, [this, row]() { branches_->switchToBranch(row.id, row.remote); } },
                                            { "&Merge Into " + here + "...", [this, row]() { merge(row.id); } },
                                            line };
         if (!row.remote)
@@ -474,6 +488,34 @@ namespace codetools
         {
             run("Give up the merge", { "merge", "--abort" });
         }
+    }
+
+    void RepositoryController::deleteMerged()
+    {
+        const std::vector<std::string> branches = model_->mergedBranches();
+        if (branches.empty())
+        {
+            return;
+        }
+        const std::string& main = model_->info().main;
+        std::string names;
+        for (std::size_t i = 0; i < branches.size() && i < kNamesShown; ++i)
+        {
+            names += "\n" + branches[i];
+        }
+        if (branches.size() > kNamesShown)
+        {
+            names += "\nand " + std::to_string(branches.size() - kNamesShown) + " more";
+        }
+        if (!confirm((branches.size() == 1 ? "Delete this branch?" : "Delete these " + std::to_string(branches.size()) + " branches?") + "\n" + names + "\n\n" + main +
+                         " has all their commits. Branches on remotes stay.", "Delete Merged Branches"))
+        {
+            return;
+        }
+        // Moved since they were listed, or not in what is checked out: git refuses those.
+        std::vector<std::string> args = { "branch", "-d", "--" };
+        args.insert(args.end(), branches.begin(), branches.end());
+        run("Delete merged branches", std::move(args));
     }
 
     void RepositoryController::renameBranch(const std::string& branch)

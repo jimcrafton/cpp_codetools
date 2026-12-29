@@ -100,6 +100,9 @@ std::filesystem::path findOnPath(const std::string& exe, const Environment& env)
 
 namespace {
 
+// pump() looks at the pipe every 15 ms: with the default 4 KB, a program that writes more waits for it each time.
+constexpr DWORD kOutputPipeBytes = 1 << 20;
+
 std::wstring environmentBlock(const Environment& env) {
     // CreateProcess wants the block sorted case-insensitively, which the map already is.
     std::wstring block;
@@ -146,7 +149,7 @@ bool Process::start(const ProcessOptions& options, LineHandler onLine, ExitHandl
     SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
     HANDLE readRaw = nullptr;
     HANDLE writeRaw = nullptr;
-    if (!::CreatePipe(&readRaw, &writeRaw, &inherit, 0)) {
+    if (!::CreatePipe(&readRaw, &writeRaw, &inherit, kOutputPipeBytes)) {
         error = lastError("CreatePipe");
         return false;
     }
@@ -161,7 +164,7 @@ bool Process::start(const ProcessOptions& options, LineHandler onLine, ExitHandl
     if (options.errorLines) {
         HANDLE r = nullptr;
         HANDLE w = nullptr;
-        if (!::CreatePipe(&r, &w, &inherit, 0)) {
+        if (!::CreatePipe(&r, &w, &inherit, kOutputPipeBytes)) {
             error = lastError("CreatePipe");
             return false;
         }
@@ -342,7 +345,7 @@ struct Stream {
         if (available == 0) {
             return false;
         }
-        char buffer[8192];
+        char buffer[65536];
         DWORD got = 0;
         if (!::ReadFile(pipe, buffer, (std::min)(available, static_cast<DWORD>(sizeof(buffer))), &got, nullptr) || got == 0) {
             done = true;

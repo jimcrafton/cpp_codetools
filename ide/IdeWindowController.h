@@ -49,6 +49,7 @@ namespace codetools
     class SshKeyController;
     class GitController;
     class GitDiffController;
+    class HistoryController;
     class GitEditorController;
     class LanguageCommandsController;
     class FindInFilesController;
@@ -147,6 +148,7 @@ namespace codetools
         FormatController* format_ = nullptr;   // owned (createOwned)
         GitController* git_ = nullptr;         // owned (createOwned), as the four below
         GitDiffController* gitDiffs_ = nullptr;
+        HistoryController* history_ = nullptr;
         GitEditorController* gitEditors_ = nullptr;
         ChangesController* changes_ = nullptr;
         BranchController* branches_ = nullptr;

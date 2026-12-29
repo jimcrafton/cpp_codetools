@@ -2,6 +2,7 @@
 #include <git/alignment.h>
 #include <git/changes.h>
 #include <git/client.h>
+#include <git/history.h>
 #include <git/repository.h>
 #include <git/sshkeys.h>
 #include <git/status.h>
@@ -682,10 +683,82 @@ TEST_F(GitRepo, ARepositorysBranchesStashesTagsAndWorktrees) {
     EXPECT_TRUE(git::readRepository(client()).merging);
 }
 
+TEST_F(GitRepo, ReadsMuchOutputWithoutWaiting) {
+    // 8 MB, which was half a minute through a pipe of 4 KB looked at every 15 ms.
+    const std::string big(std::size_t{8} << 20, 'x');
+    write("big.txt", big);
+    run({"add", "-A"});
+    run({"commit", "-q", "-m", "Big"});
+    client();
+    const auto start = std::chrono::steady_clock::now();
+    EXPECT_EQ(client().query({"cat-file", "blob", "HEAD:big.txt"}).out.size(), big.size());
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(10));
+}
+
+TEST_F(GitRepo, HowBranchesStandAgainstTheMainOne) {
+    write("a.txt", "one\n");
+    commit("First");
+    run({"switch", "-q", "-c", "merged"});
+    write("b.txt", "b\n");
+    commit("Side");
+    run({"switch", "-q", "main"});
+    run({"branch", "passed"});
+    write("a.txt", "two\n");
+    commit("Second");
+    run({"merge", "-q", "--no-edit", "merged"});
+    run({"switch", "-q", "-c", "open"});
+    write("c.txt", "c\n");
+    commit("Third");
+    run({"tag", "-a", "v1", "-m", "a tag"});
+    write("c.txt", "d\n");
+    commit("Fourth");
+
+    const git::RepositoryInfo info = git::readRepository(client());
+    EXPECT_EQ(info.main, "main");
+    const auto branch = [&info](const std::string& name) {
+        return *std::find_if(info.branches.begin(), info.branches.end(), [&name](const git::Branch& one) { return one.name == name; });
+    };
+    EXPECT_EQ(branch("open").notInMain, 2u);
+    EXPECT_FALSE(branch("open").inMain);
+    EXPECT_TRUE(branch("merged").inMain);
+    EXPECT_GT(branch("merged").inMainSince, 0);
+    EXPECT_TRUE(branch("passed").inMain);
+    EXPECT_EQ(branch("passed").inMainSince, 0) << "it has no line of its own";
+    const git::RepositoryInfo again = git::readRepository(client(), &info);
+    EXPECT_EQ(again.main, "main");
+    EXPECT_EQ(again.branches[0].notInMain, info.branches[0].notInMain);
+
+    const git::History history = git::readHistory(client());
+    ASSERT_EQ(history.commits.size(), 6u);
+    EXPECT_FALSE(history.more);
+    EXPECT_EQ(history.commits[0].subject, "Fourth");
+    EXPECT_EQ(history.head, history.commits[0].id);
+    EXPECT_EQ(history.commits[0].author, "Test Person");
+    EXPECT_EQ(history.commits[0].email, history.userEmail);
+    const auto tag = std::find_if(history.refs.begin(), history.refs.end(), [](const git::Ref& ref) { return ref.kind == git::Ref::Kind::Tag; });
+    ASSERT_NE(tag, history.refs.end());
+    EXPECT_EQ(tag->commit, history.commits[1].id) << "the commit, not the tag's own object";
+    const git::Comparison last = git::filesOf(client(), history.commits.front());
+    ASSERT_EQ(last.files.size(), 1u);
+    EXPECT_EQ(last.files[0].path, "c.txt");
+    EXPECT_EQ(last.files[0].from, history.commits[1].id);
+    const git::Comparison root = git::filesOf(client(), history.commits.back());
+    ASSERT_EQ(root.files.size(), 1u);
+    EXPECT_EQ(root.files[0].state, git::FileState::Added);
+    const std::string stamp = git::historyStamp(client());
+    EXPECT_EQ(git::historyStamp(client()), stamp);
+    run({"branch", "another"});
+    EXPECT_NE(git::historyStamp(client()), stamp);
+    const git::History cut = git::readHistory(client(), 2);
+    EXPECT_TRUE(cut.more && cut.commits.size() == 2);
+}
+
 TEST_F(GitRepo, AnEmptyRepositoryHasNothingToList) {
     const git::RepositoryInfo info = git::readRepository(client());
     EXPECT_TRUE(info.branches.empty() && info.remotes.empty() && info.stashes.empty() && info.tags.empty());
     EXPECT_EQ(info.worktrees.size(), 1u);
+    EXPECT_TRUE(info.main.empty());
+    EXPECT_TRUE(git::readHistory(client()).commits.empty());
 }
 
 TEST(SshKeys, WhatSshSays) {

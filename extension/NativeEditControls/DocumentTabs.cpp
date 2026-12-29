@@ -676,6 +676,9 @@ namespace CodeToolsVsix
         const bool dark = newui::UIColorManager::isDarkMode();
         std::string file = newui::wideToUtf8(path);
         std::vector<std::string> icons;
+        if (type == DocumentType::History) {
+            return icons;   // not a file
+        }
         if (type == DocumentType::Diff) {
             file = file.substr(0, file.rfind(" ("));   // "a.cpp (staged changes)": the file it is of
         } else if (const std::string state = fileStates_ != nullptr ? fileStates_->iconFor(file, dark) : std::string(); !state.empty()) {

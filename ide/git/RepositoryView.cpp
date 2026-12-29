@@ -37,10 +37,10 @@ namespace codetools
         const BLFontMetrics& metrics = face->metrics();
         const double y = bounds.top() + (bounds.size().height - metrics.ascent - metrics.descent) * 0.5 + metrics.ascent;
         const double right = bounds.left() + bounds.size().width - kEdge;
-        const double left = bounds.left() + (row.heading ? kEdge : kIndent);
+        const double left = bounds.left() + (row.group ? kGroupIndent : row.heading ? kEdge : kIndent);
         ctx.save();
         ctx.clip_to_rect(BLRect(bounds.left(), bounds.top(), bounds.size().width, bounds.size().height));
-        if (row.heading && index > 0)
+        if (row.heading && !row.group && index > 0)
         {
             ctx.set_fill_style(color(Role::ControlBorder));
             ctx.fill_rect(BLRect(bounds.left(), bounds.top(), bounds.size().width, 1.0));
@@ -64,13 +64,13 @@ namespace codetools
         const double wanted = font.measureText(row.detail).width;
         const double half = (right - left) * 0.5;
         const double detailLeft = wanted > half ? right - half : right - wanted;
-        ctx.set_fill_style(color(row.heading ? Role::LinkText : Role::MutedText));
+        ctx.set_fill_style(color(row.heading ? Role::LinkText : row.merged ? Role::DiffAddedMark : Role::MutedText));
         if (!row.detail.empty())
         {
             newui::fillText(ctx, newui::pixelSnappedText(ctx, BLPoint(detailLeft, y)), *face, row.detail);
         }
         ctx.clip_to_rect(BLRect(bounds.left(), bounds.top(), detailLeft - kEdge - bounds.left(), bounds.size().height));
-        ctx.set_fill_style(color(row.heading ? Role::MutedText : Role::ControlText));
+        ctx.set_fill_style(color(row.group ? Role::MutedText : row.kind == RepositoryRow::Kind::Command ? Role::LinkText : Role::ControlText));
         newui::fillText(ctx, newui::pixelSnappedText(ctx, BLPoint(left, y)), *face, row.text);
         ctx.restore();
     }
@@ -154,7 +154,7 @@ namespace codetools
             return newui::SyncReturn::Ignored;
         });
         for (const auto& [name, command] : { std::pair<const char*, const char*>{ "repositoryFetch", "git.fetch" }, { "repositoryPull", "git.pull" },
-                                             { "repositoryPush", "git.push" } })
+                                             { "repositoryPush", "git.push" }, { "repositoryHistory", "git.history" } })
         {
             buttons_.push_back(need<newui::Button>(name));
             connect(buttons_.back()->onClick, [this, command = std::string(command)](newui::Control&) {
@@ -187,6 +187,10 @@ namespace codetools
                 {
                     ask(Action::Menu, *row, at);
                 }
+                else if (rows_->rows()[*row].kind == RepositoryRow::Kind::Command)
+                {
+                    ask(Action::Open, *row, at);
+                }
             }
             else if ((buttons & newui::mbmLeftButton) != 0 && at.x >= list_->bounds().size().width - RepositoryListItem::kButtonWidth &&
                      !rows_->rows()[*row].detail.empty())
@@ -197,7 +201,7 @@ namespace codetools
         });
         connect(list_->onMouseDblClick, [this](newui::View&, const newui::Point& at, std::uint32_t, std::uint32_t) {
             const std::optional<std::size_t> row = rowAt(at.y);
-            if (row && !rows_->isHeading(*row))
+            if (row && !rows_->isHeading(*row) && rows_->rows()[*row].kind != RepositoryRow::Kind::Command)   // that is one click
             {
                 ask(Action::Open, *row, at);
             }
@@ -305,7 +309,7 @@ namespace codetools
 
     void RepositoryView::automationItems(std::vector<newui::AutomationItem>& out) const
     {
-        static constexpr const char* kKinds[] = { "branch", "remote", "stash", "tag", "worktree", "setting" };
+        static constexpr const char* kKinds[] = { "branch", "remote", "stash", "tag", "worktree", "setting", "command" };
         const newui::Point origin = rootToLocal(list_->localToRoot(newui::Point(0.0f, 0.0f)));
         const std::optional<std::size_t> selected = list_->selectedIndex();
         float top = origin.y;

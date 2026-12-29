@@ -21,12 +21,15 @@ namespace codetools
             Stash,
             Tag,
             Worktree,
-            Setting
+            Setting,
+            Command   // a line that does something: `id` says what
         };
         Kind kind = Kind::Branch;
         bool heading = false;
+        bool group = false;    // a heading inside a part
+        bool merged = false;   // a branch whose commits the main one has
         std::string text;      // "main", "Branches"
-        std::string detail;    // on the right: "2 ahead, 1 behind"; a heading's button: "New..."
+        std::string detail;    // on the right: "2 commits, not pushed"; a heading's button: "New..."
         std::string id;        // what git calls it: a branch's name, a stash's commit, a worktree's folder; a setting's command
         bool remote = false;   // a branch on a remote
         bool current = false;  // the branch that is checked out
@@ -40,10 +43,13 @@ namespace codetools
     public:
         static constexpr const char* kIdentity = "identity";
         static constexpr const char* kTrust = "trust";
+        static constexpr const char* kDeleteMerged = "deleteMerged";
 
         bool ready() const { return ready_; }
         const git::RepositoryInfo& info() const { return info_; }
         const std::vector<RepositoryRow>& rows() const { return rows_; }
+        // Local branches that can go: the main one has their commits, and none is checked out anywhere.
+        std::vector<std::string> mergedBranches() const;
 
         void set(git::RepositoryInfo info, const std::string& root, bool trusted, std::int64_t now);
         void clear();
@@ -53,6 +59,9 @@ namespace codetools
 
     private:
         void addRows(const std::string& root, bool trusted, std::int64_t now);
+        void addBranches(std::int64_t now);
+        RepositoryRow& add(RepositoryRow::Kind kind, const std::string& text, const std::string& detail, const std::string& id);
+        void addHeading(RepositoryRow::Kind kind, const std::string& text, const std::string& button, bool group = false);
 
         bool ready_ = false;
         git::RepositoryInfo info_;

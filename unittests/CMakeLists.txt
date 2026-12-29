@@ -122,7 +122,7 @@ if(MSVC)
 endif()
 
 # git_tests - parsers and patches, and the client on repositories the tests make (skipped without git).
-add_executable(git_tests test_git.cpp)
+add_executable(git_tests test_git.cpp test_git_history.cpp)
 target_link_libraries(git_tests PRIVATE git paths GTest::gtest_main)
 if(MSVC)
     target_compile_options(git_tests PRIVATE /utf-8)
@@ -171,6 +171,7 @@ add_executable(ide_tests test_text_edits.cpp ../ide/hosts/TextEdits.cpp test_wor
     test_references_model.cpp ../ide/ReferencesModel.cpp ../extension/NativeEditControls/SymbolQueries.cpp
     test_file_search.cpp ../ide/FileSearch.cpp
     test_diff_text.cpp ../ide/git/DiffText.cpp ../ide/git/Declarations.cpp
+    test_history_model.cpp ../ide/git/HistoryModel.cpp
     test_toolbars.cpp ../ide/CommandsController.cpp ../ide/ToolbarTray.cpp ../ide/ToolbarsController.cpp)
 target_include_directories(ide_tests PRIVATE "${CMAKE_SOURCE_DIR}/ide" "${CMAKE_SOURCE_DIR}/include" "${CMAKE_SOURCE_DIR}/extension/NativeEditControls")
 target_link_libraries(ide_tests PRIVATE newui paths cppbuild classmodel claudepanel cmakemodel lex git cpptools cpptools_codegen GTest::gtest_main)

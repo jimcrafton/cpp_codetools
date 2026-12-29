@@ -4,6 +4,7 @@
 #include "CommandsController.h"
 
 #include "git/DiffView.h"
+#include "git/HistoryView.h"
 
 #include <ClassDiagramEditor.h>
 #include <ClassEdits.h>
@@ -55,6 +56,10 @@ namespace codetools
             else if (type == DocumentType::Diff)
             {
                 editor = std::make_unique<DiffEditor>(parent);
+            }
+            else if (type == DocumentType::History)
+            {
+                editor = std::make_unique<HistoryEditor>(parent);
             }
             else if (type == DocumentType::Designer)
             {

@@ -31,6 +31,7 @@ namespace CodeToolsVsix
         static constexpr Def kSemanticHighlighting{ "CodeTools.editor.semanticHighlighting", "true" };   // names colored by what they stand for (C++, bob)
         static constexpr Def kGitBlame{ "CodeTools.editor.gitBlame", "true" };   // who last changed the caret's line, at its end
         static constexpr Def kDiffLayout{ "CodeTools.git.diffLayout", "unified" };   // how a diff tab opens (codetools IDE): "unified", "side by side"
+        static constexpr Def kHistoryShows{ "CodeTools.git.historyShows", "branches and merges" };   // a History tab's rows: that, or "every commit"
         static constexpr Def kFadeInactive{ "CodeTools.editor.fadeInactive", "true" };   // skipped code keeps its colors, faded
         static constexpr Def kFadeStrength{ "CodeTools.editor.fadeStrength", "70" };   // percent, 0..100
         static constexpr Def kCompletionUnits{ "CodeTools.editor.completionUnits", "2" };   // files kept parsed for completion, 1..8

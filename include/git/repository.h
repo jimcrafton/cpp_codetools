@@ -23,6 +23,10 @@ struct Branch {
     std::string commit;
     std::int64_t time = 0;  // its last commit's
     std::string subject;
+    // Against the main branch (RepositoryInfo::main).
+    std::size_t notInMain = 0;     // its commits that the main one doesn't have
+    bool inMain = false;           // it has them all
+    std::int64_t inMainSince = 0;  // when they were merged; 0: not known, or it has no line of its own
 };
 
 struct Remote {
@@ -51,6 +55,7 @@ struct Worktree {
 };
 
 struct RepositoryInfo {
+    std::string main;                 // the main branch; empty: none
     std::vector<Branch> branches;     // local, then remote; the last used first
     std::vector<Remote> remotes;
     std::vector<Stash> stashes;       // stash@{0} first
@@ -65,7 +70,8 @@ struct RepositoryInfo {
     const Branch* currentBranch() const;
 };
 
-RepositoryInfo readRepository(Client& client);
+// `before`: what it said last, to save asking again what can't have changed.
+RepositoryInfo readRepository(Client& client, const RepositoryInfo* before = nullptr);
 // The parts of it, for tests.
 std::vector<Branch> parseBranches(const std::string& output);
 std::vector<Worktree> parseWorktrees(const std::string& output);
@@ -95,6 +101,7 @@ struct Comparison {
     bool ok = false;
     std::vector<ComparedFile> files;
 };
+std::vector<ComparedFile> parseNameStatus(const std::string& output, const std::string& from, const std::string& to);   // of diff --name-status -z
 Comparison compareCommits(Client& client, const std::string& from, const std::string& to);
 // What `branch` has that `base` hasn't: since they parted.
 Comparison compareBranches(Client& client, const std::string& base, const std::string& branch);

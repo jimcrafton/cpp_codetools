@@ -45,7 +45,8 @@ enum class DocumentType : int32_t
     CppSource = 1, // CppEditor - source text + cpptools-derived outline.
     Designer = 2,  // DesignerEditor - placeholder today; a future visual designer surface.
     ClassDiagram = 3, // ClassDiagramEditor - a .ctdiagram (the codetools IDE only).
-    Diff = 4 // Two versions of a file, no file itself (the codetools IDE only: ide/git/DiffView).
+    Diff = 4, // Two versions of a file, no file itself (the codetools IDE only: ide/git/DiffView).
+    History = 5 // A repository's commits, no file (the codetools IDE only: ide/git/HistoryView).
 };
 
 // Creates a new CppEditorControl - a real newui::RootView (standalone, no Application/Frame) -

@@ -1,12 +1,17 @@
 #include <git/repository.h>
 
+#include <git/history.h>
+
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
+#include <unordered_map>
 
 namespace git {
 
 namespace {
+
+constexpr std::size_t kMaxCompared = 20000;   // commits
 
 std::vector<std::string> split(const std::string& text, char end) {
     std::vector<std::string> parts;
@@ -251,12 +256,66 @@ static void readConfig(Client& client, RepositoryInfo& info) {
     }
 }
 
-RepositoryInfo readRepository(Client& client) {
+// How each branch stands against the main one.
+static void compareWithMain(Client& client, RepositoryInfo& info, const RepositoryInfo* before) {
+    const auto same = [](const Branch& a, const Branch& b) { return a.name == b.name && a.remote == b.remote && a.commit == b.commit; };
+    const auto find = [&same](const std::vector<Branch>& all, const Branch& one) {
+        return std::find_if(all.begin(), all.end(), [&](const Branch& other) { return same(other, one); });
+    };
+    if (before != nullptr && before->branches.size() == info.branches.size() &&
+        std::all_of(info.branches.begin(), info.branches.end(), [&](const Branch& one) { return find(before->branches, one) != before->branches.end(); })) {
+        info.main = before->main;
+        for (Branch& branch : info.branches) {
+            const Branch& was = *find(before->branches, branch);
+            branch.notInMain = was.notInMain;
+            branch.inMain = was.inMain;
+            branch.inMainSince = was.inMainSince;
+        }
+        return;
+    }
+    const History history = readHistory(client, kMaxCompared);
+    info.main = history.main;
+    const Ref* main = history.refNamed(history.main);
+    if (main == nullptr) {
+        return;
+    }
+    const CommitGraph graph(history.commits);
+    const std::size_t top = graph.indexOf(main->commit);
+    std::unordered_map<std::string, std::size_t> ahead;   // by commit, when not all of the history was read
+    if (history.more) {
+        for (const std::string& one : linesOf(asked(client, {"for-each-ref", "--format=%(objectname) %(ahead-behind:" + main->commit + ")", "refs/heads", "refs/remotes"}))) {
+            const std::vector<std::string> parts = split(one, ' ');
+            if (parts.size() == 3) {
+                ahead[parts[0]] = static_cast<std::size_t>(number(parts[1]));
+            }
+        }
+    }
+    for (Branch& branch : info.branches) {
+        const std::size_t tip = graph.indexOf(branch.commit);
+        if (branch.commit == main->commit) {
+            branch.inMain = true;
+        } else if (tip != CommitGraph::kNone && top != CommitGraph::kNone && !history.more) {
+            const CommitGraph::Story story = graph.storyOf(tip, top);
+            branch.inMain = story.into != CommitGraph::kNone;
+            branch.notInMain = branch.inMain ? 0 : story.count;
+            branch.inMainSince = branch.inMain && !story.straight ? history.commits[story.into].time : 0;
+        } else {
+            // Git before 2.41 has no ahead-behind: a call for each.
+            const auto counted = ahead.find(branch.commit);
+            branch.notInMain = counted != ahead.end() ? counted->second
+                                                      : static_cast<std::size_t>(number(line(client, {"rev-list", "--count", branch.commit, "^" + main->commit, "--"})));
+            branch.inMain = branch.notInMain == 0;
+        }
+    }
+}
+
+RepositoryInfo readRepository(Client& client, const RepositoryInfo* before) {
     RepositoryInfo info;
     info.branches = parseBranches(asked(client, {"for-each-ref", "--sort=-committerdate",
                                                  "--format=%(refname)%01%(HEAD)%01%(symref)%01%(upstream:short)%01%(upstream:track)%01%(objectname)%01"
                                                  "%(committerdate:unix)%01%(contents:subject)",
                                                  "refs/heads", "refs/remotes"}));
+    compareWithMain(client, info, before);
     readConfig(client, info);
     for (const std::string& one : split(asked(client, {"log", "-g", "-z", "--format=%H%x01%ct%x01%gs", "refs/stash", "--"}), '\0')) {
         const std::vector<std::string> parts = split(one, '\x01');
@@ -277,13 +336,9 @@ RepositoryInfo readRepository(Client& client) {
     return info;
 }
 
-Comparison compareCommits(Client& client, const std::string& from, const std::string& to) {
-    std::vector<std::string> args = diffArguments();
-    args.insert(args.end(), {"--name-status", "--find-renames", "-z", "--end-of-options", from, to, "--"});
-    const Output output = client.query(args);
-    Comparison comparison;
-    comparison.ok = output.ok();
-    const std::vector<std::string> parts = output.ok() ? split(output.out, '\0') : std::vector<std::string>();
+std::vector<ComparedFile> parseNameStatus(const std::string& output, const std::string& from, const std::string& to) {
+    std::vector<ComparedFile> files;
+    const std::vector<std::string> parts = split(output, '\0');
     for (std::size_t at = 0; at + 1 < parts.size() && !parts[at].empty();) {
         ComparedFile file;
         const char letter = parts[at][0];
@@ -296,8 +351,20 @@ Comparison compareCommits(Client& client, const std::string& from, const std::st
         file.oldPath = letter == 'R' ? parts[at + 1] : std::string();
         file.from = file.state == FileState::Added ? std::string() : from;
         file.to = file.state == FileState::Deleted ? std::string() : to;
-        comparison.files.push_back(std::move(file));
+        files.push_back(std::move(file));
         at += two ? 3 : 2;
+    }
+    return files;
+}
+
+Comparison compareCommits(Client& client, const std::string& from, const std::string& to) {
+    std::vector<std::string> args = diffArguments();
+    args.insert(args.end(), {"--name-status", "--find-renames", "-z", "--end-of-options", from, to, "--"});
+    const Output output = client.query(args);
+    Comparison comparison;
+    comparison.ok = output.ok();
+    if (comparison.ok) {
+        comparison.files = parseNameStatus(output.out, from, to);
     }
     return comparison;
 }

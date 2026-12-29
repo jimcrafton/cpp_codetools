@@ -28,6 +28,7 @@ namespace codetools
     public:
         static constexpr float kEdge = 8.0f;
         static constexpr float kIndent = 26.0f;       // a row's text; a branch's dot is before it
+        static constexpr float kGroupIndent = 18.0f;  // a heading's inside a part
         static constexpr float kButtonWidth = 64.0f;  // a heading's, at its right end
 
         RepositoryListItem() = default;
@@ -64,7 +65,7 @@ namespace codetools
         };
         // Posted: outside the views' own events. The point: where a menu goes, on the screen.
         newui::Delegate<RepositoryView, Action, const RepositoryRow&, const newui::Point&> onAction;
-        // "git.fetch", "git.pull", "git.push". Posted.
+        // "git.fetch", "git.pull", "git.push", "git.history". Posted.
         newui::Delegate<RepositoryView, const std::string&> onCommand;
 
         void automationItems(std::vector<newui::AutomationItem>& out) const override;

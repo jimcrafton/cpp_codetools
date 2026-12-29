@@ -413,6 +413,21 @@ Release options, a scratch program. It includes the exact line diff it starts fr
 Each pair's changes, applied one by one, gave the new version. Lexing for the colors, and drawing, aren't in it. Finding the methods for the
 headings (`ide/git/Declarations`) took 0.11 ms a file on average over 1,245 C++ files, 3.0 ms at most.
 
+## Reading a repository's history
+
+2026-12-29, Release, a made-up repository with 50,000 commits, 20 branches and a merge every 25 commits.
+
+| | |
+|---|---|
+| The History tab opened, to its first rows | 0.53 s |
+| Reading and ordering the commits | 0.59 s (git's own part 0.24 s) |
+| Laying out the graph, folded / every commit (50,000 rows) | 4 ms / 17 ms |
+| A letter typed in "Find a commit", with every commit shown | 8 to 44 ms |
+| The Repository view's read | 0.75 s |
+
+It was 35 s before `build::Process` got an output pipe of 1 MB: it looks at the pipe every 15 ms, and the default holds 4 KB. Everything that
+reads much from a program gained by it.
+
 ## Smoke run (not comparable)
 
 Checked 2026-12-21 in a Linux container (2 cores, libclang 18.1.3, g++ -O2) on this repo, to prove the console

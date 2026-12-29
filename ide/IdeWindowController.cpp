@@ -27,6 +27,7 @@
 #include "git/SshKeyController.h"
 #include "git/GitController.h"
 #include "git/GitDiffController.h"
+#include "git/HistoryController.h"
 #include "git/GitEditorController.h"
 #include "git/GitModel.h"
 #include "GoToController.h"
@@ -158,6 +159,7 @@ namespace codetools
             {"View/Changes", "view.changes"},
             {"Git/Commit...", "view.changes"},
             {"Git/Repository", "view.repository"},
+            {"Git/History", "git.history"},
             {"Git/Changes in This File", "git.diffFile"},
             {"Git/Changes Not Staged Yet", "git.diffStaging"},
             {"Git/Next Change", "git.nextChange"},
@@ -283,6 +285,7 @@ namespace codetools
         references_ = root.createOwned<ReferencesController>();
         git_ = root.createOwned<GitController>();
         gitDiffs_ = root.createOwned<GitDiffController>();
+        history_ = root.createOwned<HistoryController>();
         gitEditors_ = root.createOwned<GitEditorController>();
         changes_ = root.createOwned<ChangesController>();
         branches_ = root.createOwned<BranchController>();
@@ -385,7 +388,8 @@ namespace codetools
         gitEditors_->bind(context_, *git_);
         changes_->bind(context_, *git_, *gitDiffs_, *explorer_, *claude_, repository_->model());
         branches_->bind(context_, *git_, *quickPick_);
-        repository_->bind(context_, *git_, *gitDiffs_, *branches_, *changes_, *quickPick_, *sshKeys_);
+        history_->bind(context_, *git_, *gitDiffs_, *branches_, *quickPick_);
+        repository_->bind(context_, *git_, *gitDiffs_, *history_, *branches_, *changes_, *quickPick_, *sshKeys_);
         sshKeys_->bind(context_, *git_);
         connect(gitEditors_->onShowDiff, [this](GitEditorController&, const std::string& file) {
             const std::string relative = git_->model().relative(file);
@@ -612,6 +616,10 @@ namespace codetools
             saveSetting(CodeToolsVsix::Settings::kDiffLayout.key, sideBySide ? L"\"side by side\"" : L"\"unified\"", "How diffs open is not saved: ");
             return newui::SyncReturn::Handled;
         });
+        connect(history_->onFoldChosen, [this](HistoryController&, bool folded) {
+            saveSetting(CodeToolsVsix::Settings::kHistoryShows.key, folded ? L"\"branches and merges\"" : L"\"every commit\"", "What the History tab shows is not saved: ");
+            return newui::SyncReturn::Handled;
+        });
         connect(toolbars_->onLayoutChanged, [this](ToolbarsController&) {
             saveToolbars();
             return newui::SyncReturn::Handled;
@@ -801,6 +809,7 @@ namespace codetools
         scripting_->shutdown();
         sshKeys_->shutdown();
         repository_->shutdown();
+        history_->shutdown();
         branches_->shutdown();
         changes_->shutdown();
         gitEditors_->shutdown();
