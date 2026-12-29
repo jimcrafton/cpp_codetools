@@ -901,6 +901,27 @@ TEST(ExplorerIcons, TheColoredSetDeclaresNoFixedSizeAndRastersWholeAtAnySize) {
     EXPECT_LE(p32.right, 29);
 }
 
+TEST(ExplorerIcons, EveryGitStateHasALightAndADarkIcon) {
+    const fs::path resources = fs::path(EXPLORER_TEST_FIXTURES).parent_path().parent_path().parent_path() / "extension/NativeEditControls/Resources";
+    ExplorerFileStates states;
+    for (const char* name : { "modified", "added", "deleted", "renamed" }) {
+        for (const char* part : { "", "-staged", "-partly" }) {
+            states.states[std::string("c:/p/") + name + part] = { std::string(name) + part, name };
+        }
+    }
+    states.states["c:/p/untracked"] = { "untracked", "untracked" };
+    states.states["c:/p/conflict"] = { "conflict", "conflicted" };
+    states.states["c:/p/folder"] = { "folder", "changes inside" };
+    states.ignored.insert("c:/p/build");
+    for (const bool dark : { false, true }) {
+        for (const auto& [path, state] : states.states) {
+            EXPECT_TRUE(fs::exists(resources / states.iconFor(path, dark))) << states.iconFor(path, dark);
+        }
+        EXPECT_TRUE(fs::exists(resources / states.iconFor("C:\\p\\build\\x.obj", dark))) << "in an ignored folder";
+        EXPECT_EQ(states.iconFor("C:\\p\\same.cpp", dark), "");
+    }
+}
+
 TEST(ExplorerIcons, ABadgeSelectsTheComposedIconWhereOneExistsAndLeavesTheBaseWhereNot) {
     auto node = [](ExplorerNode::Kind kind, const std::string& text, ExplorerNode::Badge badge) {
         ExplorerNode n;

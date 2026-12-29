@@ -72,12 +72,18 @@ namespace codetools
         relative_ = relative;
         kind_ = kind;
         stage_->setText(kind == DiffKind::Staged ? "Unstage Change" : "Stage Change");
-        stage_->setVisible(kind != DiffKind::Committed);
+        stage_->setVisible(kind != DiffKind::Committed && kind != DiffKind::Compared);
+    }
+
+    void DiffView::setCompared(const std::string& relative, DiffPair pair)
+    {
+        setSource(relative, DiffKind::Compared);
+        pair_ = std::move(pair);
     }
 
     void DiffView::setDiff(DiffText diff, const std::string& note)
     {
-        const char* sides = kind_ == DiffKind::Committed ? "last commit and now" : kind_ == DiffKind::Staged ? "last commit and staged" : "staged and now";
+        const std::string sides = kind_ == DiffKind::Compared ? pair_.title : kind_ == DiffKind::Committed ? "last commit and now" : kind_ == DiffKind::Staged ? "last commit and staged" : "staged and now";
         const std::string count = diff.changes.empty() ? note : std::to_string(diff.changes.size()) + (diff.changes.size() == 1 ? " change" : " changes");
         title_->setText(relative_ + ": " + sides + "   " + count);
         for (newui::Button* button : { stage_, previous_, next_ })

@@ -650,9 +650,13 @@ add_library(git STATIC
     src/git/client.cpp
     src/git/status.cpp
     src/git/changes.cpp
+    src/git/repository.cpp
+    src/git/sshkeys.cpp
     include/git/client.h
     include/git/status.h
-    include/git/changes.h)
+    include/git/changes.h
+    include/git/repository.h
+    include/git/sshkeys.h)
 target_include_directories(git PUBLIC include)
 target_link_libraries(git PUBLIC cppbuild PRIVATE claudepanel paths)
 if(MSVC)
@@ -973,6 +977,12 @@ add_executable(codetools
     ide/git/GitDiffController.cpp
     ide/git/GitEditorController.cpp
     ide/git/GitModel.cpp
+    ide/git/GitPanel.cpp
+    ide/git/RepositoryController.cpp
+    ide/git/RepositoryModel.cpp
+    ide/git/RepositoryView.cpp
+    ide/git/SshKeyController.cpp
+    ide/git/SshKeyDialog.cpp
     ide/hosts/BuildHostController.cpp
     ide/hosts/ClassHostController.cpp
     ide/hosts/CreateHostController.cpp

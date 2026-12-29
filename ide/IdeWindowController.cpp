@@ -23,6 +23,8 @@
 #include "FormatController.h"
 #include "git/BranchController.h"
 #include "git/ChangesController.h"
+#include "git/RepositoryController.h"
+#include "git/SshKeyController.h"
 #include "git/GitController.h"
 #include "git/GitDiffController.h"
 #include "git/GitEditorController.h"
@@ -155,6 +157,7 @@ namespace codetools
             {"View/References", "view.references"},
             {"View/Changes", "view.changes"},
             {"Git/Commit...", "view.changes"},
+            {"Git/Repository", "view.repository"},
             {"Git/Changes in This File", "git.diffFile"},
             {"Git/Changes Not Staged Yet", "git.diffStaging"},
             {"Git/Next Change", "git.nextChange"},
@@ -163,6 +166,11 @@ namespace codetools
             {"Git/Switch Branch...", "git.switchBranch"},
             {"Git/Create Branch...", "git.createBranch"},
             {"Git/Delete Branch...", "git.deleteBranch"},
+            {"Git/Stash Changes...", "git.stash"},
+            {"Git/Create Tag...", "git.createTag"},
+            {"Git/Add Remote...", "git.addRemote"},
+            {"Git/Add Worktree...", "git.addWorktree"},
+            {"Git/SSH Keys...", "git.sshKeys"},
             {"Git/Fetch", "git.fetch"},
             {"Git/Pull", "git.pull"},
             {"Git/Push", "git.push"},
@@ -276,6 +284,8 @@ namespace codetools
         gitEditors_ = root.createOwned<GitEditorController>();
         changes_ = root.createOwned<ChangesController>();
         branches_ = root.createOwned<BranchController>();
+        repository_ = root.createOwned<RepositoryController>();
+        sshKeys_ = root.createOwned<SshKeyController>();
         quickPick_ = root.createOwned<QuickPickController>();
         goTo_ = root.createOwned<GoToController>();
         findInFiles_ = root.createOwned<FindInFilesController>();
@@ -371,8 +381,10 @@ namespace codetools
         git_->bind(context_, *explorer_, *workspace_);
         gitDiffs_->bind(context_, *git_);
         gitEditors_->bind(context_, *git_);
-        changes_->bind(context_, *git_, *gitDiffs_, *explorer_, *claude_);
+        changes_->bind(context_, *git_, *gitDiffs_, *explorer_, *claude_, repository_->model());
         branches_->bind(context_, *git_, *quickPick_);
+        repository_->bind(context_, *git_, *gitDiffs_, *branches_, *changes_, *quickPick_, *sshKeys_);
+        sshKeys_->bind(context_, *git_);
         connect(gitEditors_->onShowDiff, [this](GitEditorController&, const std::string& file) {
             const std::string relative = git_->model().relative(file);
             if (!relative.empty())
@@ -776,6 +788,8 @@ namespace codetools
         run_->shutdown();
         terminal_->shutdown();
         scripting_->shutdown();
+        sshKeys_->shutdown();
+        repository_->shutdown();
         branches_->shutdown();
         changes_->shutdown();
         gitEditors_->shutdown();

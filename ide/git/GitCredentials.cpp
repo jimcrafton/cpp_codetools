@@ -91,6 +91,7 @@ namespace codetools
         newui::RunLoop* loop = nullptr;
         GitCredentials* owner = nullptr;
         newui::Frame* frame = nullptr;
+        bool overDialog = false;   // `frame` is a modal dialog
     };
 
     GitCredentials::GitCredentials() = default;
@@ -101,7 +102,7 @@ namespace codetools
         context_ = &context;
     }
 
-    git::ActOptions GitCredentials::options()
+    git::ActOptions GitCredentials::options(newui::Frame* parent)
     {
         finished();
         git::ActOptions options;
@@ -122,7 +123,8 @@ namespace codetools
         }
         shared_->loop = &newui::RunLoop::current();
         shared_->owner = this;
-        shared_->frame = context_->frame;
+        shared_->overDialog = parent != nullptr;
+        shared_->frame = parent != nullptr ? parent : context_->frame;
         const std::wstring name = pipeName();
         server_ = std::make_unique<mcp::PipeServer>(name, [shared = shared_](std::string line) -> std::optional<std::string> {
             json5::document request;
@@ -157,15 +159,33 @@ namespace codetools
         }
         const auto answer = std::make_shared<std::promise<std::optional<std::string>>>();
         std::future<std::optional<std::string>> wanted = answer->get_future();
-        shared->loop->post(shared->owner, [shared, prompt, answer]() {
+        const auto show = [shared, prompt, answer]() {
             if (shared->closing)
             {
+                return;
+            }
+            std::optional<std::string> known;
+            if (shared->owner->onAsked.syncCallFirst(*shared->owner, prompt, known).handled())
+            {
+                answer->set_value(known);
                 return;
             }
             GitPromptDialog dialog(prompt);
             const bool ok = dialog.showModal(shared->frame) == newui::DialogResult::Ok;
             answer->set_value(ok ? std::optional<std::string>(dialog.answer()) : std::nullopt);
-        });
+        };
+        if (shared->overDialog)
+        {
+            // Its message loop leaves what is posted until it closes.
+            shared->loop->postIdle(shared->owner, [show]() {
+                show();
+                return true;
+            });
+        }
+        else
+        {
+            shared->loop->post(shared->owner, show);
+        }
         while (wanted.wait_for(kClosingPoll) != std::future_status::ready)
         {
             if (shared->closing)

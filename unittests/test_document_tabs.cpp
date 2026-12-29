@@ -2,7 +2,7 @@
 // window - what's under test is the tab bookkeeping (which tab shows what, what closing destroys),
 // not the native child-window placement, which only a real window can show.
 
-#include "ExplorerModel.h"
+#include "../extension/NativeEditControls/ExplorerModel.h"
 #include <gtest/gtest.h>
 
 #include <chrono>

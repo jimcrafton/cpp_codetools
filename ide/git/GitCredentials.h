@@ -48,8 +48,11 @@ namespace codetools
         ~GitCredentials() override;
 
         void bind(IdeContext& context);
-        // For the next command: the variables, and the hooks that tell which process it is.
-        git::ActOptions options();
+        // For the next command: the variables, and the hooks that tell which process it is. Questions show over `parent`, an open
+        // modal dialog, else the window.
+        git::ActOptions options(newui::Frame* parent = nullptr);
+        // Before the user is asked. Handled: `answer` is what to say, or nothing to refuse.
+        newui::Delegate<GitCredentials, const std::string& /*prompt*/, std::optional<std::string>& /*answer*/> onAsked;
         // Ends the command that runs.
         void stopCommand();
         // It ended: the pipe goes.

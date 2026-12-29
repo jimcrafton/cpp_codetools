@@ -25,7 +25,16 @@ namespace codetools
     {
         Committed,   // the last commit and the file as it is now
         Unstaged,    // the staging area and the file
-        Staged       // the last commit and the staging area
+        Staged,      // the last commit and the staging area
+        Compared     // two commits: a DiffPair says which
+    };
+
+    struct DiffPair
+    {
+        std::string oldRelative;   // the file's name in `from`
+        std::string from;          // commits; empty: the file isn't in it
+        std::string to;
+        std::string title;
     };
 
     // Two versions of a file as one text that is only read (gitdiff.newui). It says what the user wants; GitDiffController does it
@@ -37,6 +46,9 @@ namespace codetools
 
         // What it is about; set once.
         void setSource(const std::string& relative, DiffKind kind);
+        void setCompared(const std::string& relative, DiffPair pair);
+        const DiffPair& pair() const { return pair_; }
+        bool filled() const { return filled_; }
         const std::string& relative() const { return relative_; }   // as git names it
         DiffKind kind() const { return kind_; }
 
@@ -61,6 +73,7 @@ namespace codetools
 
         std::string relative_;
         DiffKind kind_ = DiffKind::Committed;
+        DiffPair pair_;
         DiffText diff_;
         bool filled_ = false;
         // In the loaded child.

@@ -16,6 +16,7 @@
 
 namespace CodeToolsVsix
 {
+    struct ExplorerFileStates;
     class EditorPage;
 
     // Several documents open at once, one tab each (the testharness's stand-in for VS's own document

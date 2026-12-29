@@ -56,6 +56,8 @@ All of these live in `nativeeditcontrols_core` and already run in `testharness` 
   `docs/WorkspaceController-restructure-plan.md`, `Resources/workspace.newui`). Its docking core moves
   into newui (decided 2026-12-14; see "Docking in newui" below).
 - Layout: four dock areas around the documents (top, left, right, bottom), each behind a splitter.
+  A panel can be moved to any of them that the window has (2026-12-29): drag its tab, title or window there, or use its menu. An area
+  without panels is shut; dropping within 48 px of that edge opens it. Its side is saved with the layout (`PanelState::side`).
   The explorer is a panel in the left dock. Output and Debug are panels in a tabbed bottom dock.
   Document tabs sit in the centre. A status bar runs along the bottom.
 - Structure, as in curvy: `IdeWorkspaceController` (a `FrameController`) is a thin composition root.

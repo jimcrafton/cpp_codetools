@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../IdeContext.h"
-#include "ChangesPanel.h"
+#include "GitPanel.h"
 
 #include <newui/controllers.h>
 
@@ -19,13 +19,19 @@ namespace codetools
     class ChangesController : public newui::Controller
     {
     public:
-        void bind(IdeContext& context, GitController& git, GitDiffController& diffs, ExplorerController& explorer, ClaudeController& claude);
+        static constexpr const char* kPanel = "changes";   // the dock's
+
+        void bind(IdeContext& context, GitController& git, GitDiffController& diffs, ExplorerController& explorer, ClaudeController& claude,
+                  RepositoryModel& repository);
+        // The dock panel's body, after bind().
+        GitPanel& panel() const { return *body_; }
         void shutdown();
 
     protected:
         void beforeDestruction() override;
 
     private:
+        void show();   // the panel, at the changes
         void act(ChangesPanel::Action action);
         void showMenu(const ChangeRow& row);
         void commit(bool all);
@@ -38,7 +44,8 @@ namespace codetools
         GitController* git_ = nullptr;
         GitDiffController* diffs_ = nullptr;
         ClaudeController* claude_ = nullptr;
-        ChangesPanel* panel_ = nullptr;   // the dock's; null once it is gone
+        GitPanel* body_ = nullptr;        // the dock's; null once it is gone
+        ChangesPanel* panel_ = nullptr;   // in it; the same
         bool writing_ = false;            // Claude's next answer is the message
         std::string amended_;             // the message put in the box for the amend
     };

@@ -41,6 +41,12 @@ namespace codetools
         void bind(IdeContext& context, GitController& git, QuickPickController& quickPick);
         void shutdown();
 
+        // A branch on a remote: the local one of its name, made to follow it when there is none.
+        void switchToBranch(const std::string& name, bool remote);
+        // Asks for the name. `start`: what git calls the place, `shown` what the user does.
+        void createFrom(const std::string& start, const std::string& shown);
+        void remove(const std::string& branch);
+
     protected:
         void beforeDestruction() override;
 
@@ -58,7 +64,6 @@ namespace codetools
         void pickSwitch(const std::string& id);
         void switchTo(const std::string& branch, std::vector<std::string> args);
         void create();
-        void remove(const std::string& branch);
         void push();
         void pushNew(const std::string& remote);
         void run(const std::string& name, std::vector<std::string> args);

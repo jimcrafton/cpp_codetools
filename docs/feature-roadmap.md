@@ -154,8 +154,10 @@ Things to get right from the start:
 **As built, 35a and 35b (2026-12-28).** `include/git`, `src/git` (runs git, reads its formats, line changes and patches; no UI),
 `ide/git` (the IDE's side), `src/git/askpass_main.cpp` (`codetools_askpass.exe`).
 
-- **Status**: the branch with ahead and behind in the status bar (a click lists the branches); a letter at the right of the explorer's
-  rows, a dot on folders with changes below, ignored files dimmed. Read again about 300 ms after a save, a change on the disk or under
+- **Status**: the branch with ahead and behind in the status bar (a click lists the branches); a ringed icon left of
+  the file icon in the explorer and on editor tabs (open: not staged, filled: staged, half: partly; a dot on folders with changes below,
+  the conflict icon on those with a conflict), ignored files dimmed. Explorer rows keep the place when unchanged, tabs don't; without a
+  repository there is none. Read again about 300 ms after a save, a change on the disk or under
   `.git`, and when the window comes to the front. A `.git` file (worktrees, submodules) is followed. Timings: benchmarks.md.
 - **Change bars** in their own lane, against the last commit. A click on one shows the old
   lines with Revert (one undo step), Stage, Show Diff and next/previous. **Alt+F5 / Shift+Alt+F5** go to the next/previous change.
@@ -168,6 +170,13 @@ Things to get right from the start:
   would be text the caret moves through) and not a margin. Options > Text Editor > Git > "Who changed the line" turns it off.
 - **Branches**: switch, create, delete, fetch, pull, push (the first push asks for the remote and branch). A switch that changes are in
   the way of offers "Stash and switch". Passwords go from `codetools_askpass.exe` to the IDE's prompt; Git Credential Manager works too.
+- **Repository view** (2026-12-29; Git > Repository, or the switch at the top of the Changes panel): branches, remotes, stashes, tags,
+  worktrees, who commits, trust; a row's menu has what can be done with it, what loses something asks. Read only while it shows.
+  "Compare with" and a stash's "Show Changes" list the files in a quick pick, which opens a diff tab between two commits. Deleting a
+  branch on a server is left to the terminal.
+- **SSH key** (2026-12-29; Git > SSH Keys, or a remote's menu): use a key or make one, copy its public half, open the site's page, compare the
+  server's fingerprint, test, switch the remote. A key without a usual name (`id_ed25519`, `id_rsa`) is named in the repository's own
+  `core.sshCommand`. Azure DevOps takes only RSA; Bitbucket's SSH host is `ssh.bitbucket.org`.
 - **MCP**: `git_status`, `git_diff`, `git_log`, `git_blame` read; `git_commit` asks every time. Fetch, pull, push and branches are left
   to the user. **Python**: `codetools.git`.
 - **Not there**: deleted lines inline, what changed inside a submodule, staging single lines, side by side, 35c.

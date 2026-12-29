@@ -5,6 +5,7 @@
 
 #include <git/changes.h>
 #include <git/client.h>
+#include <git/repository.h>
 
 #include <newui/controllers.h>
 
@@ -29,6 +30,8 @@ namespace codetools
 
         // Opens the tab, or shows it again. `relative`: as git names the file.
         void show(const std::string& relative, DiffKind kind);
+        // The same for a file in two commits. `title`: what they are to the user.
+        void showCompared(const git::ComparedFile& file, const std::string& title);
 
         // Files, all of them: into the staging area, out of it, or back to what is staged (which asks).
         void stage(const std::vector<std::string>& files);
@@ -45,6 +48,7 @@ namespace codetools
             std::string note;   // why they can't be compared
         };
         // `raw`: the stored bytes, for a patch. `live`: the text in the editor, used instead of the file.
+        static Sides readCompared(git::Client& client, const std::string& relative, const DiffPair& pair);
         static Sides readSides(git::Client& client, const std::string& relative, const std::string& oldRelative, DiffKind kind, bool raw,
                                const std::optional<std::string>& live);
 
@@ -53,6 +57,8 @@ namespace codetools
 
     private:
         void addCommands();
+        void open(const std::wstring& path, const std::function<void(DiffView&)>& set);
+        static void checkText(Sides& sides);
         void hook(DiffView& view);
         void reload(DiffView& view);
         void reloadAll();

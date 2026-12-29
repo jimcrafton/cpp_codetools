@@ -136,6 +136,28 @@ namespace codetools
                 return sides;
             }
         }
+        checkText(sides);
+        return sides;
+    }
+
+    GitDiffController::Sides GitDiffController::readCompared(git::Client& client, const std::string& relative, const DiffPair& pair)
+    {
+        Sides sides;
+        const git::Output before = pair.from.empty() ? git::Output() : client.blob(pair.from + ":" + (pair.oldRelative.empty() ? relative : pair.oldRelative));
+        const git::Output after = pair.to.empty() ? git::Output() : client.blob(pair.to + ":" + relative);
+        if ((!pair.from.empty() && !before.ok()) || (!pair.to.empty() && !after.ok()))
+        {
+            sides.note = "git can't read it";   // another repository in this one, or a commit that is gone
+            return sides;
+        }
+        sides.before = before.out;
+        sides.after = after.out;
+        checkText(sides);
+        return sides;
+    }
+
+    void GitDiffController::checkText(Sides& sides)
+    {
         std::wstring text;
         if (git::isLfsPointer(sides.before) != git::isLfsPointer(sides.after))
         {
@@ -145,7 +167,6 @@ namespace codetools
         {
             sides.note = "Not a UTF-8 text file";
         }
-        return sides;
     }
 
     bool GitDiffController::isOpen(const DiffView* view) const
@@ -174,7 +195,22 @@ namespace codetools
         {
             return;
         }
-        const std::wstring path = newui::utf8ToWide(git_->model().absolute(relative) + tabSuffix(kind));
+        open(newui::utf8ToWide(git_->model().absolute(relative) + tabSuffix(kind)), [&](DiffView& view) { view.setSource(relative, kind); });
+    }
+
+    void GitDiffController::showCompared(const git::ComparedFile& file, const std::string& title)
+    {
+        if (!git_->model().ready())
+        {
+            return;
+        }
+        const auto id = [](const std::string& commit) { return commit.empty() ? std::string("nothing") : commit.substr(0, 8); };
+        open(newui::utf8ToWide(git_->model().absolute(file.path) + " (" + id(file.from) + " to " + id(file.to) + ")"),
+             [&](DiffView& view) { view.setCompared(file.path, { file.oldPath, file.from, file.to, title }); });
+    }
+
+    void GitDiffController::open(const std::wstring& path, const std::function<void(DiffView&)>& set)
+    {
         CodeToolsVsix::DocumentTabs& tabs = context_->documents->tabs();
         if (tabs.find(path))
         {
@@ -190,7 +226,7 @@ namespace codetools
             {
                 return false;
             }
-            editor->view()->setSource(relative, kind);
+            set(*editor->view());
             hook(*editor->view());
             reload(*editor->view());
             return true;
@@ -237,6 +273,10 @@ namespace codetools
             view.setDiff({}, "No repository is open");
             return;
         }
+        if (view.kind() == DiffKind::Compared && view.filled())
+        {
+            return;   // commits don't change
+        }
         std::optional<std::string> live;
         if (view.kind() == DiffKind::Committed)
         {
@@ -252,9 +292,9 @@ namespace codetools
             DiffText diff;
             std::string note;
         };
-        git_->read<std::shared_ptr<Shown>>(this, [relative = view.relative(), old = oldPathOf(view.relative()), kind = view.kind(), live](git::Client& client) {
+        git_->read<std::shared_ptr<Shown>>(this, [relative = view.relative(), old = oldPathOf(view.relative()), kind = view.kind(), pair = view.pair(), live](git::Client& client) {
             auto shown = std::make_shared<Shown>();
-            const Sides sides = readSides(client, relative, old, kind, false, live);
+            const Sides sides = kind == DiffKind::Compared ? readCompared(client, relative, pair) : readSides(client, relative, old, kind, false, live);
             shown->note = sides.note.empty() ? "No changes" : sides.note;
             if (sides.note.empty())
             {

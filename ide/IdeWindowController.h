@@ -45,6 +45,8 @@ namespace codetools
     class FormatController;
     class BranchController;
     class ChangesController;
+    class RepositoryController;
+    class SshKeyController;
     class GitController;
     class GitDiffController;
     class GitEditorController;
@@ -147,6 +149,8 @@ namespace codetools
         GitEditorController* gitEditors_ = nullptr;
         ChangesController* changes_ = nullptr;
         BranchController* branches_ = nullptr;
+        RepositoryController* repository_ = nullptr;
+        SshKeyController* sshKeys_ = nullptr;
         LanguageCommandsController* languageCommands_ = nullptr;   // owned (createOwned)
         ReferencesController* references_ = nullptr;   // owned (createOwned), as the next three
         QuickPickController* quickPick_ = nullptr;

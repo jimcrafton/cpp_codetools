@@ -24,24 +24,26 @@ namespace codetools
 
     namespace
     {
-        constexpr const char* kPanel = "changes";
         constexpr const char* kPrompt =
             "Write a commit message for the staged changes in the context below. Answer with the message only: no introduction, no quotes, no "
             "code fence. The first line says what the change does, in the imperative, in at most 72 characters. If it helps, a blank line and "
             "a short body follow. Don't commit, and don't run or change anything.";
     }
 
-    void ChangesController::bind(IdeContext& context, GitController& git, GitDiffController& diffs, ExplorerController& explorer, ClaudeController& claude)
+    void ChangesController::bind(IdeContext& context, GitController& git, GitDiffController& diffs, ExplorerController& explorer, ClaudeController& claude,
+                                 RepositoryModel& repository)
     {
         context_ = &context;
         git_ = &git;
         diffs_ = &diffs;
         claude_ = &claude;
         auto* dockPanel = new newui::Panel(kPanel, "Changes", newui::PanelBody::Fill);
-        panel_ = new ChangesPanel(git.model());
-        panel_->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
-        dockPanel->body().addChild(panel_);
-        connect(panel_->onFreeing(), [this](newui::Component&) {
+        body_ = new GitPanel(git.model(), repository);
+        body_->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
+        dockPanel->body().addChild(body_);
+        panel_ = &body_->changes();
+        connect(body_->onFreeing(), [this](newui::Component&) {
+            body_ = nullptr;
             panel_ = nullptr;
             return newui::SyncReturn::Ignored;
         });
@@ -56,7 +58,7 @@ namespace codetools
         spec.panel = dockPanel;
         context.docks->add(spec);
         context.commands->add(mcpSafe({ "view.changes", [this]() {
-            context_->docks->showPanel(kPanel);
+            show();
             if (panel_ != nullptr)
             {
                 panel_->takeFocus();
@@ -70,6 +72,15 @@ namespace codetools
             return newui::SyncReturn::Ignored;
         });
         bindExplorer(explorer);
+    }
+
+    void ChangesController::show()
+    {
+        context_->docks->showPanel(kPanel);
+        if (body_ != nullptr)
+        {
+            body_->show(GitPanel::View::Changes);
+        }
     }
 
     void ChangesController::shutdown()
@@ -346,7 +357,7 @@ namespace codetools
             git_->say("Claude wrote no message");
             return;
         }
-        context_->docks->showPanel(kPanel);
+        show();
         panel_->setMessage(text);
         panel_->setMessage(panel_->message());
         git_->say("Claude's message is in the Changes panel: read it, then commit");

@@ -457,6 +457,11 @@ or a copied folder does. So `git::Client` has two kinds of call:
 - `git.exe` is the first on PATH in a local folder that isn't inside the open one. The version is in Output.
 - Passwords: git asks `codetools_askpass.exe`, which asks the IDE over a pipe with a random name made for that one command; only a
   process of that command is answered. What is typed isn't logged, isn't in the automation's answers, and no tool can read it.
+- SSH keys (`git::sshkeys`, `SshKeyController`): the user's alone, not a tool's or a script's. The private half is never read by us, shown or copied; an
+  existing file is never written over. The passphrase goes the same way as a password, never on a command line, and a key that opens
+  without it is deleted again. A server that isn't known is refused first and its fingerprint shown; after "They match" ssh is
+  given that fingerprint as the answer, so it connects only to a server that has it.
+- The repository names a worktree's folder: it is opened only when it is on this computer.
 
 Tests: `GitRepo.*` and `GitMcp.TheIdesOwnCallsNeverRunAProgramTheRepositoryNames`.
 

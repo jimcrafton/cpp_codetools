@@ -213,10 +213,20 @@ namespace codetools
         });
     }
 
+    void BranchController::switchToBranch(const std::string& name, bool remote)
+    {
+        pickSwitch((remote ? kRemote : kLocal) + name);
+    }
+
     void BranchController::create()
     {
+        createFrom("HEAD", git_->model().branchText());
+    }
+
+    void BranchController::createFrom(const std::string& start, const std::string& shown)
+    {
         std::u16string text;
-        if (!newui::TextInputDialog::ask(context_->frame, "Create Branch", "A new branch from " + git_->model().branchText() + ", named:", text))
+        if (!newui::TextInputDialog::ask(context_->frame, "Create Branch", "A new branch from " + shown + ", named:", text))
         {
             return;
         }
@@ -227,7 +237,12 @@ namespace codetools
             git_->say("That isn't a name for a branch");
             return;
         }
-        run("Create " + name, { "switch", "-c", name });
+        std::vector<std::string> args = { "switch", "-c", name };
+        if (start != "HEAD")   // which there is none of before the first commit
+        {
+            args.insert(args.end(), { "--no-track", start });
+        }
+        run("Create " + name, std::move(args));
     }
 
     void BranchController::remove(const std::string& branch)

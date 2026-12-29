@@ -94,7 +94,7 @@ public:
     Repo() {
         root_ = fs::canonical(fs::temp_directory_path()) / ("codetools_git_" + std::to_string(::GetTickCount64()));
         fs::create_directories(project());
-        std::ofstream(root_ / "settings.json5", std::ios::binary) << "{ mcp: { policy: \"standard\" } }";
+        std::ofstream(root_ / "settings.json5", std::ios::binary) << "{ mcp: { policy: \"standard\" }, explorer: { defaultView: \"Files\" } }";
         git("init -q -b main");
         git("config user.name Tester");
         git("config user.email tester@example.invalid");
@@ -178,10 +178,16 @@ std::string state(guitest::App& app) {
     return out;
 }
 
-bool rowShown(guitest::App& app, const std::string& row) {
+// `name`'s row with git's `word` at its end, after the line count and size ("a.cpp   12 lines   133 B   modified"); without
+// one, a row that says nothing about git.
+bool rowShown(guitest::App& app, const std::string& name, const std::string& word = {}) {
     return waitFor(std::chrono::seconds(20), [&]() {
         for (const std::string& text : app.tree("explorerTree").rowTexts()) {
-            if (text == row) {
+            if (text.substr(0, text.find("   ")) != name) {
+                continue;
+            }
+            const std::string last = text.substr(text.rfind("   ") == std::string::npos ? 0 : text.rfind("   ") + 3);
+            if (word.empty() ? last == name || (last.size() > 2 && last.compare(last.size() - 2, 2, " B") == 0) : last == word) {
                 return true;
             }
         }
@@ -246,6 +252,49 @@ bool enabled(guitest::App& app, const std::string& name) {
 bool boxSays(guitest::App& app, const std::string& part) {
     return waitFor(std::chrono::seconds(10), [&]() { return has(app.messageBoxText(), part); });
 }
+
+// "branch main, current; remote origin": the Repository view's rows, without the headings.
+std::string repositoryRows(guitest::App& app) {
+    std::string out;
+    for (const guitest::DrawnItem& item : app.items("repositoryView")) {
+        if (item.kind != "heading") {
+            out += item.kind + " " + item.text + " " + item.detail + "\n";
+        }
+    }
+    return out;
+}
+
+bool rowsHave(guitest::App& app, const std::string& part, bool there = true) {
+    return waitFor(std::chrono::seconds(20), [&]() { return has(repositoryRows(app), part) == there; });
+}
+
+POINT repositoryRow(guitest::App& app, const std::string& kind, const std::string& text) {
+    for (const guitest::DrawnItem& item : app.items("repositoryView")) {
+        if (item.kind == kind && item.text == text) {
+            return item.center();
+        }
+    }
+    throw std::runtime_error("no " + kind + " " + text + " in the Repository view:\n" + repositoryRows(app));
+}
+
+void answerText(guitest::App& app, const std::wstring& text) {
+    if (!waitFor(std::chrono::seconds(10), [&]() { return app.find("lineInput").visible; })) {
+        throw std::runtime_error("nothing asked for a text");
+    }
+    app.key('A', true);
+    app.type(text);
+    app.key(VK_RETURN);
+}
+
+// HOME for the app under test: ssh's keys are looked for there, never in the user's own.
+class Home {
+public:
+    explicit Home(const fs::path& folder) {
+        fs::create_directories(folder);
+        ::SetEnvironmentVariableW(L"HOME", folder.wstring().c_str());
+    }
+    ~Home() { ::SetEnvironmentVariableW(L"HOME", nullptr); }
+};
 
 }  // namespace
 
@@ -332,11 +381,50 @@ TEST(GitMcp, TheIdesOwnCallsNeverRunAProgramTheRepositoryNames) {
     EXPECT_TRUE(has(app.textOf("outputText"), "evil")) << "said once: " << app.textOf("outputText");
 }
 
-TEST(GitGui, AChangedFileHasItsLetterAndBarsAndRevertIsOneUndo) {
+// The icons of the tab showing `name`: "modified-staged source".
+std::string tabIcons(guitest::App& app, const std::string& name) {
+    for (const guitest::DrawnItem& item : app.items("documentTabs")) {
+        if (item.kind == "tab" && item.text == name) {
+            return item.parent;
+        }
+    }
+    return "no tab";
+}
+
+TEST(GitGui, RowsAndTabsSayWhatIsStagedAndAConflictReachesItsFolder) {
+    Repo repo;
+    fs::create_directories(repo.project() / "sub" / "deep");
+    repo.write("sub/deep/c.cpp", "int first;\n");
+    repo.write("sub/plain.cpp", "int plain;\n");
+    repo.git("add -A");
+    repo.git("commit -q -m Sub");
+    repo.git("switch -q -c other");
+    repo.write("sub/deep/c.cpp", "int other;\n");
+    repo.git("commit -q -a -m Other");
+    repo.git("switch -q main");
+    repo.write("sub/deep/c.cpp", "int mine;\n");
+    repo.git("commit -q -a -m Mine");
+    repo.git("merge other");
+    repo.write("sub/plain.cpp", "int changed;\n");
+    repo.write("a.cpp", kChanged);
+    repo.git("add a.cpp");
+
+    guitest::App app(CODETOOLS_EXE, repo.arguments());
+    ASSERT_TRUE(rowShown(app, "sub/", "conflict inside")) << state(app);
+    EXPECT_TRUE(rowShown(app, "a.cpp", "modified")) << state(app);
+    open(app, "a.cpp", "return 100");
+    open(app, "b.cpp", "int b");
+    EXPECT_EQ(tabIcons(app, "a.cpp"), "modified-staged source");
+    EXPECT_EQ(tabIcons(app, "b.cpp"), "source") << "unchanged: no gap";
+    repo.write("a.cpp", kCommitted);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return tabIcons(app, "a.cpp") == "modified-partly source"; })) << tabIcons(app, "a.cpp");
+}
+
+TEST(GitGui, AChangedFileHasItsStateAndBarsAndRevertIsOneUndo) {
     Repo repo;
     repo.write("a.cpp", kChanged);
     guitest::App app(CODETOOLS_EXE, repo.arguments());
-    ASSERT_TRUE(rowShown(app, "a.cpp   modified")) << state(app);
+    ASSERT_TRUE(rowShown(app, "a.cpp", "modified")) << state(app);
     EXPECT_TRUE(rowShown(app, "b.cpp")) << state(app);
     EXPECT_EQ(app.property("statusBranch", "text"), "\"main\"");
     open(app, "a.cpp", "return 100");
@@ -364,7 +452,7 @@ TEST(GitGui, StagingOneChangeStagesOnlyItAndCommitClearsTheLists) {
     Repo repo;
     repo.write("a.cpp", kChanged);
     guitest::App app(CODETOOLS_EXE, repo.arguments());
-    ASSERT_TRUE(rowShown(app, "a.cpp   modified")) << state(app);
+    ASSERT_TRUE(rowShown(app, "a.cpp", "modified")) << state(app);
     app.chooseMenuItem("menuBar", "Git", "Commit...");
     ASSERT_TRUE(changesAre(app, "unstaged a.cpp modified")) << state(app);
 
@@ -412,7 +500,10 @@ TEST(GitGui, TheBranchPickerSwitchesAndStashesWhatIsInTheWay) {
     };
     const auto pick = [&app](const std::string& name) {
         app.click("statusBranch");
-        if (!waitFor(std::chrono::seconds(10), [&]() { return has(app.items("quickPickList").back().text, name); })) {
+        if (!waitFor(std::chrono::seconds(10), [&]() {
+                const std::vector<guitest::DrawnItem> listed = app.items("quickPickList");
+                return !listed.empty() && has(listed.back().text, name);
+            })) {
             throw std::runtime_error("the picker doesn't list " + name);
         }
         app.type(std::wstring(name.begin(), name.end()));
@@ -425,7 +516,7 @@ TEST(GitGui, TheBranchPickerSwitchesAndStashesWhatIsInTheWay) {
     EXPECT_EQ(readFile(repo.file("a.cpp")), "int other;\n");
 
     repo.write("a.cpp", "int mine;\n");
-    ASSERT_TRUE(rowShown(app, "a.cpp   modified")) << state(app);
+    ASSERT_TRUE(rowShown(app, "a.cpp", "modified")) << state(app);
     pick("main");
     ASSERT_TRUE(boxSays(app, "Stash them and switch")) << app.messageBoxText();
     app.key('Y');
@@ -476,4 +567,123 @@ TEST(GitGui, ACommitFromMcpAsksEveryTime) {
     repo.write("a.cpp", "int again;\n");
     ASSERT_TRUE(statusHas(client, "\"path\":\"a.cpp\"", seen)) << seen;
     EXPECT_TRUE(has(answering("Three", "mcpAllowButton"), "\"subject\":\"Three\""));
+}
+
+TEST(GitGui, TheRepositoryViewListsAndChangesTheRepository) {
+    Repo repo;
+    repo.git("switch -q -c other");
+    repo.write("b.cpp", "int other;\n");
+    repo.git("commit -q -a -m Other");
+    repo.git("switch -q main");
+    repo.git("remote add origin https://example.invalid/team/app.git");
+    repo.write("a.cpp", kChanged);
+    guitest::App app(CODETOOLS_EXE, repo.arguments());
+    ASSERT_TRUE(rowShown(app, "a.cpp", "modified")) << state(app);
+    app.chooseMenuItem("menuBar", "Git", "Repository");
+    ASSERT_TRUE(rowsHave(app, "branch other")) << repositoryRows(app);
+    EXPECT_TRUE(has(repositoryRows(app), "remote origin HTTPS, example.invalid")) << repositoryRows(app);
+
+    // Stash, and what is in it.
+    app.chooseMenuItem("menuBar", "Git", "Stash Changes...");
+    answerText(app, L"half done");
+    ASSERT_TRUE(rowsHave(app, "stash half done")) << repositoryRows(app) << state(app);
+    EXPECT_EQ(readFile(repo.file("a.cpp")), kCommitted);
+    app.chooseContextMenuItem(repositoryRow(app, "stash", "half done"), "Show Changes...");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return !app.items("quickPickList").empty(); }));
+    app.key(VK_RETURN);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() {
+        for (const guitest::DrawnItem& tab : app.items("documentTabs")) {
+            if (tab.selected && has(tab.text, "a.cpp (") && has(tab.text, " to ")) {
+                return true;
+            }
+        }
+        return false;
+    })) << state(app);
+    app.chooseContextMenuItem(repositoryRow(app, "stash", "half done"), "Apply and Drop");
+    ASSERT_TRUE(rowsHave(app, "stash ", false)) << repositoryRows(app);
+    EXPECT_EQ(readFile(repo.file("a.cpp")), kChanged);
+    repo.git("commit -q -a -m Mine");
+
+    app.chooseMenuItem("menuBar", "Git", "Create Tag...");
+    answerText(app, L"v1");
+    EXPECT_TRUE(rowsHave(app, "tag v1")) << repositoryRows(app);
+
+    app.doubleClickAt(repositoryRow(app, "branch", "other"));
+    EXPECT_TRUE(rowsHave(app, "branch other no upstream, current")) << repositoryRows(app);
+    EXPECT_TRUE(has(repo.git("branch --show-current"), "other"));
+}
+
+TEST(GitGui, AnSshKeyIsMadeWithItsPassphrase) {
+    Repo repo;
+    repo.git("remote add origin https://example.invalid/team/app.git");
+    const Home home(repo.root() / "home");
+    const fs::path key = repo.root() / "home" / ".ssh" / "id_ed25519";
+    guitest::App app(CODETOOLS_EXE, repo.arguments());
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.property("statusBranch", "text") == "\"main\""; })) << state(app);
+    app.chooseMenuItem("menuBar", "Git", "SSH Keys...");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return has(app.property("sshKeyTitle", "text"), "may not need"); }));
+    app.click("sshKeyNext");
+    app.click("sshKeyCreate");
+    EXPECT_EQ(fs::path(app.textOf("sshKeyFile")), key);
+    app.click("sshKeyPass");
+    app.type(L"one two three");
+    app.click("sshKeyNext");
+    EXPECT_TRUE(has(app.property("sshKeyNote", "text"), "differ"));
+    app.click("sshKeyAgain");
+    app.type(L"one two three");
+    app.click("sshKeyNext");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return has(app.property("sshKeyTitle", "text"), "Add the public key"); }))
+        << app.property("sshKeyNote", "text");
+    std::string line = readFile(fs::path(key) += ".pub");
+    line.erase(line.find_last_not_of("\r\n") + 1);
+    EXPECT_EQ(app.textOf("sshKeyPublic"), line);
+    EXPECT_FALSE(has(readFile(key), "one two three"));
+
+    // Nothing answers there.
+    app.click("sshKeyNext");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(30), [&]() { return has(app.property("sshKeyNote", "text"), "example.invalid"); }))
+        << app.property("sshKeyNote", "text");
+    app.click("sshKeyClose");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() {
+        try {
+            return !app.find("sshKeyNext").visible;
+        } catch (const std::exception&) {
+            return true;
+        }
+    }));
+    EXPECT_TRUE(has(repo.git("remote get-url origin"), "https://")) << "unchanged";
+}
+
+TEST(GitGui, TheChangesPanelDocksOnAnySide) {
+    Repo repo;
+    repo.write("a.cpp", kChanged);
+    {
+        guitest::App app(CODETOOLS_EXE, repo.arguments());
+        ASSERT_TRUE(rowShown(app, "a.cpp", "modified")) << state(app);
+        app.chooseMenuItem("menuBar", "Git", "Changes");
+        ASSERT_TRUE(changesAre(app, "unstaged a.cpp modified")) << state(app);
+        const guitest::ScreenRect left = app.find("leftArea");
+        const guitest::ScreenRect documents = app.find("documentArea");
+
+        // From the left to the bottom's tabs, whatever is there now.
+        app.chooseMenuItem("menuBar", "View", "Output");
+        const guitest::ScreenRect bottom = app.find("bottomArea");
+        app.drag(app.find("changesDockTab").center(), POINT{ static_cast<LONG>(bottom.x + bottom.w / 2), static_cast<LONG>(bottom.y + bottom.h / 2) });
+        EXPECT_GT(app.find("changesPanelView").y, bottom.y) << "in the bottom area";
+
+        // To the right edge, which its area opens at.
+        app.chooseMenuItem("menuBar", "View", "Claude");
+        const guitest::ScreenRect right = app.find("rightArea");
+        app.drag(app.find("changesDockTab").center(), POINT{ static_cast<LONG>(right.x + right.w / 2), static_cast<LONG>(right.y + right.h / 2) });
+        EXPECT_GE(app.find("changesPanelView").x, documents.x);
+        EXPECT_GE(app.find("changesPanelView").x, right.x - 1);
+        EXPECT_NEAR(app.find("leftArea").w, left.w, 1.0) << "the explorer is still there";
+        ::Sleep(1500);   // the layout is saved a moment later
+        app.requestClose();
+        ::Sleep(1500);
+    }
+    guitest::App app(CODETOOLS_EXE, repo.arguments());
+    ASSERT_TRUE(rowShown(app, "a.cpp", "modified")) << state(app);
+    app.chooseMenuItem("menuBar", "Git", "Changes");
+    EXPECT_GE(app.find("changesPanelView").x, app.find("rightArea").x - 1) << "as it was left";
 }

@@ -33,7 +33,7 @@ namespace codetools
 }
 
 JSON5_CLASS(newui::DockState::Area, size, collapsed)
-JSON5_CLASS(newui::DockState::PanelState, id, collapsed, userHidden, floating, floatX, floatY, bodyHeight)
+JSON5_CLASS(newui::DockState::PanelState, id, collapsed, userHidden, floating, floatX, floatY, bodyHeight, side)
 JSON5_CLASS(newui::DockState, areas, panels, selected)
 JSON5_CLASS(codetools::OpenTab, path, position, line, column, firstLine, active)
 JSON5_CLASS(codetools::LaunchSettings, target, args, cwd, env)

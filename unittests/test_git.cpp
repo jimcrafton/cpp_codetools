@@ -1,6 +1,8 @@
 // The git library: parsers, patches, and what the IDE's own git calls may run (docs/ide-mcp-security.md §7).
 #include <git/changes.h>
 #include <git/client.h>
+#include <git/repository.h>
+#include <git/sshkeys.h>
 #include <git/status.h>
 
 #include <gtest/gtest.h>
@@ -476,4 +478,175 @@ TEST(GitChanges, OneChangeOverKeepsTheOthersAndTheLineEnds) {
     EXPECT_EQ(git::withChange(before, after, changes[0]), "A\nb\nc\nd\n");
     EXPECT_EQ(git::withChange(before, after, changes[1]), "a\nb\nc\nD\n");
     EXPECT_EQ(git::withChange("a\nb", "a\nb\nc", {2, 0, 2, 1}), "a\nb\nc");
+}
+
+TEST(GitRepository, AddressesTurnIntoEachOtherAndLoseTheirPassword) {
+    EXPECT_EQ(git::withoutPassword("https://me:secret@github.com/a/b.git"), "https://github.com/a/b.git");
+    EXPECT_EQ(git::withoutPassword("https://token@github.com/a/b.git"), "https://github.com/a/b.git");
+    EXPECT_EQ(git::withoutPassword("ssh://git:x@host/a"), "ssh://git@host/a");
+    EXPECT_EQ(git::withoutPassword("https://github.com/a@b"), "https://github.com/a@b");
+    EXPECT_EQ(git::withoutPassword("git@github.com:a/b.git"), "git@github.com:a/b.git");
+    EXPECT_EQ(git::hostOf("git@github.com:a/b.git"), "github.com");
+    EXPECT_EQ(git::hostOf("https://me@host.example:8443/a"), "host.example");
+    EXPECT_EQ(git::hostOf("C:\\repos\\a"), "");
+    EXPECT_EQ(git::hostOf("C:/repos/a"), "");
+    EXPECT_EQ(git::hostOf("../a:b"), "");
+    EXPECT_EQ(git::hostOf("ssh://-oProxyCommand=x/a"), "");
+    EXPECT_TRUE(git::isSsh("git@github.com:a/b.git"));
+    EXPECT_FALSE(git::isSsh("https://github.com/a/b.git"));
+    EXPECT_EQ(git::sshAddress("https://github.com/a/b.git"), "git@github.com:a/b.git");
+    EXPECT_EQ(git::sshAddress("git@github.com:a/b.git"), "") << "it is one";
+    EXPECT_EQ(git::sshAddress("https://host:8443/a"), "") << "ssh's port isn't known";
+    EXPECT_EQ(git::webAddress("git@github.com:a/b.git"), "https://github.com/a/b");
+    EXPECT_EQ(git::webAddress("https://github.com/a/b&calc"), "");
+    EXPECT_EQ(git::webAddress("C:/repos/a"), "");
+    EXPECT_FALSE(git::isPlainName("--force"));
+    EXPECT_FALSE(git::isPlainName(""));
+    EXPECT_TRUE(git::isPlainName("feature/x"));
+}
+
+TEST_F(GitRepo, ARepositorysBranchesStashesTagsAndWorktrees) {
+    write("a.txt", "one\n");
+    write("old.txt", "a\nb\nc\nd\n");
+    run({"add", "-A"});
+    run({"commit", "-q", "-m", "First"});
+    run({"init", "-q", "--bare", "../far"});
+    run({"remote", "add", "origin", "../far"});
+    run({"push", "-q", "-u", "origin", "main"});
+    run({"remote", "add", "web", "https://me:secret@example.com/a/b.git"});
+    run({"tag", "v1"});
+    run({"switch", "-q", "-c", "side"});
+    write("a.txt", "two\n");
+    write("new.txt", "n\n");
+    run({"mv", "old.txt", "renamed.txt"});
+    run({"add", "-A"});
+    run({"commit", "-q", "-m", "Side"});
+    run({"switch", "-q", "main"});
+    write("b.txt", "main moved on\n");
+    run({"add", "-A"});
+    run({"commit", "-q", "-m", "Ahead"});
+    write("a.txt", "stashed\n");
+    write("loose.txt", "untracked\n");
+    run({"stash", "push", "-q", "--include-untracked", "-m", "trying"});
+    run({"worktree", "add", "-q", "../beside", "side"});
+
+    git::RepositoryInfo info = git::readRepository(client());
+    ASSERT_EQ(info.branches.size(), 3u);
+    ASSERT_NE(info.currentBranch(), nullptr);
+    EXPECT_EQ(info.currentBranch()->name, "main");
+    EXPECT_EQ(info.currentBranch()->upstream, "origin/main");
+    EXPECT_EQ(info.currentBranch()->ahead, 1u);
+    EXPECT_EQ(info.currentBranch()->behind, 0u);
+    EXPECT_TRUE(info.branches[2].remote);
+    ASSERT_EQ(info.remotes.size(), 2u);
+    EXPECT_EQ(info.remotes[1].url, "https://example.com/a/b.git");
+    ASSERT_EQ(info.stashes.size(), 1u);
+    EXPECT_EQ(info.stashes[0].message, "On main: trying");
+    ASSERT_EQ(info.tags.size(), 1u);
+    EXPECT_EQ(info.tags[0].name, "v1");
+    ASSERT_EQ(info.worktrees.size(), 2u);
+    EXPECT_TRUE(info.worktrees[0].main);
+    EXPECT_EQ(info.worktrees[1].branch, "side");
+    EXPECT_EQ(info.userName, "Test Person");
+    EXPECT_TRUE(info.ownName && info.ownEmail);
+    EXPECT_FALSE(info.merging);
+
+    const auto names = [](const git::Comparison& comparison) {
+        std::string out;
+        for (const git::ComparedFile& file : comparison.files) {
+            out += file.path + (file.oldPath.empty() ? "" : "<" + file.oldPath) + " " + git::stateName(file.state) + ", ";
+        }
+        return comparison.ok ? out : "failed";
+    };
+    EXPECT_EQ(names(git::compareBranches(client(), "main", "side")), "a.txt modified, new.txt added, renamed.txt<old.txt renamed, ") << "not main's b.txt";
+    EXPECT_EQ(names(git::compareStash(client(), info.stashes[0].commit)), "a.txt modified, loose.txt untracked, ");
+    EXPECT_EQ(names(git::compareBranches(client(), "main", "nowhere")), "failed");
+    EXPECT_EQ(names(git::compareBranches(client(), "--output=x", "side")), "failed");
+
+    run({"switch", "-q", "-c", "clash"});
+    write("a.txt", "clash\n");
+    run({"commit", "-q", "-a", "-m", "Clash"});
+    EXPECT_FALSE(client().act({"merge", "side"}).ok());
+    EXPECT_TRUE(git::readRepository(client()).merging);
+}
+
+TEST_F(GitRepo, AnEmptyRepositoryHasNothingToList) {
+    const git::RepositoryInfo info = git::readRepository(client());
+    EXPECT_TRUE(info.branches.empty() && info.remotes.empty() && info.stashes.empty() && info.tags.empty());
+    EXPECT_EQ(info.worktrees.size(), 1u);
+}
+
+TEST(SshKeys, WhatSshSays) {
+    EXPECT_EQ(git::fingerprintAsked("The authenticity of host 'github.com (1.2.3.4)' can't be established.\nED25519 key fingerprint is "
+                                    "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU.\nAre you sure (yes/no/[fingerprint])? "),
+              "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU");
+    EXPECT_EQ(git::fingerprintAsked("Enter passphrase for key 'SHA256:abc':"), "");
+
+    git::Output output;
+    output.started = true;
+    output.exitCode = 1;
+    output.err = "Hi someone! You've successfully authenticated, but GitHub does not provide shell access.\n";
+    EXPECT_TRUE(git::resultOfTry(output).accepted);
+    EXPECT_EQ(git::resultOfTry(output).user, "someone");
+    output.exitCode = 255;
+    output.err = "git@github.com: Permission denied (publickey).\n";
+    EXPECT_FALSE(git::resultOfTry(output).accepted);
+    EXPECT_NE(git::resultOfTry(output).message.find("doesn't know this key"), std::string::npos);
+    EXPECT_FALSE(git::resultOfTry(git::Output()).accepted) << "ssh never started";
+}
+
+TEST(SshKeys, SitesWithAnotherSshHost) {
+    EXPECT_EQ(git::sshAddress("https://bitbucket.org/team/app.git"), "git@ssh.bitbucket.org:team/app.git");
+    EXPECT_EQ(git::webAddress("git@ssh.bitbucket.org:team/app.git"), "https://bitbucket.org/team/app");
+    EXPECT_EQ(git::sshAddress("https://someone@dev.azure.com/org/project/_git/app"), "git@ssh.dev.azure.com:v3/org/project/app");
+    EXPECT_EQ(git::sshAddress("https://dev.azure.com/org/project"), "");
+    EXPECT_EQ(git::webAddress("git@ssh.dev.azure.com:v3/org/project/app"), "https://dev.azure.com/org/project/_git/app");
+}
+
+TEST(SshKeys, APassphraseNeedsSomethingToAskForIt) {
+    git::NewKey key;
+    key.file = fs::temp_directory_path() / "codetools_no_such_key";
+    key.passphrase = true;
+    EXPECT_FALSE(git::makeKey({"C:/none/ssh.exe", "C:/none/ssh-keygen.exe"}, key, {}).started);
+}
+
+TEST(SshKeys, OnlyAPublicKeyIsOne) {
+    EXPECT_EQ(git::publicKeyLine("ssh-ed25519 AAAA me\r\n"), "ssh-ed25519 AAAA me");
+    EXPECT_EQ(git::publicKeyLine("-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n"), "");
+    EXPECT_EQ(git::publicKeyLine("ssh-rsa A\nssh-rsa B"), "");
+    ASSERT_NE(git::siteOf("ssh.dev.azure.com"), nullptr);
+    EXPECT_EQ(git::siteOf("ssh.dev.azure.com")->type, git::SshKeyType::Rsa);
+    EXPECT_EQ(git::siteOf("example.com"), nullptr);
+}
+
+TEST_F(GitRepo, AnSshKeyIsMadeListedAndNeverReplaced) {
+    const git::SshTools tools = git::findSshTools(git_);
+    if (!tools.found()) {
+        GTEST_SKIP() << "no ssh";
+    }
+    git::NewKey key;
+    key.file = base_ / "a folder" / "id_test";
+    key.label = "a label, with & signs";
+    ASSERT_EQ(git::checkNewKey(key), "");
+    const git::Output made = git::makeKey(tools, key, {});
+    ASSERT_TRUE(made.ok()) << made.err;
+    const std::string secret = read(key.file);
+    ASSERT_FALSE(secret.empty());
+
+    write("../a folder/notes.pub", "ssh-ed25519 not a key\n");
+    write("../a folder/notes", "x");
+    const std::vector<git::SshKey> keys = git::listKeys(tools, key.file.parent_path());
+    ASSERT_EQ(keys.size(), 1u);
+    EXPECT_EQ(keys[0].file, key.file);
+    EXPECT_EQ(keys[0].type, "ED25519");
+    EXPECT_EQ(keys[0].bits, 256u);
+    EXPECT_EQ(keys[0].label, key.label);
+    EXPECT_EQ(keys[0].publicText.rfind("ssh-ed25519 ", 0), 0u);
+    EXPECT_FALSE(keys[0].isDefaultName());
+
+    EXPECT_NE(git::checkNewKey(key), "");
+    EXPECT_FALSE(git::makeKey(tools, key, {}).ok());
+    EXPECT_EQ(read(key.file), secret);
+    fs::remove(key.file);
+    EXPECT_NE(git::checkNewKey(key), "") << "its public half is still there";
 }
