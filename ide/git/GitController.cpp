@@ -317,6 +317,27 @@ namespace codetools
         });
     }
 
+    void GitController::readStatusNow(newui::Component* owner, std::function<void(const git::Output&, const git::Status*)> done)
+    {
+        struct Read
+        {
+            git::Output output;
+            git::Status status;
+            bool parsed = false;
+            std::shared_ptr<const ExplorerFileStates> states;
+        };
+        read<Read>(owner, [](git::Client& client) {
+            Read now;
+            now.output = client.query(git::statusArguments());
+            now.parsed = now.output.ok() && git::parseStatus(now.output.out, now.status);
+            now.states = now.parsed ? statesOf(now.status, client.repository().root) : nullptr;
+            return now;
+        }, [this, done = std::move(done)](Read now) {
+            statusRead(now.output, now.status, now.parsed, now.states);
+            done(now.output, now.parsed ? &now.status : nullptr);
+        });
+    }
+
     void GitController::readStatus()
     {
         if (client_ == nullptr)

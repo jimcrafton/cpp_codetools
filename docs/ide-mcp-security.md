@@ -318,6 +318,8 @@ What one Allow covers (2026-12-24):
 - `git_status`, `git_diff`, `git_log` and `git_blame` are read-only, for the open folder only: a path outside it is refused, not asked
   about, and when the folder is a part of a repository they say nothing of the rest. `path` is in the path table. They run git as the IDE's
   own calls do (§7), so a repository's config can't make a read run a program.
+- **`git_commit` reads git's status afresh before it asks**, so the files the user sees are not the ones last noticed by the file
+  watcher.
 - **`git_commit` asks on every call at every level** (`McpPolicy::alwaysAsks`): it changes history the user shares, and hooks run. The
   bar has the branch, the message and the files, which Output lists in full. If other files would go in by the time of the answer,
   nothing is committed. A file's content may still change between the two.

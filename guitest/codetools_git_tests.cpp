@@ -565,8 +565,8 @@ TEST(GitGui, ACommitFromMcpAsksEveryTime) {
     EXPECT_TRUE(has(made, "\"subject\":\"Two\"")) << made;
     EXPECT_EQ(repo.git("status --porcelain"), "");
     repo.write("a.cpp", "int again;\n");
-    ASSERT_TRUE(statusHas(client, "\"path\":\"a.cpp\"", seen)) << seen;
-    EXPECT_TRUE(has(answering("Three", "mcpAllowButton"), "\"subject\":\"Three\""));
+    const std::string again = answering("Three", "mcpAllowButton");   // at once: the IDE hasn't seen the file change
+    EXPECT_TRUE(has(again, "\"subject\":\"Three\"")) << again;
 }
 
 TEST(GitGui, TheRepositoryViewListsAndChangesTheRepository) {
@@ -660,7 +660,7 @@ TEST(GitGui, TheChangesPanelDocksOnAnySide) {
     {
         guitest::App app(CODETOOLS_EXE, repo.arguments());
         ASSERT_TRUE(rowShown(app, "a.cpp", "modified")) << state(app);
-        app.chooseMenuItem("menuBar", "Git", "Changes");
+        app.chooseMenuItem("menuBar", "View", "Changes");
         ASSERT_TRUE(changesAre(app, "unstaged a.cpp modified")) << state(app);
         const guitest::ScreenRect left = app.find("leftArea");
         const guitest::ScreenRect documents = app.find("documentArea");
@@ -684,6 +684,6 @@ TEST(GitGui, TheChangesPanelDocksOnAnySide) {
     }
     guitest::App app(CODETOOLS_EXE, repo.arguments());
     ASSERT_TRUE(rowShown(app, "a.cpp", "modified")) << state(app);
-    app.chooseMenuItem("menuBar", "Git", "Changes");
+    app.chooseMenuItem("menuBar", "View", "Changes");
     EXPECT_GE(app.find("changesPanelView").x, app.find("rightArea").x - 1) << "as it was left";
 }

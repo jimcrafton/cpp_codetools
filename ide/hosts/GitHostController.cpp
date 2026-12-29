@@ -185,16 +185,18 @@ namespace codetools
             }
             return id;
         }
+        if (query.kind == GitQuery::Kind::Status)
+        {
+            // Into the model too: a commit asked for next is checked against what this answers.
+            git_.readStatusNow(this, [this, id, folder](const git::Output& output, const git::Status* status) {
+                answer(id, status != nullptr ? statusText(*status, folder) : failed("git status", output));
+            });
+            return id;
+        }
         git_.read<std::string>(this, [query, path, folder](git::Client& client) {
             const std::string line = std::to_string(query.line);
             switch (query.kind)
             {
-            case GitQuery::Kind::Status:
-            {
-                const git::Output output = client.query(git::statusArguments());
-                git::Status status;
-                return output.ok() && git::parseStatus(output.out, status) ? statusText(status, folder) : failed("git status", output);
-            }
             case GitQuery::Kind::Diff:
             {
                 std::vector<std::string> args = git::diffArguments();

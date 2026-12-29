@@ -73,6 +73,8 @@ namespace codetools
 
         // The status again, soon; many calls make one.
         void refresh();
+        // The status now, put in the model, then `done` as read()'s (null: git's output says why).
+        void readStatusNow(newui::Component* owner, std::function<void(const git::Output&, const git::Status*)> done);
 
         // `work` on the reading thread, then `done` on this one; neither when the folder is closed first. `owner`: a
         // controller of the window, which outlives this one's threads.

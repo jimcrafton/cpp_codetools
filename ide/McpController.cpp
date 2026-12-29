@@ -521,6 +521,16 @@ namespace codetools
                 return mcp::errorResult(e.what());
             }
         }
+        if (name == "git_commit")
+        {
+            // The user is asked about the files as they are now, not as last read.
+            const json5::document none;
+            mcp::JsonReply seen = finishSymbols("git_status", none, runOnUi("git_status", none));
+            if (!mcp::jget(seen.doc(), "ok").get_bool(false))
+            {
+                return seen;
+            }
+        }
         auto reply = std::make_shared<std::promise<Permit>>();
         std::future<Permit> result = reply->get_future();
         const mcp::ClientProcess* client = mcp::PipeServer::callingClient();
