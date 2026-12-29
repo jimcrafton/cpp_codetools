@@ -2,6 +2,7 @@
 
 #include "IdeWindowController.h"
 
+#include <build/bobanalysis.h>
 #include <CppDiagnostics.h>
 #include <NativeEditor.h>
 
@@ -95,6 +96,12 @@ int main(int argc, char** argv)
         {
             CodeToolsVsix::CppDocument::setTestHold(std::filesystem::u8path(argv[++i]));   // tests: the diagnostics wait while it exists
         }
+#ifdef CPPCODETOOLS_BOB_FAULT_HOOKS
+        else if (arg == "--test-bob-faults")
+        {
+            build::BobAnalysis::setTestFaults(true);   // tests: a "# bob-test-fault: null" line crashes bob
+        }
+#endif
         else if (arg == "--test-class-edit" && i + 1 < argc)
         {
             options.testClassEdit = std::filesystem::u8path(argv[++i]);

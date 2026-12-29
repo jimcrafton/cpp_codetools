@@ -8,7 +8,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -18,6 +20,7 @@ namespace cpptools { class ProjectIndex; }
 namespace CodeToolsVsix
 {
     struct ProjectAdd;
+    enum class ProductRole;
     struct ProjectDescription;
     struct ProjectPending;
 
@@ -126,6 +129,8 @@ namespace CodeToolsVsix
         std::string problems;
         bool muted = false;
         std::shared_ptr<const ProjectAdd> add;   // Products: the row has a "+", and what it adds to
+        ProductRole role{};                      // a Product row's (Other: 0)
+        bool runButtons = false;                 // Products: Run and Debug at the right edge, on the hovered and the selected row
         enum class AddRow { None, Draft, Pending } addRow = AddRow::None;   // Products: ProductsTreeOptions' two rows
         bool expandByDefault = false;
         bool isDerivedList = false;   // a class's Derived node (Find Derived Classes opens it)
@@ -138,6 +143,27 @@ namespace CodeToolsVsix
 
         // The row's text: "class Session   parser.h".
         std::string display() const;
+    };
+
+    // What version control says about the files: a ringed icon before each one's own. Looked up as rows are drawn, so new
+    // states need no new tree.
+    struct ExplorerFileStates
+    {
+        struct State
+        {
+            std::string icon;     // in the colored set's git folder: "modified-staged"
+            std::string word;     // "modified"
+        };
+        std::map<std::string, State> states;   // by keyOf()
+        std::set<std::string> ignored;         // files, and folders with all that is in them: drawn dimmed
+
+        // A path as the map has it: normalized, lower case, no trailing slash.
+        static std::string keyOf(const std::string& path);
+        const State* stateOf(const std::string& path) const;
+        bool isIgnored(const std::string& path) const;
+        // The icon for `path` (a bundle resource); empty: nothing to say about it.
+        std::string iconFor(const std::string& path, bool dark) const;
+        bool operator==(const ExplorerFileStates& other) const;
     };
 
     // A newui tree over an ExplorerNode tree. The node passed to setRoot() is invisible: its children are
@@ -156,11 +182,18 @@ namespace CodeToolsVsix
 
         // The node a tree path names, or null if it no longer exists. Loads a lazy folder on the way.
         const ExplorerNode* nodeAt(const std::vector<std::size_t>& path) const;
+        // The Product row a row stands for: itself, or the nearest one above it (a source file's program). Null for none.
+        const ExplorerNode* productAt(std::vector<std::size_t> path) const;
+
+        // Null: not under version control, and rows look as they did.
+        void setFileStates(std::shared_ptr<const ExplorerFileStates> states) { states_ = std::move(states); }
+        const ExplorerFileStates* fileStates() const { return states_.get(); }
 
     private:
         void ensureLoaded(const ExplorerNode& node) const;
 
         ExplorerNode root_;
+        std::shared_ptr<const ExplorerFileStates> states_;
     };
 
     // An icon for a row. A themed one is in the colored set (Images/icons/cpp-symbol-icons-32), which has a
@@ -225,6 +258,7 @@ namespace CodeToolsVsix
         bool canAdd = false;                       // rows that can be added to get their "+" (never while filtering)
         const ProjectAdd* draft = nullptr;         // an empty first row there: where a new name is being typed
         const ProjectPending* pending = nullptr;   // the first row there
+        bool canRun = false;                       // programs get their Run and Debug buttons
     };
     ExplorerNode buildProductsTree(const ProjectDescription& project, const std::string& filter = std::string(),
                                    const ProductsTreeOptions& options = {});

@@ -13,7 +13,7 @@
 namespace claudepanel {
 
 struct Chip {
-    enum class Kind { Document, Problems, DebugStop, Selection, File, Symbol, Summary, DesignerSelection };
+    enum class Kind { Document, Problems, DebugStop, Selection, File, Symbol, Summary, DesignerSelection, StagedDiff };
     Kind kind = Kind::Document;
     std::string label;   // shown on the chip: "main.cpp:12", "2 problems"
     std::string text;    // what is sent: a heading line, then the body
@@ -76,6 +76,9 @@ public:
                        const std::string& declaredAt, const std::string& definedAt);
     // A past conversation, for "Continue in a new conversation".
     static Chip summary(const std::string& title, const std::string& text);
+    // `git diff --cached`, for a commit message: up to kMaxDiffBytes of it (its file list comes first).
+    static constexpr std::size_t kMaxDiffBytes = 24 * 1024;
+    static Chip stagedDiff(const std::string& diff);
 
     // The context block for these chips, at most kMaxTotalBytes; the chips that did not fit are named. Empty for none.
     static std::string block(const std::vector<Chip>& chips);

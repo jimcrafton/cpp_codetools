@@ -302,6 +302,30 @@ TEST_F(ProjectIndexTest, AnUnsavedBufferIsIndexedUntilTheFileIsIndexedAgain) {
     EXPECT_FALSE(has(index_.findClasses(), "Buffered"));
 }
 
+TEST_F(ProjectIndexTest, AFileOverTheSizeLimitIsNotParsed) {
+    indexAll();
+    index_.setMaxFileSize(100);
+    EXPECT_EQ(indexAll().skipped, 5u);
+    EXPECT_TRUE(index_.hasFile(path("a.h"))) << "up to date: what is known stays";
+    EXPECT_TRUE(index_.updateFile(path("a.h")));
+    EXPECT_TRUE(has(index_.symbolsIn(path("a.h")), "shapes::Shape"));
+
+    write("a.h", std::string(200, '\n') + "class Other {};\n");
+    const IndexProgress changed = indexAll();
+    EXPECT_EQ(changed.parsed, 0u);
+    ASSERT_EQ(changed.reread.size(), 1u) << "what listed its symbols must hear that they are gone";
+    EXPECT_FALSE(index_.hasFile(path("a.h")));
+    EXPECT_FALSE(index_.updateFile(path("a.h")));
+    EXPECT_TRUE(indexAll().reread.empty());
+
+    const std::string buffer(200, ' ');
+    EXPECT_FALSE(index_.updateFile(path("c.h"), &buffer));
+    EXPECT_FALSE(index_.hasFile(path("c.h")));
+    index_.setMaxFileSize(0);
+    EXPECT_EQ(indexAll().parsed, 2u);
+    EXPECT_TRUE(has(index_.symbolsIn(path("a.h")), "Other"));
+}
+
 TEST_F(ProjectIndexTest, RemovingAFileForgetsIt) {
     indexAll();
     index_.removeFile(path("c.h"));

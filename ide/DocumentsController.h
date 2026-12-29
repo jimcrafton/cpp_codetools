@@ -76,6 +76,11 @@ namespace codetools
         bool saveAll();
         // Closes the selected tab, asking first (save, don't save, cancel) when it has unsaved edits. False when it stays.
         bool closeActive();
+        // Undo in the selected tab; in a class diagram, the last class edit.
+        bool canUndoActive() const;
+        void undoActive();
+        // Opens the selected editor's find box and gives it the keyboard.
+        void findInActive();
         // Asks the same about every tab with unsaved edits, before the window closes; closes nothing. False to stay open.
         bool mayCloseAll();
         // How many tabs have unsaved edits.
@@ -105,6 +110,8 @@ namespace codetools
         // found) when a diagram is loaded; notice: (path, view) whenever they change.
         newui::Delegate<DocumentsController, const std::wstring&, classmodel::DiagramView&, bool&> onDiagramViewWanted;
         newui::Delegate<DocumentsController, const std::wstring&, const classmodel::DiagramView&> onDiagramViewChanged;
+        // A document is about to be written to `path`: a listener may change its text, and says in `note` what the user should know.
+        newui::Delegate<DocumentsController, CodeToolsVsix::NativeEditor&, const std::wstring&, std::string&> onBeforeSave;
         // A document was written to disk (UTF-8 path).
         newui::Delegate<DocumentsController, const std::string&> onSaved;
         // An editor was made for a tab; the tab has it by the next turn of the run loop.
@@ -118,6 +125,8 @@ namespace codetools
         void beforeDestruction() override;
 
     private:
+        // Writes the editor's text to `path`, after onBeforeSave.
+        bool write(CodeToolsVsix::NativeEditor& editor, const std::wstring& path, std::string& note);
         static constexpr std::size_t kMaxFilesNamed = 10;   // in one question
         static constexpr const char* kEditSource = "class edits";   // the editors' mark source for edit diagnostics
 

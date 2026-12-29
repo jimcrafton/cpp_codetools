@@ -1,5 +1,6 @@
 #include "WorkspaceController.h"
 
+#include "BobService.h"
 #include "BuildController.h"
 #include "ClaudeController.h"
 #include "CommandsController.h"
@@ -163,6 +164,12 @@ namespace codetools
         }
     }
 
+    void WorkspaceController::setGitTrusted(bool trusted)
+    {
+        private_.gitTrusted = trusted;
+        save();
+    }
+
     std::string WorkspaceController::diagramKey(const std::wstring& path) const
     {
         if (!workspace_ || path.empty())
@@ -257,6 +264,7 @@ namespace codetools
         const std::filesystem::path privateFile = workspace_->privateFile();
         parts_.claude->setConversationFolder(privateFile.empty() ? std::filesystem::path() : privateFile.parent_path() / "conversations",
                                              Workspace::identity(std::filesystem::u8path(folder)));
+        parts_.bob->setCrashFolder(privateFile.empty() ? std::filesystem::path() : privateFile.parent_path() / "bob-crashes");
         parts_.build->setPreferredPreset(shared_.buildPreset);
         parts_.build->setPreferredTarget(shared_.buildTarget);
         DebugLaunchChoice& launch = parts_.debugger->launchChoice();
@@ -284,6 +292,7 @@ namespace codetools
             std::vector<std::string> notes;
             const PrivateState now = workspace_->loadPrivate(notes);
             private_.claudeAlwaysAllow = now.claudeAlwaysAllow;
+            private_.gitTrusted = now.gitTrusted;
             private_.claudeAlwaysAllowCommands = now.claudeAlwaysAllowCommands;
             parts_.mcp->setApprovedCommands(private_.claudeAlwaysAllowCommands);
             parts_.claude->setFolderAlwaysAllowed(private_.claudeAlwaysAllow);

@@ -149,7 +149,125 @@ def edit_classes(operations, wait=30):
         if not running or _time.monotonic() >= end:
             return {"operations": done, "files": files, "problems": problems, "checks_running": running}
         _time.sleep(0.05)
+
+def _symbol(start, timeout):
+    id = start()
+    end = _time.monotonic() + timeout
+    while not _symbol_ready(id):
+        if _time.monotonic() >= end:
+            raise Error("the search is still running")
+        _time.sleep(0.02)
+    return id
+
+def references(path, line=0, column=0, name="", timeout=120):
+    """references(path: str, line: int = 0, column: int = 0, name: str = '', timeout: float = 120) -> dict
+
+    Every use of the C++ or bob symbol at a place (line and column from 1), or of the first symbol called name in the file
+    (on line, if given): 'name', 'count', 'references' (file, line, column, kind, text) and 'notSearched'."""
+    return _tree(_symbol_answer(_symbol(lambda: _start_references(str(path), line, column, name), timeout)))
+
+def workspace_symbols(query, limit=50, timeout=120):
+    """workspace_symbols(query: str, limit: int = 50, timeout: float = 120) -> dict
+
+    The folder's C++ and bob declarations whose name fits query, its letters in order ('cmpUnit' finds CompletionUnit), the
+    best first: 'count', 'symbols' (name, kind, file, line, column) and, while files are still being read, 'note'."""
+    return _tree(_symbol_answer(_symbol(lambda: _start_symbols(query, limit), timeout)))
+
+def find_in_files(text, files="", match_case=False, whole_word=False, regex=False, limit=200, timeout=120):
+    """find_in_files(text: str, files: str = '', match_case: bool = False, whole_word: bool = False, regex: bool = False, limit: int = 200, timeout: float = 120) -> dict
+
+    Text in the folder's files, open documents with their unsaved edits: 'count', 'files', 'searched', 'matches' (file, line,
+    column, text; limit at most, 500 at the most) and 'skipped'. files: '*.h; *.cpp; !tests/**'. regex: ECMAScript, by line."""
+    return _tree(_symbol_answer(_symbol(lambda: _start_file_search(text, files, match_case, whole_word, regex, limit), timeout)))
+
+def rename(path, new_name, line=0, column=0, name="", wait=30, timeout=120):
+    """rename(path: str, new_name: str, line: int = 0, column: int = 0, name: str = '', wait: float = 30, timeout: float = 120) -> dict
+
+    Renames the symbol at every use, as one undo step; which one, as references() takes it. Waits up to wait seconds for the
+    compile check, and returns what was done, the files changed, notes on places left as they are, and the problems found."""
+    id, done, files, notes = _apply_rename(_symbol(lambda: _start_rename(str(path), new_name, line, column, name), timeout))
+    end = _time.monotonic() + wait
+    while True:
+        running, problems = _class_checks(id)
+        if not running or _time.monotonic() >= end:
+            return {"operations": done, "files": files, "notes": notes, "problems": problems, "checks_running": running}
+        _time.sleep(0.05)
 )PY";
+
+        // codetools.git
+        constexpr const char* kGit = R"PY(
+def _ask(kind, timeout=120, path="", staged=False, count=20, line=0, message="", all=False, max_chars=60000):
+    id = _start(kind, "" if path is None else str(path), staged, count, line, message, all, max_chars)
+    end = _time.monotonic() + timeout
+    while not _ready(id):
+        if _time.monotonic() >= end:
+            raise _Error("git is still running")
+        _time.sleep(0.02)
+    tree = _json.loads(_answer(id))
+    if not tree.pop("ok", False):
+        raise _Error(tree.get("error", "git failed"))
+    return tree
+
+def status():
+    """status() -> dict
+
+    The branch, its 'upstream', 'ahead' and 'behind', and the 'files' that changed in the open folder: path (from the
+    repository's top), state, staged, unstaged and, for a renamed one, was."""
+    return _ask("status")
+
+def diff(path=None, staged=False, max_chars=60000):
+    """diff(path: str | None = None, staged: bool = False, max_chars: int = 60000) -> str
+
+    The saved files against the staging area, or with staged the staging area against the last commit, as git diff has it."""
+    return _ask("diff", path=path, staged=staged, max_chars=max_chars)["diff"]
+
+def log(path=None, count=20):
+    """log(path: str | None = None, count: int = 20) -> list[dict]
+
+    The last commits that touch path, or the open folder: commit, author, date and subject; 200 at the most."""
+    return _ask("log", path=path, count=count)["commits"]
+
+def blame(path, line):
+    """blame(path: str, line: int) -> dict
+
+    Who last changed a line of the saved file: 'committed', and then commit, author, date and summary."""
+    return _ask("blame", path=path, line=line)
+
+def commit(message, all=False, timeout=600):
+    """commit(message: str, all: bool = False, timeout: float = 600) -> dict
+
+    Commits what is staged, or with all every change in the open folder (saved files only). The repository's hooks run.
+    Returns the commit and its subject."""
+    return _ask("commit", timeout=timeout, message=message, all=all)
+)PY";
+
+        void bindGit(py::module_& module)
+        {
+            py::module_ git = module.def_submodule("git", "git in the open folder. Fetch, pull, push and branches are the user's.");
+            defineGuarded(git, "_start", [](const std::string& kind, const std::string& path, bool staged, std::size_t count, std::size_t line,
+                                            const std::string& message, bool all, std::size_t maxChars) {
+                GitQuery query;
+                query.kind = kind == "status" ? GitQuery::Kind::Status
+                             : kind == "diff" ? GitQuery::Kind::Diff
+                             : kind == "log"  ? GitQuery::Kind::Log
+                             : kind == "blame" ? GitQuery::Kind::Blame
+                                               : GitQuery::Kind::Commit;
+                query.path = path;
+                query.staged = staged;
+                query.count = count;
+                query.line = line;
+                query.message = message;
+                query.all = all;
+                query.maxChars = maxChars;
+                return callHost([&]() { return needHost(ideHosts().git).startGit(query); });
+            });
+            defineGuarded(git, "_ready", [](unsigned long long id) { return callHost([&]() { return needHost(ideHosts().git).gitReady(id); }); });
+            defineGuarded(git, "_answer", [](unsigned long long id) { return callHost([&]() { return needHost(ideHosts().git).gitAnswer(id); }); });
+            git.attr("_time") = module.attr("_time");
+            git.attr("_json") = module.attr("_json");
+            git.attr("_Error") = module.attr("Error");
+            py::exec(kGit, git.attr("__dict__"));
+        }
     }
 
     void bindProject(py::module_& module)
@@ -217,8 +335,41 @@ def edit_classes(operations, wait=30):
             return py::make_tuple(checks.running, checks.problems);
         });
 
+        defineGuarded(module, "_start_references", [](const std::string& path, std::size_t line, std::size_t column, const std::string& name) {
+            return callHost([&]() { return needHost(ideHosts().symbols).startReferences({path, line, column, name}); });
+        });
+        defineGuarded(module, "_start_rename", [](const std::string& path, const std::string& newName, std::size_t line, std::size_t column,
+                                                  const std::string& name) {
+            return callHost([&]() { return needHost(ideHosts().symbols).startRename({path, line, column, name}, newName); });
+        });
+        defineGuarded(module, "_start_symbols", [](const std::string& query, std::size_t limit) {
+            return callHost([&]() { return needHost(ideHosts().symbols).startWorkspaceSymbols(query, limit); });
+        });
+        defineGuarded(module, "_start_file_search", [](const std::string& text, const std::string& files, bool matchCase, bool wholeWord,
+                                                       bool regex, std::size_t limit) {
+            return callHost([&]() { return needHost(ideHosts().symbols).startFileSearch({text, matchCase, wholeWord, regex, files, limit}); });
+        });
+        defineGuarded(module, "_symbol_ready", [](unsigned long long id) {
+            return callHost([&]() { return needHost(ideHosts().symbols).symbolReady(id); });
+        });
+        defineGuarded(module, "_symbol_answer", [](unsigned long long id) {
+            return callHost([&]() { return needHost(ideHosts().symbols).answer(id); });
+        });
+        defineGuarded(module, "_apply_rename", [](unsigned long long id) {
+            const SymbolRenameResult result = callHost([&]() {
+                SymbolRenameResult done = needHost(ideHosts().symbols).applyRename(id, "Python");
+                if (ideHosts().undo != nullptr && done.edit.id != 0)
+                {
+                    done.edit.id = ideHosts().undo->scriptEditedClasses();
+                }
+                return done;
+            });
+            return py::make_tuple(result.edit.id, result.edit.operations, result.edit.files, result.notes);
+        });
+
         module.attr("_time") = py::module_::import("time");
         module.attr("_json") = py::module_::import("json");
         py::exec(kWaiting, module.attr("__dict__"));
+        bindGit(module);
     }
 }

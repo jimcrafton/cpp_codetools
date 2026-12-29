@@ -16,8 +16,19 @@ namespace cpptools_analysis {
 // includes is read from disk. Diagnostics are dropped; a file with errors is still analyzed as far as clang gets.
 inline bool runAnalysisTool(std::unique_ptr<clang::FrontendAction> action, const std::string& content,
                             const std::string& path, const std::vector<std::string>& args) {
+    // ToolInvocation takes no notice of an -ivfsoverlay (cpptools::LocalFiles' keeps the parse on this computer).
+    llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> disk = llvm::vfs::getRealFileSystem();
+    for (std::size_t i = 0; i + 2 < args.size(); ++i) {
+        if (args[i] == "-ivfsoverlay" && args[i + 1] == "-Xclang") {
+            auto text = llvm::MemoryBuffer::getFile(args[i + 2]);
+            if (!text) return false;
+            std::unique_ptr<llvm::vfs::FileSystem> mapped = llvm::vfs::getVFSFromYAML(std::move(*text), nullptr, args[i + 2], nullptr, disk);
+            if (mapped == nullptr) return false;
+            disk = std::move(mapped);
+        }
+    }
     llvm::IntrusiveRefCntPtr<llvm::vfs::OverlayFileSystem> overlay(
-        new llvm::vfs::OverlayFileSystem(llvm::vfs::getRealFileSystem()));
+        new llvm::vfs::OverlayFileSystem(disk));
     llvm::IntrusiveRefCntPtr<llvm::vfs::InMemoryFileSystem> memory(new llvm::vfs::InMemoryFileSystem);
     overlay->pushOverlay(memory);
     llvm::IntrusiveRefCntPtr<clang::FileManager> files(new clang::FileManager(clang::FileSystemOptions(), overlay));

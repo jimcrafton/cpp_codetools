@@ -29,6 +29,12 @@ namespace CodeToolsVsix
         // Where a row of this width has its "+", from the row's left edge.
         static float addLeft(float rowWidth) { return rowWidth - kEdgePad - kAddSize; }
 
+        // A program's Run and Debug, each kAddSize wide, Debug at the edge.
+        static float runLeft(float rowWidth) { return rowWidth - kEdgePad - 2.0f * kAddSize; }
+        static constexpr const char* kRunIcon = "Images/icons/toolbar/run-start.svg";
+        static constexpr const char* kDebugIcon = "Images/icons/toolbar/debug-start.svg";
+        static constexpr int kButtonIconSize = 14;
+
         void paint(BLContext& ctx, const newui::Rect& rect, const std::vector<std::size_t>& path,
                    newui::TreeController& controller) override;
     };

@@ -3,7 +3,7 @@
 //
 //   codetools_bench_gui --file <large source file> [--small <small source file>] [--flags <compile_flags.txt>]
 //                       [--keystrokes N] [--key-gap-ms N] [--pages N] [--settle-ms N] [--exe <codetools.exe>]
-//                       [--no-control] [--label name] [--out results.json] [--unattended]
+//                       [--settings <settings.json5>] [--no-control] [--label name] [--out results.json] [--unattended]
 //
 // Each file (a small one first, as the control, then the large one) gets its own IDE: a temp folder holding a copy of
 // the file (and the flags, so libclang parses it as in its own tree), opened from the explorer. Then: page down, type,
@@ -46,6 +46,7 @@ struct GuiOptions {
     std::size_t settleMs = 3000;
     std::size_t keyGapMs = 0;       // between two of the letters typed at the top and the end
     std::string exe = CODETOOLS_EXE;
+    std::string settings;   // empty: the user's own
     bool withControl = true;
     std::string label;
     std::string out;
@@ -54,7 +55,7 @@ struct GuiOptions {
 void usage() {
     std::cerr << "usage: codetools_bench_gui --file <large source file> [--small <small source file>]\n"
                  "         [--flags <compile_flags.txt>] [--keystrokes N] [--key-gap-ms N] [--pages N] [--settle-ms N]\n"
-                 "         [--exe <codetools.exe>] [--no-control]\n"
+                 "         [--exe <codetools.exe>] [--settings <settings.json5>] [--no-control]\n"
                  "         [--label name] [--out results.json] [--unattended]\n";
 }
 
@@ -118,26 +119,6 @@ bool waitFor(std::chrono::milliseconds timeout, F&& done) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
     return false;
-}
-
-// The first non-blank line of `text` (without its line end), at most 60 bytes: what to look for in the editor.
-std::string firstLine(const std::string& text) {
-    std::size_t start = 0;
-    while (start < text.size()) {
-        std::size_t end = text.find('\n', start);
-        if (end == std::string::npos) {
-            end = text.size();
-        }
-        std::string line = text.substr(start, end - start);
-        if (!line.empty() && line.back() == '\r') {
-            line.pop_back();
-        }
-        if (line.find_first_not_of(" \t") != std::string::npos) {
-            return line.size() > 60 ? line.substr(0, 60) : line;
-        }
-        start = end + 1;
-    }
-    return std::string();
 }
 
 template <typename F>
@@ -230,7 +211,11 @@ void benchFile(const GuiOptions& options, const std::string& role, const fs::pat
     out.value("lines", lines);
 
     auto start = std::chrono::steady_clock::now();
-    guitest::App app(options.exe, { folder.project().u8string(), "--session", folder.session().u8string(), "--no-mcp" });
+    std::vector<std::string> arguments{ folder.project().u8string(), "--session", folder.session().u8string(), "--no-mcp" };
+    if (!options.settings.empty()) {
+        arguments.insert(arguments.end(), { "--settings", options.settings });
+    }
+    guitest::App app(options.exe, arguments);
     app.waitIdle();
     out.value("launchToIdleMs", ms(start));
     writeProcess(out, "processAtStart", app.processUse());
@@ -249,11 +234,11 @@ void benchFile(const GuiOptions& options, const std::string& role, const fs::pat
     }
     out.value("explorerReadyMs", ms(start));
 
-    // Open: from the double-click until the editor holds the file's text and the app is idle.
-    const std::string expected = firstLine(text);
+    // Open: from the double-click until the editor is there (it is made with its text) and the app is idle. Reading a large text
+    // back to compare it would take longer than opening it, and count in the app's memory.
     start = std::chrono::steady_clock::now();
     app.doubleClickRow("explorerTree", name);
-    if (!waitFor(std::chrono::seconds(60), [&]() { return app.textOf("cppEditorText").find(expected) != std::string::npos; })) {
+    if (!waitFor(std::chrono::seconds(60), [&]() { return app.find("cppEditorText").visible; })) {
         throw std::runtime_error("the editor did not show " + name + " within 60 s");
     }
     app.waitIdle();
@@ -331,6 +316,8 @@ int main(int argc, char** argv) {
                 options.keyGapMs = static_cast<std::size_t>(std::stoull(argv[++i]));
             } else if (arg == "--exe" && hasValue) {
                 options.exe = argv[++i];
+            } else if (arg == "--settings" && hasValue) {
+                options.settings = argv[++i];
             } else if (arg == "--no-control") {
                 options.withControl = false;
             } else if (arg == "--label" && hasValue) {

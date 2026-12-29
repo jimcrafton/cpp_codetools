@@ -1,29 +1,35 @@
 #pragma once
 
 #include "IdeContext.h"
+#include "ToolbarsController.h"
 
 #include <build/session.h>
 
 #include <ProblemList.h>
 
 #include <newui/controllers.h>
+#include <newui/text.h>
 #include <newui/delegate.h>
 #include <newui/models.h>
 
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <mutex>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
+namespace CodeToolsVsix
+{
+    class CppEditor;
+}
+
 namespace newui
 {
     class Button;
-    class DropDownList;
     class Label;
-    class StringListModel;
     class TableView;
     class TextControl;
 }
@@ -49,19 +55,23 @@ namespace codetools
         std::vector<build::Diagnostic> rows_;
     };
 
-    // The build (docs/ide-plan.md, I-3/I-4): the "build" panel (preset picker, Configure/Build/Rebuild/Clean/Cancel, the
-    // output), the "problems" panel, and the build.* commands. The work runs in a build::BuildSession, which MCP drives too;
+    // The build (docs/ide-plan.md, I-3/I-4): the "build" panel (the output), the "problems" panel, the build.* commands and
+    // their toolbar with the preset and target lists. The work runs in a build::BuildSession, which MCP drives too;
     // this polls it.
     class BuildController : public newui::Controller
     {
     public:
         static constexpr int kPollMs = 100;
+        static constexpr float kPresetWidth = 200.0f;   // of the toolbar's lists
+        static constexpr float kTargetWidth = 200.0f;
         static constexpr std::size_t kMaxOutputChars = 2u << 20;   // older text is dropped past this
 
         BuildController();
         ~BuildController() override;
 
         void bind(IdeContext& context);
+        // The Build toolbar. After bind().
+        ToolbarSpec toolbar();
         // Starts polling the session (needs the run loop).
         void start();
         // Cancels a run and lets go of the views (the window is closing).
@@ -91,12 +101,17 @@ namespace codetools
         // Applies a problem's fix that has a range in its file's editor (opened if need be), as one undo step. False, with
         // `why`, when the fix has no range or the text there is no longer what it was reported against.
         bool applyFix(const build::Diagnostic& problem, std::size_t fix, std::string& why);
-        // Edit > Quick Fix (Ctrl+.): the fixes of the problems on the active editor's caret line, as a menu.
-        void showQuickFixes();
+        // Edit > Quick Fix (Ctrl+., the margin's light bulb): the fixes of the problems on the active editor's caret line, as a
+        // menu, and "Fix all" for one that several problems of the file have. A fix for text that has changed is left out.
+        void showQuickFixes(std::optional<std::size_t> line = std::nullopt);   // 0-based; none: the caret's
 
+        // The open files' problems as typed, then the last build's others. Any thread.
+        std::vector<build::Diagnostic> problems() const;
         // What the Problems list was made from, notes included, and its selected row (counting errors and warnings only).
         std::vector<build::Diagnostic> shownDiagnostics() const;
         std::optional<std::size_t> selectedProblem() const;
+        // The last build has errors, and none is running.
+        bool hasErrorsToFix() const;
 
         // The selected preset's build folder is another one, or a run in it has just ended.
         newui::Delegate<BuildController, const std::string&> onBuildTreeChanged;
@@ -119,16 +134,38 @@ namespace codetools
         std::filesystem::path installerConfig() const;
         std::filesystem::path installerFile() const;   // where the selected preset's MSI is made
         void showInstaller();
-        void syncPresets();
-        void syncTargets();
+        // The toolbar's lists, from the session; true when something in them changed.
+        bool syncPresets();
+        bool syncTargets();
         void appendOutput(const std::vector<std::string>& lines);
         void openProblem(std::size_t row);
         // The build's errors and warnings in the open editors. Each preset keeps its last build's until it is built again.
         void collectMarks(const build::Status& status, const std::vector<build::Diagnostic>& problems);
         void showMarks();
         static std::wstring markKey(const std::filesystem::path& file);
-        void updateButtons(bool running);
+        void showRunning(bool running);
         void updateFixButtons();   // "Fix with Claude" needs a selected problem, "Fix build errors" an error, "Apply fix" a fix
+        struct Choice
+        {
+            build::Diagnostic problem;
+            std::size_t fix = 0;
+        };
+        // The fixes on a 0-based line of the editor's text that still fit it. `key`: markKey() of its file.
+        std::vector<Choice> fixesOn(const CodeToolsVsix::CppEditor& editor, const std::wstring& key, std::size_t line) const;
+        // Where the fix goes in the text; nothing when the text there is no longer what it was made for.
+        static std::optional<newui::text::TextRange> placeOf(const newui::text::PieceTree& text, const build::FixIt& fix);
+        static std::string fixLabel(const build::FixIt& fix);
+        // The file's fixes for problems like this one (the same but for the names in them), when there are several.
+        std::vector<build::FixIt> fixesLike(const CodeToolsVsix::CppEditor& editor, const std::wstring& key, const build::Diagnostic& problem) const;
+        static std::string kindOf(const build::Diagnostic& problem);
+        // How many were made; the rest had changed since.
+        std::size_t applyFixes(CodeToolsVsix::CppEditor& editor, const std::vector<build::FixIt>& fixes);
+        void reportFixed(std::size_t places, std::size_t files);
+        void fixEverywhere(const build::Diagnostic& problem);   // in every open file, each its own undo step
+        std::vector<std::pair<std::wstring, CodeToolsVsix::CppEditor*>> openEditors() const;   // with their paths
+        void updateFixMarks();      // the active editor's light bulbs, on the lines on its screen
+        void updateFixMarksSoon();
+        void connectFixMarks();
         static std::optional<std::size_t> rangedFix(const build::Diagnostic& problem);   // its first fix with a range
 
         IdeContext* context_ = nullptr;
@@ -148,7 +185,10 @@ namespace codetools
         std::size_t shownRun_ = 0;   // Status::firstLine of the run the output shows
         std::size_t seenProblems_ = static_cast<std::size_t>(-1);
         std::vector<build::Diagnostic> editProblems_;   // the class edits' checks found these (listed first)
+        mutable std::mutex liveMutex_;   // guards live_
         std::map<std::pair<std::string, std::wstring>, std::vector<build::Diagnostic>> live_;   // by source and markKey()
+        std::map<std::wstring, std::vector<build::Diagnostic>> fixableProblems_;   // the shown ones with a fix that has a place, by markKey()
+        bool fixMarkDue_ = false;
         std::vector<std::string> choiceIds_;
         struct PresetMarks
         {
@@ -161,12 +201,14 @@ namespace codetools
         std::size_t markedRun_ = static_cast<std::size_t>(-1);   // Status::firstLine of the run marks_ has last
         bool wasRunning_ = false;
         bool updating_ = false;
+        std::optional<std::size_t> presetRow_;   // selected, in choiceIds_
+        std::optional<std::size_t> targetRow_;   // selected, in targetNames_
+        bool shownRunning_ = false;
+        std::pair<bool, bool> fixable_{ false, false };   // a problem is selected, there are errors: as last announced
+        std::vector<std::string> presetRows_;   // what the lists show, as choiceIds_ and targetNames_
+        std::vector<std::string> targetRows_;
 
         // Owned by the panels' view trees.
-        newui::DropDownList* presetList_ = nullptr;
-        newui::StringListModel* presetModel_ = nullptr;
-        newui::DropDownList* targetList_ = nullptr;
-        newui::StringListModel* targetModel_ = nullptr;
         newui::Label* statusLabel_ = nullptr;
         newui::TextControl* output_ = nullptr;
         newui::Label* problemsSummary_ = nullptr;
@@ -176,6 +218,6 @@ namespace codetools
         newui::Button* fixButton_ = nullptr;
         newui::Button* fixAllButton_ = nullptr;
         newui::Button* applyFixButton_ = nullptr;
-        std::vector<std::pair<newui::Button*, std::string>> buttons_;   // button, command id
+        newui::Button* cancelButton_ = nullptr;   // shows while something runs
     };
 }

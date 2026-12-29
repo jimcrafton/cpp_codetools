@@ -1,0 +1,155 @@
+// A tab with two versions of a file, as one text or side by side (ide/git/DiffView).
+{
+  meta: { author: "", date: "2026-12-28", copyright: "", version: "0.1.0" },
+  type: "SubView",
+  visible: true,
+  name: "gitDiffContent",
+  layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
+  childViews: [
+    {
+      type: "SubView",
+      visible: true,
+      name: "gitDiffHeader",
+      layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6, padding: 2 },
+      desiredSize: { type: "Size", width: 0, height: 30 },
+      desiredSizeOverride: true,
+      childViews: [
+        {
+          type: "Label",
+          name: "gitDiffTitle",
+          text: "",
+          style: { type: "LabelStyle", text: "", textRole: "WindowText", textAlignment: "Left" },
+          layoutParams: { type: "FlexLayoutParams", weight: 1 },
+          desiredSize: { type: "Size", width: 0, height: 22 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "SegmentedControl",
+          visible: true,
+          name: "gitDiffLayout",
+          desiredSize: { type: "Size", width: 164, height: 24 },
+          desiredSizeOverride: true,
+          segments: ["Unified", "Side by Side"],
+          selectedIndex: 0
+        },
+        {
+          type: "Button",
+          name: "gitDiffStage",
+          text: "Stage Change",
+          desiredSize: { type: "Size", width: 120, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "gitDiffRevert",
+          text: "Revert Change",
+          desiredSize: { type: "Size", width: 120, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "gitDiffPrevious",
+          text: "<",
+          desiredSize: { type: "Size", width: 30, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "gitDiffNext",
+          text: ">",
+          desiredSize: { type: "Size", width: 30, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "gitDiffOpen",
+          text: "Open File",
+          desiredSize: { type: "Size", width: 90, height: 24 },
+          desiredSizeOverride: true
+        }
+      ]
+    },
+    {
+      type: "SubView",
+      visible: true,
+      name: "gitDiffBody",
+      layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Stretch" },
+      layoutParams: { type: "FlexLayoutParams", weight: 1 },
+      // After the text comes an overview strip (DiffView).
+      childViews: [
+        {
+          type: "ScrollView",
+          visible: true,
+          name: "gitDiffScroll",
+          layoutParams: { type: "FlexLayoutParams", weight: 1 },
+          childViews: [
+            { type: "TextFoldingControl", visible: true, name: "gitDiffText" }
+          ]
+        },
+        {
+          type: "SubView",
+          visible: false,
+          name: "gitDiffSides",
+          layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Stretch", spacing: 3 },
+          layoutParams: { type: "FlexLayoutParams", weight: 1 },
+          childViews: [
+            {
+              type: "SubView",
+              visible: true,
+              name: "gitDiffOldSide",
+              layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
+              layoutParams: { type: "FlexLayoutParams", weight: 1 },
+              childViews: [
+                {
+                  type: "Label",
+                  name: "gitDiffOldTitle",
+                  text: "",
+                  style: { type: "LabelStyle", text: "", textRole: "MutedText", textAlignment: "Left" },
+                  desiredSize: { type: "Size", width: 0, height: 20 },
+                  desiredSizeOverride: true
+                },
+                {
+                  type: "ScrollView",
+                  visible: true,
+                  name: "gitDiffOldScroll",
+                  hBarAlwaysShown: true,
+                  layoutParams: { type: "FlexLayoutParams", weight: 1 },
+                  childViews: [
+                    { type: "TextFoldingControl", visible: true, name: "gitDiffOld" }
+                  ]
+                }
+              ]
+            },
+            {
+              type: "SubView",
+              visible: true,
+              name: "gitDiffNewSide",
+              layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
+              layoutParams: { type: "FlexLayoutParams", weight: 1 },
+              childViews: [
+                {
+                  type: "Label",
+                  name: "gitDiffNewTitle",
+                  text: "",
+                  style: { type: "LabelStyle", text: "", textRole: "MutedText", textAlignment: "Left" },
+                  desiredSize: { type: "Size", width: 0, height: 20 },
+                  desiredSizeOverride: true
+                },
+                {
+                  type: "ScrollView",
+                  visible: true,
+                  name: "gitDiffNewScroll",
+                  hBarAlwaysShown: true,
+                  layoutParams: { type: "FlexLayoutParams", weight: 1 },
+                  childViews: [
+                    { type: "TextFoldingControl", visible: true, name: "gitDiffNew" }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

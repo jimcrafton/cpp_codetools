@@ -19,6 +19,7 @@ namespace newui
 
 namespace codetools
 {
+    class BobService;
     class BuildController;
     class ClaudeController;
     class DebuggerController;
@@ -41,6 +42,7 @@ namespace codetools
             DebuggerController* debugger = nullptr;
             McpController* mcp = nullptr;
             ClaudeController* claude = nullptr;
+            BobService* bob = nullptr;
         };
         void bind(IdeContext& context, const Parts& parts);
         // "Open Recent" in the File menu: its submenu is filled each time it shows.
@@ -54,6 +56,10 @@ namespace codetools
         // The launch settings of a target (its defaults when none were set), and their change.
         LaunchSettings launchSettings(const std::string& target) const;
         void setLaunchSettings(const LaunchSettings& settings);
+
+        // Whether the open folder's own git settings are trusted (docs/ide-mcp-security.md §7); changing it saves it.
+        bool gitTrusted() const { return private_.gitTrusted; }
+        void setGitTrusted(bool trusted);
 
         static std::filesystem::path privateRoot(const std::filesystem::path& sessionFile);
 

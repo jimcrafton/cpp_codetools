@@ -134,7 +134,12 @@ namespace CodeToolsVsix
         const bool selected = isSelected();
         const double centerY = row.top() + row.size().height * 0.5;
         const double right = row.left() + row.size().width;
-        const BLRgba32 nameColor = toneColor(node->badge == ExplorerNode::Badge::Unreferenced || node->muted ? Tone::Muted : Tone::Normal, selected);
+        const std::string& file = node->kind == ExplorerNode::Kind::File ? node->path : node->folder;
+        const ExplorerFileStates* states = file.empty() ? nullptr : model->fileStates();
+        const bool dark = newui::UIColorManager::isDarkMode();
+        const std::string stateIcon = states != nullptr ? states->iconFor(file, dark) : std::string();
+        const bool ignored = !stateIcon.empty() && states->stateOf(file) == nullptr;
+        const BLRgba32 nameColor = toneColor(node->badge == ExplorerNode::Badge::Unreferenced || node->muted || ignored ? Tone::Muted : Tone::Normal, selected);
 
         ctx.save();
         const double indent = double(newui::treeDepthOf(path)) * newui::kTreeIndentWidth;
@@ -143,9 +148,12 @@ namespace CodeToolsVsix
         }
 
         double x = row.left() + indent + newui::kTreeGlyphWidth;
+        if (states != nullptr) {   // an unchanged file keeps the place empty, so the file icons stay in line
+            newui::Item::paintItemIcon(ctx, x, centerY, stateIcon, controller.iconSize(), 0.0f);
+            x += controller.iconSize() + controller.iconGap();
+        }
         const ExplorerIcon icon = explorerIconFor(*node);
         if (!icon.empty()) {
-            const bool dark = newui::UIColorManager::isDarkMode();
             const std::string resource = explorerIconPath(icon, dark);
             const int size = int(controller.iconSize() + 0.5f);
             if (icon.themed) {
@@ -184,7 +192,9 @@ namespace CodeToolsVsix
         }
         const std::size_t shownCells = endShown - firstShown;
         const double cellsLeft = right - kEdgePad - cellWidth * double(shownCells);
-        const double limit = node->add != nullptr ? row.left() + addLeft(row.size().width) - kNameGap
+        const bool runButtons = node->runButtons && (selected || isHighlighted());
+        const double limit = runButtons ? row.left() + runLeft(row.size().width) - kNameGap
+                           : node->add != nullptr ? row.left() + addLeft(row.size().width) - kNameGap
                            : shownCells == 0 ? right : cellsLeft - kNameGap;
         ctx.clip_to_rect(BLRect(x, row.top(), std::max(0.0, limit - x), row.size().height));
 
@@ -224,6 +234,16 @@ namespace CodeToolsVsix
             }
         }
         ctx.restore_clipping();
+
+        if (runButtons) {
+            double left = row.left() + runLeft(row.size().width) + (kAddSize - kButtonIconSize) * 0.5;
+            for (const char* name : { kRunIcon, kDebugIcon }) {
+                if (const BLImage* image = tintedIcon(name, kButtonIconSize, nameColor)) {
+                    ctx.blit_image(BLPoint(left, centerY - kButtonIconSize * 0.5), *image);
+                }
+                left += kAddSize;
+            }
+        }
 
         if (node->add != nullptr) {
             const double plusX = row.left() + addLeft(row.size().width) + double(kAddSize) * 0.5;

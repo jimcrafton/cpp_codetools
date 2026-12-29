@@ -114,7 +114,10 @@ TEST(CodetoolsBobGui, ABobProgramIsHighlightedFoldedAndOutlinedAndTypingKeepsIts
     const guitest::Reply styles = app.textStyles("cppEditorText");
     EXPECT_EQ(styleAt(styles, text.find(L"# expect-exit")), "comment");
     EXPECT_EQ(styleAt(styles, text.find(L"program")), "keyword");
-    EXPECT_EQ(styleAt(styles, text.find(L"setters,")), "type");
+    // bob says what this one is, a moment after the lexer's colors.
+    EXPECT_TRUE(waitFor(std::chrono::seconds(20), [&]() {
+        return styleAt(app.textStyles("cppEditorText"), text.find(L"setters,")) == "semanticNamespace";
+    }));
     EXPECT_EQ(styleAt(styles, text.find(L"0.1.0")), "number");
     EXPECT_EQ(styleAt(styles, text.find(L"@[protocol]")), "preprocessor");
     EXPECT_EQ(styleAt(styles, text.find(L"protocol]")), "preprocessor");
@@ -127,9 +130,12 @@ TEST(CodetoolsBobGui, ABobProgramIsHighlightedFoldedAndOutlinedAndTypingKeepsIts
     EXPECT_EQ(styleAt(styles, text.find(L"to: (s: string)") ), "function");
 
     // Folded: each multi-line { } block, and the run of comment lines at the top.
-    EXPECT_TRUE(hasFoldAt(styles, classAt + std::wstring(L"class Framed {").size()));
-    EXPECT_TRUE(hasFoldAt(styles, text.find_first_of(L"\r\n")));   // the end of the first comment line
-    EXPECT_FALSE(hasFoldAt(styles, text.find(L"public { frame") + std::wstring(L"public {").size())) << "a block on one line";
+    // They come a moment after the colors.
+    const std::size_t classBody = classAt + std::wstring(L"class Framed {").size();
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return hasFoldAt(app.textStyles("cppEditorText"), classBody); }));
+    const guitest::Reply folded = app.textStyles("cppEditorText");
+    EXPECT_TRUE(hasFoldAt(folded, text.find_first_of(L"\r\n")));   // the end of the first comment line
+    EXPECT_FALSE(hasFoldAt(folded, text.find(L"public { frame") + std::wstring(L"public {").size())) << "a block on one line";
 
     // Outlined: the breadcrumb follows the caret.
     const std::size_t fieldAt = text.find(L"frame: string := \"\"");
@@ -401,7 +407,8 @@ TEST(CodetoolsBobGui, TheBreadcrumbShowsBobcsOutline) {
     std::ofstream(folder.project() / "bob.json5", std::ios::binary)
         << "{\n  bobc: \"" + bobc.generic_string() + "\",\n  targets: [{ name: \"kinds\", main: \"kinds.bob\" }],\n}\n";
     std::ofstream(folder.project() / "kinds.bob", std::ios::binary)
-        << "program kinds, 1.0.0\n{\n    enum Color { red; green; }\n    msg main: (args: array) -> int32 { return 0; }\n}\n";
+        << "program kinds, 1.0.0\n{\n    enum Color { red; green; }\n    msg main: (args: array) -> int32 { return 0; }\n"
+           "    generic [T: type] { class Crate { public { item: T?; } } }\n}\n";
     guitest::App app(CODETOOLS_EXE, { folder.project().string(), "--session", folder.session().string(), "--no-mcp" });
     openBobFile(app, "kinds.bob", L"enum Color");
     ASSERT_FALSE(HasFatalFailure());
@@ -411,6 +418,12 @@ TEST(CodetoolsBobGui, TheBreadcrumbShowsBobcsOutline) {
     app.clickAt(app.textPoint("cppEditorText", text.find(L"green") + 2));
     EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() {
         return app.property("cppEditorBreadcrumb", "text").find("kinds > Color > green") != std::string::npos;
+    })) << app.property("cppEditorBreadcrumb", "text");
+
+    // bob has answered for this text, so this is its outline too, not the lexer's.
+    app.clickAt(app.textPoint("cppEditorText", text.find(L"Crate") + 2));
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() {
+        return app.property("cppEditorBreadcrumb", "text").find("kinds > [T: type] > Crate") != std::string::npos;
     })) << app.property("cppEditorBreadcrumb", "text");
 
     std::vector<std::string> entries;
@@ -692,5 +705,144 @@ TEST(CodetoolsBobGui, CompleteListsTheReceiversSelectors) {
         << join(completionNames(app));
     app.key(VK_ESCAPE);
     app.key('S', true);
+    ASSERT_TRUE(app.closeWindow());
+}
+
+// ---- crash containment (docs/ide-bob-plan.md, "Crash containment as built"); the faults need a Debug codetools ----
+
+namespace {
+
+std::string faultyProgram(const std::string& name, const std::string& kind) {
+    return "program " + name + ", 1.0.0\n# bob-test-fault: " + kind + "\n{\n    msg main: (args: array) -> int32 { return 0; }\n}\n";
+}
+
+const char* const kUndeclared = "program good, 1.0.0\n{\n    msg main: (args: array) -> int32 { return nope; }\n}\n";
+
+void writeProject(TempFolder& folder, const fs::path& bobc, const std::vector<std::pair<std::string, std::string>>& files) {
+    std::ofstream(folder.project() / "bob.json5", std::ios::binary)
+        << "{\n  bobc: \"" + bobc.generic_string() + "\",\n  targets: [{ name: \"good\", main: \"good.bob\" }],\n}\n";
+    for (const auto& file : files) {
+        std::ofstream(folder.project() / file.first, std::ios::binary) << file.second;
+    }
+}
+
+bool showsNoticeWith(guitest::App& app, const std::string& part) {
+    return waitFor(std::chrono::seconds(30), [&]() { return app.property("editorNoticeText", "text").find(part) != std::string::npos; });
+}
+
+// Only once a crash or a loop is over: bob answers for good.bob.
+bool showsTheUndeclaredName(guitest::App& app) {
+    const std::size_t at = editorText(app).find(L"nope");
+    return at != std::wstring::npos &&
+           waitFor(std::chrono::seconds(30), [&]() { return styleAt(app.textStyles("cppEditorText"), at + 1).rfind("problem", 0) == 0; });
+}
+
+bool outputHas(guitest::App& app, const std::string& part) {
+    return waitFor(std::chrono::seconds(30), [&]() { return app.textOf("outputText").find(part) != std::string::npos; });
+}
+
+std::size_t dumpsUnder(const fs::path& folder) {
+    std::size_t count = 0;
+    for (const fs::directory_entry& entry : fs::recursive_directory_iterator(folder)) {
+        count += entry.path().extension() == ".dmp" ? 1 : 0;
+    }
+    return count;
+}
+
+}  // namespace
+
+TEST(CodetoolsBobGui, ACrashInBobStopsOneFileUntilItsTextChanges) {
+    const fs::path bobc = builtBobc();
+    if (bobc.empty()) {
+        GTEST_SKIP() << "no bobc under " << BOB_TEST_ROOT;
+    }
+    TempFolder folder;
+    writeProject(folder, bobc, { { "good.bob", kUndeclared }, { "bad.bob", faultyProgram("bad", "stack") } });
+    guitest::App app(CODETOOLS_EXE, { folder.project().string(), "--session", folder.session().string(), "--no-mcp", "--test-bob-faults" });
+    openBobFile(app, "bad.bob", L"program bad");
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(showsNoticeWith(app, "bob analysis stopped for this file after a crash")) << app.textOf("outputText");
+    EXPECT_TRUE(outputHas(app, "stack overflow"));
+    EXPECT_TRUE(outputHas(app, ".dmp"));
+    EXPECT_EQ(dumpsUnder(folder.session().parent_path()), 1u);
+
+    // Its text changes (the fault's line becomes another comment): analyzed again.
+    const std::size_t at = editorText(app).find(L"fault:");
+    app.clickAt(app.textPoint("cppEditorText", at + 2));
+    app.type(L"x");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(30), [&]() { return !app.find("editorNotice").visible; }));
+    app.key('S', true);
+
+    openBobFile(app, "good.bob", L"program good");
+    ASSERT_FALSE(HasFatalFailure());
+    EXPECT_TRUE(showsTheUndeclaredName(app)) << app.textOf("outputText");
+    EXPECT_EQ(app.textOf("outputText").find("separate process"), std::string::npos);
+    ASSERT_TRUE(app.closeWindow());
+}
+
+TEST(CodetoolsBobGui, ASecondCrashMovesBobToASeparateProcess) {
+    const fs::path bobc = builtBobc();
+    if (bobc.empty()) {
+        GTEST_SKIP() << "no bobc under " << BOB_TEST_ROOT;
+    }
+    TempFolder folder;
+    writeProject(folder, bobc, { { "good.bob", kUndeclared }, { "bad.bob", faultyProgram("bad", "null") } });
+    guitest::App app(CODETOOLS_EXE, { folder.project().string(), "--session", folder.session().string(), "--no-mcp", "--test-bob-faults" });
+    openBobFile(app, "bad.bob", L"program bad");
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(showsNoticeWith(app, "after a crash")) << app.textOf("outputText");
+    app.click("editorNoticeAction");   // Try again: the same text, the same crash
+    ASSERT_TRUE(outputHas(app, "bob analysis runs in a separate process until codetools closes")) << app.textOf("outputText");
+    EXPECT_TRUE(outputHas(app, "--serve started"));
+    EXPECT_TRUE(showsNoticeWith(app, "after a crash"));
+    app.click("editorNoticeAction");   // bobc has no test faults
+    EXPECT_TRUE(waitFor(std::chrono::seconds(30), [&]() { return !app.find("editorNotice").visible; }));
+    openBobFile(app, "good.bob", L"program good");
+    ASSERT_FALSE(HasFatalFailure());
+    EXPECT_TRUE(showsTheUndeclaredName(app)) << app.textOf("outputText");
+    ASSERT_TRUE(app.closeWindow());
+}
+
+TEST(CodetoolsBobGui, ALargeFileIsAnalyzedOnlyWhenTurnedOn) {
+    const fs::path bobc = builtBobc();
+    if (bobc.empty()) {
+        GTEST_SKIP() << "no bobc under " << BOB_TEST_ROOT;
+    }
+    std::string large = kUndeclared;
+    for (std::size_t i = 0; i < 1100; ++i) {
+        large += std::string(1000, ' ') + "\n";
+    }
+    TempFolder folder;
+    writeProject(folder, bobc, { { "good.bob", large } });
+    const fs::path settings = folder.session().parent_path() / "settings.json5";
+    std::ofstream(settings) << "{ editor: { largeFileAnalysisMB: 1 } }";
+    guitest::App app(CODETOOLS_EXE, { folder.project().string(), "--session", folder.session().string(), "--settings", settings.string(), "--no-mcp" });
+    openBobFile(app, "good.bob", L"program good");
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(showsNoticeWith(app, "Large file"));
+    std::this_thread::sleep_for(std::chrono::seconds(3));   // longer than an analysis takes
+    const std::size_t at = editorText(app).find(L"nope");
+    EXPECT_NE(styleAt(app.textStyles("cppEditorText"), at + 1).rfind("problem", 0), 0u);
+    app.click("editorNoticeAction");   // Turn on
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return !app.find("editorNotice").visible; }));
+    EXPECT_TRUE(showsTheUndeclaredName(app)) << app.textOf("outputText");
+    ASSERT_TRUE(app.closeWindow());
+}
+
+TEST(CodetoolsBobGui, AnInternalErrorInBobStopsOnlyItsFile) {
+    const fs::path bobc = builtBobc();
+    if (bobc.empty()) {
+        GTEST_SKIP() << "no bobc under " << BOB_TEST_ROOT;
+    }
+    TempFolder folder;
+    writeProject(folder, bobc, { { "good.bob", kUndeclared }, { "bad.bob", faultyProgram("bad", "internal") } });
+    guitest::App app(CODETOOLS_EXE, { folder.project().string(), "--session", folder.session().string(), "--no-mcp", "--test-bob-faults" });
+    openBobFile(app, "bad.bob", L"program bad");
+    ASSERT_FALSE(HasFatalFailure());
+    EXPECT_TRUE(showsNoticeWith(app, "after an internal error in bob")) << app.textOf("outputText");
+    openBobFile(app, "good.bob", L"program good");
+    ASSERT_FALSE(HasFatalFailure());
+    EXPECT_TRUE(showsTheUndeclaredName(app)) << app.textOf("outputText");
+    EXPECT_EQ(dumpsUnder(folder.session().parent_path()), 0u);
     ASSERT_TRUE(app.closeWindow());
 }

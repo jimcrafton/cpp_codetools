@@ -1,0 +1,28 @@
+// A line above an editor's text about the whole file, with one button (EditorNotice).
+{
+  type: "SubView",
+  visible: true,
+  name: "editorNoticeRow",
+  layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6, padding: 2 },
+  style: { type: "ViewStyle", backgroundRole: "WarningBackground" },
+  childViews: [
+    {
+      type: "Label",
+      visible: true,
+      name: "editorNoticeText",
+      text: "",
+      style: { type: "LabelStyle", text: "", textAlignment: "Left", textRole: "WarningText" },
+      layoutParams: { type: "FlexLayoutParams", weight: 1 },
+      desiredSize: { type: "Size", width: 0, height: 22 },
+      desiredSizeOverride: true
+    },
+    {
+      type: "Button",
+      visible: true,
+      name: "editorNoticeAction",
+      text: "",
+      desiredSize: { type: "Size", width: 90, height: 24 },
+      desiredSizeOverride: true
+    }
+  ]
+}

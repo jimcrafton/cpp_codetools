@@ -249,6 +249,7 @@ namespace CodeToolsVsix
         {
             switch (access) {
                 case classmodel::Access::Public: return "public";
+                case classmodel::Access::Readable: return "readable";
                 case classmodel::Access::Protected: return "protected";
                 case classmodel::Access::Private: return "private";
                 default: return "members";
@@ -352,7 +353,7 @@ namespace CodeToolsVsix
             levels.push_back(classmodel::Access::None);   // an enum, a union without sections
         }
         for (classmodel::Access level : levels) {
-            if (!options.nonPublic && level != classmodel::Access::Public && level != classmodel::Access::None) {
+            if (!options.nonPublic && level != classmodel::Access::Public && level != classmodel::Access::Readable && level != classmodel::Access::None) {
                 continue;
             }
             ExplorerNode section = group(accessName(level));

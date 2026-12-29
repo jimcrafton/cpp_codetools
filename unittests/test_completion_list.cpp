@@ -4,6 +4,7 @@
 #include "../extension/NativeEditControls/CallSite.h"
 #include "../extension/NativeEditControls/CompletionController.h"
 
+#include <newui/utils.h>
 #include <gtest/gtest.h>
 
 #include <newui/piecetree.h>
@@ -189,4 +190,23 @@ TEST(SignatureTipTest, CyclesThroughTheOverloadsAroundTheEnds) {
     EXPECT_EQ(tip.selected(), 2u);
     tip.cycle(1);
     EXPECT_EQ(tip.selected(), 0u);
+}
+
+TEST(LinkTextTest, IsTheWholeNameOrAnIncludesFileName) {
+    const std::u16string all = u"#include <a/b.h>  // x\nfoo.bar_1(12, \"s\");\n# include \"c.h\"";
+    const newui::text::PieceTree text(all);
+    const auto at = [&](const std::u16string& where, bool includes = true) {
+        const LinkText link = linkTextAt(text, all.find(where), includes);
+        return newui::utf16ToUtf8(all.substr(link.start, link.length));
+    };
+    EXPECT_EQ(at(u"/b.h"), "<a/b.h>");
+    EXPECT_EQ(at(u"/b.h", false), "");
+    EXPECT_EQ(at(u"b.h>", false), "b") << "not C++: just a name";
+    EXPECT_EQ(at(u"include <"), "");
+    EXPECT_EQ(at(u"oo.bar"), "foo");
+    EXPECT_EQ(at(u"ar_1"), "bar_1");
+    EXPECT_EQ(at(u"12,"), "") << "a number";
+    EXPECT_EQ(at(u"("), "");
+    EXPECT_EQ(at(u"c.h"), "\"c.h\"");
+    EXPECT_EQ(linkTextAt(text, all.size(), true).length, 0u);
 }

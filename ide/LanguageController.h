@@ -3,6 +3,7 @@
 #include "IdeContext.h"
 
 #include <CppEditor.h>
+#include <SymbolQueries.h>
 
 #include <newui/piecetree.h>
 #include <newui/controllers.h>
@@ -10,6 +11,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -47,6 +49,21 @@ namespace codetools
         // Go to Definition at the editor's caret; the answer comes later, through definitionFound(). False when it
         // can't be asked (the reason already said).
         virtual bool goToDefinition(CodeToolsVsix::CppEditor& editor, const std::string& path) = 0;
+        // Whether a file, open or not, is this language's.
+        virtual bool handlesFile(const std::string& path) const = 0;
+        // Every use of the symbol at the place; whether it can be renamed, and with what to start; and the rename worked out,
+        // not applied. The work is off the UI thread, the answer on it; none comes once the language is stopped.
+        using ReferencesHandler = std::function<void(const CodeToolsVsix::SymbolReferences&)>;
+        using RenameStartHandler = std::function<void(const CodeToolsVsix::RenameStart&)>;
+        using RenameHandler = std::function<void(const CodeToolsVsix::SymbolRename&)>;
+        virtual void references(const CodeToolsVsix::SymbolPlace& place, ReferencesHandler handler) = 0;
+        virtual void prepareRename(const CodeToolsVsix::SymbolPlace& place, RenameStartHandler handler) = 0;
+        virtual void rename(const CodeToolsVsix::SymbolPlace& place, const std::string& newName, RenameHandler handler) = 0;
+        // What a file declares (Go to Symbol in File), and what every file of the folder does; answered as above, the
+        // second perhaps in parts (SymbolList::done). None of them for a language that can't say.
+        using SymbolsHandler = std::function<void(const CodeToolsVsix::SymbolList&)>;
+        virtual void outline(const CodeToolsVsix::SymbolPlace& place, SymbolsHandler handler) = 0;
+        virtual void workspaceSymbols(SymbolsHandler handler) = 0;
         // The UTF-16 offset of a 1-based line and column in code points (what the language servers say); npos when the
         // text is shorter. lineColumnOf() the other way.
         static std::size_t offsetOf(const std::wstring& text, std::size_t line, std::size_t column);
@@ -111,6 +128,8 @@ namespace codetools
         virtual std::size_t pollKey() const { return 0; }
         // The pointer rested on a character: answer with showHover() on the editor, or not at all.
         virtual void pointerRested(CodeToolsVsix::CppEditor& editor, const std::string& path, std::size_t offset) = 0;
+        // Ctrl is held over the name at an offset: answer with showLink() on the editor when it has a definition.
+        virtual void linkAsked(CodeToolsVsix::CppEditor& editor, const std::string& path, std::size_t offset) = 0;
         // A new editor of this language: subscribe to more of its events (kept, and dropped with the editor).
         virtual void connectEditor(CodeToolsVsix::CppEditor& editor, std::vector<newui::ScopedConnection>& connections)
         {
@@ -141,7 +160,7 @@ namespace codetools
         struct Hooks
         {
             std::string path;
-            std::vector<newui::ScopedConnection> connections;   // [0] onPointerRest, [1] onCharTyped; cleared if the editor goes first
+            std::vector<newui::ScopedConnection> connections;   // [0] onPointerRest; cleared if the editor goes first
         };
         void poll();
         void hookEditors(const std::vector<OpenDocument>& documents);

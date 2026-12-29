@@ -104,6 +104,22 @@ bool dialogOpen(guitest::App& app) {
     return waitFor(std::chrono::seconds(10), [&]() { return app.find("newFileName").visible; });
 }
 
+// For a failure: what the dialog holds when it is still open, and what the IDE said.
+std::string dialogState(guitest::App& app) {
+    std::string out;
+    try {
+        out = "dialog open, name '" + app.textOf("newFileName") + "'";
+    } catch (const std::exception&) {
+        out = "dialog closed";
+    }
+    try {
+        out += ", focus '" + app.focusedName() + "', status " + app.property("statusMessage", "text") + "\n" + app.textOf("outputText");
+    } catch (const std::exception& e) {
+        out += std::string(", ") + e.what();
+    }
+    return out;
+}
+
 } // namespace
 
 TEST(NewFileGui, CtrlNMakesAPairInTheActiveDocumentsFolderAndOpensIt) {
@@ -156,7 +172,8 @@ TEST(NewFileGui, AddToTargetListsTheSourceInCMakeListsAndConfigures) {
     app.type(L"widget");
     app.key(VK_RETURN);
 
-    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return selectedTab(app).rfind("widget.cpp", 0) == 0; })) << tabs(app);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return selectedTab(app).rfind("widget.cpp", 0) == 0; }))
+        << tabs(app) << " " << dialogState(app);
     EXPECT_EQ(project.read("CMakeLists.txt"),
               "cmake_minimum_required(VERSION 3.20)\nproject(tiny CXX)\nadd_library(geo STATIC\n    src/box.cpp\n    src/widget.cpp)\n");
     EXPECT_TRUE(waitFor(std::chrono::minutes(3), [&]() {

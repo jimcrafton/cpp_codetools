@@ -83,28 +83,48 @@ namespace CodeToolsVsix
     const std::vector<EditorAppearance::ItemInfo>& EditorAppearance::items()
     {
         static const std::vector<ItemInfo> all = {
-            { Item::Keyword, "keyword", "Keyword", true, true, StyleId::Keyword },
-            { Item::Type, "type", "Type", true, true, StyleId::Type },
-            { Item::Function, "function", "Function", true, true, StyleId::Function },
-            { Item::Identifier, "identifier", "Identifier", true, true, StyleId::Identifier },
-            { Item::Constant, "constant", "Constant", true, true, StyleId::Constant },
-            { Item::String, "string", "String", true, true, StyleId::String },
-            { Item::Number, "number", "Number", true, true, StyleId::Number },
-            { Item::Operator, "operator", "Operator", true, true, StyleId::Operator },
-            { Item::Punctuation, "punctuation", "Punctuation", true, true, StyleId::Punctuation },
-            { Item::Preprocessor, "preprocessor", "Preprocessor", true, true, StyleId::Preprocessor },
-            { Item::Comment, "comment", "Comment", true, true, StyleId::Comment },
-            { Item::PropertyName, "propertyName", "Property name", true, true, StyleId::PropertyName },
-            { Item::Error, "error", "Error token", true, true, StyleId::Error },
-            { Item::Background, "background", "Background", false, false, StyleId::Default },
-            { Item::Text, "text", "Plain text", false, false, StyleId::Default },
-            { Item::LineNumbers, "lineNumbers", "Line numbers", false, false, StyleId::Default },
-            { Item::CurrentLine, "currentLine", "Current line", false, false, StyleId::Default },
-            { Item::Selection, "selection", "Selection", false, false, StyleId::Default },
-            { Item::Occurrence, "occurrence", "Other uses of a name", false, false, StyleId::Default },
-            { Item::ErrorSquiggle, "errorSquiggle", "Error squiggle", false, false, StyleId::Default },
-            { Item::WarningSquiggle, "warningSquiggle", "Warning squiggle", false, false, StyleId::Default },
-            { Item::Inactive, "inactive", "Inactive code", false, false, StyleId::Default },
+            { Item::Keyword, "keyword", "Keyword", Group::Token, true, StyleId::Keyword },
+            { Item::Type, "type", "Type", Group::Token, true, StyleId::Type },
+            { Item::Function, "function", "Function", Group::Token, true, StyleId::Function },
+            { Item::Identifier, "identifier", "Identifier", Group::Token, true, StyleId::Identifier },
+            { Item::Constant, "constant", "Constant", Group::Token, true, StyleId::Constant },
+            { Item::String, "string", "String", Group::Token, true, StyleId::String },
+            { Item::Number, "number", "Number", Group::Token, true, StyleId::Number },
+            { Item::Operator, "operator", "Operator", Group::Token, true, StyleId::Operator },
+            { Item::Punctuation, "punctuation", "Punctuation", Group::Token, true, StyleId::Punctuation },
+            { Item::Preprocessor, "preprocessor", "Preprocessor", Group::Token, true, StyleId::Preprocessor },
+            { Item::Comment, "comment", "Comment", Group::Token, true, StyleId::Comment },
+            { Item::PropertyName, "propertyName", "Property name", Group::Token, true, StyleId::PropertyName },
+            { Item::Error, "error", "Error token", Group::Token, true, StyleId::Error },
+            { Item::Background, "background", "Background", Group::Part, false, StyleId::Default },
+            { Item::Text, "text", "Plain text", Group::Part, false, StyleId::Default },
+            { Item::LineNumbers, "lineNumbers", "Line numbers", Group::Part, false, StyleId::Default },
+            { Item::CurrentLine, "currentLine", "Current line", Group::Part, false, StyleId::Default },
+            { Item::Selection, "selection", "Selection", Group::Part, false, StyleId::Default },
+            { Item::Occurrence, "occurrence", "Other uses of a name", Group::Part, false, StyleId::Default },
+            { Item::ErrorSquiggle, "errorSquiggle", "Error squiggle", Group::Part, false, StyleId::Default },
+            { Item::WarningSquiggle, "warningSquiggle", "Warning squiggle", Group::Part, false, StyleId::Default },
+            { Item::Inactive, "inactive", "Inactive code", Group::Part, false, StyleId::Default },
+            { Item::SemanticNamespace, "semanticNamespace", "Namespace, module", Group::Semantic, true, StyleId::Default },
+            { Item::SemanticClass, "semanticClass", "Class, struct, union, record", Group::Semantic, true, StyleId::Default },
+            { Item::SemanticEnum, "semanticEnum", "Enum", Group::Semantic, true, StyleId::Default },
+            { Item::SemanticEnumerator, "semanticEnumerator", "Enumerator", Group::Semantic, true, StyleId::Default },
+            { Item::SemanticAlias, "semanticAlias", "Typedef or alias", Group::Semantic, true, StyleId::Default },
+            { Item::SemanticTemplateParameter, "semanticTemplateParameter", "Template parameter", Group::Semantic, true, StyleId::Default },
+            { Item::SemanticConcept, "semanticConcept", "Concept, protocol", Group::Semantic, true, StyleId::Default },
+            { Item::SemanticFunction, "semanticFunction", "Function", Group::Semantic, true, StyleId::Default },
+            { Item::SemanticMethod, "semanticMethod", "Member function, message", Group::Semantic, true, StyleId::Default },
+            { Item::SemanticField, "semanticField", "Field", Group::Semantic, true, StyleId::Default },
+            { Item::SemanticLocal, "semanticLocal", "Local variable", Group::Semantic, true, StyleId::Default },
+            { Item::SemanticParameter, "semanticParameter", "Parameter", Group::Semantic, true, StyleId::Default },
+            { Item::SemanticGlobal, "semanticGlobal", "Global variable, constant", Group::Semantic, true, StyleId::Default },
+            { Item::SemanticMacro, "semanticMacro", "Macro", Group::Semantic, true, StyleId::Default },
+            { Item::SemanticLabel, "semanticLabel", "Label", Group::Semantic, true, StyleId::Default },
+            { Item::SemanticDeclaration, "semanticDeclaration", "Where it is declared", Group::Semantic, true, StyleId::Default },
+            { Item::SemanticReadonly, "semanticReadonly", "Read-only (const)", Group::Semantic, true, StyleId::Default },
+            { Item::SemanticDeprecated, "semanticDeprecated", "Deprecated", Group::Semantic, true, StyleId::Default },
+            { Item::SemanticStatic, "semanticStatic", "Static member", Group::Semantic, true, StyleId::Default },
+            { Item::SemanticVirtual, "semanticVirtual", "Virtual or abstract", Group::Semantic, true, StyleId::Default },
         };
         return all;
     }
@@ -317,11 +337,40 @@ namespace CodeToolsVsix
         return data == nullptr ? 0 : (dark ? data->dark : data->light).size();
     }
 
+    bool EditorAppearance::hasBuiltIn(Item item)
+    {
+        return info(item).group != Group::Semantic || item == Item::SemanticNamespace || item == Item::SemanticField ||
+               item == Item::SemanticParameter || item == Item::SemanticMacro;
+    }
+
     EditorAppearance::Look EditorAppearance::builtIn(bool dark, Item item)
     {
         const ItemInfo& about = info(item);
         const lex::Theme theme = dark ? lex::Theme::dark() : lex::Theme::light();
-        if (about.code)
+        if (about.group == Group::Semantic)
+        {
+            // A few, apart from the tokens' own colors; the other names stay as the lexer colors them.
+            Look look = builtIn(dark, Item::Identifier);
+            switch (item)
+            {
+            case Item::SemanticNamespace:
+                look.color = dark ? 0xFF8DB3A8u : 0xFF4F6F68u;
+                break;
+            case Item::SemanticField:
+                look.color = dark ? 0xFFF0A6CAu : 0xFFA0306Bu;
+                break;
+            case Item::SemanticParameter:
+                look.color = dark ? 0xFFF5C26Bu : 0xFF9C5700u;
+                break;
+            case Item::SemanticMacro:
+                look.color = dark ? 0xFFBD93F9u : 0xFF7B2FBEu;
+                break;
+            default:
+                break;
+            }
+            return look;
+        }
+        if (about.group == Group::Token)
         {
             const lex::TextStyle& style = theme.style(about.style);
             Look look;
@@ -389,11 +438,12 @@ namespace CodeToolsVsix
             }
             return *look;
         }
+        const bool semantic = info(item).group == Group::Semantic && !hasBuiltIn(item);
         if (from != nullptr)
         {
-            *from = Source::BuiltIn;
+            *from = semantic ? Source::Lexer : Source::BuiltIn;
         }
-        return builtIn(dark, item);
+        return semantic ? resolve(language, dark, Item::Identifier) : builtIn(dark, item);
     }
 
     EditorAppearance::Font EditorAppearance::ownFont(const std::string& language) const
@@ -454,11 +504,11 @@ namespace CodeToolsVsix
         {
             Source from = Source::BuiltIn;
             const Look look = resolve(language, dark, item.item, &from);
-            if (from == Source::BuiltIn)
+            if (from == Source::Lexer || (from == Source::BuiltIn && item.group != Group::Semantic))
             {
                 continue;
             }
-            if (item.code)
+            if (item.group == Group::Token)
             {
                 lex::TextStyle& style = out.theme.style(item.style);
                 style.foreground = look.color;
@@ -486,6 +536,52 @@ namespace CodeToolsVsix
         return out;
     }
 
+    std::optional<EditorAppearance::Look> EditorAppearance::semanticLook(const Resolved& look, cpptools::SemanticKind kind, std::uint8_t modifiers)
+    {
+        std::optional<Look> out;
+        const auto kindLook = look.parts.find(static_cast<Item>(static_cast<std::size_t>(Item::SemanticNamespace) + static_cast<std::size_t>(kind)));
+        if (kindLook != look.parts.end())
+        {
+            out = kindLook->second;
+        }
+        for (std::size_t i = 0; i < cpptools::kSemanticModifierCount; ++i)
+        {
+            const auto over = (modifiers & (1u << i)) != 0
+                ? look.parts.find(static_cast<Item>(static_cast<std::size_t>(Item::SemanticDeclaration) + i)) : look.parts.end();
+            if (over != look.parts.end())
+            {
+                const Look under = out.value_or(Look());
+                out = over->second;
+                out->bold = out->bold || under.bold;
+                out->italic = out->italic || under.italic;
+                out->underline = out->underline || under.underline;
+            }
+        }
+        return out;
+    }
+
+    std::vector<std::string> EditorAppearance::semanticStyles(const Resolved& look)
+    {
+        std::vector<std::string> names(kSemanticIndexes);
+        const auto isSet = [&look](std::size_t item) { return look.parts.find(static_cast<Item>(item)) != look.parts.end(); };
+        for (std::size_t index = 0; index < names.size(); ++index)
+        {
+            // Only what has a look is named, so those that look alike share a style.
+            const std::size_t kind = static_cast<std::size_t>(Item::SemanticNamespace) + (index >> cpptools::kSemanticModifierCount);
+            std::string name = isSet(kind) ? std::string(".") + info(static_cast<Item>(kind)).key : std::string();
+            for (std::size_t i = 0; i < cpptools::kSemanticModifierCount; ++i)
+            {
+                const std::size_t modifier = static_cast<std::size_t>(Item::SemanticDeclaration) + i;
+                if ((index & (std::size_t(1) << i)) != 0 && isSet(modifier))
+                {
+                    name += std::string(".") + info(static_cast<Item>(modifier)).key;
+                }
+            }
+            names[index] = name.empty() ? name : name.substr(1);
+        }
+        return names;
+    }
+
     std::string EditorAppearance::signature(const std::string& language, bool dark) const
     {
         std::string out = dark ? "dark" : "light";
@@ -493,7 +589,7 @@ namespace CodeToolsVsix
         {
             Source from = Source::BuiltIn;
             const Look look = resolve(language, dark, item.item, &from);
-            out += from == Source::BuiltIn ? std::string("|-") : "|" + formatLook(look);
+            out += from == Source::BuiltIn || from == Source::Lexer ? std::string("|-") : "|" + formatLook(look);
         }
         const Font font = resolveFont(language);
         return out + "|" + font.family + "|" + formatSize(font.size);

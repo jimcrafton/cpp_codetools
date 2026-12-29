@@ -128,3 +128,72 @@ TEST(RunTarget, EnvironmentEntriesExpandReplaceAndRemove) {
     const build::Environment env = withOverrides(base, {"path=D:\\dll;%Path%", "GONE=", "NEW=100%", "ODD=%nope%%KEEP%", "=bad", "bad"});
     EXPECT_EQ(env, (build::Environment{{"PATH", "D:\\dll;C:\\bin"}, {"KEEP", "k"}, {"NEW", "100%"}, {"ODD", "%nope%k"}}));
 }
+
+// Start Debugging...: the Products tab's program, else the Build panel's target, else (nothing here) the last launch.
+TEST(RunTarget, TheDialogOpensWithTheProductThenTheSelectedTarget) {
+    Project p;
+    const std::vector<build::TargetInfo> targets{p.app(), kOther, kTests, kLib};
+    const auto settings = [](const std::string& target) {
+        LaunchSettings s;
+        s.target = target;
+        if (target == "app") {
+            s.args = "--one";
+            s.cwd = "data";
+            s.env = {"A=1", "B=2"};
+        }
+        return s;
+    };
+    std::optional<LaunchPrefill> found = prefillLaunch(targets, "app", "other", settings, p.folder);
+    ASSERT_TRUE(found);
+    EXPECT_EQ(found->target, "app");
+    EXPECT_EQ(found->exe, p.folder / "out" / "app.exe");
+    EXPECT_TRUE(found->built);
+    EXPECT_EQ(found->args, "--one");
+    EXPECT_EQ(found->cwd, p.folder / "data");
+    EXPECT_EQ(found->env.size(), 2u);
+    EXPECT_EQ(found->source, "From the Products tab: app, with its environment (A, B)");
+
+    found = prefillLaunch(targets, "", "other", settings, p.folder);
+    ASSERT_TRUE(found);
+    EXPECT_EQ(found->source, "From the Build panel's target: other");
+    EXPECT_FALSE(found->built);
+    EXPECT_TRUE(found->cwd.empty());
+    EXPECT_EQ(prefillLaunch(targets, "gone", "other", settings, p.folder)->target, "other") << "a product this preset doesn't have";
+    EXPECT_FALSE(prefillLaunch(targets, "", "core", settings, p.folder)) << "a library";
+    EXPECT_FALSE(prefillLaunch(targets, "", "", settings, p.folder)) << "all targets";
+    const build::TargetInfo boot{"boot", "EFI application", "application", "C:/o/boot.efi"};
+    EXPECT_FALSE(prefillLaunch({boot}, "boot", "", settings, p.folder)) << "it can't be debugged";
+}
+
+TEST(RunTarget, TheDialogLeavesOutWhatAStartWouldRefuse) {
+    Project p;
+    touched().clear();
+    const paths::TouchObserver before = paths::setTouchObserver([](const std::wstring& path) { touched().push_back(path); });
+    const auto settings = [](const std::string& target) {
+        LaunchSettings s;
+        s.target = target;
+        s.args = "x";
+        s.cwd = "\\\\run-target-test.invalid\\share";
+        return s;
+    };
+    const std::optional<LaunchPrefill> found = prefillLaunch({p.app()}, "app", "", settings, p.folder);
+    ASSERT_TRUE(found);
+    EXPECT_TRUE(found->cwd.empty());
+    EXPECT_EQ(found->args, "");
+    EXPECT_NE(found->source.find("not on this computer"), std::string::npos) << found->source;
+    const build::TargetInfo far{"far", "executable", "application", "//run-target-test.invalid/share/far.exe"};
+    EXPECT_FALSE(prefillLaunch({far}, "far", "", settings, p.folder));
+    paths::setTouchObserver(before);
+    for (const std::wstring& path : touched()) {
+        EXPECT_EQ(path.find(L"invalid"), std::wstring::npos);
+    }
+}
+
+TEST(RunTarget, ATypedFolderIsKeptAsTheSettingsWriteIt) {
+    const fs::path folder = "C:\\work\\app";
+    EXPECT_EQ(settingsFolder("", "data", folder), "");
+    EXPECT_EQ(settingsFolder("C:\\work\\app\\data", "./data", folder), "./data") << "unchanged";
+    EXPECT_EQ(settingsFolder("C:\\work\\app\\other", "data", folder), "other");
+    EXPECT_EQ(settingsFolder("C:\\work\\app", "", folder), ".");
+    EXPECT_EQ(settingsFolder("C:\\work\\else", "", folder), "C:/work/else");
+}

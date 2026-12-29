@@ -3,10 +3,12 @@
 #include "TextEncoding.h"
 #include "WorkspaceInfo.h"
 
+#include <cpptools/localfiles.h>
 #include <cpptools_analysis/macroanalysis.h>
 #include <lex/cpp_lexer.h>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -146,6 +148,84 @@ namespace CodeToolsVsix
         return ranges;
     }
 
+    std::vector<CppProblem> cppProblems(const std::wstring& wide, const std::string& utf8,
+        const std::vector<cpptools::Diagnostic>& diagnostics, const DiagnosticFilter& filter)
+    {
+        std::vector<const cpptools::Diagnostic*> chosen;
+        std::vector<std::size_t> bytes;
+        for (const cpptools::Diagnostic& diagnostic : diagnostics) {
+            if (!wanted(diagnostic, filter)) {
+                continue;
+            }
+            chosen.push_back(&diagnostic);
+            bytes.push_back(diagnostic.location.offset);
+            for (const std::vector<cpptools::FixItHint>& fix : diagnostic.fixes) {
+                for (const cpptools::FixItHint& hint : fix) {
+                    bytes.push_back(hint.offset);
+                    bytes.push_back(hint.endOffset);
+                }
+            }
+        }
+        std::vector<CppProblem> problems;
+        if (chosen.empty()) {
+            return problems;
+        }
+        const std::vector<std::size_t> offsets = utf8ToWideOffsets(utf8, wide, bytes);
+        std::vector<std::size_t> starts{ 0 };
+        for (std::size_t at = wide.find(L'\n'); at != std::wstring::npos; at = wide.find(L'\n', at + 1)) {
+            starts.push_back(at + 1);
+        }
+        const auto lineOf = [&starts](std::size_t offset) {
+            return static_cast<std::size_t>(std::upper_bound(starts.begin(), starts.end(), offset) - starts.begin());
+        };
+        std::size_t next = 0;
+        for (const cpptools::Diagnostic* diagnostic : chosen) {
+            CppProblem problem;
+            problem.isError = diagnostic->severity != cpptools::Severity::Warning;
+            problem.message = diagnostic->message;
+            problem.option = diagnostic->option;
+            const std::size_t where = offsets[next++];
+            problem.line = lineOf(where);
+            problem.column = where - starts[problem.line - 1] + 1;
+            for (const std::vector<cpptools::FixItHint>& hints : diagnostic->fixes) {
+                struct Piece { std::size_t begin; std::size_t end; const std::string* text; };
+                std::vector<Piece> pieces;
+                for (const cpptools::FixItHint& hint : hints) {
+                    pieces.push_back({ offsets[next], offsets[next + 1], &hint.text });
+                    next += 2;
+                }
+                std::stable_sort(pieces.begin(), pieces.end(), [](const Piece& a, const Piece& b) { return a.begin < b.begin; });
+                CppFix fix;
+                const std::size_t begin = pieces.front().begin;
+                std::size_t end = begin;
+                bool apart = true;
+                for (const Piece& piece : pieces) {
+                    if (piece.begin < end) {
+                        apart = false;
+                        break;
+                    }
+                    fix.with += wideToUtf8(wide.substr(end, piece.begin - end)) + *piece.text;
+                    end = piece.end;
+                }
+                if (!apart) {
+                    continue;
+                }
+                fix.replace = wideToUtf8(wide.substr(begin, end - begin));
+                fix.line = lineOf(begin);
+                fix.column = begin - starts[fix.line - 1] + 1;
+                fix.endLine = lineOf(end);
+                fix.endColumn = end - starts[fix.endLine - 1] + 1;
+                const std::size_t from = starts[fix.line - 1];
+                std::size_t to = wide.find_first_of(L"\r\n", end);
+                to = to == std::wstring::npos ? wide.size() : to;
+                fix.context = wideToUtf8(wide.substr(from, to - from));
+                problem.fixes.push_back(std::move(fix));
+            }
+            problems.push_back(std::move(problem));
+        }
+        return problems;
+    }
+
     std::vector<FunctionRange> functionRanges(const std::wstring& wide, const std::string& utf8,
         const std::vector<cpptools::FunctionExtent>& extents)
     {
@@ -239,11 +319,19 @@ namespace CodeToolsVsix
         }
     }
 
+    static std::vector<newui::text::TextStyleRange> inactiveRanges(const std::wstring& text, const cpptools_analysis::MacroAnalysis& analysis,
+        bool notes);
+
     std::vector<newui::text::TextStyleRange> inactiveRanges(const std::wstring& text, const std::string& path, const std::string& utf8,
         const std::vector<std::string>& args, bool notes)
     {
+        return inactiveRanges(text, cpptools_analysis::analyzeMacros(utf8, path, cpptools::LocalFiles::instance().guard(path, args)), notes);
+    }
+
+    static std::vector<newui::text::TextStyleRange> inactiveRanges(const std::wstring& text, const cpptools_analysis::MacroAnalysis& analysis,
+        bool notes)
+    {
         std::vector<newui::text::TextStyleRange> ranges;
-        const cpptools_analysis::MacroAnalysis analysis = cpptools_analysis::analyzeMacros(utf8, path, args);
         if (!analysis.ok || analysis.inactive.empty()) {
             return ranges;
         }
@@ -271,24 +359,115 @@ namespace CodeToolsVsix
         return ranges;
     }
 
+    std::set<std::string> CppDocument::macroNames() const
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return macroNames_;
+    }
+
+    void CppDocument::setMacroNames(std::set<std::string> names)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        macroNames_ = std::move(names);
+    }
+
+    std::vector<HighlightDocument::Colors> semanticColors(const std::wstring& wide, const std::vector<cpptools::SemanticToken>& tokens,
+        std::size_t from, std::size_t to)
+    {
+        constexpr std::size_t kStretch = 64 * 1024;   // what the UI thread takes at a time
+        std::vector<std::size_t> places;
+        places.reserve(tokens.size() * 2);
+        for (const cpptools::SemanticToken& token : tokens) {
+            places.push_back(token.offset);
+            places.push_back(token.offset + token.length);
+        }
+        const std::vector<std::size_t> offsets = utf16OffsetsOf(wide, places);
+        std::vector<HighlightDocument::Colors> stretches;
+        std::size_t next = 0;
+        while (from < to) {
+            HighlightDocument::Colors stretch;
+            stretch.from = from;
+            stretch.to = to;
+            if (to - from > kStretch) {
+                const std::size_t line = wide.find(L'\n', from + kStretch);
+                stretch.to = line == std::wstring::npos || line + 1 > to ? to : line + 1;
+            }
+            for (; next < tokens.size() && offsets[2 * next] < stretch.to; ++next) {
+                const std::size_t start = offsets[2 * next];
+                if (start >= from && offsets[2 * next + 1] <= stretch.to) {
+                    stretch.tokens.append({ start, offsets[2 * next + 1] - start,
+                        static_cast<std::uint16_t>(EditorAppearance::semanticIndex(tokens[next].kind, tokens[next].modifiers)) });
+                }
+            }
+            from = stretch.to;
+            stretches.push_back(std::move(stretch));
+        }
+        return stretches;
+    }
+
+    // What `document`'s session knows of the names in the lines from..to (UTF-16).
+    static void giveMeanings(const std::wstring& text, CppDocument& document, const cpptools::MacroPlaces& macros, std::size_t from,
+        std::size_t to, const OverlayAsk& ask)
+    {
+        const std::size_t first = utf8LengthOf(text, from);
+        const std::size_t last = utf8LengthOf(text, to);
+        for (HighlightDocument::Colors& stretch : semanticColors(text, document.session().semanticTokens(first, last, macros), from, to)) {
+            if (ask.stale && ask.stale()) {
+                return;
+            }
+            ask.give(std::move(stretch));
+        }
+    }
+
     HighlightOverlay analyzeCppDiagnostics(const std::wstring& text, const std::shared_ptr<CppDocument>& document,
-        const DiagnosticFilter& filter)
+        const DiagnosticFilter& filter, const OverlayAsk& ask)
     {
         HighlightOverlay overlay;
         try {
             const std::string utf8 = wideToUtf8(text);
             const cpptools::CompileFlags flags = document->flags();
             const cpptools::ParseResult result = document->session().update(document->path(), utf8, flags.args);
+            if (result.stopped) {   // not the preprocessor below either: it is the same clang, with nothing to recover from a crash
+                overlay.extra = CppAnalysis{};
+                return overlay;
+            }
+            const bool meanings = ask.give && Settings::instance().getBool(Settings::kSemanticHighlighting);
+            cpptools::MacroPlaces macros;
+            if (meanings && ask.visibleTo > ask.visibleFrom && ask.visibleTo <= text.size()) {
+                macros.names = document->macroNames();
+                giveMeanings(text, *document, macros, ask.visibleFrom, ask.visibleTo, ask);
+            }
             // With the project's own flags the includes resolve, so what's left is real.
             DiagnosticFilter effective = filter;
             if (flags.fromProject() && filter.followProjectFlags) {
                 effective.syntaxOnly = false;
             }
             overlay.ranges = diagnosticRanges(text, utf8, result.diagnostics, effective);
-            const std::vector<newui::text::TextStyleRange> skipped = inactiveRanges(text, document->path(), utf8, flags.args,
+            const cpptools_analysis::MacroAnalysis preprocessed = cpptools_analysis::analyzeMacros(utf8, document->path(),
+                cpptools::LocalFiles::instance().guard(document->path(), flags.args));
+            if (meanings && !(ask.stale && ask.stale())) {
+                if (preprocessed.ok) {
+                    macros.names.clear();
+                    for (const cpptools_analysis::MacroNamePlace& place : preprocessed.names) {
+                        macros.at[place.offset] = macros.at[place.offset] || place.definition;
+                    }
+                    std::set<std::string> names;
+                    for (const auto& place : macros.at) {
+                        std::size_t end = place.first;
+                        while (end < utf8.size() && (std::isalnum(static_cast<unsigned char>(utf8[end])) != 0 || utf8[end] == '_')) {
+                            ++end;
+                        }
+                        names.insert(utf8.substr(place.first, end - place.first));
+                    }
+                    document->setMacroNames(std::move(names));
+                }
+                giveMeanings(text, *document, macros, 0, text.size(), ask);
+            }
+            const std::vector<newui::text::TextStyleRange> skipped = inactiveRanges(text, preprocessed,
                 Settings::instance().getBool(Settings::kInactiveNotes));
             overlay.ranges.insert(overlay.ranges.end(), skipped.begin(), skipped.end());
-            overlay.extra = functionRanges(text, utf8, document->session().functionDefinitions());
+            overlay.extra = CppAnalysis{ functionRanges(text, utf8, document->session().functionDefinitions()),
+                cppProblems(text, utf8, result.diagnostics, effective) };
         } catch (...) {
             // A failed parse: no squiggles this time.
         }

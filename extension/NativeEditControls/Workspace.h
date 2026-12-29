@@ -113,7 +113,9 @@ namespace CodeToolsVsix
         static constexpr std::size_t kSourceModeSegment = 1;
         static constexpr std::size_t kDataFlowModeSegment = 2;
 
-        Workspace();
+        // ownBar false: the host has the toolbar's commands elsewhere (the IDE's Designer toolbar), so none is made, and
+        // topBar(), its buttons, modeControl() and zoomLabel() are null.
+        explicit Workspace(bool ownBar = true);
 
         newui::Toolbar* topBar() const { return topBar_; }
         CanvasWell* canvasWell() const { return canvasWell_; }
@@ -202,6 +204,13 @@ namespace CodeToolsVsix
         // ViewDesignerController exists to ask it this one question.
         newui::Delegate<Workspace, newui::SubView*&> onPrimarySelection;
 
+        // The Toolbox on the left, and the Outline and Properties on the right; the canvas takes a hidden one's room, and
+        // it comes back at the width it had.
+        void showToolbox(bool show);
+        bool toolboxShown() const { return toolboxPane_->isVisible(); }
+        void showProperties(bool show);
+        bool propertiesShown() const { return propertiesDock_.pane->isVisible(); }
+
         // Shows the Design (canvas) or Source page and keeps the mode control in step. Only the
         // page - what entering or leaving Source means for the document is DesignerView's job.
         void showMode(std::size_t mode);
@@ -228,6 +237,20 @@ namespace CodeToolsVsix
         // Re-reads the role colors the panes took at construction (after a theme change).
         void applyTheme();
     private:
+        // A pane that can be hidden, in a splitter it is the fixed side of.
+        struct Dock
+        {
+            newui::Splitter* splitter = nullptr;
+            newui::SubView* pane = nullptr;
+            float position = 0.0f;   // while hidden: the splitter's before
+            float minPane = 0.0f;
+
+            void show(bool show);
+        };
+        Dock toolboxDock_;
+        Dock propertiesDock_;
+
+        void buildTopBar();
         void refreshSurfaceButton();
         newui::ToolbarButton* surfaceButton_ = nullptr;
         newui::SubView* bodyViews_ = nullptr;

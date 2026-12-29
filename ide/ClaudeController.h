@@ -1,6 +1,7 @@
 #pragma once
 
 #include "IdeContext.h"
+#include "ToolbarsController.h"
 #include "terminal/FolderWatch.h"
 
 #include <claudepanel/approvals.h>
@@ -75,6 +76,8 @@ namespace codetools
 
         // Adds the panel (right dock) and the claude.* commands (none of the sending ones MCP-safe: they spend usage).
         void bind(IdeContext& context);
+        // After bind().
+        ToolbarSpec toolbar();
         // A terminal_run command of the process `pid` ended: the panel lists what it changed, if the call was its Claude's.
         void commandFinished(unsigned long pid, const FolderChanges& changes);
         // Tests: run this exe (the fake sidecar) with these arguments instead of the bundled Python.
@@ -95,6 +98,8 @@ namespace codetools
         bool ask(const std::string& prompt, const std::vector<claudepanel::Chip>& chips = {});
         void stop();
         void newConversation();
+        // The turn is over, however it ended: what Claude wrote last in it, after any tool calls.
+        newui::Delegate<ClaudeController, const std::string&> onTurnEnded;
 
         // C-5: the open folder's conversations are kept in `dir` (its private state); identity: Workspace::identity of
         // the folder, which each file must name. Reopens the newest, shown but not resumed until a prompt is sent.
@@ -128,6 +133,7 @@ namespace codetools
         claudepanel::ConversationStore store_;
         claudepanel::StoredConversation current_;   // id empty: nothing sent yet, so no file
         bool expired_ = false;                       // the engine no longer has current_.sessionId
+        std::string turnText_;                       // onTurnEnded's
         std::string lastTyped_;                      // the prompt as typed, put back when it could not be sent
         bool startSent_ = false;                     // "start" sent, "started" not yet back
         struct Lookup
@@ -140,6 +146,7 @@ namespace codetools
         int nextRequest_ = 0;
         void sendLookups();
 
+        bool turnActive() const;   // running, or waiting to start
         bool ensureStarted();
         void startConversation();
         void tryAgain();
@@ -198,6 +205,7 @@ namespace codetools
         void bindUsagePanel();
         void showUsage();
         void refreshUsage();
+        std::pair<std::string, bool> shownReadout_;   // the toolbar's text and alarm, as last announced
         void refreshContext();
         void bindLogPanel();
         // The panel's clicks: a tool row's file (local files only, relative to the open folder) and a link (http/s).

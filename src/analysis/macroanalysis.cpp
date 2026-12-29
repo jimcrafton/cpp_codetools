@@ -296,6 +296,7 @@ public:
 
     void MacroDefined(const Token& nameTok, const MacroDirective* directive) override {
         if (!sm_.isWrittenInMainFile(nameTok.getLocation())) return;
+        named(nameTok, true);
         const MacroInfo* info = directive->getMacroInfo();
         MacroDefinitionInfo def;
         def.name = nameTok.getIdentifierInfo()->getName().str();
@@ -310,6 +311,7 @@ public:
 
     void MacroExpands(const Token& nameTok, const MacroDefinition& definition, SourceRange range, const MacroArgs* args) override {
         const std::string name = nameTok.getIdentifierInfo()->getName().str();
+        named(nameTok, false);
         if (range.getBegin().isMacroID()) {   // written inside another macro's body
             if (inOuter_) out_.uses.back().nested.push_back(name);
             return;
@@ -375,6 +377,15 @@ public:
         out_.uses.push_back(std::move(use));
     }
 
+    void MacroUndefined(const Token& nameTok, const MacroDefinition&, const MacroDirective*) override { named(nameTok, false); }
+    void Defined(const Token& nameTok, const MacroDefinition& definition, SourceRange) override { asked(nameTok, definition); }
+    void Ifdef(SourceLocation, const Token& nameTok, const MacroDefinition& definition) override { asked(nameTok, definition); }
+    void Ifndef(SourceLocation, const Token& nameTok, const MacroDefinition& definition) override { asked(nameTok, definition); }
+    using PPCallbacks::Elifdef;
+    using PPCallbacks::Elifndef;
+    void Elifdef(SourceLocation, const Token& nameTok, const MacroDefinition& definition) override { asked(nameTok, definition); }
+    void Elifndef(SourceLocation, const Token& nameTok, const MacroDefinition& definition) override { asked(nameTok, definition); }
+
     void SourceRangeSkipped(SourceRange range, SourceLocation) override {
         if (!sm_.isWrittenInMainFile(range.getBegin())) return;
         InactiveRegion region;
@@ -384,6 +395,19 @@ public:
     }
 
 private:
+    void named(const Token& nameTok, bool definition) {
+        const SourceLocation at = nameTok.getLocation();
+        if (at.isFileID() && sm_.isWrittenInMainFile(at)) {
+            out_.names.push_back(MacroNamePlace{ sm_.getFileOffset(at), definition });
+        }
+    }
+    // By an #ifdef or defined(): a name that is no macro is only a name.
+    void asked(const Token& nameTok, const MacroDefinition& definition) {
+        if (definition.getMacroInfo() != nullptr) {
+            named(nameTok, false);
+        }
+    }
+
     Preprocessor& pp_;
     SourceManager& sm_;
     MacroAnalysis& out_;

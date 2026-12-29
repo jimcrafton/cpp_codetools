@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -41,10 +42,39 @@ namespace CodeToolsVsix
     std::vector<newui::text::TextStyleRange> diagnosticRanges(const std::wstring& wide, const std::string& utf8,
         const std::vector<cpptools::Diagnostic>& diagnostics, const DiagnosticFilter& filter = {});
 
+    // A replacement a problem suggests: 1-based lines and UTF-16 columns, end exclusive.
+    struct CppFix
+    {
+        std::size_t line = 0;
+        std::size_t column = 0;
+        std::size_t endLine = 0;
+        std::size_t endColumn = 0;
+        std::string replace;   // what is there
+        std::string with;
+        std::string context;   // the whole lines it is on, without the last one's break
+    };
+    // A problem the squiggles show, for the Problems list.
+    struct CppProblem
+    {
+        bool isError = true;
+        std::size_t line = 0;     // 1-based, column in UTF-16 units
+        std::size_t column = 0;
+        std::string message;
+        std::string option;       // "-Wparentheses"
+        std::vector<CppFix> fixes;
+    };
+    // The same problems as diagnosticRanges(), with their fixes; a fix of several places is one from the first to the last.
+    std::vector<CppProblem> cppProblems(const std::wstring& wide, const std::string& utf8,
+        const std::vector<cpptools::Diagnostic>& diagnostics, const DiagnosticFilter& filter = {});
+
     // A line tint (kInactiveStyleName) over every line the preprocessor skips in `text` (the file `path` with `args`); with `notes`, the
     // first line of each region also says what it depends on. Runs the preprocessor, so call it from a worker.
     std::vector<newui::text::TextStyleRange> inactiveRanges(const std::wstring& text, const std::string& path, const std::string& utf8,
         const std::vector<std::string>& args, bool notes = true);
+
+    // The colors of what `tokens` (bytes into utf8, in order) say of the names, from..to (UTF-16, whole lines) at a time.
+    std::vector<HighlightDocument::Colors> semanticColors(const std::wstring& wide, const std::vector<cpptools::SemanticToken>& tokens,
+        std::size_t from, std::size_t to);
 
     // libclang's function extents (bytes into utf8) as UTF-16 ranges into wide, the same text.
     std::vector<FunctionRange> functionRanges(const std::wstring& wide, const std::string& utf8,
@@ -77,6 +107,11 @@ namespace CodeToolsVsix
         // worker: calls are serialized.
         cpptools::Session& session();
 
+        // The macros named in the file when it was last looked at for them, so that the next look at its names knows
+        // them before the preprocessor has run.
+        std::set<std::string> macroNames() const;
+        void setMacroNames(std::set<std::string> names);
+
         // Tests: while this file exists, session() waits, as behind a long parse. Set before any editor opens.
         static void setTestHold(std::filesystem::path file);
 
@@ -90,11 +125,19 @@ namespace CodeToolsVsix
         mutable bool flagsValid_ = false;
         mutable unsigned flagsSettingsVersion_ = 0;   // WorkspaceInfo::compileSettingsVersion() when flags_ was looked up
         mutable cpptools::CompileFlags flags_;
+        std::set<std::string> macroNames_;
+    };
+
+    struct CppAnalysis
+    {
+        std::vector<FunctionRange> functions;   // the file's definitions
+        std::vector<CppProblem> problems;
     };
 
     // What HighlightController's second pass runs: parses the text with libclang and returns
-    // squiggles for its syntax errors and tints for skipped #if regions, with the file's function
-    // definitions (std::vector<FunctionRange>) as the overlay's extra. Thread-safe.
+    // squiggles for its syntax errors and tints for skipped #if regions, with a CppAnalysis as the overlay's extra. Thread-safe.
+    // Gives the names' colors to `ask` on the way (Settings::kSemanticHighlighting): the lines on screen right after the parse,
+    // then all of them.
     HighlightOverlay analyzeCppDiagnostics(const std::wstring& text, const std::shared_ptr<CppDocument>& document,
-        const DiagnosticFilter& filter = {});
+        const DiagnosticFilter& filter = {}, const OverlayAsk& ask = {});
 }

@@ -32,6 +32,11 @@ for p in codetools.problems():
 | `new_file`, `add_target`, `templates`, `new_project` | Create files, targets and projects (below) |
 | `find_classes(filter="", limit=50)`, `class_info(name, inherited=False)`, `class_relations(name, depth=1)` | The class model (dicts, as the `class_*` MCP tools give them) |
 | `on(event, handler=None)`, `off(event=None, handler=None)`, `handlers()` | Handlers for what happens in the IDE (below) |
+| `references(path, line=0, column=0, name="", timeout=120)` | Every use of a C++ or bob symbol, at a place or by its name in a file (a dict, as `find_references` gives it) |
+| `workspace_symbols(query, limit=50, timeout=120)` | The folder's C++ and bob declarations whose name fits, the best first (a dict, as `workspace_symbols` gives it) |
+| `find_in_files(text, files="", match_case=False, whole_word=False, regex=False, limit=200, timeout=120)` | Text in the folder's files, unsaved edits included (a dict, as `search_files` gives it) |
+| `rename(path, new_name, line=0, column=0, name="", wait=30, timeout=120)` | Renames it everywhere under the open folder, one undo step; waits for the compile check |
+| `git.status()`, `git.diff(path=None, staged=False)`, `git.log(path=None, count=20)`, `git.blame(path, line)`, `git.commit(message, all=False)` | git in the open folder, on saved files. `diff` returns text, `log` a list, the rest a dict as the `git_*` MCP tools give it. `commit` asks nothing |
 | `edit_classes(operations, wait=30)` | Class edits, all or nothing: the operations are `class_edit`'s (`ide/McpTools.cpp`) |
 | `edit_diagram(path, operations)` | Changes a `.ctdiagram`; the operations are `diagram_edit`'s |
 | `designer_*` | The design in a Designer tab (below) |

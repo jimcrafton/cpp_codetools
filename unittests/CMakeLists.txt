@@ -15,10 +15,13 @@ target_compile_definitions(cmakemodel_tests PRIVATE
 
 add_executable(cpptools_tests
     test_parser.cpp
+    test_semantictokens.cpp
     test_compileflags.cpp
     test_projectindex.cpp
     test_includeanalysis.cpp
     test_completionsession.cpp
+    test_quarantine.cpp
+    test_localfiles.cpp
     test_classprovider.cpp
 )
 
@@ -83,6 +86,7 @@ add_executable(lex_tests
     lex/json5_diff_tests.cpp
     lex/json5_presentation_tests.cpp
     lex/highlight_tests.cpp
+    lex/document_highlighter_tests.cpp
     lex/cmake_lexer_tests.cpp
     lex/cmake_parser_tests.cpp
     lex/bob_lexer_tests.cpp
@@ -98,7 +102,7 @@ endif()
 
 # cppbuild_tests - presets, problem parsing, the process runner, and a real Ninja build of a tiny project (skipped
 # when no Visual Studio with the C++ tools is installed).
-add_executable(cppbuild_tests test_build.cpp test_build_backend.cpp test_installer.cpp test_bob_build.cpp test_bob_analysis.cpp)
+add_executable(cppbuild_tests test_build.cpp test_build_backend.cpp test_installer.cpp test_bob_build.cpp test_bob_analysis.cpp test_bob_serve.cpp)
 target_link_libraries(cppbuild_tests PRIVATE cppbuild GTest::gtest_main)
 # The bob tests read bobc output captured from real runs, and build with a real bobc when the bob checkout has one.
 target_compile_definitions(cppbuild_tests PRIVATE BOB_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/bob" BOB_TEST_ROOT="${CPPCODETOOLS_BOB_ROOT}"
@@ -116,6 +120,13 @@ target_link_libraries(claudepanel_tests PRIVATE claudepanel claudeview paths GTe
 target_compile_definitions(claudepanel_tests PRIVATE FAKE_SIDECAR_EXE="$<TARGET_FILE:fake_sidecar>")
 if(MSVC)
     target_compile_options(claudepanel_tests PRIVATE /utf-8)
+endif()
+
+# git_tests - parsers and patches, and the client on repositories the tests make (skipped without git).
+add_executable(git_tests test_git.cpp)
+target_link_libraries(git_tests PRIVATE git paths GTest::gtest_main)
+if(MSVC)
+    target_compile_options(git_tests PRIVATE /utf-8)
 endif()
 
 # scripting_tests - the embedded interpreter, the console engine and the main-thread guards (src/scripting).
@@ -141,6 +152,7 @@ target_link_libraries(paths_tests PRIVATE paths GTest::gtest_main)
 add_executable(ide_tests test_text_edits.cpp ../ide/hosts/TextEdits.cpp test_workspace_state.cpp test_run_target.cpp test_options_catalog.cpp test_pty_session.cpp
     test_new_file.cpp ../ide/NewFile.cpp
     test_bob_classes.cpp ../ide/BobClasses.cpp
+    test_bob_symbols.cpp ../ide/BobSymbols.cpp
     test_project_model.cpp ../ide/BobProjectModel.cpp ../ide/CMakeProjectModel.cpp ../extension/NativeEditControls/ProjectModel.cpp
     test_project_templates.cpp ../ide/ProjectTemplates.cpp
     test_project_creator.cpp ../ide/ProjectCreator.cpp ../extension/NativeEditControls/CMakeEditService.cpp ../extension/NativeEditControls/DocumentEditService.cpp
@@ -154,9 +166,16 @@ add_executable(ide_tests test_text_edits.cpp ../ide/hosts/TextEdits.cpp test_wor
     test_terminal_keys.cpp ../ide/terminal/TerminalKeys.cpp ../ide/terminal/TerminalPalette.cpp
     ../ide/terminal/TerminalGrid.cpp ../ide/terminal/Unicode.cpp ../ide/terminal/VtParser.cpp
     ../ide/Session.cpp ../ide/StateFile.cpp ../ide/Workspace.cpp ../ide/OptionsCatalog.cpp
-    test_script_scope.cpp ../ide/scripting/ScriptScope.cpp)
+    test_script_scope.cpp ../ide/scripting/ScriptScope.cpp
+    test_fuzzy_matcher.cpp ../ide/FuzzyMatcher.cpp
+    test_quick_pick.cpp ../ide/QuickPickModel.cpp
+    test_references_model.cpp ../ide/ReferencesModel.cpp ../extension/NativeEditControls/SymbolQueries.cpp
+    test_file_search.cpp ../ide/FileSearch.cpp
+    test_diff_text.cpp ../ide/git/DiffText.cpp ../ide/git/Declarations.cpp
+    test_toolbars.cpp ../ide/CommandsController.cpp ../ide/ToolbarTray.cpp ../ide/ToolbarsController.cpp)
 target_include_directories(ide_tests PRIVATE "${CMAKE_SOURCE_DIR}/ide" "${CMAKE_SOURCE_DIR}/include" "${CMAKE_SOURCE_DIR}/extension/NativeEditControls")
-target_link_libraries(ide_tests PRIVATE newui paths cppbuild classmodel claudepanel cmakemodel lex GTest::gtest_main)
+target_link_libraries(ide_tests PRIVATE newui paths cppbuild classmodel claudepanel cmakemodel lex git cpptools cpptools_codegen GTest::gtest_main)
+cpptools_copy_libclang_dll(ide_tests)
 add_dependencies(ide_tests paths_tests)   # test_pty_session runs it for its colours
 target_compile_definitions(ide_tests PRIVATE COLOUR_TEST_EXE="$<TARGET_FILE:paths_tests>"
     TERMINAL_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/terminal"
@@ -180,15 +199,27 @@ if(MSVC)
     target_link_options(cppdebug_fixture_dll PRIVATE /DEBUG)
 endif()
 
-add_executable(cppdebug_tests test_debug_session.cpp test_debug_service.cpp test_debug_controller.cpp test_mcp.cpp
+# Breakpoint placement: a line with code in several places, two files with one name, lines without code.
+add_executable(cppdebug_lines_fixture fixtures/debug_target/lines/main.cpp fixtures/debug_target/lines/one.cpp
+    fixtures/debug_target/lines/two.cpp fixtures/debug_target/lines/a/same.cpp fixtures/debug_target/lines/b/same.cpp)
+set_target_properties(cppdebug_lines_fixture PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded")
+if(MSVC)
+    target_compile_options(cppdebug_lines_fixture PRIVATE /Zi /Od /JMC-)
+    target_link_options(cppdebug_lines_fixture PRIVATE /DEBUG)
+endif()
+
+add_executable(cppdebug_tests test_debug_session.cpp test_debug_lines.cpp test_debug_bob.cpp test_debug_service.cpp test_debug_controller.cpp test_mcp.cpp
     test_mcp_policy.cpp test_mcp_path_arguments.cpp ../extension/NativeEditControls/DebugController.cpp ../ide/McpPolicy.cpp
     ../ide/McpTools.cpp)
-add_dependencies(cppdebug_tests cppdebug_fixture cppdebug_fixture_dll)
+add_dependencies(cppdebug_tests cppdebug_fixture cppdebug_fixture_dll cppdebug_lines_fixture)
 target_link_libraries(cppdebug_tests PRIVATE cppdebug GTest::gtest_main Threads::Threads)
 target_compile_definitions(cppdebug_tests PRIVATE
     DEBUG_FIXTURE_EXE="$<TARGET_FILE:cppdebug_fixture>"
     DEBUG_FIXTURE_DLL_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/debug_target/dll.cpp"
-    DEBUG_FIXTURE_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/debug_target/target.cpp")
+    DEBUG_FIXTURE_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/debug_target/target.cpp"
+    DEBUG_LINES_EXE="$<TARGET_FILE:cppdebug_lines_fixture>"
+    DEBUG_LINES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/debug_target/lines"
+    BOB_TEST_ROOT="${CPPCODETOOLS_BOB_ROOT}")
 cppdebug_copy_dbgeng(cppdebug_tests)
 
 # PropertyEditor (extension/NativeEditControls/) needs real newui::reflection
@@ -230,13 +261,18 @@ add_executable(nativeeditcontrols_tests
     test_project_explorer.cpp
     test_header_flags.cpp
     test_editor_file_kinds.cpp
+    test_editor_large_files.cpp
     test_editor_typing.cpp
     test_completion_list.cpp
     test_completion_unit.cpp
     test_host_services.cpp
     test_problem_list.cpp
     test_cpp_editor.cpp
+    test_code_format.cpp
+    test_highlight_document.cpp
     test_find_engine.cpp
+    test_symbol_queries.cpp
+    test_header_source.cpp
     test_document_edit_service.cpp
     test_cmake_edit_service.cpp
     test_host_editor_bridge.cpp

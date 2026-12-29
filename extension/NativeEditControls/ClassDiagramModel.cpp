@@ -359,7 +359,7 @@ namespace CodeToolsVsix
             levels.push_back(Access::Public);   // a class with no members yet (just added): its band's + adds the first
         }
         const bool dragging = entry.id == emptyBandsFor_;
-        if (dragging) {
+        if (dragging && type->language != "bob") {   // a bob type's accessLevels are all there are
             for (Access access : { Access::Public, Access::Protected, Access::Private }) {
                 bool listed = false;
                 for (Access a : type->accessLevels) {

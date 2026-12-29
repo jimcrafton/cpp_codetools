@@ -1,14 +1,77 @@
 # Large files: codetools against VS Code and Visual Studio
 
-*Measured 2026-12-24, on the machine described in [benchmarks.md](benchmarks.md) (60 Hz screen).*
+*First measured 2026-12-24, on the laptop described in [benchmarks.md](benchmarks.md); compared again 2026-12-26 on a desktop.*
 
-**In short:** codetools opens a 2 MB file fastest and in the least memory, but typing gets slow from 2 MB up and the
-editor freezes at 50 MB. It was just as slow before the newui port. The fixes below make
-typing about seven times faster at 2 MB and over three times at 10 MB, and remove the long freezes at 10 MB; the tables
-in "Results" are from before them. VS Code and Visual Studio type at full speed at every size. Page Down did nothing in
-our editor then; it works since 2026-12-25.
+**In short (2026-12-26):** codetools opens (50 MB: 2 s) and types in files up to 50 MB, about 3 to 6 ms a key at 10 and 50 MB, and holds a 50 MB file with its colors
+in 1.2 GB. After fast typing the picture is final within 0.1 s at every size. On
+2026-12-24, when it was compared with the other two, typing got slow from 2 MB up and it froze at 50 MB; "Results" and "What it
+says" are from that day. The sections after them say what was fixed, in order, each with its own before and after.
 
-## What was measured
+## Where it stands against the others
+
+*2026-12-26, all three on one computer (Ryzen 9 7900X), the same files, window size and tool (`tools/bench/editors/editor_bench.py`, see
+[benchmarks.md](benchmarks.md#against-other-editors)).* codetools `7b49f71` with the memory change in newui, VS Code 1.138.0 without extensions, Visual Studio
+2026 18.11 with its own settings.
+
+Opening, round 1 / round 2:
+
+| | File | codetools | VS Code | Visual Studio |
+|---|---|---|---|---|
+| Text on screen, from starting the program | tiny (1,082 lines) | **0.4 / 0.4 s** | 1.4 / 1.3 s | 3.8 / 3.8 s |
+| | 2 MB | **0.8 / 0.9 s** | 1.4 / 1.4 s | 4.9 / 4.8 s |
+| | 10 MB | 2.6 / 2.5 s | **1.4 / 1.3 s** | 9.5 / 9.3 s |
+| | 50 MB | 11.0 / 10.8 s | **1.3 / 1.4 s** | 35.6 / 35.0 s |
+| Settled: under 20% of a core for 2 s | tiny | 0.7 / 0.9 s | 4.5 / 4.3 s | 3.7 / 4.4 s |
+| | 2 MB | 2.4 / 2.4 s | 8.3 / 8.3 s | 14.8 / 14.3 s |
+| | 10 MB | 3.6 / 3.5 s | 4.3 / 4.3 s | 115.9 / 117.0 s |
+| | 50 MB | 11.0 / 10.8 s | **4.5 / 4.5 s** | not within 120 s |
+| Memory then (private, all processes) | tiny | **0.14 / 0.15 GB** | 1.5 / 1.5 GB | 1.0 / 1.0 GB |
+| | 2 MB | **0.42 / 0.42 GB** | 1.6 / 1.6 GB | 1.3 / 1.3 GB |
+| | 10 MB | **0.49 / 0.48 GB** | 1.3 / 1.3 GB | 4.1 / 4.1 GB |
+| | 50 MB | **1.0 / 1.0 GB** | 1.4 / 1.3 GB | 3.9 / 3.6 GB, still working |
+
+Key press to screen, milliseconds, median (slowest in brackets), 20 presses (10 for Enter, 3 for the jumps):
+
+| | File | codetools | VS Code | Visual Studio |
+|---|---|---|---|---|
+| Type one letter, top | 2 MB | 14 (14) | 14 (21) | 8 (12) |
+| | 10 MB | 14 (19) | 14 (18) | 11 (18) |
+| | 50 MB | 14 (28) | 12 (22) | 10 (14) |
+| Type one letter, end | 2 MB | 14 (46) | 14 (20) | 7 (16) |
+| | 10 MB | 13 (18) | 14 (19) | 7 (39) |
+| | 50 MB | 14 (35) | 14 (20) | 7 (15) |
+| Enter, top | 2 MB | 14 (15) | 17 (23) | 14 (16) |
+| | 10 MB | 15 (21) | 15 (22) | 15 (19) |
+| | 50 MB | 15 (48) | 15 (22) | 15 (23) |
+| Ctrl+End | 2 / 10 / 50 MB | 14 / 14 / 14 | 21 / 15 / 15 | 30 / 31 / 28 |
+| Page Down | 2 / 10 / 50 MB | 14 / 14 / 14 | 15 / 15 / 15 | 28 / 40 / 35 |
+| Mouse wheel | 2 / 10 / 50 MB | 10 / 10 / 11 | 21 / 15 / 15 | 14 / 14 / 13 |
+| 40 letters 33 ms apart, top: the picture is final after the last one | 2 MB | **177** | 10 | 13 |
+| | 10 MB | **606** | 12 | 11 |
+| | 50 MB (no colors) | 10 | 17 | 11 |
+
+- **Typing, scrolling and jumping no longer depend on the file's size**, and cost about what they do in the others. On 2026-12-24 a letter took 335 ms at 2 MB (see
+  "Results"). Visual Studio shows a letter 3 to 7 ms earlier.
+- **Memory is the lowest of the three at every size.**
+- **Opening is where we were behind**: eight times slower than VS Code at 50 MB, nearly all of it measuring every line. Changed after this table: text on
+  screen in 0.5 s at 2 MB, 0.7 s at 10 MB and 1.95 s at 50 MB, against 1.4 s at every size for VS Code. See "Opening without measuring every line".
+- **After fast typing our picture changed for longer**, and that grew with the file: colors arriving from a pass over the whole text. Changed after this table: 44 to 95 ms
+  at every size, with colors on at 50 MB too. See "Colors without whole-file work".
+- **How often the screen is updated matters.** This computer has a 144 Hz and a 60 Hz monitor, and Windows used either. The table is one
+  session, apparently at 144 Hz (7 ms a frame). An earlier one the same evening ran at about 60: everything came out as 17 or 34 ms, a letter 16 to 17 in all three. Compare within
+  one session only.
+- **Three letter rows of that earlier session got no answer** and were repeated (codetools 10 and 50 MB, VS Code 50 MB). The tool had probably watched the wrong line: a
+  picture from a later run shows it watching codetools' Output panel, where a message had appeared. It now checks. All letters were answered then.
+- **Open**: in the tiny file in codetools, two Enters at the top got no answer in one round of two, and one Enter at the end took about 240 ms in both.
+- **What each one does differs.** VS Code had no extensions, so no analysis, and no colors or folding at 10 and 50 MB (it says so itself). Visual Studio analyzed the C++.
+  codetools analyzes up to 8 MB and colored up to 20 MB then, 64 MB now (see "Large-file mode").
+- **The others have limits too** (looked up 2026-12-26). VS Code: no coloring above 20 MB or 300,000 lines, and nothing sent to extensions above 50 MB
+  (read in the code of 1.138; `editor.largeFileOptimizations`). [CLion](https://www.jetbrains.com/help/clion/configuring-file-size-limit.html.md): no completion or
+  highlighting in C and C++ files above 500,000 characters. Notepad++: no highlighting above 200 MB. For Visual Studio no documented limit was found.
+
+## What was measured on 2026-12-24
+
+On a laptop, before the fixes; this and the next two sections are about that day.
 
 Each editor was treated as a black box: real keys and wheel turns through `SendInput`, timed until the pixels of the text
 area changed. That is what a person sees, and it works the same for all three. One frame is about 17 ms, so 17 is as
@@ -21,6 +84,8 @@ fast as it gets.
   tiny one as the control.
 
 ## Results
+
+*As of 2026-12-24, before all the fixes.*
 
 Key press to screen, median ms (p95 in brackets):
 
@@ -61,6 +126,8 @@ Opening, from starting the program:
 | | 50 MB | 9.1 GB | 1.1 GB | 5.1 GB |
 
 ## What it says
+
+*Also as of 2026-12-24.*
 
 - **The cost of an edit grows with the file.** On the tiny file codetools is as fast as the others.
 - **Visual Studio is the fairer comparison**: it also analyses the C++, is slow to load and uses a lot of memory, but its
@@ -325,13 +392,283 @@ keys, milliseconds from the key to the app being idle, round 1 / round 2 (the dr
 
 It does not grow with the file. Why 2 MB takes longer than 10 MB was not looked into. There is no "before": the key did nothing.
 
+## Large-file mode
+
+*2026-12-26.* Every pass ran on a file of any size. Now two limits (Options > Text Editor > Large Files, in MB of text,
+0 for none) turn work off:
+
+| Text larger than | Off |
+|---|---|
+| 8 MB (`editor.largeFileAnalysisMB`) | libclang and bob: errors, completion, hover, Go to Definition, Rename, highlighted uses, and the file's symbols in the project index |
+| 64 MB (`editor.largeFileColorsMB`; 20 until step 6) | those, and colors, folding and bob's breadcrumb |
+
+A line above the text says what is off, with "Turn on" for that file (`EditorNotice`). It is there
+rather than in the status bar as first planned, because it stays and has the button. F12 and Ctrl+Space say it in the IDE's status bar. The size is checked when a file is
+loaded and when an edit takes it past a limit; getting smaller brings nothing back until a reload.
+The code is `CppEditor::Analysis`.
+
+What the limits are based on: `LargeFileCosts` in `unittests/test_editor_large_files.cpp`, Release, one run each in a process of its
+own. Loading a generated file with all passes one after the other on one thread and the first layout, and the memory it adds:
+
+| File | Everything | Colors only | Neither |
+|---|---|---|---|
+| 2 MB | 2.4 s, 451 MB | 0.5 s, 352 MB | 0.3 s, 184 MB |
+| 5 MB | 5.6 s, 1,140 MB | 1.3 s, 902 MB | 0.8 s, 453 MB |
+| 8 MB | 8.4 s, 1,789 MB | 2.2 s, 1,430 MB | 1.3 s, 721 MB |
+| 10 MB | 11.7 s, 2,214 MB | 3.3 s, 1,752 MB | 1.9 s, 902 MB |
+| 20 MB | not measured | 5.9 s, 3,563 MB | 3.2 s, 1,797 MB |
+| 50 MB | not measured | not measured | 9.4 s, 4,473 MB |
+
+- libclang is most of the time, colors half of the memory. Both grow in step with the file, so there is no natural limit: 8 MB keeps
+  a very large Windows header (MsHTML.h, 7.4 MB) analyzed. At 20 MB typing with colors is still fast (below);
+  the limit is there for the memory.
+- These memory figures are from before the next section; so are the ones below.
+- "Turn on" is for the editor only: the index leaves the file out as long as it is over the limit (`ProjectIndex::setMaxFileSize`). What it
+  knew from before stays until the file changes. A new limit reaches the index when the folder is opened again.
+
+**Opening in the IDE**, Release: a folder with one file, its tab restored at the start. Seconds from starting the program, round 1 / round 2,
+and private memory once it is quiet. "Quiet" is the last time the process was busy:
+
+| File | Limits | Text on screen | Quiet | Memory |
+|---|---|---|---|---|
+| tiny | on | 0.45 | 0.5 | 124 MB |
+| 2 MB | on (nothing is over them) | 0.9 | 2.3 | 707 MB |
+| 10 MB | none | 2.7 / 2.7 | 28.6 / 28.1 | 3,057 / 3,059 MB |
+| 10 MB | on: colors only | 2.6 / 2.7 | **3.6 / 3.7** | **1,952 / 1,953 MB** |
+| 20 MB | on: colors only | 4.9 / 5.1 | 7.0 / 7.1 | 3,854 / 3,851 MB |
+| 50 MB | on: neither | 11.9 / 11.7 | 11.9 / 11.7 | 5,048 / 5,047 MB |
+
+(tiny and 2 MB: one run.) At first the limits changed nothing here, as the project index parsed the file with libclang all the same; that is why
+they apply to it too.
+
+**Typing in the IDE**, `codetools_bench_gui` as in the tables above, in a comment, milliseconds, round 1 / round 2 (3 of each are the driver's).
+Measured before the index had the limit:
+
+| | 10 MB, no limits | 10 MB | 20 MB | 50 MB |
+|---|---|---|---|---|
+| Type one letter, top, median | 3 / 4 | 4 / 4 | 6 / 6 | 6 / 7 |
+| Type one letter, top, slowest | 7 / 12 | 12 / 10 | 7 / 18 | 41 / 40 |
+| Type one letter, end, median | 4 / 4 | 4 / 4 | 6 / 6 | 6 / 6 |
+| Enter, top, median | 4 / 4 | 4 / 4 | 7 / 6 | 6 / 7 |
+| Fast typing, top: idle after the last key | 66 / 63 | 63 / 59 | 56 / 64 | 62 / 62 |
+| Page Down, median | 5 / 4 | 3 / 3 | 4 / 5 | 3 / 3 |
+
+So 50 MB is usable now, and colors at 20 MB don't slow typing. What a large file still costs is opening it and its memory.
+
+## Memory
+
+*2026-12-26.* Two things took nearly all of a large file's memory, and neither was needed for lines that are not on screen:
+
+- **A DirectWrite layout for every line**, about 2 KB each. A line now keeps what was measured (height, width, baseline), and its layout is made again
+  when it is drawn or hit-tested; the last 512 at most are kept (`TextLayoutEngine::Impl::madeFor()`, `text_win32.cpp`). The Mac and Linux layouts are as they were.
+- **Every colored token three times**: the styled range, its layer's color run, and the control's. Now only the range is stored; a `TextControl` looks up
+  the colors of the lines it draws (`visibleColorRuns()`). `colorRuns()` still lists all of them, made when asked for.
+
+Drawing a selection also covered all of it, however far off screen; now only the lines that show.
+
+The IDE, measured like the opening table above (private memory once quiet, and the highest it was; both rounds):
+
+| File, limits on | Before | After | Highest before | Highest after | Quiet before | Quiet after |
+|---|---|---|---|---|---|---|
+| tiny | 122 MB | 122 / 121 MB | 132 MB | 129 / 131 MB | 1.1 s | 0.4 / 0.6 s |
+| 2 MB | 707 MB | **415 / 416 MB** | not noted | 458 / 458 MB | 2.3 s | 2.3 / 2.3 s |
+| 10 MB | 1,950 MB | **476 / 476 MB** | 1,980 MB | 714 / 714 MB | 3.6 s | 3.4 / 3.4 s |
+| 20 MB | 3,850 MB | **822 / 822 MB** | 3,911 MB | 1,393 / 1,391 MB | 7.0 s | 6.4 / 6.3 s |
+| 50 MB | 5,048 MB | **1,024 / 1,023 MB** | not noted | 2,105 / 2,104 MB | 11.8 s | 10.5 / 11.8 s |
+| 10 MB, no limits | 3,058 MB | 1,633 MB | not noted | 1,765 MB | 28.3 s | 28.0 s |
+
+The editor alone (`LargeFileCosts`, memory added): 10 MB with colors 1,752 -> 364 MB, without 902 -> 171 MB; 50 MB without 4,473 -> 838 MB.
+
+Dropping the layouts first made the colors' arrival slower (1.7 s instead of 0.5 s on the UI thread at 10 MB): laying out an italic line took 58 us instead of 16.
+Most likely DirectWrite drops a font that no layout uses, and the kept layouts had held the italic one. The latest layouts with font runs are kept
+for that reason; it is 0.4 s now.
+
+**Typing did not change.** `codetools_bench_gui`, in a comment, limits on, the IDE before (`a03c187`, newui `ecab380`) and after, in turns, letters 100 ms apart,
+milliseconds, round 1 / round 2 (about 2.5 of each are the driver's):
+
+| | File | Before | After |
+|---|---|---|---|
+| Letters back to back, median | 10 MB | 3.4 / 3.5 | 3.5 / 3.5 |
+| | 50 MB | 5.0 / 16.0 (see below) | 4.5 / 5.2 |
+| Letters 100 ms apart, top, median | 10 MB | 3.5 / 3.5 | 3.5 / 3.5 |
+| | 50 MB | 5.9 / 22.8 | 5.9 / 6.0 |
+| Letters 100 ms apart, end, median | 10 MB | 4.0 / 3.5 | 3.5 / 3.6 |
+| | 50 MB | 5.0 / 9.6 | 4.0 / 4.1 |
+| Enter, back to back, median | 10 MB | 3.5 / 3.5 | 3.5 / 4.0 |
+| | 50 MB | 5.0 / 12.5 | 6.0 / 5.9 |
+| Page Down, median | 10 MB | 3.0 / 3.6 | 3.5 / 3.3 |
+| | 50 MB | 3.1 / 5.0 | 3.2 / 3.0 |
+| Fast typing, top: idle after the last key | 10 MB | 59 / 66 | 72 / 59 |
+| | 50 MB | 64 / 70 | 70 / 62 |
+| Opening from the explorer, until idle | 10 MB | 2,408 / 2,344 | 2,074 / 2,065 |
+| | 50 MB | 11,574 / 15,316 | 10,119 / 10,152 |
+
+The second 50 MB round of the version before was slow in nearly every step; it was not traced, so do not count it as a gain. An earlier
+run of the new version alone had 9 to 12 ms back to back at every size. This comparison did not repeat it; most likely the computer was busy.
+
+What is left is about 17 bytes per character of text and 80 bytes per colored token (two strings in `TextStyleRange`). The highest figure is
+while loading; where that goes has not been looked into.
+
+## Opening without measuring every line
+
+*2026-12-26.* At 50 MB the first layout was 10.2 of the 11 s: DirectWrite measuring 2.7 million lines one at a time took 8.0 s, making the lines 0.8 s, and a second
+layout of the whole text for nothing 1.1 s. (Filling an empty text goes through the code for an edit, whose check for changed font runs took "all lines" for "too many".)
+
+In a font whose characters are all equally wide, a line of printable ASCII and tabs that fits in one row is as wide as its columns, and as high as any other. Those lines are
+now worked out (`TextLayoutEngine::Impl::measureFixedPitch()`, `text_win32.cpp`), bold and italic too where the font has them equally wide. Everything else still gets a DirectWrite
+layout: other characters, other fonts or sizes in the line, lines that may wrap. The result is exact, so nothing moves later. The second layout is gone on every platform.
+
+`editor_bench.py open`, as in the table at the top (after: one round, as another program took the whole CPU during the second; tiny and 2 MB two):
+
+| | File | Before | After |
+|---|---|---|---|
+| Text on screen | tiny | 0.4 / 0.4 s | 0.5 / 0.4 s |
+| | 2 MB | 0.8 / 0.9 s | **0.5 / 0.5 s** |
+| | 10 MB | 2.6 / 2.5 s | **0.7 s** |
+| | 50 MB | 11.0 / 10.8 s | **1.95 s** |
+| Settled | 2 MB | 2.4 / 2.4 s | 2.3 / 2.3 s |
+| | 10 MB | 3.6 / 3.5 s | **1.2 s** |
+| | 50 MB | 11.0 / 10.8 s | **1.9 s** |
+
+Memory is the same. **It does not help** with a proportional font, or lines with accents or other scripts: those take as long as before. Mac and Linux still measure every line.
+
+## Where the time goes, 2026-12-26
+
+A profile (4,000 samples a second, Release with debug info, after the opening change above; how: [benchmarks.md](benchmarks.md#profiling)). Milliseconds of CPU.
+
+**Fast typing at the top of the 10 MB file**, three times 40 letters 33 ms apart. The picture was final 611, 585 and 600 ms after the last letter: the 50 ms the pass waits, plus the pass.
+
+| Highlight worker: 3 passes, 1,409 ms (470 each) | ms | Share |
+|---|---|---|
+| Lexing the whole text | 743 | 53% |
+| Building the `TextStyleRange`s | 464 | 33% |
+| Folds (`cppFoldsFor`, its own work without the lexing it calls) | 124 | 9% |
+| Expanding the layer | 77 | 5% |
+| Copying the text | under 5 | 0% |
+
+| UI thread: about 120 letters and 3 results, 664 ms | ms | Share |
+|---|---|---|
+| Painting, DirectWrite included | about 304 | 46% |
+| Layout | 85 | 13% |
+| A pass's result arriving (`applyColors`), 29 each | 86 | 13% |
+| - of it the status bar's problem list: copies the text and finds its lines | 51 | 8% |
+| - of it `setStyleLayer` | 25 | 4% |
+| Folds moved and looked through on each letter | 25 | 4% |
+
+| Top functions, exclusive | Highlight worker | | UI thread |
+|---|---|---|---|
+| `std::_Uninitialized_move` (range vectors growing) | 16% | Windows kernel | 17% |
+| `ntdll` (heap) | 9% | `vcruntime140` (memory copies) | 10% |
+| Windows kernel (new memory) | 8% | `PieceTree`'s `visitRange` | 7% |
+| `cppFoldsFor` | 8% | `dwrite` | 6% |
+| `lex::LexerBase::next` | 8% | `ntdll` (heap) | 6% |
+| `lexLine` | 7% | `ucrtbase` | 6% |
+
+| Top functions, inclusive | Highlight worker | | UI thread |
+|---|---|---|---|
+| `analyzeCpp` | 87% | `RootView::repaint` | 52% |
+| `appendStyleRanges` | 68% | `TextControl::paint` | 35% |
+| `SyntaxHighlighter::spans` | 36% | `TextRenderer::drawLayouts` | 29% |
+| range vectors growing (`_Emplace_reallocate`) | 28% | `applyColors` | 13% |
+| `cppFoldsFor` | 19% | `TextLayoutEngine::update` | 13% |
+
+**Opening until quiet**
+
+| | 10 MB | 50 MB (no colors) |
+|---|---|---|
+| **UI thread** | 576 ms | 1,620 ms |
+| The first layout | 244 (42%) | 1,134 (70%) |
+| DirectWrite: nearly all is loading the list of fonts, once per program | 158 (27%) | 146 (9%) |
+| Painting | 19 | 18 |
+| Copying the text | 6 | 30 |
+| `setStyleLayer` | 4 | 0 |
+| Other | 142 | 293 |
+| **Highlight worker** | 551 ms | none |
+| Lexing | 320 (58%) | |
+| Building the ranges | 168 (31%) | |
+| Folds | 36 (7%) | |
+| Expanding the layer | 26 (5%) | |
+
+- **Lexing and the ranges it produces are 86 to 89% of a highlight pass.** Copying the text is not worth mentioning.
+- **The folds are next**: `cppFoldsFor` goes over the whole text on every pass, and part of the lexing above is for it (19% of the pass with it). Without a change there a pass
+  at 10 MB cannot get below about 40 to 90 ms, however fast the colors are.
+- **The status bar's problem list costs the UI thread 17 ms each time colors arrive**, at any edit, as it copies the whole text even with no problems to show.
+- Kernel time under a function counts as that function's. The linker folds identical functions into one, so a name can stand for another with the same code.
+
+## Colors without whole-file work, 2026-12-26
+
+Step 6. Until now each pause in typing lexed the whole text, made a `TextStyleRange` (two strings) per token and replaced the control's whole layer of them. Now:
+
+- **One highlighter per document** (`lex::DocumentHighlighter`, in `HighlightDocument`, used by one worker thread at a time). It is told of each edit, keeps only the lexer's state
+  before and after each line (8 bytes a line), and lexes from the edited line until the state is what it was. The text is read from the snapshot a few hundred lines
+  at a time; nothing copies it whole for C++ (CMake's and bob's folds still do, once typing pauses).
+- **The lines on screen first**, then 2,000 lines at a time, looking for new edits in between. Colors come 10 ms after an edit, without waiting for a pause; squiggles
+  and folds still wait for it.
+- **A color is 8 bytes a token** (`newui::text::TokenRuns`: offset, length, a style's number, in blocks), drawn under the style layers (`TextControl::setTokens`). They are in newui, not in
+  codetools with runs given on request, because newui already moves everything on the text along with the edits and draws only what is visible; a second copy outside would have to do both again.
+- **C++ folds** come from marks the lexed lines leave (braces, comments, `#if`), so they need no pass of their own.
+- **Handed over in steps** of about 5 ms, the lines on screen first even if the view has jumped since. Without that, `/*` at the top of 10 MB held one letter up for 317 to 367 ms: the comment's italics
+  reached the layout all at once. `EditedRuns` (the font runs) is in shared blocks now, so replacing some does not copy them all.
+- The status bar's problem list asks the snapshot for its lines instead of copying the text.
+
+Two lexer bugs came out of the tests, which compare with lexing the whole text after random edits: C++, a `\` typed on an empty line after a continued one did not recolor
+the next line; CMake, an unquoted argument with a `"` in it could run on past its line.
+
+**In the IDE**, `editor_bench.py`, before / after in turns, one session at 60 Hz (a frame is 17 ms). Before: the opening change above. Colors on at every size:
+
+| | File | Before | After |
+|---|---|---|---|
+| 40 letters 33 ms apart, top: the picture is final after the last | 2 MB | 180 ms | 77 / 95 ms |
+| | 10 MB | 578 ms | 79 / 60 ms |
+| | 20 MB | 1,429 ms | 60 / 60 ms |
+| | 50 MB | not caught: later than the 3 s looked | 44 / 45 ms |
+| The same at the end | 2 MB | see below | 60 / 60 ms |
+| | 10 MB | 594 ms | 77 / 95 ms |
+| | 20 MB | 1,378 ms | 62 / 44 ms |
+| | 50 MB | not caught | 44 / 43 ms |
+| `/*` on line 1, letters right after it: median (slowest) | 10 MB | 18 (19) ms | 18 (49) / 17 (51) ms |
+| `/*`, 40 letters, Ctrl+End: the end is final after the last letter | 10 MB | 583 ms | 67 / 68 ms |
+| Opening until quiet | 2 MB | 2.8 s | 2.4 / 2.4 s |
+| | 10 MB | 1.3 s | 1.0 / 0.9 s |
+| | 20 MB | 2.1 s | 1.5 / 1.5 s |
+| | 50 MB | 4.6 s | 2.8 / 2.8 s |
+| Memory when quiet | 2 MB | 427 MB | 403 / 397 MB |
+| | 10 MB | 488 MB | 364 / 365 MB |
+| | 20 MB | 830 MB | 582 / 576 MB |
+| | 50 MB | 1,869 MB | 1,205 / 1,201 MB |
+
+- One letter, Enter, Page Down, the wheel and Ctrl+End take one frame before and after, at every size, but for Enter at the top of 50 MB: 34 ms before, 18 after.
+- In that "before" run two letters at the end of the 2 MB file got no answer, and its fast typing there (12 ms) cannot be right. An earlier session has 178 and 179 ms for it.
+- **`/*` until the whole file is final**, without the IDE around it (Release, one run): 0.4 s at 2 MB, 1.6 s at 10, 3.0 s at 20, 9.3 s at 50. The UI thread was never busy for more than 8 ms at a
+  time (12 at 50 MB; 25 when the `/*` went again). What is on screen does not wait for it.
+- **The limit for colors is 64 MB now** instead of 20: at 50 MB they cost about 200 MB of memory and 1 s of opening until quiet, and typing is no slower.
+
+**The profile again** (fast typing at the top of the 10 MB file, three times 40 letters; milliseconds of CPU):
+
+| | Before | After |
+|---|---|---|
+| Highlight worker | 1,409 | about 67 |
+| - lexing | 743 | 38 |
+| - building the ranges, expanding the layer | 541 | 0 |
+| - folds | 124 | about 16 |
+| UI thread | 664 | 870 |
+| - painting, without DirectWrite | 198 | 317 |
+| - DirectWrite | 106 | 167 |
+| - layout | 85 | 119 |
+| - copying the text | 30 | 29 |
+| - replacing layers | 26 | 0 |
+
+The UI thread does more, 1.7 ms a letter: probably because colors now come while typing goes on, so a letter is often painted twice, where it used to wait for the pause.
+At the top of the worker's list were growing range vectors and the heap; now it is the lexer itself. On the UI thread it is still Windows' kernel (18%), memory copies (8%) and `dwrite` (7%).
+
 ## What is left
 
 Folds (about 90,000 at 10 MB) and line annotations are still
 moved one by one on each edit; that was under 0.5 ms.
 
-Opening is not faster: about 4.5 s at 2 MB and 22 to 23 s at 10 MB until the app is idle. The first layout of all lines is
-1.9 s of that at 10 MB. 50 MB was not measured again. The macOS code has not been compiled or run.
+**The "Opening, until idle" figures above (4.5 s at 2 MB, 23 s at 10 MB) are wrong**: nearly all of it was `codetools_bench_gui` reading the whole
+text back from the IDE, a byte at a time. Fixed 2026-12-26 (`GuiDriver`, `gui_bench.cpp`); a 10 MB file is on screen in 2.7 s, 1.9 s of it the first layout
+of all lines. The memory figures of that tool were too high for the same reason. The macOS code has not been compiled or run.
 
 ## Next steps
 
@@ -340,9 +677,9 @@ Opening is not faster: about 4.5 s at 2 MB and 22 to 23 s at 10 MB until the app
 3. Done 2026-12-25: Page Up / Page Down in newui's `TextControl` (`TextController::movePage`). The view and the caret go a page
    together, Shift selects, Ctrl and Alt are left alone. `codetools_bench_gui`'s `pageDownMs` timed a key that did nothing
    until then, so older "page down" results mean nothing.
-4. Decide on a large-file mode: above some size, turn off libclang, the outline and perhaps colouring, and say so in the
-   status bar.
-5. Reduce memory: about 180 times the file's size at 50 MB.
+4. Done 2026-12-26: a large-file mode, see above.
+5. Done 2026-12-26: memory, see above. Next in size was `TextStyleRange`'s two strings (step 6), and what loading takes at its highest.
+6. Done 2026-12-26: colors without whole-file work, see above. Left: bob's and CMake's folds and bob's outline still go over the whole text after a pause.
 
 ## Running it again
 

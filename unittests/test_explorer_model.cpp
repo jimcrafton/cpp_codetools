@@ -489,6 +489,29 @@ TEST(ExplorerProducts, ProductsAreGroupedAndThirdPartyTargetsAreLeftOut) {
     EXPECT_EQ(groups[3], "Tools   (1)") << "the LLVM target is outside the project";
 }
 
+// Running from the Products tab: a row stands for its product, and only programs get the buttons.
+TEST(ExplorerProducts, ARowStandsForTheProductItIsPartOf) {
+    ProductsTreeOptions options;
+    options.canRun = true;
+    ExplorerTreeModel model;
+    model.setRoot(buildProductsTree(describeCMakeProject(sampleModel()), std::string(), options));
+    ASSERT_NE(model.productAt({ 0, 0 }), nullptr);
+    EXPECT_EQ(model.productAt({ 0, 0 })->text, "app");
+    ASSERT_EQ(model.nodeAt({ 0, 0, 0, 0, 0 })->text, "main.cpp");
+    EXPECT_EQ(model.productAt({ 0, 0, 0, 0, 0 }), model.nodeAt({ 0, 0 })) << "a source file under it";
+    EXPECT_EQ(model.productAt({ 0 }), nullptr) << "a heading";
+    EXPECT_EQ(model.productAt({}), nullptr) << "nothing selected";
+    EXPECT_EQ(model.nodeAt({ 0, 0 })->role, ProductRole::Program);
+    EXPECT_EQ(model.nodeAt({ 1, 0 })->role, ProductRole::Library);
+    EXPECT_EQ(model.nodeAt({ 2, 0 })->role, ProductRole::Program) << "a test is a program too";
+    EXPECT_EQ(model.nodeAt({ 3, 0 })->role, ProductRole::Other);
+    EXPECT_TRUE(model.nodeAt({ 0, 0 })->runButtons);
+    EXPECT_FALSE(model.nodeAt({ 1, 0 })->runButtons);
+    EXPECT_FALSE(model.nodeAt({ 3, 0 })->runButtons);
+    model.setRoot(buildProductsTree(describeCMakeProject(sampleModel())));
+    EXPECT_FALSE(model.nodeAt({ 0, 0 })->runButtons) << "nothing listens (the VS extension)";
+}
+
 TEST(ExplorerProducts, AProductSplitsIntoBuildTimeAndRuntime) {
     ExplorerTreeModel model;
     model.setRoot(buildProductsTree(describeCMakeProject(sampleModel())));
@@ -876,6 +899,27 @@ TEST(ExplorerIcons, TheColoredSetDeclaresNoFixedSizeAndRastersWholeAtAnySize) {
     EXPECT_LE(p16.right, 14) << "whole, not cropped to the cell";
     EXPECT_GE(p32.right, 26);
     EXPECT_LE(p32.right, 29);
+}
+
+TEST(ExplorerIcons, EveryGitStateHasALightAndADarkIcon) {
+    const fs::path resources = fs::path(EXPLORER_TEST_FIXTURES).parent_path().parent_path().parent_path() / "extension/NativeEditControls/Resources";
+    ExplorerFileStates states;
+    for (const char* name : { "modified", "added", "deleted", "renamed" }) {
+        for (const char* part : { "", "-staged", "-partly" }) {
+            states.states[std::string("c:/p/") + name + part] = { std::string(name) + part, name };
+        }
+    }
+    states.states["c:/p/untracked"] = { "untracked", "untracked" };
+    states.states["c:/p/conflict"] = { "conflict", "conflicted" };
+    states.states["c:/p/folder"] = { "folder", "changes inside" };
+    states.ignored.insert("c:/p/build");
+    for (const bool dark : { false, true }) {
+        for (const auto& [path, state] : states.states) {
+            EXPECT_TRUE(fs::exists(resources / states.iconFor(path, dark))) << states.iconFor(path, dark);
+        }
+        EXPECT_TRUE(fs::exists(resources / states.iconFor("C:\\p\\build\\x.obj", dark))) << "in an ignored folder";
+        EXPECT_EQ(states.iconFor("C:\\p\\same.cpp", dark), "");
+    }
 }
 
 TEST(ExplorerIcons, ABadgeSelectsTheComposedIconWhereOneExistsAndLeavesTheBaseWhereNot) {

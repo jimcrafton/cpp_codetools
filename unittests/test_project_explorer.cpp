@@ -219,6 +219,21 @@ TEST_F(ProjectExplorerTest, TheProductsViewShowsWhatCMakeDescribes) {
     EXPECT_EQ(groups[3], "Tools   (1)");
 }
 
+TEST_F(ProjectExplorerTest, TheSelectedProductIsAProgramOrNothing) {
+    addCMakeReply();
+    explorer_->setRoot(dir_.generic_string());
+    explorer_->setMode(ExplorerMode::Products);
+    EXPECT_EQ(explorer_->selectedProduct(), "");
+    explorer_->treeView()->setSelectedPath(std::vector<std::size_t>{ 0, 0 });
+    const std::string app = explorer_->model()->nodeAt({ 0, 0 })->text;
+    EXPECT_EQ(explorer_->selectedProduct(), app);
+    explorer_->treeView()->setSelectedPath(std::vector<std::size_t>{ 1, 0 });
+    EXPECT_EQ(explorer_->selectedProduct(), "") << "a library";
+    explorer_->treeView()->setSelectedPath(std::vector<std::size_t>{ 0, 0 });
+    explorer_->setMode(ExplorerMode::Files);
+    EXPECT_EQ(explorer_->selectedProduct(), "") << "another view";
+}
+
 TEST_F(ProjectExplorerTest, WithoutACMakeBuildTreeProductsExplainsWhy) {
     explorer_->setRoot(dir_.generic_string());
     explorer_->setMode(ExplorerMode::Products);

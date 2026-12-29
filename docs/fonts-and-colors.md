@@ -8,6 +8,9 @@ For each language (All languages, C++, bob, CMake, Plain text) and each theme (d
 
 - **Code**: keyword, type, function, identifier, constant, string, number, operator, punctuation, preprocessor, comment,
   property name, error token. Each gets a color plus bold, italic and underline.
+- **Names (C++, bob)** (2026-12-28): what libclang or bob's front end says a name is, a row per kind (namespace, class, field, parameter, macro, ...) and per
+  modifier (declaration, readonly, deprecated, static, virtual), keys `semanticField`, `semanticStatic`, ... Fields, parameters,
+  macros and namespaces have a built-in color; any other row not set leaves the name as the lexer colors it. A modifier's color goes before the kind's; their font styles add up.
 - **Editor**: background, plain text, line numbers, current line, selection, other uses of a name, error squiggle,
   warning squiggle, inactive code. Each gets a color only (`#RRGGBBAA` for a translucent tint).
 - **Font**: family and size in points, per language and not per theme.

@@ -1,4 +1,5 @@
 #include "CppClassEditBackend.h"
+#include "CppRenameChecks.h"
 
 #include "ExplorerClasses.h"
 
@@ -1712,6 +1713,34 @@ namespace CodeToolsVsix
         }
     }
 
+    void addCppRenameChecks(ClassEdit& edit, const CppRenameToCheck& rename)
+    {
+        ProjectReading reading;
+        reading.texts = rename.texts;
+        std::vector<Leftover> leftovers;
+        for (const cg::Unreached& left : rename.leftovers) {
+            if (reading.texts.count(left.file) != 0) {
+                addLeftovers(leftovers, reading, { left });
+            }
+        }
+        if (!leftovers.empty()) {
+            edit.ownChecks.push_back([leftovers, word = rename.oldName](const EditCheckInput& input) {
+                return leftoverCheck(leftovers, word, std::string(), input);
+            });
+            for (const Leftover& l : leftovers) {
+                edit.reads.push_back(wide(l.file));
+            }
+        }
+        classmodel::Type target;   // only where it is matters
+        target.decl.file = rename.nearFile;
+        const Subject subject = projectSubject(target, std::string(), std::string(), rename.changed, rename.alsoCompiled, rename.flags,
+                                               CppClassEditBackend::kMaxRenameCompileFiles);
+        edit.ownChecks.push_back([subject](const EditCheckInput& input) { return compileCheck(subject, input, {}); });
+        for (const std::string& file : subject.compileFiles) {
+            edit.reads.push_back(wide(file));
+        }
+    }
+
     std::string CppClassEditBackend::sourceFileOf(const classmodel::Type& type, const EditContext& context)
     {
         const std::string header = headerOf(type);
@@ -2649,6 +2678,10 @@ namespace CodeToolsVsix
     {
         if (request.op == MemberEditRequest::Op::NewClass) {
             return planNewClass(request, context, edit, error);
+        }
+        if (request.access == Access::Readable) {
+            error = "C++ has no readable members";
+            return false;
         }
         const classmodel::Type* type = context.classes != nullptr ? context.classes->find(request.classId) : nullptr;
         if (type == nullptr) {

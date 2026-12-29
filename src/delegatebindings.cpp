@@ -2,6 +2,7 @@
 
 #include <clang-c/Index.h>
 
+#include "clangunit.h"
 #include "clangutil.h"
 
 #include <algorithm>
@@ -411,22 +412,11 @@ Analysis analyze(const std::string& content, const std::string& controllerClass,
     const std::string fileName = "controller.h";
 
     IndexHolder holder;
-    CXUnsavedFile unsaved;
-    unsaved.Filename = fileName.c_str();
-    unsaved.Contents = content.c_str();
-    unsaved.Length = static_cast<unsigned long>(content.size());
-
-    std::vector<const char*> args;
-    for (const std::string& arg : compileArgs) {
-        args.push_back(arg.c_str());
-    }
-
     // KeepGoing: carry on past a missing #include. Function bodies are kept - internal_init's is what
     // is being read.
     CXTranslationUnit raw = nullptr;
-    const CXErrorCode error = clang_parseTranslationUnit2(holder.index, fileName.c_str(), args.data(),
-                                                          static_cast<int>(args.size()), &unsaved, 1,
-                                                          CXTranslationUnit_KeepGoing, &raw);
+    const CXErrorCode error = detail::parseUnit(holder.index, "binding check", fileName, compileArgs, {detail::unsavedFileFor(fileName, content)},
+                                                CXTranslationUnit_KeepGoing, &raw);
     UniqueTu tu(error == CXError_Success ? raw : nullptr);
     if (tu) {
         result.diagnostics = detail::collectDiagnostics(tu.get());

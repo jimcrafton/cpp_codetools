@@ -102,7 +102,7 @@ namespace codetools::bobclasses
 
         classmodel::Access accessOf(const std::string& access)
         {
-            return access == "private" ? classmodel::Access::Private : classmodel::Access::Public;
+            return access == "private" ? classmodel::Access::Private : access == "readable" ? classmodel::Access::Readable : classmodel::Access::Public;
         }
 
         // ---- text edits ----
@@ -418,7 +418,7 @@ namespace codetools::bobclasses
         // Where a member of `access` goes: a section of that access, one that already holds its kind first; null: none.
         const BobOutlineItem* sectionFor(const BobOutlineItem& item, bool isField, classmodel::Access access, const BobOutlineItem* except)
         {
-            const std::string name = access == classmodel::Access::Private ? "private" : "public";
+            const std::string name = classmodel::accessName(access);
             const BobOutlineItem* any = nullptr;
             const BobOutlineItem* same = nullptr;
             for (const BobOutlineItem& child : item.children)
@@ -436,6 +436,21 @@ namespace codetools::bobclasses
             return same != nullptr ? same : any;
         }
 
+        bool accessFits(bool isField, classmodel::Access access, std::string& error)
+        {
+            if (access == classmodel::Access::Readable && !isField)
+            {
+                error = "only a field can be readable in bob: anyone can send a public message";
+                return false;
+            }
+            if (access != classmodel::Access::Public && access != classmodel::Access::Readable && access != classmodel::Access::Private)
+            {
+                error = "bob has public, readable (fields) and private only";
+                return false;
+            }
+            return true;
+        }
+
         bool insertMember(const Source& source, const Place& place, bool isField, classmodel::Access access,
                           const std::vector<std::string>& lines, ByteEdit& edit)
         {
@@ -448,7 +463,7 @@ namespace codetools::bobclasses
             {
                 return insertLast(source.text, section->range, lines, edit);
             }
-            const std::string name = access == classmodel::Access::Private ? "private" : "public";
+            const std::string name = classmodel::accessName(access);
             if (lines.size() == 1)
             {
                 return insertLast(source.text, place.item->range, { name + " { " + lines.front() + " }" }, edit);
@@ -568,7 +583,7 @@ namespace codetools::bobclasses
                                              : classmodel::TypeKind::Class;
             if (type.kind == "class")
             {
-                t.accessLevels = { classmodel::Access::Public, classmodel::Access::Private };
+                t.accessLevels = { classmodel::Access::Public, classmodel::Access::Readable, classmodel::Access::Private };
             }
             else if (type.kind != "enum")
             {
@@ -657,9 +672,8 @@ namespace codetools::bobclasses
             error = "it is in an extends block, where every message is public";
             return false;
         }
-        if (access != classmodel::Access::Public && access != classmodel::Access::Private)
+        if (!accessFits(place.isField, access, error))
         {
-            error = "bob has public and private only";
             return false;
         }
         if (place.access == access)
@@ -749,6 +763,10 @@ namespace codetools::bobclasses
             error = "a " + place.type->kind + " has no fields";
             return false;
         }
+        if (place.type->kind == "class" && !accessFits(true, access, error))
+        {
+            return false;
+        }
         ByteEdit edit;
         if (!insertMember(source, place, true, access, { text + ";" }, edit))
         {
@@ -771,6 +789,10 @@ namespace codetools::bobclasses
         if (place.type->kind != "class" && !protocol)
         {
             error = "a " + place.type->kind + "'s messages go in an extends block";
+            return false;
+        }
+        if (!protocol && !accessFits(false, access, error))
+        {
             return false;
         }
         std::string text = trimmed(declaration);

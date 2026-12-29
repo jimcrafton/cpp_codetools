@@ -84,7 +84,7 @@ LexerBase::Scan CMakeLexer::scanUnquoted(bool atTopLevel) {
             // A quoted part inside an unquoted argument (-Dname="a b"), if it closes on this line.
             std::size_t ahead = 1;
             while (peekAt(ahead) != L'\0' && !isNewlineChar(peekAt(ahead)) && peekAt(ahead) != L'"') {
-                ahead += peekAt(ahead) == L'\\' ? 2 : 1;
+                ahead += peekAt(ahead) == L'\\' && !isNewlineChar(peekAt(ahead + 1)) ? 2 : 1;
             }
             if (peekAt(ahead) != L'"') break;
             advanceBy(ahead + 1);

@@ -1,0 +1,84 @@
+// What a change bar in the editor's margin opens: the lines as committed, and what can be done (ide/git/ChangePeek).
+{
+  meta: { author: "", date: "2026-12-28", copyright: "", version: "0.1.0" },
+  type: "SubView",
+  visible: true,
+  name: "changePeekContent",
+  style: { type: "ViewStyle", backgroundRole: "ControlBackground", borderRole: "ControlBorder", borderWidth: 1 },
+  layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch", spacing: 4, padding: 8 },
+  childViews: [
+    {
+      type: "SubView",
+      visible: true,
+      name: "changePeekHeader",
+      layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6, padding: 2 },
+      desiredSize: { type: "Size", width: 0, height: 28 },
+      desiredSizeOverride: true,
+      childViews: [
+        {
+          type: "Label",
+          name: "changePeekTitle",
+          text: "",
+          style: { type: "LabelStyle", text: "", textRole: "ControlText", textAlignment: "Left" },
+          layoutParams: { type: "FlexLayoutParams", weight: 1 },
+          desiredSize: { type: "Size", width: 0, height: 22 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "changePeekPrevious",
+          text: "<",
+          desiredSize: { type: "Size", width: 30, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "changePeekNext",
+          text: ">",
+          desiredSize: { type: "Size", width: 30, height: 24 },
+          desiredSizeOverride: true
+        }
+      ]
+    },
+    {
+      type: "ScrollView",
+      visible: true,
+      name: "changePeekScroll",
+      layoutParams: { type: "FlexLayoutParams", weight: 1 },
+      childViews: [
+        { type: "TextControl", visible: true, name: "changePeekText" }
+      ]
+    },
+    {
+      type: "SubView",
+      visible: true,
+      name: "changePeekFooter",
+      layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6, padding: 2 },
+      desiredSize: { type: "Size", width: 0, height: 30 },
+      desiredSizeOverride: true,
+      childViews: [
+        {
+          type: "Button",
+          name: "changePeekRevert",
+          text: "Revert",
+          desiredSize: { type: "Size", width: 80, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "changePeekStage",
+          text: "Stage",
+          desiredSize: { type: "Size", width: 80, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "changePeekDiff",
+          text: "Show Diff",
+          desiredSize: { type: "Size", width: 90, height: 24 },
+          desiredSizeOverride: true
+        }
+      ]
+    }
+  ]
+}

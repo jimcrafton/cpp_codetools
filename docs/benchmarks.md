@@ -4,8 +4,9 @@
 highlighter per document (tracker CCE-11), whether code completion (feature 22) is fast enough as the session parses
 today, how the project index scales toward LLVM, and whether the editor keeps up with typing in large files.
 
-How the editor does on 2, 10 and 50 MB files, next to VS Code and Visual Studio: [large-files.md](large-files.md). It also has
-the before and after figures of each large-file fix, the latest from 2026-12-25 (work per key, Page Down). "Page down"
+**Against VS Code and Visual Studio** (memory, opening and typing with 2, 10 and 50 MB files):
+[large-files.md, "Where it stands against the others"](large-files.md#where-it-stands-against-the-others), with what can and cannot be compared. That file also has
+the before and after figures of each large-file fix, the latest from 2026-12-26 (large-file mode, memory). "Page down"
 results below are from before that key did anything, so they mean nothing.
 
 Two programs, in `bench/`:
@@ -53,6 +54,48 @@ codetools_bench_gui --file <large file> [--small <file>] [--flags <compile_flags
 ```
 
 Run one `--phase` per process when memory matters (the script does): peak memory is per process.
+
+## Profiling
+
+Where the time goes, by function: `tools/profile/profile_ide.py`. The last results are in [large-files.md](large-files.md#where-the-time-goes-2026-12-26).
+
+```powershell
+# Once: Release with debug info, in out\ninja\ninja-profile, from a VS developer prompt. ninja-release's flags stay as they are.
+cmake --preset ninja-profile -DCPPTOOLS_GUI_AUTOMATION=ON
+cmake --build out\ninja\ninja-profile --target codetools
+
+python tools\profile\profile_ide.py open 10mb       # opening until quiet; sends no input
+python tools\profile\profile_ide.py typing 10mb     # 3 x 40 letters, 33 ms apart, at the top; takes the mouse and keyboard
+python tools\profile\profile_ide.py report out\profile\<folder>      # the tables again
+```
+
+It needs Visual Studio (its `VSDiagnostics.exe` records, without administrator rights; `wpr` needs them), the Windows Performance Toolkit (`xperf` turns the
+recording into text, with the symbols of the build's PDB), and `pip install pillow psutil`. A recording is about 130 MB, in `out\profile\`, not in git; its `recording.diagsession`
+opens in Visual Studio too. The files and the typing are those of `editor_bench.py`, whose "picture is final" figure this explains; `codetools_bench_gui` cannot be told to do that step only.
+
+## Against other editors
+
+`tools/bench/editors/editor_bench.py` measures codetools, VS Code and Visual Studio the same way on one computer: real keys, timed until the
+pixels change. Added 2026-12-26; results: [large-files.md](large-files.md#where-it-stands-against-the-others). A run that was stopped goes on
+with `--out <its folder>`.
+
+```
+pip install pillow psutil
+python tools/bench/editors/editor_bench.py prepare vs                      once per computer: answer Visual Studio's first question, then close it
+python tools/bench/editors/editor_bench.py open codetools vscode vs        opening and memory; sends no input
+python tools/bench/editors/editor_bench.py full codetools vscode vs --sizes 2mb 10mb --rounds 2      takes the mouse and keyboard
+python tools/bench/editors/editor_bench.py comment codetools --sizes 10mb      /* typed on line 1 and letters right after it; takes them too
+```
+
+- **Files** are generated, the same on every computer (`tiny`, `2mb`, `10mb`, `20mb`, `50mb`). They, the results, a screenshot per run and
+  `table.md` (ready to paste) are in `out/editor-bench/`, not in git. `about.json` has the computer, the date and the versions.
+- **Editors** run on settings of their own: VS Code with an empty profile and no extensions, Visual Studio with `/rootsuffix EditorBench`, codetools with
+  empty settings. `CT_EXE`, `CODE_EXE` and `VS_EXE` choose other programs, `CT_SETTINGS` what codetools' settings file says
+  (`{ editor: { largeFileColorsMB: 200 } }`). codetools is `ninja-release`: build it first.
+- **It waits until other programs use less than two cores**, for up to 15 minutes, and marks a run `BUSY` if they used more than that while it opened. A build
+  running next to it doubled our opening times in the first trial. Look at the screenshots too: they show what was on the screen.
+- Text shown is when at least 85% of the final picture of the code is there. Settled is when the editor has used under 20% of a core for 2 s. Memory is
+  the private bytes of the editor and every process it started; Visual Studio can use a service another window started, which is not counted.
 
 ## What each number is
 
@@ -229,6 +272,146 @@ database, a Release benchmark). Compare within this table, not with the laptop's
 - **Our conversion of the results** (up to 67,000 names, macros over half of them) is the other 30 ms.
 - **Memory** (working set / private): the first unit (`a64assembler.cpp`, small) +60 / +40 MB, the next
   (`test_shapes.cpp`, newui's headers) +85 / +61 MB. The default of two units per window is affordable.
+
+## Find in Files (2026-12-27, feature 25)
+
+The desktop of the completion runs, a Release build, on fresh clones without build folders. Time from the `search_files` request to
+its answer over the MCP pipe (polled every 30 ms, so that is the resolution), while the C++ files were still being indexed.
+
+| Search | cpp_codetools: 1,621 text files read (the clone is 275 MB) | bob: 540 text files read (9 MB) |
+|---|---|---|
+| Text that isn't there, first time | 159 ms | 63 ms |
+| Again | 126 ms | 63 ms |
+| `return`, match case: stopped at 10,000 matches | 203 ms | 74 ms |
+| Regular expression `\bget[A-Z]\w+\(` | 335 ms (1,728 matches) | 112 ms (1,378) |
+| Symbols whose name fits "get" (`workspace_symbols`) | 33-47 ms | 37-47 ms |
+
+**Typing meanwhile** (one key at a time, from the key to the IDE being idle; the C++ files still being indexed):
+
+| | cpp_codetools: median / p95 / worst | bob |
+|---|---|---|
+| No search | 15.9 / 31.2 / 31.6 ms | 15.9 / 30.6 / 32.3 ms |
+| While every file is read (a regular expression that finds nothing) | 15.8 / 31.7 / 31.7 ms (14 keys) | 15.9 / 16.0 / 16.0 ms (4 keys) |
+| While 10,000 matches stream into the list | 16.1 / 31.6 / 31.6 ms (3 keys) | over before the first key |
+| Afterwards, with those 10,000 rows in the list | 15.9 / 16.5 / 32.9 ms | 15.9 / 16.5 / 16.5 ms |
+
+No stall showed. The driver measures in steps of about 16 ms, so smaller differences are not visible, and the searches end so
+soon that few keys fall inside one: this rules out a stall, it isn't a precise figure.
+
+The clones had just been written, so Windows still had most of them in memory: a first search after a restart takes longer (not
+measured). Not compared with other editors yet. To repeat, with `CODETOOLS_SEARCH_FOLDER` set to a copy nobody needs:
+
+```
+codetools_guitests --gtest_also_run_disabled_tests --gtest_filter=GoToMcp.DISABLED_TimesSearchingABigFolder
+codetools_guitests --gtest_also_run_disabled_tests --gtest_filter=FindInFilesGui.DISABLED_TimesTypingWhileABigFolderIsSearched
+```
+
+The second takes the keyboard.
+
+## Format Document (2026-12-28, feature 27)
+
+The desktop of the runs above, a Release build. `CppEditor.cpp` repeated up to each size and formatted as LLVM, a style it isn't written
+in, so nearly every line changes. Time from the `format_document` request to its answer over the MCP pipe, one run each; "window busy" is
+the longest the UI thread took to answer the test meanwhile.
+
+| File | Total | Places changed | Window busy at most |
+|---|---|---|---|
+| 100 KB | 78 ms | 3,146 | 16 ms |
+| 1 MB | 706 ms | 32,754 | 64 ms |
+| 10 MB | 8.6 s | 327,370 | 407 ms |
+
+Over MCP the formatting is always off the UI thread. Shift+Alt+F does it there up to 200K characters
+(since 2026-12-28; 1M before, which held the window for about 0.7 s): on `CppEditor.cpp` cut to size, 69-73 ms for 100K characters and
+128-135 ms for 200K, three runs each, applying the edits included. Not compared with other editors yet. To repeat:
+
+```
+set CODETOOLS_FORMAT_SOURCE=<a C++ file>
+codetools_guitests --gtest_also_run_disabled_tests --gtest_filter=FormatMcp.DISABLED_TimesFormattingBigFiles
+```
+
+**libclang with `-fspell-checking`** ("did you mean"), `CppEditor.cpp`, median reparse of 7, two rounds: unchanged file 219 / 205 ms with,
+231 / 205 ms without; with 20 lines of misspelled names 282 / 272 ms with, 304 / 284 ms without. No measurable cost.
+
+## Names by meaning (2026-12-28, feature 26)
+
+The desktop of the runs above, Release builds, libclang 23.1.2. All of this is on a worker but for "applied".
+
+**In the editor's own pass** (parse, names, preprocessor, problems), four runs each:
+
+| File | Reparse alone | The screen's names known, after the pass began | Whole pass with names | Without | Names | Applied to the text (UI thread), all together |
+|---|---|---|---|---|---|---|
+| `DesignerView.cpp`, 4,214 lines, 0.2 MB | 323-333 ms | 334-339 ms | 645-653 ms | 627-639 ms | 9,581 | 0.14-0.23 ms |
+| `CppEditor.cpp`, 2,308 lines | 203-209 ms | 209-226 ms | 509-531 ms | 499-512 ms | 5,234 | 0.06-0.16 ms |
+| `big_2mb.cpp`, 108,720 lines | 509-512 ms | 511-514 ms | 606-610 ms | 542-545 ms | 78,564 | 0.51-0.59 ms (33 stretches, each at most 0.14 ms) |
+
+So the names add 6 to 29 ms to the pass on the 0.1 and 0.2 MB files and about 65 ms on the 2 MB one, and the screen's are there within about 15 ms of the
+parse. Applying costs nothing worth counting; repainting the lines on the screen is not in it. To repeat:
+
+```
+nativeeditcontrols_tests --gtest_also_run_disabled_tests --gtest_filter=CppEditorMeanings.DISABLED_Timings --meanings-file=<a C++ file> --meanings-build=<the folder of a compile_commands.json>
+nativeeditcontrols_tests --gtest_also_run_disabled_tests --gtest_filter=CodeFormat.DISABLED_TimesFormattingInline --format-file=<a C++ file>
+```
+
+**Typing with the colors on screen**, `editor_bench.py full` on its 2 MB file (fields and parameters on every screen), the same program with
+`editor.semanticHighlighting` on and off in turns, one session at 144 Hz (a frame is 7 ms), two runs each, median (slowest) ms:
+
+| | On | Off |
+|---|---|---|
+| One letter, top | 14 (15) / 14 (15) | 11 (15) / 13 (15) |
+| One letter, end | 14 (15) / 13 (15) | 12 (15) / 12 (16) |
+| Enter, top | 15 (28) / 16 (22) | 17 (29) / 15 (22) |
+| 40 letters 33 ms apart, top: final after the last | 24 / 24 | 23 / 22 |
+| The same at the end | 24 / 41 | 23 / 16 |
+| Page Down | 15 (15) / 15 (15) | 15 (17) / 14 (17) |
+| Mouse wheel | 14 (16) / 14 (17) | 10 (15) / 11 (15) |
+| Settled after opening | 2.4 / 2.3 s | 2.6 / 2.3 s |
+| Memory | 402 / 409 MB | 402 / 401 MB |
+
+A letter stays at the 14 ms of [large-files.md](large-files.md#where-it-stands-against-the-others). The names may cost 1 to 2 ms a letter and 3 to 4 ms a wheel step, always
+less than a frame; two runs can't say it closer, nor whether the one 41 is more than chance. 10 MB is over the limit for names: 14 ms a
+letter with the option on, 12 and 14 off (the second "on" run there was interrupted by other mouse or keyboard input and isn't counted).
+
+**A cursor walk against `clang_tokenize` + `clang_annotateTokens`**, by a throwaway program on a parsed unit:
+
+| File | annotateTokens: whole file / 60 lines | Walk: whole file / 60 lines |
+|---|---|---|
+| `CppEditor.cpp` | 3.5-4.2 / 0.3 ms | 1.6-2.1 ms (the first after a parse 10-16) / 0.5-0.8 ms |
+| `test_code_format.cpp` (GoogleTest) | 5.4 ms, 367 of 891 names unknown | 2.0 ms, 64 unknown |
+| `big_2mb.cpp` | 65-80 / 0.2 ms | 23 / 0.6 ms |
+
+The walk is what the editor uses. With a detailed preprocessing record it visits 135,000 cursors instead of 16,000, so macros come from the
+preprocessor pass that already runs instead.
+
+## git status (2026-12-28, feature 35)
+
+git 2.49.0 for Windows, the status command as the IDE runs it (untracked and ignored files too), started from a script on the desktop
+of the runs above; files already in the disk cache.
+
+| Repository | Tracked files | Output | Time |
+|---|---|---|---|
+| cpp_codetools | 2,415 | 393 KB (build folders, ignored) | 75-78 ms |
+| bob | 777 | | 18 ms |
+| newui | 2,781 | | 20 ms |
+| LLVM 19.1.6 | 145,895 | 24 MB (its build folders, untracked) | 343-423 ms |
+| LLVM, tracked files only | 145,895 | | 278-295 ms |
+
+LLVM is an unpacked source archive, indexed for this into a scratch git folder, not a clone; fsmonitor and the untracked cache are off,
+as in the IDE. The time to read the answer and update the explorer isn't in it. A read starts about 300 ms after a
+change, one at a time.
+
+## Pairing lines in a diff (2026-12-29, feature 35)
+
+`git::align` on both versions of every source and text file changed by the last 120 commits of bob, cpp_codetools and newui (4,603 pairs),
+Release options, a scratch program. It includes the exact line diff it starts from.
+
+| | |
+|---|---|
+| Median | 0.24 ms |
+| 95th percentile | 2.5 ms |
+| Longest (DesignerEditor.cpp, 3,292 lines in both versions together) | 18.7 ms, 14.3 of it the exact diff |
+
+Each pair's changes, applied one by one, gave the new version. Lexing for the colors, and drawing, aren't in it. Finding the methods for the
+headings (`ide/git/Declarations`) took 0.11 ms a file on average over 1,245 C++ files, 3.0 ms at most.
 
 ## Smoke run (not comparable)
 

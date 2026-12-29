@@ -43,6 +43,18 @@ namespace CodeToolsVsix
         startButton_ = rootView().findView<newui::Button>("startButton");
         cancelButton_ = rootView().findView<newui::Button>("cancelButton");
         browseButton_ = rootView().findView<newui::Button>("browseButton");
+        sourceLabel_ = rootView().findView<newui::Label>("sourceLabel");
+        targetRow_ = rootView().findView<newui::SubView>("targetRow");
+        buildToggle_ = rootView().findView<newui::Toggle>("buildFirst");
+        saveToggle_ = rootView().findView<newui::Toggle>("saveSettings");
+        if (buildToggle_ != nullptr)
+        {
+            buildToggle_->onCheckedChanged.add([this](newui::Toggle&)
+            {
+                refreshHint();
+                return newui::SyncReturn::Handled;
+            });
+        }
 
         for (newui::TextField* field : { exeField_, argsField_, cwdField_, symbolsField_ })
         {
@@ -112,8 +124,19 @@ namespace CodeToolsVsix
         settingFields_ = was;
     }
 
-    void DebugLaunchDialog::setContext(const DebugLaunchChoice& previous)
+    void DebugLaunchDialog::setContext(const DebugLaunchChoice& previous, const DebugLaunchSource& source)
     {
+        source_ = source;
+        targetExe_ = previous.exe;
+        if (sourceLabel_ != nullptr)
+        {
+            sourceLabel_->setText(source.text);
+            sourceLabel_->setVisible(!source.text.empty());
+        }
+        if (buildToggle_ != nullptr)
+        {
+            buildToggle_->setChecked(source.target && !source.built);
+        }
         setFieldText(exeField_, wideToUtf8(previous.exe.wstring()));
         setFieldText(argsField_, previous.args);
         setFieldText(cwdField_, wideToUtf8(previous.cwd.wstring()));
@@ -121,12 +144,23 @@ namespace CodeToolsVsix
         refreshHint();
     }
 
+    bool DebugLaunchDialog::isTargetsProgram() const
+    {
+        return source_.target && exeField_ != nullptr && std::filesystem::path(exeField_->text()) == targetExe_;
+    }
+
     void DebugLaunchDialog::refreshHint()
     {
+        const bool targets = isTargetsProgram();
+        if (targetRow_ != nullptr)
+        {
+            targetRow_->setVisible(targets);
+        }
+        const bool builds = targets && buildToggle_ != nullptr && buildToggle_->isChecked();
         const std::filesystem::path exe = exeField_ != nullptr ? std::filesystem::path(exeField_->text()) : std::filesystem::path();
-        const std::string problem = checkLaunchExe(exe);
+        const std::string problem = builds ? std::string() : checkLaunchExe(exe);
         canStart_ = problem.empty();
-        hint_ = canStart_ ? "Starts the program under the debugger and stops at its first instruction" : "! " + problem;
+        hint_ = builds ? "Builds the target, then starts it under the debugger" : canStart_ ? "Starts the program under the debugger and stops at its first instruction" : "! " + problem;
         if (hintLabel_ != nullptr)
         {
             hintLabel_->setText(hint_);
@@ -150,6 +184,9 @@ namespace CodeToolsVsix
         choice.cwd = cwdField_ != nullptr ? std::filesystem::path(cwdField_->text()) : std::filesystem::path();
         choice.symbolPath = newui::utf16ToUtf8(symbolsField_ != nullptr ? symbolsField_->text() : std::u16string());
         choice_ = choice;   // captured now, while the controls still exist
+        startsTarget_ = isTargetsProgram();
+        buildFirst_ = startsTarget_ && buildToggle_ != nullptr && buildToggle_->isChecked();
+        saveSettings_ = startsTarget_ && saveToggle_ != nullptr && saveToggle_->isChecked();
         close(newui::DialogResult::Ok);
         return true;
     }

@@ -1,5 +1,6 @@
 #include "CallSite.h"
 
+#include <cctype>
 #include <lex/cpp_lexer.h>
 
 #include <newui/piecetree.h>
@@ -75,5 +76,51 @@ namespace CodeToolsVsix
             call.argument += start;
         }
         return call;
+    }
+
+    LinkText linkTextAt(const newui::text::PieceTree& text, std::size_t offset, bool includes)
+    {
+        const std::size_t length = text.length();
+        if (offset >= length) {
+            return {};
+        }
+        std::size_t from = offset;
+        while (from > 0 && offset - from < kMaxLinkText && text.at(from - 1) != u'\n') {
+            --from;
+        }
+        std::size_t to = offset;
+        while (to < length && to - offset < kMaxLinkText && text.at(to) != u'\n') {
+            ++to;
+        }
+        const std::u16string line = text.substring(from, to - from);
+        const std::size_t at = offset - from;
+        if (at >= line.size()) {
+            return {};
+        }
+        const std::size_t hash = includes ? line.find_first_not_of(u" \t") : std::u16string::npos;
+        if (hash != std::u16string::npos && line[hash] == u'#') {
+            const std::size_t word = line.find_first_not_of(u" \t", hash + 1);
+            if (word != std::u16string::npos && line.compare(word, 7, u"include") == 0) {
+                const std::size_t open = line.find_first_of(u"\"<", word);
+                const std::size_t close = open == std::u16string::npos ? open : line.find(line[open] == u'<' ? u'>' : u'"', open + 1);
+                return close == std::u16string::npos || at < open || at > close ? LinkText{} : LinkText{ from + open, close + 1 - open };
+            }
+        }
+        const auto isWord = [](char16_t c) { return c == u'_' || c >= 0x80 || (c < 0x80 && std::isalnum(static_cast<unsigned char>(c)) != 0); };
+        if (!isWord(line[at])) {
+            return {};
+        }
+        std::size_t start = at;
+        while (start > 0 && isWord(line[start - 1])) {
+            --start;
+        }
+        std::size_t end = at;
+        while (end < line.size() && isWord(line[end])) {
+            ++end;
+        }
+        if (line[start] >= u'0' && line[start] <= u'9') {
+            return {};
+        }
+        return { from + start, end - start };
     }
 }

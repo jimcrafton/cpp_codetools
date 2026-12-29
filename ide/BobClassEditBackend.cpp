@@ -1,5 +1,9 @@
 #include "BobClassEditBackend.h"
 
+#include <classmodel/diagram.h>
+
+#include <build/bobserve.h>
+
 #include <cpptools/projectindex.h>
 
 #include <newui/utils.h>
@@ -31,7 +35,7 @@ namespace codetools
         }
 
         // Every file's errors, asked at once; false when bob failed or the check was cancelled.
-        bool errorsOf(build::BobAnalysis& bob, const BobFolder& folder, const EditCheckInput& input,
+        bool errorsOf(build::BobFrontEnd& bob, const BobFolder& folder, const EditCheckInput& input,
                       std::map<std::string, std::vector<build::BobProblem>>& out)
         {
             struct Answers
@@ -78,11 +82,39 @@ namespace codetools
         std::vector<EditDiagnostic> newErrors(const BobFolder& folder, const std::string& subject, const EditCheckInput& input)
         {
             std::vector<EditDiagnostic> out;
-            build::BobAnalysis bob;   // its own: the shared one must not see an edit that isn't made
-            if (!bob.start(folder.options, nullptr))
+            // Its own: the shared one must not see an edit that isn't made.
+            const std::unique_ptr<build::BobFrontEnd> own = build::makeBobFrontEnd(folder.separateProcess, folder.bobc);
+            build::BobFrontEnd& bob = *own;
+            const auto stopped = std::make_shared<BobFaults>();
+            build::BobContainment containment = folder.containment;
+            containment.onFault = [stopped, tell = folder.containment.onFault](const build::BobFault& fault) {
+                stopped->put(fault);
+                if (tell)
+                {
+                    tell(fault);
+                }
+            };
+            std::string error;
+            if (!bob.start(folder.options, nullptr, std::move(containment), error))
             {
                 return out;
             }
+            // bob said nothing about the edit, which must not look like "no errors".
+            const auto unchecked = [&]() {
+                bob.stop();   // what it noticed has arrived by then
+                for (const build::BobFault& fault : stopped->take())
+                {
+                    EditDiagnostic d;
+                    d.path = widePath(fault.path.empty() ? folder.files.begin()->first : fault.path);
+                    d.line = 1;
+                    d.column = 1;
+                    d.message = "bob's front end failed on this file, so the edit isn't checked: " + fault.what;
+                    d.symbolId = subject;
+                    out.push_back(std::move(d));
+                    break;
+                }
+                return out;
+            };
             for (const auto& file : folder.files)
             {
                 bob.open(file.first, *file.second.text, 1, file.second.options ? &*file.second.options : nullptr);
@@ -91,7 +123,7 @@ namespace codetools
             std::map<std::string, std::vector<build::BobProblem>> after;
             if (!errorsOf(bob, folder, input, before))
             {
-                return out;
+                return unchecked();
             }
             for (const auto& now : input.files)
             {
@@ -104,7 +136,7 @@ namespace codetools
             }
             if (!errorsOf(bob, folder, input, after))
             {
-                return out;
+                return unchecked();
             }
             for (const auto& file : after)
             {
@@ -137,7 +169,7 @@ namespace codetools
     bool BobClassEditBackend::supports(MemberEditRequest::Op op) const
     {
         using Op = MemberEditRequest::Op;
-        return op == Op::Access || op == Op::Delete || op == Op::AddField || op == Op::AddMethod;
+        return op == Op::Access || op == Op::Delete || op == Op::Rename || op == Op::AddField || op == Op::AddMethod;
     }
 
     BobFolder BobClassEditBackend::around(const BobFolder& folder, const std::string& path)
@@ -184,6 +216,9 @@ namespace codetools
         }
         BobFolder out;
         out.options = folder.options;
+        out.separateProcess = folder.separateProcess;
+        out.bobc = folder.bobc;
+        out.containment = folder.containment;
         for (const std::string& file : chosen)
         {
             const auto found = folder.files.find(file);
@@ -200,13 +235,77 @@ namespace codetools
         const classmodel::Type* type = context.classes != nullptr ? context.classes->find(request.classId) : nullptr;
         BobFolder folder;
         onFolderWanted.syncCallFirst(*this, folder);
-        if (type == nullptr || !build::BobAnalysis::available())
+        if (type == nullptr || (!folder.separateProcess && !build::BobAnalysis::available()))
         {
             return {};
         }
         const auto related = std::make_shared<const BobFolder>(around(folder, type->decl.file));
         const std::string subject = request.memberId.empty() || request.op == MemberEditRequest::Op::Delete ? request.classId : request.memberId;
         return { [related, subject](const EditCheckInput& input) { return newErrors(*related, subject, input); } };
+    }
+
+    bool BobClassEditBackend::planRename(const MemberEditRequest& request, const std::string& path, const bobclasses::Source& source,
+                                         ClassEdit& edit, std::string& error) const
+    {
+        build::BobRange at;
+        std::string name;
+        for (const build::BobType& type : source.types)
+        {
+            if (bobclasses::typeId(type) != request.classId)
+            {
+                continue;
+            }
+            if (request.memberId.empty())
+            {
+                at = type.nameRange;
+                name = type.name;
+            }
+            for (const build::BobField& field : type.fields)
+            {
+                if (bobclasses::fieldId(type, field) == request.memberId)
+                {
+                    at = field.nameRange;
+                    name = field.name;
+                }
+            }
+            for (const build::BobMessage& message : type.messages)
+            {
+                if (bobclasses::messageId(type, message) == request.memberId)
+                {
+                    at = message.nameRange;
+                    name = message.selector;
+                }
+            }
+        }
+        if (at.line == 0)
+        {
+            error = "it isn't in the file any more";
+            return false;
+        }
+        build::BobRename renamed;
+        onRenameWanted.syncCallFirst(*this, path, source.text, at.line, at.column, request.text, renamed, error);
+        if (!error.empty())
+        {
+            return false;
+        }
+        if (renamed.files.empty())
+        {
+            error = "nothing to change";
+            return false;
+        }
+        // No check of its own: bob analyzed the result before it answered.
+        for (const build::BobFileEdits& changed : renamed.files)
+        {
+            CodeToolsVsix::ClassEditFile file;
+            file.path = widePath(changed.path);
+            for (const build::BobFix& fix : changed.edits)
+            {
+                file.edits.push_back(CodeToolsVsix::ByteEdit{ fix.range.offset, fix.range.endOffset - fix.range.offset, fix.text });
+            }
+            edit.files.push_back(std::move(file));
+        }
+        edit.label = "Rename " + name + " to " + request.text;
+        return true;
     }
 
     bool BobClassEditBackend::plan(const MemberEditRequest& request, const EditContext& context, ClassEdit& edit, std::string& error) const
@@ -231,6 +330,10 @@ namespace codetools
         {
             return false;
         }
+        if (request.op == Op::Rename)
+        {
+            return planRename(request, path, source, edit, error);
+        }
         CodeToolsVsix::ClassEditFile file;
         file.path = widePath(path);
         std::string member;
@@ -247,7 +350,7 @@ namespace codetools
         {
             case Op::Access:
                 planned = bobclasses::planAccess(source, request.classId, request.memberId, request.access, file.edits, error);
-                edit.label = "Make " + member + (request.access == classmodel::Access::Private ? " private" : " public");
+                edit.label = "Make " + member + " " + classmodel::accessName(request.access);
                 break;
             case Op::Delete:
                 planned = bobclasses::planDelete(source, request.classId, request.memberId, file.edits, error);

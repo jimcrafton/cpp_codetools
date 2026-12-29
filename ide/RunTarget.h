@@ -6,6 +6,7 @@
 #include <build/session.h>
 
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -30,6 +31,27 @@ namespace codetools
     // this computer nor in the opened folder is refused before anything looks at it. Nothing, and why, when it cannot start.
     std::optional<LaunchPlan> makeLaunchPlan(const build::TargetInfo& target, const LaunchSettings& settings,
                                              const std::filesystem::path& folder, std::string& error);
+
+    // What Start Debugging... opens with for a target: the product selected in the Products tab, else the Build panel's target.
+    struct LaunchPrefill
+    {
+        std::string target;
+        std::filesystem::path exe;
+        std::string args;
+        std::filesystem::path cwd;      // absolute; empty: the exe's folder
+        std::vector<std::string> env;   // the settings' entries; the dialog has no field for them, so `source` names them
+        bool built = false;
+        std::string source;             // where this came from, for the dialog
+    };
+
+    // `product`: "" for none; `selected`: "" for all targets. Nothing when neither is a program that can be debugged: the last
+    // launch then. Settings that makeLaunchPlan would refuse are left out, and `source` says why.
+    std::optional<LaunchPrefill> prefillLaunch(const std::vector<build::TargetInfo>& targets, const std::string& product, const std::string& selected,
+                                               const std::function<LaunchSettings(const std::string&)>& settingsOf, const std::filesystem::path& folder);
+
+    // A working folder typed in that dialog as the settings keep it: as it was when it is the same folder, relative when it is in
+    // `folder`.
+    std::string settingsFolder(const std::filesystem::path& cwd, const std::string& previous, const std::filesystem::path& folder);
 
     // Why the settings cannot be used; empty when they can.
     std::string checkLaunchSettings(const LaunchSettings& settings, const std::filesystem::path& folder);

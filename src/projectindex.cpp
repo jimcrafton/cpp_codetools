@@ -3,6 +3,7 @@
 #include "cpptools/compileflags.h"
 #include "cpptools/log.h"
 #include "cpptools/parser.h"
+#include "clangunit.h"
 #include "clangutil.h"
 
 #include <clang-c/Index.h>
@@ -1150,6 +1151,52 @@ CXChildVisitResult collectReferences(CXCursor cursor, CXCursor /*parent*/, CXCli
     return CXChildVisit_Recurse;
 }
 
+// usesIn(): one symbol's places.
+struct UseSearch {
+    ExtractContext extract;
+    std::string usr;
+    std::vector<SymbolUse> found;
+};
+
+CXChildVisitResult collectUses(CXCursor cursor, CXCursor /*parent*/, CXClientData data) {
+    auto* search = static_cast<UseSearch*>(data);
+    CXFile expandedIn = nullptr;
+    clang_getExpansionLocation(clang_getCursorLocation(cursor), &expandedIn, nullptr, nullptr, nullptr);
+    if (expandedIn == nullptr || clang_File_isEqual(expandedIn, search->extract.mainFile) == 0) {
+        return CXChildVisit_Continue;
+    }
+    const CXCursorKind kind = clang_getCursorKind(cursor);
+    noteUses(search->extract, cursor, kind);
+    SymbolUse use;
+    if (clang_isDeclaration(kind) != 0) {
+        if (detail::usrOf(cursor) == search->usr) {
+            CXFile file = nullptr;
+            unsigned line = 0;
+            unsigned column = 0;
+            unsigned offset = 0;
+            clang_getFileLocation(clang_getCursorLocation(cursor), &file, &line, &column, &offset);
+            unsigned spelled = 0;
+            clang_getSpellingLocation(clang_getCursorLocation(cursor), nullptr, nullptr, nullptr, &spelled);
+            use.site.line = line;
+            use.site.column = column;
+            use.site.offset = offset;
+            use.site.endOffset = offset + toStdString(clang_getCursorSpelling(cursor)).size();
+            use.site.inMacro = spelled != offset;
+            use.declaration = true;
+            use.definition = clang_isCursorDefinition(cursor) != 0;
+            search->found.push_back(use);
+        }
+    } else if (clang_isReference(kind) != 0 || kind == CXCursor_DeclRefExpr || kind == CXCursor_MemberRefExpr) {
+        const CXCursor referenced = clang_getCursorReferenced(cursor);
+        if (!clang_Cursor_isNull(referenced) && detail::usrOf(referenced) == search->usr &&
+            siteOf(search->extract, cursor, kind, use.site)) {
+            use.site.kind = referenceKindOf(search->extract, cursor, kind, referenced);
+            search->found.push_back(use);
+        }
+    }
+    return CXChildVisit_Recurse;
+}
+
 struct InclusionContext {
     ExtractContext* extract;
 };
@@ -1200,22 +1247,14 @@ IndexedFile indexOne(CXIndex index, const std::string& path, const std::vector<s
     if (content == nullptr) file.contentHash = hashFile(path);
     file.textHash = content != nullptr ? hashText(*content) : file.contentHash;
 
-    std::vector<const char*> argv;
-    argv.reserve(args.size());
-    for (const std::string& arg : args) argv.push_back(arg.c_str());
-
-    CXUnsavedFile unsaved;
-    unsaved.Filename = path.c_str();
-    if (content != nullptr) {
-        unsaved.Contents = content->c_str();
-        unsaved.Length = static_cast<unsigned long>(content->size());
-    }
-
     CXTranslationUnit unit = nullptr;
-    const CXErrorCode error = clang_parseTranslationUnit2(index, path.c_str(), argv.data(), static_cast<int>(argv.size()),
-        content != nullptr ? &unsaved : nullptr, content != nullptr ? 1u : 0u, CXTranslationUnit_KeepGoing, &unit);
+    std::vector<CXUnsavedFile> unsaved;
+    if (content != nullptr) {
+        unsaved.push_back(detail::unsavedFileFor(path, *content));
+    }
+    const CXErrorCode error = detail::parseUnit(index, "index", path, args, unsaved, CXTranslationUnit_KeepGoing, &unit);
     if (error != CXError_Success || unit == nullptr) {
-        file.error = "libclang could not parse the file (error " + std::to_string(static_cast<int>(error)) + ")";
+        file.error = error == CXError_Crashed ? "libclang crashed on this text" : "libclang could not parse the file (error " + std::to_string(static_cast<int>(error)) + ")";
         return file;
     }
 
@@ -1395,6 +1434,7 @@ struct ProjectIndex::Impl {
     std::map<std::string, std::shared_ptr<const IndexedFile>> files;
     Roots roots;
     FlagsProvider flags = [](const std::string& file) { return compileFlagsFor(file).args; };
+    std::uint64_t maxFileSize = 0;   // 0: no limit
 
     // Which files hold what, so a lookup reads those files and not every one (the class model's updates).
     std::map<std::string, std::set<std::string>> byUsr;         // symbol USR -> file keys
@@ -1458,6 +1498,33 @@ private:
     }
 };
 
+std::string detail::usrOf(CXCursor declaration) {
+    const CXCursor templated = clang_getSpecializedCursorTemplate(declaration);
+    return toStdString(clang_getCursorUSR(clang_Cursor_isNull(templated) ? declaration : templated));
+}
+
+std::vector<SymbolUse> detail::usesIn(CXTranslationUnit unit, const std::string& path, const std::string& usr) {
+    IndexedFile file;
+    const Roots roots;
+    UseSearch search{ ExtractContext{ &file, &roots, path }, usr, {} };
+    search.extract.unit = unit;
+    search.extract.mainFile = clang_getFile(unit, path.c_str());
+    if (search.extract.mainFile == nullptr || usr.empty()) {
+        return {};
+    }
+    std::size_t size = 0;
+    search.extract.contents = clang_getFileContents(unit, search.extract.mainFile, &size);
+    search.extract.contentsSize = search.extract.contents != nullptr ? size : 0;
+    clang_visitChildren(clang_getTranslationUnitCursor(unit), &collectUses, &search);
+    std::stable_sort(search.found.begin(), search.found.end(), [](const SymbolUse& a, const SymbolUse& b) {
+        return a.site.offset != b.site.offset ? a.site.offset < b.site.offset : a.declaration && !b.declaration;
+    });
+    search.found.erase(std::unique(search.found.begin(), search.found.end(), [](const SymbolUse& a, const SymbolUse& b) {
+        return a.site.offset == b.site.offset;
+    }), search.found.end());
+    return std::move(search.found);
+}
+
 ProjectIndex::ProjectIndex() : impl_(std::make_unique<Impl>()) {}
 ProjectIndex::~ProjectIndex() = default;
 
@@ -1485,6 +1552,11 @@ void ProjectIndex::setFlagsProvider(FlagsProvider provider) {
     impl_->flags = provider ? std::move(provider) : [](const std::string& file) { return compileFlagsFor(file).args; };
 }
 
+void ProjectIndex::setMaxFileSize(std::uint64_t bytes) {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    impl_->maxFileSize = bytes;
+}
+
 IndexProgress ProjectIndex::indexFiles(const std::vector<std::string>& requested, const ProgressCallback& progress, unsigned threads) {
     std::vector<std::string> paths;
     {
@@ -1497,10 +1569,12 @@ IndexProgress ProjectIndex::indexFiles(const std::vector<std::string>& requested
 
     Roots roots;
     FlagsProvider flags;
+    std::uint64_t maxSize = 0;
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         roots = impl_->roots;
         flags = impl_->flags;
+        maxSize = impl_->maxFileSize;
     }
 
     IndexProgress summary;
@@ -1524,6 +1598,7 @@ IndexProgress ProjectIndex::indexFiles(const std::vector<std::string>& requested
             const std::string& path = paths[at];
 
             enum class Outcome { Parsed, Skipped, Failed } outcome = Outcome::Skipped;
+            bool dropped = false;
             std::int64_t modified = 0;
             std::uint64_t size = 0;
             const bool exists = statFile(path, modified, size);
@@ -1558,7 +1633,11 @@ IndexProgress ProjectIndex::indexFiles(const std::vector<std::string>& requested
                         }
                     }
                 }
-                if (!fresh) {
+                if (!fresh && maxSize != 0 && size > maxSize) {
+                    std::lock_guard<std::mutex> lock(impl_->mutex);
+                    dropped = impl_->files.count(keyOf(path)) != 0;
+                    impl_->drop(keyOf(path));
+                } else if (!fresh) {
                     IndexedFile result = indexOne(index.get(), path, args, roots, nullptr);
                     outcome = result.parsed ? Outcome::Parsed : Outcome::Failed;
                     std::lock_guard<std::mutex> lock(impl_->mutex);
@@ -1576,7 +1655,7 @@ IndexProgress ProjectIndex::indexFiles(const std::vector<std::string>& requested
             if (outcome == Outcome::Parsed) ++summary.parsed;
             else if (outcome == Outcome::Skipped) ++summary.skipped;
             else ++summary.failed;
-            if (outcome != Outcome::Skipped) summary.reread.push_back(path);
+            if (outcome != Outcome::Skipped || dropped) summary.reread.push_back(path);
             if (progress && !progress(summary)) stop.store(true);
         }
     };
@@ -1592,8 +1671,20 @@ bool ProjectIndex::updateFile(const std::string& rawPath, const std::string* con
     const std::string path = normalizePath(rawPath);
     Roots roots;
     FlagsProvider flags;
+    std::int64_t modified = 0;
+    std::uint64_t size = 0;
+    const bool exists = statFile(path, modified, size);
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
+        if (impl_->maxFileSize != 0 && (content != nullptr ? content->size() : size) > impl_->maxFileSize) {
+            const auto known = impl_->files.find(keyOf(path));
+            if (content == nullptr && exists && known != impl_->files.end() && known->second->parsed && known->second->modified == modified &&
+                known->second->size == size) {
+                return true;
+            }
+            impl_->drop(keyOf(path));
+            return false;
+        }
         roots = impl_->roots;
         flags = impl_->flags;
     }

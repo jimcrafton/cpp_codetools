@@ -229,15 +229,6 @@ CXChildVisitResult visitCursor(CXCursor cursor, CXCursor /*parent*/, CXClientDat
     return CXChildVisit_Continue;
 }
 
-std::vector<const char*> toCStrings(const std::vector<std::string>& args) {
-    std::vector<const char*> result;
-    result.reserve(args.size());
-    for (const std::string& arg : args) {
-        result.push_back(arg.c_str());
-    }
-    return result;
-}
-
 } // namespace
 
 ClangIndex::ClangIndex() {
@@ -285,6 +276,10 @@ namespace {
 // A parse that produced no translation unit, as a result.
 ParseResult failedParse(const std::string& filePath, int errorCode) {
     ParseResult result;
+    if (errorCode == CXError_Crashed) {
+        result.stopped = true;   // said by the quarantine
+        return result;
+    }
     Diagnostic diagnostic;
     diagnostic.severity = Severity::Fatal;
     diagnostic.message = "failed to parse translation unit (libclang error code " + std::to_string(errorCode) + ")";
@@ -325,13 +320,18 @@ std::vector<Diagnostic> Parser::diagnose(const std::string& filePath, const std:
     for (const UnsavedFile& b : buffers) {
         unsaved.push_back(unsavedFileFor(b.path, b.text));
     }
-    std::vector<const char*> args = toCStrings(compileArgs);
     CXTranslationUnit raw = nullptr;
-    const CXErrorCode error = clang_parseTranslationUnit2(index_.get(), filePath.c_str(), args.data(), static_cast<int>(args.size()),
-                                                          unsaved.empty() ? nullptr : unsaved.data(),
-                                                          static_cast<unsigned>(unsaved.size()), CXTranslationUnit_KeepGoing, &raw);
+    const CXErrorCode error = detail::parseUnit(index_.get(), "check", filePath, compileArgs, unsaved, CXTranslationUnit_KeepGoing, &raw);
     if (error != CXError_Success || raw == nullptr) {
-        return failedParse(filePath, static_cast<int>(error)).diagnostics;
+        std::vector<Diagnostic> failed = failedParse(filePath, static_cast<int>(error)).diagnostics;
+        if (error == CXError_Crashed) {   // an empty list would say the code is fine
+            Diagnostic crashed;
+            crashed.severity = Severity::Fatal;
+            crashed.message = "not checked: libclang crashed on this file";
+            crashed.location.file = filePath;
+            failed.push_back(std::move(crashed));
+        }
+        return failed;
     }
     UniqueTranslationUnit tu(raw);
     return collectDiagnostics(tu.get());
@@ -343,9 +343,11 @@ ParseResult Session::update(const std::string& filePath, const std::string& cont
                             const std::vector<std::string>& compileArgs) {
     std::lock_guard<std::mutex> lock(mutex_);
 
-    if (unit_ && path_ == filePath && args_ == compileArgs) {
-        CXUnsavedFile unsavedFile = unsavedFileFor(filePath, content);
-        if (clang_reparseTranslationUnit(unit_.get(), 1, &unsavedFile, clang_defaultReparseOptions(unit_.get())) == 0) {
+    std::vector<std::string> spelled = compileArgs;
+    spelled.push_back("-fspell-checking");   // "did you mean" and its fix: libclang leaves it out unless asked
+    if (unit_ && path_ == filePath && args_ == spelled) {
+        const CXErrorCode error = detail::reparseUnit(unit_.get(), "reparse", filePath, content, spelled);
+        if (error == CXError_Success) {
             ++reparses_;
             return readTranslationUnit(unit_.get());
         }
@@ -354,12 +356,12 @@ ParseResult Session::update(const std::string& filePath, const std::string& cont
 
     unit_.reset();
     CXErrorCode error = CXError_Success;
-    unit_ = parseFresh(index_.get(), filePath, content, compileArgs, sessionParseOptions(), &error);
+    unit_ = parseFresh(index_.get(), filePath, content, spelled, sessionParseOptions(), &error);
     if (!unit_) {
         return failedParse(filePath, static_cast<int>(error));
     }
     path_ = filePath;
-    args_ = compileArgs;
+    args_ = std::move(spelled);
     ++parses_;
     return readTranslationUnit(unit_.get());
 }
@@ -448,6 +450,111 @@ std::string typeOf(CXCursor cursor) {
     return toStdString(clang_getTypeSpelling(clang_getCursorType(cursor)));
 }
 
+// "18 (0x12)"; a negative number's hex is its bits in `bytes` bytes.
+std::string integerText(unsigned long long bits, bool isSigned, long long bytes) {
+    const unsigned long long mask = bytes > 0 && bytes < 8 ? (1ull << (bytes * 8)) - 1 : ~0ull;
+    char hex[32];
+    std::snprintf(hex, sizeof(hex), " (0x%llX)", bits & mask);
+    return (isSigned ? std::to_string(static_cast<long long>(bits)) : std::to_string(bits)) + hex;
+}
+
+bool isUnsignedKind(CXTypeKind kind) {
+    return kind >= CXType_Bool && kind <= CXType_UInt128;
+}
+
+std::string enumeratorValue(CXCursor enumerator) {
+    const CXType type = clang_getCanonicalType(clang_getEnumDeclIntegerType(clang_getCursorSemanticParent(enumerator)));
+    const bool isSigned = !isUnsignedKind(type.kind);
+    const unsigned long long bits = isSigned ? static_cast<unsigned long long>(clang_getEnumConstantDeclValue(enumerator))
+                                             : clang_getEnumConstantDeclUnsignedValue(enumerator);
+    return integerText(bits, isSigned, clang_Type_getSizeOf(type));
+}
+
+// Whether the declaration is in a template, where a value may depend on its parameters.
+bool isInTemplate(CXCursor cursor) {
+    for (; !clang_Cursor_isNull(cursor) && !clang_isInvalid(clang_getCursorKind(cursor)) && !clang_isTranslationUnit(clang_getCursorKind(cursor));
+         cursor = clang_getCursorSemanticParent(cursor)) {
+        const CXCursorKind kind = clang_getCursorKind(cursor);
+        if (kind == CXCursor_ClassTemplate || kind == CXCursor_ClassTemplatePartialSpecialization || kind == CXCursor_FunctionTemplate) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The value of a const or constexpr variable; "" for one that isn't, or that only running the program can tell.
+std::string constantValue(CXCursor variable) {
+    const CXType type = clang_getCanonicalType(clang_getCursorType(variable));
+    const long long bytes = clang_Type_getSizeOf(type);
+    if (!clang_isConstQualifiedType(type) || bytes <= 0 || isInTemplate(variable)) {
+        return std::string();
+    }
+    const std::unique_ptr<void, void (*)(CXEvalResult)> result(clang_Cursor_Evaluate(variable), [](CXEvalResult r) { clang_EvalResult_dispose(r); });
+    if (result == nullptr) {
+        return std::string();
+    }
+    switch (clang_EvalResult_getKind(result.get())) {
+        case CXEval_Int: {
+            const bool isUnsigned = clang_EvalResult_isUnsignedInt(result.get()) != 0;
+            const unsigned long long bits = isUnsigned ? clang_EvalResult_getAsUnsigned(result.get())
+                                                       : static_cast<unsigned long long>(clang_EvalResult_getAsLongLong(result.get()));
+            if (type.kind == CXType_Bool) {
+                return bits != 0 ? "true" : "false";
+            }
+            return bytes > 8 ? std::string() : integerText(bits, !isUnsigned, bytes);
+        }
+        case CXEval_Float: {
+            char text[64];
+            std::snprintf(text, sizeof(text), type.kind == CXType_Float ? "%.7g" : "%.15g", clang_EvalResult_getAsDouble(result.get()));
+            return text;
+        }
+        default:
+            return std::string();
+    }
+}
+
+std::string bytesText(long long bytes) {
+    return std::to_string(bytes) + (bytes == 1 ? " byte" : " bytes");
+}
+
+// What the compiler knows beyond the declaration: a type's size and alignment, a field's place, a constant's value.
+// "" when it knows nothing (an incomplete type, one that depends on a template's parameters).
+std::string factsOf(CXCursor cursor) {
+    const CXType type = clang_getCursorType(cursor);
+    const long long size = clang_Type_getSizeOf(type);
+    switch (clang_getCursorKind(cursor)) {
+        case CXCursor_ClassDecl:
+        case CXCursor_StructDecl:
+        case CXCursor_UnionDecl:
+        case CXCursor_EnumDecl:
+        case CXCursor_TypedefDecl:
+        case CXCursor_TypeAliasDecl: {
+            const long long align = clang_Type_getAlignOf(type);
+            return size < 0 || align < 0 ? std::string() : "size " + bytesText(size) + ", alignment " + std::to_string(align);
+        }
+        case CXCursor_FieldDecl: {
+            const long long offset = clang_Cursor_getOffsetOfField(cursor);   // in bits
+            if (offset < 0) {
+                return std::string();
+            }
+            std::string text = "offset " + bytesText(offset / 8);
+            if (clang_Cursor_isBitField(cursor)) {
+                const int width = clang_getFieldDeclBitWidth(cursor);
+                return text + ", bit " + std::to_string(offset % 8) + (width < 0 ? "" : ", " + std::to_string(width) + (width == 1 ? " bit" : " bits") + " wide");
+            }
+            // For a reference libclang gives the size of what it refers to, not of the field.
+            const CXTypeKind kind = clang_getCanonicalType(type).kind;
+            return size < 0 || kind == CXType_LValueReference || kind == CXType_RValueReference ? text : text + ", size " + bytesText(size);
+        }
+        case CXCursor_VarDecl: {
+            const std::string value = constantValue(cursor);
+            return value.empty() ? value : "value " + value;
+        }
+        default:
+            return std::string();
+    }
+}
+
 std::string describe(CXCursor cursor) {
     const CXCursorKind kind = clang_getCursorKind(cursor);
     const std::string name = toStdString(clang_getCursorSpelling(cursor));
@@ -464,7 +571,7 @@ std::string describe(CXCursor cursor) {
             text = "field " + typeOf(cursor) + " " + qualified;
             break;
         case CXCursor_EnumConstantDecl:
-            text = "enumerator " + qualified + " = " + std::to_string(clang_getEnumConstantDeclValue(cursor));
+            text = "enumerator " + qualified + " = " + enumeratorValue(cursor);
             break;
         case CXCursor_FunctionDecl:
         case CXCursor_CXXMethod:
@@ -513,6 +620,10 @@ std::string describe(CXCursor cursor) {
             }
             text = qualified;
             break;
+    }
+    const std::string facts = factsOf(cursor);
+    if (!facts.empty()) {
+        text += "\n" + facts;
     }
     const std::string brief = toStdString(clang_Cursor_getBriefCommentText(cursor));
     if (!brief.empty()) {
@@ -895,12 +1006,12 @@ std::string Session::describeAt(std::size_t offset) const {
 
 std::vector<Completion> Session::completeAt(const std::string& content, std::size_t offset) const {
     std::lock_guard<std::mutex> lock(mutex_);
-    return unit_ ? detail::completionsAt(unit_.get(), path_, content, offset) : std::vector<Completion>();
+    return unit_ ? detail::completionsAt(unit_, path_, content, args_, offset) : std::vector<Completion>();
 }
 
 std::vector<Signature> Session::signaturesAt(const std::string& content, std::size_t offset) const {
     std::lock_guard<std::mutex> lock(mutex_);
-    return unit_ ? detail::signaturesAt(unit_.get(), path_, content, offset) : std::vector<Signature>();
+    return unit_ ? detail::signaturesAt(unit_, path_, content, args_, offset) : std::vector<Signature>();
 }
 
 bool Session::holds(const std::string& content) const {
@@ -914,10 +1025,82 @@ bool Session::holds(const std::string& content) const {
     return text != nullptr && std::string_view(text, size) == content;
 }
 
+namespace {
+
+// The file an #include names, by its line; "" when the text at `offset` isn't one's file name.
+struct IncludeSearch {
+    CXFile file = nullptr;     // the one the #include is written in
+    unsigned line = 0;
+    std::string name;          // as written, with forward slashes
+    std::string exact;         // the file that line brought in
+    std::string similar;       // one brought in elsewhere (an include guard leaves the second out) with that name
+};
+
+std::string includedAt(CXTranslationUnit unit, const std::string& path, std::size_t offset) {
+    IncludeSearch search;
+    search.file = clang_getFile(unit, path.c_str());
+    std::size_t size = 0;
+    const char* contents = search.file != nullptr ? clang_getFileContents(unit, search.file, &size) : nullptr;
+    const std::string_view text(contents != nullptr ? contents : "", contents != nullptr ? size : 0);
+    if (offset >= text.size()) {
+        return std::string();
+    }
+    const std::size_t before = offset == 0 ? std::string_view::npos : text.rfind('\n', offset - 1);
+    const std::size_t start = before == std::string_view::npos ? 0 : before + 1;
+    const std::size_t end = text.find('\n', offset);
+    const std::string_view line = text.substr(start, end == std::string_view::npos ? end : end - start);
+    std::size_t at = line.find_first_not_of(" \t");
+    if (at == std::string_view::npos || line[at] != '#') {
+        return std::string();
+    }
+    at = line.find_first_not_of(" \t", at + 1);
+    if (at == std::string_view::npos || line.substr(at, 7) != "include") {
+        return std::string();
+    }
+    const std::size_t open = line.find_first_of("\"<", at);
+    const std::size_t close = open == std::string_view::npos ? open : line.find(line[open] == '<' ? '>' : '"', open + 1);
+    if (close == std::string_view::npos || offset - start < open || offset - start > close) {
+        return std::string();
+    }
+    search.name = std::string(line.substr(open + 1, close - open - 1));
+    std::replace(search.name.begin(), search.name.end(), '\\', '/');
+    clang_getSpellingLocation(clang_getLocationForOffset(unit, search.file, static_cast<unsigned>(offset)), nullptr, &search.line, nullptr, nullptr);
+    clang_getInclusions(unit, [](CXFile included, CXSourceLocation* stack, unsigned depth, CXClientData data) {
+        auto* wanted = static_cast<IncludeSearch*>(data);
+        if (depth == 0) {
+            return;   // the file itself
+        }
+        CXFile from = nullptr;
+        unsigned line = 0;
+        clang_getSpellingLocation(stack[0], &from, &line, nullptr, nullptr);
+        const std::string file = toStdString(clang_getFileName(included));
+        std::string slashed = file;
+        std::replace(slashed.begin(), slashed.end(), '\\', '/');
+        if (line == wanted->line && from != nullptr && clang_File_isEqual(from, wanted->file) != 0) {
+            wanted->exact = file;
+        }
+        else if (wanted->similar.empty() && slashed.size() > wanted->name.size() &&
+                 slashed.compare(slashed.size() - wanted->name.size(), std::string::npos, wanted->name) == 0 &&
+                 slashed[slashed.size() - wanted->name.size() - 1] == '/') {
+            wanted->similar = file;
+        }
+    }, &search);
+    return search.exact.empty() ? search.similar : search.exact;
+}
+
+}  // namespace
+
 bool Session::definitionAt(std::size_t offset, SymbolLocation& out) const {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!unit_) {
         return false;
+    }
+    if (const std::string included = includedAt(unit_.get(), path_, offset); !included.empty()) {
+        out = SymbolLocation();
+        out.path = included;
+        out.line = 1;
+        out.column = 1;
+        return true;
     }
     const CXCursor referenced = referencedAt(unit_.get(), path_, offset);
     if (clang_Cursor_isNull(referenced)) {
@@ -939,6 +1122,175 @@ bool Session::definitionAt(std::size_t offset, SymbolLocation& out) const {
     }
     out = target;
     return true;
+}
+
+namespace {
+
+bool isWordChar(char c) {
+    return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_' || static_cast<unsigned char>(c) >= 0x80;
+}
+
+// The identifier around `offset`: where it starts, and its text ("" when there is none).
+std::string wordAt(std::string_view text, std::size_t offset, std::size_t& start) {
+    start = offset;
+    if (offset >= text.size() || !isWordChar(text[offset])) {
+        return std::string();
+    }
+    while (start > 0 && isWordChar(text[start - 1])) {
+        --start;
+    }
+    std::size_t end = offset;
+    while (end < text.size() && isWordChar(text[end])) {
+        ++end;
+    }
+    return std::isdigit(static_cast<unsigned char>(text[start])) != 0 ? std::string() : std::string(text.substr(start, end - start));
+}
+
+// Every method `method` overrides, at any distance, each once.
+void addOverridden(CXCursor method, std::vector<SymbolAt::Overridden>& out) {
+    CXCursor* list = nullptr;
+    unsigned count = 0;
+    clang_getOverriddenCursors(method, &list, &count);
+    const std::vector<CXCursor> found(list, list + count);
+    clang_disposeOverriddenCursors(list);
+    for (const CXCursor& base : found) {
+        const std::string usr = detail::usrOf(base);
+        if (std::any_of(out.begin(), out.end(), [&usr](const SymbolAt::Overridden& known) { return known.usr == usr; })) {
+            continue;
+        }
+        SymbolAt::Overridden entry;
+        entry.usr = usr;
+        entry.name = scopePrefixOf(base) + toStdString(clang_getCursorSpelling(base));
+        locationOf(base, entry.location);
+        out.push_back(std::move(entry));
+        addOverridden(base, out);
+    }
+}
+
+bool isWithinFunction(CXCursor cursor) {
+    for (CXCursor parent = clang_getCursorSemanticParent(cursor);
+         !clang_Cursor_isNull(parent) && clang_isInvalid(clang_getCursorKind(parent)) == 0 &&
+         clang_getCursorKind(parent) != CXCursor_TranslationUnit;
+         parent = clang_getCursorSemanticParent(parent)) {
+        if (isInFunction(parent) || isFunctionLike(clang_getCursorKind(parent)) || clang_getCursorKind(parent) == CXCursor_ConversionFunction) {
+            return true;
+        }
+    }
+    return false;
+}
+
+struct MacroSearch {
+    CXTranslationUnit unit;
+    std::string name;
+    bool found = false;
+};
+
+// Whether the text has a `#define name`.
+bool defines(std::string_view text, const std::string& name) {
+    for (std::size_t at = text.find("define"); at != std::string_view::npos; at = text.find("define", at + 6)) {
+        std::size_t before = at;
+        while (before > 0 && (text[before - 1] == ' ' || text[before - 1] == '\t')) {
+            --before;
+        }
+        std::size_t after = at + 6;
+        if (before == 0 || text[before - 1] != '#' || after >= text.size() || (text[after] != ' ' && text[after] != '\t')) {
+            continue;
+        }
+        while (after < text.size() && (text[after] == ' ' || text[after] == '\t')) {
+            ++after;
+        }
+        if (text.compare(after, name.size(), name) == 0 && (after + name.size() >= text.size() || !isWordChar(text[after + name.size()]))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+bool Session::symbolAt(std::size_t offset, SymbolAt& out) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!unit_) {
+        return false;
+    }
+    CXCursor symbol = referencedAt(unit_.get(), path_, offset);
+    if (!clang_Cursor_isNull(symbol) && clang_getCursorKind(symbol) == CXCursor_OverloadedDeclRef) {
+        symbol = clang_getNumOverloadedDecls(symbol) > 0 ? clang_getOverloadedDecl(symbol, 0) : clang_getNullCursor();
+    }
+    if (clang_Cursor_isNull(symbol)) {
+        return false;
+    }
+    out = SymbolAt();
+    CXCursorKind kind = clang_getCursorKind(symbol);
+    if (kind == CXCursor_Constructor || kind == CXCursor_Destructor) {
+        symbol = clang_getCursorSemanticParent(symbol);
+        kind = clang_getCursorKind(symbol);
+    }
+    out.usr = detail::usrOf(symbol);
+    out.name = toStdString(clang_getCursorSpelling(symbol));
+    if (out.usr.empty() || out.name.empty()) {
+        return false;
+    }
+    CXFile file = clang_getFile(unit_.get(), path_.c_str());
+    std::size_t size = 0;
+    const char* text = clang_getFileContents(unit_.get(), file, &size);
+    const std::string word = text != nullptr ? wordAt(std::string_view(text, size), offset, out.nameOffset) : std::string();
+    const bool anOperator = kind == CXCursor_ConversionFunction || (isFunctionLike(kind) && out.name.compare(0, 8, "operator") == 0 &&
+                                                                   (out.name.size() == 8 || !isWordChar(out.name[8])));
+    if (!anOperator && word != out.name) {
+        // `~Shape`, asked about at its '~'.
+        if (text != nullptr && offset < size && text[offset] == '~' && wordAt(std::string_view(text, size), offset + 1, out.nameOffset) == out.name) {
+            out.nameOffset = offset + 1;
+        } else {
+            return false;   // what a macro stands for, or `auto`
+        }
+    }
+    out.canRename = !anOperator && (isRenamableCursorKind(kind) || kind == CXCursor_FunctionTemplate ||
+                                    kind == CXCursor_ClassTemplatePartialSpecialization || kind == CXCursor_TypeAliasTemplateDecl);
+    out.description = describe(symbol);
+    out.isClass = isClassLike(kind);
+    out.local = kind == CXCursor_ParmDecl || kind == CXCursor_TemplateTypeParameter || kind == CXCursor_NonTypeTemplateParameter ||
+                kind == CXCursor_TemplateTemplateParameter || isWithinFunction(symbol) || isInFunction(symbol);
+    const CXCursor definition = clang_getCursorDefinition(symbol);
+    for (const CXCursor& declaration : { clang_getCanonicalCursor(symbol), clang_Cursor_isNull(definition) ? symbol : definition }) {
+        SymbolLocation at;
+        if (locationOf(declaration, at) && (out.declarations.empty() || out.declarations.front().path != at.path ||
+                                            out.declarations.front().offset != at.offset)) {
+            out.declarations.push_back(at);
+        }
+    }
+    if (kind == CXCursor_CXXMethod) {
+        addOverridden(symbol, out.overrides);
+    }
+    return true;
+}
+
+std::vector<SymbolUse> Session::usesOf(const std::string& usr) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return unit_ ? detail::usesIn(unit_.get(), path_, usr) : std::vector<SymbolUse>();
+}
+
+std::string Session::macroAt(std::size_t offset) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!unit_) {
+        return std::string();
+    }
+    CXFile file = clang_getFile(unit_.get(), path_.c_str());
+    std::size_t size = 0;
+    const char* text = file != nullptr ? clang_getFileContents(unit_.get(), file, &size) : nullptr;
+    std::size_t start = 0;
+    MacroSearch search{ unit_.get(), text != nullptr ? wordAt(std::string_view(text, size), offset, start) : std::string() };
+    if (search.name.empty()) {
+        return std::string();
+    }
+    // The file itself is among them. (The unit has no preprocessing record: the texts are looked through.)
+    clang_getInclusions(unit_.get(), [](CXFile included, CXSourceLocation*, unsigned, CXClientData data) {
+        auto* wanted = static_cast<MacroSearch*>(data);
+        std::size_t length = 0;
+        const char* contents = wanted->found ? nullptr : clang_getFileContents(wanted->unit, included, &length);
+        wanted->found = wanted->found || (contents != nullptr && defines(std::string_view(contents, length), wanted->name));
+    }, &search);
+    return search.found ? search.name : std::string();
 }
 
 std::vector<Occurrence> Session::findOccurrences(std::size_t offset) const {
@@ -1011,6 +1363,87 @@ std::vector<FunctionExtent> Session::functionDefinitions() const {
     }
     clang_visitChildren(clang_getTranslationUnitCursor(unit_.get()), &visitForFunctions, &result);
     std::sort(result.begin(), result.end(), [](const FunctionExtent& a, const FunctionExtent& b) { return a.start < b.start; });
+    return result;
+}
+
+namespace {
+
+const char* outlineKind(CXCursorKind kind) {
+    switch (kind) {
+        case CXCursor_Namespace: return "namespace";
+        case CXCursor_ClassDecl:
+        case CXCursor_ClassTemplate:
+        case CXCursor_ClassTemplatePartialSpecialization: return "class";
+        case CXCursor_StructDecl:
+        case CXCursor_UnionDecl: return "struct";
+        case CXCursor_EnumDecl: return "enum";
+        case CXCursor_EnumConstantDecl: return "member";
+        case CXCursor_FunctionDecl:
+        case CXCursor_FunctionTemplate: return "function";
+        case CXCursor_CXXMethod:
+        case CXCursor_ConversionFunction: return "method";
+        case CXCursor_Constructor:
+        case CXCursor_Destructor: return "constructor";
+        case CXCursor_FieldDecl: return "field";
+        case CXCursor_VarDecl: return "variable";
+        case CXCursor_TypedefDecl:
+        case CXCursor_TypeAliasDecl:
+        case CXCursor_TypeAliasTemplateDecl: return "type";
+        default: return nullptr;
+    }
+}
+
+bool isOutlineScope(const std::string& kind) {
+    return kind == "namespace" || kind == "class" || kind == "struct" || kind == "enum";
+}
+
+CXChildVisitResult visitForOutline(CXCursor cursor, CXCursor /*parent*/, CXClientData data) {
+    if (clang_Location_isFromMainFile(clang_getCursorLocation(cursor)) == 0) {
+        return CXChildVisit_Continue;
+    }
+    const CXCursorKind cursorKind = clang_getCursorKind(cursor);
+    const char* kindName = outlineKind(cursorKind);
+    if (kindName == nullptr) {
+        return cursorKind == CXCursor_LinkageSpec ? CXChildVisit_Recurse : CXChildVisit_Continue;
+    }
+    OutlineSymbol symbol;
+    symbol.kind = kindName;
+    symbol.name = toStdString(clang_getCursorSpelling(cursor));
+    CXCursor scope = clang_getCursorSemanticParent(cursor);   // of a member defined outside its class: the class
+    while (!clang_Cursor_isNull(scope)) {
+        const char* scopeKind = outlineKind(clang_getCursorKind(scope));
+        if (scopeKind == nullptr || !isOutlineScope(scopeKind)) {
+            break;
+        }
+        const std::string name = toStdString(clang_getCursorSpelling(scope));
+        if (!name.empty() && clang_Cursor_isAnonymous(scope) == 0) {
+            symbol.container = symbol.container.empty() ? name : name + "::" + symbol.container;
+        }
+        scope = clang_getCursorSemanticParent(scope);
+    }
+    const bool named = !symbol.name.empty() && clang_Cursor_isAnonymous(cursor) == 0;
+    if (named) {
+        unsigned line = 0;
+        unsigned column = 0;
+        clang_getExpansionLocation(clang_getCursorLocation(cursor), nullptr, &line, &column, nullptr);
+        symbol.line = line;
+        symbol.column = column;
+    }
+    const bool inside = isOutlineScope(symbol.kind);
+    if (named) {
+        static_cast<std::vector<OutlineSymbol>*>(data)->push_back(std::move(symbol));
+    }
+    return inside ? CXChildVisit_Recurse : CXChildVisit_Continue;
+}
+
+} // namespace
+
+std::vector<OutlineSymbol> Session::outline() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<OutlineSymbol> result;
+    if (unit_) {
+        clang_visitChildren(clang_getTranslationUnitCursor(unit_.get()), &visitForOutline, &result);
+    }
     return result;
 }
 

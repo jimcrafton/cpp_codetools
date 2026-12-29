@@ -105,6 +105,7 @@ namespace codetools
             hash = hash * 31 + std::hash<std::string>()(document.path);
             hash = hash * 31 + static_cast<std::size_t>(document.editor->editVersion());
             hash = hash * 31 + std::hash<const void*>()(document.editor);
+            hash = hash * 31 + (document.editor->analyzes() ? 1 : 0);
         }
         hash = hash * 31 + pollKey();
         if (hash != pollHash_ || !synced_)
@@ -148,6 +149,27 @@ namespace codetools
                     });
                     return newui::SyncReturn::Handled;
                 }));
+            hooks.connections.emplace_back(document.editor->onLinkAsked.add(
+                [this, path = document.path](CodeToolsVsix::CppEditor&, std::size_t offset) {
+                    loop_->post(this, [this, path, offset]() {
+                        if (CodeToolsVsix::CppEditor* editor = editorFor(path))
+                        {
+                            linkAsked(*editor, path, offset);
+                        }
+                    });
+                    return newui::SyncReturn::Handled;
+                }));
+            hooks.connections.emplace_back(document.editor->onLinkClicked.add(
+                [this, path = document.path](CodeToolsVsix::CppEditor&) {
+                    loop_->post(this, [this, path]() {
+                        CodeToolsVsix::CppEditor* editor = editorFor(path);
+                        if (editor != nullptr && editor->analyzes())
+                        {
+                            goToDefinition(*editor, path);
+                        }
+                    });
+                    return newui::SyncReturn::Handled;
+                }));
             if (document.editor->textControl() != nullptr)
             {
                 hooks.connections.emplace_back(document.editor->textControl()->onCharTyped.add(
@@ -180,7 +202,7 @@ namespace codetools
 
     bool LanguageController::complete(CodeToolsVsix::CppEditor& editor, const std::string& path, CompletionTrigger trigger)
     {
-        if (editor.textControl() == nullptr || editor.completion() == nullptr || editor.textControl()->controller().cursors().size() != 1)
+        if (!editor.analyzes() || editor.textControl() == nullptr || editor.completion() == nullptr || editor.textControl()->controller().cursors().size() != 1)
         {
             return false;
         }

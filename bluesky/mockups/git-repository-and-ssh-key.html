@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Repository view and SSH key</title>
+<meta name="claude:search" content="Mockup of two git screens for a C++ IDE, in light and dark. The first is a Repository view in the side panel listing branches, remotes, stashes, tags, worktrees and settings; pick a row to see its menu. The second is a dialog that creates an SSH key, helps add the public half to a site such as GitHub, and tests the connection; step through it with the buttons.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#141414);--ink:light-dark(#111,#f2f2f2);--line:light-dark(#d9d9d9,#383838);--field:light-dark(#b8f5d0,#173d28)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Segoe UI",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,52px) max(4vw,16px)}.in{max-width:1240px;margin:auto}.top{background:var(--field)}
+.band+.band{border-top:1px solid var(--line)}
+h1{font-size:clamp(32px,5vw,44px);line-height:1.05;margin:0 0 12px}h2{font-size:26px;line-height:1.15;margin:0 0 8px}
+p{max-width:68ch;margin:0 0 16px}.sum{margin:0;padding-left:20px;max-width:75ch}.sum li{margin-bottom:8px}
+.pick{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px}
+.pick button{font:600 15px/1.2 "Segoe UI",system-ui,sans-serif;min-height:44px;padding:8px 16px;border:2px solid var(--ink);background:none;color:var(--ink);border-radius:6px;cursor:pointer}
+.pick button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+button:focus-visible{outline:3px solid #2f7de1;outline-offset:2px}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr));gap:20px;align-items:start}
+.light{color-scheme:light;--w:#fff;--p:#f3f3f3;--b:#cfcfcf;--t:#1b1b1b;--m:#5f636a;--sel:#d6e6fa;--acc:#0a64c8;--on:#fff;--good:#1e7b34;--warn:#8a5b00;--note:#fff6d8}
+.dark{color-scheme:dark;--w:#1e1e1e;--p:#282828;--b:#444;--t:#e6e6e6;--m:#a4a9b1;--sel:#264f78;--acc:#4ca0ff;--on:#0b1a2b;--good:#6cc47f;--warn:#e3b341;--note:#3a3115}
+.ide{border:1px solid var(--b);border-radius:8px;overflow:hidden;background:var(--w);color:var(--t);font:13px/1.4 "Segoe UI",system-ui,sans-serif;display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr)}
+.pane{background:var(--p);border-right:1px solid var(--b);padding-bottom:10px}
+.ptabs{display:flex;border-bottom:1px solid var(--b)}.ptabs span{padding:7px 12px;color:var(--m)}.ptabs .on{color:var(--t);box-shadow:inset 0 -2px var(--acc)}
+.seg{display:flex;margin:10px;border:1px solid var(--b);border-radius:5px;overflow:hidden}.seg span{flex:1;text-align:center;padding:4px;background:var(--w)}.seg .on{background:var(--acc);color:var(--on)}
+.here{padding:0 10px 8px}.here b{font-size:15px;font-weight:600}.here div{color:var(--m)}
+.btns{display:flex;flex-wrap:wrap;gap:6px;padding:0 10px 10px}
+.b{font:13px/1.3 "Segoe UI",system-ui,sans-serif;border:1px solid var(--b);background:var(--w);color:var(--t);border-radius:4px;padding:5px 12px;white-space:nowrap}.b.go{background:var(--acc);border-color:var(--acc);color:var(--on)}.b.off{opacity:.5}
+.sec{display:flex;justify-content:space-between;padding:7px 10px 3px;font-weight:600;border-top:1px solid var(--b)}.sec u{text-decoration:none;color:var(--acc);font-weight:400}
+.row{font:13px/1.4 "Segoe UI",system-ui,sans-serif;width:100%;border:0;background:none;color:var(--t);text-align:left;display:flex;gap:8px;align-items:center;height:26px;padding:0 10px 0 18px;white-space:nowrap;cursor:pointer}
+.row span{flex:1;overflow:hidden;text-overflow:ellipsis}.row small{font-size:13px;color:var(--m);flex:none;max-width:60%;overflow:hidden;text-overflow:ellipsis}.row i{width:9px;height:9px;border:1.5px solid var(--m);border-radius:50%;flex:none}.row.cur i{background:var(--acc);border-color:var(--acc)}.row.cur span{font-weight:600}
+.row[aria-pressed=true]{background:var(--sel)}
+.side{padding:14px}.menu{border:1px solid var(--b);border-radius:6px;box-shadow:0 6px 18px #0003;padding:4px;max-width:290px}.menu div{padding:5px 10px}.menu div.x{color:var(--m)}.menu hr{border:0;border-top:1px solid var(--b);margin:4px 0}.side h4{margin:0 0 8px;font-size:14px}.side p{font-size:13px;color:var(--m);margin:12px 0 0}
+.dlg{border:1px solid var(--b);border-radius:8px;background:var(--w);color:var(--t);font:14px/1.45 "Segoe UI",system-ui,sans-serif;overflow:hidden;display:flex;flex-direction:column;min-height:440px}
+.cap{background:var(--p);border-bottom:1px solid var(--b);padding:8px 14px}.bod{padding:16px;flex:1;display:grid;gap:12px;align-content:start}.bod h3{margin:0;font-size:18px;line-height:1.25}.bod p{margin:0}
+.foot{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:12px 16px;border-top:1px solid var(--b);background:var(--p)}
+.f{display:grid;grid-template-columns:110px minmax(0,1fr);gap:8px 10px;align-items:center}.in2{border:1px solid var(--b);border-radius:4px;padding:5px 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hint{color:var(--m);font-size:13px}
+.key{border:1px solid var(--b);border-radius:5px;padding:8px 10px;display:flex;gap:10px;align-items:center}.key div{flex:1}.key.on{border-color:var(--acc);background:var(--sel)}
+.mono{font:13px/1.5 "Cascadia Mono",Consolas,monospace;overflow-wrap:anywhere;border:1px solid var(--b);border-radius:4px;padding:9px;background:var(--p)}
+.note{background:var(--note);border-radius:5px;padding:9px 12px}.ok{color:var(--good);font-weight:600}
+.sites{display:flex;flex-wrap:wrap;gap:6px}
+@media(max-width:520px){.ide{grid-template-columns:minmax(0,1fr)}.pane{border:0}.f{grid-template-columns:minmax(0,1fr)}}
+</style></head><body>
+<header class="band top"><div class="in"><h1>Repository view</h1>
+<p>Changes is for the next commit. Repository, beside it in the same panel, is for everything else the repository holds. Pick a row to see its right-click menu. The names are samples.</p>
+<div class="two" id="ides"></div></div></header>
+<section class="band"><div class="in"><h2>SSH key dialog</h2>
+<p>Opened from Remotes, or from Git &gt; SSH Keys. Step through what it shows; the key and names are samples.</p>
+<div class="pick" id="steps" role="group" aria-label="Dialog step"></div><div class="two" id="dlgs"></div></div></section>
+<section class="band"><div class="in"><h2>What to decide</h2><ul class="sum">
+<li><b>One panel or two.</b> Drawn as a switch inside Changes, so there's no extra panel to dock.</li>
+<li><b>Fetch, Pull and Push.</b> They sit in the Repository view as well as the Git menu. They ask for sign-in as they do today.</li>
+<li><b>Deleting.</b> Deleting a branch that isn't merged, or dropping a stash, asks first and names what would be lost.</li>
+<li><b>HTTPS remotes.</b> The key dialog opens by saying a key isn't needed, with "Use SSH anyway" for those who want it.</li>
+<li><b>The private key.</b> The dialog says where it is saved but never shows, copies or uploads it. An existing file is never overwritten.</li>
+<li><b>Key type.</b> Ed25519, except RSA for Azure DevOps, which doesn't take Ed25519 keys.</li>
+</ul></div></section>
+<script>
+{
+const S=[
+['Branches','New...',[
+ ['main','up to date',1,['Pull','Push','-','Rename...','Compare with...','!Delete (you are on it)'],'The branch you are on has a filled dot and bold name.'],
+ ['split-pane','2 ahead, 1 behind',0,['Switch to split-pane','Merge into main...','-','Push','Rename...','Compare with main','-','Delete...'],'Switching with changes in the way offers to stash them, as the branch picker does.'],
+ ['old-parser','no upstream',0,['Switch to old-parser','Merge into main...','-','Push and set upstream...','Rename...','-','Delete...'],'Not on any remote yet, so the first push asks where to.'],
+ ['origin/print-support','remote',0,['Switch to a local copy','Merge into main...','-','Compare with main'],'Deleting a branch on the server is left to the terminal.']]],
+['Remotes','Add...',[
+ ['origin','HTTPS, github.com',0,['Fetch','Copy address','Change address...','Use SSH...','-','Open in browser','-','Remove...'],'"Use SSH..." opens the key dialog below.']]],
+['Stashes','Stash...',[
+ ['Before switching to split-pane','today',0,['Apply','Apply and drop','Show changes','Branch from this...','-','Drop...'],'Show changes opens the diff tab.'],
+ ['Trying wider margins','Dec 21',0,['Apply','Apply and drop','Show changes','Branch from this...','-','Drop...'],'Show changes opens the diff tab.']]],
+['Tags','New...',[['v0.9','Nov 30',0,['Switch to v0.9 (no branch)...','Branch from this...','Compare with main','-','Push tag','-','Delete...'],'Newest first.']]],
+['Worktrees','Add...',[['sample-scripting','scripting',0,['Open folder in a new window','Show in Explorer','-','Remove...'],'The other folders that share this repository.']]],
+['Settings','',[['Commits as','Sam Sample',0,['Change for this repository...','Use my global name and email'],'Name and email for commits made here.'],
+ ["Folder's git settings",'not trusted',0,["Trust this folder's git settings...",'What does it want to run?'],'Same switch as Git > Trust This Folder\'s Git Settings.']]]];
+let sel='0.1';
+const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+function ide(t){const [a,b]=sel.split('.').map(Number),r=S[a][2][b];
+return `<div class="ide ${t}"><div class="pane"><div class="ptabs"><span>Explorer</span><span class="on">Changes</span></div><div class="seg"><span>Changes (3)</span><span class="on">Repository</span></div>
+<div class="here"><b>main</b><div>sample-app, follows origin/main</div></div><div class="btns"><span class="b">Fetch</span><span class="b">Pull</span><span class="b">Push</span></div>`+
+S.map(([n,add,rows],i)=>`<div class="sec"><span>${n}</span><u>${add}</u></div>`+rows.map((x,j)=>`<button class="row${x[2]?' cur':''}" data-r="${i}.${j}" aria-pressed="${sel===i+'.'+j}">${i?'':'<i></i>'}<span>${esc(x[0])}</span><small>${esc(x[1])}</small></button>`).join('')).join('')+
+`</div><div class="side"><h4>${esc(r[0])}</h4><div class="menu">${r[3].map(m=>m==='-'?'<hr>':m[0]==='!'?`<div class="x">${esc(m.slice(1))}</div>`:`<div>${esc(m)}</div>`).join('')}</div><p>${esc(r[4])}</p></div></div>`}
+const B=(a,go)=>a.map(x=>`<span class="b${x===go?' go':''}">${x}</span>`).join('');
+const D=[
+['Not needed',`<h3>You may not need a key</h3><p>origin uses HTTPS. Git signs in to github.com through your browser and remembers it, so fetch and push work without an SSH key.</p><div class="f"><span>origin</span><div class="in2">https://github.com/sample/sample-app.git</div></div><p class="hint">Use SSH if your organization asks for it, or if you prefer keys.</p>`,B(['Use SSH anyway','Close'],'Close')],
+['Choose',`<h3>Use a key you have, or make one</h3><div class="key on"><div><b>id_ed25519</b><br><span class="hint">Ed25519, sample-laptop, made Mar 2025</span></div><span class="b">Copy public key</span></div><div class="key"><div><b>id_rsa_old</b><br><span class="hint">RSA 2048, made 2017. Some sites refuse it.</span></div><span class="b">Copy public key</span></div><p class="hint">Found in your .ssh folder. Only the public halves are read.</p>`,B(['Create a new key...','Cancel','Use this key'],'Use this key')],
+['Create',`<h3>Create a key</h3><div class="f"><span>Label</span><div class="in2">sample-laptop</div><span>Save as</span><div class="in2">C:\\Users\\sample\\.ssh\\id_ed25519_github</div><span>Type</span><div class="in2">Ed25519 (recommended)</div><span>Passphrase</span><div class="in2">&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</div><span>Again</span><div class="in2">&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</div></div><p class="hint">A passphrase protects the key if someone copies the file. Leave it empty for none. The label is what you'll see in the site's list of keys.</p>`,B(['Back','Cancel','Create'],'Create')],
+['Add to site',`<h3>Add the public key to your account</h3><div class="sites">${B(['GitHub','GitLab','Bitbucket','Azure DevOps','Other'],'GitHub')}</div><div class="mono">ssh-ed25519 AAAAC3NzaC1lZDI1NTE5SAMPLE-NOT-A-REAL-KEY sample-laptop</div><p>Copy it, open the page, paste it under Key and save.</p><div class="sites">${B(['Copy public key','Open github.com key page'],'Copy public key')}</div><p class="hint">This half is safe to share. The private half stays in id_ed25519_github on this computer; never send it to anyone.</p>`,B(['Back','Cancel','I added it: test'],'I added it: test')],
+['Check server',`<h3>First connection to github.com</h3><p>The server shows this fingerprint:</p><div class="mono">SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU</div><p class="note">Compare it with the one GitHub publishes. If they differ, stop: something may be between you and the site.</p><div class="sites">${B(["Open GitHub's fingerprints"])}</div>`,B(['Cancel','They match: connect'],'They match: connect')],
+['Done',`<h3>It works</h3><p class="ok">github.com accepted the key and knows you as sample.</p><p>origin still uses HTTPS. Switch it so that fetch and push use the key?</p><div class="f"><span>Now</span><div class="in2">https://github.com/sample/sample-app.git</div><span>After</span><div class="in2">git@github.com:sample/sample-app.git</div></div>`,B(['Keep HTTPS','Switch origin to SSH'],'Switch origin to SSH')]];
+let step=3;const $=i=>document.getElementById(i);
+function draw(){$('ides').innerHTML=ide('light')+ide('dark')}
+function steps(){$('steps').innerHTML=D.map((d,i)=>`<button data-i="${i}" aria-pressed="${i===step}">${d[0]}</button>`).join('');
+$('dlgs').innerHTML=['light','dark'].map(t=>`<div class="dlg ${t}"><div class="cap">SSH key</div><div class="bod">${D[step][1]}</div><div class="foot">${D[step][2]}</div></div>`).join('')}
+$('ides').addEventListener('click',e=>{const b=e.target.closest('[data-r]');if(b){const k=[...$('ides').querySelectorAll('.row')].indexOf(b);sel=b.dataset.r;draw();$('ides').querySelectorAll('.row')[k].focus()}});
+$('steps').addEventListener('click',e=>{const b=e.target.closest('[data-i]');if(b){step=+b.dataset.i;steps();$('steps').children[step].focus()}});
+draw();steps();
+}
+</script></body></html>

@@ -94,6 +94,35 @@ TEST(DebugController, BreakpointToggleReportsStopAndLocals) {
     c.stop();
 }
 
+// The margin shows a breakpoint where it went; there and on the line asked for it can be toggled.
+TEST(DebugController, AMovedBreakpointIsMarkedOnItsLineWithCode) {
+    DebugController c;
+    const std::filesystem::path source = std::filesystem::path(DEBUG_LINES_DIR) / "main.cpp";
+    std::ifstream in(source);
+    std::string text;
+    std::uint32_t n = 0;
+    std::uint32_t blank = 0;
+    std::uint32_t code = 0;
+    while (std::getline(in, text)) {
+        ++n;
+        blank = text.find("MARK_BLANK") != std::string::npos ? n : blank;
+        code = text.find("MARK_NEXT_CODE") != std::string::npos ? n : code;
+    }
+    ASSERT_NE(blank, 0u);
+    ASSERT_TRUE(c.toggleBreakpoint(source, blank).ok);
+    EXPECT_EQ(c.breakpointLines(source), std::vector<std::uint32_t>{blank});
+    ASSERT_TRUE(c.start(DEBUG_LINES_EXE).ok);
+    c.session().waitForStop();
+    EXPECT_EQ(c.breakpointLines(source), std::vector<std::uint32_t>{code});
+    ASSERT_TRUE(c.toggleBreakpointEnabled(source, code));
+    ASSERT_EQ(c.breakpointMarks(source).size(), 1u);
+    EXPECT_FALSE(c.breakpointMarks(source)[0].enabled);
+    ASSERT_TRUE(c.toggleBreakpoint(source, code).ok);   // the one shown there goes away
+    EXPECT_TRUE(c.breakpointLines(source).empty());
+    EXPECT_FALSE(c.toggleBreakpointEnabled(source, code));
+    c.stop();
+}
+
 // What the harness does on Start Debugging then F10: poll() alone runs past the loader stop, then a step moves the line.
 TEST(DebugController, LaunchRunsToBreakpointThenStepOverAdvancesLine) {
     DebugController c;

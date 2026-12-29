@@ -8,6 +8,9 @@
 #include <newui/utils.h>
 
 #include <algorithm>
+#include <set>
+#include <tuple>
+#include <condition_variable>
 #include <map>
 #include <thread>
 #include <utility>
@@ -82,6 +85,24 @@ namespace CodeToolsVsix
         control.redraw();
     }
 
+    CodeColors codeColors(const EditorAppearance::Resolved& look)
+    {
+        using Item = EditorAppearance::Item;
+        const auto background = look.parts.find(Item::Background);
+        const auto text = look.parts.find(Item::Text);
+        CodeColors colors;
+        colors.background = background != look.parts.end() ? colorFromArgb(background->second.color)
+                                                           : newui::UIColorManager::colorFor(newui::UIColorRole::TitleBackground);   // closest fit for a code panel
+        if (text != look.parts.end()) {
+            colors.text = colorFromArgb(text->second.color);
+        } else if (background != look.parts.end()) {
+            colors.text = newui::Color(colors.background.luminosity() > 0.18f ? 0x000000u : 0xFFFFFFu, false);
+        } else {
+            colors.text = newui::UIColorManager::colorFor(newui::UIColorRole::WindowText);
+        }
+        return colors;
+    }
+
     std::unique_ptr<newui::TextStyleSheet> highlightStyleSheet(const lex::Theme& theme, int fadeStrength)
     {
         EditorAppearance::Resolved look;
@@ -115,6 +136,27 @@ namespace CodeToolsVsix
             style->setUnderline((token.font & lex::FontFlag_Underline) != 0);
             sheet->addStyle(style);
         }
+        const std::vector<std::string> semantic = EditorAppearance::semanticStyles(look);
+        std::set<std::string> added;
+        for (std::size_t i = 0; i < semantic.size(); ++i) {
+            if (semantic[i].empty() || !added.insert(semantic[i]).second) {
+                continue;
+            }
+            const std::optional<EditorAppearance::Look> meaning = EditorAppearance::semanticLook(look,
+                static_cast<cpptools::SemanticKind>(i >> cpptools::kSemanticModifierCount),
+                static_cast<std::uint8_t>(i & ((std::size_t(1) << cpptools::kSemanticModifierCount) - 1)));
+            auto* style = new newui::TextStyle(semantic[i]);
+            style->setColor(colorFromArgb(meaning->color));
+            style->setBold(meaning->bold);
+            style->setItalic(meaning->italic);
+            style->setUnderline(meaning->underline);
+            sheet->addStyle(style);
+        }
+        auto* link = new newui::TextStyle(kLinkStyleName);
+        link->setColor(newui::UIColorManager::colorFor(newui::UIColorRole::LinkText));
+        link->setUnderline(true);
+        sheet->addStyle(link);
+
         // The squiggle's own color, translucent, behind the whole line - where the problems are.
         constexpr float kProblemLineTint = 0.16f;
         auto* problem = new newui::TextStyle(kProblemStyleName);
@@ -272,6 +314,68 @@ namespace CodeToolsVsix
     HighlightController::HighlightController(newui::TextFoldingControl& control, HighlightAnalyzer analyzer)
         : control_(control), analyzer_(std::move(analyzer)), state_(std::make_shared<State>())
     {
+        connectModel();
+    }
+
+    HighlightController::HighlightController(newui::TextFoldingControl& control, HighlightLexer lexer)
+        : control_(control), state_(std::make_shared<State>())
+    {
+        connectModel();
+        startDocument(std::move(lexer));
+    }
+
+    // What the worker lexing a document shares with the controller. `dropped`, `running`, ... are for whoever holds the
+    // mutex; the document is the worker's while one runs.
+    struct HighlightController::LexWork
+    {
+        struct Edit
+        {
+            newui::text::TextEdit edit;
+            newui::text::PieceTree after;
+            std::size_t serial = 0;
+        };
+
+        LexWork(HighlightLexer lexer, const newui::text::PieceTree& text, std::size_t serial_)
+            : language(lexer.language), document(std::move(lexer), text), serial(serial_) {}
+
+        // Tells the document of the edits taken; the lock is not needed for it.
+        void apply(const std::vector<Edit>& taken)
+        {
+            for (const Edit& one : taken) {
+                document.edit(one.edit, one.after);
+                serial = one.serial;
+            }
+        }
+
+        std::mutex mutex;
+        std::condition_variable stopped;                  // running is false again
+        std::vector<Edit> edits;                          // not told the document yet
+        std::pair<std::size_t, std::size_t> onScreen;
+        bool running = false;
+        bool settling = false;                            // see startLexing()
+        bool dropped = false;                             // the controller has another
+
+        const lex::Language* const language;
+        HighlightDocument document;
+        std::size_t serial = 0;                           // of the last edit the document has
+    };
+
+    void HighlightController::connectModel()
+    {
+        control_.model().onAfterChar.add([this, state = state_](newui::text::TextModel&, std::size_t offset, char16_t, newui::text::CharChangeKind kind) {
+            if (state->alive) {
+                const bool inserted = kind == newui::text::CharChangeKind::Inserted;
+                handleEdit({ offset, inserted ? std::size_t(0) : std::size_t(1), inserted ? std::size_t(1) : std::size_t(0) });
+            }
+            return newui::SyncReturn::Ignored;
+        });
+        control_.model().onAfterRangeChanged.add([this, state = state_](newui::text::TextModel&, const newui::text::TextRange& range,
+                                                     const std::u16string& replacement) {
+            if (state->alive) {
+                handleEdit({ range.start(), range.length(), replacement.size() });
+            }
+            return newui::SyncReturn::Ignored;
+        });
         // Typing and setText() both change the model. The lambda holds the state, not just this, so
         // it stays harmless after the controller is gone.
         control_.model().onChanged.add([this, state = state_](newui::Model&) {
@@ -288,7 +392,14 @@ namespace CodeToolsVsix
             std::lock_guard<std::mutex> lock(state_->mutex);   // see postIfAlive() in startPass()
             state_->alive = false;
         }
-        for (newui::RunLoop::TimerHandle& timer : timers_) {
+        const std::shared_ptr<LexWork> work = lexWork_;
+        dropLexer();
+        if (work != nullptr) {
+            // It stops after a few lines. The program may be ending, and the worker reads the languages' static tables.
+            std::unique_lock<std::mutex> lock(work->mutex);
+            work->stopped.wait(lock, [&work]() { return !work->running; });
+        }
+        for (newui::RunLoop::TimerHandle timer : { timers_[kColorPass], timers_[kOverlayPass], meaningsTimer_ }) {
             if (timer != newui::RunLoop::kInvalidTimerHandle) {
                 loop_->cancelDelayed(timer);
             }
@@ -296,6 +407,11 @@ namespace CodeToolsVsix
     }
 
     void HighlightController::setOverlayAnalyzer(OverlayAnalyzer analyzer, std::chrono::milliseconds delay)
+    {
+        setStagedOverlayAnalyzer([analyzer = std::move(analyzer)](const std::wstring& text, const OverlayAsk&) { return analyzer(text); }, delay);
+    }
+
+    void HighlightController::setStagedOverlayAnalyzer(StagedOverlayAnalyzer analyzer, std::chrono::milliseconds delay)
     {
         overlayAnalyzer_ = std::move(analyzer);
         delays_[kOverlayPass] = delay;
@@ -312,6 +428,7 @@ namespace CodeToolsVsix
             });
             problems.assign(std::make_move_iterator(rest), std::make_move_iterator(ranges.end()));
             ranges.erase(rest, ranges.end());
+            ranges.shrink_to_fit();   // kept as long as the text is shown, and a large file has millions
             return problems;
         }
     }
@@ -319,9 +436,384 @@ namespace CodeToolsVsix
     void HighlightController::clearOverlayAnalyzer()
     {
         overlayAnalyzer_ = nullptr;
+        clearMeanings();
         if (!control_.styleLayer(kOverlayLayer).empty()) {
             control_.setStyleLayer(kOverlayLayer, {});
         }
+    }
+
+    void HighlightController::clearMeanings()
+    {
+        ++meaningsTurn_;
+        meanings_.clear();
+        control_.clearTokens(newui::TextControl::kParserTokens);
+    }
+
+    void HighlightController::setMeanings(std::vector<HighlightDocument::Colors> stretches)
+    {
+        meanings_.assign(std::make_move_iterator(stretches.begin()), std::make_move_iterator(stretches.end()));
+        newui::RunLoop& loop = newui::RunLoop::current();
+        applyMeanings(loop ? &loop : nullptr);
+    }
+
+    void HighlightController::setAnalyzer(HighlightAnalyzer analyzer)
+    {
+        dropLexer();
+        control_.clearTokens();
+        analyzer_ = std::move(analyzer);
+    }
+
+    void HighlightController::setLexer(HighlightLexer lexer)
+    {
+        if (lexWork_ != nullptr && lexWork_->language == lexer.language) {
+            return;
+        }
+        clearAnalyzer();
+        startDocument(std::move(lexer));
+        newui::RunLoop& loop = newui::RunLoop::current();
+        if (loop) {
+            scheduleLexing(loop);
+            schedule(kColorPass, loop);
+        }
+    }
+
+    void HighlightController::startDocument(HighlightLexer lexer)
+    {
+        std::vector<std::string> names;
+        for (std::size_t i = 0; i < lex::kStyleCount; ++i) {
+            const char* name = highlightStyleName(static_cast<lex::StyleId>(i));
+            names.push_back(name != nullptr ? name : "");
+        }
+        control_.setTokenStyles(std::move(names));
+        dropLexer();
+        lexWork_ = std::make_shared<LexWork>(std::move(lexer), control_.model().snapshot(), editSerial_);
+    }
+
+    void HighlightController::dropLexer()
+    {
+        if (lexTimer_ != newui::RunLoop::kInvalidTimerHandle) {
+            loop_->cancelDelayed(lexTimer_);
+            lexTimer_ = newui::RunLoop::kInvalidTimerHandle;
+        }
+        if (lexWork_ != nullptr) {
+            std::lock_guard<std::mutex> lock(lexWork_->mutex);
+            lexWork_->dropped = true;
+        }
+        if (applyTimer_ != newui::RunLoop::kInvalidTimerHandle) {
+            loop_->cancelDelayed(applyTimer_);
+            applyTimer_ = newui::RunLoop::kInvalidTimerHandle;
+        }
+        lexWork_ = nullptr;
+        unlexed_.clear();
+        waiting_.clear();
+        settled_.reset();
+    }
+
+    void HighlightController::handleEdit(const newui::text::TextEdit& edit)
+    {
+        ++editSerial_;
+        meanings_.clear();   // for the text before; the next pass has them all again
+        if (lexWork_ != nullptr) {
+            unlexed_.push_back({ edit, editSerial_ });
+            for (HighlightDocument::Colors& waiting : waiting_) {
+                waiting.edit(edit);
+            }
+            std::lock_guard<std::mutex> lock(lexWork_->mutex);
+            lexWork_->edits.push_back({ edit, control_.model().snapshot(), editSerial_ });
+            lexWork_->settling = false;   // the pause starts again
+        }
+    }
+
+    // Not put off by the next edit, as schedule() is: colors come while typing goes on.
+    void HighlightController::scheduleLexing(newui::RunLoop& loop)
+    {
+        if (lexTimer_ != newui::RunLoop::kInvalidTimerHandle) {
+            return;
+        }
+        loop_ = &loop;
+        lexTimer_ = loop.postDelayed(kLexDelay, [this]() {
+            lexTimer_ = newui::RunLoop::kInvalidTimerHandle;
+            startLexing(*loop_, false);
+            return true;   // once
+        });
+    }
+
+    std::pair<std::size_t, std::size_t> HighlightController::onScreen() const
+    {
+        const newui::text::TextRange visible = control_.controller().visibleText(control_.controller().textArea().height());
+        return { visible.start(), visible.end() };
+    }
+
+    std::pair<std::size_t, std::size_t> HighlightController::linesOnScreen() const
+    {
+        const std::pair<std::size_t, std::size_t> visible = onScreen();
+        if (visible.second == 0) {
+            return { 0, 0 };
+        }
+        const newui::text::TextStorage& text = control_.model().storage();
+        return { text.lineStart(text.lineOfOffset(visible.first)), text.lineStart(text.lineOfOffset(visible.second) + 1) };
+    }
+
+    void HighlightController::applyMeanings(newui::RunLoop* loop)
+    {
+        const auto began = std::chrono::steady_clock::now();
+        const std::pair<std::size_t, std::size_t> visible = linesOnScreen();
+        std::stable_partition(meanings_.begin(), meanings_.end(), [&visible](const HighlightDocument::Colors& stretch) {
+            return stretch.from < visible.second && stretch.to > visible.first;
+        });
+        while (!meanings_.empty() && (loop == nullptr || std::chrono::steady_clock::now() - began < kApplyFor)) {
+            HighlightDocument::Colors& next = meanings_.front();
+            control_.setTokens(next.from, next.to, std::move(next.tokens), newui::TextControl::kParserTokens);
+            meanings_.pop_front();
+        }
+        if (!meanings_.empty() && meaningsTimer_ == newui::RunLoop::kInvalidTimerHandle) {
+            loop_ = loop;
+            meaningsTimer_ = loop->postDelayed(kApplyEvery, [this]() {
+                meaningsTimer_ = newui::RunLoop::kInvalidTimerHandle;
+                applyMeanings(loop_);
+                return true;   // once
+            });
+        }
+    }
+
+    void HighlightController::startLexing(newui::RunLoop& loop, bool settle)
+    {
+        if (lexWork_ == nullptr) {
+            return;
+        }
+        const std::pair<std::size_t, std::size_t> visible = onScreen();
+        {
+            std::lock_guard<std::mutex> lock(lexWork_->mutex);
+            lexWork_->onScreen = visible;
+            lexWork_->settling = lexWork_->settling || settle;
+            if (lexWork_->running) {
+                return;   // it looks for more before it ends
+            }
+            lexWork_->running = true;
+        }
+        // Posts only while the controller exists: see startPass().
+        const auto post = [this, state = state_, loop = &loop, work = lexWork_](std::function<void()> apply) {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            if (state->alive) {
+                loop->post([this, state, work, apply = std::move(apply)]() {
+                    if (state->alive && work == lexWork_) {
+                        apply();
+                    }
+                });
+            }
+        };
+        std::thread([this, work = lexWork_, post, loop = &loop]() {
+            using clock = std::chrono::steady_clock;
+            const auto handOver = [this, &work, &post, loop](std::vector<HighlightDocument::Colors>&& colors, bool onScreenFirst) {
+                if (!colors.empty()) {
+                    const auto shared = std::make_shared<std::vector<HighlightDocument::Colors>>(std::move(colors));
+                    const std::size_t serial = work->serial;
+                    post([this, shared, serial, onScreenFirst, loop]() {
+                        takeLexed(*shared, serial, onScreenFirst);
+                        applyWaiting(loop);
+                    });
+                }
+            };
+            while (true) {
+                std::vector<LexWork::Edit> edits;
+                std::pair<std::size_t, std::size_t> visible;
+                bool settle = false;
+                {
+                    std::lock_guard<std::mutex> lock(work->mutex);
+                    edits.swap(work->edits);
+                    visible = work->onScreen;
+                    if (work->dropped || (edits.empty() && work->document.done() && !work->settling)) {
+                        work->running = false;
+                        work->stopped.notify_all();
+                        return;
+                    }
+                    if (edits.empty() && work->document.done()) {
+                        settle = true;
+                        work->settling = false;
+                    }
+                }
+                if (settle) {
+                    const auto settled = std::make_shared<Settled>();
+                    settled->result.folds = work->document.folds();
+                    settled->problems = work->document.problems();
+                    settled->serial = work->serial;
+                    post([this, settled]() {
+                        settled_ = std::move(*settled);
+                        applySettled();
+                    });
+                    continue;
+                }
+                work->apply(edits);
+                handOver(work->document.lexAhead(visible.first, visible.second), true);
+                std::vector<HighlightDocument::Colors> colors;
+                const clock::time_point until = clock::now() + kHandoverEvery;
+                bool more = true;
+                while (more) {
+                    for (HighlightDocument::Colors& next : work->document.advance(kLexLines)) {
+                        if (!colors.empty() && colors.back().to == next.from) {
+                            colors.back().to = next.to;
+                            colors.back().tokens.append(std::move(next.tokens));
+                        }
+                        else {
+                            colors.push_back(std::move(next));
+                        }
+                    }
+                    std::lock_guard<std::mutex> lock(work->mutex);
+                    more = !work->document.done() && clock::now() < until && work->edits.empty() && !work->dropped;
+                }
+                handOver(std::move(colors), false);
+            }
+        }).detach();
+    }
+
+    void HighlightController::takeLexed(std::vector<HighlightDocument::Colors>& colors, std::size_t serial, bool onScreenFirst)
+    {
+        unlexed_.erase(unlexed_.begin(), std::find_if(unlexed_.begin(), unlexed_.end(),
+            [serial](const UnlexedEdit& unlexed) { return unlexed.serial > serial; }));
+        for (HighlightDocument::Colors& stretch : colors) {
+            for (const UnlexedEdit& unlexed : unlexed_) {
+                stretch.edit(unlexed.edit);
+            }
+            for (HighlightDocument::Colors& older : waiting_) {
+                older.renew(stretch);   // so the order they are applied in does not matter
+            }
+        }
+        screenDone_ = {};
+        waiting_.insert(onScreenFirst ? waiting_.begin() : waiting_.end(), std::make_move_iterator(colors.begin()), std::make_move_iterator(colors.end()));
+        const std::pair<std::size_t, std::size_t> visible = onScreen();   // may have scrolled since
+        std::lock_guard<std::mutex> lock(lexWork_->mutex);
+        lexWork_->onScreen = visible;
+    }
+
+    void HighlightController::applyOnScreen()
+    {
+        const std::pair<std::size_t, std::size_t> visible = onScreen();
+        if (visible == screenDone_ || visible.second == 0) {
+            return;
+        }
+        screenDone_ = visible;
+        const auto [from, to] = linesOnScreen();
+        for (const HighlightDocument::Colors& waiting : waiting_) {
+            if (waiting.from < to && waiting.to > from) {
+                HighlightDocument::Colors some = waiting.within(from, to);
+                control_.setTokens(some.from, some.to, std::move(some.tokens));
+            }
+        }
+    }
+
+    void HighlightController::applyWaiting(newui::RunLoop* loop)
+    {
+        if (control_.styleSheet() == nullptr) {
+            useSheet();
+        }
+        const bool shown = onScreen().second > 0;
+        applyOnScreen();
+        const auto began = std::chrono::steady_clock::now();
+        auto now = began;
+        while (!waiting_.empty() && (loop == nullptr || now - began < kApplyFor)) {
+            HighlightDocument::Colors& next = waiting_.front();
+            if (next.to - next.from > applyCharacters_) {
+                const newui::text::TextStorage& text = control_.model().storage();
+                const std::size_t line = text.lineStart(text.lineOfOffset(next.from + applyCharacters_) + 1);
+                HighlightDocument::Colors some = next.takeUntil(line < next.to ? line : next.to);
+                control_.setTokens(some.from, some.to, std::move(some.tokens));
+            }
+            else {
+                HighlightDocument::Colors some = next.takeUntil(next.to);
+                control_.setTokens(some.from, some.to, std::move(some.tokens));
+            }
+            if (next.from >= next.to) {
+                waiting_.pop_front();
+            }
+            if (shown && loop != nullptr) {
+                control_.controller().ensureLayoutUpToDate();   // part of what this costs
+            }
+            const auto took = std::chrono::steady_clock::now() - now;
+            now += took;
+            if (took < kApplyFor / 5 && applyCharacters_ < kMostCharacters) {
+                applyCharacters_ *= 2;
+            }
+            else if (took > kApplyFor && applyCharacters_ > kLeastCharacters) {
+                applyCharacters_ /= 2;
+            }
+        }
+        if (waiting_.empty()) {
+            applySettled();
+        }
+        else if (applyTimer_ == newui::RunLoop::kInvalidTimerHandle) {
+            loop_ = loop;
+            applyTimer_ = loop->postDelayed(kApplyEvery, [this]() {
+                applyTimer_ = newui::RunLoop::kInvalidTimerHandle;
+                applyWaiting(loop_);
+                return true;   // once
+            });
+        }
+    }
+
+    void HighlightController::applySettled()
+    {
+        if (settled_.has_value() && waiting_.empty()) {
+            Settled settled = std::move(*settled_);
+            settled_.reset();
+            if (settled.serial == editSerial_) {
+                applyProblemsAndFolds(std::move(settled.result), std::move(settled.problems));
+            }
+        }
+    }
+
+    void HighlightController::refreshLexed()
+    {
+        std::vector<LexWork::Edit> edits;
+        edits.swap(lexWork_->edits);
+        lexWork_->apply(edits);
+        std::vector<HighlightDocument::Colors> colors = lexWork_->document.advance(static_cast<std::size_t>(-1));
+        takeLexed(colors, lexWork_->serial, false);
+        settled_.emplace();
+        settled_->result.folds = lexWork_->document.folds();
+        settled_->problems = lexWork_->document.problems();
+        settled_->serial = editSerial_;
+        applyWaiting(nullptr);
+    }
+
+    void HighlightController::clearAnalyzer()
+    {
+        analyzer_ = nullptr;
+        dropLexer();
+        control_.clearTokens();
+        for (const std::size_t layer : { kColorsLayer, kLexerLayer }) {
+            if (layer < control_.styleLayerCount() && !control_.styleLayer(layer).empty()) {
+                control_.setStyleLayer(layer, {});
+            }
+        }
+        if (!control_.folds().empty()) {
+            control_.setFolds({});
+        }
+    }
+
+    void HighlightController::rerun()
+    {
+        ++state_->generation;
+        if (lexWork_ != nullptr) {
+            startDocument(lexWork_->document.lexer());
+        }
+        newui::RunLoop& loop = newui::RunLoop::current();
+        if (!loop) {
+            refresh();
+            return;
+        }
+        if (lexWork_ != nullptr) {
+            scheduleLexing(loop);
+        }
+        for (int pass = 0; pass < kPasses; ++pass) {
+            if (hasPass(pass)) {
+                schedule(pass, loop);
+            }
+        }
+    }
+
+    bool HighlightController::hasPass(int pass) const
+    {
+        return pass == kColorPass ? analyzer_ != nullptr || lexWork_ != nullptr : overlayAnalyzer_ != nullptr;
     }
 
     void HighlightController::handleTextChanged()
@@ -338,7 +830,12 @@ namespace CodeToolsVsix
         }
         // Until a pass lands the control keeps what it has - colors, squiggles and folds moved along
         // with the edit.
-        schedule(kColorPass, loop);
+        if (lexWork_ != nullptr) {
+            scheduleLexing(loop);
+        }
+        if (hasPass(kColorPass)) {
+            schedule(kColorPass, loop);
+        }
         if (overlayAnalyzer_) {
             schedule(kOverlayPass, loop);
         }
@@ -367,12 +864,25 @@ namespace CodeToolsVsix
 
     void HighlightController::refresh()
     {
+        if (lexWork_ != nullptr) {
+            refreshLexed();
+        }
+        if (!analyzer_ && !overlayAnalyzer_) {
+            return;
+        }
         const std::wstring text = newui::toWideString(control_.model().snapshot().str());
-        HighlightResult colors = analyzer_(text);
-        std::vector<newui::text::TextStyleRange> problems = takeProblems(colors.ranges);
-        applyColors(std::move(colors), std::move(problems), {}, nullptr);
+        if (analyzer_) {
+            HighlightResult colors = analyzer_(text);
+            std::vector<newui::text::TextStyleRange> problems = takeProblems(colors.ranges);
+            applyColors(std::move(colors), std::move(problems), {}, nullptr);
+        }
         if (overlayAnalyzer_) {
-            HighlightOverlay overlay = overlayAnalyzer_(text);
+            meanings_.clear();
+            OverlayAsk ask;
+            ask.give = [this](HighlightDocument::Colors colors) { meanings_.push_back(std::move(colors)); };
+            ask.stale = []() { return false; };
+            HighlightOverlay overlay = overlayAnalyzer_(text, ask);
+            applyMeanings(nullptr);
             std::vector<newui::text::TextStyleRange> ranges = withInactiveLook(overlay.ranges, fadeInactive_);
             applyOverlay(std::move(overlay), std::move(ranges), {}, nullptr, fadeInactive_);
         }
@@ -380,6 +890,13 @@ namespace CodeToolsVsix
 
     void HighlightController::startPass(int pass, newui::RunLoop& loop)
     {
+        if (!hasPass(pass)) {
+            return;   // taken away since it was scheduled
+        }
+        if (pass == kColorPass && lexWork_ != nullptr) {
+            startLexing(loop, true);
+            return;
+        }
         PassState& passState = state_->passes[pass];
         if (passState.running) {
             passState.dirty = true;
@@ -390,7 +907,7 @@ namespace CodeToolsVsix
         // An O(1) snapshot on this thread; the worker builds the string from it. Once the pass is
         // done, back on the loop: nothing to do if the controller is gone, and a result for text
         // that has changed since is dropped (the pass runs again if it was asked to meanwhile).
-        const std::size_t generation = state_->generation;
+        const std::size_t generation = state_->generation.load();
         const newui::text::PieceTree snapshot = control_.model().snapshot();
         auto finish = [this, pass, state = state_, generation](const std::function<void()>& applyResult) {
             state->passes[pass].running = false;
@@ -424,18 +941,30 @@ namespace CodeToolsVsix
                 auto done = std::make_shared<Done>();
                 done->result = analyzer(newui::toWideString(snapshot.str()));
                 done->problems = takeProblems(done->result.ranges);
-                done->expanded = newui::text::expandStyleLayer(*sheet, done->result.ranges);
+                done->expanded = newui::text::expandStyleLayer(*sheet, done->result.ranges, /*listColors=*/false);
                 postIfAlive([this, finish, done, sheet]() {
                     finish([&]() { applyColors(std::move(done->result), std::move(done->problems), std::move(done->expanded), sheet); });
                 });
             }).detach();
         } else {
-            std::thread([this, finish, postIfAlive, analyzer = overlayAnalyzer_, snapshot, sheet, fade = fadeInactive_]() {
+            OverlayAsk ask;
+            std::tie(ask.visibleFrom, ask.visibleTo) = linesOnScreen();
+            ask.stale = [state = state_, generation]() { return state->generation.load() != generation; };
+            ask.give = [this, state = state_, postIfAlive, generation, turn = meaningsTurn_, loop = &loop](HighlightDocument::Colors colors) {
+                const auto given = std::make_shared<HighlightDocument::Colors>(std::move(colors));
+                postIfAlive([this, state, generation, turn, given, loop]() {
+                    if (state->alive && state->generation.load() == generation && turn == meaningsTurn_) {
+                        meanings_.push_back(std::move(*given));
+                        applyMeanings(loop);
+                    }
+                });
+            };
+            std::thread([this, finish, postIfAlive, analyzer = overlayAnalyzer_, ask, snapshot, sheet, fade = fadeInactive_]() {
                 struct Done { HighlightOverlay overlay; std::vector<newui::text::TextStyleRange> ranges; newui::text::ExpandedStyleLayer expanded; };
                 auto done = std::make_shared<Done>();
-                done->overlay = analyzer(newui::toWideString(snapshot.str()));
+                done->overlay = analyzer(newui::toWideString(snapshot.str()), ask);
                 done->ranges = withInactiveLook(done->overlay.ranges, fade);
-                done->expanded = newui::text::expandStyleLayer(*sheet, done->ranges);
+                done->expanded = newui::text::expandStyleLayer(*sheet, done->ranges, /*listColors=*/false);
                 postIfAlive([this, finish, done, sheet, fade]() {
                     finish([&]() {
                         applyOverlay(std::move(done->overlay), std::move(done->ranges), std::move(done->expanded), sheet, fade);
@@ -448,14 +977,19 @@ namespace CodeToolsVsix
     void HighlightController::applyColors(HighlightResult&& result, std::vector<newui::text::TextStyleRange>&& problems, newui::text::ExpandedStyleLayer&& expanded,
         const newui::TextStyleSheet* expandedWith)
     {
-        newui::TextStyleSheet* sheet = currentSheet();
-
-        if (control_.styleSheet() != sheet) {
-            control_.setStyleSheet(sheet);
+        if (control_.styleSheet() != currentSheet()) {
+            useSheet();
         }
-
         // The overlay layer is for an older text, maybe, but the control has moved it along with the edits.
         control_.setStyleLayer(kColorsLayer, std::move(result.ranges), std::move(expanded), expandedWith);
+        applyProblemsAndFolds(std::move(result), std::move(problems));
+    }
+
+    void HighlightController::applyProblemsAndFolds(HighlightResult&& result, std::vector<newui::text::TextStyleRange>&& problems)
+    {
+        if (control_.styleSheet() != currentSheet()) {
+            useSheet();
+        }
         if (problemFilter_) {
             problemFilter_(kLexerLayer, problems);
         }
@@ -526,20 +1060,28 @@ namespace CodeToolsVsix
     // The language's look (EditorAppearance: built in, All languages, the language) in the system's theme, one sheet per
     // look and fade strength in use. Shared by every editor, so owned by a holder that is never freed: a control only
     // uses a sheet owned elsewhere (it would adopt an unowned one and free it when it moved on to another).
-    newui::TextStyleSheet* HighlightController::currentSheet() const
+    const HighlightController::Sheet& HighlightController::currentLook() const
     {
         static newui::Component* const holder = new newui::Component();
-        static std::map<std::pair<std::string, int>, newui::TextStyleSheet*> sheets;   // UI thread only
+        static std::map<std::pair<std::string, int>, Sheet> sheets;   // UI thread only
         const bool dark = newui::UIColorManager::isDarkMode();
         const EditorAppearance appearance = EditorAppearance::fromSettings(Settings::instance());
         const std::pair<std::string, int> key(appearance.signature(language_, dark), fadeStrength_);
         auto found = sheets.find(key);
         if (found == sheets.end()) {
-            newui::TextStyleSheet* sheet = highlightStyleSheet(appearance.resolved(language_, dark), fadeStrength_).release();
+            const EditorAppearance::Resolved look = appearance.resolved(language_, dark);
+            newui::TextStyleSheet* sheet = highlightStyleSheet(look, fadeStrength_).release();
             holder->addComponent(sheet);
-            found = sheets.emplace(key, sheet).first;
+            found = sheets.emplace(key, Sheet{ sheet, EditorAppearance::semanticStyles(look) }).first;
         }
         return found->second;
+    }
+
+    void HighlightController::useSheet()
+    {
+        const Sheet& look = currentLook();
+        control_.setTokenStyles(look.semanticStyles, newui::TextControl::kParserTokens);
+        control_.setStyleSheet(look.sheet);
     }
 
     void HighlightController::setLanguage(const std::string& language)
@@ -552,7 +1094,7 @@ namespace CodeToolsVsix
 
     void HighlightController::refreshTheme()
     {
-        control_.setStyleSheet(currentSheet());
+        useSheet();
     }
 
     void HighlightController::setFadeStrength(int percent)
@@ -560,7 +1102,7 @@ namespace CodeToolsVsix
         percent = std::clamp(percent, 0, 100);
         if (percent == fadeStrength_) return;
         fadeStrength_ = percent;
-        control_.setStyleSheet(currentSheet());
+        useSheet();
     }
 
     void HighlightController::setFadeInactive(bool fade)

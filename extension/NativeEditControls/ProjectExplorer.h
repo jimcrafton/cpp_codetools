@@ -50,6 +50,9 @@ namespace CodeToolsVsix
     // host only through the open handler - it knows nothing of VS.
     class InlineEditField;
 
+    // What is asked of a product in the Products view.
+    enum class ProductAction { Debug, Run, Build, LaunchSettings, MakeStartup };
+
     class ProjectExplorer
     {
     public:
@@ -136,10 +139,27 @@ namespace CodeToolsVsix
         // New File... and New Folder... on a folder of the Files view, or on the space under its rows (the root): the folder.
         // The menu has them only while something listens.
         newui::Delegate<ProjectExplorer, const std::string&> onNewFile;
+        // Version control's part of the Files view: what it says about the files (null: nothing), and what it adds to a
+        // file's or folder's menu. Query: the entries, for the path; then the one picked.
+        void setFileStates(std::shared_ptr<const ExplorerFileStates> states);
+        struct FileMenuEntry
+        {
+            std::string id;
+            std::string label;
+        };
+        newui::Delegate<ProjectExplorer, const std::string&, std::vector<FileMenuEntry>&> onFileMenu;
+        newui::Delegate<ProjectExplorer, const std::string&, const std::string&> onFileMenuPicked;   // path, id
         newui::Delegate<ProjectExplorer, const std::string&> onNewFolder;
         // Query (where, name, error): a Products row's "+" was given a name; `error` keeps the name field open with the
         // reason. The "+"es show only while something listens.
         newui::Delegate<ProjectExplorer, const ProjectAdd&, const std::string&, std::string&> onAddToProject;
+        // A program in the Products view (an application or a test), by name: started, built, ... Its menu and the row's
+        // buttons are there only while something listens.
+        newui::Delegate<ProjectExplorer, const std::string&, ProductAction> onRunProduct;
+        // The program the selected row stands for (the row, or the product it is part of); "" for none, and in the other views.
+        std::string selectedProduct() const;
+        // The user is working here: the keyboard is in the explorer. Menus and toolbars leave it where it is.
+        bool hasFocus() const;
         // What the Products view shows: a build system's model, owned by the caller; null for the explorer's own (CMake's
         // description of the folder, read only).
         void setProjectModel(ProjectModel* model);
@@ -211,6 +231,10 @@ namespace CodeToolsVsix
         newui::TextControl* cardText() const { return cardText_; }
         newui::TextField* filterField() const { return filter_; }
         const cpptools::ProjectIndex& index() const { return *index_; }
+        // The same, for a worker that may outlast this.
+        std::shared_ptr<cpptools::ProjectIndex> sharedIndex() const { return index_; }
+        // The folder is still being read: the index doesn't have every file yet.
+        bool isLoading() const { return loading_; }
         // Has the index read `text` for `path` now (a class edit about to rely on its extents), waiting at most `wait`;
         // false when it took longer (it finishes anyway, and the Symbols job catches up as usual).
         bool indexNow(const std::string& path, const std::string& text, std::chrono::milliseconds wait);
@@ -219,8 +243,12 @@ namespace CodeToolsVsix
         std::shared_ptr<const ClassSnapshot> classesNow(const std::vector<std::pair<std::string, std::string>>& buffers);
         // The folder's C and C++ files the index doesn't read (a rename lists their uses), at most `limit`.
         std::vector<std::string> unindexedFiles(std::size_t limit) const;
+        static std::vector<std::string> unindexedFilesIn(const std::string& root, const cpptools::ProjectIndex& index, std::size_t limit);
         const cmakemodel::Model* cmake() const { return cmake_.get(); }
         std::shared_ptr<const cmakemodel::Model> cmakeShared() const { return cmake_; }
+
+        // Indexes one file of the project again, though it hasn't changed on disk.
+        void readAgain(const std::string& path);
 
     private:
         struct Alive;
@@ -319,6 +347,9 @@ namespace CodeToolsVsix
         newui::SyncReturn handleTreeMouseDown(newui::View& sender, const newui::Point& pt, std::uint32_t buttons, std::uint32_t keys);
         void showContextMenu();
         void showFolderMenu(const std::string& folder);
+        void showFileMenu(const std::string& file);
+        void addFileEntries(newui::MenuItem& menu, const std::string& path);
+        void showProductMenu();
         void showOwnershipMenu(const std::vector<std::size_t>& path);   // a field's relationship badge clicked (CL-4)
         // Member edits: what the Symbols row at `path` is (a member, a section, a class); false for anything else.
         bool memberPlaceAt(const std::vector<std::size_t>& path, MemberMenuPlace& place) const;

@@ -280,6 +280,7 @@ struct Stream {
     const ProcessOptions* options = nullptr;
     std::string pending;
     bool done = false;
+    bool raw = false;         // to options->rawOutput
     bool skipping = false;    // inside a line over options->maxLineBytes
     size_t dropped = 0;
 
@@ -347,6 +348,10 @@ struct Stream {
             done = true;
             return false;
         }
+        if (raw) {
+            options->rawOutput(buffer, got);
+            return true;
+        }
         pending.append(buffer, got);
         deliver(false);
         return true;
@@ -360,6 +365,7 @@ void Process::pump(LineHandler onLine, LineHandler onErrorLine, ExitHandler onEx
     Stream out{readPipe_, &onLine, &options_};
     Stream err{errorPipe_, &onErrorLine, &options_};
     err.done = errorPipe_ == nullptr;
+    out.raw = static_cast<bool>(options_.rawOutput);
     // Peek instead of a blocking read: a helper the build leaves running (mspdbsrv) can hold the pipe open after the
     // program itself has exited, and its output must not keep the build "running".
     bool exited = false;

@@ -17,7 +17,7 @@
         type: "Label",
         name: "reviewTitle",
         text: "",
-        style: { type: "LabelStyle", text: "", textColor: "WindowText" },
+        style: { type: "LabelStyle", text: "", textRole: "WindowText" },
         desiredSize: { type: "Size", width: 0, height: 22 },
         desiredSizeOverride: true
       },

@@ -41,7 +41,22 @@ namespace codetools
     class BobLanguageController;
     class BobService;
     class CppLanguageController;
+    class DesignerCommandsController;
+    class FormatController;
+    class BranchController;
+    class ChangesController;
+    class RepositoryController;
+    class SshKeyController;
+    class GitController;
+    class GitDiffController;
+    class GitEditorController;
     class LanguageCommandsController;
+    class FindInFilesController;
+    class GoToController;
+    class QuickPickController;
+    class ReferencesController;
+    class ToolbarsController;
+    class ToolbarTray;
     class WorkspaceController;
 
     // What the command line asked for.
@@ -79,6 +94,7 @@ namespace codetools
         void frameWillClose() override;
 
     private:
+        bool themePosted_ = false;   // ThemeEvents is to be fired
         // Windows is shutting down or signing out: held up while files have unsaved edits. Windows then shows the user our
         // reason, with "shut down anyway" and "cancel"; no question of our own can be up at that point.
         void sessionMayEnd(bool& canEnd);
@@ -86,6 +102,10 @@ namespace codetools
         // Tools > Options: writes the settings file, then loads it.
         void showOptions();
         void bindMenus();
+        // After bindMenus(): the buttons' names and keys are the menu items'.
+        void addToolbars();
+        void saveToolbars();   // to the user's settings
+        void saveSetting(const std::string& key, const std::optional<std::wstring>& value, const std::string& failed);
         void setStatus(const std::string& text);
         void addTestClassEdit(newui::MenuBar& bar);
         void setFolderText(const std::string& folder);
@@ -123,7 +143,21 @@ namespace codetools
         BobLanguageController* bob_ = nullptr;   // owned (createOwned)
         BobClassesController* bobClasses_ = nullptr;   // owned (createOwned)
         CppLanguageController* cpp_ = nullptr;   // owned (createOwned)
+        DesignerCommandsController* designerCommands_ = nullptr;
+        FormatController* format_ = nullptr;   // owned (createOwned)
+        GitController* git_ = nullptr;         // owned (createOwned), as the four below
+        GitDiffController* gitDiffs_ = nullptr;
+        GitEditorController* gitEditors_ = nullptr;
+        ChangesController* changes_ = nullptr;
+        BranchController* branches_ = nullptr;
+        RepositoryController* repository_ = nullptr;
+        SshKeyController* sshKeys_ = nullptr;
         LanguageCommandsController* languageCommands_ = nullptr;   // owned (createOwned)
+        ReferencesController* references_ = nullptr;   // owned (createOwned), as the next three
+        QuickPickController* quickPick_ = nullptr;
+        GoToController* goTo_ = nullptr;
+        FindInFilesController* findInFiles_ = nullptr;
+        ToolbarsController* toolbars_ = nullptr;
         newui::StatusPane* statusMessage_ = nullptr;
         newui::StatusPane* statusDebug_ = nullptr;
         newui::StatusPane* statusFolder_ = nullptr;

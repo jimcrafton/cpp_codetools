@@ -50,6 +50,9 @@ public:
     std::unique_ptr<OutputParser> parser(const std::string& choice) const override;
 
     // Only bob has these.
+    // The next Build is for debugging: every unit gets -g, said in the output when the profile has none, and one built
+    // without debug information is built again.
+    void debugNextBuild(bool debug) { debugNext_ = debug; }
     bob::Project project() const;
     bool projectOk() const;
     // The bobc the runs use, once known (after the first run started).
@@ -60,12 +63,14 @@ public:
 private:
     // Whether a unit's output is newer than everything it is built from (call with nothing locked).
     static bool upToDate(const bob::Project& project, const bob::Profile& profile, const bob::Target& target,
-                         const std::vector<bob::BuildUnit>& order, std::size_t index, const std::set<std::string>& rebuilt);
+                         const std::vector<bob::BuildUnit>& order, std::size_t index, const std::set<std::string>& rebuilt,
+                         bool needsDebugInfo);
     void bump() { ++version_; }
 
     const std::filesystem::path folder_;
     mutable std::mutex mutex_;
     std::atomic<std::uint64_t> version_{1};
+    std::atomic<bool> debugNext_{false};
     bob::Project project_;
     std::vector<std::string> errors_;
     std::string watched_;
@@ -74,5 +79,8 @@ private:
     bool bobcJson_ = false;
     std::string bobcJsonKey_;
 };
+
+// Whether a file bobc wrote was built with -g: an image names its PDB, a module's .lib holds CodeView sections.
+bool hasBobDebugInfo(const std::filesystem::path& file);
 
 } // namespace build

@@ -40,6 +40,7 @@ struct ProcessOptions {
     std::optional<Environment> env;  // empty: this process's
     bool lowPriority = true;
     bool input = false;              // stdin is a pipe fed by Process::write (else NUL)
+    std::function<void(const char* data, std::size_t size)> rawOutput;   // set: stdout's bytes as they come, instead of lines
     LineHandler errorLines;          // set: stderr gets its own pipe and lines (else it joins stdout)
     std::size_t maxLineBytes = 0;    // > 0: a longer line is dropped, not buffered, and reported to oversizeLine
     std::function<void(std::size_t bytes)> oversizeLine;   // worker thread

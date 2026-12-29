@@ -1,11 +1,14 @@
 #include "DocumentTabs.h"
+#include "ExplorerModel.h"
 #include "HiddenBuffer.h"
 #include "TextEncoding.h"
+#include "ThemeEvents.h"
 
 #include <newui/layout.h>
 #include <newui/rootview.h>
 
 #include <newui/runloop.h>
+#include <newui/uicolormanager.h>
 #include <newui/utils.h>
 #include <newui/win32/nativehandles.h>
 
@@ -138,6 +141,10 @@ namespace CodeToolsVsix
         tabControl_->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
         tabControl_->onTabChanged.add(this, &DocumentTabs::handleTabChanged);
         addChild(tabControl_);
+        connect(ThemeEvents::instance().onChanged, [this](ThemeEvents&) {
+            refreshIcons();   // the light and dark ones are different files
+            return newui::SyncReturn::Ignored;
+        });
     }
 
     DocumentTabs::~DocumentTabs()
@@ -319,6 +326,7 @@ namespace CodeToolsVsix
 
         auto* page = new EditorPage();
         page->setTitle(titleFor(path, false));
+        page->setIcons(iconsFor(path, type));
         page->attach(editor.get());
         NativeEditor* raw = editor.get();
         raw->setStateChangedHandler([this]() { refreshTitles(); });
@@ -484,6 +492,7 @@ namespace CodeToolsVsix
         tab.group = 0;
         tab.label.clear();
         tabs_.push_back(std::move(tab));
+        page->setIcons(iconsFor(tabs_.back().path, tabs_.back().type));
         tabControl_->addTab(titleFor(tabs_.back().path, false, tabs_.back().state), page);
         if (select) {
             tabControl_->selectTab(tabs_.size() - 1);
@@ -536,6 +545,7 @@ namespace CodeToolsVsix
         }
         auto* page = new EditorPage();
         page->setTitle(titleFor(path, true));
+        page->setIcons(iconsFor(path, type));
         page->attach(editor.get());
         NativeEditor* raw = editor.get();
         raw->setStateChangedHandler([this]() { refreshTitles(); });
@@ -619,6 +629,7 @@ namespace CodeToolsVsix
         }
         syncWindows();
         notifyActiveSource();
+        onStateChanged(*this);
         return true;
     }
 
@@ -645,6 +656,9 @@ namespace CodeToolsVsix
             item.kind = "tab";
             item.text = tabs_[i].page != nullptr ? tabs_[i].page->title() : std::string();
             item.detail = newui::wideToUtf8(tabs_[i].path);
+            for (const std::string& icon : tabs_[i].page != nullptr ? tabs_[i].page->icons() : std::vector<std::string>()) {
+                item.parent += (item.parent.empty() ? "" : " ") + std::filesystem::u8path(icon).stem().u8string();
+            }
             item.selected = i == shown;
             // Where its button is, in this view's coordinates (a driver clicks it).
             if (newui::SubView* button = tabControl_ != nullptr ? tabControl_->tabButton(i) : nullptr) {
@@ -654,6 +668,36 @@ namespace CodeToolsVsix
                 item.bounds = newui::Rect(at.x - origin.x, at.y - origin.y, b.width(), b.height());
             }
             out.push_back(std::move(item));
+        }
+    }
+
+    std::vector<std::string> DocumentTabs::iconsFor(const std::wstring& path, DocumentType type) const
+    {
+        const bool dark = newui::UIColorManager::isDarkMode();
+        std::string file = newui::wideToUtf8(path);
+        std::vector<std::string> icons;
+        if (type == DocumentType::Diff) {
+            file = file.substr(0, file.rfind(" ("));   // "a.cpp (staged changes)": the file it is of
+        } else if (const std::string state = fileStates_ != nullptr ? fileStates_->iconFor(file, dark) : std::string(); !state.empty()) {
+            icons.push_back(state);
+        }
+        ExplorerNode node;
+        node.kind = ExplorerNode::Kind::File;
+        node.text = std::filesystem::u8path(file).filename().u8string();
+        icons.push_back(explorerIconPath(explorerIconFor(node), dark));
+        return icons;
+    }
+
+    void DocumentTabs::setFileStates(std::shared_ptr<const ExplorerFileStates> states)
+    {
+        fileStates_ = std::move(states);
+        refreshIcons();
+    }
+
+    void DocumentTabs::refreshIcons()
+    {
+        for (Tab& tab : tabs_) {
+            tab.page->setIcons(iconsFor(tab.path, tab.type));
         }
     }
 
@@ -676,6 +720,7 @@ namespace CodeToolsVsix
             }
             tab.wasDirty = dirty;
             tab.page->setTitle(titleFor(tab.path, dirty, tab.state));
+            tab.page->setIcons(iconsFor(tab.path, tab.type));
         }
         bool hiddenChanged = false;
         for (Tab& tab : hidden_) {
@@ -690,12 +735,14 @@ namespace CodeToolsVsix
         if (hiddenChanged) {
             onHiddenChanged(*this);
         }
+        onStateChanged(*this);
     }
 
     newui::SyncReturn DocumentTabs::handleTabChanged(newui::TabControl&, std::size_t)
     {
         syncWindows();
         notifyActiveSource();
+        onStateChanged(*this);
         return newui::SyncReturn::Handled;
     }
 

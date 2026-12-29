@@ -42,7 +42,7 @@ public:
 private:
     mutable std::mutex mutex_;
     ClangIndex index_;
-    std::unique_ptr<CXTranslationUnitImpl, TranslationUnitDeleter> unit_;   // after index_: freed before it
+    mutable std::unique_ptr<CXTranslationUnitImpl, TranslationUnitDeleter> unit_;   // after index_: freed before it. A crash drops it
     std::string path_;
     std::vector<std::string> args_;
     std::string parsed_;   // the text of the last parse

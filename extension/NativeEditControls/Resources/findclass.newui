@@ -16,7 +16,7 @@
         type: "Label",
         name: "missingLabel",
         text: "",
-        style: { type: "LabelStyle", text: "", wordWrap: true, textColor: "WindowText" },
+        style: { type: "LabelStyle", text: "", wordWrap: true, textRole: "WindowText" },
         desiredSize: { type: "Size", width: 0, height: 36 },
         desiredSizeOverride: true
       },

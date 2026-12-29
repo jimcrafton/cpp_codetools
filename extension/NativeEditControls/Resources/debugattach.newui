@@ -17,7 +17,7 @@
         type: "Label",
         name: "filterLabel",
         text: "Process name filter",
-        style: { type: "LabelStyle", text: "Process name filter", textColor: "WindowText" },
+        style: { type: "LabelStyle", text: "Process name filter", textRole: "WindowText" },
         desiredSize: { type: "Size", width: 0, height: 20 },
         desiredSizeOverride: true
       },
@@ -54,7 +54,7 @@
         type: "Label",
         name: "symbolsLabel",
         text: "Symbol path (blank: default)",
-        style: { type: "LabelStyle", text: "Symbol path (blank: default)", textColor: "WindowText" },
+        style: { type: "LabelStyle", text: "Symbol path (blank: default)", textRole: "WindowText" },
         desiredSize: { type: "Size", width: 0, height: 20 },
         desiredSizeOverride: true
       },
@@ -68,7 +68,7 @@
         type: "Label",
         name: "hintLabel",
         text: "",
-        style: { type: "LabelStyle", text: "", wordWrap: true, textColor: "DisabledText" },
+        style: { type: "LabelStyle", text: "", wordWrap: true, textRole: "DisabledText" },
         desiredSize: { type: "Size", width: 0, height: 40 },
         desiredSizeOverride: true
       },

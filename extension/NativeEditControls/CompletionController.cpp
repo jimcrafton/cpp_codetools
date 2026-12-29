@@ -119,7 +119,7 @@ namespace CodeToolsVsix
         else if (kind == "class" || kind == "protocol") {
             name = "symbols/class";
         }
-        else if (kind == "record") {
+        else if (kind == "record" || kind == "struct") {
             name = "symbols/struct";
         }
         else if (kind == "enum" || kind == "member") {
@@ -443,6 +443,10 @@ namespace CodeToolsVsix
         const bool lineStart = offset > all.length() || before == u'\n' || before == u'\r';
         // Asked on every letter typed, so only for the ranges here: a big file has over a million.
         const auto covered = [&text](std::size_t at) {
+            const std::string token = text.tokenStyleAt(at);
+            if (token == "comment" || token == "string") {
+                return true;
+            }
             const std::vector<newui::text::TextStyleRange> ranges = text.styleRangesAt(HighlightController::kColorsLayer, at);
             return std::any_of(ranges.begin(), ranges.end(), [](const newui::text::TextStyleRange& range) {
                 return range.style == "comment" || range.style == "string";

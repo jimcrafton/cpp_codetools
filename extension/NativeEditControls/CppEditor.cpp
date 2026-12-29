@@ -13,6 +13,8 @@
 #include "TextEncoding.h"
 #include "Logging.h"
 
+#include "EditorNotice.h"
+
 #include <cpptools/compileflags.h>
 #include <cpptools/parser.h>
 #include <cpptools/projectindex.h>
@@ -22,8 +24,10 @@
 
 #include <newui/fontmanager.h>
 #include <newui/keyboard_constants.h>
+#include <newui/uiinputmanager.h>
 #include <newui/layout.h>
 #include <newui/menus.h>
+#include <newui/mouse_constants.h>
 #include <newui/runloop.h>
 #include <newui/rootview.h>
 #include <newui/texthistory.h>
@@ -299,6 +303,18 @@ namespace CodeToolsVsix
         breadcrumb_ = breadcrumb;
         breadcrumbConnection_ = breadcrumb->onMouseUp.add(this, &CppEditor::handleBreadcrumbClicked);
 
+        notice_ = new EditorNotice();
+        host->addChild(notice_);
+        noticeConnection_ = notice_->onAction.add([this](EditorNotice&) {
+            if (!languageNotice_.empty()) {
+                onNoticeAction.syncCall(*this);
+            } else {
+                // Not inside the button's own event: the notice goes.
+                newui::RunLoop::current().post(this, [this]() { analyzeAnyway(); });
+            }
+            return newui::SyncReturn::Handled;
+        });
+
         // The source is hosted by a ScrollView, which scrolls it (a TextControl has no scrollbar of its own).
         auto* scrollView = new newui::ScrollView();
         scrollView->setName("cppEditorScroll");
@@ -336,12 +352,21 @@ namespace CodeToolsVsix
 
         textControl->model().onChanged.add([this](newui::Model&) {
             ++editVersion_;
+            // Before the highlighter hears of the change. Only ever less: undoing past the limit doesn't flip it back.
+            if (const Analysis allowed = analysisFor(textControl_ != nullptr ? textControl_->model().length() : 0); allowed > analysis_) {
+                setAnalysis(allowed);
+            }
             hideHover();   // what it said may no longer hold
+            clearLink();
             markDirty();
             scheduleCompletionRefresh();
             userTyped();
             return newui::SyncReturn::Handled;
             });
+        textControl->model().onHistoryChanged.add([this](auto&&...) {
+            historyChanged();
+            return newui::SyncReturn::Ignored;
+        });
         textControl->controller().onEditStateChanged.add([this](newui::TextController&) {
             caretMoved();
             return newui::SyncReturn::Ignored;
@@ -357,7 +382,15 @@ namespace CodeToolsVsix
         charTypedConnection_ = textControl->onCharTyped.add(this, &CppEditor::handleCharTyped);
         mouseLeftConnection_ = textControl->onMouseLeft.add(this, &CppEditor::handleMouseLeft);
         mouseDownConnection_ = textControl->onMouseDown.add(this, &CppEditor::handleMouseDown);
+        mouseUpConnection_ = textControl->onMouseUp.add(this, &CppEditor::handleMouseUp);
+        keyUpConnection_ = textControl->onKeyUp.add(this, &CppEditor::handleKeyUp);
+        scrolledConnection_ = textControl->onScrollOffsetChanged.add(this, &CppEditor::handleScrolled);
         textControl->foldingController()->onMarginClicked.add([this](newui::TextFoldingController&, std::size_t line) {
+            if (fixMarkShown(line))
+            {
+                onFixMarkClicked(*this, line);
+                return newui::SyncReturn::Handled;
+            }
             if (marginClicked_)
             {
                 marginClicked_(line + 1);
@@ -379,15 +412,19 @@ namespace CodeToolsVsix
 
         // Colors and folds follow the text, off the UI thread; a slower pass parses it with libclang
         // for syntax-error squiggles.
-        highlight_ = std::make_unique<HighlightController>(*textControl, &analyzeCpp);
+        highlight_ = std::make_unique<HighlightController>(*textControl, cppLexer());
         document_ = std::make_shared<CppDocument>();
         applyFileKind(FileKind::Cpp);
         highlight_->setProblemFilter([this](std::size_t layer, std::vector<newui::text::TextStyleRange>& ranges) {
             return holdProblems(layer, ranges);
         });
         highlight_->setOnOverlayApplied([this](HighlightOverlay& overlay) {
-            if (const auto* functions = std::any_cast<std::vector<FunctionRange>>(&overlay.extra); functions != nullptr && find_ != nullptr) {
-                find_->setFunctionRanges(*functions);
+            if (auto* analysis = std::any_cast<CppAnalysis>(&overlay.extra); analysis != nullptr) {
+                if (find_ != nullptr) {
+                    find_->setFunctionRanges(analysis->functions);
+                }
+                cppProblems_ = std::move(analysis->problems);
+                onCppProblems(*this);
             }
             stopLoadingAnimation();
             if (status_ != nullptr) {
@@ -410,8 +447,8 @@ namespace CodeToolsVsix
 
         // Find / Replace / Go to line: overlays added to the same host as the two panes.
         find_ = std::make_unique<FindReplaceController>(*host, *textControl, highlight_.get());
-        find_->setRenameProvider([document = document_](const std::wstring& text, std::size_t offset) {
-            return renameOccurrencesAt(text, offset, document);
+        find_->setRenameProvider([this, document = document_](const std::wstring& text, std::size_t offset) {
+            return analyzes() ? renameOccurrencesAt(text, offset, document) : std::vector<RenameRange>();
         });
         find_->setRenameChecker([document = document_](const std::wstring& text, std::size_t offset, const std::wstring& newName) {
             return document->session().renameConflict(wideToUtf8(text.substr(0, offset)).size(), wideToUtf8(newName));
@@ -467,7 +504,10 @@ namespace CodeToolsVsix
         if (key.rfind("CodeTools.editor.", 0) == 0) {
             applySettings();
         }
-        if (key == Settings::kInactiveNotes.key && highlight_ != nullptr) {
+        if (key == Settings::kSemanticHighlighting.key && highlight_ != nullptr) {
+            highlight_->clearMeanings();
+        }
+        if ((key == Settings::kInactiveNotes.key || key == Settings::kSemanticHighlighting.key) && highlight_ != nullptr) {
             highlight_->rerunOverlay();
         }
         return newui::SyncReturn::Ignored;
@@ -516,13 +556,14 @@ namespace CodeToolsVsix
     void CppEditor::applyFileKind(FileKind kind)
     {
         fileKind_ = kind;
-        if (breadcrumb_ != nullptr && breadcrumb_->isVisible() != (kind == FileKind::Bob)) {
-            breadcrumb_->setVisible(kind == FileKind::Bob);
+        const bool outlined = kind == FileKind::Bob && analysis_ != Analysis::None;
+        if (breadcrumb_ != nullptr && breadcrumb_->isVisible() != outlined) {
+            breadcrumb_->setVisible(outlined);
             if (host_ != nullptr) {
                 host_->updateLayout();
             }
         }
-        if (kind != FileKind::Bob) {
+        if (!outlined) {
             outline_.clear();
         }
         if (find_ != nullptr) {
@@ -533,21 +574,22 @@ namespace CodeToolsVsix
         }
         switch (kind) {
             case FileKind::Cpp:
-                highlight_->setAnalyzer(&analyzeCpp);
-                highlight_->setOverlayAnalyzer([document = document_](const std::wstring& text) {
-                    return analyzeCppDiagnostics(text, document);
+                highlight_->setLexer(cppLexer());
+                highlight_->clearMeanings();
+                highlight_->setStagedOverlayAnalyzer([document = document_](const std::wstring& text, const OverlayAsk& ask) {
+                    return analyzeCppDiagnostics(text, document, {}, ask);
                 });
                 break;
             case FileKind::CMake:
-                highlight_->setAnalyzer(&analyzeCMake);
+                highlight_->setLexer(cmakeLexer());
                 highlight_->clearOverlayAnalyzer();
                 break;
             case FileKind::Bob:
-                highlight_->setAnalyzer(&analyzeBob);
+                highlight_->setLexer(bobLexer());
                 highlight_->clearOverlayAnalyzer();
                 break;
             case FileKind::Python:
-                highlight_->setAnalyzer(&analyzePython);
+                highlight_->setLexer(pythonLexer());
                 highlight_->clearOverlayAnalyzer();
                 break;
             case FileKind::Plain:
@@ -555,7 +597,103 @@ namespace CodeToolsVsix
                 highlight_->clearOverlayAnalyzer();
                 break;
         }
+        if (analysis_ != Analysis::Full) {
+            highlight_->clearOverlayAnalyzer();
+        }
+        if (!cppProblems_.empty()) {
+            cppProblems_.clear();   // another file's, or no longer looked for
+            onCppProblems(*this);
+        }
+        if (analysis_ == Analysis::None) {
+            highlight_->clearAnalyzer();
+        }
         applyAppearance();
+    }
+
+    CppEditor::Analysis CppEditor::analysisFor(std::size_t length) const
+    {
+        const auto over = [length](const Settings::Def& limit) {
+            const int megabytes = Settings::instance().getInt(limit, 0, Settings::kMaxLargeFileMb);
+            return megabytes != 0 && length > static_cast<std::size_t>(megabytes) * kMegabyte;
+        };
+        if (analyzeAnyway_) {
+            return Analysis::Full;
+        }
+        return over(Settings::kLargeFileColorsMb) ? Analysis::None : over(Settings::kLargeFileAnalysisMb) ? Analysis::ColorsOnly : Analysis::Full;
+    }
+
+    void CppEditor::setAnalysis(Analysis analysis)
+    {
+        if (analysis == analysis_) {
+            return;
+        }
+        analysis_ = analysis;
+        applyFileKind(fileKind_);
+        if (!analyzes()) {
+            CompletionUnits::instance().drop(document_.get());
+            stopLoadingAnimation();
+            if (highlight_ != nullptr) {
+                highlight_->setOccurrenceRanges({});
+            }
+            publishUnsavedText();   // takes back what was
+        } else if (fileKind_ == FileKind::Cpp) {
+            startLoadingAnimation();
+        }
+        if (highlight_ != nullptr) {
+            highlight_->rerun();
+        }
+        if (status_ != nullptr) {
+            status_->refresh();
+        }
+        refreshNotice();
+    }
+
+    void CppEditor::analyzeAnyway()
+    {
+        analyzeAnyway_ = true;
+        setAnalysis(Analysis::Full);
+    }
+
+    void CppEditor::analyzeAgain()
+    {
+        if (highlight_ != nullptr) {
+            highlight_->rerunOverlay();
+        }
+    }
+
+    std::string CppEditor::largeFileMessage() const
+    {
+        const bool analyzed = fileKind_ == FileKind::Cpp || fileKind_ == FileKind::Bob;   // by more than a lexer
+        std::string off;
+        if (analysis_ == Analysis::None && fileKind_ != FileKind::Plain) {
+            off = fileKind_ == FileKind::Python ? "colors" : "colors, folding";
+        }
+        if (analysis_ != Analysis::Full && analyzed) {
+            off += (off.empty() ? "" : ", ") + std::string("errors, completion and Go to Definition");
+        }
+        return off.empty() ? off : "Large file. Turned off to keep the editor fast: " + off + ".";
+    }
+
+    void CppEditor::setNotice(const std::string& message, const std::string& action)
+    {
+        languageNotice_ = message;
+        languageNoticeAction_ = action;
+        refreshNotice();
+    }
+
+    void CppEditor::refreshNotice()
+    {
+        if (notice_ == nullptr) {
+            return;
+        }
+        const std::string large = largeFileMessage();
+        if (!languageNotice_.empty()) {
+            notice_->show(languageNotice_, languageNoticeAction_);
+        } else if (!large.empty()) {
+            notice_->show(large, "Turn on");
+        } else {
+            notice_->hide();
+        }
     }
 
     const char* CppEditor::appearanceLanguage(FileKind kind)
@@ -593,6 +731,7 @@ namespace CodeToolsVsix
         const Settings& settings = Settings::instance();
         if (textControl_ != nullptr) {
             textControl_->setWordWrap(settings.getBool(Settings::kWordWrap));
+            setAnalysis(analysisFor(textControl_->model().length()));
         }
         if (highlight_ != nullptr) {
             highlight_->setFadeInactive(settings.getBool(Settings::kFadeInactive));
@@ -675,6 +814,10 @@ namespace CodeToolsVsix
         {
             breadcrumb_->onMouseUp.remove(breadcrumbConnection_);
         }
+        if (notice_ != nullptr)
+        {
+            notice_->onAction.remove(noticeConnection_);
+        }
         if (textControl_ != nullptr)
         {
             textControl_->onKeyDownFirst.remove(typingKeyConnection_);
@@ -683,6 +826,9 @@ namespace CodeToolsVsix
             textControl_->onMouseMove.remove(mouseMoveConnection_);
             textControl_->onMouseLeft.remove(mouseLeftConnection_);
             textControl_->onMouseDown.remove(mouseDownConnection_);
+            textControl_->onMouseUp.remove(mouseUpConnection_);
+            textControl_->onKeyUp.remove(keyUpConnection_);
+            textControl_->onScrollOffsetChanged.remove(scrolledConnection_);
         }
         if (loadingProgressTimer_ != newui::RunLoop::kInvalidTimerHandle)
         {
@@ -701,7 +847,7 @@ namespace CodeToolsVsix
             status_->caretMoved();
         }
         refreshBreadcrumb();
-        if (highlight_ == nullptr || textControl_ == nullptr || document_ == nullptr)
+        if (highlight_ == nullptr || textControl_ == nullptr || document_ == nullptr || !analyzes())
         {
             return newui::SyncReturn::Ignored;
         }
@@ -737,6 +883,16 @@ namespace CodeToolsVsix
     newui::SyncReturn CppEditor::handleTypingKey(newui::TextControl& /*sender*/, std::uint32_t keyMask, std::uint32_t key)
     {
         hideHover();
+        if (key == newui::vkCtrl)
+        {
+            const newui::RootView* root = textControl_ != nullptr ? textControl_->rootView() : nullptr;
+            if (root != nullptr && root->hoveredSubView() == textControl_ && pointerIsOver())
+            {
+                followLink(textControl_->screenToLocal(newui::UIInputManager::instance().pointerScreenPosition()));
+            }
+            return newui::SyncReturn::Ignored;
+        }
+        clearLink();
         if (fileKind_ == FileKind::Plain || textControl_ == nullptr || textControl_->controller().hasExtraCursors()) {
             return newui::SyncReturn::Ignored;
         }
@@ -788,7 +944,7 @@ namespace CodeToolsVsix
 
     void CppEditor::refreshOutline()
     {
-        if (fileKind_ != FileKind::Bob || textControl_ == nullptr) {
+        if (fileKind_ != FileKind::Bob || textControl_ == nullptr || analysis_ == Analysis::None) {
             return;
         }
         outlineFromServer_ = serverOutlineVersion_ == editVersion_;
@@ -804,6 +960,22 @@ namespace CodeToolsVsix
         serverOutline_ = std::move(items);
         serverOutlineVersion_ = version;
         refreshOutline();
+    }
+
+    void CppEditor::setServerMeanings(std::uint64_t version, const std::vector<cpptools::SemanticToken>& tokens)
+    {
+        if (version != editVersion_ || highlight_ == nullptr || !Settings::instance().getBool(Settings::kSemanticHighlighting)) {
+            return;
+        }
+        const std::wstring text = newui::toWideString(textControl_->model().text());
+        highlight_->setMeanings(semanticColors(text, tokens, 0, text.size()));
+    }
+
+    void CppEditor::clearServerMeanings()
+    {
+        if (highlight_ != nullptr) {
+            highlight_->clearMeanings();
+        }
     }
 
     void CppEditor::refreshBreadcrumb()
@@ -941,7 +1113,11 @@ namespace CodeToolsVsix
     {
         // What kind of file this is decides what analyzes it: libclang must not parse a CMakeLists.txt.
         const FileKind kind = fileKindFor(path);
+        const std::u16string content = newui::fromWide(utf8ToWide(contentUtf8));
+        analyzeAnyway_ = analyzeAnyway_ && std::filesystem::path(path) == registeredPath_;   // a reload keeps it
+        analysis_ = analysisFor(content.size());
         applyFileKind(kind);
+        refreshNotice();
 
         // The parse pretends the text is this file (so its own directory is searched for includes).
         CompletionUnits::instance().drop(document_.get());   // it was another file's
@@ -949,16 +1125,19 @@ namespace CodeToolsVsix
         registerForEdits(path);
 
         // The first parse runs on the overlay pass (can take over a second); the bar says "working" until it lands.
-        if (kind == FileKind::Cpp) {
+        if (kind == FileKind::Cpp && analyzes()) {
             startLoadingAnimation();
         } else {
             stopLoadingAnimation();
         }
 
-        textControl_->setText(newui::fromWide(utf8ToWide(contentUtf8)));
+        settingText_ = true;
+        textControl_->setText(content);
+        settingText_ = false;
         typingEnded();
         clearDirty();
-        if (kind != FileKind::Cpp && status_ != nullptr) {
+        historyChanged();
+        if ((kind != FileKind::Cpp || !analyzes()) && status_ != nullptr) {
             status_->refresh();   // no problems to show: the previous file's are gone
         }
 
@@ -996,7 +1175,7 @@ namespace CodeToolsVsix
             marks->shown = 0;
         }
         const std::vector<BuildProblem> added(problems.begin() + std::ptrdiff_t(marks->shown), problems.end());
-        for (newui::text::TextStyleRange& range : buildProblemRanges(added, newui::toWideString(textControl_->text())))
+        for (newui::text::TextStyleRange& range : buildProblemRanges(added, textControl_->model().snapshot()))
         {
             ranges.push_back(std::move(range));
         }
@@ -1027,7 +1206,7 @@ namespace CodeToolsVsix
             marks = buildMarks_.end() - 1;
         }
         const std::size_t layer = HighlightController::kBuildLayer + std::size_t(marks - buildMarks_.begin());
-        std::vector<newui::text::TextStyleRange> ranges = buildProblemRanges(problems, newui::toWideString(textControl_->text()));
+        std::vector<newui::text::TextStyleRange> ranges = buildProblemRanges(problems, textControl_->model().snapshot());
         holdProblems(layer, ranges);
         textControl_->setStyleLayer(layer, std::move(ranges));
         if (status_ != nullptr)
@@ -1106,9 +1285,8 @@ namespace CodeToolsVsix
             return false;
         }
         static const std::vector<newui::text::TextStyleRange> none;
-        const std::wstring text = newui::toWideString(textControl_->text());
         std::vector<newui::text::TextStyleRange> show = problemsWhileTyping(ranges,
-            layer < textControl_->styleLayerCount() ? textControl_->styleLayer(layer) : none, text,
+            layer < textControl_->styleLayerCount() ? textControl_->styleLayer(layer) : none, textControl_->model().snapshot(),
             textControl_->controller().cursors().front().caret, typing_);
         const bool same = show.size() == ranges.size() &&
             std::equal(show.begin(), show.end(), ranges.begin(), [](const auto& a, const auto& b) { return a.style == b.style; });
@@ -1116,7 +1294,7 @@ namespace CodeToolsVsix
         {
             return false;
         }
-        heldProblems_[layer] = FoundProblems{ std::move(ranges), std::hash<std::wstring>()(text) };
+        heldProblems_[layer] = FoundProblems{ std::move(ranges), textControl_->model().snapshot() };
         ranges = std::move(show);
         return true;
     }
@@ -1127,12 +1305,12 @@ namespace CodeToolsVsix
         {
             return;
         }
-        const std::size_t text = std::hash<std::wstring>()(newui::toWideString(textControl_->text()));
+        const newui::text::PieceTree text = textControl_->model().snapshot();
         std::map<std::size_t, FoundProblems> held;
         held.swap(heldProblems_);
         for (auto& [layer, found] : held)
         {
-            if (found.text != text)
+            if (!found.text.equals(text))
             {
                 continue;   // edited since: what is found in the new text follows
             }
@@ -1159,8 +1337,17 @@ namespace CodeToolsVsix
         return problemMessagesAt({ &there }, offset);
     }
 
-    newui::SyncReturn CppEditor::handleMouseMove(newui::View& /*sender*/, const newui::Point& point, std::uint32_t /*buttons*/, std::uint32_t /*keys*/)
+    newui::SyncReturn CppEditor::handleMouseMove(newui::View& /*sender*/, const newui::Point& point, std::uint32_t buttons, std::uint32_t keys)
     {
+        const std::uint32_t modifiers = keys & (newui::kmShift | newui::kmCtrl | newui::kmAlt);
+        if (modifiers == newui::kmCtrl && (buttons & newui::mbmLeftButton) == 0)
+        {
+            followLink(point);
+        }
+        else if (modifiers != newui::kmCtrl)
+        {
+            clearLink();
+        }
         const newui::TextController& controller = textControl_->controller();
         std::string message;
         if (const std::size_t annotation = controller.annotationAt(point); annotation < controller.lineAnnotations().size())
@@ -1210,7 +1397,7 @@ namespace CodeToolsVsix
 
     bool CppEditor::describeAt(std::size_t offset)
     {
-        if (fileKind_ != FileKind::Cpp || document_ == nullptr || highlight_ == nullptr)
+        if (fileKind_ != FileKind::Cpp || !analyzes() || document_ == nullptr || highlight_ == nullptr)
         {
             return false;
         }
@@ -1282,7 +1469,7 @@ namespace CodeToolsVsix
 
     bool CppEditor::completeAt(std::size_t offset)
     {
-        if (fileKind_ != FileKind::Cpp || document_ == nullptr || highlight_ == nullptr)
+        if (fileKind_ != FileKind::Cpp || !analyzes() || document_ == nullptr || highlight_ == nullptr)
         {
             return false;
         }
@@ -1300,7 +1487,7 @@ namespace CodeToolsVsix
 
     bool CppEditor::signaturesAt(std::size_t offset)
     {
-        if (fileKind_ != FileKind::Cpp || document_ == nullptr || highlight_ == nullptr)
+        if (fileKind_ != FileKind::Cpp || !analyzes() || document_ == nullptr || highlight_ == nullptr)
         {
             return false;
         }
@@ -1323,7 +1510,7 @@ namespace CodeToolsVsix
 
     bool CppEditor::goToDefinition()
     {
-        if (fileKind_ != FileKind::Cpp || document_ == nullptr || highlight_ == nullptr || textControl_ == nullptr)
+        if (fileKind_ != FileKind::Cpp || !analyzes() || document_ == nullptr || highlight_ == nullptr || textControl_ == nullptr)
         {
             return false;
         }
@@ -1405,15 +1592,136 @@ namespace CodeToolsVsix
         problemTooltip_.hide();
     }
 
-    newui::SyncReturn CppEditor::handleMouseDown(newui::View& /*sender*/, const newui::Point& /*point*/, std::uint32_t /*buttons*/, std::uint32_t /*keys*/)
+    newui::SyncReturn CppEditor::handleMouseDown(newui::View& /*sender*/, const newui::Point& point, std::uint32_t buttons, std::uint32_t keys)
     {
         hideHover();
+        linkPressed_.reset();
+        const std::uint32_t modifiers = keys & (newui::kmShift | newui::kmCtrl | newui::kmAlt);
+        const std::size_t offset = textControl_->controller().characterAt(point);
+        if (modifiers == newui::kmCtrl && (buttons & newui::mbmLeftButton) != 0 && fileKind_ != FileKind::Plain && offset != newui::TextController::npos)
+        {
+            const LinkText link = linkTextAt(textControl_->model().snapshot(), offset, fileKind_ == FileKind::Cpp);
+            if (link.length > 0)
+            {
+                linkPressed_ = link;
+            }
+        }
         return newui::SyncReturn::Ignored;
+    }
+
+    newui::SyncReturn CppEditor::handleMouseUp(newui::View& /*sender*/, const newui::Point& point, std::uint32_t /*buttons*/, std::uint32_t /*keys*/)
+    {
+        // At the button's release: a drag from there selects, and the text may scroll away under a held button.
+        const std::optional<LinkText> pressed = std::exchange(linkPressed_, std::nullopt);
+        const std::size_t offset = pressed ? textControl_->controller().characterAt(point) : newui::TextController::npos;
+        if (offset == newui::TextController::npos || !(linkTextAt(textControl_->model().snapshot(), offset, fileKind_ == FileKind::Cpp) == *pressed))
+        {
+            return newui::SyncReturn::Ignored;
+        }
+        clearLink();
+        textControl_->controller().setCursors({ { offset, offset } });   // the press put it beside the letter
+        onLinkClicked(*this);
+        return newui::SyncReturn::Ignored;
+    }
+
+    newui::SyncReturn CppEditor::handleKeyUp(newui::View& /*sender*/, std::uint32_t /*keyMask*/, int /*character*/, int /*repeats*/, std::uint32_t key)
+    {
+        if (key == newui::vkCtrl)
+        {
+            clearLink();
+        }
+        return newui::SyncReturn::Ignored;
+    }
+
+    newui::SyncReturn CppEditor::handleScrolled(newui::View& /*sender*/, const newui::Point& /*offset*/)
+    {
+        onScrolled(*this);
+        return newui::SyncReturn::Ignored;
+    }
+
+    void CppEditor::followLink(const newui::Point& point)
+    {
+        const std::size_t offset = analyzes() && fileKind_ != FileKind::Plain ? textControl_->controller().characterAt(point) : newui::TextController::npos;
+        const LinkText link = offset != newui::TextController::npos
+            ? linkTextAt(textControl_->model().snapshot(), offset, fileKind_ == FileKind::Cpp) : LinkText{};
+        if (link == link_)
+        {
+            return;
+        }
+        clearLink();
+        link_ = link;
+        if (link.length > 0)
+        {
+            onLinkAsked(*this, offset);
+        }
+    }
+
+    void CppEditor::clearLink()
+    {
+        link_ = LinkText{};
+        if (!linkShown_)
+        {
+            return;
+        }
+        linkShown_ = false;
+        textControl_->setStyleLayer(HighlightController::kLinkLayer, {});
+        textControl_->cursor().setCursorKind(cursorBeforeLink_);
+        if (textControl_->rootView() != nullptr)
+        {
+            textControl_->rootView()->refreshCursor();
+        }
+    }
+
+    void CppEditor::showLink(std::size_t offset, std::uint64_t version)
+    {
+        if (linkShown_ || version != editVersion_ || offset < link_.start || offset >= link_.start + link_.length)
+        {
+            return;
+        }
+        linkShown_ = true;
+        textControl_->setStyleLayer(HighlightController::kLinkLayer, { { link_.start, link_.length, kLinkStyleName } });
+        cursorBeforeLink_ = textControl_->cursorKind();
+        textControl_->cursor().setCursorKind(newui::CursorKind::Hand);
+        if (textControl_->rootView() != nullptr)
+        {
+            textControl_->rootView()->refreshCursor();
+        }
+    }
+
+    void CppEditor::findLink(std::size_t offset)
+    {
+        if (fileKind_ != FileKind::Cpp || !analyzes() || document_ == nullptr || highlight_ == nullptr)
+        {
+            return;
+        }
+        highlight_->requestLookup([this, document = document_, offset, version = editVersion_](const std::wstring& text) -> std::function<void()> {
+            bool found = false;
+            try
+            {
+                const std::string utf8 = wideToUtf8(text);
+                if (!document->session().holds(utf8))
+                {
+                    document->session().update(document->path(), utf8, document->flags().args);
+                }
+                cpptools::SymbolLocation at;
+                found = document->session().definitionAt(utf8LengthOf(text, offset), at);
+            }
+            catch (...)
+            {
+                // a failed parse: nothing to go to
+            }
+            if (!found)
+            {
+                return nullptr;
+            }
+            return [this, offset, version]() { showLink(offset, version); };
+        });
     }
 
     newui::SyncReturn CppEditor::handleMouseLeft(newui::View& /*sender*/, const newui::Point& /*point*/, std::uint32_t /*buttons*/, std::uint32_t /*keys*/)
     {
         hideHover();
+        clearLink();
         return newui::SyncReturn::Ignored;
     }
 
@@ -1497,6 +1805,35 @@ namespace CodeToolsVsix
         return true;
     }
 
+    float CppEditor::scrollTop() const
+    {
+        return scrollView_ != nullptr ? scrollView_->vBar()->value() : 0.0f;
+    }
+
+    void CppEditor::setScrollTop(float top)
+    {
+        if (scrollView_ != nullptr && textControl_ != nullptr)
+        {
+            scrollView_->vBar()->setValue(top > 0.0f ? top : 0.0f);
+            textControl_->keepScrollPosition();
+        }
+    }
+
+    void CppEditor::previewLine(std::size_t line)
+    {
+        if (textControl_ == nullptr || line == 0)
+        {
+            return;
+        }
+        const auto& storage = textControl_->model().storage();
+        const std::size_t last = storage.lineOfOffset(textControl_->model().length());
+        newui::TextController& controller = textControl_->controller();
+        controller.ensureLayoutUpToDate();
+        const newui::text::TextLayoutEngine& layout = controller.layoutEngine();
+        const float top = layout.lineTop(layout.lineAt(storage.lineStart(line - 1 < last ? line - 1 : last)));
+        setScrollTop(top - controller.textArea().height() / 3.0f);
+    }
+
     bool CppEditor::save(const wchar_t* filePath, std::size_t filePathLength)
     {
         if (!textControl_)
@@ -1532,7 +1869,7 @@ namespace CodeToolsVsix
         }
         const std::string path = cpptools::ProjectIndex::normalizePath(registeredPath_.generic_u8string());
         std::shared_ptr<const std::string> text;
-        if (isDirty()) {
+        if (isDirty() && analyzes()) {
             const std::u16string& now = textControl_->text();
             text = std::make_shared<const std::string>(wideToUtf8(newui::toWide(now), now.size()));
         }
@@ -1711,8 +2048,132 @@ namespace CodeToolsVsix
             pos = end + 1;
         }
         textControl_->setMarkColumnVisible(true);
-        textControl_->setGutterMarks(std::move(marks));
+        hostMarks_ = std::move(marks);
+        showGutterMarks();
         return true;
+    }
+
+    bool CppEditor::fixMarkShown(std::size_t line) const
+    {
+        return std::binary_search(fixLines_.begin(), fixLines_.end(), line) &&
+               std::none_of(hostMarks_.begin(), hostMarks_.end(), [line](const newui::GutterMark& mark) { return mark.line == line; });
+    }
+
+    std::pair<std::size_t, std::size_t> CppEditor::linesOnScreen() const
+    {
+        if (textControl_ == nullptr)
+        {
+            return { 0, 0 };
+        }
+        const newui::text::TextRange visible = textControl_->controller().visibleText(textControl_->controller().textArea().height());
+        const newui::text::TextStorage& text = textControl_->model().storage();
+        return { text.lineOfOffset(visible.start()), text.lineOfOffset(visible.end()) };
+    }
+
+    void CppEditor::showGutterMarks()
+    {
+        std::vector<newui::GutterMark> marks = hostMarks_;
+        for (const std::size_t line : fixLines_)
+        {
+            if (fixMarkShown(line))
+            {
+                marks.push_back({ line, newui::GutterMarkKind::Suggestion });
+            }
+        }
+        textControl_->setGutterMarks(std::move(marks));
+    }
+
+    void CppEditor::setFixLines(std::vector<std::size_t> lines)
+    {
+        std::sort(lines.begin(), lines.end());
+        if (textControl_ == nullptr || lines == fixLines_)
+        {
+            return;
+        }
+        fixLines_ = std::move(lines);
+        showGutterMarks();
+    }
+
+    std::vector<std::pair<std::size_t, std::size_t>> CppEditor::selectedLines() const
+    {
+        std::vector<std::pair<std::size_t, std::size_t>> lines;
+        if (textControl_ == nullptr)
+        {
+            return lines;
+        }
+        const newui::text::PieceTree text = textControl_->model().snapshot();
+        for (const newui::text::TextCursor& cursor : textControl_->controller().cursors())
+        {
+            const std::size_t first = text.lineOfOffset(cursor.start());
+            std::size_t last = text.lineOfOffset(cursor.end());
+            if (last > first && text.lineStart(last) == cursor.end())
+            {
+                --last;   // the selection ends before that line
+            }
+            lines.push_back({ first, last });
+        }
+        return lines;
+    }
+
+    CppEditor::FormatReport CppEditor::formatNow(const FormatAsk& ask)
+    {
+        if (textControl_ == nullptr)
+        {
+            return { false, false, 0, "there is no text" };
+        }
+        const std::wstring text = newui::toWideString(textControl_->text());
+        return applyFormat(text, planFormat(text, ask));
+    }
+
+    void CppEditor::formatLater(const FormatAsk& ask)
+    {
+        if (highlight_ == nullptr)
+        {
+            onFormatted(*this, formatNow(ask));
+            return;
+        }
+        highlight_->requestLookup([this, ask, version = editVersion_](const std::wstring& text) -> std::function<void()> {
+            return [this, version, text, plan = planFormat(text, ask)]() {
+                onFormatted(*this, version == editVersion_ ? applyFormat(text, plan)
+                                                           : FormatReport{ false, false, 0, "Not formatted: the text changed meanwhile" });
+            };
+        }, true);
+    }
+
+    CppEditor::FormatReport CppEditor::applyFormat(const std::wstring& text, const FormatPlan& plan)
+    {
+        FormatReport report{ plan.ok, plan.noStyle, plan.edits.size(), plan.message };
+        if (!plan.ok || plan.edits.empty())
+        {
+            return report;
+        }
+        newui::TextController& controller = textControl_->controller();
+        std::vector<newui::text::TextCursor> cursors = controller.cursors();
+        // What stays where it is on the screen: the caret's line, or the first one shown when the caret isn't.
+        controller.ensureLayoutUpToDate();
+        const float top = scrollTop();
+        std::size_t anchor = cursors.empty() ? 0 : cursors.front().caret;
+        float anchorTop = controller.layoutEngine().lineTop(controller.layoutEngine().lineAt(anchor));
+        if (anchorTop < top || anchorTop >= top + controller.textArea().height())
+        {
+            const std::size_t first = controller.layoutEngine().lineAtY(top + kFirstLineSlack);
+            anchor = controller.layoutEngine().lineStart(first);
+            anchorTop = controller.layoutEngine().lineTop(first);
+        }
+        if (!replaceDocumentEdits(joinEdits(text, plan.edits, kFormatEdits)))
+        {
+            return { false, false, 0, "the editor refused the change (read-only?)" };
+        }
+        for (newui::text::TextCursor& cursor : cursors)
+        {
+            cursor.anchor = mapThroughEdits(text, plan.edits, cursor.anchor);
+            cursor.caret = mapThroughEdits(text, plan.edits, cursor.caret);
+        }
+        controller.setCursors(cursors);
+        controller.ensureLayoutUpToDate();
+        const newui::text::TextLayoutEngine& layout = controller.layoutEngine();
+        setScrollTop(layout.lineTop(layout.lineAt(mapThroughEdits(text, plan.edits, anchor))) - (anchorTop - top));
+        return report;
     }
 
     bool CppEditor::highlightLines(const EditorCommandArgs* args)
@@ -1765,6 +2226,27 @@ namespace CodeToolsVsix
         }
         highlight_->setTargetRanges({ { start, end > start ? end - start : 1, kTargetStyleName } });
         return true;
+    }
+
+    bool CppEditor::canUndo() const
+    {
+        return textControl_ != nullptr && textControl_->canUndo();
+    }
+
+    bool CppEditor::canRedo() const
+    {
+        return textControl_ != nullptr && textControl_->canRedo();
+    }
+
+    void CppEditor::historyChanged()
+    {
+        if (settingText_ || (canUndo() == couldUndo_ && canRedo() == couldRedo_))
+        {
+            return;
+        }
+        couldUndo_ = canUndo();
+        couldRedo_ = canRedo();
+        notifyStateChanged();
     }
 
     bool CppEditor::execCommand(EditorCommand command, std::uint32_t flags, const EditorCommandArgs* args)

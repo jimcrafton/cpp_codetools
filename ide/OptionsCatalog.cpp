@@ -2,6 +2,8 @@
 
 #include "StateFile.h"
 
+#include <cpptools_codegen/formatting.h>
+
 #include <lex/json5_edit.h>
 #include <newui/utils.h>
 
@@ -91,6 +93,11 @@ namespace codetools
         static const std::vector<OptionGroup> kGroups = {
             { "Text Editor", "Text Editor", "How the code editors behave." },
             { "Text Editor/C++", "C++", "The C++ editor. Changes apply to open editors." },
+            { "Text Editor/Git", "Git", "What the editor shows from the repository a file is in." },
+            { "Text Editor/Formatting", "Formatting", "Format Document and Format Selection: clang-format, for C, C++, JSON and the other languages it knows." },
+            { "Text Editor/bob", "bob", "The bob editor. bob's own front end checks and completes as you type." },
+            { "Text Editor/Large Files", "Large Files",
+              "What is turned off in large files, so they open and type fast. A line above the text says so and can turn it back on." },
             { kFontsAndColors, "Fonts and Colors",
               "Each language's font and colors, light and dark. A language takes what it doesn't set from All languages." },
             { "Designer", "Designer", "The .newui designer. Pane widths apply to designers opened afterward." },
@@ -98,6 +105,7 @@ namespace codetools
             { "Build", "Build", "Building and running the open folder." },
             { "Build/Tools and Directories", "Tools and Directories",
               "Folders for every project you open, separated by ; in a list. A change applies from the next build." },
+            { "Debugger", "Debugger", "Debugging C++ and bob programs." },
             { "Terminal", "Terminal", "The Terminal panel." },
             { "Claude", "Claude", "The Claude panel and what MCP clients may do in this window." },
             { "Claude/Panel", "Panel", "The Claude panel. It never starts a paid call by itself." },
@@ -112,6 +120,12 @@ namespace codetools
     {
         static const std::vector<OptionDef> kOptions = {
             boolOption(S::kWordWrap, "Text Editor/C++", "Word wrap", "Wrap long lines instead of scrolling sideways."),
+            boolOption(S::kSemanticHighlighting, "Text Editor/C++", "Color names by meaning",
+                       "Give the names in C++ and bob files the colors set under \"Names\" in Fonts and Colors: a field, a parameter, a macro. "
+                       "Needs the file's analysis."),
+            boolOption(S::kGitBlame, "Text Editor/Git", "Who changed the line",
+                       "Show who last changed the caret's line, when, and the commit's summary at the end of the line."),
+            choiceOption(S::kDiffLayout, "Text Editor/Git", "Diffs open", "As one text or as two. The switch in a diff changes this too.", { "unified", "side by side" }),
             boolOption(S::kInactiveNotes, "Text Editor/C++", "Notes on inactive code",
                        "Show a short note, such as \"inactive: depends on FEATURE_X\", after the first line the preprocessor skips."),
             boolOption(S::kFadeInactive, "Text Editor/C++", "Fade inactive code", "Keep syntax colors in skipped code, faded toward the background."),
@@ -128,6 +142,23 @@ namespace codetools
                       "A tab in a source excerpt is shown as this many columns.", 1, 16, "columns"),
             intOption(S::kMinimapWidth, "Text Editor/C++", "Minimap width",
                       "The strip beside the scrollbar that shows matches and problems.", 12, 200, "DIP"),
+            choiceOption(S::kFormatFallbackStyle, "Text Editor/Formatting", "Style without a .clang-format",
+                         "A .clang-format above the file is always used. For a file without one: this style, or none, which leaves it as it is.",
+                         cpptools_codegen::fallbackStyles()),
+            boolOption(S::kFormatOnSave, "Text Editor/Formatting", "Format on save", "Format a file each time it is saved, as an undo step of its own."),
+            intOption(S::kLargeFileAnalysisMb, "Text Editor/Large Files", "Analysis up to",
+                      "Larger C++ and bob files open without errors, completion and Go to Definition, and a C++ one's symbols aren't read "
+                      "(from the next time the folder is opened). 0: no limit.", 0, S::kMaxLargeFileMb, "MB"),
+            intOption(S::kLargeFileColorsMb, "Text Editor/Large Files", "Colors and folding up to",
+                      "Larger files of any language open without those too. 0: no limit.", 0, S::kMaxLargeFileMb, "MB"),
+            intOption(S::kSearchMaxFileMb, "Text Editor/Large Files", "Find in Files up to",
+                      "Larger files are skipped by Find in Files, which says how many. 0: no limit.", 0, S::kMaxLargeFileMb, "MB"),
+            choiceOption(S::kBobAnalysis, "Text Editor/bob", "bob analysis",
+                         "Where bob's front end runs. In a separate process (bobc --serve) a crash can't harm codetools; it needs a "
+                         "built bobc, which can't be rebuilt while it runs.",
+                         { "in process", "separate process" }),
+            intOption(S::kBobTimeLimit, "Text Editor/bob", "Analysis time limit",
+                      "A file bob hasn't answered for in this time isn't analyzed again until its text changes.", 1, 3600, "s"),
             intOption(S::kToolboxWidth, "Designer", "Toolbox width", "Width of the toolbox pane.", 120, 800, "DIP"),
             intOption(S::kPropertiesWidth, "Designer", "Properties width", "Width of the properties pane.", 160, 900, "DIP"),
             intOption(S::kCanvasWidth, "Designer", "Blank canvas width", "Width of the design surface for a new, empty document.", 100, 4000, "DIP"),
@@ -157,6 +188,12 @@ namespace codetools
                        "qemu-system-x86_64.exe, for running uefi targets. Empty: PATH, then C:\\Program Files\\qemu."),
             textOption(S::kBobOvmf, "Build/Tools and Directories", "OVMF firmware",
                        "The UEFI firmware QEMU boots (edk2-x86_64-code.fd). Empty: share\\edk2-x86_64-code.fd beside QEMU."),
+            boolOption(S::kBreakOnBobTraps, "Debugger", "Break on bob traps",
+                       "Stop at the line of a bob program that traps, such as an index out of range, before the program ends."),
+            boolOption(S::kBreakOnBobContracts, "Debugger", "Break on contract failures",
+                       "Stop at a pre, post or check that: of a bob program that fails."),
+            boolOption(S::kShowExternalCode, "Debugger", "Show external code",
+                       "List every frame in the call stack. Off: frames without source and bob's runtime are one row, which a click opens."),
             textOption(S::kTerminalProfiles, "Terminal", "Profiles",
                        "The shells a new tab offers, separated by ; and the default first: PowerShell, Command Prompt, Developer PowerShell, "
                        "or your own as Name = command line."),

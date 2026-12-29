@@ -16,6 +16,7 @@
 
 namespace CodeToolsVsix
 {
+    struct ExplorerFileStates;
     class EditorPage;
 
     // Several documents open at once, one tab each (the testharness's stand-in for VS's own document
@@ -70,6 +71,8 @@ namespace CodeToolsVsix
         newui::Delegate<DocumentTabs, const std::wstring&, bool&> onHiddenChangedOnDisk;
         // A hidden buffer came or went, was saved, or its text changed state (dirty or not).
         newui::Delegate<DocumentTabs> onHiddenChanged;
+        // A tab was opened, closed or selected, or an editor's dirty, undo or redo state changed.
+        newui::Delegate<DocumentTabs> onStateChanged;
 
         // Before the window or folder closes: the unsaved hidden buffers are asked about once (onHiddenSettleAsked,
         // naming their edits), then all hidden buffers close. Save runs `saveAll` (false: nothing closes). False when
@@ -101,7 +104,9 @@ namespace CodeToolsVsix
         // Re-labels every tab: the file name, plus " *" while its editor has unsaved changes. Call
         // after anything that can change that (a save, an edit's dirty flag turning on).
         void refreshTitles();
-        // GUI tests: a "tab" item for each tab (its title, detail = its path, selected = the one shown).
+        // What version control says about the files: its icon goes before a tab's own. Null: none is shown.
+        void setFileStates(std::shared_ptr<const ExplorerFileStates> states);
+        // GUI tests: a "tab" item for each tab (its title, detail = its path, parent = its icons' names, selected = the one shown).
         void automationItems(std::vector<newui::AutomationItem>& out) const override;
 
         // Called with the path of a C++ source whenever it becomes the selected tab (opened, switched to, or what is left
@@ -167,6 +172,9 @@ namespace CodeToolsVsix
         newui::SyncReturn handleDiskChanges(newui::FileWatcher& sender, const newui::FileWatcher::Changes& changes);
 
         newui::SyncReturn handleTabChanged(newui::TabControl& sender, std::size_t index);
+        // A tab's icons: version control's, when it has something to say, and the file type's.
+        std::vector<std::string> iconsFor(const std::wstring& path, DocumentType type) const;
+        void refreshIcons();
         void syncWindows();
         void notifyActiveSource();
 
@@ -174,6 +182,7 @@ namespace CodeToolsVsix
         ActiveSourceHandler activeSourceHandler_;
         ChangedOnDiskHandler changedOnDiskHandler_;
         std::unique_ptr<newui::FileWatcher> watcher_;   // created with the first open file, if a loop is pumping
+        std::shared_ptr<const ExplorerFileStates> fileStates_;
         bool applyingDiskChanges_ = false;              // a prompt is up: its own events are not nested inside it
         newui::TabControl* tabControl_ = nullptr;
         std::vector<Tab> tabs_;   // index-aligned with tabControl_'s tabs

@@ -85,12 +85,19 @@ struct InactiveRegion {
     std::vector<std::string> macros;
 };
 
+// Where the analyzed file names a macro: a use, one inside another's argument too, a #define, an #ifdef or defined().
+struct MacroNamePlace {
+    std::size_t offset = 0;                // bytes into the content
+    bool definition = false;
+};
+
 struct MacroAnalysis {
     bool ok = false;                       // false: the tool could not run at all
     std::vector<MacroDefinitionInfo> definitions;
     std::vector<MacroUseInfo> uses;
     std::vector<MacroWarning> warnings;
     std::vector<InactiveRegion> inactive;
+    std::vector<MacroNamePlace> names;     // as met; a place can be there twice
 };
 
 // Preprocesses `content` as the file `path` with the compile arguments `args` (what cpptools::compileFlagsFor

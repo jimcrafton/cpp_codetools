@@ -61,6 +61,9 @@ namespace codetools
         static constexpr long long kClassEditWaitSeconds = 30;      // class_edit waits this long for the edit's checks
         static constexpr long long kMaxClassEditWaitSeconds = 120;
         static constexpr int kClassEditPollMs = 100;
+        static constexpr long long kSymbolWaitSeconds = 120;       // a search over a large project
+        static constexpr int kSymbolPollMs = 30;
+        static constexpr std::size_t kSymbolsListed = 50;   // by workspace_symbols, unless it says how many
 
         static constexpr int kDefaultBuildWaitSeconds = 600;
         // run_script
@@ -179,6 +182,7 @@ namespace codetools
             Script,    // run_script: every time, at every policy
             Question,  // add_target: its plan's own question (a download), at every policy
             Project,   // new_project: every time, at every policy
+            Commit,    // git_commit: every time, at every policy
             Command    // terminal_run: at every policy, unless always allowed
         };
         enum class Verdict
@@ -220,6 +224,7 @@ namespace codetools
             std::vector<ScriptModule> modules;   // Script
             std::string question;   // Question: the plan's; Project: what it would make
             std::vector<std::string> details;   // Question, Project: the bar's second row, a line each
+            std::vector<std::string> files;   // Commit: what goes into it
             std::string projectPlan;   // Project: every file and its text; what is made must still be this
             scripting::TerminalPlan plan;        // Command
         };
@@ -256,6 +261,11 @@ namespace codetools
         mcp::JsonReply openDocument(const json5::value& args);
         mcp::JsonReply readDocument(const json5::value& args);
         mcp::JsonReply editDocument(const json5::value& args);
+        // UI thread: reads the text and keeps the work under "formatId"; finishFormat() has it done, on the client's thread.
+        mcp::JsonReply startFormat(const json5::value& args);
+        mcp::JsonReply finishFormat(const json5::value& args, mcp::JsonReply started);
+        std::map<unsigned long long, scripting::DocumentFormat> formats_;   // UI thread
+        unsigned long long lastFormat_ = 0;
         mcp::JsonReply saveDocument(const json5::value& args);
         mcp::JsonReply closeDocument(const json5::value& args);
         mcp::JsonReply listCommands();
@@ -282,6 +292,16 @@ namespace codetools
         mcp::JsonReply classRead(const std::string& name, const json5::value& args);
         mcp::JsonReply classEdit(const json5::value& args);
         mcp::JsonReply callClassEdit(const json5::value& args);
+        // Waits for the checks of the edit in `applied` (its editId): the answer is its `texts` and `lists`, and what they found.
+        mcp::JsonReply withEditChecks(const json5::value& args, const mcp::JsonReply& applied, const std::vector<const char*>& texts,
+                                      const std::vector<const char*>& lists);
+        // find_references, rename_symbol, workspace_symbols and search_files (McpSymbolTools.cpp): started on the UI thread, finished from the pipe's.
+        mcp::JsonReply startSymbols(const std::string& name, const json5::value& args);
+        // git_* (McpSymbolTools.cpp): started and waited for as the searches are.
+        mcp::JsonReply startGit(const std::string& name, const json5::value& args);
+        void checkCommit(PermissionRequest& request, const json5::value& args);
+        mcp::JsonReply finishSymbols(const std::string& name, const json5::value& args, mcp::JsonReply started);
+        mcp::JsonReply renameAnswer(unsigned long long id);
         mcp::JsonReply diagramEdit(const json5::value& args);
         // run_script and script_* (McpScriptTools.cpp). checkScript and scriptText throw HostError; checkScript fills the
         // request and shows the file. startScript runs what the user allowed. scriptResult is for the pipe thread.

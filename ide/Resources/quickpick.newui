@@ -1,0 +1,34 @@
+// The quick pick (ide/QuickPickView): Go to Symbol, Go to File. Its rows go into quickPickRows.
+{
+  meta: { author: "", date: "2026-12-27", copyright: "", version: "0.1.0" },
+  type: "SubView",
+  visible: true,
+  name: "quickPickContent",
+  style: { type: "ViewStyle", backgroundRole: "ControlBackground", borderRole: "ControlBorder", borderWidth: 1 },
+  layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch", spacing: 4, padding: 8 },
+  childViews: [
+    {
+      type: "TextField",
+      name: "quickPickText",
+      visible: true,
+      desiredSize: { type: "Size", width: 0, height: 28 },
+      desiredSizeOverride: true
+    },
+    {
+      type: "SubView",
+      name: "quickPickRows",
+      visible: true,
+      layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
+      layoutParams: { type: "FlexLayoutParams", weight: 1 }
+    },
+    {
+      // What is still being read, "more...", or why there is nothing.
+      type: "Label",
+      name: "quickPickNote",
+      text: "",
+      style: { type: "LabelStyle", text: "", textRole: "MutedText", textAlignment: "Left" },
+      desiredSize: { type: "Size", width: 0, height: 20 },
+      desiredSizeOverride: true
+    }
+  ]
+}

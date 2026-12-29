@@ -238,6 +238,26 @@ namespace CodeToolsVsix
         return HighlightResult();
     }
 
+    HighlightLexer cppLexer()
+    {
+        return { &lex::cppLanguage(), /*cppFolds=*/true, nullptr };
+    }
+
+    HighlightLexer cmakeLexer()
+    {
+        return { &lex::cmakeLanguage(), false, &cmakeFoldsFor };
+    }
+
+    HighlightLexer bobLexer()
+    {
+        return { &lex::bobLanguage(), false, &bobFoldsFor };
+    }
+
+    HighlightLexer pythonLexer()
+    {
+        return { &lex::pythonLanguage(), false, nullptr };
+    }
+
     HighlightResult analyzeCpp(const std::wstring& text)
     {
         HighlightResult result;

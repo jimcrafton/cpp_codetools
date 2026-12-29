@@ -224,7 +224,7 @@ namespace CodeToolsVsix
         std::atomic<unsigned> generation{0};
     };
 
-    DesignerView* DesignerView::create(newui::RootView& root, newui::SubView* contentHost)
+    DesignerView* DesignerView::create(newui::RootView& root, newui::SubView* contentHost, bool ownBar)
     {
         auto* view = root.createOwned<DesignerView>();
         if (view == nullptr) {
@@ -239,7 +239,7 @@ namespace CodeToolsVsix
         view->setVisible(true);
         view->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
         host->addChild(view);
-        view->setupUI(root);
+        view->setupUI(root, ownBar);
         return view;
     }
 
@@ -271,7 +271,14 @@ namespace CodeToolsVsix
         return newui::SyncReturn::Ignored;
     }
 
-    bool DesignerView::setupUI(newui::RootView& rootRef)
+    void DesignerView::notifyStateChanged()
+    {
+        if (!isDestroying()) {
+            onStateChanged(*this);
+        }
+    }
+
+    bool DesignerView::setupUI(newui::RootView& rootRef, bool ownBar)
     {
         newui::RootView* root = &rootRef;
         viewDesignerController_ = createOwned<ViewDesignerController>();
@@ -301,9 +308,8 @@ namespace CodeToolsVsix
         ownLayout->setPadding(0.0f);
         setLayout(std::move(ownLayout));
 
-        newui::ViewBuilder<Workspace> workspaceBuilder;
-        workspaceBuilder.layoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
-        workspace_ = workspaceBuilder.build();
+        workspace_ = new Workspace(ownBar);
+        workspace_->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
         addChild(workspace_);
 
         // Selection + handles (designer-plan.md 6.1 item 3) - root owns the
@@ -339,6 +345,7 @@ namespace CodeToolsVsix
         connect(workspace_->onSurfaceChanged, [this](Workspace&) {
             selectionOverlay_->setVisible(designerSurfaceShown());
             if (newui::RootView* shown = rootView()) shown->redraw();
+            notifyStateChanged();
             return newui::SyncReturn::Handled;
         });
         connect(root->onMouseDown, [this](auto&&... a) { return handleMouseDownForSelection(std::forward<decltype(a)>(a)...); });
@@ -533,8 +540,6 @@ namespace CodeToolsVsix
                 });
         }
 
-        connect(workspace_->modeControl()->onSelectionChanged, [this](auto&&... a) { return handleModeChanged(std::forward<decltype(a)>(a)...); });
-
         // A layer over the canvas well, which owns it.
         menuDesigner_ = workspace_->canvasWell()->createOwned<MenuDesigner>();
         workspace_->canvasWell()->addChild(menuDesigner_);
@@ -576,11 +581,14 @@ namespace CodeToolsVsix
         // see workspace_->newButton() etc.'s own header comment
         // (Workspace.h) for why. Control::onClick, inherited by
         // ToolbarButton - not a ToolbarButton-specific delegate.
-        connect(workspace_->newButton()->onClick, [this](auto&&... a) { return handleNewClicked(std::forward<decltype(a)>(a)...); });
-        connect(workspace_->openButton()->onClick, [this](auto&&... a) { return handleOpenClicked(std::forward<decltype(a)>(a)...); });
-        connect(workspace_->saveButton()->onClick, [this](auto&&... a) { return handleSaveClicked(std::forward<decltype(a)>(a)...); });
-        connect(workspace_->undoButton()->onClick, [this](auto&&... a) { return handleUndoClicked(std::forward<decltype(a)>(a)...); });
-        connect(workspace_->redoButton()->onClick, [this](auto&&... a) { return handleRedoClicked(std::forward<decltype(a)>(a)...); });
+        if (ownBar) {
+            connect(workspace_->modeControl()->onSelectionChanged, [this](auto&&... a) { return handleModeChanged(std::forward<decltype(a)>(a)...); });
+            connect(workspace_->newButton()->onClick, [this](auto&&... a) { return handleNewClicked(std::forward<decltype(a)>(a)...); });
+            connect(workspace_->openButton()->onClick, [this](auto&&... a) { return handleOpenClicked(std::forward<decltype(a)>(a)...); });
+            connect(workspace_->saveButton()->onClick, [this](auto&&... a) { return handleSaveClicked(std::forward<decltype(a)>(a)...); });
+            connect(workspace_->undoButton()->onClick, [this](auto&&... a) { return handleUndoClicked(std::forward<decltype(a)>(a)...); });
+            connect(workspace_->redoButton()->onClick, [this](auto&&... a) { return handleRedoClicked(std::forward<decltype(a)>(a)...); });
+        }
 
         // View::addChild()/setLayout() (which the ViewBuilder chain above
         // runs through) only ever call updateLayout() - never markDirty()/
@@ -733,24 +741,17 @@ namespace CodeToolsVsix
         add(*order, "Bring Forward", [this] { reorderSelection(ZOrderOp::BringForward); }, true, "Ctrl+PgUp");
         add(*order, "Send Backward", [this] { reorderSelection(ZOrderOp::SendBackward); }, true, "Ctrl+PgDn");
 
-        // Alignment needs at least two controls whose position is their own; distribution three.
-        std::size_t free = 0;
-        for (newui::SubView* selected : viewDesignerController_->selected()) {
-            if (hasFreeGeometry(selected)) {
-                ++free;
-            }
-        }
-        newui::MenuItem* align = add(menu, "Align", [] {}, free >= 2);
+        newui::MenuItem* align = add(menu, "Align", [] {}, canArrange(2));
         add(*align, "Left", [this] { alignSelection(AlignKind::Left); });
         add(*align, "Center", [this] { alignSelection(AlignKind::HorizontalCenter); });
         add(*align, "Right", [this] { alignSelection(AlignKind::Right); });
         add(*align, "Top", [this] { alignSelection(AlignKind::Top); });
         add(*align, "Middle", [this] { alignSelection(AlignKind::VerticalMiddle); });
         add(*align, "Bottom", [this] { alignSelection(AlignKind::Bottom); });
-        newui::MenuItem* space = add(menu, "Space Evenly", [] {}, free >= 3);
+        newui::MenuItem* space = add(menu, "Space Evenly", [] {}, canArrange(3));
         add(*space, "Horizontally", [this] { distributeSelection(DistributeKind::Horizontal); });
         add(*space, "Vertically", [this] { distributeSelection(DistributeKind::Vertical); });
-        newui::MenuItem* size = add(menu, "Make Same Size", [] {}, free >= 2);
+        newui::MenuItem* size = add(menu, "Make Same Size", [] {}, canArrange(2));
         add(*size, "Width", [this] { matchSizeSelection(MatchSizeKind::Width); });
         add(*size, "Height", [this] { matchSizeSelection(MatchSizeKind::Height); });
         add(*size, "Both", [this] { matchSizeSelection(MatchSizeKind::Both); });
@@ -1669,6 +1670,7 @@ namespace CodeToolsVsix
         workspace_->propertiesPane()->setSelection(shown != nullptr ? shown : idleSelection());
         workspace_->documentOutlinePane()->setSelectedComponent(shown);
         rootView()->markDirty();
+        notifyStateChanged();
     }
 
     newui::Component* DesignerView::selectedComponent() const
@@ -1871,6 +1873,7 @@ namespace CodeToolsVsix
                 }
             }
         }
+        notifyStateChanged();
         return newui::SyncReturn::Ignored;
     }
 
@@ -2029,6 +2032,7 @@ namespace CodeToolsVsix
     {
         workspace_->componentTray()->refresh();
         refreshSourceIfUnedited();
+        notifyStateChanged();   // a controller may have come or gone
         return newui::SyncReturn::Handled;
     }
 
@@ -2534,27 +2538,25 @@ namespace CodeToolsVsix
         return cpptools_codegen::defaultHandlerName(view.name(), delegateName);
     }
 
-    void DesignerView::wireDelegateAs(newui::Component& view, const std::string& delegateName, const std::string& handlerName,
-                                        bool reuseExisting)
+    bool DesignerView::canCreateController() const
     {
-        if (!handlerName.empty()) {
-            const bool identifier = !std::isdigit(static_cast<unsigned char>(handlerName[0])) &&
-                std::all_of(handlerName.begin(), handlerName.end(), [](char c) {
-                    return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
-                });
-            if (!identifier) {
-                setDelegateStatusMessage("\"" + handlerName + "\" isn't a valid C++ name");
-                return;
-            }
+        if (document_ == nullptr || !document_->hasFilePath() || shape_ != DocumentShape::Frame) {
+            return false;
         }
+        const ControllerChoice choice = chooseController();
+        return choice.chosen == nullptr && choice.candidates.empty();
+    }
+
+    bool DesignerView::ensureController()
+    {
         if (document_ == nullptr || !document_->hasFilePath() || shape_ != DocumentShape::Frame) {
             setDelegateStatusMessage("Save the document first - its controller is created next to it");
-            return;
+            return false;
         }
 
         if (const ControllerChoice choice = chooseController(); choice.chosen == nullptr && choice.candidates.size() > 1) {
             setDelegateStatusMessage(ambiguousControllerMessage(choice.candidates));
-            return;
+            return false;
         }
         if (!controllerRef()) {
             const std::filesystem::path documentPath(utf8ToWide(document_->filePath()));
@@ -2570,7 +2572,7 @@ namespace CodeToolsVsix
                 onNewControllerPrompt.syncCallFirst(*this, documentPath, className, header, chosen);
                 if (!chosen) {
                     setDelegateStatusMessage("Cancelled - no controller created");
-                    return;
+                    return false;
                 }
                 className = chosen->className;
                 header = chosen->header;
@@ -2578,27 +2580,47 @@ namespace CodeToolsVsix
             switch (createController(className, header)) {
             case CreateControllerStatus::Created:
             case CreateControllerStatus::Adopted:
+                setDelegateStatusMessage("The controller is " + className + " in " + header);
                 break;
             case CreateControllerStatus::ExistsWithout:
                 setDelegateStatusMessage(header + " already exists but doesn't define " + className);
-                return;
+                return false;
             case CreateControllerStatus::WriteFailed:
                 setDelegateStatusMessage("Couldn't create " + header);
-                return;
+                return false;
             case CreateControllerStatus::NotLocal:
                 setDelegateStatusMessage(controllerHeaderNotLocalMessage(controllerHeaderPath(documentPath, header)));
-                return;
+                return false;
             default:
                 setDelegateStatusMessage("Couldn't create a controller for this document");
-                return;
+                return false;
             }
         }
 
-        const std::optional<ControllerRef> controller = controllerRef();
-        if (!controller) {
+        if (!controllerRef()) {
             setDelegateStatusMessage("Couldn't create a controller for this document");
+            return false;
+        }
+        return true;
+    }
+
+    void DesignerView::wireDelegateAs(newui::Component& view, const std::string& delegateName, const std::string& handlerName,
+                                        bool reuseExisting)
+    {
+        if (!handlerName.empty()) {
+            const bool identifier = !std::isdigit(static_cast<unsigned char>(handlerName[0])) &&
+                std::all_of(handlerName.begin(), handlerName.end(), [](char c) {
+                    return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
+                });
+            if (!identifier) {
+                setDelegateStatusMessage("\"" + handlerName + "\" isn't a valid C++ name");
+                return;
+            }
+        }
+        if (!ensureController()) {
             return;
         }
+        const std::optional<ControllerRef> controller = controllerRef();
         const std::string controllerClass = controller->className;
         wireDelegate(view, delegateName, handlerName,
             [this, delegateName, controllerClass](WireResult result) {
@@ -3008,6 +3030,7 @@ namespace CodeToolsVsix
             refreshUndoRedoButtons();
             workspace_->showMode(Workspace::kSourceModeSegment);
             rootView()->markDirty();
+            notifyStateChanged();
             return true;
         }
 
@@ -3026,6 +3049,7 @@ namespace CodeToolsVsix
         refreshUndoRedoButtons();
         workspace_->showMode(Workspace::kDesignModeSegment);
         rootView()->markDirty();
+        notifyStateChanged();
         return true;
     }
 
@@ -3296,6 +3320,28 @@ namespace CodeToolsVsix
         action.undoIt = [apply]() { apply(false); };
         undoStack_.push(std::move(action));
         return true;
+    }
+
+    bool DesignerView::canArrange(std::size_t count) const
+    {
+        if (!canvasShown()) {
+            return false;
+        }
+        std::size_t free = 0;
+        for (const newui::SubView* selected : viewDesignerController_->selected()) {
+            free += hasFreeGeometry(selected) ? 1 : 0;
+        }
+        return free >= count;
+    }
+
+    bool DesignerView::canReorder() const
+    {
+        return canvasShown() && !viewDesignerController_->selected().empty();
+    }
+
+    bool DesignerView::hasSelection() const
+    {
+        return canvasShown() && (!viewDesignerController_->selected().empty() || selectedComponent() != nullptr);
     }
 
     bool DesignerView::reorderSelection(ZOrderOp op)
@@ -3843,22 +3889,36 @@ namespace CodeToolsVsix
         return newui::SyncReturn::Ignored;
     }
 
+    bool DesignerView::canUndo() const
+    {
+        return sourceMode_ && workspace_ != nullptr ? workspace_->sourceView()->textControl()->canUndo() : undoStack_.canUndo();
+    }
+
+    bool DesignerView::canRedo() const
+    {
+        return sourceMode_ && workspace_ != nullptr ? workspace_->sourceView()->textControl()->canRedo() : undoStack_.canRedo();
+    }
+
     void DesignerView::refreshUndoRedoButtons()
     {
         if (workspace_ == nullptr) {
             return;
         }
+        if (canUndo() != couldUndo_ || canRedo() != couldRedo_) {
+            couldUndo_ = canUndo();
+            couldRedo_ = canRedo();
+            notifyStateChanged();
+        }
+        if (workspace_->undoButton() != nullptr) {
+            workspace_->undoButton()->setEnabled(canUndo());
+            workspace_->redoButton()->setEnabled(canRedo());
+        }
         if (sourceMode_) {
             const newui::TextControl* text = workspace_->sourceView()->textControl();
-            workspace_->undoButton()->setEnabled(text->canUndo());
-            workspace_->redoButton()->setEnabled(text->canRedo());
             workspace_->undoRedoStatusLabel()->setText(text->canUndo() ? "Undo: Source edit"
                 : text->canRedo() ? "Redo: Source edit" : std::string());
             return;
         }
-        workspace_->undoButton()->setEnabled(undoStack_.canUndo());
-        workspace_->redoButton()->setEnabled(undoStack_.canRedo());
-
         // Undo takes priority when both exist - matches the toolbar's own
         // left-to-right Undo-then-Redo button order.
         std::string status;

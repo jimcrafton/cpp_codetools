@@ -182,6 +182,18 @@ Chip ContextChips::summary(const std::string& title, const std::string& text) {
     return make(Chip::Kind::Summary, "Earlier: " + title, "## An earlier conversation: " + title + "\n" + text + "\n");
 }
 
+Chip ContextChips::stagedDiff(const std::string& diff) {
+    Chip chip;
+    chip.kind = Chip::Kind::StagedDiff;
+    chip.label = "staged changes";
+    chip.cut = diff.size() > kMaxDiffBytes;
+    chip.text = "## Staged changes (git diff --cached)\n" + fenced(cutUtf8(diff, kMaxDiffBytes));
+    if (chip.cut) {
+        chip.text += "[cut: the diff is " + std::to_string(diff.size() / 1024) + " KB; the rest was left out]\n";
+    }
+    return chip;
+}
+
 std::string ContextChips::block(const std::vector<Chip>& chips) {
     if (chips.empty()) {
         return {};

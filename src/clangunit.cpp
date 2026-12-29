@@ -1,10 +1,16 @@
 #include "clangunit.h"
 #include "clangutil.h"
+#include "cpptools/localfiles.h"
+#include "cpptools/log.h"
+#include "cpptools/quarantine.h"
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <numeric>
 #include <set>
+#include <sstream>
 #include <unordered_set>
 #include <utility>
 
@@ -32,21 +38,80 @@ CXUnsavedFile unsavedFileFor(const std::string& filePath, const std::string& con
     return unsavedFile;
 }
 
+namespace {
+
+// What the parse of `path` will read: its unsaved text, else the file's.
+std::string textOf(const std::string& path, const std::vector<CXUnsavedFile>& unsaved) {
+    for (const CXUnsavedFile& file : unsaved) {
+        if (path == file.Filename) {
+            return std::string(file.Contents, file.Length);
+        }
+    }
+    std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    return text.str();
+}
+
+} // namespace
+
+CXErrorCode parseUnit(CXIndex index, const char* call, const std::string& path, const std::vector<std::string>& args,
+                      const std::vector<CXUnsavedFile>& unsaved, unsigned options, CXTranslationUnit* unit) {
+    *unit = nullptr;
+    Quarantine& quarantine = Quarantine::instance();
+    if (quarantine.knows(path) && quarantine.holds(path, textOf(path, unsaved), args, !unsaved.empty())) {
+        return CXError_Crashed;
+    }
+    std::vector<std::string> guarded;
+    try {
+        guarded = LocalFiles::instance().guard(path, args);
+    }
+    catch (const std::exception& e) {
+        log(Severity::Error, std::string("Not parsed: ") + path + ": " + e.what());
+        return CXError_Failure;
+    }
+    std::vector<const char*> argv;
+    argv.reserve(guarded.size());
+    for (const std::string& arg : guarded) {
+        argv.push_back(arg.c_str());
+    }
+    std::vector<CXUnsavedFile> files = unsaved;
+    const CXErrorCode error = quarantine.testFault(call, path, unsaved.empty() ? std::string() : textOf(path, unsaved))
+        ? CXError_Crashed
+        : clang_parseTranslationUnit2(index, path.c_str(), argv.data(), static_cast<int>(argv.size()), files.empty() ? nullptr : files.data(),
+                                      static_cast<unsigned>(files.size()), options, unit);
+    if (error == CXError_Crashed) {
+        quarantine.add(call, path, textOf(path, unsaved), args);
+    }
+    else if (error == CXError_Success) {
+        quarantine.parsed(path);
+    }
+    return error;
+}
+
+CXErrorCode reparseUnit(CXTranslationUnit unit, const char* call, const std::string& path, const std::string& content,
+                        const std::vector<std::string>& args) {
+    Quarantine& quarantine = Quarantine::instance();
+    if (quarantine.holds(path, content, args)) {
+        return CXError_Crashed;
+    }
+    CXUnsavedFile unsaved = unsavedFileFor(path, content);
+    const int error = quarantine.testFault(call, path, content) ? CXError_Crashed
+                                                                : clang_reparseTranslationUnit(unit, 1, &unsaved, clang_defaultReparseOptions(unit));
+    if (error == CXError_Crashed) {
+        quarantine.add(call, path, content, args);
+    }
+    else if (error == 0) {
+        quarantine.parsed(path);
+    }
+    return static_cast<CXErrorCode>(error);
+}
+
 UniqueTranslationUnit parseFresh(CXIndex index, const std::string& filePath, const std::string& content,
-                                 const std::vector<std::string>& compileArgs, unsigned options, CXErrorCode* error) {
-    CXUnsavedFile unsavedFile = unsavedFileFor(filePath, content);
-    std::vector<const char*> args;
-    args.reserve(compileArgs.size());
-    for (const std::string& arg : compileArgs) {
-        args.push_back(arg.c_str());
-    }
-    CXTranslationUnit rawTu = nullptr;
-    *error = clang_parseTranslationUnit2(index, filePath.c_str(), args.data(), static_cast<int>(args.size()),
-                                         &unsavedFile, 1, options, &rawTu);
-    if (*error != CXError_Success || !rawTu) {
-        return nullptr;
-    }
-    return UniqueTranslationUnit(rawTu);
+                                 const std::vector<std::string>& compileArgs, unsigned options, CXErrorCode* error, const char* call) {
+    CXTranslationUnit unit = nullptr;
+    *error = parseUnit(index, call, filePath, compileArgs, {unsavedFileFor(filePath, content)}, options, &unit);
+    return UniqueTranslationUnit(*error == CXError_Success ? unit : nullptr);
 }
 
 namespace {
@@ -81,7 +146,11 @@ struct ResultsDeleter {
 using UniqueResults = std::unique_ptr<CXCodeCompleteResults, ResultsDeleter>;
 
 // clang_codeCompleteAt() at a byte offset of `content`; null when it gives nothing.
-UniqueResults codeCompleteAt(CXTranslationUnit unit, const std::string& path, const std::string& content, std::size_t offset) {
+UniqueResults codeCompleteAt(UniqueTranslationUnit& unit, const std::string& path, const std::string& content,
+                             const std::vector<std::string>& args, std::size_t offset) {
+    if (Quarantine::instance().holds(path, content, args)) {
+        return nullptr;
+    }
     unsigned line = 1;
     unsigned column = 1;
     for (std::size_t i = 0; i < offset && i < content.size(); ++i) {
@@ -94,7 +163,13 @@ UniqueResults codeCompleteAt(CXTranslationUnit unit, const std::string& path, co
         }
     }
     CXUnsavedFile unsaved = unsavedFileFor(path, content);
-    return UniqueResults(clang_codeCompleteAt(unit, path.c_str(), line, column, &unsaved, 1, clang_defaultCodeCompleteOptions()));
+    UniqueResults results(Quarantine::instance().testFault("completion", path, content)
+        ? nullptr : clang_codeCompleteAt(unit.get(), path.c_str(), line, column, &unsaved, 1, clang_defaultCodeCompleteOptions()));
+    if (results == nullptr) {
+        Quarantine::instance().add("completion", path, content, args);   // for a usable unit libclang gives none only after a crash
+        unit.reset();
+    }
+    return results;
 }
 
 // Adds an overload's chunks to its text. Parameters with a default value are nested in Optional chunks.
@@ -120,9 +195,10 @@ void appendSignature(CXCompletionString string, Signature& signature) {
 
 } // namespace
 
-std::vector<Signature> signaturesAt(CXTranslationUnit unit, const std::string& path, const std::string& content, std::size_t offset) {
+std::vector<Signature> signaturesAt(UniqueTranslationUnit& unit, const std::string& path, const std::string& content,
+                                    const std::vector<std::string>& args, std::size_t offset) {
     std::vector<Signature> out;
-    const UniqueResults results = codeCompleteAt(unit, path, content, offset);
+    const UniqueResults results = codeCompleteAt(unit, path, content, args, offset);
     if (!results) {
         return out;
     }
@@ -141,9 +217,10 @@ std::vector<Signature> signaturesAt(CXTranslationUnit unit, const std::string& p
     return out;
 }
 
-std::vector<Completion> completionsAt(CXTranslationUnit unit, const std::string& path, const std::string& content, std::size_t offset) {
+std::vector<Completion> completionsAt(UniqueTranslationUnit& unit, const std::string& path, const std::string& content,
+                                      const std::vector<std::string>& args, std::size_t offset) {
     std::vector<Completion> out;
-    const UniqueResults results = codeCompleteAt(unit, path, content, offset);
+    const UniqueResults results = codeCompleteAt(unit, path, content, args, offset);
     if (!results) {
         return out;
     }

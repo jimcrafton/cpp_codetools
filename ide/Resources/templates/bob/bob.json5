@@ -4,7 +4,7 @@
   modules: [],   // folders holding module / lib sources (a target's own folder is always searched)
   output: "out/${profile}",
   profiles: {
-    debug: { flags: ["-O0"] },
+    debug: { flags: ["-O0", "-g"] },   // -g: lines, names and a PDB for the debugger
     release: { flags: ["-O2"] },
   },
   targets: [

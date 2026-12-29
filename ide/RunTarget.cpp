@@ -138,6 +138,71 @@ namespace codetools
         return std::filesystem::is_directory(cwd, ec) ? std::string() : "No such folder: " + cwd.u8string();
     }
 
+    std::optional<LaunchPrefill> prefillLaunch(const std::vector<build::TargetInfo>& targets, const std::string& product, const std::string& selected,
+                                               const std::function<LaunchSettings(const std::string&)>& settingsOf, const std::filesystem::path& folder)
+    {
+        const auto program = [&](const std::string& name) -> const build::TargetInfo* {
+            for (const build::TargetInfo& target : targets)
+            {
+                if (!name.empty() && target.name == name && target.type == "executable" && !target.artifact.empty() &&
+                    allowedPath(std::filesystem::u8path(target.artifact), folder))
+                {
+                    return &target;
+                }
+            }
+            return nullptr;
+        };
+        const build::TargetInfo* target = program(product);
+        const bool fromProducts = target != nullptr;
+        if (target == nullptr)
+        {
+            target = program(selected);
+        }
+        if (target == nullptr)
+        {
+            return std::nullopt;
+        }
+        LaunchPrefill out;
+        out.target = target->name;
+        out.exe = std::filesystem::u8path(target->artifact).make_preferred();
+        std::error_code ec;
+        out.built = std::filesystem::is_regular_file(out.exe, ec);
+        out.source = (fromProducts ? "From the Products tab: " : "From the Build panel's target: ") + out.target;
+        const LaunchSettings settings = settingsOf(out.target);
+        const std::string problem = checkLaunchSettings(settings, folder);
+        if (!problem.empty())
+        {
+            out.source += ". Its launch settings are left out: " + problem;
+            return out;
+        }
+        out.args = settings.args;
+        out.cwd = settings.cwd.empty() ? std::filesystem::path() : workingFolder(settings.cwd, folder);
+        out.env = settings.env;
+        std::string names;
+        for (const std::string& entry : settings.env)
+        {
+            names += (names.empty() ? "" : ", ") + entry.substr(0, entry.find('='));
+        }
+        out.source += names.empty() ? "" : ", with its environment (" + names + ")";
+        return out;
+    }
+
+    std::string settingsFolder(const std::filesystem::path& cwd, const std::string& previous, const std::filesystem::path& folder)
+    {
+        if (cwd.empty())
+        {
+            return {};
+        }
+        const std::filesystem::path full = cwd.lexically_normal();
+        if (!previous.empty() && full == workingFolder(previous, folder))
+        {
+            return previous;
+        }
+        const std::filesystem::path relative = full.lexically_relative(folder.lexically_normal());
+        const bool inside = !relative.empty() && *relative.begin() != "..";
+        return (inside ? relative : full).generic_u8string();
+    }
+
     std::optional<LaunchPlan> makeLaunchPlan(const build::TargetInfo& target, const LaunchSettings& settings,
                                              const std::filesystem::path& folder, std::string& error)
     {

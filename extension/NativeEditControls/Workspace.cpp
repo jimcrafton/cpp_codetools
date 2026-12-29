@@ -128,18 +128,8 @@ namespace CodeToolsVsix
         if (fontsSurface_ != nullptr) fontsSurface_->applyTheme();
     }
 
-    Workspace::Workspace()
+    void Workspace::buildTopBar()
     {
-        setVisible(true);
-        style().setBackgroundColor(newui::UIColorManager::colorFor(newui::UIColorRole::WindowBackground));
-
-        newui::ViewBuilder<Workspace> self(this);
-        self.layout<newui::FlexLayout>([](newui::FlexLayout& l) {
-            l.setOrientation(newui::Orientation::Vertical);
-            l.setSpacing(0.0f);
-            l.setPadding(0.0f);
-        });
-
         // A real newui::Toolbar (own ThemedRebarBandStyle chrome, not
         // styleAsPane()'s flat fill - Toolbar already themes itself) -
         // see newButton()/openButton()/.../modeControl()'s own header
@@ -250,6 +240,23 @@ namespace CodeToolsVsix
         topBar_->addChild(toolbarSpacer);
         topBar_->addChild(zoomLabel_);
         topBar_->addChild(modeControl_);
+    }
+
+    Workspace::Workspace(bool ownBar)
+    {
+        setVisible(true);
+        style().setBackgroundColor(newui::UIColorManager::colorFor(newui::UIColorRole::WindowBackground));
+
+        newui::ViewBuilder<Workspace> self(this);
+        self.layout<newui::FlexLayout>([](newui::FlexLayout& l) {
+            l.setOrientation(newui::Orientation::Vertical);
+            l.setSpacing(0.0f);
+            l.setPadding(0.0f);
+        });
+
+        if (ownBar) {
+            buildTopBar();
+        }
 
         // isDesignTime() no longer defers to an owning RootView's flag
         // (view.cpp - a View reports only its own explicitly-set flag) -
@@ -412,6 +419,7 @@ namespace CodeToolsVsix
             });
         centerAndRightBuilder.child(designerViews_).child(rightDock);
         newui::Splitter* centerAndRight = centerAndRightBuilder.build();
+        propertiesDock_ = Dock{ centerAndRight, rightDock };
 
         // Double-click an entry creates it and attaches it onto the current primary
         // selection when one exists and is a real design-time container (ToolboxRegistry::
@@ -472,6 +480,7 @@ namespace CodeToolsVsix
             });
         mainRowBuilder.child(toolboxPane_).child(centerAndRight);
         newui::Splitter* mainRow = mainRowBuilder.build();
+        toolboxDock_ = Dock{ mainRow, toolboxPane_ };
 
         newui::ViewBuilder<newui::SubView> animationBuilder;
         animationBuilder.name("workspaceAnimationPane");
@@ -574,7 +583,10 @@ namespace CodeToolsVsix
         bodyViews_->addChild(fontsSurface_);
         static_cast<newui::CardLayout*>(bodyViews_->layout())->show(0);
 
-        self.child(topBar_).child(bodyViews_);
+        if (topBar_ != nullptr) {
+            self.child(topBar_);
+        }
+        self.child(bodyViews_);
     }
 
     std::string Workspace::surfaceButtonText() const
@@ -585,7 +597,10 @@ namespace CodeToolsVsix
 
     void Workspace::refreshSurfaceButton()
     {
-        surfaceButton_->setText(surfaceButtonText());
+        if (surfaceButton_ != nullptr) {
+            surfaceButton_->setText(surfaceButtonText());
+            surfaceButton_->redraw();
+        }
     }
 
     bool Workspace::showSurface(DesignerSurface surface)
@@ -601,7 +616,6 @@ namespace CodeToolsVsix
         refreshSurfaceButton();
         bodyViews_->updateLayout();
         bodyViews_->redraw();
-        surfaceButton_->redraw();
         onSurfaceChanged(*this);
         return true;
     }
@@ -610,7 +624,7 @@ namespace CodeToolsVsix
     {
         newui::RootView* root = rootView();
         HWND hwnd = root != nullptr ? newui::win32::toHWND(root->windowHandle()) : nullptr;
-        if (hwnd == nullptr) {
+        if (hwnd == nullptr || surfaceButton_ == nullptr) {
             return;
         }
 
@@ -637,11 +651,36 @@ namespace CodeToolsVsix
         contextMenu.show(hwnd, menu, screenPt.x, screenPt.y);
     }
 
+    void Workspace::Dock::show(bool show)
+    {
+        if (show == pane->isVisible()) {
+            return;
+        }
+        if (!show) {
+            position = splitter->splitPosition();
+            minPane = splitter->minPaneSize();
+        }
+        splitter->setMinPaneSize(show ? minPane : 0.0f);
+        splitter->setDividerThickness(show ? kDividerThickness : 0.0f);
+        pane->setVisible(show);
+        splitter->setSplitPosition(show ? position : 0.0f);
+    }
+
+    void Workspace::showToolbox(bool show)
+    {
+        toolboxDock_.show(show);
+    }
+
+    void Workspace::showProperties(bool show)
+    {
+        propertiesDock_.show(show);
+    }
+
     void Workspace::showMode(std::size_t mode)
     {
         auto* cards = static_cast<newui::CardLayout*>(designerViews_->layout());
         cards->show(mode == kSourceModeSegment ? 1 : 0);
-        if (modeControl_->selectedIndex() != mode) {
+        if (modeControl_ != nullptr && modeControl_->selectedIndex() != mode) {
             modeControl_->setSelectedIndex(mode);
         }
         designerViews_->redraw();

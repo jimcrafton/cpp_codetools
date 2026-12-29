@@ -63,6 +63,14 @@ namespace scripting
         std::wstring after;
     };
 
+    // A document being formatted: `plan` is the slow part and may run on any thread; then `apply` on the UI thread makes the edit
+    // (one undo step, not saved), unless the text changed meanwhile. Both throw HostError.
+    struct DocumentFormat
+    {
+        std::function<void()> plan;
+        std::function<DocumentEditResult()> apply;   // no replacements: it was formatted already
+    };
+
     class DocumentHost
     {
     public:
@@ -74,6 +82,8 @@ namespace scripting
         virtual DocumentLines read(const std::string& path, long long startLine, std::optional<long long> endLine, bool numbered) = 0;
         // Through the editor and its undo history; not saved. Shows the first change.
         virtual DocumentEditResult edit(const std::string& path, const DocumentEdit& edit) = 0;
+        // With clang-format, the whole text or lines first..last (1-based). Opens the file if needed.
+        virtual DocumentFormat format(const std::string& path, std::optional<std::pair<std::size_t, std::size_t>> lines) = 0;
         // The active document when `path` is empty. Returns where it was saved.
         virtual std::string save(const std::string& path) = 0;
         // Fails on unsaved edits unless `discard`.
@@ -102,6 +112,10 @@ namespace scripting
     {
         std::string replace;
         std::string with;
+        std::size_t line = 0;   // where, end exclusive, as DocumentEdit takes it; 0 when the tool didn't say
+        std::size_t column = 0;
+        std::size_t endLine = 0;
+        std::size_t endColumn = 0;
     };
 
     struct Problem
@@ -120,7 +134,7 @@ namespace scripting
     {
     public:
         virtual ~ProblemHost() = default;
-        // The last build's, at most `max`. Any thread.
+        // The open files' as typed (bob, libclang), then the last build's; at most `max`. Any thread.
         virtual std::vector<Problem> problems(std::size_t max, bool notes) = 0;
     };
 
@@ -371,6 +385,93 @@ namespace scripting
         virtual DiagramEditResult editDiagram(const std::string& path, const std::string& operations) = 0;
     };
 
+    // A place in a C++ or bob file, open or not: a line and column (1-based, in characters), or a name in it (the first
+    // place it is a symbol, on `line` when that is given).
+    struct SymbolQuery
+    {
+        std::string path;   // absolute, or relative to the open folder
+        std::size_t line = 0;
+        std::size_t column = 0;
+        std::string name;
+    };
+
+    struct SymbolRenameResult
+    {
+        ClassEditResult edit;             // its id is for ClassHost::classChecks()
+        std::vector<std::string> notes;   // what stays as it is and may need a look
+    };
+
+    // Find in Files, in the open folder; documents that are open as they are in their editors.
+    struct TextSearch
+    {
+        std::string text;
+        bool matchCase = false;
+        bool wholeWord = false;
+        bool regex = false;          // ECMAScript, a line at a time
+        std::string files;           // "*.h; *.cpp; !tests/**"; "": all
+        std::size_t limit = 200;     // matches listed, SymbolHost::kMaxListed at most
+    };
+
+    // Find References and Rename, Go to Symbol in Workspace, Find in Files. A question is asked, then waited for off the main thread with symbolReady().
+    class SymbolHost
+    {
+    public:
+        static constexpr std::size_t kMaxListed = 500;
+
+        virtual ~SymbolHost() = default;
+        virtual unsigned long long startReferences(const SymbolQuery& query) = 0;
+        virtual unsigned long long startRename(const SymbolQuery& query, const std::string& newName) = 0;
+        // The folder's symbols whose name fits `query` as Ctrl+T matches it, the best first, `limit` at most.
+        virtual unsigned long long startWorkspaceSymbols(const std::string& query, std::size_t limit) = 0;
+        virtual unsigned long long startFileSearch(const TextSearch& search) = 0;
+        virtual bool symbolReady(unsigned long long id) = 0;
+        // The answer, once: a JSON object, as the find_references, workspace_symbols or search_files tool's.
+        virtual std::string answer(unsigned long long id) = 0;
+        // Applies the rename worked out: one undo step that says `who` made it, under the open folder only.
+        virtual SymbolRenameResult applyRename(unsigned long long id, const std::string& who) = 0;
+    };
+
+    struct GitQuery
+    {
+        enum class Kind
+        {
+            Status,
+            Diff,
+            Log,
+            Blame,
+            Commit
+        };
+        Kind kind = Kind::Status;
+        std::string path;        // absolute, or relative to the open folder; empty: all of the folder
+        bool staged = false;     // Diff: the staging area against the last commit, else the files against the staging area
+        std::size_t count = 20;  // Log
+        std::size_t line = 0;    // Blame
+        std::string message;     // Commit
+        bool all = false;        // Commit: every change in the folder, untracked files too, not only what is staged
+        std::size_t maxChars = 60000;   // Diff
+    };
+
+    // What a commit would have in it, for the question about it.
+    struct GitCommitPlan
+    {
+        std::string branch;
+        std::vector<std::string> files;   // "modified src/a.cpp"
+    };
+
+    // git in the open folder. A question is asked, then waited for off the main thread with gitReady(). Nothing here talks to a
+    // remote or changes branches.
+    class GitHost
+    {
+    public:
+        virtual ~GitHost() = default;
+        virtual unsigned long long startGit(const GitQuery& query) = 0;
+        virtual bool gitReady(unsigned long long id) = 0;
+        // The answer, once: a JSON object, as the git_* tool's.
+        virtual std::string gitAnswer(unsigned long long id) = 0;
+        // Throws HostError when it can't be made.
+        virtual GitCommitPlan commitPlan(const std::string& message, bool all) = 0;
+    };
+
     struct DesignQuery
     {
         static constexpr std::size_t kMaxChars = 60000;   // unless asked otherwise
@@ -595,6 +696,8 @@ namespace scripting
         BuildHost* build = nullptr;
         CMakeHost* cmake = nullptr;
         ClassHost* classes = nullptr;
+        SymbolHost* symbols = nullptr;
+        GitHost* git = nullptr;
         ScriptUndoHost* undo = nullptr;
         ScriptHost* scripts = nullptr;
         DesignerHost* designer = nullptr;

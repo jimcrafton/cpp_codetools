@@ -1,6 +1,7 @@
 // Tests for the C++ side of the editors: cppFoldsFor() / analyzeCpp(), the shared HighlightController
 // working on a TextFoldingControl, and CppEditor hosting it all in a ScrollView.
 
+#include "test_args.h"
 #include "../3rdparty/newui/unittests/testowner.h"
 #include "../extension/NativeEditControls/CppDiagnostics.h"
 #include "../extension/NativeEditControls/CppEditor.h"
@@ -21,6 +22,7 @@
 
 #include <dwrite.h>
 
+#include <cpptools/compileflags.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -737,8 +739,9 @@ TEST(CppDiagnostics, ARealParseReportsTheFunctionsInUtf16Offsets)
     // A non-ASCII character first (2 UTF-8 bytes, 1 UTF-16 unit): the extents must still land on the text.
     const std::wstring text = L"// " + std::wstring(1, wchar_t(0x00E9)) + L"\nint twice(int a) { return a * 2; }\nstruct S { void run() {} };\n";
     const CodeToolsVsix::HighlightOverlay overlay = CodeToolsVsix::analyzeCppDiagnostics(text, document);
-    const auto* functions = std::any_cast<std::vector<CodeToolsVsix::FunctionRange>>(&overlay.extra);
-    ASSERT_NE(functions, nullptr);
+    const auto* analysis = std::any_cast<CodeToolsVsix::CppAnalysis>(&overlay.extra);
+    ASSERT_NE(analysis, nullptr);
+    const std::vector<CodeToolsVsix::FunctionRange>* functions = &analysis->functions;
     ASSERT_EQ(functions->size(), 2u);
     EXPECT_EQ((*functions)[0].name, L"twice");
     EXPECT_EQ(text.substr((*functions)[0].start, (*functions)[0].end - (*functions)[0].start), L"int twice(int a) { return a * 2; }");
@@ -1790,7 +1793,7 @@ TEST(CppEditor, DISABLED_TimingsOnALargeRealHeader)
         step("occurrence layer (same)", [&] { control.setStyleLayer(HC::kOccurrenceLayer, occurrences); });
         std::vector<newui::text::TextStyleRange> colorRanges = colors.ranges;
         newui::text::ExpandedStyleLayer prepared;
-        step("  worker: expandStyleLayer", [&] { prepared = newui::text::expandStyleLayer(*control.styleSheet(), colorRanges); });
+        step("  worker: expandStyleLayer", [&] { prepared = newui::text::expandStyleLayer(*control.styleSheet(), colorRanges, false); });
         step("colors layer (prepared)", [&] {
             control.setStyleLayer(HC::kColorsLayer, std::move(colorRanges), std::move(prepared), control.styleSheet());
         });
@@ -1805,4 +1808,167 @@ TEST(CppEditor, DISABLED_TimingsOnALargeRealHeader)
     paint();
     auto t2 = clock::now();
     std::printf("keystroke incl. both passes inline: %.0f ms, then paint %.1f ms\n", ms(t0, t1), ms(t1, t2));
+}
+
+// --meanings-file=<a C++ file>, in a Release build: what the names' meanings cost in the parser's pass, and applying them.
+TEST(CppEditorMeanings, DISABLED_Timings)
+{
+    std::string path;
+    if (!testargs::find("meanings-file", path)) {
+        GTEST_SKIP() << "no --meanings-file";
+    }
+    using clock = std::chrono::steady_clock;
+    const auto ms = [](clock::time_point from) { return std::chrono::duration<double, std::milli>(clock::now() - from).count(); };
+    std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
+    const std::string utf8((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::wstring text = newui::utf8ToWide(utf8);
+    std::string build;   // --meanings-build=<the folder of its compile_commands.json>
+    if (testargs::find("meanings-build", build)) {
+        cpptools::setProjectCompileDatabase(std::filesystem::u8path(path).root_path().string(), build);
+    }
+    const auto document = std::make_shared<CodeToolsVsix::CppDocument>();
+    document->setPath(path);
+    const std::vector<std::string> flags = document->flags().args;
+    clock::time_point from = clock::now();
+    document->session().update(path, utf8, flags);
+    std::printf("%zu characters, %zu lines; first parse %.0f ms\n", text.size(), static_cast<std::size_t>(std::count(text.begin(), text.end(), L'\n')), ms(from));
+    const std::size_t middle = text.find(L'\n', text.size() / 2) + 1;
+    std::size_t screen = middle;
+    for (int i = 0; i < 60 && screen < text.size(); ++i) {
+        screen = text.find(L'\n', screen) + 1;
+    }
+    for (int run = 0; run < 4; ++run) {
+        from = clock::now();
+        document->session().update(path, utf8, flags);
+        const double parse = ms(from);
+        std::vector<CodeToolsVsix::HighlightDocument::Colors> given;
+        CodeToolsVsix::OverlayAsk ask;
+        ask.visibleFrom = middle;
+        ask.visibleTo = screen;
+        ask.stale = []() { return false; };
+        double first = 0.0;
+        from = clock::now();
+        ask.give = [&](CodeToolsVsix::HighlightDocument::Colors colors) {
+            first = given.empty() ? ms(from) : first;
+            given.push_back(std::move(colors));
+        };
+        CodeToolsVsix::analyzeCppDiagnostics(text, document, {}, ask);
+        const double with = ms(from);
+        from = clock::now();
+        CodeToolsVsix::analyzeCppDiagnostics(text, document, {}, {});
+        const double without = ms(from);
+
+        TestOwner owner;
+        auto* control = owner.make<newui::TextFoldingControl>();
+        control->setText(newui::utf8ToUtf16(utf8));
+        control->setTokenStyles(std::vector<std::string>(480, "keyword"), newui::TextControl::kParserTokens);
+        std::size_t names = 0;
+        double apply = 0.0;
+        double longest = 0.0;
+        for (CodeToolsVsix::HighlightDocument::Colors& stretch : given) {
+            names += stretch.tokens.all().size();
+            from = clock::now();
+            control->setTokens(stretch.from, stretch.to, std::move(stretch.tokens), newui::TextControl::kParserTokens);
+            const double took = ms(from);
+            apply += took;
+            longest = took > longest ? took : longest;
+        }
+        std::printf("reparse %.0f ms; screen's meanings %.0f ms after the pass began; pass %.0f ms, %.0f without; %zu names in %zu stretches, applied in %.2f ms (longest %.2f)\n",
+            parse, first, with, without, names, given.size(), apply, longest);
+    }
+}
+
+// Without a run loop the parse runs inline, so its colors are there at once.
+TEST(CppEditorMeanings, AreGivenDropWithAnEditAndGoWithTheOption)
+{
+    using CodeToolsVsix::EditorAppearance;
+    using CodeToolsVsix::Settings;
+    const std::vector<std::string> keys{ std::string(EditorAppearance::kKeyPrefix) + "cpp.dark.semanticField",
+                                         std::string(EditorAppearance::kKeyPrefix) + "cpp.light.semanticField" };
+    for (const std::string& key : keys) {
+        Settings::instance().set(key, L"#112233");
+    }
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / "codetools_meanings.cpp";
+    const std::string code = "struct S { int size; int twice() { return size * 2; } };\n";
+    std::ofstream(file, std::ios::binary) << code;
+    {
+        auto* root = new newui::RootView(nullptr, newui::Rect(0, 0, 900, 700), "meaningsRoot");
+        CodeToolsVsix::CppEditor editor(root);
+        ASSERT_TRUE(editor.load(file.wstring().c_str(), file.wstring().size()));
+        const newui::TextFoldingControl& control = *editor.textControl();
+        constexpr std::size_t set = newui::TextControl::kParserTokens;
+        const std::size_t use = code.find("size *");
+        EXPECT_NE(control.tokenStyleAt(use, set), "");
+        EXPECT_EQ(control.tokenStyleAt(code.find("twice"), set), "") << "no color set for methods";
+
+        Settings::instance().set(Settings::kSemanticHighlighting.key, L"false");
+        EXPECT_TRUE(control.tokens(set).all().empty());
+        Settings::instance().reset(Settings::kSemanticHighlighting.key);
+        ASSERT_TRUE(editor.load(file.wstring().c_str(), file.wstring().size()));   // (no loop here to run the parse again on)
+        EXPECT_NE(editor.textControl()->tokenStyleAt(use, set), "") << "on again";
+    }
+    for (const std::string& key : keys) {
+        Settings::instance().reset(key);
+    }
+    std::error_code ignored;
+    std::filesystem::remove(file, ignored);
+}
+
+TEST(HighlightController, MeaningsForAnOlderTextAreNotShown)
+{
+    newui::RunLoop::RunLoopThread loopThread = newui::RunLoop::runThreaded();
+    newui::RunLoop& loop = *loopThread.loop;
+    loop.waitForStart();
+    std::optional<TestOwner> owner;
+    newui::TextFoldingControl* control = nullptr;
+    std::unique_ptr<HighlightController> highlight;
+    std::atomic<int> given{ 0 };
+    std::atomic<bool> sawStale{ false };
+    onLoop(loop, [&]() {
+        owner.emplace();
+        control = owner->make<newui::TextFoldingControl>();
+        highlight = std::make_unique<HighlightController>(*control, &analyzeCpp);
+        highlight->setDelay(std::chrono::milliseconds(5));
+        highlight->setStagedOverlayAnalyzer([&](const std::wstring& text, const CodeToolsVsix::OverlayAsk& ask) {
+            const auto give = [&](std::uint16_t kind) {
+                CodeToolsVsix::HighlightDocument::Colors colors;
+                colors.from = 0;
+                colors.to = text.size();
+                colors.tokens.append({ 0, 3, kind });
+                ask.give(std::move(colors));
+                ++given;
+            };
+            give(1);
+            for (int i = 0; i < 100 && !ask.stale() && text.size() < 8; ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            if (text.size() < 8) {
+                sawStale = ask.stale();
+                give(2);   // too late
+            }
+            return CodeToolsVsix::HighlightOverlay();
+        }, std::chrono::milliseconds(5));
+        control->setText(u"one\n");
+    });
+    const auto shown = [&]() {
+        std::vector<newui::text::TextToken> tokens;
+        onLoop(loop, [&]() { tokens = control->tokens(newui::TextControl::kParserTokens).all(); });
+        return tokens;
+    };
+    for (int i = 0; i < 200 && shown().empty(); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    ASSERT_EQ(shown().size(), 1u) << "before the pass has ended";
+    onLoop(loop, [&]() { control->model().insert(1, u"xx more"); });
+    EXPECT_TRUE(shown().empty()) << "another word now";
+    for (int i = 0; i < 200 && (given.load() < 3 || shown().empty()); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    EXPECT_TRUE(sawStale.load());
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    ASSERT_EQ(shown().size(), 1u);
+    EXPECT_EQ(shown().front().kind, 1u) << "the new text's, not the late ones";
+    onLoop(loop, [&]() { highlight.reset(); owner.reset(); });
+    loop.quit();
+    loopThread.thread.join();
 }

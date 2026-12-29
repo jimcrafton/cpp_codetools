@@ -5,15 +5,20 @@
 #include <newui/textstyle.h>
 
 #include "EditorAppearance.h"
+#include "HighlightDocument.h"
 
 #include <lex/highlight.h>
 
 #include <any>
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <deque>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace CodeToolsVsix
@@ -29,6 +34,7 @@ namespace CodeToolsVsix
 
     // The squiggle styles' names (see highlightStyleSheet()): red for a problem, green for a warning.
     constexpr const char* kProblemStyleName = "problem";
+    constexpr const char* kLinkStyleName = "link";   // under the pointer with Ctrl held, when it goes somewhere
     constexpr const char* kWarningStyleName = "warning";
     // The same for a line still being typed: the squiggle only, no line tint and no message after the line.
     constexpr const char* kQuietProblemStyleName = "problemQuiet";
@@ -77,6 +83,15 @@ namespace CodeToolsVsix
     // The same with the editor parts a user set (Options > Fonts and Colors).
     std::unique_ptr<newui::TextStyleSheet> highlightStyleSheet(const EditorAppearance::Resolved& look, int fadeStrength = kDefaultFadeStrength);
 
+    // The background and text of code shown outside an editor (the Claude panel), always both: from Fonts and Colors where they
+    // are set, else the theme's. A background set without a text gets the black or white that shows on it.
+    struct CodeColors
+    {
+        newui::Color background;
+        newui::Color text;
+    };
+    CodeColors codeColors(const EditorAppearance::Resolved& look);
+
     // A squiggle (kProblemStyleName, or kWarningStyleName) over [start, start + length) of a text
     // textSize long - at least one character, so a zero-length problem (say "unexpected end of
     // input") still shows, on the last character when it is at the very end. Nothing for an empty
@@ -123,11 +138,28 @@ namespace CodeToolsVsix
     };
     using OverlayAnalyzer = std::function<HighlightOverlay(const std::wstring& text)>;
 
+    // What a second pass can give before it ends: the colors of what it knows of the names (EditorAppearance::semanticIndex()
+    // as their kinds), a stretch at a time.
+    struct OverlayAsk
+    {
+        // The lines on screen, UTF-16 offsets into the text; worth doing first. Empty: not known.
+        std::size_t visibleFrom = 0;
+        std::size_t visibleTo = 0;
+        std::function<void(HighlightDocument::Colors colors)> give;
+        std::function<bool()> stale;   // the text changed: what is given now is dropped
+    };
+    using StagedOverlayAnalyzer = std::function<HighlightOverlay(const std::wstring& text, const OverlayAsk& ask)>;
+
     // Keeps a TextFoldingControl highlighted: after each edit, once typing pauses, it hands an O(1)
     // snapshot of the text to a worker running the analyzer, and applies the result on the run loop
     // - the colors and squiggles, and the folds (keeping collapsed the ones still there). A result
     // for text that has since changed is dropped and one worker runs at a time. With no run loop
     // running (tests) it analyzes and applies right away instead.
+    //
+    // With a HighlightLexer instead of an analyzer nothing goes over the whole text at an edit: a HighlightDocument is
+    // told of each, lexes the lines it changed (the ones on screen first) and the control gets those lines' colors, as its
+    // tokens, at once. A file just opened, or a comment opened at its top, is colored in steps while typing goes on. The
+    // squiggles, the folds and setOnApplied()'s handler wait for the pause.
     //
     // An optional second pass (setOverlayAnalyzer) does the same on its own, longer pause, for what
     // costs more than lexing. Each set of ranges is its own style layer of the control (kColorsLayer
@@ -142,6 +174,7 @@ namespace CodeToolsVsix
     {
     public:
         HighlightController(newui::TextFoldingControl& control, HighlightAnalyzer analyzer);
+        HighlightController(newui::TextFoldingControl& control, HighlightLexer lexer);
         ~HighlightController();
         HighlightController(const HighlightController&) = delete;
         HighlightController& operator=(const HighlightController&) = delete;
@@ -155,8 +188,15 @@ namespace CodeToolsVsix
 
         // Changes what the first pass computes (a file of another language was loaded); takes effect from the
         // next pass. The second pass is removed by clearOverlayAnalyzer(), which also drops its squiggles.
-        void setAnalyzer(HighlightAnalyzer analyzer) { analyzer_ = std::move(analyzer); }
+        void setAnalyzer(HighlightAnalyzer analyzer);
+        // Colors line by line in place of the first pass's analyzer, starting now. Nothing happens if it is this language's
+        // already.
+        void setLexer(HighlightLexer lexer);
         void clearOverlayAnalyzer();
+        // No first pass until the next setAnalyzer(): its colors, squiggles and folds go.
+        void clearAnalyzer();
+        // Runs the passes there are on the text as it is, after their usual pauses. What is running now is dropped.
+        void rerun();
         // Runs the second pass again on the text as it is (a setting it reads changed), after its usual pause.
         void rerunOverlay();
         // The theme (dark/light) or the appearance settings changed: restyle with the matching sheet.
@@ -170,6 +210,11 @@ namespace CodeToolsVsix
 
         // The second pass, and how long typing must pause before it starts (default 600 ms).
         void setOverlayAnalyzer(OverlayAnalyzer analyzer, std::chrono::milliseconds delay = std::chrono::milliseconds(600));
+        void setStagedOverlayAnalyzer(StagedOverlayAnalyzer analyzer, std::chrono::milliseconds delay = std::chrono::milliseconds(600));
+        // The same colors from elsewhere (bob's front end) for the text as it is now, in place of all there are. UI thread.
+        void setMeanings(std::vector<HighlightDocument::Colors> stretches);
+        // Drops the colors the second pass gave, and what a running one still gives.
+        void clearMeanings();
         // Changes the second pass's pause; takes effect from the next edit.
         void setOverlayDelay(std::chrono::milliseconds delay) { delays_[kOverlayPass] = delay; }
         // Called on the UI thread after each overlay is applied; the handler may move its extra out.
@@ -213,13 +258,14 @@ namespace CodeToolsVsix
         void setTargetRanges(std::vector<newui::text::TextStyleRange> ranges);
 
         // The control's style layers, drawn in this order.
-        static constexpr std::size_t kColorsLayer = 0;
+        static constexpr std::size_t kColorsLayer = 0;   // empty with a HighlightLexer: its colors are the control's tokens
         static constexpr std::size_t kOverlayLayer = 1;
         static constexpr std::size_t kExtraLayer = 2;
         static constexpr std::size_t kOccurrenceLayer = 3;
         static constexpr std::size_t kTargetLayer = 4;
+        static constexpr std::size_t kLinkLayer = 6;    // CppEditor's: the name a Ctrl+click would follow
         static constexpr std::size_t kLexerLayer = 5;   // the first pass's squiggles, apart from its colors
-        static constexpr std::size_t kBuildLayer = 6;   // and the ones after it: CppEditor's build problems, a layer per preset
+        static constexpr std::size_t kBuildLayer = 7;   // and the ones after it: CppEditor's build problems, a layer per preset
 
     private:
         static constexpr int kColorPass = 0;
@@ -238,13 +284,41 @@ namespace CodeToolsVsix
             // never posts to a run loop whose controller (and so, in practice, loop) is already gone.
             std::mutex mutex;
             bool alive = true;
-            std::size_t generation = 0;   // bumped on every text change
+            std::atomic<std::size_t> generation{ 0 };   // bumped on every text change, on the UI thread
             PassState passes[kPasses];
             bool occurrenceRunning = false;
             std::size_t occurrenceRequest = 0;   // bumped on every occurrence request or set
         };
 
+        // A HighlightDocument and what goes between this and the worker that uses it.
+        struct LexWork;
+        struct UnlexedEdit
+        {
+            newui::text::TextEdit edit;
+            std::size_t serial = 0;
+        };
+
+        void connectModel();
         void handleTextChanged();
+        void handleEdit(const newui::text::TextEdit& edit);
+        void dropLexer();
+        void startDocument(HighlightLexer lexer);
+        void scheduleLexing(newui::RunLoop& loop);
+        // `settle`: hand over the squiggles and folds too once all is lexed.
+        void startLexing(newui::RunLoop& loop, bool settle);
+        void refreshLexed();
+        // Takes colors for the text as of edit `serial`; giving them to the control is applyWaiting()'s.
+        void takeLexed(std::vector<HighlightDocument::Colors>& colors, std::size_t serial, bool onScreenFirst);
+        // Some of them, for kApplyFor: colors that change fonts have their lines laid out again.
+        void applyWaiting(newui::RunLoop* loop);
+        void applyOnScreen();   // what waits for the lines on screen
+        void applySettled();
+        std::pair<std::size_t, std::size_t> onScreen() const;
+        std::pair<std::size_t, std::size_t> linesOnScreen() const;   // whole ones; empty before the first layout
+        // Some of the second pass's colors, for kApplyFor, the lines on screen first.
+        void applyMeanings(newui::RunLoop* loop);
+        void applyProblemsAndFolds(HighlightResult&& result, std::vector<newui::text::TextStyleRange>&& problems);
+        bool hasPass(int pass) const;
         void startOccurrenceQuery(newui::RunLoop& loop);
         void schedule(int pass, newui::RunLoop& loop);
         void startPass(int pass, newui::RunLoop& loop);
@@ -257,7 +331,32 @@ namespace CodeToolsVsix
 
         newui::TextFoldingControl& control_;
         HighlightAnalyzer analyzer_;
-        OverlayAnalyzer overlayAnalyzer_;
+        std::shared_ptr<LexWork> lexWork_;     // or this
+        std::vector<UnlexedEdit> unlexed_;     // the edits its colors do not have yet
+        std::deque<HighlightDocument::Colors> waiting_;   // lexed, not the control's yet
+        struct Settled
+        {
+            HighlightResult result;
+            std::vector<newui::text::TextStyleRange> problems;
+            std::size_t serial = 0;
+        };
+        std::pair<std::size_t, std::size_t> screenDone_;   // on screen when they last got theirs
+        std::optional<Settled> settled_;       // for after them
+        newui::RunLoop::TimerHandle applyTimer_ = newui::RunLoop::kInvalidTimerHandle;
+        static constexpr std::chrono::milliseconds kApplyFor{ 5 };
+        static constexpr std::chrono::milliseconds kApplyEvery{ 4 };
+        static constexpr std::size_t kLeastCharacters = 16 * 1024;
+        static constexpr std::size_t kMostCharacters = 128 * 1024;
+        std::size_t applyCharacters_ = kLeastCharacters;   // at a time: more while that is quick
+        std::size_t editSerial_ = 0;
+        newui::RunLoop::TimerHandle lexTimer_ = newui::RunLoop::kInvalidTimerHandle;
+        static constexpr std::chrono::milliseconds kLexDelay{ 10 };       // after the first edit not lexed
+        static constexpr std::chrono::milliseconds kHandoverEvery{ 100 };
+        static constexpr std::size_t kLexLines = 2000;                    // between looks for new edits
+        StagedOverlayAnalyzer overlayAnalyzer_;
+        std::deque<HighlightDocument::Colors> meanings_;   // given by it, not the control's yet
+        std::size_t meaningsTurn_ = 0;                     // bumped by clearMeanings()
+        newui::RunLoop::TimerHandle meaningsTimer_ = newui::RunLoop::kInvalidTimerHandle;
         OccurrenceQuery pendingOccurrence_;   // the latest request not yet started
         std::function<void(HighlightResult&)> onApplied_;
         std::function<void(HighlightOverlay&)> onOverlayApplied_;
@@ -270,6 +369,13 @@ namespace CodeToolsVsix
         bool fadeInactive_ = true;
         int fadeStrength_ = kDefaultFadeStrength;
         std::string language_ = EditorAppearance::kAll;
-        newui::TextStyleSheet* currentSheet() const;
+        struct Sheet
+        {
+            newui::TextStyleSheet* sheet = nullptr;
+            std::vector<std::string> semanticStyles;   // EditorAppearance::semanticStyles()
+        };
+        const Sheet& currentLook() const;
+        newui::TextStyleSheet* currentSheet() const { return currentLook().sheet; }
+        void useSheet();   // the control draws with the current one
     };
 }

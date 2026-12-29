@@ -44,7 +44,7 @@
                   { type: "MenuItem", text: "Class Diagram" }
                 ]
               },
-              { type: "MenuItem", text: "Open Folder...", shortcutText: "Ctrl+Shift+O" },
+              { type: "MenuItem", text: "Open Folder...", shortcutText: "Ctrl+Alt+O" },
               {
                 type: "MenuItem",
                 text: "Open Recent",
@@ -55,6 +55,7 @@
               { type: "MenuItem", text: "Open File...", shortcutText: "Ctrl+O" },
               { type: "MenuItem", text: "", separator: true },
               { type: "MenuItem", text: "Save", shortcutText: "Ctrl+S" },
+              { type: "MenuItem", text: "Save All", shortcutText: "Ctrl+Shift+S" },
               { type: "MenuItem", text: "Close Tab", shortcutText: "Ctrl+W" },
               { type: "MenuItem", text: "", separator: true },
               { type: "MenuItem", text: "Exit", shortcutText: "Alt+F4" }
@@ -64,22 +65,42 @@
             type: "MenuItem",
             text: "Edit",
             children: [
+              { type: "MenuItem", text: "Undo", shortcutText: "Ctrl+Z" },
+              { type: "MenuItem", text: "Redo", shortcutText: "Ctrl+Y" },
               { type: "MenuItem", text: "Undo Last Class Edit" },
               { type: "MenuItem", text: "", separator: true },
+              { type: "MenuItem", text: "Go to File...", shortcutText: "Ctrl+P" },
+              { type: "MenuItem", text: "Go to Symbol in File...", shortcutText: "Ctrl+Shift+O" },
+              { type: "MenuItem", text: "Go to Symbol in Workspace...", shortcutText: "Ctrl+T" },
+              { type: "MenuItem", text: "Find...", shortcutText: "Ctrl+F" },
+              { type: "MenuItem", text: "Find in Files...", shortcutText: "Ctrl+Shift+F" },
+              { type: "MenuItem", text: "", separator: true },
               { type: "MenuItem", text: "Go to Definition", shortcutText: "F12" },
+              { type: "MenuItem", text: "Switch Header/Source", shortcutText: "Alt+O" },
+              { type: "MenuItem", text: "Find All References", shortcutText: "Shift+F12" },
+              { type: "MenuItem", text: "Next Reference", shortcutText: "F8" },
+              { type: "MenuItem", text: "Previous Reference", shortcutText: "Shift+F8" },
+              { type: "MenuItem", text: "Rename...", shortcutText: "F2" },
               { type: "MenuItem", text: "Quick Fix", shortcutText: "Ctrl+." },
-              { type: "MenuItem", text: "Complete", shortcutText: "Ctrl+Space" }
+              { type: "MenuItem", text: "Complete", shortcutText: "Ctrl+Space" },
+              { type: "MenuItem", text: "", separator: true },
+              { type: "MenuItem", text: "Format Document", shortcutText: "Shift+Alt+F" },
+              { type: "MenuItem", text: "Format Selection", shortcutText: "Ctrl+K Ctrl+F" }
             ]
           },
           {
             type: "MenuItem",
             text: "View",
             children: [
+              { type: "MenuItem", text: "Command Palette...", shortcutText: "Ctrl+Shift+P" },
+              { type: "MenuItem", text: "", separator: true },
               { type: "MenuItem", text: "Explorer" },
               { type: "MenuItem", text: "Output" },
               { type: "MenuItem", text: "Debug" },
               { type: "MenuItem", text: "Build" },
               { type: "MenuItem", text: "Problems" },
+              { type: "MenuItem", text: "References" },
+              { type: "MenuItem", text: "Changes" },
               { type: "MenuItem", text: "Terminal" },
               { type: "MenuItem", text: "Python Console" },
               { type: "MenuItem", text: "Claude" },
@@ -89,7 +110,16 @@
               { type: "MenuItem", text: "Left Area", shortcutText: "Ctrl+B" },
               { type: "MenuItem", text: "Bottom Area", shortcutText: "Ctrl+J" },
               { type: "MenuItem", text: "", separator: true },
-              { type: "MenuItem", text: "Reset Layout" }
+              {
+                type: "MenuItem",
+                text: "Toolbars",
+                children: [
+                  { type: "MenuItem", text: "Standard" }
+                ]
+              },
+              { type: "MenuItem", text: "", separator: true },
+              { type: "MenuItem", text: "Reset Layout" },
+              { type: "MenuItem", text: "Reset Toolbars" }
             ]
           },
           {
@@ -115,6 +145,7 @@
               { type: "MenuItem", text: "Start or Continue", shortcutText: "F5" },
               { type: "MenuItem", text: "Start Without Debugging", shortcutText: "Ctrl+F5" },
               { type: "MenuItem", text: "Stop", shortcutText: "Shift+F5" },
+              { type: "MenuItem", text: "Restart", shortcutText: "Ctrl+Shift+F5" },
               { type: "MenuItem", text: "Launch Settings..." },
               { type: "MenuItem", text: "", separator: true },
               { type: "MenuItem", text: "Start Debugging..." },
@@ -127,7 +158,41 @@
               { type: "MenuItem", text: "Break" },
               { type: "MenuItem", text: "Detach" },
               { type: "MenuItem", text: "", separator: true },
-              { type: "MenuItem", text: "Toggle Breakpoint", shortcutText: "F9" }
+              { type: "MenuItem", text: "Toggle Breakpoint", shortcutText: "F9" },
+              { type: "MenuItem", text: "Enable or Disable Breakpoint", shortcutText: "Ctrl+F9" }
+            ]
+          },
+          {
+            type: "MenuItem",
+            text: "Git",
+            children: [
+              { type: "MenuItem", text: "Commit..." },
+              { type: "MenuItem", text: "Repository" },
+              { type: "MenuItem", text: "Changes in This File" },
+              { type: "MenuItem", text: "Changes Not Staged Yet" },
+              { type: "MenuItem", text: "", separator: true },
+              { type: "MenuItem", text: "Next Change", shortcutText: "Alt+F5" },
+              { type: "MenuItem", text: "Previous Change", shortcutText: "Shift+Alt+F5" },
+              { type: "MenuItem", text: "Next Change in Diff", shortcutText: "F7" },
+              { type: "MenuItem", text: "Previous Change in Diff", shortcutText: "Shift+F7" },
+              { type: "MenuItem", text: "Show Change at Caret" },
+              { type: "MenuItem", text: "", separator: true },
+              { type: "MenuItem", text: "Switch Branch..." },
+              { type: "MenuItem", text: "Create Branch..." },
+              { type: "MenuItem", text: "Delete Branch..." },
+              { type: "MenuItem", text: "Stash Changes..." },
+              { type: "MenuItem", text: "Create Tag..." },
+              { type: "MenuItem", text: "Add Remote..." },
+              { type: "MenuItem", text: "Add Worktree..." },
+              { type: "MenuItem", text: "SSH Keys..." },
+              { type: "MenuItem", text: "", separator: true },
+              { type: "MenuItem", text: "Fetch" },
+              { type: "MenuItem", text: "Pull" },
+              { type: "MenuItem", text: "Push" },
+              { type: "MenuItem", text: "Stop the Running Command" },
+              { type: "MenuItem", text: "", separator: true },
+              { type: "MenuItem", text: "Refresh" },
+              { type: "MenuItem", text: "Trust This Folder's Git Settings" }
             ]
           },
           {
@@ -177,7 +242,7 @@
             type: "Label",
             name: "mcpRequestText",
             text: "",
-            style: { type: "LabelStyle", text: "", textColor: "HighlightText" },
+            style: { type: "LabelStyle", text: "", textRole: "HighlightText" },
             layoutParams: { type: "FlexLayoutParams", weight: 1 },
             desiredSize: { type: "Size", width: 0, height: 20 },
             desiredSizeOverride: true
@@ -230,7 +295,7 @@
             type: "Label",
             name: "mcpRequestFilesText",
             text: "",
-            style: { type: "LabelStyle", text: "", textAlignment: "Left", textColor: "HighlightText" },
+            style: { type: "LabelStyle", text: "", textAlignment: "Left", textRole: "HighlightText" },
             desiredSize: { type: "Size", width: 0, height: 20 },
             desiredSizeOverride: true
           },
@@ -271,7 +336,7 @@
             name: "mcpRequestFilesMore",
             text: "",
             visible: false,
-            style: { type: "LabelStyle", text: "", textColor: "HighlightText" },
+            style: { type: "LabelStyle", text: "", textRole: "HighlightText" },
             desiredSize: { type: "Size", width: 0, height: 20 },
             desiredSizeOverride: true
           }
@@ -351,7 +416,7 @@
                             type: "Label",
                             name: "classEditStripText",
                             text: "",
-                            style: { type: "LabelStyle", text: "", textAlignment: "Left", textColor: "WindowText" },
+                            style: { type: "LabelStyle", text: "", textAlignment: "Left", textRole: "WindowText" },
                             layoutParams: { type: "FlexLayoutParams", weight: 1 },
                             desiredSize: { type: "Size", width: 0, height: 22 },
                             desiredSizeOverride: true
@@ -434,6 +499,15 @@
             name: "statusMessage",
             text: "Ready",
             layoutParams: { type: "FlexLayoutParams", weight: 1 }
+          },
+          {
+            // The branch, and how far it is from its upstream; a click lists the branches.
+            type: "StatusPane",
+            name: "statusBranch",
+            desiredSize: { type: "Size", width: 200, height: 0 },
+            desiredSizeOverride: true,
+            text: "",
+            layoutParams: { type: "FlexLayoutParams", weight: 0 }
           },
           {
             type: "StatusPane",

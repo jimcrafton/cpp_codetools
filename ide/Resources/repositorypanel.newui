@@ -1,0 +1,66 @@
+// The Changes panel's Repository view: branches, remotes, stashes, tags, worktrees, settings (ide/git/RepositoryView).
+{
+  meta: { author: "", date: "2026-12-29", copyright: "", version: "0.1.0" },
+  type: "SubView",
+  visible: true,
+  name: "repositoryContent",
+  layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch", padding: 2 },
+  childViews: [
+    {
+      type: "Label",
+      name: "repositoryBranch",
+      text: "",
+      style: { type: "LabelStyle", text: "", textRole: "WindowText", textAlignment: "Left" },
+      desiredSize: { type: "Size", width: 0, height: 22 },
+      desiredSizeOverride: true
+    },
+    {
+      type: "Label",
+      name: "repositoryAbout",
+      text: "",
+      style: { type: "LabelStyle", text: "", textRole: "MutedText", textAlignment: "Left" },
+      desiredSize: { type: "Size", width: 0, height: 20 },
+      desiredSizeOverride: true
+    },
+    {
+      type: "SubView",
+      visible: true,
+      name: "repositoryButtons",
+      layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6, padding: 2 },
+      desiredSize: { type: "Size", width: 0, height: 30 },
+      desiredSizeOverride: true,
+      childViews: [
+        {
+          type: "Button",
+          name: "repositoryFetch",
+          text: "Fetch",
+          desiredSize: { type: "Size", width: 64, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "repositoryPull",
+          text: "Pull",
+          desiredSize: { type: "Size", width: 64, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "repositoryPush",
+          text: "Push",
+          desiredSize: { type: "Size", width: 64, height: 24 },
+          desiredSizeOverride: true
+        }
+      ]
+    },
+    {
+      type: "ScrollView",
+      visible: true,
+      name: "repositoryScroll",
+      layoutParams: { type: "FlexLayoutParams", weight: 1 },
+      childViews: [
+        { type: "ListView", visible: true, name: "repositoryList" }
+      ]
+    }
+  ]
+}

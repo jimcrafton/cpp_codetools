@@ -71,8 +71,8 @@ Its keys are what bobc's command line takes; nothing in it is IDE-only except wh
   bobc: "C:/bob/out/build/x64-release/bin/bobc.exe",   // optional, see below
   modules: ["lib", "C:/shared/bob"],    // --module-path=; module / lib sources are looked for here, not in subfolders
   output: "out/${profile}",             // default; every .lib / .bobi / .exe of a profile goes here
-  profiles: {                           // default: debug ["-O0"], release ["-O2"]
-    debug:   { flags: ["-O0"] },
+  profiles: {                           // default: debug ["-O0", "-g"], release ["-O2"]
+    debug:   { flags: ["-O0", "-g"] },
     release: { flags: ["-O2", "--contracts=off"] },
   },
   targets: [
@@ -169,11 +169,8 @@ Things a plain editor can't show, and that bob's design makes cheap. Each is a b
 
 ## 6. Debugging
 
-`cppdebug` can launch bob programs as native code, but checked 2026-12-20 bobc writes **no PDB or debug info** (no
-`-g`, no `/debug` to lld-link), so there are no source breakpoints, stepping by line or locals yet; B-2's Start
-Debugging launches the exe without symbols and says so. Debug info is bobc work before B-6. Everything bob-specific is in `bob-proposal-debugging.md` §6 (Natvis loading,
-frame names from the sidecar, `bob_*` MCP tools, the bob expression evaluator). Nothing extra is needed in the IDE
-beyond those.
+Built 2026-12-28 on bobc's `-g` (CodeView, a PDB and a Natvis; bob's `docs/debugging.md`): see "B-6 as built" below.
+Still ahead, in `bob-proposal-debugging.md` §6: the sidecar, the `bob_*` MCP tools and bob expressions.
 
 ## 7. Designer
 
@@ -192,7 +189,7 @@ planners use libclang. Later than everything above.
 | B-3 bobc server (**built 2026-12-21**, see "B-3 as built") | `bobc --serve`: diagnostics while typing, outline, definition, hover. | Typing an error shows a squiggle within a second; F12 on a selector opens its declaration. |
 | B-4 Navigation and refactoring | References, rename, completion after a send. | Rename a selector across modules as one undo step. |
 | B-5 bob views | Dispatch, effects, ownership, layout (§5). | Each view on the bob test programs. |
-| B-6 Debugging | `bob-proposal-debugging.md` §6 inside the IDE. | Break in a bob method and see `Window>>draw:` in the call stack. |
+| B-6 Debugging (**built 2026-12-28**, see "B-6 as built") | `bob-proposal-debugging.md` §6 inside the IDE. | Break in a bob method and see `Window>>draw:` in the call stack. |
 
 B-1 (built) and B-2 are small and independent of bobc changes beyond the diagnostics format. B-3 onwards needs bobc work,
 so its order follows the bob roadmap.
@@ -286,6 +283,8 @@ B-1 as built (2026-12-20; bob `abc8ef9`, read only).
   aliases, `extends`, `public { }` / `private { }` sections, fields (with their type), messages by selector (`frame`,
   `at:put:`, `count:=`, `+`, with `-> T`; also the `at :` and old `at: i:T` forms), and unit-level globals; each with
   its first and last line.
+  Since 2026-12-28 also `generic [T: type] { }` (named by its blanks) with `requires T { }`, classes and extensions in it; an extension's name is its
+  whole target (`array of: T`). Both as bob's own outline has them, which the IDE now takes over too.
 - **The editor** (CppEditor):
   - `.bob` and `.bobi` are `FileKind::Bob`: `analyzeBob` colours them and folds every multi-line `{ }`, multi-line
     `#{ }#`, and run of two or more comment-only `#` lines. No libclang pass. The explorer counts their lines; `.bob`
@@ -402,8 +401,7 @@ B-2 as built (2026-12-20; bob `abc8ef9`, read only).
     - A uefi target (`EFI application`) runs under QEMU (bob's docs/boot.md command line, `-serial stdio`, output in
       the Program tab). Its `.efi` is copied to `<output>/<target>.esp/EFI/BOOT/BOOTX64.EFI`.
     - Without QEMU or OVMF, the message names what is missing and where it looked.
-  - **Start Debugging:** on a bob exe it launches it under the debugger, saying that bobc writes no debug info yet and
-    bob-aware debugging is B-6. On a uefi target it runs under QEMU and says it can't be debugged yet.
+  - **Start Debugging:** on a bob exe it builds with `-g` and launches it under the debugger (B-6). On a uefi target it runs under QEMU and says it can't be debugged yet.
 - **MCP:**
   - `build_presets` has `kind` (cmake / bob) and the profiles as choices, plus bob.json5's errors in `errors` and a
     note when there is no bob.json5.
@@ -642,15 +640,14 @@ B-3 as built, the rest (2026-12-21). The repo is named for each change.
   - The GUI driver got `openPopupByKey` (a menu a key opens).
 
 bobTooling as built (2026-12-25). bob's front end is compiled into the IDE (bob's docs/tooling.md, spec
-`bob-proposal-tooling.md`) and `bobc --serve` is no longer used; "the server" in "B-3 as built" is this now.
+`bob-proposal-tooling.md`); `bobc --serve` is only the fallback after crashes (below); "the server" in "B-3 as built" is this now.
 - **CMake.** `CPPCODETOOLS_BOB_ROOT` (default `D:/code/bob`) names the checkout; its `bob::tooling` is linked into `cppbuild`.
   Whatever is in that checkout is compiled, so a half-done change there can break this build. Without a checkout the IDE
   builds with bob analysis off, and Symbols says so.
 - **`build::BobAnalysis`** (include/build/bobanalysis.h): a `Workspace` on a thread of its own with an 8 MB stack. Requests go
   in order and before checking; a changed document is checked first, then its importers, then the rest. A bug in bob
   (`InternalError`), out of memory and a document that isn't open are caught per request. `stop()` waits 2 s for an
-  analysis and then leaves the thread behind. An access violation in bob ends the IDE; an endless loop stops bob's answers
-  until the folder is opened again.
+  analysis and then leaves the thread behind. Crashes and endless loops: "Crash containment as built" below.
 - **`BobService`** (ide): the one analysis for the tabs, Symbols and the diagrams. It has every `.bob` file of the folder
   open (at most 2000), unsaved buffers over the disk, tabs over both. So an import is checked against the module's text as
   it is now: no build and no open tab needed. Of two files with one module name, bob takes the last by path.
@@ -658,7 +655,38 @@ bobTooling as built (2026-12-25). bob's front end is compiled into the IDE (bob'
 - **bobc** is only needed to build and run. The project's `bobc --version` is compared with the front end built in, and a
   difference is said once in Output and the status bar.
 - **Completion** works on an unfinished line (`Console `).
+- **References and rename** (2026-12-27): `Workspace::references`, `prepareRename` and `rename` behind `BobFrontEnd`, so `bobc --serve`
+  answers them too. Edits are dropped if a document changed since. UI: feature-roadmap.md, feature 10.
 - Tests: `BobAnalysis.*` (cppbuild_tests), `BobClasses.*` (ide_tests), `CodetoolsBobGui.*`.
+
+Crash containment as built (2026-12-26). A fault in bob costs one file its analysis, not the IDE.
+- **Two front ends, one interface** (`build::BobFrontEnd`): `BobAnalysis` in this process, `BobServer` (`bobc --serve`) in one of
+  its own. `makeBobFrontEnd` picks. `BobContainment` says where dumps go, the time limit, and who hears of a `BobFault`.
+- **The filter.** The worker's loop runs under `__try/__except` for access violation, stack overflow, illegal instruction,
+  integer division by zero and array bounds, and only while bob's code runs (`inBob`): a fault in one of our handlers
+  still ends the IDE. 64 KB of stack are kept back for the filter, which only wakes the *watcher* thread and waits; the
+  watcher writes the dump. bob and `cppbuild` are built `/EHsc`, so no destructor runs on the way out: that leaks the
+  workspace, as intended, and a lock held at that moment would stay locked.
+- **Locks and answers.** So no lock is held while bob runs. One was: a check was queued with the queue's lock held around
+  `Workspace::keyOf`; the worker now makes that key itself, before locking. Answers are copies (bob's contract). The
+  request bob was in and those waiting are answered with `ok == false`, so nobody waits for the lost thread.
+- **Dumps**: `%LOCALAPPDATA%\codetools\workspaces\<folder>\bob-crashes\bob-crash-<time>-<process>.dmp`, with a `.txt` naming
+  the request, the document and its version, and the front end. Not cleaned up. A single file opened without a folder has
+  no private folder and gets no dump.
+- **Quarantine** (`BobService`): the document bob was on is left out until its text changes (a hash is kept) or "Try again"
+  on the line above its text (`EditorNotice`). Its row in Problems is a warning, since Problems doesn't list notes.
+  An `InternalError` quarantines too, but the analysis goes on. Files that import a quarantined module may show it missing.
+- **Second crash** of the session: bob moves to `bobc --serve` until the IDE closes. Options > Text Editor > bob > "bob
+  analysis" picks that from the start. Without a bobc, analysis is then off, and the message says how to set one. A bobc
+  that ends blames the document it was on; three ends with no document to blame turn analysis off.
+- **Time limit** (Options > Text Editor > bob > "Analysis time limit", 30 s): the document is quarantined and a fresh analysis
+  starts. **The abandoned thread keeps using a core until the IDE closes**, one per loop: Windows has no safe way to end
+  it. It doesn't count towards the move to a separate process. A `bobc --serve` over the limit is simply ended.
+- **Class edit checks** run where the shared analysis does. A crash there counts, and the edit's review says the edit
+  wasn't checked rather than showing no errors.
+- Tests: `bob_fault_tests` (guitest/, a console program: no window or input, Debug only), `BobServe.*` (cppbuild_tests), and
+  `CodetoolsBobGui.ACrashInBob...`, `ASecondCrash...`, `AnInternalError...`. The hook is a `# bob-test-fault: null|stack|loop|internal`
+  line in a document, compiled into Debug builds only and off without `--test-bob-faults`.
 
 - **Left before CL-6 (bob in the class view)** (all done 2026-12-24, see "CL-6 as built" in class-view-plan.md):
   - The server's outline has classes, fields with their declared type text, and messages with their return type text.
@@ -670,6 +698,33 @@ bobTooling as built (2026-12-25). bob's front end is compiled into the IDE (bob'
     fields (name, type name, access). For messages: selector, parameters (label, name, type), return type, access,
     instance or class side, and where each is declared. All of that is in `query::Session::classes()` / `ClassInfo`
     already: a request handler and its JSON, not front-end work.
+
+### B-6 as built (2026-12-28)
+
+- **Start Debugging builds with `-g`.** The default debug profile, the templates and "Create bob.json5" have it. A profile
+  without it gets it for that build, and the build output says so; what was built without debug info is built again. An
+  image with no PDB beside it still says it has no symbols.
+- **Breakpoints** (C++ too): one row is one engine breakpoint per address of the line, matched on the full path. A line
+  without code moves to the next one with code in the same function. No module with the full path: matched by file name,
+  and the row says so. Modules loaded later are looked at as they load. Space in the Breakpoints panel or Ctrl+F9 in
+  the editor turns one off and on.
+- **Call stack:** bob's names from the PDB. Frames without source, and C++ under bob's own `src/`, are "external": dimmed,
+  one "External code (N frames)" row that a click, Space or Enter opens. Options > Debugger > "Show external code" lists them all.
+- **Values:** locals, children and watches were already read through the data model (`dx`), so Natvis applies: strings,
+  arrays, optionals, enums with payloads, a base-class variable's real class. `self` is first. Watch takes C++
+  expressions and says so in a bob frame.
+- **Stepping** passes code without lines and bob's runtime. A runtime callback into user code (`destroy` from a release)
+  is stepped over; a breakpoint in it stops.
+- **Traps:** `bobRuntimeTrap(int32 reason)` and `bobContractFailed(part, message, text, file, line, column)` stop with the
+  bob line's frame selected and the message in the status line. The runtime passes a trap only its reason number; its
+  text is read from the program's `bobTrapReasonText` (bob P12-48, 2026-12-28). A program from an older bobc has none: then from
+  a copy (`src/dbg/bobruntime.cpp`), which no longer grows. Both are options, on by default.
+- **MCP and Python:** `debug_*` frames have `language` and `external`, stops have `selectedFrame` and a trap's `text`, and
+  breakpoints have `addresses`, `enabled` and `note`. New: `debug_enable_breakpoint`.
+- **Known gap:** `dx` prints `.` for characters beyond Latin-1. Fixed in bobc 2026-12-28 (P12-46, P12-47), with tests here: a
+  breakpoint on a `for` header stops once, and Step Into lands on the message's first statement, where its variables show.
+- Tests: `DebugLines.*`, `DebugBob.*` (cppdebug_tests), `ABuildForDebuggingHasDebugInformation` (cppbuild_tests),
+  `CodetoolsDebugGui.ABobProgramStopsInItsMessageAndAtItsTrap`.
 
 ## 9. Open questions
 

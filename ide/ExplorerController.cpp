@@ -186,7 +186,7 @@ namespace codetools
         });
         context.commands->add({"file.newClassDiagram", [this]() { newClassDiagram(); }, [this]() { return !folder_.empty(); }});
 
-        context.commands->add({"file.openFolder", [this]() {
+        context.commands->add(withIcon("Images/icons/toolbar/open.svg", {"file.openFolder", [this]() {
             newui::FileDialogOptions options;
             options.title = "Select a project folder";
             std::string selected;
@@ -194,7 +194,7 @@ namespace codetools
             {
                 openFolder(selected);
             }
-        }, {}, newui::vkLetterO, newui::kmCtrl | newui::kmShift});
+        }, {}, newui::vkLetterO, newui::kmCtrl | newui::kmAlt}));
     }
 
     void ExplorerController::openFolder(const std::string& folder)

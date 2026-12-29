@@ -24,7 +24,7 @@ namespace CodeToolsVsix
             std::uint64_t version = 0;
             dbg::SessionState state = dbg::SessionState::Idle;
             std::string text;
-            dbg::SourceLocation current;   // top frame; line 0 when there is none (running / exited)
+            dbg::SourceLocation current;   // where it stopped (the top frame; at a bob trap the line that failed); line 0 when it has not
             // For the panels: the stack and breakpoints at this version, and the frame whose locals/watches are shown.
             std::vector<dbg::StackFrame> stack;
             std::vector<dbg::BreakpointInfo> breakpoints;
@@ -71,10 +71,23 @@ namespace CodeToolsVsix
 
         // Adds a breakpoint on file:line, or removes the one already there. Breakpoints set while idle apply at launch.
         dbg::Result toggleBreakpoint(const std::filesystem::path& file, std::uint32_t line);
-        // Lines of `file` that hold a breakpoint (requested lines, so they show before the module loads).
+        // The breakpoints of `file` as its margin shows them: on the line asked for, or once a module has it on the line
+        // with code it moved to.
+        struct Mark
+        {
+            std::uint32_t line = 0;
+            bool enabled = true;
+        };
+        std::vector<Mark> breakpointMarks(const std::filesystem::path& file) const;
         std::vector<std::uint32_t> breakpointLines(const std::filesystem::path& file) const;
+        static std::uint32_t shownLine(const dbg::BreakpointInfo& bp);
 
         void removeBreakpoint(std::uint32_t id) { session_.removeBreakpoint(id); }
+        void setBreakpointEnabled(std::uint32_t id, bool enabled) { session_.setBreakpointEnabled(id, enabled); }
+        // Turns the breakpoint on that line off, or on again. False when there is none.
+        bool toggleBreakpointEnabled(const std::filesystem::path& file, std::uint32_t line);
+
+        void setExceptionPolicy(const dbg::ExceptionPolicy& policy) { session_.setExceptionPolicy(policy); }
 
         // ---- Locals / Watch tree (the selected frame; refreshed at every stop) ----
         // One row of the Locals or Watch tree. Children load lazily on expand().
@@ -115,7 +128,11 @@ namespace CodeToolsVsix
 
         static std::string describe(const dbg::Snapshot& snapshot, const std::vector<dbg::Variable>& locals);
 
+        // The selected frame's language ("bob", "cpp", ""): what Watch says about expressions depends on it.
+        std::string selectedLanguage() const;
+
     private:
+        const dbg::BreakpointInfo* breakpointAt(const dbg::Snapshot& snapshot, const std::filesystem::path& file, std::uint32_t line) const;
         void reloadInspection(bool sameFrame);
         void report(const dbg::Snapshot& snapshot, bool newStop = false);
         bool loadChildren(VarNode& node);

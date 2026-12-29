@@ -153,6 +153,7 @@ bool DiagramDocument::remove(const std::string& id) {
 const char* accessName(Access access) {
     switch (access) {
     case Access::Public: return "public";
+    case Access::Readable: return "readable";
     case Access::Protected: return "protected";
     case Access::Private: return "private";
     case Access::None: break;

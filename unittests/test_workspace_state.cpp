@@ -240,6 +240,27 @@ TEST(WorkspaceFiles, DiagramViewsAreKeptPrivately) {
     EXPECT_EQ(trimmed.diagramViews.back().path, "d" + std::to_string(PrivateState::kMaxDiagramViews + 4) + ".ctdiagram");
 }
 
+TEST(WorkspaceState, AMovedPanelsSideIsKept) {
+    TempFolder t;
+    SharedState state;
+    newui::DockState::PanelState changes;
+    changes.id = "changes";
+    changes.side = "right";
+    state.docks.panels = {changes};
+    ASSERT_TRUE(t.workspace().saveShared(state));
+    std::vector<std::string> notes;
+    const SharedState loaded = t.workspace().loadShared(notes);
+    ASSERT_EQ(loaded.docks.panels.size(), 1u);
+    EXPECT_EQ(loaded.docks.panels[0].side, "right");
+    // One from before panels could move.
+    write(t.workspace().sharedFile(), "{ docks: { panels: [{ id: \"changes\", floating: true }] } }");
+    const SharedState old = t.workspace().loadShared(notes);
+    ASSERT_EQ(old.docks.panels.size(), 1u);
+    EXPECT_TRUE(old.docks.panels[0].floating);
+    EXPECT_EQ(old.docks.panels[0].side, "");
+    EXPECT_TRUE(notes.empty());
+}
+
 TEST(SessionMigration, EachFieldGoesToItsPlace) {
     TempFolder t;
     write(t.session(), "{ left: 5, folder: " + json5Path(t.project()) +

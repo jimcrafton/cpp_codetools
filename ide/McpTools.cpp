@@ -142,13 +142,74 @@ namespace codetools
                  "pull|push|move|copy, throughField? (a move with no field to reach the target: the field to add, "
                  "\"std::unique_ptr<Document> document_\")}. Answers what each operation did, the files changed, and the "
                  "diagnostics the edit's checks found (it waits for them). Declarations are written in the class's language; bob classes "
-                 "have add_field, add_method, delete and set_access (public or private) only.",
+                 "have add_field, add_method, delete, rename and set_access (public or private, a field also readable) only.",
                  {{"operations", "array", "The operations (see above)."},
                   {"waitSeconds", "integer", "How long to wait for the edit's checks (default 30, at most 120)."}},
                  {"operations"}},
+                {"find_references",
+                 "Every use of a C++ or bob symbol (type, member, function, variable, bob message or field) in the open folder, unsaved "
+                 "edits included, found by its meaning, not its text: file, line, column, kind (declaration, definition, override, "
+                 "implements, read, write, call, send, type use, import, other) and the line. A virtual method's overrides are one symbol "
+                 "with it. notSearched says what may have more. Name the symbol by line and column, or by a name in the file.",
+                 {{"path", "string", "A file the symbol is written in: absolute, or relative to the open folder."},
+                  {"line", "integer", "1-based line."},
+                  {"column", "integer", "1-based column, in characters."},
+                  {"name", "string", "Instead of a column: the name, at the first place in the file (or on the line) it is a symbol."}},
+                 {"path"}},
+                {"workspace_symbols",
+                 "The open folder's C++ types, functions, members and variables and bob declarations whose name fits query: its letters in "
+                 "order, so \"cmpUnit\" finds CompletionUnit; the best first, each at its definition when there is one. Enumerators and "
+                 "macros aren't among them: use search_files. note says when files are still being read.",
+                 {{"query", "string", "The name, or part of it; it may be qualified (\"Shape::area\", bob's \"Shape>>area\")."},
+                  {"maxResults", "integer", "At most this many (default 50, at most 500); count is how many fit."}},
+                 {"query"}},
+                {"search_files",
+                 "Finds text in the open folder's files, open documents with their unsaved edits: file, line, column and the line of each "
+                 "match, and count, how many there are in all. Skips build folders, names starting with a dot, binary files and links, and "
+                 "says what it skipped. For the uses of a C++ or bob symbol, find_references is exact.",
+                 {{"text", "string", "What to find."},
+                  {"matchCase", "boolean", "Default false."},
+                  {"wholeWord", "boolean", "Default false."},
+                  {"regex", "boolean", "text is a regular expression (ECMAScript), matched a line at a time. Default false."},
+                  {"files", "string", "Which files: \"*.h; *.cpp; !tests/**\". ! leaves files out. Default: all."},
+                  {"maxResults", "integer", "At most this many matches listed (default 200, at most 500)."}},
+                 {"text"}},
+                {"git_status",
+                 "git's status of the open folder: branch, upstream, ahead, behind, and the files that changed (path from the repository's "
+                 "top, state, staged, unstaged, was for a renamed one; at most 500, count is how many there are). Saved files only."},
+                {"git_diff",
+                 "The changes in the open folder, or in one file, as git diff has them: the saved files against the staging area, or with "
+                 "staged the staging area against the last commit. New files that aren't staged aren't in it. cut: it was longer.",
+                 {{"path", "string", "A file or folder in the open folder: absolute, or relative to it."},
+                  {"staged", "boolean", "Default false."},
+                  {"maxChars", "integer", "At most this much of it (default 60000)."}}},
+                {"git_log", "The last commits that touch the open folder, or one file: commit, author, date, subject.",
+                 {{"path", "string", "A file or folder in the open folder: absolute, or relative to it."},
+                  {"count", "integer", "How many (default 20, at most 200)."}}},
+                {"git_blame", "Who last changed a line of a saved file: commit, author, date, summary, or committed false.",
+                 {{"path", "string", "The file: absolute, or relative to the open folder."}, {"line", "integer", "1-based line."}},
+                 {"path", "line"}},
+                {"git_commit",
+                 "Commits what is staged, or with all every change in the open folder (saved files only). The user is asked every time, and "
+                 "sees the message and the files. Fetching, pulling, pushing and switching branches are left to the user.",
+                 {{"message", "string", "The commit message: a first line of at most 72 characters, a blank line, the rest."},
+                  {"all", "boolean", "Default false: only what is staged."}},
+                 {"message"}},
+                {"rename_symbol",
+                 "Renames a C++ or bob symbol at every use, in the editors (not saved) as ONE undo step over all the files. Refused, with "
+                 "the reason and where, when the name isn't valid or is taken, or the symbol is declared outside the open folder; macros "
+                 "can't be renamed. Answers the files changed, notes (places left as they are: in macros, templates or files that aren't "
+                 "indexed) and the diagnostics of the compile check it waits for. Name the symbol as find_references does.",
+                 {{"path", "string", "A file the symbol is written in: absolute, or relative to the open folder."},
+                  {"newName", "string", "The new name; a bob keyword message's has as many keywords: \"at:put:\"."},
+                  {"line", "integer", "1-based line."},
+                  {"column", "integer", "1-based column, in characters."},
+                  {"name", "string", "Instead of a column: the name, at the first place in the file (or on the line) it is a symbol."},
+                  {"waitSeconds", "integer", "How long to wait for the compile check (default 30, at most 120)."}},
+                 {"path", "newName"}},
                 {"diagram_edit",
                  "Changes a class diagram (.ctdiagram, opened in a tab, not saved): operations, each with \"op\": add {class}; "
-                 "add_related {class} (it and the classes it relates to); remove {class}; fold {class, band public|protected|private, "
+                 "add_related {class} (it and the classes it relates to); remove {class}; fold {class, band public|readable (bob)|protected|private, "
                  "folded?}; move {class, x, y} (positions are layout: rarely needed); relayout. All or nothing.",
                  {{"path", "string", "The .ctdiagram's absolute path."}, {"operations", "array", "The operations (see above)."}},
                  {"path", "operations"}},
@@ -224,6 +285,10 @@ namespace codetools
                   {"replaceAll", "boolean", "Replace every occurrence of oldText."}, {"line", "integer", "Range start line."},
                   {"column", "integer", "Range start column."}, {"endLine", "integer", "Range end line."}, {"endColumn", "integer", "Range end column."}},
                  {"path", "newText"}),
+            tool("format_document",
+                 "Formats a document in its editor with clang-format, as one undoable edit (not saved): the .clang-format above the file, else the "
+                 "user's fallback style. C, C++, JSON and the other languages clang-format knows; not bob, CMake or Python.",
+                 {path, {"lines", "string", "Only these lines: \"12\" or \"12-40\" (default: all)."}}, {"path"}),
             tool("save_document", "Saves a document (default: the active one).", {{"path", "string", "Absolute file path (optional)."}}),
             tool("close_document", "Closes a document's tab.",
                  {path, {"discard", "boolean", "Close even with unsaved edits (they are lost)."}}, {"path"}),
@@ -250,7 +315,8 @@ namespace codetools
                  {{"waitSeconds", "integer", "Wait up to this long for a running build to end (default 0)."}}),
             tool("build_output", "Lines of the current (or last) configure/build output.",
                  {{"maxLines", "integer", "At most this many lines, from the end (default 200)."}}),
-            tool("list_problems", "The errors and warnings of the last configure/build: file, line, column, code, message.",
+            tool("list_problems", "The errors and warnings found in the open files as typed (tool clang or bobc) and by the last configure/build: file, line, "
+                                  "column, code, message. A fix with line/column..endLine/endColumn is applied with edit_document: that range, newText = with.",
                  {{"maxResults", "integer", "At most this many (default 200)."}, {"includeNotes", "boolean", "Also the compiler's notes."}}),
             tool("run_script", "Runs a saved .py file of the open folder in the IDE's own Python, where `import codetools` drives the IDE "
                                "(docs/py-codetools-module.md in the codetools repository). The file opens in the editor and the user is "

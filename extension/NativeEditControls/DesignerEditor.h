@@ -14,7 +14,8 @@ namespace CodeToolsVsix
     class DesignerEditor : public NativeEditor
     {
     public:
-        DesignerEditor(HWND hwndParent, int x, int y, int width, int height);
+        // ownBar false: the host has the Designer's toolbar (DesignerView::create).
+        DesignerEditor(HWND hwndParent, int x, int y, int width, int height, bool ownBar = true);
         // Into an existing RootView (a document tab's); contentHost is the view the designer fills (root when null).
         DesignerEditor(newui::RootView* rootView, newui::SubView* contentHost = nullptr);
         ~DesignerEditor() override;
@@ -30,6 +31,8 @@ namespace CodeToolsVsix
         bool save(const wchar_t* filePath, std::size_t filePathLength) override;
         bool isDirty() const override;
         bool execCommand(EditorCommand command, std::uint32_t flags, const EditorCommandArgs* args) override;
+        bool canUndo() const override;
+        bool canRedo() const override;
         std::wstring currentPath() const override;
         // The design as .newui text; a replacement is applied as one "Edit Source" step.
         bool documentText(std::wstring& out) const override;
@@ -39,7 +42,7 @@ namespace CodeToolsVsix
         void markDirty() override;
 
     private:
-        void attach(newui::RootView& root, newui::SubView* contentHost);
+        void attach(newui::RootView& root, newui::SubView* contentHost, bool ownBar);
 
         DesignerView* designer_ = nullptr;
         OpenLocationHandler openLocationHandler_;

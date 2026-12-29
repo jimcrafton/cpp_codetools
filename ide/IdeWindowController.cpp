@@ -4,6 +4,7 @@
 #include "BobLanguageController.h"
 #include "BobService.h"
 #include "CppLanguageController.h"
+#include "DesignerCommandsController.h"
 #include "LanguageCommandsController.h"
 #include "BuildController.h"
 #include "ClaudeController.h"
@@ -15,9 +16,25 @@
 #include "AddTargetController.h"
 #include "NewFileController.h"
 #include "NewProjectController.h"
+#include "OptionsCatalog.h"
 #include "OptionsDialog.h"
 #include "OutputController.h"
+#include "FindInFilesController.h"
+#include "FormatController.h"
+#include "git/BranchController.h"
+#include "git/ChangesController.h"
+#include "git/RepositoryController.h"
+#include "git/SshKeyController.h"
+#include "git/GitController.h"
+#include "git/GitDiffController.h"
+#include "git/GitEditorController.h"
+#include "git/GitModel.h"
+#include "GoToController.h"
+#include "QuickPickController.h"
+#include "ReferencesController.h"
 #include "RunController.h"
+#include "ToolbarTray.h"
+#include "ToolbarsController.h"
 #include "WorkspaceController.h"
 #include "hosts/BuildHostController.h"
 #include "hosts/ClassHostController.h"
@@ -26,12 +43,15 @@
 #include "hosts/DesignerHostController.h"
 #include "hosts/DocumentHostController.h"
 #include "hosts/ShellHostsController.h"
+#include "hosts/GitHostController.h"
+#include "hosts/SymbolHostController.h"
 #include "hosts/TerminalHostController.h"
 #include "scripting/ScriptingController.h"
 #include "terminal/TerminalController.h"
 
 #include <Settings.h>
 #include <SettingsFile.h>
+#include <ThemeEvents.h>
 
 #include <newui/application.h>
 #include <newui/controls.h>
@@ -41,9 +61,11 @@
 #include <newui/menus.h>
 #include <newui/rootview.h>
 #include <newui/runloop.h>
+#include <newui/uicolormanager.h>
 #include <newui/utils.h>
 #include <newui/win32/nativehandles.h>
 #include <paths/paths.h>
+#include <optional>
 
 #include <ClassEdits.h>
 #include <cpptools/classapi.h>
@@ -105,17 +127,58 @@ namespace codetools
             {"File/Open Folder...", "file.openFolder"},
             {"File/Open File...", "file.openFile"},
             {"File/Save", "file.save"},
+            {"File/Save All", "file.saveAll"},
             {"File/Close Tab", "file.closeTab"},
             {"File/Exit", "file.exit"},
+            {"Edit/Undo", "edit.undo"},
+            {"Edit/Redo", "edit.redo"},
             {"Edit/Undo Last Class Edit", "edit.undoClassEdit"},
+            {"Edit/Find...", "edit.find"},
+            {"Edit/Go to File...", "go.file"},
+            {"Edit/Go to Symbol in File...", "go.symbolInFile"},
+            {"Edit/Go to Symbol in Workspace...", "go.symbol"},
+            {"Edit/Find in Files...", "edit.findInFiles"},
             {"Edit/Go to Definition", "edit.goToDefinition"},
+            {"Edit/Switch Header/Source", "go.headerSource"},
+            {"Edit/Find All References", "edit.findReferences"},
+            {"Edit/Next Reference", "references.next"},
+            {"Edit/Previous Reference", "references.previous"},
+            {"Edit/Rename...", "edit.rename"},
             {"Edit/Quick Fix", "edit.quickFix"},
             {"Edit/Complete", "edit.complete"},
+            {"Edit/Format Document", "edit.formatDocument"},
+            {"Edit/Format Selection", "edit.formatSelection"},
+            {"View/Command Palette...", GoToController::kPaletteCommand},
             {"View/Explorer", "view.explorer"},
             {"View/Output", "view.output"},
             {"View/Debug", "view.debug"},
             {"View/Build", "view.build"},
             {"View/Problems", "view.problems"},
+            {"View/References", "view.references"},
+            {"View/Changes", "view.changes"},
+            {"Git/Commit...", "view.changes"},
+            {"Git/Repository", "view.repository"},
+            {"Git/Changes in This File", "git.diffFile"},
+            {"Git/Changes Not Staged Yet", "git.diffStaging"},
+            {"Git/Next Change", "git.nextChange"},
+            {"Git/Previous Change", "git.previousChange"},
+            {"Git/Next Change in Diff", "git.nextInDiff"},
+            {"Git/Previous Change in Diff", "git.previousInDiff"},
+            {"Git/Show Change at Caret", "git.showChange"},
+            {"Git/Switch Branch...", "git.switchBranch"},
+            {"Git/Create Branch...", "git.createBranch"},
+            {"Git/Delete Branch...", "git.deleteBranch"},
+            {"Git/Stash Changes...", "git.stash"},
+            {"Git/Create Tag...", "git.createTag"},
+            {"Git/Add Remote...", "git.addRemote"},
+            {"Git/Add Worktree...", "git.addWorktree"},
+            {"Git/SSH Keys...", "git.sshKeys"},
+            {"Git/Fetch", "git.fetch"},
+            {"Git/Pull", "git.pull"},
+            {"Git/Push", "git.push"},
+            {"Git/Stop the Running Command", "git.stop"},
+            {"Git/Refresh", "git.refresh"},
+            {"Git/Trust This Folder's Git Settings", "git.trustFolder"},
             {"View/Terminal", "view.terminal"},
             {"View/Python Console", "view.pythonConsole"},
             {"View/Left Area", "view.leftArea"},
@@ -141,7 +204,9 @@ namespace codetools
             {"Debug/Break", "debug.break"},
             {"Debug/Detach", "debug.detach"},
             {"Debug/Stop", "debug.stop"},
+            {"Debug/Restart", "debug.restart"},
             {"Debug/Toggle Breakpoint", "debug.toggleBreakpoint"},
+            {"Debug/Enable or Disable Breakpoint", "debug.toggleBreakpointEnabled"},
             {"View/Claude", "view.claude"},
             {"View/Claude Usage", "view.claudeUsage"},
             {"View/Claude Log", "view.claudeLog"},
@@ -216,12 +281,27 @@ namespace codetools
         bobClasses_ = root.createOwned<BobClassesController>();
         cpp_ = root.createOwned<CppLanguageController>();
         languageCommands_ = root.createOwned<LanguageCommandsController>();
+        format_ = root.createOwned<FormatController>();
+        designerCommands_ = root.createOwned<DesignerCommandsController>();
+        references_ = root.createOwned<ReferencesController>();
+        git_ = root.createOwned<GitController>();
+        gitDiffs_ = root.createOwned<GitDiffController>();
+        gitEditors_ = root.createOwned<GitEditorController>();
+        changes_ = root.createOwned<ChangesController>();
+        branches_ = root.createOwned<BranchController>();
+        repository_ = root.createOwned<RepositoryController>();
+        sshKeys_ = root.createOwned<SshKeyController>();
+        quickPick_ = root.createOwned<QuickPickController>();
+        goTo_ = root.createOwned<GoToController>();
+        findInFiles_ = root.createOwned<FindInFilesController>();
         context_.output = output_;
         auto* documentHost = root.createOwned<DocumentHostController>();
         auto* shellHosts = root.createOwned<ShellHostsController>(*build_);
         documentHost->bind(context_);
         auto* buildHost = root.createOwned<BuildHostController>(*build_);
         auto* classHost = root.createOwned<ClassHostController>(*explorer_);
+        auto* symbolHost = root.createOwned<SymbolHostController>(*references_, *explorer_, *findInFiles_,
+                                                                    std::vector<LanguageController*>{ cpp_, bob_ });
         auto* designerHost = root.createOwned<DesignerHostController>();
         auto* debuggerHost = root.createOwned<DebuggerHostController>(*debugger_, *run_);
         auto* createHost = root.createOwned<CreateHostController>(*build_, *explorer_);
@@ -231,6 +311,9 @@ namespace codetools
         shellHosts->bind(context_);
         buildHost->bind(context_);
         classHost->bind(context_);
+        symbolHost->bind(context_);
+        auto* gitHost = root.createOwned<GitHostController>(*git_, *explorer_);
+        gitHost->bind(context_);
         context_.hosts.documents = documentHost;
         context_.hosts.commands = shellHosts;
         context_.hosts.problems = shellHosts;
@@ -238,6 +321,8 @@ namespace codetools
         context_.hosts.build = buildHost;
         context_.hosts.cmake = buildHost;
         context_.hosts.classes = classHost;
+        context_.hosts.symbols = symbolHost;
+        context_.hosts.git = gitHost;
         context_.hosts.undo = classHost;
         context_.hosts.scripts = scripting_;
         context_.hosts.designer = designerHost;
@@ -266,6 +351,10 @@ namespace codetools
         explorer_->bind(context_);
         output_->bind(context_);
         build_->bind(context_);
+        references_->bind(context_, { bob_, cpp_ });   // its panel beside Problems
+        quickPick_->bind(context_);
+        goTo_->bind(context_, *quickPick_, *references_, *explorer_, { cpp_, bob_ });
+        findInFiles_->bind(context_, *references_, *explorer_);
         debugger_->bind(context_);
         mcp_->bind(context_);
         claude_->bind(context_);
@@ -275,8 +364,9 @@ namespace codetools
         parts.debugger = debugger_;
         parts.mcp = mcp_;
         parts.claude = claude_;
+        parts.bob = bobService_;
         workspace_->bind(context_, parts);
-        run_->bind(context_, *build_, *debugger_, *workspace_);
+        run_->bind(context_, *build_, *debugger_, *workspace_, *explorer_);
         newFile_->bind(context_, *createHost, *explorer_);
         newProject_->bind(context_, *createHost, *explorer_, session_);
         addTarget_->bind(context_, *build_, *explorer_, *createHost);
@@ -289,8 +379,33 @@ namespace codetools
         bobService_->bind(context_, *explorer_, *build_);
         bob_->bind(context_, *build_, *bobService_);
         bobClasses_->bind(context_, *explorer_, *bobService_);
-        cpp_->bind(context_);
+        cpp_->bind(context_, *explorer_, *build_);
         languageCommands_->bind(context_, { bob_, cpp_ });
+        designerCommands_->bind(context_);
+        format_->bind(context_);
+        git_->bind(context_, *explorer_, *workspace_);
+        gitDiffs_->bind(context_, *git_);
+        gitEditors_->bind(context_, *git_);
+        changes_->bind(context_, *git_, *gitDiffs_, *explorer_, *claude_, repository_->model());
+        branches_->bind(context_, *git_, *quickPick_);
+        repository_->bind(context_, *git_, *gitDiffs_, *branches_, *changes_, *quickPick_, *sshKeys_);
+        sshKeys_->bind(context_, *git_);
+        connect(gitEditors_->onShowDiff, [this](GitEditorController&, const std::string& file) {
+            const std::string relative = git_->model().relative(file);
+            if (!relative.empty())
+            {
+                gitDiffs_->show(relative, DiffKind::Committed);
+            }
+            return newui::SyncReturn::Handled;
+        });
+        connect(gitEditors_->onStageChange, [this](GitEditorController&, const std::string& file, git::LineChange change) {
+            const std::string relative = git_->model().relative(file);
+            if (!relative.empty())
+            {
+                gitDiffs_->stageLines(relative, change);
+            }
+            return newui::SyncReturn::Handled;
+        });
         // A Designer's controller is a component of the application's own class: its header is where the index
         // finds that class defined.
         connect(context_.documents->onFindClassHeader, [this](DocumentsController&, const std::string& documentPath,
@@ -307,6 +422,7 @@ namespace codetools
         context_.docks->build();
         context_.docks->restore(workspace_->layoutOf(folder));
         bindMenus();
+        addToolbars();
 
         connect(context_.docks->onStatusText, [this](newui::DockController&, const std::string& text) {
             setStatus(text);
@@ -314,6 +430,7 @@ namespace codetools
         });
         connect(explorer_->onFolderChanged, [this](ExplorerController&, const std::string& folder) {
             setFolderText(folder);
+            context_.commands->invalidate();
             build_->setFolder(folder);
             explorer_->setBuildDir(build_->session().binaryDir().u8string());   // also when the same folder is opened again
             return newui::SyncReturn::Handled;
@@ -347,6 +464,8 @@ namespace codetools
             bobClasses_->start();
             cpp_->start();
             debugger_->start();
+            git_->start();
+            gitEditors_->start();
             watchSettings();
             if (options_.mcp)
             {
@@ -408,6 +527,15 @@ namespace codetools
         {
             OutputController::append("menu binding not found: " + missing);
         }
+        // The palette's names for commands whose menu items are bound elsewhere, or that have none.
+        for (const auto& [id, text] : std::vector<std::pair<std::string, std::string>>{
+                 { "build.createBobProject", "Build: Create bob Project" },
+                 { "file.clearRecent", "File: Clear Recent Folders" },
+                 { "file.removeMissingRecent", "File: Remove Missing Recent Folders" },
+                 { "script.runActive", "Tools: Run Active File as a Script" } })
+        {
+            context_.commands->setLabel(id, text);
+        }
         if (newui::MenuItem* recent = CommandsController::findMenuItem(*bar, "File/Open Recent"))
         {
             workspace_->bindRecentMenu(*recent);
@@ -420,6 +548,96 @@ namespace codetools
         {
             addTestClassEdit(*bar);
         }
+    }
+
+    void IdeWindowController::addToolbars()
+    {
+        newui::RootView& root = frame().rootView();
+        auto* tray = new ToolbarTray();
+        root.addChild(tray);
+        root.reorderChild(tray, 1);   // under the menu bar
+        toolbars_ = root.createOwned<ToolbarsController>(*context_.commands, *tray);
+        ToolbarSpec standard;
+        standard.id = "standard";
+        standard.title = "Standard";
+        standard.items = { ToolbarItem::run("file.newFile"), ToolbarItem::run("file.openFolder"), ToolbarItem::run("file.openFile"),
+                           ToolbarItem::separator(), ToolbarItem::run("file.save"), ToolbarItem::run("file.saveAll"),
+                           ToolbarItem::separator(), ToolbarItem::run("edit.undo"), ToolbarItem::run("edit.redo"),
+                           ToolbarItem::separator(), ToolbarItem::run("edit.find") };
+        ToolbarSpec debug;
+        debug.id = "debug";
+        debug.title = "Debug";
+        debug.items = { ToolbarItem::run("debug.continue"), ToolbarItem::run("run.start"), ToolbarItem::run("debug.break"),
+                        ToolbarItem::run("debug.stop"), ToolbarItem::run("debug.restart"), ToolbarItem::separator(),
+                        ToolbarItem::run("debug.stepOver"), ToolbarItem::run("debug.stepInto"), ToolbarItem::run("debug.stepOut"),
+                        ToolbarItem::separator(), ToolbarItem::run("debug.toggleBreakpoint"), ToolbarItem::run("debug.attach") };
+        for (const ToolbarSpec& spec : { standard, build_->toolbar(), debug, claude_->toolbar(), designerCommands_->toolbar() })
+        {
+            for (const std::string& id : toolbars_->add(spec))
+            {
+                OutputController::append("toolbar command not found: " + id);
+            }
+        }
+        auto* bar = need<newui::MenuBar>(frame(), "menuBar");
+        format_->bindMenu({ { CommandsController::findMenuItem(*bar, "Edit/Format Document"), "edit.formatDocument" },
+                            { CommandsController::findMenuItem(*bar, "Edit/Format Selection"), "edit.formatSelection" } });
+        for (const std::string& missing : context_.commands->bindMenus(*bar, { { "View/Reset Toolbars", "toolbars.reset" } }))
+        {
+            OutputController::append("menu binding not found: " + missing);
+        }
+        if (newui::MenuItem* menu = CommandsController::findMenuItem(*bar, "View/Toolbars"))
+        {
+            toolbars_->bindMenu(*menu);
+        }
+        using CodeToolsVsix::Settings;
+        toolbars_->setLayout(newui::wideToUtf8(Settings::instance().getString(Settings::kToolbarsLayout)));
+        connect(Settings::instance().onChanged, [this](Settings& settings, const std::string& key) {
+            if (key == Settings::kToolbarsLayout.key)
+            {
+                toolbars_->setLayout(newui::wideToUtf8(settings.getString(Settings::kToolbarsLayout)));
+            }
+            return newui::SyncReturn::Handled;
+        });
+        // Views re-read their roles by themselves; what built colors of its own (editors, the Claude panel) hears of it here. Once
+        // for a switch: every window of the application passes the system's message on.
+        connect(newui::UIColorManager::instance().onThemeChanged, [this](newui::UIColorManager&) {
+            if (!themePosted_)
+            {
+                themePosted_ = true;
+                newui::RunLoop::current().post(this, [this]() {
+                    themePosted_ = false;
+                    CodeToolsVsix::ThemeEvents::instance().onChanged(CodeToolsVsix::ThemeEvents::instance());
+                });
+            }
+            return newui::SyncReturn::Ignored;
+        });
+        connect(gitDiffs_->onSideBySideChosen, [this](GitDiffController&, bool sideBySide) {
+            saveSetting(CodeToolsVsix::Settings::kDiffLayout.key, sideBySide ? L"\"side by side\"" : L"\"unified\"", "How diffs open is not saved: ");
+            return newui::SyncReturn::Handled;
+        });
+        connect(toolbars_->onLayoutChanged, [this](ToolbarsController&) {
+            saveToolbars();
+            return newui::SyncReturn::Handled;
+        });
+    }
+
+    void IdeWindowController::saveToolbars()
+    {
+        const std::string layout = toolbars_->layout();
+        const std::optional<std::wstring> value =
+            layout.empty() ? std::nullopt : std::optional<std::wstring>(newui::utf8ToWide("\"" + layout + "\""));   // ids and words only
+        saveSetting(CodeToolsVsix::Settings::kToolbarsLayout.key, value, "The toolbars are not saved: ");
+    }
+
+    void IdeWindowController::saveSetting(const std::string& key, const std::optional<std::wstring>& value, const std::string& failed)
+    {
+        const std::string problem = OptionsCatalog::writeChanges(settingsFile_->path(), {}, { KeyChange{ key, value } });
+        if (!problem.empty())
+        {
+            setStatus(failed + problem);
+            return;
+        }
+        loadSettings();   // the setting is what the file says
     }
 
     // Tests only (--test-class-edit): a class edit read from a file, since nothing in the UI makes one before CL-3b.
@@ -584,7 +802,18 @@ namespace codetools
         run_->shutdown();
         terminal_->shutdown();
         scripting_->shutdown();
-        bobService_->shutdown();   // first: nothing it was asked is answered after it
+        sshKeys_->shutdown();
+        repository_->shutdown();
+        branches_->shutdown();
+        changes_->shutdown();
+        gitEditors_->shutdown();
+        gitDiffs_->shutdown();
+        git_->shutdown();
+        quickPick_->shutdown();
+        goTo_->shutdown();
+        findInFiles_->shutdown();
+        references_->shutdown();
+        bobService_->shutdown();   // before the languages: nothing it was asked is answered after it
         bob_->shutdown();
         bobClasses_->shutdown();
         cpp_->shutdown();

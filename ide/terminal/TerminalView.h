@@ -50,6 +50,8 @@ namespace codetools
         newui::Delegate<TerminalView, const std::string&, const std::string&, std::string&> onFindFile;
         // A link was followed.
         newui::Delegate<TerminalView, const TerminalLink&> onOpenLink;
+        // Another program kept the clipboard: nothing was copied.
+        newui::Delegate<TerminalView> onCopyFailed;
 
         void paint(BLContext& ctx) override;
         // Each line in view (kind "line"), the cursor (kind "cursor", detail "row,column size columnsxrows"), and the selected
@@ -64,6 +66,7 @@ namespace codetools
         static constexpr float kPadding = 4.0f;
         static constexpr float kScrollBarWidth = 14.0f;
         static constexpr std::size_t kWheelLines = 3;           // per wheel notch
+        static constexpr std::size_t kCopyAttempts = 6;         // each waits about 50 ms for a busy clipboard
         static constexpr float kWheelNotch = 120.0f;
         static constexpr std::size_t kMaxMatches = 10000;
         static constexpr std::uint32_t kMatchAlpha = 70;        // of 255
@@ -86,7 +89,7 @@ namespace codetools
         void fit();                                // the grid to the view's size
         void send(const std::string& bytes);       // and back to the last lines
         void paste();
-        bool copy();                               // false when nothing is selected
+        bool copy();                               // false when nothing is selected; the selection stays if it could not copy
         void clearSelection();
         void press(const newui::Point& at, TerminalSelection::Unit unit);
         void dragTo(const newui::Point& at);

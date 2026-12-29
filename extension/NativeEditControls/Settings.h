@@ -28,9 +28,20 @@ namespace CodeToolsVsix
         static constexpr Def kDiagnosticsDelayMs{ "CodeTools.editor.diagnosticsDelayMs", "600" };
         static constexpr Def kWordWrap{ "CodeTools.editor.wordWrap", "false" };
         static constexpr Def kInactiveNotes{ "CodeTools.editor.inactiveNotes", "true" };   // "inactive: depends on X" after skipped code
+        static constexpr Def kSemanticHighlighting{ "CodeTools.editor.semanticHighlighting", "true" };   // names colored by what they stand for (C++, bob)
+        static constexpr Def kGitBlame{ "CodeTools.editor.gitBlame", "true" };   // who last changed the caret's line, at its end
+        static constexpr Def kDiffLayout{ "CodeTools.git.diffLayout", "unified" };   // how a diff tab opens (codetools IDE): "unified", "side by side"
         static constexpr Def kFadeInactive{ "CodeTools.editor.fadeInactive", "true" };   // skipped code keeps its colors, faded
         static constexpr Def kFadeStrength{ "CodeTools.editor.fadeStrength", "70" };   // percent, 0..100
         static constexpr Def kCompletionUnits{ "CodeTools.editor.completionUnits", "2" };   // files kept parsed for completion, 1..8
+        // Larger files (MB of text, 0: no limit) open without analysis by libclang or bob (the project index too), and without colors and folds.
+        static constexpr Def kLargeFileAnalysisMb{ "CodeTools.editor.largeFileAnalysisMB", "8" };
+        static constexpr Def kLargeFileColorsMb{ "CodeTools.editor.largeFileColorsMB", "64" };
+        static constexpr int kMaxLargeFileMb = 1024;
+        static constexpr Def kSearchMaxFileMb{ "CodeTools.search.maxFileMB", "16" };   // Find in Files skips larger ones; 0: none
+        // Formatting (CodeFormat.h): the style without a .clang-format (cpptools_codegen::fallbackStyles()), and whether a save formats.
+        static constexpr Def kFormatFallbackStyle{ "CodeTools.editor.formatFallbackStyle", "none" };
+        static constexpr Def kFormatOnSave{ "CodeTools.editor.formatOnSave", "false" };
         static constexpr Def kPeekTabWidth{ "CodeTools.editor.peekTabWidth", "4" };
         static constexpr Def kMinimapWidth{ "CodeTools.editor.minimapWidth", "28" };   // DIP
 
@@ -55,11 +66,22 @@ namespace CodeToolsVsix
         // bob (codetools IDE, B-2): a bob checkout whose out/build/x64-release (or x64-debug)/bin has bobc.exe, used when
         // bob.json5 names no bobc (then BOB_ROOT, then PATH); QEMU and OVMF firmware for running uefi targets.
         static constexpr Def kBobRoot{ "CodeTools.bob.root", "" };
+        // Where bob's front end runs for the editor ("in process", "separate process"), and how many seconds it gets per request.
+        static constexpr Def kBobAnalysis{ "CodeTools.bob.analysis", "in process" };
+        static constexpr Def kBobTimeLimit{ "CodeTools.bob.analysisTimeLimit", "30" };
         static constexpr Def kBobQemu{ "CodeTools.bob.qemu", "" };
         static constexpr Def kBobOvmf{ "CodeTools.bob.ovmf", "" };
 
         // The terminal's shells (codetools IDE), ';'-separated, the default first: ide/terminal/TerminalProfiles.h.
         static constexpr Def kTerminalProfiles{ "CodeTools.terminal.profiles", "PowerShell; Command Prompt; Developer PowerShell" };
+
+        // The codetools IDE's toolbars as the user arranged them (ide/ToolbarsController.h, ToolbarLayout); empty: the default.
+        static constexpr Def kToolbarsLayout{ "CodeTools.toolbars.layout", "" };
+
+        // The debugger (codetools IDE): stop where a bob program traps or breaks a contract; every frame in the call stack.
+        static constexpr Def kBreakOnBobTraps{ "CodeTools.debug.breakOnBobTraps", "true" };
+        static constexpr Def kBreakOnBobContracts{ "CodeTools.debug.breakOnBobContracts", "true" };
+        static constexpr Def kShowExternalCode{ "CodeTools.debug.showExternalCode", "false" };
 
         // GUI test automation. Only a DLL built with CPPTOOLS_VS_AUTOMATION acts on it; empty = off.
         static constexpr Def kAutomationPipe{ "CodeTools.automation.pipe", "" };

@@ -144,7 +144,7 @@ TEST(BobProject, ReadsTargetsProfilesModulesAndPaths) {
     ASSERT_TRUE(bob::parseProject(R"({ targets: [{ name: "a", main: "a.bob" }] })", f.path(), p, errors));
     ASSERT_EQ(p.profiles.size(), 2u);
     EXPECT_EQ(p.profiles[0].name, "debug");
-    EXPECT_EQ(p.profiles[0].flags, (std::vector<std::string>{"-O0"}));
+    EXPECT_EQ(p.profiles[0].flags, (std::vector<std::string>{"-O0", "-g"}));
     EXPECT_EQ(p.profiles[1].flags, (std::vector<std::string>{"-O2"}));
     EXPECT_EQ(p.outputDir("release"), (f.path() / "out" / "release").lexically_normal());
 }
@@ -510,6 +510,51 @@ TEST(BobBackendTest, BuildStepsCompileModulesFirstSkipWhatIsUpToDateAndCleanRemo
     steps.clear();
     EXPECT_FALSE(backend.buildSteps("debug", Action::Build, "tool", steps, error));
     EXPECT_NE(error.find("can't find module 'missing'"), std::string::npos) << error;
+}
+
+// Start Debugging's build: -g is added and said when the profile has none, and what was built without it is built again.
+TEST(BobBackendTest, ABuildForDebuggingHasDebugInformation) {
+    TempFolder f;
+    f.write("bob.json5", R"({ bobc: "bobc.exe", profiles: { plain: { flags: ["-O0"] }, info: { flags: ["-O0", "-g"] } },
+                              targets: [{ name: "app", main: "app.bob" }] })");
+    f.write("app.bob", program("app"));
+    f.write("bobc.exe", "");
+    BobBackend backend(f.path());
+    Environment env;
+    std::string error;
+    ASSERT_TRUE(backend.prepare("plain", env, [](const std::string&) {}, error)) << error;
+    const auto steps = [&](const char* profile, bool debug) {
+        std::vector<BuildStep> out;
+        backend.debugNextBuild(debug);
+        EXPECT_TRUE(backend.buildSteps(profile, Action::Build, "app", out, error)) << error;
+        return out;
+    };
+    const auto flagsG = [](const BuildStep& s) { return std::count(s.command.begin(), s.command.end(), "-g"); };
+    std::vector<BuildStep> plan = steps("plain", false);
+    ASSERT_EQ(plan.size(), 1u);
+    EXPECT_EQ(flagsG(plan[0]), 0);
+    EXPECT_EQ(plan[0].note, "");
+    plan = steps("plain", true);
+    ASSERT_EQ(plan.size(), 1u);
+    EXPECT_EQ(flagsG(plan[0]), 1);
+    EXPECT_NE(plan[0].note.find("profile 'plain' has no -g"), std::string::npos) << plan[0].note;
+    plan = steps("info", true);
+    ASSERT_EQ(plan.size(), 1u);
+    EXPECT_EQ(flagsG(plan[0]), 1);
+    EXPECT_EQ(plan[0].note, "");
+
+    // Up to date, but without debug information; then with it (an image names its PDB).
+    const fs::path exe = f.path() / "out" / "plain" / "app.exe";
+    const auto built = [&](const std::string& text) {
+        std::ofstream(exe, std::ios::binary) << text;
+        fs::last_write_time(exe, fs::file_time_type::clock::now() + std::chrono::seconds(10));
+    };
+    built("MZ");
+    EXPECT_TRUE(steps("plain", false).empty());
+    EXPECT_EQ(steps("plain", true).size(), 1u);
+    EXPECT_TRUE(steps("plain", false).empty()) << "for one build only";
+    built(std::string((1u << 20) - 2, 'x') + "RSDS app.pdb");
+    EXPECT_TRUE(steps("plain", true).empty());
 }
 
 TEST(BobBackendTest, AFolderOfBobFilesWithoutBobJson5SaysSo) {

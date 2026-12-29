@@ -170,7 +170,7 @@ TEST_F(BobClasses, BecomeModelTypes)
     EXPECT_EQ(named["R"].accessLevels, std::vector<Access>{ Access::Public });
     const classmodel::Type& a = named["A"];
     EXPECT_EQ(a.qualifiedName, "t.A");
-    EXPECT_EQ(a.accessLevels, (std::vector<Access>{ Access::Public, Access::Private })) << "two bands";
+    EXPECT_EQ(a.accessLevels, (std::vector<Access>{ Access::Public, Access::Readable, Access::Private })) << "three bands";
     EXPECT_EQ(a.implementedIds, std::vector<std::string>{ typeId("t", "", "P") });
     EXPECT_EQ(named["B"].baseIds, std::vector<std::string>{ a.id });
     EXPECT_TRUE(named["B"].implementedIds.empty());
@@ -225,6 +225,48 @@ TEST_F(BobClasses, AFieldMovesBetweenSections)
         << "an emptied section goes";
 }
 
+TEST_F(BobClasses, AFieldCanBeReadable)
+{
+    const Answer answer = read(program("    class A { readable { x: int32; } }\n"));
+    ASSERT_TRUE(answer.errors.empty()) << answer.errors.front();
+    const std::vector<classmodel::Type> types = toModel("c:/t.bob", answer.source.types, [](const std::string&) { return true; });
+    ASSERT_EQ(types.size(), 1u);
+    ASSERT_EQ(types[0].fields.size(), 1u);
+    EXPECT_EQ(types[0].fields[0].access, Access::Readable);
+
+    EXPECT_EQ(access("    class A {\n        public { x: int32; y: int32; }\n    }\n", kA + "/x", Access::Readable),
+              "    class A {\n        public { y: int32; }\n        readable { x: int32; }\n    }\n");
+    EXPECT_EQ(access("    class A {\n        readable { x: int32; y: int32; }\n        private { z: int32; }\n    }\n", kA + "/x", Access::Private),
+              "    class A {\n        readable { y: int32; }\n        private { z: int32; x: int32; }\n    }\n");
+    EXPECT_EQ(access("    class A {\n        readable { x: int32; }\n    }\n", kA + "/x", Access::Public),
+              "    class A {\n        public { x: int32; }\n    }\n");
+    EXPECT_NE(access("    class A { msg go { } }\n", kA + "/-go", Access::Readable).find("only a field"), std::string::npos);
+    EXPECT_EQ(edited("    class A {\n        readable { x: int32; }\n    }\n",
+                     [](const Source& source, std::vector<ByteEdit>& edits, std::string& error) {
+                         return planAddField(source, kA, Access::Readable, "count: int64", edits, error);
+                     }),
+              "    class A {\n        readable { x: int32; count: int64; }\n    }\n");
+}
+
+TEST_F(BobClasses, AMessageWithoutABodyIsAbstract)
+{
+    const std::string body = "    class A { msg area -> int64; msg twice -> int64 { return self area * 2; } }\n"
+                             "    class B inherits A { msg area -> int64 { return 4; } }\n";
+    const Answer answer = read(program(body));
+    ASSERT_TRUE(answer.errors.empty()) << answer.errors.front();
+    std::map<std::string, classmodel::Type> named;
+    for (const classmodel::Type& type : toModel("c:/t.bob", answer.source.types, [](const std::string&) { return true; }))
+    {
+        named[type.name] = type;
+    }
+    ASSERT_EQ(named["A"].methods.size(), 2u);
+    EXPECT_TRUE(named["A"].methods[0].isPure);
+    EXPECT_FALSE(named["A"].methods[0].definition);
+    EXPECT_FALSE(named["A"].methods[1].isPure);
+    ASSERT_EQ(named["B"].methods.size(), 1u);
+    EXPECT_FALSE(named["B"].methods[0].isPure);
+}
+
 TEST_F(BobClasses, WindowsLineEndsStay)
 {
     std::string text = program("    class A {\n        msg draw { }\n        msg area { }\n    }\n");
@@ -254,7 +296,7 @@ TEST_F(BobClasses, WhatBobCannotDoIsRefused)
     EXPECT_FALSE(planAccess(other.source, kA, kA + "/-go", Access::Private, none, why));
     EXPECT_NE(why.find("isn't for this text"), std::string::npos) << why;
     EXPECT_NE(access("    class A { }\n    extends A { msg more { } }\n", kA + "/-more@extends", Access::Private).find("extends block"), std::string::npos);
-    EXPECT_NE(access("    class A { msg go { } }\n", kA + "/-go", Access::Protected).find("public and private only"), std::string::npos);
+    EXPECT_NE(access("    class A { msg go { } }\n", kA + "/-go", Access::Protected).find("readable (fields) and private only"), std::string::npos);
     EXPECT_NE(access("    class A { msg go { } }\n", kA + "/-gone", Access::Private).find("isn't in the class"), std::string::npos);
 }
 

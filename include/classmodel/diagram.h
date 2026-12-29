@@ -20,7 +20,7 @@ struct DiagramEntry {
     double x = 0.0;                    // top-left, in diagram units (1 = one pixel at zoom 1)
     double y = 0.0;
     bool placed = false;               // false: the layout places it, once
-    std::vector<std::string> folded;   // folded bands, by accessName(): "public", "protected", "private"
+    std::vector<std::string> folded;   // folded bands, by accessName(): "public", "readable", "protected", "private"
 
     bool isFolded(Access access) const;
     void setFolded(Access access, bool folded);
@@ -50,7 +50,7 @@ struct DiagramDocument {
     bool moveTo(const std::string& id, double x, double y);
 };
 
-const char* accessName(Access access);   // "public", "protected", "private", "" for None
+const char* accessName(Access access);   // "public", "readable", "protected", "private", "" for None
 
 // Reads a .ctdiagram. False (and `error`) when the text isn't a diagram; unknown keys are ignored.
 bool parseDiagram(const std::string& text, DiagramDocument& out, std::string* error = nullptr);

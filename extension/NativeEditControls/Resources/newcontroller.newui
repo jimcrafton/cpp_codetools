@@ -18,7 +18,7 @@
         type: "Label",
         name: "classNameLabel",
         text: "Controller class",
-        style: { type: "LabelStyle", text: "Controller class", textColor: "WindowText" },
+        style: { type: "LabelStyle", text: "Controller class", textRole: "WindowText" },
         desiredSize: { type: "Size", width: 0, height: 20 },
         desiredSizeOverride: true
       },
@@ -32,7 +32,7 @@
         type: "Label",
         name: "headerLabel",
         text: "Header file (relative to the document's folder)",
-        style: { type: "LabelStyle", text: "Header file (relative to the document's folder)", textColor: "WindowText" },
+        style: { type: "LabelStyle", text: "Header file (relative to the document's folder)", textRole: "WindowText" },
         desiredSize: { type: "Size", width: 0, height: 20 },
         desiredSizeOverride: true
       },
@@ -46,7 +46,7 @@
         type: "Label",
         name: "folderLabel",
         text: "",
-        style: { type: "LabelStyle", text: "", wordWrap: true, textColor: "DisabledText" },
+        style: { type: "LabelStyle", text: "", wordWrap: true, textRole: "DisabledText" },
         desiredSize: { type: "Size", width: 0, height: 34 },
         desiredSizeOverride: true
       },
@@ -54,7 +54,7 @@
         type: "Label",
         name: "hintLabel",
         text: "",
-        style: { type: "LabelStyle", text: "", wordWrap: true, textColor: "DisabledText" },
+        style: { type: "LabelStyle", text: "", wordWrap: true, textRole: "DisabledText" },
         desiredSize: { type: "Size", width: 0, height: 40 },
         desiredSizeOverride: true
       },

@@ -16,6 +16,12 @@ target_compile_definitions(guitest_tests PRIVATE TESTHARNESS_EXE="$<TARGET_FILE:
     # the code-size test configures and builds a small real project with the same CMake and generator
     CMAKE_EXE_PATH="${CMAKE_COMMAND}" CMAKE_GENERATOR_NAME="${CMAKE_GENERATOR}")
 
+# Crashes and endless loops on purpose in bob's front end. No window and no input: run it like a unit test. Apart from
+# them because every fault leaves a thread or a workspace behind.
+add_executable(bob_fault_tests bob_fault_tests.cpp)
+target_link_libraries(bob_fault_tests PRIVATE cppbuild GTest::gtest_main)
+target_compile_definitions(bob_fault_tests PRIVATE BOB_TEST_ROOT="${CPPCODETOOLS_BOB_ROOT}")
+
 # The codetools IDE (ide/): same driver, its own exe so the testharness tests stay as they are.
 add_executable(codetools_guitests codetools_tests.cpp codetools_mcp_tests.cpp codetools_debug_tests.cpp codetools_claude_tests.cpp codetools_workspace_tests.cpp codetools_run_tests.cpp
     codetools_options_tests.cpp codetools_classview_tests.cpp codetools_classdiagram_tests.cpp
@@ -26,15 +32,21 @@ add_executable(codetools_guitests codetools_tests.cpp codetools_mcp_tests.cpp co
     codetools_cl4_tests.cpp
     codetools_bob_tests.cpp
     codetools_bobclasses_tests.cpp
+    codetools_git_tests.cpp
+    codetools_references_tests.cpp
+    codetools_goto_tests.cpp
+    codetools_toolbar_tests.cpp
+    codetools_format_tests.cpp codetools_editing_tests.cpp
     codetools_newfile_tests.cpp
     codetools_newproject_tests.cpp
     codetools_addtarget_tests.cpp
     codetools_terminal_tests.cpp
     codetools_command_tests.cpp
     codetools_installer_tests.cpp
-    codetools_scripting_tests.cpp)
+    codetools_scripting_tests.cpp
+    codetools_theme_tests.cpp)
 # mcp: the MCP tests talk to the IDE over its pipe as a client would.
-target_link_libraries(codetools_guitests PRIVATE guitest_driver GTest::gtest_main mcp)
+target_link_libraries(codetools_guitests PRIVATE guitest_driver GTest::gtest_main mcp dwmapi)
 add_dependencies(codetools_guitests codetools cppdebug_fixture cppdebug_fixture_dll fake_sidecar)
 target_compile_definitions(codetools_guitests PRIVATE CODETOOLS_EXE="$<TARGET_FILE:codetools>"
     # the class view test opens this repo itself

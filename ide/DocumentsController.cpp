@@ -3,6 +3,8 @@
 #include "ClassEditReviewDialog.h"
 #include "CommandsController.h"
 
+#include "git/DiffView.h"
+
 #include <ClassDiagramEditor.h>
 #include <ClassEdits.h>
 #include <CppClassEditBackend.h>
@@ -44,14 +46,19 @@ namespace codetools
         std::unique_ptr<NativeEditor> makeEditor(DocumentType type, HWND parent)
         {
             constexpr int kInitialSize = 100;
+            constexpr int kInitialDesignerSize = 1000;   // its splitters shrink their panes for good to fit a smaller one
             std::unique_ptr<NativeEditor> editor;
             if (type == DocumentType::ClassDiagram)
             {
                 editor = std::make_unique<ClassDiagramEditor>(parent, 0, 0, kInitialSize, kInitialSize);
             }
+            else if (type == DocumentType::Diff)
+            {
+                editor = std::make_unique<DiffEditor>(parent);
+            }
             else if (type == DocumentType::Designer)
             {
-                auto designer = std::make_unique<DesignerEditor>(parent, 0, 0, kInitialSize, kInitialSize);
+                auto designer = std::make_unique<DesignerEditor>(parent, 0, 0, kInitialDesignerSize, kInitialDesignerSize, /*ownBar=*/false);
                 designer->installDialogPrompts();
                 editor = std::move(designer);
             }
@@ -342,9 +349,13 @@ namespace codetools
             return newui::SyncReturn::Handled;
         });
         connect(classEdits_->onChanged, [this](newui::Model&) {
-            tabs_->refreshTitles();
+            tabs_->refreshTitles();   // and with it the commands' state
             showEditDiagnostics();
             refreshStrip();
+            return newui::SyncReturn::Handled;
+        });
+        connect(tabs_->onStateChanged, [this](DocumentTabs&) {
+            context_->commands->invalidate();
             return newui::SyncReturn::Handled;
         });
         context.commands->add({"edit.undoClassEdit", [this]() { undoClassEdit(); }, [this]() { return classEdits_->canUndo(); }});
@@ -356,14 +367,28 @@ namespace codetools
         });
 
         CommandsController& commands = *context.commands;
-        commands.add({"file.openFile", [this]() {
+        commands.add(withIcon("Images/icons/toolbar/open-file.svg", {"file.openFile", [this]() {
             const std::wstring path = showOpenDialog(newui::win32::toHWND(context_->frame->frameHandle()));
             if (!path.empty())
             {
                 open(path);
             }
-        }, {}, newui::vkLetterO, newui::kmCtrl});
-        commands.add(mcpSafe({"file.save", [this]() { saveActive(); }, [this]() { return tabs_->activeEditor() != nullptr; }, newui::vkLetterS, newui::kmCtrl}));
+        }, {}, newui::vkLetterO, newui::kmCtrl}));
+        commands.add(withIcon("Images/icons/toolbar/save.svg", mcpSafe({"file.save", [this]() { saveActive(); },
+                              [this]() { return tabs_->activeEditor() != nullptr; }, newui::vkLetterS, newui::kmCtrl})));
+        commands.add(withIcon("Images/icons/toolbar/save-all.svg", mcpSafe({"file.saveAll", [this]() {
+            if (saveAll())
+            {
+                context_->status("Saved all files");
+            }
+        }, [this]() { return unsavedCount() > 0; }, newui::vkLetterS, newui::kmCtrl | newui::kmShift})));
+        // No keys: Ctrl+Z, Ctrl+Y and Ctrl+F are the focused view's own (a text box's too). These act on the active document.
+        commands.add(withIcon("Images/icons/toolbar/undo.svg", {"edit.undo", [this]() { undoActive(); }, [this]() { return canUndoActive(); }}));
+        commands.add(withIcon("Images/icons/toolbar/redo.svg", {"edit.redo", [this]() {
+            tabs_->activeEditor()->execCommand(EditorCommand::Redo, 0, nullptr);
+        }, [this]() { return tabs_->activeEditor() != nullptr && tabs_->activeEditor()->canRedo(); }}));
+        commands.add(withIcon("Images/icons/misc/search.svg", {"edit.find", [this]() { findInActive(); },
+                              [this]() { return dynamic_cast<CppEditor*>(tabs_->activeEditor()) != nullptr; }}));
         commands.add({"file.closeTab", [this]() { closeActive(); }, [this]() { return tabs_->count() > 0; }, newui::vkLetterW, newui::kmCtrl});
     }
 
@@ -551,6 +576,40 @@ namespace codetools
         editor.execCommand(exact ? EditorCommand::HighlightSpan : EditorCommand::HighlightLines, 0, &args);
     }
 
+    bool DocumentsController::canUndoActive() const
+    {
+        const NativeEditor* editor = tabs_->activeEditor();
+        // What Ctrl+Z does in a class diagram.
+        return dynamic_cast<const ClassDiagramEditor*>(editor) != nullptr ? classEdits_->canUndo() : editor != nullptr && editor->canUndo();
+    }
+
+    void DocumentsController::undoActive()
+    {
+        NativeEditor* editor = tabs_->activeEditor();
+        if (dynamic_cast<ClassDiagramEditor*>(editor) != nullptr)
+        {
+            undoClassEdit();
+        }
+        else if (editor != nullptr)
+        {
+            editor->execCommand(EditorCommand::Undo, 0, nullptr);
+        }
+    }
+
+    void DocumentsController::findInActive()
+    {
+        auto* editor = dynamic_cast<CppEditor*>(tabs_->activeEditor());
+        if (editor == nullptr || !editor->execCommand(EditorCommand::Find, 0, nullptr))
+        {
+            return;
+        }
+        newui::RootView* root = editor->textControl() != nullptr ? editor->textControl()->rootView() : nullptr;
+        if (root != nullptr && root->focusedSubView() != nullptr)
+        {
+            root->takeKeyboard(root->focusedSubView());   // asked for from outside the editor's window
+        }
+    }
+
     bool DocumentsController::saveAll()
     {
         bool ok = saveHiddenBuffers();
@@ -589,7 +648,8 @@ namespace codetools
         {
             return false;   // Save As cancelled
         }
-        if (editor == nullptr || path.empty() || !editor->save(path.c_str(), path.size()))
+        std::string note;
+        if (editor == nullptr || path.empty() || !write(*editor, path, note))
         {
             if (context_ != nullptr && context_->status)
             {
@@ -599,8 +659,18 @@ namespace codetools
         }
         unnamed_.erase(std::remove(unnamed_.begin(), unnamed_.end(), old), unnamed_.end());
         tabs_->editorSaved(editor);
+        if (!note.empty() && context_ != nullptr && context_->status)
+        {
+            context_->status("Saved " + newui::wideToUtf8(path) + " (" + note + ")");
+        }
         onSaved(*this, newui::wideToUtf8(path));
         return true;
+    }
+
+    bool DocumentsController::write(NativeEditor& editor, const std::wstring& path, std::string& note)
+    {
+        onBeforeSave(*this, editor, path, note);
+        return editor.save(path.c_str(), path.size());
     }
 
     std::size_t DocumentsController::indexOf(const NativeEditor* editor) const
@@ -840,7 +910,8 @@ namespace codetools
         std::size_t saved = 0;
         for (std::size_t i = 0; i < editors.size(); ++i)
         {
-            if (editors[i]->save(paths[i].c_str(), paths[i].size()))
+            std::string note;
+            if (write(*editors[i], paths[i], note))
             {
                 tabs_->editorSaved(editors[i]);
                 onSaved(*this, newui::wideToUtf8(paths[i]));
@@ -928,7 +999,8 @@ namespace codetools
         {
             return false;   // Save As cancelled
         }
-        const bool saved = editor->save(path.c_str(), path.size());
+        std::string note;
+        const bool saved = write(*editor, path, note);
         if (saved)
         {
             unnamed_.erase(std::remove(unnamed_.begin(), unnamed_.end(), old), unnamed_.end());
@@ -936,7 +1008,7 @@ namespace codetools
         tabs_->editorSaved(editor);
         if (context_ != nullptr && context_->status)
         {
-            context_->status((saved ? "Saved " : "Couldn't save ") + newui::wideToUtf8(path));
+            context_->status((saved ? "Saved " : "Couldn't save ") + newui::wideToUtf8(path) + (note.empty() ? "" : " (" + note + ")"));
         }
         if (saved)
         {

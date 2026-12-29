@@ -48,6 +48,10 @@ class Document()
     text [read]
 class Error(RuntimeError)
 class Fix()
+    column [read]
+    end_column [read]
+    end_line [read]
+    line [read]
     new [read]
     old [read]
 class Handler()
@@ -130,6 +134,13 @@ documents() -> list[codetools.Document]
 edit_classes(operations: list[dict], wait: float = 30) -> dict
 edit_diagram(path: str, operations: list[dict]) -> list[str]
 find_classes(filter: str = '', limit: int = 50) -> dict
+find_in_files(text: str, files: str = '', match_case: bool = False, whole_word: bool = False, regex: bool = False, limit: int = 200, timeout: float = 120) -> dict
+format(path: object, lines: object = None) -> int
+git.blame(path: str, line: int) -> dict
+git.commit(message: str, all: bool = False, timeout: float = 600) -> dict
+git.diff(path: str | None = None, staged: bool = False, max_chars: int = 60000) -> str
+git.log(path: str | None = None, count: int = 20) -> list[dict]
+git.status() -> dict
 handlers() -> list[codetools.Handler]
 new_file(path: object, kind: str = '', add_to_target: str = '', dry_run: bool = False) -> codetools.CreateResult
 new_project(template: str, name: str, folder: object, options: collections.abc.Mapping[str, bool] = {}, fields: dict = {}, open: bool = True, configure: bool = True) -> codetools.CreateResult
@@ -140,10 +151,13 @@ output(max_chars: typing.SupportsInt | typing.SupportsIndex = 20000) -> str
 presets() -> list[codetools.Preset]
 problems(notes: bool = False) -> list[codetools.Problem]
 progress(fraction: typing.SupportsFloat | typing.SupportsIndex, message: str = '') -> None
+references(path: str, line: int = 0, column: int = 0, name: str = '', timeout: float = 120) -> dict
 remove_link(target: str, item: str, dry_run: bool = False) -> codetools.CMakeEdit
 remove_source(target: str, path: object, dry_run: bool = False) -> codetools.CMakeEdit
+rename(path: str, new_name: str, line: int = 0, column: int = 0, name: str = '', wait: float = 30, timeout: float = 120) -> dict
 run_command(id: str) -> None
 select_build(preset: str = '', target: str = '') -> None
 targets() -> list[codetools.Target]
 templates() -> list[codetools.ProjectTemplate]
 wait_for_build(timeout: float | None = None) -> codetools.BuildState
+workspace_symbols(query: str, limit: int = 50, timeout: float = 120) -> dict

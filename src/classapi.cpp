@@ -2,6 +2,7 @@
 
 #include <clang-c/Index.h>
 
+#include "clangunit.h"
 #include "clangutil.h"
 
 #include <algorithm>
@@ -172,18 +173,9 @@ std::vector<ClassApi> baseClassApi(const std::string& path, const std::string& t
                                    const std::vector<std::string>& args, const ClassApiLimits& limits) {
     std::vector<ClassApi> out;
     IndexHolder holder;
-    CXUnsavedFile unsaved;
-    unsaved.Filename = path.c_str();
-    unsaved.Contents = text.c_str();
-    unsaved.Length = static_cast<unsigned long>(text.size());
-    std::vector<const char*> argv;
-    for (const std::string& arg : args) {
-        argv.push_back(arg.c_str());
-    }
     CXTranslationUnit raw = nullptr;
     const unsigned options = CXTranslationUnit_KeepGoing | CXTranslationUnit_SkipFunctionBodies;
-    if (clang_parseTranslationUnit2(holder.index, path.c_str(), argv.data(), static_cast<int>(argv.size()), &unsaved, 1,
-                                    options, &raw) != CXError_Success) {
+    if (detail::parseUnit(holder.index, "class api", path, args, {detail::unsavedFileFor(path, text)}, options, &raw) != CXError_Success) {
         return out;
     }
     UniqueTu tu(raw);

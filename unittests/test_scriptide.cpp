@@ -21,7 +21,7 @@ using scripting::ScriptResult;
 namespace {
 
 class FakeIde : public scripting::DocumentHost, public scripting::CommandHost, public scripting::ProblemHost, public scripting::OutputHost,
-                public scripting::BuildHost, public scripting::CMakeHost, public scripting::ClassHost, public scripting::ScriptUndoHost,
+                public scripting::BuildHost, public scripting::CMakeHost, public scripting::ClassHost, public scripting::SymbolHost, public scripting::GitHost, public scripting::ScriptUndoHost,
                 public scripting::DesignerHost, public scripting::DebuggerHost, public scripting::CreateHost {
 public:
     scripting::BuildState buildState() override {
@@ -72,6 +72,55 @@ public:
         checks.running = --checkLooks_ > 0;
         checks.problems.push_back({"warning", "a.h", 1, 1, "", "id " + std::to_string(id), "", {}});
         return checks;
+    }
+    unsigned long long startReferences(const scripting::SymbolQuery& q) override {
+        note("references " + q.path + ":" + std::to_string(q.line) + ":" + std::to_string(q.column) + " " + q.name);
+        checkLooks_ = 3;
+        return 21;
+    }
+    unsigned long long startRename(const scripting::SymbolQuery& q, const std::string& newName) override {
+        note("rename " + q.path + " " + q.name + " " + newName);
+        checkLooks_ = 3;
+        return newName == "taken" ? 23 : 22;
+    }
+    bool symbolReady(unsigned long long) override { return --checkLooks_ <= 0; }
+    unsigned long long startWorkspaceSymbols(const std::string& query, std::size_t limit) override {
+        note("symbols " + query + " " + std::to_string(limit));
+        checkLooks_ = 2;
+        return 24;
+    }
+    unsigned long long startFileSearch(const scripting::TextSearch& s) override {
+        note("search " + s.text + " in " + s.files + (s.matchCase ? " case" : "") + (s.wholeWord ? " word" : "") + (s.regex ? " regex" : "") +
+             " " + std::to_string(s.limit));
+        checkLooks_ = 2;
+        return 25;
+    }
+    std::string answer(unsigned long long id) override {
+        return "{\"ok\":true,\"name\":\"area\",\"count\":" + std::to_string(id) + "}";
+    }
+    unsigned long long startGit(const scripting::GitQuery& q) override {
+        note("git " + std::to_string(static_cast<int>(q.kind)) + " " + q.path + (q.staged ? " staged" : "") + " " + std::to_string(q.count) + " " +
+             std::to_string(q.line) + " " + q.message + (q.all ? " all" : ""));
+        if (q.message == "none") {
+            throw HostError("there is nothing to commit");
+        }
+        checkLooks_ = 2;
+        return static_cast<unsigned long long>(q.kind);
+    }
+    bool gitReady(unsigned long long) override { return --checkLooks_ <= 0; }
+    std::string gitAnswer(unsigned long long id) override {
+        static const char* const answers[] = {"{\"ok\":true,\"branch\":\"main\"}", "{\"ok\":true,\"diff\":\"+a\",\"cut\":false}",
+                                              "{\"ok\":true,\"commits\":[{\"subject\":\"One\"}]}", "{\"ok\":false,\"error\":\"no such line\"}",
+                                              "{\"ok\":true,\"commit\":\"abc\"}"};
+        return answers[id];
+    }
+    scripting::GitCommitPlan commitPlan(const std::string&, bool) override { return {}; }
+    scripting::SymbolRenameResult applyRename(unsigned long long id, const std::string& who) override {
+        if (id == 23) {
+            throw HostError("there is already a 'taken' (a.h:3)");
+        }
+        checkLooks_ = 2;
+        return {{7, who + ": Rename", {"Renamed area to size"}, {"a.h", "a.cpp"}}, {"in a macro"}};
     }
     void scriptStarting(const std::string& code) override { undo += "[" + code.substr(0, code.find('\n')) + "]"; }
     void scriptEdited(const scripting::FileEdit& edit) override { undo += " " + edit.path + (edit.created ? " (new)" : ""); }
@@ -149,6 +198,16 @@ public:
     scripting::DocumentInfo open(const std::string& path, std::size_t line, std::size_t column) override {
         note("open " + path + " " + std::to_string(line) + ":" + std::to_string(column));
         return {path, true, false, false};
+    }
+    scripting::DocumentFormat format(const std::string& path, std::optional<std::pair<std::size_t, std::size_t>> lines) override {
+        scripting::DocumentFormat format;
+        format.plan = [this, path, lines]() { note("format " + path + (lines ? " " + std::to_string(lines->first) + "-" + std::to_string(lines->second) : "")); };
+        format.apply = []() {
+            scripting::DocumentEditResult result;
+            result.replacements = 2;
+            return result;
+        };
+        return format;
     }
     scripting::DocumentLines read(const std::string&, long long startLine, std::optional<long long> endLine, bool) override {
         note("read " + std::to_string(startLine) + ".." + (endLine ? std::to_string(*endLine) : "end"));
@@ -244,7 +303,7 @@ class IdeModule : public ::testing::Test {
 protected:
     void SetUp() override {
         console().run("import codetools");
-        scripting::setIdeHosts({&ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, nullptr, &ide_, &ide_, &ide_});
+        scripting::setIdeHosts({&ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, nullptr, &ide_, &ide_, &ide_});
     }
     void TearDown() override { scripting::setIdeHosts({}); }
 
@@ -284,6 +343,11 @@ TEST_F(IdeModule, ListsDocumentsCommandsProblemsAndOutput) {
               "<codetools.Problem C:\\work\\a.cpp:3: error C2065: undeclared> 3 7 b\n");
     EXPECT_EQ(output("codetools.problems(notes=True)[0].severity"), "'note'\n");
     EXPECT_EQ(output("codetools.output(max_chars=5)"), "'tail 5'\n");
+}
+
+TEST_F(IdeModule, FormatsAFileOrSomeOfItsLines) {
+    EXPECT_EQ(output("print(codetools.format('C:/work/a.cpp'), codetools.format('C:/work/a.cpp', 4), codetools.format('C:/work/a.cpp', lines=(2, 9)))"), "2 2 2\n");
+    EXPECT_EQ(ide_.log, "format C:/work/a.cpp\nformat C:/work/a.cpp 4-4\nformat C:/work/a.cpp 2-9\n");
 }
 
 TEST_F(IdeModule, AFailedOperationRaisesError) {
@@ -579,6 +643,38 @@ TEST_F(ScriptFiles, HandlersAreListedByWhoAddedThemAndAnMcpRunsGoWithIt) {
     EXPECT_EQ(output("codetools.off()"), "1\n");
 }
 
+TEST_F(IdeModule, FindsReferencesAndRenames) {
+    EXPECT_EQ(output("r = codetools.references('a.h', name='area')\n"
+                     "print(r['name'], r['count'], 'ok' in r)\n"
+                     "d = codetools.rename('a.h', 'size', line=3, column=5)\n"
+                     "print(d['operations'], d['files'], d['notes'], d['checks_running'], len(d['problems']))\n"
+                     "try:\n"
+                     "    codetools.rename('a.h', 'taken', name='area')\n"
+                     "except codetools.Error as e:\n"
+                     "    print(e)\n"),
+              "area 21 False\n['Renamed area to size'] ['a.h', 'a.cpp'] ['in a macro'] False 1\nthere is already a 'taken' (a.h:3)\n");
+    EXPECT_EQ(ide_.log, "references a.h:0:0 area\nrename a.h  size\nrename a.h area taken\n");
+}
+
+TEST_F(IdeModule, FindsSymbolsAndTextInTheFolder) {
+    EXPECT_EQ(output("print(codetools.workspace_symbols('cmpUnit')['count'])\n"
+                     "print(codetools.find_in_files('a+', files='*.h', regex=True, limit=5)['count'])\n"),
+              "24\n25\n");
+    EXPECT_EQ(ide_.log, "symbols cmpUnit 50\nsearch a+ in *.h regex 5\n");
+}
+
+TEST_F(IdeModule, AsksGit) {
+    EXPECT_EQ(output("g = codetools.git\n"
+                     "print(g.status(), g.diff('a.h', staged=True), g.log(count=3)[0]['subject'], g.commit('Fix', all=True))\n"
+                     "for f in (lambda: g.blame('a.h', 9), lambda: g.commit('none')):\n"
+                     "    try:\n"
+                     "        f()\n"
+                     "    except codetools.Error as e:\n"
+                     "        print(e)\n"),
+              "{'branch': 'main'} +a One {'commit': 'abc'}\nno such line\nthere is nothing to commit\n");
+    EXPECT_EQ(ide_.log, "git 0  20 0 \ngit 1 a.h staged 20 0 \ngit 2  3 0 \ngit 4  20 0 Fix all\ngit 3 a.h 20 9 \ngit 4  20 0 none\n");
+}
+
 TEST_F(IdeModule, ItsApiIsTheSnapshots) {
     const std::string api = output(R"(
 import codetools
@@ -586,6 +682,10 @@ def signature(f):
     return (f.__doc__ or '').split('\n')[0]
 for name in sorted(n for n in vars(codetools) if not n.startswith('_')):
     value = getattr(codetools, name)
+    if isinstance(value, type(codetools)):
+        for member in sorted(n for n in vars(value) if not n.startswith('_')):
+            print(name + '.' + signature(vars(value)[member]))
+        continue
     if not isinstance(value, type):
         print(signature(value))
         continue

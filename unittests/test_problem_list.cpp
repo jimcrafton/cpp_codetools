@@ -19,7 +19,7 @@ newui::text::TextStyleRange range(std::size_t start, std::size_t length, const c
     return r;
 }
 
-const std::wstring kText = L"int a;\nint b = ;\nint c;\nint d = e;\n";   // lines 0..3 start at 0, 7, 17, 24
+const newui::text::PieceTree kText(u"int a;\nint b = ;\nint c;\nint d = e;\n");   // lines 0..3 start at 0, 7, 17, 24
 
 std::vector<Problem> linesWithProblems(std::initializer_list<std::size_t> lines) {
     std::vector<Problem> problems;
@@ -75,7 +75,7 @@ TEST(ProblemList, AnErrorOutranksAWarningOnTheSameLine) {
 }
 
 TEST(ProblemList, CrLfAndLoneCrEndLinesToo) {
-    const std::wstring text = L"one\r\ntwo\rthree\nfour";   // lines start at 0, 5, 9, 15
+    const newui::text::PieceTree text(u"one\r\ntwo\rthree\nfour");   // lines start at 0, 5, 9, 15
     const auto problems = collectProblems({ range(6, 1, kProblemStyleName), range(10, 1, kProblemStyleName),
                                             range(16, 1, kProblemStyleName) }, text);
 
@@ -87,7 +87,7 @@ TEST(ProblemList, CrLfAndLoneCrEndLinesToo) {
 }
 
 TEST(ProblemList, ARangePastTheEndOfTheTextIsClampedToItsLastLine) {
-    const auto problems = collectProblems({ range(9999, 1, kProblemStyleName) }, L"a\nb");
+    const auto problems = collectProblems({ range(9999, 1, kProblemStyleName) }, newui::text::PieceTree(u"a\nb"));
     ASSERT_EQ(problems.size(), 1u);
     EXPECT_EQ(problems[0].line, 1u);
 }
@@ -149,15 +149,15 @@ TEST(ProblemList, TheSummaryCountsAndSaysWhichOneTheCaretIsOn) {
 // ---- build problems ----
 
 TEST(BuildProblems, MarkTheWordAtTheColumnOrTheLineWithoutItsIndentation) {
-    const std::wstring text = L"int a;\r\n    return missing;\r\n\r\nend";
-    const auto ranges = buildProblemRanges({ { 2, 12, true, "undeclared" }, { 2, 0, false, "whole line" }, { 4, 99, true, "past it" }, { 9, 1, true, "no such line" } }, text);
+    const std::u16string text = u"int a;\r\n    return missing;\r\n\r\nend";
+    const auto ranges = buildProblemRanges({ { 2, 12, true, "undeclared" }, { 2, 0, false, "whole line" }, { 4, 99, true, "past it" }, { 9, 1, true, "no such line" } }, newui::text::PieceTree(text));
     ASSERT_EQ(ranges.size(), 3u);
-    EXPECT_EQ(text.substr(ranges[0].start, ranges[0].length), L"missing");
+    EXPECT_TRUE(text.substr(ranges[0].start, ranges[0].length) == u"missing");
     EXPECT_EQ(ranges[0].style, kProblemStyleName);
     EXPECT_EQ(ranges[0].annotation, "undeclared");
-    EXPECT_EQ(text.substr(ranges[1].start, ranges[1].length), L"return missing;");
+    EXPECT_TRUE(text.substr(ranges[1].start, ranges[1].length) == u"return missing;");
     EXPECT_EQ(ranges[1].style, kWarningStyleName);
-    EXPECT_EQ(text.substr(ranges[2].start, ranges[2].length), L"end") << "a column past the line marks the line";
+    EXPECT_TRUE(text.substr(ranges[2].start, ranges[2].length) == u"end") << "a column past the line marks the line";
 }
 
 TEST(BuildProblems, MessagesAtAnOffsetAreErrorsFirstAndOnce) {
@@ -172,7 +172,7 @@ TEST(BuildProblems, MessagesAtAnOffsetAreErrorsFirstAndOnce) {
 
 namespace {
 
-const std::wstring kTyped = L"one;\nConsole\nreturn;\n";   // lines 0..2 start at 0, 5, 13
+const newui::text::PieceTree kTyped(u"one;\nConsole\nreturn;\n");   // lines 0..2 start at 0, 5, 13
 constexpr std::size_t kCaret = 12;                            // after "Console"
 
 std::vector<std::string> stylesOf(const std::vector<newui::text::TextStyleRange>& ranges) {

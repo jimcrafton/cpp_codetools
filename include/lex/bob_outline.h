@@ -15,16 +15,18 @@ enum class OutlineKind {
     Import,      // import geometry, 1.4;   detail: the version
     Use,         // use io.net;
     Namespace,
-    Section,     // public { } / private { } / interface { } / implementation { }: name is the word
+    Section,     // public { } / readable { } / private { } / interface { } / implementation { }: name is the word
     Class,       // detail: what follows the name ("inherits Shape implements Drawable")
     Protocol,    // @[protocol] class
     Record,
     Enum,
     TypeAlias,
-    Extends,     // name: the extended type
+    Extends,     // name: the extended type ("array of: T"); detail: "implements P"
     Field,       // name without the colon, detail: its type
     Message,     // name: the selector (x, at:put:, count:=, +); detail: "-> T" when it has a result
     Global,      // name := value; at unit or namespace level
+    Generic,     // generic [T: type] { }: name is the blanks, "[T: type]"
+    Requires,    // requires T { } in a generic block: name is the blank
     Member,      // an enum member: only bobc's outline (bobc --serve) has them
 };
 

@@ -205,7 +205,7 @@ endif()
 
 # newui - Dependency
 # ===================
-# Pulled from git (the "cpptools" branch of jimcrafton/newui - a branch cut specifically for
+# Pulled from git (the "main" branch of jimcrafton/newui - a branch cut specifically for
 # this project to build against) rather than vendored as a static copy, unlike googletest below.
 # EXCLUDE_FROM_ALL means declaring/populating it makes its targets (newui, newui_app, every
 # examples/* and tools/reflectgen target) known to CMake without building any of them until
@@ -222,7 +222,7 @@ endif()
 
 FetchContent_Declare(newui
     GIT_REPOSITORY https://github.com/jimcrafton/newui.git
-    GIT_TAG cpptools
+    GIT_TAG main
     GIT_SHALLOW TRUE
     SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty/newui
 )
@@ -293,9 +293,14 @@ target_link_libraries(classmodel PUBLIC lex)
 
 add_library(cpptools STATIC
     src/parser.cpp
+    src/semantictokens.cpp
     src/clangunit.cpp
     src/clangunit.h
     src/completionsession.cpp
+    src/localfiles.cpp
+    include/cpptools/localfiles.h
+    src/quarantine.cpp
+    include/cpptools/quarantine.h
     include/cpptools/completionsession.h
     src/classprovider.cpp
     include/cpptools/classprovider.h
@@ -316,7 +321,7 @@ add_library(cpptools STATIC
     include/cpptools/log.h)
 
 target_include_directories(cpptools PUBLIC include ${CMAKE_CURRENT_BINARY_DIR}/include)
-target_link_libraries(cpptools PUBLIC libclang::libclang classmodel)
+target_link_libraries(cpptools PUBLIC libclang::libclang classmodel paths)
 add_dependencies(cpptools cpptools_version)
 
 # cpptools_codegen - Clang LibTooling-based C++ source generation (bluesky/cpp-codegen-plan.md).
@@ -333,6 +338,8 @@ add_library(cpptools_codegen STATIC
     src/codegen/classbody.cpp
     include/cpptools_codegen/classbody.h
     src/codegen/memberedits.cpp
+    src/codegen/formatting.cpp
+    include/cpptools_codegen/formatting.h
     include/cpptools_codegen/memberedits.h
     src/codegen/projectedits.cpp
     include/cpptools_codegen/projectedits.h
@@ -399,6 +406,7 @@ add_library(lex STATIC
     src/lex/json5_diff.cpp
     src/lex/json5_presentation.cpp
     src/lex/highlight.cpp
+    src/lex/document_highlighter.cpp
     src/lex/json5_language.cpp
     src/lex/cpp_lexer.cpp
     src/lex/cpp_language.cpp
@@ -477,10 +485,12 @@ set(CPPDEBUG_DBGENG_DIR "$ENV{ProgramFiles\(x86\)}/Windows Kits/10/Debuggers/x64
     "Debugging Tools for Windows x64 folder (dbgeng.dll and friends, copied next to debugger executables)")
 add_library(cppdebug STATIC
     src/dbg/session.cpp
+    src/dbg/bobruntime.cpp
     src/dbg/codeview.cpp
     src/dbg/service.cpp
     src/dbg/mcp_server.cpp
     include/dbg/types.h
+    include/dbg/bobruntime.h
     include/dbg/codeview.h
     include/dbg/session.h
     include/dbg/service.h
@@ -534,11 +544,14 @@ add_library(cppbuild STATIC
     src/build/bobanalysis.cpp
     src/build/installer.cpp
     src/build/installerconfig.cpp
+    src/build/bobjson.h
+    src/build/bobserve.cpp
     src/build/session.cpp
     include/build/backend.h
     include/build/bobproject.h
     include/build/bobbackend.h
     include/build/bobanalysis.h
+    include/build/bobserve.h
     include/build/cmakebackend.h
     include/build/presets.h
     include/build/diagnostics.h
@@ -551,7 +564,7 @@ add_library(cppbuild STATIC
 target_include_directories(cppbuild PUBLIC include PRIVATE "${newui_SOURCE_DIR}/3rdparty/json5/include")
 # cmakemodel reads the File API reply: the targets the build panel offers. lex: bob's units and imports (its outline).
 # mcp: JSON helpers for `bobc --diagnostics=json`'s lines.
-target_link_libraries(cppbuild PUBLIC cmakemodel PRIVATE lex mcp)
+target_link_libraries(cppbuild PUBLIC cmakemodel PRIVATE lex mcp dbghelp)   # dbghelp: bob's crash dumps
 # bob's front end, compiled in from a bob checkout (bob's docs/tooling.md). Without one the IDE builds with bob analysis off.
 set(CPPCODETOOLS_BOB_ROOT "D:/code/bob" CACHE PATH "A bob checkout: its tooling libraries for the IDE, and its programs and bobc for the tests")
 if(EXISTS "${CPPCODETOOLS_BOB_ROOT}/src/tooling/CMakeLists.txt")
@@ -559,6 +572,8 @@ if(EXISTS "${CPPCODETOOLS_BOB_ROOT}/src/tooling/CMakeLists.txt")
     add_subdirectory("${CPPCODETOOLS_BOB_ROOT}" bob EXCLUDE_FROM_ALL)
     target_link_libraries(cppbuild PRIVATE bob::tooling)
     target_compile_definitions(cppbuild PRIVATE CPPCODETOOLS_HAS_BOB)
+    # Tests make bob fault on purpose; not in a release.
+    target_compile_definitions(cppbuild PUBLIC $<$<CONFIG:Debug>:CPPCODETOOLS_BOB_FAULT_HOOKS>)
 else()
     message(STATUS "codetools: no bob checkout with src/tooling at CPPCODETOOLS_BOB_ROOT='${CPPCODETOOLS_BOB_ROOT}': bob analysis is off")
 endif()
@@ -634,6 +649,32 @@ target_link_libraries(claudepanel PUBLIC cppbuild mcp PRIVATE paths winhttp)
 if(MSVC)
     target_compile_options(claudepanel PRIVATE /utf-8)
 endif()
+
+# git - the user's git.exe for the IDE: how it may be run for a folder that isn't trusted, and what it says (status, blame, log),
+# line changes and patches. No views. See docs/feature-roadmap.md, 35.
+add_library(git STATIC
+    src/git/client.cpp
+    src/git/status.cpp
+    src/git/changes.cpp
+    src/git/alignment.cpp
+    src/git/words.h
+    src/git/repository.cpp
+    src/git/sshkeys.cpp
+    include/git/client.h
+    include/git/status.h
+    include/git/changes.h
+    include/git/alignment.h
+    include/git/repository.h
+    include/git/sshkeys.h)
+target_include_directories(git PUBLIC include)
+target_link_libraries(git PUBLIC cppbuild PRIVATE claudepanel paths)
+if(MSVC)
+    target_compile_options(git PRIVATE /utf-8)
+endif()
+
+# Started by git and ssh to ask the user for a password (ide/git/GitCredentials).
+add_executable(codetools_askpass src/git/askpass_main.cpp)
+target_link_libraries(codetools_askpass PRIVATE mcp)
 
 # claudeview - the Claude panel's conversation as styled text (markdown via newui, code via lex); no views.
 add_library(claudeview STATIC
@@ -717,8 +758,10 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/FindReplaceController.cpp
     extension/NativeEditControls/MinimapStrip.cpp
     extension/NativeEditControls/CppHighlight.cpp
+    extension/NativeEditControls/HighlightDocument.cpp
     extension/NativeEditControls/EditorTyping.cpp
     extension/NativeEditControls/CppDiagnostics.cpp
+    extension/NativeEditControls/CodeFormat.cpp
     extension/NativeEditControls/DesignerClipboard.cpp
     extension/NativeEditControls/DesignerScript.cpp
     extension/NativeEditControls/DesignerArrange.cpp
@@ -742,6 +785,7 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/DesignerSurface.cpp
     extension/NativeEditControls/IssuePeek.cpp
     extension/NativeEditControls/ProblemList.cpp
+    extension/NativeEditControls/EditorNotice.cpp
     extension/NativeEditControls/EditorStatusBar.cpp
     extension/NativeEditControls/DocumentTabs.cpp
     extension/NativeEditControls/DebugController.cpp
@@ -762,6 +806,9 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/ClassDiagramView.cpp
     extension/NativeEditControls/ClassEdits.cpp
     extension/NativeEditControls/CppClassEditBackend.cpp
+    extension/NativeEditControls/CppSymbolQueries.cpp
+    extension/NativeEditControls/HeaderSource.cpp
+    extension/NativeEditControls/SymbolQueries.cpp
     extension/NativeEditControls/MemberEditMenu.cpp
     extension/NativeEditControls/ClassTools.cpp
     extension/NativeEditControls/ChangeSignatureDialog.cpp
@@ -876,11 +923,14 @@ add_executable(codetools
     ide/BobClassesController.cpp
     ide/BobLanguageController.cpp
     ide/BobService.cpp
+    ide/BobSymbols.cpp
     ide/CppLanguageController.cpp
     ide/FontsColorsModel.cpp
     ide/FontsColorsPage.cpp
+    ide/FormatController.cpp
     ide/LanguageCommandsController.cpp
     ide/LanguageController.cpp
+    ide/DesignerCommandsController.cpp
     ide/BuildController.cpp
     ide/ClassEditReviewDialog.cpp
     ide/ClaudeController.cpp
@@ -897,6 +947,7 @@ add_executable(codetools
     ide/McpDesignerTools.cpp
     ide/McpClassTools.cpp
     ide/McpScriptTools.cpp
+    ide/McpSymbolTools.cpp
     ide/McpTerminalTools.cpp
     ide/McpPolicy.cpp
     ide/McpTools.cpp
@@ -912,8 +963,37 @@ add_executable(codetools
     ide/OutputController.cpp
     ide/ProjectCreator.cpp
     ide/ProjectTemplates.cpp
+    ide/FileSearch.cpp
+    ide/FindInFilesBar.cpp
+    ide/FindInFilesController.cpp
+    ide/FuzzyMatcher.cpp
+    ide/GoToController.cpp
+    ide/QuickPickController.cpp
+    ide/QuickPickModel.cpp
+    ide/QuickPickView.cpp
+    ide/ReferencesController.cpp
+    ide/ReferencesModel.cpp
+    ide/ReferencesPanel.cpp
     ide/RunController.cpp
     ide/RunTarget.cpp
+    ide/git/BranchController.cpp
+    ide/git/ChangePeek.cpp
+    ide/git/ChangesController.cpp
+    ide/git/ChangesPanel.cpp
+    ide/git/DiffText.cpp
+    ide/git/Declarations.cpp
+    ide/git/DiffView.cpp
+    ide/git/GitController.cpp
+    ide/git/GitCredentials.cpp
+    ide/git/GitDiffController.cpp
+    ide/git/GitEditorController.cpp
+    ide/git/GitModel.cpp
+    ide/git/GitPanel.cpp
+    ide/git/RepositoryController.cpp
+    ide/git/RepositoryModel.cpp
+    ide/git/RepositoryView.cpp
+    ide/git/SshKeyController.cpp
+    ide/git/SshKeyDialog.cpp
     ide/hosts/BuildHostController.cpp
     ide/hosts/ClassHostController.cpp
     ide/hosts/CreateHostController.cpp
@@ -922,6 +1002,8 @@ add_executable(codetools
     ide/hosts/DocumentHostController.cpp
     ide/hosts/DocumentLookup.cpp
     ide/hosts/ShellHostsController.cpp
+    ide/hosts/GitHostController.cpp
+    ide/hosts/SymbolHostController.cpp
     ide/hosts/TerminalHostController.cpp
     ide/hosts/TextEdits.cpp
     ide/scripting/PythonConsolePanel.cpp
@@ -931,6 +1013,8 @@ add_executable(codetools
     ide/scripting/ScriptingController.cpp
     ide/Session.cpp
     ide/StateFile.cpp
+    ide/ToolbarTray.cpp
+    ide/ToolbarsController.cpp
     ide/terminal/CommandMatch.cpp
     ide/terminal/CommandQuestion.cpp
     ide/terminal/CommandRun.cpp
@@ -956,10 +1040,10 @@ add_executable(codetools
     ide/Workspace.cpp
     ide/WorkspaceController.cpp)
 target_include_directories(codetools PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/extension/NativeEditControls")
-target_link_libraries(codetools PRIVATE nativeeditcontrols_core mcp cppbuild claudepanel claudeview scripting)
+target_link_libraries(codetools PRIVATE nativeeditcontrols_core mcp cppbuild claudepanel claudeview scripting git)
 target_compile_definitions(codetools PRIVATE CPPTOOLS_PYTHON_DEV_HOME="${CPPTOOLS_PYTHON_HOME}")
 # The bridge MCP clients start lives next to the IDE it launches.
-add_dependencies(codetools codetools_mcp)
+add_dependencies(codetools codetools_mcp codetools_askpass)
 if(CPPTOOLS_GUI_AUTOMATION)
     target_link_libraries(codetools PRIVATE newui_automation)
     target_compile_definitions(codetools PRIVATE CPPTOOLS_GUI_AUTOMATION)

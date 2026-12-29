@@ -21,5 +21,16 @@ namespace CodeToolsVsix
     CallSite enclosingCall(const std::wstring& text, std::size_t caret);
     CallSite enclosingCall(const newui::text::PieceTree& text, std::size_t caret);   // copies only those lines
 
+    // The name around `offset`, or the file name of a C++ #include with its quotes: what a Ctrl+click there follows.
+    // Length 0: neither.
+    struct LinkText
+    {
+        std::size_t start = 0;
+        std::size_t length = 0;
+        bool operator==(const LinkText& other) const { return start == other.start && length == other.length; }
+    };
+    LinkText linkTextAt(const newui::text::PieceTree& text, std::size_t offset, bool includes);
+    constexpr std::size_t kMaxLinkText = 1024;   // characters looked at each way
+
     constexpr std::size_t kCallSiteLines = 100;
 }

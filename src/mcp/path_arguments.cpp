@@ -9,13 +9,15 @@ namespace mcp {
 const std::vector<PathArgument>& pathArguments() {
     static const std::vector<PathArgument> table{
         {"open_folder", "path"},        {"open_document", "path"},       {"read_document", "path"},
-        {"edit_document", "path"},      {"save_document", "path"},       {"close_document", "path"},
+        {"edit_document", "path"},      {"format_document", "path"},     {"save_document", "path"},       {"close_document", "path"},
         {"cmake_add_source", "path"},   {"cmake_remove_source", "path"}, {"debug_open_dump", "path"},
         {"debug_launch", "exe"},        {"debug_launch", "cwd"},         {"debug_source", "file"},
         {"debug_set_breakpoint", "file"}, {"debug_run_to", "file"},
         {"designer_state", "path"},     {"designer_classes", "path"},    {"designer_edit", "path"},
         {"designer_wire", "path"},      {"designer_create_controller", "path"}, {"designer_create_controller", "header"},
         {"diagram_edit", "path"},       {"run_script", "path"},
+        {"find_references", "path"},    {"rename_symbol", "path"},
+        {"git_diff", "path"},           {"git_log", "path"},             {"git_blame", "path"},
         {"new_file", "path"},           {"add_target", "folder"},        {"new_project", "folder"},
     };
     return table;

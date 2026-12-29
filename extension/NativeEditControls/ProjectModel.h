@@ -40,11 +40,15 @@ namespace CodeToolsVsix
         std::vector<ProjectItem> items;
     };
 
+    // What a product is to someone who wants to start it.
+    enum class ProductRole { Other, Program, Library };
+
     struct ProjectTarget
     {
         std::string name;
         std::string detail;     // "static library"
         std::string iconHint;   // ExplorerNode::iconHint
+        ProductRole role = ProductRole::Other;
         std::string path;       // where it is declared
         std::size_t line = 0;
         std::vector<ProjectList> lists;

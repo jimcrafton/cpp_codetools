@@ -13,8 +13,8 @@ bool CompletionSession::refresh(const std::string& filePath, const std::string& 
         if (parsed_ == content) {
             return true;
         }
-        CXUnsavedFile unsaved = detail::unsavedFileFor(filePath, content);
-        if (clang_reparseTranslationUnit(unit_.get(), 1, &unsaved, clang_defaultReparseOptions(unit_.get())) == 0) {
+        const CXErrorCode error = detail::reparseUnit(unit_.get(), "completion reparse", filePath, content, compileArgs);
+        if (error == CXError_Success) {
             parsed_ = content;
             ++reparses_;
             return true;
@@ -23,7 +23,10 @@ bool CompletionSession::refresh(const std::string& filePath, const std::string& 
     unit_.reset();   // another file or flags, or a failed reparse, which leaves the unit unusable
     CXErrorCode error = CXError_Success;
     unit_ = detail::parseFresh(index_.get(), filePath, content, compileArgs,
-                               detail::sessionParseOptions() | CXTranslationUnit_CacheCompletionResults, &error);
+                               detail::sessionParseOptions() | CXTranslationUnit_CacheCompletionResults, &error, "completion parse");
+    if (!unit_ && error == CXError_Crashed) {
+        return false;   // said by the quarantine
+    }
     if (!unit_) {
         log(Severity::Error, "completion: failed to parse (libclang error code " + std::to_string(static_cast<int>(error)) +
                                  ") [" + filePath + "]");
@@ -31,8 +34,7 @@ bool CompletionSession::refresh(const std::string& filePath, const std::string& 
     }
     // libclang fills the completion cache on a reparse only, never on the first parse: without this, completions stay
     // uncached (10x slower) until the text changes.
-    CXUnsavedFile unsaved = detail::unsavedFileFor(filePath, content);
-    if (clang_reparseTranslationUnit(unit_.get(), 1, &unsaved, clang_defaultReparseOptions(unit_.get())) != 0) {
+    if (detail::reparseUnit(unit_.get(), "completion reparse", filePath, content, compileArgs) != CXError_Success) {
         unit_.reset();
         log(Severity::Error, "completion: failed to fill the cache [" + filePath + "]");
         return false;
@@ -57,12 +59,12 @@ bool CompletionSession::isFor(const std::string& filePath, const std::vector<std
 
 std::vector<Completion> CompletionSession::completeAt(const std::string& content, std::size_t offset) const {
     std::lock_guard<std::mutex> lock(mutex_);
-    return unit_ ? detail::completionsAt(unit_.get(), path_, content, offset) : std::vector<Completion>();
+    return unit_ ? detail::completionsAt(unit_, path_, content, args_, offset) : std::vector<Completion>();
 }
 
 std::vector<Signature> CompletionSession::signaturesAt(const std::string& content, std::size_t offset) const {
     std::lock_guard<std::mutex> lock(mutex_);
-    return unit_ ? detail::signaturesAt(unit_.get(), path_, content, offset) : std::vector<Signature>();
+    return unit_ ? detail::signaturesAt(unit_, path_, content, args_, offset) : std::vector<Signature>();
 }
 
 std::size_t CompletionSession::parseCount() const {

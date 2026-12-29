@@ -1,0 +1,83 @@
+// Find in Files, above the References panel's list (ide/FindInFilesBar).
+{
+  meta: { author: "", date: "2026-12-27", copyright: "", version: "0.1.0" },
+  type: "SubView",
+  visible: true,
+  name: "findInFiles",
+  layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch", spacing: 4, padding: 4 },
+  desiredSize: { type: "Size", width: 0, height: 64 },
+  desiredSizeOverride: true,
+  childViews: [
+    {
+      type: "SubView",
+      visible: true,
+      name: "findInFilesRow",
+      layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 4 },
+      desiredSize: { type: "Size", width: 0, height: 26 },
+      desiredSizeOverride: true,
+      childViews: [
+        {
+          type: "TextField", name: "findInFilesText", placeholder: "Find in files",
+          layoutParams: { type: "FlexLayoutParams", weight: 3 },
+          desiredSize: { type: "Size", width: 0, height: 24 }, desiredSizeOverride: true
+        },
+        {
+          type: "ToolbarButton", name: "findInFilesCase", text: "Aa", toggleButton: true,
+          desiredSize: { type: "Size", width: 28, height: 24 }, desiredSizeOverride: true
+        },
+        {
+          type: "ToolbarButton", name: "findInFilesWord", text: "Word", toggleButton: true,
+          desiredSize: { type: "Size", width: 44, height: 24 }, desiredSizeOverride: true
+        },
+        {
+          type: "ToolbarButton", name: "findInFilesRegex", text: "Regex", toggleButton: true,
+          desiredSize: { type: "Size", width: 48, height: 24 }, desiredSizeOverride: true
+        },
+        {
+          type: "TextField", name: "findInFilesGlobs", placeholder: "Files: *.h; *.cpp; !tests/**",
+          layoutParams: { type: "FlexLayoutParams", weight: 2 },
+          desiredSize: { type: "Size", width: 0, height: 24 }, desiredSizeOverride: true
+        },
+        {
+          type: "Button", name: "findInFilesFind", text: "Find",
+          desiredSize: { type: "Size", width: 70, height: 24 }, desiredSizeOverride: true
+        },
+        {
+          type: "ToolbarButton", name: "findInFilesClose", text: "x",
+          desiredSize: { type: "Size", width: 24, height: 24 }, desiredSizeOverride: true
+        }
+      ]
+    },
+    {
+      type: "SubView",
+      visible: true,
+      name: "findInFilesReplaceRow",
+      layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 4 },
+      desiredSize: { type: "Size", width: 0, height: 26 },
+      desiredSizeOverride: true,
+      childViews: [
+        {
+          type: "TextField", name: "findInFilesWith", placeholder: "Replace with",
+          layoutParams: { type: "FlexLayoutParams", weight: 3 },
+          desiredSize: { type: "Size", width: 0, height: 24 }, desiredSizeOverride: true
+        },
+        {
+          // Shift+Enter in the box.
+          type: "Button", name: "findInFilesPreview", text: "List changes",
+          desiredSize: { type: "Size", width: 100, height: 24 }, desiredSizeOverride: true
+        },
+        {
+          // Enter in the box.
+          type: "Button", name: "findInFilesReplace", text: "Replace all",
+          desiredSize: { type: "Size", width: 90, height: 24 }, desiredSizeOverride: true
+        },
+        {
+          type: "Label", name: "findInFilesHint", text: "",
+          style: { type: "LabelStyle", text: "", textRole: "MutedText", textAlignment: "Left" },
+          layoutParams: { type: "FlexLayoutParams", weight: 2 },
+          desiredSize: { type: "Size", width: 0, height: 22 }, desiredSizeOverride: true
+        }
+      ]
+    }
+  ]
+}

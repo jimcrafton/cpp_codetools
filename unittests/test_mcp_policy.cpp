@@ -34,7 +34,7 @@ TEST(McpPolicy, ReadOnlyOnlyReads) {
                              "build_status", "build_output", "list_problems", "cmake_target", "debug_stack", "debug_locals"}) {
         EXPECT_EQ(McpPolicy::levelOf(tool), PolicyLevel::ReadOnly) << tool;
     }
-    for (const char* tool : {"open_folder", "open_document", "edit_document", "save_document", "close_document", "run_command",
+    for (const char* tool : {"open_folder", "open_document", "edit_document", "format_document", "save_document", "close_document", "run_command",
                              "build_select", "build_configure", "build_run", "build_cancel", "cmake_add_source", "cmake_remove_source",
                              "cmake_add_link", "cmake_remove_link"}) {
         EXPECT_EQ(McpPolicy::levelOf(tool), PolicyLevel::Standard) << tool;
@@ -69,11 +69,24 @@ TEST(McpPolicy, ClassToolsReadOrEditLikeDocuments) {
     EXPECT_FALSE(McpPolicy::allows("class_edit", PolicyLevel::ReadOnly));
 }
 
+// Find References reads as read_document does, Rename changes a file's as edit_document does.
+TEST(McpPolicy, SymbolToolsReadAndEditLikeDocuments) {
+    EXPECT_EQ(McpPolicy::levelOf("find_references"), PolicyLevel::ReadOnly);
+    EXPECT_TRUE(McpPolicy::asksFirst("find_references"));   // only for a file outside the folder
+    EXPECT_EQ(McpPolicy::levelOf("workspace_symbols"), PolicyLevel::ReadOnly);   // the open folder only: nothing to ask
+    EXPECT_FALSE(McpPolicy::asksFirst("workspace_symbols"));
+    EXPECT_EQ(McpPolicy::levelOf("search_files"), PolicyLevel::ReadOnly);
+    EXPECT_FALSE(McpPolicy::asksFirst("search_files"));
+    EXPECT_EQ(McpPolicy::levelOf("rename_symbol"), PolicyLevel::Standard);
+    EXPECT_TRUE(McpPolicy::asksFirst("rename_symbol"));
+    EXPECT_FALSE(McpPolicy::allows("rename_symbol", PolicyLevel::ReadOnly));
+}
+
 // cppdebug calls launching and stepping read-only (no memory writes); in the IDE they need standard.
 TEST(McpPolicy, DebuggerRunControlNeedsStandard) {
     for (const char* tool : {"debug_launch", "debug_attach", "debug_open_dump", "debug_continue", "debug_step_over", "debug_step_into",
                              "debug_step_out", "debug_run_to", "debug_break", "debug_stop", "debug_set_breakpoint",
-                             "debug_set_data_breakpoint", "debug_remove_breakpoint"}) {
+                             "debug_set_data_breakpoint", "debug_remove_breakpoint", "debug_enable_breakpoint"}) {
         EXPECT_EQ(McpPolicy::levelOf(tool), PolicyLevel::Standard) << tool;
     }
 }
@@ -94,7 +107,7 @@ TEST(McpPolicy, CommandsAndAskingTheUser) {
     EXPECT_TRUE(McpPolicy::allowsCommand(false, PolicyLevel::Full));
     EXPECT_TRUE(McpPolicy::asksUser(PolicyLevel::Standard));
     EXPECT_FALSE(McpPolicy::asksUser(PolicyLevel::Full));
-    for (const char* tool : {"open_folder", "edit_document", "save_document", "cmake_add_source", "cmake_remove_link", "close_document",
+    for (const char* tool : {"open_folder", "edit_document", "format_document", "save_document", "cmake_add_source", "cmake_remove_link", "close_document",
                              "debug_attach", "debug_open_dump", "debug_launch", "read_document", "open_document", "debug_source"}) {
         EXPECT_TRUE(McpPolicy::asksFirst(tool)) << tool;
     }
@@ -127,6 +140,16 @@ TEST(McpPolicy, CreatingFilesTargetsAndProjects) {
     EXPECT_FALSE(McpPolicy::alwaysAsks("add_target"));
     EXPECT_TRUE(McpPolicy::asksFirst("new_project"));
     EXPECT_TRUE(McpPolicy::alwaysAsks("new_project"));
+}
+
+TEST(McpPolicy, GitReadsAndOnlyACommitAsks) {
+    for (const char* tool : {"git_status", "git_diff", "git_log", "git_blame"}) {
+        EXPECT_EQ(McpPolicy::levelOf(tool), PolicyLevel::ReadOnly) << tool;
+        EXPECT_FALSE(McpPolicy::asksFirst(tool)) << tool;
+    }
+    EXPECT_EQ(McpPolicy::levelOf("git_commit"), PolicyLevel::Standard);
+    EXPECT_TRUE(McpPolicy::asksFirst("git_commit"));
+    EXPECT_TRUE(McpPolicy::alwaysAsks("git_commit"));
 }
 
 // TM-3: a command too. (One the user always allows is let through by McpController, which compares it.)

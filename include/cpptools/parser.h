@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "cpptools/diagnostic.h"
+#include "cpptools/semantictokens.h"
 #include "cpptools/symbol.h"
 
 // Opaque libclang handle - avoids pulling <clang-c/Index.h> into every consumer of this header.
@@ -31,6 +32,7 @@ struct UnsavedFile {
 struct ParseResult {
     std::vector<Symbol> symbols;
     std::vector<Diagnostic> diagnostics;
+    bool stopped = false;   // libclang crashed on this text, now or before (Quarantine): there is nothing else here
 };
 
 // A byte range [offset, offset + length) in the file a Session is holding, for a rename.
@@ -45,6 +47,35 @@ struct SymbolLocation {
     std::size_t line = 0;
     std::size_t column = 0;
     std::size_t offset = 0;
+};
+
+struct SymbolUse;   // projectindex.h
+
+// A declaration written in a file (Session::outline): "area" in "Shape", with the kind in Completion::kind's words.
+struct OutlineSymbol {
+    std::string name;
+    std::string container;     // qualified: "geometry::Shape"; "" at the top
+    std::string kind;
+    std::size_t line = 0;      // 1-based, of its name; the column in bytes
+    std::size_t column = 0;
+};
+
+// What the name at a place stands for (Session::symbolAt): what Find References and Rename are about.
+struct SymbolAt {
+    std::string usr;           // the class's for a constructor or destructor, the template's for a use of an instance
+    std::string name;          // the word a rename replaces
+    std::string description;   // as describeAt()
+    bool isClass = false;
+    bool local = false;        // written inside a function, a parameter or a template parameter: only this file has uses
+    bool canRename = true;     // false: an operator, or something without a name of its own
+    std::size_t nameOffset = 0;                  // of the word at the place asked about (a destructor's: after its ~)
+    std::vector<SymbolLocation> declarations;    // the first one, and the definition when it is another
+    struct Overridden {
+        std::string usr;
+        std::string name;      // qualified
+        SymbolLocation location;
+    };
+    std::vector<Overridden> overrides;           // every method it overrides, at any distance
 };
 
 // What code completion offers at a position (Session::completeAt).
@@ -156,9 +187,12 @@ public:
 
     // Whether the symbol at byte `offset` is a local variable or parameter of a function.
     bool isLocalAt(std::size_t offset) const;
+    // What the file itself declares, in its order: types, functions, members, enumerators, namespace-level variables.
+    std::vector<OutlineSymbol> outline() const;
 
     // What the name at byte `offset` is, for a tooltip: its kind and declaration ("local int total",
-    // "method int Item::cost() const", "class Item"), then its brief doc comment on the next line if it has one.
+    // "method int Item::cost() const", "class Item"), then a line of what the compiler knows (a type's size and alignment, a field's offset
+    // and size, a constant's value; an enumerator's is in its declaration), then its brief doc comment, each if there is one.
     // Empty when the offset isn't on a name (or nothing is parsed). Macros aren't seen (no preprocessing record).
     std::string describeAt(std::size_t offset) const;
     // Whether the last update() parsed exactly `content` (else offsets into it may point elsewhere).
@@ -177,12 +211,22 @@ public:
     // declaration; on a definition itself, its first declaration if that is elsewhere. False when not on a name.
     bool definitionAt(std::size_t offset, SymbolLocation& out) const;
 
+    // What the name at byte `offset` stands for. False when it isn't on a name (or nothing is parsed).
+    bool symbolAt(std::size_t offset, SymbolAt& out) const;
+    // Every place in the file itself that names the symbol with this USR, declarations included, by offset.
+    std::vector<SymbolUse> usesOf(const std::string& usr) const;
+    // What the names in the bytes [from, to) of the file stand for, by offset; those that can't be told are left out (the
+    // ones of a template that depend on its parameters, say).
+    std::vector<SemanticToken> semanticTokens(std::size_t from, std::size_t to, const MacroPlaces& macros = {}) const;
+    // The identifier at byte `offset` when the file, or one it includes, #defines a macro of that name; else "".
+    std::string macroAt(std::size_t offset) const;
+
 private:
     static bool isReservedWord(const std::string& name);
 
     mutable std::mutex mutex_;
     ClangIndex index_;
-    std::unique_ptr<CXTranslationUnitImpl, TranslationUnitDeleter> unit_;
+    mutable std::unique_ptr<CXTranslationUnitImpl, TranslationUnitDeleter> unit_;   // a crash in a completion drops it
     std::string path_;
     std::vector<std::string> args_;
     std::size_t parses_ = 0;

@@ -224,7 +224,7 @@ refusing), and `debug_launch`'s `cwd` (never checked).
   - Dumps keep their question: in the IDE (and any host that calls `setHostChecksSymbolPaths(true)`), a
     `debug_open_dump` path is let through to `check()`, which asks. Standalone `cppdebug_mcp` refuses it.
   - **The table:** `mcp::pathArguments()` lists the path arguments by tool: `path` (`open_folder`, `open_document`,
-    `read_document`, `edit_document`, `save_document`, `close_document`, `cmake_add_source`, `cmake_remove_source`,
+    `read_document`, `edit_document`, `format_document`, `save_document`, `close_document`, `cmake_add_source`, `cmake_remove_source`,
     `debug_open_dump`), `exe` and `cwd` (`debug_launch`), and `file` (`debug_source`, `debug_set_breakpoint`,
     `debug_run_to`); since NP-4 also `path` (`new_file`) and `folder` (`add_target`, `new_project`). It lives in the `mcp` lib, not in `ide/McpPolicy`, because `cppdebug_mcp` needs it too; `mcp` now
     links `paths`. The IDE's tool definitions moved to std-only `ide/McpTools.cpp` (`codetools::ideTools()`), so a unit
@@ -256,7 +256,7 @@ three levels, set in `settings.json5`, applied in `McpController::call` before d
 | Level | Allows |
 |---|---|
 | read-only | `ide_status`, `list_documents`, `read_document`, `list_commands`, `read_output`, `build_presets`, `build_status`, `build_output`, `list_problems`, debugger inspection |
-| standard (default) | adds `open_document`, `edit_document`, `save_document`, `close_document`, `build_select`, `build_configure`, `build_run`, `build_cancel`, debugger run control and breakpoints |
+| standard (default) | adds `open_document`, `edit_document`, `format_document` (counts as an `edit_document`), `save_document`, `close_document`, `build_select`, `build_configure`, `build_run`, `build_cancel`, debugger run control and breakpoints |
 | standard | also `run_script` (asked every time, see "Scripts") and `script_cancel`; `script_status` is read-only |
 | standard | also `new_file`, `add_target` and `new_project` (see "Creating"); `project_templates` is read-only |
 | standard | also `terminal_run` (asked every time unless the user always allows that command, see "Commands") and `terminal_cancel`; `terminal_output` is read-only |
@@ -298,8 +298,32 @@ What one Allow covers (2026-12-24):
   files, and that it opens and runs CMake. If the template's files changed before the answer, nothing is made.
 - Templates are the shipped ones and the user's own (beside `settings.json5`), never the open folder's.
 - `edit_document` doesn't create files; its error for a missing one names `new_file`.
+
+**Symbols (2026-12-27).**
+- `find_references` is read-only and `rename_symbol` standard. `path` is in the path table, so a share is refused before
+  anything touches it, and a file outside the open folder asks first, as for `read_document` and `edit_document`. A relative
+  path is resolved against the folder before that check, so `..` asks too.
+- That question covers the named file only. A rename that would change any file outside the open folder is refused whole
+  (`McpPolicy::resolvesUnder`, links followed), even when the named file was allowed.
+- It edits the editors' text, not the disk, as one undo step; it counts as MCP's edits, and "Undo this turn" takes it back.
+- `find_references` shows lines of files in the folder the client didn't name. It could read those anyway.
+- `workspace_symbols` and `search_files` are read-only and take no path: they read the open folder only. The search never follows a
+  link or junction, refuses a folder that isn't on this computer (`CheckedPath`), and skips names starting with a dot (`.git`,
+  `.env`). A client's regular expression runs on a worker, a line at a time; a file it is too hard for is skipped and counted. At
+  most 500 matches are listed, each line cut at 400 bytes.
 - A script run by `run_script` can't call `codetools.new_project`: its one Allow doesn't cover a new project in the window. This
   keeps the bar honest, but it isn't a sandbox (see "Not covered" above).
+
+**git (2026-12-28).**
+- `git_status`, `git_diff`, `git_log` and `git_blame` are read-only, for the open folder only: a path outside it is refused, not asked
+  about, and when the folder is a part of a repository they say nothing of the rest. `path` is in the path table. They run git as the IDE's
+  own calls do (§7), so a repository's config can't make a read run a program.
+- **`git_commit` reads git's status afresh before it asks**, so the files the user sees are not the ones last noticed by the file
+  watcher.
+- **`git_commit` asks on every call at every level** (`McpPolicy::alwaysAsks`): it changes history the user shares, and hooks run. The
+  bar has the branch, the message and the files, which Output lists in full. If other files would go in by the time of the answer,
+  nothing is committed. A file's content may still change between the two.
+- No tool fetches, pulls, pushes, discards, or switches branches, and `run_command` refuses those commands: they are the user's.
 
 **Commands (2026-12-24, feature 38 TM-3).** `terminal_run` runs a command line in the Terminal panel's "Claude" tab. It asks at
 every level, full included (`McpPolicy::alwaysAsks`), on the IDE's bar: the whole command, the profile and the folder, with
@@ -399,13 +423,53 @@ lines. Checked live through `codetools_mcp.exe` (python as the driver).
 ## 7. Opening a folder you don't trust
 
 The checks above cover what a tool is asked to open, and the Designer's controller header (a `\\server` header is never
-read). They don't cover the code itself. libclang follows a file's `#include` lines and its compile flags (`-I`,
-`-include`, `compile_flags.txt`, `compile_commands.json`), and a `\\host\share` path there is opened like any other.
-The explorer's index, highlighting and the Designer's binding check all parse the folder's code as soon as it opens. So a
-hostile repository can make Windows send your NTLM sign-in to its host before anything else runs: before Claude, before
-any tool call, and before you open a file.
+read). The code itself is a second way out: clang follows a file's `#include` lines and its flags (`-I`, `-include`,
+`compile_flags.txt`, `compile_commands.json`), and the explorer's index, the editors and the Designer's binding check parse the
+folder's code as soon as it opens. A `\\host\share` path there would make Windows send your NTLM sign-in to that host before
+Claude, before any tool call, and before you open a file. Checked 2026-12-28: libclang did open such an `#include`.
 
-The safety net is in Windows, not in the IDE: block outgoing NTLM over SMB.
+Since then `cpptools::LocalFiles` keeps every parse on this computer:
+
+- Flags that name a place elsewhere (`paths::CheckedPath`: a share, a mapped network drive, a device, a link that leads to one)
+  are left out, said once each in Output. A folder's own `-ivfsoverlay` is left out too.
+- clang gets an overlay (`-ivfsoverlay`) that holds only this computer's drives. An `#include` of `\\server\x.h`, one built by a
+  macro, `__has_include` and an `#include` in a header all find no file; nothing is asked of the network.
+- Links inside the opened folder that lead away (looked for each time the folder is loaded) are masked in that overlay.
+- Ctrl+click and F12 on an `#include` go to the file clang read, so for these they have nowhere to go.
+
+What `LocalFiles` doesn't cover: a link made after the folder was loaded, or reached by its short (8.3) name; links outside the opened
+folder; a file you opened from a share yourself (its flags are checked, but its `#include` lines may name any host); and
+other programs the IDE runs, such as CMake, the compiler and `bobc`. Tests: `LocalFilesTest.*`.
+
+**git (2026-12-28).** A repository's own `.git/config` and `.gitattributes` can name programs that a plain `git status` runs:
+`core.fsmonitor`, hooks, filters, an external diff, `textconv`, a pager. A clone doesn't bring a config with it, but an unpacked archive
+or a copied folder does. So `git::Client` has two kinds of call:
+
+- `query()`: what the IDE does by itself, and MCP's reads. It has `-c` for `core.fsmonitor=false`, `core.hooksPath=<an empty folder of
+  ours>`, `core.sshCommand=`, `credential.helper=`, `diff.external=`, `core.pager=cat` and `log.showSignature=false`; diffs also have
+  `--no-ext-diff --no-textconv`. No protocol is allowed and missing objects aren't fetched, so it asks nothing of the network.
+- Filters: `status` and `diff` run a file's `clean` filter, not only `cat-file --filters` its `smudge`. The repository's config files are
+  read first, one at a time and from outside it; every filter that names a program is emptied for the call, line ends are made the
+  file's own by us, and Output says once that the filters weren't run. **Git > Trust This Folder's Git Settings** (kept in the folder's
+  private settings, never in the folder) lets them run. Filters in your own or the computer's config (Git LFS) are yours, and stay on.
+- Submodules have a config of their own, so the automatic calls don't look inside them: only whether they are at another commit.
+- git isn't run at all for a folder that isn't on this computer, nor when `.git`, a `.git` file, a folder in it, `core.worktree`, an
+  included config or borrowed objects (`alternates`) lead off it (`CheckedPath`). Output says why.
+- `act()`: what you start (commit, push, pull, fetch, switch, staging), with your normal config: hooks, filters and helpers run.
+- `git.exe` is the first on PATH in a local folder that isn't inside the open one. The version is in Output.
+- Passwords: git asks `codetools_askpass.exe`, which asks the IDE over a pipe with a random name made for that one command; only a
+  process of that command is answered. What is typed isn't logged, isn't in the automation's answers, and no tool can read it.
+- SSH keys (`git::sshkeys`, `SshKeyController`): the user's alone, not a tool's or a script's. The private half is never read by us, shown or copied; an
+  existing file is never written over. The passphrase goes the same way as a password, never on a command line, and a key that opens
+  without it is deleted again. A server that isn't known is refused first and its fingerprint shown; after "They match" ssh is
+  given that fingerprint as the answer, so it connects only to a server that has it.
+- The repository names a worktree's folder: it is opened only when it is on this computer.
+
+Tests: `GitRepo.*` and `GitMcp.TheIdesOwnCallsNeverRunAProgramTheRepositoryNames`.
+
+So the setting below is still worth having.
+
+The safety net is in Windows: block outgoing NTLM over SMB.
 
 - Windows 11 24H2 and later: `Set-SmbClientConfiguration -BlockNTLM $true` (elevated PowerShell). Servers that still need
   NTLM can be listed in `-BlockNTLMServerExceptionList`.

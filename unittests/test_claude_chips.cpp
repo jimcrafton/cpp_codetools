@@ -53,6 +53,16 @@ TEST(ContextChips, ASelectionUnder200LinesIsSentAndALongerOneOnlyByItsRange) {
     EXPECT_EQ(chosen.text.find("x1\n"), std::string::npos);
 }
 
+TEST(ContextChips, AStagedDiffIsCutAtItsOwnLimit) {
+    const Chip shortDiff = ContextChips::stagedDiff("+one\n");
+    EXPECT_FALSE(shortDiff.cut);
+    EXPECT_NE(shortDiff.text.find("+one"), std::string::npos);
+    const Chip large = ContextChips::stagedDiff(std::string(100 * 1024, 'x'));
+    EXPECT_TRUE(large.cut);
+    EXPECT_NE(large.text.find("the diff is 100 KB"), std::string::npos);
+    EXPECT_NE(ContextChips::block({large}).find("xxx"), std::string::npos);   // fits the whole context's limit
+}
+
 TEST(ContextChips, TheDesignerSelectionCarriesItsNewuiText) {
     const Chip chip = ContextChips::designerSelection("ui/main.newui", R"({ type: "Button", name: "okButton" })");
     EXPECT_EQ(chip.kind, Chip::Kind::DesignerSelection);

@@ -2,6 +2,7 @@
 // window - what's under test is the tab bookkeeping (which tab shows what, what closing destroys),
 // not the native child-window placement, which only a real window can show.
 
+#include "../extension/NativeEditControls/ExplorerModel.h"
 #include <gtest/gtest.h>
 
 #include <chrono>
@@ -103,6 +104,32 @@ TEST(DocumentTabs, AnActivePagesOffsetInTheRootIncludesWhereTheTabsSitAndTheTabS
     EXPECT_FLOAT_EQ(offset.x, 240.0f);
     EXPECT_GT(offset.y, 30.0f) << "the tab strip is above the page";
     EXPECT_GT(page->bounds().size().width, 0.0f);
+}
+
+TEST(DocumentTabs, ATabHasItsFilesIconAndGitsBeforeItOnlyInARepository) {
+    const auto names = [](const newui::SubView* page) {
+        std::string out;
+        for (const std::string& icon : dynamic_cast<const newui::TabPage*>(page)->icons()) {
+            out += std::filesystem::path(icon).stem().string() + " ";
+        }
+        return out;
+    };
+    Harness h;
+    h.tabs->open(L"C:\\proj\\a.cpp", DocumentType::CppSource);
+    h.tabs->open(L"C:\\proj\\b.h", DocumentType::CppSource);
+    newui::TabControl* strip = h.tabs->tabControl();
+    EXPECT_EQ(names(strip->page(0)), "source ");
+
+    auto states = std::make_shared<CodeToolsVsix::ExplorerFileStates>();
+    states->states[CodeToolsVsix::ExplorerFileStates::keyOf("C:\\proj\\A.cpp")] = { "modified-staged", "modified" };
+    states->ignored.insert(CodeToolsVsix::ExplorerFileStates::keyOf("C:\\proj\\build"));
+    h.tabs->setFileStates(states);
+    h.tabs->open(L"C:\\proj\\build\\c.h", DocumentType::CppSource);
+    EXPECT_EQ(names(strip->page(0)), "modified-staged source ");
+    EXPECT_EQ(names(strip->page(1)), "header ") << "unchanged: no gap in a tab";
+    EXPECT_EQ(names(strip->page(2)), "ignored header ");
+    h.tabs->setFileStates(nullptr);
+    EXPECT_EQ(names(strip->page(0)), "source ");
 }
 
 TEST(DocumentTabs, OpeningTheSameFileAgainSelectsItsTabWhateverTheCaseOrSpelling) {

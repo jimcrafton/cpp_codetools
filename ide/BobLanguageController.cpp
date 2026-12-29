@@ -1,11 +1,15 @@
 #include "BobLanguageController.h"
 
+#include <EditorNotice.h>
+#include <newui/runloop.h>
 #include "BobService.h"
+#include "BobSymbols.h"
 #include "BuildController.h"
 #include "DocumentsController.h"
 
 #include <CppEditor.h>
 #include <ProblemList.h>
+#include <Settings.h>
 
 #include <newui/utils.h>
 
@@ -20,6 +24,20 @@ namespace codetools
         bob_ = &bob;
         connect(bob.onChecked, [this](BobService&, const build::BobDiagnostics& diagnostics) {
             showDiagnostics(diagnostics);
+            return newui::SyncReturn::Ignored;
+        });
+        connect(CodeToolsVsix::Settings::instance().onChanged, [this](CodeToolsVsix::Settings&, const std::string& key) {
+            if (key == CodeToolsVsix::Settings::kSemanticHighlighting.key)
+            {
+                for (const auto& document : documents_)
+                {
+                    requestMeanings(document.first);   // off: the editor drops them itself
+                }
+            }
+            return newui::SyncReturn::Ignored;
+        });
+        connect(bob.onStoppedChanged, [this](BobService&) {
+            showStopped();
             return newui::SyncReturn::Ignored;
         });
     }
@@ -48,13 +66,21 @@ namespace codetools
         std::map<std::string, CodeToolsVsix::CppEditor*> open;
         for (const OpenDocument& document : documents)
         {
-            open[document.path] = document.editor;
+            if (document.editor->analyzes())   // not a large file
+            {
+                open[document.path] = document.editor;
+            }
         }
         for (auto it = documents_.begin(); it != documents_.end();)
         {
             if (open.count(it->first) == 0)
             {
                 build_->setLiveProblems(kMarkSource, std::filesystem::u8path(it->first), {});
+                if (CodeToolsVsix::CppEditor* editor = editorFor(it->first))   // still open: its text grew too large
+                {
+                    editor->showLiveProblems(kMarkSource, {});
+                    editor->setNotice("", "");
+                }
                 it = documents_.erase(it);
             }
             else
@@ -90,6 +116,47 @@ namespace codetools
             }
             document.version = version;
         }
+        showStopped();
+    }
+
+    void BobLanguageController::connectEditor(CodeToolsVsix::CppEditor& editor, std::vector<newui::ScopedConnection>& connections)
+    {
+        connections.emplace_back(editor.onNoticeAction.add([this](CodeToolsVsix::CppEditor& shown) {
+            // Not inside the button's own event: the notice goes.
+            newui::RunLoop::current().post(this, [this, sender = &shown]() {
+                for (const auto& document : documents_)
+                {
+                    if (editorFor(document.first) == sender)
+                    {
+                        bob_->tryAgain(document.first);
+                        return;
+                    }
+                }
+            });
+            return newui::SyncReturn::Handled;
+        }));
+    }
+
+    void BobLanguageController::showStopped()
+    {
+        for (auto& [path, document] : documents_)
+        {
+            CodeToolsVsix::CppEditor* editor = editorFor(path);
+            if (editor == nullptr)
+            {
+                continue;
+            }
+            const std::string note = bob_->stopped(path);
+            if (note.empty())
+            {
+                editor->setNotice("", "");
+            }
+            else
+            {
+                clearShown(path, document);
+                editor->setNotice(note + ". It is analyzed again when its text changes.", "Try again");
+            }
+        }
     }
 
     bool BobLanguageController::ready(const std::string& path, bool loud)
@@ -102,9 +169,196 @@ namespace codetools
         }
         if (loud)
         {
-            say(bob_->whyNot());
+            const std::string note = bob_->stopped(path);
+            say(note.empty() ? bob_->whyNot() : note);
         }
         return false;
+    }
+
+    bool BobLanguageController::handlesFile(const std::string& path) const
+    {
+        const std::string extension = newui::toLowerCase(std::filesystem::u8path(path).extension().u8string());
+        return extension == ".bob" || extension == ".bobi";
+    }
+
+    std::string BobLanguageController::textAsRead(const std::string& path) const
+    {
+        const BobService::Document* known = bob_->document(path);
+        return known != nullptr ? *known->text : std::string();
+    }
+
+    bool BobLanguageController::readyFor(const CodeToolsVsix::SymbolPlace& place, std::string& why, std::size_t& line, std::size_t& column)
+    {
+        bob_->want();
+        sync();
+        bob_->refresh();
+        why = bob_->stopped(place.path);
+        const BobService::Document* known = bob_->document(place.path);
+        if (why.empty() && !bob_->running())
+        {
+            why = bob_->whyNot();
+        }
+        else if (why.empty() && known == nullptr)
+        {
+            why = "bob hasn't read that file yet: try again in a moment";
+        }
+        else if (why.empty() && *known->text != place.text)
+        {
+            why = "the file changed just now: try again";
+        }
+        if (!why.empty())
+        {
+            return false;
+        }
+        CodeToolsVsix::SymbolUsePlace at;
+        at.offset = place.offset;
+        CodeToolsVsix::describeUse(at, place.text);
+        line = at.line;
+        column = at.column;
+        return true;
+    }
+
+    void BobLanguageController::references(const CodeToolsVsix::SymbolPlace& place, ReferencesHandler handler)
+    {
+        std::size_t line = 0;
+        std::size_t column = 0;
+        CodeToolsVsix::SymbolReferences none;
+        if (!readyFor(place, none.error, line, column))
+        {
+            handler(none);
+            return;
+        }
+        bob_->references(place.path, line, column, [this, handler](bool ok, const build::BobReferences& found) {
+            CodeToolsVsix::SymbolReferences answer;
+            answer.error = "bob's front end failed on the search (see Output)";
+            handler(ok ? bobsymbols::toReferences(found, [this](const std::string& path) { return textAsRead(path); }) : answer);
+        });
+    }
+
+    void BobLanguageController::outline(const CodeToolsVsix::SymbolPlace& place, SymbolsHandler handler)
+    {
+        std::size_t line = 0;
+        std::size_t column = 0;
+        CodeToolsVsix::SymbolList none;
+        if (!readyFor(place, none.error, line, column))
+        {
+            handler(none);
+            return;
+        }
+        bob_->outline(place.path, [path = place.path, handler](bool ok, std::int64_t, const std::vector<build::BobOutlineItem>& items) {
+            CodeToolsVsix::SymbolList list;
+            if (!ok)
+            {
+                list.error = "bob's front end failed on this file (see Output)";
+            }
+            bobsymbols::addEntries(path, items, std::string(), list.symbols);
+            handler(list);
+        });
+    }
+
+    void BobLanguageController::workspaceSymbols(SymbolsHandler handler)
+    {
+        bob_->want();
+        sync();
+        bob_->refresh();
+        CodeToolsVsix::SymbolList list;
+        if (!bob_->running() || bob_->documents().empty())
+        {
+            list.note = bob_->reading() ? "The .bob files are still being read" : std::string();
+            handler(list);
+            return;
+        }
+        // Every document's outline: they answer one by one.
+        struct Gathered
+        {
+            CodeToolsVsix::SymbolList list;
+            std::size_t left = 0;
+        };
+        const auto gathered = std::make_shared<Gathered>();
+        std::vector<std::string> paths;
+        for (const auto& [key, document] : bob_->documents())
+        {
+            if (bob_->stopped(document.path).empty())
+            {
+                paths.push_back(document.path);
+            }
+        }
+        gathered->left = paths.size();
+        if (paths.empty())
+        {
+            handler(list);
+            return;
+        }
+        for (const std::string& path : paths)
+        {
+            bob_->outline(path, [path, handler, gathered](bool ok, std::int64_t, const std::vector<build::BobOutlineItem>& items) {
+                if (ok)
+                {
+                    bobsymbols::addEntries(path, items, std::string(), gathered->list.symbols);
+                }
+                --gathered->left;
+                gathered->list.done = gathered->left == 0;
+                if (gathered->list.done || gathered->list.symbols.size() >= kSymbolBatch)
+                {
+                    CodeToolsVsix::SymbolList part = std::move(gathered->list);
+                    gathered->list = CodeToolsVsix::SymbolList();
+                    handler(part);
+                }
+            });
+        }
+    }
+
+    void BobLanguageController::prepareRename(const CodeToolsVsix::SymbolPlace& place, RenameStartHandler handler)
+    {
+        std::size_t line = 0;
+        std::size_t column = 0;
+        std::string why;
+        if (!readyFor(place, why, line, column))
+        {
+            CodeToolsVsix::RenameStart none;
+            none.refusal = CodeToolsVsix::RenameRefusal{ why };
+            handler(none);
+            return;
+        }
+        bob_->prepareRename(place.path, line, column, [handler](bool ok, const build::BobPrepareRename& prepared) {
+            CodeToolsVsix::RenameStart failed;
+            failed.refusal = CodeToolsVsix::RenameRefusal{ "bob's front end failed on the rename (see Output)" };
+            handler(ok ? bobsymbols::toRenameStart(prepared) : failed);
+        });
+    }
+
+    void BobLanguageController::rename(const CodeToolsVsix::SymbolPlace& place, const std::string& newName, RenameHandler handler)
+    {
+        // The name it has now, for the undo step's label, and any reason it can't be renamed whatever the new one.
+        prepareRename(place, [this, place, newName, handler](const CodeToolsVsix::RenameStart& start) {
+            CodeToolsVsix::SymbolRename refused;
+            refused.oldName = start.placeholder;
+            refused.newName = newName;
+            refused.refusal = start.refusal;
+            std::size_t line = 0;
+            std::size_t column = 0;
+            std::string why;
+            if (!refused.refusal && !readyFor(place, why, line, column))
+            {
+                refused.refusal = CodeToolsVsix::RenameRefusal{ why };
+            }
+            if (refused.refusal)
+            {
+                handler(refused);
+                return;
+            }
+            bob_->rename(place.path, line, column, newName, [this, refused, handler](bool ok, const build::BobRename& renamed) {
+                if (!ok)
+                {
+                    CodeToolsVsix::SymbolRename failed = refused;
+                    failed.refusal = CodeToolsVsix::RenameRefusal{ "bob's front end failed on the rename (see Output)" };
+                    handler(failed);
+                    return;
+                }
+                handler(bobsymbols::toRename(renamed, refused.oldName, refused.newName,
+                                             [this](const std::string& path) { return textAsRead(path); }));
+            });
+        });
     }
 
     void BobLanguageController::clearShown(const std::string& path, Document& document)
@@ -116,6 +370,7 @@ namespace codetools
         if (CodeToolsVsix::CppEditor* editor = editorFor(path))
         {
             editor->showLiveProblems(kMarkSource, {});
+            editor->clearServerMeanings();
         }
         build_->setLiveProblems(kMarkSource, std::filesystem::u8path(path), {});
         document.shown = false;
@@ -152,7 +407,27 @@ namespace codetools
             editor->showLiveProblems(kMarkSource, problems);
             build_->setLiveProblems(kMarkSource, file, std::move(rows));
             document.shown = true;
+            requestMeanings(path);   // here, as a change to what this file imports checks it again too
         }
+    }
+
+    void BobLanguageController::requestMeanings(const std::string& path)
+    {
+        if (!CodeToolsVsix::Settings::instance().getBool(CodeToolsVsix::Settings::kSemanticHighlighting))
+        {
+            return;
+        }
+        bob_->semanticTokens(path, [this, path](bool ok, std::int64_t version, const std::vector<build::BobToken>& tokens) {
+            const auto found = documents_.find(path);
+            if (!ok || found == documents_.end() || found->second.version != version || !found->second.shown)
+            {
+                return;   // closed, stopped, or text sent since
+            }
+            if (CodeToolsVsix::CppEditor* editor = editorFor(path))
+            {
+                editor->setServerMeanings(found->second.editVersion, bobsymbols::toSemanticTokens(tokens));
+            }
+        });
     }
 
     void BobLanguageController::requestOutline(const std::string& path)
@@ -177,7 +452,7 @@ namespace codetools
             {"unit", Kind::Unit},         {"import", Kind::Import},   {"namespace", Kind::Namespace}, {"class", Kind::Class},
             {"protocol", Kind::Protocol}, {"record", Kind::Record},   {"enum", Kind::Enum},           {"member", Kind::Member},
             {"type", Kind::TypeAlias},    {"extends", Kind::Extends}, {"field", Kind::Field},         {"message", Kind::Message},
-            {"section", Kind::Section},
+            {"section", Kind::Section},   {"generic", Kind::Generic}, {"requires", Kind::Requires},
         };
         std::vector<lex::bob::OutlineItem> out;
         for (const build::BobOutlineItem& item : items)
@@ -255,6 +530,24 @@ namespace codetools
         const wchar_t before = static_cast<wchar_t>(text.at(caret - 2));
         return before == L')' || before == L']' || before == L'"' || before == L'\'' || before == L'_' ||
                (std::iswalnum(before) != 0);
+    }
+
+    void BobLanguageController::linkAsked(CodeToolsVsix::CppEditor& editor, const std::string& path, std::size_t offset)
+    {
+        if (!ready(path, false))
+        {
+            return;
+        }
+        std::size_t line = 0;
+        std::size_t column = 0;
+        lineColumnOf(editor.textControl()->model().snapshot(), offset, line, column);
+        bob_->definition(path, line, column, [this, path, offset, version = editor.editVersion()](bool ok, const std::vector<build::BobLocation>& locations) {
+            CodeToolsVsix::CppEditor* shown = ok && !locations.empty() ? editorFor(path) : nullptr;
+            if (shown != nullptr)
+            {
+                shown->showLink(offset, version);
+            }
+        });
     }
 
     bool BobLanguageController::goToDefinition(CodeToolsVsix::CppEditor& editor, const std::string& path)

@@ -29,16 +29,17 @@ Approvals::Decision Approvals::decide(const Request& request) {
     // Reads; edits applied live (one undo step each); and the tools the IDE's own bar asks about when it must.
     if (among(tool, {"ide_status", "list_documents", "read_document", "open_document", "list_commands", "read_output",
                      "build_presets", "build_status", "build_output", "list_problems", "cmake_target", "build_cancel",
-                     "edit_document", "save_document", "cmake_add_source", "cmake_remove_source", "cmake_add_link",
+                     "edit_document", "format_document", "save_document", "cmake_add_source", "cmake_remove_source", "cmake_add_link",
                      "cmake_remove_link", "open_folder", "close_document", "debug_attach", "debug_open_dump",
                      "debug_status", "debug_wait", "debug_stack", "debug_locals", "debug_children", "debug_evaluate",
                      "debug_threads", "debug_modules", "debug_registers", "debug_source", "debug_disassemble",
                      "debug_read_memory", "debug_list_breakpoints", "debug_output", "debug_select_frame",
                      "debug_select_thread", "designer_state", "designer_classes", "designer_edit", "designer_wire",
                      "designer_create_controller", "class_find", "class_info", "class_relations", "class_edit",
-                     "diagram_edit", "run_script", "script_status", "script_cancel", "new_file",
+                     "diagram_edit", "find_references", "rename_symbol", "workspace_symbols",
+                     "search_files", "run_script", "script_status", "script_cancel", "new_file",
                      "add_target", "new_project", "project_templates", "terminal_run",
-                     "terminal_output", "terminal_cancel"})) {
+                     "terminal_output", "terminal_cancel", "git_status", "git_diff", "git_log", "git_blame", "git_commit"})) {
         return {Rule::Allow, {}, {}};
     }
     if (among(tool, {"build_select", "build_configure", "build_run"})) {
@@ -46,7 +47,7 @@ Approvals::Decision Approvals::decide(const Request& request) {
     }
     if (among(tool, {"debug_launch", "debug_stop", "debug_continue", "debug_step_over", "debug_step_into",
                      "debug_step_out", "debug_run_to", "debug_break", "debug_set_breakpoint",
-                     "debug_set_data_breakpoint", "debug_remove_breakpoint"})) {
+                     "debug_set_data_breakpoint", "debug_remove_breakpoint", "debug_enable_breakpoint"})) {
         return {Rule::AskOnce, kDebugGroup, {}};
     }
     if (tool == "run_command" && request.commandSafe) {

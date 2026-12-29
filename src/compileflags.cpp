@@ -2,6 +2,7 @@
 #include "cpptools/parser.h"
 
 #include <clang-c/CXCompilationDatabase.h>
+#include <paths/paths.h>
 
 #include <algorithm>
 #include <atomic>
@@ -357,12 +358,14 @@ std::vector<fs::path> databasesBeside(const fs::path& dir) {
     std::vector<fs::path> subdirectories;
     for (fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ignored), end; !ignored && it != end; it.increment(ignored)) {
         std::error_code entryError;
-        if (!it->is_directory(entryError)) {
-            continue;
-        }
         const std::string name = lower(it->path().filename().string());
         if (startsWith(name, "build") || startsWith(name, "cmake-build") || name == "out") {
-            subdirectories.push_back(it->path());
+            if (!paths::CheckedPath::check(it->path().wstring()).isLocal() && paths::CheckedPath::check(dir.wstring()).isLocal()) {
+                continue;   // a link that leads off this computer
+            }
+            if (it->is_directory(entryError)) {
+                subdirectories.push_back(it->path());
+            }
         }
     }
     for (const fs::path& sub : subdirectories) {

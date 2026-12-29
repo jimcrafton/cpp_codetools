@@ -346,7 +346,7 @@ Reply App::ask(const std::string& requestJson) {
         throw std::runtime_error("the app's automation pipe is closed");
     }
     std::string answer;
-    char c;
+    std::vector<char> chunk(64 * 1024);   // a byte at a time takes 20 s for a 10 MB text
     auto deadline = std::chrono::steady_clock::now() + kReplyTimeout;
     for (;;) {
         // Wait for a byte rather than blocking in ReadFile: an app stuck in a modal loop answers nothing.
@@ -362,13 +362,15 @@ Reply App::ask(const std::string& requestJson) {
             ::Sleep(2);
             continue;
         }
-        if (!::ReadFile(pipe_, &c, 1, &done, nullptr) || done != 1) {
+        const DWORD size = available < chunk.size() ? available : static_cast<DWORD>(chunk.size());
+        if (!::ReadFile(pipe_, chunk.data(), size, &done, nullptr) || done == 0) {
             break;
         }
-        if (c == '\n') {
+        answer.append(chunk.data(), done);
+        if (answer.back() == '\n') {   // one line per request, so nothing comes after it
+            answer.pop_back();
             return Reply(answer);
         }
-        answer += c;
     }
     throw std::runtime_error("the app's automation pipe closed while waiting for a reply to " + requestJson);
 }
@@ -535,6 +537,8 @@ Reply App::table(const std::string& name, int limit) {
 
 void App::clickTableRow(const std::string& name, const std::string& text) {
     // As a user would: wheel the row into view first (a row's rect is where it is, scrolled out or not).
+    double wheeledDownFrom = -1.0e9;
+    std::string where;
     for (int attempt = 0; attempt < kMaxRowScrolls; ++attempt) {
         const ScreenRect box = find(name);
         bool found = false;
@@ -547,7 +551,11 @@ void App::clickTableRow(const std::string& name, const std::string& text) {
             const double height = row.number("h");
             if (top < box.y + height) {   // under the header row, or above it
                 wheel(name, 1);
-            } else if (top + 2 * height > box.y + box.h) {   // under the bottom edge (or a scrollbar there)
+            } else if (top + 2 * height > box.y + box.h && !(top == wheeledDownFrom && top + height <= box.y + box.h)) {
+                // Under the bottom edge (or a scrollbar there); the last row, in view and scrolled as far as it goes, is not.
+                wheeledDownFrom = top;
+                where = "row at " + std::to_string(top) + "+" + std::to_string(height) + ", table at " + std::to_string(box.y) + "+" +
+                        std::to_string(box.h);
                 wheel(name, -1);
             } else {
                 clickAt(POINT{ static_cast<LONG>(row.number("x") + row.number("w") / 2), static_cast<LONG>(top + height / 2) });
@@ -559,7 +567,7 @@ void App::clickTableRow(const std::string& name, const std::string& text) {
             throw std::runtime_error("no row containing '" + text + "' in " + name);
         }
     }
-    throw std::runtime_error("could not scroll the row containing '" + text + "' into view in " + name);
+    throw std::runtime_error("could not scroll the row containing '" + text + "' into view in " + name + (where.empty() ? "" : " (" + where + ")"));
 }
 
 void App::clickSegment(const std::string& name, int index) {
@@ -717,6 +725,9 @@ void App::bringToFront() {
     }
     if (window == nullptr) {
         throw std::runtime_error("the app has no visible window");
+    }
+    if (popupIsForeground()) {
+        return;   // a popup that has the keyboard goes away when the main window takes it
     }
     if (::IsIconic(window)) {
         ::ShowWindow(window, SW_RESTORE);

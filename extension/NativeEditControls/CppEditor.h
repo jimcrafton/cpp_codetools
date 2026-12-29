@@ -10,6 +10,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -17,10 +18,12 @@
 #include "CallSite.h"
 #include "CompletionController.h"
 #include "CompletionUnit.h"
+#include "CodeFormat.h"
 #include "CppDiagnostics.h"
 #include "ProblemList.h"
 #include "DocumentEditService.h"
 #include "EditorTyping.h"
+#include "EditorNotice.h"
 #include "EditorStatusBar.h"
 #include "FindReplaceController.h"
 #include "HighlightController.h"
@@ -70,7 +73,19 @@ namespace CodeToolsVsix
         // plain text.
         enum class FileKind { Cpp, CMake, Bob, Python, Plain };
         static FileKind fileKindFor(const std::wstring& path);
+        // Whose colors and font it takes (EditorAppearance::languages()).
+        static const char* appearanceLanguage(FileKind kind);
         FileKind fileKind() const { return fileKind_; }
+        // How much is worked out for the text: less for a large file (Settings::kLargeFileAnalysisMb, kLargeFileColorsMb;
+        // docs/large-files.md), decided when it is loaded and when it grows past a limit. A notice above the text says what is off.
+        enum class Analysis { Full, ColorsOnly, None };
+        Analysis analysis() const { return analysis_; }
+        // Whether libclang or bob may look at the text: errors, completion, Go to Definition, unsaved text for the index.
+        bool analyzes() const { return analysis_ == Analysis::Full; }
+        // The user wants all of it for this file whatever its size, until another is loaded or it is closed.
+        void analyzeAnyway();
+        // Runs the pass that parses the text again, though it hasn't changed.
+        void analyzeAgain();
         // The line comment Ctrl+/ toggles: "//" for C++, "#" for CMake, bob and Python, none (no toggle) for plain text.
         static std::wstring lineCommentFor(FileKind kind);
 
@@ -94,9 +109,17 @@ namespace CodeToolsVsix
         // paste). Find / Replace / GotoLine open the Find and Go to line overlays (a GotoLine that names a
         // line goes straight there; text the command carries seeds the search). Anything else is logged.
         bool execCommand(EditorCommand command, std::uint32_t flags, const EditorCommandArgs* args) override;
+        bool canUndo() const override;
+        bool canRedo() const override;
 
 		// contentHost: see the constructor's own comment above.
 		bool setupUI(newui::RootView* root, newui::SubView* contentHost = nullptr);
+
+        // Scrolls to a 1-based line, a third down the view; the caret and the focus stay. scrollTop() and back: a preview's
+        // way out.
+        void previewLine(std::size_t line);
+        float scrollTop() const;
+        void setScrollTop(float top);
 
         // IEditableDocument, so other editors (the Designer) can edit this file's live text through
         // documentEditService() - registered under the path of the last load()/save(). Text and edit
@@ -115,10 +138,18 @@ namespace CodeToolsVsix
         // The bar above a bob file's text with the path to the caret ("shapes > Rectangle > public > width"); hidden
         // for other files. Clicking it lists the whole outline; picking an entry goes to its line.
         newui::Label* breadcrumb() const { return breadcrumb_; }
+        // The line above the text about the whole file. A language's own (setNotice(), empty: none) goes before the one about
+        // a large file; onNoticeAction is the button of the language's.
+        EditorNotice* notice() const { return notice_; }
+        void setNotice(const std::string& message, const std::string& action);
+        newui::Delegate<CppEditor> onNoticeAction;
         const std::vector<lex::bob::OutlineItem>& outline() const { return outline_; }
         // bobc's outline (bobc --serve) for the text at `version` (editVersion()). The breadcrumb and outline menu use
         // it while the text is that version, and the lexer's outline otherwise.
         void setServerOutline(std::uint64_t version, std::vector<lex::bob::OutlineItem> items);
+        // What the names are, from bob, for the text of edit `version` (bytes into it as UTF-8, in order).
+        void setServerMeanings(std::uint64_t version, const std::vector<cpptools::SemanticToken>& tokens);
+        void clearServerMeanings();
         bool outlineFromServer() const { return outlineFromServer_; }
     private:
         static constexpr float kFirstLineSlack = 1.0f;   // a first line cut by less than this still counts as the first
@@ -133,6 +164,12 @@ namespace CodeToolsVsix
 
         // The source and the ScrollView that scrolls it, owned by the base's RootView child tree.
         newui::ScrollView* scrollView_ = nullptr;
+        // Tells the tabs when canUndo() or canRedo() turned.
+        void historyChanged();
+        bool couldUndo_ = false;
+        bool couldRedo_ = false;
+        bool settingText_ = false;   // load() is replacing the text
+
         newui::TextFoldingControl* textControl_ = nullptr;   // editable source; keeps its edits for undo
         CompletionController* completion_ = nullptr;         // owned by textControl_
         // Colors, folds and syntax-error squiggles for textControl_, computed off the UI thread.
@@ -144,6 +181,12 @@ namespace CodeToolsVsix
         // EditorCommand::SetGutterMarks: args->text1 "b:12,20;d:5;c:30", 1-based lines.
         bool setGutterMarks(const EditorCommandArgs* args);
         std::function<void(std::size_t)> marginClicked_;
+        void showGutterMarks();
+        bool fixMarkShown(std::size_t line) const;
+        std::vector<newui::GutterMark> hostMarks_;   // setGutterMarks()'
+        std::vector<std::size_t> fixLines_;
+        std::vector<CppProblem> cppProblems_;
+        static constexpr std::size_t kFormatEdits = 400;   // more are joined: each one moves folds, colors and layout along
     public:
         void setMarginClickedHandler(std::function<void(std::size_t)> handler) override { marginClicked_ = std::move(handler); }
         void showBuildProblems(const std::string& source, std::uint64_t run, const std::vector<BuildProblem>& problems) override;
@@ -163,6 +206,45 @@ namespace CodeToolsVsix
         void showHover(std::size_t offset, std::uint64_t version, const std::string& text);
         static constexpr std::chrono::milliseconds kHoverDelay{ 500 };
 
+        // Formatting (CodeFormat.h), as one undo step: the caret and selections stay on their code, and the caret's line (else the
+        // first one shown) where it is on the screen.
+        struct FormatReport
+        {
+            bool ok = false;           // false: not formatted, `message` says why
+            bool noStyle = false;      // because there is no .clang-format
+            std::size_t changes = 0;
+            std::string message;
+        };
+        FormatReport formatNow(const FormatAsk& ask);
+        // For a large text: worked out on a worker, then made unless the text changed meanwhile, then onFormatted.
+        void formatLater(const FormatAsk& ask);
+        newui::Delegate<CppEditor, const FormatReport&> onFormatted;
+        FormatReport applyFormat(const std::wstring& text, const FormatPlan& plan);   // `text`: what the plan was made for
+        static constexpr std::size_t kFormatInline = 200 * 1024;   // characters (about 0.15 s); more are for formatLater()
+        // The lines (0-based, first and last) the selections touch: the carets' lines when nothing is selected.
+        std::vector<std::pair<std::size_t, std::size_t>> selectedLines() const;
+
+        // What the last libclang parse found, with fixes; none for other kinds of file.
+        const std::vector<CppProblem>& cppProblems() const { return cppProblems_; }
+        newui::Delegate<CppEditor> onCppProblems;
+
+        // Light bulbs in the margin on the 0-based lines that have a quick fix, but where a line has another mark there.
+        void setFixLines(std::vector<std::size_t> lines);
+        const std::vector<std::size_t>& fixLines() const { return fixLines_; }
+        newui::Delegate<CppEditor, std::size_t> onFixMarkClicked;   // the line
+        // The first and last line on the screen, 0-based.
+        std::pair<std::size_t, std::size_t> linesOnScreen() const;
+        newui::Delegate<CppEditor> onScrolled;
+
+        // Ctrl held over a name (or a C++ #include's file name): who knows its language answers with showLink() when it has
+        // somewhere to go. In a C++ file findLink() does that.
+        newui::Delegate<CppEditor, std::size_t> onLinkAsked;
+        // The name at `offset` underlined, with the hand cursor, if Ctrl is still held over it and the text is `version`'s.
+        void showLink(std::size_t offset, std::uint64_t version);
+        void findLink(std::size_t offset);
+        // Ctrl+clicked, a link shown there or not: the caret is on the name.
+        newui::Delegate<CppEditor> onLinkClicked;
+
         // Where Go to Definition found a name's definition: 1-based line, column in bytes (libclang's). An empty path:
         // the caret isn't on a name.
         struct DefinitionTarget
@@ -174,6 +256,8 @@ namespace CodeToolsVsix
         // Go to Definition in a C++ file: reparses, looks up the name at the caret on a worker, then fires
         // onDefinitionFound (unless the text changed meanwhile). False for other kinds of file.
         bool goToDefinition();
+        // Its path, flags and libclang session, for a worker's own questions; null for other kinds of file.
+        std::shared_ptr<CppDocument> cppDocument() const { return document_; }
         newui::Delegate<CppEditor, const DefinitionTarget&> onDefinitionFound;
 
         // What the name at a UTF-16 offset is, in a C++ file: looked up on a worker in the parse the squiggles keep
@@ -234,7 +318,7 @@ namespace CodeToolsVsix
         struct FoundProblems
         {
             std::vector<newui::text::TextStyleRange> ranges;   // all of them
-            std::size_t text = 0;                              // the hash of the text they are for
+            newui::text::PieceTree text;                       // that they are for
         };
         void userTyped();
         void typingPaused();
@@ -254,6 +338,19 @@ namespace CodeToolsVsix
         newui::SyncReturn handleMouseMove(newui::View& sender, const newui::Point& point, std::uint32_t buttons, std::uint32_t keys);
         newui::SyncReturn handleMouseLeft(newui::View& sender, const newui::Point& point, std::uint32_t buttons, std::uint32_t keys);
         newui::SyncReturn handleMouseDown(newui::View& sender, const newui::Point& point, std::uint32_t buttons, std::uint32_t keys);
+        newui::SyncReturn handleMouseUp(newui::View& sender, const newui::Point& point, std::uint32_t buttons, std::uint32_t keys);
+        newui::SyncReturn handleKeyUp(newui::View& sender, std::uint32_t keyMask, int character, int repeats, std::uint32_t key);
+        newui::SyncReturn handleScrolled(newui::View& sender, const newui::Point& offset);
+        // Asks about the name at the point (the text control's), if it isn't the one asked about.
+        void followLink(const newui::Point& point);
+        void clearLink();
+        LinkText link_;              // asked about; length 0: none
+        bool linkShown_ = false;
+        newui::CursorKind cursorBeforeLink_ = newui::CursorKind::IBeam;
+        std::optional<LinkText> linkPressed_;   // the button went down on it, with Ctrl
+        newui::Connection mouseUpConnection_;
+        newui::Connection keyUpConnection_;
+        newui::Connection scrolledConnection_;
         // Hides the tooltip and drops a hover not answered yet: a key, a click, an edit.
         void hideHover();
         // Whether the pointer is on this editor's window (not another tab's, a dialog or another app).
@@ -278,6 +375,17 @@ namespace CodeToolsVsix
         void applyFileKind(FileKind kind);
         FileKind fileKind_ = FileKind::Cpp;
 
+        static constexpr std::size_t kMegabyte = 1024 * 1024;   // in characters
+        Analysis analysisFor(std::size_t length) const;
+        // Changes analysis_ and what is shown to match, and runs the passes there are on the text.
+        void setAnalysis(Analysis analysis);
+        void refreshNotice();
+        std::string largeFileMessage() const;   // empty: nothing is off
+        Analysis analysis_ = Analysis::Full;
+        bool analyzeAnyway_ = false;
+        std::string languageNotice_;
+        std::string languageNoticeAction_;
+
         // Word wrap and the highlight pauses, from the options (Settings); re-applied when one changes.
         void applySettings();
         newui::SyncReturn handleSettingChanged(Settings& settings, std::string key);
@@ -286,7 +394,6 @@ namespace CodeToolsVsix
         // The language's font and colors (EditorAppearance) in the current theme. A change of several appearance
         // settings at once is applied once, after them.
         void applyAppearance();
-        static const char* appearanceLanguage(FileKind kind);
         bool appearancePending_ = false;
 
         // The host's theme changed: take the colors that were set when this editor was built again.
@@ -349,5 +456,7 @@ namespace CodeToolsVsix
         void showOutlineMenu();
         newui::SyncReturn handleBreadcrumbClicked(newui::View& sender, const newui::Point& point, std::uint32_t buttons, std::uint32_t keys);
         newui::Connection breadcrumbConnection_;
+        EditorNotice* notice_ = nullptr;
+        newui::Connection noticeConnection_;
     };
 }

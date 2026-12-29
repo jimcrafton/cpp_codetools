@@ -195,7 +195,7 @@ TEST(CodetoolsGui, HoverSaysWhatACppNameIsAndF12OpensItsDefinition) {
         });
     };
     EXPECT_TRUE(hoverSays(text.find("total;") + 1, "local int total")) << "tooltip: '" << app.tooltipText() << "'";
-    EXPECT_TRUE(hoverSays(text.find("Item item") + 1, "struct Item\nOne thing for sale.")) << "tooltip: '" << app.tooltipText() << "'";
+    EXPECT_TRUE(hoverSays(text.find("Item item") + 1, "struct Item\nsize 4 bytes, alignment 4\nOne thing for sale.")) << "tooltip: '" << app.tooltipText() << "'";
     EXPECT_TRUE(hoverSays(text.find("cost") + 1, "method int Item::cost() const")) << "tooltip: '" << app.tooltipText() << "'";
 
     app.clickAt(app.textPoint("cppEditorText", text.find("cost") + 1));
@@ -216,7 +216,8 @@ TEST(CodetoolsGui, AnUnfinishedLineIsNotMarkedWhileItIsTyped) {
     folder.write("main.cpp", "int main()\n{\n    int total = 0;\n    \n    return total;\n}\n");
     guitest::App app = launchCodetools(folder);
     app.clickSegment("explorerModes", 0);   // Files
-    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.findRow("explorerTree", "main.cpp"); return true; }));
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.findRow("explorerTree", "main.cpp"); return true; }))
+        << app.segment("explorerModes", 0).raw() << "\n" << app.tree("explorerTree", 20).raw();
     app.doubleClickRow("explorerTree", "main.cpp");
     ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("cppEditorText").find("int total") != std::string::npos; }));
     const auto marks = [&]() {

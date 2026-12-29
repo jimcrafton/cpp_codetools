@@ -20,7 +20,7 @@ namespace codetools
         context_ = &context;
         creator_ = &creator;
         explorer_ = &explorer;
-        context.commands->add({"file.newFile", [this]() { newFile(defaultFolder()); }, {}, newui::vkLetterN, newui::kmCtrl});
+        context.commands->add(withIcon("Images/icons/toolbar/new.svg", {"file.newFile", [this]() { newFile(defaultFolder()); }, {}, newui::vkLetterN, newui::kmCtrl}));
         connect(explorer.onNewFile, [this](ExplorerController&, const std::string& folder) {
             newFile(folder);
             return newui::SyncReturn::Handled;

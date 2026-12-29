@@ -16,7 +16,7 @@
         type: "Label",
         name: "newFileNameLabel",
         text: "Name",
-        style: { type: "LabelStyle", text: "Name", textColor: "WindowText" },
+        style: { type: "LabelStyle", text: "Name", textRole: "WindowText" },
         desiredSize: { type: "Size", width: 0, height: 20 },
         desiredSizeOverride: true
       },
@@ -30,7 +30,7 @@
         type: "Label",
         name: "newFileKindLabel",
         text: "Kind",
-        style: { type: "LabelStyle", text: "Kind", textColor: "WindowText" },
+        style: { type: "LabelStyle", text: "Kind", textRole: "WindowText" },
         desiredSize: { type: "Size", width: 0, height: 20 },
         desiredSizeOverride: true
       },
@@ -44,7 +44,7 @@
         type: "Label",
         name: "newFileFolderLabel",
         text: "Folder",
-        style: { type: "LabelStyle", text: "Folder", textColor: "WindowText" },
+        style: { type: "LabelStyle", text: "Folder", textRole: "WindowText" },
         desiredSize: { type: "Size", width: 0, height: 20 },
         desiredSizeOverride: true
       },
@@ -76,7 +76,7 @@
         type: "Label",
         name: "newFileTargetLabel",
         text: "Add to target",
-        style: { type: "LabelStyle", text: "Add to target", textColor: "WindowText" },
+        style: { type: "LabelStyle", text: "Add to target", textRole: "WindowText" },
         desiredSize: { type: "Size", width: 0, height: 20 },
         desiredSizeOverride: true
       },
@@ -90,7 +90,7 @@
         type: "Label",
         name: "newFileHint",
         text: "",
-        style: { type: "LabelStyle", text: "", wordWrap: true, textColor: "DisabledText" },
+        style: { type: "LabelStyle", text: "", wordWrap: true, textRole: "DisabledText" },
         layoutParams: { type: "FlexLayoutParams", weight: 1 }
       },
       {

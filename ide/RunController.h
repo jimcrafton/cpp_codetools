@@ -1,7 +1,10 @@
 #pragma once
 
+#include "DebuggerController.h"
 #include "IdeContext.h"
 #include "RunTarget.h"
+
+#include <ProjectExplorer.h>
 
 #include <build/process.h>
 
@@ -14,12 +17,13 @@
 namespace codetools
 {
     class BuildController;
-    class DebuggerController;
+    class ExplorerController;
     class WorkspaceController;
 
     // F5, Ctrl+F5 and Shift+F5: builds the selected target, then debugs it or runs it with its output in the Output panel's
     // Program tab. In a folder without CMake (or after --debug-exe) the "Start Debugging..." dialog's last program instead.
-    // Only these commands and a script's startDebugging start anything, and MCP cannot run them.
+    // The Products tab starts, builds and sets up one product the same way, whatever target is selected.
+    // Only these commands, the Products tab and a script's startDebugging start anything, and MCP cannot run them.
     class RunController : public newui::Controller
     {
     public:
@@ -27,8 +31,9 @@ namespace codetools
 
         ~RunController() override;
 
-        // Adds debug.continue, debug.stop, run.start and run.settings. After the other controllers' bind().
-        void bind(IdeContext& context, BuildController& build, DebuggerController& debugger, WorkspaceController& workspace);
+        // Adds debug.continue, debug.stop, debug.restart, run.start and run.settings. After the other controllers' bind().
+        void bind(IdeContext& context, BuildController& build, DebuggerController& debugger, WorkspaceController& workspace,
+                  ExplorerController& explorer);
         // F5 starts the debugger's launch choice whatever the build has (--debug-exe).
         void setAlwaysLaunchChoice(bool always) { alwaysLaunchChoice_ = always; }
         // F5 for a script, without its dialog: false, and why, when nothing starts.
@@ -54,25 +59,37 @@ namespace codetools
             Mode mode = Mode::Debug;
             std::string target;                    // "all" while the targets are not known yet
             std::optional<std::size_t> firstLine;  // build::Status::firstLine of the build waited for
+            std::optional<dbg::LaunchOptions> once;   // Start Debugging...'s, instead of the target's launch settings
         };
 
-        void begin(Mode mode);
+        // `product`: that target; "" for the selected one.
+        void begin(Mode mode, const std::string& product = {});
+        void runProduct(const std::string& target, CodeToolsVsix::ProductAction action);
+        // Start Debugging...: what it opens with, and what it was left with.
+        bool fillLaunch(DebuggerController::LaunchRequest& request) const;
+        void launchOnce(const DebuggerController::LaunchRequest& request);
+        // Builds `target` ("all" while the targets are not known yet), then starts it.
+        void beginTarget(Mode mode, const std::string& target, std::optional<dbg::LaunchOptions> once = std::nullopt);
+        // Ends what is debugged and starts it again: built first if it was then.
+        void restart();
         void beginLaunchChoice(Mode mode);
         void buildFinished(const build::Status& status);
-        void launch(Mode mode, const LaunchPlan& plan);
+        void launch(Mode mode, const LaunchPlan& plan, const std::string& target);
         void runProgram(const LaunchPlan& plan);
         // A bob uefi target: under QEMU with OVMF, or why not.
         void runUefi(Mode mode, const std::string& target);
         bool bobFolder() const;
         void dropStart(const char* why);
         bool busy() const;
-        void editSettings();
+        void warnWithoutSymbols(const std::filesystem::path& exe);
+        void editSettings(const std::string& product);
         void say(const std::string& text);   // status bar and Output
 
         IdeContext* context_ = nullptr;
         BuildController* build_ = nullptr;
         DebuggerController* debugger_ = nullptr;
         WorkspaceController* workspace_ = nullptr;
+        ExplorerController* explorer_ = nullptr;
         std::optional<Pending> pending_;
         std::string notStarted_;
         std::string programName_;

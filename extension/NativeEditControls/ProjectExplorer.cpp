@@ -14,6 +14,8 @@
 #include <cmakemodel/fileapi.h>
 #include <cmakemodel/model.h>
 #include <cmakemodel/objectfiles.h>
+#include <cpptools/localfiles.h>
+#include <cpptools/quarantine.h>
 #include <cpptools/compileflags.h>
 #include <cpptools/includeanalysis.h>
 #include <cpptools/classprovider.h>
@@ -352,6 +354,13 @@ namespace CodeToolsVsix
             return files;
         }
 
+        // What the button at x of a program's row does.
+        std::string runButtonTip(float x, float rowWidth)
+        {
+            if (x < ExplorerItem::runLeft(rowWidth) || x >= rowWidth - ExplorerItem::kEdgePad) return std::string();
+            return x < ExplorerItem::addLeft(rowWidth) ? "Start Without Debugging" : "Start Debugging";
+        }
+
         ExplorerMode modeFromName(const std::wstring& name)
         {
             const std::string n = lowered(wideToUtf8(name));
@@ -524,10 +533,18 @@ namespace CodeToolsVsix
         tree_->controller().onDataChanged.add(this, &ProjectExplorer::handleTreeDataChanged);
         ownProject_ = sub->createOwned<ProjectModel>();
         setProjectModel(nullptr);
-        // The "+" of a Products row; the press leaves the selection as it is.
+        // The "+" of a Products row, a program's Run and Debug; the press leaves the selection as it is.
         addPressed_ = tree_->onRowPressed.add([this](newui::TreeView&, const std::vector<std::size_t>& path, const newui::Point& at, std::uint32_t, bool& claimed) {
             const ExplorerNode* node = model_->nodeAt(path);
             const std::optional<newui::Rect> row = tree_->rectForPath(path);
+            if (node != nullptr && node->runButtons && row && loop_ != nullptr && at.x >= ExplorerItem::runLeft(row->width()) &&
+                at.x < row->width() - ExplorerItem::kEdgePad) {
+                claimed = true;
+                rowTooltip_.hide();
+                const ProductAction action = at.x < ExplorerItem::addLeft(row->width()) ? ProductAction::Run : ProductAction::Debug;
+                loop_->post(this, [this, target = node->text, action]() { onRunProduct(*this, target, action); });
+                return newui::SyncReturn::Handled;
+            }
             if (node == nullptr || node->add == nullptr || !row || loop_ == nullptr || at.x < ExplorerItem::addLeft(row->width())) {
                 return newui::SyncReturn::Ignored;
             }
@@ -557,8 +574,10 @@ namespace CodeToolsVsix
             const newui::TreeController& rows = tree_->controller();
             const std::size_t row = point.y >= 0.0f ? rows.indexAt(point.y) : rows.visibleCount();
             const ExplorerNode* node = row < rows.visibleCount() ? model_->nodeAt(rows.pathAt(row)) : nullptr;
-            const std::optional<newui::Rect> at = node != nullptr && node->add != nullptr ? tree_->rectForPath(rows.pathAt(row)) : std::nullopt;
-            const std::string tip = at && point.x - at->left() >= ExplorerItem::addLeft(at->width()) ? "Add to " + node->text
+            const std::optional<newui::Rect> at = node != nullptr && (node->add != nullptr || node->runButtons) ? tree_->rectForPath(rows.pathAt(row))
+                                                                                                                 : std::nullopt;
+            const std::string tip = at && node->runButtons ? runButtonTip(point.x - at->left(), at->width())
+                                  : at && point.x - at->left() >= ExplorerItem::addLeft(at->width()) ? "Add to " + node->text
                                   : node != nullptr ? node->problems : std::string();
             if (tip.empty() || draft_ || tree_->rootView() == nullptr) {
                 rowTooltip_.hide();
@@ -1129,6 +1148,7 @@ namespace CodeToolsVsix
                 if (project_->description() != nullptr) {
                     ProductsTreeOptions options;
                     options.canAdd = !onAddToProject.empty();
+                    options.canRun = !onRunProduct.empty();
                     options.draft = draft_ ? &*draft_ : nullptr;
                     options.pending = project_->pending() ? &*project_->pending() : nullptr;
                     top = buildProductsTree(*project_->description(), text, options);
@@ -1229,12 +1249,17 @@ namespace CodeToolsVsix
 
     std::vector<std::string> ProjectExplorer::unindexedFiles(std::size_t limit) const
     {
+        return index_ != nullptr ? unindexedFilesIn(root_, *index_, limit) : std::vector<std::string>();
+    }
+
+    std::vector<std::string> ProjectExplorer::unindexedFilesIn(const std::string& root, const cpptools::ProjectIndex& index, std::size_t limit)
+    {
         std::vector<std::string> out;
-        if (root_.empty() || index_ == nullptr) {
+        if (root.empty()) {
             return out;
         }
         std::error_code ec;
-        fs::recursive_directory_iterator it(fs::u8path(root_), fs::directory_options::skip_permission_denied, ec);
+        fs::recursive_directory_iterator it(fs::u8path(root), fs::directory_options::skip_permission_denied, ec);
         for (; !ec && it != fs::recursive_directory_iterator() && out.size() < limit; it.increment(ec)) {
             const std::string name = it->path().filename().u8string();
             if (it->is_directory(ec)) {
@@ -1250,7 +1275,7 @@ namespace CodeToolsVsix
                 source = source || extension == kind;
             }
             const std::string path = it->path().generic_u8string();
-            if (source && !index_->hasFile(path)) {
+            if (source && !index.hasFile(path)) {
                 out.push_back(path);
             }
         }
@@ -1609,9 +1634,20 @@ namespace CodeToolsVsix
             const std::string folder = row >= rows.visibleCount() ? root_
                 : node != nullptr ? node->folder : std::string();
             if (folder.empty()) {
-                return newui::SyncReturn::Ignored;
+                if (node == nullptr || node->path.empty()) {
+                    return newui::SyncReturn::Ignored;
+                }
+                loop_->post(this, [this, file = node->path]() { showFileMenu(file); });
+                return newui::SyncReturn::Handled;
             }
             loop_->post(this, [this, folder]() { showFolderMenu(folder); });
+            return newui::SyncReturn::Handled;
+        }
+        if ((buttons & newui::mbmRightButton) != 0 && loop_ != nullptr && mode_ == ExplorerMode::Products && !onRunProduct.empty()) {
+            if (tree_->controller().indexAt(point.y) >= tree_->controller().visibleCount()) {
+                return newui::SyncReturn::Ignored;   // under the rows: the selected one is not meant
+            }
+            loop_->post(this, [this]() { showProductMenu(); });
             return newui::SyncReturn::Handled;
         }
         // The tree has selected the row under the press already; the menu comes after the press.
@@ -1650,6 +1686,49 @@ namespace CodeToolsVsix
         menu->free();
     }
 
+    void ProjectExplorer::setFileStates(std::shared_ptr<const ExplorerFileStates> states)
+    {
+        if (model_ != nullptr) {
+            model_->setFileStates(std::move(states));
+        }
+        if (tree_ != nullptr) {
+            tree_->style().markDirty();
+        }
+    }
+
+    void ProjectExplorer::addFileEntries(newui::MenuItem& menu, const std::string& path)
+    {
+        std::vector<FileMenuEntry> entries;
+        onFileMenu.syncCallFirst(*this, path, entries);
+        if (!entries.empty() && !menu.children().empty()) {
+            menu.addChild(new newui::MenuItem("-"))->setSeparator(true);
+        }
+        for (const FileMenuEntry& entry : entries) {
+            newui::MenuItem* item = menu.addChild(new newui::MenuItem(entry.label));
+            item->onClick.add([this, path, id = entry.id](newui::MenuItem&) {
+                loop_->post(this, [this, path, id]() { onFileMenuPicked(*this, path, id); });   // after the menu has closed
+                return newui::SyncReturn::Handled;
+            });
+        }
+    }
+
+    void ProjectExplorer::showFileMenu(const std::string& file)
+    {
+        const newui::RootView* rootView = tree_->rootView();
+        if (rootView == nullptr) {
+            return;
+        }
+        auto* menu = view_->createOwned<newui::MenuItem>();
+        addFileEntries(*menu, file);
+        if (!menu->children().empty()) {
+            POINT at{};
+            ::GetCursorPos(&at);
+            newui::ContextMenu contextMenu;
+            contextMenu.show(rootView->windowHandle(), *menu, at.x, at.y);
+        }
+        menu->free();
+    }
+
     void ProjectExplorer::showFolderMenu(const std::string& folder)
     {
         const newui::RootView* rootView = tree_->rootView();
@@ -1669,6 +1748,59 @@ namespace CodeToolsVsix
         };
         add("New &File...", onNewFile);
         add("New F&older...", onNewFolder);
+        addFileEntries(*menu, folder);
+        POINT at{};
+        ::GetCursorPos(&at);
+        newui::ContextMenu contextMenu;
+        contextMenu.show(rootView->windowHandle(), *menu, at.x, at.y);
+        menu->free();
+    }
+
+    std::string ProjectExplorer::selectedProduct() const
+    {
+        const std::optional<std::vector<std::size_t>> selected = tree_ != nullptr ? tree_->selectedPath() : std::nullopt;
+        const ExplorerNode* product = selected && mode_ == ExplorerMode::Products && !showInfo_ ? model_->productAt(*selected) : nullptr;
+        return product != nullptr && product->role == ProductRole::Program ? product->text : std::string();
+    }
+
+    bool ProjectExplorer::hasFocus() const
+    {
+        const newui::RootView* root = tree_ != nullptr ? tree_->rootView() : nullptr;
+        if (root == nullptr || root->windowHandle() == nullptr || ::GetFocus() != newui::win32::toHWND(root->windowHandle())) {
+            return false;   // the editors have windows of their own
+        }
+        for (const newui::View* view = root->focusedSubView(); view != nullptr; view = view->parent()) {
+            if (view == view_) return true;
+        }
+        return false;
+    }
+
+    void ProjectExplorer::showProductMenu()
+    {
+        const std::optional<std::vector<std::size_t>> selected = tree_->selectedPath();
+        const ExplorerNode* product = selected ? model_->productAt(*selected) : nullptr;
+        const newui::RootView* rootView = tree_->rootView();
+        if (product == nullptr || product->role == ProductRole::Other || rootView == nullptr) return;
+        auto* menu = view_->createOwned<newui::MenuItem>();
+        const auto add = [this, menu, target = product->text](const std::string& label, ProductAction action) {
+            newui::MenuItem* entry = menu->addChild(new newui::MenuItem(label));
+            entry->onClick.add([this, target, action](newui::MenuItem&) {
+                loop_->post(this, [this, target, action]() { onRunProduct(*this, target, action); });   // after the menu has closed
+                return newui::SyncReturn::Handled;
+            });
+            return entry;
+        };
+        if (product->role == ProductRole::Library) {
+            add("Start &Debugging (a library, not a program)", ProductAction::Debug)->state().setEnabled(false);
+            add("Start &Without Debugging (a library, not a program)", ProductAction::Run)->state().setEnabled(false);
+        } else {
+            add("Start &Debugging", ProductAction::Debug);
+            add("Start &Without Debugging", ProductAction::Run);
+            add("&Build", ProductAction::Build);
+            menu->addChild(new newui::MenuItem("-"))->setSeparator(true);
+            add("&Launch Settings...", ProductAction::LaunchSettings);
+            add("&Set as Startup Target", ProductAction::MakeStartup);
+        }
         POINT at{};
         ::GetCursorPos(&at);
         newui::ContextMenu contextMenu;
@@ -1779,11 +1911,14 @@ namespace CodeToolsVsix
             }
             const ExplorerNode* section = model_->nodeAt(std::vector<std::size_t>(path.begin(), path.begin() + static_cast<std::ptrdiff_t>(n + 1)));
             const std::string& word = section->text;
-            const bool isSection = word == "public" || word == "protected" || word == "private";
+            const bool isSection = word == "public" || word == "readable" || word == "protected" || word == "private";
             if (!isSection) {
                 return false;   // the derived list, nested classes...
             }
-            place.band = word == "public" ? classmodel::Access::Public : word == "protected" ? classmodel::Access::Protected : classmodel::Access::Private;
+            place.band = word == "public"      ? classmodel::Access::Public
+                         : word == "readable"  ? classmodel::Access::Readable
+                         : word == "protected" ? classmodel::Access::Protected
+                                               : classmodel::Access::Private;
             if (n + 1 == path.size()) {
                 place.isBand = true;
                 return true;
@@ -2384,7 +2519,9 @@ namespace CodeToolsVsix
                 }
                 MacroFile file;
                 file.path = job.path;
-                file.analysis = cpptools_analysis::analyzeMacros(content, job.path, job.args);
+                if (!cpptools::Quarantine::instance().holds(job.path, content, job.args, false)) {   // nothing recovers from a crash here
+                    file.analysis = cpptools_analysis::analyzeMacros(content, job.path, cpptools::LocalFiles::instance().guard(job.path, job.args));
+                }
                 result->push_back(std::move(file));
             }
         };
@@ -2535,8 +2672,10 @@ namespace CodeToolsVsix
                         file.object.status = ObjectChoice::Status::OutOfDate;
                     }
                 }
-                file.analysis = cpptools_analysis::analyzeTemplates(content, job.path, job.args, declaredUnder,
-                                                                    file.object.status == ObjectChoice::Status::Found ? file.object.path : std::string());
+                if (!cpptools::Quarantine::instance().holds(job.path, content, job.args, false)) {
+                    file.analysis = cpptools_analysis::analyzeTemplates(content, job.path, cpptools::LocalFiles::instance().guard(job.path, job.args), declaredUnder,
+                                                                        file.object.status == ObjectChoice::Status::Found ? file.object.path : std::string());
+                }
                 result->push_back(std::move(file));
             }
         };
@@ -2815,6 +2954,16 @@ namespace CodeToolsVsix
         else refreshModified(std::move(modified));
     }
 
+    void ProjectExplorer::readAgain(const std::string& path)
+    {
+        const std::set<std::string> files{ cpptools::ProjectIndex::normalizePath(path) };
+        if (loading_) {
+            refreshModified_.insert(files.begin(), files.end());
+        } else {
+            refreshModified(files);
+        }
+    }
+
     void ProjectExplorer::refreshModified(std::set<std::string> modified)
     {
         std::vector<std::string> files;
@@ -2916,6 +3065,7 @@ namespace CodeToolsVsix
         loop_ = current ? &current : nullptr;
 
         const std::string root = root_;
+        cpptools::LocalFiles::instance().setRoots({ root });   // before any parse of its files
         const std::string preferredBuildDir = preferredBuildDir_;
         loadedTreeKey_ = findBuildTree(root, preferredBuildDir).key();
         const std::string configuration = WorkspaceInfo::instance().configuration();
@@ -3021,6 +3171,7 @@ namespace CodeToolsVsix
             }
             // What the explorer never reads (3rdparty/, build output, dot folders) is not the project either: newui's
             // classes there are a library's, with their bases recorded at index time.
+            index->setMaxFileSize(static_cast<std::uint64_t>(Settings::instance().getInt(Settings::kLargeFileAnalysisMb, 0, Settings::kMaxLargeFileMb)) * 1024 * 1024);
             index->setRoots({ root }, [](const std::string& name) { return name.front() == '.' || isSkippedExplorerFolder(name); });
             std::shared_ptr<const cmakemodel::CompileSettingsIndex> settings;   // how the build compiles each file
             if (first->model != nullptr) {

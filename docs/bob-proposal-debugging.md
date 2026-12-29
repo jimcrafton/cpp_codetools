@@ -123,16 +123,18 @@ On a panic, print `buildId + RVA` per frame (unwinding with `.pdata`) and symbol
 
 `cpp_codetools` already has `cppdebug`: a debugger hosted on `dbgeng` (the WinDbg engine), with one engine thread, a state machine, versioned snapshots, newui panels in the testharness, and `cppdebug_mcp` so Claude can drive it. Phases 0–4 are built (`docs/debugger-plan.md` §10). That makes it a better first host for bob than VS's Concord engine: the code is yours, and it already speaks to the engine bob's PDBs target.
 
-| bob feature | Where it goes in `cppdebug` | Effort |
-|---|---|---|
-| Natvis (5.1) | `session.cpp` already `.nvload`s visualizers at the initial break. Also load the Natvis next to the bob image. | small |
-| Frame names (5.2) | `StackReader`/`SnapshotBuilder`: rename frames from `METH`, hide `bob_msgSend`, ARC glue and witness lookups, mark block frames. This is what `IDkmCallStackFilter` would do in VS. | small–medium |
-| Sidecar reading | A `BobSymbols` class inside `dbg::`, loaded per module on the load-module event, matched by build ID. Std-only, like the rest of `dbg::`. A `.bobmeta` reader can reuse the soft-failing little-endian reader in `cpptools_analysis/coffobj.cpp`. | medium |
-| Heap, tasks, error traces (5.3, 5.5, 5.6) | New `DebugSession` queries, plus MCP tools next to `debug_*`: `bob_instances`, `bob_retainers`, `bob_error_trace`, `bob_tasks`. The `ifVersion` stale guard applies unchanged. | medium each |
-| Data-model scripts (5.7) | `.scriptload` works in the same engine, so a bob JavaScript script serves WinDbg, TTD and `cppdebug` alike. | small–medium |
-| Expression evaluator (5.4) | Behind `ValueFormatter`/`evaluate`: bob syntax goes to the bob interpreter, the rest to `dx`. The `IHostDataModelAccess` spike (debugger-plan open item 2) matters more once bob types exist. | large |
+| bob feature | Where it goes in `cppdebug` | Effort | State |
+|---|---|---|---|
+| Natvis (5.1) | `session.cpp` already `.nvload`s visualizers at the initial break. Also load the Natvis next to the bob image. | small | **Done** 2026-12-28: the PDB carries it and the engine applies it; no loading needed |
+| Frame names (5.2) | `StackReader`/`SnapshotBuilder`: rename frames from `METH`, hide `bob_msgSend`, ARC glue and witness lookups, mark block frames. This is what `IDkmCallStackFilter` would do in VS. | small–medium | **Done** 2026-12-28 from the PDB's names, without the sidecar: runtime, dispatch and thunk frames are "external code" |
+| Sidecar reading | A `BobSymbols` class inside `dbg::`, loaded per module on the load-module event, matched by build ID. Std-only, like the rest of `dbg::`. A `.bobmeta` reader can reuse the soft-failing little-endian reader in `cpptools_analysis/coffobj.cpp`. | medium | Not started |
+| Heap, tasks, error traces (5.3, 5.5, 5.6) | New `DebugSession` queries, plus MCP tools next to `debug_*`: `bob_instances`, `bob_retainers`, `bob_error_trace`, `bob_tasks`. The `ifVersion` stale guard applies unchanged. | medium each | Not started |
+| Data-model scripts (5.7) | `.scriptload` works in the same engine, so a bob JavaScript script serves WinDbg, TTD and `cppdebug` alike. | small–medium | Not started |
+| Expression evaluator (5.4) | Behind `ValueFormatter`/`evaluate`: bob syntax goes to the bob interpreter, the rest to `dx`. The `IHostDataModelAccess` spike (debugger-plan open item 2) matters more once bob types exist. | large | Not started: C++ expressions through `dx`, noted in Watch |
 
-Order inside `cppdebug`: Natvis loading, then the sidecar reader with frame names, then the MCP tools, then the evaluator.
+Source breakpoints, stepping and stops at traps and failed contracts are also built (ide-bob-plan.md, "B-6 as built").
+
+Order for the rest: the sidecar reader, then the MCP tools, then the evaluator.
 
 VS (Concord) and WinDbg extensions stay useful later for people who do not use codetools++. They read the same PDB and sidecar, so nothing in §3–§4 is specific to `cppdebug`.
 

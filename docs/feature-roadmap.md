@@ -30,11 +30,8 @@ built. For the C++ language itself, the editor today has:
 | Macro analysis, inactive-code fade, template instantiations, COFF/COMDAT code size, include graph with header impact and prune hints | `cpptools_analysis`, `includeanalysis.h` |
 | `clangFormat` linked (used to format generated code) | `src/codegen/memberedits.cpp` |
 
-**What a user expects first and the editor still lacks** (checked in the code, not only the docs): no go to
-definition from the editor (only the explorer has it), no find references in the editor (the index has
-`referencesTo`, nothing shows it), no code completion, no hover info, no symbol search, no find in files, no
-format document, no quick fixes, no semantic highlighting. In `ide-plan.md` these sat under "Later" with no
-phase. They are features 20–28 below, and the proposed next milestone.
+**What a user expects first** was missing from the editor when this was written. Features 20–28 below have all been built since
+(2026-12-28), but for the size, alignment and constant values in hover (23) and bob's names by meaning (26: bob has nothing to ask yet).
 
 ### Corrections to the 2026-12-17 draft
 
@@ -58,15 +55,16 @@ All on the existing libclang session and project index. No new dependency.
 
 | # | Feature | How | Status |
 |---|---|---|---|
-| 20 | Go to definition / declaration (F12, Ctrl+click), switch header/source | `clang_getCursorDefinition` on the open session; the index for other files; declaration extents (CL-3a) pair `.h`/`.cpp` | New (explorer has it) |
-| 21 | Find references in the editor (Shift+F12), with the kind filter | `ProjectIndex::referencesTo(usr)` (CL-3a) + a results panel; this is most of feature 10 | New UI, data built |
+| 20 | Go to definition / declaration (F12, Ctrl+click), switch header/source | `clang_getCursorDefinition` on the open session; the index for other files; declaration extents (CL-3a) pair `.h`/`.cpp` | **Built** for C++ and bob: F12, Ctrl+click (2026-12-28); Switch Header/Source (Alt+O, 2026-12-28) for C++, see "Names by meaning, Ctrl+click and Switch Header/Source as built" |
+| 21 | Find references in the editor (Shift+F12), with the kind filter | `ProjectIndex::referencesTo(usr)` (CL-3a) + a results panel; this is most of feature 10 | **Built** 2026-12-27 for C++ and bob, see "Find references and rename as built" |
+| 21b | Rename in the editor (F2) | An inline box over the name; ClassEdits' one undo step over all files | **Built** 2026-12-27 for C++ and bob, same section |
 | 22 | Code completion and signature help | `clang_codeCompleteAt` on a **separate completion translation unit** per active editor, with `CacheCompletionResults`, refreshed when idle; not on the diagnostics session (benchmark baseline, below) | **Built** 2026-12-24: `cpptools::CompletionSession` on a worker per file (`CompletionUnit.h`, the last 2 files kept, an option), signature help on `(` and `,`. Median 52 ms after an edit ([benchmarks.md](benchmarks.md)) |
-| 23 | Hover info: type, doc comment, size/alignment, constant value | cursor type + `clang_Cursor_getRawCommentText`; folds in feature 14 | New |
-| 24 | Go to symbol in file / workspace (Ctrl+Shift+O / Ctrl+T) | the outline and the index | New |
-| 25 | Find in files | Find bar's UI over the folder; editable multibuffer (CCE-24) later | New |
-| 26 | Semantic highlighting | Feature 1's overlay | New |
-| 27 | Format document / selection / on save | `clangFormat`, already linked; `.clang-format` wins | New |
-| 28 | Quick fixes from diagnostics (Ctrl+.) | `clang_getDiagnosticFixIt`; bob's fix-its (B-2) use the same UI | New |
+| 23 | Hover info: type, doc comment, size/alignment, constant value | cursor type + `clang_Cursor_getRawCommentText`; folds in feature 14 | **Built** 2026-12-28 for C++: size and alignment of a type, offset and size of a field (bits for a bit-field), the value of an enumerator and of a constant (hex too for integers); nothing for incomplete or dependent types. bob shows what its own hover says, which has no sizes or offsets |
+| 24 | Go to symbol in file / workspace (Ctrl+Shift+O / Ctrl+T) | the outline and the index | **Built** 2026-12-27 for C++ and bob, with Go to File (Ctrl+P), see "Go to symbol and find in files as built" |
+| 25 | Find in files | A search on a worker into the References panel; editable multibuffer (CCE-24) later | **Built** 2026-12-27 with Replace all, same section |
+| 26 | Semantic highlighting | Feature 1's overlay | **Built** 2026-12-28 for C++ and bob, same section as 20 |
+| 27 | Format document / selection / on save | `clangFormat`, already linked; `.clang-format` wins | **Built** 2026-12-28, see "Format document and quick fixes as built" |
+| 28 | Quick fixes from diagnostics (Ctrl+.) | `clang_getDiagnosticFixIt`; bob's fix-its (B-2) use the same UI | **Built** 2026-12-28, same section |
 
 ### 34. New Project, New File, Add Target — *New* (2026-12-21); **priority raised 2026-12-22**
 
@@ -152,6 +150,50 @@ Things to get right from the start:
 - **Deleted lines shown inline (newui question, decide before inline hunks):** Zed had to rebuild its text buffer
   because its first version drew deleted hunks outside the editor's line coordinates. Decide whether TextInlay can
   hold whole lines or the text control needs real "block" lines.
+
+**As built, 35a and 35b (2026-12-28).** `include/git`, `src/git` (runs git, reads its formats, line changes and patches; no UI),
+`ide/git` (the IDE's side), `src/git/askpass_main.cpp` (`codetools_askpass.exe`).
+
+- **Status**: the branch with ahead and behind in the status bar (a click lists the branches); a ringed icon left of
+  the file icon in the explorer and on editor tabs (open: not staged, filled: staged, half: partly; a dot on folders with changes below,
+  the conflict icon on those with a conflict), ignored files dimmed. Explorer rows keep the place when unchanged, tabs don't; without a
+  repository there is none. Read again about 300 ms after a save, a change on the disk or under
+  `.git`, and when the window comes to the front. A `.git` file (worktrees, submodules) is followed. Timings: benchmarks.md.
+- **Change bars** in their own lane, against the last commit. A click on one shows the old
+  lines with Revert (one undo step), Stage, Show Diff and next/previous. **Alt+F5 / Shift+Alt+F5** go to the next/previous change.
+  Deleted lines are only in that window, not inline.
+- **Diff tab, lines paired by what they say** (2026-12-29; `git::align`, `ide/git/DiffText`; mockup bluesky/mockups/diff-viewer.html): a line
+  whose indentation alone changed is shown once, tinted, with one badge a run ("indent -4, 16 lines"). In Python, YAML, makefiles and the like,
+  and inside strings, it counts as changed. "Stage Change" works on `git::align`'s changes; the margin's bars still use the exact line diff.
+- **Diff tab, easier to read** (2026-12-29): the editor's font and syntax colors, each version lexed whole; old and new line numbers and the
+  sign in the margin (newui `GutterLabel`), so a copy is code only, without the headings; a heading names the method or class it is in
+  (`ide/git/Declarations`, from the tokens: C++, bob, Python); an overview strip; **F7 / Shift+F7** for the next/previous change (Alt+F5 stays the
+  editor's). Revert Change edits the file's tab behind the diff as one undo step, and saves it when it had no unsaved edits. Not for a
+  file that is new or deleted as a whole.
+- **Diff tab, side by side** (2026-12-29): the switch in the header, or Options > Text Editor > Git > Diffs open (`git.diffLayout`); a diff opens
+  with the one used last. Each row has one on the other side, with hatched ones where that version has no such line; the two scroll up and
+  down together by row, sideways each on its own. Stage, Revert, F7 and Copy work from the side the caret is in.
+- **One line that became several, or back** (2026-12-29; `AlignedLine::oldCount`/`newCount`): opening up `{ }` pairs the line with all of them, for
+  60% of the words the same. Words are compared across the lines, so only real edits are marked; a "line breaks only" badge says there are
+  none. Cases: `DiffBraces` in test_diff_text.cpp. Later, if wanted: curved connectors, Ctrl+click to a definition.
+- **Diff tab**: read-only, unified, words marked inside changed lines; against the last commit, or either side of the staging area.
+  "Stage Change" / "Unstage Change" there is how a hunk is staged. What is staged is the saved file, never unsaved text.
+- **Changes panel** (View or Git menu): staged and unstaged files, stage, discard (asks), message with the first line counted to 72,
+  Commit Staged, Commit All, amend. "Write with Claude" sends the staged diff (24 KB at most) and puts the answer in the message box.
+- **Blame**: a note painted after the end of the caret's line (`TextController::setLineNote`), after a pause. Not a TextInlay (which
+  would be text the caret moves through) and not a margin. Options > Text Editor > Git > "Who changed the line" turns it off.
+- **Branches**: switch, create, delete, fetch, pull, push (the first push asks for the remote and branch). A switch that changes are in
+  the way of offers "Stash and switch". Passwords go from `codetools_askpass.exe` to the IDE's prompt; Git Credential Manager works too.
+- **Repository view** (2026-12-29; Git > Repository, or the switch at the top of the Changes panel): branches, remotes, stashes, tags,
+  worktrees, who commits, trust; a row's menu has what can be done with it, what loses something asks. Read only while it shows.
+  "Compare with" and a stash's "Show Changes" list the files in a quick pick, which opens a diff tab between two commits. Deleting a
+  branch on a server is left to the terminal.
+- **SSH key** (2026-12-29; Git > SSH Keys, or a remote's menu): use a key or make one, copy its public half, open the site's page, compare the
+  server's fingerprint, test, switch the remote. A key without a usual name (`id_ed25519`, `id_rsa`) is named in the repository's own
+  `core.sshCommand`. Azure DevOps takes only RSA; Bitbucket's SSH host is `ssh.bitbucket.org`.
+- **MCP**: `git_status`, `git_diff`, `git_log`, `git_blame` read; `git_commit` asks every time. Fetch, pull, push and branches are left
+  to the user. **Python**: `codetools.git`.
+- **Not there**: deleted lines inline, what changed inside a submodule, staging single lines, side by side, 35c.
 
 ### 36. Linux and macOS — *New* (2026-12-21)
 
@@ -469,6 +511,69 @@ toolbars that areas and editors add. The Designer's toolbar moves there, and Cla
   - hiding the Claude toolbar survives a restart
   - the tray follows a theme switch
 
+**TB-0 as built (2026-12-27):**
+- `ToolbarTray` (rows, tooltips), `ToolbarsController` and `ToolbarSpec` (command and separator items, `shown` as the context); the
+  Standard toolbar under the menu bar. New commands: Save All (Ctrl+Shift+S), Undo, Redo, Find, also in the menus and the palette.
+- A command's title is its menu item's (`bindMenus`), so there is no `title` field; `icon`, `tooltip` and `checked` are on `Command`.
+- `CommandsController::invalidate()` is called when a tab, or its dirty or undo state, changes (`DocumentTabs::onStateChanged`,
+  `NativeEditor::canUndo()` / `canRedo()`), when the folder changes, and after any command.
+- Undo in a class diagram is the last class edit's, as Ctrl+Z is there. Undo, Redo and Find register no keys: those belong to the
+  focused view.
+- newui: `View::setClickTakesFocus(false)` (a press leaves the keyboard where it is), and toolbar icons drawn in `currentColor`
+  take the text color, for dark mode.
+- Not yet: menus don't show the icons; custom items come with TB-3.
+
+**TB-1 as built (2026-12-27):**
+- Build toolbar (`BuildController::toolbar()`): the preset and target lists, Configure, Build, Rebuild, Clean, Cancel. The Build
+  panel keeps a status row: the status, "Create bob.json5", and a Cancel that shows while something runs.
+- Debug toolbar: Start Debugging / Continue, Start Without Debugging, Break, Stop, Restart | Step Over, Into, Out | Toggle
+  Breakpoint, Attach.
+- `ToolbarItem::list(ToolbarDropDown)`: rows, selected row and enabled are functions read at each refresh, as a command's state is;
+  the list keeps its own copy of the rows, so nothing depends on which goes first when the window closes.
+- New: `debug.restart` (Ctrl+Shift+F5). What F5 built is built again; a program that was picked is just started again. Off for
+  an attached process, a dump, and a program MCP started.
+- Changed: the steps need a stopped program, Break a running one, F5 is off while the program runs, and Toggle Breakpoint needs a
+  C++ or text editor.
+- `Command::tooltip` is a function, for a button whose meaning changes ("Start Debugging", "Continue").
+- newui: `clickTakesFocus()` is inherited and a view can turn it on again: a list does take the keyboard, for its arrow keys and
+  Escape, and keeps it after a pick.
+
+**TB-2 as built (2026-12-27):**
+- Designer toolbar (`ide/DesignerCommandsController`), last in the tray and shown only while the active tab is a Designer: the
+  surface list (Designer, Fonts), Design, Source | Toolbox, Outline and Properties | six aligns | space evenly | same width,
+  height, size | z-order | Create Controller, Ask Claude.
+- `designer.*` commands work on the active tab's Designer and are in the command palette. Source and the two pane toggles are safe
+  for MCP's `run_command`; the ones that change the design follow the policy, like `designer_edit`.
+- `Workspace(ownBar)`, `DesignerView::create(..., ownBar)`, `DesignerEditor(..., ownBar)`: the IDE passes false; the VSIX and
+  testharness keep their bar. Its zoom label and "Data Flow" were placeholders and are not in the toolbar.
+- The Toolbox and the Outline and Properties can be hidden; the canvas takes the room. Not kept between sessions (TB-4 keeps layout).
+- Create Controller works without wiring an event first (`DesignerView::ensureController()`, taken out of `wireDelegateAs`).
+- Fixed: the IDE made each Designer at 100 x 100, which shrank its Toolbox to about 60 px for good.
+
+**TB-3 as built (2026-12-27):**
+- Claude toolbar (`ClaudeController::toolbar()`), before the Designer's: Show Claude, New Conversation | Ask About the Selection, Fix
+  the Selected Problem, Fix the Build Errors, Stop | the usage read-out. No `claude.*` command became safe for MCP.
+- The read-out is an item kind of its own, `ToolbarItem::readout(command, ToolbarReadout{widest, text, alarm})`: a command's button
+  with a text of its own, at one width so a change moves nothing. It takes the place of the planned custom view factory.
+- It shows the newest 5-hour number, from the account or from Claude during a turn (`UsageTracker::readout`): "5h 93%", in the
+  error color near the limit; "Usage" before the first read and once that window has reset. It never reads the account itself: a
+  click opens the Usage panel, which does, and a running turn does as before.
+- The commands now have an `enabled`: Fix the Selected Problem needs one selected, Fix the Build Errors a finished build with
+  errors, Stop a turn, New Conversation none running. Their menu items do nothing while disabled.
+- Ask About the Selection also takes the Designer's selection.
+
+**TB-4 as built (2026-12-27):**
+- View > Toolbars, and a right click anywhere on the tray: each toolbar with a check mark, and Show Text with the same list. View >
+  Reset Toolbars is beside Reset Layout, and in the right-click menu. They are commands (`toolbars.show.<id>`,
+  `toolbars.text.<id>`, `toolbars.reset`), so the palette has them; not safe for MCP, since they change settings.
+- Kept in the user's settings as `toolbars.layout`, a line that can be edited by hand: "standard, build text, debug hidden". Its
+  order is the toolbars' order. Nothing in the UI changes the order yet: that comes with dragging, later. Rows are not kept: they
+  follow from the width.
+- A toolbar wider than the window has a button at its end with the rest as a menu (lists as submenus). A toolbar that fits a row of
+  its own goes to one first.
+- Hiding every toolbar hides the tray; View > Toolbars brings them back.
+- newui: only the left button clicks a Control. Before, a right or middle click on a button ran it.
+
 Viability: Now.
 - Touches `ide/` (window, commands, the build and debug areas) and one option in `DesignerView`.
 - Shares menu and command registration with every lane, so its conflicts are small and frequent: land TB-0 quickly.
@@ -506,7 +611,7 @@ MSIX only for the Microsoft Store. **WiX is ruled out** (user's decision: too ha
   500 ms), while typing in it costs no more than in a small file. Something runs over the whole file at open
   (highlight application, folds, layout or measuring, the C++ editor's setup): profile it, then fix.
 - Semantic tokens from the libclang session, overlaid when ready, keyed by document version so stale results are
-  dropped: **to build** (feature 26).
+  dropped: **built** 2026-12-28 (feature 26), the lines on the screen first.
 - Preamble reuse: built in libclang (CCE-17). Persisting preambles to disk: `storage-and-caching.md` C1.
 - Rich semantic token kinds live in this async layer, not in `HighlightKind`.
 
@@ -563,6 +668,8 @@ read than in the Output panel. The win is splitting it by target and step, so ea
   - **bob:** the backend reports its steps itself (the bob plan's B-3 onward).
 - **Kept per folder:** the last 20 records, in the folder's private state, so "slower than last time" and "was this
   failing before" can be answered.
+
+**Run and debug from the Products tab** is built (2026-12-28, [ide-plan.md](ide-plan.md) "As built (2026-12-28)"); the build log below is not.
 
 **In the Products tab:** under each product's Build Time, a **Last build** node beside Sources and Links, for example
 "failed, 2 errors · 41 s · 12:03". Its children:
@@ -667,7 +774,97 @@ captures everything already). BI-4's MSBuild binary log needs its reader (a docu
 ### 9. Call and type hierarchies — *Planned*
 - Incoming/outgoing calls (the index's call references); override chains (CL-0 has bases/derived).
 
-### 10. Typed find-references — *Data built* (CL-3a). UI is feature 21.
+### 10. Typed find-references — *Built* 2026-12-27 (features 21 and 21b)
+
+**Find references and rename as built.**
+- **One interface** (`LanguageController::references`, `prepareRename`, `rename`; plain data in `SymbolQueries.h`), answered
+  off the UI thread. bob: the shared `BobService`. C++: `CppSymbolQueries` on a worker, the open session for the
+  symbol under the caret, then the project index, with files that have unsaved edits read again. Locals and parameters come from
+  their function in the open file. A virtual method and its overrides are one symbol.
+- **References panel** (beside Problems): by file, each line with its kind and the name marked; a filter by kind; Enter or a click
+  goes there, F8 / Shift+F8 step. A new search replaces the last one unless it is pinned.
+- **notSearched is always shown**: files the index hasn't read, macros and templates for C++; bob's own list for bob.
+- **Rename**: Enter applies, Shift+Enter lists the changes in the panel first with "Apply rename", Escape cancels. A refusal keeps
+  the box open with the reason and where. Applied through `ClassEdits` (one undo step, closed files edited in the
+  background, not saved), then its compile check, which reports new errors and undoes nothing.
+- **Refused for C++**: a name that isn't valid or is taken, a macro, a symbol declared outside the folder or in a system header.
+- **Elsewhere**: `find_references` / `rename_symbol` (MCP), `codetools.references` / `codetools.rename` (Python), the class view's
+  rename for bob.
+
+**Format document and quick fixes as built.**
+
+- **Format Document** Shift+Alt+F, **Format Selection** Ctrl+K Ctrl+F (a chord; `Command` has `secondKey`): Edit menu, editor context
+  menu, palette (`ide/FormatController`). clang-format itself is behind `cpptools_codegen/formatting.h`, `NativeEditControls/CodeFormat`
+  turns it into UTF-16 edits, `CppEditor::formatNow()` / `formatLater()` (over 200K characters: a worker, dropped if the text changed) make
+  them as one undo step with the caret and selections on their code and the caret's line where it was on the screen.
+- As the clang-format tool, includes are sorted too. Over 400 changes are joined into 400 edits, to keep a big file fast.
+- Style: the `.clang-format` / `_clang-format` above the file, else `editor.formatFallbackStyle` ("none"). One that doesn't parse is
+  shown with its file and line and nothing is formatted. bob, CMake, Python and plain text aren't formatted: the items are off and their
+  text says why (menu items have no tooltips).
+- `editor.formatOnSave` (off): every save path goes through `DocumentsController::onBeforeSave`. A file over 200K characters is saved at
+  once, formatted on a worker and saved again. Per language: not done.
+- MCP `format_document {path, lines?}`, Python `codetools.format(path, lines=None)`.
+- **Quick fixes**: `cpptools::Diagnostic::fixes` (its own and each note's; hints of one fix are joined into one range). Shown C++
+  diagnostics are now rows in Problems (tool `clang`), and one the compiler also reported on that line stays one row, with clang's fixes.
+  `Session` passes `-fspell-checking` (libclang leaves it out): no measurable cost per reparse. clang 23 suggests names in most places but
+  not for a member after `.` or `->`.
+- `build::FixIt` columns are UTF-16 now, and it keeps the lines it was made for: a fix whose lines changed isn't offered.
+- Ctrl+. has "Fix all N like this in the file" (same option and message but for the quoted names, one fix each), one undo step; and "in M open files" when other tabs have some, one undo step in each.
+- A light bulb in the margin (`newui::GutterMarkKind::Suggestion`) on every line on the screen with a fix; clicking it opens that line's menu. A breakpoint on the line
+  hides it. While it shows, a click there doesn't set a breakpoint (F9 does).
+- `list_problems` and `codetools.problems()` include the open files' live problems, fixes with their range; a fix is applied with
+  `edit_document` (there is no separate tool).
+- Not built: "Fix all" in files that aren't open. Only open files are parsed for problems, so there is nothing to fix from.
+
+**Names by meaning, Ctrl+click and Switch Header/Source as built.**
+
+- **What a name is** comes from the open libclang session on the overlay pass (`cpptools::Session::semanticTokens`, `semantictokens.h`): 15 kinds
+  (namespace, class, enum, enumerator, alias, template parameter, concept, function, method, field, local, parameter, global, macro,
+  label) and 5 modifiers (declaration, readonly, deprecated, static, virtual). A constructor is a method; a `const` method and a
+  reference to const are readonly.
+- A cursor walk, not `clang_tokenize` + `clang_annotateTokens`: faster on whole files, and annotateTokens leaves names in macro arguments
+  unknown and labels `size_t` in `std::size_t n` as `n`. Times: [benchmarks.md](benchmarks.md#names-by-meaning-2026-12-28-feature-26).
+- Macros come from the preprocessor pass every overlay runs (`MacroAnalysis::names`). For the first lines given, before that pass, the
+  names it found last time are used.
+- Stored as a second `TokenRuns` in newui's `TextControl` (`kParserTokens`, 8 bytes a name), drawn over the lexer's. An edit drops the
+  names it touches; the rest move along. Given in stretches of 64K characters, the ones on the screen first, at most 5 ms at a time.
+- **Colors** are in Fonts and Colors, "Names (C++, bob)" (a row per kind and modifier, dark and light). Fields, parameters, macros and
+  namespaces have one built in; the others look as the lexer colors them until one is set. `editor.semanticHighlighting` (on) turns the work off. Off above 8 MB, as diagnostics are.
+- **bob** (2026-12-28): `Workspace::semanticTokens` (bob `docs/tooling.md`), or the request of that name to `bobc --serve`, asked each time bob has checked a document,
+  so also when a module it imports changed. The same storage, colors and option as C++, bob's kinds in ours (`bobsymbols::toSemanticTokens`): a record is a class, a protocol
+  a concept, a message a method, a constant a read-only global, a module a namespace; a message sent to a type is static, abstract is virtual. `mutating` has no mark yet.
+  With a syntax error the lines that didn't change keep their colors. A `bobc` from before the request leaves the names to the lexer. The lexer now has `generic` and `requires` as keywords.
+- **Ctrl+click** goes where F12 does, at the button's release, so a Ctrl+drag still selects. With Ctrl held over a name that has a
+  definition it is underlined, with the hand cursor (`CppEditor::onLinkAsked` / `showLink`). An `#include`'s file name opens the file,
+  with F12 too. C++ and bob.
+- **Switch Header/Source** (Alt+O, Edit menu, context menu, palette; `HeaderSource.h`, `GoToController`): a source's header by name (the
+  one it includes, if several), else the one that declares most of what it defines; a header's source by what it defines, else by name. When
+  that doesn't settle it, a quick pick. Off for other languages.
+
+**Go to symbol and find in files as built.**
+- **Quick pick** (`QuickPickController` / `Model` / `View`): one popup for any `QuickPickProvider`, which adds items whenever it has
+  them; the selected one stays selected. `FuzzyMatcher` ranks them (letters in order; word starts, humps and short names first).
+  300 rows, then "more...". Closing it gives the keyboard back to the editor it came from.
+- **Ctrl+Shift+P**, the command palette (2026-12-27): every command under its menu's name with its key, the last ones run first (until the IDE
+  closes). Commands that can't run now aren't listed; the bottom line counts them. A command without a menu item needs
+  `CommandsController::setLabel()` to be listed.
+- **Ctrl+Shift+O**: the open C++ session's own outline (`cpptools::Session::outline`) or bob's; moving the selection scrolls the
+  editor, Escape scrolls it back. **Open Folder moved to Ctrl+Alt+O.** Grouping by kind ("@:") isn't built.
+- **Ctrl+T**: the project index (each symbol once, at its definition when it has one) and the outline of every document bob has. The
+  index holds no enumerators and no macros, so they aren't found here; Ctrl+Shift+O has the file's enumerators. While files are still
+  being read the bottom line says so; the list doesn't grow by itself, open it again.
+- **Ctrl+P**: the folder's files, the ones with a tab first.
+- **Ctrl+Shift+F** (the terminal keeps its own): a box above the References panel; matches stream into its list, F8 steps, Pin keeps
+  them. Open documents are searched in their editors' text. It skips what the explorer skips, names starting with a dot, binary
+  files, links, and files over an option's size (16 MB), and says how many. It stops at 10,000 matches, or 2,000 in one file.
+  Escape stops it.
+- **Regular expressions** are `std::regex`'s ECMAScript, a line at a time; ignoring case folds ASCII letters only. The editor's own
+  find bar has none.
+- **Replace all**: Enter replaces, Shift+Enter lists the changes first. One `ClassEdits` undo step, closed files too, nothing saved.
+  It is refused when the search was cut short or a file changed meanwhile.
+- **Elsewhere**: `workspace_symbols` / `search_files` (MCP, read-only), `codetools.workspace_symbols` / `codetools.find_in_files`
+  (Python).
+- Times: [benchmarks.md](benchmarks.md#find-in-files-2026-12-27-feature-25).
 
 ### 11. Structural search — *Deferred* (CCE-23)
 - Clang AST matchers (clang-query engine), saved queries per project. Revisit after features 20–28.
@@ -682,7 +879,9 @@ captures everything already). BI-4's MSBuild binary log needs its reader (a docu
 - Built: COMDAT sizes per instantiation from the `.obj` files. To build: rank by emitted size across the target;
   the config selector (ide-plan table: "still open").
 
-### 14. Constant evaluation on hover — *Planned*, part of feature 23.
+### 14. Constant evaluation on hover — **Built** 2026-12-28, part of feature 23.
+- `clang_EvalResult` on `const`/`constexpr` variables and the enumerator's value, in the hover's facts line (`src/parser.cpp`
+  `factsOf`). Not the value of any expression under the pointer, and not strings.
 
 ### 15. Build-configuration switcher — *Partly built*
 - Built: inactive `#if` fade for the current flags. To build: switch configuration (preset, Debug/Release, later

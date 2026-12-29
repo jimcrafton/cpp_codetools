@@ -4,13 +4,13 @@
 
 namespace CodeToolsVsix
 {
-    DesignerEditor::DesignerEditor(HWND hwndParent, int x, int y, int width, int height)
+    DesignerEditor::DesignerEditor(HWND hwndParent, int x, int y, int width, int height, bool ownBar)
     {
         auto root = std::make_unique<newui::RootView>(
             hwndParent, NativeEditManager::moduleHandle(),
             newui::Rect(static_cast<float>(x), static_cast<float>(y), static_cast<float>(width), static_cast<float>(height)),
             "designerEditorRoot");
-        attach(*root, nullptr);
+        attach(*root, nullptr, ownBar);
         if (designer_ == nullptr || !root->initialize()) {
             logToDebugOut(L"DesignerEditor: the root failed to initialize");
             return;   // the base's RootView stays null: windowHandle() reports the failure
@@ -21,15 +21,15 @@ namespace CodeToolsVsix
     DesignerEditor::DesignerEditor(newui::RootView* rootView, newui::SubView* contentHost)
     {
         rootViewOwned_ = true;
-        attach(*rootView, contentHost);
+        attach(*rootView, contentHost, true);
         setRootView(std::unique_ptr<newui::RootView>(rootView));
     }
 
     DesignerEditor::~DesignerEditor() = default;
 
-    void DesignerEditor::attach(newui::RootView& root, newui::SubView* contentHost)
+    void DesignerEditor::attach(newui::RootView& root, newui::SubView* contentHost, bool ownBar)
     {
-        designer_ = DesignerView::create(root, contentHost);
+        designer_ = DesignerView::create(root, contentHost, ownBar);
         if (designer_ == nullptr) {
             return;
         }
@@ -94,6 +94,16 @@ namespace CodeToolsVsix
     bool DesignerEditor::execCommand(EditorCommand command, std::uint32_t flags, const EditorCommandArgs* args)
     {
         return designer_ != nullptr && designer_->execCommand(command, flags, args);
+    }
+
+    bool DesignerEditor::canUndo() const
+    {
+        return designer_ != nullptr && designer_->canUndo();
+    }
+
+    bool DesignerEditor::canRedo() const
+    {
+        return designer_ != nullptr && designer_->canRedo();
     }
 
     std::wstring DesignerEditor::currentPath() const

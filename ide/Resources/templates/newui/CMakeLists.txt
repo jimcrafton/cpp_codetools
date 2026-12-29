@@ -10,7 +10,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 include(FetchContent)
 FetchContent_Declare(newui
     GIT_REPOSITORY https://github.com/jimcrafton/newui.git
-    GIT_TAG 9074fecb4294cb980f675bf7c1bfdab9207af09d
+    GIT_TAG 03bbfa6e94dc74c9fb40760cabd9efac9aed38eb
     EXCLUDE_FROM_ALL)
 FetchContent_MakeAvailable(newui)
 
