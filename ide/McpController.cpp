@@ -357,6 +357,19 @@ namespace codetools
                 return Verdict::Refuse;
             }
         }
+        if (name == "git_commit")
+        {
+            try
+            {
+                checkCommit(request, args);
+                return Verdict::AskUser;
+            }
+            catch (const scripting::HostError& e)
+            {
+                error = e.what();
+                return Verdict::Refuse;
+            }
+        }
         if (name == "terminal_run")
         {
             try
@@ -633,6 +646,9 @@ namespace codetools
             case Ask::Project:
                 question = client + " wants to " + request.question + " Asked every time.";
                 break;
+            case Ask::Commit:
+                question = client + " wants to " + request.question + " Asked every time.";
+                break;
             case Ask::Command:
                 if (!showCommand(request))
                 {
@@ -662,7 +678,7 @@ namespace codetools
             {
                 question = client + " wants to run in " + request.plan.profile + ", in " + request.plan.folder + ": " + request.path;
             }
-            question += request.kind == Ask::Project || request.kind == Ask::Question ? showDetails(request) : nameModules(request);   // for the output and the observer; the bar has its own row for them
+            question += request.kind == Ask::Project || request.kind == Ask::Question || request.kind == Ask::Commit ? showDetails(request) : nameModules(request);   // for the output and the observer; the bar has its own row for them
             pending_ = std::make_unique<PermissionRequest>(std::move(request));
             requestBar_->setVisible(true);
             context_->frame->rootView().updateLayout();
@@ -782,6 +798,10 @@ namespace codetools
         case Ask::Question:
             what = "adding the target " + request->path;
             notDone = "the target " + request->path + " was not added";
+            break;
+        case Ask::Commit:
+            what = "committing to " + request->path;
+            notDone = "nothing was committed";
             break;
         case Ask::Project:
             what = "making the project " + request->path;
@@ -963,7 +983,7 @@ namespace codetools
             return mcp::errorResult(refused);
         }
         OutputController::append(who + name + (subject.empty() ? "" : " " + subject));
-        if (name == "find_references" || name == "rename_symbol" || name == "workspace_symbols" || name == "search_files")
+        if (name == "find_references" || name == "rename_symbol" || name == "workspace_symbols" || name == "search_files" || name.rfind("git_", 0) == 0)
         {
             return finishSymbols(name, args, callGuarded(name, args));
         }
@@ -1148,6 +1168,10 @@ namespace codetools
             if (name == "find_references" || name == "rename_symbol" || name == "workspace_symbols" || name == "search_files")
             {
                 return startSymbols(name, args);
+            }
+            if (name.rfind("git_", 0) == 0)
+            {
+                return startGit(name, args);
             }
             if (name == "diagram_edit")
             {

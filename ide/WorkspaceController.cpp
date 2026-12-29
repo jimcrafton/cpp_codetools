@@ -164,6 +164,12 @@ namespace codetools
         }
     }
 
+    void WorkspaceController::setGitTrusted(bool trusted)
+    {
+        private_.gitTrusted = trusted;
+        save();
+    }
+
     std::string WorkspaceController::diagramKey(const std::wstring& path) const
     {
         if (!workspace_ || path.empty())
@@ -286,6 +292,7 @@ namespace codetools
             std::vector<std::string> notes;
             const PrivateState now = workspace_->loadPrivate(notes);
             private_.claudeAlwaysAllow = now.claudeAlwaysAllow;
+            private_.gitTrusted = now.gitTrusted;
             private_.claudeAlwaysAllowCommands = now.claudeAlwaysAllowCommands;
             parts_.mcp->setApprovedCommands(private_.claudeAlwaysAllowCommands);
             parts_.claude->setFolderAlwaysAllowed(private_.claudeAlwaysAllow);

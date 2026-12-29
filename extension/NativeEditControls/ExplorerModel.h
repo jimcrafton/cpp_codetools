@@ -8,7 +8,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -143,6 +145,27 @@ namespace CodeToolsVsix
         std::string display() const;
     };
 
+    // What version control says about the files: a ringed icon before each one's own. Looked up as rows are drawn, so new
+    // states need no new tree.
+    struct ExplorerFileStates
+    {
+        struct State
+        {
+            std::string icon;     // in the colored set's git folder: "modified-staged"
+            std::string word;     // "modified"
+        };
+        std::map<std::string, State> states;   // by keyOf()
+        std::set<std::string> ignored;         // files, and folders with all that is in them: drawn dimmed
+
+        // A path as the map has it: normalized, lower case, no trailing slash.
+        static std::string keyOf(const std::string& path);
+        const State* stateOf(const std::string& path) const;
+        bool isIgnored(const std::string& path) const;
+        // The icon for `path` (a bundle resource); empty: nothing to say about it.
+        std::string iconFor(const std::string& path, bool dark) const;
+        bool operator==(const ExplorerFileStates& other) const;
+    };
+
     // A newui tree over an ExplorerNode tree. The node passed to setRoot() is invisible: its children are
     // the top-level rows.
     class ExplorerTreeModel : public newui::TreeModel
@@ -162,10 +185,15 @@ namespace CodeToolsVsix
         // The Product row a row stands for: itself, or the nearest one above it (a source file's program). Null for none.
         const ExplorerNode* productAt(std::vector<std::size_t> path) const;
 
+        // Null: not under version control, and rows look as they did.
+        void setFileStates(std::shared_ptr<const ExplorerFileStates> states) { states_ = std::move(states); }
+        const ExplorerFileStates* fileStates() const { return states_.get(); }
+
     private:
         void ensureLoaded(const ExplorerNode& node) const;
 
         ExplorerNode root_;
+        std::shared_ptr<const ExplorerFileStates> states_;
     };
 
     // An icon for a row. A themed one is in the colored set (Images/icons/cpp-symbol-icons-32), which has a

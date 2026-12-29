@@ -98,6 +98,8 @@ namespace codetools
         bool ask(const std::string& prompt, const std::vector<claudepanel::Chip>& chips = {});
         void stop();
         void newConversation();
+        // The turn is over, however it ended: what Claude wrote last in it, after any tool calls.
+        newui::Delegate<ClaudeController, const std::string&> onTurnEnded;
 
         // C-5: the open folder's conversations are kept in `dir` (its private state); identity: Workspace::identity of
         // the folder, which each file must name. Reopens the newest, shown but not resumed until a prompt is sent.
@@ -131,6 +133,7 @@ namespace codetools
         claudepanel::ConversationStore store_;
         claudepanel::StoredConversation current_;   // id empty: nothing sent yet, so no file
         bool expired_ = false;                       // the engine no longer has current_.sessionId
+        std::string turnText_;                       // onTurnEnded's
         std::string lastTyped_;                      // the prompt as typed, put back when it could not be sent
         bool startSent_ = false;                     // "start" sent, "started" not yet back
         struct Lookup

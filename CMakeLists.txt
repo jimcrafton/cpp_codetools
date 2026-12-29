@@ -644,6 +644,25 @@ if(MSVC)
     target_compile_options(claudepanel PRIVATE /utf-8)
 endif()
 
+# git - the user's git.exe for the IDE: how it may be run for a folder that isn't trusted, and what it says (status, blame, log),
+# line changes and patches. No views. See docs/feature-roadmap.md, 35.
+add_library(git STATIC
+    src/git/client.cpp
+    src/git/status.cpp
+    src/git/changes.cpp
+    include/git/client.h
+    include/git/status.h
+    include/git/changes.h)
+target_include_directories(git PUBLIC include)
+target_link_libraries(git PUBLIC cppbuild PRIVATE claudepanel paths)
+if(MSVC)
+    target_compile_options(git PRIVATE /utf-8)
+endif()
+
+# Started by git and ssh to ask the user for a password (ide/git/GitCredentials).
+add_executable(codetools_askpass src/git/askpass_main.cpp)
+target_link_libraries(codetools_askpass PRIVATE mcp)
+
 # claudeview - the Claude panel's conversation as styled text (markdown via newui, code via lex); no views.
 add_library(claudeview STATIC
     src/claudepanel/conversation.cpp
@@ -943,6 +962,17 @@ add_executable(codetools
     ide/ReferencesPanel.cpp
     ide/RunController.cpp
     ide/RunTarget.cpp
+    ide/git/BranchController.cpp
+    ide/git/ChangePeek.cpp
+    ide/git/ChangesController.cpp
+    ide/git/ChangesPanel.cpp
+    ide/git/DiffText.cpp
+    ide/git/DiffView.cpp
+    ide/git/GitController.cpp
+    ide/git/GitCredentials.cpp
+    ide/git/GitDiffController.cpp
+    ide/git/GitEditorController.cpp
+    ide/git/GitModel.cpp
     ide/hosts/BuildHostController.cpp
     ide/hosts/ClassHostController.cpp
     ide/hosts/CreateHostController.cpp
@@ -951,6 +981,7 @@ add_executable(codetools
     ide/hosts/DocumentHostController.cpp
     ide/hosts/DocumentLookup.cpp
     ide/hosts/ShellHostsController.cpp
+    ide/hosts/GitHostController.cpp
     ide/hosts/SymbolHostController.cpp
     ide/hosts/TerminalHostController.cpp
     ide/hosts/TextEdits.cpp
@@ -988,10 +1019,10 @@ add_executable(codetools
     ide/Workspace.cpp
     ide/WorkspaceController.cpp)
 target_include_directories(codetools PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/extension/NativeEditControls")
-target_link_libraries(codetools PRIVATE nativeeditcontrols_core mcp cppbuild claudepanel claudeview scripting)
+target_link_libraries(codetools PRIVATE nativeeditcontrols_core mcp cppbuild claudepanel claudeview scripting git)
 target_compile_definitions(codetools PRIVATE CPPTOOLS_PYTHON_DEV_HOME="${CPPTOOLS_PYTHON_HOME}")
 # The bridge MCP clients start lives next to the IDE it launches.
-add_dependencies(codetools codetools_mcp)
+add_dependencies(codetools codetools_mcp codetools_askpass)
 if(CPPTOOLS_GUI_AUTOMATION)
     target_link_libraries(codetools PRIVATE newui_automation)
     target_compile_definitions(codetools PRIVATE CPPTOOLS_GUI_AUTOMATION)

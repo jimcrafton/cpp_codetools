@@ -314,6 +314,15 @@ What one Allow covers (2026-12-24):
 - A script run by `run_script` can't call `codetools.new_project`: its one Allow doesn't cover a new project in the window. This
   keeps the bar honest, but it isn't a sandbox (see "Not covered" above).
 
+**git (2026-12-28).**
+- `git_status`, `git_diff`, `git_log` and `git_blame` are read-only, for the open folder only: a path outside it is refused, not asked
+  about, and when the folder is a part of a repository they say nothing of the rest. `path` is in the path table. They run git as the IDE's
+  own calls do (§7), so a repository's config can't make a read run a program.
+- **`git_commit` asks on every call at every level** (`McpPolicy::alwaysAsks`): it changes history the user shares, and hooks run. The
+  bar has the branch, the message and the files, which Output lists in full. If other files would go in by the time of the answer,
+  nothing is committed. A file's content may still change between the two.
+- No tool fetches, pulls, pushes, discards, or switches branches, and `run_command` refuses those commands: they are the user's.
+
 **Commands (2026-12-24, feature 38 TM-3).** `terminal_run` runs a command line in the Terminal panel's "Claude" tab. It asks at
 every level, full included (`McpPolicy::alwaysAsks`), on the IDE's bar: the whole command, the profile and the folder, with
 invisible and look-alike characters written as `<U+XXXX>`. A command too long to show whole is refused, not cut. The panel's
@@ -426,9 +435,30 @@ Since then `cpptools::LocalFiles` keeps every parse on this computer:
 - Links inside the opened folder that lead away (looked for each time the folder is loaded) are masked in that overlay.
 - Ctrl+click and F12 on an `#include` go to the file clang read, so for these they have nowhere to go.
 
-What it doesn't cover: a link made after the folder was loaded, or reached by its short (8.3) name; links outside the opened
+What `LocalFiles` doesn't cover: a link made after the folder was loaded, or reached by its short (8.3) name; links outside the opened
 folder; a file you opened from a share yourself (its flags are checked, but its `#include` lines may name any host); and
 other programs the IDE runs, such as CMake, the compiler and `bobc`. Tests: `LocalFilesTest.*`.
+
+**git (2026-12-28).** A repository's own `.git/config` and `.gitattributes` can name programs that a plain `git status` runs:
+`core.fsmonitor`, hooks, filters, an external diff, `textconv`, a pager. A clone doesn't bring a config with it, but an unpacked archive
+or a copied folder does. So `git::Client` has two kinds of call:
+
+- `query()`: what the IDE does by itself, and MCP's reads. It has `-c` for `core.fsmonitor=false`, `core.hooksPath=<an empty folder of
+  ours>`, `core.sshCommand=`, `credential.helper=`, `diff.external=`, `core.pager=cat` and `log.showSignature=false`; diffs also have
+  `--no-ext-diff --no-textconv`. No protocol is allowed and missing objects aren't fetched, so it asks nothing of the network.
+- Filters: `status` and `diff` run a file's `clean` filter, not only `cat-file --filters` its `smudge`. The repository's config files are
+  read first, one at a time and from outside it; every filter that names a program is emptied for the call, line ends are made the
+  file's own by us, and Output says once that the filters weren't run. **Git > Trust This Folder's Git Settings** (kept in the folder's
+  private settings, never in the folder) lets them run. Filters in your own or the computer's config (Git LFS) are yours, and stay on.
+- Submodules have a config of their own, so the automatic calls don't look inside them: only whether they are at another commit.
+- git isn't run at all for a folder that isn't on this computer, nor when `.git`, a `.git` file, a folder in it, `core.worktree`, an
+  included config or borrowed objects (`alternates`) lead off it (`CheckedPath`). Output says why.
+- `act()`: what you start (commit, push, pull, fetch, switch, staging), with your normal config: hooks, filters and helpers run.
+- `git.exe` is the first on PATH in a local folder that isn't inside the open one. The version is in Output.
+- Passwords: git asks `codetools_askpass.exe`, which asks the IDE over a pipe with a random name made for that one command; only a
+  process of that command is answered. What is typed isn't logged, isn't in the automation's answers, and no tool can read it.
+
+Tests: `GitRepo.*` and `GitMcp.TheIdesOwnCallsNeverRunAProgramTheRepositoryNames`.
 
 So the setting below is still worth having.
 

@@ -181,6 +181,9 @@ TEST_F(ClaudeConversation, ToolSummaries) {
               "Searched the files for \"area\" in *.h");
     EXPECT_EQ(Cv::toolSummary("mcp__codetools__rename_symbol", R"({"path":"C:\\a\\geo.h","name":"area","newName":"size"})", file, line),
               "Renamed area to size");
+    EXPECT_EQ(Cv::toolSummary("mcp__codetools__git_status", "{}", file, line), "Read git's status");
+    EXPECT_EQ(Cv::toolSummary("mcp__codetools__git_diff", R"({"path":"C:\\a\\geo.h","staged":true})", file, line), "Read the staged changes of geo.h");
+    EXPECT_EQ(Cv::toolSummary("mcp__codetools__git_commit", R"({"message":"Fix it\n\nMore"})", file, line), "Committed: Fix it");
     EXPECT_EQ(Cv::toolSummary("mcp__codetools__class_relations", R"({"class":"Canvas"})", file, line), "Read the relations of Canvas");
     EXPECT_EQ(Cv::toolSummary("mcp__codetools__class_edit",
                               R"({"operations":[{"op":"rename","class":"Shape","member":"area","name":"surfaceArea"}]})", file, line),

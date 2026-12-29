@@ -431,6 +431,47 @@ namespace scripting
         virtual SymbolRenameResult applyRename(unsigned long long id, const std::string& who) = 0;
     };
 
+    struct GitQuery
+    {
+        enum class Kind
+        {
+            Status,
+            Diff,
+            Log,
+            Blame,
+            Commit
+        };
+        Kind kind = Kind::Status;
+        std::string path;        // absolute, or relative to the open folder; empty: all of the folder
+        bool staged = false;     // Diff: the staging area against the last commit, else the files against the staging area
+        std::size_t count = 20;  // Log
+        std::size_t line = 0;    // Blame
+        std::string message;     // Commit
+        bool all = false;        // Commit: every change in the folder, untracked files too, not only what is staged
+        std::size_t maxChars = 60000;   // Diff
+    };
+
+    // What a commit would have in it, for the question about it.
+    struct GitCommitPlan
+    {
+        std::string branch;
+        std::vector<std::string> files;   // "modified src/a.cpp"
+    };
+
+    // git in the open folder. A question is asked, then waited for off the main thread with gitReady(). Nothing here talks to a
+    // remote or changes branches.
+    class GitHost
+    {
+    public:
+        virtual ~GitHost() = default;
+        virtual unsigned long long startGit(const GitQuery& query) = 0;
+        virtual bool gitReady(unsigned long long id) = 0;
+        // The answer, once: a JSON object, as the git_* tool's.
+        virtual std::string gitAnswer(unsigned long long id) = 0;
+        // Throws HostError when it can't be made.
+        virtual GitCommitPlan commitPlan(const std::string& message, bool all) = 0;
+    };
+
     struct DesignQuery
     {
         static constexpr std::size_t kMaxChars = 60000;   // unless asked otherwise
@@ -656,6 +697,7 @@ namespace scripting
         CMakeHost* cmake = nullptr;
         ClassHost* classes = nullptr;
         SymbolHost* symbols = nullptr;
+        GitHost* git = nullptr;
         ScriptUndoHost* undo = nullptr;
         ScriptHost* scripts = nullptr;
         DesignerHost* designer = nullptr;

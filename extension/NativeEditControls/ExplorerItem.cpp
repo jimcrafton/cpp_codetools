@@ -134,7 +134,12 @@ namespace CodeToolsVsix
         const bool selected = isSelected();
         const double centerY = row.top() + row.size().height * 0.5;
         const double right = row.left() + row.size().width;
-        const BLRgba32 nameColor = toneColor(node->badge == ExplorerNode::Badge::Unreferenced || node->muted ? Tone::Muted : Tone::Normal, selected);
+        const std::string& file = node->kind == ExplorerNode::Kind::File ? node->path : node->folder;
+        const ExplorerFileStates* states = file.empty() ? nullptr : model->fileStates();
+        const bool dark = newui::UIColorManager::isDarkMode();
+        const std::string stateIcon = states != nullptr ? states->iconFor(file, dark) : std::string();
+        const bool ignored = !stateIcon.empty() && states->stateOf(file) == nullptr;
+        const BLRgba32 nameColor = toneColor(node->badge == ExplorerNode::Badge::Unreferenced || node->muted || ignored ? Tone::Muted : Tone::Normal, selected);
 
         ctx.save();
         const double indent = double(newui::treeDepthOf(path)) * newui::kTreeIndentWidth;
@@ -143,9 +148,12 @@ namespace CodeToolsVsix
         }
 
         double x = row.left() + indent + newui::kTreeGlyphWidth;
+        if (states != nullptr) {   // an unchanged file keeps the place empty, so the file icons stay in line
+            newui::Item::paintItemIcon(ctx, x, centerY, stateIcon, controller.iconSize(), 0.0f);
+            x += controller.iconSize() + controller.iconGap();
+        }
         const ExplorerIcon icon = explorerIconFor(*node);
         if (!icon.empty()) {
-            const bool dark = newui::UIColorManager::isDarkMode();
             const std::string resource = explorerIconPath(icon, dark);
             const int size = int(controller.iconSize() + 0.5f);
             if (icon.themed) {

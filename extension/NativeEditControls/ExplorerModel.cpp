@@ -429,7 +429,60 @@ namespace CodeToolsVsix
     {
         const auto path = std::any_cast<std::vector<std::size_t>>(key);
         const ExplorerNode* node = nodeAt(path);
-        return node == nullptr ? std::string() : node->display();
+        if (node == nullptr) {
+            return std::string();
+        }
+        const std::string& file = node->kind == ExplorerNode::Kind::File ? node->path : node->folder;
+        const ExplorerFileStates::State* state = states_ != nullptr && !file.empty() ? states_->stateOf(file) : nullptr;
+        return node->display() + (state != nullptr ? "   " + state->word : std::string());
+    }
+
+    std::string ExplorerFileStates::keyOf(const std::string& path)
+    {
+        std::string key = lowered(cpptools::ProjectIndex::normalizePath(path));
+        while (!key.empty() && key.back() == '/') {
+            key.pop_back();
+        }
+        return key;
+    }
+
+    const ExplorerFileStates::State* ExplorerFileStates::stateOf(const std::string& path) const
+    {
+        const auto it = states.find(keyOf(path));
+        return it != states.end() ? &it->second : nullptr;
+    }
+
+    bool ExplorerFileStates::isIgnored(const std::string& path) const
+    {
+        if (ignored.empty()) {
+            return false;
+        }
+        for (std::string key = keyOf(path); !key.empty();) {
+            if (ignored.count(key) != 0) {
+                return true;
+            }
+            const std::size_t slash = key.rfind('/');
+            key.resize(slash == std::string::npos ? 0 : slash);
+        }
+        return false;
+    }
+
+    std::string ExplorerFileStates::iconFor(const std::string& path, bool dark) const
+    {
+        const State* state = stateOf(path);
+        if (state == nullptr && !isIgnored(path)) {
+            return std::string();
+        }
+        return explorerIconPath(ExplorerIcon{ "git/" + (state != nullptr ? state->icon : std::string("ignored")), true }, dark);
+    }
+
+    bool ExplorerFileStates::operator==(const ExplorerFileStates& other) const
+    {
+        const auto same = [](const auto& a, const auto& b) {
+            return a.first == b.first && a.second.icon == b.second.icon && a.second.word == b.second.word;
+        };
+        return ignored == other.ignored && states.size() == other.states.size() &&
+               std::equal(states.begin(), states.end(), other.states.begin(), same);
     }
 
     ExplorerNode buildFilesTree(const std::string& root, const FileDetailProvider& detail, const FileBadgeProvider& badge)

@@ -193,6 +193,81 @@ def rename(path, new_name, line=0, column=0, name="", wait=30, timeout=120):
             return {"operations": done, "files": files, "notes": notes, "problems": problems, "checks_running": running}
         _time.sleep(0.05)
 )PY";
+
+        // codetools.git
+        constexpr const char* kGit = R"PY(
+def _ask(kind, timeout=120, path="", staged=False, count=20, line=0, message="", all=False, max_chars=60000):
+    id = _start(kind, "" if path is None else str(path), staged, count, line, message, all, max_chars)
+    end = _time.monotonic() + timeout
+    while not _ready(id):
+        if _time.monotonic() >= end:
+            raise _Error("git is still running")
+        _time.sleep(0.02)
+    tree = _json.loads(_answer(id))
+    if not tree.pop("ok", False):
+        raise _Error(tree.get("error", "git failed"))
+    return tree
+
+def status():
+    """status() -> dict
+
+    The branch, its 'upstream', 'ahead' and 'behind', and the 'files' that changed in the open folder: path (from the
+    repository's top), state, staged, unstaged and, for a renamed one, was."""
+    return _ask("status")
+
+def diff(path=None, staged=False, max_chars=60000):
+    """diff(path: str | None = None, staged: bool = False, max_chars: int = 60000) -> str
+
+    The saved files against the staging area, or with staged the staging area against the last commit, as git diff has it."""
+    return _ask("diff", path=path, staged=staged, max_chars=max_chars)["diff"]
+
+def log(path=None, count=20):
+    """log(path: str | None = None, count: int = 20) -> list[dict]
+
+    The last commits that touch path, or the open folder: commit, author, date and subject; 200 at the most."""
+    return _ask("log", path=path, count=count)["commits"]
+
+def blame(path, line):
+    """blame(path: str, line: int) -> dict
+
+    Who last changed a line of the saved file: 'committed', and then commit, author, date and summary."""
+    return _ask("blame", path=path, line=line)
+
+def commit(message, all=False, timeout=600):
+    """commit(message: str, all: bool = False, timeout: float = 600) -> dict
+
+    Commits what is staged, or with all every change in the open folder (saved files only). The repository's hooks run.
+    Returns the commit and its subject."""
+    return _ask("commit", timeout=timeout, message=message, all=all)
+)PY";
+
+        void bindGit(py::module_& module)
+        {
+            py::module_ git = module.def_submodule("git", "git in the open folder. Fetch, pull, push and branches are the user's.");
+            defineGuarded(git, "_start", [](const std::string& kind, const std::string& path, bool staged, std::size_t count, std::size_t line,
+                                            const std::string& message, bool all, std::size_t maxChars) {
+                GitQuery query;
+                query.kind = kind == "status" ? GitQuery::Kind::Status
+                             : kind == "diff" ? GitQuery::Kind::Diff
+                             : kind == "log"  ? GitQuery::Kind::Log
+                             : kind == "blame" ? GitQuery::Kind::Blame
+                                               : GitQuery::Kind::Commit;
+                query.path = path;
+                query.staged = staged;
+                query.count = count;
+                query.line = line;
+                query.message = message;
+                query.all = all;
+                query.maxChars = maxChars;
+                return callHost([&]() { return needHost(ideHosts().git).startGit(query); });
+            });
+            defineGuarded(git, "_ready", [](unsigned long long id) { return callHost([&]() { return needHost(ideHosts().git).gitReady(id); }); });
+            defineGuarded(git, "_answer", [](unsigned long long id) { return callHost([&]() { return needHost(ideHosts().git).gitAnswer(id); }); });
+            git.attr("_time") = module.attr("_time");
+            git.attr("_json") = module.attr("_json");
+            git.attr("_Error") = module.attr("Error");
+            py::exec(kGit, git.attr("__dict__"));
+        }
     }
 
     void bindProject(py::module_& module)
@@ -295,5 +370,6 @@ def rename(path, new_name, line=0, column=0, name="", wait=30, timeout=120):
         module.attr("_time") = py::module_::import("time");
         module.attr("_json") = py::module_::import("json");
         py::exec(kWaiting, module.attr("__dict__"));
+        bindGit(module);
     }
 }

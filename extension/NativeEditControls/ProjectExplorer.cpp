@@ -1634,7 +1634,11 @@ namespace CodeToolsVsix
             const std::string folder = row >= rows.visibleCount() ? root_
                 : node != nullptr ? node->folder : std::string();
             if (folder.empty()) {
-                return newui::SyncReturn::Ignored;
+                if (node == nullptr || node->path.empty()) {
+                    return newui::SyncReturn::Ignored;
+                }
+                loop_->post(this, [this, file = node->path]() { showFileMenu(file); });
+                return newui::SyncReturn::Handled;
             }
             loop_->post(this, [this, folder]() { showFolderMenu(folder); });
             return newui::SyncReturn::Handled;
@@ -1682,6 +1686,49 @@ namespace CodeToolsVsix
         menu->free();
     }
 
+    void ProjectExplorer::setFileStates(std::shared_ptr<const ExplorerFileStates> states)
+    {
+        if (model_ != nullptr) {
+            model_->setFileStates(std::move(states));
+        }
+        if (tree_ != nullptr) {
+            tree_->style().markDirty();
+        }
+    }
+
+    void ProjectExplorer::addFileEntries(newui::MenuItem& menu, const std::string& path)
+    {
+        std::vector<FileMenuEntry> entries;
+        onFileMenu.syncCallFirst(*this, path, entries);
+        if (!entries.empty() && !menu.children().empty()) {
+            menu.addChild(new newui::MenuItem("-"))->setSeparator(true);
+        }
+        for (const FileMenuEntry& entry : entries) {
+            newui::MenuItem* item = menu.addChild(new newui::MenuItem(entry.label));
+            item->onClick.add([this, path, id = entry.id](newui::MenuItem&) {
+                loop_->post(this, [this, path, id]() { onFileMenuPicked(*this, path, id); });   // after the menu has closed
+                return newui::SyncReturn::Handled;
+            });
+        }
+    }
+
+    void ProjectExplorer::showFileMenu(const std::string& file)
+    {
+        const newui::RootView* rootView = tree_->rootView();
+        if (rootView == nullptr) {
+            return;
+        }
+        auto* menu = view_->createOwned<newui::MenuItem>();
+        addFileEntries(*menu, file);
+        if (!menu->children().empty()) {
+            POINT at{};
+            ::GetCursorPos(&at);
+            newui::ContextMenu contextMenu;
+            contextMenu.show(rootView->windowHandle(), *menu, at.x, at.y);
+        }
+        menu->free();
+    }
+
     void ProjectExplorer::showFolderMenu(const std::string& folder)
     {
         const newui::RootView* rootView = tree_->rootView();
@@ -1701,6 +1748,7 @@ namespace CodeToolsVsix
         };
         add("New &File...", onNewFile);
         add("New F&older...", onNewFolder);
+        addFileEntries(*menu, folder);
         POINT at{};
         ::GetCursorPos(&at);
         newui::ContextMenu contextMenu;

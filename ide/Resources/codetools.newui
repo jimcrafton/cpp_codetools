@@ -100,6 +100,7 @@
               { type: "MenuItem", text: "Build" },
               { type: "MenuItem", text: "Problems" },
               { type: "MenuItem", text: "References" },
+              { type: "MenuItem", text: "Changes" },
               { type: "MenuItem", text: "Terminal" },
               { type: "MenuItem", text: "Python Console" },
               { type: "MenuItem", text: "Claude" },
@@ -155,6 +156,31 @@
               { type: "MenuItem", text: "", separator: true },
               { type: "MenuItem", text: "Toggle Breakpoint", shortcutText: "F9" },
               { type: "MenuItem", text: "Enable or Disable Breakpoint", shortcutText: "Ctrl+F9" }
+            ]
+          },
+          {
+            type: "MenuItem",
+            text: "Git",
+            children: [
+              { type: "MenuItem", text: "Commit..." },
+              { type: "MenuItem", text: "Changes in This File" },
+              { type: "MenuItem", text: "Changes Not Staged Yet" },
+              { type: "MenuItem", text: "", separator: true },
+              { type: "MenuItem", text: "Next Change", shortcutText: "Alt+F5" },
+              { type: "MenuItem", text: "Previous Change", shortcutText: "Shift+Alt+F5" },
+              { type: "MenuItem", text: "Show Change at Caret" },
+              { type: "MenuItem", text: "", separator: true },
+              { type: "MenuItem", text: "Switch Branch..." },
+              { type: "MenuItem", text: "Create Branch..." },
+              { type: "MenuItem", text: "Delete Branch..." },
+              { type: "MenuItem", text: "", separator: true },
+              { type: "MenuItem", text: "Fetch" },
+              { type: "MenuItem", text: "Pull" },
+              { type: "MenuItem", text: "Push" },
+              { type: "MenuItem", text: "Stop the Running Command" },
+              { type: "MenuItem", text: "", separator: true },
+              { type: "MenuItem", text: "Refresh" },
+              { type: "MenuItem", text: "Trust This Folder's Git Settings" }
             ]
           },
           {
@@ -461,6 +487,15 @@
             name: "statusMessage",
             text: "Ready",
             layoutParams: { type: "FlexLayoutParams", weight: 1 }
+          },
+          {
+            // The branch, and how far it is from its upstream; a click lists the branches.
+            type: "StatusPane",
+            name: "statusBranch",
+            desiredSize: { type: "Size", width: 200, height: 0 },
+            desiredSizeOverride: true,
+            text: "",
+            layoutParams: { type: "FlexLayoutParams", weight: 0 }
           },
           {
             type: "StatusPane",

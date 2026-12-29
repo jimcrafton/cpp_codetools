@@ -17,6 +17,7 @@ const std::vector<PathArgument>& pathArguments() {
         {"designer_wire", "path"},      {"designer_create_controller", "path"}, {"designer_create_controller", "header"},
         {"diagram_edit", "path"},       {"run_script", "path"},
         {"find_references", "path"},    {"rename_symbol", "path"},
+        {"git_diff", "path"},           {"git_log", "path"},             {"git_blame", "path"},
         {"new_file", "path"},           {"add_target", "folder"},        {"new_project", "folder"},
     };
     return table;

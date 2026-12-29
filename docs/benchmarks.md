@@ -382,6 +382,23 @@ letter with the option on, 12 and 14 off (the second "on" run there was interrup
 The walk is what the editor uses. With a detailed preprocessing record it visits 135,000 cursors instead of 16,000, so macros come from the
 preprocessor pass that already runs instead.
 
+## git status (2026-12-28, feature 35)
+
+git 2.49.0 for Windows, the status command as the IDE runs it (untracked and ignored files too), started from a script on the desktop
+of the runs above; files already in the disk cache.
+
+| Repository | Tracked files | Output | Time |
+|---|---|---|---|
+| cpp_codetools | 2,415 | 393 KB (build folders, ignored) | 75-78 ms |
+| bob | 777 | | 18 ms |
+| newui | 2,781 | | 20 ms |
+| LLVM 19.1.6 | 145,895 | 24 MB (its build folders, untracked) | 343-423 ms |
+| LLVM, tracked files only | 145,895 | | 278-295 ms |
+
+LLVM is an unpacked source archive, indexed for this into a scratch git folder, not a clone; fsmonitor and the untracked cache are off,
+as in the IDE. The time to read the answer and update the explorer isn't in it. A read starts about 300 ms after a
+change, one at a time.
+
 ## Smoke run (not comparable)
 
 Checked 2026-12-21 in a Linux container (2 cores, libclang 18.1.3, g++ -O2) on this repo, to prove the console

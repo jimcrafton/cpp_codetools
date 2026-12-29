@@ -57,3 +57,8 @@ Composed with the same knockout, in `light/badged/` and `dark/badged/`:
 | `folder` | error, warning (a folder shows the worst of what is inside it) |
 
 One badge per icon. Priority when several apply: error, warning, not built, unreferenced.
+
+## git/
+
+A file's git state, drawn left of its own icon in the explorer and on editor tabs, only in a git repository. The mark is in a ring so it
+stands apart from the file icon. Open: not staged. `-staged`: filled. `-partly`: half filled. `folder`: something below it changed.

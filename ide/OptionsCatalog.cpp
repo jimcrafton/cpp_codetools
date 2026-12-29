@@ -93,6 +93,7 @@ namespace codetools
         static const std::vector<OptionGroup> kGroups = {
             { "Text Editor", "Text Editor", "How the code editors behave." },
             { "Text Editor/C++", "C++", "The C++ editor. Changes apply to open editors." },
+            { "Text Editor/Git", "Git", "What the editor shows from the repository a file is in." },
             { "Text Editor/Formatting", "Formatting", "Format Document and Format Selection: clang-format, for C, C++, JSON and the other languages it knows." },
             { "Text Editor/bob", "bob", "The bob editor. bob's own front end checks and completes as you type." },
             { "Text Editor/Large Files", "Large Files",
@@ -122,6 +123,8 @@ namespace codetools
             boolOption(S::kSemanticHighlighting, "Text Editor/C++", "Color names by meaning",
                        "Give the names in C++ and bob files the colors set under \"Names\" in Fonts and Colors: a field, a parameter, a macro. "
                        "Needs the file's analysis."),
+            boolOption(S::kGitBlame, "Text Editor/Git", "Who changed the line",
+                       "Show who last changed the caret's line, when, and the commit's summary at the end of the line."),
             boolOption(S::kInactiveNotes, "Text Editor/C++", "Notes on inactive code",
                        "Show a short note, such as \"inactive: depends on FEATURE_X\", after the first line the preprocessor skips."),
             boolOption(S::kFadeInactive, "Text Editor/C++", "Fade inactive code", "Keep syntax colors in skipped code, faded toward the background."),

@@ -45,6 +45,60 @@ namespace codetools
         return started(name == "rename_symbol" ? symbols.startRename(query, argString(args, "newName")) : symbols.startReferences(query));
     }
 
+    mcp::JsonReply McpController::startGit(const std::string& name, const json5::value& args)
+    {
+        using scripting::GitQuery;
+        GitQuery query;
+        query.kind = name == "git_status" ? GitQuery::Kind::Status
+                     : name == "git_diff" ? GitQuery::Kind::Diff
+                     : name == "git_log"  ? GitQuery::Kind::Log
+                     : name == "git_blame" ? GitQuery::Kind::Blame
+                                           : GitQuery::Kind::Commit;
+        const auto number = [&args](const char* key, std::size_t otherwise) {
+            const long long value = argInt(args, key, 0);
+            return value > 0 ? static_cast<std::size_t>(value) : otherwise;
+        };
+        query.path = argString(args, "path");
+        query.staged = argBool(args, "staged", false);
+        query.maxChars = number("maxChars", query.maxChars);
+        query.count = number("count", query.count);
+        query.line = number("line", 0);
+        query.message = argString(args, "message");
+        query.all = argBool(args, "all", false);
+        if (query.kind == GitQuery::Kind::Commit)
+        {
+            const std::vector<std::string> files = context_->hosts.git->commitPlan(query.message, query.all).files;
+            if (allowed_ == nullptr || allowed_->kind != Ask::Commit || allowed_->files != files)
+            {
+                return mcp::errorResult("other files have changed since the user was asked: nothing was committed");
+            }
+        }
+        mcp::ResultBuilder b;
+        b.num("queryId", static_cast<double>(context_->hosts.git->startGit(query)));
+        return b.finish();
+    }
+
+    void McpController::checkCommit(PermissionRequest& request, const json5::value& args)
+    {
+        const std::string message = argString(args, "message");
+        const scripting::GitCommitPlan plan = context_->hosts.git->commitPlan(message, argBool(args, "all", false));
+        request.kind = Ask::Commit;
+        request.path = plan.branch;
+        request.files = plan.files;
+        const std::string count = std::to_string(plan.files.size()) + (plan.files.size() == 1 ? " file" : " files");
+        request.question = "commit " + count + " to " + plan.branch + "; the repository's hooks run.";
+        std::string shown = message;
+        for (char& c : shown)
+        {
+            c = c == '\n' || c == '\r' || c == '\t' ? ' ' : c;
+        }
+        request.details.push_back("Message: \"" + shown + "\". Files:");
+        for (std::size_t i = 0; i < plan.files.size(); ++i)
+        {
+            request.details.push_back(plan.files[i] + (i + 1 < plan.files.size() ? "," : "."));
+        }
+    }
+
     mcp::JsonReply McpController::renameAnswer(unsigned long long id)
     {
         const scripting::SymbolRenameResult done = context_->hosts.symbols->applyRename(id, "Claude");
@@ -81,8 +135,9 @@ namespace codetools
         const auto answer = std::make_shared<Answer>();
         const auto id = static_cast<unsigned long long>(idValue.get<double>());
         const mcp::ClientProcess* client = mcp::PipeServer::callingClient();
-        const auto look = [this, answer, id, name, caller = callerName(), pid = client != nullptr ? client->pid : 0ul]() {
-            if (!context_->hosts.symbols->symbolReady(id))
+        const bool git = name.rfind("git_", 0) == 0;
+        const auto look = [this, answer, id, git, name, caller = callerName(), pid = client != nullptr ? client->pid : 0ul]() {
+            if (git ? !context_->hosts.git->gitReady(id) : !context_->hosts.symbols->symbolReady(id))
             {
                 return;
             }
@@ -91,7 +146,7 @@ namespace codetools
             inToolCall_ = true;
             try
             {
-                answer->text = name == "rename_symbol" ? mcp::toJsonText(renameAnswer(id)) : context_->hosts.symbols->answer(id);
+                answer->text = git ? context_->hosts.git->gitAnswer(id) : name == "rename_symbol" ? mcp::toJsonText(renameAnswer(id)) : context_->hosts.symbols->answer(id);
             }
             catch (const std::exception& e)
             {
@@ -113,6 +168,10 @@ namespace codetools
             }
             if (std::chrono::steady_clock::now() >= deadline)
             {
+                if (git)
+                {
+                    return mcp::errorResult("git was still running after " + std::to_string(kSymbolWaitSeconds) + " seconds");
+                }
                 return mcp::errorResult("the search was still running after " + std::to_string(kSymbolWaitSeconds) + " seconds; nothing was changed");
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(kSymbolPollMs));

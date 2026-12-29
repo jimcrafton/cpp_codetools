@@ -3,6 +3,8 @@
 #include "ClassEditReviewDialog.h"
 #include "CommandsController.h"
 
+#include "git/DiffView.h"
+
 #include <ClassDiagramEditor.h>
 #include <ClassEdits.h>
 #include <CppClassEditBackend.h>
@@ -49,6 +51,10 @@ namespace codetools
             if (type == DocumentType::ClassDiagram)
             {
                 editor = std::make_unique<ClassDiagramEditor>(parent, 0, 0, kInitialSize, kInitialSize);
+            }
+            else if (type == DocumentType::Diff)
+            {
+                editor = std::make_unique<DiffEditor>(parent);
             }
             else if (type == DocumentType::Designer)
             {

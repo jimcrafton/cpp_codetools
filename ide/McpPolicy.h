@@ -25,11 +25,11 @@ namespace codetools
         // roots, close_document discarding edits that did not come from MCP, what alwaysAsks and what mayQuestion.
         static bool asksFirst(const std::string& tool);
         // Asked about on every call, at every level: a script or a command can do anything the user can, and a new project is
-        // written outside the open folder, takes over the window and has CMake run on it. (A command the user always allows is
+        // written outside the open folder, takes over the window and has CMake run on it; a commit is history others share, and runs hooks. (A command the user always allows is
         // not: McpController::commandApproved.)
         static bool alwaysAsks(const std::string& tool)
         {
-            return tool == "run_script" || tool == "new_project" || tool == "terminal_run";
+            return tool == "run_script" || tool == "new_project" || tool == "terminal_run" || tool == "git_commit";
         }
         // What it plans can have a question of its own (a download), which is the user's to answer at every level.
         static bool mayQuestion(const std::string& tool) { return tool == "add_target"; }

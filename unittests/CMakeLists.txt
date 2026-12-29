@@ -121,6 +121,13 @@ if(MSVC)
     target_compile_options(claudepanel_tests PRIVATE /utf-8)
 endif()
 
+# git_tests - parsers and patches, and the client on repositories the tests make (skipped without git).
+add_executable(git_tests test_git.cpp)
+target_link_libraries(git_tests PRIVATE git paths GTest::gtest_main)
+if(MSVC)
+    target_compile_options(git_tests PRIVATE /utf-8)
+endif()
+
 # scripting_tests - the embedded interpreter, the console engine and the main-thread guards (src/scripting).
 if(CPPTOOLS_SCRIPTING)
     add_executable(scripting_tests test_scriptconsole.cpp test_scriptide.cpp)

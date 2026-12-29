@@ -57,6 +57,10 @@ namespace codetools
         LaunchSettings launchSettings(const std::string& target) const;
         void setLaunchSettings(const LaunchSettings& settings);
 
+        // Whether the open folder's own git settings are trusted (docs/ide-mcp-security.md §7); changing it saves it.
+        bool gitTrusted() const { return private_.gitTrusted; }
+        void setGitTrusted(bool trusted);
+
         static std::filesystem::path privateRoot(const std::filesystem::path& sessionFile);
 
     protected:

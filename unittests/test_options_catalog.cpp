@@ -67,7 +67,7 @@ TEST(OptionsCatalog, EveryOptionIsInAKnownGroupWithAParentBeforeIt)
 TEST(OptionsCatalog, AGroupHoldsItsSubgroupsOptions)
 {
     EXPECT_EQ(OptionsCatalog::inGroup("Text Editor").size(), OptionsCatalog::inGroup("Text Editor/C++").size() + OptionsCatalog::inGroup("Text Editor/bob").size() +
-              OptionsCatalog::inGroup("Text Editor/Large Files").size() + OptionsCatalog::inGroup("Text Editor/Formatting").size());
+              OptionsCatalog::inGroup("Text Editor/Large Files").size() + OptionsCatalog::inGroup("Text Editor/Formatting").size() + OptionsCatalog::inGroup("Text Editor/Git").size());
     EXPECT_EQ(titles(OptionsCatalog::inGroup("Claude/MCP Server")), std::vector<std::string>{"Policy"});
     EXPECT_EQ(OptionsCatalog::inGroup("Claude").size(), 5u);
 }

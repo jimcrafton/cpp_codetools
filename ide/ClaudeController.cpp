@@ -446,6 +446,7 @@ namespace codetools
             panel_->setContinueOffer("");
         }
         showTurnChanges();
+        turnText_.clear();
         if (panel_)
         {
             panel_->setBusy(true);
@@ -1523,6 +1524,9 @@ namespace codetools
     void ClaudeController::endTurn()
     {
         working_ = false;
+        const std::string text = std::move(turnText_);
+        turnText_.clear();
+        onTurnEnded(*this, text);
         tool_.clear();
         pendingPrompt_.clear();
         approvals_.clearQueue();   // the sidecar stops waiting when its turn ends
@@ -2329,6 +2333,7 @@ namespace codetools
         }
         else if (type == "delta")
         {
+            turnText_ += field(e, "text");
             if (panel_)
             {
                 panel_->appendAssistant(field(e, "text"));
@@ -2336,6 +2341,7 @@ namespace codetools
         }
         else if (type == "tool")
         {
+            turnText_.clear();
             const std::string id = field(e, "toolUseId");
             if (!field(e, "name").empty())
             {

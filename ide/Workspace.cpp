@@ -41,7 +41,7 @@ JSON5_CLASS(codetools::SharedState, docks, tabs, buildPreset, buildTarget, launc
 JSON5_CLASS(codetools::DiagramViewState, path, zoom, scrollX, scrollY)
 JSON5_CLASS(codetools::AllowedCommand, profile, command)
 JSON5_CLASS(codetools::PrivateState, folder, mcpApprovedFiles, mcpApprovedDumps, mcpApprovedReads, claudeAlwaysAllow, claudeAlwaysAllowCommands, outsideTabs, debugExe,
-            debugArgs, debugCwd, debugSymbols, diagramViews)
+            debugArgs, debugCwd, debugSymbols, diagramViews, gitTrusted)
 JSON5_CLASS(codetools::OldSession, docks, debugExe, debugArgs, debugCwd, debugSymbols, buildPreset, buildTarget, mcpApprovedFiles,
             mcpApprovedDumps, mcpApprovedReads)
 

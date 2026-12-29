@@ -281,6 +281,15 @@ std::string Conversation::toolSummary(const std::string& name, const std::string
                    tool == "workspace_symbols" || tool == "search_files")) {
         return cut(classSummary(tool, in), kMaxInputSummaryChars * 2);
     }
+    if (parsed && tool.rfind("git_", 0) == 0) {
+        const std::string of = file.empty() ? std::string() : " of " + shown;
+        const json5::value at = mcp::jget(in, "line");
+        return tool == "git_status" ? "Read git's status"
+             : tool == "git_diff"   ? (mcp::jget(in, "staged").get_bool(false) ? "Read the staged changes" : "Read the changes") + of
+             : tool == "git_log"    ? "Read the log" + of
+             : tool == "git_blame"  ? "Looked up who wrote " + shown + (at.is_number() ? ":" + std::to_string(static_cast<int>(at.get<double>())) : "")
+                                    : "Committed: " + cut(str(in, "message").substr(0, str(in, "message").find('\n')), kMaxInputSummaryChars);
+    }
     if (parsed && tool.rfind("designer_", 0) == 0) {
         const std::string summary = designerSummary(tool, in);
         if (!summary.empty()) {

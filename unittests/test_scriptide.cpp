@@ -21,7 +21,7 @@ using scripting::ScriptResult;
 namespace {
 
 class FakeIde : public scripting::DocumentHost, public scripting::CommandHost, public scripting::ProblemHost, public scripting::OutputHost,
-                public scripting::BuildHost, public scripting::CMakeHost, public scripting::ClassHost, public scripting::SymbolHost, public scripting::ScriptUndoHost,
+                public scripting::BuildHost, public scripting::CMakeHost, public scripting::ClassHost, public scripting::SymbolHost, public scripting::GitHost, public scripting::ScriptUndoHost,
                 public scripting::DesignerHost, public scripting::DebuggerHost, public scripting::CreateHost {
 public:
     scripting::BuildState buildState() override {
@@ -98,6 +98,23 @@ public:
     std::string answer(unsigned long long id) override {
         return "{\"ok\":true,\"name\":\"area\",\"count\":" + std::to_string(id) + "}";
     }
+    unsigned long long startGit(const scripting::GitQuery& q) override {
+        note("git " + std::to_string(static_cast<int>(q.kind)) + " " + q.path + (q.staged ? " staged" : "") + " " + std::to_string(q.count) + " " +
+             std::to_string(q.line) + " " + q.message + (q.all ? " all" : ""));
+        if (q.message == "none") {
+            throw HostError("there is nothing to commit");
+        }
+        checkLooks_ = 2;
+        return static_cast<unsigned long long>(q.kind);
+    }
+    bool gitReady(unsigned long long) override { return --checkLooks_ <= 0; }
+    std::string gitAnswer(unsigned long long id) override {
+        static const char* const answers[] = {"{\"ok\":true,\"branch\":\"main\"}", "{\"ok\":true,\"diff\":\"+a\",\"cut\":false}",
+                                              "{\"ok\":true,\"commits\":[{\"subject\":\"One\"}]}", "{\"ok\":false,\"error\":\"no such line\"}",
+                                              "{\"ok\":true,\"commit\":\"abc\"}"};
+        return answers[id];
+    }
+    scripting::GitCommitPlan commitPlan(const std::string&, bool) override { return {}; }
     scripting::SymbolRenameResult applyRename(unsigned long long id, const std::string& who) override {
         if (id == 23) {
             throw HostError("there is already a 'taken' (a.h:3)");
@@ -286,7 +303,7 @@ class IdeModule : public ::testing::Test {
 protected:
     void SetUp() override {
         console().run("import codetools");
-        scripting::setIdeHosts({&ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, nullptr, &ide_, &ide_, &ide_});
+        scripting::setIdeHosts({&ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, nullptr, &ide_, &ide_, &ide_});
     }
     void TearDown() override { scripting::setIdeHosts({}); }
 
@@ -646,6 +663,18 @@ TEST_F(IdeModule, FindsSymbolsAndTextInTheFolder) {
     EXPECT_EQ(ide_.log, "symbols cmpUnit 50\nsearch a+ in *.h regex 5\n");
 }
 
+TEST_F(IdeModule, AsksGit) {
+    EXPECT_EQ(output("g = codetools.git\n"
+                     "print(g.status(), g.diff('a.h', staged=True), g.log(count=3)[0]['subject'], g.commit('Fix', all=True))\n"
+                     "for f in (lambda: g.blame('a.h', 9), lambda: g.commit('none')):\n"
+                     "    try:\n"
+                     "        f()\n"
+                     "    except codetools.Error as e:\n"
+                     "        print(e)\n"),
+              "{'branch': 'main'} +a One {'commit': 'abc'}\nno such line\nthere is nothing to commit\n");
+    EXPECT_EQ(ide_.log, "git 0  20 0 \ngit 1 a.h staged 20 0 \ngit 2  3 0 \ngit 4  20 0 Fix all\ngit 3 a.h 20 9 \ngit 4  20 0 none\n");
+}
+
 TEST_F(IdeModule, ItsApiIsTheSnapshots) {
     const std::string api = output(R"(
 import codetools
@@ -653,6 +682,10 @@ def signature(f):
     return (f.__doc__ or '').split('\n')[0]
 for name in sorted(n for n in vars(codetools) if not n.startswith('_')):
     value = getattr(codetools, name)
+    if isinstance(value, type(codetools)):
+        for member in sorted(n for n in vars(value) if not n.startswith('_')):
+            print(name + '.' + signature(vars(value)[member]))
+        continue
     if not isinstance(value, type):
         print(signature(value))
         continue

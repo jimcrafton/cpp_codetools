@@ -182,6 +182,7 @@ namespace codetools
             Script,    // run_script: every time, at every policy
             Question,  // add_target: its plan's own question (a download), at every policy
             Project,   // new_project: every time, at every policy
+            Commit,    // git_commit: every time, at every policy
             Command    // terminal_run: at every policy, unless always allowed
         };
         enum class Verdict
@@ -223,6 +224,7 @@ namespace codetools
             std::vector<ScriptModule> modules;   // Script
             std::string question;   // Question: the plan's; Project: what it would make
             std::vector<std::string> details;   // Question, Project: the bar's second row, a line each
+            std::vector<std::string> files;   // Commit: what goes into it
             std::string projectPlan;   // Project: every file and its text; what is made must still be this
             scripting::TerminalPlan plan;        // Command
         };
@@ -295,6 +297,9 @@ namespace codetools
                                       const std::vector<const char*>& lists);
         // find_references, rename_symbol, workspace_symbols and search_files (McpSymbolTools.cpp): started on the UI thread, finished from the pipe's.
         mcp::JsonReply startSymbols(const std::string& name, const json5::value& args);
+        // git_* (McpSymbolTools.cpp): started and waited for as the searches are.
+        mcp::JsonReply startGit(const std::string& name, const json5::value& args);
+        void checkCommit(PermissionRequest& request, const json5::value& args);
         mcp::JsonReply finishSymbols(const std::string& name, const json5::value& args, mcp::JsonReply started);
         mcp::JsonReply renameAnswer(unsigned long long id);
         mcp::JsonReply diagramEdit(const json5::value& args);

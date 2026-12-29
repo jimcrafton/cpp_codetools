@@ -151,6 +151,27 @@ Things to get right from the start:
   because its first version drew deleted hunks outside the editor's line coordinates. Decide whether TextInlay can
   hold whole lines or the text control needs real "block" lines.
 
+**As built, 35a and 35b (2026-12-28).** `include/git`, `src/git` (runs git, reads its formats, line changes and patches; no UI),
+`ide/git` (the IDE's side), `src/git/askpass_main.cpp` (`codetools_askpass.exe`).
+
+- **Status**: the branch with ahead and behind in the status bar (a click lists the branches); a letter at the right of the explorer's
+  rows, a dot on folders with changes below, ignored files dimmed. Read again about 300 ms after a save, a change on the disk or under
+  `.git`, and when the window comes to the front. A `.git` file (worktrees, submodules) is followed. Timings: benchmarks.md.
+- **Change bars** in their own lane, against the last commit. A click on one shows the old
+  lines with Revert (one undo step), Stage, Show Diff and next/previous. **Alt+F5 / Shift+Alt+F5** go to the next/previous change.
+  Deleted lines are only in that window, not inline.
+- **Diff tab**: read-only, unified, words marked inside changed lines; against the last commit, or either side of the staging area.
+  "Stage Change" / "Unstage Change" there is how a hunk is staged. What is staged is the saved file, never unsaved text.
+- **Changes panel** (View or Git menu): staged and unstaged files, stage, discard (asks), message with the first line counted to 72,
+  Commit Staged, Commit All, amend. "Write with Claude" sends the staged diff (24 KB at most) and puts the answer in the message box.
+- **Blame**: a note painted after the end of the caret's line (`TextController::setLineNote`), after a pause. Not a TextInlay (which
+  would be text the caret moves through) and not a margin. Options > Text Editor > Git > "Who changed the line" turns it off.
+- **Branches**: switch, create, delete, fetch, pull, push (the first push asks for the remote and branch). A switch that changes are in
+  the way of offers "Stash and switch". Passwords go from `codetools_askpass.exe` to the IDE's prompt; Git Credential Manager works too.
+- **MCP**: `git_status`, `git_diff`, `git_log`, `git_blame` read; `git_commit` asks every time. Fetch, pull, push and branches are left
+  to the user. **Python**: `codetools.git`.
+- **Not there**: deleted lines inline, what changed inside a submodule, staging single lines, side by side, 35c.
+
 ### 36. Linux and macOS — *New* (2026-12-21)
 
 Checked 2026-12-21 against newui's `linuxport` (75d4fb7) and `macport` (b4a8732), both last committed 2026-12-19.

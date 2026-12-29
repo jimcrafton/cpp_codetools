@@ -21,6 +21,12 @@
 #include "OutputController.h"
 #include "FindInFilesController.h"
 #include "FormatController.h"
+#include "git/BranchController.h"
+#include "git/ChangesController.h"
+#include "git/GitController.h"
+#include "git/GitDiffController.h"
+#include "git/GitEditorController.h"
+#include "git/GitModel.h"
 #include "GoToController.h"
 #include "QuickPickController.h"
 #include "ReferencesController.h"
@@ -35,6 +41,7 @@
 #include "hosts/DesignerHostController.h"
 #include "hosts/DocumentHostController.h"
 #include "hosts/ShellHostsController.h"
+#include "hosts/GitHostController.h"
 #include "hosts/SymbolHostController.h"
 #include "hosts/TerminalHostController.h"
 #include "scripting/ScriptingController.h"
@@ -146,6 +153,22 @@ namespace codetools
             {"View/Build", "view.build"},
             {"View/Problems", "view.problems"},
             {"View/References", "view.references"},
+            {"View/Changes", "view.changes"},
+            {"Git/Commit...", "view.changes"},
+            {"Git/Changes in This File", "git.diffFile"},
+            {"Git/Changes Not Staged Yet", "git.diffStaging"},
+            {"Git/Next Change", "git.nextChange"},
+            {"Git/Previous Change", "git.previousChange"},
+            {"Git/Show Change at Caret", "git.showChange"},
+            {"Git/Switch Branch...", "git.switchBranch"},
+            {"Git/Create Branch...", "git.createBranch"},
+            {"Git/Delete Branch...", "git.deleteBranch"},
+            {"Git/Fetch", "git.fetch"},
+            {"Git/Pull", "git.pull"},
+            {"Git/Push", "git.push"},
+            {"Git/Stop the Running Command", "git.stop"},
+            {"Git/Refresh", "git.refresh"},
+            {"Git/Trust This Folder's Git Settings", "git.trustFolder"},
             {"View/Terminal", "view.terminal"},
             {"View/Python Console", "view.pythonConsole"},
             {"View/Left Area", "view.leftArea"},
@@ -248,6 +271,11 @@ namespace codetools
         format_ = root.createOwned<FormatController>();
         designerCommands_ = root.createOwned<DesignerCommandsController>();
         references_ = root.createOwned<ReferencesController>();
+        git_ = root.createOwned<GitController>();
+        gitDiffs_ = root.createOwned<GitDiffController>();
+        gitEditors_ = root.createOwned<GitEditorController>();
+        changes_ = root.createOwned<ChangesController>();
+        branches_ = root.createOwned<BranchController>();
         quickPick_ = root.createOwned<QuickPickController>();
         goTo_ = root.createOwned<GoToController>();
         findInFiles_ = root.createOwned<FindInFilesController>();
@@ -269,6 +297,8 @@ namespace codetools
         buildHost->bind(context_);
         classHost->bind(context_);
         symbolHost->bind(context_);
+        auto* gitHost = root.createOwned<GitHostController>(*git_, *explorer_);
+        gitHost->bind(context_);
         context_.hosts.documents = documentHost;
         context_.hosts.commands = shellHosts;
         context_.hosts.problems = shellHosts;
@@ -277,6 +307,7 @@ namespace codetools
         context_.hosts.cmake = buildHost;
         context_.hosts.classes = classHost;
         context_.hosts.symbols = symbolHost;
+        context_.hosts.git = gitHost;
         context_.hosts.undo = classHost;
         context_.hosts.scripts = scripting_;
         context_.hosts.designer = designerHost;
@@ -337,6 +368,27 @@ namespace codetools
         languageCommands_->bind(context_, { bob_, cpp_ });
         designerCommands_->bind(context_);
         format_->bind(context_);
+        git_->bind(context_, *explorer_, *workspace_);
+        gitDiffs_->bind(context_, *git_);
+        gitEditors_->bind(context_, *git_);
+        changes_->bind(context_, *git_, *gitDiffs_, *explorer_, *claude_);
+        branches_->bind(context_, *git_, *quickPick_);
+        connect(gitEditors_->onShowDiff, [this](GitEditorController&, const std::string& file) {
+            const std::string relative = git_->model().relative(file);
+            if (!relative.empty())
+            {
+                gitDiffs_->show(relative, DiffKind::Committed);
+            }
+            return newui::SyncReturn::Handled;
+        });
+        connect(gitEditors_->onStageChange, [this](GitEditorController&, const std::string& file, git::LineChange change) {
+            const std::string relative = git_->model().relative(file);
+            if (!relative.empty())
+            {
+                gitDiffs_->stageLines(relative, change);
+            }
+            return newui::SyncReturn::Handled;
+        });
         // A Designer's controller is a component of the application's own class: its header is where the index
         // finds that class defined.
         connect(context_.documents->onFindClassHeader, [this](DocumentsController&, const std::string& documentPath,
@@ -395,6 +447,8 @@ namespace codetools
             bobClasses_->start();
             cpp_->start();
             debugger_->start();
+            git_->start();
+            gitEditors_->start();
             watchSettings();
             if (options_.mcp)
             {
@@ -722,6 +776,11 @@ namespace codetools
         run_->shutdown();
         terminal_->shutdown();
         scripting_->shutdown();
+        branches_->shutdown();
+        changes_->shutdown();
+        gitEditors_->shutdown();
+        gitDiffs_->shutdown();
+        git_->shutdown();
         quickPick_->shutdown();
         goTo_->shutdown();
         findInFiles_->shutdown();

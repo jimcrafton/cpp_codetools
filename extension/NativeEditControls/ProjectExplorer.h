@@ -139,6 +139,16 @@ namespace CodeToolsVsix
         // New File... and New Folder... on a folder of the Files view, or on the space under its rows (the root): the folder.
         // The menu has them only while something listens.
         newui::Delegate<ProjectExplorer, const std::string&> onNewFile;
+        // Version control's part of the Files view: what it says about the files (null: nothing), and what it adds to a
+        // file's or folder's menu. Query: the entries, for the path; then the one picked.
+        void setFileStates(std::shared_ptr<const ExplorerFileStates> states);
+        struct FileMenuEntry
+        {
+            std::string id;
+            std::string label;
+        };
+        newui::Delegate<ProjectExplorer, const std::string&, std::vector<FileMenuEntry>&> onFileMenu;
+        newui::Delegate<ProjectExplorer, const std::string&, const std::string&> onFileMenuPicked;   // path, id
         newui::Delegate<ProjectExplorer, const std::string&> onNewFolder;
         // Query (where, name, error): a Products row's "+" was given a name; `error` keeps the name field open with the
         // reason. The "+"es show only while something listens.
@@ -337,6 +347,8 @@ namespace CodeToolsVsix
         newui::SyncReturn handleTreeMouseDown(newui::View& sender, const newui::Point& pt, std::uint32_t buttons, std::uint32_t keys);
         void showContextMenu();
         void showFolderMenu(const std::string& folder);
+        void showFileMenu(const std::string& file);
+        void addFileEntries(newui::MenuItem& menu, const std::string& path);
         void showProductMenu();
         void showOwnershipMenu(const std::vector<std::size_t>& path);   // a field's relationship badge clicked (CL-4)
         // Member edits: what the Symbols row at `path` is (a member, a section, a class); false for anything else.

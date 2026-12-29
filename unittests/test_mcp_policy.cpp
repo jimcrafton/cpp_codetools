@@ -142,6 +142,16 @@ TEST(McpPolicy, CreatingFilesTargetsAndProjects) {
     EXPECT_TRUE(McpPolicy::alwaysAsks("new_project"));
 }
 
+TEST(McpPolicy, GitReadsAndOnlyACommitAsks) {
+    for (const char* tool : {"git_status", "git_diff", "git_log", "git_blame"}) {
+        EXPECT_EQ(McpPolicy::levelOf(tool), PolicyLevel::ReadOnly) << tool;
+        EXPECT_FALSE(McpPolicy::asksFirst(tool)) << tool;
+    }
+    EXPECT_EQ(McpPolicy::levelOf("git_commit"), PolicyLevel::Standard);
+    EXPECT_TRUE(McpPolicy::asksFirst("git_commit"));
+    EXPECT_TRUE(McpPolicy::alwaysAsks("git_commit"));
+}
+
 // TM-3: a command too. (One the user always allows is let through by McpController, which compares it.)
 TEST(McpPolicy, RunningACommandAsksAtEveryLevel) {
     EXPECT_EQ(McpPolicy::levelOf("terminal_run"), PolicyLevel::Standard);

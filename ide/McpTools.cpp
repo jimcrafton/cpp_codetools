@@ -174,6 +174,27 @@ namespace codetools
                   {"files", "string", "Which files: \"*.h; *.cpp; !tests/**\". ! leaves files out. Default: all."},
                   {"maxResults", "integer", "At most this many matches listed (default 200, at most 500)."}},
                  {"text"}},
+                {"git_status",
+                 "git's status of the open folder: branch, upstream, ahead, behind, and the files that changed (path from the repository's "
+                 "top, state, staged, unstaged, was for a renamed one; at most 500, count is how many there are). Saved files only."},
+                {"git_diff",
+                 "The changes in the open folder, or in one file, as git diff has them: the saved files against the staging area, or with "
+                 "staged the staging area against the last commit. New files that aren't staged aren't in it. cut: it was longer.",
+                 {{"path", "string", "A file or folder in the open folder: absolute, or relative to it."},
+                  {"staged", "boolean", "Default false."},
+                  {"maxChars", "integer", "At most this much of it (default 60000)."}}},
+                {"git_log", "The last commits that touch the open folder, or one file: commit, author, date, subject.",
+                 {{"path", "string", "A file or folder in the open folder: absolute, or relative to it."},
+                  {"count", "integer", "How many (default 20, at most 200)."}}},
+                {"git_blame", "Who last changed a line of a saved file: commit, author, date, summary, or committed false.",
+                 {{"path", "string", "The file: absolute, or relative to the open folder."}, {"line", "integer", "1-based line."}},
+                 {"path", "line"}},
+                {"git_commit",
+                 "Commits what is staged, or with all every change in the open folder (saved files only). The user is asked every time, and "
+                 "sees the message and the files. Fetching, pulling, pushing and switching branches are left to the user.",
+                 {{"message", "string", "The commit message: a first line of at most 72 characters, a blank line, the rest."},
+                  {"all", "boolean", "Default false: only what is staged."}},
+                 {"message"}},
                 {"rename_symbol",
                  "Renames a C++ or bob symbol at every use, in the editors (not saved) as ONE undo step over all the files. Refused, with "
                  "the reason and where, when the name isn't valid or is taken, or the symbol is declared outside the open folder; macros "
