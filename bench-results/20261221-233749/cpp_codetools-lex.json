@@ -1,0 +1,189 @@
+{
+  "label": "cpp_codetools",
+  "when": "2026-12-21T23:38:00",
+  "phase": "lex",
+  "source": "C:/code/cpp_codetools",
+  "build": "C:/code/cpp_codetools/out/ninja/laptop-ninja-release",
+  "release": true,
+  "hardwareThreads": 16,
+  "libclang": "clang version 23.1.2",
+  "lex": {
+    "filesInTree": 2176,
+    "filesLexed": 2001,
+    "bytesLexed": 39409567,
+    "throughputMBps": 41.570,
+    "fullPassMs": {
+      "count": 2001,
+      "min": 0.001,
+      "median": 0.161,
+      "p95": 1.661,
+      "max": 29.123,
+      "mean": 0.452,
+      "total": 904.113
+    },
+    "slowestFiles": [
+      {
+        "file": "C:/code/cpp_codetools/3rdparty/newui/3rdparty/asmjit/asmjit-testing/tests/asmjit_test_assembler_x64.cpp",
+        "kb": 1658.032,
+        "lines": 18074,
+        "fullPassMs": 29.123
+      },
+      {
+        "file": "C:/code/cpp_codetools/3rdparty/newui/3rdparty/asmjit/asmjit-testing/tests/asmjit_test_assembler_x86.cpp",
+        "kb": 751.922,
+        "lines": 8493,
+        "fullPassMs": 12.592
+      },
+      {
+        "file": "C:/code/cpp_codetools/3rdparty/newui/3rdparty/zlib/crc32.h",
+        "kb": 577.880,
+        "lines": 9447,
+        "fullPassMs": 9.989
+      },
+      {
+        "file": "C:/code/cpp_codetools/3rdparty/newui/3rdparty/asmjit/asmjit/x86/x86instdb.cpp",
+        "kb": 500.852,
+        "lines": 6183,
+        "fullPassMs": 9.934
+      },
+      {
+        "file": "C:/code/cpp_codetools/unittests/test_designer_editor.cpp",
+        "kb": 246.784,
+        "lines": 5534,
+        "fullPassMs": 9.151
+      },
+      {
+        "file": "C:/code/cpp_codetools/3rdparty/newui/3rdparty/blend2d/blend2d/simd/simdx86_p.h",
+        "kb": 395.582,
+        "lines": 5706,
+        "fullPassMs": 8.519
+      },
+      {
+        "file": "C:/code/cpp_codetools/3rdparty/newui/demos/sketch/tests/test_sketch_model.cpp",
+        "kb": 281.838,
+        "lines": 6303,
+        "fullPassMs": 7.690
+      },
+      {
+        "file": "C:/code/cpp_codetools/3rdparty/newui/3rdparty/blend2d/blend2d-testing/bench/images_data.h",
+        "kb": 362.574,
+        "lines": 3814,
+        "fullPassMs": 7.094
+      },
+      {
+        "file": "C:/code/cpp_codetools/3rdparty/newui/3rdparty/asmjit/asmjit-testing/tests/asmjit_test_unicompiler.cpp",
+        "kb": 267.314,
+        "lines": 5675,
+        "fullPassMs": 6.925
+      },
+      {
+        "file": "C:/code/cpp_codetools/3rdparty/newui/3rdparty/asmjit/asmjit-testing/bench/asmjit_bench_codegen_x86.cpp",
+        "kb": 175.124,
+        "lines": 5337,
+        "fullPassMs": 6.591
+      }
+    ],
+    "incremental": [
+      {
+        "file": "C:/code/cpp_codetools/3rdparty/newui/3rdparty/asmjit/asmjit-testing/tests/asmjit_test_assembler_x64.cpp",
+        "kb": 1658.032,
+        "lines": 18074,
+        "wholeDocumentPassMs": 46.136,
+        "keptHighlighterKeystrokeMs": {
+          "count": 200,
+          "min": 0.127,
+          "median": 0.128,
+          "p95": 0.134,
+          "max": 0.707,
+          "mean": 0.132,
+          "total": 26.426
+        },
+        "linesRelexedWhileTyping": 200,
+        "openRawStringAtTopViewportMs": 0.311,
+        "openRawStringAtTopRestOfFileMs": 14.897,
+        "openRawStringLinesRelexed": 18074,
+        "closeRawStringAtTopWholeFileMs": 28.667
+      },
+      {
+        "file": "C:/code/cpp_codetools/3rdparty/newui/3rdparty/asmjit/asmjit-testing/tests/asmjit_test_assembler_x86.cpp",
+        "kb": 751.922,
+        "lines": 8493,
+        "wholeDocumentPassMs": 21.054,
+        "keptHighlighterKeystrokeMs": {
+          "count": 200,
+          "min": 0.032,
+          "median": 0.060,
+          "p95": 0.069,
+          "max": 0.594,
+          "mean": 0.058,
+          "total": 11.579
+        },
+        "linesRelexedWhileTyping": 200,
+        "openRawStringAtTopViewportMs": 0.163,
+        "openRawStringAtTopRestOfFileMs": 5.687,
+        "openRawStringLinesRelexed": 8493,
+        "closeRawStringAtTopWholeFileMs": 12.686
+      },
+      {
+        "file": "C:/code/cpp_codetools/3rdparty/newui/3rdparty/zlib/crc32.h",
+        "kb": 577.880,
+        "lines": 9447,
+        "wholeDocumentPassMs": 15.945,
+        "keptHighlighterKeystrokeMs": {
+          "count": 200,
+          "min": 0.058,
+          "median": 0.059,
+          "p95": 0.064,
+          "max": 0.549,
+          "mean": 0.062,
+          "total": 12.302
+        },
+        "linesRelexedWhileTyping": 200,
+        "openRawStringAtTopViewportMs": 0.138,
+        "openRawStringAtTopRestOfFileMs": 5.397,
+        "openRawStringLinesRelexed": 9447,
+        "closeRawStringAtTopWholeFileMs": 9.903
+      },
+      {
+        "file": "C:/code/cpp_codetools/3rdparty/newui/3rdparty/asmjit/asmjit/x86/x86instdb.cpp",
+        "kb": 500.852,
+        "lines": 6183,
+        "wholeDocumentPassMs": 15.510,
+        "keptHighlighterKeystrokeMs": {
+          "count": 200,
+          "min": 0.036,
+          "median": 0.037,
+          "p95": 0.039,
+          "max": 0.239,
+          "mean": 0.038,
+          "total": 7.612
+        },
+        "linesRelexedWhileTyping": 200,
+        "openRawStringAtTopViewportMs": 0.122,
+        "openRawStringAtTopRestOfFileMs": 4.373,
+        "openRawStringLinesRelexed": 6183,
+        "closeRawStringAtTopWholeFileMs": 9.989
+      },
+      {
+        "file": "C:/code/cpp_codetools/3rdparty/newui/3rdparty/blend2d/blend2d/simd/simdx86_p.h",
+        "kb": 395.582,
+        "lines": 5706,
+        "wholeDocumentPassMs": 14.608,
+        "keptHighlighterKeystrokeMs": {
+          "count": 200,
+          "min": 0.037,
+          "median": 0.038,
+          "p95": 0.039,
+          "max": 0.190,
+          "mean": 0.039,
+          "total": 7.759
+        },
+        "linesRelexedWhileTyping": 200,
+        "openRawStringAtTopViewportMs": 0.089,
+        "openRawStringAtTopRestOfFileMs": 3.626,
+        "openRawStringLinesRelexed": 5706,
+        "closeRawStringAtTopWholeFileMs": 10.532
+      }
+    ]
+  }
+}

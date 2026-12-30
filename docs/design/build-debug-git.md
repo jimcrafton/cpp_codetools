@@ -1,0 +1,91 @@
+# Build, debugger and git
+
+## Building
+
+`build::Backend` (`include/build/backend.h`) says *what* to run; `build::BuildSession` runs it. A backend knows a kind of project:
+
+| Backend | Recognised by | Choices | Targets |
+|---|---|---|---|
+| `CMakeBackend` | CMake presets, or a `CMakeLists.txt` | Build presets, and configure presets without one | From the File API reply |
+| `BobBackend` | `bob.json5` | Profiles | From `bob.json5` |
+
+`detectBackend(folder)` picks one. A backend supplies the choices, the targets, the environment, the steps of an action and an
+`OutputParser`. A `BuildStep` is a command to run or a function to call; a run stops at the first step that fails.
+
+`BuildSession` owns the worker, cancelling, the output (the last 50,000 lines), the problems and the selected preset and target. It is
+thread-safe and doesn't notify anyone. Readers compare `version()`, so the UI, MCP and Python can all follow it the same way.
+
+Details worth knowing:
+
+- **`build::Process`** runs a child in a job object at below-normal priority. Cancelling ends the whole tree. It reads its pipe by
+  peeking, so a compiler helper that outlives the build can't keep the run open.
+- **The Visual Studio environment** is captured once from `vcvars64.bat` and cached (`devenv.h`).
+- **Every configure** first writes a File API query and asks for `compile_commands.json`.
+- **A folder with a `CMakeLists.txt` but no presets** gets built-in `default-debug` and `default-release`, in `out/build/<name>`.
+- **`DiagnosticParser`** understands MSVC, clang, gcc, the linker, CMake and Ninja output. `Diagnostic`s can carry fixes (`FixIt`), which
+  are offered only while the lines they were made for are unchanged.
+- **Build Installer** is an `Action` too: build everything, collect files with the project's `install()` rules, run `winstaller`.
+
+## Running
+
+`RunController` handles F5 and Ctrl+F5: build the target, then start it. `RunTarget` works out which program and with which settings,
+without UI. A program run without the debugger is a `build::Process` whose output goes to Output's Program tab.
+
+Launch settings are saved in the project folder, so a cloned repository can supply them. They are used only when the user starts
+something, and a program or working folder on another computer is refused before it is looked at.
+
+## The debugger
+
+```
+DebugPanels, gutter marks   (UI)
+        |
+DebugController             polls the snapshot, holds the Locals and Watch trees (UI thread, no views)
+        |
+dbg::DebugSession  <------  dbg::DebugService   (debug_* commands for MCP and Python)
+        |
+engine thread: dbgeng
+```
+
+dbgeng wants all its calls on one thread and blocks while the program runs. `DebugSession` hides that: it owns the engine thread, and its
+methods may be called from any other. Run-control calls return at once. `snapshot()` gives a versioned copy of the state, and
+`waitForStop()` waits for one.
+
+- **Source breakpoints.** The session looks up the line's addresses in each module and sets an engine breakpoint at each, under one user
+  breakpoint. Modules are looked at as they load, so a breakpoint in a DLL loaded later works.
+- **Values** come from the engine's data model (`dx`), so Natvis applies. They cross as text.
+- **Stepping** doesn't stop in code without source or in bob's runtime. Such frames are `external`, and shown as one row.
+- **bob traps** and failed contracts stop at the bob line (`bobruntime.h`).
+- **Symbols.** A PDB path recorded in a module is followed only if it is on a local drive.
+
+The engine DLLs are copied from the Windows SDK's Debugging Tools; the copy in `System32` is older and lacks the data model.
+
+`cppdebug_mcp.exe` serves the same `DebugService` over stdio without the IDE.
+
+The engine can do more than the IDE shows. Conditions, hit counts, data breakpoints, memory, registers, threads, modules and
+disassembly are reachable through MCP and Python only. See [debugger-plan.md](../debugger-plan.md).
+
+## Git
+
+The `git` library runs the user's own `git.exe`, so configuration, credentials, hooks and line endings behave as on the command line. It
+reads git's machine formats and has no UI.
+
+`git::Client` has two kinds of call, and the difference matters:
+
+| Call | For | Runs |
+|---|---|---|
+| `query()` | What the IDE does on its own: status, diffs, blame | Without the programs a repository's config can name, and without the network |
+| `act()` | What the user started: commit, pull, push | With the user's normal configuration and hooks |
+
+A repository can name programs in its config (filters, for example). Those run in `query()` only after the user picks *Trust This Folder's
+Git Settings*. If the configuration leads to another computer, git isn't run at all.
+
+| Piece | Where |
+|---|---|
+| Status, branches, history | `status.h`, `repository.h`, `history.h` |
+| Line changes and patches, for change bars and staging | `changes.h` |
+| Pairing lines by what they say, for the diff tab | `alignment.h` |
+| Conflict markers, three-way merge | `conflicts.h`, `merge.h` |
+| Everything shown | `ide/git/`: `GitModel` holds the status, one controller per feature |
+
+`GitController` reads the status again shortly after a save, a change on disk or under `.git`, and when the window comes to the front.
+`codetools_askpass.exe` passes git's password questions to `GitCredentials`, which shows the prompt.

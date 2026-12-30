@@ -1,0 +1,49 @@
+{
+  "label": "sweep8",
+  "when": "2026-12-22T00:09:52",
+  "phase": "index",
+  "source": "C:/code/cpp_codetools",
+  "build": "C:/code/cpp_codetools/out/ninja/laptop-ninja-release",
+  "release": true,
+  "hardwareThreads": 16,
+  "libclang": "clang version 23.1.2",
+  "index": {
+    "translationUnits": 832,
+    "indexed": 100,
+    "threads": 8,
+    "coldMs": 64482.741,
+    "coldFilesPerSecond": 1.551,
+    "parsed": 100,
+    "failed": 0,
+    "filesInIndex": 100,
+    "memoryBefore": {
+      "workingSetMB": 8.027,
+      "peakWorkingSetMB": 13.535,
+      "privateMB": 3.000
+    },
+    "memoryAfterCold": {
+      "workingSetMB": 140.176,
+      "peakWorkingSetMB": 1388.684,
+      "privateMB": 133.336
+    },
+    "cacheSaved": true,
+    "cacheMB": 16.583,
+    "saveMs": 101.848,
+    "cacheLoaded": true,
+    "loadMs": 148.515,
+    "warmMs": 13.606,
+    "warmSkipped": 100,
+    "warmParsed": 0,
+    "findSymbolsMs": 3.925,
+    "findSymbolsResults": 100,
+    "findClassesMs": 4.536,
+    "classes": 884,
+    "referencesToBusiestClassMs": 0.099,
+    "referencesToBusiestClass": 28,
+    "memoryEnd": {
+      "workingSetMB": 167.562,
+      "peakWorkingSetMB": 1388.684,
+      "privateMB": 162.797
+    }
+  }
+}
