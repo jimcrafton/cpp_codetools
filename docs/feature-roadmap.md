@@ -136,7 +136,7 @@ that only if profiling on LLVM shows spawning git is too slow for gutter diffs.
 | 35b | Blame at the end of the current line; blame gutter | Small–medium | `blame --porcelain -L`; end-of-line text needs TextInlay (NF-43) |
 | 35b | Branches, fetch, pull, push | Medium | `GIT_TERMINAL_PROMPT=0`; credentials through `GIT_ASKPASS` into the IDE's own prompt (VS Code's approach); Git Credential Manager's own window also works |
 | 35b | "Write the commit message" button | Small | Claude panel (Zed ships the same) |
-| 35c | Merge conflicts: marker highlighting with keep mine / theirs / both | Small | Lexer-level |
+| 35c | Merge conflicts: marker highlighting with keep mine / theirs / both | Small | Built 2026-12-29 (mockup: `bluesky/mockups/git-conflicts.html`); notes below |
 | 35c | Three-way merge editor | Large | |
 | 35c | Branch graph | Medium–large | Built 2026-12-29 (the History tab, below) |
 | 35c | History of one file | Small | Built 2026-12-29 (below) |
@@ -194,6 +194,14 @@ Things to get right from the start:
   `core.sshCommand`. Azure DevOps takes only RSA; Bitbucket's SSH host is `ssh.bitbucket.org`.
 - **MCP**: `git_status`, `git_diff`, `git_log`, `git_blame` read; `git_commit` asks every time. Fetch, pull, push and branches are left
   to the user. **Python**: `codetools.git`.
+- **Merge conflicts** (2026-12-29; `git/conflicts`, `ide/git/Conflict*`): in the text of a file git has in conflict, mine is blue and theirs purple,
+  what differs is marked, and the marker lines name the branch and its last commit. Keep Mine / Keep Theirs / Keep Both / Compare stand on
+  the first line of each; a choice is one undo step. The bar above the text counts them, and offers Stage File when none is left, then the next file
+  or Commit Merge: nothing is staged by itself. F7 / Shift+F7 go between them. Keep Both says so when similar lines are then in there twice. A
+  conflict with a second `=======` line has no links: where a side ends isn't known. In a rebase git swaps the sides, so they are "First" and
+  "Second"; going on with the rebase is left to the terminal. The Changes panel lists them first and commits nothing before they are staged;
+  staging a file that still has markers asks. Problems has one row for each instead of what the markers break. Later: Ask Claude to Combine,
+  the three-way merge editor.
 - **History tab** (`git/history`, `ide/git/History*`; Git > History, the Repository view's button, a branch's "Show in History"): the graph of
   all branches, the main one always the straight line on the left. It opens with commits in a row folded; the switch is remembered. Picking a
   branch, or clicking its label, fades the rest and says when the main branch got it and by which commit. A commit's files open as diffs; it can

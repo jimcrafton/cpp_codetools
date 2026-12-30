@@ -92,9 +92,22 @@ namespace codetools
         };
         add("git.diffFile", DiffKind::Committed);
         add("git.diffStaging", DiffKind::Unstaged);
-        const auto stepping = [this]() { return active() != nullptr && !active()->diff().changes.empty(); };
-        context_->commands->add(mcpSafe({ "git.nextInDiff", [this]() { active()->step(1); }, stepping, newui::vkF7 }));
-        context_->commands->add(mcpSafe({ "git.previousInDiff", [this]() { active()->step(-1); }, stepping, newui::vkF7, newui::kmShift }));
+        const auto step = [this](int direction) {
+            if (active() != nullptr)
+            {
+                if (direction != 0)
+                {
+                    active()->step(direction);
+                }
+                return !active()->diff().changes.empty();
+            }
+            bool there = false;
+            onStepElsewhere.syncCallFirst(*this, direction, there);
+            return there;
+        };
+        const auto stepping = [step]() { return step(0); };
+        context_->commands->add(mcpSafe({ "git.nextInDiff", [step]() { step(1); }, stepping, newui::vkF7 }));
+        context_->commands->add(mcpSafe({ "git.previousInDiff", [step]() { step(-1); }, stepping, newui::vkF7, newui::kmShift }));
     }
 
     void GitDiffController::shutdown()
@@ -232,6 +245,38 @@ namespace codetools
              [&](DiffView& view) { view.setCompared(file.path, { file.oldPath, file.from, file.to, title }); });
     }
 
+    std::wstring GitDiffController::givenPath(const std::string& relative) const
+    {
+        return newui::utf8ToWide(git_->model().absolute(relative) + " (mine and theirs)");
+    }
+
+    void GitDiffController::showGiven(const GivenSides& given)
+    {
+        if (!git_->model().ready())
+        {
+            return;
+        }
+        CodeToolsVsix::DocumentTabs& tabs = context_->documents->tabs();
+        if (const std::optional<std::size_t> at = tabs.find(givenPath(given.relative)))
+        {
+            auto* editor = dynamic_cast<DiffEditor*>(tabs.editorAt(*at));
+            if (editor != nullptr && editor->view() != nullptr)
+            {
+                editor->view()->setGiven(given);
+            }
+        }
+        open(givenPath(given.relative), [&](DiffView& view) { view.setGiven(given); });
+    }
+
+    void GitDiffController::closeGiven(const std::string& relative)
+    {
+        CodeToolsVsix::DocumentTabs& tabs = context_->documents->tabs();
+        if (const std::optional<std::size_t> at = tabs.find(givenPath(relative)))
+        {
+            tabs.close(*at);
+        }
+    }
+
     void GitDiffController::open(const std::wstring& path, const std::function<void(DiffView&)>& set)
     {
         CodeToolsVsix::DocumentTabs& tabs = context_->documents->tabs();
@@ -278,6 +323,11 @@ namespace codetools
             });
             return newui::SyncReturn::Handled;
         });
+        connect(view.onChoice, [this](DiffView& sender, std::size_t choice) {
+            const GivenSides given = sender.given();
+            onChosen(*this, given, choice);
+            return newui::SyncReturn::Handled;
+        });
         connect(view.onLayoutChosen, [this](DiffView& sender) {
             onSideBySideChosen(*this, sender.sideBySide());
             return newui::SyncReturn::Handled;
@@ -313,6 +363,11 @@ namespace codetools
         if (view.kind() == DiffKind::Compared && view.filled())
         {
             return;   // commits don't change
+        }
+        if (view.kind() == DiffKind::Given)
+        {
+            view.setDiff(DiffTexts::of(view.given().before, view.given().after, syntaxOf(view.relative())), "No differences");
+            return;
         }
         std::optional<std::string> live;
         if (view.kind() == DiffKind::Committed)
@@ -518,10 +573,63 @@ namespace codetools
 
     void GitDiffController::stage(const std::vector<std::string>& files)
     {
-        if (!files.empty())
+        if (files.empty())
         {
-            git_->act({ "Stage", { { withFiles({ "add", "-A" }, files) } }, true });
+            return;
         }
+        std::vector<std::string> conflicted;
+        for (const std::string& file : files)
+        {
+            const git::StatusEntry* entry = git_->model().entryOf(file);
+            if (entry != nullptr && entry->conflicted)
+            {
+                conflicted.push_back(file);
+            }
+        }
+        stageAfterAsking({ "Stage", { { withFiles({ "add", "-A" }, files) } }, true }, std::move(conflicted));
+    }
+
+    void GitDiffController::stageAll()
+    {
+        std::vector<std::string> conflicted;
+        for (const git::StatusEntry& entry : git_->model().status().entries)
+        {
+            if (entry.conflicted)
+            {
+                conflicted.push_back(entry.path);
+            }
+        }
+        stageAfterAsking({ "Stage all", { { { "add", "-A" } } }, true }, std::move(conflicted));
+    }
+
+    void GitDiffController::stageAfterAsking(GitAction action, std::vector<std::string> conflicted)
+    {
+        if (conflicted.empty())
+        {
+            git_->act(std::move(action));
+            return;
+        }
+        git_->read<std::vector<std::string>>(this, [conflicted](git::Client& client) {
+            std::vector<std::string> open;
+            for (const std::string& file : conflicted)
+            {
+                if (GitController::conflictsIn(client, file) > 0)
+                {
+                    open.push_back(file);
+                }
+            }
+            return open;
+        }, [this, action = std::move(action)](std::vector<std::string> open) {
+            if (!open.empty() &&
+                newui::Dialog::showMessageBox(context_->frame->frameHandle(),
+                    (open.size() == 1 ? open.front() + " still has" : std::to_string(open.size()) + " files still have") +
+                        " conflict markers in the text. Staged, git takes the conflicts for settled, and they would be committed as they are.\n\nStage anyway?",
+                    "Stage", newui::MessageBoxButtons::YesNo, newui::MessageBoxIcon::Warning) != newui::DialogResult::Yes)
+            {
+                return;
+            }
+            git_->act(action);
+        });
     }
 
     void GitDiffController::unstage(const std::vector<std::string>& files)

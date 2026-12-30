@@ -249,6 +249,28 @@ namespace CodeToolsVsix
         wash.a = static_cast<float>(std::clamp(fadeStrength, 0, 100)) / 100.0f;
         inactiveFaded->setOverlayColor(wash);
         sheet->addStyle(inactiveFaded);
+
+        using Role = newui::UIColorRole;
+        const auto mergeStyle = [&sheet](const char* name, Role line, bool head, Role note = Role::MutedText) {
+            auto* style = new newui::TextStyle(name);
+            style->setLineBackgroundColor(newui::UIColorManager::colorFor(line));
+            if (head) {
+                style->setColor(newui::UIColorManager::colorFor(Role::MutedText));
+                style->setDecorationColor(newui::UIColorManager::colorFor(note));   // no decoration is set: only the note's
+            }
+            sheet->addStyle(style);
+        };
+        mergeStyle(kMineHeadStyleName, Role::MergeMineHeadBackground, true, Role::MergeMineText);
+        mergeStyle(kMineStyleName, Role::MergeMineBackground, false);
+        mergeStyle(kTheirsHeadStyleName, Role::MergeTheirsHeadBackground, true, Role::MergeTheirsText);
+        mergeStyle(kTheirsStyleName, Role::MergeTheirsBackground, false);
+        mergeStyle(kMergeSeparatorStyleName, Role::MergeSeparatorBackground, true);
+        for (const auto& [name, role] : { std::make_pair(kMineWordStyleName, Role::MergeMineWordBackground),
+                                          std::make_pair(kTheirsWordStyleName, Role::MergeTheirsWordBackground) }) {
+            auto* word = new newui::TextStyle(name);
+            word->setBackgroundColor(newui::UIColorManager::colorFor(role));
+            sheet->addStyle(word);
+        }
         return sheet;
     }
 

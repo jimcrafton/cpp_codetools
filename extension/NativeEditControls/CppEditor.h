@@ -28,6 +28,7 @@
 #include "FindReplaceController.h"
 #include "HighlightController.h"
 #include "HoverTooltip.h"
+#include "MinimapStrip.h"
 #include "NativeEditor.h"
 #include "Settings.h"
 #include "ThemeEvents.h"
@@ -143,6 +144,15 @@ namespace CodeToolsVsix
         EditorNotice* notice() const { return notice_; }
         void setNotice(const std::string& message, const std::string& action);
         newui::Delegate<CppEditor> onNoticeAction;
+        // A bar of the host's right above the text; the editor's view tree owns it from here on.
+        void addBar(newui::SubView* bar);
+        // The host's own marks: ranges in highlightStyleSheet()'s styles (they move with edits), and ticks in the overview strip
+        // (which don't).
+        void setHostMarks(std::vector<newui::text::TextStyleRange> ranges, std::vector<MinimapStrip::Mark> ticks);
+        // No problems found in the text as it is typed, in the editor or for the lists, while they would only be about something
+        // else (conflict markers). Turned off again, they are looked for anew.
+        void setProblemsHidden(bool hidden);
+        bool problemsHidden() const { return problemsHidden_; }
         const std::vector<lex::bob::OutlineItem>& outline() const { return outline_; }
         // bobc's outline (bobc --serve) for the text at `version` (editVersion()). The breadcrumb and outline menu use
         // it while the text is that version, and the lexer's outline otherwise.
@@ -186,6 +196,10 @@ namespace CodeToolsVsix
         std::vector<newui::GutterMark> hostMarks_;   // setGutterMarks()'
         std::vector<std::size_t> fixLines_;
         std::vector<CppProblem> cppProblems_;
+        bool problemsHidden_ = false;
+        std::vector<MinimapStrip::Mark> hostTicks_;
+        std::vector<MinimapStrip::Mark> problemTicks_;
+        void showTicks();
         static constexpr std::size_t kFormatEdits = 400;   // more are joined: each one moves folds, colors and layout along
     public:
         void setMarginClickedHandler(std::function<void(std::size_t)> handler) override { marginClicked_ = std::move(handler); }

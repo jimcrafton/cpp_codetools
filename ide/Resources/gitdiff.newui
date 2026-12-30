@@ -34,6 +34,30 @@
         },
         {
           type: "Button",
+          name: "gitDiffChoice1",
+          text: "",
+          visible: false,
+          desiredSize: { type: "Size", width: 100, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "gitDiffChoice2",
+          text: "",
+          visible: false,
+          desiredSize: { type: "Size", width: 100, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "gitDiffChoice3",
+          text: "",
+          visible: false,
+          desiredSize: { type: "Size", width: 100, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
           name: "gitDiffStage",
           text: "Stage Change",
           desiredSize: { type: "Size", width: 120, height: 24 },

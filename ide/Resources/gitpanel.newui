@@ -90,6 +90,32 @@
     },
     {
       type: "SubView",
+      visible: false,
+      name: "gitMergeRow",
+      layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Start", spacing: 2, padding: 2 },
+      style: { type: "ViewStyle", backgroundRole: "TitleBackground" },
+      desiredSize: { type: "Size", width: 0, height: 54 },
+      desiredSizeOverride: true,
+      childViews: [
+        {
+          type: "Label",
+          name: "gitMergeText",
+          text: "",
+          style: { type: "LabelStyle", text: "", textRole: "ControlText", textAlignment: "Left" },
+          desiredSize: { type: "Size", width: 700, height: 22 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "gitGiveUpMerge",
+          text: "Give Up the Merge...",
+          desiredSize: { type: "Size", width: 150, height: 24 },
+          desiredSizeOverride: true
+        }
+      ]
+    },
+    {
+      type: "SubView",
       visible: true,
       name: "gitChangesHeader",
       layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6, padding: 2 },

@@ -33,10 +33,11 @@ namespace codetools
         std::string oldFile;   // for a rename
         bool staged = false;
         git::FileState state = git::FileState::Modified;
+        std::size_t conflicts = 0;   // with markers, in a file in conflict
         std::string text() const;   // as the list's model has it: "M  a.cpp   src"
         bool operator==(const ChangeRow& other) const
         {
-            return heading == other.heading && file == other.file && oldFile == other.oldFile && staged == other.staged && state == other.state;
+            return heading == other.heading && file == other.file && oldFile == other.oldFile && staged == other.staged && state == other.state && conflicts == other.conflicts;
         }
     };
 
@@ -90,6 +91,7 @@ namespace codetools
             CommitStaged,
             CommitAll,
             WriteMessage,
+            GiveUpMerge,
             AmendChanged,
             Menu            // the right button on a file
         };
@@ -107,6 +109,7 @@ namespace codetools
         void ask(Action action);
         void refresh();
         void refreshButtons();
+        void refreshMerge();
         void countMessage();
 
         GitModel* model_;                          // null once it is gone
@@ -118,6 +121,8 @@ namespace codetools
         newui::TextControl* message_ = nullptr;
         newui::Toggle* amend_ = nullptr;
         newui::Button* write_ = nullptr;
+        newui::Label* mergeText_ = nullptr;
+        newui::Button* giveUp_ = nullptr;
         newui::Button* commitStaged_ = nullptr;
         newui::Button* commitAll_ = nullptr;
         newui::Button* stage_ = nullptr;
@@ -127,5 +132,6 @@ namespace codetools
         newui::ListView* list_ = nullptr;
         std::size_t selectedRow_ = 0;
         bool writing_ = false;
+        std::string mergeMessage_;   // git's for the merge, put in the box when that was empty
     };
 }

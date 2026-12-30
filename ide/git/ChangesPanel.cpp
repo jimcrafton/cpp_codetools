@@ -15,12 +15,15 @@
 #include <newui/utils.h>
 
 #include <stdexcept>
+#include <utility>
 
 namespace codetools
 {
     namespace
     {
         constexpr float kLetterWidth = 26.0f;
+        constexpr float kMergeText = 28.0f;   // heights: the text alone,
+        constexpr float kMergeRow = 54.0f;    // and with the button below
 
         std::string nameOf(const std::string& file)
         {
@@ -32,6 +35,11 @@ namespace codetools
         std::string folderOf(const std::string& file)
         {
             return file.substr(0, file.size() - nameOf(file).size());
+        }
+
+        std::string conflictsText(std::size_t count)
+        {
+            return std::to_string(count) + (count == 1 ? " conflict" : " conflicts");
         }
 
         double advanceOf(const BLFont& font, const std::string& text)
@@ -51,7 +59,7 @@ namespace codetools
         {
             return heading;
         }
-        return std::string(git::stateLetter(state)) + "  " + nameOf(file) + "   " + folderOf(file) + (oldFile.empty() ? "" : "  (was " + oldFile + ")");
+        return std::string(git::stateLetter(state)) + "  " + nameOf(file) + "   " + folderOf(file) + (oldFile.empty() ? "" : "  (was " + oldFile + ")") + (conflicts > 0 ? "  " + conflictsText(conflicts) : "");
     }
 
     void ChangeListItem::paint(BLContext& ctx, const newui::Rect& rect, std::size_t index, newui::ListController& controller)
@@ -81,7 +89,7 @@ namespace codetools
         newui::fillText(ctx, BLPoint(bounds.left() + kLetterWidth, y), *font, name);
         ctx.set_fill_style(color(Role::MutedText));
         newui::fillText(ctx, BLPoint(bounds.left() + kLetterWidth + advanceOf(*font, name) + 10.0, y), *font,
-                        folderOf(row.file) + (row.oldFile.empty() ? "" : "  was " + row.oldFile));
+                        folderOf(row.file) + (row.oldFile.empty() ? "" : "  was " + row.oldFile) + (row.conflicts > 0 ? "  " + conflictsText(row.conflicts) : ""));
         ctx.restore();
     }
 
@@ -150,6 +158,8 @@ namespace codetools
         message_ = need<newui::TextControl>("gitMessage");
         amend_ = need<newui::Toggle>("gitAmend");
         write_ = need<newui::Button>("gitWriteMessage");
+        mergeText_ = need<newui::Label>("gitMergeText");
+        giveUp_ = need<newui::Button>("gitGiveUpMerge");
         commitStaged_ = need<newui::Button>("gitCommitStaged");
         commitAll_ = need<newui::Button>("gitCommitAll");
         stage_ = need<newui::Button>("gitStage");
@@ -180,6 +190,7 @@ namespace codetools
             return newui::SyncReturn::Handled;
         });
         for (const auto& [button, action] : { std::pair<newui::Button*, Action>{ write_, Action::WriteMessage },
+                                              { giveUp_, Action::GiveUpMerge },
                                               { commitStaged_, Action::CommitStaged },
                                               { commitAll_, Action::CommitAll },
                                               { stage_, Action::Stage },
@@ -299,13 +310,17 @@ namespace codetools
         const std::size_t changed = ready ? model_->changedCount() : 0;
         const bool text = !message().empty() || amend();
         const std::optional<ChangeRow> row = selected();
-        commitStaged_->setEnabled(ready && text && (staged > 0 || amend()));
-        commitAll_->setEnabled(ready && text && changed > 0);
+        const bool open = ready && model_->conflictedCount() > 0;   // git commits nothing until they are settled
+        const bool merging = ready && model_->merge().kind == git::MergeState::Kind::Merge;
+        commitStaged_->setText(merging ? "Commit Merge" : "Commit Staged");
+        commitStaged_->setEnabled(ready && !open && text && (staged > 0 || amend() || merging));
+        commitAll_->setEnabled(ready && !open && text && changed > 0);
+        giveUp_->setEnabled(merging);
         write_->setEnabled(staged > 0 && !writing_);
         write_->setText(writing_ ? "Writing..." : "Write with Claude");
         stage_->setEnabled(ready && row);
         stage_->setText(row && row->staged ? "Unstage" : "Stage");
-        discard_->setEnabled(ready && row && !row->staged);
+        discard_->setEnabled(ready && row && !row->staged && row->state != git::FileState::Conflicted);
         stageAll_->setEnabled(changed > 0);
         unstageAll_->setEnabled(staged > 0);
     }
@@ -316,13 +331,25 @@ namespace codetools
         {
             return;
         }
+        refreshMerge();
         std::vector<ChangeRow> rows;
+        for (const git::StatusEntry& entry : model_->status().entries)
+        {
+            if (entry.conflicted)
+            {
+                rows.push_back({ std::string(), entry.path, std::string(), false, git::FileState::Conflicted, model_->conflictsIn(entry.path) });
+            }
+        }
+        if (!rows.empty())
+        {
+            rows.insert(rows.begin(), { "Conflicts (" + std::to_string(rows.size()) + ")", {}, {}, false, git::FileState::Conflicted });
+        }
         for (const bool staged : { true, false })
         {
             std::vector<ChangeRow> part;
             for (const git::StatusEntry& entry : model_->status().entries)
             {
-                if (entry.ignored || !(staged ? entry.isStaged() : entry.isUnstaged()))
+                if (entry.ignored || entry.conflicted || !(staged ? entry.isStaged() : entry.isUnstaged()))
                 {
                     continue;
                 }
@@ -368,6 +395,51 @@ namespace codetools
         refreshButtons();
     }
 
+    void ChangesPanel::refreshMerge()
+    {
+        using Kind = git::MergeState::Kind;
+        const git::MergeState& merge = model_->merge();
+        const std::size_t open = model_->conflictedCount();
+        const std::string left = open == 0 ? "every conflict is settled" : std::to_string(open) + (open == 1 ? " file to settle" : " files to settle");
+        std::string text;
+        switch (merge.kind)
+        {
+        case Kind::None:
+            text = open > 0 ? left : std::string();   // of a stash, say
+            break;
+        case Kind::Merge:
+            text = "Merging " + merge.theirs + " into " + merge.mine + ": " + left;
+            break;
+        case Kind::Rebase:
+            text = "Rebasing " + merge.theirs + " onto " + merge.mine + ": " + left + (open == 0 ? "; go on in a terminal with git rebase --continue" : "");
+            break;
+        case Kind::CherryPick:
+            text = "Picking " + merge.theirs + " into " + merge.mine + ": " + left;
+            break;
+        case Kind::Revert:
+            text = "Taking back a commit on " + merge.mine + ": " + left;
+            break;
+        }
+        auto* row = need<newui::SubView>("gitMergeRow");
+        mergeText_->setText(text);
+        const bool button = merge.kind == Kind::Merge;
+        if (row->isVisible() == text.empty() || giveUp_->isVisible() != button)
+        {
+            giveUp_->setVisible(button);
+            row->setDesiredSize(newui::Size(0.0f, button ? kMergeRow : kMergeText));
+            row->setVisible(!text.empty());
+            row->parent()->updateLayout();
+        }
+        if (merge.message != mergeMessage_)
+        {
+            const std::string before = std::exchange(mergeMessage_, merge.message);
+            if (message().empty() || message() == before)
+            {
+                setMessage(merge.message);
+            }
+        }
+    }
+
     void ChangesPanel::automationItems(std::vector<newui::AutomationItem>& out) const
     {
         const std::optional<std::size_t> selected = list_->selectedIndex();
@@ -377,9 +449,9 @@ namespace codetools
         {
             const ChangeRow& row = rows_->rows()[i];
             newui::AutomationItem item;
-            item.kind = !row.heading.empty() ? "heading" : row.staged ? "staged" : "unstaged";
+            item.kind = !row.heading.empty() ? "heading" : row.state == git::FileState::Conflicted ? "conflict" : row.staged ? "staged" : "unstaged";
             item.text = row.heading.empty() ? row.file : row.heading;
-            item.detail = row.heading.empty() ? git::stateName(row.state) : "";
+            item.detail = row.heading.empty() ? git::stateName(row.state) + std::string(row.conflicts > 0 ? ", " + conflictsText(row.conflicts) : "") : std::string();
             item.selected = selected == i;
             const float height = rows_->itemHeight(i);
             item.bounds = newui::Rect(origin.x, top, list_->bounds().size().width, height);

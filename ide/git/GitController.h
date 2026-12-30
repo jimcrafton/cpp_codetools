@@ -4,6 +4,7 @@
 #include "../WorkerThread.h"
 
 #include <git/client.h>
+#include <git/conflicts.h>
 #include <git/status.h>
 
 #include <newui/controllers.h>
@@ -13,6 +14,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -56,6 +58,7 @@ namespace codetools
     public:
         static constexpr std::chrono::milliseconds kRefreshDelay{ 300 };
         static constexpr std::chrono::milliseconds kFocusPoll{ 500 };
+        static constexpr std::uintmax_t kMaxConflictBytes = 32u << 20;   // a larger file's markers aren't looked for
         static constexpr const char* kTrustCommand = "git.trustFolder";
 
         GitController();
@@ -109,6 +112,9 @@ namespace codetools
 
         void say(const std::string& message) const;   // the status bar
 
+        // Conflicts with markers in a file as saved. For a worker.
+        static std::size_t conflictsIn(git::Client& client, const std::string& relative);
+
     protected:
         void beforeDestruction() override;
 
@@ -117,7 +123,17 @@ namespace codetools
         void opened(const git::Found& found);
         void watch(const git::Repository& repository);
         void readStatus();
-        void statusRead(const git::Output& output, git::Status status, bool parsed, std::shared_ptr<const CodeToolsVsix::ExplorerFileStates> states);
+        struct StatusRead
+        {
+            git::Output output;
+            git::Status status;
+            bool parsed = false;
+            std::shared_ptr<const CodeToolsVsix::ExplorerFileStates> states;
+            git::MergeState merge;
+            std::map<std::string, std::size_t> conflicts;   // in the files git has in conflict
+        };
+        static StatusRead askStatus(git::Client& client);   // for a worker
+        void statusRead(StatusRead now);
         void showBranch();
         void toggleTrust();
         // The repository's filters don't run: said once for each folder.

@@ -113,7 +113,12 @@ namespace codetools
                 return newui::SyncReturn::Handled;
             }
             entries.push_back({ "diff", "Changes Since Last &Commit" });
-            if (entry->isUnstaged())
+            if (entry->conflicted)
+            {
+                entries.insert(entries.end() - 1, { "conflicts", "Show C&onflicts" });
+                entries.push_back({ "stage", "&Stage" });
+            }
+            else if (entry->isUnstaged())
             {
                 entries.push_back({ "diffStaging", "Changes Not S&taged Yet" });
                 entries.push_back({ "stage", "&Stage" });
@@ -122,7 +127,7 @@ namespace codetools
             {
                 entries.push_back({ "unstage", "&Unstage" });
             }
-            if (entry->isUnstaged())
+            if (entry->isUnstaged() && !entry->conflicted)
             {
                 entries.push_back({ "discard", "&Discard Changes..." });
             }
@@ -138,6 +143,10 @@ namespace codetools
             if (id == "diff" || id == "diffStaging")
             {
                 diffs_->show(relative, id == "diff" ? DiffKind::Committed : DiffKind::Unstaged);
+            }
+            else if (id == "conflicts")
+            {
+                onOpenConflicts(*this, relative);
             }
             else if (id == "history")
             {
@@ -166,7 +175,11 @@ namespace codetools
         switch (action)
         {
         case Action::Diff:
-            if (row)
+            if (row && row->state == git::FileState::Conflicted)
+            {
+                onOpenConflicts(*this, row->file);
+            }
+            else if (row)
             {
                 diffs_->show(row->file, row->staged ? DiffKind::Staged : DiffKind::Unstaged);
             }
@@ -184,7 +197,7 @@ namespace codetools
             }
             break;
         case Action::StageAll:
-            git_->act({ "Stage all", { { { "add", "-A" } } }, true });
+            diffs_->stageAll();
             break;
         case Action::UnstageAll:
             git_->act({ "Unstage all", { { { "reset", "-q" } } }, true });
@@ -194,6 +207,9 @@ namespace codetools
             break;
         case Action::CommitAll:
             commit(true);
+            break;
+        case Action::GiveUpMerge:
+            onGiveUpMerge(*this);
             break;
         case Action::WriteMessage:
             writeMessage();
@@ -220,11 +236,12 @@ namespace codetools
             });
         };
         add("&Open File", [this, file = git_->model().absolute(row.file)]() { context_->documents->open(newui::utf8ToWide(file)); });
-        add("Show &Diff", [this]() { act(ChangesPanel::Action::Diff); });
-        add("Changes Since Last &Commit", [this, file = row.file]() { diffs_->show(file, DiffKind::Committed); });
+        const bool conflicted = row.state == git::FileState::Conflicted;
+        add(conflicted ? "Show &Conflicts" : "Show &Diff", [this]() { act(ChangesPanel::Action::Diff); });
+        add(conflicted ? "Changes &Since Last Commit" : "Changes Since Last &Commit", [this, file = row.file]() { diffs_->show(file, DiffKind::Committed); });
         add("Histor&y", [this, file = row.file]() { onHistory(*this, file); });
         add(row.staged ? "&Unstage" : "&Stage", [this]() { act(ChangesPanel::Action::Stage); });
-        if (!row.staged)
+        if (!row.staged && !conflicted)
         {
             add("Discard C&hanges...", [this]() { act(ChangesPanel::Action::Discard); });
         }

@@ -23,6 +23,7 @@
 #include "FormatController.h"
 #include "git/BranchController.h"
 #include "git/ChangesController.h"
+#include "git/ConflictController.h"
 #include "git/RepositoryController.h"
 #include "git/SshKeyController.h"
 #include "git/GitController.h"
@@ -165,8 +166,14 @@ namespace codetools
             {"Git/Changes Not Staged Yet", "git.diffStaging"},
             {"Git/Next Change", "git.nextChange"},
             {"Git/Previous Change", "git.previousChange"},
-            {"Git/Next Change in Diff", "git.nextInDiff"},
-            {"Git/Previous Change in Diff", "git.previousInDiff"},
+            {"Git/Next Change in Diff, or Conflict", "git.nextInDiff"},
+            {"Git/Previous Change in Diff, or Conflict", "git.previousInDiff"},
+            {"Git/Merge Conflict/Keep Mine", "git.keepMine"},
+            {"Git/Merge Conflict/Keep Theirs", "git.keepTheirs"},
+            {"Git/Merge Conflict/Keep Both", "git.keepBoth"},
+            {"Git/Merge Conflict/Compare Mine and Theirs", "git.compareConflict"},
+            {"Git/Merge Conflict/Keep All Mine in This File", "git.keepAllMine"},
+            {"Git/Merge Conflict/Keep All Theirs in This File", "git.keepAllTheirs"},
             {"Git/Show Change at Caret", "git.showChange"},
             {"Git/Switch Branch...", "git.switchBranch"},
             {"Git/Create Branch...", "git.createBranch"},
@@ -291,6 +298,7 @@ namespace codetools
         gitDiffs_ = root.createOwned<GitDiffController>();
         history_ = root.createOwned<HistoryController>();
         gitEditors_ = root.createOwned<GitEditorController>();
+        conflicts_ = root.createOwned<ConflictController>();
         changes_ = root.createOwned<ChangesController>();
         branches_ = root.createOwned<BranchController>();
         repository_ = root.createOwned<RepositoryController>();
@@ -390,11 +398,16 @@ namespace codetools
         git_->bind(context_, *explorer_, *workspace_);
         gitDiffs_->bind(context_, *git_);
         gitEditors_->bind(context_, *git_);
+        conflicts_->bind(context_, *git_, *gitDiffs_, *build_);
         changes_->bind(context_, *git_, *gitDiffs_, *explorer_, *claude_, repository_->model());
         branches_->bind(context_, *git_, *quickPick_);
         history_->bind(context_, *git_, *gitDiffs_, *branches_, *quickPick_);
         repository_->bind(context_, *git_, *gitDiffs_, *history_, *branches_, *changes_, *quickPick_, *sshKeys_);
         sshKeys_->bind(context_, *git_);
+        connect(changes_->onOpenConflicts, [this](ChangesController&, const std::string& file) {
+            conflicts_->open(file);
+            return newui::SyncReturn::Handled;
+        });
         connect(gitEditors_->onShowDiff, [this](GitEditorController&, const std::string& file) {
             const std::string relative = git_->model().relative(file);
             if (!relative.empty())
@@ -471,6 +484,7 @@ namespace codetools
             debugger_->start();
             git_->start();
             gitEditors_->start();
+            conflicts_->start();
             watchSettings();
             if (options_.mcp)
             {
@@ -820,6 +834,7 @@ namespace codetools
         history_->shutdown();
         branches_->shutdown();
         changes_->shutdown();
+        conflicts_->shutdown();
         gitEditors_->shutdown();
         gitDiffs_->shutdown();
         git_->shutdown();

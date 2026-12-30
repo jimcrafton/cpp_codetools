@@ -1,4 +1,5 @@
 #include "FindReplaceController.h"
+#include <newui/textfolding.h>
 #include "HighlightController.h"
 #include "Logging.h"
 #include "Settings.h"
@@ -1028,6 +1029,10 @@ namespace CodeToolsVsix
         const float minimapWidth = minimapDip.toPixelsX(host_->displayMetrics());
         minimap_->setBounds(newui::Rect(viewport.right() - scrollBarWidth - minimapWidth, viewport.top(),
             minimapWidth, viewport.height()));
+
+        if (auto* folding = dynamic_cast<newui::TextFoldingController*>(&text_->controller())) {
+            folding->setLineLinkMargin(minimapWidth);   // it lies over the text
+        }
 
         // The model's line index: a large file isn't scanned on every caret move.
         const newui::text::TextStorage& document = text_->model().storage();

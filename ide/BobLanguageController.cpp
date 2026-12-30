@@ -390,7 +390,7 @@ namespace codetools
             const std::filesystem::path file = std::filesystem::u8path(path);
             for (const build::BobProblem& problem : diagnostics.problems)
             {
-                if (problem.range.line == 0)
+                if (problem.range.line == 0 || editor->problemsHidden())
                 {
                     continue;
                 }

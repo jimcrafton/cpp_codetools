@@ -50,6 +50,14 @@ namespace codetools
         next_ = need<newui::Button>("gitDiffNext");
         layout_ = need<newui::SegmentedControl>("gitDiffLayout");
         revert_ = need<newui::Button>("gitDiffRevert");
+        for (std::size_t i = 0; i < kChoices; ++i)
+        {
+            choices_[i] = need<newui::Button>(("gitDiffChoice" + std::to_string(i + 1)).c_str());
+            connect(choices_[i]->onClick, [this, i](newui::Control&) {
+                onChoice(*this, i);
+                return newui::SyncReturn::Handled;
+            });
+        }
         strip_ = new CodeToolsVsix::MinimapStrip();
         strip_->setName("gitDiffStrip");
         strip_->setVisible(true);
@@ -77,7 +85,10 @@ namespace codetools
         showLayout();
         connect(layout_->onSelectionChanged, [this](newui::SegmentedControl&) {
             showLayout();
-            onLayoutChosen(*this);
+            if (!settingLayout_)
+            {
+                onLayoutChosen(*this);
+            }
             return newui::SyncReturn::Handled;
         });
         connect(revert_->onClick, [this](newui::Control&) {
@@ -224,7 +235,7 @@ namespace codetools
         relative_ = relative;
         kind_ = kind;
         stage_->setText(kind == DiffKind::Staged ? "Unstage Change" : "Stage Change");
-        stage_->setVisible(kind != DiffKind::Committed && kind != DiffKind::Compared);
+        stage_->setVisible(kind == DiffKind::Unstaged || kind == DiffKind::Staged);
         revert_->setVisible(kind == DiffKind::Committed || kind == DiffKind::Unstaged);
         need<newui::Label>("gitDiffOldTitle")->setText(kind == DiffKind::Unstaged ? "Staging area" : "Last commit");
         need<newui::Label>("gitDiffNewTitle")->setText(kind == DiffKind::Staged ? "Staging area" : "Now");
@@ -239,10 +250,38 @@ namespace codetools
         need<newui::Label>("gitDiffNewTitle")->setText(name(pair_.to, relative));
     }
 
+    void DiffView::setGiven(GivenSides given)
+    {
+        setSource(given.relative, DiffKind::Given);
+        given_ = std::move(given);
+        need<newui::Label>("gitDiffOldTitle")->setText(given_.beforeTitle);
+        need<newui::Label>("gitDiffNewTitle")->setText(given_.afterTitle);
+        for (std::size_t i = 0; i < kChoices; ++i)
+        {
+            choices_[i]->setVisible(i < given_.choices.size());
+            choices_[i]->setText(i < given_.choices.size() ? given_.choices[i] : std::string());
+        }
+        need<newui::SubView>("gitDiffHeader")->updateLayout();
+        if (!filled_)
+        {
+            settingLayout_ = true;
+            layout_->setSelectedIndex(1);
+            settingLayout_ = false;
+        }
+    }
+
     void DiffView::setDiff(DiffTexts texts, const std::string& note)
     {
+        if (kind_ == DiffKind::Given)
+        {
+            for (DiffText* text : { &texts.unified, &texts.before, &texts.after })
+            {
+                text->twoSides = true;
+                text->color();
+            }
+        }
         const DiffText& diff = texts.unified;
-        const std::string sides = kind_ == DiffKind::Compared ? pair_.title : kind_ == DiffKind::Committed ? "last commit and now" : kind_ == DiffKind::Staged ? "last commit and staged" : "staged and now";
+        const std::string sides = kind_ == DiffKind::Compared ? pair_.title : kind_ == DiffKind::Given ? given_.title : kind_ == DiffKind::Committed ? "last commit and now" : kind_ == DiffKind::Staged ? "last commit and staged" : "staged and now";
         const std::string count = diff.changes.empty() ? note : std::to_string(diff.changes.size()) + (diff.changes.size() == 1 ? " change" : " changes");
         title_->setText(relative_ + ": " + sides + "   " + count);
         for (newui::Button* button : { stage_, revert_, previous_, next_ })
@@ -270,6 +309,7 @@ namespace codetools
         using newui::UIColorManager;
         using newui::UIColorRole;
         const DiffText& diff = *pane.diff;
+        const bool sides = kind_ == DiffKind::Given;
         std::vector<newui::text::TextStyleRange> ranges;
         ranges.reserve(diff.colored.size());
         for (const DiffText::Colored& part : diff.colored)
@@ -307,10 +347,10 @@ namespace codetools
                 case DiffText::RowKind::Filler:
                     break;
                 case DiffText::RowKind::Removed:
-                    look("-", UIColorRole::DiffRemovedMark, UIColorRole::DiffRemovedBackground);
+                    look(sides ? "" : "-", UIColorRole::DiffRemovedMark, sides ? UIColorRole::MergeMineBackground : UIColorRole::DiffRemovedBackground);
                     break;
                 case DiffText::RowKind::Added:
-                    look("+", UIColorRole::DiffAddedMark, UIColorRole::DiffAddedBackground);
+                    look(sides ? "" : "+", UIColorRole::DiffAddedMark, sides ? UIColorRole::MergeTheirsBackground : UIColorRole::DiffAddedBackground);
                     break;
                 case DiffText::RowKind::Reindented:
                     look("~", UIColorRole::DiffReindentedMark, UIColorRole::DiffReindentedBackground);
@@ -326,6 +366,7 @@ namespace codetools
         using newui::UIColorManager;
         using newui::UIColorRole;
         const DiffText& diff = sideBySide() ? diff_.after : diff_.unified;
+        const bool sides = kind_ == DiffKind::Given;
         std::vector<CodeToolsVsix::MinimapStrip::Mark> marks;
         for (std::size_t i = 0; i < diff.rows.size(); ++i)
         {
@@ -336,10 +377,10 @@ namespace codetools
                     break;
                 case DiffText::RowKind::Filler:   // the old text has a line there
                 case DiffText::RowKind::Removed:
-                    marks.push_back({ i, UIColorManager::colorFor(UIColorRole::DiffRemovedMark) });
+                    marks.push_back({ i, UIColorManager::colorFor(sides ? UIColorRole::MergeMineText : UIColorRole::DiffRemovedMark) });
                     break;
                 case DiffText::RowKind::Added:
-                    marks.push_back({ i, UIColorManager::colorFor(UIColorRole::DiffAddedMark) });
+                    marks.push_back({ i, UIColorManager::colorFor(sides ? UIColorRole::MergeTheirsText : UIColorRole::DiffAddedMark) });
                     break;
                 case DiffText::RowKind::Reindented:
                     marks.push_back({ i, UIColorManager::colorFor(UIColorRole::DiffReindentedMark) });

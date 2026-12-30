@@ -23,6 +23,9 @@ namespace codetools
 
         newui::Delegate<ChangesController, const std::string&> onHistory;   // of a file (its path in the repository), from a menu
 
+        newui::Delegate<ChangesController> onGiveUpMerge;
+        newui::Delegate<ChangesController, const std::string&> onOpenConflicts;   // of a file, in its text
+
         void bind(IdeContext& context, GitController& git, GitDiffController& diffs, ExplorerController& explorer, ClaudeController& claude,
                   RepositoryModel& repository);
         // The dock panel's body, after bind().

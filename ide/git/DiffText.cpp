@@ -403,8 +403,8 @@ namespace codetools
 
     void DiffText::color()
     {
-        const newui::Color added = UIColorManager::colorFor(UIColorRole::DiffAddedBackground);
-        const newui::Color removed = UIColorManager::colorFor(UIColorRole::DiffRemovedBackground);
+        const newui::Color added = UIColorManager::colorFor(twoSides ? UIColorRole::MergeTheirsBackground : UIColorRole::DiffAddedBackground);
+        const newui::Color removed = UIColorManager::colorFor(twoSides ? UIColorRole::MergeMineBackground : UIColorRole::DiffRemovedBackground);
         const newui::Color heading = UIColorManager::colorFor(UIColorRole::TitleBackground);
         const newui::Color reindented = UIColorManager::colorFor(UIColorRole::DiffReindentedBackground);
         const newui::Color hatch = UIColorManager::colorFor(UIColorRole::DiffFillerHatch);
@@ -434,11 +434,13 @@ namespace codetools
             }
             tints.push_back(tint);
         }
+        const UIColorRole addedWord = twoSides ? UIColorRole::MergeTheirsWordBackground : UIColorRole::DiffAddedWordBackground;
+        const UIColorRole removedWord = twoSides ? UIColorRole::MergeMineWordBackground : UIColorRole::DiffRemovedWordBackground;
         for (newui::text::TextDecoration& word : words)
         {
             const RowKind kind = rows[rowAt(word.start)].kind;
             word.color = kind == RowKind::Heading ? reindented
-                                                  : UIColorManager::colorFor(kind == RowKind::Added ? UIColorRole::DiffAddedWordBackground : UIColorRole::DiffRemovedWordBackground);
+                                                  : UIColorManager::colorFor(kind == RowKind::Added ? addedWord : removedWord);
         }
     }
 

@@ -76,6 +76,8 @@ namespace codetools
         realRoot_.clear();
         status_ = git::Status();
         byPath_.clear();
+        merge_ = git::MergeState();
+        conflicts_.clear();
         onChanged(*this);
     }
 
@@ -89,15 +91,29 @@ namespace codetools
         onChanged(*this);
     }
 
-    void GitModel::setStatus(git::Status status)
+    std::size_t GitModel::conflictedCount() const
+    {
+        return static_cast<std::size_t>(std::count_if(status_.entries.begin(), status_.entries.end(),
+                                                      [](const git::StatusEntry& entry) { return entry.conflicted; }));
+    }
+
+    std::size_t GitModel::conflictsIn(const std::string& relativePath) const
+    {
+        const auto it = conflicts_.find(relativePath);
+        return it != conflicts_.end() ? it->second : 0;
+    }
+
+    void GitModel::setStatus(git::Status status, git::MergeState merge, std::map<std::string, std::size_t> conflicts)
     {
         const bool first = state_ != State::Ready;
-        if (!first && status == status_)
+        if (!first && status == status_ && merge == merge_ && conflicts == conflicts_)
         {
             return;
         }
         state_ = State::Ready;
         status_ = std::move(status);
+        merge_ = std::move(merge);
+        conflicts_ = std::move(conflicts);
         byPath_.clear();
         for (std::size_t i = 0; i < status_.entries.size(); ++i)
         {

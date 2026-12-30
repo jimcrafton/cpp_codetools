@@ -131,6 +131,10 @@ namespace codetools
             }
             return newui::SyncReturn::Handled;
         });
+        connect(changes.onGiveUpMerge, [this](ChangesController&) {
+            giveUpMerge();
+            return newui::SyncReturn::Handled;
+        });
         for (auto* changed : { &git.onStatusRead, &git.onCommittedChanged })
         {
             connect(*changed, [this](GitController&) {
@@ -473,11 +477,17 @@ namespace codetools
                 std::error_code ec;
                 return fs::exists(client.repository().gitDir / "MERGE_HEAD", ec);
             }, [this, branch, message](bool merging) {
-                if (merging && confirm("The merge of " + branch + " stopped at conflicts:\n\n" + message.substr(0, 600) +
-                                           "\n\nTo finish it, fix those files, stage them and commit. Give the merge up instead?", "Merge"))
+                if (!merging)
+                {
+                    return;
+                }
+                if (confirm("The merge of " + branch + " stopped at conflicts:\n\n" + message.substr(0, 600) +
+                                "\n\nTo finish it, settle those files, stage them and commit: No shows them. Give the merge up instead?", "Merge"))
                 {
                     run("Give up the merge", { "merge", "--abort" });
+                    return;
                 }
+                context_->commands->run("view.changes");
             });
         });
     }

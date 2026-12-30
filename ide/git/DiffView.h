@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace newui
 {
@@ -33,7 +34,20 @@ namespace codetools
         Committed,   // the last commit and the file as it is now
         Unstaged,    // the staging area and the file
         Staged,      // the last commit and the staging area
-        Compared     // two commits: a DiffPair says which
+        Compared,    // two commits: a DiffPair says which
+        Given        // two texts: a GivenSides has them
+    };
+
+    // Two texts to compare, and what the user may choose about them.
+    struct GivenSides
+    {
+        std::string relative;   // the file they are of
+        std::string title;
+        std::string beforeTitle;
+        std::string afterTitle;
+        std::wstring before;
+        std::wstring after;
+        std::vector<std::string> choices;   // a button each, at most kChoices
     };
 
     struct DiffPair
@@ -54,6 +68,9 @@ namespace codetools
         // What it is about; set once.
         void setSource(const std::string& relative, DiffKind kind);
         void setCompared(const std::string& relative, DiffPair pair);
+        static constexpr std::size_t kChoices = 3;
+        void setGiven(GivenSides given);   // setDiff() fills it
+        const GivenSides& given() const { return given_; }
         const DiffPair& pair() const { return pair_; }
         bool filled() const { return filled_; }
         const std::string& relative() const { return relative_; }   // as git names it
@@ -73,6 +90,7 @@ namespace codetools
         newui::Delegate<DiffView> onLayoutChosen;   // unified or side by side, by the user
         newui::Delegate<DiffView> onStage;      // the change at the caret: stage it, or take it out of the staging area
         newui::Delegate<DiffView> onRevert;     // the same: make the file have the old lines again
+        newui::Delegate<DiffView, std::size_t> onChoice;   // one of the given choices
         newui::Delegate<DiffView, std::size_t> onOpen;   // the file, at a line (1-based)
 
         void automationItems(std::vector<newui::AutomationItem>& out) const override;
@@ -114,10 +132,12 @@ namespace codetools
         std::string relative_;
         DiffKind kind_ = DiffKind::Committed;
         DiffPair pair_;
+        GivenSides given_;
         DiffTexts diff_;
         bool filled_ = false;
         std::string language_;
         bool lookPending_ = false;
+        bool settingLayout_ = false;   // not the user's choice
         std::size_t used_ = kUnified;   // the pane the caret was moved in last
         std::size_t row_ = 0;           // that caret's: the same in both of two panes
         bool filling_ = false;
@@ -126,6 +146,7 @@ namespace codetools
         newui::Label* title_ = nullptr;
         newui::Button* stage_ = nullptr;
         newui::Button* revert_ = nullptr;
+        std::array<newui::Button*, kChoices> choices_{};
         newui::Button* previous_ = nullptr;
         newui::Button* next_ = nullptr;
         newui::SegmentedControl* layout_ = nullptr;

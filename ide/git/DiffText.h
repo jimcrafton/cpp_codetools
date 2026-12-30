@@ -67,6 +67,7 @@ namespace codetools
 
         // Python and others that say with it what belongs together; by the file's name.
         static bool indentMattersIn(const std::string& path);
+        bool twoSides = false;   // of a merge: neither is the old one, and they have the colors of those
         // The colors again, after the theme changed.
         void color();
         // The change at an offset, or the next one below; kNoChange when there is none.

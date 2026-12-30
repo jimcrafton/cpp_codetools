@@ -660,6 +660,7 @@ add_library(git STATIC
     src/git/words.h
     src/git/repository.cpp
     src/git/history.cpp
+    src/git/conflicts.cpp
     src/git/sshkeys.cpp
     include/git/client.h
     include/git/status.h
@@ -667,6 +668,7 @@ add_library(git STATIC
     include/git/alignment.h
     include/git/repository.h
     include/git/history.h
+    include/git/conflicts.h
     include/git/sshkeys.h)
 target_include_directories(git PUBLIC include)
 target_link_libraries(git PUBLIC cppbuild PRIVATE claudepanel paths)
@@ -982,6 +984,8 @@ add_executable(codetools
     ide/git/ChangePeek.cpp
     ide/git/ChangesController.cpp
     ide/git/ChangesPanel.cpp
+    ide/git/ConflictBar.cpp
+    ide/git/ConflictController.cpp
     ide/git/DiffText.cpp
     ide/git/Declarations.cpp
     ide/git/DiffView.cpp

@@ -11,6 +11,9 @@
 #include <ExplorerModel.h>
 #include <ProjectExplorer.h>
 
+#include <git/changes.h>
+#include <paths/paths.h>
+
 #include <newui/controls.h>
 #include <newui/filewatcher.h>
 #include <newui/frame.h>
@@ -20,6 +23,8 @@
 
 #include <newui/win32/nativehandles.h>
 
+#include <fstream>
+#include <iterator>
 #include <stdexcept>
 
 namespace codetools
@@ -319,23 +324,44 @@ namespace codetools
 
     void GitController::readStatusNow(newui::Component* owner, std::function<void(const git::Output&, const git::Status*)> done)
     {
-        struct Read
-        {
-            git::Output output;
-            git::Status status;
-            bool parsed = false;
-            std::shared_ptr<const ExplorerFileStates> states;
-        };
-        read<Read>(owner, [](git::Client& client) {
-            Read now;
-            now.output = client.query(git::statusArguments());
-            now.parsed = now.output.ok() && git::parseStatus(now.output.out, now.status);
-            now.states = now.parsed ? statesOf(now.status, client.repository().root) : nullptr;
-            return now;
-        }, [this, done = std::move(done)](Read now) {
-            statusRead(now.output, now.status, now.parsed, now.states);
+        read<StatusRead>(owner, &GitController::askStatus, [this, done = std::move(done)](StatusRead now) {
+            statusRead(now);
             done(now.output, now.parsed ? &now.status : nullptr);
         });
+    }
+
+    std::size_t GitController::conflictsIn(git::Client& client, const std::string& relative)
+    {
+        const paths::CheckedPath file = paths::CheckedPath::check((client.repository().root / fs::u8path(relative)).wstring());
+        std::error_code ec;
+        if (!file.isLocal() || !fs::is_regular_file(file.target(), ec) || fs::file_size(file.target(), ec) > kMaxConflictBytes)
+        {
+            return 0;
+        }
+        std::ifstream in(file.target(), std::ios::binary);
+        const std::string bytes{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+        std::wstring text;
+        return git::textOf(bytes, text) ? git::findConflicts(text).size() : 0;
+    }
+
+    GitController::StatusRead GitController::askStatus(git::Client& client)
+    {
+        StatusRead now;
+        now.output = client.query(git::statusArguments());
+        now.parsed = now.output.ok() && git::parseStatus(now.output.out, now.status);
+        if (now.parsed)
+        {
+            now.states = statesOf(now.status, client.repository().root);
+            now.merge = git::readMergeState(client, now.status.branch);
+            for (const git::StatusEntry& entry : now.status.entries)
+            {
+                if (entry.conflicted)
+                {
+                    now.conflicts[entry.path] = conflictsIn(client, entry.path);
+                }
+            }
+        }
+        return now;
     }
 
     void GitController::readStatus()
@@ -353,14 +379,10 @@ namespace codetools
         reader_.add([this, client = client_, asked = repository_, loop = loop_]() {
             const auto started = std::chrono::steady_clock::now();
             const git::ConfigReport config = client->config();
-            const git::Output output = client->query(git::statusArguments());
-            auto status = std::make_shared<git::Status>();
-            const bool parsed = output.ok() && git::parseStatus(output.out, *status);
-            const std::shared_ptr<const ExplorerFileStates> states = parsed ? statesOf(*status, client->repository().root) : nullptr;
+            auto now = std::make_shared<StatusRead>(askStatus(*client));
             const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started);
-            git::Output said = output;
-            said.out.clear();
-            loop->post(this, [this, asked, said, status, parsed, states, took, filters = config.filters]() {
+            now->output.out.clear();
+            loop->post(this, [this, asked, now, took, filters = config.filters]() {
                 if (asked != repository_)
                 {
                     return;
@@ -371,7 +393,7 @@ namespace codetools
                 {
                     sayFiltersOff(filters);
                 }
-                statusRead(said, std::move(*status), parsed, states);
+                statusRead(std::move(*now));
                 if (again_)
                 {
                     again_ = false;
@@ -381,11 +403,11 @@ namespace codetools
         });
     }
 
-    void GitController::statusRead(const git::Output& output, git::Status status, bool parsed, std::shared_ptr<const ExplorerFileStates> states)
+    void GitController::statusRead(StatusRead now)
     {
-        if (!parsed)
+        if (!now.parsed)
         {
-            const std::string why = output.err.empty() ? "git status can't be read" : output.err;
+            const std::string why = now.output.err.empty() ? "git status can't be read" : now.output.err;
             if (why != statusError_)
             {
                 statusError_ = why;
@@ -397,16 +419,16 @@ namespace codetools
             return;
         }
         statusError_.clear();
-        const bool committed = !model_->ready() || model_->status().commit != status.commit;
-        if (!model_->ready() || model_->status().entries != status.entries)
+        const bool committed = !model_->ready() || model_->status().commit != now.status.commit;
+        if (!model_->ready() || model_->status().entries != now.status.entries)
         {
-            context_->documents->tabs().setFileStates(states);
+            context_->documents->tabs().setFileStates(now.states);
             if (ProjectExplorer* explorer = explorer_->explorer())
             {
-                explorer->setFileStates(std::move(states));
+                explorer->setFileStates(now.states);
             }
         }
-        model_->setStatus(std::move(status));
+        model_->setStatus(std::move(now.status), std::move(now.merge), std::move(now.conflicts));
         if (committed)
         {
             onCommittedChanged(*this);

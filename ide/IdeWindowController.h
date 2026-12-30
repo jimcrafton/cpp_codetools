@@ -51,6 +51,7 @@ namespace codetools
     class GitDiffController;
     class HistoryController;
     class GitEditorController;
+    class ConflictController;
     class LanguageCommandsController;
     class FindInFilesController;
     class GoToController;
@@ -146,10 +147,11 @@ namespace codetools
         CppLanguageController* cpp_ = nullptr;   // owned (createOwned)
         DesignerCommandsController* designerCommands_ = nullptr;
         FormatController* format_ = nullptr;   // owned (createOwned)
-        GitController* git_ = nullptr;         // owned (createOwned), as the four below
+        GitController* git_ = nullptr;         // owned (createOwned), as those below
         GitDiffController* gitDiffs_ = nullptr;
         HistoryController* history_ = nullptr;
         GitEditorController* gitEditors_ = nullptr;
+        ConflictController* conflicts_ = nullptr;
         ChangesController* changes_ = nullptr;
         BranchController* branches_ = nullptr;
         RepositoryController* repository_ = nullptr;

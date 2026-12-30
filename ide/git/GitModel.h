@@ -1,5 +1,6 @@
 #pragma once
 
+#include <git/conflicts.h>
 #include <git/status.h>
 
 #include <newui/models.h>
@@ -29,6 +30,11 @@ namespace codetools
         // The work tree's top; empty without a repository.
         const std::filesystem::path& root() const { return root_; }
         const git::Status& status() const { return status_; }
+        // What git is in the middle of, and the files it has in conflict.
+        const git::MergeState& merge() const { return merge_; }
+        std::size_t conflictedCount() const;
+        // Conflicts with markers in a file of those, as saved; 0: none are left, or it never had any.
+        std::size_t conflictsIn(const std::string& relativePath) const;
         // The user's git command that runs now ("Push"); empty: none.
         const std::string& action() const { return action_; }
 
@@ -46,7 +52,7 @@ namespace codetools
 
         void setNone(const std::string& note);
         void setReading(const std::filesystem::path& root);
-        void setStatus(git::Status status);
+        void setStatus(git::Status status, git::MergeState merge = {}, std::map<std::string, std::size_t> conflicts = {});
         void setAction(const std::string& action);
 
         std::size_t size() const override { return status_.entries.size(); }
@@ -59,6 +65,8 @@ namespace codetools
         std::filesystem::path realRoot_;   // links followed, in the disk's own case
         git::Status status_;
         std::map<std::string, std::size_t> byPath_;
+        git::MergeState merge_;
+        std::map<std::string, std::size_t> conflicts_;
         std::string action_;
     };
 }

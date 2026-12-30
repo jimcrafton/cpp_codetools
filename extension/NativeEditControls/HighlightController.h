@@ -65,6 +65,16 @@ namespace CodeToolsVsix
     // kInactiveStyleName with the text faded: the theme background over it at half strength (TextStyle::overlayColor).
     constexpr const char* kInactiveFadedStyleName = "inactiveFaded";
 
+    // A merge conflict's lines: the one that names a side (its text faded, the note after it in the side's color), the side's
+    // own, what differs in them, and the line between the sides.
+    constexpr const char* kMineHeadStyleName = "mergeMineHead";
+    constexpr const char* kMineStyleName = "mergeMine";
+    constexpr const char* kMineWordStyleName = "mergeMineWord";
+    constexpr const char* kTheirsHeadStyleName = "mergeTheirsHead";
+    constexpr const char* kTheirsStyleName = "mergeTheirs";
+    constexpr const char* kTheirsWordStyleName = "mergeTheirsWord";
+    constexpr const char* kMergeSeparatorStyleName = "mergeSeparator";
+
     // Collapses each of `folds` that starts where a collapsed one of `current` does, and expands the rest: a fresh
     // analysis does not know what was collapsed.
     void keepCollapsed(std::vector<newui::text::TextFold>& folds, const std::vector<newui::text::TextFold>& current);
@@ -265,7 +275,8 @@ namespace CodeToolsVsix
         static constexpr std::size_t kTargetLayer = 4;
         static constexpr std::size_t kLinkLayer = 6;    // CppEditor's: the name a Ctrl+click would follow
         static constexpr std::size_t kLexerLayer = 5;   // the first pass's squiggles, apart from its colors
-        static constexpr std::size_t kBuildLayer = 7;   // and the ones after it: CppEditor's build problems, a layer per preset
+        static constexpr std::size_t kHostLayer = 7;    // CppEditor::setHostMarks()
+        static constexpr std::size_t kBuildLayer = 8;   // and the ones after it: CppEditor's build problems, a layer per preset
 
     private:
         static constexpr int kColorPass = 0;

@@ -175,9 +175,21 @@
               { type: "MenuItem", text: "", separator: true },
               { type: "MenuItem", text: "Next Change", shortcutText: "Alt+F5" },
               { type: "MenuItem", text: "Previous Change", shortcutText: "Shift+Alt+F5" },
-              { type: "MenuItem", text: "Next Change in Diff", shortcutText: "F7" },
-              { type: "MenuItem", text: "Previous Change in Diff", shortcutText: "Shift+F7" },
+              { type: "MenuItem", text: "Next Change in Diff, or Conflict", shortcutText: "F7" },
+              { type: "MenuItem", text: "Previous Change in Diff, or Conflict", shortcutText: "Shift+F7" },
               { type: "MenuItem", text: "Show Change at Caret" },
+              {
+                type: "MenuItem",
+                text: "Merge Conflict",
+                children: [
+                  { type: "MenuItem", text: "Keep Mine" },
+                  { type: "MenuItem", text: "Keep Theirs" },
+                  { type: "MenuItem", text: "Keep Both" },
+                  { type: "MenuItem", text: "Compare Mine and Theirs" },
+                  { type: "MenuItem", text: "Keep All Mine in This File" },
+                  { type: "MenuItem", text: "Keep All Theirs in This File" }
+                ]
+              },
               { type: "MenuItem", text: "", separator: true },
               { type: "MenuItem", text: "Switch Branch..." },
               { type: "MenuItem", text: "Create Branch..." },

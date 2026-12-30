@@ -235,6 +235,19 @@ namespace CodeToolsVsix
 
     }
 
+    namespace {
+        // Takes the problems out of a layer's ranges; whether there were any.
+        bool dropProblems(std::vector<newui::text::TextStyleRange>& ranges)
+        {
+            const std::size_t before = ranges.size();
+            ranges.erase(std::remove_if(ranges.begin(), ranges.end(), [](const newui::text::TextStyleRange& range) {
+                return range.style == kProblemStyleName || range.style == kWarningStyleName || range.style == kQuietProblemStyleName ||
+                       range.style == kQuietWarningStyleName;
+            }), ranges.end());
+            return ranges.size() != before;
+        }
+    }
+
     CppEditor::CppEditor(newui::RootView* rootView, newui::SubView* contentHost)
     {
         rootViewOwned_ = true;
@@ -416,6 +429,10 @@ namespace CodeToolsVsix
         document_ = std::make_shared<CppDocument>();
         applyFileKind(FileKind::Cpp);
         highlight_->setProblemFilter([this](std::size_t layer, std::vector<newui::text::TextStyleRange>& ranges) {
+            if (problemsHidden_ && dropProblems(ranges)) {
+                holdProblems(layer, ranges);
+                return true;
+            }
             return holdProblems(layer, ranges);
         });
         highlight_->setOnOverlayApplied([this](HighlightOverlay& overlay) {
@@ -423,7 +440,7 @@ namespace CodeToolsVsix
                 if (find_ != nullptr) {
                     find_->setFunctionRanges(analysis->functions);
                 }
-                cppProblems_ = std::move(analysis->problems);
+                cppProblems_ = problemsHidden_ ? std::vector<CppProblem>() : std::move(analysis->problems);
                 onCppProblems(*this);
             }
             stopLoadingAnimation();
@@ -466,9 +483,8 @@ namespace CodeToolsVsix
             }
         });
         status_->setMarksSink([this](std::vector<MinimapStrip::Mark> marks) {
-            if (find_ != nullptr) {
-                find_->setProblemMarks(std::move(marks));
-            }
+            problemTicks_ = std::move(marks);
+            showTicks();
         });
         status_->refresh();
 
@@ -679,6 +695,68 @@ namespace CodeToolsVsix
         languageNotice_ = message;
         languageNoticeAction_ = action;
         refreshNotice();
+    }
+
+    void CppEditor::addBar(newui::SubView* bar)
+    {
+        if (host_ == nullptr || scrollView_ == nullptr) {
+            throw std::runtime_error("CppEditor::addBar: the editor has no views");
+        }
+        host_->addChild(bar);
+        const auto& children = host_->childViews();
+        host_->reorderChild(bar, static_cast<std::size_t>(std::find(children.begin(), children.end(), scrollView_) - children.begin()));
+    }
+
+    void CppEditor::setHostMarks(std::vector<newui::text::TextStyleRange> ranges, std::vector<MinimapStrip::Mark> ticks)
+    {
+        if (textControl_ == nullptr) {
+            return;
+        }
+        if (!ranges.empty() || HighlightController::kHostLayer < textControl_->styleLayerCount()) {
+            textControl_->setStyleLayer(HighlightController::kHostLayer, std::move(ranges));
+        }
+        hostTicks_ = std::move(ticks);
+        showTicks();
+    }
+
+    void CppEditor::showTicks()
+    {
+        if (find_ == nullptr) {
+            return;
+        }
+        std::vector<MinimapStrip::Mark> all = hostTicks_;
+        all.insert(all.end(), problemTicks_.begin(), problemTicks_.end());
+        find_->setProblemMarks(std::move(all));
+    }
+
+    void CppEditor::setProblemsHidden(bool hidden)
+    {
+        if (hidden == problemsHidden_ || textControl_ == nullptr) {
+            return;
+        }
+        problemsHidden_ = hidden;
+        if (!hidden) {
+            if (highlight_ != nullptr) {
+                highlight_->rerun();
+            }
+            return;
+        }
+        heldProblems_.clear();
+        for (const std::size_t layer : { HighlightController::kLexerLayer, HighlightController::kOverlayLayer }) {
+            if (layer < textControl_->styleLayerCount()) {
+                std::vector<newui::text::TextStyleRange> ranges = textControl_->styleLayer(layer);
+                if (dropProblems(ranges)) {
+                    textControl_->setStyleLayer(layer, std::move(ranges));
+                }
+            }
+        }
+        if (!cppProblems_.empty()) {
+            cppProblems_.clear();
+            onCppProblems(*this);
+        }
+        if (status_ != nullptr) {
+            status_->refresh();
+        }
     }
 
     void CppEditor::refreshNotice()
@@ -1206,7 +1284,7 @@ namespace CodeToolsVsix
             marks = buildMarks_.end() - 1;
         }
         const std::size_t layer = HighlightController::kBuildLayer + std::size_t(marks - buildMarks_.begin());
-        std::vector<newui::text::TextStyleRange> ranges = buildProblemRanges(problems, textControl_->model().snapshot());
+        std::vector<newui::text::TextStyleRange> ranges = buildProblemRanges(problemsHidden_ ? std::vector<BuildProblem>() : problems, textControl_->model().snapshot());
         holdProblems(layer, ranges);
         textControl_->setStyleLayer(layer, std::move(ranges));
         if (status_ != nullptr)

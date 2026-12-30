@@ -873,6 +873,111 @@ TEST(GitGui, AFilesHistoryFollowsItsRenameAndLeadsToTheGraph) {
     ASSERT_TRUE(shows(app, "Not-it selected")) << rows(app);
 }
 
+// Both sides changed what sync() is, and the last line; `theirs` too, in the file of its own.
+void makeConflicts(const Repo& repo) {
+    const auto text = [](const std::string& sync, const std::string& last) { return "int before;\n" + sync + "int one;\nint two;\nint three;\n" + last; };
+    repo.write("a.cpp", text("void sync();\n", "int last = 1;\n"));
+    repo.git("commit -q -a -m Second");
+    repo.git("switch -q -c feature");
+    repo.write("a.cpp", text("bool sync();\nbool syncAll();\n", "int last = 2;\n"));
+    repo.write("b.cpp", "int theirs;\n");
+    repo.git("commit -q -a -m Answers");
+    repo.git("switch -q main");
+    repo.write("a.cpp", text("void sync(int retries);\n", "int last = 3;\n"));
+    repo.write("b.cpp", "int mine;\n");
+    repo.git("commit -q -a -m Retries");
+}
+
+bool barSays(guitest::App& app, const std::string& part) {
+    return waitFor(std::chrono::seconds(15), [&]() { return app.find("conflictBar").visible && has(app.property("conflictText", "text"), part); });
+}
+
+void clickLink(guitest::App& app, const std::string& link) {
+    for (const guitest::DrawnItem& item : app.items("cppEditorText")) {
+        if (item.kind == "link" && item.text == link) {
+            app.clickAt(item.center());
+            return;
+        }
+    }
+    throw std::runtime_error("no link " + link);
+}
+
+TEST(GitGui, ConflictsAreSettledComparedStagedAndCommitted) {
+    Repo repo;
+    makeConflicts(repo);
+    repo.git("merge feature");
+    guitest::App app(CODETOOLS_EXE, repo.arguments());
+    ASSERT_TRUE(rowShown(app, "a.cpp", "conflicted")) << state(app);
+    app.chooseMenuItem("menuBar", "Git", "Commit...");
+    ASSERT_TRUE(changesAre(app, "conflict a.cpp conflicted, 2 conflicts, conflict b.cpp conflicted, 1 conflict")) << changes(app);
+    EXPECT_TRUE(has(app.property("gitMergeText", "text"), "Merging feature into main: 2 files to settle")) << app.property("gitMergeText", "text");
+    EXPECT_TRUE(has(app.textOf("gitMessage"), "Merge branch 'feature'")) << app.textOf("gitMessage");
+    EXPECT_FALSE(app.find("gitCommitStaged").enabled);
+    EXPECT_FALSE(app.find("gitCommitAll").enabled) << "it would commit the markers";
+
+    clickChange(app, "conflict", "a.cpp");
+    ASSERT_TRUE(barSays(app, "Conflict 1 of 2")) << state(app);
+    app.key(VK_F7);
+    EXPECT_TRUE(barSays(app, "Conflict 2 of 2"));
+    app.key(VK_F7);
+    EXPECT_TRUE(barSays(app, "Conflict 1 of 2")) << "around the end";
+
+    // Compared in a tab of its own; choosing there settles it here.
+    clickLink(app, "Compare");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.find("gitDiffChoice3").visible; })) << state(app);
+    EXPECT_TRUE(has(app.property("gitDiffOldTitle", "text"), "Mine: main")) << app.property("gitDiffOldTitle", "text");
+    app.click("gitDiffChoice3");
+    ASSERT_TRUE(barSays(app, "1 settled")) << state(app);
+    EXPECT_TRUE(barSays(app, "Similar lines from both sides"));
+    EXPECT_TRUE(has(app.textOf("cppEditorText"), "void sync(int retries);")) << app.textOf("cppEditorText");
+    EXPECT_TRUE(has(app.textOf("cppEditorText"), "bool sync();")) << app.textOf("cppEditorText");
+
+    app.click("conflictUndo");
+    ASSERT_TRUE(barSays(app, "Conflict 1 of 2")) << "one undo brings all of it back";
+    clickLink(app, "Keep Theirs");
+    ASSERT_TRUE(barSays(app, "Conflict 1 of 1")) << state(app);
+    clickLink(app, "Keep Mine");
+    ASSERT_TRUE(barSays(app, "No conflicts left")) << state(app);
+    app.click("conflictPrimary");
+    ASSERT_TRUE(barSays(app, "1 file to settle")) << state(app);
+    EXPECT_EQ(readFile(repo.file("a.cpp")), "int before;\nbool sync();\nbool syncAll();\nint one;\nint two;\nint three;\nint last = 3;\n");
+
+    app.click("conflictPrimary");   // the next file
+    ASSERT_TRUE(waitFor(std::chrono::seconds(15), [&]() { return has(app.textOf("cppEditorText"), "int theirs;"); })) << state(app);
+    ASSERT_TRUE(barSays(app, "Conflict 1 of 1")) << state(app);
+    clickLink(app, "Keep Mine");
+    ASSERT_TRUE(barSays(app, "No conflicts left")) << state(app);
+    app.click("conflictPrimary");
+    ASSERT_TRUE(barSays(app, "Every conflict is settled")) << state(app);
+    ASSERT_TRUE(enabled(app, "gitCommitStaged")) << state(app);
+    app.click("gitCommitStaged");
+    ASSERT_TRUE(changesAre(app, "")) << changes(app);
+    EXPECT_TRUE(has(repo.git("log -1 --format=%s:%P"), "Merge branch 'feature':")) << repo.git("log -1");
+    EXPECT_FALSE(has(repo.git("grep -n -e '<<<<<<<' HEAD"), "a.cpp"));
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return !app.find("conflictBar").visible; }));
+}
+
+TEST(GitGui, StagingAFileWithMarkersAsksAndAMergeCanBeGivenUp) {
+    Repo repo;
+    makeConflicts(repo);
+    repo.git("merge feature");
+    guitest::App app(CODETOOLS_EXE, repo.arguments());
+    app.chooseMenuItem("menuBar", "Git", "Commit...");
+    ASSERT_TRUE(changesAre(app, "conflict a.cpp conflicted, 2 conflicts, conflict b.cpp conflicted, 1 conflict")) << changes(app);
+    app.clickAt(app.find("gitStageAll").center(), true, false);
+    ASSERT_TRUE(boxSays(app, "2 files still have conflict markers")) << app.messageBoxText();
+    app.pressKey('N');
+    ::Sleep(500);
+    EXPECT_TRUE(has(repo.git("status --porcelain"), "UU a.cpp"));
+    app.clickAt(app.find("gitGiveUpMerge").center(), true, false);
+    ASSERT_TRUE(boxSays(app, "Give up the merge?")) << app.messageBoxText();
+    app.pressKey('Y');
+    ASSERT_TRUE(changesAre(app, "")) << changes(app);
+    EXPECT_FALSE(fs::exists(repo.project() / ".git" / "MERGE_HEAD"));
+    EXPECT_FALSE(app.find("gitMergeRow").visible);
+    EXPECT_EQ(app.textOf("gitMessage"), "") << "git's message goes with the merge";
+}
+
 TEST(GitGui, AnSshKeyIsMadeWithItsPassphrase) {
     Repo repo;
     repo.git("remote add origin https://example.invalid/team/app.git");
