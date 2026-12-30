@@ -48,6 +48,7 @@
 //                   " resume=<start's resumeSessionId> model=<start's model, or setModel's>"; each turnEnd names the
 //                   session "sess-<n>", n counting the starts
 //   slowEcho        echo, but the turn waits for interrupt (a turn that keeps running)
+//   noEngine        echo, but the first start gets error engineMissing (Claude Code isn't installed yet)
 //   echoExpired     echo, but a start that resumes a session gets error sessionNotFound (the engine lost it)
 //   Every scenario: findSession -> sessionFound (found, path C:\fake\<id>.jsonl); deleteSession -> sessionDeleted;
 //   setModel -> modelSet
@@ -287,6 +288,7 @@ int main(int argc, char** argv) {
     std::string resume;            // start's resumeSessionId
     std::string model;             // start's model, then setModel's
     int starts = 0;
+    bool engineAsked = false;
     int approvalTurn = 0;
     int approvalStep = 0;
     while (std::getline(std::cin, line)) {
@@ -308,6 +310,11 @@ int main(int argc, char** argv) {
             if (scenario == "echoExpired" && !resume.empty()) {
                 send(R"({"type":"error","conversationId":"c1","kind":"sessionNotFound","sessionId":")" + resume +
                      R"(","text":"The engine no longer has this conversation, so it cannot continue."})");
+                continue;
+            }
+            if (scenario == "noEngine" && !engineAsked) {
+                engineAsked = true;
+                send(R"({"type":"error","conversationId":"c1","kind":"engineMissing","text":"Claude Code isn't installed."})");
                 continue;
             }
             ++starts;
@@ -387,7 +394,7 @@ int main(int argc, char** argv) {
             } else if (scenario == "maxTurns") {
                 send(R"({"type":"delta","conversationId":"c1","text":"maxTurns=)" + maxTurns + R"( "})");
                 turnEnd("maxTurns");
-            } else if (scenario == "echo" || scenario == "slowEcho" || scenario == "echoExpired") {
+            } else if (scenario == "echo" || scenario == "slowEcho" || scenario == "echoExpired" || scenario == "noEngine") {
                 const std::string fence = "\\n````````````\\n";
                 send(R"({"type":"delta","conversationId":"c1","text":"SENT)" + fence + rawString(line, "text") + fence +
                      "conventions=" + std::to_string(conventions) + " resume=" + resume + " model=" + model + "\"}");

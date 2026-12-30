@@ -11,11 +11,14 @@ import asyncio
 import dataclasses
 import json
 import os
+import re
+import subprocess
 import sys
 import threading
 import time
 import uuid
 import warnings
+from pathlib import Path
 from typing import Any, Callable
 
 # The IDE's read-only MCP tools are pre-approved on purpose (the IDE gates them itself), so they skip can_use_tool;
@@ -29,6 +32,13 @@ PATH_CHECK_TIMEOUT_SECONDS = 10
 PATH_HOOK_TIMEOUT_SECONDS = 30   # the engine's wait for path_hook; longer than the path check's own
 TOOL_RESULT_CHARS = 2000
 SERVER = "codetools"
+
+# The engine is the user's own Claude Code: codetools doesn't ship one. Not older than the one this SDK version was made with:
+# the billing checks (plan §5a) read what the engine reports.
+MINIMUM_ENGINE = (2, 1, 348)
+ENGINE_VERSION_TIMEOUT_SECONDS = 20
+INSTALL_ENGINE = ("In PowerShell, run  irm https://claude.ai/install.ps1 | iex  and then  claude  once to sign in. After that, "
+                  "send your prompt again.")
 
 # Variables that choose credentials or a billed provider (plan §5a rule 1). The IDE leaves them all out; only its own
 # API-key setting adds ANTHROPIC_API_KEY back, with API_KEY_MARKER.
@@ -103,6 +113,37 @@ def find_session_file(session_id: str, cwd: str | None) -> str | None:
 
 
 # ---- guards (pure functions, tested on their own) ----
+
+def engine_version(exe: str) -> tuple[int, ...] | None:
+    """What `claude.exe --version` says; None when it can't be read. Sends nothing."""
+    try:
+        done = subprocess.run([exe, "--version"], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=ENGINE_VERSION_TIMEOUT_SECONDS,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.match(r"(\d+)\.(\d+)\.(\d+)", done.stdout.strip())
+    return tuple(int(part) for part in match.groups()) if match else None
+
+
+def find_engine(env: dict[str, str], version_of: Callable[[str], tuple[int, ...] | None] = engine_version) -> tuple[str | None, str]:
+    """The user's claude.exe, or None and what to tell them. PATH's absolute folders (never the working directory), then the
+    native installer's folder. Not npm's claude.cmd: the SDK refuses batch files."""
+    folders = [folder.strip('"') for folder in env.get("PATH", "").split(os.pathsep)]
+    folders.append(os.path.join(env.get("USERPROFILE", ""), ".local", "bin"))
+    exe = next((str(Path(folder) / "claude.exe") for folder in folders
+                if Path(folder).is_absolute() and os.path.isfile(Path(folder) / "claude.exe")), None)
+    if exe is None:
+        return None, "The Claude panel uses your own Claude Code, and it isn't installed (no claude.exe found). " + INSTALL_ENGINE
+    version = version_of(exe)
+    needed = ".".join(map(str, MINIMUM_ENGINE))
+    if version is None:
+        return None, f"{exe} didn't say its version, so the panel won't use it. It needs Claude Code {needed} or later."
+    if version < MINIMUM_ENGINE:
+        return None, (f"Your Claude Code is {'.'.join(map(str, version))} ({exe}), and the panel needs {needed} or later. "
+                      "Run  claude update  in a terminal, then send your prompt again.")
+    return exe, ""
+
 
 def credential_variables(env: dict[str, str]) -> list[str]:
     """The credential-choosing variables set (non-empty) in env."""
@@ -284,6 +325,8 @@ class Sidecar:
         self.allowed_this_conversation: set[str] = set()
         self.system_append = SYSTEM_APPEND
         self.find_session = find_session_file
+        self.find_engine = lambda: find_engine(dict(os.environ))
+        self.engine: str | None = None
         self.delete_session = lambda session_id, cwd: sdk.delete_session(session_id, directory=cwd or None)
         self.pending_model: str | None = None   # a model change asked for during a turn
         self.protocol_errors = 0
@@ -329,6 +372,10 @@ class Sidecar:
             # The engine no longer has it: say so instead of starting a different conversation under its name.
             self.send({"type": "error", "conversationId": self.conversation_id, "kind": "sessionNotFound",
                        "sessionId": resume, "text": "The engine no longer has this conversation, so it cannot continue."})
+            return
+        self.engine, problem = await asyncio.to_thread(self.find_engine)
+        if self.engine is None:
+            self.send({"type": "error", "conversationId": self.conversation_id, "kind": "engineMissing", "text": problem})
             return
         options = self.options(msg)
         self.client = self.client_factory(options)
@@ -470,6 +517,7 @@ class Sidecar:
         sdk = self.sdk
         server = {"command": start["bridge"], "args": ["--no-launch", "--pipe", start["pipe"]]}
         return sdk.ClaudeAgentOptions(
+            cli_path=self.engine,
             cwd=start.get("cwd") or None,
             model=start.get("model") or None,
             resume=start.get("resumeSessionId") or None,

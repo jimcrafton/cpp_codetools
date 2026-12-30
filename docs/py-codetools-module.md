@@ -124,7 +124,7 @@ print("exit code", state["exitCode"])
   and it can import the modules beside it, which are read again on each run. Python's own modules win over ones of the same name.
 - Nothing runs by itself, not when a folder opens either: a cloned repository's scripts wait to be picked.
 - The `.gitignore` the IDE writes in a new `.codetools` lets git see `scripts/`. One that is already there is left alone; to share
-  scripts there, make it `*`, `!.gitignore`, `!scripts/`, `!scripts/**`, one to a line.
+  scripts there, make it `*`, `!.gitignore`, `!project.json5`, `!scripts/`, `!scripts/**`, one to a line.
 - Claude and other MCP clients ask with `run_script`. The file opens in the editor and the request bar asks **every time, at the
   `full` policy too**. Exactly the text shown runs; a file that changed meanwhile doesn't.
 - For `run_script`, the other `.py` files in the script's folder and its subfolders are recorded when the question goes up. The

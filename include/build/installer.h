@@ -14,6 +14,17 @@ namespace build {
 // The config's name, in the opened folder.
 inline constexpr const char* kInstallerConfig = "installer.json5";
 
+// What the project says about itself, for every clone of it: { installer: "deploy/installer.json5" }. It goes into git.
+inline constexpr const char* kProjectFile = ".codetools/project.json5";
+
+// The folder's installer settings, which may not exist yet: where kProjectFile says, else kInstallerConfig in the folder. Empty, with
+// `error`, when kProjectFile can't be read or names a place checkInstallerPlace refuses.
+std::filesystem::path installerConfigFile(const std::filesystem::path& folder, std::string& error);
+// Why a path from the folder can't be the installer settings' place; "" when it can.
+std::string checkInstallerPlace(const std::filesystem::path& folder, const std::string& place);
+// Writes it in kProjectFile, whose other keys and comments stay.
+bool setInstallerPlace(const std::filesystem::path& folder, const std::string& place, std::string& error);
+
 // The IDE's option for winstaller.exe (empty: found by itself). Process-wide, like setBobToolOptions().
 void setWinstallerOption(const std::filesystem::path& exe);
 
@@ -26,6 +37,7 @@ std::filesystem::path findWinstaller(const std::filesystem::path& named, const s
 struct InstallerFiles {
     std::filesystem::path stage;   // the collected files. The IDE's own: emptied by every run, never a folder of the user's
     std::filesystem::path msi;     // named after the opened folder
+    std::filesystem::path version; // the build's own version, if its install() rules write one (kBuildVersion)
 };
 InstallerFiles installerFiles(const std::filesystem::path& folder, const std::filesystem::path& buildDir);
 
@@ -45,6 +57,7 @@ public:
 
 private:
     std::filesystem::path folder_;
+    std::filesystem::path config_;
     std::filesystem::path winstaller_;
     InstallerFiles files_;
 };

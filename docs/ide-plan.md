@@ -173,13 +173,14 @@ checked by a GUI test, only that the dialog reads the reloaded values.
 ### I-2 Workspace and session
 
 **Status 2026-12-17: built, user-checked live.** Decision (open question 2): per-workspace state lives in the opened folder, in `.codetools\`,
-as VS does with `.vs\`. When the IDE makes that folder it also writes `.codetools\.gitignore` that hides all but `scripts\`; an existing
+as VS does with `.vs\`. When the IDE makes that folder it also writes `.codetools\.gitignore` that hides all but `scripts\` and `project.json5`; an existing
 folder is left as it is. A cloned repo can ship its own `.codetools\`, so **nothing read from it grants a permission**.
-Three places:
+The places:
 
 | Where | What |
 |---|---|
 | `%LOCALAPPDATA%\codetools\session.json5` | window, recent folders (10), last folder, folders MCP may open (`mcpApprovedFolders`) |
+| `<folder>\.codetools\project.json5` | what the project says for every clone: where its installer settings are |
 | `<folder>\.codetools\workspace.json5` | docks, open tabs (path, line, column, first visible line, active), preset and target, launch settings per target |
 | `%LOCALAPPDATA%\codetools\workspaces\<key>\private.json5` | MCP-approved files, dumps and reads; the Claude panel's *Always allow* groups; open tabs outside the folder; the "Start Debugging..." launch. Later the Claude conversations (C-5) |
 
@@ -588,14 +589,26 @@ folders used for every project, in the user's `settings.json5`; an opened folder
 - The files are collected in `installer/codetools-stage` in the build folder, emptied by every run. An `install()` rule with an
   absolute `DESTINATION` is an error: it would write outside that folder.
 - bob has no install step: the config's own `source` is what ships.
+- The settings file is `installer.json5` in the opened folder, unless the project names another place in it: **Settings file** in Installer
+  Settings, kept as `installer` in `.codetools/project.json5`. That file is the project's, for bob and CMake alike, and goes into git
+  (a `.codetools/.gitignore` from before 2026-12-29 hides it: `git add -f`). A place outside the folder is refused. The file's own `icon`
+  and `source` paths start from the folder it is in.
 - winstaller's errors go to Problems, at their line in `installer.json5`. A Debug build gives a warning.
 - Build > **Installer Settings...** makes or changes `installer.json5`; comments and other keys stay. The id is locked once the
   file has one. Two or more shortcuts or file types are edited in the file.
-- `winstaller.exe`: the option in Tools and Directories, then beside `codetools.exe` (the installer puts it there), then `PATH`.
+- `winstaller.exe`: the option in Tools and Directories, then beside `codetools.exe` (our installer puts it there, and so does a build
+  here when `CPPCODETOOLS_WINSTALLER_ROOT` has a Release one), then `PATH`.
+- `version: "build"` (typed in the dialog or the file) takes the version from `<build folder>/installer/version.txt`, which an
+  `install()` rule of the project has to write. Without it the run fails.
+- **codetools itself** (2026-12-29): open this repo, pick the preset **Installer**, Build > Build Installer. The preset has a build folder of
+  its own (`out/ninja/installer`), so the running IDE isn't replaced, and no tests or GUI test automation.
+  `cmake/installcheck.cmake` refuses any other build, and gives the version from `VERSION.state`. `tools/installer/package.py` does the
+  same from the command line, and checks the files. `claude.exe` isn't shipped: the Claude panel uses the user's own. The config is `deploy/installer.json5`,
+  as `.codetools/project.json5` says.
 - The templates with a program have `install()` rules, with the C++ runtime. The static library has none.
 - MCP's `run_command` can't run these commands at the standard policy: they can open a dialog.
 - Tests: cppbuild_tests `Installer*` (real MSIs, never installed), ide_tests `ProjectTemplates*`, codetools_guitests
-  `CodetoolsInstallerGui*`.
+  `CodetoolsInstallerGui*` (`DISABLED_CodetoolsPacksItself` builds the preset, so it runs only when asked for).
 
 **Status 2026-12-23: NP-3's templates are built** (feature 34): shared library with a program that uses it, bob library with a
 program that imports it, C++ app + bob DLL, and newui app.

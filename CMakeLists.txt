@@ -580,8 +580,10 @@ endif()
 if(MSVC)
     target_compile_options(cppbuild PRIVATE /utf-8)
 endif()
-# winstaller.exe makes the installers (Build > Build Installer). The IDE finds it when it runs; this one is for the tests.
+# winstaller.exe makes the installers (Build > Build Installer). This one is for the tests, goes beside a codetools.exe
+# built here, and ships in its installer.
 set(CPPCODETOOLS_WINSTALLER_ROOT "D:/code/winstaller" CACHE PATH "A winstaller checkout with a built winstaller.exe")
+set(CPPCODETOOLS_WINSTALLER "${CPPCODETOOLS_WINSTALLER_ROOT}/out/ninja/ninja-release/winstaller.exe")
 
 # The bundled Python (cmake/python.cmake): the Claude panel's sidecar and the embedded interpreter.
 option(CPPTOOLS_CLAUDE_PANEL "Bundle the Claude panel's Python sidecar with codetools" ON)
@@ -1084,7 +1086,11 @@ if(MSVC)
     target_link_options(codetools PRIVATE $<$<CONFIG:Release>:/ENTRY:mainCRTStartup>)
 endif()
 
-# What the installer ships (tools/installer/package.py).
+if(EXISTS "${CPPCODETOOLS_WINSTALLER}")
+    cpptools_runtime_copy(codetools winstaller "${CPPCODETOOLS_WINSTALLER}" "")
+endif()
+
+# What the installer ships.
 include(cmake/install.cmake)
 
 # GoogleTest - Testing Framework
@@ -1097,6 +1103,12 @@ include(cmake/install.cmake)
 # *defining* them at configure time, so without this guard the two copies collide on the same
 # target names (CMP0002). Whichever copy configures first wins; either is fine since both are the
 # same googletest release.
+
+# Tests and benchmarks; OFF for the preset "Installer", which builds what ships.
+option(CPPTOOLS_TESTS "Build the tests and benchmarks" ON)
+if(NOT CPPTOOLS_TESTS)
+    return()
+endif()
 
 if(NOT TARGET gtest_main)
     set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)

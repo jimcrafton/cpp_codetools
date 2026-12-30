@@ -102,8 +102,8 @@ namespace codetools
         // The defaults when a file is missing or unreadable. `notes` gets a line for the user about anything not used.
         SharedState loadShared(std::vector<std::string>& notes) const;
         PrivateState loadPrivate(std::vector<std::string>& notes) const;
-        // git sees only the project's scripts, and this file, so a clone has it too.
-        static constexpr const char* kGitignore = "*\n!.gitignore\n!scripts/\n!scripts/**\n";
+        // git sees only the project's scripts and project.json5 (build/installer.h), and this file, so a clone has it too.
+        static constexpr const char* kGitignore = "*\n!.gitignore\n!project.json5\n!scripts/\n!scripts/**\n";
         // Makes .codetools\ when the folder has none. Its .gitignore is written with the first state file, unless there is one.
         bool saveShared(const SharedState& state) const;
         bool savePrivate(PrivateState state) const;

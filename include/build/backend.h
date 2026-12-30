@@ -47,6 +47,8 @@ struct BuildStep {
     std::vector<std::string> command;
     std::function<std::unique_ptr<OutputParser>()> parser;   // what reads the command's output; empty: the backend's
     std::function<bool(const std::function<void(const std::string&)>& say, std::string& error)> work;
+    // The last changes to `command`, by what the steps before it made. False, with `error`: the step fails.
+    std::function<bool(std::vector<std::string>& command, std::string& error)> ready;
 };
 
 // Thread-safe: the session calls it from the UI thread, the MCP pipe and its worker.

@@ -729,7 +729,14 @@ namespace codetools
 
     std::filesystem::path BuildController::installerConfig() const
     {
-        return session_.folder() / build::kInstallerConfig;
+        std::string error;
+        const std::filesystem::path file = build::installerConfigFile(session_.folder(), error);
+        if (file.empty())
+        {
+            context_->documents->open((session_.folder() / std::filesystem::u8path(build::kProjectFile)).wstring());
+            context_->status(error);
+        }
+        return file;
     }
 
     std::filesystem::path BuildController::installerFile() const
@@ -741,7 +748,8 @@ namespace codetools
     void BuildController::buildInstaller()
     {
         std::error_code ec;
-        if (!std::filesystem::exists(installerConfig(), ec) && !editInstallerSettings())
+        const std::filesystem::path config = installerConfig();
+        if (config.empty() || (!std::filesystem::exists(config, ec) && !editInstallerSettings()))
         {
             return;
         }
@@ -763,12 +771,17 @@ namespace codetools
     {
         using CodeToolsVsix::EditStatus;
         const std::filesystem::path folder = session_.folder();
-        const std::filesystem::path file = installerConfig();
+        std::filesystem::path file = installerConfig();
+        if (file.empty())
+        {
+            return false;
+        }
+        const std::string place = file.lexically_relative(folder.lexically_normal()).generic_u8string();
+        bool bob = false;
         std::error_code ec;
         const bool exists = std::filesystem::exists(file, ec);
         build::InstallerConfig config;
         CodeToolsVsix::DocumentSnapshot was;
-        std::string shipped;   // a new file's "source"
         if (exists)
         {
             // The live text: an open tab's, else the file's. Both answer before getText returns.
@@ -788,7 +801,7 @@ namespace codetools
         else
         {
             const std::shared_ptr<build::Backend> backend = session_.backend();
-            const bool bob = backend != nullptr && backend->kind() == build::BobBackend::kKind;
+            bob = backend != nullptr && backend->kind() == build::BobBackend::kKind;
             config.settings.name = folder.filename().u8string();
             config.settings.version = "1.0.0";
             for (const build::TargetInfo& t : session_.targets())
@@ -799,19 +812,33 @@ namespace codetools
                     break;
                 }
             }
-            if (bob)
-            {
-                shipped = session_.binaryDir().lexically_relative(folder).generic_u8string();
-            }
         }
 
-        InstallerSettingsDialog dialog(config);
+        InstallerSettingsDialog dialog(config, folder, place, exists);
         if (dialog.showModal(context_->frame) != newui::DialogResult::Ok || !dialog.result())
         {
             return false;
         }
+        if (dialog.place() != place)
+        {
+            file = (folder / std::filesystem::u8path(dialog.place())).make_preferred();
+            const bool there = std::filesystem::is_regular_file(file, ec);
+            std::string error;
+            if (!build::setInstallerPlace(folder, dialog.place(), error))
+            {
+                context_->status(error);
+                return false;
+            }
+            if (there)
+            {
+                return editInstallerSettings();   // that file's settings, not the ones just shown
+            }
+            std::filesystem::create_directories(file.parent_path(), ec);   // a failure shows when the file is written
+        }
         if (!exists)
         {
+            // A new file's "source": from its own folder.
+            const std::string shipped = bob ? session_.binaryDir().lexically_relative(file.parent_path()).generic_u8string() : std::string();
             std::ofstream out(file, std::ios::binary);
             out << newui::wideToUtf8(build::newInstallerConfig(*dialog.result(), shipped));
             out.close();
@@ -821,7 +848,7 @@ namespace codetools
                 return false;
             }
             context_->documents->open(file.wstring());
-            context_->status("Made installer.json5.");
+            context_->status("Made " + dialog.place() + ".");
             return true;
         }
         const std::optional<std::wstring> changed = build::changeInstallerConfig(was.text, config, *dialog.result());
@@ -836,10 +863,10 @@ namespace codetools
         }
         if (status != EditStatus::Ok || !context_->documents->saveFile(file.wstring()))
         {
-            context_->status("installer.json5 could not be changed" + std::string(status == EditStatus::VersionMismatch ? ": it changed meanwhile, try again" : ""));
+            context_->status(place + " could not be changed" + std::string(status == EditStatus::VersionMismatch ? ": it changed meanwhile, try again" : ""));
             return false;
         }
-        context_->status("Changed installer.json5.");
+        context_->status("Changed " + place + ".");
         return true;
     }
 

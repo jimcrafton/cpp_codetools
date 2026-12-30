@@ -63,7 +63,8 @@
   cmd /c '"C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat" && cd /d D:\code\cpp_codetools && cmake --build build --config Debug --target cppoutline cpptools_tests'
 ```
 - Main targets: `codetools` (the IDE), `testharness`, `cppoutline`; test exes are `*_tests` (`unittests/CMakeLists.txt`)
-  and `codetools_guitests` (`guitest/`). The IDE is built from the `ninja-debug` / `ninja-release` presets.
+  and `codetools_guitests` (`guitest/`). The IDE is built from the `ninja-debug` / `ninja-release` presets;
+  `installer` is what its MSI ships. A new file the IDE needs beside its exe goes in `cmake/install.cmake` too.
 - Redirect build output to a log and grep for `error `/`Build FAILED`; inline output gets truncated.
 - New exe linking `libclang::libclang`: call `cpptools_copy_libclang_dll(target)`.
 - New `extension/NativeEditControls/*.cpp`: add to the `nativeeditcontrols_core` OBJECT library list only

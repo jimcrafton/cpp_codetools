@@ -49,7 +49,9 @@ Decisions proposed:
 
 **Verified by the C-0 spike (2026-12-15, `claude-agent-sdk` 0.2.195, `tools/claude_panel/spike.py`):**
 - The option names above are right (`ClaudeAgentOptions`). The wheel bundles the engine
-  (`_bundled/claude.exe`, ~300 MB), so nothing is needed on PATH. Python 3.10+.
+  (`_bundled/claude.exe`, ~300 MB). Python 3.10+. **Not used since 2026-12-29:** the panel runs the user's own Claude Code
+  (`claude.exe` on PATH, then `~/.local/bin`), in our builds too, and the installer leaves the bundled one out. Older than the SDK's
+  own version (`MINIMUM_ENGINE`) is refused before anything is sent, because the billing checks read what the engine reports.
 - `can_use_tool(name, input, context)` returns `PermissionResultAllow()` / `PermissionResultDeny(message=...)`. It is
   never consulted for tools in `allowed_tools` (the SDK warns about this), which is how reading skips the card.
 - Isolation: `setting_sources=[]` keeps out the user's settings, hooks and CLAUDE.md files, but **not** their claude.ai

@@ -59,6 +59,8 @@ if(CPPTOOLS_CLAUDE_PANEL OR CPPTOOLS_SCRIPTING)
         REGEX "/python/(include|libs|tcl|Scripts)$" EXCLUDE
         REGEX "/python/Lib/(test|idlelib|tkinter|turtledemo|ensurepip|venv|lib2to3|pydoc_data)$" EXCLUDE
         REGEX "/site-packages/(pip|pip-[^/]*)$" EXCLUDE
+        # The SDK's own claude.exe isn't ours to give out: the panel uses the user's (claude_panel.py, find_engine).
+        REGEX "/claude_agent_sdk/_bundled$" EXCLUDE
         PATTERN "__pycache__" EXCLUDE
         PATTERN "pythonw.exe" EXCLUDE
         PATTERN "_test*.pyd" EXCLUDE

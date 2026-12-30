@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import unittest
 from pathlib import Path
@@ -118,6 +119,7 @@ class Harness:
             return client
 
         self.sidecar = cp.Sidecar(sdk, factory, self.sent.append, approval_timeout=5)
+        self.sidecar.find_engine = lambda: ("C:\\x\\claude.exe", "")
 
     @property
     def client(self):
@@ -481,6 +483,69 @@ class PaidUsageTests(unittest.IsolatedAsyncioTestCase):
         await h.prompt()
         self.assertFalse(h.of("paidUsageDetected"))
         self.assertFalse(h.of("paidOfferRefused"))
+
+
+class EngineTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+    def install(self, *parts):
+        exe = self.root.joinpath(*parts, "claude.exe")
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        exe.write_bytes(b"")
+        return str(exe)
+
+    def find(self, path="", version=cp.MINIMUM_ENGINE):
+        return cp.find_engine({"PATH": path, "USERPROFILE": str(self.root / "home")}, lambda exe: version)
+
+    def test_path_comes_before_the_installers_folder(self):
+        home = self.install("home", ".local", "bin")
+        self.assertEqual(self.find(), (home, ""))
+        tools = self.install("tools")
+        self.assertEqual(self.find(str(self.root / "tools")), (tools, ""))
+
+    def test_none_installed_says_how_to_get_it(self):
+        (self.root / "npm").mkdir()
+        (self.root / "npm" / "claude.cmd").write_bytes(b"")
+        exe, text = self.find(str(self.root / "npm"))
+        self.assertIsNone(exe)
+        self.assertIn("install.ps1", text)
+
+    def test_the_working_directory_is_never_searched(self):
+        self.install("here")
+        before = os.getcwd()
+        self.addCleanup(os.chdir, before)
+        os.chdir(self.root / "here")
+        self.assertIsNone(self.find(os.pathsep.join([".", ""]))[0])
+        os.chdir(before)
+
+    def test_an_old_or_silent_one_is_refused(self):
+        self.install("home", ".local", "bin")
+        exe, text = self.find(version=(2, 1, 347))
+        self.assertIsNone(exe)
+        self.assertIn("claude update", text)
+        self.assertIsNone(self.find(version=None)[0])
+        self.assertIsNotNone(self.find(version=(2, 2, 0))[0])
+
+    def test_a_program_that_is_no_claude_has_no_version(self):
+        self.assertIsNone(cp.engine_version(self.install("broken")))
+
+    def test_the_minimum_is_the_sdks_own(self):
+        from claude_agent_sdk._cli_version import __cli_version__
+        self.assertEqual(".".join(map(str, cp.MINIMUM_ENGINE)), __cli_version__)
+
+    async def test_nothing_starts_without_one_and_a_later_start_works(self):
+        h = Harness()
+        h.sidecar.find_engine = lambda: (None, "not installed")
+        await h.start()
+        self.assertEqual((h.of("error")[0]["kind"], h.of("error")[0]["text"]), ("engineMissing", "not installed"))
+        self.assertEqual(h.clients, [])
+        h.sidecar.find_engine = lambda: ("C:\\x\\claude.exe", "")
+        await h.start()
+        self.assertEqual(h.client.options.cli_path, "C:\\x\\claude.exe")
+        self.assertTrue(h.of("started"))
 
 
 class ErrorTests(unittest.IsolatedAsyncioTestCase):

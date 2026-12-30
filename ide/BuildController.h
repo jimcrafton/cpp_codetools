@@ -90,7 +90,7 @@ namespace codetools
 
         // Saves the open documents, re-reads the presets and starts the action; false (and why) when it cannot start.
         bool run(build::Action action, const std::string& target, std::string& error);
-        // Installer Settings...: makes or changes the folder's installer.json5. False when nothing was saved.
+        // Installer Settings...: makes or changes the folder's installer settings, or names another file for them. False when nothing was saved.
         bool editInstallerSettings();
         build::BuildSession& session() { return session_; }
 
