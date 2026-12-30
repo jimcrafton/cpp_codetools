@@ -120,6 +120,9 @@ struct Snapshot {
     SessionState state = SessionState::Idle;
     StopInfo stop;
     std::optional<uint32_t> exitCode;
+    // The program's process, from the first stop until it exits or is detached (its pid may be reused then); empty for a dump.
+    // For a program on another computer it is the pid there: never look it up on this one.
+    std::optional<uint32_t> processId;
     SourceLocation current; // the selected frame's: the top one, but the bob line that failed at a Trap
     uint32_t selectedFrame = 0; // where locals and evaluate look; a stop sets it
     uint64_t stops = 0; // counts stops, so two at one address can be told apart

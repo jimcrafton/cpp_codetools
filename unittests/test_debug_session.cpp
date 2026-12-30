@@ -53,6 +53,34 @@ TEST(DebugSession, LaunchStopsAtInitialBreakThenRunsToExit) {
     EXPECT_EQ(*snap.exitCode, 0u);
 }
 
+TEST(DebugSession, TheProcessIdIsThereWhileTheProgramIs) {
+    DebugSession s;
+    EXPECT_FALSE(s.snapshot().processId.has_value());
+    for (int run = 0; run < 2; ++run) {
+        ASSERT_TRUE(s.launch(fixtureLaunch()).ok);
+        EXPECT_FALSE(run == 1 && s.snapshot().state == SessionState::Launching && s.snapshot().processId.has_value()) << "the last run's";
+        const Snapshot first = s.waitForStop();
+        ASSERT_EQ(first.stop.kind, StopKind::InitialBreak) << first.error;
+        ASSERT_TRUE(first.processId.has_value());
+        HANDLE process = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, *first.processId);
+        ASSERT_NE(process, nullptr);
+        wchar_t path[MAX_PATH] = {};
+        DWORD length = MAX_PATH;
+        EXPECT_TRUE(::QueryFullProcessImageNameW(process, 0, path, &length));
+        ::CloseHandle(process);
+        EXPECT_EQ(std::filesystem::path(path).filename(), std::filesystem::path(DEBUG_FIXTURE_EXE).filename());
+
+        ASSERT_TRUE(s.resume().ok);
+        const Snapshot last = s.waitForStop();
+        ASSERT_EQ(last.state, SessionState::Exited);
+        EXPECT_FALSE(last.processId.has_value());
+    }
+    ASSERT_TRUE(s.launch(fixtureLaunch("spin")).ok);
+    ASSERT_TRUE(s.waitForStop().processId.has_value());
+    s.terminate();
+    EXPECT_FALSE(s.snapshot().processId.has_value());
+}
+
 TEST(DebugSession, TheLaunchsEnvironmentReachesTheProgram) {
     DebugSession s;
     LaunchOptions o = fixtureLaunch("env");
@@ -632,6 +660,7 @@ TEST(DebugDump, OpenInspectButCannotRun) {
     ASSERT_TRUE(s.openDump(paths::CheckedPath::check(dump.wstring()), paths::SymbolPath::parse(exeDir())).ok);
     Snapshot snap = s.waitForStop();
     ASSERT_EQ(snap.state, SessionState::Paused) << snap.error << s.console();
+    EXPECT_FALSE(snap.processId.has_value());
     ASSERT_FALSE(snap.stack.empty());
     bool sawCompute = false;
     for (auto& f : snap.stack) {

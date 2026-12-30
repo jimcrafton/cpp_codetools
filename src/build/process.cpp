@@ -4,6 +4,7 @@
 #include "text.h"
 
 #include <windows.h>
+#include <psapi.h>
 
 #include <algorithm>
 #include <cwctype>
@@ -348,7 +349,8 @@ void Process::pump(LineHandler onLine, LineHandler onErrorLine, ExitHandler onEx
             ::CloseHandle(errorPipe_);
         }
         ::CloseHandle(process_);
-        ::CloseHandle(job_);   // KILL_ON_JOB_CLOSE: whatever the build left behind goes too
+        ::TerminateJobObject(job_, static_cast<UINT>(kKilledExitCode));   // whatever the build left behind goes too, also while usage() has the job open
+        ::CloseHandle(job_);
         readPipe_ = errorPipe_ = process_ = job_ = nullptr;
         running_ = false;
     }
@@ -425,6 +427,100 @@ bool Process::contains(unsigned long pid) const {
     const BOOL ok = ::IsProcessInJob(other, static_cast<HANDLE>(job_), &inJob);
     ::CloseHandle(other);
     return ok && inJob;
+}
+
+namespace {
+
+std::chrono::nanoseconds ticks(std::uint64_t hundredNanoseconds) {
+    return std::chrono::nanoseconds(hundredNanoseconds * 100);
+}
+
+std::uint64_t ticksOf(const FILETIME& time) {
+    return (static_cast<std::uint64_t>(time.dwHighDateTime) << 32) | time.dwLowDateTime;
+}
+
+// The job's running processes.
+std::vector<unsigned long> processesIn(HANDLE job) {
+    std::size_t room = 64;
+    for (;;) {
+        std::vector<ULONG_PTR> buffer(room + sizeof(JOBOBJECT_BASIC_PROCESS_ID_LIST) / sizeof(ULONG_PTR));
+        auto* list = reinterpret_cast<JOBOBJECT_BASIC_PROCESS_ID_LIST*>(buffer.data());
+        if (::QueryInformationJobObject(job, JobObjectBasicProcessIdList, list, static_cast<DWORD>(buffer.size() * sizeof(ULONG_PTR)), nullptr)) {
+            std::vector<unsigned long> pids;
+            for (DWORD i = 0; i < list->NumberOfProcessIdsInList; ++i) {
+                pids.push_back(static_cast<unsigned long>(list->ProcessIdList[i]));
+            }
+            return pids;
+        }
+        if (::GetLastError() != ERROR_MORE_DATA) {
+            return {};
+        }
+        room = 2 * (room > list->NumberOfAssignedProcesses ? room : list->NumberOfAssignedProcesses);   // more may start meanwhile
+    }
+}
+
+// Nullopt when `pid` has ended, isn't the job's any more (reused), or can't be read.
+std::optional<ProcessUsage::Entry> usageOf(unsigned long pid, HANDLE job) {
+    const Handle process(::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid));
+    BOOL inJob = FALSE;
+    if (!process || !::IsProcessInJob(process.get(), job, &inJob) || !inJob || ::WaitForSingleObject(process.get(), 0) != WAIT_TIMEOUT) {
+        return std::nullopt;
+    }
+    FILETIME created{};
+    FILETIME ended{};
+    FILETIME kernel{};
+    FILETIME user{};
+    PROCESS_MEMORY_COUNTERS_EX memory{};
+    if (!::GetProcessTimes(process.get(), &created, &ended, &kernel, &user) ||
+        !::GetProcessMemoryInfo(process.get(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory))) {
+        return std::nullopt;
+    }
+    ProcessUsage::Entry entry;
+    entry.pid = pid;
+    entry.creationTime = ticksOf(created);
+    entry.cpuTime = ticks(ticksOf(kernel) + ticksOf(user));
+    entry.privateBytes = memory.PrivateUsage;
+    entry.workingSet = memory.WorkingSetSize;
+    std::wstring path(32768, L'\0');
+    DWORD length = static_cast<DWORD>(path.size());
+    if (::QueryFullProcessImageNameW(process.get(), 0, path.data(), &length)) {
+        path.resize(length);
+        entry.name = text::narrow(path.substr(path.find_last_of(L'\\') + 1));
+    }
+    return entry;
+}
+
+} // namespace
+
+std::optional<ProcessUsage> Process::usage() const {
+    Handle job;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        HANDLE copy = nullptr;
+        if (!running_ || job_ == nullptr ||
+            !::DuplicateHandle(::GetCurrentProcess(), job_, ::GetCurrentProcess(), &copy, JOB_OBJECT_QUERY, FALSE, 0)) {
+            return std::nullopt;
+        }
+        job.reset(copy);
+    }
+    const std::vector<unsigned long> pids = processesIn(job.get());
+    if (pids.empty()) {
+        return std::nullopt;   // all ended; the worker hasn't noticed yet
+    }
+    ProcessUsage usage;
+    for (const unsigned long pid : pids) {
+        if (std::optional<ProcessUsage::Entry> entry = usageOf(pid, job.get())) {
+            usage.privateBytes += entry->privateBytes;
+            usage.workingSet += entry->workingSet;
+            usage.processes.push_back(std::move(*entry));
+        }
+    }
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting{};   // after the entries, so that it isn't less than their sum
+    if (!::QueryInformationJobObject(job.get(), JobObjectBasicAccountingInformation, &accounting, sizeof(accounting), nullptr)) {
+        return std::nullopt;
+    }
+    usage.cpuTime = ticks(static_cast<std::uint64_t>(accounting.TotalUserTime.QuadPart + accounting.TotalKernelTime.QuadPart));
+    return usage;
 }
 
 } // namespace build

@@ -558,6 +558,9 @@ struct DebugSession::Impl {
         {
             std::lock_guard<std::mutex> lock(mu);
             edit(snap);
+            if (snap.state == SessionState::Idle || snap.state == SessionState::Exited) {
+                snap.processId.reset();
+            }
             ++snap.version;
         }
         cv.notify_all();
@@ -846,8 +849,14 @@ struct DebugSession::Impl {
         eng->client->QueryInterface(IID_IDebugSystemObjects4, (void**)sys.GetAddressOf());
         ULONG64 handle = 0;
         if (sys && SUCCEEDED(sys->GetCurrentProcessHandle(&handle)) && !eng->isDump) {
-            std::lock_guard<std::mutex> lock(ctlMu);
-            targetProcess = (HANDLE)handle;
+            {
+                std::lock_guard<std::mutex> lock(ctlMu);
+                targetProcess = (HANDLE)handle;
+            }
+            ULONG pid = 0;
+            if (SUCCEEDED(sys->GetCurrentProcessSystemId(&pid))) {
+                publish([&](Snapshot& s) { s.processId = pid; });
+            }
         }
     }
 

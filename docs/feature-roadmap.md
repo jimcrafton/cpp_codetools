@@ -8,7 +8,7 @@ their headings, and a status note above "Proposed sequencing".*
 Companion docs: `ide-plan.md` (the IDE's milestones), `storage-and-caching.md` (caches), `nextgen-editor-plan.md`
 (struct layout, CFG ribbon, ownership tracing), `bluesky/bluesky.md` (feasibility of the visualization ideas),
 `class-view-plan.md`, `ide-bob-plan.md`, `ide-claude-panel-plan.md`, `debugger-plan.md`, `msi-tool-plan.md` (feature 40),
-`remote-host-plan.md` (feature 41).
+`remote-host-plan.md` (feature 41), `profiler-plan.md` (feature 42).
 
 ## Thesis
 
@@ -692,6 +692,12 @@ Linux with the same steps. Design, security, risks and decisions: `remote-host-p
 
 RH-0 to RH-3, in order, give the first useful result.
 
+### 42. Profiler and performance panel — *Planned* (2026-12-30)
+
+Run the selected program and see where its time went: hot list, flame graph, timeline, and on the code itself, with Clang explaining what is
+hot. Beside it a Performance panel with live CPU and memory of the running program, and heap snapshots. Steps, branches and risks:
+`profiler-plan.md`. On `master` first, for the panel's branch: `build::Process::usage()` and `dbg::Snapshot::processId`.
+
 ### 1. Never block a keystroke; layer semantics asynchronously — *Partly built*
 - Lexical highlighting on a worker: built (a whole-document pass each time). Keeping one `lex::SyntaxHighlighter` per
   document (CCE-11): **stays parked** after the 2026-12-21 baseline (whole-document pass median 0.16 ms, 9.2 ms for
@@ -1004,7 +1010,7 @@ Viability: **Now** (current stack, no new subsystem), **Bigger** (current stack,
 | Smart-pointer / ownership arrows between classes | VIS 2.1 | Built (relationship badges) | CL-4 |
 | Struct padding byte map + reorder action | VIS 2.5, NGE P1 | Now | Feature 12 |
 | VTable layout tree | VIS 2.5, BS §10 | Now | Feature 12 |
-| Cache-miss coloring | VIS 2.3 | Not as stated (needs VTune/PEBS, BS §9.3). Kept: static "layout risk" flag | Feature 12 |
+| Cache-miss coloring | VIS 2.3 | Per function: possible, through ETW hardware counters. Per field: not. Kept: static "layout risk" flag | Features 42, 12 |
 | CFG gutter ribbon (+ complexity, dead blocks) | VIS 6, NGE P2 | Now | M5 (CV-03..05) |
 | Ownership / leak tracing in one file | BS §11, NGE P3 | Now (spike verified) | Feature 6, M5 |
 | Cross-file ownership tracing | BS §12 | Bigger (CTU plumbing) | M5, after §11 |
@@ -1031,8 +1037,8 @@ Viability: **Now** (current stack, no new subsystem), **Bigger** (current stack,
 | Module lenses (export halo, import grafting, module graph) | UI | Deferred with feature 19 | Feature 19 |
 | AI ghost text / suggestions as AST blocks | UI | Research; belongs to the Claude panel track | Claude panel, after C-7 |
 | Time-travel gutter scrubber, live memory HUD | VIS 2.3, BS §9.2 | Research: separate stack; first move is a spike of the TTD Replay SDK | Debugger track |
-| Flame-graph gutters, live profiling heatmaps | VIS 2.7, UI | Not as stated (needs runtime traces). Kept: import a Tracy/ETW trace later, if wanted | Parked |
-| Thread contention ribbons / concurrency timelines | VIS 2.7, UI | Not as stated (runtime data) | Parked |
+| Flame-graph gutters, live profiling heatmaps | VIS 2.7, UI | Planned (`profiler-plan.md`) | Feature 42 |
+| Thread contention ribbons / concurrency timelines | VIS 2.7, UI | Planned: the timeline, from our own ETW collector (PF-6) | Feature 42 |
 | Marking (pie) menus | MM, `pie menu.docx` | Now; design done, nothing built, **not in the tracker** | Designer track |
 | Designer surfaces: Frame Map, Data Flow, Animations, Resources, Templates | DES | Tracked (DW-01..11) | Designer track |
 | Figma → newui JSON5 layout compiler | `figma-*-plan.md` | Bigger, standalone tool; **not in the tracker** | Designer track |
@@ -1053,7 +1059,7 @@ integration, live project checks.
 | **Address Sanitizer launch option**: MSVC ASan reports into Problems, stacks mapped to source | Launch Settings (I-5), DiagnosticParser | Now | Debugger track; complements feature 6 |
 | **Crash triage**: keep the dump, run `!analyze` through dbgeng, "Fix with Claude" at the faulting line | `debug.openDump`, C-4 entry points | Now | Debugger + Claude panel |
 | **Array / image visualizers while paused**: a buffer as a plot or bitmap (Image Watch style) | `ValueModel`, `MemoryReader` | Bigger | Debugger track |
-| **Sampling profiles from ETW (`wpr`)**: hot functions mapped to source | Windows' built-in recorder, no third-party SDK | Research | Reopens the parked flame-graph gutters |
+| **Sampling profiles from ETW (`wpr`)**: hot functions mapped to source | Windows' built-in recorder, no third-party SDK | Planned (`profiler-plan.md`) | Feature 42 |
 | **Claude in a git worktree**: larger agent tasks edit and build in a worktree, return as a reviewable diff | MCP tools, C-3 turn summary | Bigger | Claude panel, after C-7 |
 | **"Write a test for this" loop**: Claude writes, builds and runs the test through MCP until it passes | MCP build tools, feature 32 | Now, once 32 exists | Claude panel |
 | **Declaration-level C++ diff**: a moved function shows as moved, not rewritten | project index (CL-3a extents), like `lex` json5 diff | Bigger | Claude turn summaries, review |

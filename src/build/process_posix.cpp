@@ -491,6 +491,10 @@ bool Process::contains(unsigned long pid) const {
     return false;
 }
 
+std::optional<ProcessUsage> Process::usage() const {
+    return std::nullopt;   // later, from /proc
+}
+
 int runAndCapture(const ProcessOptions& options, std::vector<std::string>& lines, std::string& error) {
     Process process;
     int exitCode = -1;

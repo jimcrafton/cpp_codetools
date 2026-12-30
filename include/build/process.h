@@ -6,6 +6,8 @@
 // kill() finds what left the group. A program that a signal ends has the exit code 128 + signal, as in a shell.
 #pragma once
 
+#include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -49,6 +51,22 @@ struct ProcessOptions {
     std::function<void(std::size_t bytes)> oversizeLine;   // worker thread
 };
 
+// What a Process and everything it started use at one moment (Process::usage).
+struct ProcessUsage {
+    struct Entry {
+        unsigned long pid = 0;
+        std::uint64_t creationTime = 0;   // FILETIME ticks; with the pid it names one process, as a pid can be reused
+        std::string name;                 // the program's file name, UTF-8
+        std::chrono::nanoseconds cpuTime{0};   // user and kernel
+        std::uint64_t privateBytes = 0;
+        std::uint64_t workingSet = 0;
+    };
+    std::chrono::nanoseconds cpuTime{0};   // since the start, with the processes that have ended: more than the entries' sum
+    std::uint64_t privateBytes = 0;        // the entries' sum
+    std::uint64_t workingSet = 0;          // the entries' sum
+    std::vector<Entry> processes;          // the running ones that could be read
+};
+
 class Process;
 
 // Runs to the end and returns the exit code with every line; -1 (and `error`) when it cannot start.
@@ -80,6 +98,8 @@ public:
     bool running() const;
     // Process `pid` is the child or something it started (its job), while running.
     bool contains(unsigned long pid) const;
+    // CPU time and memory of the child and everything it started; nullopt when nothing runs. Any thread; kill() doesn't wait for it.
+    std::optional<ProcessUsage> usage() const;
     // With ProcessOptions::input: sends bytes to the child's stdin. Blocks while the pipe is full (kill() breaks
     // that); false once the child or the input is gone.
     bool write(const std::string& data);

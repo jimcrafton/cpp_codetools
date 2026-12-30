@@ -367,6 +367,100 @@ TEST(BuildProcess, KillEndsTheWholeTree) {
     EXPECT_FALSE(process.running());
 }
 
+namespace {
+
+// Waits until `process` runs the program `name`, and returns what usage() said then (empty after 10 s).
+std::optional<ProcessUsage> usageWith(const Process& process, const std::string& name) {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (std::chrono::steady_clock::now() < end) {
+        const std::optional<ProcessUsage> usage = process.usage();
+        if (usage) {
+            for (const ProcessUsage::Entry& entry : usage->processes) {
+                if (!NoCaseLess()(entry.name, name) && !NoCaseLess()(name, entry.name)) {
+                    return usage;
+                }
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+TEST(BuildProcess, UsageCoversTheTreeWhileItRuns) {
+    Process process;
+    EXPECT_FALSE(process.usage().has_value());
+    ProcessOptions options;
+    options.rawCommandLine = "cmd.exe /d /c \"ping -n 30 127.0.0.1 >nul\"";
+    std::string error;
+    ASSERT_TRUE(process.start(options, nullptr, nullptr, error)) << error;
+    const std::optional<ProcessUsage> usage = usageWith(process, "ping.exe");
+    ASSERT_TRUE(usage.has_value());
+    EXPECT_GE(usage->processes.size(), 2u);   // cmd too
+    std::uint64_t privateBytes = 0;
+    std::uint64_t workingSet = 0;
+    for (const ProcessUsage::Entry& entry : usage->processes) {
+        EXPECT_TRUE(process.contains(entry.pid)) << entry.name;
+        EXPECT_NE(entry.creationTime, 0u);
+        EXPECT_GT(entry.privateBytes, 0u) << entry.name;
+        EXPECT_GT(entry.workingSet, 0u) << entry.name;
+        privateBytes += entry.privateBytes;
+        workingSet += entry.workingSet;
+    }
+    EXPECT_EQ(usage->privateBytes, privateBytes);
+    EXPECT_EQ(usage->workingSet, workingSet);
+    process.kill();
+    process.wait();
+    EXPECT_FALSE(process.usage().has_value());
+}
+
+TEST(BuildProcess, UsageCountsTheCpuTimeOfAChildThatHasEnded) {
+    // An inner cmd counts for a while and ends; then ping runs.
+    Process process;
+    ProcessOptions options;
+    options.rawCommandLine = "cmd.exe /d /c \"cmd /d /c for /l %i in (1,1,300000) do @rem & ping -n 30 127.0.0.1 >nul\"";
+    std::string error;
+    ASSERT_TRUE(process.start(options, nullptr, nullptr, error)) << error;
+    const std::optional<ProcessUsage> usage = usageWith(process, "ping.exe");
+    ASSERT_TRUE(usage.has_value());
+    std::chrono::nanoseconds running{0};
+    for (const ProcessUsage::Entry& entry : usage->processes) {
+        running += entry.cpuTime;
+    }
+    EXPECT_GT(usage->cpuTime - running, std::chrono::milliseconds(50)) << "running: " << running.count() << " ns";
+}
+
+TEST(BuildProcess, UsageOnAnotherThreadDoesNotHoldUpKill) {
+    for (int run = 0; run < 5; ++run) {
+        Process process;
+        ProcessOptions options;
+        options.rawCommandLine = "cmd.exe /d /c \"ping -n 30 127.0.0.1 >nul\"";
+        std::string error;
+        ASSERT_TRUE(process.start(options, nullptr, nullptr, error)) << error;
+        std::atomic<bool> stop{false};
+        std::atomic<int> readings{0};
+        std::thread reader([&] {
+            while (!stop) {
+                if (process.usage()) {
+                    ++readings;
+                }
+            }
+        });
+        const bool started = usageWith(process, "ping.exe").has_value();
+        const auto t0 = std::chrono::steady_clock::now();
+        process.kill();
+        process.wait();
+        const auto took = std::chrono::steady_clock::now() - t0;
+        stop = true;
+        reader.join();
+        EXPECT_TRUE(started);
+        EXPECT_GT(readings, 0);
+        EXPECT_LT(took, std::chrono::seconds(5));
+        EXPECT_FALSE(process.usage().has_value());
+    }
+}
+
 TEST(BuildProcess, AHelperLeftRunningDoesNotKeepTheRunGoing) {
     // `start /b` leaves ping holding the output pipe after cmd exits (like mspdbsrv after a build).
     ProcessOptions options;

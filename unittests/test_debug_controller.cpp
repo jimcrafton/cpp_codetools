@@ -167,9 +167,12 @@ TEST(DebugController, AttachThenDetachLeavesTargetRunning) {
     {
         DebugController c;
         ASSERT_TRUE(c.attach(pi.dwProcessId, paths::SymbolPath::parse(std::filesystem::path(DEBUG_FIXTURE_EXE).parent_path().u8string())).ok);
-        EXPECT_EQ(c.session().waitForStop().state, dbg::SessionState::Paused);
+        const dbg::Snapshot stop = c.session().waitForStop();
+        EXPECT_EQ(stop.state, dbg::SessionState::Paused);
+        EXPECT_EQ(stop.processId.value_or(0), pi.dwProcessId);
         EXPECT_TRUE(c.active());
         ASSERT_TRUE(c.detach().ok);
+        EXPECT_FALSE(c.session().snapshot().processId.has_value()) << "it runs on, but isn't ours";
         EXPECT_FALSE(c.active());
     }
     EXPECT_EQ(::WaitForSingleObject(pi.hProcess, 300), (DWORD)WAIT_TIMEOUT);
