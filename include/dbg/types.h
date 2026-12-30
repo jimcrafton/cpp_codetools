@@ -37,7 +37,7 @@ struct Variable {
     std::string name;
     std::string type;
     std::string value;
-    std::string expression; // pass to DebugSession::children()
+    std::string expression; // pass to IDebugSession::children()
     bool hasChildren = false;
 };
 

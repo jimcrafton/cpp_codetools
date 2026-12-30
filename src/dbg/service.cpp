@@ -1,5 +1,7 @@
 #include "dbg/service.h"
 
+#include "dbg/session.h"
+
 #include "mcp/path_arguments.h"
 
 #include <algorithm>
@@ -182,7 +184,7 @@ void snapshotMembers(B& b, const Snapshot& snap) {
 bool underAny(const std::filesystem::path& file, const std::vector<std::filesystem::path>& roots);
 
 struct Ctx {
-    DebugSession& s;
+    IDebugSession& s;
     B& b; // the open root object of the reply
     const json5::value& args;
     const std::vector<std::filesystem::path>& launchRoots;
@@ -256,7 +258,7 @@ void waitReply(Ctx& c) {
     }
 }
 
-void runControl(Ctx& c, Result (DebugSession::*op)()) {
+void runControl(Ctx& c, Result (IDebugSession::*op)()) {
     Result r = (c.s.*op)();
     if (!r.ok) {
         return fail(c, r.error);
@@ -308,7 +310,7 @@ json5::value variableValue(B& b, const Variable& v, const json5::value* children
 }
 
 // Variables expanded `depth` levels, node-capped.
-json5::value variablesValue(B& b, DebugSession& s, const std::vector<Variable>& vars, int64_t depth, size_t maxChildren,
+json5::value variablesValue(B& b, IDebugSession& s, const std::vector<Variable>& vars, int64_t depth, size_t maxChildren,
                             size_t& nodes, bool& truncated) {
     b.push_array();
     for (const Variable& v : vars) {
@@ -450,13 +452,13 @@ std::vector<Entry> buildTable() {
 
     // ---- run control ----
     add("debug_continue", "Resume; blocks until the next stop, exit or timeout.", {kTimeout, kIfVersion}, {}, RO, true,
-        [](Ctx& c) { runControl(c, &DebugSession::resume); });
+        [](Ctx& c) { runControl(c, &IDebugSession::resume); });
     add("debug_step_over", "Step over one source line.", {kTimeout, kIfVersion}, {}, RO, true,
-        [](Ctx& c) { runControl(c, &DebugSession::stepOver); });
+        [](Ctx& c) { runControl(c, &IDebugSession::stepOver); });
     add("debug_step_into", "Step into the next call.", {kTimeout, kIfVersion}, {}, RO, true,
-        [](Ctx& c) { runControl(c, &DebugSession::stepInto); });
+        [](Ctx& c) { runControl(c, &IDebugSession::stepInto); });
     add("debug_step_out", "Run until the current function returns.", {kTimeout, kIfVersion}, {}, RO, true,
-        [](Ctx& c) { runControl(c, &DebugSession::stepOut); });
+        [](Ctx& c) { runControl(c, &IDebugSession::stepOut); });
     add("debug_run_to", "Run to a source line (temporary breakpoint, removed at the stop).",
         {{"file", "string", "Source file"}, {"line", "integer", "1-based line"}, kTimeout, kIfVersion}, {"file", "line"}, RO,
         true, [](Ctx& c) {
@@ -852,7 +854,7 @@ JsonReply failureDoc(const std::string& message) {
 
 DebugService::DebugService(PolicyLevel policy)
     : owned_(std::make_unique<DebugSession>()), session_(*owned_), policy_(policy) {}
-DebugService::DebugService(DebugSession& session, PolicyLevel policy) : session_(session), policy_(policy) {}
+DebugService::DebugService(IDebugSession& session, PolicyLevel policy) : session_(session), policy_(policy) {}
 
 void DebugService::setLaunchRoots(std::vector<std::filesystem::path> roots) {
     std::lock_guard<std::mutex> lock(rootsMutex_);

@@ -213,6 +213,8 @@ RH-2, RH-3 and RH-4.
 ### Run and debug
 
 - Pull an interface, `dbg::IDebugSession`, out of `DebugSession`'s public methods. The dbgeng class implements it unchanged. `DebugController` and `DebugService` take the interface. Do this first and on its own; the existing tests cover it.
+  **Done 2026-12-30:** `include/dbg/isession.h`. `DebugController` owns whichever session it is given (Windows' own by default); a test runs it and
+  `DebugService` over a debugger that isn't Windows'.
 - `dbg::DapSession` implements it over a DAP client: launch, attach, breakpoints with conditions and hit counts, stepping, stack, locals, evaluate, memory, disassembly, threads, modules. Its pipe is an agent channel, or a local process.
 - **Which debugger:** `lldb-dap` 20 or later (also found as `lldb-dap-20` and so on), else GDB 14 or later, else say what to install. The user can choose per host. An older `lldb-dap` is used only when picked by hand.
 - **Why LLDB first:** its expressions are evaluated by Clang, it can match our LLVM version, and it is the native debugger on macOS. GDB stays because many Linux machines have only that, and because GCC ships GDB printers for its own standard library.

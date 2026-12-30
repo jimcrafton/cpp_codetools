@@ -79,7 +79,7 @@ namespace codetools
         // A short state for the status bar ("" when idle).
         std::string stateText() const;
         // The session the panels show (thread-safe; MCP's debug_* tools drive it).
-        dbg::DebugSession& session() { return debug_.session(); }
+        dbg::IDebugSession& session() { return debug_.session(); }
 
         // The stop, for Claude: why, where, the top frames and (withLocals) the selected frame's locals. Paths under
         // `folder` are made relative to it. Nothing when the program is not stopped.

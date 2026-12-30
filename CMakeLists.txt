@@ -492,6 +492,7 @@ add_library(cppdebug STATIC
     include/dbg/types.h
     include/dbg/bobruntime.h
     include/dbg/codeview.h
+    include/dbg/isession.h
     include/dbg/session.h
     include/dbg/service.h
     include/dbg/mcp_server.h)

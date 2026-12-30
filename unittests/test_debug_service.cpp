@@ -1,5 +1,6 @@
 ﻿// cppdebug Phase 3: DebugService commands and the MCP protocol (json5 on the wire), against the real fixture.
 #include "dbg/mcp_server.h"
+#include "dbg/session.h"
 
 #include <gtest/gtest.h>
 

@@ -1,9 +1,9 @@
-// DebugService: named JSON commands over a DebugSession. The one place that defines argument names,
+// DebugService: named JSON commands over a debug session. The one place that defines argument names,
 // validation, result shapes and output caps; the MCP server (and later the GUI test driver) sit on it.
 // JSON is the json5 library newui uses (header-only, std-only).
 #pragma once
 
-#include "dbg/session.h"
+#include "dbg/isession.h"
 
 #include "mcp/json.h"
 #include "mcp/policy.h"
@@ -35,9 +35,10 @@ using mcp::JsonReply;
 
 class DebugService {
 public:
+    // With a DebugSession of its own.
     explicit DebugService(PolicyLevel policy = PolicyLevel::Standard);
     // Over a session someone else owns (the IDE's, so its panels follow what the tools do). It must outlive this.
-    explicit DebugService(DebugSession& session, PolicyLevel policy = PolicyLevel::Standard);
+    explicit DebugService(IDebugSession& session, PolicyLevel policy = PolicyLevel::Standard);
     ~DebugService();
 
     // Any thread.
@@ -70,11 +71,11 @@ public:
     // The snapshot as compact JSON text (the debug://snapshot resource).
     std::string snapshotText();
 
-    DebugSession& session() { return session_; }
+    IDebugSession& session() { return session_; }
 
 private:
-    std::unique_ptr<DebugSession> owned_;   // null over someone else's session
-    DebugSession& session_;
+    std::unique_ptr<IDebugSession> owned_;   // null over someone else's session
+    IDebugSession& session_;
     std::atomic<PolicyLevel> policy_;
     mutable std::mutex rootsMutex_;
     std::vector<std::filesystem::path> launchRoots_;

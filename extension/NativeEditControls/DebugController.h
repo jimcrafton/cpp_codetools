@@ -1,18 +1,19 @@
 #pragma once
 
-#include "dbg/session.h"
+#include "dbg/isession.h"
 
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
 
 namespace CodeToolsVsix
 {
-    // Drives a dbg::DebugSession from the UI thread. The session runs its own engine thread; this class only
+    // Drives a debug session from the UI thread. The session has its own threads; this class only
     // polls its snapshot (poll(), from a timer) and reports a change once per snapshot version.
     // No newui types here, so it is testable without a window.
     class DebugController
@@ -35,7 +36,8 @@ namespace CodeToolsVsix
         };
         using ChangedHandler = std::function<void(const Report&)>;
 
-        DebugController() = default;
+        DebugController();   // over Windows' debugger, dbg::DebugSession
+        explicit DebugController(std::unique_ptr<dbg::IDebugSession> session);
 
         void setChangedHandler(ChangedHandler handler) { changed_ = std::move(handler); }
 
@@ -58,16 +60,16 @@ namespace CodeToolsVsix
         };
         // Running processes (Toolhelp snapshot), sorted by name then pid; `filter` is a case-insensitive substring.
         static std::vector<ProcessEntry> listProcesses(const std::string& filter = {});
-        dbg::SessionState state() const { return session_.snapshot().state; }
+        dbg::SessionState state() const { return session_->snapshot().state; }
 
         // A launch on its way past the loader's first stop, which poll() doesn't show.
         bool passingInitialBreak() const { return runPastInitialBreak_; }
 
-        dbg::Result resume() { return session_.resume(); }
-        dbg::Result stepOver() { return session_.stepOver(); }
-        dbg::Result stepInto() { return session_.stepInto(); }
-        dbg::Result stepOut() { return session_.stepOut(); }
-        dbg::Result pause() { return session_.breakNow(); }
+        dbg::Result resume() { return session_->resume(); }
+        dbg::Result stepOver() { return session_->stepOver(); }
+        dbg::Result stepInto() { return session_->stepInto(); }
+        dbg::Result stepOut() { return session_->stepOut(); }
+        dbg::Result pause() { return session_->breakNow(); }
 
         // Adds a breakpoint on file:line, or removes the one already there. Breakpoints set while idle apply at launch.
         dbg::Result toggleBreakpoint(const std::filesystem::path& file, std::uint32_t line);
@@ -82,12 +84,12 @@ namespace CodeToolsVsix
         std::vector<std::uint32_t> breakpointLines(const std::filesystem::path& file) const;
         static std::uint32_t shownLine(const dbg::BreakpointInfo& bp);
 
-        void removeBreakpoint(std::uint32_t id) { session_.removeBreakpoint(id); }
-        void setBreakpointEnabled(std::uint32_t id, bool enabled) { session_.setBreakpointEnabled(id, enabled); }
+        void removeBreakpoint(std::uint32_t id) { session_->removeBreakpoint(id); }
+        void setBreakpointEnabled(std::uint32_t id, bool enabled) { session_->setBreakpointEnabled(id, enabled); }
         // Turns the breakpoint on that line off, or on again. False when there is none.
         bool toggleBreakpointEnabled(const std::filesystem::path& file, std::uint32_t line);
 
-        void setExceptionPolicy(const dbg::ExceptionPolicy& policy) { session_.setExceptionPolicy(policy); }
+        void setExceptionPolicy(const dbg::ExceptionPolicy& policy) { session_->setExceptionPolicy(policy); }
 
         // ---- Locals / Watch tree (the selected frame; refreshed at every stop) ----
         // One row of the Locals or Watch tree. Children load lazily on expand().
@@ -120,7 +122,7 @@ namespace CodeToolsVsix
         // Call from a timer: reports the newest snapshot if its version changed since the last call.
         void poll();
 
-        dbg::DebugSession& session() { return session_; }
+        dbg::IDebugSession& session() { return *session_; }
 
         // The panel text for a snapshot - exposed for tests.
         // "Paused", "Running", ... for a status line.
@@ -148,7 +150,7 @@ namespace CodeToolsVsix
         std::map<std::string, std::string> previous_;  // key -> value at the last stop, for the changed tint
         std::uint32_t selectedFrame_ = 0;
         dbg::Snapshot last_;
-        dbg::DebugSession session_;
+        std::unique_ptr<dbg::IDebugSession> session_;   // never null
         ChangedHandler changed_;
         std::uint64_t reportedVersion_ = 0;
         bool runPastInitialBreak_ = false;   // set by a launch; poll() resumes once past the loader's first stop

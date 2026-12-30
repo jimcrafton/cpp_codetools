@@ -1,5 +1,7 @@
 #include "DebugController.h"
 
+#include "dbg/session.h"
+
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -10,6 +12,7 @@
 #include <algorithm>
 #include <cctype>
 #include <map>
+#include <stdexcept>
 #include <system_error>
 
 namespace CodeToolsVsix
@@ -24,6 +27,18 @@ namespace CodeToolsVsix
                 return true;
             }
             return a.lexically_normal().generic_wstring() == b.lexically_normal().generic_wstring();
+        }
+    }
+
+    DebugController::DebugController() : DebugController(std::make_unique<dbg::DebugSession>())
+    {
+    }
+
+    DebugController::DebugController(std::unique_ptr<dbg::IDebugSession> session) : session_(std::move(session))
+    {
+        if (session_ == nullptr)
+        {
+            throw std::runtime_error("DebugController::DebugController: no session");
         }
     }
 
@@ -56,7 +71,7 @@ namespace CodeToolsVsix
             options.cwd = options.exe.parent_path();
         }
         runPastInitialBreak_ = true;
-        const dbg::Result result = session_.launch(options);
+        const dbg::Result result = session_->launch(options);
         if (!result.ok)
         {
             runPastInitialBreak_ = false;
@@ -66,17 +81,17 @@ namespace CodeToolsVsix
 
     dbg::Result DebugController::attach(std::uint32_t pid, const paths::SymbolPath& symbolPath)
     {
-        return session_.attach(pid, symbolPath);
+        return session_->attach(pid, symbolPath);
     }
 
     dbg::Result DebugController::openDump(const paths::CheckedPath& dump, const paths::SymbolPath& symbolPath)
     {
-        return session_.openDump(dump, symbolPath);
+        return session_->openDump(dump, symbolPath);
     }
 
     dbg::Result DebugController::detach()
     {
-        return session_.detach();
+        return session_->detach();
     }
 
     std::vector<DebugController::ProcessEntry> DebugController::listProcesses(const std::string& filter)
@@ -128,12 +143,12 @@ namespace CodeToolsVsix
 
     void DebugController::stop()
     {
-        session_.terminate();
+        session_->terminate();
     }
 
     bool DebugController::active() const
     {
-        const dbg::SessionState state = session_.snapshot().state;
+        const dbg::SessionState state = session_->snapshot().state;
         return state != dbg::SessionState::Idle && state != dbg::SessionState::Exited;
     }
 
@@ -166,25 +181,25 @@ namespace CodeToolsVsix
 
     dbg::Result DebugController::toggleBreakpoint(const std::filesystem::path& file, std::uint32_t line)
     {
-        const dbg::Snapshot snapshot = session_.snapshot();
+        const dbg::Snapshot snapshot = session_->snapshot();
         if (const dbg::BreakpointInfo* bp = breakpointAt(snapshot, file, line))
         {
-            return session_.removeBreakpoint(bp->id);
+            return session_->removeBreakpoint(bp->id);
         }
-        return session_.addBreakpoint(file, line);
+        return session_->addBreakpoint(file, line);
     }
 
     bool DebugController::toggleBreakpointEnabled(const std::filesystem::path& file, std::uint32_t line)
     {
-        const dbg::Snapshot snapshot = session_.snapshot();
+        const dbg::Snapshot snapshot = session_->snapshot();
         const dbg::BreakpointInfo* bp = breakpointAt(snapshot, file, line);
-        return bp != nullptr && session_.setBreakpointEnabled(bp->id, !bp->enabled).ok;
+        return bp != nullptr && session_->setBreakpointEnabled(bp->id, !bp->enabled).ok;
     }
 
     std::vector<DebugController::Mark> DebugController::breakpointMarks(const std::filesystem::path& file) const
     {
         std::vector<Mark> marks;
-        for (const dbg::BreakpointInfo& bp : session_.snapshot().breakpoints)
+        for (const dbg::BreakpointInfo& bp : session_->snapshot().breakpoints)
         {
             if (bp.kind == dbg::BreakpointKind::Source && samePath(bp.requested.file, file))
             {
@@ -300,7 +315,7 @@ namespace CodeToolsVsix
             return !node.children.empty();
         }
         std::vector<dbg::Variable> kids;
-        if (!session_.children(node.var.expression, kids).ok)
+        if (!session_->children(node.var.expression, kids).ok)
         {
             return false;
         }
@@ -378,12 +393,12 @@ namespace CodeToolsVsix
     {
         locals_.clear();
         watchNodes_.clear();
-        const bool paused = session_.snapshot().state == dbg::SessionState::Paused;
+        const bool paused = session_->snapshot().state == dbg::SessionState::Paused;
 
         if (paused)
         {
             std::vector<dbg::Variable> vars;
-            session_.locals(vars);
+            session_->locals(vars);
             for (dbg::Variable& v : vars)
             {
                 VarNode node;
@@ -398,13 +413,13 @@ namespace CodeToolsVsix
             node.var.expression = expression;
             if (paused)
             {
-                const dbg::EvalResult result = session_.evaluate(expression);
+                const dbg::EvalResult result = session_->evaluate(expression);
                 if (result.ok)
                 {
                     node.var.value = result.value;
                     node.var.type = result.type;
                     std::vector<dbg::Variable> probe;
-                    node.var.hasChildren = session_.children(expression, probe, 1).ok && !probe.empty();
+                    node.var.hasChildren = session_->children(expression, probe, 1).ok && !probe.empty();
                 }
                 else
                 {
@@ -435,14 +450,14 @@ namespace CodeToolsVsix
         {
             return dbg::Result::fail("not paused");
         }
-        const dbg::Result result = session_.selectFrame(index);
+        const dbg::Result result = session_->selectFrame(index);
         if (!result.ok)
         {
             return result;
         }
         selectedFrame_ = index;
         reloadInspection(false);
-        report(session_.snapshot());
+        report(session_->snapshot());
         return result;
     }
 
@@ -454,7 +469,7 @@ namespace CodeToolsVsix
         }
         watchExprs_.push_back(expression);
         reloadInspection(false);
-        report(session_.snapshot());
+        report(session_->snapshot());
     }
 
     void DebugController::setWatch(std::size_t index, const std::string& expression)
@@ -470,7 +485,7 @@ namespace CodeToolsVsix
         }
         watchExprs_[index] = expression;
         reloadInspection(false);
-        report(session_.snapshot());
+        report(session_->snapshot());
     }
 
     void DebugController::removeWatch(std::size_t index)
@@ -481,7 +496,7 @@ namespace CodeToolsVsix
         }
         watchExprs_.erase(watchExprs_.begin() + static_cast<std::ptrdiff_t>(index));
         reloadInspection(false);
-        report(session_.snapshot());
+        report(session_->snapshot());
     }
 
     void DebugController::report(const dbg::Snapshot& snapshot, bool newStop)
@@ -521,7 +536,7 @@ namespace CodeToolsVsix
 
     void DebugController::poll()
     {
-        const dbg::Snapshot snapshot = session_.snapshot();
+        const dbg::Snapshot snapshot = session_->snapshot();
         if (snapshot.version == reportedVersion_)
         {
             return;
@@ -532,7 +547,7 @@ namespace CodeToolsVsix
         if (runPastInitialBreak_ && snapshot.state == dbg::SessionState::Paused && snapshot.stop.kind == dbg::StopKind::InitialBreak)
         {
             runPastInitialBreak_ = false;
-            session_.resume();
+            session_->resume();
             return;
         }
         if (snapshot.state == dbg::SessionState::Exited)

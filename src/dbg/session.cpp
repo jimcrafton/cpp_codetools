@@ -1793,13 +1793,6 @@ Result DebugSession::stepOut() {
     });
 }
 
-Result DebugSession::addBreakpoint(const std::filesystem::path& file, uint32_t line, uint32_t* id) {
-    BreakpointSpec spec;
-    spec.file = file;
-    spec.line = line;
-    return addBreakpoint(spec, id);
-}
-
 Result DebugSession::addBreakpoint(const BreakpointSpec& spec, uint32_t* id) {
     Impl* impl = impl_.get();
     uint32_t newId = impl->call([impl, spec] {

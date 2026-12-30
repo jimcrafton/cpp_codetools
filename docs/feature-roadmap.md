@@ -686,7 +686,7 @@ Linux with the same steps. Design, security, risks and decisions: `remote-host-p
 | RH-1 Agent | `codetools_agent`: messages, install and version check, what the host has | Built 2026-12-30 for Linux x86_64, unit and GUI tests pass |
 | RH-2 Push | Push to Host sends what differs; Run on Host runs a Linux program built here (bob's too) | Built 2026-12-30, unit and GUI tests pass |
 | RH-3 Build | Build on the host with the same presets; problems and Cancel work as here | Built 2026-12-30 for CMake, unit and GUI tests pass |
-| RH-4 Run and debug | F5 and Ctrl+F5 on the host, through DAP | Not built |
+| RH-4 Run and debug | F5 and Ctrl+F5 on the host, through DAP | Started 2026-12-30: the debugger's interface, `dbg::IDebugSession`, is separate; no DAP yet |
 | RH-5 Linux-aware editing | The host's headers and compile commands, so Linux code has no false errors | Not built |
 | RH-6 Remote folders | Files, git, index and search on the host: a separate decision | Not built |
 

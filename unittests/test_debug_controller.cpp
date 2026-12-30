@@ -1,6 +1,8 @@
 // DebugController (the testharness's debug front end), driven without a window.
 #include "../extension/NativeEditControls/DebugController.h"
 
+#include <dbg/service.h>
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -28,7 +30,123 @@ std::uint32_t lineOf(const std::string& marker) {
     return 0;
 }
 
+// A debugger that isn't Windows': a program of two lines, elsewhere.
+class FakeSession : public dbg::IDebugSession {
+public:
+    explicit FakeSession(bool& ended) : ended_(ended) {}
+    ~FakeSession() override { ended_ = true; }
+
+    dbg::Result launch(const dbg::LaunchOptions& options) override {
+        launched = options;
+        return stop(dbg::StopKind::InitialBreak, 0);
+    }
+    dbg::Result attach(std::uint32_t, const paths::SymbolPath&) override { return dbg::Result::fail("not on this host"); }
+    dbg::Result openDump(const paths::CheckedPath&, const paths::SymbolPath&) override { return dbg::Result::fail("no dumps"); }
+    void terminate() override { state(dbg::SessionState::Exited); }
+    dbg::Result detach() override { return dbg::Result::fail("can't detach"); }
+    dbg::Result breakNow() override { return stop(dbg::StopKind::Break, 1); }
+    void setExceptionPolicy(const dbg::ExceptionPolicy&) override {}
+    dbg::Result resume() override { return snapshot_.breakpoints.empty() ? state(dbg::SessionState::Running) : stop(dbg::StopKind::Breakpoint, snapshot_.breakpoints[0].requested.line); }
+    dbg::Result stepOver() override { return stop(dbg::StopKind::Step, snapshot_.current.line + 1); }
+    dbg::Result stepInto() override { return stepOver(); }
+    dbg::Result stepOut() override { return stepOver(); }
+    using dbg::IDebugSession::addBreakpoint;
+    dbg::Result addBreakpoint(const dbg::BreakpointSpec& spec, std::uint32_t* id) override {
+        dbg::BreakpointInfo bp;
+        bp.id = 7;
+        bp.requested.file = spec.file;
+        bp.requested.line = spec.line;
+        snapshot_.breakpoints.push_back(bp);
+        ++snapshot_.version;
+        if (id != nullptr) {
+            *id = bp.id;
+        }
+        return {};
+    }
+    dbg::Result addDataBreakpoint(const dbg::DataBreakpointSpec&, std::uint32_t*) override { return dbg::Result::fail("no data breakpoints"); }
+    dbg::Result removeBreakpoint(std::uint32_t) override {
+        snapshot_.breakpoints.clear();
+        ++snapshot_.version;
+        return {};
+    }
+    dbg::Result setBreakpointEnabled(std::uint32_t, bool) override { return {}; }
+    dbg::Snapshot snapshot() const override { return snapshot_; }
+    dbg::Snapshot waitForStop(std::chrono::milliseconds) override { return snapshot_; }
+    std::string console() const override { return "from the fake"; }
+    dbg::Result selectThread(std::uint32_t) override { return {}; }
+    dbg::Result selectFrame(std::uint32_t) override { return {}; }
+    dbg::Result locals(std::vector<dbg::Variable>& out) override {
+        out = {{"seven", "int", "7", "seven", false}};
+        return {};
+    }
+    dbg::Result children(const std::string&, std::vector<dbg::Variable>&, std::size_t) override { return dbg::Result::fail("none"); }
+    dbg::EvalResult evaluate(const std::string&) override { return {true, "int", "42", ""}; }
+    dbg::Result readMemory(std::uint64_t, std::size_t, std::vector<std::uint8_t>&) override { return dbg::Result::fail("no memory"); }
+    dbg::Result registers(std::vector<dbg::RegisterValue>&) override { return dbg::Result::fail("no registers"); }
+    dbg::Result modules(std::vector<dbg::ModuleInfo>&) override { return dbg::Result::fail("no modules"); }
+    dbg::Result threads(std::vector<dbg::ThreadInfo>&) override { return dbg::Result::fail("no threads"); }
+    dbg::Result disassemble(std::uint64_t, std::uint32_t, std::vector<std::string>&) override { return dbg::Result::fail("no disassembly"); }
+    std::string execute(const std::string&) override { return {}; }
+
+    dbg::LaunchOptions launched;
+
+private:
+    dbg::Result state(dbg::SessionState now) {
+        snapshot_.state = now;
+        snapshot_.stack.clear();
+        ++snapshot_.version;
+        return {};
+    }
+    dbg::Result stop(dbg::StopKind kind, std::uint32_t line) {
+        state(dbg::SessionState::Paused);
+        ++snapshot_.stops;
+        snapshot_.stop.kind = kind;
+        snapshot_.current.file = "there.cpp";
+        snapshot_.current.line = line;
+        dbg::StackFrame frame;
+        frame.ip = 0x1000 + line;
+        frame.function = "main";
+        frame.where = snapshot_.current;
+        snapshot_.stack = {frame};
+        return {};
+    }
+
+    bool& ended_;
+    dbg::Snapshot snapshot_;
+};
+
 } // namespace
+
+// RH-4: the panels' controller and the tools' service work over any debugger, and the same one.
+TEST(DebugController, WorksOverAnotherDebugger) {
+    bool ended = false;
+    {
+        auto owned = std::make_unique<FakeSession>(ended);
+        FakeSession& fake = *owned;
+        DebugController c(std::move(owned));
+        dbg::DebugService tools(c.session());
+        DebugController::Report last;
+        c.setChangedHandler([&last](const DebugController::Report& r) { last = r; });
+        ASSERT_TRUE(c.toggleBreakpoint("there.cpp", 5).ok);
+        ASSERT_TRUE(c.start("prog", "a b").ok);
+        EXPECT_EQ(fake.launched.args, "a b");
+        c.poll();   // past the initial break
+        c.poll();
+        EXPECT_EQ(last.state, dbg::SessionState::Paused);
+        EXPECT_EQ(last.current.line, 5u);
+        ASSERT_EQ(c.locals().size(), 1u);
+        EXPECT_EQ(c.locals()[0].var.value, "7");
+        EXPECT_NE(tools.snapshotText().find("there.cpp"), std::string::npos) << tools.snapshotText();
+        const std::string stepped = mcp::toJsonText(tools.callText("debug_step_over", ""));
+        EXPECT_NE(stepped.find("\"ok\":true"), std::string::npos) << stepped;
+        c.poll();
+        EXPECT_EQ(last.current.line, 6u) << "the panels follow the tools";
+        EXPECT_EQ(c.attach(1).error, "not on this host");
+        EXPECT_FALSE(ended);
+    }
+    EXPECT_TRUE(ended);
+    EXPECT_THROW(DebugController{std::unique_ptr<dbg::IDebugSession>()}, std::runtime_error);
+}
 
 TEST(DebugController, ListProcessesFindsSelfAndFilters) {
     const std::uint32_t me = ::GetCurrentProcessId();

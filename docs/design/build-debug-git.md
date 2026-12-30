@@ -49,14 +49,17 @@ DebugPanels, gutter marks   (UI)
         |
 DebugController             polls the snapshot, holds the Locals and Watch trees (UI thread, no views)
         |
-dbg::DebugSession  <------  dbg::DebugService   (debug_* commands for MCP and Python)
+dbg::IDebugSession <------  dbg::DebugService   (debug_* commands for MCP and Python)
+        |
+dbg::DebugSession          Windows' debugger
         |
 engine thread: dbgeng
 ```
 
 dbgeng wants all its calls on one thread and blocks while the program runs. `DebugSession` hides that: it owns the engine thread, and its
 methods may be called from any other. Run-control calls return at once. `snapshot()` gives a versioned copy of the state, and
-`waitForStop()` waits for one.
+`waitForStop()` waits for one. `IDebugSession` (`include/dbg/isession.h`) is what the rest of the code knows; another debugger is another class behind
+it.
 
 - **Source breakpoints.** The session looks up the line's addresses in each module and sets an engine breakpoint at each, under one user
   breakpoint. Modules are looked at as they load, so a breakpoint in a DLL loaded later works.
