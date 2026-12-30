@@ -1,0 +1,256 @@
+// remote/cmakebackend.h: a CMake project built on the host, through BuildSession as the IDE does it, with the real cmake and g++ in WSL. And what needs
+// no host: the presets as they are there, and reading its compiler's output.
+#include "remotehost.h"
+#include "tempfolder.h"
+
+#include <remote/cmakebackend.h>
+
+#include <build/presets.h>
+#include <build/session.h>
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace remote;
+using namespace remotehost;
+namespace fs = std::filesystem;
+
+namespace {
+
+const char* const kPresets = R"({"version": 3, "configurePresets": [
+  {"name": "win", "generator": "Ninja", "binaryDir": "${sourceDir}/out/win", "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows"}},
+  {"name": "linux", "displayName": "Linux Debug", "generator": "Ninja", "binaryDir": "${sourceDir}/out/${presetName}", "cacheVariables": {"CMAKE_BUILD_TYPE": "Debug"},
+   "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux"}},
+  {"name": "home", "generator": "Ninja", "binaryDir": "$env{HOME}/b/../c"},
+  {"name": "other", "generator": "Ninja", "binaryDir": "$env{SOMEWHERE}/b"}
+]})";
+
+std::string outputOf(const build::BuildSession& session) {
+    std::size_t next = 0;
+    std::string all;
+    for (const std::string& line : session.output(session.status().firstLine, next)) {
+        all += line + "\n";
+    }
+    return all;
+}
+
+} // namespace
+
+TEST(RemotePresets, AreReadAsCMakeHasThemThere) {
+    const TempFolder f("presets");
+    f.write("CMakePresets.json", kPresets);
+    const build::PresetHost host{"Linux", "/home/me/w/src", {{"HOME", "/home/me"}}};
+    const build::Presets presets = build::loadPresets(f.path(), &host);
+    ASSERT_EQ(presets.choices().size(), 3u);
+    EXPECT_EQ(presets.choices()[0].id, "linux");
+    EXPECT_EQ(presets.findConfigure("linux")->hostBinaryDir, "/home/me/w/src/out/linux");
+    EXPECT_EQ(presets.findConfigure("linux")->binaryDir, (f.path() / "out" / "linux").lexically_normal());
+    EXPECT_EQ(presets.findConfigure("home")->hostBinaryDir, "/home/me/c");
+    EXPECT_EQ(presets.findConfigure("other")->hostBinaryDir, "/home/me/w/src/$env{SOMEWHERE}/b") << "not known";
+    const build::Presets here = build::loadPresets(f.path());
+    EXPECT_EQ(here.choices()[0].id, "win");
+    EXPECT_EQ(here.findConfigure("win")->hostBinaryDir, "");
+}
+
+TEST(RemoteOutput, TheHostsFileNamesBecomeOursAndItsOwnFilesAreAskedFor) {
+    std::vector<std::string> fetched;
+    HostOutputParser parser(PathMap("D:/my app", "/home/me/w/src"), "/home/me/w/src/out/linux", "D:/cache", [&fetched](const std::vector<std::string>& files) { fetched = files; });
+    const auto one = [&parser](const std::string& line) {
+        const std::vector<build::Diagnostic> found = parser.feed(line);
+        EXPECT_EQ(found.size(), 1u) << line;
+        return found.empty() ? build::Diagnostic() : found.front();
+    };
+    build::Diagnostic d = one("/home/me/w/src/lib/a.cpp:3:7: error: 'x' was not declared in this scope");
+    EXPECT_EQ(d.file, fs::path("D:\\my app\\lib\\a.cpp"));
+    EXPECT_EQ(d.line, 3u);
+    EXPECT_EQ(d.column, 7u);
+    EXPECT_EQ(d.message, "'x' was not declared in this scope");
+    EXPECT_EQ(one("../../main.cpp:4:1: warning: unused").file, fs::path("D:\\my app\\main.cpp")) << "relative to the build folder";
+    EXPECT_EQ(one("/usr/include/c++/13/bits/stl.h:9:2: error: no").file, fs::path("D:\\cache\\usr\\include\\c++\\13\\bits\\stl.h"));
+    d = one("/usr/bin/ld: main.cpp:(.text+0x9): undefined reference to `helper()'");
+    EXPECT_EQ(d.message, "main.cpp: undefined reference to `helper()'");
+    EXPECT_EQ(d.tool, "linker");
+    EXPECT_TRUE(parser.feed("[1/2] Building CXX object CMakeFiles/a.dir/main.cpp.o").empty());
+    EXPECT_TRUE(parser.feed("CMake Error at CMakeLists.txt:5 (add_executable):").empty());
+    EXPECT_TRUE(parser.feed("  Cannot find source file: /home/me/w/src/none.cpp").empty());
+    const std::vector<build::Diagnostic> cmake = parser.finish();
+    ASSERT_EQ(cmake.size(), 1u);
+    EXPECT_EQ(cmake[0].file, fs::path("D:\\my app\\CMakeLists.txt"));
+    EXPECT_NE(cmake[0].message.find("D:/my app/none.cpp"), std::string::npos) << cmake[0].message;
+    EXPECT_EQ(fetched, (std::vector<std::string>{"/usr/include/c++/13/bits/stl.h"}));
+    EXPECT_EQ(*parser.shown("cd /home/me/w/src/x && /home/me/w/src2"), "cd D:/my app/x && /home/me/w/src2");
+    // Names that would mean something else here.
+    for (const char* bad : {"/usr/a:b", "/usr/a\\..\\..\\b", "/usr/aux.h", "/usr/a ", "/usr/NUL"}) {
+        EXPECT_EQ(HostOutputParser::copyOf("D:/cache", bad), fs::path()) << bad;
+    }
+    EXPECT_EQ(HostOutputParser::copyOf("D:/cache", "/../../x"), fs::path("D:/cache/x"));
+}
+
+class RemoteBuild : public testing::Test {
+protected:
+    void SetUp() override {
+        NEEDS_AGENT();
+        if (wsl("command -v cmake") == "" || wsl("command -v g++") == "" || wsl("command -v ninja") == "") {
+            GTEST_SKIP() << "no cmake, ninja or g++ in WSL";
+        }
+        host_ = std::make_unique<Connected>(wslHost(), home_.folder());
+        ASSERT_TRUE(host_->started()) << host_->problem;
+        project_.write("CMakePresets.json", kPresets);
+        project_.write("CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\nproject(tiny CXX)\nadd_library(helper STATIC lib/helper.cpp)\nadd_executable(tiny main.cpp)\n"
+                                         "target_link_libraries(tiny PRIVATE helper)\n");
+        project_.write("lib/helper.cpp", "int helper() { return 7; }\n");
+        project_.write("main.cpp", "#include <cstdio>\nint helper();\nint main() {\n    std::printf(\"seven %d\\n\", helper());\n}\n");
+        use();
+    }
+    void use() {
+        RemoteCMakeBackend::Options options;
+        options.folder = project_.path();
+        options.host = "Here";
+        options.info.system = "Linux";
+        options.info.machine = "x86_64";
+        options.info.home = home_.folder();
+        options.agent = std::shared_ptr<Agent>(std::shared_ptr<Agent>(), &host_->agent);
+        options.work = "proj";
+        session_.setFolder(project_.path(), std::make_shared<RemoteCMakeBackend>(options));
+        ASSERT_TRUE(session_.select("linux"));
+    }
+    build::Status run(build::Action action, const std::string& target = "all") {
+        std::string error;
+        EXPECT_TRUE(session_.start(action, target, error)) << error;
+        EXPECT_TRUE(session_.waitIdle(std::chrono::seconds(90)));
+        return session_.status();
+    }
+    std::string there(const std::string& script) { return wsl("cd " + home_.folder() + "/.codetools/work/proj/src && " + script); }
+
+    const Home home_;
+    const TempFolder project_{"build"};
+    std::unique_ptr<Connected> host_;
+    build::BuildSession session_;   // ends first
+};
+
+// "A compile error on Linux is a squiggle on Windows": the problem has this computer's file, line and column.
+TEST_F(RemoteBuild, AnErrorThereIsAProblemInTheFileHere) {
+    project_.write("lib/helper.cpp", "#include <vector>\n#ifdef __linux__\nint helper() { return missing; }\n#endif\n");
+    project_.write("out/win/CMakeCache.txt", "this computer's");
+    build::Status status = run(build::Action::Build);
+    EXPECT_FALSE(status.succeeded);
+    EXPECT_EQ(status.host, "Here");
+    std::vector<build::Diagnostic> problems = session_.diagnostics();
+    problems.erase(std::remove_if(problems.begin(), problems.end(), [](const build::Diagnostic& d) { return d.severity != build::Severity::Error; }), problems.end());
+    ASSERT_EQ(problems.size(), 1u) << outputOf(session_);
+    EXPECT_EQ(problems[0].file, (project_.path() / "lib" / "helper.cpp"));
+    EXPECT_EQ(problems[0].line, 3u);
+    EXPECT_EQ(problems[0].column, 23u);
+    EXPECT_NE(problems[0].message.find("missing"), std::string::npos) << problems[0].message;
+    EXPECT_NE(outputOf(session_).find(project_.path().generic_u8string() + "/lib/helper.cpp:3:23"), std::string::npos) << outputOf(session_);
+    EXPECT_EQ(there("ls out"), "linux") << "this computer's build folder isn't sent";
+
+    // Fixed: only that file goes, nothing is configured again, and what it makes runs there.
+    project_.write("lib/helper.cpp", "int helper() { return 7; }\n");
+    status = run(build::Action::Build);
+    EXPECT_TRUE(status.succeeded) << outputOf(session_);
+    EXPECT_NE(outputOf(session_).find("1 sent, 0 deleted"), std::string::npos) << outputOf(session_);
+    EXPECT_EQ(outputOf(session_).find("--preset linux"), std::string::npos) << outputOf(session_);
+    EXPECT_EQ(there("out/linux/tiny"), "seven 7");
+    EXPECT_FALSE(fs::exists(project_.path() / "out" / "linux"));
+
+    // The targets, from the copy of CMake's reply here; the programs are the host's.
+    const std::vector<build::TargetInfo> targets = session_.targets();
+    ASSERT_EQ(targets.size(), 2u);
+    EXPECT_EQ(targets[0].name, "tiny");
+    EXPECT_EQ(targets[0].type, "executable");
+    EXPECT_EQ(targets[0].artifact, home_.folder() + "/.codetools/work/proj/src/out/linux/tiny");
+    EXPECT_EQ(targets[1].name, "helper");
+    EXPECT_TRUE(fs::exists(project_.path() / ".codetools" / "remote" / "Here" / "linux" / "compile_commands.host.json"));
+    EXPECT_EQ(run(build::Action::Build).succeeded, true);
+    EXPECT_NE(outputOf(session_).find("0 sent, 0 deleted"), std::string::npos) << outputOf(session_);
+    EXPECT_TRUE(run(build::Action::Rebuild, "helper").succeeded);
+    EXPECT_TRUE(run(build::Action::Clean).succeeded);
+    EXPECT_EQ(there("ls out/linux/tiny 2>/dev/null || echo gone"), "gone");
+    EXPECT_FALSE(run(build::Action::Installer).succeeded);
+
+    // The next connection knows them before anything runs.
+    use();
+    for (int i = 0; i < 100 && session_.targets().empty(); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    EXPECT_EQ(session_.targets().size(), 2u);
+}
+
+TEST_F(RemoteBuild, AProblemInAHeaderOfTheHostOpensACopyOfIt) {
+    project_.write("lib/helper.cpp", "#include <memory>\nstruct A { A(int); };\nstd::unique_ptr<A> a = std::make_unique<A>(\"x\", 2);\nint helper() { return 7; }\n");
+    EXPECT_FALSE(run(build::Action::Build).succeeded);
+    const fs::path files = project_.path() / ".codetools" / "remote" / "Here" / "files" / "usr" / "include";
+    bool found = false;
+    for (const build::Diagnostic& d : session_.diagnostics()) {
+        if (d.file.u8string().rfind(files.u8string(), 0) == 0) {
+            found = true;
+            EXPECT_GT(fs::file_size(d.file), 1000u);
+            EXPECT_EQ(fs::status(d.file).permissions() & fs::perms::owner_write, fs::perms::none);
+        }
+    }
+    EXPECT_TRUE(found) << outputOf(session_);
+}
+
+// "Cancel leaves nothing running there"
+TEST_F(RemoteBuild, CancelLeavesNothingRunningThere) {
+    project_.write("CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\nproject(tiny CXX)\nadd_custom_target(slow ALL COMMAND sh ${CMAKE_SOURCE_DIR}/slow.sh)\n");
+    project_.write("slow.sh", "sleep 7654 &\nsleep 7654\n");
+    std::string error;
+    ASSERT_TRUE(session_.start(build::Action::Build, "all", error)) << error;
+    const auto sleeps = []() { return wsl("pgrep -fx 'sleep 7654' | wc -l"); };
+    for (int i = 0; i < 100 && sleeps() != "2"; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    ASSERT_EQ(sleeps(), "2") << outputOf(session_);
+    session_.cancel();
+    ASSERT_TRUE(session_.waitIdle(std::chrono::seconds(20)));
+    EXPECT_TRUE(session_.status().cancelled);
+    EXPECT_EQ(sleeps(), "0");
+    EXPECT_EQ(wsl("pgrep -f " + home_.folder() + "/.codetools/work | wc -l"), "1") << "pgrep's own shell";
+
+    // The connection goes while it builds: the build ends and says so, and nothing is left either.
+    ASSERT_TRUE(session_.start(build::Action::Build, "all", error)) << error;
+    for (int i = 0; i < 100 && sleeps() != "2"; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    host_->agent.stop();
+    ASSERT_TRUE(session_.waitIdle(std::chrono::seconds(20)));
+    EXPECT_FALSE(session_.status().succeeded);
+    EXPECT_FALSE(session_.diagnostics().empty());
+    for (int i = 0; i < 50 && sleeps() != "0"; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    EXPECT_EQ(sleeps(), "0");
+}
+
+TEST_F(RemoteBuild, WhatCantBeBuiltThereSaysWhy) {
+    ASSERT_TRUE(session_.select("home"));
+    EXPECT_FALSE(run(build::Action::Build).succeeded);
+    EXPECT_NE(outputOf(session_).find("codetools builds only inside"), std::string::npos) << outputOf(session_);
+    EXPECT_EQ(wsl("ls -A " + home_.folder() + "/.codetools"), "agent") << "nothing was sent";
+    ASSERT_TRUE(session_.select("linux"));
+    ASSERT_TRUE(run(build::Action::Configure).succeeded) << outputOf(session_);
+    there("echo mine > main.cpp");
+    EXPECT_FALSE(run(build::Action::Build).succeeded);
+    EXPECT_NE(outputOf(session_).find("changed on Here: main.cpp"), std::string::npos) << outputOf(session_);
+    EXPECT_EQ(there("cat main.cpp"), "mine");
+
+    // The IDE reads the folder's files again before each build: still on the host.
+    session_.setFolder(project_.path());
+    EXPECT_EQ(session_.backend()->host(), "Here");
+    // A folder without presets has the defaults there too.
+    there("rm main.cpp");
+    fs::remove(project_.path() / "CMakePresets.json");
+    session_.setFolder(project_.path());
+    ASSERT_EQ(session_.selected(), "default-debug");
+    EXPECT_TRUE(run(build::Action::Build).succeeded) << outputOf(session_);
+    EXPECT_EQ(there("out/build/default-debug/tiny"), "seven 7");
+}
