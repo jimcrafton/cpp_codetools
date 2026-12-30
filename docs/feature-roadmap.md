@@ -1167,9 +1167,9 @@ opaque macros, index memory.
 
 ## Docs and tracker drift found 2026-12-21
 
-Not fixed here; listed so they get fixed.
+Fixed 2026-12-29 where struck through; the rest is open.
 
-- `CLAUDE.md` (Build) and `docs/README.md` still say LLVM **19.1.0** and the binary release; `CMakeLists.txt` uses
+- ~~`CLAUDE.md` and `README.md`~~ (rewritten; with a [user guide](guide/README.md) and [design docs](design/README.md)): `CLAUDE.md` (Build) and `docs/README.md` still say LLVM **19.1.0** and the binary release; `CMakeLists.txt` uses
   the from-source **23.1.2**. README also still says there are no real compile flags, nothing links newui, and 9 tests.
 - `bluesky/project-tracker.xlsx` (Summary snapshot 2026-09-19) is behind the plan docs: BOB-02 says Not Started (B-2
   built); BOB-01 In Progress (B-1 built); F-05 and KG-10 are superseded by CCE-16 and the project index; CCE-18 was
@@ -1179,5 +1179,5 @@ Not fixed here; listed so they get fixed.
   `.h`/`.cpp` view, inline peek and the Linux/macOS ports (feature 36) depend on it.
 - Duplicates: `Next-Generation C++ Code Visualization Editor-plan.md` and `c++code-viz-plan.md` are in both `docs/`
   and `bluesky/`; `figma-layout-plan.md` and `figma-layout-plan-v1.md` overlap.
-- Superseded, worth a "superseded by" line at the top: `vsix-plan.md`, `integrate-claude-plan.md` (by
+- ~~Superseded notes~~ (added): worth a "superseded by" line at the top: `vsix-plan.md`, `integrate-claude-plan.md` (by
   `ide-claude-panel-plan.md`), `solution-explorer-plan.md`'s VS host parts (by the IDE explorer).

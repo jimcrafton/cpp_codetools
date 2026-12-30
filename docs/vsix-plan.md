@@ -1,3 +1,5 @@
+> **Superseded.** The Visual Studio extension is frozen; the IDE replaced it. See [ide-plan.md](ide-plan.md). Kept for history.
+
 # Plan: Native Visual Studio 2026 Extension with HWND Controls
 
 This plan outlines the architecture and execution strategy for Claude Code to generate a **VSIX extension targeting Visual Studio 2026**. The extension will add deep support for C++ workspaces and feature an optimized user interface leveraging native **Win32 HWND-based controls** for maximum performance and fluid OS integration.

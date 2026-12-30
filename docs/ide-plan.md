@@ -1,6 +1,10 @@
 # codetools++ IDE plan
 
-Status (2026-12-17): milestone 1 is done: the `codetools`
+Status (2026-12-29): everything through milestone 3 is built except the Claude panel's C-7 and later and bob's own views (B-5); the C++ language core
+(features 20 to 28), git, the terminal, toolbars and Python scripting are built too. [feature-roadmap.md](feature-roadmap.md) has the current
+status of each feature, and [design/](design/README.md) describes the code as it is.
+
+Status as of 2026-12-17: milestone 1 is done: the `codetools`
 app and docking (I-0), the MCP server (I-M) with all of its safety work, the settings file and Options dialog (I-1), per-folder state (I-2),
 configure and build with problems marked in the editors (I-3/I-4), run and debug by target (I-5), the VS extension frozen (I-6). Milestone 2: the Claude
 panel C-0 to C-6 done (C-6 tried live through the MCP pipe), C-7 open. Each section below has its own status.
@@ -688,7 +692,7 @@ The bob language as a second project type. Plan: [ide-bob-plan.md](ide-bob-plan.
   see "B-0 as built" in ide-bob-plan.md). B-1 built 2026-12-20 (bob lexer, highlighting, folding, lexer outline and
   breadcrumb; Ctrl+/ and auto-indent for every lexer language; see "B-1 as built"). B-2 built 2026-12-20 (bob.json5,
   `BobBackend` with modules in import order and up-to-date skipping, bobc problems with fix-its, Create bob.json5, run
-  and QEMU for uefi; see "B-2 as built"). Next: B-3.
+  and QEMU for uefi; see "B-2 as built"). B-3, references and rename, and B-6 (debugging) followed by 2026-12-28; B-5 is open.
 
 ## C++ language features beyond clangd
 
@@ -712,13 +716,15 @@ doesn't give.
 Milestone 4, "C++ analysis views", is a proposal (2026-12-15), not yet decided: after milestone 1, alongside or
 after the Claude panel. Its order follows nextgen-editor-plan.md (struct layout → CFG ribbon → ownership tracing).
 
-**Proposed 2026-12-21, not yet decided:** put a "C++ language core" milestone first and move the analysis views to
+**Proposed 2026-12-21; the language core has since been built (features 20 to 28), so the gaps named here are closed:** put a "C++ language core" milestone first and move the analysis views to
 milestone 5. The editor still has no go to definition, find references, completion, hover, symbol search, find in files,
 format document or quick fixes (the explorer has go to definition; the index already has typed references since CL-3a).
 All of them run on the existing libclang session and project index. The full list, statuses, the proposed order and a
 register of every next-gen idea with its viability are in [feature-roadmap.md](feature-roadmap.md).
 
 ## Later (after milestone 1)
+
+*(2026-12-29: toolbars, the terminal, find in files, code navigation and git are built.)*
 
 Docking and floating panes, toolbars docked at the top (designed 2026-12-22 as feature 39 in
 [feature-roadmap.md](feature-roadmap.md): Standard, Build, Debug, Claude, and the Designer's bar moved there), a terminal pane (designed 2026-12-22 as feature 38 in

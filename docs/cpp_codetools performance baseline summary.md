@@ -2,6 +2,8 @@
 
 Dec 22, 2026 · @Dude
 
+> A snapshot from December 22. Features it calls missing have since been built, and completion has its own translation unit. See [benchmarks.md](benchmarks.md) to measure again.
+
 ## Bottom line
 
 The editor’s core is fast: typing, scrolling and highlighting in a 4,153-line file cost no more than in a 20-line one, and diagnostics refresh in a median 122 ms after an edit. Three numbers miss their targets: code completion (461 ms median, target 100 ms), opening a large file (1,082 ms, target 500 ms) and indexing (about 5 s per file). Each has a measured cause and a planned fix, and two of the three sit in features that aren’t built yet. The foundation holds; the slow parts are fixable.

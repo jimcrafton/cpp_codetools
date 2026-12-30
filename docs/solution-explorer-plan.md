@@ -1,6 +1,10 @@
 # C++ Solution Explorer: plan
 
-Planning only. Nothing here is built yet. Mockups: https://claude.ai/artifact/JmVrcJKpbHTxF2BGs2cAtr
+**Status (2026-12-29): built** as the IDE's explorer (`extension/NativeEditControls/ProjectExplorer`), with the views Files, Symbols, Products and
+Analysis. The parts about a Visual Studio tool window are superseded by the IDE ([ide-plan.md](ide-plan.md)). How it works today:
+[design/editors-and-language.md](design/editors-and-language.md). The text below is the original plan.
+
+Mockups: https://claude.ai/artifact/JmVrcJKpbHTxF2BGs2cAtr
 (12 boards; source text in `bluesky/mockups/` is not mirrored, the artifact is the reference).
 Source material: `next-gen-solution-explorer.docx` (an AI chat transcript; its code is not reliable and
 was used for ideas only, not copied).

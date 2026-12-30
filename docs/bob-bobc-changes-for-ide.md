@@ -2,7 +2,8 @@
 
 Status: proposal, 2026-12-20. Collected while building bob support in the codetools++ IDE (cpp_codetools,
 `docs/ide-bob-plan.md`, phases B-0 to B-2, against bob `abc8ef9`). Each item is something the IDE had to work around.
-Nothing here is built.
+Nothing here was built at that date; item 1 (`-g`) has been
+since (2026-12-28). The other items were not checked again.
 
 | # | Change | Why | Priority |
 |---|---|---|---|

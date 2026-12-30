@@ -1,4 +1,7 @@
-# GUI test harness for newui apps (plan)
+# GUI test harness for newui apps
+
+**Status (2026-12-29): built.** The driver and tests are in `guitest/`; how to run them: [design/developing.md](design/developing.md#testing).
+The text below is the original plan.
 
 Goal: drive a real newui app through the OS input queue (`SendInput`), and ask it what it shows, so
 focus, capture, scrollbars, DPI and popups are tested the way a user meets them.

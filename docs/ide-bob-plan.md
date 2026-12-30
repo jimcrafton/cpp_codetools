@@ -2,8 +2,8 @@
 
 Status (2026-12-20): B-0 (the build backend interface) built and committed; B-1 (editing: bob lexer, highlighting,
 folding, lexer outline and breadcrumb) built, see "B-1 as built"; B-2 (build and run: `bob.json5`, `BobBackend`, bobc's
-problems, run, QEMU for uefi) built, see "B-2 as built"; B-3 (first with `bobc --serve`, since 2026-12-25 with bob's own libraries in the IDE, see "bobTooling as built": squiggles, hover, F12 into module sources, outline, Problems with fix-its, completion) built, see "B-3 as built"; the rest is planning. bob is the user's statically typed,
-Smalltalk-style systems language (`bobc`, LLVM back end, PE output; checked 2026-12-20: no PDBs or debug info yet). Decided 2026-12-15: the IDE opens and builds **CMake** projects first and
+problems, run, QEMU for uefi) built, see "B-2 as built"; B-3 (first with `bobc --serve`, since 2026-12-25 with bob's own libraries in the IDE, see "bobTooling as built": squiggles, hover, F12 into module sources, outline, Problems with fix-its, completion) built, see "B-3 as built"; references and rename (from B-4) built 2026-12-27; B-6 (debugging) built 2026-12-28, see "B-6 as built". Not built: B-5 (bob views). bob is the user's statically typed,
+Smalltalk-style systems language (`bobc`, LLVM back end, PE output; PDBs with `-g` since 2026-12-28). Decided 2026-12-15: the IDE opens and builds **CMake** projects first and
 **bob** projects next; `.sln` is lower priority. This doc covers bob. Items once marked **[check bobc]** (checked 2026-12-20, noted where they were) depend on how
 `bobc` works today and need checking against the bob repo before building.
 

@@ -1,3 +1,5 @@
+> **Superseded.** By [ide-claude-panel-plan.md](ide-claude-panel-plan.md): Claude runs in the codetools IDE, not in Visual Studio. Kept for history.
+
 # Plan: Integrating Claude into the C++ Visual Designer (VS 2026 VSIX)
 
 ## 1. Context
