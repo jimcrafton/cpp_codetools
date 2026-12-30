@@ -1,0 +1,194 @@
+// A tab that settles a file's merge conflicts: both sides, the result, and the text before both changes (ide/git/MergeView).
+{
+  meta: { author: "", date: "2026-12-29", copyright: "", version: "0.1.0" },
+  type: "SubView",
+  visible: true,
+  name: "mergeContent",
+  layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
+  childViews: [
+    {
+      type: "SubView",
+      visible: true,
+      name: "mergeHeader",
+      layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6, padding: 2 },
+      desiredSize: { type: "Size", width: 0, height: 30 },
+      desiredSizeOverride: true,
+      childViews: [
+        {
+          type: "Label",
+          name: "mergeText",
+          text: "",
+          style: { type: "LabelStyle", text: "", textRole: "WindowText", textAlignment: "Left" },
+          layoutParams: { type: "FlexLayoutParams", weight: 1 },
+          desiredSize: { type: "Size", width: 0, height: 22 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "mergePrevious",
+          text: "<",
+          desiredSize: { type: "Size", width: 30, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "mergeNext",
+          text: ">",
+          desiredSize: { type: "Size", width: 30, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "mergeUndo",
+          text: "Undo",
+          desiredSize: { type: "Size", width: 60, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "mergeShowBefore",
+          text: "Show Before",
+          toggleButton: true,
+          desiredSize: { type: "Size", width: 94, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "SegmentedControl",
+          visible: true,
+          name: "mergeLayout",
+          desiredSize: { type: "Size", width: 200, height: 24 },
+          desiredSizeOverride: true,
+          segments: ["Result Below", "In the Middle"],
+          selectedIndex: 0
+        },
+        {
+          type: "Button",
+          name: "mergeSave",
+          text: "Save",
+          desiredSize: { type: "Size", width: 60, height: 24 },
+          desiredSizeOverride: true
+        },
+        {
+          type: "Button",
+          name: "mergeStage",
+          text: "Save and Stage",
+          desiredSize: { type: "Size", width: 112, height: 24 },
+          desiredSizeOverride: true
+        }
+      ]
+    },
+    {
+      type: "SubView",
+      visible: true,
+      name: "mergeBody",
+      layoutParams: { type: "FlexLayoutParams", weight: 1 },
+      // MergeView puts these in a grid.
+      childViews: [
+        {
+          type: "SubView",
+          visible: true,
+          name: "mergeMineSide",
+          layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
+          childViews: [
+            {
+              type: "Label",
+              name: "mergeMineTitle",
+              text: "",
+              style: { type: "LabelStyle", text: "", textRole: "MergeMineText", textAlignment: "Left" },
+              desiredSize: { type: "Size", width: 0, height: 22 },
+              desiredSizeOverride: true
+            },
+            {
+              type: "ScrollView",
+              visible: true,
+              name: "mergeMineScroll",
+              hBarAlwaysShown: true,
+              layoutParams: { type: "FlexLayoutParams", weight: 1 },
+              childViews: [
+                { type: "TextFoldingControl", visible: true, name: "mergeMine" }
+              ]
+            }
+          ]
+        },
+        {
+          type: "SubView",
+          visible: true,
+          name: "mergeBeforeSide",
+          layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
+          childViews: [
+            {
+              type: "Label",
+              name: "mergeBeforeTitle",
+              text: "",
+              style: { type: "LabelStyle", text: "", textRole: "MutedText", textAlignment: "Left" },
+              desiredSize: { type: "Size", width: 0, height: 22 },
+              desiredSizeOverride: true
+            },
+            {
+              type: "ScrollView",
+              visible: true,
+              name: "mergeBeforeScroll",
+              hBarAlwaysShown: true,
+              layoutParams: { type: "FlexLayoutParams", weight: 1 },
+              childViews: [
+                { type: "TextFoldingControl", visible: true, name: "mergeBefore" }
+              ]
+            }
+          ]
+        },
+        {
+          type: "SubView",
+          visible: true,
+          name: "mergeTheirsSide",
+          layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
+          childViews: [
+            {
+              type: "Label",
+              name: "mergeTheirsTitle",
+              text: "",
+              style: { type: "LabelStyle", text: "", textRole: "MergeTheirsText", textAlignment: "Left" },
+              desiredSize: { type: "Size", width: 0, height: 22 },
+              desiredSizeOverride: true
+            },
+            {
+              type: "ScrollView",
+              visible: true,
+              name: "mergeTheirsScroll",
+              hBarAlwaysShown: true,
+              layoutParams: { type: "FlexLayoutParams", weight: 1 },
+              childViews: [
+                { type: "TextFoldingControl", visible: true, name: "mergeTheirs" }
+              ]
+            }
+          ]
+        },
+        {
+          type: "SubView",
+          visible: true,
+          name: "mergeResultSide",
+          layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
+          childViews: [
+            {
+              type: "Label",
+              name: "mergeResultTitle",
+              text: "",
+              style: { type: "LabelStyle", text: "", textRole: "WindowText", textAlignment: "Left" },
+              desiredSize: { type: "Size", width: 0, height: 22 },
+              desiredSizeOverride: true
+            },
+            {
+              type: "ScrollView",
+              visible: true,
+              name: "mergeResultScroll",
+              hBarAlwaysShown: true,
+              layoutParams: { type: "FlexLayoutParams", weight: 1 },
+              childViews: [
+                { type: "TextFoldingControl", visible: true, name: "mergeResult" }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
