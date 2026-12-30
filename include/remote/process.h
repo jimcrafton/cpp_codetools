@@ -51,6 +51,9 @@ class PathMap {
 public:
     PathMap(const std::filesystem::path& local, std::string remote);
 
+    const std::filesystem::path& local() const { return local_; }
+    const std::string& remote() const { return remote_; }
+
     // Empty: not in the folder.
     std::string toRemote(const std::filesystem::path& local) const;
     // Empty: not in the folder. "a/../b" is b.

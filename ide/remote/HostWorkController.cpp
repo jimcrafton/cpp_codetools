@@ -2,12 +2,14 @@
 
 #include "HostsController.h"
 
+#include "../BuildController.h"
 #include "../CommandsController.h"
 #include "../DocumentsController.h"
 #include "../OutputController.h"
 #include "../WorkspaceController.h"
 #include "../git/GitController.h"
 
+#include <remote/cmakebackend.h>
 #include <remote/elf.h>
 #include <remote/work.h>
 
@@ -41,13 +43,33 @@ namespace codetools
 
     HostWorkController::~HostWorkController() = default;
 
-    void HostWorkController::bind(IdeContext& context, HostsController& hosts, GitController& git, WorkspaceController& workspace)
+    void HostWorkController::bind(IdeContext& context, HostsController& hosts, GitController& git, WorkspaceController& workspace, BuildController& build)
     {
         context_ = &context;
         hosts_ = &hosts;
         git_ = &git;
         workspace_ = &workspace;
-        context.commands->add(userOnly({ "remote.push", [this]() { push(); }, [this]() { return connected() && workspace_->hasFolder() && !busy(); } }));
+        context.commands->add(hostCommand({ "remote.push", [this]() { push(); }, [this]() { return connected() && workspace_->hasFolder() && !busy(); } }));
+        connect(hosts.onConnectionChanged, [this, &build](HostsController&) {
+            build.offerHost(connected() ? hosts_->host().name : std::string());
+            context_->commands->invalidate();
+            return newui::SyncReturn::Handled;
+        });
+        connect(build.onMakeHostBackend, [this](BuildController& sender, std::shared_ptr<build::Backend>& backend) {
+            if (!connected() || !workspace_->hasFolder())
+            {
+                return newui::SyncReturn::Ignored;
+            }
+            remote::RemoteCMakeBackend::Options options;
+            options.folder = sender.session().folder();
+            options.host = hosts_->host().name;
+            options.info = hosts_->info();
+            options.agent = hosts_->agent();
+            options.git = git_->client();
+            options.work = workspace_->hostWork();
+            backend = std::make_shared<remote::RemoteCMakeBackend>(std::move(options));
+            return newui::SyncReturn::Handled;
+        });
     }
 
     bool HostWorkController::connected() const

@@ -6,6 +6,7 @@
 #include <json5/json5_input.hpp>
 
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <regex>
 #include <set>
@@ -44,6 +45,43 @@ std::vector<std::string> strings(const json5::value& v) {
     return out;
 }
 
+// What the macros stand for, on this computer or on a host.
+struct Places {
+    std::string sourceDir;
+    std::string sourceParentDir;
+    std::string sourceDirName;
+    std::string fileDir;
+    std::string system;
+    std::function<std::optional<std::string>(const std::string&)> env;   // nullopt: the macro stays
+};
+
+std::string slashed(const std::filesystem::path& p) {
+    std::string s = p.u8string();
+    for (char& c : s) {
+        if (c == '\\') {
+            c = '/';
+        }
+    }
+    return s;
+}
+
+Places placesHere(const std::filesystem::path& sourceDir, const std::filesystem::path& fileDir) {
+    return {slashed(sourceDir), slashed(sourceDir.parent_path()), sourceDir.filename().u8string(), slashed(fileDir), "Windows",
+            [](const std::string& name) { return std::optional<std::string>(text::getEnv(name)); }};
+}
+
+Places placesOn(const PresetHost& host, const std::filesystem::path& sourceDir, const std::filesystem::path& fileDir) {
+    const std::string source = normalPosixPath(host.sourceDir);
+    const std::size_t slash = source.rfind('/');
+    return {source, source.substr(0, slash), source.substr(slash + 1), normalPosixPath(source + "/" + slashed(fileDir.lexically_relative(sourceDir))), host.system,
+            [&host](const std::string& name) {
+                const auto found = host.env.find(name);
+                return found == host.env.end() ? std::nullopt : std::optional<std::string>(found->second);
+            }};
+}
+
+std::string expandWith(const std::string& text, const Places& places, const std::string& presetName, const std::string& generator);
+
 // One preset as written, before inheritance.
 struct Raw {
     json5::value v;
@@ -53,7 +91,7 @@ struct Raw {
 
 class Loader {
 public:
-    explicit Loader(Presets& out) : out_(out) {}
+    Loader(Presets& out, const PresetHost* host) : out_(out), host_(host) {}
 
     void loadFile(const std::filesystem::path& file, bool user, bool required) {
         std::error_code ec;
@@ -182,7 +220,8 @@ private:
         if (c.is_boolean()) {
             return c.get_bool();
         }
-        const auto expand = [&](const std::string& s) { return expandMacros(s, out_.sourceDir, presetName, "", fileDir); };
+        const Places places = host_ != nullptr ? placesOn(*host_, out_.sourceDir, fileDir) : placesHere(out_.sourceDir, fileDir);
+        const auto expand = [&](const std::string& s) { return expandWith(s, places, presetName, ""); };
         const std::string type = str(c, "type");
         if (type == "const") {
             return get(c, "value").get_bool(true);
@@ -243,6 +282,11 @@ private:
         if (binary.is_string()) {
             std::filesystem::path dir = std::filesystem::u8path(expandMacros(binary.get_c_str(), out_.sourceDir, name, p.generator, binaryFileDir));
             p.binaryDir = (dir.is_absolute() ? dir : out_.sourceDir / dir).lexically_normal();
+            if (host_ != nullptr) {
+                const Places places = placesOn(*host_, out_.sourceDir, binaryFileDir);
+                const std::string there = expandWith(binary.get_c_str(), places, name, p.generator);
+                p.hostBinaryDir = normalPosixPath(!there.empty() && there[0] == '/' ? there : places.sourceDir + "/" + there);
+            }
         }
         std::set<std::string> seen;
         mergeCache(name, p.cacheVariables, seen);
@@ -267,6 +311,7 @@ private:
     }
 
     Presets& out_;
+    const PresetHost* host_ = nullptr;
     std::vector<std::unique_ptr<json5::document>> docs_;   // the Raw values point into these
     std::set<std::string> visited_;
     std::map<std::string, Raw> configure_;
@@ -338,10 +383,10 @@ std::optional<BuildChoice> Presets::choice(const std::string& id) const {
     return std::nullopt;
 }
 
-Presets loadPresets(const std::filesystem::path& sourceDir) {
+Presets loadPresets(const std::filesystem::path& sourceDir, const PresetHost* host) {
     Presets out;
     out.sourceDir = sourceDir;
-    Loader loader(out);
+    Loader loader(out, host);
     loader.loadFile(sourceDir / "CMakePresets.json", false, false);
     loader.loadFile(sourceDir / "CMakeUserPresets.json", true, false);
     loader.resolve();
@@ -355,6 +400,7 @@ Presets loadPresets(const std::filesystem::path& sourceDir) {
             p.displayName = display;
             p.generator = "Ninja";
             p.binaryDir = (sourceDir / "out" / "build" / name).lexically_normal();
+            p.hostBinaryDir = host != nullptr ? normalPosixPath(host->sourceDir + "/out/build/" + name) : std::string();
             p.cacheVariables["CMAKE_BUILD_TYPE"] = type;
             p.builtIn = true;
             out.configure.push_back(std::move(p));
@@ -365,15 +411,31 @@ Presets loadPresets(const std::filesystem::path& sourceDir) {
 
 std::string expandMacros(const std::string& text, const std::filesystem::path& sourceDir, const std::string& presetName,
                          const std::string& generator, const std::filesystem::path& fileDir) {
-    const auto slashed = [](const std::filesystem::path& p) {
-        std::string s = p.u8string();
-        for (char& c : s) {
-            if (c == '\\') {
-                c = '/';
-            }
+    return expandWith(text, placesHere(sourceDir, fileDir), presetName, generator);
+}
+
+std::string normalPosixPath(const std::string& path) {
+    std::vector<std::string> parts;
+    for (std::size_t at = 0; at < path.size();) {
+        const std::size_t end = path.find('/', at) == std::string::npos ? path.size() : path.find('/', at);
+        const std::string part = path.substr(at, end - at);
+        if (part == ".." && !parts.empty()) {
+            parts.pop_back();
+        } else if (!part.empty() && part != "." && part != "..") {
+            parts.push_back(part);
         }
-        return s;
-    };
+        at = end + 1;
+    }
+    std::string out;
+    for (const std::string& part : parts) {
+        out += "/" + part;
+    }
+    return out.empty() ? "/" : out;
+}
+
+namespace {
+
+std::string expandWith(const std::string& text, const Places& places, const std::string& presetName, const std::string& generator) {
     std::string out;
     size_t i = 0;
     while (i < text.size()) {
@@ -393,26 +455,26 @@ std::string expandMacros(const std::string& text, const std::filesystem::path& s
         std::string value = whole;
         if (ns.empty()) {
             if (name == "sourceDir") {
-                value = slashed(sourceDir);
+                value = places.sourceDir;
             } else if (name == "sourceParentDir") {
-                value = slashed(sourceDir.parent_path());
+                value = places.sourceParentDir;
             } else if (name == "sourceDirName") {
-                value = sourceDir.filename().u8string();
+                value = places.sourceDirName;
             } else if (name == "presetName") {
                 value = presetName;
             } else if (name == "generator") {
                 value = generator;
             } else if (name == "hostSystemName") {
-                value = "Windows";
+                value = places.system;
             } else if (name == "fileDir") {
-                value = slashed(fileDir);
+                value = places.fileDir;
             } else if (name == "dollar") {
                 value = "$";
             } else if (name == "pathListSep") {
                 value = ";";
             }
         } else if (ns == "env" || ns == "penv") {
-            value = text::getEnv(name);
+            value = places.env(name).value_or(whole);
         } else if (ns.find_first_of(" \t$") != std::string::npos) {
             out += text[i++];   // not a macro: a lone '$'
             continue;
@@ -422,5 +484,7 @@ std::string expandMacros(const std::string& text, const std::filesystem::path& s
     }
     return out;
 }
+
+} // namespace
 
 } // namespace build

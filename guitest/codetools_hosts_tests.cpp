@@ -176,6 +176,63 @@ TEST_F(HostsGui, AFolderIsPushedAndABobProgramBuiltHereRunsThere) {
     EXPECT_TRUE(says(app, "is a program for Linux"));
 }
 
+// RH-3: "a compile error on Linux is a squiggle on Windows; Cancel leaves nothing running there".
+TEST_F(HostsGui, ACompileErrorOnTheHostIsMarkedInTheEditorHere) {
+    if (!wslssh::hasWsl() || wslssh::outputOf("wsl.exe -e sh -c \"command -v cmake && command -v g++\"").empty()) {
+        GTEST_SKIP() << "no WSL, or no cmake and g++ in it";
+    }
+    const fs::path folder = root_ / "folder";
+    std::ofstream(folder / "CMakeLists.txt") << "cmake_minimum_required(VERSION 3.20)\nproject(tiny CXX)\nadd_executable(tiny main.cpp)\n"
+                                                "add_custom_target(slow COMMAND sh ${CMAKE_SOURCE_DIR}/slow.sh)\n";
+    std::ofstream(folder / "slow.sh", std::ios::binary) << "sleep 7655\n";
+    std::ofstream(folder / "main.cpp", std::ios::binary) << "int main() {\n#ifdef __linux__\n    return missing;\n#endif\n}\n";
+    guitest::App app(CODETOOLS_EXE, arguments("Here = wsl"));
+    app.clickSegment("explorerModes", 0);   // Files
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.findRow("explorerTree", "main.cpp"); return true; }));
+    app.doubleClickRow("explorerTree", "main.cpp");
+    const std::string text = "int main() {\n#ifdef __linux__\n    return missing;\n#endif\n}\n";
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("cppEditorText") == text; })) << app.textOf("cppEditorText");
+    choose(app, "Connect to Host...", L"Here");
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(questioned(app));
+    app.pressKey('Y');
+    ASSERT_TRUE(says(app, "Connected to Here: Linux "));
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.find("buildHost").visible; }));
+    EXPECT_EQ(app.textOf("buildHost"), "This computer") << "only the user picks the host";
+
+    const auto pick = [&](WORD key, const std::string& name) {
+        app.click("buildHost");
+        app.key(key);
+        app.key(VK_RETURN);
+        return waitFor(std::chrono::seconds(10), [&]() { return app.textOf("buildHost") == name; });
+    };
+    ASSERT_TRUE(pick(VK_DOWN, "Here")) << app.textOf("buildHost");
+    app.chooseMenuItem("menuBar", "Build", "Build");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(60), [&]() { return app.textOf("problemsSummary") == "1 error, 0 warnings"; })) << app.textOf("buildOutput");
+    const std::string output = app.textOf("buildOutput");
+    EXPECT_NE(output.find(" on Here =="), std::string::npos) << output;
+    EXPECT_NE(output.find("main.cpp:3:12: error: "), std::string::npos) << output;
+    // The file here, which only the host's compiler finds wrong.
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.property("cppEditorStatusProblems", "text").find("1 problem") != std::string::npos; }))
+        << app.property("cppEditorStatusProblems", "text");
+    app.hoverText("cppEditorText", text.find("missing") + 2);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.tooltipText().find("Build error: 'missing' was not declared") != std::string::npos; })) << app.tooltipText();
+    app.key(VK_F5, true);
+    EXPECT_TRUE(says(app, "can't be started from here yet"));
+
+    // Cancelled: nothing is left there. Disconnected: builds are here again.
+    std::ofstream(folder / "main.cpp", std::ios::binary) << "int main() {}\n";
+    std::ofstream(folder / "CMakeLists.txt") << "cmake_minimum_required(VERSION 3.20)\nproject(tiny CXX)\nadd_custom_target(slow ALL COMMAND sh ${CMAKE_SOURCE_DIR}/slow.sh)\n";
+    app.chooseMenuItem("menuBar", "Build", "Build");
+    const auto sleeps = []() { return wslssh::outputOf("wsl.exe -e pgrep -fx \"sleep 7655\""); };
+    ASSERT_TRUE(waitFor(std::chrono::seconds(60), [&]() { return !sleeps().empty(); })) << app.textOf("buildOutput");
+    app.click("buildCancelButton");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return sleeps().empty(); }));
+    app.chooseMenuItem("menuBar", "Tools", "Disconnect from Host");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return !app.find("buildHost").visible; }));
+    EXPECT_TRUE(agents().empty());
+}
+
 TEST_F(HostsGui, SshsQuestionsAreAskedInTheIde) {
     const wslssh::Host server("opensesame");
     if (!server.available()) {

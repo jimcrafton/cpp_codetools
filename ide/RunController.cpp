@@ -74,7 +74,7 @@ namespace codetools
         commands.add(withIcon("Images/icons/toolbar/debug-stop.svg", mcpSafe({"debug.stop", [this]() { stop(); }, [this]() { return busy(); }, newui::vkF5, newui::kmShift})));
         commands.add(withIcon("Images/icons/toolbar/debug-restart.svg", {"debug.restart", [this]() { restart(); },
                               [this]() { return debugger_->active() && debugger_->launched().has_value(); }, newui::vkF5, newui::kmCtrl | newui::kmShift}));
-        commands.add(userOnly({"run.host", [this]() { begin(Mode::Host); }, [this]() { return hostWork_->connected(); }}));
+        commands.add(hostCommand({"run.host", [this]() { begin(Mode::Host); }, [this]() { return hostWork_->connected(); }}));
         commands.add({"run.settings", [this]() { editSettings({}); }});
     }
 
@@ -201,6 +201,10 @@ namespace codetools
         const CodeToolsVsix::ProjectExplorer* explorer = explorer_->explorer();
         const std::string product = explorer != nullptr && explorer->hasFocus() ? explorer->selectedProduct() : std::string();
         const build::BuildSession& session = build_->session();
+        if (build_->onHost())
+        {
+            return false;   // its programs are not on this computer
+        }
         const std::optional<LaunchPrefill> found = prefillLaunch(session.targets(), product, session.selectedTarget(),
             [this](const std::string& target) { return workspace_->launchSettings(target); }, session.folder());
         if (!found)
@@ -263,6 +267,12 @@ namespace codetools
 
     void RunController::beginTarget(Mode mode, const std::string& target, std::optional<dbg::LaunchOptions> once)
     {
+        if (build_->onHost())
+        {
+            say(target + " is built on " + build_->session().backend()->host() + ", and can't be started from here yet: use a terminal there (Tools > Open Terminal on Host), "
+                "or pick \"This computer\" in the Build Host toolbar");
+            return;
+        }
         // With no targets known yet, the build configures first and then there are some.
         pending_ = Pending{mode, target, std::nullopt, std::move(once)};
         std::string error;

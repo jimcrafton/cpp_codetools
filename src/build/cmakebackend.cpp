@@ -9,6 +9,44 @@
 
 namespace build {
 
+std::vector<TargetInfo> targetsOf(const cmakemodel::Model& model, const std::filesystem::path& buildDir) {
+    std::vector<TargetInfo> targets;
+    for (const cmakemodel::Target& t : model.targets) {
+        if (t.kind == cmakemodel::ProductKind::Generated || t.type == cmakemodel::TargetType::InterfaceLibrary) {
+            continue;
+        }
+        TargetInfo info;
+        info.name = t.name;
+        info.type = text::lower(cmakemodel::toString(t.type));
+        info.kind = text::lower(cmakemodel::toString(t.kind));
+        if (!t.artifacts.empty()) {
+            const std::filesystem::path a = std::filesystem::u8path(t.artifacts.front());
+            info.artifact = (a.is_absolute() ? a : buildDir / a).lexically_normal().u8string();
+        }
+        targets.push_back(std::move(info));
+    }
+    std::stable_sort(targets.begin(), targets.end(), [](const TargetInfo& a, const TargetInfo& b) {
+        const bool appA = a.kind == "application";
+        const bool appB = b.kind == "application";
+        return appA != appB ? appA : a.name < b.name;
+    });
+    return targets;
+}
+
+std::string configurationOf(const Presets& presets, const std::string& choice) {
+    const std::optional<BuildChoice> c = presets.choice(choice);
+    const BuildPreset* build = c ? presets.findBuild(c->buildPreset) : nullptr;
+    if (build != nullptr && !build->configuration.empty()) {
+        return build->configuration;
+    }
+    const ConfigurePreset* configure = c ? presets.findConfigure(c->configurePreset) : nullptr;
+    if (configure == nullptr) {
+        return "Debug";
+    }
+    const auto type = configure->cacheVariables.find("CMAKE_BUILD_TYPE");
+    return type != configure->cacheVariables.end() && !type->second.empty() ? type->second : "Debug";
+}
+
 CMakeBackend::CMakeBackend(std::filesystem::path folder, std::shared_ptr<DevEnvironmentSource> devEnv)
     : folder_(std::move(folder)), devEnv_(devEnv ? std::move(devEnv) : std::make_shared<DevEnvironmentSource>()) {
     presets_ = loadPresets(folder_);
@@ -50,16 +88,6 @@ std::optional<BuildPreset> CMakeBackend::buildPresetOf(const std::string& choice
     const std::optional<BuildChoice> c = presets_.choice(choice);
     const BuildPreset* preset = c ? presets_.findBuild(c->buildPreset) : nullptr;
     return preset != nullptr ? std::optional<BuildPreset>(*preset) : std::nullopt;
-}
-
-std::string CMakeBackend::configurationOf(const std::string& choice) const {
-    const std::optional<BuildPreset> build = buildPresetOf(choice);
-    if (build && !build->configuration.empty()) {
-        return build->configuration;
-    }
-    const ConfigurePreset configure = configureOf(choice);
-    const auto type = configure.cacheVariables.find("CMAKE_BUILD_TYPE");
-    return type != configure.cacheVariables.end() && !type->second.empty() ? type->second : "Debug";
 }
 
 std::filesystem::path CMakeBackend::buildDir(const std::string& choice) const {
@@ -131,7 +159,7 @@ void CMakeBackend::readTargetsNow(const std::string& choice) {
         std::lock_guard<std::mutex> lock(mutex_);
         read = ++targetReads_;
         buildDir = configureOf(choice).binaryDir;
-        configuration = configurationOf(choice);
+        configuration = configurationOf(presets_, choice);
     }
     std::vector<TargetInfo> targets;
     std::shared_ptr<const cmakemodel::Model> model;
@@ -140,25 +168,7 @@ void CMakeBackend::readTargetsNow(const std::string& choice) {
         if (loaded.ok()) {
             model = std::make_shared<const cmakemodel::Model>(loaded.model);
         }
-        for (const cmakemodel::Target& t : loaded.model.targets) {
-            if (t.kind == cmakemodel::ProductKind::Generated || t.type == cmakemodel::TargetType::InterfaceLibrary) {
-                continue;
-            }
-            TargetInfo info;
-            info.name = t.name;
-            info.type = text::lower(cmakemodel::toString(t.type));
-            info.kind = text::lower(cmakemodel::toString(t.kind));
-            if (!t.artifacts.empty()) {
-                const std::filesystem::path a = std::filesystem::u8path(t.artifacts.front());
-                info.artifact = (a.is_absolute() ? a : buildDir / a).lexically_normal().u8string();
-            }
-            targets.push_back(std::move(info));
-        }
-        std::stable_sort(targets.begin(), targets.end(), [](const TargetInfo& a, const TargetInfo& b) {
-            const bool appA = a.kind == "application";
-            const bool appB = b.kind == "application";
-            return appA != appB ? appA : a.name < b.name;
-        });
+        targets = targetsOf(loaded.model, buildDir);
     }
     std::lock_guard<std::mutex> lock(mutex_);
     if (watched_ != choice || read < targetsFrom_) {
@@ -325,7 +335,7 @@ bool CMakeBackend::buildSteps(const std::string& choice, Action action, const st
     {
         std::lock_guard<std::mutex> lock(mutex_);
         binaryDir = configureOf(choice).binaryDir;
-        configuration = configurationOf(choice);
+        configuration = configurationOf(presets_, choice);
         cmake = cmake_.u8string();
     }
     InstallerPlan plan;

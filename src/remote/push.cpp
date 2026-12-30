@@ -76,6 +76,33 @@ bool leftOutFile(const std::string& name) {
                         {".pem", ".pfx", ".p12", ".key", ".ppk", ".kdbx", ".obj", ".pdb", ".ilk", ".lib", ".exe", ".dll", ".o", ".a", ".so"});
 }
 
+// A folder CMake built in: this computer's cache would break the build on the host. Asked once per folder.
+class BuildFolders {
+public:
+    explicit BuildFolders(fs::path root) : root_(std::move(root)) {}
+
+    // path: a file's, relative to the root, which itself doesn't count.
+    bool has(const std::string& path) {
+        const std::size_t slash = path.rfind('/');
+        if (slash == std::string::npos) {
+            return false;
+        }
+        const std::string folder = path.substr(0, slash);
+        const auto found = folders_.find(folder);
+        if (found != folders_.end()) {
+            return found->second;
+        }
+        std::error_code ec;
+        const bool built = has(folder) || fs::exists(root_ / fs::u8path(folder) / "CMakeCache.txt", ec);
+        folders_[folder] = built;
+        return built;
+    }
+
+private:
+    fs::path root_;
+    std::map<std::string, bool> folders_;
+};
+
 // Files behind a link that leads out of the folder are not the project's. Asked once per folder.
 class Inside {
 public:
@@ -118,6 +145,7 @@ FileList filesOf(const fs::path& folder, git::Client* repository, const std::ato
     FileList list;
     const fs::path root = folder.lexically_normal();
     Inside inside(root);
+    BuildFolders built(root);
     std::vector<std::string> links;
     std::vector<std::string> modules;
     std::vector<std::string> outside;
@@ -192,8 +220,12 @@ FileList filesOf(const fs::path& folder, git::Client* repository, const std::ato
             }
         }
         for (const std::string& path : splitNul(untracked.out)) {
-            under(path, false);
+            if (path.rfind(prefix, 0) == 0 && !built.has(path.substr(prefix.size()))) {
+                under(path, false);
+            }
         }
+        // Git is mostly told to ignore it, and cmake needs it there too.
+        under(prefix + "CMakeUserPresets.json", false);
     } else {
         std::error_code ec;
         fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec);
@@ -204,8 +236,8 @@ FileList filesOf(const fs::path& folder, git::Client* repository, const std::ato
                 if (it->is_symlink(one) || leftOutFolder(name)) {
                     it.disable_recursion_pending();
                 }
-            } else if (!leftOutFile(name)) {
-                add(it->path().lexically_relative(root).generic_u8string(), false);
+            } else if (const std::string path = it->path().lexically_relative(root).generic_u8string(); !leftOutFile(name) && !built.has(path)) {
+                add(path, false);
             }
             if (list.files.size() > kMaxFiles) {
                 break;

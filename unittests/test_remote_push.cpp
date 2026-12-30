@@ -1,5 +1,6 @@
 // remote/push.h and remote/process.h: which files are the project's, and making the host's copy the same, against the real agent in WSL. And remote/elf.h.
 #include "remotehost.h"
+#include "tempfolder.h"
 
 #include <remote/elf.h>
 #include <remote/process.h>
@@ -27,39 +28,6 @@ namespace fs = std::filesystem;
 namespace {
 
 const std::atomic<bool> kNever{false};
-
-class Folder {
-public:
-    explicit Folder(const char* name)
-        : path_(fs::canonical(fs::temp_directory_path()) / (std::string("codetools_push_") + name + "_" + std::to_string(::GetCurrentProcessId()) + "_" + std::to_string(::GetTickCount64()))) {
-        fs::create_directories(path_);
-    }
-    ~Folder() {
-        std::error_code ec;
-        for (const auto& entry : fs::recursive_directory_iterator(path_, ec)) {   // git's objects are read-only
-            fs::permissions(entry.path(), fs::perms::owner_write, fs::perm_options::add, ec);
-        }
-        fs::remove_all(path_, ec);
-    }
-    const fs::path& path() const { return path_; }
-    void write(const std::string& name, const std::string& text) const {
-        const fs::path file = path_ / fs::u8path(name);
-        fs::create_directories(file.parent_path());
-        std::ofstream(file, std::ios::binary) << text;
-    }
-    void git(const std::vector<std::string>& args) const {
-        build::ProcessOptions options;
-        options.args = {"git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.autocrlf=false"};
-        options.args.insert(options.args.end(), args.begin(), args.end());
-        options.cwd = path_;
-        std::vector<std::string> lines;
-        std::string error;
-        EXPECT_EQ(build::runAndCapture(options, lines, error), 0) << error << (lines.empty() ? "" : lines.back());
-    }
-
-private:
-    fs::path path_;
-};
 
 std::vector<std::string> paths(const FileList& list) {
     std::vector<std::string> out;
@@ -111,7 +79,7 @@ TEST(RemoteWork, TheListOfFilesReadsBack) {
 }
 
 TEST(RemoteFiles, GitSaysWhichFilesAreTheProjects) {
-    const Folder f("git");
+    const TempFolder f("git");
     f.git({"init", "-q"});
     f.write(".gitignore", "*.log\nsecret/\n");
     f.write("sub/run.sh", "#!/bin/sh\n");
@@ -121,13 +89,15 @@ TEST(RemoteFiles, GitSaysWhichFilesAreTheProjects) {
     f.git({"update-index", "--chmod=+x", "sub/run.sh"});
     f.git({"commit", "-qm", "x"});
     fs::remove(f.path() / "gone.txt");
+    f.write("built/CMakeCache.txt", "x");
+    f.write("built/sub/a.txt", "x");
     f.write("new.txt", "x");
     f.write("a.log", "x");
     f.write("secret/key", "x");
     f.write(".codetools/workspace.json5", "{}");
     const git::Found found = git::findRepository(f.path());
     ASSERT_TRUE(found.found) << found.problem;
-    const Folder empty("empty");
+    const TempFolder empty("empty");
     git::Client client(git::findGit(build::currentEnvironment(), f.path()), found.repository, empty.path());
     std::string error;
     EXPECT_EQ(paths(filesOf(f.path(), &client, kNever, error)), (Names{".gitignore", "new.txt", "sub/a b.cpp", "sub/run.sh*"})) << error;
@@ -135,8 +105,8 @@ TEST(RemoteFiles, GitSaysWhichFilesAreTheProjects) {
 }
 
 TEST(RemoteFiles, WithoutGitBuildOutputAndKeysStayHere) {
-    const Folder f("plain");
-    for (const char* name : {"main.cpp", "src/a.h", "build/x.txt", "out/y.txt", ".env", "keys/server.pem", ".ssh/id_rsa", "id_ed25519", "a.obj", "data/run.txt", ".codetools/x"}) {
+    const TempFolder f("plain");
+    for (const char* name : {"main.cpp", "src/a.h", "build/x.txt", "out/y.txt", ".env", "keys/server.pem", "made/CMakeCache.txt", "made/x/a.txt", ".ssh/id_rsa", "id_ed25519", "a.obj", "data/run.txt", ".codetools/x"}) {
         f.write(name, "x");
     }
     std::string error;
@@ -144,7 +114,7 @@ TEST(RemoteFiles, WithoutGitBuildOutputAndKeysStayHere) {
 }
 
 TEST(RemoteFiles, WhatTheUserNamesIsSentWhateverItIsButOnlyFromTheProject) {
-    const Folder f("named");
+    const TempFolder f("named");
     for (const char* name : {"data/a.txt", "data/build/b.obj", "data/.env", "one.txt", "two.txt", ".git/config"}) {
         f.write(name, "x");
     }
@@ -194,7 +164,7 @@ protected:
     std::string there(const std::string& script) { return wsl("cd " + there_ + " && " + script); }
 
     const Home home_;
-    const Folder local_{"local"};
+    const TempFolder local_{"local"};
     SumCache sums_;
     std::unique_ptr<Connected> host_;
     std::string there_;
@@ -438,7 +408,7 @@ TEST(RemoteElf, SaysWhatAProgramNeeds) {
     EXPECT_EQ(own->interpreter, "") << "static";
     EXPECT_EQ(own->glibc, "");
 
-    const Folder f("elf");
+    const TempFolder f("elf");
     const std::string folder = wsl("wslpath -u '" + f.path().generic_string() + "'");
     ASSERT_EQ(wsl("cp /bin/ls " + folder + "/ls && echo done"), "done");
     const std::optional<Program> ls = readProgram(f.path() / "ls");

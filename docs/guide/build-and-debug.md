@@ -83,6 +83,7 @@ List your machines in **Options > Remote Hosts**, separated by `;`: `Dev box = s
 | Tools > Connect to Host... | Connects this folder. The first time it asks, and puts a small helper program into `~/.codetools/agent` there |
 | Tools > Push to Host | Saves your files and sends the project |
 | Debug > Run on Host | Builds the target here, sends the program, and runs it there. Its output is in Output's Program tab; Shift+F5 stops it |
+| Build > Build, with the host picked in the **Build Host** toolbar | Sends the project and builds it there (CMake) |
 | Tools > Open Terminal on Host... | A shell there |
 
 **What is sent.** The files git knows, and new ones it doesn't ignore, to `~/.codetools/work/<project>-<id>/src`. Only what changed is sent, and a file you
@@ -90,6 +91,12 @@ delete here is deleted there. Without git, build folders and files that look lik
 
 **Files changed on the host** are never overwritten or deleted: the push stops before it changes anything, and Output lists them. Keep what you need of
 them, delete them there, and push again.
+
+**Building on the host.** The Build Host toolbar shows while you are connected and the folder is a CMake project. Pick the host in it, and Configure,
+Build, Rebuild and Clean run there with the host's own CMake and compiler. Every build sends your changes first. Presets are those meant for the host
+(a `condition` on `${hostSystemName}`), and the build folder must be inside the project. Problems open your files here; one in a header of the host
+opens a read-only copy. Editors keep the flags of the preset you use on this computer. What is built there can't be started from codetools yet: use a
+terminal on the host. Disconnecting goes back to "This computer".
 
 **Run on Host** works for any 64-bit Linux program built here. A program for another CPU, or one that needs a newer glibc than the host has, is
 refused before it is sent. **Launch Settings...** has the arguments and variables, and a list of files and folders of the project to send along. They

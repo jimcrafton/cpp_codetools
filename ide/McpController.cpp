@@ -1554,6 +1554,10 @@ namespace codetools
         {
             b.boolean("running", s.running).str("action", s.action).str("preset", s.preset);
             b.str("selected", s.selected).str("buildDir", s.buildDir);
+            if (!s.host.empty())
+            {
+                b.str("host", s.host);
+            }
             if (!s.target.empty())
             {
                 b.str("target", s.target);

@@ -137,7 +137,7 @@ namespace codetools
             }
         }
         request.options.cwd = std::filesystem::u8path(plan.folder);
-        request.skippedFolders.push_back(build_.session().binaryDir());
+        request.skippedFolders.push_back(build_.localBuildDir());
         return terminal_.runCommand(std::move(request));
     }
 

@@ -18,7 +18,8 @@ implementation and differ in what they may do.
 creating, terminal, ...) with plain data in and out. `ide/hosts/` implements them. MCP handlers and Python bindings translate and call.
 
 - A host method does the operation and throws `HostError` with a message meant for the user.
-- **Who may call it is not the host's business.** Policy and questions belong to `McpController`. Python has the user's own rights.
+- **Who may call it is not the host's business.** Policy and questions belong to `McpController`. Python has the user's own rights, except on remote hosts
+  (`Command::usesHost`): only the user connects, pushes, runs or builds there.
 - MCP's `debug_*` tools go to `dbg::DebugService` directly; Python reaches the same service through `DebuggerHost`.
 
 ## The MCP server

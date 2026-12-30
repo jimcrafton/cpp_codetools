@@ -83,7 +83,13 @@ namespace codetools
     bool CommandsController::userOnly(const std::string& id) const
     {
         const auto found = commands_.find(id);
-        return found != commands_.end() && found->second.command.userOnly;
+        return found != commands_.end() && (found->second.command.userOnly || usesHost(id));
+    }
+
+    bool CommandsController::usesHost(const std::string& id) const
+    {
+        const auto found = commands_.find(id);
+        return found != commands_.end() && found->second.command.usesHost && found->second.command.usesHost();
     }
 
     bool CommandsController::run(const std::string& id)

@@ -18,12 +18,13 @@
 
 namespace codetools
 {
+    class BuildController;
     class GitController;
     class HostsController;
     class WorkspaceController;
 
-    // What a connected host does for the open folder (docs/remote-host-plan.md, RH-2): Tools > Push to Host, and a program built here that runs
-    // there (RunController asks). One thing at a time; only the user starts any. Base: newui::Controller. Owner: the root view (createOwned).
+    // What a connected host does for the open folder (docs/remote-host-plan.md, RH-2, RH-3): Tools > Push to Host, a program built here that runs
+    // there (RunController asks), and the backend that builds there (BuildController asks). One thing at a time; only the user starts any. Base: newui::Controller. Owner: the root view (createOwned).
     class HostWorkController : public newui::Controller
     {
     public:
@@ -42,7 +43,7 @@ namespace codetools
 
         ~HostWorkController() override;
 
-        void bind(IdeContext& context, HostsController& hosts, GitController& git, WorkspaceController& workspace);
+        void bind(IdeContext& context, HostsController& hosts, GitController& git, WorkspaceController& workspace, BuildController& build);
         bool connected() const;
         bool busy() const { return working_ || process_.running(); }
         // Sends the program with its files, and runs it: its output goes to the Program tab. False, and why.

@@ -17,8 +17,9 @@ struct ConfigurePreset {
     std::string generator;
     std::filesystem::path binaryDir;   // absolute; empty when no preset in the chain sets one
     std::map<std::string, std::string> cacheVariables;   // plain string/bool values only
+    std::string hostBinaryDir;         // the same on the host the presets were read for (PresetHost); "" for none
     bool hidden = false;
-    bool enabled = true;   // its `condition` holds on this machine
+    bool enabled = true;   // its `condition` holds on this machine (or that host)
     bool user = false;     // from CMakeUserPresets.json
     bool builtIn = false;  // the IDE's default for a folder without presets: configured with -S/-B/-G, not --preset
 
@@ -61,13 +62,23 @@ struct Presets {
     std::optional<BuildChoice> choice(const std::string& id) const;
 };
 
+// Another computer, for which the presets are read: the conditions and the binaryDir are as cmake has them there.
+struct PresetHost {
+    std::string system;      // ${hostSystemName}: "Linux", "Darwin"
+    std::string sourceDir;   // the folder there, absolute
+    std::map<std::string, std::string> env;   // what is known of its environment; $env{} of another one stays as it is
+};
+
 // Reads the folder's preset files. A folder with a CMakeLists.txt and no preset files gets the built-in
 // default-debug and default-release (Ninja, ${sourceDir}/out/build/<name>). Otherwise no files: empty lists.
-Presets loadPresets(const std::filesystem::path& sourceDir);
+Presets loadPresets(const std::filesystem::path& sourceDir, const PresetHost* host = nullptr);
 
 // Expands ${sourceDir}, ${sourceParentDir}, ${sourceDirName}, ${presetName}, ${generator}, ${hostSystemName},
 // ${fileDir}, ${dollar}, ${pathListSep}, $env{X} and $penv{X}. Unknown macros are left as they are.
 std::string expandMacros(const std::string& text, const std::filesystem::path& sourceDir, const std::string& presetName,
                          const std::string& generator, const std::filesystem::path& fileDir);
+
+// "/a//b/./c/../d" is "/a/b/d". For a path on a host: std::filesystem has only this computer's.
+std::string normalPosixPath(const std::string& path);
 
 } // namespace build

@@ -418,7 +418,7 @@ namespace codetools
         repository_->bind(context_, *git_, *gitDiffs_, *history_, *branches_, *changes_, *quickPick_, *sshKeys_);
         sshKeys_->bind(context_, *git_);
         hosts_->bind(context_, *quickPick_, *terminal_, *workspace_, { options_.sshConfig, options_.hostHome });
-        hostWork_->bind(context_, *hosts_, *git_, *workspace_);
+        hostWork_->bind(context_, *hosts_, *git_, *workspace_, *build_);
         connect(changes_->onOpenConflicts, [this](ChangesController&, const std::string& file) {
             conflicts_->open(file);
             return newui::SyncReturn::Handled;
@@ -474,7 +474,7 @@ namespace codetools
             setFolderText(folder);
             context_.commands->invalidate();
             build_->setFolder(folder);
-            explorer_->setBuildDir(build_->session().binaryDir().u8string());   // also when the same folder is opened again
+            explorer_->setBuildDir(build_->localBuildDir().u8string());   // also when the same folder is opened again
             return newui::SyncReturn::Handled;
         });
         connect(build_->onBuildTreeChanged, [this](BuildController&, const std::string& folder) {
@@ -615,7 +615,7 @@ namespace codetools
                         ToolbarItem::run("debug.stop"), ToolbarItem::run("debug.restart"), ToolbarItem::separator(),
                         ToolbarItem::run("debug.stepOver"), ToolbarItem::run("debug.stepInto"), ToolbarItem::run("debug.stepOut"),
                         ToolbarItem::separator(), ToolbarItem::run("debug.toggleBreakpoint"), ToolbarItem::run("debug.attach") };
-        for (const ToolbarSpec& spec : { standard, build_->toolbar(), debug, claude_->toolbar(), designerCommands_->toolbar() })
+        for (const ToolbarSpec& spec : { standard, build_->toolbar(), build_->hostToolbar(), debug, claude_->toolbar(), designerCommands_->toolbar() })
         {
             for (const std::string& id : toolbars_->add(spec))
             {

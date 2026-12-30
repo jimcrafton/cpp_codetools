@@ -693,6 +693,8 @@ add_library(remote STATIC
     src/remote/push.cpp
     src/remote/elf.cpp
     src/remote/process.cpp
+    src/remote/cmakebackend.cpp
+    include/remote/cmakebackend.h
     include/remote/process.h
     include/remote/work.h
     include/remote/push.h
@@ -703,7 +705,7 @@ add_library(remote STATIC
     include/remote/link.h
     include/remote/agent.h)
 target_include_directories(remote PUBLIC include)
-target_link_libraries(remote PUBLIC cppbuild mcp PRIVATE git paths)
+target_link_libraries(remote PUBLIC cppbuild mcp PRIVATE git paths cmakemodel)
 if(MSVC)
     target_compile_options(remote PRIVATE /utf-8)
 endif()

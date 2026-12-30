@@ -30,6 +30,7 @@ struct Status {
     bool running = false;
     Action action = Action::Build;   // the running one, else the last one
     std::string choice;              // the choice it ran on
+    std::string host;                // where: Backend::host()
     std::string target;              // "" = all
     bool hasRun = false;             // an action has finished since the folder was opened
     bool succeeded = false;          // of the last finished action
@@ -56,6 +57,7 @@ public:
     // The selection stays when the folder still offers it, else the first choice.
     void setFolder(const std::filesystem::path& folder);
     // The same with a given backend (null: nothing to build).
+    // A backend that builds on a host stays until another is given: setFolder(folder) for the same folder only reads its files again.
     void setFolder(const std::filesystem::path& folder, std::shared_ptr<Backend> backend);
     std::filesystem::path folder() const;
     // No backend, and .bob files with no bob.json5 (as of the last setFolder): "Create bob.json5" is offered.
@@ -125,7 +127,8 @@ private:
     std::string selectedTarget_;
     bool cancelRequested_ = false;
     std::thread worker_;
-    Process process_;   // last: destroyed first
+    std::shared_ptr<Runner> runner_;    // of the running step
+    std::shared_ptr<Backend> running_;  // of the run
 };
 
 } // namespace build

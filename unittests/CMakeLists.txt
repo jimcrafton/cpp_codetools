@@ -112,7 +112,7 @@ if(MSVC)
 endif()
 
 # remote_tests - the hosts of docs/remote-host-plan.md, against WSL when there is one (wslssh.h: over ssh too).
-add_executable(remote_tests test_remote.cpp test_remote_agent.cpp test_remote_push.cpp test_remote_link.cpp remotehost.h wslssh.h)
+add_executable(remote_tests test_remote.cpp test_remote_agent.cpp test_remote_push.cpp test_remote_build.cpp test_remote_link.cpp remotehost.h tempfolder.h wslssh.h)
 target_compile_definitions(remote_tests PRIVATE AGENT_PROGRAMS="${CODETOOLS_AGENT_DIR}")
 if(TARGET codetools_agent)
     add_dependencies(remote_tests codetools_agent)

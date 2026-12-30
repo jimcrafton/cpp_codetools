@@ -64,6 +64,7 @@ namespace codetools
         static constexpr int kPollMs = 100;
         static constexpr float kPresetWidth = 200.0f;   // of the toolbar's lists
         static constexpr float kTargetWidth = 200.0f;
+        static constexpr float kHostWidth = 150.0f;
         static constexpr std::size_t kMaxOutputChars = 2u << 20;   // older text is dropped past this
 
         BuildController();
@@ -72,6 +73,17 @@ namespace codetools
         void bind(IdeContext& context);
         // The Build toolbar. After bind().
         ToolbarSpec toolbar();
+        // Where to build: this computer, or the connected host. There only while there is a choice.
+        ToolbarSpec hostToolbar();
+
+        // The host that can be built on (HostWorkController says; docs/remote-host-plan.md, RH-3); empty: none any more. A connection made again
+        // is another one: what was built on it before goes back to this computer.
+        void offerHost(const std::string& name);
+        bool onHost() const;
+        // Only the user picks it. False when it can't be now.
+        bool buildOnHost(bool host);
+        // The selected preset's build folder on this computer, also while the host is chosen.
+        std::filesystem::path localBuildDir() const { return onHost() ? compileDatabase_ : session_.binaryDir(); }
         // Starts polling the session (needs the run loop).
         void start();
         // Cancels a run and lets go of the views (the window is closing).
@@ -81,7 +93,8 @@ namespace codetools
         void setFolder(const std::string& folder);
         // The preset to select when a folder offers it (the session's, or what the user picked last).
         void setPreferredPreset(const std::string& id) { preferred_ = id; }
-        std::string selectedPreset() const { return session_.selected(); }
+        // This computer's.
+        std::string selectedPreset() const { return onHost() ? localPreset_ : session_.selected(); }
         bool select(const std::string& id);
         // The target to build ("" = all): what the user picked last, applied whenever the preset's targets have it.
         void setPreferredTarget(const std::string& name) { preferredTarget_ = name; }
@@ -115,6 +128,8 @@ namespace codetools
 
         // The selected preset's build folder is another one, or a run in it has just ended.
         newui::Delegate<BuildController, const std::string&> onBuildTreeChanged;
+        // The backend that builds the open folder on the host offered.
+        newui::Delegate<BuildController, std::shared_ptr<build::Backend>&> onMakeHostBackend;
         // The session changed (a run's output, the presets, the folder's build system or its files): look again.
         newui::Delegate<BuildController> onSessionChanged;
         // A run has ended, its output and problems shown.
@@ -137,6 +152,8 @@ namespace codetools
         // The toolbar's lists, from the session; true when something in them changed.
         bool syncPresets();
         bool syncTargets();
+        std::vector<std::string> hostRows() const;
+        void leaveHost();   // builds here again
         void appendOutput(const std::vector<std::string>& lines);
         void openProblem(std::size_t row);
         // The build's errors and warnings in the open editors. Each preset keeps its last build's until it is built again.
@@ -173,6 +190,10 @@ namespace codetools
         std::string directoryLists_;   // the options applyDirectories() last read
         std::string preferred_;
         std::string preferredTarget_;
+        std::string offeredHost_;
+        bool hostGone_ = false;      // the connection the host's backend has: as soon as nothing runs, builds are here again
+        std::string localPreset_;    // while onHost(): what is selected here
+        std::string hostPreset_;     // what the user picked last there
         std::filesystem::path compileDatabase_;   // what cpptools::setProjectCompileDatabase was last told
         std::filesystem::path compileRoot_;
         // bob.json5 as last seen (B-2): made, edited or removed, the folder's backend is found again.

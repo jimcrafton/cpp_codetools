@@ -5,6 +5,7 @@ class BuildState()
     errors [read]
     exit_code [read]
     finished [read]
+    host [read]
     preset [read]
     running [read]
     seconds [read]

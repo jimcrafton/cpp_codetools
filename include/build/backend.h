@@ -58,6 +58,11 @@ public:
 
     virtual std::string kind() const = 0;   // "cmake"; "bob" (B-2)
     virtual std::filesystem::path folder() const = 0;
+    // The host it builds on (docs/remote-host-plan.md, RH-3); empty: this computer. On a host, artifacts are the host's paths.
+    virtual std::string host() const { return {}; }
+    virtual std::unique_ptr<Runner> runner() const { return std::make_unique<LocalRunner>(); }
+    // Ends what prepare() or another of the calls below waits for. The run ends by itself after that.
+    virtual void cancel() {}
     // Reads the project files again (CMakePresets.json, ...).
     virtual void reload() = 0;
     // Visible choices, in picker order.

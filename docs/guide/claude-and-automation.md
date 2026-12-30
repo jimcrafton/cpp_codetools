@@ -65,7 +65,7 @@ for p in codetools.problems():
 To keep a script, save it in `.codetools\scripts\` in the project. It is then listed under **Tools > Scripts**. **Run Active File** runs the one you are
 editing.
 
-A script can do anything you can, and it isn't asked about. Read a script from someone else before you run it. codetools never starts one just because
+A script can do anything you can, except use a remote host, and it isn't asked about. Read a script from someone else before you run it. codetools never starts one just because
 you opened a folder.
 
 Everything a script can call is in [the `codetools` module](../py-codetools-module.md).

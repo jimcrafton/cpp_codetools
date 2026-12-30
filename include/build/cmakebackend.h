@@ -17,6 +17,11 @@
 
 namespace build {
 
+// The File API's targets as the picker has them: applications first, then by name. buildDir: what relative artifacts start from.
+std::vector<TargetInfo> targetsOf(const cmakemodel::Model& model, const std::filesystem::path& buildDir);
+// Of a choice: its build preset's configuration, else its configure preset's CMAKE_BUILD_TYPE, else Debug.
+std::string configurationOf(const Presets& presets, const std::string& choice);
+
 class CMakeBackend : public Backend {
 public:
     static constexpr const char* kKind = "cmake";
@@ -59,7 +64,6 @@ private:
     // The presets a choice names (call with mutex_ held).
     ConfigurePreset configureOf(const std::string& choice) const;
     std::optional<BuildPreset> buildPresetOf(const std::string& choice) const;
-    std::string configurationOf(const std::string& choice) const;   // Debug, Release, ...
     void loaderMain();
     void bump() { ++version_; }
 

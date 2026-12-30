@@ -35,6 +35,10 @@ namespace codetools
         {
             throw scripting::HostError("no command " + id);
         }
+        if (context_->commands->usesHost(id))
+        {
+            throw scripting::HostError("only the user may run " + id + ": it uses a remote host");
+        }
         if (!context_->commands->run(id))
         {
             throw scripting::HostError(id + " is not enabled now");

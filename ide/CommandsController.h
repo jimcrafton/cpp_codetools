@@ -38,6 +38,9 @@ namespace codetools
         bool safeForMcp = false;
         // MCP may not run it at any policy: what it does is asked about each time (run_script). Set it with userOnly().
         bool userOnly = false;
+        // While it says so, the command does something on a remote host: neither MCP nor a script may run it (docs/remote-host-plan.md,
+        // Security). Empty: never. Set it with hostCommand() when that is always so.
+        std::function<bool()> usesHost;
         std::string icon;      // Resources/-relative, for its toolbar button; empty: the button shows its name
         std::function<std::string()> tooltip;   // what it does now (its key is added); empty: its name, CommandsController::title()
         std::function<bool()> checked;   // a command that is on or off; empty for the others
@@ -69,6 +72,13 @@ namespace codetools
         return command;
     }
 
+    inline Command hostCommand(Command command)
+    {
+        command.userOnly = true;
+        command.usesHost = []() { return true; };
+        return command;
+    }
+
     // Every command of the IDE. Menu items and keys only name a command id; what a command does is written once, here.
     class CommandsController : public newui::Controller
     {
@@ -81,7 +91,8 @@ namespace codetools
         bool has(const std::string& id) const { return commands_.count(id) != 0; }
         bool enabled(const std::string& id) const;
         bool safeForMcp(const std::string& id) const;
-        bool userOnly(const std::string& id) const;
+        bool userOnly(const std::string& id) const;   // usesHost() too
+        bool usesHost(const std::string& id) const;
         // False when there is no such command or it is not enabled now.
         bool run(const std::string& id);
         std::vector<std::string> ids() const;

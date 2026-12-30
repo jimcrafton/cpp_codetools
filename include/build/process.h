@@ -119,4 +119,29 @@ private:
     std::thread worker_;
 };
 
+// Runs the commands of a build: here (Process), or on a host (remote/cmakebackend.h). One at a time.
+class Runner {
+public:
+    // problem: why there is no exit code (the connection to the host was lost); empty: there is one.
+    using ExitHandler = std::function<void(int exitCode, const std::string& problem)>;
+
+    virtual ~Runner() = default;
+    // As Process's.
+    virtual bool start(const ProcessOptions& options, LineHandler onLine, ExitHandler onExit, std::string& error) = 0;
+    virtual void kill() = 0;
+    virtual void wait() = 0;
+};
+
+class LocalRunner : public Runner {
+public:
+    bool start(const ProcessOptions& options, LineHandler onLine, ExitHandler onExit, std::string& error) override {
+        return process_.start(options, std::move(onLine), [onExit = std::move(onExit)](int code) { onExit(code, {}); }, error);
+    }
+    void kill() override { process_.kill(); }
+    void wait() override { process_.wait(); }
+
+private:
+    Process process_;
+};
+
 } // namespace build

@@ -152,7 +152,8 @@ namespace scripting
         std::string action;   // Configure | Build | Rebuild | Clean: the running one, else the last one
         std::string preset;   // the one it ran on
         std::string selected;
-        std::string buildDir;
+        std::string host;     // the remote host the user builds on; empty: this computer
+        std::string buildDir; // on that host
         std::string target;   // empty: all
         bool hasRun = false;  // an action has finished since the folder was opened: the next four are about it
         bool succeeded = false;

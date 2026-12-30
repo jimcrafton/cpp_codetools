@@ -33,7 +33,6 @@ BuildSession::~BuildSession() {
 }
 
 void BuildSession::setFolder(const std::filesystem::path& folder) {
-    std::shared_ptr<Backend> found = detectBackend(folder, devEnv_);
     std::shared_ptr<Backend> current;
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -41,6 +40,12 @@ void BuildSession::setFolder(const std::filesystem::path& folder) {
             current = backend_;
         }
     }
+    if (current && !current->host().empty()) {
+        current->reload();
+        setFolder(folder, current);
+        return;
+    }
+    std::shared_ptr<Backend> found = detectBackend(folder, devEnv_);
     if (current && found && current->kind() == found->kind()) {
         current->reload();   // same folder, same kind: keep its targets and read its project files again
         found = current;
@@ -217,6 +222,7 @@ bool BuildSession::start(Action action, const std::string& target, std::string& 
     status_.running = true;
     status_.action = action;
     status_.choice = choice->id;
+    status_.host = backend_->host();
     status_.target = resolvedTarget;
     status_.errors = 0;
     status_.warnings = 0;
@@ -224,20 +230,30 @@ bool BuildSession::start(Action action, const std::string& target, std::string& 
     status_.firstLine = firstLine_ + output_.size();
     diagnostics_.clear();
     cancelRequested_ = false;
+    running_ = backend_;
     bump();
     worker_ = std::thread(&BuildSession::run, this, action, backend_, *choice, resolvedTarget);
     return true;
 }
 
 void BuildSession::cancel() {
+    std::shared_ptr<Runner> runner;
+    std::shared_ptr<Backend> backend;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!status_.running) {
             return;
         }
         cancelRequested_ = true;
+        runner = runner_;
+        backend = running_;
     }
-    process_.kill();
+    if (backend) {
+        backend->cancel();
+    }
+    if (runner) {
+        runner->kill();
+    }
 }
 
 bool BuildSession::waitIdle(std::chrono::milliseconds timeout) {
@@ -290,11 +306,13 @@ void BuildSession::report(Severity severity, const std::string& message) {
 
 bool BuildSession::step(const Backend& backend, const std::vector<std::string>& args, OutputParser& parser, const Environment& env,
                         int& exitCode) {
+    const std::shared_ptr<Runner> runner = backend.runner();
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (cancelRequested_) {
             return false;
         }
+        runner_ = runner;
     }
     line("> " + commandLine(args));
     const auto addDiagnostics = [this](std::vector<Diagnostic> found) {
@@ -317,13 +335,14 @@ bool BuildSession::step(const Backend& backend, const std::vector<std::string>& 
     options.cwd = backend.folder();
     options.env = env;
     std::string error;
+    std::string problem;
     exitCode = -1;
-    if (!process_.start(options, [&](const std::string& text) {
+    if (!runner->start(options, [&](const std::string& text) {
             if (const std::optional<std::string> shown = parser.shown(text)) {
                 line(*shown);
             }
             addDiagnostics(parser.feed(text));
-        }, [&](int code) { exitCode = code; }, error)) {
+        }, [&](int code, const std::string& why) { exitCode = code; problem = why; }, error)) {
         fail(error);
         return false;
     }
@@ -331,24 +350,37 @@ bool BuildSession::step(const Backend& backend, const std::vector<std::string>& 
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (cancelRequested_) {
-            process_.kill();
+            runner->kill();
         }
     }
-    process_.wait();
+    runner->wait();
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        runner_.reset();
+    }
     addDiagnostics(parser.finish());
+    if (!problem.empty()) {
+        fail(problem);
+        return false;
+    }
     return exitCode == 0;
 }
 
 void BuildSession::run(Action action, std::shared_ptr<Backend> backend, Choice choice, std::string target) {
     const auto started = std::chrono::steady_clock::now();
-    line("== " + std::string(actionName(action)) + " " + choice.displayName + " ==");
+    line("== " + std::string(actionName(action)) + " " + choice.displayName + (backend->host().empty() ? "" : " on " + backend->host()) + " ==");
     int exitCode = 0;
     Environment env;
     std::string error;
+    const auto cancelled = [this]() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return cancelRequested_;
+    };
     bool ok = backend->prepare(choice.id, env, [this](const std::string& text) { line(text); }, error);
-    if (!ok) {
+    if (!ok && !cancelled()) {
         fail(error);
     }
+    ok = ok && !cancelled();
     if (ok && (action == Action::Configure || backend->needsConfigure(choice.id))) {
         const std::vector<std::string> configure = backend->configureCommand(choice.id);
         if (configure.empty()) {
@@ -394,6 +426,7 @@ void BuildSession::run(Action action, std::shared_ptr<Backend> backend, Choice c
     std::string summary;
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        running_.reset();
         status_.hasRun = true;
         status_.succeeded = ok;
         status_.cancelled = cancelRequested_;

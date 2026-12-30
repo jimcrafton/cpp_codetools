@@ -9,6 +9,7 @@
 #include <cmakemodel/editor.h>
 #include <cmakemodel/model.h>
 #include <mcp/json.h>
+#include <remote/cmakebackend.h>
 
 #include <CMakeEditService.h>
 #include <DocumentEditService.h>
@@ -49,7 +50,9 @@ namespace codetools
         state.action = build::actionName(s.action);
         state.selected = session.selected();
         state.preset = s.running || s.hasRun ? s.choice : state.selected;
-        state.buildDir = session.binaryDir().u8string();
+        state.host = session.backend() != nullptr ? session.backend()->host() : std::string();
+        const auto there = std::dynamic_pointer_cast<remote::RemoteCMakeBackend>(session.backend());
+        state.buildDir = there != nullptr ? there->buildFolder(state.selected) : session.binaryDir().u8string();
         state.target = s.target;
         state.hasRun = s.hasRun;
         state.succeeded = s.succeeded;
@@ -172,6 +175,10 @@ namespace codetools
             {
                 continue;
             }
+            if (build_.onHost())
+            {
+                throw HostError("the user builds on the host " + build_.session().backend()->host() + " now, and only they may start that (Build toolbar); build_status and get_problems show its result");
+            }
             selectBuild(preset, {});
             std::string error;
             if (!build_.run(value, target, error))
@@ -189,6 +196,10 @@ namespace codetools
         if (cmake == nullptr)
         {
             const std::shared_ptr<build::Backend> backend = build_.session().backend();
+            if (build_.onHost())
+            {
+                throw HostError("the user builds on the host " + backend->host() + " now: the CMake model is this computer's, which is picked in the Build Host toolbar");
+            }
             throw HostError("the folder is not built with CMake" + (backend ? " (it builds with " + backend->kind() + ")" : std::string()));
         }
         std::shared_ptr<const cmakemodel::Model> project = cmake->model();

@@ -7,6 +7,7 @@
 #include <remote/host.h>
 
 #include <newui/controllers.h>
+#include <newui/delegate.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -47,6 +48,8 @@ namespace codetools
         std::shared_ptr<remote::Agent> agent() const { return agent_ != nullptr && agent_->ready() ? agent_ : nullptr; }
         const remote::Host& host() const { return host_; }
         const remote::HostInfo& info() const { return info_; }
+        // agent() is another one now, or null.
+        newui::Delegate<HostsController> onConnectionChanged;
         void shutdown();
 
     protected:

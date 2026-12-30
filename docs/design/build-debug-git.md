@@ -26,6 +26,10 @@ Details worth knowing:
   are offered only while the lines they were made for are unchanged.
 - **Build Installer** is an `Action` too: build everything, collect files with the project's `install()` rules, run `winstaller`.
 
+- **On a host**, the backend is `remote::RemoteCMakeBackend`: it pushes the project in `prepare()`, its `Runner` starts CMake through the agent, and
+  `HostOutputParser` turns the host's file names into this computer's before `DiagnosticParser` sees them. `BuildController` swaps it in when the
+  user picks the host, and keeps giving the editors this computer's build folder (`localBuildDir()`).
+
 ## Running
 
 `RunController` handles F5 and Ctrl+F5: build the target, then start it. `RunTarget` works out which program and with which settings,

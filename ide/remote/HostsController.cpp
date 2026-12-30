@@ -49,9 +49,9 @@ namespace codetools
         places_ = std::move(places);
         askpass_ = createOwned<Askpass>();
         askpass_->bind(context, "ssh");
-        context.commands->add(userOnly({ "remote.connect", [this]() { pick(For::Connect); } }));
-        context.commands->add(userOnly({ "remote.terminal", [this]() { pick(For::Terminal); } }));
-        context.commands->add(userOnly({ "remote.disconnect", [this]() { disconnect(); }, [this]() { return agent_ != nullptr; } }));
+        context.commands->add(hostCommand({ "remote.connect", [this]() { pick(For::Connect); } }));
+        context.commands->add(hostCommand({ "remote.terminal", [this]() { pick(For::Terminal); } }));
+        context.commands->add(hostCommand({ "remote.disconnect", [this]() { disconnect(); }, [this]() { return agent_ != nullptr; } }));
         connect(terminal.onMoreProfiles, [this](TerminalController&, std::vector<TerminalProfile>& more) {
             std::vector<std::string> problems;
             for (const remote::Host& host : hosts(problems))
@@ -255,6 +255,7 @@ namespace codetools
     void HostsController::ready()
     {
         say("Connected to " + host_.name + ": " + info_.shown());
+        onConnectionChanged(*this);
         context_->commands->invalidate();
         const auto tools = std::make_shared<std::vector<Tool>>();   // the agent's thread fills it, and gives it away with the last message
         agent_->open("tools", "{}", [this, tools, post = poster()](remote::Message& message) {
@@ -322,6 +323,7 @@ namespace codetools
         {
             agent_->stop();     // ends it and all it runs; a worker may hold on to the object
             agent_.reset();
+            onConnectionChanged(*this);
         }
         context_->commands->invalidate();
     }

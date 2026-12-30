@@ -13,6 +13,7 @@
 #include <WorkspaceInfo.h>
 
 #include <build/bobbackend.h>
+#include <build/cmakebackend.h>
 #include <build/directories.h>
 #include <build/installer.h>
 #include <build/installerconfig.h>
@@ -284,6 +285,11 @@ namespace codetools
 
         CommandsController& commands = *context.commands;
         const auto idle = [this]() { return !session_.status().running; };
+        // On the host only the user starts one: it runs what the project's files say.
+        const auto userOnlyOnHost = [this](Command command) {
+            command.usesHost = [this]() { return onHost(); };
+            return command;
+        };
         const auto start = [this](build::Action action) {
             return [this, action]() {
                 std::string error;
@@ -293,12 +299,12 @@ namespace codetools
                 }
             };
         };
-        commands.add(withIcon("Images/icons/toolbar/configure.svg", mcpSafe({"build.configure", start(build::Action::Configure), idle})));
-        commands.add(withIcon("Images/icons/toolbar/build.svg", mcpSafe({"build.build", start(build::Action::Build), idle, newui::vkLetterB, newui::kmCtrl | newui::kmShift})));
-        commands.add(withIcon("Images/icons/toolbar/rebuild.svg", mcpSafe({"build.rebuild", start(build::Action::Rebuild), idle})));
-        commands.add(withIcon("Images/icons/toolbar/clean.svg", mcpSafe({"build.clean", start(build::Action::Clean), idle})));
+        commands.add(userOnlyOnHost(withIcon("Images/icons/toolbar/configure.svg", mcpSafe({"build.configure", start(build::Action::Configure), idle}))));
+        commands.add(userOnlyOnHost(withIcon("Images/icons/toolbar/build.svg", mcpSafe({"build.build", start(build::Action::Build), idle, newui::vkLetterB, newui::kmCtrl | newui::kmShift}))));
+        commands.add(userOnlyOnHost(withIcon("Images/icons/toolbar/rebuild.svg", mcpSafe({"build.rebuild", start(build::Action::Rebuild), idle}))));
+        commands.add(userOnlyOnHost(withIcon("Images/icons/toolbar/clean.svg", mcpSafe({"build.clean", start(build::Action::Clean), idle}))));
         // Not for MCP: the first two can open a dialog.
-        commands.add({"build.installer", [this]() { buildInstaller(); }, [this, idle]() { return idle() && session_.backend() != nullptr; }});
+        commands.add({"build.installer", [this]() { buildInstaller(); }, [this, idle]() { return idle() && session_.backend() != nullptr && !onHost(); }});
         commands.add({"build.installerSettings", [this]() { editInstallerSettings(); }, [this]() { return !session_.folder().empty(); }});
         commands.add({"build.showInstaller", [this]() { showInstaller(); }, [this]() {
             std::error_code ec;
@@ -360,6 +366,98 @@ namespace codetools
         return spec;
     }
 
+    ToolbarSpec BuildController::hostToolbar()
+    {
+        ToolbarDropDown hosts;
+        hosts.name = "buildHost";
+        hosts.tooltip = "Computer to build on";
+        hosts.width = kHostWidth;
+        hosts.rows = [this]() { return hostRows(); };
+        hosts.selected = [this]() { return std::optional<std::size_t>(onHost() ? 1 : 0); };
+        hosts.pick = [this](std::size_t row) { buildOnHost(row == 1); };
+        hosts.enabled = [this]() { return !session_.status().running; };
+        ToolbarSpec spec;
+        spec.id = "buildHost";
+        spec.title = "Build Host";
+        spec.items = { ToolbarItem::list(std::move(hosts)) };
+        spec.shown = [this]() { return hostRows().size() > 1; };
+        return spec;
+    }
+
+    std::vector<std::string> BuildController::hostRows() const
+    {
+        std::vector<std::string> rows{ "This computer" };
+        const std::shared_ptr<build::Backend> backend = session_.backend();
+        if (backend != nullptr && !backend->host().empty())
+        {
+            rows.push_back(backend->host());
+        }
+        else if (backend != nullptr && backend->kind() == build::CMakeBackend::kKind && !offeredHost_.empty())
+        {
+            rows.push_back(offeredHost_);
+        }
+        return rows;
+    }
+
+    void BuildController::offerHost(const std::string& name)
+    {
+        offeredHost_ = name;
+        hostGone_ = onHost();
+        if (hostGone_ && !session_.status().running)
+        {
+            leaveHost();
+        }
+    }
+
+    bool BuildController::onHost() const
+    {
+        const std::shared_ptr<build::Backend> backend = session_.backend();
+        return backend != nullptr && !backend->host().empty();
+    }
+
+    bool BuildController::buildOnHost(bool host)
+    {
+        if (session_.status().running || host == onHost())
+        {
+            return host == onHost();
+        }
+        if (!host)
+        {
+            leaveHost();
+            return true;
+        }
+        std::shared_ptr<build::Backend> backend;
+        if (!offeredHost_.empty())
+        {
+            onMakeHostBackend.syncCallFirst(*this, backend);
+        }
+        if (backend == nullptr)
+        {
+            return false;
+        }
+        localPreset_ = session_.selected();
+        hostGone_ = false;
+        session_.setFolder(session_.folder(), backend);
+        if (!hostPreset_.empty())
+        {
+            session_.select(hostPreset_);
+        }
+        poll();
+        const std::string problem = backend->problem();
+        context_->status(problem.empty() ? "Builds run on " + backend->host() + " now" : backend->host() + ": " + problem);
+        return true;
+    }
+
+    void BuildController::leaveHost()
+    {
+        hostGone_ = false;
+        session_.setFolder(session_.folder(), nullptr);
+        session_.setFolder(session_.folder());   // finds this computer's again
+        session_.select(localPreset_);
+        OutputController::append("build: builds run on this computer again");
+        poll();
+    }
+
     void BuildController::start()
     {
         newui::RunLoop::current().postDelayed(this, std::chrono::milliseconds(kPollMs), [this]() {
@@ -402,6 +500,12 @@ namespace codetools
         {
             marks_.clear();
             markedRun_ = static_cast<std::size_t>(-1);
+            hostPreset_.clear();
+        }
+        if (onHost())
+        {
+            hostGone_ = false;
+            session_.setFolder(session_.folder(), nullptr);   // opening a folder never builds on a host
         }
         session_.setFolder(opened);
         if (!preferred_.empty())
@@ -418,7 +522,7 @@ namespace codetools
         {
             return false;
         }
-        preferred_ = id;
+        (onHost() ? hostPreset_ : preferred_) = id;
         poll();
         return true;
     }
@@ -474,9 +578,9 @@ namespace codetools
         build::setWinstallerOption(path(Settings::kWinstaller));
         applyDirectories();
         session_.setFolder(session_.folder());   // its project files (CMakePresets.json, ...) may have changed
-        if (!preferred_.empty())
+        if (const std::string& preset = onHost() ? hostPreset_ : preferred_; !preset.empty())
         {
-            session_.select(preferred_);
+            session_.select(preset);
         }
         if (!session_.start(action, target, error))
         {
@@ -499,7 +603,7 @@ namespace codetools
         {
             return;   // configuring or cleaning says nothing about the code
         }
-        PresetMarks& marks = marks_[status.choice];
+        PresetMarks& marks = marks_[status.host.empty() ? status.choice : status.host + ": " + status.choice];
         if (markedRun_ != status.firstLine)
         {
             markedRun_ = status.firstLine;
@@ -565,7 +669,7 @@ namespace codetools
         }
         onSessionChanged(*this);
         // The editors parse with the selected preset's compile_commands.json.
-        const std::filesystem::path database = session_.binaryDir();
+        const std::filesystem::path database = localBuildDir();
         const std::filesystem::path root = session_.folder();
         if (database != compileDatabase_ || root != compileRoot_)
         {
@@ -664,7 +768,10 @@ namespace codetools
         wasRunning_ = status.running;
         if (finished)
         {
-            onBuildTreeChanged(*this, session_.binaryDir().u8string());
+            if (status.host.empty())
+            {
+                onBuildTreeChanged(*this, localBuildDir().u8string());
+            }
             const bool madeInstaller = status.succeeded && status.action == build::Action::Installer;
             context_->status(status.summary + (madeInstaller ? ": " + installerFile().u8string() : std::string()));
             OutputController::append("build: " + status.summary);
@@ -673,6 +780,10 @@ namespace codetools
                 context_->docks->showPanel("problems");
             }
             onRunFinished(*this, status);
+        }
+        if (hostGone_ && !session_.status().running)
+        {
+            leaveHost();
         }
     }
 

@@ -176,6 +176,26 @@ Details that will bite otherwise:
 - Configure writes the CMake File API query on the host, then fetches the reply and `compile_commands.json` into `.codetools/remote/<host>/`. Targets come from `cmakemodel` as now.
 - A parser wrapper maps host paths to local ones before `DiagnosticParser`, so problems, squiggles and Ctrl+click in Output work. A file with no local copy (a system header) opens read-only, fetched on demand.
 
+**As built (RH-3, 2026-12-30):**
+
+- `build::Runner` is in `include/build/process.h`; `Backend` says which one runs its commands, which host it builds on, and ends what it waits for.
+  `remote::RemoteCMakeBackend` (`include/remote/cmakebackend.h`) is the backend; `ide/remote/HostWorkController` makes it.
+- **The choice is a toolbar of its own, "Build Host",** shown while a host is connected and the folder is a CMake project: "This computer", or the
+  host. Only the user picks it. Each computer keeps its own preset. Disconnecting, or opening a folder, goes back to this computer.
+- **Presets are read as CMake has them there:** `${hostSystemName}` is the host's, `${sourceDir}` its copy of the project, `$env{HOME}` its home. A
+  preset whose `binaryDir` is outside the project's work folder is refused before anything is sent. `$env{}` of another variable isn't known here.
+- Every run pushes first; files changed there stop it. Nothing is configured again when the host has CMake's cache, its reply and, where the preset
+  asks for them, the compile commands. Built-in presets use Make when the host has no Ninja. Builds use all the host's processors.
+- **What comes back** is in `.codetools/remote/<host>/<preset>/`: CMake's reply, with the project's folder replaced by the one here, and the compile
+  commands as they are there (`compile_commands.host.json`, for RH-5). Until RH-5 the editors and the explorer keep this computer's preset.
+- A problem in one of the host's own headers opens a read-only copy, `.codetools/remote/<host>/files/<path>`, fetched when a step ends (30 files of
+  4 MB at most). A name that Windows can't have, or would read as something else, gets no copy.
+- ld's `undefined reference` and `multiple definition` are problems too, without a line.
+- **An untracked folder that CMake built in is never sent,** ignored by git or not: this computer's cache would break the build there.
+- **Claude, MCP and scripts can't start a build while the host is chosen,** stricter than "Security" allows: a build runs whatever the project's files
+  say. They can read its state, output and problems, and cancel it. The other host commands are now refused for scripts as well, as RH-0 says.
+- Not yet: starting what was built there (RH-4), Build Installer for a host, a build that goes on without the connection.
+
 ### Programs built on Windows (bob)
 
 `bobc --target=linux` makes Linux programs on Windows, so for bob the host needs no compiler:
