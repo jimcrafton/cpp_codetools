@@ -497,7 +497,7 @@ TEST(CodetoolsRunGui, ABobProductRunsAndIsDebuggedFromItsRow) {
 
 // libclang's own "crash now" pragma: the file is left alone until its text changes, and the IDE goes on.
 TEST(CodetoolsRunGui, ACrashInLibclangStopsOneFileUntilItsTextChanges) {
-    RunProject project(std::string("#pragma clang __debug crash\n") + kMain);
+    RunProject project(std::string("#pragma clang __debug parser_crash\n") + kMain);
     guitest::App app(CODETOOLS_EXE, project.arguments());
     const auto noticeShows = [&](bool shown) {
         return waitFor(std::chrono::seconds(30), [&]() {

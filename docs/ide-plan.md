@@ -472,7 +472,7 @@ rather than no errors.
 - The LibTooling passes (inactive `#if` code, Analysis) don't run on a held text, but have no recovery of their own: a crash in
   one that libclang survived ends the IDE. So does one in a walk over the tree (`clang_visitChildren`, hover, colors by
   meaning). Moving C++ analysis to another process would fix both.
-- Tests: `QuarantineTest.*` (a fault hook, and a real crash with `#pragma clang __debug crash`),
+- Tests: `QuarantineTest.*` (a fault hook, and a real crash with `#pragma clang __debug parser_crash`),
   `CodetoolsRunGui.ACrashInLibclang...`.
 
 ## This repository's own presets

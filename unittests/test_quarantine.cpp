@@ -17,8 +17,9 @@ using cpptools::Quarantine;
 namespace {
 
 const std::string kCode = "struct Item { int price; };\nint use(Item item) { return item.price; }\n";
-// clang's own way to crash on purpose, in its preprocessor.
-const std::string kCrash = "#pragma clang __debug crash\n" + kCode;
+// clang's own way to crash on purpose, in its parser. Not "__debug crash": that one leaves an llvm::Timer of the crashed
+// stack in a global list, and the next one writes into it, which now and then ends the process (a stack cookie).
+const std::string kCrash = "#pragma clang __debug parser_crash\n" + kCode;
 
 class QuarantineTest : public ::testing::Test {
 protected:
