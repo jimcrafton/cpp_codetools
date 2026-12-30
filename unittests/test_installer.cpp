@@ -213,6 +213,68 @@ TEST(Installer, ACMakeProjectBecomesAnMsi) {
     EXPECT_FALSE(fs::exists(folder.outside())) << output;
 }
 
+TEST(Installer, TheProjectSaysWhereItsSettingsAre) {
+    TempFolder folder;
+    std::string error;
+    const auto file = [&]() {
+        error.clear();
+        return installerConfigFile(folder.path(), error);
+    };
+    EXPECT_EQ(file(), folder.path() / "installer.json5");
+    folder.write(".codetools/project.json5", "{\n  // mine\n  other: 1,\n}\n");
+    EXPECT_EQ(file(), folder.path() / "installer.json5") << error;
+    ASSERT_TRUE(setInstallerPlace(folder.path(), "ship/setup.json5", error)) << error;
+    EXPECT_EQ(file(), folder.path() / "ship" / "setup.json5") << error;
+    std::ifstream in(folder.path() / ".codetools/project.json5", std::ios::binary);
+    const std::string text(std::istreambuf_iterator<char>(in), {});
+    in.close();
+    EXPECT_NE(text.find("// mine"), std::string::npos) << text;
+    EXPECT_NE(text.find("other: 1"), std::string::npos) << text;
+
+    for (const char* wrong : {"", "..", "../installer.json5", "a/../../installer.json5", "C:/x/installer.json5", "C:installer.json5", "/installer.json5",
+                              "//server/share/installer.json5", "deploy", "installer.exe"}) {
+        EXPECT_FALSE(setInstallerPlace(folder.path(), wrong, error)) << wrong;
+        folder.write(".codetools/project.json5", std::string("{ installer: \"") + wrong + "\" }");
+        EXPECT_TRUE(file().empty()) << wrong;
+        EXPECT_NE(error, "") << wrong;
+    }
+    for (const char* wrong : {"{ installer: ", "{ installer: 5 }", "[]"}) {
+        folder.write(".codetools/project.json5", wrong);
+        EXPECT_TRUE(file().empty()) << wrong;
+        EXPECT_NE(error.find("project.json5"), std::string::npos) << error;
+    }
+    EXPECT_FALSE(setInstallerPlace(folder.path(), "a.json5", error)) << "not an object";
+}
+
+TEST(Installer, TheSettingsCanBeElsewhereInTheProject) {
+    const fs::path winstaller = builtWinstaller();
+    if (winstaller.empty() || findVisualStudio().empty()) {
+        GTEST_SKIP() << "no built winstaller.exe, or no Visual Studio with the C++ tools";
+    }
+    const WinstallerOption option(winstaller);
+    TempFolder folder;
+    folder.write("CMakePresets.json", R"({"version": 3, "configurePresets": [{"name": "r", "generator": "Ninja", "binaryDir": "${sourceDir}/out",
+        "cacheVariables": {"CMAKE_BUILD_TYPE": "Release"}}]})");
+    folder.write("CMakeLists.txt", kLists + "install(FILES a.txt DESTINATION .)\n");
+    folder.write("a.txt", "a");
+    folder.write(".codetools/project.json5", "{ installer: \"ship/setup.json5\" }");
+    BuildSession session(fs::temp_directory_path() / "cppbuild_tests_devenv.txt");
+    session.setFolder(folder.path());
+    std::string output = runInstaller(session);
+    ASSERT_EQ(session.diagnostics().size(), 1u) << output;
+    EXPECT_NE(session.diagnostics()[0].message.find("has no ship/setup.json5"), std::string::npos) << output;
+
+    folder.write("ship/setup.json5", kConfig);
+    output = runInstaller(session);
+    EXPECT_TRUE(session.status().succeeded) << output;
+    EXPECT_TRUE(fs::exists(installerFiles(folder.path(), session.binaryDir()).msi));
+
+    folder.write("ship/setup.json5", "{ shortcut: [] }");
+    output = runInstaller(session);
+    ASSERT_FALSE(session.diagnostics().empty()) << output;
+    EXPECT_EQ(session.diagnostics()[0].file, folder.path() / "ship" / "setup.json5") << "Problems opens the right file";
+}
+
 TEST(Installer, TheVersionCanBeTheBuilds) {
     const fs::path winstaller = builtWinstaller();
     if (winstaller.empty() || findVisualStudio().empty()) {

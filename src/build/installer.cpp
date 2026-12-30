@@ -4,6 +4,7 @@
 #include "build/installerconfig.h"
 #include "text.h"
 
+#include <lex/json5_edit.h>
 #include <mcp/json.h>
 
 #include <windows.h>
@@ -11,6 +12,7 @@
 #include <fstream>
 #include <iterator>
 #include <mutex>
+#include <optional>
 #include <system_error>
 
 namespace build {
@@ -100,6 +102,69 @@ bool hasFiles(const fs::path& folder) {
 
 } // namespace
 
+std::string checkInstallerPlace(const fs::path& folder, const std::string& place) {
+    const fs::path path = fs::u8path(place);
+    if (text::lower(path.extension().u8string()) != ".json5") {
+        return std::string("the settings file must be a .json5 file, like ") + kInstallerConfig + " or deploy/" + kInstallerConfig;
+    }
+    const char* const outside = "the settings file must be in the project's folder: give its path from there";
+    if (path.has_root_path() || *path.lexically_normal().begin() == "..") {
+        return outside;   // before anything opens it: a cloned project may name a server
+    }
+    std::error_code ec;
+    const fs::path root = fs::weakly_canonical(folder, ec);   // links followed: a cloned project can bring some
+    const fs::path file = ec ? fs::path() : fs::weakly_canonical(folder / path, ec);
+    const fs::path inside = ec ? fs::path() : file.lexically_relative(root);
+    return inside.empty() || *inside.begin() == ".." ? outside : "";
+}
+
+fs::path installerConfigFile(const fs::path& folder, std::string& error) {
+    const fs::path project = folder / fs::u8path(kProjectFile);
+    std::error_code ec;
+    if (!fs::exists(project, ec)) {
+        return folder / kInstallerConfig;
+    }
+    mcp::JsonReply json;
+    if (json5::from_string(fileText(project), json.doc()) || !json.doc().is_object()) {
+        error = std::string(kProjectFile) + " has a syntax error";
+        return {};
+    }
+    const json5::value place = mcp::jget(json.doc(), "installer");
+    if (place.is_null()) {
+        return folder / kInstallerConfig;
+    }
+    const std::string problem = place.is_string() ? checkInstallerPlace(folder, place.get_c_str()) : "\"installer\" must be a path";
+    if (!problem.empty()) {
+        error = std::string(kProjectFile) + ": " + problem;
+        return {};
+    }
+    return (folder / fs::u8path(place.get_c_str())).lexically_normal().make_preferred();
+}
+
+bool setInstallerPlace(const fs::path& folder, const std::string& place, std::string& error) {
+    error = checkInstallerPlace(folder, place);
+    if (!error.empty()) {
+        return false;
+    }
+    const fs::path project = folder / fs::u8path(kProjectFile);
+    std::error_code ec;
+    const bool exists = fs::exists(project, ec);
+    const std::wstring source = exists ? text::widen(fileText(project)) : L"// About this project, for everyone who works on it: goes into git.\n{\n}\n";
+    const std::optional<std::wstring> changed = lex::json5::setValue(source, {L"installer"}, lex::json5::quote(text::widen(place)));
+    if (!changed) {
+        error = std::string(kProjectFile) + " has a syntax error; correct it in the editor first";
+        return false;
+    }
+    fs::create_directories(project.parent_path(), ec);
+    std::ofstream out(project, std::ios::binary);
+    out << text::narrow(*changed);
+    out.close();
+    if (!out) {
+        error = "can't write " + project.u8string();
+    }
+    return error.empty();
+}
+
 void setWinstallerOption(const fs::path& exe) {
     std::lock_guard<std::mutex> lock(optionMutex());
     option() = exe;
@@ -137,8 +202,12 @@ InstallerFiles installerFiles(const fs::path& folder, const fs::path& buildDir) 
 
 bool InstallerPlan::prepare(const fs::path& folder, const fs::path& buildDir, std::string& error) {
     std::error_code ec;
-    if (!fs::is_regular_file(folder / kInstallerConfig, ec)) {
-        error = std::string("the folder has no ") + kInstallerConfig + " (Build > Installer Settings makes one)";
+    config_ = installerConfigFile(folder, error);
+    if (config_.empty()) {
+        return false;
+    }
+    if (!fs::is_regular_file(config_, ec)) {
+        error = "the folder has no " + config_.lexically_relative(folder).generic_u8string() + " (Build > Installer Settings makes one)";
         return false;
     }
     if (buildDir.empty()) {
@@ -197,12 +266,12 @@ void InstallerPlan::addPackageStep(bool fromStage, std::vector<BuildStep>& steps
     steps.push_back(std::move(old));
 
     BuildStep make;
-    make.command = {winstaller_.u8string(), "build", (folder_ / kInstallerConfig).u8string(), "--json"};
+    make.command = {winstaller_.u8string(), "build", config_.u8string(), "--json"};
     if (fromStage) {
         make.command.insert(make.command.end(), {"--set", "source=" + files_.stage.u8string()});
     }
     make.command.insert(make.command.end(), {"--out", files_.msi.u8string()});
-    make.ready = [config = folder_ / kInstallerConfig, version = files_.version](std::vector<std::string>& command, std::string& error) {
+    make.ready = [config = config_, version = files_.version](std::vector<std::string>& command, std::string& error) {
         return useBuildVersion(config, version, command, error);
     };
     make.parser = [folder = folder_]() { return std::make_unique<WinstallerOutputParser>(folder); };

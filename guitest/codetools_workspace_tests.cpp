@@ -148,7 +148,7 @@ TEST(CodetoolsWorkspaceGui, TabsAndCaretsComeBackAfterAnotherFolderAndAfterARest
     }
     const std::string state = text(folders.a() / ".codetools" / "workspace.json5");
     EXPECT_NE(state.find("one.txt"), std::string::npos) << state;
-    EXPECT_EQ(text(folders.a() / ".codetools" / ".gitignore"), "*\n!.gitignore\n!scripts/\n!scripts/**\n");
+    EXPECT_EQ(text(folders.a() / ".codetools" / ".gitignore"), "*\n!.gitignore\n!project.json5\n!scripts/\n!scripts/**\n");
     {
         guitest::App app = launch(folders, { folders.b().string() });
         ASSERT_TRUE(folderIs(app, folders.b()));

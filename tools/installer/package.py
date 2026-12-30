@@ -45,6 +45,7 @@ def main():
     parser = argparse.ArgumentParser(description="Builds the codetools MSI from a build of the preset \"installer\".")
     parser.add_argument("--build-dir", type=Path, default=ROOT / "out/ninja/installer")
     parser.add_argument("--cmake", default="cmake")
+    parser.add_argument("--config", type=Path, default=ROOT / "deploy/installer.json5", help="the installer settings")
     parser.add_argument("--stage-only", action="store_true", help="stop before building the MSI")
     options = parser.parse_args()
     build_dir = options.build_dir.resolve()
@@ -64,7 +65,7 @@ def main():
         return 0
 
     msi = output / f"codetools-{version}.msi"
-    return subprocess.run([str(stage / "winstaller.exe"), "build", str(ROOT / "installer.json5"), "--set", f"version={version}",
+    return subprocess.run([str(stage / "winstaller.exe"), "build", str(options.config.resolve()), "--set", f"version={version}",
                            "--set", f"source={stage}", "--out", str(msi)]).returncode
 
 

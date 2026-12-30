@@ -1,0 +1,13 @@
+// The codetools installer: Build > Build Installer with the preset "Installer", or tools/installer/package.py.
+{
+  // NEVER change the id: installed versions are found by it, and an upgrade would install a second copy.
+  id: "com.jimcrafton.codetools",
+  name: "codetools++",
+  publisher: "Jim Crafton",
+  version: "build",   // the build's own, from VERSION.state (cmake/installcheck.cmake)
+  scope: "user",
+
+  // The files are what the install() rules give (cmake/install.cmake, cmake/python.cmake).
+  shortcuts: [{ name: "codetools++", target: "codetools.exe" }],
+  // No file types yet: codetools.exe opens a folder, not a file.
+}

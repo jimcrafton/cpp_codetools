@@ -193,6 +193,46 @@ TEST(CodetoolsInstallerGui, TheBuildCanGiveTheVersion) {
     EXPECT_TRUE(fs::exists(project.msi()));
 }
 
+TEST(CodetoolsInstallerGui, TheSettingsFileCanBeAnywhereInTheProject) {
+    InstallerProject project;
+    guitest::App app(CODETOOLS_EXE, project.arguments());
+    app.chooseMenuItem("menuBar", "Build", "Installer Settings...");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.find("installerId").visible; }));
+    EXPECT_EQ(app.textOf("installerFile"), "installer.json5");
+    app.click("installerId");
+    app.type(L"com.example.winstallertest");
+    app.click("installerPublisher");
+    app.type(L"Example");
+    retype(app, "installerFile", L"../setup.json5");
+    EXPECT_FALSE(app.find("installerSave").enabled) << "outside the project";
+    retype(app, "installerFile", L"ship/setup.json5");
+    ASSERT_TRUE(app.find("installerSave").enabled) << app.property("installerHint", "text");
+    app.click("installerSave");
+    ASSERT_TRUE(gone(app, "installerVersion"));
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return project.read("ship/setup.json5").find("com.example.winstallertest") != std::string::npos; }));
+    EXPECT_NE(project.read(".codetools/project.json5").find("ship/setup.json5"), std::string::npos) << project.read(".codetools/project.json5");
+    EXPECT_EQ(project.read("installer.json5"), "");
+
+    // Another file that is there already: its settings are shown, not overwritten.
+    const std::string other = "{\n  id: \"com.example.other\",\n  name: \"Other\", version: \"2.0.0\", publisher: \"Example\",\n}\n";
+    project.write("other.json5", other);
+    app.chooseMenuItem("menuBar", "Build", "Installer Settings...");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.find("installerVersion").visible; }));
+    EXPECT_EQ(app.textOf("installerFile"), "ship/setup.json5");
+    retype(app, "installerFile", L"other.json5");
+    app.click("installerSave");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() {
+        try {
+            return app.textOf("installerId") == "com.example.other";
+        } catch (const std::exception&) {
+            return false;   // between the two dialogs
+        }
+    }));
+    app.click("installerCancel");
+    ASSERT_TRUE(gone(app, "installerVersion"));
+    EXPECT_EQ(project.read("other.json5"), other);
+}
+
 // codetools' own installer, from its own IDE. It builds the preset "Installer" (minutes the first time) and raises the build number in
 // VERSION.state, so it runs only when asked for: --gtest_also_run_disabled_tests.
 TEST(CodetoolsInstallerGui, DISABLED_CodetoolsPacksItself) {
@@ -205,6 +245,7 @@ TEST(CodetoolsInstallerGui, DISABLED_CodetoolsPacksItself) {
     ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.find("buildPreset").enabled; }));
     app.chooseMenuItem("menuBar", "Build", "Installer Settings...");
     ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.find("installerVersion").visible; }));
+    EXPECT_EQ(app.textOf("installerFile"), "deploy/installer.json5");
     EXPECT_EQ(app.textOf("installerId"), "com.jimcrafton.codetools");
     EXPECT_FALSE(app.find("installerId").enabled);
     EXPECT_EQ(app.textOf("installerProgram"), "codetools.exe");

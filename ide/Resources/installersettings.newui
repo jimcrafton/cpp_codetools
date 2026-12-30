@@ -4,10 +4,10 @@
   type: "Frame",
   title: "Installer Settings",
   name: "installersettings",
-  bounds: { type: "Rect", pos: { type: "Point", x: 200, y: 200 }, size: { type: "Size", width: 560, height: 488 } },
+  bounds: { type: "Rect", pos: { type: "Point", x: 200, y: 200 }, size: { type: "Size", width: 560, height: 522 } },
   rootView: {
     type: "RootView",
-    bounds: { type: "Rect", pos: { type: "Point", x: 0, y: 0 }, size: { type: "Size", width: 560, height: 450 } },
+    bounds: { type: "Rect", pos: { type: "Point", x: 0, y: 0 }, size: { type: "Size", width: 560, height: 484 } },
     visible: true,
     name: "rootview",
     layout: { type: "FlexLayout", orientation: "Vertical", spacing: 6, padding: 16, crossAxisAlignment: "Stretch" },
@@ -231,6 +231,31 @@
           {
             type: "TextField",
             name: "installerTypeName",
+            layoutParams: { type: "FlexLayoutParams", weight: 1 },
+            desiredSize: { type: "Size", width: 0, height: 26 },
+            desiredSizeOverride: true
+          }
+        ]
+      },
+      {
+        type: "SubView",
+        visible: true,
+        name: "installerFileRow",
+        layout: { type: "FlexLayout", orientation: "Horizontal", spacing: 8, crossAxisAlignment: "Center" },
+        desiredSize: { type: "Size", width: 0, height: 28 },
+        desiredSizeOverride: true,
+        childViews: [
+          {
+            type: "Label",
+            name: "installerFileLabel",
+            text: "Settings file",
+            style: { type: "LabelStyle", text: "Settings file", textColor: "WindowText" },
+            desiredSize: { type: "Size", width: 140, height: 20 },
+            desiredSizeOverride: true
+          },
+          {
+            type: "TextField",
+            name: "installerFile",
             layoutParams: { type: "FlexLayoutParams", weight: 1 },
             desiredSize: { type: "Size", width: 0, height: 26 },
             desiredSizeOverride: true
