@@ -183,7 +183,14 @@ std::filesystem::path Project::outputDir(const std::string& profile) const {
     return absolute(folder, path);
 }
 
+std::filesystem::path Project::moduleDir(const std::string& profile, const Target& target) const {
+    return target.linux ? outputDir(profile) / "linux" : outputDir(profile);
+}
+
 std::filesystem::path Project::outputOf(const std::string& profile, const Target& target) const {
+    if (target.linux) {
+        return moduleDir(profile, target) / std::filesystem::u8path(target.kind == TargetKind::Lib ? "lib" + target.name + ".a" : target.name);
+    }
     const char* extension = ".exe";
     switch (target.kind) {
     case TargetKind::Uefi: extension = ".efi"; break;
@@ -208,7 +215,7 @@ bool parseProject(const std::string& content, const std::filesystem::path& folde
         errors.push_back(std::string(Project::kFile) + ": must be an object { ... }");
         return false;
     }
-    unknownKeys(doc, {"bobc", "modules", "output", "profiles", "targets", "qemu", "ovmf"}, "", errors);
+    unknownKeys(doc, {"bobc", "modules", "output", "profiles", "targets", "qemu", "ovmf", "linuxRuntime"}, "", errors);
     std::string path;
     if (string(doc, "bobc", "", path, errors) && !path.empty()) {
         out.bobc = absolute(folder, path);
@@ -226,6 +233,10 @@ bool parseProject(const std::string& content, const std::filesystem::path& folde
     path.clear();
     if (string(doc, "ovmf", "", path, errors) && !path.empty()) {
         out.ovmf = absolute(folder, path);
+    }
+    path.clear();
+    if (string(doc, "linuxRuntime", "", path, errors) && !path.empty()) {
+        out.linuxRuntime = absolute(folder, path);
     }
 
     const json5::value profiles = get(doc, "profiles");
@@ -265,11 +276,13 @@ bool parseProject(const std::string& content, const std::filesystem::path& folde
             Target target;
             string(t, "name", where + " ", target.name, errors);
             const std::string named = target.name.empty() ? where : "target '" + target.name + "'";
-            unknownKeys(t, {"name", "main", "kind", "entry", "flags"}, named, errors);
+            unknownKeys(t, {"name", "main", "kind", "system", "entry", "flags"}, named, errors);
             std::string main;
             string(t, "main", named + " ", main, errors);
             std::string kind = "exe";
             string(t, "kind", named + " ", kind, errors);
+            std::string system = "windows";
+            string(t, "system", named + " ", system, errors);
             string(t, "entry", named + " ", target.entry, errors);
             strings(get(t, "flags"), named + " flags", target.flags, errors);
             if (target.name.empty()) {
@@ -287,6 +300,12 @@ bool parseProject(const std::string& content, const std::filesystem::path& folde
             } else {
                 errors.push_back(std::string(Project::kFile) + ": " + named + " has kind '" + kind +
                                  "'; the kinds are exe, windows, uefi, freestanding, lib, dll and bobdll");
+            }
+            target.linux = system == "linux";
+            if (!target.linux && system != "windows") {
+                errors.push_back(std::string(Project::kFile) + ": " + named + " has system '" + system + "'; the systems are windows and linux");
+            } else if (target.linux && target.kind != TargetKind::Exe && target.kind != TargetKind::Lib) {
+                errors.push_back(std::string(Project::kFile) + ": " + named + " is for Linux and has kind '" + kind + "'; for Linux there are only exe and lib");
             }
             if (target.kind == TargetKind::Freestanding && target.entry.empty()) {
                 errors.push_back(std::string(Project::kFile) + ": " + named + " is freestanding and needs an entry (the symbol it starts at)");
@@ -431,7 +450,7 @@ bool buildOrder(const Project& project, const Target& target, std::vector<BuildU
 }
 
 const Target* Project::dllFor(const Target& forTarget, const Unit& unit) const {
-    if (forTarget.kind == TargetKind::Uefi || forTarget.kind == TargetKind::Freestanding) {
+    if (forTarget.linux || forTarget.kind == TargetKind::Uefi || forTarget.kind == TargetKind::Freestanding) {
         return nullptr;
     }
     for (const Target& t : targets) {
@@ -449,7 +468,33 @@ std::filesystem::path unitOutput(const Project& project, const Profile& profile,
     if (const Target* dll = project.dllFor(target, unit.unit)) {
         return project.outputOf(profile.name, *dll);
     }
-    return project.moduleDir(profile.name) / std::filesystem::u8path(unit.unit.name + ".lib");
+    return project.moduleDir(profile.name, target) / std::filesystem::u8path(target.linux ? "lib" + unit.unit.name + ".a" : unit.unit.name + ".lib");
+}
+
+std::filesystem::path unitInterface(const Project& project, const Profile& profile, const Target& target, const BuildUnit& unit) {
+    std::filesystem::path out = unitOutput(project, profile, target, unit);
+    // bobc drops the "lib" only when the module's own name follows it.
+    if (target.linux && out.stem() == std::filesystem::u8path("lib" + unit.unit.name)) {
+        return out.parent_path() / std::filesystem::u8path(unit.unit.name + ".bobi");
+    }
+    return out.replace_extension(".bobi");
+}
+
+std::filesystem::path findLinuxRuntime(const Project& project, const std::filesystem::path& bobc, std::string& looked) {
+    std::vector<std::filesystem::path> folders{project.linuxRuntime};
+    if (project.linuxRuntime.empty()) {
+        // <root>/out/build/x64-release/bin/bobc.exe
+        folders = {bobc.parent_path(), bobc.parent_path().parent_path().parent_path() / "linux-release" / "lib"};
+    }
+    looked.clear();
+    for (const std::filesystem::path& folder : folders) {
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(folder / "libbobrt.a", ec)) {
+            return folder;
+        }
+        looked += (looked.empty() ? "" : ", ") + folder.u8string();
+    }
+    return {};
 }
 
 std::vector<std::string> bobcCommand(const Project& project, const std::filesystem::path& bobc, const Profile& profile,
@@ -458,6 +503,11 @@ std::vector<std::string> bobcCommand(const Project& project, const std::filesyst
         return bobcCommand(project, bobc, profile, *dll, BuildUnit{unit.unit, true});
     }
     std::vector<std::string> args{bobc.u8string(), unit.unit.file.u8string(), "-o", unitOutput(project, profile, target, unit).u8string()};
+    if (target.linux) {
+        std::string looked;
+        args.push_back("--target=linux");
+        args.push_back("--runtime-dir=" + findLinuxRuntime(project, bobc, looked).u8string());
+    }
     if (unit.isMain) {
         switch (target.kind) {
         case TargetKind::Windows: args.push_back("--subsystem=windows"); break;
@@ -471,11 +521,15 @@ std::vector<std::string> bobcCommand(const Project& project, const std::filesyst
         default: break;
         }
     }
-    args.push_back("--module-path=" + project.moduleDir(profile.name).u8string());
+    args.push_back("--module-path=" + project.moduleDir(profile.name, target).u8string());
     for (const std::filesystem::path& folder : project.moduleFolders) {
         args.push_back("--module-path=" + folder.u8string());
     }
-    args.insert(args.end(), profile.flags.begin(), profile.flags.end());
+    for (const std::string& flag : profile.flags) {
+        if (!target.linux || flag != "-g") {   // bobc has no debug info for Linux yet (LX-18), and refuses it
+            args.push_back(flag);
+        }
+    }
     args.insert(args.end(), target.flags.begin(), target.flags.end());
     return args;
 }

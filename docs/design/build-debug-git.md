@@ -31,6 +31,10 @@ Details worth knowing:
 `RunController` handles F5 and Ctrl+F5: build the target, then start it. `RunTarget` works out which program and with which settings,
 without UI. A program run without the debugger is a `build::Process` whose output goes to Output's Program tab.
 
+Run on Host builds the same way, then hands the program to `HostWorkController`: `remote::readProgram` checks it against the host, `remote::push`
+sends it to a folder of its own, and `remote::HostProcess` runs it with its output in the same tab. The agent keeps a list of what it was sent
+(hash, size, time) beside the work folder, which is how it tells a file changed on the host from one that is only old.
+
 Launch settings are saved in the project folder, so a cloned repository can supply them. They are used only when the user starts
 something, and a program or working folder on another computer is refused before it is looked at.
 

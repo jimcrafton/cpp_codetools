@@ -97,7 +97,7 @@ TEST(WorkspaceFiles, TheFirstSaveMakesTheFolderAndItsGitignore) {
     SharedState state;
     state.buildPreset = "ninja-debug";
     state.tabs.push_back({"src/main.cpp", 0, 12, 5, 3, true});
-    state.launch.push_back({"app", "--fast \"a b\"", "D:/work", {"A=1", "B="}});
+    state.launch.push_back({"app", "--fast \"a b\"", "D:/work", {"A=1", "B="}, {"data"}});
     ASSERT_TRUE(t.workspace().saveShared(state));
     EXPECT_EQ(textOf(t.project() / ".codetools" / ".gitignore"), Workspace::kGitignore);
 
@@ -114,6 +114,7 @@ TEST(WorkspaceFiles, TheFirstSaveMakesTheFolderAndItsGitignore) {
     ASSERT_EQ(read.launch.size(), 1u);
     EXPECT_EQ(read.launch[0].args, "--fast \"a b\"");
     EXPECT_EQ(read.launch[0].env, (std::vector<std::string>{"A=1", "B="}));
+    EXPECT_EQ(read.launch[0].hostFiles, (std::vector<std::string>{"data"}));
 }
 
 TEST(WorkspaceFiles, AnExistingGitignoreIsLeftAlone) {

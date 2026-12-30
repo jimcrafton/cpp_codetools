@@ -23,6 +23,7 @@ bool isProgramKind(TargetKind kind);            // its main file is a `program` 
 struct Target {
     std::string name;
     TargetKind kind = TargetKind::Exe;
+    bool linux = false;                  // system: "linux": an exe or lib for Linux x86_64 (run on a host: docs/remote-host-plan.md)
     std::filesystem::path main;          // absolute
     std::string entry;                   // freestanding: --entry=
     std::vector<std::string> flags;      // after the profile's
@@ -45,6 +46,7 @@ struct Project {
     std::vector<Target> targets;
     std::filesystem::path qemu;                // for uefi runs; empty: the IDE's option, then found
     std::filesystem::path ovmf;
+    std::filesystem::path linuxRuntime;        // bob's runtime for Linux (libbobrt.a, libc.so.6); empty: found beside bobc
 
     const Target* target(const std::string& name) const;
     const Profile* profile(const std::string& name) const;
@@ -56,6 +58,8 @@ struct Project {
     // Where modules go (their .lib and .bobi): the output folder. bobc compiles a module the same for every kind of
     // program (bob's own freestanding tests build the kernel's modules for Windows), so targets share them.
     std::filesystem::path moduleDir(const std::string& profile) const { return outputDir(profile); }
+    // A Linux target's modules and output have a folder of their own in it: their .bobi differ.
+    std::filesystem::path moduleDir(const std::string& profile, const Target& target) const;
     // The file a target builds.
     std::filesystem::path outputOf(const std::string& profile, const Target& target) const;
 };
@@ -95,6 +99,13 @@ std::vector<std::string> bobcCommand(const Project& project, const std::filesyst
 // The output of one unit of a target's build (a module: <moduleDir>/<name>.lib, with its .bobi beside it; one that is a
 // bobdll target: its DLL).
 std::filesystem::path unitOutput(const Project& project, const Profile& profile, const Target& target, const BuildUnit& unit);
+
+// The interface (.bobi) bobc writes with a module's output.
+std::filesystem::path unitInterface(const Project& project, const Profile& profile, const Target& target, const BuildUnit& unit);
+
+// The folder with bob's runtime for Linux: bob.json5's "linuxRuntime", else bobc's own folder, else bob's linux-release build beside
+// bobc's. Empty: none; `looked` says where it looked.
+std::filesystem::path findLinuxRuntime(const Project& project, const std::filesystem::path& bobc, std::string& looked);
 
 // Where bobc is: bob.json5's "bobc", else <bobRoot>\out\build\x64-release\bin\bobc.exe (then x64-debug) for the IDE's
 // bob root option and then the BOB_ROOT environment variable, else bobc.exe on PATH. `looked` says where it looked.

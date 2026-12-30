@@ -1,4 +1,5 @@
-// GUI tests of the remote hosts (docs/remote-host-plan.md, RH-0): the real IDE connects to WSL, directly and over ssh with keys made for the test.
+// GUI tests of the remote hosts (docs/remote-host-plan.md, RH-0 to RH-2): the real IDE connects to WSL, directly and over ssh with keys made for
+// the test, pushes a folder there, and runs a program built here on it.
 
 #include "GuiDriver.h"
 
@@ -137,6 +138,42 @@ TEST_F(HostsGui, ConnectingToWslShowsWhatItIsAndATerminalOpensThere) {
         }
         return false;
     }));
+}
+
+TEST_F(HostsGui, AFolderIsPushedAndABobProgramBuiltHereRunsThere) {
+    const fs::path bob = fs::path(BOB_TEST_ROOT) / "out" / "build";
+    if (!wslssh::hasWsl() || !fs::exists(bob / "x64-release" / "bin" / "bobc.exe") || !fs::exists(bob / "linux-release" / "lib" / "libbobrt.a")) {
+        GTEST_SKIP() << "no WSL, or no built bobc with its runtime for Linux";
+    }
+    const fs::path folder = root_ / "folder";
+    std::ofstream(folder / "bob.json5") << "{ bobc: \"" << (bob / "x64-release" / "bin" / "bobc.exe").generic_string()
+                                        << "\", targets: [{ name: \"hello\", main: \"hello.bob\", system: \"linux\" }] }\n";
+    std::ofstream(folder / "hello.bob", std::ios::binary) << "program hello, 0.1.0\n{\n    msg main: (args: array) -> int32 {\n        Console printLine: \"hello from bob\";\n        return 5;\n    }\n}\n";
+    guitest::App app(CODETOOLS_EXE, arguments("Here = wsl"));
+    choose(app, "Connect to Host...", L"Here");
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(questioned(app));
+    app.pressKey('Y');
+    ASSERT_TRUE(says(app, "Connected to Here: Linux "));
+
+    app.chooseMenuItem("menuBar", "Tools", "Push to Host");
+    ASSERT_TRUE(says(app, "Pushed to Here: 2 files sent, 0 deleted."));
+    const std::string work = home_ + "/.codetools/work/folder-*";
+    EXPECT_NE(wslssh::outputOf("wsl.exe -e sh -c \"cat " + work + "/src/hello.bob\"").find("hello from bob"), std::string::npos);
+    // Someone edits it there: the next push says so and leaves it.
+    wslssh::outputOf("wsl.exe -e sh -c \"echo mine > $(echo " + work + ")/src/hello.bob\"");
+    app.chooseMenuItem("menuBar", "Tools", "Push to Host");
+    ASSERT_TRUE(says(app, "Nothing was sent to Here: 1 file was changed there since the last push."));
+    EXPECT_EQ(wslssh::outputOf("wsl.exe -e sh -c \"cat " + work + "/src/hello.bob\""), "mine\n");
+
+    app.chooseMenuItem("menuBar", "Debug", "Run on Host");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(60), [&]() {
+        const std::string output = app.textOf("programText");
+        return output.find("hello from bob") != std::string::npos && output.find("== hello exited with code 5") != std::string::npos;
+    })) << app.textOf("programText") << "\n" << app.textOf("outputText");
+    // Here it can't run, and says where it can.
+    app.key(VK_F5, true);
+    EXPECT_TRUE(says(app, "is a program for Linux"));
 }
 
 TEST_F(HostsGui, SshsQuestionsAreAskedInTheIde) {

@@ -36,12 +36,12 @@ JSON5_CLASS(newui::DockState::Area, size, collapsed)
 JSON5_CLASS(newui::DockState::PanelState, id, collapsed, userHidden, floating, floatX, floatY, bodyHeight, side)
 JSON5_CLASS(newui::DockState, areas, panels, selected)
 JSON5_CLASS(codetools::OpenTab, path, position, line, column, firstLine, active)
-JSON5_CLASS(codetools::LaunchSettings, target, args, cwd, env)
+JSON5_CLASS(codetools::LaunchSettings, target, args, cwd, env, hostFiles)
 JSON5_CLASS(codetools::SharedState, docks, tabs, buildPreset, buildTarget, launch)
 JSON5_CLASS(codetools::DiagramViewState, path, zoom, scrollX, scrollY)
 JSON5_CLASS(codetools::AllowedCommand, profile, command)
 JSON5_CLASS(codetools::PrivateState, folder, mcpApprovedFiles, mcpApprovedDumps, mcpApprovedReads, claudeAlwaysAllow, claudeAlwaysAllowCommands, outsideTabs, debugExe,
-            debugArgs, debugCwd, debugSymbols, diagramViews, gitTrusted, hosts)
+            debugArgs, debugCwd, debugSymbols, diagramViews, gitTrusted, hosts, hostWork)
 JSON5_CLASS(codetools::OldSession, docks, debugExe, debugArgs, debugCwd, debugSymbols, buildPreset, buildTarget, mcpApprovedFiles,
             mcpApprovedDumps, mcpApprovedReads)
 

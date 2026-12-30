@@ -20,6 +20,8 @@ add_library(agent_core STATIC
     ${ROOT}/src/mcp/json.cpp
     ${ROOT}/src/remote/link.cpp
     ${ROOT}/src/remote/sha256.cpp
+    ${ROOT}/src/remote/work.cpp
+    push.cpp
     jobs.cpp)
 target_include_directories(agent_core PUBLIC ${ROOT}/include ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(agent_core SYSTEM PUBLIC ${NEWUI}/3rdparty/json5/include)

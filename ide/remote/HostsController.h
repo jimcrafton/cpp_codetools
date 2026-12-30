@@ -43,6 +43,10 @@ namespace codetools
         void bind(IdeContext& context, QuickPickController& quickPick, TerminalController& terminal, WorkspaceController& workspace, TestPlaces places);
         // Another folder is about to open: a connection was made for this one.
         void folderChanging();
+        // The connection; null until there is one. Who keeps it finds its calls fail once it has ended.
+        std::shared_ptr<remote::Agent> agent() const { return agent_ != nullptr && agent_->ready() ? agent_ : nullptr; }
+        const remote::Host& host() const { return host_; }
+        const remote::HostInfo& info() const { return info_; }
         void shutdown();
 
     protected:
@@ -85,6 +89,6 @@ namespace codetools
         remote::Host host_;                       // agent_'s
         remote::HostInfo info_;                   // what it said it is
         std::uint64_t run_ = 0;                   // what an earlier connection posts is dropped
-        std::unique_ptr<remote::Agent> agent_;    // null: no connection
+        std::shared_ptr<remote::Agent> agent_;    // null: no connection
     };
 }

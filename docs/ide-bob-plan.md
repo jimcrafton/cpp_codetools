@@ -84,12 +84,16 @@ Its keys are what bobc's command line takes; nothing in it is IDE-only except wh
     { name: "tally",  main: "lib/tally.bob",  kind: "dll" },           // --dll: C dll + .lib + .h
     { name: "geo",    main: "lib/geo.bob",    kind: "bobdll", flags: ["--cpu=v3"] },  // --dll=bob; per-target flags last
   ],
+  linuxRuntime: "C:/bob/linux/lib",                      // optional: the folder with libbobrt.a and libc.so.6
   qemu: "C:/Program Files/qemu/qemu-system-x86_64.exe",   // optional, for uefi runs
   ovmf: "C:/Program Files/qemu/share/edk2-x86_64-code.fd",
 }
 ```
 - **Kinds** are bobc's: a `program` unit is `exe`, `windows`, `uefi` or `freestanding` (with `entry`); a `module` /
   `lib` unit is `lib`, `dll` or `bobdll`. The main file's unit kind must match.
+- **`system: "linux"`** (2026-12-30; `exe` and `lib` only): bobc makes it for Linux x86_64 (`--target=linux`), into `linux/` in the output folder with
+  modules of its own. `-g` in the profile is left out, as bobc refuses it there (LX-18). It runs with Debug > Run on Host. The runtime: `linuxRuntime`,
+  else bobc's folder, else `out/build/linux-release/lib` beside bobc's build.
 - **Paths** are relative to bob.json5. Unknown keys, a target without name or main, an unknown kind, two targets with
   one name and freestanding without entry are errors, listed in the build area (and `build_presets`' `errors`).
 - **Profiles** are the IDE's choices (the preset picker), targets its target list. Nothing to configure.

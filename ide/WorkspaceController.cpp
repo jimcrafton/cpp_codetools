@@ -17,8 +17,11 @@
 #include <newui/utils.h>
 #include <classmodel/diagram.h>
 #include <paths/paths.h>
+#include <remote/work.h>
 
 #include <algorithm>
+#include <cstdio>
+#include <random>
 
 using namespace CodeToolsVsix;
 
@@ -182,6 +185,19 @@ namespace codetools
             private_.hosts.push_back(host);
             save();
         }
+    }
+
+    std::string WorkspaceController::hostWork()
+    {
+        if (!remote::safeName(private_.hostWork))
+        {
+            std::random_device random;
+            char id[20];
+            std::snprintf(id, sizeof(id), "-%08x%04x", static_cast<unsigned>(random()), static_cast<unsigned>(random() & 0xffffu));
+            private_.hostWork = remote::nameFrom(folder().filename().u8string()) + id;
+            save();
+        }
+        return private_.hostWork;
     }
 
     std::string WorkspaceController::diagramKey(const std::wstring& path) const

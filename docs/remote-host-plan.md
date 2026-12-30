@@ -1,6 +1,6 @@
 # Remote host development: plan
 
-*Drafted 2026-12-29 against commit 6513e49; revised the same day: a small agent on the host comes first, and LLDB is the preferred debugger. Feature 41 in `feature-roadmap.md`. Built so far: RH-0 and RH-1.*
+*Drafted 2026-12-29 against commit 6513e49; revised the same day: a small agent on the host comes first, and LLDB is the preferred debugger. Feature 41 in `feature-roadmap.md`. Built so far: RH-0, RH-1 and RH-2.*
 
 Goal: codetools on Windows pushes the open project to a Linux machine, builds it there with problems back in the editors, runs it, and debugs it with F5.
 
@@ -138,7 +138,7 @@ ssh's questions go through `ide/Askpass`, which git uses too.
 
 ### Push (`RemoteSync`)
 
-1. File list: `git ls-files --cached --others --exclude-standard` through `git::Client::query()`; without git, a folder walk with default excludes. `.git` and build folders are never sent.
+1. File list: `git ls-files --stage` and `--others --exclude-standard` through `git::Client::query()`; without git, a folder walk with default excludes. `.git` and build folders are never sent.
 2. The agent returns the hashes of what the host has (cached by size and time); codetools sends only what differs. Each file is written to a temporary name, then renamed.
 3. Delete on the host only files that *we* pushed earlier and that are gone locally. Never clear a folder we did not create.
    A file that changed on the host since we sent it is neither overwritten nor deleted: the push stops before changing anything and lists them.
@@ -151,6 +151,22 @@ Details that will bite otherwise:
 - **Line endings:** with `core.autocrlf`, a `#!/bin/sh` script arrives with CRLF and fails. Warn and suggest `.gitattributes`; do not rewrite silently.
 - **Two PCs, one host:** the desktop and the laptop must not overwrite each other, so the folder name carries a per-machine id.
 - **Names that differ only in case** are legal on Linux and not on Windows: report them.
+
+**As built (RH-2, 2026-12-30):**
+
+- `include/remote/push.h` (which files, and sending them), `work.h` (names, checked on both sides), `elf.h` (what a program needs), `process.h`
+  (`HostProcess`, `PathMap`); `src/agent/push.cpp`; `ide/remote/HostWorkController`.
+- One agent job, `push`: codetools sends the whole list (path, hash, size, executable), the agent answers what it wants, what it will delete and what is
+  in conflict, and then gets the files. Any conflict ends it with nothing changed.
+- The work folder is `~/.codetools/work/<project>-<id>/`: `src` is the project, `run/<target>` a program built here. The id is random, made once
+  per folder and computer, in the folder's private state.
+- What was sent is written down file by file (`sent-src`, `sent-run+<target>`), so a push that was cut off is finished by the next one. A second push
+  to the same folder at the same time is refused.
+- The agent opens each folder without following links, so a link on the host can't lead a write or a delete out of the work folder.
+- A file that is the same on both sides is no conflict, whoever wrote it. Files the host made itself (a build, a program's output) are left alone. A
+  program that changes a file it was sent with does cause a conflict on its next run.
+- bob: `system: "linux"` on a target in `bob.json5` (`docs/ide-bob-plan.md`, section 2).
+- Not sent: links, submodules. Said, not changed: `#!` scripts with Windows line ends.
 
 ### Build (`RemoteCMakeBackend`)
 

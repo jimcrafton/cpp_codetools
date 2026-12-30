@@ -50,7 +50,7 @@ std::vector<std::filesystem::path> writtenFiles(const bob::Project& project, con
         files.push_back(p.replace_extension(extension));
     };
     if (!unit.isMain || target.kind == bob::TargetKind::Lib) {
-        beside(".bobi");
+        files.push_back(bob::unitInterface(project, profile, target, unit));
     } else if (target.kind == bob::TargetKind::Dll) {
         beside(".lib");
         beside(".h");
@@ -61,11 +61,16 @@ std::vector<std::filesystem::path> writtenFiles(const bob::Project& project, con
         beside(".h");
         beside(".exp");
     }
-    if (unit.isMain && target.kind != bob::TargetKind::Lib) {   // with -g
+    if (unit.isMain && target.kind != bob::TargetKind::Lib && !target.linux) {   // with -g
         beside(".pdb");
         beside(".natvis");
     }
     return files;
+}
+
+// A module is compiled once for each system.
+std::string rebuiltName(const bob::Target& target, const bob::BuildUnit& unit) {
+    return (target.linux ? "linux " : "") + unit.unit.name;
 }
 
 } // namespace
@@ -237,8 +242,7 @@ bool BobBackend::upToDate(const bob::Project& project, const bob::Profile& profi
         return false;
     }
     if (!unit.isMain) {
-        std::filesystem::path bobi = bob::unitOutput(project, profile, target, unit);
-        modified(bobi.replace_extension(".bobi"), exists);
+        modified(bob::unitInterface(project, profile, target, unit), exists);
         if (!exists) {
             return false;
         }
@@ -258,11 +262,10 @@ bool BobBackend::upToDate(const bob::Project& project, const bob::Profile& profi
         if (!imported) {
             continue;
         }
-        if (rebuilt.count(before.unit.name) != 0) {
+        if (rebuilt.count(rebuiltName(target, before)) != 0) {
             return false;
         }
-        std::filesystem::path bobi = bob::unitOutput(project, profile, target, before);
-        if (modified(bobi.replace_extension(".bobi"), has) > built) {
+        if (modified(bob::unitInterface(project, profile, target, before), has) > built) {
             return false;
         }
         if (links && modified(bob::unitOutput(project, profile, target, before), has) > built) {
@@ -348,13 +351,17 @@ bool BobBackend::buildSteps(const std::string& choice, Action action, const std:
     }
 
     std::error_code ec;
-    std::filesystem::create_directories(project.moduleDir(profile->name), ec);
     std::set<std::filesystem::path> planned;   // outputs this run already builds (a module two targets share)
     std::set<std::string> rebuilt;             // modules this run compiles
     bool saidDebug = false;
     for (const bob::Target* t : targets) {
+        std::filesystem::create_directories(project.moduleDir(profile->name, *t), ec);
+        if (std::string looked; t->linux && bob::findLinuxRuntime(project, bobc, looked).empty()) {
+            error = "target '" + t->name + "' needs bob's runtime for Linux, libbobrt.a; looked in " + looked + " (bob.json5 \"linuxRuntime\")";
+            return false;
+        }
         // An EFI application or freestanding image isn't started under the debugger.
-        const bool debugTarget = debugging && t->kind != bob::TargetKind::Uefi && t->kind != bob::TargetKind::Freestanding;
+        const bool debugTarget = debugging && !t->linux && t->kind != bob::TargetKind::Uefi && t->kind != bob::TargetKind::Freestanding;
         const auto hasG = [](const std::vector<std::string>& flags) { return std::find(flags.begin(), flags.end(), "-g") != flags.end(); };
         const bool addG = debugTarget && !hasG(profile->flags) && !hasG(t->flags);
         std::vector<bob::BuildUnit> order;
@@ -370,7 +377,7 @@ bool BobBackend::buildSteps(const std::string& choice, Action action, const std:
             if (action == Action::Build && upToDate(project, *profile, *t, order, i, rebuilt, debugTarget)) {
                 continue;
             }
-            rebuilt.insert(order[i].unit.name);   // a target's main file too: another target may import it
+            rebuilt.insert(rebuiltName(*t, order[i]));   // a target's main file too: another target may import it
             BuildStep step;
             step.command = bob::bobcCommand(project, bobc, *profile, *t, order[i]);
             if (addG) {

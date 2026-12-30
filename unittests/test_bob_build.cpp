@@ -557,6 +557,71 @@ TEST(BobBackendTest, ABuildForDebuggingHasDebugInformation) {
     EXPECT_TRUE(steps("plain", true).empty());
 }
 
+// system: "linux": bobc's Linux options, a folder of its own for what is built, and no -g, which bobc refuses there.
+TEST(BobBackendTest, ATargetForLinuxHasItsOwnModulesAndOptions) {
+    TempFolder f;
+    f.write("bob.json5", R"({ bobc: "bobc.exe", modules: ["lib"], targets: [
+        { name: "app", main: "app.bob" },
+        { name: "app-linux", main: "app.bob", system: "linux" },
+        { name: "shapes", main: "lib/shapes.bob", kind: "lib", system: "linux" },
+    ] })");
+    f.write("app.bob", program("app", {"shapes"}));
+    f.write("lib/shapes.bob", module("shapes"));
+    f.write("bobc.exe", "");
+    BobBackend backend(f.path());
+    Environment env;
+    std::string error;
+    ASSERT_TRUE(backend.prepare("debug", env, [](const std::string&) {}, error)) << error;
+    const auto steps = [&](const char* target, bool debug = false) {
+        std::vector<BuildStep> out;
+        backend.debugNextBuild(debug);
+        EXPECT_TRUE(backend.buildSteps("debug", Action::Build, target, out, error)) << error;
+        return out;
+    };
+    std::vector<BuildStep> none;
+    EXPECT_FALSE(backend.buildSteps("debug", Action::Build, "app-linux", none, error));
+    EXPECT_NE(error.find("libbobrt.a"), std::string::npos) << error;
+    EXPECT_NE(error.find("linuxRuntime"), std::string::npos) << error;
+
+    f.write("libbobrt.a", "");   // beside bobc
+    std::vector<BuildStep> plan = steps("app-linux", true);
+    ASSERT_EQ(plan.size(), 2u);
+    const fs::path out = f.path() / "out" / "debug" / "linux";
+    const auto has = [](const BuildStep& s, const std::string& arg) { return std::count(s.command.begin(), s.command.end(), arg) == 1; };
+    for (const BuildStep& step : plan) {
+        EXPECT_TRUE(has(step, "--target=linux"));
+        EXPECT_TRUE(has(step, "--runtime-dir=" + f.path().u8string()));
+        EXPECT_TRUE(has(step, "--module-path=" + out.u8string()));
+        EXPECT_FALSE(has(step, "-g"));
+        EXPECT_TRUE(has(step, "-O0"));
+        EXPECT_EQ(step.note, "");
+    }
+    EXPECT_TRUE(has(plan[0], (out / "libshapes.a").u8string()));
+    EXPECT_TRUE(has(plan[1], (out / "app-linux").u8string()));
+    EXPECT_EQ(backend.outputOf("debug", "app-linux"), out / "app-linux");
+    EXPECT_EQ(backend.outputOf("debug", "shapes"), out / "libshapes.a");
+    for (const BuildStep& step : steps("app")) {
+        EXPECT_FALSE(has(step, "--target=linux"));
+        EXPECT_TRUE(has(step, "-g"));
+    }
+    EXPECT_EQ(steps("").size(), 4u) << "shapes for each system, and the two programs";
+
+    const auto later = fs::file_time_type::clock::now() + std::chrono::seconds(10);
+    for (const char* name : {"libshapes.a", "shapes.bobi", "app-linux"}) {
+        std::ofstream(out / name) << "x";
+        fs::last_write_time(out / name, later);
+    }
+    EXPECT_TRUE(steps("app-linux", true).empty());
+    EXPECT_EQ(steps("app").size(), 2u);
+
+    bob::Project p;
+    std::vector<std::string> errors;
+    EXPECT_FALSE(bob::parseProject(R"({ targets: [{ name: "a", main: "a.bob", system: "amiga" }, { name: "b", main: "b.bob", system: "linux", kind: "dll" }] })", f.path(), p, errors));
+    ASSERT_EQ(errors.size(), 2u);
+    EXPECT_NE(errors[0].find("target 'a' has system 'amiga'"), std::string::npos) << errors[0];
+    EXPECT_NE(errors[1].find("for Linux there are only exe and lib"), std::string::npos) << errors[1];
+}
+
 TEST(BobBackendTest, AFolderOfBobFilesWithoutBobJson5SaysSo) {
     TempFolder f;
     f.write("hello.bob", program("hello"));

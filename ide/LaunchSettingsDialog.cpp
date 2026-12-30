@@ -10,6 +10,36 @@
 
 namespace codetools
 {
+    namespace
+    {
+        std::u16string fromLines(const std::vector<std::string>& entries)
+        {
+            std::string text;
+            for (const std::string& entry : entries)
+            {
+                text += entry + "\n";
+            }
+            return newui::utf8ToUtf16(text);
+        }
+
+        std::vector<std::string> toLines(const std::u16string& text)
+        {
+            std::vector<std::string> entries;
+            std::istringstream lines(newui::utf16ToUtf8(text));
+            std::string line;
+            while (std::getline(lines, line))
+            {
+                const std::size_t start = line.find_first_not_of(" \t\r");
+                const std::size_t end = line.find_last_not_of(" \t\r");
+                if (start != std::string::npos)
+                {
+                    entries.push_back(line.substr(start, end - start + 1));
+                }
+            }
+            return entries;
+        }
+    }
+
     LaunchSettingsDialog::LaunchSettingsDialog()
     {
         setName("launchsettings");
@@ -18,10 +48,14 @@ namespace codetools
         args_ = rootView().findView<newui::TextField>("launchArgs");
         cwd_ = rootView().findView<newui::TextField>("launchCwd");
         env_ = rootView().findView<newui::TextControl>("launchEnv");
+        files_ = rootView().findView<newui::TextControl>("launchFiles");
         hint_ = rootView().findView<newui::Label>("launchHint");
-        if (env_ != nullptr)
+        for (newui::TextControl* lines : {env_, files_})
         {
-            env_->setFont(newui::FontManager::monospaceFont(12.0f));
+            if (lines != nullptr)
+            {
+                lines->setFont(newui::FontManager::monospaceFont(12.0f));
+            }
         }
         for (newui::TextField* field : {args_, cwd_})
         {
@@ -53,42 +87,29 @@ namespace codetools
     {
         target_ = settings.target;
         folder_ = folder;
-        if (targetLabel_ == nullptr || args_ == nullptr || cwd_ == nullptr || env_ == nullptr)
+        if (targetLabel_ == nullptr || args_ == nullptr || cwd_ == nullptr || env_ == nullptr || files_ == nullptr)
         {
             return;
         }
         targetLabel_->setText("Target: " + settings.target);
         args_->setText(newui::utf8ToUtf16(settings.args));
         cwd_->setText(newui::utf8ToUtf16(settings.cwd));
-        std::string env;
-        for (const std::string& entry : settings.env)
-        {
-            env += entry + "\n";
-        }
-        env_->setText(newui::utf8ToUtf16(env));
+        env_->setText(fromLines(settings.env));
+        files_->setText(fromLines(settings.hostFiles));
     }
 
     LaunchSettings LaunchSettingsDialog::read() const
     {
         LaunchSettings settings;
         settings.target = target_;
-        if (args_ == nullptr || cwd_ == nullptr || env_ == nullptr)
+        if (args_ == nullptr || cwd_ == nullptr || env_ == nullptr || files_ == nullptr)
         {
             return settings;
         }
         settings.args = newui::utf16ToUtf8(args_->text());
         settings.cwd = newui::utf16ToUtf8(cwd_->text());
-        std::istringstream lines(newui::utf16ToUtf8(env_->text()));
-        std::string line;
-        while (std::getline(lines, line))
-        {
-            const std::size_t start = line.find_first_not_of(" \t\r");
-            const std::size_t end = line.find_last_not_of(" \t\r");
-            if (start != std::string::npos)
-            {
-                settings.env.push_back(line.substr(start, end - start + 1));
-            }
-        }
+        settings.env = toLines(env_->text());
+        settings.hostFiles = toLines(files_->text());
         return settings;
     }
 

@@ -27,6 +27,7 @@
 #include "git/MergeController.h"
 #include "git/RepositoryController.h"
 #include "git/SshKeyController.h"
+#include "remote/HostWorkController.h"
 #include "remote/HostsController.h"
 #include "git/GitController.h"
 #include "git/GitDiffController.h"
@@ -207,6 +208,7 @@ namespace codetools
             {"Build/Cancel Build", "build.cancel"},
             {"Debug/Start or Continue", "debug.continue"},
             {"Debug/Start Without Debugging", "run.start"},
+            {"Debug/Run on Host", "run.host"},
             {"Debug/Launch Settings...", "run.settings"},
             {"Debug/Start Debugging...", "debug.start"},
             {"Debug/Attach to Process...", "debug.attach"},
@@ -234,6 +236,7 @@ namespace codetools
             {"Claude/New Conversation", "claude.newConversation"},
             {"Claude/Stop", "claude.stop"},
             {"Tools/Connect to Host...", "remote.connect"},
+            {"Tools/Push to Host", "remote.push"},
             {"Tools/Open Terminal on Host...", "remote.terminal"},
             {"Tools/Disconnect from Host", "remote.disconnect"},
             {"Tools/Options...", "tools.options"},
@@ -311,6 +314,7 @@ namespace codetools
         repository_ = root.createOwned<RepositoryController>();
         sshKeys_ = root.createOwned<SshKeyController>();
         hosts_ = root.createOwned<HostsController>();
+        hostWork_ = root.createOwned<HostWorkController>();
         quickPick_ = root.createOwned<QuickPickController>();
         goTo_ = root.createOwned<GoToController>();
         findInFiles_ = root.createOwned<FindInFilesController>();
@@ -386,7 +390,7 @@ namespace codetools
         parts.claude = claude_;
         parts.bob = bobService_;
         workspace_->bind(context_, parts);
-        run_->bind(context_, *build_, *debugger_, *workspace_, *explorer_);
+        run_->bind(context_, *build_, *debugger_, *workspace_, *explorer_, *hostWork_);
         newFile_->bind(context_, *createHost, *explorer_);
         newProject_->bind(context_, *createHost, *explorer_, session_);
         addTarget_->bind(context_, *build_, *explorer_, *createHost);
@@ -414,6 +418,7 @@ namespace codetools
         repository_->bind(context_, *git_, *gitDiffs_, *history_, *branches_, *changes_, *quickPick_, *sshKeys_);
         sshKeys_->bind(context_, *git_);
         hosts_->bind(context_, *quickPick_, *terminal_, *workspace_, { options_.sshConfig, options_.hostHome });
+        hostWork_->bind(context_, *hosts_, *git_, *workspace_);
         connect(changes_->onOpenConflicts, [this](ChangesController&, const std::string& file) {
             conflicts_->open(file);
             return newui::SyncReturn::Handled;
@@ -848,6 +853,7 @@ namespace codetools
         debugger_->shutdown();
         run_->shutdown();
         hosts_->shutdown();
+        hostWork_->shutdown();
         terminal_->shutdown();
         scripting_->shutdown();
         sshKeys_->shutdown();

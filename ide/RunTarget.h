@@ -56,6 +56,9 @@ namespace codetools
     // Why the settings cannot be used; empty when they can.
     std::string checkLaunchSettings(const LaunchSettings& settings, const std::filesystem::path& folder);
 
+    // As a program for Windows would split what was typed (CommandLineToArgvW).
+    std::vector<std::string> splitArguments(const std::string& args);
+
     // `base` with each "NAME=value" put in: %OTHER% in a value is base's, and an empty value removes the variable.
     build::Environment withOverrides(const build::Environment& base, const std::vector<std::string>& entries);
 }

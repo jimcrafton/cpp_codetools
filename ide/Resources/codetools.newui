@@ -144,6 +144,7 @@
             children: [
               { type: "MenuItem", text: "Start or Continue", shortcutText: "F5" },
               { type: "MenuItem", text: "Start Without Debugging", shortcutText: "Ctrl+F5" },
+              { type: "MenuItem", text: "Run on Host" },
               { type: "MenuItem", text: "Stop", shortcutText: "Shift+F5" },
               { type: "MenuItem", text: "Restart", shortcutText: "Ctrl+Shift+F5" },
               { type: "MenuItem", text: "Launch Settings..." },
@@ -240,6 +241,7 @@
                 ]
               },
               { type: "MenuItem", text: "Connect to Host..." },
+              { type: "MenuItem", text: "Push to Host" },
               { type: "MenuItem", text: "Open Terminal on Host..." },
               { type: "MenuItem", text: "Disconnect from Host" },
               { type: "MenuItem", text: "", separator: true },

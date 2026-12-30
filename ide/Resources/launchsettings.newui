@@ -4,10 +4,10 @@
   type: "Frame",
   title: "Launch Settings",
   name: "launchsettings",
-  bounds: { type: "Rect", pos: { type: "Point", x: 200, y: 200 }, size: { type: "Size", width: 540, height: 428 } },
+  bounds: { type: "Rect", pos: { type: "Point", x: 200, y: 200 }, size: { type: "Size", width: 540, height: 528 } },
   rootView: {
     type: "RootView",
-    bounds: { type: "Rect", pos: { type: "Point", x: 0, y: 0 }, size: { type: "Size", width: 540, height: 390 } },
+    bounds: { type: "Rect", pos: { type: "Point", x: 0, y: 0 }, size: { type: "Size", width: 540, height: 490 } },
     visible: true,
     name: "rootview",
     layout: { type: "FlexLayout", orientation: "Vertical", spacing: 6, padding: 16, crossAxisAlignment: "Stretch" },
@@ -63,6 +63,23 @@
         layoutParams: { type: "FlexLayoutParams", weight: 1 },
         childViews: [
           { type: "TextControl", visible: true, name: "launchEnv" }
+        ]
+      },
+      {
+        type: "Label",
+        name: "launchFilesLabel",
+        text: "Run on Host sends these along: one file or folder of the project per line",
+        style: { type: "LabelStyle", text: "Run on Host sends these along: one file or folder of the project per line", textRole: "WindowText" },
+        desiredSize: { type: "Size", width: 0, height: 20 },
+        desiredSizeOverride: true
+      },
+      {
+        type: "ScrollView",
+        visible: true,
+        name: "launchFilesScroll",
+        layoutParams: { type: "FlexLayoutParams", weight: 1 },
+        childViews: [
+          { type: "TextControl", visible: true, name: "launchFiles" }
         ]
       },
       {

@@ -4,6 +4,10 @@
 #include <paths/paths.h>
 
 #include <algorithm>
+#include <memory>
+
+#include <Windows.h>
+#include <shellapi.h>
 
 namespace codetools
 {
@@ -90,6 +94,18 @@ namespace codetools
         }
         error = choice.empty() ? "this project builds no program to start" : "several programs to start; pick one in the Build panel's target list";
         return std::nullopt;
+    }
+
+    std::vector<std::string> splitArguments(const std::string& args)
+    {
+        int count = 0;
+        const std::unique_ptr<LPWSTR, decltype(&::LocalFree)> split(::CommandLineToArgvW((L"x " + newui::utf8ToWide(args)).c_str(), &count), &::LocalFree);
+        std::vector<std::string> out;
+        for (int i = 1; split && i < count; ++i)
+        {
+            out.push_back(newui::wideToUtf8(split.get()[i]));
+        }
+        return out;
     }
 
     build::Environment withOverrides(const build::Environment& base, const std::vector<std::string>& entries)

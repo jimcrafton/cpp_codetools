@@ -1,6 +1,6 @@
 // remote/agent.h against the real agent in WSL, directly and over ssh: put there, started, given jobs, and gone with all it ran.
 // The host's home folder is one made for the test, so the user's ~/.codetools isn't touched.
-#include "wslssh.h"
+#include "remotehost.h"
 
 #include <remote/agent.h>
 #include <remote/shell.h>
@@ -21,35 +21,9 @@
 #include <vector>
 
 using namespace remote;
+using namespace remotehost;
 
 namespace {
-
-bool hasProgram() {
-    std::error_code ec;
-    return wslssh::hasWsl() && std::filesystem::exists(std::filesystem::path(AGENT_PROGRAMS) / "codetools_agent-linux-x86_64", ec);
-}
-
-std::string wsl(const std::string& script) {
-    std::string out = wslssh::outputOf("wsl.exe -e sh -c \"" + script + "\" 2>nul");
-    while (!out.empty() && out.back() == '\n') {
-        out.pop_back();
-    }
-    return out;
-}
-
-class Home {
-public:
-    Home() : folder_(wsl("mktemp -d /tmp/codetools-home-XXXXXX")) {}
-    ~Home() {
-        if (folder_.rfind("/tmp/codetools-home-", 0) == 0) {
-            wsl("rm -rf " + folder_);
-        }
-    }
-    const std::string& folder() const { return folder_; }
-
-private:
-    std::string folder_;
-};
 
 // A job's messages.
 struct Ran {
@@ -93,72 +67,6 @@ std::string request(const std::string& script, bool input = false, const std::st
     return "{\"args\":[\"sh\",\"-c\"," + mcp::jsonQuote(script) + "],\"cwd\":" + mcp::jsonQuote(folder) + ",\"input\":" + (input ? "true" : "false") + "}";
 }
 
-class Connected {
-public:
-    Connected(const HostConnection& host, const std::string& home, const std::filesystem::path& programs = AGENT_PROGRAMS, bool proceed = true) {
-        Agent::Options options;
-        options.args = host.run((home.empty() ? "" : "export HOME=" + shellQuote(home) + "; ") + Agent::script(), false);
-        options.env = build::currentEnvironment();
-        for (const auto& [name, value] : host.environment()) {
-            options.env[name] = value;
-        }
-        options.programs = programs;
-        Agent::Events events;
-        events.probed = [this, proceed](const HostInfo& info, bool wasMissing) {
-            {
-                std::lock_guard<std::mutex> lock(mutex_);
-                probed = true;
-                missing = wasMissing;
-                system = info.system;
-            }
-            changed_.notify_all();
-            if (proceed) {
-                agent.proceed();
-            }
-        };
-        events.ready = [this]() {
-            std::lock_guard<std::mutex> lock(mutex_);
-            ready = true;
-            changed_.notify_all();
-        };
-        events.closed = [this](const std::string& text) {
-            std::lock_guard<std::mutex> lock(mutex_);
-            ++closed;
-            problem = text;
-            changed_.notify_all();
-        };
-        std::string error;
-        EXPECT_TRUE(agent.start(options, events, error)) << error;
-    }
-    ~Connected() { agent.stop(); }
-    bool wait(const std::function<bool()>& done) {
-        std::unique_lock<std::mutex> lock(mutex_);
-        return changed_.wait_for(lock, std::chrono::seconds(20), done);
-    }
-    bool started() {
-        return wait([this]() { return ready || closed > 0; }) && ready;
-    }
-
-    bool probed = false;
-    bool missing = false;
-    bool ready = false;
-    int closed = 0;
-    std::string system;
-    std::string problem;
-
-private:
-    std::mutex mutex_;
-    std::condition_variable changed_;
-
-public:
-    Agent agent;   // ends first
-};
-
-const WslHost& wslHost() {
-    static const WslHost host("wsl.exe", "");
-    return host;
-}
-
 // None of the processes is there any more, within a few seconds.
 bool gone(const std::string& pids) {
     return wsl("for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do kill -0 " + pids + " 2>/dev/null || { echo gone; exit; }; sleep 0.2; done") == "gone";
@@ -171,11 +79,6 @@ std::string firstLine(Ran& ran) {
 }
 
 } // namespace
-
-#define NEEDS_AGENT()                                                      \
-    if (!hasProgram()) {                                                   \
-        GTEST_SKIP() << "no WSL, or codetools_agent wasn't built with it"; \
-    }
 
 TEST(RemoteAgent, TheProgramsNameComesFromTheHostAndIsNoPath) {
     HostInfo host;

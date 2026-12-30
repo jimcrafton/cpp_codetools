@@ -689,13 +689,21 @@ add_library(remote STATIC
     src/remote/sha256.cpp
     src/remote/link.cpp
     src/remote/agent.cpp
+    src/remote/work.cpp
+    src/remote/push.cpp
+    src/remote/elf.cpp
+    src/remote/process.cpp
+    include/remote/process.h
+    include/remote/work.h
+    include/remote/push.h
+    include/remote/elf.h
     include/remote/shell.h
     include/remote/host.h
     include/remote/sha256.h
     include/remote/link.h
     include/remote/agent.h)
 target_include_directories(remote PUBLIC include)
-target_link_libraries(remote PUBLIC cppbuild mcp)
+target_link_libraries(remote PUBLIC cppbuild mcp PRIVATE git paths)
 if(MSVC)
     target_compile_options(remote PRIVATE /utf-8)
 endif()
@@ -993,6 +1001,7 @@ add_executable(codetools
     ide/OutputController.cpp
     ide/Askpass.cpp
     ide/remote/HostsController.cpp
+    ide/remote/HostWorkController.cpp
     ide/ProjectCreator.cpp
     ide/ProjectTemplates.cpp
     ide/FileSearch.cpp

@@ -7,10 +7,12 @@
 #include "LaunchSettingsDialog.h"
 #include "OutputController.h"
 #include "WorkspaceController.h"
+#include "remote/HostWorkController.h"
 
 #include <Settings.h>
 
 #include <build/bobbackend.h>
+#include <remote/elf.h>
 
 #include <newui/dockcontroller.h>
 #include <newui/frame.h>
@@ -34,13 +36,14 @@ namespace codetools
     RunController::~RunController() = default;
 
     void RunController::bind(IdeContext& context, BuildController& build, DebuggerController& debugger, WorkspaceController& workspace,
-                             ExplorerController& explorer)
+                             ExplorerController& explorer, HostWorkController& hostWork)
     {
         context_ = &context;
         build_ = &build;
         debugger_ = &debugger;
         workspace_ = &workspace;
         explorer_ = &explorer;
+        hostWork_ = &hostWork;
         connect(explorer.explorer()->onRunProduct, [this](CodeToolsVsix::ProjectExplorer&, const std::string& target, CodeToolsVsix::ProductAction action) {
             runProduct(target, action);
             return newui::SyncReturn::Handled;
@@ -71,6 +74,7 @@ namespace codetools
         commands.add(withIcon("Images/icons/toolbar/debug-stop.svg", mcpSafe({"debug.stop", [this]() { stop(); }, [this]() { return busy(); }, newui::vkF5, newui::kmShift})));
         commands.add(withIcon("Images/icons/toolbar/debug-restart.svg", {"debug.restart", [this]() { restart(); },
                               [this]() { return debugger_->active() && debugger_->launched().has_value(); }, newui::vkF5, newui::kmCtrl | newui::kmShift}));
+        commands.add(userOnly({"run.host", [this]() { begin(Mode::Host); }, [this]() { return hostWork_->connected(); }}));
         commands.add({"run.settings", [this]() { editSettings({}); }});
     }
 
@@ -110,7 +114,7 @@ namespace codetools
 
     bool RunController::busy() const
     {
-        return debugger_->active() || program_.running() || pending_.has_value();
+        return debugger_->active() || program_.running() || pending_.has_value() || hostWork_->busy();
     }
 
     void RunController::begin(Mode mode, const std::string& product)
@@ -123,6 +127,11 @@ namespace codetools
         if (pending_)
         {
             return;   // already building for a start
+        }
+        if (mode == Mode::Host && (!hostWork_->connected() || hostWork_->busy()))
+        {
+            say(hostWork_->busy() ? "the host is still busy with the last thing; Shift+F5 stops it" : "connect to a host first: Tools > Connect to Host...");
+            return;
         }
         notStarted_.clear();
         const build::BuildSession& session = build_->session();
@@ -363,11 +372,21 @@ namespace codetools
         plan.exe = choice.exe;
         plan.args = choice.args;
         plan.cwd = choice.cwd.empty() ? choice.exe.parent_path() : choice.cwd;
-        runProgram(plan);
+        launch(mode, plan, {});
     }
 
     void RunController::launch(Mode mode, const LaunchPlan& plan, const std::string& target)
     {
+        if (mode == Mode::Host)
+        {
+            runOnHost(plan, target);
+            return;
+        }
+        if (remote::readProgram(plan.exe))
+        {
+            say(plan.exe.filename().u8string() + " is a program for Linux: Debug > Run on Host runs it on the host you are connected to");
+            return;
+        }
         if (debugger_->active())
         {
             say("not started: something is being debugged already");   // started over MCP while the build ran
@@ -437,6 +456,23 @@ namespace codetools
         context_->commands->invalidate();
     }
 
+    void RunController::runOnHost(const LaunchPlan& plan, const std::string& target)
+    {
+        const LaunchSettings settings = target.empty() ? LaunchSettings() : workspace_->launchSettings(target);
+        HostWorkController::Program program;
+        program.target = target;
+        program.exe = plan.exe;
+        program.args = splitArguments(plan.args);
+        program.env = withOverrides({}, settings.env);   // on top of the host's own, so %NAME% stays as it is
+        program.files = settings.hostFiles;
+        program.cwd = settings.cwd.empty() ? std::filesystem::path() : plan.cwd;
+        std::string error;
+        if (!hostWork_->run(program, error))
+        {
+            say(error);
+        }
+    }
+
     bool RunController::bobFolder() const
     {
         const std::shared_ptr<build::Backend> backend = build_->session().backend();
@@ -492,6 +528,7 @@ namespace codetools
             build_->session().cancel();
         }
         program_.kill();
+        hostWork_->cancel();
         if (debugger_->active())
         {
             debugger_->stop();

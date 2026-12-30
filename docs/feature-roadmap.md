@@ -673,7 +673,7 @@ MSIX only for the Microsoft Store. **WiX is ruled out** (user's decision: too ha
   `msi-tool-plan.md`.
 - First test case: cpp_codetools itself (libclang, bundled Python, templates).
 
-### 41. Remote host development (Linux, then the Mac mini) — *New* (2026-12-29); not started
+### 41. Remote host development (Linux, then the Mac mini) — *New* (2026-12-29); in progress
 
 codetools on Windows pushes the open project to a Linux machine, builds it there with the problems back in the editors, runs it, and
 debugs it with F5. The files stay on Windows. One small program on the host, `codetools_agent`, does the work there, over a single ssh (or
@@ -684,7 +684,7 @@ Linux with the same steps. Design, security, risks and decisions: `remote-host-p
 |---|---|---|
 | RH-0 Connect | ssh and WSL connections, host settings, "Open terminal on host" | Built 2026-12-29, unit and GUI tests pass |
 | RH-1 Agent | `codetools_agent`: messages, install and version check, what the host has | Built 2026-12-30 for Linux x86_64, unit and GUI tests pass |
-| RH-2 Push | Send what differs, before each build or with Push to Host | Not built |
+| RH-2 Push | Push to Host sends what differs; Run on Host runs a Linux program built here (bob's too) | Built 2026-12-30, unit tests pass; GUI test to run |
 | RH-3 Build | Build on the host with the same presets; problems and Cancel work as here | Not built |
 | RH-4 Run and debug | F5 and Ctrl+F5 on the host, through DAP | Not built |
 | RH-5 Linux-aware editing | The host's headers and compile commands, so Linux code has no false errors | Not built |

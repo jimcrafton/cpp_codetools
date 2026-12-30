@@ -34,6 +34,7 @@ namespace codetools
         newui::TextField* args_ = nullptr;
         newui::TextField* cwd_ = nullptr;
         newui::TextControl* env_ = nullptr;
+        newui::TextControl* files_ = nullptr;
         newui::Label* hint_ = nullptr;
     };
 }

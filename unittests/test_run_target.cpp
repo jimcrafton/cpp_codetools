@@ -129,6 +129,11 @@ TEST(RunTarget, EnvironmentEntriesExpandReplaceAndRemove) {
     EXPECT_EQ(env, (build::Environment{{"PATH", "D:\\dll;C:\\bin"}, {"KEEP", "k"}, {"NEW", "100%"}, {"ODD", "%nope%k"}}));
 }
 
+TEST(RunTarget, ArgumentsAreSplitAsAProgramForWindowsDoes) {
+    EXPECT_EQ(splitArguments(""), std::vector<std::string>{});
+    EXPECT_EQ(splitArguments("--one \"two words\"  a\\\\b \\\"q\\\" \xC5\xBC \"\""), (std::vector<std::string>{"--one", "two words", "a\\\\b", "\"q\"", "\xC5\xBC", ""}));
+}
+
 // Start Debugging...: the Products tab's program, else the Build panel's target, else (nothing here) the last launch.
 TEST(RunTarget, TheDialogOpensWithTheProductThenTheSelectedTarget) {
     Project p;

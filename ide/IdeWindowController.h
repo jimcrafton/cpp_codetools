@@ -49,6 +49,7 @@ namespace codetools
     class SshKeyController;
     class GitController;
     class HostsController;
+    class HostWorkController;
     class GitDiffController;
     class HistoryController;
     class GitEditorController;
@@ -162,6 +163,7 @@ namespace codetools
         RepositoryController* repository_ = nullptr;
         SshKeyController* sshKeys_ = nullptr;
         HostsController* hosts_ = nullptr;
+        HostWorkController* hostWork_ = nullptr;
         LanguageCommandsController* languageCommands_ = nullptr;   // owned (createOwned)
         ReferencesController* references_ = nullptr;   // owned (createOwned), as the next three
         QuickPickController* quickPick_ = nullptr;

@@ -18,11 +18,13 @@ namespace codetools
 {
     class BuildController;
     class ExplorerController;
+    class HostWorkController;
     class WorkspaceController;
 
     // F5, Ctrl+F5 and Shift+F5: builds the selected target, then debugs it or runs it with its output in the Output panel's
     // Program tab. In a folder without CMake (or after --debug-exe) the "Start Debugging..." dialog's last program instead.
     // The Products tab starts, builds and sets up one product the same way, whatever target is selected.
+    // Run on Host sends the target's program to the connected host and runs it there.
     // Only these commands, the Products tab and a script's startDebugging start anything, and MCP cannot run them.
     class RunController : public newui::Controller
     {
@@ -31,9 +33,9 @@ namespace codetools
 
         ~RunController() override;
 
-        // Adds debug.continue, debug.stop, debug.restart, run.start and run.settings. After the other controllers' bind().
+        // Adds debug.continue, debug.stop, debug.restart, run.start, run.host and run.settings. After the other controllers' bind().
         void bind(IdeContext& context, BuildController& build, DebuggerController& debugger, WorkspaceController& workspace,
-                  ExplorerController& explorer);
+                  ExplorerController& explorer, HostWorkController& hostWork);
         // F5 starts the debugger's launch choice whatever the build has (--debug-exe).
         void setAlwaysLaunchChoice(bool always) { alwaysLaunchChoice_ = always; }
         // F5 for a script, without its dialog: false, and why, when nothing starts.
@@ -53,7 +55,7 @@ namespace codetools
         void beforeDestruction() override;
 
     private:
-        enum class Mode { Debug, Run };
+        enum class Mode { Debug, Run, Host };
         struct Pending
         {
             Mode mode = Mode::Debug;
@@ -76,6 +78,7 @@ namespace codetools
         void buildFinished(const build::Status& status);
         void launch(Mode mode, const LaunchPlan& plan, const std::string& target);
         void runProgram(const LaunchPlan& plan);
+        void runOnHost(const LaunchPlan& plan, const std::string& target);
         // A bob uefi target: under QEMU with OVMF, or why not.
         void runUefi(Mode mode, const std::string& target);
         bool bobFolder() const;
@@ -90,6 +93,7 @@ namespace codetools
         DebuggerController* debugger_ = nullptr;
         WorkspaceController* workspace_ = nullptr;
         ExplorerController* explorer_ = nullptr;
+        HostWorkController* hostWork_ = nullptr;
         std::optional<Pending> pending_;
         std::string notStarted_;
         std::string programName_;

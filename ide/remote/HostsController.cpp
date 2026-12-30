@@ -191,7 +191,7 @@ namespace codetools
         events.closed = [this, post = poster()](const std::string& problem) { post([this, problem]() { closed(problem); }); };
         events.errorLine = [](const std::string& line) { OutputController::append(line); };
         host_ = host;
-        agent_ = std::make_unique<remote::Agent>();
+        agent_ = std::make_shared<remote::Agent>();
         if (hooks.started)
         {
             hooks.started(agent_->process());   // before it runs: it may ask at once
@@ -255,6 +255,7 @@ namespace codetools
     void HostsController::ready()
     {
         say("Connected to " + host_.name + ": " + info_.shown());
+        context_->commands->invalidate();
         const auto tools = std::make_shared<std::vector<Tool>>();   // the agent's thread fills it, and gives it away with the last message
         agent_->open("tools", "{}", [this, tools, post = poster()](remote::Message& message) {
             if (message.type == "tool" && tools->size() < kMaxTools)
@@ -317,7 +318,11 @@ namespace codetools
     {
         ++run_;
         askpass_->finished();   // first: a question that waits ends
-        agent_.reset();         // ends the agent and all it runs
+        if (agent_ != nullptr)
+        {
+            agent_->stop();     // ends it and all it runs; a worker may hold on to the object
+            agent_.reset();
+        }
         context_->commands->invalidate();
     }
 

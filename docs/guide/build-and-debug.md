@@ -68,3 +68,29 @@ A folder with a `bob.json5` is built with bobc; its profiles take the place of p
 bob.json5**. F5 works as in C++: breakpoints and stepping are on bob lines, and the debugger stops where a contract fails.
 
 If the folder also has a `CMakeLists.txt`, CMake builds it.
+
+A target can be a program for Linux: `{ name: "hello-linux", main: "hello.bob", system: "linux" }`. It is built here, into `linux/` in the output
+folder, and runs on a Linux host (below). bobc has no debug information for Linux yet, so `-g` is left out. The runtime for Linux is looked for beside
+bobc and in bob's `linux-release` build; `linuxRuntime: "<folder>"` names another.
+
+## Linux hosts
+
+List your machines in **Options > Remote Hosts**, separated by `;`: `Dev box = ssh me@devbox; Ubuntu = wsl Ubuntu`. ssh uses your own keys and
+`~/.ssh/config`. Only this setting names hosts; a project can't.
+
+| In the menus | What it does |
+|---|---|
+| Tools > Connect to Host... | Connects this folder. The first time it asks, and puts a small helper program into `~/.codetools/agent` there |
+| Tools > Push to Host | Saves your files and sends the project |
+| Debug > Run on Host | Builds the target here, sends the program, and runs it there. Its output is in Output's Program tab; Shift+F5 stops it |
+| Tools > Open Terminal on Host... | A shell there |
+
+**What is sent.** The files git knows, and new ones it doesn't ignore, to `~/.codetools/work/<project>-<id>/src`. Only what changed is sent, and a file you
+delete here is deleted there. Without git, build folders and files that look like keys are left out. Links and submodules aren't sent.
+
+**Files changed on the host** are never overwritten or deleted: the push stops before it changes anything, and Output lists them. Keep what you need of
+them, delete them there, and push again.
+
+**Run on Host** works for any 64-bit Linux program built here. A program for another CPU, or one that needs a newer glibc than the host has, is
+refused before it is sent. **Launch Settings...** has the arguments and variables, and a list of files and folders of the project to send along. They
+keep their place in the project, below the folder the program starts in.

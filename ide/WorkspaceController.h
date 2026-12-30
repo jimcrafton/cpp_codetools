@@ -64,6 +64,9 @@ namespace codetools
         // The hosts (remote::Host::shown()) the user has connected the open folder to.
         bool hostAllowed(const std::string& host) const;
         void allowHost(const std::string& host);
+        // The open folder, and the name of its work folder on a host (remote/work.h), made up the first time.
+        std::filesystem::path folder() const { return workspace_ ? workspace_->folder() : std::filesystem::path(); }
+        std::string hostWork();
 
         static std::filesystem::path privateRoot(const std::filesystem::path& sessionFile);
 

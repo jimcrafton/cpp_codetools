@@ -1,6 +1,7 @@
 // codetools_agent: does codetools' work on a Linux or Mac host (docs/remote-host-plan.md). codetools starts it over ssh or wsl.exe and speaks to it
 // on stdin and stdout (remote/link.h). It runs as the user, opens no port, and ends, with everything it started, when its input does.
 #include "jobs.h"
+#include "push.h"
 
 #include <remote/agent.h>
 #include <remote/link.h>
@@ -80,13 +81,18 @@ int main(int argc, char** argv) {
             return it->second->message(message);
         }
         const bool process = message.type == "process";
-        if (!process && message.type != "tools") {
+        const bool push = message.type == "push";
+        if (!process && !push && message.type != "tools") {
             return true;   // for a job that has ended
         }
         link->open(message.channel);
         if (jobs.size() >= kMaxJobs) {
             link->send(message.channel, "end", "{\"error\":\"too much runs at once\"}");
             link->finish(message.channel);
+            return true;
+        }
+        if (push) {
+            jobs[message.channel] = std::make_unique<agent::PushJob>(*link, message);
             return true;
         }
         if (!env) {

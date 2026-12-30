@@ -34,6 +34,7 @@ namespace codetools
         std::string args;
         std::string cwd;                // empty: the folder of the target's exe
         std::vector<std::string> env;   // "NAME=value", on top of the IDE's own environment
+        std::vector<std::string> hostFiles;   // files and folders in the project that go along when it runs on a host
     };
 
     struct SharedState
@@ -79,6 +80,7 @@ namespace codetools
         std::vector<DiagramViewState> diagramViews;   // least recently changed first
         bool gitTrusted = false;   // the repository's filters may run for what the IDE reads by itself
         std::vector<std::string> hosts;   // the user connected the folder to them (remote::Host::shown())
+        std::string hostWork;             // the name of its work folder on a host: this computer's own, so two don't overwrite each other
     };
 
     class Workspace
