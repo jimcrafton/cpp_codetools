@@ -1,6 +1,10 @@
 # Debugger on Microsoft's Debugger Engine: plan
 
-Planning only. Nothing here is built yet. Mockup: `bluesky/mockups/debugger-ui-mockup.html` (also published as an artifact).
+**Status (2026-12-29): built** and in the IDE: phases 0 to 3, the panels, source breakpoints by address and bob debugging (sections 10 and 11).
+Still open: UI for conditional and data breakpoints, memory, registers, threads and disassembly, and data tips. Sections 1 to 9 are the original plan.
+How it works today: [design/build-debug-git.md](design/build-debug-git.md).
+
+Mockup: `bluesky/mockups/debugger-ui-mockup.html` (also published as an artifact).
 Source material: `docs/debugger UI for cdb.docx` (an AI chat transcript). Its approach is sound; its code is
 **not** usable as written (see "What the doc gets wrong"), so it is used for ideas only.
 
@@ -357,7 +361,7 @@ User-verified live in the testharness: gutter click sets a breakpoint, launch st
 - **Tests**: controller test `LaunchRunsToBreakpointThenStepOverAdvancesLine` (`cppdebug_tests`, now 34). GUI-driver tests in `guitest_tests.cpp` (12/12 under repeat): `F9SetsABreakpointAndF5F10StepThroughTheFixture` and `ClickingTheGutterSetsABreakpointThatStopsTheLaunch`; guitest CMake gained `DEBUG_FIXTURE_EXE/SOURCE` and a `cppdebug_fixture` dependency. Gotcha: F9 prints the breakpoint list into the debug panel, so a test must wait for "Paused" before matching a line.
 - The newui mark-column change is committed in newui and no longer needs a manual copy.
 
-Not built: list-model panels (call stack, locals, watch, breakpoints, replacing the plain-text panel), data tips, `DebugOptions` (persisting launch options), Detach-vs-Stop on closing the window, launch dialog history, driving the Start Debugging dialog from the GUI driver (needs `Automation::expose` of the dialog root). Panel layout is being mocked in HTML first (section 11).
+Not built at that date (the list-model panels came later, section 11): list-model panels (call stack, locals, watch, breakpoints, replacing the plain-text panel), data tips, `DebugOptions` (persisting launch options), Detach-vs-Stop on closing the window, launch dialog history, driving the Start Debugging dialog from the GUI driver (needs `Automation::expose` of the dialog root). Panel layout is being mocked in HTML first (section 11).
 
 ### Deviations from the plan above
 - **Engine loop**: 1 ms `WaitForEvent` poll as planned in section 8.
@@ -384,7 +388,7 @@ Not built: list-model panels (call stack, locals, watch, breakpoints, replacing 
 1. Phase 3 exit check: restart Claude Code so `.mcp.json` loads, then drive the fixture through the `cppdebug` server.
 2. Phase 1 leftover: the `IHostDataModelAccess` spike (decides whether structured values replace `dx` text).
 3. Watches and function/address breakpoints (session level, then service tools).
-4. Phase 4 remainder: list-model panels, data tips, `DebugOptions`, Detach-vs-Stop on close, dialog GUI test (hotkeys, gutter marks and stepping are done and verified).
+4. Phase 4 remainder: ~~list-model panels~~ (built, section 11), data tips, `DebugOptions`, Detach-vs-Stop on close, dialog GUI test (hotkeys, gutter marks and stepping are done and verified).
 5. Report the two json5 bugs (document move, missing key = number 0) to newui.
 6. ~~Commit order~~: the user has committed everything (2026-11-21).
 

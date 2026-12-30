@@ -6,6 +6,7 @@
 - `cppoutline` (CLI): prints that outline for a file
 - `lex` (static lib, std-lib only, `include/lex/`, `src/lex/`): lossless JSON5 lexer/parser, semantic diff, highlighting
 - `ide/`: the `codetools` IDE, the current direction (docs/ide-plan.md)
+- `docs/design/`: how the code is put together, and recipes; `docs/guide/`: the user guide. Update both when behavior, keys or settings change
 - `extension/`: VS 2026 VSIX, FROZEN (no new work, keep it building; see `extension/CLAUDE.md`). `extension/NativeEditControls` is shared: it is the IDE's editors
 - `newui` (author's Win32/Blend2D UI framework): fetched via CMake FetchContent from `jimcrafton/newui.git` branch `main` into `3rdparty/newui` (gitignored; its own repo and commits)
 - Always use braces for `for`/`while`/`do` loops; no single-line loops.

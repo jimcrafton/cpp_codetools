@@ -1,0 +1,873 @@
+{
+  "label": "cpp_codetools",
+  "when": "2026-12-22T00:17:38",
+  "phase": "clang",
+  "source": "C:/code/cpp_codetools",
+  "build": "C:/code/cpp_codetools/out/ninja/laptop-ninja-release",
+  "release": true,
+  "hardwareThreads": 16,
+  "libclang": "clang version 23.1.2",
+  "clang": {
+    "libclang": "clang version 23.1.2",
+    "files": [
+      {
+        "file": "C:/code/cpp_codetools/3rdparty/newui/3rdparty/asmjit/asmjit/arm/a64assembler.cpp",
+        "kb": 167.123,
+        "flagsFromProject": true,
+        "flagsLookupMs": 5.296,
+        "firstParseMs": 617.789,
+        "reparseMs": 11.444,
+        "reparseReusedSession": true,
+        "includeEditReparseMs": 577.339,
+        "mainFileErrors": 0,
+        "completionPoint": "end of file",
+        "completion": {
+          "done": true,
+          "parseMs": 572.945,
+          "reparseMs": 10.089,
+          "firstCompletionMs": 180.476,
+          "nextCompletionMs": 181.710,
+          "results": 27360,
+          "afterEditMs": 185.569,
+          "afterEditAgainMs": 181.124
+        },
+        "completionWithCache": {
+          "done": true,
+          "parseMs": 1005.124,
+          "reparseMs": 347.789,
+          "firstCompletionMs": 18.976,
+          "nextCompletionMs": 18.645,
+          "results": 27415,
+          "afterEditMs": 18.233,
+          "afterEditAgainMs": 17.875
+        },
+        "memoryAfter": {
+          "workingSetMB": 29.898,
+          "peakWorkingSetMB": 107.332,
+          "privateMB": 12.164
+        }
+      },
+      {
+        "file": "C:/code/cpp_codetools/3rdparty/newui/3rdparty/asmjit/asmjit/core/virtmem.cpp",
+        "kb": 35.921,
+        "flagsFromProject": true,
+        "flagsLookupMs": 0.253,
+        "firstParseMs": 1123.278,
+        "reparseMs": 41.027,
+        "reparseReusedSession": true,
+        "includeEditReparseMs": 1130.632,
+        "mainFileErrors": 0,
+        "completionPoint": "end of file",
+        "completion": {
+          "done": true,
+          "parseMs": 1119.226,
+          "reparseMs": 36.780,
+          "firstCompletionMs": 320.270,
+          "nextCompletionMs": 317.059,
+          "results": 27608,
+          "afterEditMs": 318.628,
+          "afterEditAgainMs": 318.013
+        },
+        "completionWithCache": {
+          "done": true,
+          "parseMs": 1125.103,
+          "reparseMs": 372.897,
+          "firstCompletionMs": 23.748,
+          "nextCompletionMs": 22.553,
+          "results": 27684,
+          "afterEditMs": 22.227,
+          "afterEditAgainMs": 22.221
+        },
+        "memoryAfter": {
+          "workingSetMB": 60.672,
+          "peakWorkingSetMB": 114.625,
+          "privateMB": 40.266
+        }
+      },
+      {
+        "file": "C:/code/cpp_codetools/3rdparty/newui/3rdparty/blend2d/blend2d/compression/deflateencoder.cpp",
+        "kb": 93.926,
+        "flagsFromProject": true,
+        "flagsLookupMs": 0.265,
+        "firstParseMs": 1354.591,
+        "reparseMs": 100.591,
+        "reparseReusedSession": true,
+        "includeEditReparseMs": 1353.243,
+        "mainFileErrors": 0,
+        "completionPoint": "function body",
+        "completion": {
+          "done": true,
+          "parseMs": 1338.276,
+          "reparseMs": 86.674,
+          "firstCompletionMs": 373.775,
+          "nextCompletionMs": 376.665,
+          "results": 41182,
+          "afterEditMs": 380.828,
+          "afterEditAgainMs": 384.712
+        },
+        "completionWithCache": {
+          "done": true,
+          "parseMs": 1333.324,
+          "reparseMs": 418.992,
+          "firstCompletionMs": 49.951,
+          "nextCompletionMs": 47.962,
+          "results": 41297,
+          "afterEditMs": 47.527,
+          "afterEditAgainMs": 47.396
+        },
+        "memoryAfter": {
+          "workingSetMB": 42.645,
+          "peakWorkingSetMB": 128.875,
+          "privateMB": 22.324
+        }
+      },
+      {
+        "file": "C:/code/cpp_codetools/3rdparty/newui/3rdparty/blend2d/blend2d/core/trace.cpp",
+        "kb": 0.733,
+        "flagsFromProject": true,
+        "flagsLookupMs": 0.283,
+        "firstParseMs": 1140.805,
+        "reparseMs": 29.006,
+        "reparseReusedSession": true,
+        "includeEditReparseMs": 1122.222,
+        "mainFileErrors": 0,
+        "completionPoint": "function body",
+        "completion": {
+          "done": true,
+          "parseMs": 1111.965,
+          "reparseMs": 17.951,
+          "firstCompletionMs": 346.937,
+          "nextCompletionMs": 351.448,
+          "results": 40868,
+          "afterEditMs": 352.687,
+          "afterEditAgainMs": 377.006
+        },
+        "completionWithCache": {
+          "done": true,
+          "parseMs": 1113.341,
+          "reparseMs": 348.277,
+          "firstCompletionMs": 23.696,
+          "nextCompletionMs": 21.236,
+          "results": 40965,
+          "afterEditMs": 21.900,
+          "afterEditAgainMs": 21.764
+        },
+        "memoryAfter": {
+          "workingSetMB": 66.418,
+          "peakWorkingSetMB": 128.875,
+          "privateMB": 45.355
+        }
+      },
+      {
+        "file": "C:/code/cpp_codetools/3rdparty/newui/3rdparty/blend2d/blend2d/raster/renderfetchdata.cpp",
+        "kb": 1.245,
+        "flagsFromProject": true,
+        "flagsLookupMs": 0.270,
+        "firstParseMs": 1521.163,
+        "reparseMs": 37.733,
+        "reparseReusedSession": true,
+        "includeEditReparseMs": 1484.703,
+        "mainFileErrors": 0,
+        "completionPoint": "function body",
+        "completion": {
+          "done": true,
+          "parseMs": 1469.274,
+          "reparseMs": 24.822,
+          "firstCompletionMs": 376.947,
+          "nextCompletionMs": 370.030,
+          "results": 42654,
+          "afterEditMs": 370.800,
+          "afterEditAgainMs": 371.241
+        },
+        "completionWithCache": {
+          "done": true,
+          "parseMs": 1461.857,
+          "reparseMs": 377.945,
+          "firstCompletionMs": 28.823,
+          "nextCompletionMs": 28.054,
+          "results": 42728,
+          "afterEditMs": 27.635,
+          "afterEditAgainMs": 27.478
+        },
+        "memoryAfter": {
+          "workingSetMB": 74.887,
+          "peakWorkingSetMB": 135.117,
+          "privateMB": 52.473
+        }
+      },
+      {
+        "file": "C:/code/cpp_codetools/3rdparty/newui/demos/manyrows/manyrowsmodel.cpp",
+        "kb": 13.273,
+        "flagsFromProject": true,
+        "flagsLookupMs": 0.220,
+        "firstParseMs": 2395.378,
+        "reparseMs": 109.293,
+        "reparseReusedSession": true,
+        "includeEditReparseMs": 2413.521,
+        "mainFileErrors": 0,
+        "completionPoint": "function body",
+        "completion": {
+          "done": true,
+          "parseMs": 2418.814,
+          "reparseMs": 95.591,
+          "firstCompletionMs": 482.182,
+          "nextCompletionMs": 477.250,
+          "results": 53598,
+          "afterEditMs": 479.252,
+          "afterEditAgainMs": 478.189
+        },
+        "completionWithCache": {
+          "done": true,
+          "parseMs": 2379.616,
+          "reparseMs": 535.453,
+          "firstCompletionMs": 49.026,
+          "nextCompletionMs": 44.655,
+          "results": 53734,
+          "afterEditMs": 46.188,
+          "afterEditAgainMs": 46.052
+        },
+        "memoryAfter": {
+          "workingSetMB": 90.523,
+          "peakWorkingSetMB": 201.656,
+          "privateMB": 61.770
+        }
+      },
+      {
+        "file": "C:/code/cpp_codetools/3rdparty/newui/demos/sketch/documentsymbols.cpp",
+        "kb": 20.932,
+        "flagsFromProject": true,
+        "flagsLookupMs": 0.309,
+        "firstParseMs": 2921.245,
+        "reparseMs": 172.190,
+        "reparseReusedSession": true,
+        "includeEditReparseMs": 2855.395,
+        "mainFileErrors": 0,
+        "completionPoint": "function body",
+        "completion": {
+          "done": true,
+          "parseMs": 2807.889,
+          "reparseMs": 149.847,
+          "firstCompletionMs": 533.501,
+          "nextCompletionMs": 514.428,
+          "results": 55779,
+          "afterEditMs": 517.582,
+          "afterEditAgainMs": 521.959
+        },
+        "completionWithCache": {
+          "done": true,
+          "parseMs": 2928.986,
+          "reparseMs": 664.063,
+          "firstCompletionMs": 46.445,
+          "nextCompletionMs": 43.421,
+          "results": 55921,
+          "afterEditMs": 43.506,
+          "afterEditAgainMs": 43.100
+        },
+        "memoryAfter": {
+          "workingSetMB": 104.980,
+          "peakWorkingSetMB": 219.859,
+          "privateMB": 73.961
+        }
+      },
+      {
+        "file": "C:/code/cpp_codetools/3rdparty/newui/examples/binding1.cpp",
+        "kb": 4.001,
+        "flagsFromProject": true,
+        "flagsLookupMs": 0.225,
+        "firstParseMs": 4032.939,
+        "reparseMs": 127.234,
+        "reparseReusedSession": true,
+        "includeEditReparseMs": 4040.643,
+        "mainFileErrors": 0,
+        "completionPoint": "function body",
+        "completion": {
+          "done": true,
+          "parseMs": 4341.504,
+          "reparseMs": 108.158,
+          "firstCompletionMs": 709.924,
+          "nextCompletionMs": 675.576,
+          "results": 65116,
+          "afterEditMs": 640.824,
+          "afterEditAgainMs": 643.136
+        },
+        "completionWithCache": {
+          "done": true,
+          "parseMs": 4011.005,
+          "reparseMs": 708.437,
+          "firstCompletionMs": 62.945,
+          "nextCompletionMs": 64.386,
+          "results": 65269,
+          "afterEditMs": 62.878,
+          "afterEditAgainMs": 66.839
+        },
+        "memoryAfter": {
+          "workingSetMB": 119.871,
+          "peakWorkingSetMB": 322.949,
+          "privateMB": 81.316
+        }
+      },
+      {
+        "file": "C:/code/cpp_codetools/3rdparty/newui/src/component.cpp",
+        "kb": 4.310,
+        "flagsFromProject": true,
+        "flagsLookupMs": 0.359,
+        "firstParseMs": 2647.591,
+        "reparseMs": 61.691,
+        "reparseReusedSession": true,
+        "includeEditReparseMs": 2557.821,
+        "mainFileErrors": 0,
+        "completionPoint": "function body",
+        "completion": {
+          "done": true,
+          "parseMs": 2541.981,
+          "reparseMs": 44.854,
+          "firstCompletionMs": 549.316,
+          "nextCompletionMs": 533.956,
+          "results": 55736,
+          "afterEditMs": 526.392,
+          "afterEditAgainMs": 543.339
+        },
+        "completionWithCache": {
+          "done": true,
+          "parseMs": 2514.275,
+          "reparseMs": 548.071,
+          "firstCompletionMs": 38.599,
+          "nextCompletionMs": 38.474,
+          "results": 55811,
+          "afterEditMs": 38.304,
+          "afterEditAgainMs": 38.100
+        },
+        "memoryAfter": {
+          "workingSetMB": 105.957,
+          "peakWorkingSetMB": 322.949,
+          "privateMB": 78.664
+        }
+      },
+      {
+        "file": "C:/code/cpp_codetools/3rdparty/newui/src/runloop.cpp",
+        "kb": 18.981,
+        "flagsFromProject": true,
+        "flagsLookupMs": 0.295,
+        "firstParseMs": 3601.130,
+        "reparseMs": 151.678,
+        "reparseReusedSession": true,
+        "includeEditReparseMs": 3590.234,
+        "mainFileErrors": 0,
+        "completionPoint": "function body",
+        "completion": {
+          "done": true,
+          "parseMs": 3535.789,
+          "reparseMs": 127.167,
+          "firstCompletionMs": 661.113,
+          "nextCompletionMs": 651.274,
+          "results": 65845,
+          "afterEditMs": 644.418,
+          "afterEditAgainMs": 640.976
+        },
+        "completionWithCache": {
+          "done": true,
+          "parseMs": 3541.359,
+          "reparseMs": 773.317,
+          "firstCompletionMs": 72.793,
+          "nextCompletionMs": 71.225,
+          "results": 65713,
+          "afterEditMs": 71.261,
+          "afterEditAgainMs": 71.322
+        },
+        "memoryAfter": {
+          "workingSetMB": 73.094,
+          "peakWorkingSetMB": 322.949,
+          "privateMB": 36.742
+        }
+      },
+      {
+        "file": "C:/code/cpp_codetools/3rdparty/newui/unittests/test_dialogs.cpp",
+        "kb": 5.284,
+        "flagsFromProject": true,
+        "flagsLookupMs": 0.290,
+        "firstParseMs": 4122.932,
+        "reparseMs": 141.643,
+        "reparseReusedSession": true,
+        "includeEditReparseMs": 4156.393,
+        "mainFileErrors": 0,
+        "completionPoint": "end of file",
+        "completion": {
+          "done": true,
+          "parseMs": 4044.972,
+          "reparseMs": 112.309,
+          "firstCompletionMs": 591.449,
+          "nextCompletionMs": 574.095,
+          "results": 41008,
+          "afterEditMs": 573.731,
+          "afterEditAgainMs": 568.371
+        },
+        "completionWithCache": {
+          "done": true,
+          "parseMs": 4070.988,
+          "reparseMs": 699.147,
+          "firstCompletionMs": 61.050,
+          "nextCompletionMs": 59.067,
+          "results": 41172,
+          "afterEditMs": 57.809,
+          "afterEditAgainMs": 57.430
+        },
+        "memoryAfter": {
+          "workingSetMB": 129.215,
+          "peakWorkingSetMB": 338.457,
+          "privateMB": 87.102
+        }
+      },
+      {
+        "file": "C:/code/cpp_codetools/3rdparty/newui/unittests/test_text.cpp",
+        "kb": 66.349,
+        "flagsFromProject": true,
+        "flagsLookupMs": 0.287,
+        "firstParseMs": 4462.604,
+        "reparseMs": 551.855,
+        "reparseReusedSession": true,
+        "includeEditReparseMs": 4603.166,
+        "mainFileErrors": 0,
+        "completionPoint": "function body",
+        "completion": {
+          "done": true,
+          "parseMs": 4567.737,
+          "reparseMs": 570.213,
+          "firstCompletionMs": 807.740,
+          "nextCompletionMs": 772.506,
+          "results": 69419,
+          "afterEditMs": 773.746,
+          "afterEditAgainMs": 783.282
+        },
+        "completionWithCache": {
+          "done": true,
+          "parseMs": 4462.671,
+          "reparseMs": 1182.921,
+          "firstCompletionMs": 136.322,
+          "nextCompletionMs": 130.476,
+          "results": 69786,
+          "afterEditMs": 131.481,
+          "afterEditAgainMs": 130.096
+        },
+        "memoryAfter": {
+          "workingSetMB": 144.004,
+          "peakWorkingSetMB": 347.016,
+          "privateMB": 103.344
+        }
+      },
+      {
+        "file": "C:/code/cpp_codetools/extension/NativeEditControls/DebugController.cpp",
+        "kb": 15.950,
+        "flagsFromProject": true,
+        "flagsLookupMs": 0.298,
+        "firstParseMs": 2034.003,
+        "reparseMs": 118.099,
+        "reparseReusedSession": true,
+        "includeEditReparseMs": 2004.920,
+        "mainFileErrors": 0,
+        "completionPoint": "function body",
+        "completion": {
+          "done": true,
+          "parseMs": 2002.418,
+          "reparseMs": 106.750,
+          "firstCompletionMs": 387.730,
+          "nextCompletionMs": 386.215,
+          "results": 42448,
+          "afterEditMs": 384.243,
+          "afterEditAgainMs": 383.696
+        },
+        "completionWithCache": {
+          "done": true,
+          "parseMs": 1943.535,
+          "reparseMs": 450.438,
+          "firstCompletionMs": 48.160,
+          "nextCompletionMs": 47.011,
+          "results": 42591,
+          "afterEditMs": 47.326,
+          "afterEditAgainMs": 47.086
+        },
+        "memoryAfter": {
+          "workingSetMB": 94.133,
+          "peakWorkingSetMB": 347.016,
+          "privateMB": 67.234
+        }
+      },
+      {
+        "file": "C:/code/cpp_codetools/extension/NativeEditControls/IssuesPopup.cpp",
+        "kb": 13.314,
+        "flagsFromProject": true,
+        "flagsLookupMs": 0.244,
+        "firstParseMs": 3865.592,
+        "reparseMs": 136.793,
+        "reparseReusedSession": true,
+        "includeEditReparseMs": 3902.211,
+        "mainFileErrors": 0,
+        "completionPoint": "function body",
+        "completion": {
+          "done": true,
+          "parseMs": 3860.497,
+          "reparseMs": 109.317,
+          "firstCompletionMs": 621.748,
+          "nextCompletionMs": 612.618,
+          "results": 65417,
+          "afterEditMs": 618.098,
+          "afterEditAgainMs": 605.073
+        },
+        "completionWithCache": {
+          "done": true,
+          "parseMs": 3832.028,
+          "reparseMs": 675.939,
+          "firstCompletionMs": 58.758,
+          "nextCompletionMs": 57.980,
+          "results": 65575,
+          "afterEditMs": 56.841,
+          "afterEditAgainMs": 57.744
+        },
+        "memoryAfter": {
+          "workingSetMB": 118.191,
+          "peakWorkingSetMB": 347.016,
+          "privateMB": 79.234
+        }
+      },
+      {
+        "file": "C:/code/cpp_codetools/guitest/codetools_classview_tests.cpp",
+        "kb": 10.660,
+        "flagsFromProject": true,
+        "flagsLookupMs": 0.284,
+        "firstParseMs": 2936.910,
+        "reparseMs": 166.136,
+        "reparseReusedSession": true,
+        "includeEditReparseMs": 2885.004,
+        "mainFileErrors": 0,
+        "completionPoint": "function body",
+        "completion": {
+          "done": true,
+          "parseMs": 2849.581,
+          "reparseMs": 146.050,
+          "firstCompletionMs": 566.974,
+          "nextCompletionMs": 551.655,
+          "results": 63827,
+          "afterEditMs": 563.388,
+          "afterEditAgainMs": 550.459
+        },
+        "completionWithCache": {
+          "done": true,
+          "parseMs": 2879.877,
+          "reparseMs": 674.935,
+          "firstCompletionMs": 45.628,
+          "nextCompletionMs": 42.260,
+          "results": 63990,
+          "afterEditMs": 42.310,
+          "afterEditAgainMs": 42.267
+        },
+        "memoryAfter": {
+          "workingSetMB": 62.930,
+          "peakWorkingSetMB": 347.016,
+          "privateMB": 31.195
+        }
+      },
+      {
+        "file": "C:/code/cpp_codetools/src/analysis/templateanalysis.cpp",
+        "kb": 19.011,
+        "flagsFromProject": true,
+        "flagsLookupMs": 0.247,
+        "firstParseMs": 7478.639,
+        "reparseMs": 275.318,
+        "reparseReusedSession": true,
+        "includeEditReparseMs": 7513.134,
+        "mainFileErrors": 0,
+        "completionPoint": "function body",
+        "completion": {
+          "done": true,
+          "parseMs": 7505.895,
+          "reparseMs": 264.810,
+          "firstCompletionMs": 460.797,
+          "nextCompletionMs": 444.927,
+          "results": 26485,
+          "afterEditMs": 446.108,
+          "afterEditAgainMs": 447.940
+        },
+        "completionWithCache": {
+          "done": true,
+          "parseMs": 7455.288,
+          "reparseMs": 570.804,
+          "firstCompletionMs": 251.235,
+          "nextCompletionMs": 249.316,
+          "results": 27262,
+          "afterEditMs": 249.646,
+          "afterEditAgainMs": 248.234
+        },
+        "memoryAfter": {
+          "workingSetMB": 166.320,
+          "peakWorkingSetMB": 503.441,
+          "privateMB": 119.250
+        }
+      },
+      {
+        "file": "C:/code/cpp_codetools/src/codegen/memberedits.cpp",
+        "kb": 129.928,
+        "flagsFromProject": true,
+        "flagsLookupMs": 0.278,
+        "firstParseMs": 1982.346,
+        "reparseMs": 286.573,
+        "reparseReusedSession": true,
+        "includeEditReparseMs": 1971.832,
+        "mainFileErrors": 0,
+        "completionPoint": "function body",
+        "completion": {
+          "done": true,
+          "parseMs": 1989.387,
+          "reparseMs": 269.468,
+          "firstCompletionMs": 208.753,
+          "nextCompletionMs": 206.435,
+          "results": 14053,
+          "afterEditMs": 203.867,
+          "afterEditAgainMs": 205.344
+        },
+        "completionWithCache": {
+          "done": true,
+          "parseMs": 1950.634,
+          "reparseMs": 445.490,
+          "firstCompletionMs": 45.713,
+          "nextCompletionMs": 45.254,
+          "results": 14208,
+          "afterEditMs": 45.474,
+          "afterEditAgainMs": 44.965
+        },
+        "memoryAfter": {
+          "workingSetMB": 108.496,
+          "peakWorkingSetMB": 503.441,
+          "privateMB": 83.008
+        }
+      },
+      {
+        "file": "C:/code/cpp_codetools/unittests/fixtures/debug_target/dll.cpp",
+        "kb": 0.204,
+        "flagsFromProject": true,
+        "flagsLookupMs": 0.254,
+        "firstParseMs": 7.863,
+        "reparseMs": 2.664,
+        "reparseReusedSession": true,
+        "includeEditReparseMs": 42.436,
+        "mainFileErrors": 0,
+        "completionPoint": "function body",
+        "completion": {
+          "done": true,
+          "parseMs": 7.835,
+          "reparseMs": 2.612,
+          "firstCompletionMs": 1.750,
+          "nextCompletionMs": 1.564,
+          "results": 569,
+          "afterEditMs": 1.743,
+          "afterEditAgainMs": 1.600
+        },
+        "completionWithCache": {
+          "done": true,
+          "parseMs": 7.385,
+          "reparseMs": 2.905,
+          "firstCompletionMs": 1.561,
+          "nextCompletionMs": 1.536,
+          "results": 569,
+          "afterEditMs": 1.531,
+          "afterEditAgainMs": 1.516
+        },
+        "memoryAfter": {
+          "workingSetMB": 32.684,
+          "peakWorkingSetMB": 503.441,
+          "privateMB": 19.828
+        }
+      },
+      {
+        "file": "C:/code/cpp_codetools/unittests/test_color_choices.cpp",
+        "kb": 7.217,
+        "flagsFromProject": true,
+        "flagsLookupMs": 0.240,
+        "firstParseMs": 4344.444,
+        "reparseMs": 155.395,
+        "reparseReusedSession": true,
+        "includeEditReparseMs": 4486.682,
+        "mainFileErrors": 0,
+        "completionPoint": "function body",
+        "completion": {
+          "done": true,
+          "parseMs": 4276.360,
+          "reparseMs": 125.923,
+          "firstCompletionMs": 622.246,
+          "nextCompletionMs": 603.951,
+          "results": 65636,
+          "afterEditMs": 615.727,
+          "afterEditAgainMs": 612.703
+        },
+        "completionWithCache": {
+          "done": true,
+          "parseMs": 4340.326,
+          "reparseMs": 706.515,
+          "firstCompletionMs": 63.001,
+          "nextCompletionMs": 61.156,
+          "results": 65845,
+          "afterEditMs": 59.161,
+          "afterEditAgainMs": 60.168
+        },
+        "memoryAfter": {
+          "workingSetMB": 137.621,
+          "peakWorkingSetMB": 503.441,
+          "privateMB": 98.766
+        }
+      },
+      {
+        "file": "C:/code/cpp_codetools/unittests/test_host_services.cpp",
+        "kb": 4.179,
+        "flagsFromProject": true,
+        "flagsLookupMs": 0.319,
+        "firstParseMs": 1723.141,
+        "reparseMs": 69.688,
+        "reparseReusedSession": true,
+        "includeEditReparseMs": 1752.821,
+        "mainFileErrors": 0,
+        "completionPoint": "function body",
+        "completion": {
+          "done": true,
+          "parseMs": 1748.625,
+          "reparseMs": 61.115,
+          "firstCompletionMs": 213.388,
+          "nextCompletionMs": 193.023,
+          "results": 14057,
+          "afterEditMs": 201.677,
+          "afterEditAgainMs": 200.252
+        },
+        "completionWithCache": {
+          "done": true,
+          "parseMs": 1751.060,
+          "reparseMs": 237.654,
+          "firstCompletionMs": 28.182,
+          "nextCompletionMs": 27.397,
+          "results": 14191,
+          "afterEditMs": 27.567,
+          "afterEditAgainMs": 27.586
+        },
+        "memoryAfter": {
+          "workingSetMB": 101.227,
+          "peakWorkingSetMB": 503.441,
+          "privateMB": 78.836
+        }
+      }
+    ],
+    "summary": {
+      "translationUnits": 832,
+      "timed": 20,
+      "filesWithErrors": 0,
+      "flagsLookupMs": {
+        "count": 20,
+        "min": 0.220,
+        "median": 0.283,
+        "p95": 5.296,
+        "max": 5.296,
+        "mean": 0.526,
+        "total": 10.517
+      },
+      "firstParseMs": {
+        "count": 20,
+        "min": 7.863,
+        "median": 2647.591,
+        "p95": 7478.639,
+        "max": 7478.639,
+        "mean": 2715.719,
+        "total": 54314.385
+      },
+      "reparseMs": {
+        "count": 20,
+        "min": 2.664,
+        "median": 127.234,
+        "p95": 551.855,
+        "max": 551.855,
+        "mean": 137.302,
+        "total": 2746.050
+      },
+      "includeEditReparseMs": {
+        "count": 20,
+        "min": 42.436,
+        "median": 2557.821,
+        "p95": 7513.134,
+        "max": 7513.134,
+        "mean": 2722.218,
+        "total": 54444.352
+      },
+      "completionFirstMs": {
+        "count": 20,
+        "min": 1.750,
+        "median": 482.182,
+        "p95": 807.740,
+        "max": 807.740,
+        "mean": 450.851,
+        "total": 9017.015
+      },
+      "completionNextMs": {
+        "count": 20,
+        "min": 1.564,
+        "median": 477.250,
+        "p95": 772.506,
+        "max": 772.506,
+        "mean": 439.819,
+        "total": 8796.386
+      },
+      "cachedParseMs": {
+        "count": 20,
+        "min": 7.385,
+        "median": 2514.275,
+        "p95": 7455.288,
+        "max": 7455.288,
+        "mean": 2705.389,
+        "total": 54107.781
+      },
+      "cachedReparseMs": {
+        "count": 20,
+        "min": 2.905,
+        "median": 548.071,
+        "p95": 1182.921,
+        "max": 1182.921,
+        "mean": 537.099,
+        "total": 10741.990
+      },
+      "cachedCompletionFirstMs": {
+        "count": 20,
+        "min": 1.561,
+        "median": 48.160,
+        "p95": 251.235,
+        "max": 251.235,
+        "mean": 57.731,
+        "total": 1154.612
+      },
+      "cachedCompletionNextMs": {
+        "count": 20,
+        "min": 1.536,
+        "median": 45.254,
+        "p95": 249.316,
+        "max": 249.316,
+        "mean": 56.103,
+        "total": 1122.062
+      },
+      "completionAfterEditMs": {
+        "count": 20,
+        "min": 1.743,
+        "median": 479.252,
+        "p95": 773.746,
+        "max": 773.746,
+        "mean": 439.965,
+        "total": 8799.307
+      },
+      "cachedCompletionAfterEditMs": {
+        "count": 20,
+        "min": 1.531,
+        "median": 46.188,
+        "p95": 249.646,
+        "max": 249.646,
+        "mean": 55.940,
+        "total": 1118.806
+      },
+      "memory": {
+        "workingSetMB": 27.574,
+        "peakWorkingSetMB": 503.441,
+        "privateMB": 13.336
+      }
+    }
+  }
+}

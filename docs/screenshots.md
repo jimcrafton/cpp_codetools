@@ -1,3 +1,7 @@
+# Screenshots
+
+From the Visual Studio extension, which is frozen. There are none of the codetools IDE here yet.
+
 Some screenshots:
 VSIX extension, Visual Designer for C++
 

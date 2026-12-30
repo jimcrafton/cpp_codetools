@@ -1,0 +1,63 @@
+# Troubleshooting
+
+Start with **View > Output**. Anything codetools could not do is written there.
+
+## Code
+
+**Only a few errors are underlined, or names aren't found.** codetools needs the project's compiler settings. Choose **Build > Configure**. Until then it
+shows only syntax errors, to avoid false ones.
+
+**Symbols or references are missing.** The project may still be read in the background; the first time takes longest. If it stays wrong, close codetools,
+delete `%LOCALAPPDATA%\codetools++\index\` and open the folder again.
+
+**A large file has no colors or errors.** That is on purpose. Use the line above the text to turn them on.
+
+**Format Document does nothing.** The project has no `.clang-format`. Add one, or choose a fallback style in Options.
+
+**A rename or class edit went wrong.** Choose **Edit > Undo Last Class Edit** before you do anything else. Files you changed since are left as they
+are, and codetools names them.
+
+## Building and debugging
+
+**There are no presets or targets.** Check that you opened the folder with the `CMakeLists.txt`, not one above it. Targets appear after the first configure.
+
+**CMake or the compiler isn't found.** Install Visual Studio's C++ tools, or add the folder with the tool under **Options > Build > Tools and Directories**.
+
+**A breakpoint is never hit.** Build a Debug preset, and check that the right target is selected.
+
+**My program waits for input that I can't give.** Ctrl+F5 gives it no keyboard. Run it in the Terminal.
+
+## Git
+
+**My change isn't in the list.** Save the file.
+
+**Git says the folder belongs to someone else.** This is git's own safety check. If you trust the folder, run in the Terminal:
+`git config --global --add safe.directory <folder>`
+
+**A file filter or LFS file shows up as changed.** The repository uses a program codetools doesn't run by itself. If you trust the project, choose
+**Git > Trust This Folder's Git Settings**.
+
+## Claude
+
+**The panel doesn't start.** Sign in with Claude Code, and check that codetools wasn't started with `--no-mcp`. **View > Claude Log** shows what happened.
+
+**It stopped at a limit.** Wait until the time shown in **View > Claude Usage**. codetools doesn't switch to paid usage.
+
+**It waits.** Look for a card in the panel or a question in the bar at the top of the window.
+
+**Another tool can't connect.** Check that it runs as the same Windows user, and look at the MCP policy in Options.
+
+## The window
+
+**A panel is gone.** Open it from the **View** menu, or choose **View > Reset Layout**.
+
+**I want to start clean.** Run `codetools.exe --no-restore` to start without the last folder.
+
+## Not there yet
+
+- Panels for threads, memory, registers and disassembly, and conditional breakpoints
+- A test explorer
+- Working on another computer or in WSL
+- Linux and macOS
+
+Plans are in the [roadmap](../feature-roadmap.md).

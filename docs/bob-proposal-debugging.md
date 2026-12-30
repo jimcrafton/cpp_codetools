@@ -1,6 +1,8 @@
 # bob: proposal for debug metadata and debugging support
 
-Status: draft for discussion, 2026-12-13. Everything here is **[Proposed]** unless marked **[Open]**. Nothing was built or run.
+Status: draft for discussion, 2026-12-13. Everything here is **[Proposed]** unless marked **[Open]**. Nothing was built or run at that date.
+**Update 2026-12-28:** debugging bob in the IDE is built on bobc's `-g`: breakpoints, stepping, trap and contract stops. See "B-6 as built" in [ide-bob-plan.md](ide-bob-plan.md).
+
 It brings together three chat answers (debug formats and PE, custom sections and debugger features, WinDbg and Concord extensions) and adds §6: using `cpp_codetools`' `cppdebug` as bob's first debugger.
 
 ## 1. Background: what is fixed and what is free

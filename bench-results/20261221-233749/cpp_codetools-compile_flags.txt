@@ -1,0 +1,29 @@
+--driver-mode=cl
+/TP
+-DCLANG_BUILD_STATIC
+-DUNICODE
+-DWIN32_LEAN_AND_MEAN
+-D_UNICODE
+-IC:\code\cpp_codetools\include
+-IC:\Program Files\Microsoft Visual Studio\18\Community\VSSDK\VisualStudioIntegration\Common\Inc
+-IC:\code\cpp_codetools\out\ninja\laptop-ninja-release\include
+-IC:\code\cpp_codetools\3rdparty\newui\include
+-IC:\code\cpp_codetools\out\ninja\laptop-ninja-release\_deps\newui-build\include
+-IC:\code\cpp_codetools\3rdparty\newui\3rdparty\json5\include
+-IC:\code\cpp_codetools\3rdparty\newui\3rdparty\wil\include
+-IC:\code\cpp_codetools\3rdparty\newui\3rdparty\blend2d
+-external:IC:\code\LLVM-23.1.2\include
+-external:IC:\Program Files\Microsoft Visual Studio\18\Community\DIA SDK\include
+-external:W0
+/DWIN32
+/D_WINDOWS
+/EHsc
+/O2
+/Ob2
+/DNDEBUG
+-std:c++17
+/MD
+-DBL_STATIC
+/bigobj
+-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
+-Wno-pragma-once-outside-header

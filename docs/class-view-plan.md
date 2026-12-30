@@ -1,6 +1,7 @@
 # codetools++ IDE: class view and class diagrams
 
-Status (2026-12-19): planning only. To start after C-6 (Designer tools for Claude). Decided 2026-12-19 with the user:
+Status (2026-12-29): built, CL-0 to CL-6 (2026-12-19 to 2026-12-24). How to use it: [guide](guide/explorer-and-diagrams.md).
+Decided 2026-12-19 with the user:
 - All four parts: **browse and navigate**, **edit code from it**, **class diagrams** (with relationships, including
   "a collection of" a class), and **Claude tools** over the same model.
 - **C++ first, on a language-neutral model**, so bob plugs in later through its own provider (after milestone 3's

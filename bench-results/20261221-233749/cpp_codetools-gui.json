@@ -1,0 +1,156 @@
+{
+  "label": "cpp_codetools",
+  "codetools": "C:/code/cpp_codetools/out/ninja/laptop-ninja-release/codetools.exe",
+  "keystrokes": 100,
+  "pages": 40,
+  "settleMs": 3000,
+  "flags": true,
+  "files": [
+    {
+      "role": "control",
+      "file": "small_bench.cpp",
+      "kb": 0.279,
+      "lines": 20,
+      "launchToIdleMs": 350.281,
+      "processAtStart": {
+        "privateMB": 92.785,
+        "workingSetMB": 81.363,
+        "handles": 955,
+        "userObjects": 26,
+        "gdiObjects": 51
+      },
+      "idleRoundTripMs": {
+        "count": 50,
+        "min": 14.429,
+        "median": 15.685,
+        "p95": 16.336,
+        "max": 31.628,
+        "mean": 16.050,
+        "total": 802.485
+      },
+      "explorerReadyMs": 16.436,
+      "openToIdleMs": 110.088,
+      "processAfterOpen": {
+        "privateMB": 126.898,
+        "workingSetMB": 142.215,
+        "handles": 1667,
+        "userObjects": 25,
+        "gdiObjects": 47
+      },
+      "pageDownMs": {
+        "count": 40,
+        "median": 15.715,
+        "p95": 16.292,
+        "max": 16.303,
+        "netMedian": 0.030,
+        "netP95": 0.607
+      },
+      "keystrokeMs": {
+        "count": 100,
+        "median": 15.862,
+        "p95": 31.259,
+        "max": 31.507,
+        "netMedian": 0.177,
+        "netP95": 15.574
+      },
+      "enterMs": {
+        "count": 20,
+        "median": 15.775,
+        "p95": 31.556,
+        "max": 31.556,
+        "netMedian": 0.090,
+        "netP95": 15.870
+      },
+      "backspaceMs": {
+        "count": 120,
+        "median": 15.928,
+        "p95": 30.535,
+        "max": 47.285,
+        "netMedian": 0.242,
+        "netP95": 14.850
+      },
+      "ctrlEndMs": 15.695,
+      "ctrlHomeMs": 16.117,
+      "processAtEnd": {
+        "privateMB": 130.684,
+        "workingSetMB": 147.578,
+        "handles": 1669,
+        "userObjects": 27,
+        "gdiObjects": 49
+      }
+    },
+    {
+      "role": "large",
+      "file": "extension/NativeEditControls/DesignerView.cpp",
+      "kb": 195.727,
+      "lines": 4153,
+      "launchToIdleMs": 373.924,
+      "processAtStart": {
+        "privateMB": 95.672,
+        "workingSetMB": 91.656,
+        "handles": 1022,
+        "userObjects": 26,
+        "gdiObjects": 51
+      },
+      "idleRoundTripMs": {
+        "count": 50,
+        "min": 14.962,
+        "median": 15.700,
+        "p95": 31.204,
+        "max": 31.273,
+        "mean": 16.644,
+        "total": 832.176
+      },
+      "explorerReadyMs": 17.693,
+      "openToIdleMs": 1082.290,
+      "processAfterOpen": {
+        "privateMB": 181.824,
+        "workingSetMB": 212.457,
+        "handles": 1739,
+        "userObjects": 26,
+        "gdiObjects": 51
+      },
+      "pageDownMs": {
+        "count": 40,
+        "median": 15.677,
+        "p95": 16.243,
+        "max": 16.478,
+        "netMedian": 0.000,
+        "netP95": 0.543
+      },
+      "keystrokeMs": {
+        "count": 100,
+        "median": 15.812,
+        "p95": 31.160,
+        "max": 32.409,
+        "netMedian": 0.112,
+        "netP95": 15.460
+      },
+      "enterMs": {
+        "count": 20,
+        "median": 15.920,
+        "p95": 31.252,
+        "max": 31.252,
+        "netMedian": 0.221,
+        "netP95": 15.553
+      },
+      "backspaceMs": {
+        "count": 120,
+        "median": 15.745,
+        "p95": 31.322,
+        "max": 32.035,
+        "netMedian": 0.045,
+        "netP95": 15.622
+      },
+      "ctrlEndMs": 15.936,
+      "ctrlHomeMs": 31.741,
+      "processAtEnd": {
+        "privateMB": 191.621,
+        "workingSetMB": 224.711,
+        "handles": 1754,
+        "userObjects": 28,
+        "gdiObjects": 51
+      }
+    }
+  ]
+}
