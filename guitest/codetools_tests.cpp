@@ -94,7 +94,8 @@ TEST(CodetoolsGui, TheBuildMenuListsTheBuildCommands) {
         }
     }
     app.closeMenu();
-    EXPECT_EQ(texts, (std::vector<std::string>{ "Configure", "Build", "Rebuild", "Clean", "Cancel Build" }));
+    EXPECT_EQ(texts, (std::vector<std::string>{ "Configure", "Build", "Rebuild", "Clean", "Build Installer", "Installer Settings...",
+                                               "Show Installer in Explorer", "Cancel Build" }));
     EXPECT_NO_THROW(app.find("buildPreset"));
     EXPECT_NO_THROW(app.find("problemsTable"));
 }
