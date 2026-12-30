@@ -1,0 +1,93 @@
+// The agent's jobs, one per channel: a program that runs, or the question what the host has. Each ends with "end".
+#pragma once
+
+#include <build/process.h>
+#include <remote/link.h>
+
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace agent {
+
+class Job {
+public:
+    Job(remote::Link& link, std::uint32_t channel) : link_(link), channel_(channel) {}
+    virtual ~Job() = default;
+
+    // On the reader's thread: must not block. True: done with the data.
+    virtual bool message(remote::Message& message) = 0;
+    // Ends what it runs. The job ends soon after.
+    virtual void kill() = 0;
+    bool ended() const { return ended_; }
+
+protected:
+    // The last message; `fields`: a JSON object.
+    void end(const std::string& fields);
+
+    remote::Link& link_;
+    const std::uint32_t channel_;
+
+private:
+    std::atomic<bool> ended_{false};
+};
+
+// "process" {args:[...], cwd, env:{...}, input:true}: "data" {stream:"out"|"err"}, then "end" {code} or {error}. In: "data" and "eof" for its input, "kill".
+class ProcessJob : public Job {
+public:
+    static constexpr std::size_t kMaxArguments = 4096;
+
+    ProcessJob(remote::Link& link, const remote::Message& request, const build::Environment& env);
+    ~ProcessJob() override;
+
+    bool message(remote::Message& message) override;
+    void kill() override;
+
+private:
+    void run();   // the worker: starts it, then feeds its input
+
+    build::ProcessOptions options_;
+    std::string problem_;   // of the request
+    build::Process process_;
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    std::deque<std::string> input_;
+    bool inputEnds_ = false;
+    bool killed_ = false;
+    std::thread worker_;
+};
+
+// "tools": "tool" {name, path, version} for each compiler, build tool and debugger there is, then "end".
+class ToolsJob : public Job {
+public:
+    static constexpr int kSeconds = 5;   // each tool's time to say its version
+
+    ToolsJob(remote::Link& link, const remote::Message& request, const build::Environment& env);
+    ~ToolsJob() override;
+
+    bool message(remote::Message& message) override;
+    void kill() override;
+
+private:
+    void run();
+
+    const build::Environment env_;
+    std::atomic<bool> killed_{false};
+    std::thread worker_;
+};
+
+// Runs it, for at most `seconds`. False: it didn't start or was ended.
+bool runFor(const build::ProcessOptions& options, int seconds, std::vector<std::string>& lines, const std::atomic<bool>* killed = nullptr);
+
+// Our environment with the PATH of the user's login shell: ssh's own lacks what their profile adds.
+build::Environment loginEnvironment();
+
+} // namespace agent

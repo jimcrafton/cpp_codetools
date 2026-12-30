@@ -1,0 +1,55 @@
+// What git or ssh asks while a command runs: a user name, a password, whether a host is right (ide/Askpass).
+{
+  meta: { author: "", date: "2026-12-28", copyright: "", version: "0.1.0" },
+  type: "Frame",
+  title: "Question",
+  name: "askprompt",
+  bounds: { type: "Rect", pos: { type: "Point", x: 200, y: 200 }, size: { type: "Size", width: 520, height: 220 } },
+  rootView: {
+    type: "RootView",
+    bounds: { type: "Rect", pos: { type: "Point", x: 0, y: 0 }, size: { type: "Size", width: 520, height: 182 } },
+    visible: true,
+    name: "rootview",
+    layout: { type: "FlexLayout", orientation: "Vertical", spacing: 8, padding: 16, crossAxisAlignment: "Stretch" },
+    style: { type: "ViewStyle", backgroundRole: "WindowBackground" },
+    childViews: [
+      {
+        type: "Label",
+        name: "askPromptText",
+        text: "",
+        style: { type: "LabelStyle", text: "", wordWrap: true, textRole: "WindowText" },
+        layoutParams: { type: "FlexLayoutParams", weight: 1 }
+      },
+      {
+        type: "TextField",
+        name: "askPromptField",
+        desiredSize: { type: "Size", width: 0, height: 26 },
+        desiredSizeOverride: true
+      },
+      {
+        type: "SubView",
+        visible: true,
+        name: "askPromptFooter",
+        layout: { type: "FlexLayout", orientation: "Horizontal", mainAxisAlignment: "End", crossAxisAlignment: "Center", spacing: 8, padding: 4 },
+        desiredSize: { type: "Size", width: 0, height: 40 },
+        desiredSizeOverride: true,
+        childViews: [
+          {
+            type: "Button",
+            name: "askPromptCancel",
+            text: "Cancel",
+            desiredSize: { type: "Size", width: 80, height: 26 },
+            desiredSizeOverride: true
+          },
+          {
+            type: "Button",
+            name: "askPromptOk",
+            text: "OK",
+            desiredSize: { type: "Size", width: 80, height: 26 },
+            desiredSizeOverride: true
+          }
+        ]
+      }
+    ]
+  }
+}
