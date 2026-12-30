@@ -96,6 +96,7 @@ namespace codetools
         // Sends a prompt with these chips (one context block after it), starting the sidecar and a conversation first
         // when needed. False (with the reason shown) when refused; the chips are then not used up.
         bool ask(const std::string& prompt, const std::vector<claudepanel::Chip>& chips = {});
+        bool turnActive() const;   // running, or waiting to start
         void stop();
         void newConversation();
         // The turn is over, however it ended: what Claude wrote last in it, after any tool calls.
@@ -146,7 +147,6 @@ namespace codetools
         int nextRequest_ = 0;
         void sendLookups();
 
-        bool turnActive() const;   // running, or waiting to start
         bool ensureStarted();
         void startConversation();
         void tryAgain();

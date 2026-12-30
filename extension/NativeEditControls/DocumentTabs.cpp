@@ -679,7 +679,7 @@ namespace CodeToolsVsix
         if (type == DocumentType::History) {
             return icons;   // not a file
         }
-        if (type == DocumentType::Diff) {
+        if (type == DocumentType::Diff || type == DocumentType::Merge) {
             file = file.substr(0, file.rfind(" ("));   // "a.cpp (staged changes)": the file it is of
         } else if (const std::string state = fileStates_ != nullptr ? fileStates_->iconFor(file, dark) : std::string(); !state.empty()) {
             icons.push_back(state);

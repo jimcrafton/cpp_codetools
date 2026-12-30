@@ -137,7 +137,7 @@ that only if profiling on LLVM shows spawning git is too slow for gutter diffs.
 | 35b | Branches, fetch, pull, push | Medium | `GIT_TERMINAL_PROMPT=0`; credentials through `GIT_ASKPASS` into the IDE's own prompt (VS Code's approach); Git Credential Manager's own window also works |
 | 35b | "Write the commit message" button | Small | Claude panel (Zed ships the same) |
 | 35c | Merge conflicts: marker highlighting with keep mine / theirs / both | Small | Built 2026-12-29 (mockup: `bluesky/mockups/git-conflicts.html`); notes below |
-| 35c | Three-way merge editor | Large | |
+| 35c | Three-way merge editor | Large | Built 2026-12-29 (mockup: `bluesky/mockups/git-merge-editor.html`); notes below |
 | 35c | Branch graph | Medium–large | Built 2026-12-29 (the History tab, below) |
 | 35c | History of one file | Small | Built 2026-12-29 (below) |
 
@@ -200,8 +200,15 @@ Things to get right from the start:
   or Commit Merge: nothing is staged by itself. F7 / Shift+F7 go between them. Keep Both says so when similar lines are then in there twice. A
   conflict with a second `=======` line has no links: where a side ends isn't known. In a rebase git swaps the sides, so they are "First" and
   "Second"; going on with the rebase is left to the terminal. The Changes panel lists them first and commits nothing before they are staged;
-  staging a file that still has markers asks. Problems has one row for each instead of what the markers break. Later: Ask Claude to Combine,
-  the three-way merge editor.
+  staging a file that still has markers asks. Problems has one row for each instead of what the markers break.
+- **Merge editor** (2026-12-29; `git/merge`, `ide/git/Merge*`): Open Merge Editor, in the bar above a conflicted file, in the file's menu in
+  Changes and under Git > Merge Conflict. Mine and theirs above, the result below or in the middle (the choice is kept), and the text before
+  both changes behind Show Before. A side, or single lines with the sign beside each, go into the result, which can also be typed in; changes
+  of one side are in from the start and can be taken out. Nothing typed is replaced without Start Over; every step goes back with Undo. Save
+  writes the file through its own editor, with git's markers around what is still open, so either editor can go on with it; an edit from
+  elsewhere is read again, or asked about when there are unsaved changes. Save and Stage needs every conflict settled, then goes to the next
+  file. Ask Claude sends one conflict (both sides, the text before, 12 lines around it) and puts the lines of the answer's code fence in the
+  result as if typed; nothing is saved by itself. Not for a file that one side deleted, or one that isn't UTF-8.
 - **History tab** (`git/history`, `ide/git/History*`; Git > History, the Repository view's button, a branch's "Show in History"): the graph of
   all branches, the main one always the straight line on the left. It opens with commits in a row folded; the switch is remembered. Picking a
   branch, or clicking its label, fades the rest and says when the main branch got it and by which commit. A commit's files open as diffs; it can

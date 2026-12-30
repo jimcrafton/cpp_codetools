@@ -24,6 +24,7 @@
 #include "git/BranchController.h"
 #include "git/ChangesController.h"
 #include "git/ConflictController.h"
+#include "git/MergeController.h"
 #include "git/RepositoryController.h"
 #include "git/SshKeyController.h"
 #include "git/GitController.h"
@@ -172,6 +173,7 @@ namespace codetools
             {"Git/Merge Conflict/Keep Theirs", "git.keepTheirs"},
             {"Git/Merge Conflict/Keep Both", "git.keepBoth"},
             {"Git/Merge Conflict/Compare Mine and Theirs", "git.compareConflict"},
+            {"Git/Merge Conflict/Open Merge Editor", "git.mergeEditor"},
             {"Git/Merge Conflict/Keep All Mine in This File", "git.keepAllMine"},
             {"Git/Merge Conflict/Keep All Theirs in This File", "git.keepAllTheirs"},
             {"Git/Show Change at Caret", "git.showChange"},
@@ -299,6 +301,7 @@ namespace codetools
         history_ = root.createOwned<HistoryController>();
         gitEditors_ = root.createOwned<GitEditorController>();
         conflicts_ = root.createOwned<ConflictController>();
+        merges_ = root.createOwned<MergeController>();
         changes_ = root.createOwned<ChangesController>();
         branches_ = root.createOwned<BranchController>();
         repository_ = root.createOwned<RepositoryController>();
@@ -399,6 +402,7 @@ namespace codetools
         gitDiffs_->bind(context_, *git_);
         gitEditors_->bind(context_, *git_);
         conflicts_->bind(context_, *git_, *gitDiffs_, *build_);
+        merges_->bind(context_, *git_, *gitDiffs_, *conflicts_, *claude_);
         changes_->bind(context_, *git_, *gitDiffs_, *explorer_, *claude_, repository_->model());
         branches_->bind(context_, *git_, *quickPick_);
         history_->bind(context_, *git_, *gitDiffs_, *branches_, *quickPick_);
@@ -406,6 +410,14 @@ namespace codetools
         sshKeys_->bind(context_, *git_);
         connect(changes_->onOpenConflicts, [this](ChangesController&, const std::string& file) {
             conflicts_->open(file);
+            return newui::SyncReturn::Handled;
+        });
+        connect(changes_->onOpenMerge, [this](ChangesController&, const std::string& file) {
+            merges_->open(file);
+            return newui::SyncReturn::Handled;
+        });
+        connect(merges_->onLayoutChosen, [this](MergeController&, bool middle) {
+            saveSetting(CodeToolsVsix::Settings::kMergeLayout.key, middle ? L"\"in the middle\"" : L"\"below\"", "Where the result of a merge shows is not saved: ");
             return newui::SyncReturn::Handled;
         });
         connect(gitEditors_->onShowDiff, [this](GitEditorController&, const std::string& file) {
@@ -485,6 +497,7 @@ namespace codetools
             git_->start();
             gitEditors_->start();
             conflicts_->start();
+            merges_->start();
             watchSettings();
             if (options_.mcp)
             {
@@ -834,6 +847,7 @@ namespace codetools
         history_->shutdown();
         branches_->shutdown();
         changes_->shutdown();
+        merges_->shutdown();
         conflicts_->shutdown();
         gitEditors_->shutdown();
         gitDiffs_->shutdown();

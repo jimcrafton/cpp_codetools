@@ -51,6 +51,8 @@ namespace codetools
         // The change at these lines of the file as saved, against the last commit (a margin bar's).
         void stageLines(const std::string& relative, const git::LineChange& change);
 
+        static DiffText::Syntax syntaxOf(const std::string& path);   // by the file's name
+
         // The two sides of a diff, as bytes. For a worker.
         struct Sides
         {

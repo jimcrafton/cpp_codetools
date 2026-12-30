@@ -25,6 +25,7 @@ namespace codetools
             Previous,
             Next,
             Undo,
+            Merge,    // the merge editor
             More,     // the menu
             Primary   // what `primary` says
         };
@@ -57,6 +58,7 @@ namespace codetools
         newui::Button* previous_ = nullptr;
         newui::Button* next_ = nullptr;
         newui::Button* undo_ = nullptr;
+        newui::Button* merge_ = nullptr;
         newui::Button* more_ = nullptr;
         newui::Button* primary_ = nullptr;
     };

@@ -902,6 +902,102 @@ void clickLink(guitest::App& app, const std::string& link) {
     throw std::runtime_error("no link " + link);
 }
 
+// A sign or a link in one of the merge editor's panes.
+void clickIn(guitest::App& app, const std::string& pane, const std::string& kind, const std::string& text, const std::string& detail = "") {
+    for (const guitest::DrawnItem& item : app.items(pane)) {
+        if (item.kind == kind && item.text == text && (detail.empty() || item.detail == detail)) {
+            app.clickAt(item.center());
+            return;
+        }
+    }
+    throw std::runtime_error("no " + kind + " " + text + " in " + pane);
+}
+
+bool mergeSays(guitest::App& app, const std::string& part) {
+    return waitFor(std::chrono::seconds(15), [&]() { return app.find("mergeText").visible && has(app.property("mergeText", "text"), part); });
+}
+
+// What a conflict's head says, and its lines.
+std::string mergeState(guitest::App& app) {
+    std::string all;
+    for (const guitest::DrawnItem& item : app.items("mergeView")) {
+        all += item.kind + " " + item.text + "\n" + item.detail;
+    }
+    return all;
+}
+
+TEST(GitGui, AMergeIsPutTogetherSavedHalfwayAndStaged) {
+    Repo repo;
+    makeConflicts(repo);
+    repo.git("merge feature");
+    guitest::App app(CODETOOLS_EXE, repo.arguments());
+    ASSERT_TRUE(rowShown(app, "a.cpp", "conflicted")) << state(app);
+    app.chooseMenuItem("menuBar", "Git", "Commit...");
+    ASSERT_TRUE(changesAre(app, "conflict a.cpp conflicted, 2 conflicts, conflict b.cpp conflicted, 1 conflict")) << changes(app);
+    clickChange(app, "conflict", "a.cpp");
+    ASSERT_TRUE(barSays(app, "Conflict 1 of 2")) << state(app);
+    app.click("conflictMerge");
+    ASSERT_TRUE(mergeSays(app, "Conflict 1 of 2.")) << state(app);
+    EXPECT_TRUE(has(app.property("mergeMineTitle", "text"), "Mine: main")) << app.property("mergeMineTitle", "text");
+    EXPECT_TRUE(has(app.property("mergeTheirsTitle", "text"), "Theirs: feature")) << app.property("mergeTheirsTitle", "text");
+    EXPECT_FALSE(app.find("mergeStage").enabled);
+
+    // A side, then a line of the other; typing in it; undone together with what it was in.
+    clickIn(app, "mergeTheirs", "link", "Take Theirs");
+    ASSERT_TRUE(mergeSays(app, "1 left")) << mergeState(app);
+    clickIn(app, "mergeTheirs", "sign", "\xE2\x9C\x93");   // the first line out again
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return has(mergeState(app), "Conflict 1: 1 of theirs\nbool syncAll();\nopen"); })) << mergeState(app);
+    app.type(L"// ");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return has(mergeState(app), "edited by hand\n// bool syncAll();\n"); })) << mergeState(app);
+
+    // Halfway: what isn't settled is in the file as git wrote it.
+    app.key('S', true);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return has(readFile(repo.file("a.cpp")), "int before;\n// bool syncAll();\nint one;"); })) << readFile(repo.file("a.cpp"));
+    EXPECT_TRUE(has(readFile(repo.file("a.cpp")), "<<<<<<< HEAD\nint last = 3;\n=======\nint last = 2;\n>>>>>>> feature\n")) << readFile(repo.file("a.cpp"));
+
+    app.key(VK_F7);
+    ASSERT_TRUE(mergeSays(app, "Conflict 2 of 2, 1 left")) << mergeState(app);
+    clickIn(app, "mergeResult", "link", "Leave Empty");
+    ASSERT_TRUE(mergeSays(app, "Every conflict here is settled")) << mergeState(app);
+    app.key('Z', true);
+    ASSERT_TRUE(mergeSays(app, "1 left")) << mergeState(app);
+    app.key('Y', true);
+    ASSERT_TRUE(mergeSays(app, "Every conflict here is settled")) << mergeState(app);
+    app.click("mergeStage");
+    ASSERT_TRUE(mergeSays(app, "Staged. 1 file to settle.")) << state(app);
+    EXPECT_EQ(readFile(repo.file("a.cpp")), "int before;\n// bool syncAll();\nint one;\nint two;\nint three;\nint four;\nint five;\nint six;\n");
+    EXPECT_TRUE(has(repo.git("status --porcelain"), "M  a.cpp")) << repo.git("status --porcelain");
+
+    app.click("mergeStage");   // the next file
+    ASSERT_TRUE(waitFor(std::chrono::seconds(15), [&]() { return has(app.property("mergeResultTitle", "text"), "b.cpp"); })) << state(app);
+    app.click("mergeShowBefore");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.find("mergeBefore").visible; }));
+}
+
+// The answer is the fake sidecar's: no engine, no account.
+TEST(GitGui, ClaudeCombinesAConflictAndOneUndoTakesItOut) {
+    Repo repo;
+    makeConflicts(repo);
+    repo.git("merge feature");
+    std::vector<std::string> arguments = repo.arguments(pipeName());   // Claude refuses to start without MCP
+    for (const std::string& more : { std::string("--claude-sidecar"), std::string(FAKE_SIDECAR_EXE), std::string("--claude-scenario"), std::string("combines") }) {
+        arguments.push_back(more);
+    }
+    guitest::App app(CODETOOLS_EXE, arguments);
+    ASSERT_TRUE(rowShown(app, "a.cpp", "conflicted")) << state(app);
+    app.chooseMenuItem("menuBar", "Git", "Commit...");
+    ASSERT_TRUE(changesAre(app, "conflict a.cpp conflicted, 2 conflicts, conflict b.cpp conflicted, 1 conflict")) << changes(app);
+    clickChange(app, "conflict", "a.cpp");
+    ASSERT_TRUE(barSays(app, "Conflict 1 of 2")) << state(app);
+    app.click("conflictMerge");
+    ASSERT_TRUE(mergeSays(app, "Conflict 1 of 2.")) << state(app);
+    clickIn(app, "mergeResult", "link", "Ask Claude");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(30), [&]() { return has(mergeState(app), "edited by hand\nbool sync(int retries);\n"); })) << mergeState(app);
+    EXPECT_TRUE(has(readFile(repo.file("a.cpp")), "<<<<<<< HEAD\nvoid sync();")) << "nothing is saved by itself";
+    app.click("mergeUndo");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return has(mergeState(app), "Conflict 1: nothing taken yet"); })) << mergeState(app);
+}
+
 TEST(GitGui, ConflictsAreSettledComparedStagedAndCommitted) {
     Repo repo;
     makeConflicts(repo);

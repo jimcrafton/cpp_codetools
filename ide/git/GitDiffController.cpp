@@ -43,17 +43,6 @@ namespace codetools
             return args;
         }
 
-        DiffText::Syntax syntaxOf(const std::string& path)
-        {
-            using Editor = CodeToolsVsix::CppEditor;
-            const Editor::FileKind kind = Editor::fileKindFor(newui::utf8ToWide(path));
-            const lex::Language* language = kind == Editor::FileKind::Cpp ? &lex::cppLanguage()
-                                          : kind == Editor::FileKind::CMake ? &lex::cmakeLanguage()
-                                          : kind == Editor::FileKind::Bob ? &lex::bobLanguage()
-                                          : kind == Editor::FileKind::Python ? &lex::pythonLanguage() : nullptr;
-            return { language, DiffText::indentMattersIn(path) };
-        }
-
         const char* tabSuffix(DiffKind kind)
         {
             return kind == DiffKind::Committed ? " (changes since last commit)" : kind == DiffKind::Staged ? " (staged changes)" : " (unstaged changes)";
@@ -108,6 +97,17 @@ namespace codetools
         const auto stepping = [step]() { return step(0); };
         context_->commands->add(mcpSafe({ "git.nextInDiff", [step]() { step(1); }, stepping, newui::vkF7 }));
         context_->commands->add(mcpSafe({ "git.previousInDiff", [step]() { step(-1); }, stepping, newui::vkF7, newui::kmShift }));
+    }
+
+    DiffText::Syntax GitDiffController::syntaxOf(const std::string& path)
+    {
+        using Editor = CodeToolsVsix::CppEditor;
+        const Editor::FileKind kind = Editor::fileKindFor(newui::utf8ToWide(path));
+        const lex::Language* language = kind == Editor::FileKind::Cpp ? &lex::cppLanguage()
+                                      : kind == Editor::FileKind::CMake ? &lex::cmakeLanguage()
+                                      : kind == Editor::FileKind::Bob ? &lex::bobLanguage()
+                                      : kind == Editor::FileKind::Python ? &lex::pythonLanguage() : nullptr;
+        return { language, DiffText::indentMattersIn(path) };
     }
 
     void GitDiffController::shutdown()

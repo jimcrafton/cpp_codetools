@@ -39,11 +39,13 @@ namespace codetools
         previous_ = need<newui::Button>("conflictPrevious");
         next_ = need<newui::Button>("conflictNext");
         undo_ = need<newui::Button>("conflictUndo");
+        merge_ = need<newui::Button>("conflictMerge");
         more_ = need<newui::Button>("conflictMore");
         primary_ = need<newui::Button>("conflictPrimary");
         for (const auto& [button, action] : { std::pair<newui::Button*, Action>{ previous_, Action::Previous },
                                               { next_, Action::Next },
                                               { undo_, Action::Undo },
+                                              { merge_, Action::Merge },
                                               { more_, Action::More },
                                               { primary_, Action::Primary } })
         {
@@ -64,6 +66,7 @@ namespace codetools
         text_->setText(state.text);
         previous_->setVisible(state.open);
         next_->setVisible(state.open);
+        merge_->setVisible(state.open);
         more_->setVisible(state.open);
         previous_->setEnabled(state.several);
         next_->setEnabled(state.several);

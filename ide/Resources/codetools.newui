@@ -186,6 +186,7 @@
                   { type: "MenuItem", text: "Keep Theirs" },
                   { type: "MenuItem", text: "Keep Both" },
                   { type: "MenuItem", text: "Compare Mine and Theirs" },
+                  { type: "MenuItem", text: "Open Merge Editor" },
                   { type: "MenuItem", text: "Keep All Mine in This File" },
                   { type: "MenuItem", text: "Keep All Theirs in This File" }
                 ]

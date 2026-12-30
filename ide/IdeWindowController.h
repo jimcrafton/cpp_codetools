@@ -52,6 +52,7 @@ namespace codetools
     class HistoryController;
     class GitEditorController;
     class ConflictController;
+    class MergeController;
     class LanguageCommandsController;
     class FindInFilesController;
     class GoToController;
@@ -152,6 +153,7 @@ namespace codetools
         HistoryController* history_ = nullptr;
         GitEditorController* gitEditors_ = nullptr;
         ConflictController* conflicts_ = nullptr;
+        MergeController* merges_ = nullptr;
         ChangesController* changes_ = nullptr;
         BranchController* branches_ = nullptr;
         RepositoryController* repository_ = nullptr;

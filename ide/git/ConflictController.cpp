@@ -76,7 +76,7 @@ namespace codetools
             {
                 step(direction);
             }
-            return newui::SyncReturn::Handled;
+            return there ? newui::SyncReturn::Handled : newui::SyncReturn::Ignored;
         });
         connect(git.model().onChanged, [this](newui::Model&) {
             relatives_.clear();
@@ -163,6 +163,12 @@ namespace codetools
         return const_cast<Tracked*>(&it->second);
     }
 
+    std::string ConflictController::activeFile() const
+    {
+        const Tracked* tracked = current();
+        return tracked != nullptr ? tracked->relative : std::string();
+    }
+
     std::vector<std::string> ConflictController::unsettled() const
     {
         std::vector<std::string> files;
@@ -176,7 +182,7 @@ namespace codetools
         return files;
     }
 
-    ConflictController::Names ConflictController::names(const git::Conflict& conflict) const
+    ConflictController::Names ConflictController::names(const std::wstring& mineLabel, const std::wstring& theirsLabel) const
     {
         const git::MergeState& merge = git_->model().merge();
         const bool rebase = merge.kind == git::MergeState::Kind::Rebase;
@@ -185,10 +191,12 @@ namespace codetools
         };
         Names names;
         // git swaps the sides of a rebase: "mine" would be the other branch.
-        names.keepMine = rebase ? "Keep First" : "Keep Mine";
-        names.keepTheirs = rebase ? "Keep Second" : "Keep Theirs";
-        names.mine = (rebase ? "First: " : "Mine: ") + name(merge.mine, merge.mineSubject, conflict.mineLabel);
-        names.theirs = (rebase ? "Second: " : "Theirs: ") + name(merge.theirs, merge.theirsSubject, conflict.theirsLabel);
+        names.shortMine = rebase ? "First" : "Mine";
+        names.shortTheirs = rebase ? "Second" : "Theirs";
+        names.keepMine = "Keep " + names.shortMine;
+        names.keepTheirs = "Keep " + names.shortTheirs;
+        names.mine = (rebase ? "First: " : "Mine: ") + name(merge.mine, merge.mineSubject, mineLabel);
+        names.theirs = (rebase ? "Second: " : "Theirs: ") + name(merge.theirs, merge.theirsSubject, theirsLabel);
         return names;
     }
 
@@ -370,7 +378,7 @@ namespace codetools
         for (std::size_t i = 0; i < tracked.conflicts.size(); ++i)
         {
             const git::Conflict& conflict = tracked.conflicts[i];
-            const Names called = names(conflict);
+            const Names called = names(conflict.mineLabel, conflict.theirsLabel);
             line(conflict.firstLine, kMineHeadStyleName, called.mine + (conflict.unclear ? "   (it has a second ======= line: settle this one by hand)" : ""));
             ticks.push_back({ conflict.firstLine, mine, false });
             side(conflict.mine, kMineStyleName, mine);
@@ -484,6 +492,9 @@ namespace codetools
             context_->documents->undoActive();
             poll();
             break;
+        case ConflictBar::Action::Merge:
+            context_->commands->run("git.mergeEditor");
+            break;
         case ConflictBar::Action::More:
             showMenu();
             break;
@@ -530,7 +541,7 @@ namespace codetools
             git_->say(edits.empty() ? "These have a second ======= line in them: settle them by hand" : "The conflict can't be settled: the text can't be edited");
             return;
         }
-        const Names called = names(tracked.conflicts[which.front()]);
+        const Names called = names(tracked.conflicts[which.front()].mineLabel, tracked.conflicts[which.front()].theirsLabel);
         tracked.twice = tracked.twice || twice;
         git_->say((what == git::Keep::Both ? "Kept both" : "Kept " + (what == git::Keep::Mine ? called.mine : called.theirs)) +
                   (edits.size() > 1 ? " in " + std::to_string(edits.size()) + " conflicts" : "") + "; Undo takes it back");
@@ -553,7 +564,7 @@ namespace codetools
         const newui::text::PieceTree snapshot = editor.textControl()->model().snapshot();
         const std::wstring text = newui::toWideString(snapshot.substring(0, snapshot.length()));
         const git::Conflict& conflict = tracked.conflicts[at];
-        const Names called = names(conflict);
+        const Names called = names(conflict.mineLabel, conflict.theirsLabel);
         GivenSides given;
         given.relative = tracked.relative;
         given.title = "conflict " + std::to_string(at + 1) + " of " + std::to_string(tracked.conflicts.size());

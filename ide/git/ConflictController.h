@@ -47,6 +47,21 @@ namespace codetools
         // The file as text, at its first conflict. `relative`: as git names it.
         void open(const std::string& relative);
 
+        // What a side is called in the text, and on its button.
+        struct Names
+        {
+            std::string mine;
+            std::string theirs;
+            std::string shortMine;   // "Mine"; in a rebase "First"
+            std::string shortTheirs;
+            std::string keepMine;
+            std::string keepTheirs;
+        };
+        // The labels: what git wrote on the marker lines, for a side whose name isn't known.
+        Names names(const std::wstring& mineLabel, const std::wstring& theirsLabel) const;
+        std::vector<std::string> unsettled() const;   // files, as git names them
+        std::string activeFile() const;               // the active editor's, with conflicts in its text; empty: none
+
     protected:
         void beforeDestruction() override;
 
@@ -67,14 +82,6 @@ namespace codetools
             bool staged = false;              // from here
             bool staging = false;             // so, but git's status isn't read again yet
             std::vector<newui::ScopedConnection> connections;
-        };
-        // What a side is called in the text, and on its button.
-        struct Names
-        {
-            std::string mine;
-            std::string theirs;
-            std::string keepMine;
-            std::string keepTheirs;
         };
 
         void addCommands();
@@ -103,8 +110,6 @@ namespace codetools
         void showMenu();
         void primary(CodeToolsVsix::CppEditor& editor, Tracked& tracked);
         std::string withoutMarkers(const std::string& relative) const;
-        std::vector<std::string> unsettled() const;   // as git names them
-        Names names(const git::Conflict& conflict) const;
 
         IdeContext* context_ = nullptr;
         GitController* git_ = nullptr;

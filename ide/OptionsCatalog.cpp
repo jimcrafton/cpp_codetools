@@ -126,6 +126,8 @@ namespace codetools
             boolOption(S::kGitBlame, "Text Editor/Git", "Who changed the line",
                        "Show who last changed the caret's line, when, and the commit's summary at the end of the line."),
             choiceOption(S::kDiffLayout, "Text Editor/Git", "Diffs open", "As one text or as two. The switch in a diff changes this too.", { "unified", "side by side" }),
+            choiceOption(S::kMergeLayout, "Text Editor/Git", "Result of a merge", "Where the merge editor shows it. The switch there changes this too.",
+                         { "below", "in the middle" }),
             choiceOption(S::kHistoryShows, "Text Editor/Git", "History shows", "Commits in a row as one line, or each. The switch in the History tab changes this too.",
                          { "branches and merges", "every commit" }),
             boolOption(S::kInactiveNotes, "Text Editor/C++", "Notes on inactive code",

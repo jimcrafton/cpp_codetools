@@ -1,12 +1,15 @@
 // Conflict markers and the state of a merge (git/conflicts.h).
 #include <git/conflicts.h>
 #include <git/client.h>
+#include <git/merge.h>
 
 #include <gtest/gtest.h>
 #include <windows.h>
 
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <random>
 #include <string>
 
 namespace fs = std::filesystem;
@@ -178,6 +181,62 @@ TEST_F(GitMergeState, OfAMerge) {
     EXPECT_EQ(state.message, "Merge branch 'feature'") << "without git's list of conflicts, which is a comment";
     EXPECT_EQ(run({"merge", "--abort"}), 0);
     EXPECT_EQ(git::readMergeState(*client_, "main").kind, git::MergeState::Kind::None);
+}
+
+// What git itself writes is read as conflicts nobody touched, wherever git draws their edges.
+TEST_F(GitMergeState, GitsOwnConflictsAreAllFoundUnsettled) {
+    std::mt19937 random(5);
+    const auto pick = [&](std::size_t below) { return static_cast<std::size_t>(random() % below); };
+    const auto write = [&](const char* name, const git::Lines& lines) {
+        std::ofstream out(base_ / "repo" / name, std::ios::binary);
+        for (const std::wstring& line : lines) {
+            for (const wchar_t c : line) {
+                out << static_cast<char>(c);
+            }
+            out << "\n";
+        }
+    };
+    const auto read = [&](const char* name) {
+        std::ifstream in(base_ / "repo" / name, std::ios::binary);
+        std::wstring text;
+        git::textOf(std::string(std::istreambuf_iterator<char>(in), {}), text);
+        return text;
+    };
+    const git::Lines words = {L"{", L"}", L"", L"    return;", L"    call();", L"int a;", L"int b;", L"void f()"};
+    const auto change = [&](git::Lines lines) {
+        for (std::size_t n = 1 + pick(5); n > 0; --n) {
+            const std::size_t at = pick(lines.size());
+            if (pick(2) == 0) {
+                lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(at), words[pick(words.size())]);
+            } else {
+                lines[at] += L" // " + std::to_wstring(pick(90));
+            }
+        }
+        return lines;
+    };
+    std::size_t conflicts = 0;
+    for (std::size_t round = 0; round < 25; ++round) {
+        git::Lines base;
+        for (std::size_t i = 0; i < 30; ++i) {
+            base.push_back(words[pick(words.size())]);
+        }
+        write("base", base);
+        write("mine", change(base));
+        write("theirs", change(base));
+        const std::wstring mine = read("mine");
+        run({"merge-file", "-q", "mine", "base", "theirs"});
+        const std::wstring merged = read("mine");
+        const git::Merge merge = git::readMerge(mine, read("base"), read("theirs"), merged);
+        std::size_t open = 0;
+        for (const git::PartResult& result : merge.results) {
+            open += result.settled ? 0 : 1;
+        }
+        const std::size_t gits = git::findConflicts(merged).size();
+        EXPECT_EQ(open, gits) << round;
+        conflicts += gits;
+        EXPECT_EQ(git::splitLines(git::mergedText(merge, merge.results, L"mine", L"theirs")), git::splitLines(merged)) << round;
+    }
+    EXPECT_GT(conflicts, 10u);
 }
 
 TEST_F(GitMergeState, OfARebaseTheSidesAreSwapped) {

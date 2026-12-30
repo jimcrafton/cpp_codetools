@@ -238,6 +238,10 @@ namespace codetools
         add("&Open File", [this, file = git_->model().absolute(row.file)]() { context_->documents->open(newui::utf8ToWide(file)); });
         const bool conflicted = row.state == git::FileState::Conflicted;
         add(conflicted ? "Show &Conflicts" : "Show &Diff", [this]() { act(ChangesPanel::Action::Diff); });
+        if (conflicted)
+        {
+            add("Open &Merge Editor", [this, file = row.file]() { onOpenMerge(*this, file); });
+        }
         add(conflicted ? "Changes &Since Last Commit" : "Changes Since Last &Commit", [this, file = row.file]() { diffs_->show(file, DiffKind::Committed); });
         add("Histor&y", [this, file = row.file]() { onHistory(*this, file); });
         add(row.staged ? "&Unstage" : "&Stage", [this]() { act(ChangesPanel::Action::Stage); });

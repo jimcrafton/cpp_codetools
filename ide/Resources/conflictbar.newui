@@ -39,6 +39,13 @@
     },
     {
       type: "Button",
+      name: "conflictMerge",
+      text: "Open Merge Editor",
+      desiredSize: { type: "Size", width: 140, height: 24 },
+      desiredSizeOverride: true
+    },
+    {
+      type: "Button",
       name: "conflictMore",
       text: "More",
       desiredSize: { type: "Size", width: 60, height: 24 },

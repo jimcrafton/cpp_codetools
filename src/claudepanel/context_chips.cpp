@@ -194,6 +194,44 @@ Chip ContextChips::stagedDiff(const std::string& diff) {
     return chip;
 }
 
+Chip ContextChips::mergeConflict(const std::string& path, const MergeSides& sides) {
+    Chip chip;
+    chip.kind = Chip::Kind::MergeConflict;
+    chip.label = "conflict in " + path.substr(path.find_last_of("\\/") + 1);
+    const auto part = [](const std::string& title, const std::string& text) { return title + (text.empty() ? ": no lines\n" : ":\n" + fenced(text)); };
+    chip.text = "## Merge conflict in " + path + "\n" + part("Before both changes", sides.before) + part("Mine", sides.mine) + part("Theirs", sides.theirs) +
+                part("The lines above it", sides.above) + part("The lines below it", sides.below);
+    chip.cut = chip.text.size() > kMaxDiffBytes;
+    if (chip.cut) {
+        chip.text = cutUtf8(chip.text, kMaxDiffBytes);
+    }
+    return chip;
+}
+
+std::optional<std::string> ContextChips::fencedAnswer(const std::string& answer) {
+    std::string fence;
+    std::string code;
+    std::size_t at = 0;
+    while (at < answer.size()) {
+        const std::size_t end = answer.find('\n', at);
+        std::string line = answer.substr(at, end == std::string::npos ? end : end - at);
+        at = end == std::string::npos ? answer.size() : end + 1;
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        const std::size_t other = line.find_first_not_of('`');
+        const std::size_t ticks = other == std::string::npos ? line.size() : other;
+        if (fence.empty()) {
+            fence = ticks >= 3 ? line.substr(0, ticks) : std::string();
+        } else if (ticks >= fence.size() && other == std::string::npos) {
+            return code;
+        } else {
+            code += line + "\n";
+        }
+    }
+    return std::nullopt;
+}
+
 std::string ContextChips::block(const std::vector<Chip>& chips) {
     if (chips.empty()) {
         return {};

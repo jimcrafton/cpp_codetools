@@ -46,7 +46,8 @@ enum class DocumentType : int32_t
     Designer = 2,  // DesignerEditor - placeholder today; a future visual designer surface.
     ClassDiagram = 3, // ClassDiagramEditor - a .ctdiagram (the codetools IDE only).
     Diff = 4, // Two versions of a file, no file itself (the codetools IDE only: ide/git/DiffView).
-    History = 5 // A repository's commits, no file (the codetools IDE only: ide/git/HistoryView).
+    History = 5, // A repository's commits, no file (the codetools IDE only: ide/git/HistoryView).
+    Merge = 6 // A file's merge conflicts being settled (the codetools IDE only: ide/git/MergeView).
 };
 
 // Creates a new CppEditorControl - a real newui::RootView (standalone, no Application/Frame) -

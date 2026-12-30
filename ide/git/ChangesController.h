@@ -25,6 +25,7 @@ namespace codetools
 
         newui::Delegate<ChangesController> onGiveUpMerge;
         newui::Delegate<ChangesController, const std::string&> onOpenConflicts;   // of a file, in its text
+        newui::Delegate<ChangesController, const std::string&> onOpenMerge;       // of a file, in the merge editor
 
         void bind(IdeContext& context, GitController& git, GitDiffController& diffs, ExplorerController& explorer, ClaudeController& claude,
                   RepositoryModel& repository);

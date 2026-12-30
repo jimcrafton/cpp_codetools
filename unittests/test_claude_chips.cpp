@@ -63,6 +63,23 @@ TEST(ContextChips, AStagedDiffIsCutAtItsOwnLimit) {
     EXPECT_NE(ContextChips::block({large}).find("xxx"), std::string::npos);   // fits the whole context's limit
 }
 
+TEST(ContextChips, AMergeConflictHasBothSidesAndIsNotSentInPart) {
+    const Chip chip = ContextChips::mergeConflict("src/a.cpp", {"int a;\n", "int mine;\n", "", "above\n", "below\n"});
+    EXPECT_EQ(chip.label, "conflict in a.cpp");
+    EXPECT_FALSE(chip.cut);
+    EXPECT_NE(chip.text.find("int mine;"), std::string::npos);
+    EXPECT_NE(chip.text.find("Theirs: no lines"), std::string::npos);
+    EXPECT_TRUE(ContextChips::mergeConflict("a.cpp", {"", std::string(1024 * 1024, 'x'), "", "", ""}).cut);
+}
+
+TEST(ContextChips, OnlyWhatIsInAFenceIsAnAnswer) {
+    EXPECT_EQ(ContextChips::fencedAnswer("Here:\n```cpp\n    int a;\r\n\n    int b;\n```\nDone."), "    int a;\n\n    int b;\n");
+    EXPECT_EQ(ContextChips::fencedAnswer("````md\n```\nx\n```\n````"), "```\nx\n```\n");
+    EXPECT_EQ(ContextChips::fencedAnswer("```\n```"), "") << "take the lines out";
+    EXPECT_EQ(ContextChips::fencedAnswer("I can't tell what is meant."), std::nullopt);
+    EXPECT_EQ(ContextChips::fencedAnswer("```cpp\nint a;"), std::nullopt) << "stopped half way";
+}
+
 TEST(ContextChips, TheDesignerSelectionCarriesItsNewuiText) {
     const Chip chip = ContextChips::designerSelection("ui/main.newui", R"({ type: "Button", name: "okButton" })");
     EXPECT_EQ(chip.kind, Chip::Kind::DesignerSelection);

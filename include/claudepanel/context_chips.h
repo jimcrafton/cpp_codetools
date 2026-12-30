@@ -13,7 +13,7 @@
 namespace claudepanel {
 
 struct Chip {
-    enum class Kind { Document, Problems, DebugStop, Selection, File, Symbol, Summary, DesignerSelection, StagedDiff };
+    enum class Kind { Document, Problems, DebugStop, Selection, File, Symbol, Summary, DesignerSelection, StagedDiff, MergeConflict };
     Kind kind = Kind::Document;
     std::string label;   // shown on the chip: "main.cpp:12", "2 problems"
     std::string text;    // what is sent: a heading line, then the body
@@ -79,6 +79,18 @@ public:
     // `git diff --cached`, for a commit message: up to kMaxDiffBytes of it (its file list comes first).
     static constexpr std::size_t kMaxDiffBytes = 24 * 1024;
     static Chip stagedDiff(const std::string& diff);
+    // One conflict of a merge: both versions of its lines, what they were before, and what is around them in the result. Too long
+    // to send whole: cut, and not to be sent.
+    struct MergeSides {
+        std::string before;
+        std::string mine;
+        std::string theirs;
+        std::string above;
+        std::string below;
+    };
+    static Chip mergeConflict(const std::string& path, const MergeSides& sides);
+    // What the first code fence of an answer has in it, with "\n" at each line's end; nothing without a whole one.
+    static std::optional<std::string> fencedAnswer(const std::string& answer);
 
     // The context block for these chips, at most kMaxTotalBytes; the chips that did not fit are named. Empty for none.
     static std::string block(const std::vector<Chip>& chips);

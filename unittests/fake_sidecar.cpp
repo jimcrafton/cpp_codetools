@@ -19,6 +19,7 @@
 //                   as the engine's codetools_mcp bridge would: a client inside the sidecar's job
 //   markdown        prompt -> a markdown reply (bold, a cpp code block), a read_document of <cwd>\inside.cpp line 2
 //                   and its result, more text, then the end of the turn
+//   combines        prompt -> one line in a code fence, for a merge conflict whose two sides are in the prompt; words otherwise
 //   approvals       prompt -> approve, one at a time: build_run, build_configure, edit_document, Bash, run_command of
 //                   an unknown command. Each answer is echoed as a delta "t<turn>r<n>=<decision>(<policy>) ", then the
 //                   next is asked; after the last, the end of the turn. Each question follows its tool event, each
@@ -376,6 +377,12 @@ int main(int argc, char** argv) {
                 send(R"({"type":"tool","conversationId":"c1","toolUseId":"t1","result":"line one\nline two","isError":false})");
                 send(R"({"type":"delta","conversationId":"c1","text":"All done."})");
                 send(R"({"type":"message","conversationId":"c1","content":[{"type":"text","text":"All done."}]})");
+                turnEnd("completed");
+            } else if (scenario == "combines") {
+                const bool both = line.find("## Merge conflict in ") != std::string::npos && line.find("Mine:") != std::string::npos && line.find("Theirs:") != std::string::npos;
+                const std::string said = both ? "Both:\\n```cpp\\nbool sync(int retries);\\n```" : "There is no conflict.";
+                send(R"({"type":"delta","conversationId":"c1","text":")" + said + "\"}");
+                send(R"({"type":"message","conversationId":"c1","content":[{"type":"text","text":")" + said + "\"}]}");
                 turnEnd("completed");
             } else if (scenario == "maxTurns") {
                 send(R"({"type":"delta","conversationId":"c1","text":"maxTurns=)" + maxTurns + R"( "})");
