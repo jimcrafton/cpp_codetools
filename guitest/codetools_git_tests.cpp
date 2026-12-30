@@ -873,17 +873,17 @@ TEST(GitGui, AFilesHistoryFollowsItsRenameAndLeadsToTheGraph) {
     ASSERT_TRUE(shows(app, "Not-it selected")) << rows(app);
 }
 
-// Both sides changed what sync() is, and the last line; `theirs` too, in the file of its own.
+// Two conflicts in a.cpp, with enough lines between that git keeps them apart, and one in b.cpp.
 void makeConflicts(const Repo& repo) {
-    const auto text = [](const std::string& sync, const std::string& last) { return "int before;\n" + sync + "int one;\nint two;\nint three;\n" + last; };
-    repo.write("a.cpp", text("void sync();\n", "int last = 1;\n"));
+    const auto text = [](const std::string& sync, const std::string& last) { return "int before;\n" + sync + "int one;\nint two;\nint three;\nint four;\nint five;\nint six;\n" + last; };
+    repo.write("a.cpp", text("int sync();\n", "int last = 1;\n"));
     repo.git("commit -q -a -m Second");
     repo.git("switch -q -c feature");
     repo.write("a.cpp", text("bool sync();\nbool syncAll();\n", "int last = 2;\n"));
     repo.write("b.cpp", "int theirs;\n");
     repo.git("commit -q -a -m Answers");
     repo.git("switch -q main");
-    repo.write("a.cpp", text("void sync(int retries);\n", "int last = 3;\n"));
+    repo.write("a.cpp", text("void sync();\n", "int last = 3;\n"));
     repo.write("b.cpp", "int mine;\n");
     repo.git("commit -q -a -m Retries");
 }
@@ -929,7 +929,7 @@ TEST(GitGui, ConflictsAreSettledComparedStagedAndCommitted) {
     app.click("gitDiffChoice3");
     ASSERT_TRUE(barSays(app, "1 settled")) << state(app);
     EXPECT_TRUE(barSays(app, "Similar lines from both sides"));
-    EXPECT_TRUE(has(app.textOf("cppEditorText"), "void sync(int retries);")) << app.textOf("cppEditorText");
+    EXPECT_TRUE(has(app.textOf("cppEditorText"), "void sync();")) << app.textOf("cppEditorText");
     EXPECT_TRUE(has(app.textOf("cppEditorText"), "bool sync();")) << app.textOf("cppEditorText");
 
     app.click("conflictUndo");
@@ -940,7 +940,7 @@ TEST(GitGui, ConflictsAreSettledComparedStagedAndCommitted) {
     ASSERT_TRUE(barSays(app, "No conflicts left")) << state(app);
     app.click("conflictPrimary");
     ASSERT_TRUE(barSays(app, "1 file to settle")) << state(app);
-    EXPECT_EQ(readFile(repo.file("a.cpp")), "int before;\nbool sync();\nbool syncAll();\nint one;\nint two;\nint three;\nint last = 3;\n");
+    EXPECT_EQ(readFile(repo.file("a.cpp")), "int before;\nbool sync();\nbool syncAll();\nint one;\nint two;\nint three;\nint four;\nint five;\nint six;\nint last = 3;\n");
 
     app.click("conflictPrimary");   // the next file
     ASSERT_TRUE(waitFor(std::chrono::seconds(15), [&]() { return has(app.textOf("cppEditorText"), "int theirs;"); })) << state(app);

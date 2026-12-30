@@ -412,7 +412,10 @@ namespace codetools
         const std::size_t line = editor.viewPosition(at) ? at.line - 1 : 0;
         for (std::size_t i = 0; i < tracked.conflicts.size(); ++i)
         {
-            if (line <= tracked.conflicts[i].lastLine)
+            // Undo leaves the caret right behind the one it brought back.
+            const bool behind = at.column == 1 && line == tracked.conflicts[i].lastLine + 1 &&
+                                (i + 1 == tracked.conflicts.size() || tracked.conflicts[i + 1].firstLine != line);
+            if (line <= tracked.conflicts[i].lastLine || behind)
             {
                 return i;
             }
