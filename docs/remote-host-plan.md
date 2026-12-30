@@ -1,6 +1,6 @@
 # Remote host development: plan
 
-*Drafted 2026-12-29 against commit 6513e49; revised the same day: a small agent on the host comes first, and LLDB is the preferred debugger. Feature 41 in `feature-roadmap.md`. Built so far: RH-0, RH-1 and RH-2.*
+*Drafted 2026-12-29 against commit 6513e49; revised the same day: a small agent on the host comes first, and LLDB is the preferred debugger. Feature 41 in `feature-roadmap.md`. Built so far: RH-0 to RH-3, and the first piece of RH-4 ("Where RH-4 stands").*
 
 Goal: codetools on Windows pushes the open project to a Linux machine, builds it there with problems back in the editors, runs it, and debugs it with F5.
 
@@ -66,7 +66,7 @@ Goal: codetools on Windows pushes the open project to a Linux machine, builds it
 - `BuildSession` runs each step in its own `build::Process`, on this computer. It needs an interface for "run this and give me its output", with a local and a remote version.
 - `presets.cpp` expands `${hostSystemName}` to `"Windows"`. Presets for a remote need `"Linux"`, or their `condition`s give the wrong list.
 - `std::filesystem::path` on Windows does not treat `/home/me/a.cpp` as absolute, so `DiagnosticParser::resolve` and `absolutize` in `compileflags.cpp` would mangle remote paths.
-- `DebugController` and `DebugService` hold a concrete `DebugSession`; there is no interface to put a second debugger behind.
+- `DebugController` and `DebugService` held a concrete `DebugSession` (fixed 2026-12-30: `dbg::IDebugSession`).
 - `src/build/process.cpp` is Win32 only. The agent needs the POSIX version, which feature 36 (step 2) plans too: write it once.
 
 ## Spike: DAP over stdin/stdout (2026-12-29)
@@ -225,6 +225,23 @@ RH-2, RH-3 and RH-4.
 - **Attach** may be refused by `kernel.yama.ptrace_scope`. Explain it in the error; do not change the host's setting.
 
 `DapSession` serves the local Linux and macOS ports (feature 36) too, with the adapter as a local process: one backend instead of two.
+
+### Where RH-4 stands (2026-12-30)
+
+Done and committed (69b8514): the interface. **Next: `DapSession`; nothing of it is written, and it starts when the user says so.** To keep in mind:
+
+1. Rerun the DAP spike with LLVM 23.1.2's `lldb-dap`, and read bob's `docs/porting.md` again. On 2026-12-30 LX-18 to LX-20 (debug information for
+   Linux, gdb, lldb) were not started, so test with C++ programs first; a bob program can run on the host but not be debugged there yet.
+2. `DapSession` over a pipe (an agent channel or a local process), tested with recorded sessions, then against WSL with both LLDB and GDB.
+3. Then `LaunchOptions` with the host and the program's path there, and F5 / Ctrl+F5 on the host.
+
+Open design point: `DebugService`, and `DebuggerHostController` through `DebuggerController::session()`, keep a reference to one session. Changing
+between the local and the host's debugger needs a session that stays put and forwards to the current one (or similar), and has to carry the
+breakpoints over.
+
+Not run since the interface change: the debugger GUI tests (`CodetoolsRunGui.*`, `guitest/codetools_debug_tests.cpp`). Remote hosts so far were
+tried only against WSL and a test sshd in it: not over a real network, on arm64 or on a Mac. No automated test checks that scripts are refused
+host commands.
 
 ### Editing Linux code on Windows (RH-5)
 

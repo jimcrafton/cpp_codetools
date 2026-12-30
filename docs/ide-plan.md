@@ -473,7 +473,9 @@ rather than no errors.
   one that libclang survived ends the IDE. So does one in a walk over the tree (`clang_visitChildren`, hover, colors by
   meaning). Moving C++ analysis to another process would fix both.
 - Tests: `QuarantineTest.*` (a fault hook, and a real crash with `#pragma clang __debug parser_crash`),
-  `CodetoolsRunGui.ACrashInLibclang...`.
+  `CodetoolsRunGui.ACrashInLibclang...`. Not with `__debug crash`: that one leaves an `llvm::Timer` of the crashed stack in a global
+  list, and the next one writes into it, which ended the test's process in a few percent of the runs (found 2026-12-30: 0 of 2,000
+  since). The GUI test hasn't been run since that change.
 
 ## This repository's own presets
 
