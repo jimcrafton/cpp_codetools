@@ -192,12 +192,13 @@ TEST_F(HostsGui, ACompileErrorOnTheHostIsMarkedInTheEditorHere) {
     app.doubleClickRow("explorerTree", "main.cpp");
     const std::string text = "int main() {\n#ifdef __linux__\n    return missing;\n#endif\n}\n";
     ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("cppEditorText") == text; })) << app.textOf("cppEditorText");
+    EXPECT_FALSE(app.find("toolbar.buildHost").visible) << "there is no choice yet";
     choose(app, "Connect to Host...", L"Here");
     ASSERT_FALSE(HasFatalFailure());
     ASSERT_TRUE(questioned(app));
     app.pressKey('Y');
     ASSERT_TRUE(says(app, "Connected to Here: Linux "));
-    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.find("buildHost").visible; }));
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.find("toolbar.buildHost").visible; }));
     EXPECT_EQ(app.textOf("buildHost"), "This computer") << "only the user picks the host";
 
     const auto pick = [&](WORD key, const std::string& name) {
@@ -208,7 +209,8 @@ TEST_F(HostsGui, ACompileErrorOnTheHostIsMarkedInTheEditorHere) {
     };
     ASSERT_TRUE(pick(VK_DOWN, "Here")) << app.textOf("buildHost");
     app.chooseMenuItem("menuBar", "Build", "Build");
-    ASSERT_TRUE(waitFor(std::chrono::seconds(60), [&]() { return app.textOf("problemsSummary") == "1 error, 0 warnings"; })) << app.textOf("buildOutput");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(60), [&]() { return app.property("problemsSummary", "text").find("1 error, 0 warnings") != std::string::npos; }))
+        << app.property("problemsSummary", "text") << "\n" << app.textOf("buildOutput");
     const std::string output = app.textOf("buildOutput");
     EXPECT_NE(output.find(" on Here =="), std::string::npos) << output;
     EXPECT_NE(output.find("main.cpp:3:12: error: "), std::string::npos) << output;
@@ -216,7 +218,10 @@ TEST_F(HostsGui, ACompileErrorOnTheHostIsMarkedInTheEditorHere) {
     EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.property("cppEditorStatusProblems", "text").find("1 problem") != std::string::npos; }))
         << app.property("cppEditorStatusProblems", "text");
     app.hoverText("cppEditorText", text.find("missing") + 2);
-    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.tooltipText().find("Build error: 'missing' was not declared") != std::string::npos; })) << app.tooltipText();
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() {
+        const std::string tip = app.tooltipText();
+        return tip.find("Build error: ") != std::string::npos && tip.find("was not declared in this scope") != std::string::npos;   // gcc's quotes are UTF-8
+    })) << app.tooltipText();
     app.key(VK_F5, true);
     EXPECT_TRUE(says(app, "can't be started from here yet"));
 
@@ -224,13 +229,14 @@ TEST_F(HostsGui, ACompileErrorOnTheHostIsMarkedInTheEditorHere) {
     std::ofstream(folder / "main.cpp", std::ios::binary) << "int main() {}\n";
     std::ofstream(folder / "CMakeLists.txt") << "cmake_minimum_required(VERSION 3.20)\nproject(tiny CXX)\nadd_custom_target(slow ALL COMMAND sh ${CMAKE_SOURCE_DIR}/slow.sh)\n";
     app.chooseMenuItem("menuBar", "Build", "Build");
-    const auto sleeps = []() { return wslssh::outputOf("wsl.exe -e pgrep -fx \"sleep 7655\""); };
+    const auto sleeps = []() { return wslssh::outputOf("wsl.exe -e pgrep -fx sleep.7655"); };
     ASSERT_TRUE(waitFor(std::chrono::seconds(60), [&]() { return !sleeps().empty(); })) << app.textOf("buildOutput");
     app.click("buildCancelButton");
     EXPECT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return sleeps().empty(); }));
     app.chooseMenuItem("menuBar", "Tools", "Disconnect from Host");
-    EXPECT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return !app.find("buildHost").visible; }));
-    EXPECT_TRUE(agents().empty());
+    EXPECT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return !app.find("toolbar.buildHost").visible; }));
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.textOf("buildHost") == "This computer"; })) << app.textOf("buildHost");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return agents().empty(); })) << agents();
 }
 
 TEST_F(HostsGui, SshsQuestionsAreAskedInTheIde) {

@@ -443,6 +443,7 @@ namespace codetools
             session_.select(hostPreset_);
         }
         poll();
+        context_->commands->invalidate();
         const std::string problem = backend->problem();
         context_->status(problem.empty() ? "Builds run on " + backend->host() + " now" : backend->host() + ": " + problem);
         return true;
@@ -456,6 +457,7 @@ namespace codetools
         session_.select(localPreset_);
         OutputController::append("build: builds run on this computer again");
         poll();
+        context_->commands->invalidate();   // its presets may have the same names: poll() sees no change
     }
 
     void BuildController::start()
