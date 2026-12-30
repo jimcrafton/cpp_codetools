@@ -1634,6 +1634,21 @@ TEST(CodetoolsClaudeGui, AnExpiredSessionStaysReadableAndContinuesInANewConversa
     EXPECT_EQ(folder.conversationFiles().size(), 2u) << "the old one is kept beside the new one";
 }
 
+TEST(CodetoolsClaudeGui, WithoutClaudeCodeThePanelSaysSoAndTheNextPromptTriesAgain) {
+    ClaudeFolder folder;
+    guitest::App app = launchWithFake(folder, "noEngine");
+    openPanel(app);
+    ASSERT_FALSE(HasFatalFailure());
+    send(app, L"first try");
+    ASSERT_TRUE(conversationShows(app, "Claude Code isn't installed.")) << conversation(app);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.textOf("claudeInput") == "first try"; })) << "the prompt is back in the input";
+    app.click("claudeInput");
+    app.key(VK_END, true);
+    app.key(VK_RETURN);
+    ASSERT_TRUE(sentShows(app, "conventions=")) << conversation(app);
+    ASSERT_TRUE(turnDone(app));
+}
+
 TEST(CodetoolsClaudeGui, AllowForThisConversationIsNotRestoredWhenTheConversationIsResumed) {
     ClaudeFolder folder;
     {

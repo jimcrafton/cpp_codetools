@@ -1,11 +1,15 @@
 #include "build/installer.h"
 
 #include "build/directories.h"
+#include "build/installerconfig.h"
+#include "text.h"
 
 #include <mcp/json.h>
 
 #include <windows.h>
 
+#include <fstream>
+#include <iterator>
 #include <mutex>
 #include <system_error>
 
@@ -32,7 +36,7 @@ fs::path ownFolder() {
     return fs::path(buffer).parent_path();
 }
 
-std::string text(const json5::value& object, const char* key) {
+std::string member(const json5::value& object, const char* key) {
     const json5::value value = mcp::jget(object, key);
     return value.is_string() ? value.get_c_str() : std::string();
 }
@@ -45,7 +49,12 @@ std::uint32_t number(const json5::value& object, const char* key) {
 
 // False for a line that isn't winstaller's (a crash message, say).
 bool read(const std::string& line, mcp::JsonReply& out) {
-    return !line.empty() && line[0] == '{' && !json5::from_string(line, out.doc()) && out.doc().is_object() && !text(out.doc(), "type").empty();
+    return !line.empty() && line[0] == '{' && !json5::from_string(line, out.doc()) && out.doc().is_object() && !member(out.doc(), "type").empty();
+}
+
+std::string fileText(const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
 }
 
 bool emptyFolder(const fs::path& folder, std::string& error) {
@@ -58,6 +67,24 @@ bool emptyFolder(const fs::path& folder, std::string& error) {
         error = "can't empty " + folder.u8string() + ": " + ec.message() + " (is a file in it open in another program?)";
     }
     return !ec;
+}
+
+// Gives winstaller the build's version when the config asks for it. A config it can't read is winstaller's to complain about.
+bool useBuildVersion(const fs::path& config, const fs::path& versionFile, std::vector<std::string>& command, std::string& error) {
+    InstallerConfig read;
+    std::string ignored;
+    if (!readInstallerConfig(text::widen(fileText(config)), read, ignored) || read.settings.version != kBuildVersion) {
+        return true;
+    }
+    std::string version = fileText(versionFile);
+    version.erase(version.find_last_not_of(" \t\r\n") + 1);
+    if (version.empty()) {
+        error = std::string(kInstallerConfig) + " says version: \"" + kBuildVersion + "\", but the build gave none: an install() rule has to write it to " +
+                versionFile.u8string();
+        return false;
+    }
+    command.insert(command.end(), {"--set", "version=" + version});
+    return true;
 }
 
 bool hasFiles(const fs::path& folder) {
@@ -105,7 +132,7 @@ InstallerFiles installerFiles(const fs::path& folder, const fs::path& buildDir) 
     }
     name += ".msi";
     const fs::path place = buildDir / "installer";
-    return {place / "codetools-stage", place / name};
+    return {place / "codetools-stage", place / name, place / "version.txt"};
 }
 
 bool InstallerPlan::prepare(const fs::path& folder, const fs::path& buildDir, std::string& error) {
@@ -131,7 +158,11 @@ bool InstallerPlan::prepare(const fs::path& folder, const fs::path& buildDir, st
 
 void InstallerPlan::addCollectSteps(std::vector<std::string> collect, const std::string& installRule, std::vector<BuildStep>& steps) const {
     BuildStep empty;
-    empty.work = [stage = files_.stage](const std::function<void(const std::string&)>&, std::string& error) { return emptyFolder(stage, error); };
+    empty.work = [files = files_](const std::function<void(const std::string&)>&, std::string& error) {
+        std::error_code ignored;
+        fs::remove(files.version, ignored);
+        return emptyFolder(files.stage, error);
+    };
     steps.push_back(std::move(empty));
 
     BuildStep run;
@@ -171,6 +202,9 @@ void InstallerPlan::addPackageStep(bool fromStage, std::vector<BuildStep>& steps
         make.command.insert(make.command.end(), {"--set", "source=" + files_.stage.u8string()});
     }
     make.command.insert(make.command.end(), {"--out", files_.msi.u8string()});
+    make.ready = [config = folder_ / kInstallerConfig, version = files_.version](std::vector<std::string>& command, std::string& error) {
+        return useBuildVersion(config, version, command, error);
+    };
     make.parser = [folder = folder_]() { return std::make_unique<WinstallerOutputParser>(folder); };
     steps.push_back(std::move(make));
 }
@@ -179,16 +213,16 @@ WinstallerOutputParser::WinstallerOutputParser(fs::path folder) : folder_(std::m
 
 std::vector<Diagnostic> WinstallerOutputParser::feed(const std::string& line) {
     mcp::JsonReply json;
-    if (!read(line, json) || text(json.doc(), "type") != "diagnostic") {
+    if (!read(line, json) || member(json.doc(), "type") != "diagnostic") {
         return {};
     }
     Diagnostic d;
-    const std::string severity = text(json.doc(), "severity");
+    const std::string severity = member(json.doc(), "severity");
     d.severity = severity == "warning" ? Severity::Warning : severity == "note" ? Severity::Note : Severity::Error;
-    d.code = text(json.doc(), "code");
-    d.message = text(json.doc(), "message");
+    d.code = member(json.doc(), "code");
+    d.message = member(json.doc(), "message");
     d.tool = "winstaller";
-    if (const std::string file = text(json.doc(), "file"); !file.empty()) {
+    if (const std::string file = member(json.doc(), "file"); !file.empty()) {
         d.file = (folder_ / fs::u8path(file)).lexically_normal().make_preferred();   // an absolute one stays as it is
         d.line = number(json.doc(), "line");
         d.column = number(json.doc(), "column");
@@ -201,21 +235,21 @@ std::optional<std::string> WinstallerOutputParser::shown(const std::string& line
     if (!read(line, json)) {
         return line;
     }
-    const std::string type = text(json.doc(), "type");
-    const std::string file = text(json.doc(), "file");
+    const std::string type = member(json.doc(), "type");
+    const std::string file = member(json.doc(), "file");
     if (type == "diagnostic") {
         std::string place = file;
         if (const std::uint32_t at = number(json.doc(), "line"); at > 0) {
             place += "(" + std::to_string(at) + "," + std::to_string(number(json.doc(), "column")) + ")";
         }
-        return (place.empty() ? "winstaller" : place) + ": " + text(json.doc(), "severity") + ": " + text(json.doc(), "message");
+        return (place.empty() ? "winstaller" : place) + ": " + member(json.doc(), "severity") + ": " + member(json.doc(), "message");
     }
     if (type == "progress") {
-        const std::string step = text(json.doc(), "step");
+        const std::string step = member(json.doc(), "step");
         const std::string doing = step == "config" ? "Reading " : step == "files" ? "Listing the files in " : step == "package" ? "Writing " : step + " ";
         return doing + file;
     }
-    const std::string output = text(json.doc(), "output");
+    const std::string output = member(json.doc(), "output");
     return type == "result" && !output.empty() ? std::optional<std::string>("Installer: " + output) : std::nullopt;
 }
 

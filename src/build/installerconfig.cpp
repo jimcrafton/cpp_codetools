@@ -205,8 +205,8 @@ std::string checkInstallerSettings(const InstallerSettings& s) {
     if (s.publisher.empty()) {
         return "give the publisher: your name or your company's";
     }
-    if (!validVersion(s.version)) {
-        return "the version must be three numbers, like 1.2.0";
+    if (s.version != kBuildVersion && !validVersion(s.version)) {
+        return "the version must be three numbers, like 1.2.0, or build for the one the build gives";
     }
     const std::string program = text::lower(s.program);
     if (!program.empty() && (program.size() < 5 || program.compare(program.size() - 4, 4, ".exe") != 0 || program.find(':') != std::string::npos ||
@@ -272,7 +272,7 @@ std::wstring newInstallerConfig(const InstallerSettings& s, const std::string& s
                        L"  // NEVER change the id after the first release: Windows finds the installed version by it.\n";
     out += L"  id: " + quoted(s.id) + L",\n";
     out += L"  name: " + quoted(s.name) + L",\n";
-    out += L"  version: " + quoted(s.version) + L",   // raise it for every release\n";
+    out += L"  version: " + quoted(s.version) + (s.version == kBuildVersion ? L",   // the build's own: an install() rule writes it to <build folder>/installer/version.txt\n" : L",   // raise it for every release\n");
     out += L"  publisher: " + quoted(s.publisher) + L",\n";
     out += std::wstring(L"  scope: ") + (s.everyone ? L"\"machine\"" : L"\"user\"") + L",   // \"user\" or \"machine\" (everyone; needs an administrator)\n\n";
     if (shipped.empty()) {

@@ -2492,6 +2492,19 @@ namespace codetools
                 panel_->setInputText(typed);
             }
         }
+        else if (type == "error" && field(e, "kind") == "engineMissing")
+        {
+            // Nothing was sent; the next prompt looks for Claude Code again.
+            startSent_ = false;
+            const std::string typed = pendingPrompt_.empty() ? std::string() : lastTyped_;
+            endTurn();
+            say("Claude: " + field(e, "text"));
+            if (panel_)
+            {
+                panel_->appendNote(field(e, "text"));
+                panel_->setInputText(typed);
+            }
+        }
         else if (type == "error" || type == "refused")
         {
             const std::string text = std::string(type == "error" ? "ERROR " : "refused ") + "(" + field(e, "kind") +

@@ -378,6 +378,9 @@ void BuildSession::run(Action action, std::shared_ptr<Backend> backend, Choice c
                 if (!ok) {
                     fail(error);
                 }
+            } else if (steps[i].ready && !steps[i].ready(steps[i].command, error)) {
+                ok = false;
+                fail(error);
             } else if (!steps[i].command.empty()) {
                 const std::unique_ptr<OutputParser> parser = steps[i].parser ? steps[i].parser() : backend->parser(choice.id);
                 ok = step(*backend, steps[i].command, *parser, env, exitCode);

@@ -32,7 +32,7 @@ libraries directly for all language analysis.
 | Git | Status, change bars, diff tab, Changes panel, blame, branches, push/pull, commit message; conflicts in the editor, three-way merge editor, History tab with branch graph, file history | 35a, 35b, 35c |
 | Large files | Typing 3–6 ms a key up to 50 MB; opening 2 MB in 0.8 s (VS Code 1.4 s); lowest memory of the three editors compared ([large-files.md](large-files.md)) | 1 |
 | Ports | newui's `cpptools` branch merged into its main line with the Linux and macOS ports (2026-12-27) | 36, step 1 |
-| Installer | MSI through `winstaller`; settings dialog and package building from the IDE in progress | 40 |
+| Installer | MSI through `winstaller`, with a settings dialog; codetools packs itself. Inno Setup, zip and signing not started | 40 |
 | Run and debug | From the Products tab | — |
 
 **Biggest gaps now:**
@@ -647,9 +647,11 @@ Viability: Now.
 - Shares menu and command registration with every lane, so its conflicts are small and frequent: land TB-0 quickly.
 - TB-1's preset and target drop-downs are the Build panel's existing controls moved, not new code.
 
-### 40. Build Installer (Windows) — *MSI built* (2026-12-26); Inno Setup and zip not started
+### 40. Build Installer (Windows) — *MSI built, codetools packs itself* (2026-12-29); Inno Setup, zip and signing not started
 
 **Built:** Build > Build Installer makes an MSI with `winstaller.exe`; see `ide-plan.md`, "Build Installer".
+codetools makes its own MSI that way, with the preset **Installer**. Not in the IDE: Inno Setup, zip, signing (`winstaller` can,
+with `--sign-command`), and an MCP tool; no menu entry or setting offers them. Not tried: installing codetools' MSI on a clean PC.
 
 A GUI app usually needs an installer. The IDE drives existing packagers and our own small MSI tool; no installer engine
 or visual installer designer in the IDE.

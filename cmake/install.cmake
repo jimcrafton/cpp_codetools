@@ -1,13 +1,20 @@
-# What the installer ships, beside the bundled Python (component `python`, cmake/python.cmake). tools/installer/package.py
-# installs both components into an empty folder and builds the MSI from it.
+# What the installer ships, beside the bundled Python (component `python`, cmake/python.cmake). Build > Build Installer (preset
+# "Installer") and tools/installer/package.py install both components into an empty folder and build the MSI from it.
 #
 #   cmake --install <build dir> --prefix <folder> --component codetools
 #
 # Everything is named here on purpose: the build folder also holds tests, symbols and leftovers. Something new that the IDE
-# looks for beside its exe needs a line here too. (winstaller.exe, for Build Installer, is added by package.py.)
+# looks for beside its exe needs a line here too.
+
+install(CODE "set(CODETOOLS_BUILD_DIR \"${CMAKE_BINARY_DIR}\")
+set(CODETOOLS_GUI_AUTOMATION \"${CPPTOOLS_GUI_AUTOMATION}\")
+set(CODETOOLS_WINSTALLER \"${CPPCODETOOLS_WINSTALLER}\")" COMPONENT codetools)
+install(SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/cmake/installcheck.cmake" COMPONENT codetools)
 
 install(TARGETS codetools codetools_mcp codetools_askpass RUNTIME DESTINATION . COMPONENT codetools)
 install(FILES "${CPPCODETOOLS_LIBCLANG_DLL}" DESTINATION . COMPONENT codetools)
+# For Build Installer in the installed IDE.
+install(PROGRAMS "${CPPCODETOOLS_WINSTALLER}" DESTINATION . COMPONENT codetools)
 
 # The debugger engine, as cppdebug_copy_dbgeng() puts it beside the exe. Missing files stop the install, not the build.
 foreach(dll dbgeng.dll dbghelp.dll dbgcore.dll dbgmodel.dll symsrv.dll)

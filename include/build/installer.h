@@ -26,6 +26,7 @@ std::filesystem::path findWinstaller(const std::filesystem::path& named, const s
 struct InstallerFiles {
     std::filesystem::path stage;   // the collected files. The IDE's own: emptied by every run, never a folder of the user's
     std::filesystem::path msi;     // named after the opened folder
+    std::filesystem::path version; // the build's own version, if its install() rules write one (kBuildVersion)
 };
 InstallerFiles installerFiles(const std::filesystem::path& folder, const std::filesystem::path& buildDir);
 

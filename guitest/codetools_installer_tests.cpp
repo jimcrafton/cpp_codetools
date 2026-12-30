@@ -39,7 +39,10 @@ public:
         std::ifstream in(project() / name, std::ios::binary);
         return std::string(std::istreambuf_iterator<char>(in), {});
     }
-    std::vector<std::string> arguments() const { return { project().string(), "--session", (root_ / "session.json5").string(), "--no-mcp" }; }
+    std::vector<std::string> arguments() const { return argumentsFor(project()); }
+    std::vector<std::string> argumentsFor(const fs::path& folder) const {
+        return { folder.string(), "--session", (root_ / "session.json5").string(), "--settings", (root_ / "settings.json5").string(), "--no-mcp" };
+    }
 
 private:
     fs::path root_;
@@ -165,4 +168,60 @@ TEST(CodetoolsInstallerGui, AWrongKeyIsAProblemThatOpensAtItsLine) {
     app.clickTableRow("problemsTable", "installer.json5");
     EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return static_cast<int>(app.caret("cppEditorText").number("line")) == 4; }));
     EXPECT_FALSE(fs::exists(project.msi()));
+}
+
+TEST(CodetoolsInstallerGui, TheBuildCanGiveTheVersion) {
+    WinstallerOnPath winstaller;
+    if (!winstaller.found()) {
+        GTEST_SKIP() << "no built winstaller.exe";
+    }
+    InstallerProject project;
+    project.write("CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\nproject(tiny CXX)\nadd_executable(tiny main.cpp)\ninstall(TARGETS tiny RUNTIME DESTINATION bin)\n"
+                                    "install(CODE \"file(WRITE \\\"${CMAKE_BINARY_DIR}/installer/version.txt\\\" 3.4.567)\")\n");
+    project.write("installer.json5", "{\n  id: \"com.example.winstallertest\",\n  name: \"Tiny\", version: \"1.0.0\", publisher: \"Example\",\n}\n");
+    guitest::App app(CODETOOLS_EXE, project.arguments());
+    app.chooseMenuItem("menuBar", "Build", "Installer Settings...");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.find("installerVersion").visible; }));
+    retype(app, "installerVersion", L"build");
+    ASSERT_TRUE(app.find("installerSave").enabled) << app.property("installerHint", "text");
+    app.click("installerSave");
+    ASSERT_TRUE(gone(app, "installerVersion"));
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return project.read("installer.json5").find("version: \"build\"") != std::string::npos; })) << project.read("installer.json5");
+    app.chooseMenuItem("menuBar", "Build", "Build Installer");
+    ASSERT_TRUE(waitFor(kBuildTime, [&]() { return app.property("buildStatus", "text").find("Build Installer succeeded") != std::string::npos; }))
+        << app.property("buildStatus", "text") << "\n" << app.textOf("buildOutput");
+    EXPECT_TRUE(fs::exists(project.msi()));
+}
+
+// codetools' own installer, from its own IDE. It builds the preset "Installer" (minutes the first time) and raises the build number in
+// VERSION.state, so it runs only when asked for: --gtest_also_run_disabled_tests.
+TEST(CodetoolsInstallerGui, DISABLED_CodetoolsPacksItself) {
+    const fs::path repo = fs::u8path(CPPTOOLS_SOURCE_DIR);
+    const fs::path msi = repo / "out" / "ninja" / "installer" / "installer" / (repo.filename().string() + ".msi");
+    std::error_code ignored;
+    fs::remove(msi, ignored);
+    InstallerProject other;   // for its session and settings files
+    guitest::App app(CODETOOLS_EXE, other.argumentsFor(repo));
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.find("buildPreset").enabled; }));
+    app.chooseMenuItem("menuBar", "Build", "Installer Settings...");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.find("installerVersion").visible; }));
+    EXPECT_EQ(app.textOf("installerId"), "com.jimcrafton.codetools");
+    EXPECT_FALSE(app.find("installerId").enabled);
+    EXPECT_EQ(app.textOf("installerProgram"), "codetools.exe");
+    app.click("installerSave");   // nothing changed
+    ASSERT_TRUE(gone(app, "installerVersion"));
+
+    app.click("buildPreset");
+    app.key(VK_ESCAPE);   // the list closed, the control focused: Down steps through the presets
+    for (int i = 0; i < 10 && app.textOf("buildPreset") != "Installer"; ++i) {
+        app.key(VK_DOWN);
+    }
+    ASSERT_EQ(app.textOf("buildPreset"), "Installer");
+    app.chooseMenuItem("menuBar", "Build", "Build Installer");
+    ASSERT_TRUE(waitFor(std::chrono::minutes(40), [&]() {
+        const std::string status = app.property("buildStatus", "text");
+        return status.find("Build Installer succeeded") != std::string::npos || status.find("Build Installer failed") != std::string::npos;
+    })) << app.property("buildStatus", "text");
+    EXPECT_NE(app.property("buildStatus", "text").find("succeeded"), std::string::npos) << app.textOf("buildOutput");
+    EXPECT_TRUE(fs::exists(msi));
 }

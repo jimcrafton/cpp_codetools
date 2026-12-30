@@ -9,6 +9,9 @@
 
 namespace build {
 
+// As the version: the one the build gives (InstallerFiles::version).
+inline constexpr const char* kBuildVersion = "build";
+
 // UTF-8. Empty: not in the file.
 struct InstallerSettings {
     std::string id;

@@ -43,6 +43,13 @@
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
     },
     {
+      "name": "installer",
+      "displayName": "Installer",
+      "description": "What codetools' own installer ships: Release, without the GUI test automation (Build > Build Installer)",
+      "inherits": "ninja-release",
+      "cacheVariables": { "CPPTOOLS_GUI_AUTOMATION": "OFF", "CPPTOOLS_TESTS": "OFF" }
+    },
+    {
       "name": "ninja-profile",
       "displayName": "Ninja Profile",
       "description": "ninja-release with debug info, for a profiler (docs/benchmarks.md, Profiling)",
@@ -76,6 +83,11 @@
       "name": "ninja-release",
       "displayName": "Ninja Release",
       "configurePreset": "ninja-release"
+    },
+    {
+      "name": "installer",
+      "displayName": "Installer",
+      "configurePreset": "installer"
     },
     {
       "name": "ninja-profile",

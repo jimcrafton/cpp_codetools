@@ -213,6 +213,64 @@ TEST(Installer, ACMakeProjectBecomesAnMsi) {
     EXPECT_FALSE(fs::exists(folder.outside())) << output;
 }
 
+TEST(Installer, TheVersionCanBeTheBuilds) {
+    const fs::path winstaller = builtWinstaller();
+    if (winstaller.empty() || findVisualStudio().empty()) {
+        GTEST_SKIP() << "no built winstaller.exe, or no Visual Studio with the C++ tools";
+    }
+    const WinstallerOption option(winstaller);
+    TempFolder folder;
+    folder.write("CMakePresets.json", R"({"version": 3, "configurePresets": [{"name": "r", "generator": "Ninja", "binaryDir": "${sourceDir}/out",
+        "cacheVariables": {"CMAKE_BUILD_TYPE": "Release"}}]})");
+    folder.write("CMakeLists.txt", kLists + "install(FILES a.txt DESTINATION .)\ninstall(CODE \"file(WRITE \\\"${CMAKE_BINARY_DIR}/installer/version.txt\\\" 3.4.567)\")\n");
+    folder.write("a.txt", "a");
+    std::string config = kConfig;
+    config.replace(config.find("1.0.0"), 5, "build");
+    folder.write("installer.json5", config);
+    BuildSession session(fs::temp_directory_path() / "cppbuild_tests_devenv.txt");
+    session.setFolder(folder.path());
+    const InstallerFiles files = installerFiles(folder.path(), session.binaryDir());
+    std::string output = runInstaller(session);
+    ASSERT_TRUE(session.status().succeeded) << output;
+    EXPECT_TRUE(anyHas(shippedFiles(winstaller, files.msi), "3.4.567"));
+
+    // No longer written: the one from the run before doesn't count.
+    folder.write("CMakeLists.txt", kLists + "install(FILES a.txt DESTINATION .)\n");
+    output = runInstaller(session);
+    EXPECT_FALSE(session.status().succeeded) << output;
+    ASSERT_EQ(session.diagnostics().size(), 1u) << output;
+    EXPECT_NE(session.diagnostics()[0].message.find("the build gave none"), std::string::npos) << output;
+    EXPECT_FALSE(fs::exists(files.msi));
+}
+
+// codetools' own installer, as Build > Build Installer makes it. Builds the preset "installer" and raises the build number in
+// VERSION.state, so it runs only when asked for.
+TEST(Installer, DISABLED_CodetoolsPacksItself) {
+    const fs::path winstaller = builtWinstaller();
+    ASSERT_FALSE(winstaller.empty());
+    const WinstallerOption option(winstaller);
+    BuildSession session(fs::temp_directory_path() / "cppbuild_tests_devenv.txt");
+    session.setFolder(fs::u8path(CPPTOOLS_SOURCE_DIR));
+    std::string error;
+    ASSERT_TRUE(session.select("installer"));
+    const InstallerFiles files = installerFiles(session.folder(), session.binaryDir());
+    ASSERT_TRUE(session.start(Action::Installer, "", error)) << error;
+    ASSERT_TRUE(session.waitIdle(std::chrono::minutes(40)));
+    std::string problems;
+    for (const Diagnostic& d : session.diagnostics()) {
+        problems += d.severity == Severity::Error ? d.message + "\n" : "";
+    }
+    ASSERT_TRUE(session.status().succeeded) << problems;
+    const std::vector<std::string> listed = shippedFiles(winstaller, files.msi);
+    for (const char* file : {"codetools.exe", "codetools_mcp.exe", "codetools_askpass.exe", "winstaller.exe", "libclang.dll", "dbgeng.dll", "vcruntime140.dll",
+                             "Resources/mergeeditor.newui", "Resources/templates/console/template.json5", "claude/claude_panel.py", "python313.dll"}) {
+        EXPECT_TRUE(anyHas(listed, file)) << file;
+    }
+    EXPECT_FALSE(anyHas(listed, "_tests.exe"));
+    EXPECT_FALSE(anyHas(listed, "claude.exe")) << "the panel uses the user's own";
+    EXPECT_FALSE(anyHas(listed, ".pdb"));
+}
+
 TEST(Installer, ADebugBuildGivesAWarning) {
     const fs::path winstaller = builtWinstaller();
     if (winstaller.empty() || findVisualStudio().empty()) {
@@ -376,6 +434,7 @@ TEST(InstallerConfigTest, SaysWhatIsWrongWithTheSettings) {
     for (const char* version : {"", "1", "1.0", "1.0.0.0", "1..0", "1.0.x", "1.0.0."}) {
         EXPECT_NE(wrong(&InstallerSettings::version, version), "") << version;
     }
+    EXPECT_EQ(wrong(&InstallerSettings::version, "build"), "");
     for (const char* program : {"", "tiny", ".exe", "C:\\tiny.exe", "/tiny.exe", "tiny.dll"}) {
         EXPECT_NE(wrong(&InstallerSettings::program, program), "") << program;
     }

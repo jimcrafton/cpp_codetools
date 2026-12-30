@@ -106,7 +106,7 @@ add_executable(cppbuild_tests test_build.cpp test_build_backend.cpp test_install
 target_link_libraries(cppbuild_tests PRIVATE cppbuild GTest::gtest_main)
 # The bob tests read bobc output captured from real runs, and build with a real bobc when the bob checkout has one.
 target_compile_definitions(cppbuild_tests PRIVATE BOB_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/bob" BOB_TEST_ROOT="${CPPCODETOOLS_BOB_ROOT}"
-    WINSTALLER_TEST_ROOT="${CPPCODETOOLS_WINSTALLER_ROOT}")
+    WINSTALLER_TEST_ROOT="${CPPCODETOOLS_WINSTALLER_ROOT}" CPPTOOLS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 if(MSVC)
     target_compile_options(cppbuild_tests PRIVATE /utf-8)
 endif()

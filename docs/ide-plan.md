@@ -587,11 +587,18 @@ folders used for every project, in the user's `settings.json5`; an opened folder
 - winstaller's errors go to Problems, at their line in `installer.json5`. A Debug build gives a warning.
 - Build > **Installer Settings...** makes or changes `installer.json5`; comments and other keys stay. The id is locked once the
   file has one. Two or more shortcuts or file types are edited in the file.
-- `winstaller.exe`: the option in Tools and Directories, then beside `codetools.exe` (the installer puts it there), then `PATH`.
+- `winstaller.exe`: the option in Tools and Directories, then beside `codetools.exe` (our installer puts it there, and so does a build
+  here when `CPPCODETOOLS_WINSTALLER_ROOT` has a Release one), then `PATH`.
+- `version: "build"` (typed in the dialog or the file) takes the version from `<build folder>/installer/version.txt`, which an
+  `install()` rule of the project has to write. Without it the run fails.
+- **codetools itself** (2026-12-29): open this repo, pick the preset **Installer**, Build > Build Installer. The preset has a build folder of
+  its own (`out/ninja/installer`), so the running IDE isn't replaced, and no tests or GUI test automation.
+  `cmake/installcheck.cmake` refuses any other build, and gives the version from `VERSION.state`. `tools/installer/package.py` does the
+  same from the command line, and checks the files. `claude.exe` isn't shipped: the Claude panel uses the user's own. The config is `installer.json5` in the repo's root.
 - The templates with a program have `install()` rules, with the C++ runtime. The static library has none.
 - MCP's `run_command` can't run these commands at the standard policy: they can open a dialog.
 - Tests: cppbuild_tests `Installer*` (real MSIs, never installed), ide_tests `ProjectTemplates*`, codetools_guitests
-  `CodetoolsInstallerGui*`.
+  `CodetoolsInstallerGui*` (`DISABLED_CodetoolsPacksItself` builds the preset, so it runs only when asked for).
 
 **Status 2026-12-23: NP-3's templates are built** (feature 34): shared library with a program that uses it, bob library with a
 program that imports it, C++ app + bob DLL, and newui app.
