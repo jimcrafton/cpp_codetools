@@ -1,11 +1,14 @@
 # cpp_codetools — Feature Roadmap
 
 *Drafted 2026-12-17. Updated 2026-12-21 against every plan in `docs/` and `bluesky/`, the research transcripts
-(`docs/*.docx`) and the code as of commit b258072 ("B2 done").*
+(`docs/*.docx`) and the code as of commit b258072 ("B2 done"). Status refreshed 2026-12-29 against the code as of
+commit 2ef46e5 ("GUI tests: the Build menu's installer entries"): "Where we are" below, the status of features 34–39 in
+their headings, and a status note above "Proposed sequencing".*
 
 Companion docs: `ide-plan.md` (the IDE's milestones), `storage-and-caching.md` (caches), `nextgen-editor-plan.md`
 (struct layout, CFG ribbon, ownership tracing), `bluesky/bluesky.md` (feasibility of the visualization ideas),
-`class-view-plan.md`, `ide-bob-plan.md`, `ide-claude-panel-plan.md`, `debugger-plan.md`, `msi-tool-plan.md` (feature 40).
+`class-view-plan.md`, `ide-bob-plan.md`, `ide-claude-panel-plan.md`, `debugger-plan.md`, `msi-tool-plan.md` (feature 40),
+`remote-host-plan.md` (feature 41).
 
 ## Thesis
 
@@ -14,10 +17,39 @@ are **slow, opaque, and noisy**: typing lag, re-indexing, squiggles with no expl
 invisible macros. cpp_codetools should win on **responsiveness and transparency**, using libclang and Clang's C++
 libraries directly for all language analysis.
 
-## Where we are (2026-12-21)
+## Where we are (2026-12-29)
 
-Milestone 1 (edit-build-run loop), the Claude panel (C-0 to C-6), the class view (CL-0 to CL-5) and bob B-0 to B-2 are
-built. For the C++ language itself, the editor today has:
+**Built since 2026-12-21** (each with an "as built" section below or in `ide-plan.md`):
+
+| Area | What | Features |
+|---|---|---|
+| C++ language basics | F12, Ctrl+click, Switch Header/Source (Alt+O); find references with the kind filter; rename (F2); completion and signature help (52 ms median after an edit); hover with size, alignment, offsets and constant values; go to symbol / file; find in files with Replace all; names colored by meaning; Format Document / Selection / on save; quick fixes with the light bulb and "Fix all" | 20–28, 14 |
+| bob | The same navigation, rename, hover and names by meaning through `bobc --serve`; source debugging with breakpoints (B-6) | B-3 to B-6 |
+| Creating things | New File, Add Target, New Project with templates (incl. shared libraries and bob), MCP and Python | 34 (NP-0 to NP-4) |
+| Scripting | Embedded Python; host interfaces shared with MCP; events, scripts menu; Designer and debugger bindings | 37 (PY-0 to PY-4) |
+| Terminal | ConPTY terminal panel with tabs, profiles, links, find; Claude's shell in it | 38 (TM-0 to TM-3) |
+| Toolbars | Standard, Build, Debug, Designer and Claude toolbars; View → Toolbars, kept layout, overflow | 39 (TB-0 to TB-4) |
+| Git | Status, change bars, diff tab, Changes panel, blame, branches, push/pull, commit message; conflicts in the editor, three-way merge editor, History tab with branch graph, file history | 35a, 35b, 35c |
+| Large files | Typing 3–6 ms a key up to 50 MB; opening 2 MB in 0.8 s (VS Code 1.4 s); lowest memory of the three editors compared ([large-files.md](large-files.md)) | 1 |
+| Ports | newui's `cpptools` branch merged into its main line with the Linux and macOS ports (2026-12-27) | 36, step 1 |
+| Installer | MSI through `winstaller`; settings dialog and package building from the IDE in progress | 40 |
+| Run and debug | From the Products tab | — |
+
+**Biggest gaps now:**
+
+1. **Project index cost** (feature 8): still about 5 s a file. `projectindex.cpp` parses with `KeepGoing` only;
+   the planned `SkipFunctionBodies | LimitSkipFunctionBodiesToPreamble` change, with project headers indexed once on their
+   own, is not made yet.
+2. **No numbers on LLVM.** `run_bench.ps1` takes an LLVM tree, but `benchmarks.md` has results for this repo only. Index
+   cost and completion latency on LLVM decide whether "pro-level projects" holds.
+3. **clang-tidy and the Static Analyzer** (features 6, 7): nothing links `clangTidy` or the analyzer yet. The pieces they
+   feed are built (Problems rows with fixes, the light bulb, Fix all, the MCP and Python problem lists).
+4. **Debugger UI** (`debugger-plan.md`): the engine has conditional, hit-count and data breakpoints, memory, registers,
+   disassembly, threads and modules, but the IDE has no UI for them; no data tips, run to cursor, set next statement,
+   value editing or inline values. Windows only.
+5. **Analysis views** (M5): class layout (12), "why is this red?" (2), readable diagnostics (3) not started.
+
+**The C++ basics as of 2026-12-21**, before features 20–28:
 
 | Have | Where |
 |---|---|
@@ -31,7 +63,7 @@ built. For the C++ language itself, the editor today has:
 | `clangFormat` linked (used to format generated code) | `src/codegen/memberedits.cpp` |
 
 **What a user expects first** was missing from the editor when this was written. Features 20–28 below have all been built since
-(2026-12-28), but for the size, alignment and constant values in hover (23) and bob's names by meaning (26: bob has nothing to ask yet).
+(2026-12-28), including the size, alignment and constant values in hover (23) and bob's names by meaning (26).
 
 ### Corrections to the 2026-12-17 draft
 
@@ -43,6 +75,8 @@ built. For the C++ language itself, the editor today has:
 - Feature 1 said to add Clang `PrecompiledPreamble` through libtooling. libclang's session already keeps a preamble
   (CCE-17). Semantic tokens can come from that same session (`clang_annotateTokens`, cursor kinds), so feature 1 does
   not need libtooling. Use libtooling's preamble only if a libtooling-only feature needs a fast reparse.
+  (As built, 2026-12-28: a cursor walk, not `clang_annotateTokens`, which is slower on whole files and gets names in
+  macro arguments wrong; see feature 26.)
 - Several features are partly or fully built; the status column below says which.
 
 ## Features
@@ -66,7 +100,7 @@ All on the existing libclang session and project index. No new dependency.
 | 27 | Format document / selection / on save | `clangFormat`, already linked; `.clang-format` wins | **Built** 2026-12-28, see "Format document and quick fixes as built" |
 | 28 | Quick fixes from diagnostics (Ctrl+.) | `clang_getDiagnosticFixIt`; bob's fix-its (B-2) use the same UI | **Built** 2026-12-28, same section |
 
-### 34. New Project, New File, Add Target — *New* (2026-12-21); **priority raised 2026-12-22**
+### 34. New Project, New File, Add Target — **Built** (NP-0 to NP-4, 2026-12-22 to 2026-12-24)
 
 **Priority (user, 2026-12-22):** using the IDE day to day, not being able to create things is a gap felt at once. 34 now
 comes first, ahead of Python scripting (see "Proposed sequencing"), in the step order below. The smallest, most-used
@@ -115,10 +149,9 @@ needs an existing target).
   it for the first target.
 - Viability: Now. No new dependency; most of the work is the templates and a small dialog.
 
-### 35. Git integration — *New* (2026-12-21)
+### 35. Git integration — **Built**: 35a and 35b (2026-12-28), 35c (2026-12-29); what is left is listed at the end
 
-No git code in the IDE today (only the `.codetools\.gitignore` it writes). Replaces `ide-plan.md`'s "git status" (Later)
-and the "change marks against the last commit" idea.
+Replaced `ide-plan.md`'s "git status" (Later) and the "change marks against the last commit" idea.
 
 **Approach: run the user's `git.exe`, don't link libgit2.** It is what the main IDEs converged on: VS Code spawns the
 system git; JetBrains requires an installed git; Visual Studio 2015 used libgit2 and switched to git.exe in VS2017;
@@ -218,9 +251,18 @@ Things to get right from the start:
   out; In Graph shows the commit in the History tab.
 - **The Repository view's branches** are grouped by whether the main branch has them, with how many commits it lacks, or since when it has them;
   "Delete the N merged branches..." asks, then uses `git branch -d`.
-- **Not there**: deleted lines inline, what changed inside a submodule, staging single lines, the rest of 35c.
 
-### 36. Linux and macOS — *New* (2026-12-21)
+**What is left** (none of it started):
+- **Over MCP**: fetch, pull and push, and switching, creating or deleting branches. Left out on purpose so far: they are the user's.
+- **Going on with a rebase** in the IDE (`git rebase --continue`, skip, abort). Its conflicts can be settled and staged here; the rest is
+  for the terminal. The same for the later commits of a cherry-pick or revert of several.
+- **Starting a rebase, a cherry-pick or a revert**: the History tab is read only.
+- **Deleting a branch on a server.**
+- **Conflicts that aren't lines of text**: a file one side deleted, or one that isn't UTF-8, is not for the merge editor.
+- **Diffs**: deleted lines shown inline in the editor, staging single lines, what changed inside a submodule.
+- **Ask Claude** in the merge editor has only been tried with the fake sidecar, not with a real answer.
+
+### 36. Linux and macOS — *Step 1 built* (newui branches merged, 2026-12-27); steps 2–6 not started
 
 Checked 2026-12-21 against newui's `linuxport` (75d4fb7) and `macport` (b4a8732), both last committed 2026-12-19.
 
@@ -273,7 +315,7 @@ inline peek.
 Linux first: the WSL loop already exists for newui, and the toolchain matches the smoke runs. Without the debugger,
 about one milestone; the debugger about another.
 
-### 37. Python scripting — *New, scheduled early* (2026-12-21)
+### 37. Python scripting — **Built** (PY-0 to PY-4, 2026-12-23)
 
 Embedded Python in the IDE, as `ide-plan.md`'s "Scripting (future: Python)" section designs it, reusing curvy's
 (`jimcrafton/curvy`, branch `v2`, checked 2026-12-21 at 8275781: about 6,000 lines in `src/scripting/`, 2,900 in
@@ -369,7 +411,7 @@ newui (it shouldn't depend on Python).
 Viability: Now. No new subsystem beyond what curvy already runs; PY-1's refactor is the main cost and pays off for MCP too.
 On Linux/macOS (feature 36) it rides on the same runtime approach curvy will need.
 
-### 38. Terminal panel, and Claude's shell in it — *New* (2026-12-22)
+### 38. Terminal panel, and Claude's shell in it — **Built** (TM-0 to TM-3, 2026-12-22 to 2026-12-24)
 
 A real shell in a dock panel: PowerShell, cmd, or a developer prompt. `ide-plan.md` "Later" has listed "a terminal pane"
 since the start, but nobody had designed it. It isn't feature 37's console, which is a Python REPL for scripting the IDE.
@@ -445,7 +487,7 @@ Viability: Now. TM-0 to TM-2 touch no other lane's files (a new `ide/terminal/`,
 it waits for PY-1 (lane 1) or is written against its host interfaces. Risk: the grid view's text drawing goes through
 newui's text APIs, which lane 2 is changing; keep that layer thin.
 
-### 39. Toolbars — *New* (2026-12-22)
+### 39. Toolbars — **Built** (TB-0 to TB-4, 2026-12-27)
 
 **Why (user, 2026-12-22).** The IDE has menus and keys but no toolbars. Toolbars dock at the top: a base toolbar, plus
 toolbars that areas and editors add. The Designer's toolbar moves there, and Claude, Build and Debug get their own.
@@ -628,6 +670,25 @@ MSIX only for the Microsoft Store. **WiX is ruled out** (user's decision: too ha
   COM/shell handlers and services; no custom actions or drivers. Design, signing options, milestones MS-0 to MS-4:
   `msi-tool-plan.md`.
 - First test case: cpp_codetools itself (libclang, bundled Python, templates).
+
+### 41. Remote host development (Linux, then the Mac mini) — *New* (2026-12-29); not started
+
+codetools on Windows pushes the open project to a Linux machine, builds it there with the problems back in the editors, runs it, and
+debugs it with F5. The files stay on Windows. One small program on the host, `codetools_agent`, does the work there, over a single ssh (or
+WSL) connection: no open port, no sign-in of ours. Debugging goes through DAP to the host's own LLDB, or GDB. The Mac mini comes after
+Linux with the same steps. Design, security, risks and open decisions: `remote-host-plan.md`.
+
+| Step | Content | Status |
+|---|---|---|
+| RH-0 Connect | ssh and WSL connections, host settings, "Open terminal on host" | Not built |
+| RH-1 Agent | `codetools_agent`: messages, install and version check, what the host has | Not built |
+| RH-2 Push | Send what differs, before each build or with Push to Host | Not built |
+| RH-3 Build | Build on the host with the same presets; problems and Cancel work as here | Not built |
+| RH-4 Run and debug | F5 and Ctrl+F5 on the host, through DAP | Not built |
+| RH-5 Linux-aware editing | The host's headers and compile commands, so Linux code has no false errors | Not built |
+| RH-6 Remote folders | Files, git, index and search on the host: a separate decision | Not built |
+
+RH-0 to RH-3, in order, give the first useful result.
 
 ### 1. Never block a keystroke; layer semantics asynchronously — *Partly built*
 - Lexical highlighting on a worker: built (a whole-document pass each time). Keeping one `lex::SyntaxHighlighter` per
@@ -999,6 +1060,12 @@ integration, live project checks.
 
 ## Proposed sequencing
 
+**Status 2026-12-29.** Done from the table below: creating things (34), Python scripting (37), the M4
+language core apart from feature 2 (20–28 and 1's semantic layer), toolbars (39), terminal (38), git (35a–35c), ports
+step 1 (36). In progress: installers (40). Suggested next, in order: the index change and an LLVM benchmark run
+(feature 8; "Where we are", gaps 1 and 2), clang-tidy on save (feature 6's first part, into the built quick-fix path),
+the debugger UI over what the engine already does, then M5 starting with class layout (12).
+
 Proposal for `ide-plan.md`; to be decided. It puts the basics ahead of the analysis views that were proposed as
 milestone 4 on 2026-12-15, since those views land better in an editor people already navigate in.
 
@@ -1010,10 +1077,10 @@ milestone 4 on 2026-12-15, since those views land better in an editor people alr
 | **M5: analysis views** (was "milestone 4" in ide-plan) | 12 (layout + vtable), CFG ribbon, 6 (safety + ownership tracing), 3, 4 | `nextgen-editor-plan.md` order: layout → CFG → ownership |
 | M6: project-scale | 5 (build impact, include-cleaner), 8 (two-tier index), 9, 15, 17, 13, 29 | Needs the index work and stable parsing |
 | M7: refactoring and search | 7 (tidy fixes), 16, 11, 30 | Builds on the class-edit path |
-| Quick wins, any time | 31 (assembly view), 32 (GoogleTest), 33 (live project checks), 35a (git status + gutter change bars) | Cheap, mostly independent of the milestones |
+| Quick wins, any time | 31 (assembly view), 32 (GoogleTest), 33 (live project checks) | Cheap, mostly independent of the milestones |
 | Toolbars, soon | 39: TB-0 first (small, touches shared command registration), then TB-1 to TB-4 | Asked for by the user 2026-12-22; the Designer's bar moves into it |
 | Terminal, soon | 38: TM-0 to TM-2 any time; TM-3 (Claude's shell) after PY-1 | Unblocks Claude running tests and scripts in view; the user's shell in the IDE |
-| Git, after 35a | 35b (diff view, changes panel, blame, branches/push/pull, commit message), then 35c (conflicts, merge editor, history) | 35b alongside M4/M5; 35c on demand |
+| Git | 35: 35a to 35c **built** 2026-12-28/29; the rest is listed at the end of feature 35 | On demand |
 | Ports (Linux, then macOS) | 36: newui branch merge, headless Linux, editors into the view tree, IDE window, LLDB backend, GUI driver | Steps 1–3 can run alongside M4; editors into the view tree helps Windows too |
 | Installers | 40: template install rules with 34, then the Build Installer command (Inno, zip); settings page later | Small once 34 exists |
 | `winstaller`, the MSI tool (own repo, any time) | 40: MS-0 to MS-3 in `msi-tool-plan.md`; MS-4 connects it to the IDE | Independent of the IDE until MS-4 |

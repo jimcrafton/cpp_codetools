@@ -7,10 +7,11 @@
 - `lex` (static lib, std-lib only, `include/lex/`, `src/lex/`): lossless JSON5 lexer/parser, semantic diff, highlighting
 - `ide/`: the `codetools` IDE, the current direction (docs/ide-plan.md)
 - `extension/`: VS 2026 VSIX, FROZEN (no new work, keep it building; see `extension/CLAUDE.md`). `extension/NativeEditControls` is shared: it is the IDE's editors
-- `newui` (author's Win32/Blend2D UI framework): fetched via CMake FetchContent from `jimcrafton/newui.git` branch `cpptools` into `3rdparty/newui` (gitignored)
-- Always use braces for `for`/`while`/`do` loops; no single-line loops (a hook enforces this).
-- Always use braces for `if`/`then`/`else` blocks; no single-line if statements (a hook enforces this).
-- Do not commit or push; the user makes all commits.
+- `newui` (author's Win32/Blend2D UI framework): fetched via CMake FetchContent from `jimcrafton/newui.git` branch `main` into `3rdparty/newui` (gitignored; its own repo and commits)
+- Always use braces for `for`/`while`/`do` loops; no single-line loops.
+- Always use braces for `if`/`then`/`else` blocks; no single-line if statements.
+- Do not commit or push; the user makes all commits. At the end of a task, list every new file as well as the changed
+  ones, per repo (this one and `3rdparty/newui`), so they go in one commit.
 
 
 ## Conventions
@@ -51,15 +52,17 @@
   past it, and ask if a finding looks wrong. Take an entry out when its fix lands.
 
 ## Build
-- Needs a standalone LLVM install with `clang-c/Index.h`, `lib/libclang.lib`, `bin/libclang.dll`
-  (default `C:\Program Files\LLVM`, v19.1.0; override with `-DCPPCODETOOLS_LLVM_ROOT=<path>`).
-  VS's bundled clang-tidy/clang-format do NOT include these.
+- Needs LLVM + Clang 23.1.2 built from source (default `D:\code\LLVM-23.1.2`; override with
+  `-DCPPCODETOOLS_LLVM_ROOT=<path>`): libclang, and the Clang C++ libraries for `cpptools_codegen`, which llvm.org's
+  binary release and VS's bundled LLVM do NOT have. Debug builds also need the Debug install
+  (`D:\code\LLVM-23.1.2_debug`, `-DCPPCODETOOLS_LLVM_ROOT_DEBUG=<path>`).
 - Configure: `cmake -S . -B build`
 - Build. **Use the PowerShell tool, not Bash** (MSYS rewrites `/c` and breaks `cmd /c`):
 ```powershell
   cmd /c '"C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat" && cd /d D:\code\cpp_codetools && cmake --build build --config Debug --target cppoutline cpptools_tests'
 ```
-- Targets: `cpptools`, `cppoutline`, `cpptools_tests`, `lex`, `lex_tests`
+- Main targets: `codetools` (the IDE), `testharness`, `cppoutline`; test exes are `*_tests` (`unittests/CMakeLists.txt`)
+  and `codetools_guitests` (`guitest/`). The IDE is built from the `ninja-debug` / `ninja-release` presets.
 - Redirect build output to a log and grep for `error `/`Build FAILED`; inline output gets truncated.
 - New exe linking `libclang::libclang`: call `cpptools_copy_libclang_dll(target)`.
 - New `extension/NativeEditControls/*.cpp`: add to the `nativeeditcontrols_core` OBJECT library list only
@@ -74,7 +77,9 @@
 
 ## Tests
 - Run the built test exes directly (`unittests\...\*_tests.exe`, `--gtest_filter=` to narrow); never `ctest`.
+- `guitest` exes take over the mouse and keyboard: ask before each run (`*Mcp.*` tests don't).
 
 ## newui dependency gotchas
 - newui's `cmake/ReflectGen.cmake` requires `tools/reflectgen/.venv`. Our root CMakeLists bootstraps it on
-  first
+  first configure (needs Python and the network). By hand: `python -m venv .venv`, then `pip install -r requirements.txt`
+  in that folder.
