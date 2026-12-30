@@ -43,8 +43,11 @@ add_executable(codetools_guitests codetools_tests.cpp codetools_mcp_tests.cpp co
     codetools_terminal_tests.cpp
     codetools_command_tests.cpp
     codetools_installer_tests.cpp
+    codetools_hosts_tests.cpp
     codetools_scripting_tests.cpp
     codetools_theme_tests.cpp)
+# unittests: wslssh.h, the host the remote tests connect to.
+target_include_directories(codetools_guitests PRIVATE "${CMAKE_SOURCE_DIR}/unittests")
 # mcp: the MCP tests talk to the IDE over its pipe as a client would.
 target_link_libraries(codetools_guitests PRIVATE guitest_driver GTest::gtest_main mcp dwmapi)
 add_dependencies(codetools_guitests codetools cppdebug_fixture cppdebug_fixture_dll fake_sidecar)

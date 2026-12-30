@@ -27,6 +27,7 @@
 #include "git/MergeController.h"
 #include "git/RepositoryController.h"
 #include "git/SshKeyController.h"
+#include "remote/HostsController.h"
 #include "git/GitController.h"
 #include "git/GitDiffController.h"
 #include "git/HistoryController.h"
@@ -232,6 +233,9 @@ namespace codetools
             {"Claude/Ask Why the Program Stopped", "claude.askWhy"},
             {"Claude/New Conversation", "claude.newConversation"},
             {"Claude/Stop", "claude.stop"},
+            {"Tools/Connect to Host...", "remote.connect"},
+            {"Tools/Open Terminal on Host...", "remote.terminal"},
+            {"Tools/Disconnect from Host", "remote.disconnect"},
             {"Tools/Options...", "tools.options"},
         };
     }
@@ -306,6 +310,7 @@ namespace codetools
         branches_ = root.createOwned<BranchController>();
         repository_ = root.createOwned<RepositoryController>();
         sshKeys_ = root.createOwned<SshKeyController>();
+        hosts_ = root.createOwned<HostsController>();
         quickPick_ = root.createOwned<QuickPickController>();
         goTo_ = root.createOwned<GoToController>();
         findInFiles_ = root.createOwned<FindInFilesController>();
@@ -408,6 +413,7 @@ namespace codetools
         history_->bind(context_, *git_, *gitDiffs_, *branches_, *quickPick_);
         repository_->bind(context_, *git_, *gitDiffs_, *history_, *branches_, *changes_, *quickPick_, *sshKeys_);
         sshKeys_->bind(context_, *git_);
+        hosts_->bind(context_, *quickPick_, *terminal_, *workspace_, { options_.sshConfig, options_.hostHome });
         connect(changes_->onOpenConflicts, [this](ChangesController&, const std::string& file) {
             conflicts_->open(file);
             return newui::SyncReturn::Handled;
@@ -445,6 +451,7 @@ namespace codetools
         });
         connect(explorer_->onFolderChanging, [this](ExplorerController&, const std::string&) {
             run_->folderChanging();
+            hosts_->folderChanging();
             return newui::SyncReturn::Handled;
         });
         addViewCommands();
@@ -840,6 +847,7 @@ namespace codetools
         // The debugger first: ending the session wakes debug_* calls waiting for a stop, so the pipe's threads can be joined.
         debugger_->shutdown();
         run_->shutdown();
+        hosts_->shutdown();
         terminal_->shutdown();
         scripting_->shutdown();
         sshKeys_->shutdown();

@@ -60,6 +60,10 @@ namespace codetools
         // Whether the open folder's own git settings are trusted (docs/ide-mcp-security.md §7); changing it saves it.
         bool gitTrusted() const { return private_.gitTrusted; }
         void setGitTrusted(bool trusted);
+        bool hasFolder() const { return workspace_.has_value(); }
+        // The hosts (remote::Host::shown()) the user has connected the open folder to.
+        bool hostAllowed(const std::string& host) const;
+        void allowHost(const std::string& host);
 
         static std::filesystem::path privateRoot(const std::filesystem::path& sessionFile);
 

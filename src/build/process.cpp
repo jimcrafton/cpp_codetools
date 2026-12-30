@@ -1,5 +1,6 @@
 #include "build/process.h"
 
+#include "lines.h"
 #include "text.h"
 
 #include <windows.h>
@@ -161,7 +162,7 @@ bool Process::start(const ProcessOptions& options, LineHandler onLine, ExitHandl
     // Optional stderr pipe (its own lines) and stdin pipe (Process::write). Our ends are not inherited.
     Handle errorRead;
     Handle errorWrite;
-    if (options.errorLines) {
+    if (options.errorLines || options.rawErrors) {
         HANDLE r = nullptr;
         HANDLE w = nullptr;
         if (!::CreatePipe(&r, &w, &inherit, kOutputPipeBytes)) {
@@ -186,7 +187,7 @@ bool Process::start(const ProcessOptions& options, LineHandler onLine, ExitHandl
         ::SetHandleInformation(w, HANDLE_FLAG_INHERIT, 0);
     }
     HANDLE childInput = options.input ? inputRead.get() : nul.get();
-    HANDLE childError = options.errorLines ? errorWrite.get() : writeRaw;
+    HANDLE childError = errorWrite ? errorWrite.get() : writeRaw;
 
     Handle job(::CreateJobObjectW(nullptr, nullptr));
     if (!job) {
@@ -276,61 +277,12 @@ bool Process::start(const ProcessOptions& options, LineHandler onLine, ExitHandl
 
 namespace {
 
-// One output pipe and its partial line.
+// One output pipe.
 struct Stream {
     HANDLE pipe = nullptr;
-    LineHandler* handler = nullptr;
-    const ProcessOptions* options = nullptr;
-    std::string pending;
+    LineReader lines;
+    std::function<void(const char*, std::size_t)> raw;   // set: gets the bytes instead of `lines`
     bool done = false;
-    bool raw = false;         // to options->rawOutput
-    bool skipping = false;    // inside a line over options->maxLineBytes
-    size_t dropped = 0;
-
-    void oversize() {
-        if (options->oversizeLine) {
-            options->oversizeLine(dropped);
-        }
-        skipping = false;
-        dropped = 0;
-    }
-
-    void deliver(bool all) {
-        size_t start = 0;
-        for (size_t nl = pending.find('\n'); nl != std::string::npos; nl = pending.find('\n', start)) {
-            if (skipping) {
-                dropped += nl - start;
-                oversize();
-            } else if (options->maxLineBytes > 0 && nl - start > options->maxLineBytes) {
-                dropped = nl - start;
-                oversize();
-            } else {
-                std::string line = pending.substr(start, nl - start);
-                if (!line.empty() && line.back() == '\r') {
-                    line.pop_back();
-                }
-                if (*handler) {
-                    (*handler)(text::toUtf8(line));
-                }
-            }
-            start = nl + 1;
-        }
-        pending.erase(0, start);
-        if (options->maxLineBytes > 0 && pending.size() > options->maxLineBytes) {
-            skipping = true;   // don't buffer the rest of it
-            dropped += pending.size();
-            pending.clear();
-        }
-        if (all) {
-            if (skipping) {
-                dropped += pending.size();
-                oversize();
-            } else if (!pending.empty() && *handler) {
-                (*handler)(text::toUtf8(pending));
-            }
-            pending.clear();
-        }
-    }
 
     // Reads what is there; true when something was read.
     bool poll() {
@@ -352,11 +304,10 @@ struct Stream {
             return false;
         }
         if (raw) {
-            options->rawOutput(buffer, got);
-            return true;
+            raw(buffer, got);
+        } else {
+            lines.add(buffer, got);
         }
-        pending.append(buffer, got);
-        deliver(false);
         return true;
     }
 };
@@ -365,10 +316,9 @@ struct Stream {
 
 void Process::pump(LineHandler onLine, LineHandler onErrorLine, ExitHandler onExit) {
     HANDLE process = process_;
-    Stream out{readPipe_, &onLine, &options_};
-    Stream err{errorPipe_, &onErrorLine, &options_};
+    Stream out{readPipe_, {&onLine, &options_}, options_.rawOutput};
+    Stream err{errorPipe_, {&onErrorLine, &options_}, options_.rawErrors};
     err.done = errorPipe_ == nullptr;
-    out.raw = static_cast<bool>(options_.rawOutput);
     // Peek instead of a blocking read: a helper the build leaves running (mspdbsrv) can hold the pipe open after the
     // program itself has exited, and its output must not keep the build "running".
     bool exited = false;
@@ -383,8 +333,8 @@ void Process::pump(LineHandler onLine, LineHandler onErrorLine, ExitHandler onEx
         }
         exited = ::WaitForSingleObject(process, 15) == WAIT_OBJECT_0;
     }
-    out.deliver(true);
-    err.deliver(true);
+    out.lines.deliver(true);
+    err.lines.deliver(true);
     ::WaitForSingleObject(process, INFINITE);
     DWORD code = 0;
     ::GetExitCodeProcess(process, &code);

@@ -5,7 +5,7 @@
 #include "../ExplorerController.h"
 #include "../OutputController.h"
 #include "../WorkspaceController.h"
-#include "GitCredentials.h"
+#include "GitActOptions.h"
 #include "GitModel.h"
 
 #include <ExplorerModel.h>
@@ -110,8 +110,8 @@ namespace codetools
         workspace_ = &workspace;
         loop_ = &newui::RunLoop::current();
         model_ = createOwned<GitModel>();
-        credentials_ = createOwned<GitCredentials>();
-        credentials_->bind(context);
+        askpass_ = createOwned<Askpass>();
+        askpass_->bind(context, "git");
         pane_ = context.frame->rootView().findView<newui::StatusPane>("statusBranch");
         if (pane_ == nullptr)
         {
@@ -145,7 +145,7 @@ namespace codetools
         trust.checked = [this]() { return workspace_->gitTrusted(); };
         context.commands->add(userOnly(std::move(trust)));
         context.commands->add(mcpSafe({ "git.refresh", [this]() { refresh(); }, [this]() { return client_ != nullptr; } }));
-        context.commands->add(userOnly({ "git.stop", [this]() { credentials_->stopCommand(); }, [this]() { return !model_->action().empty(); } }));
+        context.commands->add(userOnly({ "git.stop", [this]() { askpass_->stopCommand(); }, [this]() { return !model_->action().empty(); } }));
     }
 
     void GitController::start()
@@ -163,9 +163,9 @@ namespace codetools
         {
             client_->stop();
         }
-        if (credentials_ != nullptr)
+        if (askpass_ != nullptr)
         {
-            credentials_->shutdown();
+            askpass_->shutdown();
         }
         reader_.stop();
         actor_.stop();
@@ -520,7 +520,7 @@ namespace codetools
             return false;
         }
         model_->setAction(action.name);
-        const auto options = std::make_shared<git::ActOptions>(credentials_->options());
+        const auto options = std::make_shared<git::ActOptions>(actOptions(askpass_->hooks()));
         actor_.add([this, client = client_, asked = repository_, loop = loop_, options, action = std::move(action), done = std::move(done)]() {
             git::Output last;
             bool ok = true;
@@ -550,7 +550,7 @@ namespace codetools
             }
             const std::string message = ok ? std::string() : last.err.empty() ? last.out : last.err;
             loop->post(this, [this, asked, ok, message, name = action.name, quiet = action.quiet, done]() {
-                credentials_->finished();
+                askpass_->finished();
                 model_->setAction(std::string());
                 if (asked != repository_)
                 {

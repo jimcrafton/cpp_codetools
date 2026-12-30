@@ -1,11 +1,15 @@
 #include "text.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <algorithm>
 #include <cctype>
 
 namespace build::text {
+
+#ifdef _WIN32
 
 std::wstring widen(const std::string& s) {
     if (s.empty()) {
@@ -51,6 +55,14 @@ std::string getEnv(const std::string& name) {
     value.resize(got);
     return narrow(value);
 }
+
+#else
+
+std::string toUtf8(const std::string& bytes) {
+    return bytes;
+}
+
+#endif
 
 std::string lower(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });

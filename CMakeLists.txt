@@ -532,6 +532,7 @@ cppdebug_copy_dbgeng(cppdebug_mcp)
 add_library(cppbuild STATIC
     src/build/text.cpp
     src/build/text.h
+    src/build/lines.h
     src/build/presets.cpp
     src/build/diagnostics.cpp
     src/build/process.cpp
@@ -680,7 +681,28 @@ if(MSVC)
     target_compile_options(git PRIVATE /utf-8)
 endif()
 
-# Started by git and ssh to ask the user for a password (ide/git/GitCredentials).
+# remote - the Linux and Mac hosts of docs/remote-host-plan.md: shell quoting, the ssh and WSL connections, the
+# agent and the messages with it.
+add_library(remote STATIC
+    src/remote/shell.cpp
+    src/remote/host.cpp
+    src/remote/sha256.cpp
+    src/remote/link.cpp
+    src/remote/agent.cpp
+    include/remote/shell.h
+    include/remote/host.h
+    include/remote/sha256.h
+    include/remote/link.h
+    include/remote/agent.h)
+target_include_directories(remote PUBLIC include)
+target_link_libraries(remote PUBLIC cppbuild mcp)
+if(MSVC)
+    target_compile_options(remote PRIVATE /utf-8)
+endif()
+
+include(cmake/agent.cmake)   # the program `remote` starts on a host
+
+# Started by git and ssh to ask the user for a password (ide/Askpass).
 add_executable(codetools_askpass src/git/askpass_main.cpp)
 target_link_libraries(codetools_askpass PRIVATE mcp)
 
@@ -969,6 +991,8 @@ add_executable(codetools
     ide/OptionsCatalog.cpp
     ide/OptionsDialog.cpp
     ide/OutputController.cpp
+    ide/Askpass.cpp
+    ide/remote/HostsController.cpp
     ide/ProjectCreator.cpp
     ide/ProjectTemplates.cpp
     ide/FileSearch.cpp
@@ -1000,7 +1024,6 @@ add_executable(codetools
     ide/git/HistoryModel.cpp
     ide/git/HistoryView.cpp
     ide/git/GitController.cpp
-    ide/git/GitCredentials.cpp
     ide/git/GitDiffController.cpp
     ide/git/GitEditorController.cpp
     ide/git/GitModel.cpp
@@ -1056,10 +1079,19 @@ add_executable(codetools
     ide/Workspace.cpp
     ide/WorkspaceController.cpp)
 target_include_directories(codetools PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/extension/NativeEditControls")
-target_link_libraries(codetools PRIVATE nativeeditcontrols_core mcp cppbuild claudepanel claudeview scripting git)
+target_link_libraries(codetools PRIVATE nativeeditcontrols_core mcp cppbuild claudepanel claudeview scripting git remote)
 target_compile_definitions(codetools PRIVATE CPPTOOLS_PYTHON_DEV_HOME="${CPPTOOLS_PYTHON_HOME}")
 # The bridge MCP clients start lives next to the IDE it launches.
 add_dependencies(codetools codetools_mcp codetools_askpass)
+if(TARGET codetools_agent)
+    add_dependencies(codetools codetools_agent)
+    get_property(multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+    if(multi_config)   # the exe is in a folder of its own: the hosts' programs go beside it
+        add_custom_command(TARGET codetools POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:codetools>/agents
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CODETOOLS_AGENT_PROGRAM} $<TARGET_FILE_DIR:codetools>/agents)
+    endif()
+endif()
 if(CPPTOOLS_GUI_AUTOMATION)
     target_link_libraries(codetools PRIVATE newui_automation)
     target_compile_definitions(codetools PRIVATE CPPTOOLS_GUI_AUTOMATION)

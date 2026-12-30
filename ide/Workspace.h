@@ -78,6 +78,7 @@ namespace codetools
         std::string debugSymbols;
         std::vector<DiagramViewState> diagramViews;   // least recently changed first
         bool gitTrusted = false;   // the repository's filters may run for what the IDE reads by itself
+        std::vector<std::string> hosts;   // the user connected the folder to them (remote::Host::shown())
     };
 
     class Workspace

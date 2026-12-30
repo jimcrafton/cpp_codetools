@@ -170,6 +170,20 @@ namespace codetools
         save();
     }
 
+    bool WorkspaceController::hostAllowed(const std::string& host) const
+    {
+        return std::find(private_.hosts.begin(), private_.hosts.end(), host) != private_.hosts.end();
+    }
+
+    void WorkspaceController::allowHost(const std::string& host)
+    {
+        if (!hostAllowed(host))
+        {
+            private_.hosts.push_back(host);
+            save();
+        }
+    }
+
     std::string WorkspaceController::diagramKey(const std::wstring& path) const
     {
         if (!workspace_ || path.empty())
@@ -293,6 +307,7 @@ namespace codetools
             const PrivateState now = workspace_->loadPrivate(notes);
             private_.claudeAlwaysAllow = now.claudeAlwaysAllow;
             private_.gitTrusted = now.gitTrusted;
+            private_.hosts = now.hosts;
             private_.claudeAlwaysAllowCommands = now.claudeAlwaysAllowCommands;
             parts_.mcp->setApprovedCommands(private_.claudeAlwaysAllowCommands);
             parts_.claude->setFolderAlwaysAllowed(private_.claudeAlwaysAllow);

@@ -77,6 +77,9 @@ namespace CodeToolsVsix
         // The terminal's shells (codetools IDE), ';'-separated, the default first: ide/terminal/TerminalProfiles.h.
         static constexpr Def kTerminalProfiles{ "CodeTools.terminal.profiles", "PowerShell; Command Prompt; Developer PowerShell" };
 
+        // The hosts the codetools IDE can connect to, ';'-separated: remote/host.h. Only ever from here, never from a project.
+        static constexpr Def kRemoteHosts{ "CodeTools.remote.hosts", "" };
+
         // The codetools IDE's toolbars as the user arranged them (ide/ToolbarsController.h, ToolbarLayout); empty: the default.
         static constexpr Def kToolbarsLayout{ "CodeTools.toolbars.layout", "" };
 

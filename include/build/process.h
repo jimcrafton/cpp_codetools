@@ -2,6 +2,8 @@
 // stdin is NUL or a pipe the owner writes to. The child and
 // everything it starts share one job object: kill() ends the whole tree, and so does destroying the Process. Low
 // priority by default, which the tree inherits, so a build does not starve the UI.
+// Linux and macOS (process_posix.cpp): the tree is a process group. On Linux everything started also carries a variable of the run, by which
+// kill() finds what left the group. A program that a signal ends has the exit code 128 + signal, as in a shell.
 #pragma once
 
 #include <filesystem>
@@ -19,7 +21,7 @@ struct NoCaseLess {
     bool operator()(const std::string& a, const std::string& b) const;
 };
 
-// Environment variables by name (case ignored, as Windows does). UTF-8.
+// Environment variables by name (on Windows case is ignored, as it does). UTF-8.
 using Environment = std::map<std::string, std::string, NoCaseLess>;
 
 Environment currentEnvironment();
@@ -41,6 +43,7 @@ struct ProcessOptions {
     bool lowPriority = true;
     bool input = false;              // stdin is a pipe fed by Process::write (else NUL)
     std::function<void(const char* data, std::size_t size)> rawOutput;   // set: stdout's bytes as they come, instead of lines
+    std::function<void(const char* data, std::size_t size)> rawErrors;   // the same for stderr, which then has its own pipe
     LineHandler errorLines;          // set: stderr gets its own pipe and lines (else it joins stdout)
     std::size_t maxLineBytes = 0;    // > 0: a longer line is dropped, not buffered, and reported to oversizeLine
     std::function<void(std::size_t bytes)> oversizeLine;   // worker thread
@@ -50,6 +53,13 @@ class Process;
 
 // Runs to the end and returns the exit code with every line; -1 (and `error`) when it cannot start.
 int runAndCapture(const ProcessOptions& options, std::vector<std::string>& lines, std::string& error);
+
+#ifndef _WIN32
+// For a program that adopts what its children leave (PR_SET_CHILD_SUBREAPER; Linux only, elsewhere nothing happens). What got away from its run
+// becomes our child: the first gives back the ended ones, the second ends them all, and every Process's program too.
+void reapOrphans();
+void endOrphans();
+#endif
 
 class Process {
 public:
@@ -85,12 +95,25 @@ private:
 
     ProcessOptions options_;   // this run's; the worker reads the line limits from it
     mutable std::mutex mutex_;
+#ifdef _WIN32
     void* job_ = nullptr;
     void* process_ = nullptr;
     void* readPipe_ = nullptr;
     void* errorPipe_ = nullptr;
+#else
+    void endTree() const;   // mutex_ is held
+
+    int pid_ = -1;          // the group's too
+    int readPipe_ = -1;
+    int errorPipe_ = -1;
+    std::string run_;       // "CODETOOLS_RUN=..." of this run
+#endif
     std::mutex inputMutex_;   // its own lock: a blocked write must not stop kill()
+#ifdef _WIN32
     void* inputPipe_ = nullptr;
+#else
+    int inputPipe_ = -1;
+#endif
     bool killed_ = false;
     bool running_ = false;
     std::thread worker_;

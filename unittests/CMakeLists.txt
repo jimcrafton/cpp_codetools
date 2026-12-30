@@ -111,6 +111,17 @@ if(MSVC)
     target_compile_options(cppbuild_tests PRIVATE /utf-8)
 endif()
 
+# remote_tests - the hosts of docs/remote-host-plan.md, against WSL when there is one (wslssh.h: over ssh too).
+add_executable(remote_tests test_remote.cpp test_remote_agent.cpp test_remote_link.cpp wslssh.h)
+target_compile_definitions(remote_tests PRIVATE AGENT_PROGRAMS="${CODETOOLS_AGENT_DIR}")
+if(TARGET codetools_agent)
+    add_dependencies(remote_tests codetools_agent)
+endif()
+target_link_libraries(remote_tests PRIVATE remote GTest::gtest_main)
+if(MSVC)
+    target_compile_options(remote_tests PRIVATE /utf-8)
+endif()
+
 # claudepanel_tests - SidecarHost against a scripted fake sidecar (also used by the GUI tests).
 add_executable(fake_sidecar fake_sidecar.cpp)
 target_link_libraries(fake_sidecar PRIVATE mcp)

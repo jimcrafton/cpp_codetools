@@ -33,7 +33,7 @@ namespace CodeToolsVsix
 namespace codetools
 {
     class ExplorerController;
-    class GitCredentials;
+    class Askpass;
     class GitModel;
     class WorkspaceController;
 
@@ -145,7 +145,7 @@ namespace codetools
         WorkspaceController* workspace_ = nullptr;
         newui::RunLoop* loop_ = nullptr;
         GitModel* model_ = nullptr;               // owned (createOwned)
-        GitCredentials* credentials_ = nullptr;   // owned (createOwned)
+        Askpass* askpass_ = nullptr;   // owned (createOwned)
         newui::StatusPane* pane_ = nullptr;       // in the window's tree
         std::filesystem::path git_;
         bool gitLooked_ = false;

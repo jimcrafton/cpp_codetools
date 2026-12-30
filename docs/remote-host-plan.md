@@ -1,6 +1,6 @@
 # Remote host development: plan
 
-*Drafted 2026-12-29 against commit 6513e49; revised the same day: a small agent on the host comes first, and LLDB is the preferred debugger. Feature 41 in `feature-roadmap.md`. Nothing here is built.*
+*Drafted 2026-12-29 against commit 6513e49; revised the same day: a small agent on the host comes first, and LLDB is the preferred debugger. Feature 41 in `feature-roadmap.md`. Built so far: RH-0 and RH-1.*
 
 Goal: codetools on Windows pushes the open project to a Linux machine, builds it there with problems back in the editors, runs it, and debugs it with F5.
 
@@ -33,7 +33,7 @@ Goal: codetools on Windows pushes the open project to a Linux machine, builds it
 | GDB 14 or later, with Python | Linux | RH-4 | Fallback when there is no usable `lldb-dap` |
 | json5 (have it) | Linked, both sides | Message headers, DAP | Header-only, std-only |
 | libclang 23.1.2 (have it) | Linked, Windows | RH-5 | Parses with a Linux target triple |
-| musl toolchain | Build time only | The agent | One static binary runs on any distro; one build each for x86_64 and arm64 |
+| A C++ compiler and CMake in WSL | Build time only | The agent | One static binary runs on any distro; one build each for x86_64 and arm64 |
 
 **Looked at and not chosen**
 
@@ -56,7 +56,7 @@ Goal: codetools on Windows pushes the open project to a Linux machine, builds it
 | `build::Process`: raw bytes, stdin, kill | Runs the one `ssh.exe` |
 | `build::BobServer` (`bobc --serve`, JSON lines over a pipe) | The same shape as the agent's client: a helper process, requests, answers, restarts |
 | `DiagnosticParser` reads GCC/Clang output | Needs only path mapping |
-| `codetools_askpass` and `GitCredentials` (sets `SSH_ASKPASS`) | Passphrase and host-key questions; pull the pipe and dialog out of `ide/git` for both to share |
+| `codetools_askpass` and `ide/Askpass` (sets `SSH_ASKPASS`) | Passphrase and host-key questions, for git and hosts (shared since RH-0) |
 | Custom terminal profiles | A remote shell works today: `Dev box = ssh -t me@devbox` in `CodeTools.terminal.profiles` |
 | `setProjectCompileDatabase()` | Points the editor at a translated `compile_commands.json` |
 | Panels read `dbg::Snapshot`, `StackFrame`, `Variable` | The debugger UI can stay the same over another session type |
@@ -92,6 +92,18 @@ So LLDB 20 is the minimum for the preferred path. Check the advertised capabilit
 - ssh joins its arguments into one string for the login shell. Send `sh -c '<script>'` with one POSIX quoting function, tested hard. Reject host names starting with `-`.
 - OpenSSH on Windows has no connection sharing (ControlMaster), so every separate command would be a new handshake. One long-lived connection avoids that.
 
+**As built (RH-0, 2026-12-29).** The library is `remote` (`include/remote/`, `src/remote/`), the UI is `ide/remote/HostsController`, and
+ssh's questions go through `ide/Askpass`, which git uses too.
+
+- Hosts: the setting `CodeTools.remote.hosts` (Options > Remote Hosts), such as `Dev box = ssh me@devbox; Ubuntu = wsl Ubuntu`. An address that
+  could be an option or a command (`-oProxyCommand=...`, `&`, `$(...)`) is refused.
+- Tools > Connect to Host, Open Terminal on Host and Disconnect from Host; the hosts are also in the Terminal panel's + menu. All three commands are
+  the user's only: not for MCP, Claude or scripts. Opening a project connects to nothing.
+- ssh always gets `StrictHostKeyChecking=ask` and `ClearAllForwardings=yes`, over what the user's ssh config says. When nothing can show a
+  question it also gets `BatchMode=yes`: without it ssh waits for an answer on a console nobody sees, for ever (a test found that).
+- Tests: `remote_tests` against WSL, and over ssh to an sshd in WSL reached through a pipe, with keys made for each test
+  (`unittests/wslssh.h`; `unittests/fixtures/remote/get_sshd.sh` gets the sshd, unpacked and not installed). 30 hard arguments arrive unchanged.
+
 ### Agent (`codetools_agent`)
 
 - C++17, std + POSIX + json5. A new target in this repo; shares `include/remote/` (messages, framing) with the IDE.
@@ -102,6 +114,24 @@ So LLDB 20 is the minimum for the preferred path. Check the advertised capabilit
 - **Operations, first version:** host info and tools found; file hashes for a folder; write, delete and read files; start a process (arguments, folder, environment), its input, output, signal and exit code. Later: file watching, a terminal.
 - **Processes** each run in their own process group, so Cancel ends the whole tree. When the connection closes, the agent ends everything it started, then itself.
 
+**As built (RH-1, 2026-12-30).** The host's side is `src/agent`, codetools' side `remote::Agent`, the messages `remote::Link` (both sides use it).
+
+- One connection does it all: the shell script says what the host is, says whether the agent is there, takes it when it isn't, and becomes it. So a
+  passphrase is asked once. The agent's folder is `~/.codetools/agent/<hash of the program>/`, so there is no version to compare; old ones stay.
+- **Asks first:** the first connection of a folder to a host asks, and so does putting the program there. The folder's hosts are in its private
+  state, not in the project. Opening another folder disconnects.
+- Messages: 32 KB of data at most in one, 512 KB under way per channel, channels in turn. Damaged or oversized messages end the connection.
+- Jobs: `process` (arguments, folder, environment, input, both outputs as bytes, exit code, cancel) and `tools`. File jobs come with RH-2.
+- `build::Process` for Linux and macOS is `src/build/process_posix.cpp`, for feature 36 too. A run's processes are ended by their group and, on Linux,
+  by a variable that all of them carry, so one that left the group ends as well. The agent also adopts orphans, collects the ended ones, and ends
+  the rest when it goes. A Mac has only the group: something that leaves it there would stay.
+- The agent ends when its input does, on a signal, or after 5 minutes without a word (codetools says one every 30 seconds).
+- Tools are looked for with the PATH of the user's login shell, which plain ssh doesn't give.
+- **Building it:** `cmake/agent.cmake` builds it with the C++ compiler and CMake in WSL, static, into `<build folder>/agents`, and the installer ships
+  that folder. Only Linux x86_64 so far. The static program uses the distribution's glibc, not musl. For arm64 or a Mac: run `src/agent/build.sh`
+  there and put the result in the same folder. Without WSL the IDE builds, and says it has no helper program when a host needs one.
+- Tests: `agent_tests` on Linux (16: the POSIX `Process`, the messages), `remote_tests` from Windows against WSL, directly and over ssh.
+
 ### Paths
 
 - `RemotePath` is a string-based POSIX path type, not `std::filesystem::path`. `PathMap` converts both ways for one project and host: source folder, build folder, header cache.
@@ -111,6 +141,7 @@ So LLDB 20 is the minimum for the preferred path. Check the advertised capabilit
 1. File list: `git ls-files --cached --others --exclude-standard` through `git::Client::query()`; without git, a folder walk with default excludes. `.git` and build folders are never sent.
 2. The agent returns the hashes of what the host has (cached by size and time); codetools sends only what differs. Each file is written to a temporary name, then renamed.
 3. Delete on the host only files that *we* pushed earlier and that are gone locally. Never clear a folder we did not create.
+   A file that changed on the host since we sent it is neither overwritten nor deleted: the push stops before changing anything and lists them.
 4. Runs before each remote build, after unsaved files are saved. Also a command: **Push to Host**.
 
 Details that will bite otherwise:
@@ -129,6 +160,20 @@ Details that will bite otherwise:
 - Configure writes the CMake File API query on the host, then fetches the reply and `compile_commands.json` into `.codetools/remote/<host>/`. Targets come from `cmakemodel` as now.
 - A parser wrapper maps host paths to local ones before `DiagnosticParser`, so problems, squiggles and Ctrl+click in Output work. A file with no local copy (a system header) opens read-only, fetched on demand.
 
+### Programs built on Windows (bob)
+
+`bobc --target=linux` makes Linux programs on Windows, so for bob the host needs no compiler:
+
+- **RH-2, push and run:** build here, send the program and the data files the user names, set the executable bit, run it through the agent with its
+  output in the IDE, and end it with Stop. It is for any Linux program built here, not only bob's. The agent reports the host's libc version, and a
+  program that needs a newer one is refused before it is sent (bob needs glibc 2.34).
+- **RH-3, build on the host:** C++ first. bob joins when `bobc` runs on Linux.
+- **RH-4, debug:** the debugger starts the pushed program, and source paths in its debug information are Windows paths, so `PathMap` leaves them
+  alone. bob needs `bobc -g` for Linux (LX-18).
+
+bob's Linux port is moving fast (2026-12-29: almost complete, says the user): read its `docs/porting.md`, "Linux port status", again at the start of
+RH-2, RH-3 and RH-4.
+
 ### Run and debug
 
 - Pull an interface, `dbg::IDebugSession`, out of `DebugSession`'s public methods. The dbgeng class implements it unchanged. `DebugController` and `DebugService` take the interface. Do this first and on its own; the existing tests cover it.
@@ -141,7 +186,7 @@ Details that will bite otherwise:
 - **Program input:** first version shows output only. Interactive programs come next, through DAP's `runInTerminal` and a terminal tab.
 - **Attach** may be refused by `kernel.yama.ptrace_scope`. Explain it in the error; do not change the host's setting.
 
-This differs from feature 36, which plans the Linux port's debugger on LLDB's SB API. `DapSession` would serve the local Linux and macOS ports too, so I suggest it replaces that item: one backend instead of two.
+`DapSession` serves the local Linux and macOS ports (feature 36) too, with the adapter as a local process: one backend instead of two.
 
 ### Editing Linux code on Windows (RH-5)
 
@@ -168,7 +213,7 @@ Without this, a file that includes `<unistd.h>` shows false errors, and `#ifdef 
 |---|---|---|---|
 | **RH-0 Connect** | `HostConnection` (ssh, WSL), quoting, probe, host settings, shared askpass, "Open terminal on host" | Small–medium | The IDE connects and shows the host's OS and CPU |
 | **RH-1 Agent** | POSIX `Process`, framing, channels, install and version check, host info, static builds | Medium–large | The IDE lists the host's compiler, CMake and debugger versions through the agent; closing the connection leaves nothing running |
-| **RH-2 Push** | `RemotePath`, `PathMap`, `RemoteSync`, Push to Host | Small–medium | Edit one file, push, only that file is sent; delete and rename work |
+| **RH-2 Push** | `RemotePath`, `PathMap`, `RemoteSync`, Push to Host; push and run a program built here | Small–medium | Edit one file, push, only that file is sent; delete and rename work; a file changed on the host stops the push; a bob program built here runs on the host with its output in the IDE |
 | **RH-3 Build** | `build::Runner`, `RemoteCMakeBackend`, preset host name, path-mapped problems, cancel | Medium | A compile error on Linux is a squiggle on Windows; Cancel leaves nothing running there |
 | **RH-4 Run and debug** | `IDebugSession`, `DapSession`, remote F5 / Ctrl+F5, core dumps later | Large | F5 stops at a breakpoint in a Linux program with both LLDB and GDB; panels and MCP debug tools work |
 | **RH-5 Linux-aware editing** | Header cache, translated compile commands | Medium | No false errors in a POSIX source file |
@@ -188,7 +233,9 @@ RH-0 to RH-3 are in order. RH-4's interface extraction can start any time, and s
 - **DAP adapters differ.** One request ended lldb-dap 18. Keep a table of what works by version, and treat an adapter exit as a normal "debugging ended".
 - **One connection carries everything,** so a bug in the channel limits can freeze a debug session during a push. Test exactly that.
 - **Dropped connection** ends the build or debug session. Say so, and reconnect on demand, not in a loop. Builds that survive a disconnect are out of scope at first.
-- **ssh from Windows is untested here.** Measure in RH-0: time to connect, and round trip on an open connection.
+- **ssh from Windows, measured in RH-0** (to an sshd in WSL on this computer, so without a real network): connecting and one command 0.11 to
+  0.13 s, 0.25 s the first time; round trip on an open connection 0.52 ms median, 0.65 ms at the 95th percentile. A command through `wsl.exe`
+  takes 0.08 to 0.15 s. Still to try: a real network, and a Mac.
 
 ## Decisions
 
@@ -196,12 +243,17 @@ Agreed 2026-12-29:
 
 - A small agent on the host, over ssh, before push and build; no WSS server or Protobuf.
 - LLDB preferred, GDB as the fallback, both through DAP on the host.
+- **Files stay on Windows and are pushed** (was open decision 1). Remote folders stay RH-6, a separate decision for later. Before a push
+  overwrites or deletes a file, it checks that the host's copy is still what we last sent; if not, it stops and says which files changed.
+- **`DapSession` is the debugger for the Linux and macOS ports too** (was open decision 2), with the adapter as a local process; it replaces
+  feature 36's LLDB SB API backend. Windows keeps dbgeng. If DAP is too narrow for something, a small helper on LLDB's C++ API covers that part.
 
-Still open:
+- **RH-0 to RH-3 now, in order, on master** (was open decision 3), each meeting its "Done when" against WSL before the next. Then stop: when RH-4
+  starts is decided after RH-3.
+- **A program built here can run and be debugged on the host, with no build step there** ("Programs built on Windows" below). Push and run
+  comes with RH-2, debugging with RH-4.
 
-1. Files stay on Windows and are pushed (what this plan assumes), or go straight to remote folders?
-2. `DapSession` as the debugger for the Linux and macOS ports too, replacing feature 36's SB API plan (recommended)?
-3. Where it goes in the sequence: RH-0 to RH-3 are mostly independent of the editor work and could be a parallel lane.
+None open.
 
 ## References
 

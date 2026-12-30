@@ -48,6 +48,7 @@ namespace codetools
     class RepositoryController;
     class SshKeyController;
     class GitController;
+    class HostsController;
     class GitDiffController;
     class HistoryController;
     class GitEditorController;
@@ -74,6 +75,8 @@ namespace codetools
         std::string claudeScenario;           // --claude-scenario: the fake sidecar's scenario
         std::filesystem::path claudeToolLog;  // --claude-tool-log: the tool log's folder
         bool restoreFolder = true;   // --no-restore: start without the last folder
+        std::filesystem::path sshConfig;           // --ssh-config: tests connect with this instead of ~/.ssh/config
+        std::string hostHome;                      // --test-host-home: and with this as the host's home folder
         std::filesystem::path claudeAccountReply;  // --claude-account-reply: tests read the account's usage from this file
         // --test-class-edit: tests only. Edit > Apply Test Class Edit applies the class edit this json5 file describes
         // (CL-3a has nothing in the UI that makes one yet), with the test check registered.
@@ -158,6 +161,7 @@ namespace codetools
         BranchController* branches_ = nullptr;
         RepositoryController* repository_ = nullptr;
         SshKeyController* sshKeys_ = nullptr;
+        HostsController* hosts_ = nullptr;
         LanguageCommandsController* languageCommands_ = nullptr;   // owned (createOwned)
         ReferencesController* references_ = nullptr;   // owned (createOwned), as the next three
         QuickPickController* quickPick_ = nullptr;

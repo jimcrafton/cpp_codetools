@@ -1,8 +1,8 @@
 #include "SshKeyController.h"
 
 #include "../CommandsController.h"
+#include "GitActOptions.h"
 #include "GitController.h"
-#include "GitCredentials.h"
 #include "GitModel.h"
 #include "SshKeyDialog.h"
 
@@ -28,9 +28,9 @@ namespace codetools
         context_ = &context;
         git_ = &git;
         loop_ = &newui::RunLoop::current();
-        credentials_ = createOwned<GitCredentials>();
-        credentials_->bind(context);
-        connect(credentials_->onAsked, [this](GitCredentials&, const std::string& prompt, std::optional<std::string>& answer) {
+        askpass_ = createOwned<Askpass>();
+        askpass_->bind(context, "ssh");
+        connect(askpass_->onAsked, [this](Askpass&, const std::string& prompt, std::optional<std::string>& answer) {
             return answered(prompt, answer) ? newui::SyncReturn::Handled : newui::SyncReturn::Ignored;
         });
         context.commands->add(userOnly({ "git.sshKeys", [this]() {
@@ -60,8 +60,8 @@ namespace codetools
             return;
         }
         ++run_;
-        credentials_->stopCommand();
-        credentials_->shutdown();
+        askpass_->stopCommand();
+        askpass_->shutdown();
         worker_.stop();
         loop_->cancelPosts(this);
     }
@@ -126,8 +126,8 @@ namespace codetools
         const bool chosen = dialog.showModal(context_->frame) == newui::DialogResult::Ok && dialog.choice().has_value();
         dialog_ = nullptr;
         ++run_;
-        credentials_->stopCommand();
-        credentials_->finished();
+        askpass_->stopCommand();
+        askpass_->finished();
         passphrase_.clear();
         if (chosen)
         {
@@ -170,7 +170,7 @@ namespace codetools
     {
         making_ = true;
         passphrase_ = passphrase;
-        const git::ActOptions options = credentials_->options(dialog_);
+        const git::ActOptions options = actOptions(askpass_->hooks(dialog_));
         worker_.add([this, run = run_, tools = tools_, folder = folder_, key, options]() {
             const git::Output made = git::makeKey(tools, key, options);
             const std::string problem = made.ok() ? std::string() : made.err.empty() ? std::string("ssh-keygen failed") : made.err;
@@ -178,7 +178,7 @@ namespace codetools
             answer([this, run, keys = std::move(keys), file = key.file, problem]() {
                 if (run == run_ && dialog_ != nullptr)
                 {
-                    credentials_->finished();
+                    askpass_->finished();
                     passphrase_.clear();
                     dialog_->keyMade(keys, file, problem);
                 }
@@ -191,13 +191,13 @@ namespace codetools
         making_ = false;
         agreed_ = fingerprint;
         seen_.clear();
-        const git::ActOptions options = credentials_->options(dialog_);
+        const git::ActOptions options = actOptions(askpass_->hooks(dialog_));
         worker_.add([this, run = run_, tools = tools_, host, key, options]() {
             const git::Output output = git::tryKey(tools, host, key, options);
             answer([this, run, output]() {
                 if (run == run_ && dialog_ != nullptr)
                 {
-                    credentials_->finished();
+                    askpass_->finished();
                     dialog_->tried(git::resultOfTry(output), seen_);
                 }
             });

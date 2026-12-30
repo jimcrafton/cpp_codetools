@@ -107,6 +107,7 @@ namespace codetools
               "Folders for every project you open, separated by ; in a list. A change applies from the next build." },
             { "Debugger", "Debugger", "Debugging C++ and bob programs." },
             { "Terminal", "Terminal", "The Terminal panel." },
+            { "Remote Hosts", "Remote Hosts", "The Linux and Mac computers you connect to. Opening a project never connects." },
             { "Claude", "Claude", "The Claude panel and what MCP clients may do in this window." },
             { "Claude/Panel", "Panel", "The Claude panel. It never starts a paid call by itself." },
             { kCommands, "Commands",
@@ -201,6 +202,9 @@ namespace codetools
             textOption(S::kTerminalProfiles, "Terminal", "Profiles",
                        "The shells a new tab offers, separated by ; and the default first: PowerShell, Command Prompt, Developer PowerShell, "
                        "or your own as Name = command line."),
+            textOption(S::kRemoteHosts, "Remote Hosts", "Hosts",
+                       "The Linux and Mac computers you connect to, separated by ;. Such as Dev box = ssh me@devbox; Ubuntu = wsl Ubuntu. "
+                       "ssh uses your own ssh config and keys."),
             intOption(S::kClaudeMaxTurns, "Claude/Panel", "Steps per prompt",
                       "Model calls per prompt before the panel stops and offers Continue.", 1, 500, "steps"),
             textOption(S::kClaudeModels, "Claude/Panel", "Models",

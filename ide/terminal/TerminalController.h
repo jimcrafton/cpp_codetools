@@ -5,6 +5,7 @@
 #include "TerminalProfiles.h"
 
 #include <newui/controllers.h>
+#include <newui/delegate.h>
 #include <newui/geometry.h>
 
 #include <cstddef>
@@ -35,6 +36,10 @@ namespace codetools
         // without the keyboard; it stays behind while the user is in another terminal. Returns the run's id, or throws HostError.
         unsigned long long runCommand(CommandRun::Request request);
         CommandRun& commandRun() { return *run_; }
+        // A tab of its own for the user, with the keyboard.
+        void open(const TerminalProfile& profile);
+        // Asked when the + menu opens: what else to offer, after the setting's profiles.
+        newui::Delegate<TerminalController, std::vector<TerminalProfile>& /*more*/> onMoreProfiles;
         // Ends the shells and everything they started (the window is closing).
         void shutdown();
 

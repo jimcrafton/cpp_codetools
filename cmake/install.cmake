@@ -16,6 +16,9 @@ install(FILES "${CPPCODETOOLS_LIBCLANG_DLL}" DESTINATION . COMPONENT codetools)
 # For Build Installer in the installed IDE.
 install(PROGRAMS "${CPPCODETOOLS_WINSTALLER}" DESTINATION . COMPONENT codetools)
 
+# The programs for remote hosts: what this build made, and what was built elsewhere and put there (cmake/agent.cmake).
+install(DIRECTORY "${CODETOOLS_AGENT_DIR}/" DESTINATION agents COMPONENT codetools FILES_MATCHING PATTERN "codetools_agent-*" PATTERN "*.new" EXCLUDE)
+
 # The debugger engine, as cppdebug_copy_dbgeng() puts it beside the exe. Missing files stop the install, not the build.
 foreach(dll dbgeng.dll dbghelp.dll dbgcore.dll dbgmodel.dll symsrv.dll)
     install(FILES "${CPPDEBUG_DBGENG_DIR}/${dll}" DESTINATION . COMPONENT codetools)

@@ -297,7 +297,7 @@ inline peek.
 | Claude usage lookup | WinHTTP (`account_usage.cpp`) | libcurl, or the Python sidecar | Small |
 | Text offsets | `lex`/`analyzeCpp` on `std::wstring` (32-bit `wchar_t` on both) | Make editor and `lex` offsets agree with newui's UTF-16 text | Small–medium |
 | Code-size view | COFF only | LLVM object library | Small–medium |
-| Debugger | `src/dbg/session.cpp` (~1,500 lines) on dbgeng + CodeView; `include/dbg/session.h` is std-only | A second backend on LLDB's SB API (launch, attach, breakpoints, stepping, variables, memory, core files); macOS signing/entitlements, Linux ptrace permission | Large |
+| Debugger | `src/dbg/session.cpp` (~1,500 lines) on dbgeng + CodeView; `include/dbg/session.h` is std-only | Feature 41's `DapSession` (RH-4) with a local `lldb-dap` or GDB (decided 2026-12-29, instead of a backend on LLDB's SB API); macOS signing/entitlements, Linux ptrace permission | Small–medium after RH-4 |
 | GUI tests, GUI benchmark | `GuiDriver`: Win32 `SendInput` + named pipe | The ports' automation socket with in-app input injection; keeps the 20 GUI test files | Medium |
 | LLVM 23.1.2 per platform | From-source Windows build | The same version built per platform (libclang, libtooling, LLDB if used); distro/Homebrew LLVM won't match the C++ API | Build time |
 | VS extension | Frozen | Left out of non-Windows builds | — |
@@ -309,7 +309,7 @@ inline peek.
 2. Headless cpp_codetools on Linux (WSL): libraries, unit tests, `cpptools_bench`; process and socket ports.
 3. Editors into the view tree, on Windows.
 4. The IDE window on Linux, then macOS (the platform glue above).
-5. The LLDB debugger backend.
+5. The debugger: RH-4's `DapSession` with a local adapter.
 6. `GuiDriver` on the socket transport (GUI tests and benchmark).
 
 Linux first: the WSL loop already exists for newui, and the toolchain matches the smoke runs. Without the debugger,
@@ -678,12 +678,12 @@ MSIX only for the Microsoft Store. **WiX is ruled out** (user's decision: too ha
 codetools on Windows pushes the open project to a Linux machine, builds it there with the problems back in the editors, runs it, and
 debugs it with F5. The files stay on Windows. One small program on the host, `codetools_agent`, does the work there, over a single ssh (or
 WSL) connection: no open port, no sign-in of ours. Debugging goes through DAP to the host's own LLDB, or GDB. The Mac mini comes after
-Linux with the same steps. Design, security, risks and open decisions: `remote-host-plan.md`.
+Linux with the same steps. Design, security, risks and decisions: `remote-host-plan.md`.
 
 | Step | Content | Status |
 |---|---|---|
-| RH-0 Connect | ssh and WSL connections, host settings, "Open terminal on host" | Not built |
-| RH-1 Agent | `codetools_agent`: messages, install and version check, what the host has | Not built |
+| RH-0 Connect | ssh and WSL connections, host settings, "Open terminal on host" | Built 2026-12-29, unit and GUI tests pass |
+| RH-1 Agent | `codetools_agent`: messages, install and version check, what the host has | Built 2026-12-30 for Linux x86_64, unit and GUI tests pass |
 | RH-2 Push | Send what differs, before each build or with Push to Host | Not built |
 | RH-3 Build | Build on the host with the same presets; problems and Cancel work as here | Not built |
 | RH-4 Run and debug | F5 and Ctrl+F5 on the host, through DAP | Not built |
@@ -1083,7 +1083,7 @@ milestone 4 on 2026-12-15, since those views land better in an editor people alr
 | Toolbars, soon | 39: TB-0 first (small, touches shared command registration), then TB-1 to TB-4 | Asked for by the user 2026-12-22; the Designer's bar moves into it |
 | Terminal, soon | 38: TM-0 to TM-2 any time; TM-3 (Claude's shell) after PY-1 | Unblocks Claude running tests and scripts in view; the user's shell in the IDE |
 | Git | 35: 35a to 35c **built** 2026-12-28/29; the rest is listed at the end of feature 35 | On demand |
-| Ports (Linux, then macOS) | 36: newui branch merge, headless Linux, editors into the view tree, IDE window, LLDB backend, GUI driver | Steps 1–3 can run alongside M4; editors into the view tree helps Windows too |
+| Ports (Linux, then macOS) | 36: newui branch merge, headless Linux, editors into the view tree, IDE window, debugger (41's `DapSession`), GUI driver | Steps 1–3 can run alongside M4; editors into the view tree helps Windows too |
 | Installers | 40: template install rules with 34, then the Build Installer command (Inno, zip); settings page later | Small once 34 exists |
 | `winstaller`, the MSI tool (own repo, any time) | 40: MS-0 to MS-3 in `msi-tool-plan.md`; MS-4 connects it to the IDE | Independent of the IDE until MS-4 |
 | Research, demand-driven | 18, 19, the register's Research rows | Spike first |
@@ -1102,7 +1102,7 @@ files, or a different repo.
 | **3. Self-contained new code** | 34 first (NP-0 New File, NP-1 Add Target, NP-2 New Project, NP-3 templates; priority raised 2026-12-22); COFF → LLVM object library; 36 step 2 pieces (`process.cpp` on POSIX, MCP pipe → Unix socket, CMake guards); doc and tracker drift fixes | `src/cmakemodel`, templates, `src/analysis/coffobj.cpp`, `src/build/process.cpp`, `src/mcp/pipe.cpp` | 34 **done** 2026-12-24 (NP-0 to NP-4); the rest now | — (34's MCP tool after PY-1) |
 | **4. Editors into the view tree** | `ide-plan.md` open question 3; 36 step 3 | `NativeEditor` and its four subclasses, `DocumentTabs` | Now | Every editor feature: 20–28 in the editor, 35a's gutter |
 
-Later, also separate: the LLDB backend (a new file behind `include/dbg/session.h`; needs a Linux or Mac machine),
+Later, also separate: the ports' debugger (feature 41's `DapSession` with a local adapter),
 `GuiDriver` on the automation socket (`guitest/` only, after lane 2), running the benchmarks (any time; before and after
 lane 4 in particular).
 

@@ -239,6 +239,10 @@
                   { type: "MenuItem", text: "Run Active File" }
                 ]
               },
+              { type: "MenuItem", text: "Connect to Host..." },
+              { type: "MenuItem", text: "Open Terminal on Host..." },
+              { type: "MenuItem", text: "Disconnect from Host" },
+              { type: "MenuItem", text: "", separator: true },
               { type: "MenuItem", text: "Options..." }
             ]
           }

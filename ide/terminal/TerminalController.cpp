@@ -197,6 +197,15 @@ namespace codetools
         }
     }
 
+    void TerminalController::open(const TerminalProfile& profile)
+    {
+        if (panel_ != nullptr)
+        {
+            context_->docks->showPanel("terminal");
+            openTab(profile);
+        }
+    }
+
     void TerminalController::openTab(const TerminalProfile& profile)
     {
         if (panel_ == nullptr)
@@ -260,7 +269,11 @@ namespace codetools
             return;
         }
         std::vector<newui::PopupMenuEntry> entries;
-        for (const TerminalProfile& profile : profiles())
+        std::vector<TerminalProfile> offered = profiles();
+        std::vector<TerminalProfile> more;
+        onMoreProfiles.syncCallFirst(*this, more);
+        offered.insert(offered.end(), more.begin(), more.end());
+        for (const TerminalProfile& profile : offered)
         {
             entries.push_back({profile.name, false, false, [this, profile]() { openTab(profile); }, ""});
         }

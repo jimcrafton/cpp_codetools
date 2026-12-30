@@ -16,11 +16,11 @@
 namespace codetools
 {
     class GitController;
-    class GitCredentials;
+    class Askpass;
     class SshKeyDialog;
 
     // Git > SSH Keys and a remote's "Use SSH...": runs SshKeyDialog, and ssh-keygen and ssh for it. The user's alone: not for MCP or
-    // scripts. A passphrase goes to ssh-keygen through GitCredentials, never on a command line. Base: newui::Controller. Owner: the
+    // scripts. A passphrase goes to ssh-keygen through Askpass, never on a command line. Base: newui::Controller. Owner: the
     // root view (createOwned).
     class SshKeyController : public newui::Controller
     {
@@ -49,7 +49,7 @@ namespace codetools
         IdeContext* context_ = nullptr;
         GitController* git_ = nullptr;
         newui::RunLoop* loop_ = nullptr;
-        GitCredentials* credentials_ = nullptr;   // owned (createOwned)
+        Askpass* askpass_ = nullptr;   // owned (createOwned)
         SshKeyDialog* dialog_ = nullptr;          // while it shows
         std::uint64_t run_ = 0;                   // an answer to an earlier dialog is dropped
         git::SshTools tools_;
