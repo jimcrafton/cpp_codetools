@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -54,5 +55,23 @@ namespace codetools
 
     private:
         std::vector<git::LineChange> changes_;   // from `after` back to `before`
+    };
+
+    // How many lines files have. Remembers them, and reads one again only when it was written since. Not for two threads at once.
+    class LineCounts
+    {
+    public:
+        std::optional<std::size_t> of(const std::string& path);   // nullopt: it can't be read
+        std::size_t filesRead() const { return filesRead_; }      // so far
+
+    private:
+        struct Known
+        {
+            std::filesystem::file_time_type written{};
+            std::uintmax_t bytes = 0;
+            std::size_t lines = 0;
+        };
+        std::map<std::string, Known> known_;
+        std::size_t filesRead_ = 0;
     };
 }

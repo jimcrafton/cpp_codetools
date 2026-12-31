@@ -13,7 +13,9 @@
 #include "tempfolder.h"
 
 #include <algorithm>
+#include <atomic>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -376,4 +378,65 @@ TEST(ProfileCodeTest, TheHotLoopsOfAFunction) {
     EXPECT_EQ(loops[2].text, "for (b) {");
     EXPECT_EQ(loops[2].samples, 38u);
     EXPECT_EQ(hotLoops(cost, {20}, text, 1000).at(0).text, "") << "the text ends before it";
+}
+
+TEST(ProfileSourceTest, LinesAreCountedAgainOnlyWhenAFileWasWritten) {
+    const TempFolder folder("linecounts");
+    folder.write("a.cpp", "one\ntwo\n");
+    folder.write("b.cpp", "one\ntwo");
+    folder.write("empty.cpp", "");
+    const auto path = [&](const char* name) { return (folder.path() / name).u8string(); };
+    LineCounts lines;
+    EXPECT_EQ(lines.of(path("a.cpp")), 2u);
+    EXPECT_EQ(lines.of(path("b.cpp")), 2u);
+    EXPECT_EQ(lines.of(path("empty.cpp")), 0u);
+    EXPECT_EQ(lines.of(path("missing.cpp")), std::nullopt);
+    EXPECT_EQ(lines.filesRead(), 3u);
+    EXPECT_EQ(lines.of(path("a.cpp")), 2u);
+    EXPECT_EQ(lines.filesRead(), 3u);
+    folder.write("a.cpp", "one\ntwo\nthree\n");
+    EXPECT_EQ(lines.of(path("a.cpp")), 3u);
+    EXPECT_EQ(lines.filesRead(), 4u);
+    std::filesystem::remove(folder.path() / "a.cpp");
+    EXPECT_EQ(lines.of(path("a.cpp")), std::nullopt);
+}
+
+TEST(ProfileCodeTest, WhatEachFileCost) {
+    // main (main.cpp) calls work (work.cpp, in one module compiled from another version of it) and gone, which has no source.
+    Made made;
+    made.profile.modules = {"a.exe"};
+    made.profile.files = {{"C:\\code\\main.cpp", {}}, {"C:\\code\\work.cpp", {}}, {"c:/code/WORK.cpp", {}}, {"C:\\Program Files\\Microsoft Visual Studio\\x\\vector", {}}};
+    made.profile.functions = {{0, "main", {}}, {0, "work", {}}, {0, "work2", {}}, {0, "gone", {}}};
+    const std::uint32_t main = made.frame(0, 10);
+    const std::uint32_t work = made.frame(1, 5, false, 1);
+    const std::uint32_t work2 = made.frame(2, 70, false, 2);
+    const std::uint32_t gone = made.frame(3, 0, false, kNone);
+    made.stack({main}, 2);
+    made.stack({main, work}, 3);
+    made.stack({main, work, work2}, 4);   // one file twice in a stack: once in its total
+    made.stack({main, gone}, 1);
+    EXPECT_EQ(firstVersions(made.profile), (std::vector<std::uint32_t>{0, 1, 1, 3}));
+
+    profile::CallTree::Options options;
+    options.hideSystem = false;
+    const profile::CallTree tree(made.profile, options);
+    const std::optional<FileCosts> costs = fileCosts(made.profile, tree, {}, 10);
+    ASSERT_TRUE(costs);
+    const auto numbers = [&](std::size_t file) { return std::make_pair(costs->files[file].own, costs->files[file].total); };
+    EXPECT_EQ(numbers(0), std::make_pair(std::size_t(2), std::size_t(10)));
+    EXPECT_EQ(numbers(1), std::make_pair(std::size_t(7), std::size_t(7)));
+    EXPECT_EQ(numbers(2), std::make_pair(std::size_t(0), std::size_t(0))) << "it is with the first version";
+    EXPECT_EQ(costs->elsewhere, 1u);
+
+    // The project's files, one of them unknown to the profile, then what else the profile names.
+    LineCounts lines;
+    const std::vector<MapFile> files = mapFiles(made.profile, {"c:/code/work.cpp", "c:/code/cold.cpp"}, lines);
+    std::string text;
+    for (const MapFile& file : files) {
+        text += file.path + " " + std::to_string(file.lines) + " " + (file.file == kNone ? "-" : std::to_string(file.file)) + (file.system ? " system" : "") + "\n";
+    }
+    EXPECT_EQ(text, "c:/code/work.cpp 70 1\nc:/code/cold.cpp 0 -\nC:\\code\\main.cpp 10 0\nC:\\Program Files\\Microsoft Visual Studio\\x\\vector 0 3 system\n");
+    const std::atomic<bool> stopped{true};
+    EXPECT_FALSE(fileCosts(made.profile, tree, {}, 10, &stopped));
+    EXPECT_TRUE(mapFiles(made.profile, {"c:/code/work.cpp"}, lines, &stopped).empty());
 }

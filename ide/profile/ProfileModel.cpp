@@ -57,10 +57,16 @@ namespace codetools
             {
                 totals = profile::aggregate(from, *tree, selection, &cancelled);
             }
-            if (!totals || cancelled)
+            std::optional<FileCosts> files;
+            if (totals)
+            {
+                files = fileCosts(from, *tree, selection, totals->samples, &cancelled);
+            }
+            if (!files || cancelled)
             {
                 return nullptr;
             }
+            made->files = std::move(*files);
             made->tree = std::move(tree);
             made->totals = std::move(*totals);
             const std::vector<profile::CallTree::Node>& nodes = made->tree->nodes();

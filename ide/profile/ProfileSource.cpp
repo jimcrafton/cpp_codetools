@@ -226,4 +226,37 @@ namespace codetools
         }
         return found + 1;
     }
+
+    std::optional<std::size_t> LineCounts::of(const std::string& path)
+    {
+        const std::filesystem::path file = std::filesystem::u8path(path);
+        std::error_code noTime;
+        std::error_code noSize;
+        const std::filesystem::file_time_type written = std::filesystem::last_write_time(file, noTime);
+        const std::uintmax_t bytes = std::filesystem::file_size(file, noSize);
+        if (noTime || noSize)
+        {
+            known_.erase(path);
+            return std::nullopt;
+        }
+        const auto known = known_.find(path);
+        if (known != known_.end() && known->second.written == written && known->second.bytes == bytes)
+        {
+            return known->second.lines;
+        }
+        const std::optional<std::string> text = bytesOf(file);
+        if (!text)
+        {
+            known_.erase(path);
+            return std::nullopt;
+        }
+        ++filesRead_;
+        std::size_t lines = text->empty() || text->back() == '\n' ? 0 : 1;
+        for (const char at : *text)
+        {
+            lines += at == '\n' ? 1 : 0;
+        }
+        known_[path] = { written, bytes, lines };
+        return lines;
+    }
 }

@@ -53,4 +53,50 @@ namespace codetools
     std::uint64_t timeStep(std::uint64_t lengthNs, double most);
     // "250 ms", "1.25 s": as exact as `stepNs` asks for.
     std::string timeText(std::uint64_t ns, std::uint64_t stepNs);
+
+    // The files of the code map in their folders. A folder that holds nothing but another folder is one with it: "src/dbg".
+    struct MapNode
+    {
+        std::string name;                      // of a folder, from the one it is in: "src/dbg"
+        std::string path;                      // a file's as it was given; a folder's with "/"
+        std::size_t parent = 0;                // the first node's is itself
+        std::vector<std::size_t> children;     // by name; empty: a file
+        std::size_t file = 0;                  // of a file: in the MapFiles
+        std::size_t files = 0;                 // in it; of a file: 1
+        std::size_t lines = 0;
+        std::size_t samples = 0;               // own ones
+    };
+    // The first is the folder that holds everything; every folder comes before what is in it. `hideSystem`: without the system's files that
+    // have no samples. Empty without files.
+    std::vector<MapNode> mapTree(const std::vector<MapFile>& files, const FileCosts& costs, bool hideSystem);
+    // The folder with that path, however its case is; else the first one.
+    std::size_t folderAt(const std::vector<MapNode>& tree, const std::string& path);
+
+    enum class MapSize { Lines, Samples };
+    // A box of the code map. Boxes in a folder fill it below its title, their areas in proportion; those of different folders are only
+    // about comparable, since titles take room.
+    struct MapBox
+    {
+        enum class Kind
+        {
+            File,
+            Folder,     // what is in it follows
+            Closed,     // a folder that has no room for that
+            Rest        // `files` files in the folder `node`, each too small to see
+        };
+        Kind kind = Kind::File;
+        std::size_t node = 0;      // in the tree
+        std::size_t depth = 0;     // 0: the zoomed folder
+        double left = 0.0;
+        double top = 0.0;
+        double width = 0.0;
+        double height = 0.0;
+        std::size_t files = 0;
+        std::size_t lines = 0;
+        std::size_t samples = 0;
+    };
+    constexpr double kSmallestMapBox = 6.0;   // the side of a square with the least area
+    // The folder `zoom` and all that is in it, a folder before its contents. `title`: the height of a folder's name; `edge`: around the
+    // contents. By lines, a box's place doesn't depend on the samples. Empty when nothing in `zoom` has a size.
+    std::vector<MapBox> mapBoxes(const std::vector<MapNode>& tree, std::size_t zoom, MapSize by, double width, double height, double title, double edge);
 }

@@ -1,5 +1,6 @@
 #include "ProfileCode.h"
 
+#include "ProfileHeat.h"
 #include "ProfileLayout.h"
 
 #include <newui/utils.h>
@@ -398,6 +399,92 @@ namespace codetools
             }
         }
         std::stable_sort(made.begin(), made.end(), [](const HotLoop& a, const HotLoop& b) { return a.samples > b.samples; });
+        return made;
+    }
+
+    std::vector<std::uint32_t> firstVersions(const Profile& profile)
+    {
+        const ProfileFiles files(profile);
+        std::vector<std::uint32_t> first;
+        first.reserve(profile.files.size());
+        for (const Profile::SourceFile& file : profile.files)
+        {
+            first.push_back(files.find(file.path).front());   // it is in there itself
+        }
+        return first;
+    }
+
+    std::optional<FileCosts> fileCosts(const Profile& profile, const profile::CallTree& tree, const profile::Selection& selection, std::size_t samples,
+                                       const std::atomic<bool>* cancelled)
+    {
+        const std::vector<std::uint32_t> first = firstVersions(profile);
+        std::vector<std::uint32_t> groupOf;
+        groupOf.reserve(profile.frames.size());
+        for (const Profile::Frame& frame : profile.frames)
+        {
+            groupOf.push_back(frame.file == Profile::kNone ? Profile::kNone : first[frame.file]);
+        }
+        auto files = profile::samplesOf(profile, tree, selection, groupOf, profile.files.size(), cancelled);
+        if (!files)
+        {
+            return std::nullopt;
+        }
+        FileCosts costs;
+        costs.files = std::move(*files);
+        costs.elsewhere = samples;
+        for (const profile::GroupSamples& file : costs.files)
+        {
+            costs.elsewhere -= file.own;
+        }
+        return costs;
+    }
+
+    std::vector<MapFile> mapFiles(const Profile& profile, const std::vector<std::string>& project, LineCounts& lines, const std::atomic<bool>* stopped)
+    {
+        const ProfileFiles files(profile);
+        const std::vector<std::uint32_t> first = firstVersions(profile);
+        std::vector<std::size_t> lastLine(profile.files.size(), 0);
+        for (const Profile::Frame& frame : profile.frames)
+        {
+            if (frame.file != Profile::kNone && lastLine[first[frame.file]] < frame.line)
+            {
+                lastLine[first[frame.file]] = frame.line;
+            }
+        }
+        std::vector<MapFile> made;
+        std::vector<bool> taken(profile.files.size(), false);
+        const auto add = [&](const std::string& path, std::uint32_t file) {
+            if (stopped != nullptr && *stopped)
+            {
+                return;
+            }
+            MapFile one;
+            one.path = path;
+            one.file = file;
+            one.system = profile::isSystemSource(path);
+            one.lines = lines.of(path).value_or(file == Profile::kNone ? 0 : lastLine[file]);
+            made.push_back(std::move(one));
+        };
+        for (const std::string& path : project)
+        {
+            const std::vector<std::uint32_t> found = files.find(path);
+            const std::uint32_t file = found.empty() ? Profile::kNone : found.front();
+            if (file == Profile::kNone || !taken[file])
+            {
+                add(path, file);
+            }
+            if (file != Profile::kNone)
+            {
+                taken[file] = true;
+            }
+        }
+        for (std::size_t i = 0; i < profile.files.size(); ++i)
+        {
+            if (first[i] == i && !taken[i])
+            {
+                add(profile.files[i].path, static_cast<std::uint32_t>(i));
+            }
+        }
         return made;
     }
 }

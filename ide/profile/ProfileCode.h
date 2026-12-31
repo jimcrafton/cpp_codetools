@@ -100,4 +100,29 @@ namespace codetools
     // The loops with at least kLeastHeat of `samples` that one of `lines` is in, hottest first. `lines`: where the function has samples.
     constexpr double kLeastHeat = 0.005;   // a part of the samples; less isn't shown
     std::vector<HotLoop> hotLoops(const SourceCost& cost, const std::vector<std::size_t>& lines, const std::wstring& text, std::size_t samples);
+
+    // The first of Profile::files with the same path, for each of them: parts of a program can be compiled from different versions of a file.
+    std::vector<std::uint32_t> firstVersions(const profile::Profile& profile);
+    // What each source file cost.
+    struct FileCosts
+    {
+        std::vector<profile::GroupSamples> files;   // by Profile::files; all versions of a file at the first one
+        std::size_t elsewhere = 0;                  // own samples of code whose file isn't known. With all `own`: every sample once
+    };
+    // `samples`: Totals::samples of the selection. Over the tree of a function table, it agrees with that. nullopt: `cancelled` became true.
+    std::optional<FileCosts> fileCosts(const profile::Profile& profile, const profile::CallTree& tree, const profile::Selection& selection, std::size_t samples,
+                                       const std::atomic<bool>* cancelled = nullptr);
+
+    // A file of the code map. The same whatever part of the time is selected.
+    struct MapFile
+    {
+        std::string path;
+        std::size_t lines = 0;                          // of one that isn't here: the last one the profile names
+        std::uint32_t file = profile::Profile::kNone;   // in FileCosts::files; kNone: the profile doesn't name it
+        bool system = false;
+    };
+    // `project`: the paths of the project's own files. After those the others that the profile names. Reads files. Incomplete when
+    // `stopped` became true.
+    std::vector<MapFile> mapFiles(const profile::Profile& profile, const std::vector<std::string>& project, LineCounts& lines,
+                                  const std::atomic<bool>* stopped = nullptr);
 }

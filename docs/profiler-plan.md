@@ -443,6 +443,13 @@ The Performance panel (US-0 to US-2) and heap snapshots (HS-0 to HS-2) have thei
 
 **Order.** US-0 and US-1 first: small, useful at once, and independent of the trace reader. Then PF-0, on its own. PF-1 and PF-2 can run in parallel once the model's header is fixed, PF-2 on recordings from PF-0. PF-3 needs both. PF-4 can follow PF-1 with the plain report. HS-0 can follow PF-0, since it needs the reader's stacks and symbols; HS-1 follows PF-2, for its views.
 
+### As built (code map, 2026-12-31)
+
+- **The numbers** (part 1): `fileCosts` counts each file's samples over the function table's own tree, with every other number of the selection (`ProfileNumbers::files`). A function with code in two files (a constructor with initializers in its header) is split between them, where the table names only its hottest line's file. Samples of code without a known file are `elsewhere`, so the map can say what it leaves out.
+- **The files** (`mapFiles`) don't depend on the selection: the project's, then those only the profile names. A file that isn't on this computer is as long as the last line the profile names.
+- **The picture** (`mapTree`, `mapBoxes` in `ProfileLayout.h`) is a squarified treemap. Areas are in proportion within a folder; between folders only about, since titles take room. By lines, a box's place doesn't depend on the samples.
+- **Measured** in Debug on both recordings, about 1,280 files: 4 to 5 ms to count, 0.7 ms to lay out, 25 ms for the folders, 50 ms to look whether files changed (0.6 s to read them all the first time).
+
 ### When, and on which branch
 
 As of 2026-12-30, RH-4 (remote debugging) is starting on `master`: its first part, separating `dbg::IDebugSession`, went in today, and `DapSession` comes next.

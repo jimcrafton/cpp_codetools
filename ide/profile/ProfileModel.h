@@ -26,6 +26,7 @@ namespace codetools
         profile::Totals totals;
         // What each node of the tree called, most samples first and without those that have none; at tree->nodes().size(): the outermost functions.
         std::vector<std::vector<std::uint32_t>> calls;
+        FileCosts files;
     };
 
     // A place in the source, as the profile names it.
