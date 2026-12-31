@@ -55,8 +55,9 @@ protected:
         }
         return home;
     }
-    std::vector<std::string> arguments(const std::string& hosts, const fs::path& sshConfig = {}) const {
-        std::ofstream(root_ / "settings.json5") << "{ remote: { hosts: \"" << hosts << "\" } }\n";
+    // inTerminal: where a program on the host runs.
+    std::vector<std::string> arguments(const std::string& hosts, const fs::path& sshConfig = {}, bool inTerminal = true) const {
+        std::ofstream(root_ / "settings.json5") << "{ remote: { hosts: \"" << hosts << "\", programsInTerminal: " << (inTerminal ? "true" : "false") << " } }\n";
         std::vector<std::string> args{(root_ / "folder").string(), "--session", (root_ / "session.json5").string(), "--settings", (root_ / "settings.json5").string(), "--no-mcp",
                                       "--test-host-home", home_};
         if (!sshConfig.empty()) {
@@ -83,6 +84,50 @@ protected:
     std::string agents() const { return wslssh::outputOf("wsl.exe -e pgrep -f ^" + home_ + "/.codetools/agent/"); }
     static bool asked(guitest::App& app, const std::string& question) {
         return waitFor(std::chrono::seconds(30), [&]() { return app.property("askPromptText", "text").find(question) != std::string::npos; });
+    }
+
+    static bool debugger(guitest::App& app, const std::string& what) {
+        return waitFor(std::chrono::seconds(60), [&]() { return app.textOf("debugStatus").find(what) != std::string::npos; });
+    }
+    static std::string screen(guitest::App& app) {
+        std::string text;
+        for (const guitest::DrawnItem& item : app.items("terminalView")) {
+            text += item.kind == "line" ? item.text + "\n" : std::string();
+        }
+        return text;
+    }
+    static bool shows(guitest::App& app, const std::string& text) {
+        return waitFor(std::chrono::seconds(60), [&]() { return screen(app).find(text) != std::string::npos; });
+    }
+    // Opens main.cpp of writeTiny(), connects, picks the host to build on, and puts a breakpoint on a line.
+    void openThere(guitest::App& app, const std::string& text, int line) {
+        app.clickSegment("explorerModes", 0);   // Files
+        ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.findRow("explorerTree", "main.cpp"); return true; }));
+        app.doubleClickRow("explorerTree", "main.cpp");
+        ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("cppEditorText") == text; })) << app.textOf("cppEditorText");
+        choose(app, "Connect to Host...", L"Here");
+        ASSERT_FALSE(HasFatalFailure());
+        ASSERT_TRUE(questioned(app));
+        app.pressKey('Y');
+        ASSERT_TRUE(says(app, "Connected to Here: Linux "));
+        ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.find("toolbar.buildHost").visible; }));
+        app.click("buildHost");
+        app.key(VK_DOWN);
+        app.key(VK_RETURN);
+        ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.textOf("buildHost") == "Here"; })) << app.textOf("buildHost");
+        app.click("cppEditorText");
+        app.key(VK_HOME, true);
+        for (int i = 1; i < line; ++i) {
+            app.key(VK_DOWN);
+        }
+        app.key(VK_F9);
+    }
+    void writeTiny(const std::string& text) const {
+        std::ofstream(root_ / "folder" / "CMakeLists.txt") << "cmake_minimum_required(VERSION 3.20)\nproject(tiny CXX)\nadd_executable(tiny main.cpp)\n";
+        std::ofstream(root_ / "folder" / "main.cpp", std::ios::binary) << text;
+    }
+    static bool canDebugThere() {
+        return wslssh::hasWsl() && wslssh::outputOf("wsl.exe -e sh -c \"command -v cmake && command -v g++ && command -v gdb\"").find("gdb") != std::string::npos;
     }
 
     fs::path root_;
@@ -149,7 +194,7 @@ TEST_F(HostsGui, AFolderIsPushedAndABobProgramBuiltHereRunsThere) {
     std::ofstream(folder / "bob.json5") << "{ bobc: \"" << (bob / "x64-release" / "bin" / "bobc.exe").generic_string()
                                         << "\", targets: [{ name: \"hello\", main: \"hello.bob\", system: \"linux\" }] }\n";
     std::ofstream(folder / "hello.bob", std::ios::binary) << "program hello, 0.1.0\n{\n    msg main: (args: array) -> int32 {\n        Console printLine: \"hello from bob\";\n        return 5;\n    }\n}\n";
-    guitest::App app(CODETOOLS_EXE, arguments("Here = wsl"));
+    guitest::App app(CODETOOLS_EXE, arguments("Here = wsl", {}, false));
     choose(app, "Connect to Host...", L"Here");
     ASSERT_FALSE(HasFatalFailure());
     ASSERT_TRUE(questioned(app));
@@ -239,45 +284,22 @@ TEST_F(HostsGui, ACompileErrorOnTheHostIsMarkedInTheEditorHere) {
 
 // RH-4: "F5 stops at a breakpoint in a Linux program", built there, on the line of the file here.
 TEST_F(HostsGui, AProgramBuiltOnTheHostIsDebuggedAndRunThere) {
-    if (!wslssh::hasWsl() || wslssh::outputOf("wsl.exe -e sh -c \"command -v cmake && command -v g++ && command -v gdb\"").find("gdb") == std::string::npos) {
+    if (!canDebugThere()) {
         GTEST_SKIP() << "no WSL, or no cmake, g++ and gdb in it";
     }
-    const fs::path folder = root_ / "folder";
-    std::ofstream(folder / "CMakeLists.txt") << "cmake_minimum_required(VERSION 3.20)\nproject(tiny CXX)\nadd_executable(tiny main.cpp)\n";
     const std::string text = "#include <cstdio>\nint main() {\n    int seven = 7;\n    std::printf(\"seven is %d\\n\", seven);\n    return 5;\n}\n";
-    std::ofstream(folder / "main.cpp", std::ios::binary) << text;
-    guitest::App app(CODETOOLS_EXE, arguments("Here = wsl"));
-    app.clickSegment("explorerModes", 0);   // Files
-    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.findRow("explorerTree", "main.cpp"); return true; }));
-    app.doubleClickRow("explorerTree", "main.cpp");
-    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("cppEditorText") == text; })) << app.textOf("cppEditorText");
-    choose(app, "Connect to Host...", L"Here");
+    writeTiny(text);
+    guitest::App app(CODETOOLS_EXE, arguments("Here = wsl", {}, false));
+    openThere(app, text, 4);
     ASSERT_FALSE(HasFatalFailure());
-    ASSERT_TRUE(questioned(app));
-    app.pressKey('Y');
-    ASSERT_TRUE(says(app, "Connected to Here: Linux "));
-    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.find("toolbar.buildHost").visible; }));
-    app.click("buildHost");
-    app.key(VK_DOWN);
-    app.key(VK_RETURN);
-    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.textOf("buildHost") == "Here"; })) << app.textOf("buildHost");
 
-    app.click("cppEditorText");
-    app.key(VK_HOME, true);
-    for (int i = 1; i < 4; ++i) {
-        app.key(VK_DOWN);
-    }
-    app.key(VK_F9);
-    const auto debugger = [&](const std::string& what) {
-        return waitFor(std::chrono::seconds(60), [&]() { return app.textOf("debugStatus").find(what) != std::string::npos; });
-    };
     app.key(VK_F5);
-    ASSERT_TRUE(debugger("main.cpp:4")) << app.textOf("debugStatus") << "\n" << app.textOf("outputText") << "\n" << app.textOf("buildOutput");
+    ASSERT_TRUE(debugger(app, "main.cpp:4")) << app.textOf("debugStatus") << "\n" << app.textOf("outputText") << "\n" << app.textOf("buildOutput");
     EXPECT_NE(app.textOf("debugStatus").find("Paused"), std::string::npos) << app.textOf("debugStatus");
     app.key(VK_F10);
-    EXPECT_TRUE(debugger("main.cpp:5")) << app.textOf("debugStatus");
+    EXPECT_TRUE(debugger(app, "main.cpp:5")) << app.textOf("debugStatus");
     app.key(VK_F5);
-    EXPECT_TRUE(debugger("Exited")) << app.textOf("debugStatus");
+    EXPECT_TRUE(debugger(app, "Exited")) << app.textOf("debugStatus");
     EXPECT_NE(app.textOf("debugConsole").find("seven is 7"), std::string::npos) << app.textOf("debugConsole");
 
     app.key(VK_F5, true);
@@ -288,10 +310,55 @@ TEST_F(HostsGui, AProgramBuiltOnTheHostIsDebuggedAndRunThere) {
 
     // Stopped with Shift+F5: nothing is left there.
     app.key(VK_F5);
-    ASSERT_TRUE(debugger("main.cpp:4")) << app.textOf("debugStatus");
+    ASSERT_TRUE(debugger(app, "main.cpp:4")) << app.textOf("debugStatus");
     app.key(VK_F5, false, true);
-    EXPECT_TRUE(debugger("Exited")) << app.textOf("debugStatus");
+    EXPECT_TRUE(debugger(app, "Exited")) << app.textOf("debugStatus");
     EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return wslssh::outputOf("wsl.exe -e pgrep -f ^" + home_ + "/.codetools/work/").empty(); }));
+}
+
+// A program that reads its input, in the Terminal panel: without the debugger, and with it.
+TEST_F(HostsGui, AProgramOnTheHostIsTypedToInTheTerminal) {
+    if (!canDebugThere()) {
+        GTEST_SKIP() << "no WSL, or no cmake, g++ and gdb in it";
+    }
+    const std::string text = "#include <cstdio>\nint main() {\n    char name[50] = {};\n    std::printf(\"Your name?\\n\");\n    std::scanf(\"%49s\", name);\n"
+                             "    std::printf(\"Hello, %s.\\n\", name);\n    return 5;\n}\n";
+    writeTiny(text);
+    guitest::App app(CODETOOLS_EXE, arguments("Here = wsl"));
+    openThere(app, text, 6);
+    ASSERT_FALSE(HasFatalFailure());
+
+    app.key(VK_F5, true);
+    ASSERT_TRUE(shows(app, "Your name?")) << app.textOf("outputText") << "\n" << app.textOf("buildOutput");
+    EXPECT_EQ(app.focusedName(), "terminalView");
+    EXPECT_EQ(app.property("terminalHeading", "text"), "tiny on Here");
+    app.type(L"Jo");
+    app.key(VK_RETURN);
+    EXPECT_TRUE(shows(app, "Hello, Jo.")) << screen(app);
+    EXPECT_TRUE(says(app, "The program in the terminal exited with code 5"));
+
+    app.key(VK_F5);
+    ASSERT_TRUE(shows(app, "Your name?")) << app.textOf("debugStatus") << "\n" << app.textOf("outputText");
+    EXPECT_EQ(screen(app).find("Hello"), std::string::npos) << "a new screen: " << screen(app);
+    app.type(L"Al");
+    app.key(VK_RETURN);
+    ASSERT_TRUE(debugger(app, "main.cpp:6")) << app.textOf("debugStatus") << "\n" << screen(app);
+    // The Debug panel is in front while it is stopped, and the terminal while it runs.
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.find("debugStatus").visible && app.focusedName() == "cppEditorText"; })) << app.focusedName();
+    app.key(VK_F5);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.find("terminalView").visible && app.focusedName() == "terminalView"; })) << app.focusedName();
+    EXPECT_TRUE(debugger(app, "Exited")) << app.textOf("debugStatus");
+    EXPECT_TRUE(shows(app, "Hello, Al.")) << screen(app);
+
+    // Stopped while it waits for input: nothing is left there, and the next one starts.
+    const auto left = [&]() { return wslssh::outputOf("wsl.exe -e pgrep -f ^" + home_ + "/.codetools/work/"); };
+    for (int i = 0; i < 2; ++i) {
+        app.key(VK_F5, true);
+        ASSERT_TRUE(waitFor(std::chrono::seconds(60), [&]() { return !left().empty() && screen(app).find("Your name?") != std::string::npos; })) << screen(app);
+        app.key(VK_F5, false, true);
+        EXPECT_TRUE(says(app, "The program in the terminal was stopped"));
+        EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return left().empty(); })) << left();
+    }
 }
 
 TEST_F(HostsGui, SshsQuestionsAreAskedInTheIde) {

@@ -154,7 +154,8 @@ std::optional<HostDebugger> chooseDebugger(const std::vector<HostTool>& tools, c
     return debugger;
 }
 
-std::unique_ptr<dbg::DapSession> debugSession(std::shared_ptr<Agent> agent, const HostDebugger& debugger, const std::string& cwd, const std::optional<PathMap>& map) {
+std::unique_ptr<dbg::DapSession> debugSession(std::shared_ptr<Agent> agent, const HostDebugger& debugger, const std::string& cwd, const std::optional<PathMap>& map,
+                                              std::shared_ptr<dbg::ProgramTerminal> terminal) {
     HostProcessOptions process;
     process.args = {debugger.program};
     if (debugger.adapter == dbg::DapSession::Adapter::Gdb) {
@@ -163,6 +164,7 @@ std::unique_ptr<dbg::DapSession> debugSession(std::shared_ptr<Agent> agent, cons
     process.cwd = cwd;
     dbg::DapSession::Options options;
     options.adapter = debugger.adapter;
+    options.terminal = std::move(terminal);
     options.connect = [agent = std::move(agent), process]() -> std::unique_ptr<dbg::DapPipe> { return std::make_unique<AgentPipe>(agent, process); };
     if (map) {
         options.toHost = [map = *map](const std::filesystem::path& file) { return map.toRemote(file); };

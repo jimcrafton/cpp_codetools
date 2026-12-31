@@ -211,6 +211,9 @@ namespace codetools
             textOption(S::kRemoteDebuggers, "Remote Hosts", "Debuggers",
                        "The debugger on a host, when you want another than the one codetools picks: Dev box = gdb; Ubuntu = /opt/llvm/bin/lldb-dap. "
                        "Otherwise lldb-dap 20 or later, else gdb 14 or later."),
+            boolOption(S::kRemoteInTerminal, "Remote Hosts", "Run programs in the Terminal panel",
+                       "You can type to them there. Off: their output goes to Output or the Debug console, and they get no input. "
+                       "Applies from the next start."),
             intOption(S::kClaudeMaxTurns, "Claude/Panel", "Steps per prompt",
                       "Model calls per prompt before the panel stops and offers Continue.", 1, 500, "steps"),
             textOption(S::kClaudeModels, "Claude/Panel", "Models",

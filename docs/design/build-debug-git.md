@@ -36,13 +36,21 @@ Details worth knowing:
 without UI. A program run without the debugger is a `build::Process` whose output goes to Output's Program tab.
 
 Run on Host builds the same way, then hands the program to `HostWorkController`: `remote::readProgram` checks it against the host, `remote::push`
-sends it to a folder of its own, and `remote::HostProcess` runs it with its output in the same tab. The agent keeps a list of what it was sent
+sends it to a folder of its own, and it is started there: in a terminal (below), or by `remote::HostProcess` with its output in the same tab. The agent keeps a list of what it was sent
 (hash, size, time) beside the work folder, which is how it tells a file changed on the host from one that is only old.
 
 F5 and Ctrl+F5 start a program on the host when it was built there (`RunTarget`'s `makeHostPlan` keeps it inside the project's work folder) or is a
 Linux program built here. For F5, `HostWorkController` asks the host what debuggers it has (`remote/debuggers.h`), makes a `dbg::DapSession` over the
 agent, and hands it over with `onDebugReady`. While connected, `run.start`, `debug.continue` and `debug.restart` are host commands
 (`Command::usesHost`): what they start is known only after the build, and a script or MCP may not start anything there.
+
+**A program's terminal on a host.** `remote::HostTerminal` is one pseudo-terminal there with one program in it. Two sides hold it. The Terminal
+panel's Program tab shows it: a `TerminalModel` shows any `TerminalSource`, and `HostTerminalSource` is the one over a `HostTerminal`. The other side
+starts the program: `HostWorkController` for Ctrl+F5, `DapSession` for F5, through `dbg::ProgramTerminal`. lldb-dap asks for the program to be started
+in the terminal (`runInTerminal`). gdb has no such request, so the agent opens a terminal without a program and gdb is told its name
+(`set inferior-tty`). Whoever closes first ends the program, and `ended()` always comes, so the tab never waits for one that didn't start. Output that
+the screen has no room for makes the program wait. Typed bytes go as hex in a message, not as data, so typing never waits for the host.
+The Terminal and Debug panels share a dock: `programPaused()` puts Debug in front at a stop, and `programContinued()` the terminal again.
 
 Launch settings are saved in the project folder, so a cloned repository can supply them. They are used only when the user starts
 something, and a program or working folder on another computer is refused before it is looked at.

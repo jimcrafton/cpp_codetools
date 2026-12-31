@@ -35,7 +35,7 @@ Building saves your files first. The Build panel shows progress and output.
 
 F5 and Ctrl+F5 build the target first. Arguments, environment variables and the working folder are set in **Debug > Launch Settings...**
 
-A program started with Ctrl+F5 has no keyboard input. If it needs some, run it in the Terminal panel.
+A program started with Ctrl+F5 on this computer has no keyboard input. If it needs some, run it in the Terminal panel.
 
 When the program stops, the Debug panel shows:
 
@@ -94,7 +94,7 @@ List your machines in **Options > Remote Hosts**, separated by `;`: `Dev box = s
 |---|---|
 | Tools > Connect to Host... | Connects this folder. The first time it asks, and puts a small helper program into `~/.codetools/agent` there |
 | Tools > Push to Host | Saves your files and sends the project |
-| Debug > Run on Host | Builds the target here, sends the program, and runs it there. Its output is in Output's Program tab; Shift+F5 stops it |
+| Debug > Run on Host | Builds the target here, sends the program, and runs it there. It opens in the Terminal panel; Shift+F5 stops it |
 | Build > Build, with the host picked in the **Build Host** toolbar | Sends the project and builds it there (CMake) |
 | F5, Ctrl+F5, with the host picked in the Build Host toolbar | Builds there, and debugs or runs the program there |
 | Tools > Open Terminal on Host... | A shell there |
@@ -117,7 +117,9 @@ debugger is the host's own: `lldb-dap` 20 or later, else `gdb` 14 or later; inst
 
 - **Launch Settings...** give the arguments, variables and working folder (one inside the project). A program with a window needs the host's
   `DISPLAY` or `WAYLAND_DISPLAY` there, such as `DISPLAY=:0`.
-- What the program prints is in the Debug panel's console (F5) or Output's Program tab (Ctrl+F5). It can't read input yet.
+- The program runs in the **Terminal** panel's Program tab, where you type to it. Ctrl+C there ends it; under the debugger it stops it, as Break does.
+  Closing the tab ends the program. With **Options > Remote Hosts > Run programs in the Terminal panel** off, what it prints is in the Debug panel's
+  console (F5) or Output's Program tab (Ctrl+F5), and it gets no input.
 - Attach, crash dumps and Start Debugging... are for this computer. A program started by F5 there can't be detached.
 - bob programs run there, but without breakpoints until bobc writes debug information for Linux.
 - Only you can start something on the host. Claude and scripts can look at the stopped program and step it. With lldb, evaluating expressions and

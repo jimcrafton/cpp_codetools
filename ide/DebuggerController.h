@@ -74,7 +74,7 @@ namespace codetools
         bool paused() const { return shownState_ == dbg::SessionState::Paused; }
         // Launched, and not yet past the loader's first stop.
         bool launching() const { return debug_.passingInitialBreak(); }
-        void resume() { debug_.resume(); }
+        void resume();
         void stop() { debug_.stop(); }
         // Ends the session and lets go of the panel's views, while they still exist (the window is closing).
         void shutdown();
@@ -90,6 +90,8 @@ namespace codetools
         std::function<void()> onAskClaudeWhy;
         // The program stopped (a breakpoint, a step, an exception), not its exit.
         newui::Delegate<DebuggerController, const scripting::DebugStop&> onStopped;
+        // resume() let it go on; a step doesn't say so.
+        newui::Delegate<DebuggerController> onContinued;
         static std::string stopReason(const dbg::StopInfo& stop);
 
     protected:

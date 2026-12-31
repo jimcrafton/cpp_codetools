@@ -2,6 +2,7 @@
 
 #include "PtySession.h"
 #include "TerminalGrid.h"
+#include "TerminalSource.h"
 
 #include <newui/models.h>
 
@@ -32,6 +33,8 @@ namespace codetools
 
         // Starts a shell on an empty screen of options.size. False, with `error`, when one runs already or can't be started.
         bool start(const PtyOptions& options, std::string& error);
+        // The same with a program from elsewhere.
+        bool start(std::unique_ptr<TerminalSource> source, TerminalSize size, std::string& error);
         // Ends the shell and everything it started.
         void close();
         bool running() const { return running_; }
@@ -64,6 +67,6 @@ namespace codetools
         std::optional<int> exitCode_;
         bool posted_ = false;
         bool closing_ = false;                  // what still comes is thrown away
-        PtySession session_;                    // last: destroyed first
+        std::unique_ptr<TerminalSource> source_;   // the running or the last one; last: destroyed first
     };
 }

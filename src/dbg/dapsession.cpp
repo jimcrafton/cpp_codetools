@@ -229,6 +229,7 @@ struct DapSession::Impl {
         call([this] {
             cancelled = false;   // for the goodbye
             leave(true);
+            endTerminal();
             return 0;
         });
         {
@@ -507,8 +508,9 @@ struct DapSession::Impl {
             finish("the debugger can't be started: " + error);
             return;
         }
-        const Reply hello = request("initialize", "{\"adapterID\":\"codetools\",\"clientID\":\"codetools\",\"linesStartAt1\":true,\"columnsStartAt1\":true,\"pathFormat\":\"path\","
-                                                  "\"supportsVariableType\":true,\"supportsMemoryReferences\":true}", kStopTimeout);
+        const Reply hello = request("initialize", std::string("{\"adapterID\":\"codetools\",\"clientID\":\"codetools\",\"linesStartAt1\":true,\"columnsStartAt1\":true,\"pathFormat\":\"path\","
+                                                              "\"supportsVariableType\":true,\"supportsMemoryReferences\":true") +
+            (options.terminal && !gdb() ? ",\"supportsRunInTerminalRequest\":true}" : "}"), kStopTimeout);
         if (!hello.ok) {
             // Its own words come with the end of the pipe, when that is what happened.
             if (!pipeGone() && !cancelled) {
@@ -531,6 +533,17 @@ struct DapSession::Impl {
                     }
                     return;
                 }
+            }
+            if (!attaching && options.terminal) {
+                std::string problem;
+                const std::string name = options.terminal->open([this] { return cancelled || pipeGone(); }, problem);
+                if (name.empty()) {
+                    if (!pipeGone() && !cancelled) {
+                        finish("the program has no terminal: " + problem);
+                    }
+                    return;
+                }
+                ask("set inferior-tty " + name);
             }
             sendChanges();
             configured = true;
@@ -583,8 +596,15 @@ struct DapSession::Impl {
         events.clear();
     }
 
+    void endTerminal() {
+        if (options.terminal) {
+            options.terminal->ended(exitCode ? std::optional<int>(static_cast<int>(*exitCode)) : std::nullopt);
+        }
+    }
+
     void finish(const std::string& error) {
         leave(true);
+        endTerminal();
         forgetValues();
         for (std::size_t i = breakpoints.size(); i-- > 0;) {
             if (breakpoints[i].info.kind == BreakpointKind::Data) {
@@ -667,11 +687,42 @@ struct DapSession::Impl {
         } else if (event.name == "capabilities") {
             learn(mcp::jget(body, "capabilities"));
         } else if (event.name == "request") {   // to start a terminal or another session
+            const std::string command = textOf(event.message->doc(), "command");
+            std::string problem = "not supported";
+            std::uint32_t pid = 0;
+            const bool starting = command == "runInTerminal" && options.terminal && !attached && state() == SessionState::Launching;
+            if (starting) {
+                pid = runInTerminal(mcp::jget(event.message->doc(), "arguments"), problem);
+            }
+            if (!pipe) {
+                return;
+            }
             const std::uint64_t number = ++lastRequest;
             pipe->write(DapReader::framed("{\"seq\":" + std::to_string(number) + ",\"type\":\"response\",\"request_seq\":" +
-                std::to_string(numberOf(event.message->doc(), "seq").value_or(0)) + ",\"success\":false,\"command\":" + jsonText(textOf(event.message->doc(), "command")) +
-                ",\"message\":\"not supported\"}"));
+                std::to_string(numberOf(event.message->doc(), "seq").value_or(0)) + ",\"success\":" + (pid != 0 ? "true" : "false") + ",\"command\":" + jsonText(command) +
+                (pid != 0 ? ",\"body\":{\"processId\":" + std::to_string(pid) + "}}" : ",\"message\":" + jsonText(problem) + "}")));
+            if (starting && pid == 0) {   // lldb-dap would wait long for a helper that never comes
+                finish("the program has no terminal: " + problem);
+            }
         }
+    }
+
+    // lldb-dap: itself, as a helper that becomes the program once the debugger has it.
+    std::uint32_t runInTerminal(const value& wanted, std::string& problem) {
+        ProgramTerminal::Program program;
+        for (const value& word : itemsOf(wanted, "args")) {
+            program.args.emplace_back(word.get_c_str(""));
+        }
+        program.cwd = textOf(wanted, "cwd");
+        const value variables = mcp::jget(wanted, "env");
+        if (variables.is_object()) {
+            for (const auto& [name, text] : json5::object_view(variables)) {
+                if (text.is_string()) {
+                    program.env.emplace_back(std::string(name), text.get_c_str(""));
+                }
+            }
+        }
+        return options.terminal->run(program, [this] { return cancelled || pipeGone(); }, problem);
     }
 
     void started(const Event& answer) {
@@ -1410,7 +1461,7 @@ Result DapSession::launch(const LaunchOptions& options) {
         arguments += ",\"stopAtBeginningOfMainSubprogram\":true}";
     } else {
         // lldb would add the variables to its own; gdb starts without any, as LaunchOptions says it.
-        arguments += std::string(",\"stopOnEntry\":true,\"initCommands\":[") + (options.environment.empty() ? "" : "\"settings set target.inherit-env false\"") + "]}";
+        arguments += std::string(impl_->options.terminal ? ",\"runInTerminal\":true" : "") + ",\"stopOnEntry\":true,\"initCommands\":[" + (options.environment.empty() ? "" : "\"settings set target.inherit-env false\"") + "]}";
     }
     const Result claimed = impl_->claim();
     if (claimed.ok) {

@@ -1,5 +1,6 @@
 #include "HostWorkController.h"
 
+#include "HostTerminalSource.h"
 #include "HostsController.h"
 
 #include "../BuildController.h"
@@ -8,6 +9,7 @@
 #include "../OutputController.h"
 #include "../WorkspaceController.h"
 #include "../git/GitController.h"
+#include "../terminal/TerminalController.h"
 
 #include <Settings.h>
 
@@ -48,12 +50,18 @@ namespace codetools
 
     HostWorkController::~HostWorkController() = default;
 
-    void HostWorkController::bind(IdeContext& context, HostsController& hosts, GitController& git, WorkspaceController& workspace, BuildController& build)
+    void HostWorkController::bind(IdeContext& context, HostsController& hosts, GitController& git, WorkspaceController& workspace, BuildController& build,
+                                  TerminalController& terminals)
     {
         context_ = &context;
         hosts_ = &hosts;
         git_ = &git;
         workspace_ = &workspace;
+        terminals_ = &terminals;
+        connect(terminals.onProgramEnded, [this](TerminalController&) {
+            context_->commands->invalidate();
+            return newui::SyncReturn::Handled;
+        });
         context.commands->add(hostCommand({ "remote.push", [this]() { push(); }, [this]() { return connected() && workspace_->hasFolder() && !busy(); } }));
         connect(hosts.onConnectionChanged, [this, &build](HostsController&) {
             build.offerHost(connected() ? hosts_->host().name : std::string());
@@ -153,7 +161,7 @@ namespace codetools
         }
     }
 
-    bool HostWorkController::run(const Program& program, std::string& error)
+    bool HostWorkController::run(Program program, std::string& error)
     {
         if (busy() || !connected())
         {
@@ -168,7 +176,12 @@ namespace codetools
         const std::string name = program.there.empty() ? program.exe.filename().u8string() : program.there.substr(program.there.rfind('/') + 1);
         using Settings = CodeToolsVsix::Settings;
         const std::string wanted = remote::debuggerSetting(newui::wideToUtf8(Settings::instance().getString(Settings::kRemoteDebuggers)), host);
-        if (!program.debug)
+        program.inTerminal = Settings::instance().getBool(Settings::kRemoteInTerminal);
+        if (program.inTerminal && program.debug)
+        {
+            program.env.emplace("TERM", "xterm-256color");   // the agent gives it to what it starts itself
+        }
+        if (!program.debug && !program.inTerminal)
         {
             context_->output->clearProgram();
             context_->output->showProgram();
@@ -183,7 +196,7 @@ namespace codetools
             options.env.assign(program.env.begin(), program.env.end());
             if (!program.debug)
             {
-                launch(hosts_->agent(), host, name, options);
+                launch(hosts_->agent(), host, name, options, program.inTerminal);
                 context_->commands->invalidate();
                 return true;
             }
@@ -249,7 +262,7 @@ namespace codetools
                     debug();
                     return;
                 }
-                launch(agent, host, name, options);
+                launch(agent, host, name, options, program.inTerminal);
             };
         });
         return true;
@@ -262,7 +275,7 @@ namespace codetools
 
     void HostWorkController::notStarted(const Program& program, const std::string& why)
     {
-        if (program.debug)
+        if (program.debug || program.inTerminal)
         {
             say("Not started: " + why);
             return;
@@ -296,9 +309,16 @@ namespace codetools
                 notStarted(program, "stopped");
                 return;
             }
+            const std::string name = there.args.front().substr(there.args.front().rfind('/') + 1);
+            const std::shared_ptr<remote::HostTerminal> terminal = program.inTerminal ? newTerminal(agent, host, name) : nullptr;
+            if (program.inTerminal && !terminal)
+            {
+                return;
+            }
             DebugStart start;
             start.target = program.target;
             start.options.host = host;
+            start.options.terminalShown = terminal != nullptr;
             start.options.exe = std::filesystem::u8path(there.args.front());
             start.options.cwd = std::filesystem::u8path(there.cwd);
             for (std::size_t i = 1; i < there.args.size(); ++i)
@@ -307,14 +327,30 @@ namespace codetools
             }
             start.options.environment = environment;
             start.debugger = remote::debugSession(agent, debugger, info.home,
-                                                  source.empty() ? std::nullopt : std::optional<remote::PathMap>(std::in_place, workspace_->folder(), source));
-            say("Debugging " + start.options.exe.filename().u8string() + " on " + host + " with " + debugger.program);
+                                                  source.empty() ? std::nullopt : std::optional<remote::PathMap>(std::in_place, workspace_->folder(), source), terminal);
+            say("Debugging " + name + " on " + host + " with " + debugger.program);
             onDebugReady.syncCallFirst(*this, start);
         };
     }
 
-    void HostWorkController::launch(const std::shared_ptr<remote::Agent>& agent, const std::string& host, const std::string& name, const remote::HostProcessOptions& wanted)
+    void HostWorkController::launch(const std::shared_ptr<remote::Agent>& agent, const std::string& host, const std::string& name, const remote::HostProcessOptions& wanted, bool inTerminal)
     {
+        if (inTerminal)
+        {
+            const std::shared_ptr<remote::HostTerminal> terminal = newTerminal(agent, host, name);
+            std::string error;
+            if (terminal && !terminal->start(wanted, error))
+            {
+                terminal->ended(std::nullopt);
+                say("Not started: " + error);
+            }
+            else if (terminal)
+            {
+                terminal_ = terminal;
+                say(name + " started on " + host + ", in the Terminal panel");
+            }
+            return;
+        }
         remote::HostProcessOptions options = wanted;
         options.maxLineBytes = kMaxLineBytes;
         options.oversizeLine = [](std::size_t bytes) { OutputController::appendProgram("(a line of " + std::to_string(bytes) + " bytes was left out)"); };
@@ -334,10 +370,26 @@ namespace codetools
         context_->status(name + " started on " + host);
     }
 
+    std::shared_ptr<remote::HostTerminal> HostWorkController::newTerminal(const std::shared_ptr<remote::Agent>& agent, const std::string& host, const std::string& name)
+    {
+        auto terminal = std::make_shared<remote::HostTerminal>(agent);
+        std::string error;
+        if (!terminals_->showProgram(name + " on " + host, std::make_unique<HostTerminalSource>(terminal), error))
+        {
+            say("Not started: " + error);
+            return nullptr;
+        }
+        return terminal;
+    }
+
     void HostWorkController::cancel()
     {
         cancel_ = true;
         process_.kill();
+        if (terminal_)
+        {
+            terminal_->ended(std::nullopt);
+        }
     }
 
     void HostWorkController::shutdown()

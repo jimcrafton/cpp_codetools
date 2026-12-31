@@ -36,8 +36,10 @@ std::string debuggerSetting(const std::string& setting, const std::string& host)
 // wanted: debuggerSetting(), taken whatever its version is. Else lldb-dap, the newest that will do, else gdb. nullopt: none, and what to install.
 std::optional<HostDebugger> chooseDebugger(const std::vector<HostTool>& tools, const std::string& wanted, std::string& error);
 
+// terminal: where the program runs; nullptr: it has none, and gets no input.
 // map: the project, for a program built there. nullopt: one built here, whose debug information has this computer's file names.
-std::unique_ptr<dbg::DapSession> debugSession(std::shared_ptr<Agent> agent, const HostDebugger& debugger, const std::string& cwd, const std::optional<PathMap>& map);
+std::unique_ptr<dbg::DapSession> debugSession(std::shared_ptr<Agent> agent, const HostDebugger& debugger, const std::string& cwd, const std::optional<PathMap>& map,
+                                              std::shared_ptr<dbg::ProgramTerminal> terminal = nullptr);
 
 // The host's own variables with `changes` put in, as dbg::LaunchOptions has them. Blocking. Empty, with `error`: they can't be read.
 std::vector<std::string> hostEnvironment(const std::shared_ptr<Agent>& agent, const std::string& cwd, const std::vector<std::pair<std::string, std::string>>& changes,

@@ -25,7 +25,8 @@ are, and codetools names them.
 
 **A breakpoint is never hit.** Build a Debug preset, and check that the right target is selected.
 
-**My program waits for input that I can't give.** Ctrl+F5 gives it no keyboard. Run it in the Terminal.
+**My program waits for input that I can't give.** Ctrl+F5 on this computer gives it no keyboard. Run it in the Terminal. On a host you type to it in
+the Terminal panel's Program tab.
 
 ## Git
 

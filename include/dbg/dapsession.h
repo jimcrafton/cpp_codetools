@@ -3,6 +3,7 @@
 
 #include "dbg/dappipe.h"
 #include "dbg/isession.h"
+#include "dbg/programterminal.h"
 
 #include <filesystem>
 #include <functional>
@@ -13,7 +14,8 @@
 namespace dbg {
 
 // Differences from DebugSession: no crash dumps, no execute data breakpoints; a program it launched can't be detached (it ends with the
-// debugger); what the program prints is in console(), and it gets no input. The debugger may be on another computer, so nothing it says is
+// debugger); what the program prints is in console(), and it gets no input, unless it
+// has a terminal (Options::terminal). The debugger may be on another computer, so nothing it says is
 // trusted: no source file on a share, limited sizes.
 class DapSession : public IDebugSession {
 public:
@@ -26,6 +28,8 @@ public:
         // Between a file here and the debugger's name for it. Unset, or an empty result: the same name on both sides.
         std::function<std::string(const std::filesystem::path& file)> toHost;
         std::function<std::filesystem::path(const std::string& file)> toLocal;
+        // Where the program runs, for the first launch; its end is always said. Unset: without a terminal.
+        std::shared_ptr<ProgramTerminal> terminal;
     };
 
     explicit DapSession(Options options);

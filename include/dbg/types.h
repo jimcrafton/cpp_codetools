@@ -144,6 +144,7 @@ struct LaunchOptions {
     paths::SymbolPath symbolPath; // empty: the exe's folder
     std::vector<std::string> environment;   // "NAME=value", all of it; empty: this process's (on a host: the debugger's)
     std::string host;   // the user's name for the computer that has exe and cwd, which are paths there; empty: this one
+    bool terminalShown = false;   // the program's own terminal is in front of the user already
 };
 
 } // namespace dbg

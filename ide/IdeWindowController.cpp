@@ -399,6 +399,15 @@ namespace codetools
         newProject_->bind(context_, *createHost, *explorer_, session_);
         addTarget_->bind(context_, *build_, *explorer_, *createHost);
         terminal_->bind(context_, *explorer_, *build_);
+        // A program debugged in a terminal shares the dock's place with the Debug panel.
+        connect(debugger_->onStopped, [this](DebuggerController&, const scripting::DebugStop&) {
+            terminal_->programPaused("debug");
+            return newui::SyncReturn::Handled;
+        });
+        connect(debugger_->onContinued, [this](DebuggerController&) {
+            terminal_->programContinued();
+            return newui::SyncReturn::Handled;
+        });
         connect(terminal_->commandRun().onFinished, [this](CommandRun&, const FolderChanges& changes) {
             claude_->commandFinished(mcp_->commandCaller(), changes);
             return newui::SyncReturn::Handled;
@@ -422,7 +431,7 @@ namespace codetools
         repository_->bind(context_, *git_, *gitDiffs_, *history_, *branches_, *changes_, *quickPick_, *sshKeys_);
         sshKeys_->bind(context_, *git_);
         hosts_->bind(context_, *quickPick_, *terminal_, *workspace_, { options_.sshConfig, options_.hostHome });
-        hostWork_->bind(context_, *hosts_, *git_, *workspace_, *build_);
+        hostWork_->bind(context_, *hosts_, *git_, *workspace_, *build_, *terminal_);
         connect(changes_->onOpenConflicts, [this](ChangesController&, const std::string& file) {
             conflicts_->open(file);
             return newui::SyncReturn::Handled;

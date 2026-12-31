@@ -6,11 +6,50 @@
 
 namespace codetools
 {
+    namespace
+    {
+        // A program on this computer.
+        class PtySource : public TerminalSource
+        {
+        public:
+            explicit PtySource(const PtyOptions& options) : options_(options)
+            {
+            }
+            bool start(TerminalSize size, BytesHandler onBytes, ExitHandler onExit, std::string& error) override
+            {
+                options_.size = size;
+                return session_.start(options_, std::move(onBytes), std::move(onExit), error);
+            }
+            void write(std::string_view bytes) override
+            {
+                session_.write(bytes);
+            }
+            void resize(TerminalSize size) override
+            {
+                std::string ignored;   // the shell may have just ended
+                session_.resize(size, ignored);
+            }
+            void close() override
+            {
+                session_.close();
+            }
+
+        private:
+            PtyOptions options_;
+            PtySession session_;
+        };
+    }
+
     TerminalModel::TerminalModel() : grid_(std::make_unique<TerminalGrid>(TerminalSize()))
     {
     }
 
     bool TerminalModel::start(const PtyOptions& options, std::string& error)
+    {
+        return start(std::make_unique<PtySource>(options), options.size, error);
+    }
+
+    bool TerminalModel::start(std::unique_ptr<TerminalSource> source, TerminalSize size, std::string& error)
     {
         if (running_)
         {
@@ -18,8 +57,9 @@ namespace codetools
             return false;
         }
         loop_ = &newui::RunLoop::current();
-        std::unique_ptr<TerminalGrid> fresh = std::make_unique<TerminalGrid>(options.size);
-        running_ = session_.start(options, [this](std::string_view bytes, bool) { receive(bytes); }, [this](int code) { ended(code); }, error);
+        std::unique_ptr<TerminalGrid> fresh = std::make_unique<TerminalGrid>(size);
+        source_ = std::move(source);
+        running_ = source_->start(size, [this](std::string_view bytes, bool) { receive(bytes); }, [this](int code) { ended(code); }, error);
         if (!running_)
         {
             return false;
@@ -41,7 +81,7 @@ namespace codetools
             closing_ = true;
         }
         room_.notify_all();   // a reader waiting for room would keep the session from ending
-        session_.close();
+        source_->close();
         loop_->cancelPosts(this);
         {
             std::lock_guard<std::mutex> lock(mutex_);   // the session's threads are done
@@ -71,8 +111,7 @@ namespace codetools
         grid_->resize(size);
         if (running_)
         {
-            std::string ignored;   // the shell may have just ended
-            session_.resize(size, ignored);
+            source_->resize(size);
         }
         onChanged(*this);
     }
@@ -81,7 +120,7 @@ namespace codetools
     {
         if (running_ && !bytes.empty())
         {
-            session_.write(bytes);
+            source_->write(bytes);
         }
     }
 

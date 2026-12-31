@@ -6,6 +6,7 @@
 #include <dbg/isession.h>
 #include <remote/process.h>
 #include <remote/push.h>
+#include <remote/terminal.h>
 
 #include <newui/controllers.h>
 #include <newui/delegate.h>
@@ -23,6 +24,7 @@ namespace codetools
     class BuildController;
     class GitController;
     class HostsController;
+    class TerminalController;
     class WorkspaceController;
 
     // What a connected host does for the open folder (docs/remote-host-plan.md, RH-2, RH-3): Tools > Push to Host, a program built here that runs
@@ -38,6 +40,7 @@ namespace codetools
         {
             std::string target;
             bool debug = false;               // onDebugReady instead of running it
+            bool inTerminal = true;           // run() sets it, from the setting
             std::string there;                // built there: its path; exe and files are empty then
             std::string cwdThere;
             std::filesystem::path exe;        // built here: sent first
@@ -49,13 +52,15 @@ namespace codetools
 
         ~HostWorkController() override;
 
-        void bind(IdeContext& context, HostsController& hosts, GitController& git, WorkspaceController& workspace, BuildController& build);
+        void bind(IdeContext& context, HostsController& hosts, GitController& git, WorkspaceController& workspace, BuildController& build,
+                  TerminalController& terminals);
         bool connected() const;
-        bool busy() const { return working_ || process_.running(); }
+        bool busy() const { return working_ || process_.running() || (terminal_ && terminal_->running()); }
         // The open project's work folder on the connected host.
         std::string workFolder() const;
-        // Sends the program with its files, and runs it: its output goes to the Program tab. False, and why.
-        bool run(const Program& program, std::string& error);
+        // Sends the program with its files, and runs it in the Terminal panel's Program tab, where it is typed to, or (as the user set it) with its
+        // output in Output's Program tab. False, and why.
+        bool run(Program program, std::string& error);
         struct DebugStart
         {
             std::string target;
@@ -75,7 +80,9 @@ namespace codetools
         void push();
         // `work` on the worker; what it gives back runs on this thread after it.
         void start(std::function<std::function<void()>()> work);
-        void launch(const std::shared_ptr<remote::Agent>& agent, const std::string& host, const std::string& name, const remote::HostProcessOptions& options);
+        void launch(const std::shared_ptr<remote::Agent>& agent, const std::string& host, const std::string& name, const remote::HostProcessOptions& options, bool inTerminal);
+        // A new terminal in the Program tab, for one program. nullptr: there is none, said.
+        std::shared_ptr<remote::HostTerminal> newTerminal(const std::shared_ptr<remote::Agent>& agent, const std::string& host, const std::string& name);
         // On the worker: finds the debugger; what it gives back starts it.
         std::function<void()> prepareDebug(const std::shared_ptr<remote::Agent>& agent, const remote::HostInfo& info, const std::string& host, const std::string& wanted, const Program& program,
                                            const remote::HostProcessOptions& there, const std::string& source);
@@ -91,7 +98,9 @@ namespace codetools
         remote::SumCache sums_;
         std::atomic<bool> cancel_{false};
         bool working_ = false;
+        TerminalController* terminals_ = nullptr;
         remote::HostProcess process_;
+        std::shared_ptr<remote::HostTerminal> terminal_;   // of the last program run without a debugger
         std::thread worker_;
     };
 }

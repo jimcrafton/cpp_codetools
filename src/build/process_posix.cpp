@@ -16,6 +16,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -111,8 +112,13 @@ std::vector<char*> pointers(std::vector<std::string>& words) {
 }
 
 // In the child, between fork and exec: only calls that are safe there.
-[[noreturn]] void becomeProgram(const char* file, char* const* args, char* const* env, const char* folder, bool lowPriority, int in, int out, int err, int report) {
-    ::setpgid(0, 0);
+[[noreturn]] void becomeProgram(const char* file, char* const* args, char* const* env, const char* folder, bool lowPriority, bool terminal, int in, int out, int err, int report) {
+    int failed = 0;
+    if (!terminal) {
+        ::setpgid(0, 0);
+    } else if (::setsid() < 0 || ::ioctl(in, TIOCSCTTY, 0) != 0) {   // a session of its own (and so a group), and the terminal is that session's
+        failed = errno;
+    }
     if (lowPriority && ::nice(kLowPriority) == -1) {
         // it runs at our priority
     }
@@ -125,7 +131,6 @@ std::vector<char*> pointers(std::vector<std::string>& words) {
     // Above the three first: a copy must not replace one that is still needed.
     const int from[3] = {::fcntl(in, F_DUPFD_CLOEXEC, 3), ::fcntl(out, F_DUPFD_CLOEXEC, 3), ::fcntl(err, F_DUPFD_CLOEXEC, 3)};
     const int status = ::fcntl(report, F_DUPFD_CLOEXEC, 3);
-    int failed = 0;
     for (int i = 0; i < 3 && failed == 0; ++i) {
         if (from[i] < 0 || ::dup2(from[i], i) < 0) {
             failed = errno;
@@ -234,7 +239,43 @@ std::vector<pid_t> processesWith(const std::string& variable) {
     return found;
 }
 
+winsize cellsOf(TerminalCells size) {
+    static constexpr std::size_t kMax = 10000;
+    winsize out{};
+    out.ws_col = static_cast<unsigned short>(size.columns < 1 ? 1 : size.columns > kMax ? kMax : size.columns);
+    out.ws_row = static_cast<unsigned short>(size.rows < 1 ? 1 : size.rows > kMax ? kMax : size.rows);
+    return out;
+}
+
 } // namespace
+
+bool openTerminal(TerminalCells size, int& master, int& slave, std::string& name, std::string& error) {
+    static std::mutex naming;   // ptsname() has one buffer for all
+    File ours(::posix_openpt(O_RDWR | O_NOCTTY));
+    if (ours.get() < 0 || ::fcntl(ours.get(), F_SETFD, FD_CLOEXEC) != 0 || ::grantpt(ours.get()) != 0 || ::unlockpt(ours.get()) != 0) {
+        error = lastError("no terminal can be opened", errno);
+        return false;
+    }
+    {
+        std::lock_guard<std::mutex> lock(naming);
+        const char* const given = ::ptsname(ours.get());
+        name = given == nullptr ? "" : given;
+    }
+    File theirs(name.empty() ? -1 : ::open(name.c_str(), O_RDWR | O_NOCTTY | O_CLOEXEC));
+    if (theirs.get() < 0) {
+        error = lastError("no terminal can be opened", errno);
+        return false;
+    }
+    resizeTerminal(ours.get(), size);
+    master = ours.release();
+    slave = theirs.release();
+    return true;
+}
+
+bool resizeTerminal(int master, TerminalCells size) {
+    const winsize cells = cellsOf(size);
+    return ::ioctl(master, TIOCSWINSZ, &cells) == 0;
+}
 
 void reapOrphans() {
 #ifdef __linux__
@@ -301,13 +342,26 @@ bool Process::start(const ProcessOptions& options, LineHandler onLine, ExitHandl
     const std::string folder = options.cwd.string();
 
     File outRead, outWrite, errorRead, errorWrite, inputRead, inputWrite, reportRead, reportWrite;
-    const bool ownErrors = options.errorLines || options.rawErrors;
-    if (!makePipe(outRead, outWrite) || (ownErrors && !makePipe(errorRead, errorWrite)) || (options.input && !makePipe(inputRead, inputWrite)) ||
+    const bool terminal = options.terminal.has_value();
+    const bool ownErrors = !terminal && (options.errorLines || options.rawErrors);
+    if (terminal) {
+        int master = -1;
+        int slave = -1;
+        std::string name;
+        if (!openTerminal(*options.terminal, master, slave, name, error)) {
+            return false;
+        }
+        outRead.reset(master);
+        outWrite.reset(slave);
+        inputWrite.reset(::fcntl(master, F_DUPFD_CLOEXEC, 3));
+        inputRead.reset(::fcntl(slave, F_DUPFD_CLOEXEC, 3));
+    }
+    if ((!terminal && !makePipe(outRead, outWrite)) || (ownErrors && !makePipe(errorRead, errorWrite)) || (options.input && !terminal && !makePipe(inputRead, inputWrite)) ||
         !makePipe(reportRead, reportWrite)) {
         error = lastError("pipe", errno);
         return false;
     }
-    if (!options.input) {
+    if (!options.input && !terminal) {
         inputRead.reset(::open("/dev/null", O_RDONLY | O_CLOEXEC));
     }
     struct sigaction pipeAction {};
@@ -317,7 +371,7 @@ bool Process::start(const ProcessOptions& options, LineHandler onLine, ExitHandl
     std::unique_lock<std::mutex> waited(gWaitedMutex);
     const pid_t pid = ::fork();
     if (pid == 0) {
-        becomeProgram(file.c_str(), argPointers.data(), envPointers.data(), folder.empty() ? nullptr : folder.c_str(), options.lowPriority, inputRead.get(),
+        becomeProgram(file.c_str(), argPointers.data(), envPointers.data(), folder.empty() ? nullptr : folder.c_str(), options.lowPriority, terminal, inputRead.get(),
                       outWrite.get(), ownErrors ? errorWrite.get() : outWrite.get(), reportWrite.get());
     }
     if (pid < 0) {
@@ -326,7 +380,9 @@ bool Process::start(const ProcessOptions& options, LineHandler onLine, ExitHandl
     }
     gWaited.insert(pid);
     waited.unlock();
-    ::setpgid(pid, pid);   // the child does it too: whoever comes first
+    if (!terminal) {   // a group's first can't begin a session
+        ::setpgid(pid, pid);   // the child does it too: whoever comes first
+    }
     outWrite.reset();
     errorWrite.reset();
     inputRead.reset();
@@ -454,6 +510,11 @@ void Process::closeInput() {
         ::close(inputPipe_);
         inputPipe_ = -1;
     }
+}
+
+bool Process::resize(TerminalCells size) {
+    std::lock_guard<std::mutex> lock(inputMutex_);
+    return inputPipe_ >= 0 && resizeTerminal(inputPipe_, size);
 }
 
 void Process::kill() {

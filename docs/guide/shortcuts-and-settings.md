@@ -102,6 +102,7 @@ Only what you changed needs to be there:
 | `debug.breakOnBobTraps`, `debug.breakOnBobContracts` | `true` | Stops the debugger there |
 | `debug.showExternalCode` | `false` | Shows library functions in the call stack |
 | `performance.readingsPerSecond` | `4` | How often the Performance panel measures, 1 to 10. From the next start |
+| `remote.programsInTerminal` | `true` | A program on a host runs in the Terminal panel, where you can type to it. `false`: its output goes to Output or the Debug console |
 | `terminal.profiles` | The three shells | `Name = command line`, separated by `;` |
 | `mcp.policy` | `"standard"` | Or `"read-only"`, `"full"` |
 | `claude.maxTurns` | `40` | Steps Claude may take for one prompt |

@@ -722,6 +722,8 @@ add_library(remote STATIC
     src/remote/elf.cpp
     src/remote/process.cpp
     src/remote/debugpipe.cpp
+    src/remote/terminal.cpp
+    include/remote/terminal.h
     src/remote/debuggers.cpp
     include/remote/debuggers.h
     include/remote/debugpipe.h
@@ -1036,6 +1038,8 @@ add_executable(codetools
     ide/Askpass.cpp
     ide/remote/HostsController.cpp
     ide/remote/HostWorkController.cpp
+    ide/remote/HostTerminalSource.cpp
+    ide/remote/HostTerminalSource.h
     ide/profile/ProgramUsageController.cpp
     ide/profile/ProgramUsageModel.cpp
     ide/profile/ProgramUsagePanel.cpp
@@ -1114,6 +1118,7 @@ add_executable(codetools
     ide/terminal/TerminalKeys.cpp
     ide/terminal/TerminalLinks.cpp
     ide/terminal/TerminalModel.cpp
+    ide/terminal/TerminalSource.h
     ide/terminal/TerminalPainter.cpp
     ide/terminal/TerminalPalette.cpp
     ide/terminal/TerminalPanel.cpp

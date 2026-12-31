@@ -82,7 +82,8 @@ int main(int argc, char** argv) {
         }
         const bool process = message.type == "process";
         const bool push = message.type == "push";
-        if (!process && !push && message.type != "tools") {
+        const bool terminal = message.type == "terminal";
+        if (!process && !push && !terminal && message.type != "tools") {
             return true;   // for a job that has ended
         }
         link->open(message.channel);
@@ -93,6 +94,10 @@ int main(int argc, char** argv) {
         }
         if (push) {
             jobs[message.channel] = std::make_unique<agent::PushJob>(*link, message);
+            return true;
+        }
+        if (terminal) {
+            jobs[message.channel] = std::make_unique<agent::TerminalJob>(*link, message);
             return true;
         }
         if (!env) {

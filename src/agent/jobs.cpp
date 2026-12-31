@@ -6,6 +6,13 @@
 #include <filesystem>
 #include <utility>
 
+#include <cerrno>
+#include <csignal>
+
+#include <fcntl.h>
+#include <poll.h>
+#include <unistd.h>
+
 namespace agent {
 
 namespace {
@@ -19,6 +26,26 @@ const std::vector<std::vector<std::string>>& tools() {
         {"g++"}, {"clang++"}, {"cmake"}, {"ninja"}, {"make"}, {"git"},
         {"lldb-dap"}, {"lldb-dap-24", "lldb-dap-23", "lldb-dap-22", "lldb-dap-21", "lldb-dap-20"}, {"gdb"}};
     return names;
+}
+
+std::size_t numberIn(const json5::value& given, std::size_t otherwise) {
+    const double number = given.is_number() ? given.get<double>() : -1;
+    return number >= 1 && number <= 1e6 ? static_cast<std::size_t>(number) : otherwise;
+}
+
+build::TerminalCells cellsIn(const json5::value& columns, const json5::value& rows) {
+    const build::TerminalCells usual;
+    return {numberIn(columns, usual.columns), numberIn(rows, usual.rows)};
+}
+
+std::string typedIn(const remote::Message& message) {
+    const std::string hex = message.text("hex");
+    const auto digit = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : 0; };
+    std::string out;
+    for (std::size_t i = 0; i + 1 < hex.size(); i += 2) {
+        out += static_cast<char>(digit(hex[i]) * 16 + digit(hex[i + 1]));
+    }
+    return out;
 }
 
 std::string fieldsOf(mcp::ResultBuilder& builder) {
@@ -111,12 +138,17 @@ ProcessJob::ProcessJob(remote::Link& link, const remote::Message& request, const
             }
         }
     }
+    const json5::value terminal = request.field("terminal");
+    if (terminal.is_object()) {
+        options_.terminal = cellsIn(mcp::jget(terminal, "columns"), mcp::jget(terminal, "rows"));
+        options_.env->emplace("TERM", "xterm-256color");
+    }
     const auto send = [this](const char* stream) {
         return [this, fields = std::string("{\"stream\":\"") + stream + "\"}"](const char* data, std::size_t size) { link_.sendData(channel_, "data", data, size, fields); };
     };
     options_.rawOutput = send("out");
     options_.rawErrors = send("err");
-    inputEnds_ = !request.field("input").get_bool(false);
+    inputEnds_ = !options_.terminal && !request.field("input").get_bool(false);
     worker_ = std::thread(&ProcessJob::run, this);
 }
 
@@ -137,6 +169,23 @@ void ProcessJob::kill() {
 bool ProcessJob::message(remote::Message& message) {
     if (message.type == "kill") {
         kill();
+        return true;
+    }
+    if (message.type == "resize") {
+        process_.resize(cellsIn(message.field("columns"), message.field("rows")));
+        return true;
+    }
+    if (message.type == "typed") {
+        std::string text = typedIn(message);
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (typedBytes_ + text.size() > kMaxTyped) {
+                return true;
+            }
+            typedBytes_ += text.size();
+            typed_.push_back(std::move(text));
+        }
+        changed_.notify_all();
         return true;
     }
     if (message.type != "data" && message.type != "eof") {
@@ -164,16 +213,26 @@ void ProcessJob::run() {
                 process_.kill();
             }
         }
+        if (options_.terminal) {
+            link_.send(channel_, "started", "{\"pid\":" + std::to_string(process_.pid()) + "}");
+        }
         std::unique_lock<std::mutex> lock(mutex_);
         bool open = true;
         while (process_.running()) {
-            changed_.wait_for(lock, std::chrono::milliseconds(50), [&]() { return killed_ || !input_.empty() || (inputEnds_ && open); });
+            changed_.wait_for(lock, std::chrono::milliseconds(50), [&]() { return killed_ || !input_.empty() || !typed_.empty() || (inputEnds_ && open); });
             if (!input_.empty()) {
                 const std::string piece = std::move(input_.front());
                 input_.pop_front();
                 lock.unlock();
                 process_.write(piece);
                 link_.consumed(channel_, piece.size());
+                lock.lock();
+            } else if (!typed_.empty()) {
+                const std::string piece = std::move(typed_.front());
+                typed_.pop_front();
+                typedBytes_ -= piece.size();
+                lock.unlock();
+                process_.write(piece);
                 lock.lock();
             } else if (inputEnds_ && open) {
                 process_.closeInput();
@@ -192,6 +251,104 @@ void ProcessJob::run() {
         fields.str("error", error);
     }
     end(fieldsOf(fields));
+}
+
+TerminalJob::TerminalJob(remote::Link& link, const remote::Message& request) : Job(link, request.channel), size_(cellsIn(request.field("columns"), request.field("rows"))) {
+    worker_ = std::thread(&TerminalJob::run, this);
+}
+
+TerminalJob::~TerminalJob() {
+    kill();
+    worker_.join();
+}
+
+void TerminalJob::kill() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    killed_ = true;
+}
+
+bool TerminalJob::message(remote::Message& message) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (message.type == "kill") {
+        killed_ = true;
+    } else if (message.type == "done") {
+        done_ = true;
+    } else if (message.type == "resize") {
+        size_ = cellsIn(message.field("columns"), message.field("rows"));
+        resized_ = true;
+    } else if (message.type == "typed") {
+        const std::string text = typedIn(message);
+        if (typed_.size() + text.size() <= ProcessJob::kMaxTyped) {
+            typed_ += text;
+        }
+    }
+    return true;
+}
+
+void TerminalJob::run() {
+    int master = -1;
+    int slave = -1;   // held open: without anyone at that side, reading ends
+    std::string name;
+    std::string error;
+    if (!build::openTerminal(size_, master, slave, name, error)) {
+        mcp::ResultBuilder fields(false);
+        fields.str("error", error);
+        end(fieldsOf(fields));
+        return;
+    }
+    ::fcntl(master, F_SETFL, ::fcntl(master, F_GETFL) | O_NONBLOCK);
+    mcp::ResultBuilder started(true);
+    started.str("name", name);
+    link_.send(channel_, "started", fieldsOf(started));
+    std::string typing;
+    auto heard = std::chrono::steady_clock::now();
+    for (bool open = true; open;) {
+        bool done = false;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (killed_) {
+                break;
+            }
+            done = done_;
+            if (typing.empty()) {
+                typing.swap(typed_);
+            }
+            if (std::exchange(resized_, false)) {
+                build::resizeTerminal(master, size_);
+            }
+        }
+        pollfd file{master, static_cast<short>(typing.empty() ? POLLIN : POLLIN | POLLOUT), 0};
+        ::poll(&file, 1, kPollMs);
+        const auto now = std::chrono::steady_clock::now();
+        if ((file.revents & POLLIN) != 0) {
+            char buffer[16384];
+            const ssize_t got = ::read(master, buffer, sizeof(buffer));
+            if (got > 0) {
+                open = link_.sendData(channel_, "data", buffer, static_cast<std::size_t>(got), "{\"stream\":\"out\"}");
+                heard = std::chrono::steady_clock::now();
+            }
+        } else if (done && now - heard > std::chrono::milliseconds(kQuietMs)) {
+            open = false;
+        }
+        if (!typing.empty() && (file.revents & POLLOUT) != 0) {
+            const ssize_t wrote = ::write(master, typing.data(), typing.size());
+            typing.erase(0, wrote > 0 ? static_cast<std::size_t>(wrote) : 0);
+        } else if (!typing.empty() && (file.revents & POLLIN) == 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(kPollMs));   // it doesn't read
+        }
+    }
+    bool killed = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        killed = killed_;
+    }
+    const pid_t program = killed ? ::tcgetpgrp(master) : -1;
+    if (program > 1 && program != ::getpgrp()) {
+        ::kill(-program, SIGKILL);
+    }
+    ::close(slave);
+    ::close(master);
+    end("{}");
 }
 
 ToolsJob::ToolsJob(remote::Link& link, const remote::Message& request, const build::Environment& env) : Job(link, request.channel), env_(env) {

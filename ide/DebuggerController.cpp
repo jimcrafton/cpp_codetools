@@ -103,7 +103,7 @@ namespace codetools
         // A pause shows the selected frame's line (the stopped frame unless the user picked another).
         debug_.setChangedHandler([this](const DebugController::Report& report) {
             const bool idle = report.state == dbg::SessionState::Idle;
-            if (wasIdle_ && !idle)
+            if (wasIdle_ && !idle && !(launched_ && launched_->options.terminalShown))
             {
                 context_->docks->showPanel("debug");
             }
@@ -278,6 +278,12 @@ namespace codetools
     dbg::Result DebuggerController::launch(const dbg::LaunchOptions& options, const std::string& target)
     {
         return started(debug_.start(options), options, target);
+    }
+
+    void DebuggerController::resume()
+    {
+        debug_.resume();
+        onContinued(*this);
     }
 
     dbg::Result DebuggerController::launchOn(std::unique_ptr<dbg::IDebugSession> debugger, const dbg::LaunchOptions& options, const std::string& target)

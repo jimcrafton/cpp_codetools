@@ -1,6 +1,6 @@
 # Remote host development: plan
 
-*Drafted 2026-12-29 against commit 6513e49; revised the same day: a small agent on the host comes first, and LLDB is the preferred debugger. Feature 41 in `feature-roadmap.md`. Built so far: RH-0 to RH-3, and RH-4 but for core dumps and program input ("Where RH-4 stands").*
+*Drafted 2026-12-29 against commit 6513e49; revised the same day: a small agent on the host comes first, and LLDB is the preferred debugger. Feature 41 in `feature-roadmap.md`. Built so far: RH-0 to RH-3, and RH-4 but for core dumps ("Where RH-4 stands").*
 
 Goal: codetools on Windows pushes the open project to a Linux machine, builds it there with problems back in the editors, runs it, and debugs it with F5.
 
@@ -221,14 +221,14 @@ RH-2, RH-3 and RH-4.
 - **If DAP is too narrow** for something, use the debugger's console first. After that, a separate helper on the host built on LLDB's C++ API, not a change to the agent.
 - `LaunchOptions` gains the host and a `RemotePath` program; `SymbolPath` stays Windows-only. Remote launch settings also need environment variables (`DISPLAY`, `WAYLAND_DISPLAY` for GUI programs).
 - Exceptions: Windows codes don't apply. `ExceptionPolicy::breakOnCpp` maps to DAP's exception filters; signals show their name in `StopInfo::text`.
-- **Program input:** first version shows output only. Interactive programs come next, through DAP's `runInTerminal` and a terminal tab.
+- **Program input:** first version shows output only. Interactive programs come next, through DAP's `runInTerminal` and a terminal tab. **Done 2026-12-30**, below.
 - **Attach** may be refused by `kernel.yama.ptrace_scope`. Explain it in the error; do not change the host's setting.
 
 `DapSession` serves the local Linux and macOS ports (feature 36) too, with the adapter as a local process: one backend instead of two.
 
 ### Where RH-4 stands (2026-12-30)
 
-Done: the interface (69b8514), `dbg::DapSession` (116f366), and **F5 / Ctrl+F5 on the host** in the IDE. Left: core dumps, program input, RH-5.
+Done: the interface (69b8514), `dbg::DapSession` (116f366), and **F5 / Ctrl+F5 on the host** in the IDE. Then **program input**. Left: core dumps, RH-5.
 
 - **F5 on the host.** `LaunchOptions::host`, `dbg::SwitchSession`, `remote/debuggers.h` and `HostWorkController::onDebugReady`: how they fit together is
   in `design/build-debug-git.md`. Tested in WSL (unit tests, and a GUI test with gdb) with gdb 15.1 and lldb-dap 20.1.2: a project built there stops on the line of the file here.
@@ -237,7 +237,11 @@ Done: the interface (69b8514), `dbg::DapSession` (116f366), and **F5 / Ctrl+F5 o
 - **The pieces.** `DapReader` splits the messages (32 MB each at most, 64 levels). `DapPipe` is the debugger's input and output: `remote::AgentPipe`
   on a host, `remote::LocalPipe` on this computer. `DapSession` has one worker thread, as `DebugSession` has. `terminate()` doesn't wait for a
   debugger that hangs.
-- **Not in it:** core dumps, execute data breakpoints, input for the program, bob's traps. A program it launched can't be detached: the agent ends
+- **Program input.** A program on the host runs in the Terminal panel's Program tab, with and without the debugger; the setting
+  `CodeTools.remote.programsInTerminal` (on) goes back to output only. How it fits together is in `design/build-debug-git.md`. gdb's DAP has no
+  `runInTerminal` (15.1), so gdb gets the name of a terminal that the agent opened. Tested in WSL with gdb 15.1, lldb-dap 20.1.2 and 23.1.8: typing,
+  the size, Ctrl+C (the program stops in the debugger), Stop, and closing the tab.
+- **Not in it:** core dumps, execute data breakpoints, bob's traps. A program it launched can't be detached: the agent ends
   what the debugger started.
 - **Tests.** Eleven scenarios (`unittests/dapscenarios.h`) run against lldb-dap 20.1.2, lldb-dap 23.1.8 and gdb 15.1 in WSL, through the agent
   (`remote_tests`), and against recordings of those runs (`cppdebug_tests`, no WSL needed). How to record: `unittests/fixtures/dap/README.md`.
@@ -254,6 +258,7 @@ What the debuggers do differently (spike rerun 2026-12-30), all handled inside `
 | Changing breakpoints while the program runs | Yes | Yes | Refused: it is stopped for a moment. During a step the change waits for its end |
 | `hitCondition` "3" | Third hit | Third hit | Fourth hit |
 | Break on throw | `cpp_throw` | `cpp_throw` | Its filter works but reports failure and can't be removed: `catch throw` on the console |
+| The program's terminal | `runInTerminal`; refused, it waits 20 s, so the session ends it | The same | None: `set inferior-tty` on the console |
 | Data breakpoints | Yes, by an id of its own form | Yes | `watch -l` on the console |
 | Ended by a signal | Exit code is the signal | Exit code is the signal | Exit code 0; `$_exitsignal` has it |
 | Threads | System ids | System ids; may miss a new one, its console doesn't | 1, 2, ...; system ids on the console |
