@@ -306,8 +306,95 @@ the host, and when the host or a preset is picked. A build never waits for it.
   warns of other things than gcc; so does `-march=native`, which would mean this computer's processor. Without `-std=`, the compiler's default is asked.
 - C files are read as C (this computer's own flags still read them as C++). The include folders of Options and of this computer's targets are left out.
 - A link inside `.codetools` that leads elsewhere stops the copy; fetching a header a problem is in checks that now too.
+- An arm64 host needs `arm_neon.h` and the like, which LLVM makes only when it is built for that processor too (ours is x86 only).
 - **Not yet:** Mac hosts, the explorer's targets from the host, stepping into a copied header while debugging. The symbol index is not made again
   for the host. A project file whose name differs from a system header only in capitals (`String.h`) hides it, as in builds on Windows.
+
+### Opening a folder on the host (RH-6): design, for review
+
+*Written 2026-12-31. Nothing of it is built. Until it is approved, projects stay on Windows and are pushed.*
+
+**Goal:** open `/home/me/project` on a connected host and work in it as in a folder here: edit, save, search, navigate, git, build, F5.
+
+**Recommended: a synced copy here.** The host's folder is the real one. The IDE works on a copy of its source files, and every save goes back.
+
+| | Synced copy | No copy, all remote |
+|---|---|---|
+| Change to the IDE | New code in `remote`, the agent and a few controllers | About 1,000 lines in 150 files of `ide/` and `NativeEditControls` use files directly |
+| Editors, index, search, class view, Designer | As today, at local speed | Each has to work with paths that aren't Windows' and files that arrive late |
+| libclang | Reads the copy, with RH-5's headers | Still needs local files or a virtual file system |
+| Connection lost | Keep editing; saves wait | Nothing works |
+| Price | Disk space, a first copy, two places to keep in step | A round trip for every file (0.5 ms at best, a real network 10 to 100 times that) |
+
+A third way, running the index and clangd on the host, needs LLVM in the agent for every CPU. The agent is meant to stay small.
+
+**Opening**
+
+- **File > Open Folder on Host...** lists folders through the agent. Only the user can open one: not Claude, MCP, scripts, or anything in a project.
+- The first time, a question names the folder and says that codetools will save into it. The answer is kept in the user's settings, per host and folder.
+- Refused: `/`, the home folder itself, system folders, and `~/.codetools`.
+- The copy goes to `%LOCALAPPDATA%\codetools\hosts\<host>\<project>-<id>`; an option names another place. It opens as a normal folder with
+  a mark: the title and status bar show `project [Here]`.
+
+**The copy**
+
+- **What is copied:** what `git ls-files` lists, plus untracked files that aren't ignored. Without git: RH-2's walk with its excludes. Build output, `.git`,
+  links and files over a limit (proposal: 10 MB) aren't. The explorer shows that something was left out.
+- First copy with `tar`, as RH-5 does. Measured in WSL for 5,000 files (40 MB): listing 0.01 s, hashing 0.16 s, packing 0.1 s. Writing them here
+  took RH-5 4 to 6 s for as many. A limit (proposal: 50,000 files or 1 GB) asks before going on.
+- A manifest keeps, for each file, the hash both sides last had in common. Everything below is decided by it.
+- Names that Windows can't have, or that differ only in capitals, are listed and not copied.
+
+**Saving**
+
+1. The editor saves the copy, as today, then sends the file with the hash the host's was last known to have.
+2. The agent compares. The same: it writes. Different: it writes nothing, and the IDE opens the merge editor (host's, yours, last common).
+3. The tab shows that a save is on its way, waiting for a connection, or refused. Closing the IDE with saves waiting asks.
+
+Every change to the copy goes this way, whoever made it: a rename over many files, Claude's edits, Replace in Files, new and deleted files. A
+watcher on the copy finds them, so no controller needs to know of hosts. More than 20 deletions at once are asked about first.
+
+**Changes on the host** (a `git pull` in a terminal, a generator): the agent watches with inotify and sends names in batches; the file is fetched, and an
+open tab reloads as for a change here. Watches are limited (524,288 and 128 instances in WSL). When they run out, and after each reconnect, a compare by
+size and time does it instead. A file changed on both sides is never overwritten on either.
+
+**Git runs on the host.** `git::Client` starts a program in one place (`Client::run`), so it gets a runner, as builds have `build::Runner`. The rules for
+`query()` stay (no programs that the repository's config names). Work to do: `Repository` holds Windows paths, `findRepository` and
+the config reader read `.git` directly, `GitController` watches it, and passwords need askpass on the host. The user's keys here aren't sent there.
+
+**Build, run, debug:** as RH-3 and RH-4, in the folder itself. There is no push and no `~/.codetools/work`; saves that wait go first. "This computer" isn't
+offered as a build host.
+
+**Search:** in the copy, as today. Ignored files and build output aren't found; `grep` on the host can come later.
+
+**Writing safely on the host** (agreed 2026-12-31: codetools may write in a folder the user opened and confirmed)
+
+- The agent opens each part of a path without following links, as push does. A link in the project is shown, not followed or replaced.
+- Each write names the hash it replaces. The new text goes to a temporary file beside the old one, which takes its place with the same mode.
+  Another program that writes in the same instant can still lose; the gap is between compare and rename.
+- A file with several names (hard links), or with another owner, is written in place, as a rename would break it.
+- Deleting needs the hash too. Nothing is deleted because it is missing here, unless the manifest says that it was copied.
+- The host isn't trusted either: names, sizes and counts are checked, and nothing is written outside the copy.
+
+**Steps**
+
+| Step | Content | Size | Done when |
+|---|---|---|---|
+| RH-6a Agent | List, read, compare-and-write, delete, rename; its own tests | Medium | A stale hash, a link out of the folder and a full disk change nothing |
+| RH-6b Open and save | Folder picker, question, first copy, manifest, saves, conflicts | Large | Edit, save, and the file on the host has it; a file changed there opens the merge editor |
+| RH-6c Changes from the host | inotify, compare, reconnect, waiting saves | Medium | `git checkout` in a terminal there updates explorer and tabs; edits made without a connection arrive after it |
+| RH-6d Build and debug in place | RH-3 and RH-4 without a push | Small | F5 stops in a program of a host folder |
+| RH-6e Git on the host | A runner for `git::Client`, paths, `.git` watch, askpass | Medium-large | Changes, commit, history and a push with a passphrase work on a host folder |
+
+6a to 6c are useful together, and each later step by itself. All is tested against WSL first. For a folder inside WSL, `\\wsl.localhost` isn't a way
+around this: codetools treats network paths as untrusted, and git and file watching are slow or missing there.
+
+**To decide before 6a**
+
+1. The synced copy, or all remote? Recommended: the synced copy.
+2. Send on every save, or only with a "Send" command? Recommended: every save, since builds and terminals there expect it.
+3. The limits: 10 MB per file, 50,000 files, 1 GB, 20 deletions.
+4. Is git on the host (6e) needed for a first version, or is a terminal there enough until then? Recommended: 6a to 6d first.
 
 ## Security (extends `ide-mcp-security.md`)
 
@@ -329,7 +416,7 @@ the host, and when the host or a preset is picked. A build never waits for it.
 | **RH-3 Build** | `build::Runner`, `RemoteCMakeBackend`, preset host name, path-mapped problems, cancel | Medium | A compile error on Linux is a squiggle on Windows; Cancel leaves nothing running there |
 | **RH-4 Run and debug** | `IDebugSession`, `DapSession`, remote F5 / Ctrl+F5, program input, core dumps | Large | F5 stops at a breakpoint in a Linux program with both LLDB and GDB; panels and MCP debug tools work |
 | **RH-5 Linux-aware editing** | Header cache, translated compile commands | Medium | No false errors in a POSIX source file |
-| **RH-6 Remote folders** (separate decision) | Files, git, index and search live on the host | Very large | — |
+| **RH-6 Remote folders** | Files and git live on the host, a synced copy here; designed, not approved (see "Opening a folder on the host") | Very large | Its own steps, RH-6a to RH-6e |
 
 RH-0 to RH-3 are in order. RH-4's interface extraction can start any time, and so can RH-1's POSIX `Process`. RH-5 needs RH-3.
 
@@ -365,7 +452,10 @@ Agreed 2026-12-29:
 - **A program built here can run and be debugged on the host, with no build step there** ("Programs built on Windows" below). Push and run
   comes with RH-2, debugging with RH-4.
 
-None open.
+- **RH-6 is designed before any code** (2026-12-31). If it is built, codetools may write in a host folder that the user picked and confirmed once: never
+  through a link out of it, and never over a file that changed there since it was read.
+
+Open: the four questions at the end of "Opening a folder on the host (RH-6)".
 
 ## References
 
