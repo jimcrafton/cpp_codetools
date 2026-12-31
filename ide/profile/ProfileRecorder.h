@@ -24,7 +24,7 @@ namespace codetools
     //   collector start, update   the session, and that it ends by itself once this process is gone
     //   (recording)               until finish(), drop() or the limit
     //   collector stop            the raw recording
-    //   codetools_profile         convert, then report
+    //   codetools_profile         makes the .ctprofile
     // Start, finish, drop and abandon it from one thread.
     class ProfileRecorder
     {
@@ -47,7 +47,6 @@ namespace codetools
             std::string error;                 // empty: it worked, or it was dropped
             std::filesystem::path file;        // empty: none was made
             std::vector<std::string> notes;    // about PDBs
-            std::vector<std::string> report;   // the top functions, as a table
         };
         // All on the recorder's thread. `done` comes last, once, unless abandon() was called.
         struct Handlers

@@ -201,6 +201,7 @@ add_executable(ide_tests test_text_edits.cpp ../ide/hosts/TextEdits.cpp test_wor
     test_quick_pick.cpp ../ide/QuickPickModel.cpp
     test_references_model.cpp ../ide/ReferencesModel.cpp ../extension/NativeEditControls/SymbolQueries.cpp
     test_profile_recorder.cpp ../ide/profile/ProfileRecorder.cpp ../ide/profile/ProfileStore.cpp
+    test_profile_model.cpp ../ide/profile/ProfileModel.cpp ../ide/profile/ProfileSource.cpp
     test_profiling_build.cpp ../ide/profile/ProfilingBuild.cpp ../src/dbg/codeview.cpp
     test_program_usage_model.cpp ../ide/profile/ProgramUsageModel.cpp ../ide/profile/UsageText.cpp
     test_file_search.cpp ../ide/FileSearch.cpp
@@ -209,7 +210,7 @@ add_executable(ide_tests test_text_edits.cpp ../ide/hosts/TextEdits.cpp test_wor
     test_merge_result_model.cpp ../ide/git/MergeResultModel.cpp
     test_toolbars.cpp ../ide/CommandsController.cpp ../ide/ToolbarTray.cpp ../ide/ToolbarsController.cpp)
 target_include_directories(ide_tests PRIVATE "${CMAKE_SOURCE_DIR}/ide" "${CMAKE_SOURCE_DIR}/include" "${CMAKE_SOURCE_DIR}/extension/NativeEditControls")
-target_link_libraries(ide_tests PRIVATE newui profile paths cppbuild classmodel claudepanel cmakemodel lex git cpptools cpptools_codegen GTest::gtest_main)
+target_link_libraries(ide_tests PRIVATE newui bcrypt profile paths cppbuild classmodel claudepanel cmakemodel lex git cpptools cpptools_codegen GTest::gtest_main)
 cpptools_copy_libclang_dll(ide_tests)
 add_dependencies(ide_tests paths_tests)   # test_pty_session runs it for its colours
 add_executable(profile_stub fixtures/profile_stub.cpp)   # test_profile_recorder: the collector and codetools_profile

@@ -20,7 +20,6 @@ namespace codetools
     namespace
     {
         constexpr std::chrono::seconds kCollectorTime{ 20 };   // starting a session takes 2 s
-        constexpr const char* kTop = "20";
 
         // The collector takes any GUID as the id of a session. A number (0 to 255) would be shared with everything on this computer.
         std::string newSession()
@@ -216,13 +215,6 @@ namespace codetools
         }
         result.file = job.file;
         result.notes = std::move(lines);
-        lines.clear();
-        if (step({ converter, "report", job.file.u8string(), "--top", kTop }, lines) != 0)
-        {
-            result.error = "the profile can't be read: " + said(lines);
-            return;
-        }
-        result.report = std::move(lines);
     }
 
     int ProfileRecorder::step(const std::vector<std::string>& args, Lines& lines, std::chrono::milliseconds most)

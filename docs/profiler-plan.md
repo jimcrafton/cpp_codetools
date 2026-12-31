@@ -419,6 +419,10 @@ The Performance panel (US-0 to US-2) and heap snapshots (HS-0 to HS-2) have thei
 - **System code** is a function without a source file, or with one under Visual Studio, Windows Kits or Microsoft's own build folders (`...\src\vctools\crt`), which the PDBs of the static runtime name. Third-party libraries built with the program count as yours.
 - **Stacks with nothing of yours** stay visible as one row, `(no caller of yours)`: 26% of the typing recording, 5% of the opening one. A profile without any function of yours (no PDB) hides nothing.
 - **Checked** against a second, slow count that walks every stack, on made-up profiles with recursion, inlining and system code; and on both recordings the report is byte for byte what it was.
+- **The tab's tables** (part 2): `ProfileEditor`, `ProfileView`, `ProfileModel` in `ide/profile/`. Reading the 1 MB profile and counting take 26 ms in a Debug build, on the model's thread; a newer question cancels the one before.
+- **The hot functions are a `ListView`** with headings over it, not a `TableView`: that one selects cells, and its Enter moves down instead of opening the line.
+- **The call tree opens** as long as one call has at least half of its caller's time. A function without time of its own opens at its first known line.
+- **Keys:** Alt+F2 and Shift+Alt+F2. The recorder no longer runs `codetools_profile report`; the tab shows the same numbers.
 
 **Order.** US-0 and US-1 first: small, useful at once, and independent of the trace reader. Then PF-0, on its own. PF-1 and PF-2 can run in parallel once the model's header is fixed, PF-2 on recordings from PF-0. PF-3 needs both. PF-4 can follow PF-1 with the plain report. HS-0 can follow PF-0, since it needs the reader's stacks and symbols; HS-1 follows PF-2, for its views.
 

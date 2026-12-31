@@ -1068,8 +1068,11 @@ add_executable(codetools
     ide/remote/HostWorkController.cpp
     ide/profile/ProfileBuildDialog.cpp
     ide/profile/ProfileController.cpp
+    ide/profile/ProfileModel.cpp
     ide/profile/ProfileRecorder.cpp
+    ide/profile/ProfileSource.cpp
     ide/profile/ProfileStore.cpp
+    ide/profile/ProfileView.cpp
     ide/profile/ProfilingBuild.cpp
     ide/profile/ProgramUsageController.cpp
     ide/profile/ProgramUsageModel.cpp
@@ -1162,7 +1165,7 @@ add_executable(codetools
     ide/Workspace.cpp
     ide/WorkspaceController.cpp)
 target_include_directories(codetools PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/extension/NativeEditControls")
-target_link_libraries(codetools PRIVATE nativeeditcontrols_core mcp cppbuild claudepanel claudeview scripting git remote profile)
+target_link_libraries(codetools PRIVATE nativeeditcontrols_core mcp cppbuild claudepanel claudeview scripting git remote profile bcrypt)
 target_compile_definitions(codetools PRIVATE CPPTOOLS_PYTHON_DEV_HOME="${CPPTOOLS_PYTHON_HOME}")
 # The bridge MCP clients start lives next to the IDE it launches.
 add_dependencies(codetools codetools_mcp codetools_askpass codetools_profile)

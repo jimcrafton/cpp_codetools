@@ -23,7 +23,7 @@ A feature is a `newui::Controller` owned by the root view. It keeps its state, i
 |---|---|
 | Shell | `CommandsController`, `DocumentsController`, `ExplorerController`, `OutputController`, `ToolbarsController`, `WorkspaceController`, `QuickPickController` |
 | Language | `CppLanguageController`, `BobLanguageController`, `LanguageCommandsController`, `ReferencesController`, `GoToController`, `FindInFilesController`, `FormatController`, `BobClassesController` |
-| Build and run | `BuildController`, `RunController`, `DebuggerController`, `ProgramUsageController` (`ide/profile/`: the Performance panel), `ProfileController` (Debug > Profile) |
+| Build and run | `BuildController`, `RunController`, `DebuggerController`, `ProgramUsageController` (`ide/profile/`: the Performance panel), `ProfileController` (Debug > Profile, and the kept profiles; the tab is `ProfileView`) |
 | Creating | `NewFileController`, `NewProjectController`, `AddTargetController` |
 | Git (`ide/git/`) | `GitController` (status), then one each for changes, diffs, editor marks, history, branches, conflicts, merges, the repository view and SSH keys |
 | Remote hosts (`ide/remote/`) | `HostsController` (the connection), `HostWorkController` (push, run on the host, the backend that builds there) |
@@ -59,6 +59,7 @@ child window with its own `RootView`:
 | `CppEditor` | Every text file; its `FileKind` picks the language (C++, bob, CMake, Python or plain) |
 | `DesignerEditor` | `.newui` |
 | `ClassDiagramEditor` | `.ctdiagram` |
+| `ProfileEditor` (`ide/profile/`) | `.ctprofile` |
 
 Diff, history and merge views are tabs too. A *hidden buffer* is an editor without a tab: an edit that touches many closed files
 keeps the extra ones there, unsaved, until the user saves or reviews them.

@@ -51,7 +51,7 @@
 | Toggle breakpoint | F9 |
 | Enable or disable breakpoint | Ctrl+F9 |
 | CPU and memory of the program | View > Performance (no key) |
-| Record where it spends its time | Debug > Profile, Debug > Stop Profiling (no keys) |
+| Record where it spends its time | Alt+F2; Shift+Alt+F2 stops |
 
 **Git**
 

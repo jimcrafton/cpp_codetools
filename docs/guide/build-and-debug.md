@@ -67,12 +67,22 @@ program's output. Programs you debug (F5) or run on a host aren't shown yet.
 
 ## See where a program spends its time
 
-**Debug > Profile**, or **Profile** in the menu of a program in the Products tab, builds the program and records its CPU use from its first
-instruction. Getting ready takes about two seconds. The recording ends when the program does, when you choose **Debug > Stop Profiling**, or
+**Debug > Profile** (Alt+F2), or **Profile** in the menu of a program in the Products tab, builds the program and records its CPU use from its first
+instruction. Getting ready takes about two seconds. The recording ends when the program does, when you choose **Debug > Stop Profiling** (Shift+Alt+F2), or
 after five minutes (**Performance > Longest profile** in the options). After Stop Profiling the program goes on running; Shift+F5 ends it.
 
-A few seconds later the Program tab of Output lists the 20 functions that took the most time. **Own** is time in the function itself, **Total**
-includes what it called. Programs it starts are not in the profile.
+A few seconds later the profile opens as a tab. Programs yours starts are not in it.
+
+- **The functions**, by the time they took: **Own** is time in the function itself, **Total** includes what it called, **Samples** says how often it was
+  seen (four times a millisecond while it runs). Click a heading to sort. Rows with fewer than 10 samples are faint: too few to say much.
+- **The call tree** under them is open along the path that took the most time.
+- **The function you pick** is at the right, with who called it and what it called. Click one of those to go to it.
+- **Double-click** a function, or press Enter, to open its hottest line. The status bar says so when the file has changed since the recording.
+- **Hide System Code** is on at first: time in Windows and the C++ libraries counts for the function of yours that called them. Time that no function of
+  yours caused is the row `(no caller of yours)`.
+- **Search functions** looks in names, files and modules.
+
+**Debug > Open Profile...** lists the profiles kept for the folder. A `.ctprofile` also opens from the explorer or with File > Open File.
 
 A profile needs an optimized build with debug information: a Debug build spends its time in other places, and without a PDB there are no
 function names. If the selected CMake preset isn't like that, codetools asks first:

@@ -37,7 +37,7 @@ int main(int count, char** values) {
     std::puts("Microsoft (R) VS Standard Collector");
     if (told(".fail")) {
         std::printf("\n%s went wrong\n", command.c_str());
-        return command == "convert" || command == "report" ? 1 : 0;   // the collector says 0 whatever happens
+        return command == "convert" ? 1 : 0;   // the collector says 0 whatever happens
     }
     if (command == "start" || command == "update" || command == "stop") {
         std::string id = values[2];
@@ -45,8 +45,6 @@ int main(int count, char** values) {
             c = c >= 'a' && c <= 'z' ? static_cast<char>(c - 32) : c;
         }
         std::printf("Session %s: {%s}\n  Running\n", values[2], id.c_str());
-    } else if (command == "report") {
-        std::puts("the table");
     }
     if (!out.empty()) {
         std::ofstream(out) << command;

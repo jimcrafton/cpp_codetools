@@ -214,6 +214,7 @@ namespace codetools
             {"Debug/Run on Host", "run.host"},
             {"Debug/Profile", "profile.start"},
             {"Debug/Stop Profiling", "profile.stop"},
+            {"Debug/Open Profile...", "profile.open"},
             {"Debug/Launch Settings...", "run.settings"},
             {"Debug/Start Debugging...", "debug.start"},
             {"Debug/Attach to Process...", "debug.attach"},
@@ -399,7 +400,7 @@ namespace codetools
         parts.bob = bobService_;
         workspace_->bind(context_, parts);
         run_->bind(context_, *build_, *debugger_, *workspace_, *explorer_, *hostWork_);
-        profiler_->bind(context_, *run_, *build_, *workspace_, *explorer_, *git_);
+        profiler_->bind(context_, *run_, *build_, *workspace_, *explorer_, *git_, *quickPick_);
         newFile_->bind(context_, *createHost, *explorer_);
         newProject_->bind(context_, *createHost, *explorer_, session_);
         addTarget_->bind(context_, *build_, *explorer_, *createHost);

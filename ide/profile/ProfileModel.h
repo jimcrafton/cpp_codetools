@@ -1,0 +1,153 @@
+#pragma once
+
+#include "../WorkerThread.h"
+
+#include <profile/aggregate.h>
+
+#include <newui/models.h>
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace codetools
+{
+    // What one selection comes to. Worked out on another thread, then only read.
+    struct ProfileNumbers
+    {
+        std::shared_ptr<const profile::CallTree> tree;
+        profile::Totals totals;
+        // What each node of the tree called, most samples first and without those that have none; at tree->nodes().size(): the outermost functions.
+        std::vector<std::vector<std::uint32_t>> calls;
+    };
+
+    // A place in the source, as the profile names it.
+    struct ProfilePlace
+    {
+        std::uint32_t file = profile::Profile::kNone;   // in Profile::files
+        std::uint32_t line = 0;
+        bool known() const { return file != profile::Profile::kNone; }
+    };
+
+    // What a Profile tab shows: a .ctprofile, the part of it that is looked at, and the function that is picked. Reading and counting are
+    // done on a thread of its own; a newer question ends the one before. onChanged: any of these. UI thread only.
+    // Base: newui::Model. Owner: ProfileView (createOwned).
+    class ProfileModel : public newui::Model
+    {
+    public:
+        enum class State { Empty, Loading, Ready, Failed };
+        enum class Sort { Own, Total, Name, Place };
+
+        // `background` false: everything is done before the call returns, without a run loop (tests).
+        explicit ProfileModel(bool background = true) : background_(background) {}
+
+        void load(const std::filesystem::path& file);
+        State state() const { return state_; }
+        const std::string& error() const { return error_; }   // of Failed, for the user
+        bool counting() const { return counting_; }           // the numbers are still those of the selection before
+        // Both null until the first numbers are there; after that they are of the same profile.
+        const std::shared_ptr<const profile::Profile>& shown() const { return profile_; }
+        const std::shared_ptr<const ProfileNumbers>& numbers() const { return numbers_; }
+        std::size_t numbersId() const { return numbersId_; }   // another one for each numbers()
+
+        void setHideSystem(bool hide);
+        bool hideSystem() const { return hideSystem_; }
+        void setSelection(profile::Selection selection);
+        const profile::Selection& selection() const { return selection_; }
+
+        // The functions, sorted, that have the search text in their name, module or file.
+        const std::vector<profile::FunctionRow>& rows() const { return rows_; }
+        std::size_t rowsId() const { return rowsId_; }
+        void setSearch(const std::string& text);
+        // The same column again turns the order around.
+        void sortBy(Sort column);
+        Sort sort() const { return sort_; }
+        bool descending() const { return descending_; }
+
+        // The picked function; Profile::kNone is hidden system code, as in FunctionRow.
+        void pick(std::uint32_t function);
+        std::optional<std::uint32_t> picked() const { return picked_; }
+        const std::vector<profile::Relation>& callers() const { return callers_; }
+        const std::vector<profile::Relation>& callees() const { return callees_; }
+
+        const profile::FunctionRow* rowOf(std::uint32_t function) const;   // whatever is searched for; null without samples
+        std::string nameOf(std::uint32_t function) const;
+        // The linker made functions with the same code one, so the name may be another's: "or one of 5 others with the same code".
+        std::string twinsText(std::uint32_t function) const;
+        std::string moduleOf(std::uint32_t function) const;
+        // Its hottest line, or the first one that is known.
+        ProfilePlace placeOf(std::uint32_t function) const;
+        std::string placeText(std::uint32_t function) const;   // "main.cpp:12"
+        std::string shareText(std::size_t samples) const;      // of the selection: "14.6%"
+
+        std::string summary() const;   // "tiny.exe, built with ninja-profile, 12.4 s, ..."
+        std::string note() const;      // what to be careful about; may be empty
+
+    protected:
+        void beforeDestruction() override;
+
+    private:
+        struct Answer
+        {
+            std::shared_ptr<const profile::Profile> profile;
+            std::shared_ptr<const ProfileNumbers> numbers;   // null: cancelled
+            bool hidden = false;                             // system code, in the numbers
+            std::string error;
+        };
+
+        void run(std::filesystem::path file);   // reads it first unless it is empty
+        void accept(const Answer& answer);
+        void fillRows();
+        void relate();
+
+        bool background_;
+        State state_ = State::Empty;
+        std::string error_;
+        bool counting_ = false;
+        bool hideSystem_ = true;
+        profile::Selection selection_;
+        std::shared_ptr<const profile::Profile> profile_;
+        std::shared_ptr<const ProfileNumbers> numbers_;
+        bool treeHides_ = false;             // how numbers_ were made
+        std::vector<ProfilePlace> places_;   // the first known one of each function
+        std::size_t numbersId_ = 0;
+        std::vector<std::size_t> rowIds_;    // of each function in totals.functions; kNone's last
+        std::string search_;                 // lower case
+        Sort sort_ = Sort::Own;
+        bool descending_ = true;
+        std::vector<profile::FunctionRow> rows_;
+        std::size_t rowsId_ = 0;
+        std::optional<std::uint32_t> picked_;
+        std::vector<profile::Relation> callers_;
+        std::vector<profile::Relation> callees_;
+        std::filesystem::path loading_;      // what the running question reads; empty when it only counts
+        std::shared_ptr<std::atomic<bool>> cancel_;   // the running question's
+        WorkerThread worker_;
+    };
+
+    // The call tree, for a TreeView. A path's steps are places in ProfileNumbers::calls. Base: newui::TreeModel. Owner: the tree view.
+    class ProfileTreeModel : public newui::TreeModel
+    {
+    public:
+        explicit ProfileTreeModel(const ProfileModel& model) : model_(model) {}   // which outlives it
+
+        void refresh() { onChanged(*this); }
+        std::uint32_t nodeAt(const std::vector<std::size_t>& path) const;   // Profile::kNone when there is none
+        std::size_t samplesAt(const std::vector<std::size_t>& path) const;  // with everything below
+        // From the hottest outermost function on, as long as one call has at least half of the time.
+        std::vector<std::size_t> hottestPath() const;
+
+        std::size_t childCount(const std::vector<std::size_t>& path) const override;
+        std::any value(const std::any& key = std::any()) override;   // "25.3%  name  (817)"
+
+    private:
+        const std::vector<std::uint32_t>* callsAt(const std::vector<std::size_t>& path) const;
+
+        const ProfileModel& model_;
+    };
+}

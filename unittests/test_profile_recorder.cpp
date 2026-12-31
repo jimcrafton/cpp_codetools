@@ -125,7 +125,7 @@ TEST(ProfileRecorder, RecordsUntilFinishedThenMakesTheFile) {
     test.recorder.finish();
     ASSERT_TRUE(test.waitFor("done"));
     EXPECT_EQ(test.said(), "recording stopping done ");
-    EXPECT_EQ(test.commands(), "start update stop convert report ");
+    EXPECT_EQ(test.commands(), "start update stop convert ");
     const std::vector<std::string> calls = test.calls();
     EXPECT_TRUE(has(calls[0], "|/attach:4242|")) << calls[0];
     EXPECT_TRUE(has(calls[0], "CpuUsageHigh.json")) << calls[0];
@@ -136,8 +136,6 @@ TEST(ProfileRecorder, RecordsUntilFinishedThenMakesTheFile) {
     EXPECT_FALSE(has(calls[3], "--commit")) << calls[3];
     EXPECT_EQ(test.result.error, "");
     EXPECT_EQ(test.result.file, test.job.file);
-    ASSERT_FALSE(test.result.report.empty());
-    EXPECT_EQ(test.result.report.back(), "the table");
     EXPECT_TRUE(std::filesystem::exists(test.job.file));
     EXPECT_TRUE(std::filesystem::exists(test.job.raw));
     EXPECT_FALSE(test.workLeft());
@@ -288,22 +286,26 @@ TEST(ProfileRecorder, ARealRecordingOfASuspendedProgram) {
     test.recorder.finish();
     ASSERT_TRUE(test.waitFor("done"));
     ASSERT_EQ(test.result.error, "");
-    std::string table;
-    for (const std::string& line : test.result.report) {
-        table += line + "\n";
-    }
+    const auto reportOf = [&](const std::filesystem::path& file) {
+        build::ProcessOptions report;
+        report.args = {PROFILE_TOOL_EXE, "report", file.u8string(), "--top", "20"};
+        if (file == test.job.raw) {   // the other is of one program
+            report.args.insert(report.args.end(), {"--pid", std::to_string(test.job.pid)});
+        }
+        std::vector<std::string> lines;
+        EXPECT_EQ(build::runAndCapture(report, lines, error), 0) << error;
+        std::string all;
+        for (const std::string& line : lines) {
+            all += line + "\n";
+        }
+        return all;
+    };
+    std::string table = reportOf(test.job.file);
     EXPECT_TRUE(has(table, "profile_load.exe!threeParts")) << table;
     EXPECT_FALSE(test.workLeft());
 
     // The same as the raw recording says.
-    build::ProcessOptions report;
-    report.args = {PROFILE_TOOL_EXE, "report", test.job.raw.u8string(), "--pid", std::to_string(test.job.pid), "--top", "20"};
-    std::vector<std::string> lines;
-    EXPECT_EQ(build::runAndCapture(report, lines, error), 0) << error;
-    std::string raw;
-    for (const std::string& line : lines) {
-        raw += line + "\n";
-    }
+    const std::string raw = reportOf(test.job.raw);
     const std::string note = "Note: a note\n";   // kept in the file only
     ASSERT_TRUE(has(table, note)) << table;
     table.erase(table.find(note), note.size());

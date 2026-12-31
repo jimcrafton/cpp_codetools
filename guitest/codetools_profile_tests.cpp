@@ -1,18 +1,26 @@
-// GUI tests of Debug > Profile (docs/profiler-plan.md, PF-1): a tiny CMake project, built for real and recorded with Visual Studio's
+// GUI tests of Debug > Profile and the Profile tab (docs/profiler-plan.md, PF-1 and PF-2). The last one shows a stored profile; the others record: a tiny CMake project, built for real and recorded with Visual Studio's
 // collector (skipped without it). Its program does what mode.txt says: "quick" ends at once; "load" is busy in burn() until it is stopped.
 
+// Before GuiDriver.h: its windows.h defines max(), which json5 cannot take.
+#include <mcp/json.h>
+#include <mcp/pipe.h>
+
 #include "GuiDriver.h"
+#include "McpTestClient.h"
 
 #include <gtest/gtest.h>
 
 #include <build/devenv.h>
 #include <build/process.h>
 
+#include <profile/profile.h>
+
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -118,6 +126,73 @@ bool answer(guitest::App& app, const std::string& button) {
     return true;
 }
 
+// What the Profile tab in front shows.
+std::vector<guitest::DrawnItem> shownRows(guitest::App& app, const std::string& kind) {
+    std::vector<guitest::DrawnItem> rows;
+    for (guitest::DrawnItem& item : app.items("profileView")) {
+        if (item.kind == kind) {
+            rows.push_back(std::move(item));
+        }
+    }
+    return rows;
+}
+
+std::string namesOf(const std::vector<guitest::DrawnItem>& rows) {
+    std::string names;
+    for (const guitest::DrawnItem& row : rows) {
+        names += (names.empty() ? "" : ", ") + row.text;
+    }
+    return names;
+}
+
+std::string selectedTab(guitest::App& app) {
+    for (const guitest::DrawnItem& item : app.items("documentTabs")) {
+        if (item.kind == "tab" && item.selected) {
+            return item.text;
+        }
+    }
+    return {};
+}
+
+void picture(guitest::App& app, const std::string& view, const std::string& name) {
+    const fs::path file = fs::temp_directory_path() / name;
+    app.ask("{\"cmd\":\"screenshot\",\"name\":\"" + view + "\",\"path\":\"" + file.generic_string() + "\"}");
+    std::printf("picture: %s\n", file.string().c_str());
+}
+
+// A label's text: the property comes as JSON.
+std::string labelText(guitest::App& app, const std::string& name) {
+    const std::string json = app.property(name, "text");
+    std::string text;
+    for (std::size_t i = 1; i + 1 < json.size(); ++i) {
+        i += json[i] == '\\' ? 1 : 0;
+        text += json[i];
+    }
+    return text;
+}
+
+// stored.ctprofile, with numbers that are known: burn 60 of 100 samples, other 35, away 5.
+void storeProfile(const ProfileProject& project) {
+    project.write("other.cpp", "int other() {\n    return 1;\n}\n");
+    using profile::Profile;
+    Profile stored;
+    stored.about.program = "tiny.exe";
+    stored.about.preset = "ninja-debug";
+    stored.about.note = "a note";
+    stored.sampleNs = 1000000;
+    stored.modules = { "tiny.exe", "ntdll.dll" };
+    stored.files = { { (project.project() / "main.cpp").string(), {} }, { (project.project() / "other.cpp").string(), {} }, { "C:\\gone\\away.cpp", {} } };
+    stored.files[1].checksum.kind = profile::Checksum::Kind::Md5;
+    stored.files[1].checksum.bytes.assign(16, 1);   // of another text
+    stored.functions = { { 0, "main", {} }, { 0, "burn", {} }, { 0, "other", {} }, { 0, "away", {} }, { 1, "RtlUserThreadStart", {} } };
+    stored.frames = { { 0, 0, 9, false }, { 1, 0, 7, false }, { 2, 1, 2, false }, { 3, 2, 5, false }, { 4, Profile::kNone, 0, false } };
+    stored.nodes = { { Profile::kNone, 4 }, { 0, 0 }, { 1, 1 }, { 1, 2 }, { 3, 3 } };
+    for (std::uint64_t i = 0; i < 100; ++i) {
+        stored.samples.push_back({ i * 1000000, 1, i < 60 ? 2u : i < 95 ? 3u : 4u });   // burn 60, other 35, away 5
+    }
+    saveProfile(stored, project.project() / "stored.ctprofile");
+}
+
 std::string run(const std::vector<std::string>& args) {
     build::ProcessOptions options;
     options.args = args;
@@ -158,47 +233,58 @@ TEST(CodetoolsProfileGui, AProductIsProfiledUntilStopProfilingAndUntilItsEnd) {
     app.chooseContextMenuItem(POINT{ static_cast<LONG>(at.x + 80), static_cast<LONG>(at.y + at.h / 2) }, "Profile");
     ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.find("profileProblem").visible; }));
     EXPECT_NE(app.property("profileProblem", "text").find("isn't optimized"), std::string::npos) << app.property("profileProblem", "text");
-    const fs::path picture = fs::temp_directory_path() / "profile_question.bmp";
-    app.ask("{\"cmd\":\"screenshot\",\"name\":\"profileFooter\",\"path\":\"" + picture.generic_string() + "\"}");
-    std::printf("picture: %s\n", picture.string().c_str());
     ASSERT_TRUE(answer(app, "profilePreset"));   // Add Profiling Preset
     ASSERT_TRUE(programSays(app, "mode load")) << texts(app) << app.textOf("buildOutput");
     EXPECT_TRUE(fs::exists(project.project() / "CMakeUserPresets.json"));
     ::Sleep(2000);
     app.chooseMenuItem("menuBar", "Debug", "Stop Profiling");
-    ASSERT_TRUE(programSays(app, "where tiny.exe spent its CPU time", kProfileTime)) << texts(app);
-    ASSERT_TRUE(programSays(app, "tiny.exe!burn", std::chrono::seconds(5))) << texts(app);
-    const std::string shown = app.textOf("programText");
-    EXPECT_EQ(shown.find("Note: "), std::string::npos) << shown;
+    ASSERT_TRUE(waitFor(kProfileTime, [&]() { return namesOf(shownRows(app, "function")).find("burn") != std::string::npos; })) << texts(app);
+    EXPECT_NE(selectedTab(app).find("tiny.ctprofile"), std::string::npos) << selectedTab(app);
+    EXPECT_EQ(labelText(app, "profileNote").find("optimized"), std::string::npos) << labelText(app, "profileNote");
+    picture(app, "profileRoot", "profile_tab_recorded.bmp");
     EXPECT_FALSE(::DeleteFileW(project.exe("ninja-debug-profile").c_str())) << "it goes on running";
     ASSERT_EQ(project.kept(".ctprofile").size(), 1u);
     ASSERT_EQ(project.kept(".diagsession").size(), 1u);
     EXPECT_TRUE(project.kept("").empty()) << "the work folder is gone";
 
-    // The raw recording says the same, line for line.
+    // The raw recording says the same: for each function its share, its total and its samples.
     const std::string raw = run({ (fs::path(CODETOOLS_EXE).parent_path() / "codetools_profile.exe").string(), "report", project.kept(".diagsession").front().string(),
-                                  "--top", "20" });
-    std::size_t compared = 0;
-    for (std::size_t from = raw.find("%  "); from != std::string::npos; from = raw.find("%  ", from + 1)) {
-        const std::size_t start = raw.rfind('\n', from) + 1;
-        const std::string line = raw.substr(start, raw.find('\n', from) - start);
-        EXPECT_NE(shown.find(line), std::string::npos) << line;
-        ++compared;
+                                  "--top", "0", "--hide-system" });
+    const std::vector<guitest::DrawnItem> shown = shownRows(app, "function");
+    EXPECT_GE(shown.size(), 1u);
+    std::size_t from = 0;
+    for (const guitest::DrawnItem& row : shown) {   // in the same order
+        std::istringstream numbers(row.detail);
+        std::string own, total, samples;
+        numbers >> own >> total >> samples;
+        from = raw.find("!" + row.text, from);
+        ASSERT_NE(from, std::string::npos) << row.text << "\n" << raw;
+        std::istringstream line(raw.substr(raw.rfind('\n', from) + 1));
+        std::string rawOwn, rawTotal, rawSamples;
+        line >> rawOwn >> rawTotal >> rawSamples;
+        EXPECT_EQ(own + " " + total + " " + samples, rawOwn + " " + rawTotal + " " + rawSamples) << row.text;
     }
-    EXPECT_GE(compared, 1u) << raw;
     app.key(VK_F5, false, true);   // Shift+F5
     ASSERT_TRUE(programSays(app, "tiny.exe stopped", std::chrono::seconds(10))) << texts(app);
 
-    // From the menu, ended with Shift+F5: that makes the profile too. The new preset is the selected one, so nothing is asked.
-    app.chooseMenuItem("menuBar", "Debug", "Profile");
+    // With its key, ended with Shift+F5: that makes the profile too. The new preset is the selected one, so nothing is asked.
+    const std::string first = selectedTab(app);
+    app.key(VK_F2, false, false, true);   // Alt+F2
     ASSERT_TRUE(waitFor(kBuildTime, [&]() {
         const std::string text = app.textOf("programText");
         return text.find("mode load") != std::string::npos && text.find("stopped") == std::string::npos;
     })) << texts(app);
     ::Sleep(1000);
     app.key(VK_F5, false, true);
-    ASSERT_TRUE(programSays(app, "tiny.exe!burn", kProfileTime)) << texts(app);
+    ASSERT_TRUE(waitFor(kProfileTime, [&]() { return selectedTab(app) != first; })) << texts(app);
     EXPECT_EQ(project.kept(".ctprofile").size(), 2u);
+
+    // The first one again, from the list of those that are kept.
+    app.chooseMenuItem("menuBar", "Debug", "Open Profile...");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.items("quickPickList").size() == 2; }));
+    app.key(VK_DOWN);
+    app.key(VK_RETURN);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return selectedTab(app) == first; })) << selectedTab(app);
     EXPECT_EQ(project.kept(".diagsession").size(), 1u);
     ASSERT_TRUE(app.closeWindow());
 }
@@ -220,11 +306,12 @@ TEST(CodetoolsProfileGui, AProgramThatEndsAtOnceAndClosingWhileRecording) {
     EXPECT_FALSE(fs::exists(project.project() / "CMakeUserPresets.json"));
     // It may be over before a sample is taken.
     ASSERT_TRUE(waitFor(kProfileTime, [&]() {
-        const std::string text = app.textOf("programText");
-        return text.find("spent its CPU time") != std::string::npos || text.find("== not profiled: ") != std::string::npos;
+        return selectedTab(app).find("tiny.ctprofile") != std::string::npos || app.textOf("programText").find("== not profiled: ") != std::string::npos;
     })) << texts(app);
-    EXPECT_NE(app.textOf("programText").find("Note: this build isn't optimized"), std::string::npos) << texts(app);
     const std::size_t before = project.kept(".ctprofile").size();
+    if (before != 0) {
+        EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return labelText(app, "profileNote").find("isn't optimized") != std::string::npos; }));
+    }
 
     project.write("mode.txt", "load");
     app.chooseMenuItem("menuBar", "Debug", "Profile");
@@ -241,4 +328,118 @@ TEST(CodetoolsProfileGui, AProgramThatEndsAtOnceAndClosingWhileRecording) {
     EXPECT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return run({ collector().string(), "status", session }).find("{" + session + "}") == std::string::npos; }))
         << "nothing goes on recording";
     EXPECT_EQ(project.kept(".ctprofile").size(), before);
+}
+
+// Nothing is recorded: the numbers are known.
+TEST(CodetoolsProfileTabGui, AStoredProfileIsSortedSearchedAndGoesToTheSource) {
+    ProfileProject project;
+    storeProfile(project);
+    project.write("damaged.ctprofile", "hello");
+
+    guitest::App app(CODETOOLS_EXE, project.arguments());
+    const auto names = [&](const char* kind) { return namesOf(shownRows(app, kind)); };
+    const auto becomes = [&](const char* kind, const std::string& expected) {
+        const bool found = waitFor(std::chrono::seconds(10), [&]() { return names(kind) == expected; });
+        EXPECT_EQ(names(kind), expected) << kind;
+        return found;
+    };
+    const auto rowOf = [&](const char* kind, const std::string& name) {
+        for (const guitest::DrawnItem& row : shownRows(app, kind)) {
+            if (row.text == name) {
+                return row;
+            }
+        }
+        throw std::runtime_error("no row " + name);
+    };
+    app.clickSegment("explorerModes", 0);   // Files
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.findRow("explorerTree", "stored.ctprofile"); return true; }));
+    app.doubleClickRow("explorerTree", "stored.ctprofile");
+    ASSERT_TRUE(becomes("function", "burn, other, away, main"));
+    EXPECT_EQ(rowOf("function", "burn").detail, "60.0% 60.0% 60 main.cpp:7");
+    EXPECT_TRUE(rowOf("function", "burn").selected);
+    EXPECT_TRUE(rowOf("function", "away").muted) << "5 samples";
+    EXPECT_NE(labelText(app, "profileSummary").find("100 samples"), std::string::npos) << labelText(app, "profileSummary");
+    EXPECT_EQ(labelText(app, "profileNote"), "Note: a note");
+    EXPECT_EQ(names("caller"), "main");
+    app.findRow("profileTree", "60.0%  burn  (60)");
+    picture(app, "profileRoot", "profile_tab.bmp");
+
+    // Its callers and what they call; then the tree.
+    app.clickAt(rowOf("caller", "main").center());
+    ASSERT_TRUE(becomes("callee", "burn, other"));
+    EXPECT_EQ(labelText(app, "profilePicked"), "main");
+    app.clickAt(rowOf("callee", "other").center());
+    ASSERT_TRUE(becomes("callee", "away"));
+    app.clickRow("profileTree", "main");
+    ASSERT_TRUE(becomes("callee", "burn, other"));
+
+    // Sorted and searched; with the system's code.
+    app.click("profileByTotal");
+    becomes("function", "main, burn, other, away");
+    app.click("profileByName");
+    becomes("function", "away, burn, main, other");
+    app.click("profileByOwn");
+    app.click("profileSearch");
+    app.type(L"MAIN.cpp");
+    becomes("function", "burn, main");
+    for (int i = 0; i < 8; ++i) {
+        app.key(VK_BACK);
+    }
+    app.click("profileHideSystem");
+    becomes("function", "burn, other, away, RtlUserThreadStart, main");
+    app.click("profileHideSystem");
+    ASSERT_TRUE(becomes("function", "burn, other, away, main"));
+
+    // To the source, by a double-click and by Enter.
+    app.doubleClickAt(rowOf("function", "burn").center());
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return selectedTab(app) == "main.cpp"; })) << selectedTab(app);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.caret("cppEditorText").number("line") == 7; })) << app.caret("cppEditorText").raw();
+    app.doubleClickRow("explorerTree", "stored.ctprofile");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return selectedTab(app) == "stored.ctprofile"; }));
+    app.clickAt(rowOf("function", "other").center());
+    app.key(VK_RETURN);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return selectedTab(app) == "other.cpp"; })) << selectedTab(app);
+    EXPECT_NE(labelText(app, "statusMessage").find("other.cpp has changed since the recording"), std::string::npos) << labelText(app, "statusMessage");
+    app.doubleClickRow("explorerTree", "stored.ctprofile");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return selectedTab(app) == "stored.ctprofile"; }));
+    app.doubleClickAt(rowOf("function", "away").center());
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return labelText(app, "statusMessage").find("isn't on this computer") != std::string::npos; }))
+        << labelText(app, "statusMessage");
+
+    // A file that isn't one, in the tab's place.
+    app.key(L'W', true);   // Ctrl+W closes the tab
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return selectedTab(app) != "stored.ctprofile"; }));
+    app.doubleClickRow("explorerTree", "damaged.ctprofile");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return labelText(app, "profileMessage").find("This profile can't be opened: ") == 0; }));
+    EXPECT_FALSE(app.find("profileBody").visible);
+    ASSERT_TRUE(app.closeWindow());
+}
+
+// Without mouse or keyboard: the tab opens and says what is in the file.
+TEST(CodetoolsProfileMcp, AStoredProfileOpensAsATab) {
+    ProfileProject project;
+    storeProfile(project);
+    project.write("damaged.ctprofile", "hello");
+    std::vector<std::string> arguments = project.arguments();
+    const std::string pipe = "\\\\.\\pipe\\codetools-guitest-profile-" + std::to_string(::GetCurrentProcessId());
+    arguments.back() = pipe;
+    guitest::App app(CODETOOLS_EXE, arguments);
+    guitest::McpClient client(pipe);
+    const auto open = [&](const fs::path& file) { return client.call("open_document", "{\"path\":\"" + file.generic_string() + "\"}"); };
+    open(project.project() / "stored.ctprofile");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(15), [&]() { return namesOf(shownRows(app, "function")) == "burn, other, away, main"; }))
+        << namesOf(shownRows(app, "function"));
+    EXPECT_EQ(namesOf(shownRows(app, "caller")), "main");
+    EXPECT_EQ(labelText(app, "profilePicked"), "burn");
+    EXPECT_EQ(labelText(app, "profileNote"), "Note: a note");
+    EXPECT_EQ(app.tree("profileTree").rowTexts(), (std::vector<std::string>{ "100.0%  main  (100)", "60.0%  burn  (60)", "40.0%  other  (40)" }));
+    picture(app, "profileRoot", "profile_tab.bmp");
+    ASSERT_TRUE(app.closeWindow());
+
+    guitest::App again(CODETOOLS_EXE, arguments);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(15), [&]() { return namesOf(shownRows(again, "function")) == "burn, other, away, main"; })) << "open from the last time";
+    guitest::McpClient second(pipe);
+    second.call("open_document", "{\"path\":\"" + (project.project() / "damaged.ctprofile").generic_string() + "\"}");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return selectedTab(again) == "damaged.ctprofile"; }));
+    ASSERT_TRUE(again.closeWindow());
 }

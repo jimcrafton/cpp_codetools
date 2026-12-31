@@ -6,6 +6,8 @@
 #include "git/DiffView.h"
 #include "git/HistoryView.h"
 #include "git/MergeView.h"
+#include "profile/ProfileSource.h"
+#include "profile/ProfileView.h"
 
 #include <ClassDiagramEditor.h>
 #include <ClassEdits.h>
@@ -61,6 +63,10 @@ namespace codetools
             else if (type == DocumentType::Merge)
             {
                 editor = std::make_unique<MergeEditor>(parent);
+            }
+            else if (type == DocumentType::Profile)
+            {
+                editor = std::make_unique<ProfileEditor>(parent);
             }
             else if (type == DocumentType::History)
             {
@@ -201,6 +207,13 @@ namespace codetools
                 connect(diagram->view()->onMemberTextWanted, [this](ClassDiagramView&, const std::string& classId, const std::string& memberId,
                                                                     MemberText what, std::string& text) {
                     text = classEdits_->memberText(classId, memberId, what);
+                    return newui::SyncReturn::Handled;
+                });
+            }
+            if (auto* profile = dynamic_cast<ProfileEditor*>(editor.get()); profile != nullptr && profile->view() != nullptr)
+            {
+                connect(profile->view()->onOpenSource, [this](ProfileView&, const profile::Profile::SourceFile& file, std::size_t line) {
+                    openProfiled(file, line);
                     return newui::SyncReturn::Handled;
                 });
             }
@@ -471,6 +484,10 @@ namespace codetools
         {
             return DocumentType::ClassDiagram;
         }
+        if (extension == ProfileEditor::kExtension)
+        {
+            return DocumentType::Profile;
+        }
         return DocumentType::CppSource;
     }
 
@@ -572,6 +589,22 @@ namespace codetools
             context_->status("Couldn't open " + newui::wideToUtf8(path));
         }
         return editor;
+    }
+
+    void DocumentsController::openProfiled(const profile::Profile::SourceFile& file, std::size_t line)
+    {
+        const SourceState state = sourceState(file);
+        if (state == SourceState::Missing)
+        {
+            context_->status(file.path + " isn't on this computer");
+            return;
+        }
+        const std::wstring path = std::filesystem::u8path(file.path).make_preferred().wstring();
+        NativeEditor* editor = openAt(path, line, 1);
+        if (editor != nullptr && (state == SourceState::Changed || editor->isDirty()))
+        {
+            context_->status(fileName(path) + " has changed since the recording: line " + std::to_string(line) + " may be another one now");
+        }
     }
 
     void DocumentsController::highlight(NativeEditor& editor, std::size_t line, std::size_t endLine, std::size_t column, std::size_t endColumn)

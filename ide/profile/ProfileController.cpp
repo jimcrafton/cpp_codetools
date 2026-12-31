@@ -21,6 +21,7 @@
 
 #include <cmakemodel/model.h>
 
+#include <newui/keyboard_constants.h>
 #include <newui/runloop.h>
 
 #include <windows.h>
@@ -37,6 +38,7 @@ namespace codetools
     namespace
     {
         constexpr int kMostMinutes = 60;
+        constexpr const char* kStoreFolder = "profiles";
 
         std::filesystem::path converter()
         {
@@ -56,7 +58,7 @@ namespace codetools
     }
 
     void ProfileController::bind(IdeContext& context, RunController& run, BuildController& build, WorkspaceController& workspace,
-                                 ExplorerController& explorer, GitController& git)
+                                 ExplorerController& explorer, GitController& git, QuickPickController& quickPick)
     {
         context_ = &context;
         runs_ = &run;
@@ -79,11 +81,12 @@ namespace codetools
             programEnded();
             return newui::SyncReturn::Ignored;
         });
-        context.commands->add({ "profile.start", [this]() { start({}); }, [this]() { return stage_ == Stage::Idle; } });
+        context.commands->add({ "profile.start", [this]() { start({}); }, [this]() { return stage_ == Stage::Idle; }, newui::vkF2, newui::kmAlt });
         context.commands->add({ "profile.stop", [this]() {
             stage(Stage::Finishing);
             recorder_.finish();
-        }, [this]() { return stage_ == Stage::Recording; } });
+        }, [this]() { return stage_ == Stage::Recording; }, newui::vkF2, newui::kmAlt | newui::kmShift });
+        context.commands->add({ "profile.open", [this, &quickPick]() { quickPick.open(picker_); }, [this]() { return !workspace_->privateFolder().empty(); } });
     }
 
     void ProfileController::say(const std::string& text)
@@ -224,7 +227,7 @@ namespace codetools
     void ProfileController::record(const std::filesystem::path& program, unsigned long pid)
     {
         program_ = program.filename().u8string();
-        store_ = ProfileStore(workspace_->privateFolder() / "profiles");
+        store_ = ProfileStore(workspace_->privateFolder() / kStoreFolder);
         ProfileRecorder::Job job;
         job.collector = collector_;
         job.converter = converter();
@@ -308,13 +311,49 @@ namespace codetools
         {
             OutputController::append("profile: " + note);
         }
-        // Until the Profile tab (PF-2).
-        OutputController::appendProgram("== where " + program_ + " spent its CPU time ==");
-        for (const std::string& line : result.report)
-        {
-            OutputController::appendProgram(line);
-        }
         say("the profile of " + program_ + " is " + result.file.u8string());
+        open(result.file);
+    }
+
+    std::vector<std::filesystem::path> ProfileController::kept() const
+    {
+        const std::filesystem::path folder = workspace_->privateFolder();
+        return folder.empty() ? std::vector<std::filesystem::path>() : ProfileStore(folder / kStoreFolder).files();
+    }
+
+    void ProfileController::open(const std::filesystem::path& file)
+    {
+        context_->documents->open(file.wstring());
+    }
+
+    void ProfilePicker::start(QuickPickModel& model)
+    {
+        std::vector<QuickPickItem> items;
+        for (const std::filesystem::path& file : owner_.kept())
+        {
+            // "2026-12-30 14-05-09 tiny", as ProfileStore names them.
+            constexpr std::size_t kDate = 10;
+            constexpr std::size_t kTime = 8;
+            const std::string name = file.stem().u8string();
+            QuickPickItem item;
+            item.text = name.substr(kDate + kTime + 2);
+            std::string time = name.substr(kDate + 1, kTime);
+            time[2] = time[5] = ':';
+            item.detail = name.substr(0, kDate) + " " + time;
+            item.kind = "file";
+            item.id = file.u8string();
+            items.push_back(std::move(item));
+        }
+        if (items.empty())
+        {
+            model.setNote("No profile is kept for this folder: Debug > Profile makes one");
+        }
+        model.add(std::move(items));
+    }
+
+    void ProfilePicker::picked(const QuickPickItem& item)
+    {
+        owner_.open(std::filesystem::u8path(item.id));
     }
 
     void ProfileController::shutdown()

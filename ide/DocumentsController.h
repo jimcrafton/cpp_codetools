@@ -4,6 +4,8 @@
 
 #include <DocumentTabs.h>
 
+#include <profile/profile.h>
+
 #include <newui/controllers.h>
 #include <newui/delegate.h>
 
@@ -125,6 +127,8 @@ namespace codetools
         void beforeDestruction() override;
 
     private:
+        // From a Profile tab: the place its profile names. Says so when the file is another one now.
+        void openProfiled(const profile::Profile::SourceFile& file, std::size_t line);
         // Writes the editor's text to `path`, after onBeforeSave.
         bool write(CodeToolsVsix::NativeEditor& editor, const std::wstring& path, std::string& note);
         static constexpr std::size_t kMaxFilesNamed = 10;   // in one question
