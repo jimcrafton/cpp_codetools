@@ -1,0 +1,131 @@
+// The Performance panel: CPU and memory of the program started last (ide/profile/ProgramUsagePanel).
+{
+  meta: { author: "", date: "2026-12-30", copyright: "", version: "0.1.0" },
+  type: "SubView",
+  visible: true,
+  name: "programUsagePanel",
+  layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch", spacing: 4, padding: 6 },
+  childViews: [
+    {
+      type: "SubView",
+      visible: true,
+      name: "usageHeader",
+      layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 8, padding: 0 },
+      desiredSize: { type: "Size", width: 0, height: 24 },
+      desiredSizeOverride: true,
+      childViews: [
+        { type: "Label", name: "usageProgram", text: "", style: { type: "LabelStyle", text: "", textAlignment: "Left", textRole: "WindowText" }, desiredSize: { type: "Size", width: 170, height: 22 }, desiredSizeOverride: true },
+        { type: "Label", name: "usageSummary", text: "", style: { type: "LabelStyle", text: "", textAlignment: "Left", textRole: "MutedText" }, layoutParams: { type: "FlexLayoutParams", weight: 1 }, desiredSize: { type: "Size", width: 0, height: 22 }, desiredSizeOverride: true }
+      ]
+    },
+    {
+      type: "SubView",
+      visible: true,
+      name: "usageBody",
+      layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Stretch", spacing: 12, padding: 0 },
+      layoutParams: { type: "FlexLayoutParams", weight: 1 },
+      childViews: [
+      {
+        type: "SubView",
+        visible: true,
+        name: "usageGraphs",
+        layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch", spacing: 6, padding: 0 },
+        layoutParams: { type: "FlexLayoutParams", weight: 1 },
+        childViews: [
+          {
+            type: "SubView",
+            visible: true,
+            name: "usageCpuRow",
+            layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Stretch", spacing: 8, padding: 0 },
+            layoutParams: { type: "FlexLayoutParams", weight: 1 },
+            childViews: [
+            {
+              type: "SubView",
+              visible: true,
+              name: "usageCpuNumbers",
+              layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch", spacing: 0, padding: 0 },
+              desiredSize: { type: "Size", width: 210, height: 0 },
+              desiredSizeOverride: true,
+              childViews: [
+                { type: "Label", name: "usageCpuTitle", text: "CPU", style: { type: "LabelStyle", text: "CPU", textAlignment: "Left", textRole: "WindowText" }, desiredSize: { type: "Size", width: 0, height: 18 }, desiredSizeOverride: true },
+                { type: "Label", name: "usageCores", text: "-", style: { type: "LabelStyle", text: "-", textAlignment: "Left", textRole: "WindowText" }, desiredSize: { type: "Size", width: 0, height: 28 }, desiredSizeOverride: true },
+                { type: "Label", name: "usageOfCores", text: "", style: { type: "LabelStyle", text: "", textAlignment: "Left", textRole: "MutedText" }, desiredSize: { type: "Size", width: 0, height: 16 }, desiredSizeOverride: true }
+              ]
+            },
+            {
+              type: "SubView",
+              visible: true,
+              name: "usageCpuPlace",
+              layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch", spacing: 0, padding: 0 },
+              layoutParams: { type: "FlexLayoutParams", weight: 1 }
+            }
+            ]
+          },
+          {
+            type: "SubView",
+            visible: true,
+            name: "usageMemoryRow",
+            layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Stretch", spacing: 8, padding: 0 },
+            layoutParams: { type: "FlexLayoutParams", weight: 1 },
+            childViews: [
+            {
+              type: "SubView",
+              visible: true,
+              name: "usageMemoryNumbers",
+              layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch", spacing: 0, padding: 0 },
+              desiredSize: { type: "Size", width: 210, height: 0 },
+              desiredSizeOverride: true,
+              childViews: [
+                { type: "Label", name: "usageMemoryTitle", text: "Memory, private bytes", style: { type: "LabelStyle", text: "Memory, private bytes", textAlignment: "Left", textRole: "WindowText" }, desiredSize: { type: "Size", width: 0, height: 18 }, desiredSizeOverride: true },
+                { type: "Label", name: "usageMemory", text: "-", style: { type: "LabelStyle", text: "-", textAlignment: "Left", textRole: "WindowText" }, desiredSize: { type: "Size", width: 0, height: 28 }, desiredSizeOverride: true },
+                { type: "Label", name: "usageWorkingSet", text: "", style: { type: "LabelStyle", text: "", textAlignment: "Left", textRole: "MutedText" }, desiredSize: { type: "Size", width: 0, height: 16 }, desiredSizeOverride: true }
+              ]
+            },
+            {
+              type: "SubView",
+              visible: true,
+              name: "usageMemoryPlace",
+              layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch", spacing: 0, padding: 0 },
+              layoutParams: { type: "FlexLayoutParams", weight: 1 }
+            }
+            ]
+          }
+        ]
+      },
+      {
+        type: "SubView",
+        visible: true,
+        name: "usageTable",
+        layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch", spacing: 0, padding: 0 },
+        desiredSize: { type: "Size", width: 330, height: 0 },
+        desiredSizeOverride: true,
+        childViews: [
+          {
+            type: "SubView",
+            visible: true,
+            name: "usageTableHead",
+            layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Stretch", spacing: 0, padding: 0 },
+            desiredSize: { type: "Size", width: 0, height: 20 },
+            desiredSizeOverride: true,
+            childViews: [
+            { type: "Label", name: "usageHeadProcess", text: " Process", style: { type: "LabelStyle", text: " Process", textAlignment: "Left", textRole: "MutedText" }, layoutParams: { type: "FlexLayoutParams", weight: 1 }, desiredSize: { type: "Size", width: 0, height: 18 }, desiredSizeOverride: true },
+            { type: "Label", name: "usageHeadPid", text: "pid", style: { type: "LabelStyle", text: "pid", textAlignment: "Right", textRole: "MutedText" }, desiredSize: { type: "Size", width: 60, height: 18 }, desiredSizeOverride: true },
+            { type: "Label", name: "usageHeadCores", text: "Cores", style: { type: "LabelStyle", text: "Cores", textAlignment: "Right", textRole: "MutedText" }, desiredSize: { type: "Size", width: 50, height: 18 }, desiredSizeOverride: true },
+            { type: "Label", name: "usageHeadMemory", text: "Memory ", style: { type: "LabelStyle", text: "Memory ", textAlignment: "Right", textRole: "MutedText" }, desiredSize: { type: "Size", width: 76, height: 18 }, desiredSizeOverride: true }
+            ]
+          },
+          {
+            type: "ScrollView",
+            visible: true,
+            name: "usageProcessesScroll",
+            layoutParams: { type: "FlexLayoutParams", weight: 1 },
+            childViews: [
+              { type: "ListView", visible: true, name: "usageProcesses" }
+            ]
+          }
+        ]
+      }
+      ]
+    }
+  ]
+}

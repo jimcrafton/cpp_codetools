@@ -117,6 +117,32 @@ TEST(UsageHistory, FindsTheEntryNearestToATime) {
     EXPECT_EQ(indexAt(9000ms), 2u);
 }
 
+TEST(UsageHistory, ThinsToTheWidthOfAGraphAndKeepsThePeaks) {
+    UsageHistory history;
+    for (int i = 0; i < 1000; ++i) {
+        history.add(pointAt(i * 10ms, i == 503 ? 9.0 : 1.0, i == 777 ? 5 : 100));
+    }
+    const auto thinned = history.thinned(Clock::time_point(0ms), Clock::time_point(9990ms), 100);
+    ASSERT_EQ(thinned.size(), 100u);
+    std::size_t counted = 0;
+    double most = 0.0;
+    std::uint64_t least = 1000;
+    for (std::size_t i = 0; i < thinned.size(); ++i) {
+        counted += thinned[i].points;
+        most = thinned[i].maxCores > most ? thinned[i].maxCores : most;
+        least = thinned[i].minPrivateBytes < least ? thinned[i].minPrivateBytes : least;
+        if (i > 0) {
+            EXPECT_GT(thinned[i].from, thinned[i - 1].to);
+        }
+    }
+    EXPECT_EQ(counted, 1000u);
+    EXPECT_DOUBLE_EQ(most, 9.0);
+    EXPECT_EQ(least, 5u);
+    EXPECT_EQ(history.thinned(Clock::time_point(0ms), Clock::time_point(90ms), 100).size(), 10u);   // no more than there are
+    EXPECT_TRUE(history.thinned(Clock::time_point(0ms), Clock::time_point(0ms), 100).empty());
+    EXPECT_TRUE(history.thinned(Clock::time_point(0ms), Clock::time_point(90ms), 0).empty());
+}
+
 TEST(UsageHistory, ClearStartsOverAndBadUseThrows) {
     UsageHistory history(2);
     for (int i = 0; i < 9; ++i) {

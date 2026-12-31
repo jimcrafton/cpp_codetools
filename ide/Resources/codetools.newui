@@ -100,6 +100,7 @@
               { type: "MenuItem", text: "Build" },
               { type: "MenuItem", text: "Problems" },
               { type: "MenuItem", text: "References" },
+              { type: "MenuItem", text: "Performance" },
               { type: "MenuItem", text: "Changes" },
               { type: "MenuItem", text: "Terminal" },
               { type: "MenuItem", text: "Python Console" },

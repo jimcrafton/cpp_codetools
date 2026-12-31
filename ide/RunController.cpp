@@ -433,8 +433,19 @@ namespace codetools
         }
     }
 
+    void RunController::programEnded()
+    {
+        if (programOpen_)
+        {
+            programOpen_ = false;
+            onProgramEnded(*this);
+        }
+    }
+
     void RunController::runProgram(const LaunchPlan& plan)
     {
+        programEnded();   // the last one's end may still be on its way
+        const std::uint64_t run = ++programRun_;
         build::ProcessOptions options;
         options.rawCommandLine = build::quoteArgument(plan.exe.u8string()) + (plan.args.empty() ? "" : " " + plan.args);
         options.cwd = plan.cwd;
@@ -450,18 +461,26 @@ namespace codetools
         context_->output->showProgram();
         std::string error;
         // The end is said on the process's thread, after its last line.
-        const auto ended = [this, loop = &newui::RunLoop::current(), name = programName_, started = std::chrono::steady_clock::now()](int code) {
+        const auto ended = [this, run, loop = &newui::RunLoop::current(), name = programName_, started = std::chrono::steady_clock::now()](int code) {
             char seconds[32];
             std::snprintf(seconds, sizeof(seconds), " (%.1f s)", std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
             const bool stopped = code == build::Process::kKilledExitCode;
             OutputController::appendProgram("== " + name + (stopped ? " stopped" : " exited with code " + exitText(code)) + seconds + " ==");
-            loop->post(this, [this]() { context_->commands->invalidate(); });   // withdrawn by shutdown()
+            loop->post(this, [this, run]() {   // withdrawn by shutdown()
+                if (run == programRun_)
+                {
+                    programEnded();
+                }
+                context_->commands->invalidate();
+            });
         };
         if (!program_.start(options, [](const std::string& line) { OutputController::appendProgram(line); }, ended, error))
         {
             say(error);
             return;
         }
+        programOpen_ = true;
+        onProgramStarted(*this, programName_, program_.pid());
         context_->status(programName_ + " started");
         context_->commands->invalidate();
     }
@@ -567,6 +586,7 @@ namespace codetools
     void RunController::shutdown()
     {
         pending_.reset();
+        programEnded();   // whoever reads it stops first
         program_.kill();
         program_.wait();
         if (newui::RunLoop::current())
