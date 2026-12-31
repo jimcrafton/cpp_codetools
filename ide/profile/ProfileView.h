@@ -93,7 +93,7 @@ namespace codetools
     class ProfileView : public newui::SubView
     {
     public:
-        static constexpr std::size_t kFewSamples = 10;   // fewer are drawn faint
+        static constexpr std::size_t kFewSamples = ProfileModel::kFewSamples;   // fewer are drawn faint
 
         ProfileView();
 

@@ -204,6 +204,8 @@ namespace codetools
                       "How often a program started with Ctrl+F5 is measured. Applies from the next start.", 1, 10, ""),
             intOption(S::kLongestProfile, "Performance", "Longest profile",
                       "Debug > Profile stops recording after this. The program goes on running.", 1, 60, "minutes"),
+            boolOption(S::kProfileHeat, "Performance", "Heat in editors",
+                       "While a profile is open, show in the margin what lines and loops cost. The same as Debug > Heat in Editors."),
             textOption(S::kTerminalProfiles, "Terminal", "Profiles",
                        "The shells a new tab offers, separated by ; and the default first: PowerShell, Command Prompt, Developer PowerShell, "
                        "or your own as Name = command line."),

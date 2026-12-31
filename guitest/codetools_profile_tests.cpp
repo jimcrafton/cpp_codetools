@@ -1,4 +1,4 @@
-// GUI tests of Debug > Profile and the Profile tab (docs/profiler-plan.md, PF-1 and PF-2). The last one shows a stored profile; the others record: a tiny CMake project, built for real and recorded with Visual Studio's
+// GUI tests of Debug > Profile and the Profile tab (docs/profiler-plan.md, PF-1 to PF-3). The ProfileTab and Mcp ones show a stored profile; the others record: a tiny CMake project, built for real and recorded with Visual Studio's
 // collector (skipped without it). Its program does what mode.txt says: "quick" ends at once; "load" is busy in burn() until it is stopped.
 
 // Before GuiDriver.h: its windows.h defines max(), which json5 cannot take.
@@ -7,6 +7,8 @@
 
 #include "GuiDriver.h"
 #include "McpTestClient.h"
+
+#include <bcrypt.h>
 
 #include <gtest/gtest.h>
 
@@ -68,6 +70,7 @@ public:
     fs::path project() const { return root_ / "project"; }
     fs::path exe(const char* preset = "ninja-debug") const { return project() / "out" / preset / "tiny.exe"; }
     void write(const std::string& name, const std::string& text) const { std::ofstream(project() / name, std::ios::binary) << text; }
+    void writeSettings(const std::string& text) const { std::ofstream(root_ / "settings.json5", std::ios::binary) << text; }
     std::vector<std::string> arguments() const {
         return { project().string(), "--session", (root_ / "session.json5").string(), "--settings", (root_ / "settings.json5").string(),
                  "--mcp-pipe", root_.filename().string() };
@@ -171,6 +174,31 @@ std::string labelText(guitest::App& app, const std::string& name) {
     return text;
 }
 
+profile::Checksum checksumOf(std::string text) {
+    profile::Checksum checksum;
+    checksum.kind = profile::Checksum::Kind::Sha256;
+    checksum.bytes.resize(32);
+    ::BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, reinterpret_cast<PUCHAR>(text.data()), static_cast<ULONG>(text.size()), checksum.bytes.data(), 32);
+    return checksum;
+}
+
+// The heat beside the text of the editor in front: "7 60%, 9 100%".
+std::string heatOf(guitest::App& app) {
+    std::string text;
+    for (const guitest::DrawnItem& item : app.items("cppEditorText")) {
+        if (item.kind == "heat") {
+            text += (text.empty() ? "" : ", ") + item.detail + " " + item.text;
+        }
+    }
+    return text;
+}
+
+bool heatBecomes(guitest::App& app, const std::string& expected) {
+    const bool found = waitFor(std::chrono::seconds(10), [&]() { return heatOf(app) == expected; });
+    EXPECT_EQ(heatOf(app), expected);
+    return found;
+}
+
 // stored.ctprofile, with numbers that are known: burn 60 of 100 samples, other 35, away 5.
 void storeProfile(const ProfileProject& project) {
     project.write("other.cpp", "int other() {\n    return 1;\n}\n");
@@ -181,7 +209,7 @@ void storeProfile(const ProfileProject& project) {
     stored.about.note = "a note";
     stored.sampleNs = 1000000;
     stored.modules = { "tiny.exe", "ntdll.dll" };
-    stored.files = { { (project.project() / "main.cpp").string(), {} }, { (project.project() / "other.cpp").string(), {} }, { "C:\\gone\\away.cpp", {} } };
+    stored.files = { { (project.project() / "main.cpp").string(), checksumOf(kMain) }, { (project.project() / "other.cpp").string(), {} }, { "C:\\gone\\away.cpp", {} } };
     stored.files[1].checksum.kind = profile::Checksum::Kind::Md5;
     stored.files[1].checksum.bytes.assign(16, 1);   // of another text
     stored.functions = { { 0, "main", {} }, { 0, "burn", {} }, { 0, "other", {} }, { 0, "away", {} }, { 1, "RtlUserThreadStart", {} } };
@@ -191,6 +219,25 @@ void storeProfile(const ProfileProject& project) {
         stored.samples.push_back({ i * 1000000, 1, i < 60 ? 2u : i < 95 ? 3u : 4u });   // burn 60, other 35, away 5
     }
     saveProfile(stored, project.project() / "stored.ctprofile");
+}
+
+// loops.ctprofile: a loop in loops.cpp with 90 of 100 samples, and 10 after it.
+void storeLoops(const ProfileProject& project) {
+    using profile::Profile;
+    Profile stored;
+    stored.about.program = "tiny.exe";
+    stored.sampleNs = 1000000;
+    stored.modules = { "tiny.exe" };
+    stored.files = { { (project.project() / "loops.cpp").string(), {} } };
+    stored.functions = { { 0, "loops", {} } };
+    stored.frames = { { 0, 0, 5, false }, { 0, 0, 7, false } };
+    stored.nodes = { { Profile::kNone, 0 }, { Profile::kNone, 1 } };
+    std::ifstream in(project.project() / "loops.cpp", std::ios::binary);
+    stored.files[0].checksum = checksumOf(std::string(std::istreambuf_iterator<char>(in), {}));
+    for (std::uint64_t i = 0; i < 100; ++i) {
+        stored.samples.push_back({ i * 1000000, 1, i < 90 ? 0u : 1u });
+    }
+    saveProfile(stored, project.project() / "loops.ctprofile");
 }
 
 std::string run(const std::vector<std::string>& args) {
@@ -517,6 +564,129 @@ TEST(CodetoolsProfileTabGui, ADraggedTimeRangeIsFollowedByEveryView) {
     EXPECT_TRUE(becomes([&]() { return selectedTab(app); }, "main.cpp"));
     EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.caret("cppEditorText").number("line") == 7; })) << app.caret("cppEditorText").raw();
     ASSERT_TRUE(app.closeWindow());
+}
+
+// Heat beside the lines, as the user types, hovers, and turns it off.
+TEST(CodetoolsProfileTabGui, HeatStaysOnItsLinesWhileTyping) {
+    ProfileProject project;
+    storeProfile(project);
+    guitest::App app(CODETOOLS_EXE, project.arguments());
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.resizeWindow(1600, 1000); return true; })) << "no window";
+    app.waitIdle();
+    app.clickSegment("explorerModes", 0);   // Files
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.findRow("explorerTree", "stored.ctprofile"); return true; }));
+    app.doubleClickRow("explorerTree", "main.cpp");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return selectedTab(app) == "main.cpp"; }));
+    EXPECT_EQ(heatOf(app), "") << "no profile is open";
+    app.doubleClickRow("explorerTree", "stored.ctprofile");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return selectedTab(app) == "stored.ctprofile" && !shownRows(app, "function").empty(); }));
+    app.doubleClickRow("explorerTree", "main.cpp");
+    ASSERT_TRUE(heatBecomes(app, "7 60%, 9 100%"));
+    picture(app, "cppEditorText", "profile_heat.bmp");
+
+    // What the strip says.
+    for (const guitest::DrawnItem& item : app.items("cppEditorText")) {
+        if (item.kind == "heat" && item.detail == "7") {
+            app.hoverAt(item.center());
+        }
+    }
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.tooltipText().find("60.0% of the CPU time (60 samples)") == 0; })) << app.tooltipText();
+
+    // A line above; then one that is hot, until that is undone.
+    app.clickAt(app.textPoint("cppEditorText", 0));
+    app.key(VK_HOME, true);
+    app.type(L"// new");
+    app.key(VK_RETURN);   // type() can't: a typed \n isn't Enter
+    EXPECT_EQ(app.caret("cppEditorText").number("line"), 2) << app.caret("cppEditorText").raw();
+    ASSERT_TRUE(heatBecomes(app, "8 60%, 10 100%"));
+    const std::string text = std::string("// new\n") + kMain;
+    app.clickAt(app.textPoint("cppEditorText", text.find("    for (int i")));
+    app.key(VK_END);
+    app.type(L" ");
+    ASSERT_TRUE(heatBecomes(app, "10 100%"));
+    app.key(VK_BACK);
+    ASSERT_TRUE(heatBecomes(app, "8 60%, 10 100%"));
+
+    // Off and on, in the menu.
+    app.chooseMenuItem("menuBar", "Debug", "Heat in Editors");
+    ASSERT_TRUE(heatBecomes(app, ""));
+    app.chooseMenuItem("menuBar", "Debug", "Heat in Editors");
+    ASSERT_TRUE(heatBecomes(app, "8 60%, 10 100%"));
+
+    // Only a part of the time.
+    app.doubleClickRow("explorerTree", "stored.ctprofile");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return selectedTab(app) == "stored.ctprofile"; }));
+    std::vector<guitest::DrawnItem> lanes;
+    for (const guitest::DrawnItem& item : app.items("profileTimeline")) {
+        if (item.kind == "lane") {
+            lanes.push_back(item);
+        }
+    }
+    ASSERT_EQ(lanes.size(), 1u);
+    const POINT middle = lanes[0].center();
+    const LONG half = static_cast<LONG>(lanes[0].w / 2);
+    app.drag(POINT{ middle.x + half * 4 / 10, middle.y }, POINT{ middle.x + half + 20, middle.y });
+    app.doubleClickRow("explorerTree", "main.cpp");
+    ASSERT_TRUE(heatBecomes(app, "10 100%")) << "burn has no time there";
+    app.requestClose();   // main.cpp isn't saved, and the test's folder goes
+}
+
+// The same without mouse or keyboard, as far as that goes.
+TEST(CodetoolsProfileMcp, HeatIsBesideTheCodeAndFollowsIt) {
+    ProfileProject project;
+    storeProfile(project);
+    std::vector<std::string> arguments = project.arguments();
+    const std::string pipe = "\\\\.\\pipe\\codetools-guitest-heat-" + std::to_string(::GetCurrentProcessId());
+    arguments.back() = pipe;
+    guitest::App app(CODETOOLS_EXE, arguments);
+    guitest::McpClient client(pipe);
+    const auto path = [&](const char* name) { return (project.project() / name).generic_string(); };
+    const auto open = [&](const char* name) { return client.call("open_document", "{\"path\":\"" + path(name) + "\"}"); };
+    const auto insert = [&](const char* name, int line, const std::string& text) {
+        return client.call("edit_document", "{\"path\":\"" + path(name) + "\",\"line\":" + std::to_string(line) + ",\"column\":1,\"endLine\":" +
+                                            std::to_string(line) + ",\"endColumn\":1,\"newText\":\"" + text + "\"}");
+    };
+    open("stored.ctprofile");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(15), [&]() { return !shownRows(app, "function").empty(); }));
+    open("main.cpp");
+    ASSERT_TRUE(heatBecomes(app, "7 60%, 9 100%"));
+    picture(app, "cppEditorText", "profile_heat.bmp");
+    insert("main.cpp", 1, "// one\\n// two\\n");
+    ASSERT_TRUE(heatBecomes(app, "9 60%, 11 100%"));
+    insert("main.cpp", 9, "/* hot */");
+    ASSERT_TRUE(heatBecomes(app, "11 100%")) << "a changed line has none";
+
+    // One whose compiled text is gone says so.
+    open("other.cpp");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.find("profileNotice").visible; }));
+    EXPECT_EQ(heatOf(app), "");
+    picture(app, "cppEditorText", "profile_heat_lost.bmp");
+
+    // The setting, and the tab that goes.
+    open("main.cpp");
+    project.writeSettings("{ performance: { heatInEditors: false } }");
+    ASSERT_TRUE(heatBecomes(app, ""));
+    project.writeSettings("{ }");
+    ASSERT_TRUE(heatBecomes(app, "11 100%"));
+
+    // Another profile, opened later, counts until its tab closes. It has a loop of three lines.
+    project.write("loops.cpp", "int work(int);\nint loops() {\n    int sum = 0;\n    for (int i = 0; i < 9; ++i) {\n        sum += work(i);\n    }\n    return sum;\n}\n");
+    storeLoops(project);
+    open("loops.ctprofile");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(15), [&]() { return selectedTab(app) == "loops.ctprofile" && !shownRows(app, "function").empty(); }));
+    open("main.cpp");
+    ASSERT_TRUE(heatBecomes(app, "")) << "the other profile knows nothing of it";
+    open("loops.cpp");
+    ASSERT_TRUE(heatBecomes(app, "4-6 90%, 5 90%, 7 10%"));
+    picture(app, "cppEditorText", "profile_heat_loop.bmp");
+    ASSERT_TRUE(app.ask("{\"cmd\":\"darkMode\",\"mode\":\"light\"}").ok());
+    app.waitIdle();
+    ::Sleep(700);   // the posted restyle, and a frame drawn after it
+    picture(app, "cppEditorText", "profile_heat_light.bmp");
+    client.call("close_document", "{\"path\":\"" + path("loops.ctprofile") + "\"}");
+    ASSERT_TRUE(heatBecomes(app, ""));
+    open("main.cpp");
+    ASSERT_TRUE(heatBecomes(app, "11 100%"));
 }
 
 // Without mouse or keyboard: the tab opens and says what is in the file.

@@ -720,12 +720,19 @@ namespace CodeToolsVsix
         showTicks();
     }
 
+    void CppEditor::setHeatTicks(std::vector<MinimapStrip::Mark> ticks)
+    {
+        heatTicks_ = std::move(ticks);
+        showTicks();
+    }
+
     void CppEditor::showTicks()
     {
         if (find_ == nullptr) {
             return;
         }
-        std::vector<MinimapStrip::Mark> all = hostTicks_;
+        std::vector<MinimapStrip::Mark> all = heatTicks_;
+        all.insert(all.end(), hostTicks_.begin(), hostTicks_.end());
         all.insert(all.end(), problemTicks_.begin(), problemTicks_.end());
         find_->setProblemMarks(std::move(all));
     }

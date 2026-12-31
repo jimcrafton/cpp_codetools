@@ -149,6 +149,8 @@ namespace CodeToolsVsix
         // The host's own marks: ranges in highlightStyleSheet()'s styles (they move with edits), and ticks in the overview strip
         // (which don't).
         void setHostMarks(std::vector<newui::text::TextStyleRange> ranges, std::vector<MinimapStrip::Mark> ticks);
+        // More ticks there, behind all others: a profile's heat, whose marks in the margin are foldingController()->setHeatMarks().
+        void setHeatTicks(std::vector<MinimapStrip::Mark> ticks);
         // No problems found in the text as it is typed, in the editor or for the lists, while they would only be about something
         // else (conflict markers). Turned off again, they are looked for anew.
         void setProblemsHidden(bool hidden);
@@ -198,6 +200,7 @@ namespace CodeToolsVsix
         std::vector<CppProblem> cppProblems_;
         bool problemsHidden_ = false;
         std::vector<MinimapStrip::Mark> hostTicks_;
+        std::vector<MinimapStrip::Mark> heatTicks_;
         std::vector<MinimapStrip::Mark> problemTicks_;
         void showTicks();
         static constexpr std::size_t kFormatEdits = 400;   // more are joined: each one moves folds, colors and layout along

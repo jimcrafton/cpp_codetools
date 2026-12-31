@@ -60,6 +60,7 @@ namespace codetools
     class GoToController;
     class QuickPickController;
     class ProfileController;
+    class ProfileHeatController;
     class ProgramUsageController;
     class ReferencesController;
     class ToolbarsController;
@@ -145,6 +146,7 @@ namespace codetools
         RunController* run_ = nullptr;
         ProgramUsageController* usage_ = nullptr;   // owned (createOwned)
         ProfileController* profiler_ = nullptr;     // owned (createOwned)
+        ProfileHeatController* heat_ = nullptr;     // the same
         NewFileController* newFile_ = nullptr;
         NewProjectController* newProject_ = nullptr;
         AddTargetController* addTarget_ = nullptr;

@@ -113,6 +113,7 @@ Only what you changed needs to be there:
 | `debug.showExternalCode` | `false` | Shows library functions in the call stack |
 | `performance.readingsPerSecond` | `4` | How often the Performance panel measures, 1 to 10. From the next start |
 | `performance.longestProfileMinutes` | `5` | Debug > Profile stops recording after this, 1 to 60 |
+| `performance.heatInEditors` | `true` | While a profile is open, shows in the margin what lines and loops cost |
 | `terminal.profiles` | The three shells | `Name = command line`, separated by `;` |
 | `mcp.policy` | `"standard"` | Or `"read-only"`, `"full"` |
 | `claude.maxTurns` | `40` | Steps Claude may take for one prompt |

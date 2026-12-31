@@ -37,6 +37,7 @@
 #include "GoToController.h"
 #include "QuickPickController.h"
 #include "profile/ProfileController.h"
+#include "profile/ProfileHeatController.h"
 #include "profile/ProgramUsageController.h"
 #include "ReferencesController.h"
 #include "RunController.h"
@@ -215,6 +216,7 @@ namespace codetools
             {"Debug/Profile", "profile.start"},
             {"Debug/Stop Profiling", "profile.stop"},
             {"Debug/Open Profile...", "profile.open"},
+            {"Debug/Heat in Editors", "profile.heat"},
             {"Debug/Launch Settings...", "run.settings"},
             {"Debug/Start Debugging...", "debug.start"},
             {"Debug/Attach to Process...", "debug.attach"},
@@ -298,6 +300,7 @@ namespace codetools
         run_ = root.createOwned<RunController>();
         usage_ = root.createOwned<ProgramUsageController>();
         profiler_ = root.createOwned<ProfileController>();
+        heat_ = root.createOwned<ProfileHeatController>();
         newFile_ = root.createOwned<NewFileController>();
         newProject_ = root.createOwned<NewProjectController>();
         addTarget_ = root.createOwned<AddTargetController>();
@@ -420,6 +423,11 @@ namespace codetools
         git_->bind(context_, *explorer_, *workspace_);
         gitDiffs_->bind(context_, *git_);
         gitEditors_->bind(context_, *git_);
+        heat_->bind(context_, *git_);
+        connect(heat_->onShowAsked, [this](ProfileHeatController&, bool show) {
+            saveSetting(CodeToolsVsix::Settings::kProfileHeat.key, show ? std::nullopt : std::optional<std::wstring>(L"false"), "The heat's setting is not saved: ");
+            return newui::SyncReturn::Handled;
+        });
         conflicts_->bind(context_, *git_, *gitDiffs_, *build_);
         merges_->bind(context_, *git_, *gitDiffs_, *conflicts_, *claude_);
         changes_->bind(context_, *git_, *gitDiffs_, *explorer_, *claude_, repository_->model());
@@ -518,6 +526,7 @@ namespace codetools
             debugger_->start();
             git_->start();
             gitEditors_->start();
+            heat_->start();
             conflicts_->start();
             merges_->start();
             watchSettings();
@@ -876,6 +885,7 @@ namespace codetools
         merges_->shutdown();
         conflicts_->shutdown();
         gitEditors_->shutdown();
+        heat_->shutdown();
         gitDiffs_->shutdown();
         git_->shutdown();
         quickPick_->shutdown();

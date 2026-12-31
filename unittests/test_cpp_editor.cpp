@@ -366,6 +366,31 @@ TEST(CppEditor, TheMinimapShowsATickPerProblemLineEvenWithFindClosed)
     EXPECT_FALSE(minimap->marks()[1].current);
 }
 
+TEST(CppEditor, HeatTicksAreBehindTheHostsAndTheProblems)
+{
+    EditorWithProblems fixture;
+    CodeToolsVsix::MinimapStrip* minimap = fixture.editor.findReplace()->minimap();
+    const auto lines = [&]() {
+        std::string text;
+        for (const CodeToolsVsix::MinimapStrip::Mark& mark : minimap->marks())
+        {
+            text += std::to_string(mark.line) + " ";
+        }
+        return text;
+    };
+    CodeToolsVsix::MinimapStrip::Mark heat;
+    CodeToolsVsix::MinimapStrip::Mark host;
+    heat.line = 2;
+    fixture.editor.setHeatTicks({ heat });
+    host.line = 0;
+    fixture.editor.setHostMarks({}, { host });
+    EXPECT_EQ(lines(), "2 0 1 3 ") << "drawn in this order: the last is in front";
+    fixture.editor.setHostMarks({}, {});
+    EXPECT_EQ(lines(), "2 1 3 ") << "a merge's marks go without the heat";
+    fixture.editor.setHeatTicks({});
+    EXPECT_EQ(lines(), "1 3 ");
+}
+
 TEST(CppEditor, FindingKeepsTheProblemTicksAndClosingFindKeepsTheStrip)
 {
     EditorWithProblems fixture;

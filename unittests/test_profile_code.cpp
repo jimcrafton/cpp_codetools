@@ -1,5 +1,6 @@
 // A profile's numbers on the code as it is now: finding the text that was compiled, lines after edits, loops, and templates as one.
 #include <profile/ProfileCode.h>
+#include <profile/ProfileHeat.h>
 
 #include <git/client.h>
 #include <git/history.h>
@@ -274,4 +275,39 @@ TEST(ProfileCodeTest, TheIndexTellsTheDeclaration) {
     EXPECT_EQ(found.all[0].name, "n::twice");
     EXPECT_EQ(found.all[1].name, "n::Box::get");
     EXPECT_EQ(found.all[2].name, "main");
+}
+
+TEST(ProfileHeatTest, MarksOfWhatCountsAndWhatTheySay) {
+    SourceCost cost;
+    cost.lines = {{3, {0, 1}}, {5, {5, 600}}, {6, {120, 123}}, {8, {4, 5}}};
+    cost.loops = {{{kFor, 5, 9, 1}, {130, 650}}, {{kFor, 6, 6, 2}, {120, 123}}, {{kFor, 20, 30, 1}, {1, 2}}};
+    const std::vector<newui::HeatMark> marks = heatMarks(cost, 1000);
+    std::string text;
+    for (const newui::HeatMark& mark : marks) {
+        text += std::to_string(mark.line) + "+" + std::to_string(mark.count) + " " + mark.label + "; ";
+    }
+    EXPECT_EQ(text, "4+5 65%; 4+1 60%; 5+1 12%; 7+1 0.5%; ") << "0-based; a loop on one line is that line";
+    EXPECT_GT(marks[0].heat, marks[1].heat);
+    EXPECT_GT(marks[3].heat, 0.0f);
+    EXPECT_LE(marks[0].heat, 1.0f);
+    EXPECT_EQ(heatMarks({{{1, {0, 99}}}, {}}, 1000)[0].label, "9.9%");
+    EXPECT_EQ(heatMarks({{{1, {0, 100}}}, {}}, 1000)[0].label, "10%");
+    EXPECT_TRUE(heatMarks(cost, 0).empty());
+
+    EXPECT_EQ(heatText(cost, 1000, 5, "a.ctprofile", 0),
+              "Loop, lines 5 to 9: 65.0% of the CPU time (650 samples), 13.0% without what it calls\n"
+              "Line 5: 60.0% of the CPU time (600 samples), 0.5% without what it calls\na.ctprofile");
+    const std::string few = heatText(cost, 1000, 8, "a.ctprofile", 1767200000);
+    EXPECT_EQ(few.find("0.5% of the CPU time (5 samples), 0.4% without what it calls\nToo few samples to say much\na.ctprofile, recorded 20"), 0u) << few;
+    EXPECT_EQ(heatText(cost, 1000, 3, "a.ctprofile", 0), "") << "nothing is shown there";
+}
+
+TEST(ProfileHeatTest, AFileIsFoundHoweverItsPathIsWritten) {
+    Profile profile;
+    profile.files = {{"c:\\code\\x\\..\\a.cpp", {}}, {"C:\\Code\\b.cpp", {}}, {"C:/code/A.cpp", {}}};
+    const ProfileFiles files(profile);
+    EXPECT_EQ(files.find("C:\\code\\a.cpp"), (std::vector<std::uint32_t>{0, 2}));
+    EXPECT_EQ(files.find("c:/code/B.CPP"), std::vector<std::uint32_t>{1});
+    EXPECT_TRUE(files.find("C:\\code\\c.cpp").empty());
+    EXPECT_TRUE(ProfileFiles().find("a").empty());
 }

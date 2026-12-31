@@ -1074,6 +1074,8 @@ add_executable(codetools
     ide/profile/ProfileBuildDialog.cpp
     ide/profile/ProfileCode.cpp
     ide/profile/ProfileController.cpp
+    ide/profile/ProfileHeat.cpp
+    ide/profile/ProfileHeatController.cpp
     ide/profile/ProfileLayout.cpp
     ide/profile/ProfileModel.cpp
     ide/profile/ProfilePaint.cpp

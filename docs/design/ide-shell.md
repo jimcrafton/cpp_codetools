@@ -23,7 +23,7 @@ A feature is a `newui::Controller` owned by the root view. It keeps its state, i
 |---|---|
 | Shell | `CommandsController`, `DocumentsController`, `ExplorerController`, `OutputController`, `ToolbarsController`, `WorkspaceController`, `QuickPickController` |
 | Language | `CppLanguageController`, `BobLanguageController`, `LanguageCommandsController`, `ReferencesController`, `GoToController`, `FindInFilesController`, `FormatController`, `BobClassesController` |
-| Build and run | `BuildController`, `RunController`, `DebuggerController`, `ProgramUsageController` (`ide/profile/`: the Performance panel), `ProfileController` (Debug > Profile, and the kept profiles; the tab is `ProfileView`) |
+| Build and run | `BuildController`, `RunController`, `DebuggerController`, `ProgramUsageController` (`ide/profile/`: the Performance panel), `ProfileController` (Debug > Profile, and the kept profiles; the tab is `ProfileView`), `ProfileHeatController` (its heat in the editors) |
 | Creating | `NewFileController`, `NewProjectController`, `AddTargetController` |
 | Git (`ide/git/`) | `GitController` (status), then one each for changes, diffs, editor marks, history, branches, conflicts, merges, the repository view and SSH keys |
 | Remote hosts (`ide/remote/`) | `HostsController` (the connection), `HostWorkController` (push, run on the host, the backend that builds there) |
@@ -65,6 +65,10 @@ child window with its own `RootView`:
 lists and the tree, and three views that draw themselves, `ProfileTimeline`, `FlameCanvas` and `CallBands`. Where those put things is worked out in
 `ProfileLayout`, which draws nothing, so tests check it. The timeline and the flame graph answer `onQueryContentSize`, so their `ScrollView` keeps them as
 large as its visible part and they draw only the rows in it.
+
+`ProfileHeatController` puts the numbers of the profile that was in front last beside the code: marks in the margin (`TextFoldingController::setHeatMarks`)
+and in the overview strip (`CppEditor::setHeatTicks`). It polls the tabs like `GitEditorController`, and counts on a thread, with `costOf` over a snapshot
+of the text. Which marks a file gets and what their tooltip says is in `ProfileHeat`, which needs no window.
 
 Diff, history and merge views are tabs too. A *hidden buffer* is an editor without a tab: an edit that touches many closed files
 keeps the extra ones there, unsaved, until the user saves or reviews them.

@@ -87,6 +87,17 @@ A few seconds later the profile opens as a tab. Programs yours starts are not in
   yours caused is the row `(no caller of yours)`.
 - **Search functions** looks in names, files and modules.
 
+While a profile is open, the editors show it beside the code:
+
+- **A strip and a percentage** in the margin say what a line cost with everything it calls, from 0.5% of the CPU time. A loop has a bracket over its lines
+  and the sum of all of it. The strip at the right has a tick for each hot line. Rest the pointer on a percentage for its samples and the recording's date.
+- It is the profile whose tab you looked at last. Select a part of its timeline, and the editors show that part. Close its tab, and the heat goes.
+- It moves with the code as you type. A line you change loses its heat, as its cost is no longer known.
+- If the version of a file that was compiled can't be found any more, there is no heat, and a line above the editor says so.
+- **Debug > Heat in Editors** turns it off and on.
+
+In optimized code a single line is approximate: the compiler mixes neighbouring lines. The sum of a loop is safer.
+
 **Debug > Open Profile...** lists the profiles kept for the folder. A `.ctprofile` also opens from the explorer or with File > Open File.
 
 A profile needs an optimized build with debug information: a Debug build spends its time in other places, and without a PDB there are no

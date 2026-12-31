@@ -42,6 +42,7 @@ namespace codetools
     public:
         enum class State { Empty, Loading, Ready, Failed };
         enum class Sort { Own, Total, Name, Place };
+        static constexpr std::size_t kFewSamples = 10;   // fewer say little
 
         // `background` false: everything is done before the call returns, without a run loop (tests).
         explicit ProfileModel(bool background = true) : background_(background) {}
