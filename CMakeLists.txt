@@ -725,6 +725,8 @@ add_library(remote STATIC
     src/remote/work.cpp
     src/remote/push.cpp
     src/remote/folder.cpp
+    src/remote/copy.cpp
+    include/remote/copy.h
     include/remote/folder.h
     src/remote/elf.cpp
     src/remote/process.cpp
@@ -1049,6 +1051,8 @@ add_executable(codetools
     ide/OutputController.cpp
     ide/Askpass.cpp
     ide/remote/HostsController.cpp
+    ide/remote/HostConflictController.cpp
+    ide/remote/HostFolderController.cpp
     ide/remote/HostWorkController.cpp
     ide/remote/HostTerminalSource.cpp
     ide/remote/HostTerminalSource.h
@@ -1083,6 +1087,7 @@ add_executable(codetools
     ide/git/DiffView.cpp
     ide/git/HistoryController.cpp
     ide/git/MergeController.cpp
+    ide/git/MergeFile.cpp
     ide/git/MergeResultModel.cpp
     ide/git/MergeView.cpp
     ide/git/HistoryModel.cpp

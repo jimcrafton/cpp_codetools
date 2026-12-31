@@ -92,6 +92,7 @@ List your machines in **Options > Remote Hosts**, separated by `;`: `Dev box = s
 
 | In the menus | What it does |
 |---|---|
+| File > Open Folder on Host... | Opens a folder that is on the host (below) |
 | Tools > Connect to Host... | Connects this folder. The first time it asks, and puts a small helper program into `~/.codetools/agent` there |
 | Tools > Push to Host | Saves your files and sends the project |
 | Debug > Run on Host | Builds the target here, sends the program, and runs it there. It opens in the Terminal panel; Shift+F5 stops it |
@@ -104,6 +105,21 @@ delete here is deleted there. Without git, build folders and files that look lik
 
 **Files changed on the host** are never overwritten or deleted: the push stops before it changes anything, and Output lists them. Keep what you need of
 them, delete them there, and push again.
+
+**A folder that is on the host.** **File > Open Folder on Host...** lists the folders there; pick one, and pick **Open** in it. The first time,
+codetools asks whether it may save into that folder. It then works on a copy on this computer, and the title and status bar show `project [Dev box]`.
+
+- Every save goes to the host at once. So does every other change of the copy: Replace in Files, a rename, Claude's edits, new and deleted files.
+- **A file that was changed there too** is never overwritten: the merge editor opens, with the copy's text as *Mine* and the host's as *Host*. **Save and
+  Send** writes the result to both. **Tools > Merge Changes on Host...** goes back to those you left. A file that isn't text is a question.
+- **Without a connection** you can go on. The status bar says how many changes wait, and a tab's title says *not sent yet*. They are sent when you
+  connect again (**Tools > Connect to Host...**); opening the folder from Open Recent doesn't connect by itself.
+- Changes made on the host come here when you connect, or when you open the folder again with Open Folder on Host.
+- Deleting more than 20 files at once, or all there are, is asked about before they are deleted there.
+- **What stays on the host:** what git ignores, `.git`, links, submodules, files over 10 MB, and names Windows can't have. Output lists them. New files here
+  that git ignores there, and build folders, aren't sent. Above 50,000 files or 1 GB it asks first.
+- git, and building in that folder itself, aren't there yet: Build and F5 on the host still work on their own pushed copy.
+- The copies are in `%LOCALAPPDATA%\codetools\hosts`; **Options > Remote Hosts > Copies of host folders** names another place.
 
 **Building on the host.** The Build Host toolbar shows while you are connected and the folder is a CMake project. Pick the host in it, and Configure,
 Build, Rebuild and Clean run there with the host's own CMake and compiler. Every build sends your changes first. Presets are those meant for the host

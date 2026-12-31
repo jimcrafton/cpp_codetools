@@ -289,6 +289,40 @@ bool HostFolder::read(const std::vector<std::string>& paths, std::size_t maxSize
     return answered && next == paths.size();
 }
 
+bool HostFolder::ignored(const std::vector<std::string>& paths, std::vector<std::string>& found, bool& git, std::string& error) {
+    std::lock_guard<std::mutex> one(one_);
+    std::string names;
+    for (const std::string& path : paths) {
+        names += path;
+        names += '\0';
+    }
+    if (!agent_.send(job_, "ignored", "{\"size\":" + std::to_string(names.size()) + "}")) {
+        error = "not connected";
+        return false;
+    }
+    if (!names.empty()) {
+        agent_.write(job_, names);
+    }
+    std::string text;
+    mcp::JsonReply fields;
+    if (!answer([&](const std::string& data) {
+            text += data;
+            return text.size() <= names.size();
+        }, fields, error)) {
+        return false;
+    }
+    git = mcp::jget(mcp::jget(fields.doc(), "f"), "git").get_bool(false);
+    for (std::size_t at = 0, end = 0; (end = text.find('\0', at)) != std::string::npos; at = end + 1) {
+        found.push_back(text.substr(at, end - at));
+    }
+    return true;
+}
+
+bool HostFolder::ended() const {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    return state_->ended || state_->cancelled;
+}
+
 HostFolder::Change HostFolder::change(const std::string& type, const std::string& fields, const std::string& bytes) {
     std::lock_guard<std::mutex> one(one_);
     Change change;

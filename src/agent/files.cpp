@@ -278,7 +278,8 @@ Change writeInPlace(int folder, const std::string& name, const Found& found, con
 }
 
 // Runs git in the folder. False: it didn't work, and `problem` is its first line.
-bool runGit(const std::string& folder, build::Environment env, const std::vector<std::string>& args, const std::atomic<bool>& killed, std::string& out, std::string& problem) {
+bool runGit(const std::string& folder, build::Environment env, const std::vector<std::string>& args, const std::atomic<bool>& killed, std::string& out, std::string& problem,
+            const std::string* input = nullptr, int alsoGood = 0) {
     constexpr std::size_t kMaxOutput = 128u << 20;
     for (const char* name : {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"}) {
         env.erase(name);
@@ -291,6 +292,7 @@ bool runGit(const std::string& folder, build::Environment env, const std::vector
     options.env = std::move(env);
     options.cwd = folder;
     options.lowPriority = false;
+    options.input = input != nullptr;
     bool tooMuch = false;
     options.rawOutput = [&](const char* data, std::size_t size) {
         tooMuch = tooMuch || out.size() + size > kMaxOutput;
@@ -317,6 +319,10 @@ bool runGit(const std::string& folder, build::Environment env, const std::vector
         }, problem)) {
         return false;
     }
+    if (input != nullptr) {
+        process.write(*input);
+        process.closeInput();
+    }
     {
         std::unique_lock<std::mutex> lock(mutex);
         while (!done && !killed) {
@@ -326,7 +332,7 @@ bool runGit(const std::string& folder, build::Environment env, const std::vector
     process.kill();
     process.wait();
     problem = tooMuch ? "git listed too much" : said.empty() ? "git failed" : said;
-    return code == 0 && !tooMuch;
+    return (code == 0 || code == alsoGood) && !tooMuch;
 }
 
 // Looks up listed files; those of one folder come together, so it stays open.
@@ -716,7 +722,14 @@ void ProjectFolder::read(const std::string& path, std::size_t maxSize, remote::F
         errno = EBUSY;
     }
     bytes.clear();
-    header.error = errno == EBUSY ? "it changes all the time" : std::strerror(errno);
+    header.error = errno == EBUSY ? "it changes all the time" : errno == ENOENT || errno == ENOTDIR ? remote::Fetched::kGone : std::strerror(errno);
+}
+
+bool ProjectFolder::ignored(const build::Environment& env, const std::atomic<bool>& killed, const std::string& paths, std::string& found) const {
+    constexpr int kNoneIsIgnored = 1;
+    std::string problem;
+    Folder root;
+    return root.openExisting(path_) && runGit(path_, env, {"check-ignore", "-z", "--stdin"}, killed, found, problem, &paths, kNoneIsIgnored);
 }
 
 Change ProjectFolder::write(const std::string& path, const std::string& old, const std::string& bytes, bool executable) const {

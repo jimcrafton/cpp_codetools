@@ -610,7 +610,10 @@ namespace codetools
         {
             actions.push_back({ "Leave Empty", HeadAction::LeaveEmpty });
         }
-        actions.push_back({ "Ask Claude", HeadAction::Ask });
+        if (offersClaude_)
+        {
+            actions.push_back({ "Ask Claude", HeadAction::Ask });
+        }
         return actions;
     }
 
@@ -794,7 +797,7 @@ namespace codetools
         nextConflict_->setEnabled(several);
         undo_->setEnabled(model_->canUndo());
         save_->setEnabled(isChanged());
-        stage_->setText(next_.empty() ? "Save and Stage" : nextButton_);
+        stage_->setText(next_.empty() ? stageText_ : nextButton_);
         stage_->setVisible(next_.empty() || !nextButton_.empty());
         stage_->setEnabled(!next_.empty() || open == 0);
         const std::size_t part = conflicts_.empty() ? kNoPart : conflicts_[at];
@@ -842,6 +845,12 @@ namespace codetools
             onAsk(*this, part);
             break;
         }
+    }
+
+    void MergeView::setPurpose(const std::string& button, bool ask)
+    {
+        stageText_ = button;
+        offersClaude_ = ask;
     }
 
     void MergeView::setNext(const std::string& text, const std::string& button)
@@ -993,7 +1002,9 @@ namespace codetools
             pane.text->controller().ensureLayoutUpToDate();
         }
         // The part at the anchor, and how far into it.
-        const float at = panes_[from].scroll->vBar()->value() + kAnchor;
+        const float scrolled = panes_[from].scroll->vBar()->value();
+        const float anchor = scrolled < kAnchor ? scrolled : kAnchor;   // at the top all are: a head there stays in view
+        const float at = scrolled + anchor;
         std::size_t low = 0;
         std::size_t high = model_->places().size();
         while (high - low > 1)
@@ -1003,13 +1014,14 @@ namespace codetools
         }
         const float top = topOf(panes_[from], low);
         const float height = topOf(panes_[from], low + 1) - top;
-        const float into = height > 0.0f ? (at - top) / height : 0.0f;
+        const float part = height > 0.0f ? (at - top) / height : 0.0f;
+        const float into = part < 1.0f ? part : 1.0f;   // the last part may end above the anchor
         for (std::size_t i = 0; i < kPanes; ++i)
         {
             if (i != from && panes_[i].side->isVisible())
             {
                 const float start = topOf(panes_[i], low);
-                setScroll(panes_[i], start + into * (topOf(panes_[i], low + 1) - start) - kAnchor);
+                setScroll(panes_[i], start + into * (topOf(panes_[i], low + 1) - start) - anchor);
             }
         }
         following_ = false;

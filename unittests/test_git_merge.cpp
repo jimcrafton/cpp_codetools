@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <random>
 #include <string>
 
@@ -237,4 +238,18 @@ TEST(GitMerge, NothingIsLostWhateverTheTextIs) {
             ASSERT_EQ(after.parts.back().theirs.end(), theirs.size());
         }
     }
+}
+
+// Without git: a host's file and the copy here.
+TEST(GitMerge, ThreeVersionsMergeAsGitWouldLeaveTheFile) {
+    const std::wstring mine = with(with(kBase, L"two", L"my two"), L"nine", L"my nine");
+    const std::wstring theirs = with(with(kBase, L"five", L"their five"), L"nine", L"their nine");
+    const std::wstring merged = git::mergedText(mine, kBase, theirs, L"here", L"Dev box");
+    EXPECT_EQ(merged, with(with(with(kBase, L"two", L"my two"), L"five", L"their five"), L"nine\n",
+                           L"<<<<<<< here\nmy nine\n=======\ntheir nine\n>>>>>>> Dev box\n"));
+    const git::Merge read = git::readMerge(mine, kBase, theirs, merged);
+    EXPECT_EQ(std::count_if(read.parts.begin(), read.parts.end(), [](const git::MergePart& part) { return part.kind == Kind::Conflict; }), 1);
+    EXPECT_FALSE(read.results[firstConflict(read)].settled);
+    EXPECT_EQ(git::mergedText(L"a\nb", L"a\nb", L"c\nb", L"x", L"y"), L"c\nb") << "no line end is added";
+    EXPECT_EQ(git::mergedText(L"a\n", L"", L"b\n", L"x", L"y"), L"<<<<<<< x\na\n=======\nb\n>>>>>>> y\n");
 }

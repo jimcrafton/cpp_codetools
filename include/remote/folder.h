@@ -51,6 +51,9 @@ public:
     // Calls onFile for each path, in order; Fetched::at is its index. maxSize: larger ones are an error of their own. False: error, and not all came.
     bool read(const std::vector<std::string>& paths, std::size_t maxSize, const OnFile& onFile, std::string& error);
 
+    // Which of these files git ignores there. git: false when it can't say (no repository). False: error.
+    bool ignored(const std::vector<std::string>& paths, std::vector<std::string>& found, bool& git, std::string& error);
+
     // What became of a change. But for Done, nothing was changed on the host.
     struct Change {
         enum class Is { Done, Conflict, Failed };
@@ -69,6 +72,8 @@ public:
 
     // From any thread: what runs, and all that follows, fails.
     void cancel();
+    // Nothing can be asked any more: cancelled, or the connection is lost.
+    bool ended() const;
 
 private:
     struct State;

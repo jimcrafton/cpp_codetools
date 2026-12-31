@@ -19,6 +19,7 @@ namespace agent {
 // Then one request after the other, each with its answer "result" {ok} or {error}:
 //   "list" {}                               "data", remote::Listed after remote::Listed, then "result" {git, note}
 //   "read" {size, limit}, "data"            paths with a NUL after each, `size` bytes in all. "data": for each a remote::Fetched and its bytes
+//   "ignored" {size}, "data"                paths as for "read". "data": those git ignores there, then "result" {git}: false when it can't say
 //   "write" {path, old, size, executable}, "data"     old, and what follows: ProjectFolder
 //   "delete" {path, old}, "rename" {path, to, old}, "remove-folder" {path}
 // "result" of the last four: {sum, stamp} too, and {conflict, other} when the host's file isn't as expected: then nothing was changed.
@@ -50,6 +51,7 @@ private:
     bool serve(const Request& request);                // false: the other side makes no sense, or is gone
     bool list();
     bool read(const std::string& names, std::size_t limit);
+    bool ignored(const std::string& names);
     void answer(const Change& change);
 
     const std::string path_;

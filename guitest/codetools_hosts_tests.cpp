@@ -282,6 +282,126 @@ TEST_F(HostsGui, ACompileErrorOnTheHostIsMarkedInTheEditorHere) {
     EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return agents().empty(); })) << agents();
 }
 
+// RH-6b: "Edit, save, and the file on the host has it; a file changed there opens the merge editor".
+TEST_F(HostsGui, AFolderOnTheHostIsOpenedSavedAndMerged) {
+    if (!wslssh::hasWsl()) {
+        GTEST_SKIP() << "no WSL";
+    }
+    const auto there = [&](const std::string& script) { return wslssh::outputOf("wsl.exe -e sh -c \"cd " + home_ + " && " + script + "\""); };
+    there("mkdir -p tiny/src && echo alpha > tiny/notes.txt && echo deep > tiny/src/deep.txt && ln -s notes.txt tiny/link");
+    const auto argumentsInFiles = [&]() {
+        const std::vector<std::string> all = arguments("Here = wsl");
+        std::ofstream(root_ / "settings.json5") << "{ remote: { hosts: \"Here = wsl\" }, explorer: { defaultView: \"Files\" } }\n";
+        return all;
+    };
+    guitest::App app(CODETOOLS_EXE, argumentsInFiles());
+    const auto rows = [&]() {
+        std::string text = "view " + std::to_string(static_cast<int>(app.segment("explorerModes", 0).number("selected"))) + ":\n";
+        for (const guitest::TreeRowInfo& row : app.tree("explorerTree", 50).rows()) {
+            text += row.text + "\n";
+        }
+        return text;
+    };
+    const auto pick = [&](const std::wstring& text) {
+        ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.find("quickPickText").visible; }));
+        ::Sleep(200);   // the one before is gone
+        app.type(text);
+        app.pressKey(VK_RETURN);   // a question may follow at once
+    };
+    app.chooseMenuItem("menuBar", "File", "Open Folder on Host...");
+    pick(L"Here");
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(questioned(app));
+    app.pressKey('Y');
+    pick(L"tiny");
+    ASSERT_FALSE(HasFatalFailure());
+    ::Sleep(500);
+    pick(L"Open tiny");
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.messageBoxText().find("saves into the folder on the host") != std::string::npos; })) << app.messageBoxText();
+    app.pressKey('Y');
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.property("statusFolder", "text").find("tiny [Here]") != std::string::npos; }))
+        << app.property("statusFolder", "text") << "\n" << app.textOf("outputText");
+    EXPECT_NE(app.textOf("outputText").find("Links stay on the host: link"), std::string::npos) << app.textOf("outputText");
+
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.findRow("explorerTree", "notes.txt"); return true; })) << rows();
+    app.doubleClickRow("explorerTree", "notes.txt");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("cppEditorText") == "alpha\n"; })) << app.textOf("cppEditorText");
+    app.click("cppEditorText");
+    app.key(VK_HOME, true);
+    app.type(L"one ");
+    app.key('S', true);
+    ASSERT_TRUE(says(app, "Saved on Here: notes.txt"));
+    EXPECT_EQ(there("cat tiny/notes.txt"), "one alpha\n");
+
+    for (const int view : { 1, 0 }) {
+        app.clickSegment("explorerModes", view);
+        EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.segment("explorerModes", 0).number("selected") == view; })) << rows();
+    }
+    app.click("cppEditorText");
+    app.key(VK_HOME, true);
+
+    // Changed on both sides.
+    there("echo theirs > tiny/notes.txt");
+    app.type(L"two ");
+    app.key('S', true);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.find("mergeText").visible && app.property("mergeText", "text").find("Conflict 1 of 1") != std::string::npos; }))
+        << app.property("statusMessage", "text");
+    EXPECT_EQ(there("cat tiny/notes.txt"), "theirs\n") << "nothing is overwritten";
+    EXPECT_NE(app.property("statusFolder", "text").find("1 changed on both sides"), std::string::npos) << app.property("statusFolder", "text");
+    EXPECT_FALSE(app.find("mergeStage").enabled);
+    bool offered = false;
+    for (const guitest::DrawnItem& item : app.items("mergeTheirs")) {
+        if (item.kind == "link" && item.text.find("Take") != std::string::npos) {
+            app.clickAt(item.center());
+            offered = true;
+            break;
+        }
+    }
+    ASSERT_TRUE(offered) << "no Take link in the host's side";
+    ASSERT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.find("mergeStage").enabled; }));
+    app.click("mergeStage");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("cppEditorText") == "theirs\n"; })) << app.textOf("cppEditorText");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.property("statusFolder", "text") == "\"tiny [Here]\""; })) << app.property("statusFolder", "text");
+
+    // Not only what the editors save: a tool makes, renames and deletes files in the copy.
+    fs::path copy;
+    for (const fs::directory_entry& entry : fs::recursive_directory_iterator(root_ / "hosts")) {
+        copy = entry.path().filename() == "deep.txt" ? entry.path().parent_path().parent_path() : copy;
+    }
+    ASSERT_FALSE(copy.empty());
+    std::ofstream(copy / "made.txt", std::ios::binary) << "made\n";
+    fs::rename(copy / "src" / "deep.txt", copy / "src" / "deeper.txt");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return there("cat tiny/made.txt tiny/src/deeper.txt; ls tiny/src") == "made\ndeep\ndeeper.txt\n"; })) << there("ls -R tiny");
+
+    // Without a connection it waits, and goes once there is one.
+    app.chooseMenuItem("menuBar", "Tools", "Disconnect from Host");
+    ASSERT_TRUE(says(app, "Disconnected from Here."));
+    app.click("cppEditorText");
+    app.key(VK_HOME, true);
+    app.type(L"later ");
+    app.key('S', true);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.property("statusFolder", "text").find("1 change to send") != std::string::npos; })) << app.property("statusFolder", "text");
+    EXPECT_EQ(there("cat tiny/notes.txt"), "theirs\n");
+    choose(app, "Connect to Host...", L"Here");
+    ASSERT_FALSE(HasFatalFailure());
+    EXPECT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return there("cat tiny/notes.txt") == "later theirs\n"; })) << app.textOf("outputText");
+
+    // Opened again as any folder: it is still known as the host's, and doesn't connect by itself.
+    std::vector<std::string> again = argumentsInFiles();
+    again.front() = copy.string();
+    app.pressKey(VK_F4, false, false, true);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return agents().empty(); })) << agents();
+    std::ofstream(copy / "made.txt", std::ios::binary) << "while closed\n";
+    guitest::App second(CODETOOLS_EXE, again);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return second.property("statusFolder", "text").find("tiny [Here] - not connected - 1 change to send") != std::string::npos; }))
+        << second.property("statusFolder", "text") << "\n" << second.textOf("outputText");
+    EXPECT_EQ(agents(), "");
+    choose(second, "Connect to Host...", L"Here");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return there("cat tiny/made.txt") == "while closed\n"; })) << second.textOf("outputText");
+    EXPECT_EQ(second.messageBoxText(), "") << "the folder knows the host";
+}
+
 // RH-5: Linux code has no false errors while it is built on the host, and is this computer's again after that.
 TEST_F(HostsGui, LinuxCodeIsReadAsTheHostReadsItWhileItBuildsThere) {
     if (!canDebugThere()) {

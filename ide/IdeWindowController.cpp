@@ -27,6 +27,8 @@
 #include "git/MergeController.h"
 #include "git/RepositoryController.h"
 #include "git/SshKeyController.h"
+#include "remote/HostConflictController.h"
+#include "remote/HostFolderController.h"
 #include "remote/HostWorkController.h"
 #include "remote/HostsController.h"
 #include "git/GitController.h"
@@ -131,6 +133,7 @@ namespace codetools
             {"File/New File...", "file.newFile"},
             {"File/New/Class Diagram", "file.newClassDiagram"},
             {"File/Open Folder...", "file.openFolder"},
+            {"File/Open Folder on Host...", "remote.openFolder"},
             {"File/Open File...", "file.openFile"},
             {"File/Save", "file.save"},
             {"File/Save All", "file.saveAll"},
@@ -240,6 +243,7 @@ namespace codetools
             {"Claude/Stop", "claude.stop"},
             {"Tools/Connect to Host...", "remote.connect"},
             {"Tools/Push to Host", "remote.push"},
+            {"Tools/Merge Changes on Host...", "remote.conflicts"},
             {"Tools/Open Terminal on Host...", "remote.terminal"},
             {"Tools/Disconnect from Host", "remote.disconnect"},
             {"Tools/Options...", "tools.options"},
@@ -319,6 +323,8 @@ namespace codetools
         sshKeys_ = root.createOwned<SshKeyController>();
         hosts_ = root.createOwned<HostsController>();
         hostWork_ = root.createOwned<HostWorkController>();
+        hostFolder_ = root.createOwned<HostFolderController>();
+        hostConflicts_ = root.createOwned<HostConflictController>();
         quickPick_ = root.createOwned<QuickPickController>();
         goTo_ = root.createOwned<GoToController>();
         findInFiles_ = root.createOwned<FindInFilesController>();
@@ -433,6 +439,16 @@ namespace codetools
         sshKeys_->bind(context_, *git_);
         hosts_->bind(context_, *quickPick_, *terminal_, *workspace_, { options_.sshConfig, options_.hostHome });
         hostWork_->bind(context_, *hosts_, *git_, *workspace_, *build_, *terminal_, *quickPick_);
+        hostFolder_->bind(context_, *hosts_, *workspace_, *explorer_, *quickPick_, sessionPath_.parent_path() / "hosts");
+        hostConflicts_->bind(context_, *hostFolder_);
+        connect(hostFolder_->onStatusChanged, [this](HostFolderController&) {
+            setFolderText(explorer_->folder());
+            return newui::SyncReturn::Handled;
+        });
+        connect(hostConflicts_->onLayoutChosen, [this](HostConflictController&, bool middle) {
+            saveMergeLayout(middle);
+            return newui::SyncReturn::Handled;
+        });
         connect(changes_->onOpenConflicts, [this](ChangesController&, const std::string& file) {
             conflicts_->open(file);
             return newui::SyncReturn::Handled;
@@ -442,7 +458,7 @@ namespace codetools
             return newui::SyncReturn::Handled;
         });
         connect(merges_->onLayoutChosen, [this](MergeController&, bool middle) {
-            saveSetting(CodeToolsVsix::Settings::kMergeLayout.key, middle ? L"\"in the middle\"" : L"\"below\"", "Where the result of a merge shows is not saved: ");
+            saveMergeLayout(middle);
             return newui::SyncReturn::Handled;
         });
         connect(gitEditors_->onShowDiff, [this](GitEditorController&, const std::string& file) {
@@ -468,9 +484,12 @@ namespace codetools
             header = classHeaderFromIndex(className, documentPath);
             return newui::SyncReturn::Handled;
         });
-        connect(explorer_->onFolderChanging, [this](ExplorerController&, const std::string&) {
+        connect(explorer_->onFolderChanging, [this](ExplorerController&, const std::string& folder) {
             run_->folderChanging();
-            hosts_->folderChanging();
+            if (!hostFolder_->keepsConnection(folder))
+            {
+                hosts_->folderChanging();
+            }
             return newui::SyncReturn::Handled;
         });
         addViewCommands();
@@ -760,8 +779,14 @@ namespace codetools
 
     void IdeWindowController::setFolderText(const std::string& folder)
     {
-        statusFolder_->setText(folder);
-        frame().setTitle(folder.empty() ? "codetools" : "codetools - " + folder);
+        const std::string there = hostFolder_->title();   // a copy of a host's folder is shown as that one
+        statusFolder_->setText(there.empty() ? folder : hostFolder_->status());
+        frame().setTitle(folder.empty() ? "codetools" : "codetools - " + (there.empty() ? folder : there));
+    }
+
+    void IdeWindowController::saveMergeLayout(bool middle)
+    {
+        saveSetting(CodeToolsVsix::Settings::kMergeLayout.key, middle ? L"\"in the middle\"" : L"\"below\"", "Where the result of a merge shows is not saved: ");
     }
 
     void IdeWindowController::saveSession()
@@ -838,7 +863,7 @@ namespace codetools
 
     void IdeWindowController::frameShouldClose(bool& canClose)
     {
-        canClose = canClose && context_.documents->mayCloseAll();
+        canClose = canClose && context_.documents->mayCloseAll() && hostFolder_->mayClose();
     }
 
     void IdeWindowController::sessionMayEnd(bool& canEnd)
@@ -869,6 +894,8 @@ namespace codetools
         run_->shutdown();
         hosts_->shutdown();
         hostWork_->shutdown();
+        hostConflicts_->shutdown();
+        hostFolder_->shutdown();
         terminal_->shutdown();
         scripting_->shutdown();
         sshKeys_->shutdown();

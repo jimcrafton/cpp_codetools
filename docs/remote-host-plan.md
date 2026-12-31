@@ -312,7 +312,7 @@ the host, and when the host or a preset is picked. A build never waits for it.
 
 ### Opening a folder on the host (RH-6)
 
-*Designed and approved 2026-12-31. The agent's part (RH-6a) is built; nothing in the IDE uses it yet.*
+*Designed and approved 2026-12-31. Built: the agent's part (RH-6a), and opening, saving and merging in the IDE (RH-6b).*
 
 **Goal:** open `/home/me/project` on a connected host and work in it as in a folder here: edit, save, search, navigate, git, build, F5.
 
@@ -407,9 +407,23 @@ and 20 deletions; 6a to 6d first, git on the host (6e) after them.
 - A new file, or a new name, never replaces one that appears at the last moment. For a changed file a small gap is left, as designed.
 - Listing with git switches off `core.fsmonitor`, which names a program.
 - Tests: `agent_tests` on Linux (a stale hash, links, a real full disk of 64 KB), `remote_tests` through WSL.
-- **Measured** (WSL, Debug build): 5,000 files with 41 MB read in 1.8 s; a save takes 16 ms. Nearly all of that is `build::Process` on Windows, which
-  looks for output every 15 ms; `wsl.exe` itself needs 0.14 ms. Waiting for output instead would help each message to a host, debugging too.
+- **Measured** (WSL, Debug build): 5,000 files with 41 MB read in 1.8 s; a save takes 0.9 ms. It was 16 ms until `build::Process` waited for
+  output instead of looking every 15 ms; that helps each message to a host, debugging too.
 - **Not tested:** a Mac (its calls are written, never compiled), a network file system, a file with another owner.
+
+**As built (RH-6b, 2026-12-31):**
+
+- `remote::HostCopy` (`include/remote/copy.h`) has the rules and the manifest, without UI. `HostFolderController` and `HostConflictController`
+  (`ide/remote/`) are the IDE's part. How they work together: `design/build-debug-git.md`, "A folder on a host".
+- **The first copy comes through the agent's `read`**, not `tar`: it checks each file's hash. Measured (WSL, Debug build,
+  5,000 files with 54 MB): first copy 6.5 s, most of it writing the files here; comparing when nothing changed 0.23 s; one save 1 ms.
+- The folder opens once its copy is complete. If that fails, the folder that was open stays open.
+- A new file is sent only if git doesn't ignore it there (a new request, `ignored`), and never from a folder with a `CMakeCache.txt`.
+- A file renamed here is renamed there, so it keeps its mode.
+- Deleting asks above 20 files, and also when nothing at all is left. If the copy itself is gone, nothing is deleted there.
+- **Different from the design:** what was left out is listed in Output, not shown in the explorer. Changes on the host come when connecting or opening, as
+  the watcher there is RH-6c. The build still pushes to its own work folder (RH-6d).
+- **With changes waiting,** closing the window asks; opening another folder only says so in Output. They are kept in the copy either way.
 
 ## Security (extends `ide-mcp-security.md`)
 
@@ -431,7 +445,7 @@ and 20 deletions; 6a to 6d first, git on the host (6e) after them.
 | **RH-3 Build** | `build::Runner`, `RemoteCMakeBackend`, preset host name, path-mapped problems, cancel | Medium | A compile error on Linux is a squiggle on Windows; Cancel leaves nothing running there |
 | **RH-4 Run and debug** | `IDebugSession`, `DapSession`, remote F5 / Ctrl+F5, program input, core dumps | Large | F5 stops at a breakpoint in a Linux program with both LLDB and GDB; panels and MCP debug tools work |
 | **RH-5 Linux-aware editing** | Header cache, translated compile commands | Medium | No false errors in a POSIX source file |
-| **RH-6 Remote folders** | Files and git live on the host, a synced copy here (see "Opening a folder on the host"); RH-6a built | Very large | Its own steps, RH-6a to RH-6e |
+| **RH-6 Remote folders** | Files and git live on the host, a synced copy here (see "Opening a folder on the host"); RH-6a and RH-6b built | Very large | Its own steps, RH-6a to RH-6e |
 
 RH-0 to RH-3 are in order. RH-4's interface extraction can start any time, and so can RH-1's POSIX `Process`. RH-5 needs RH-3.
 

@@ -6,13 +6,14 @@ the move is done.*
 ## Where the work stands
 
 - **Remote hosts (feature 41):** RH-0 to RH-3 and `dbg::DapSession` are committed; F5, Ctrl+F5 and typing to a program on the host
-  and core dumps there are committed (RH-4). RH-5, Linux-aware editing, is committed. RH-6, opening a folder on the host, is approved; the agent's part (RH-6a) is built, next is RH-6b. Details: `remote-host-plan.md`,
+  and core dumps there are committed (RH-4). RH-5, Linux-aware editing, is committed. RH-6, opening a folder on the host, is approved; the agent's part (RH-6a) and opening and saving (RH-6b) are built, next is RH-6c. Details: `remote-host-plan.md`,
   "Where RH-4 stands".
 - **Installer (feature 40):** done. The MSI has never been installed anywhere; it waits for a clean PC.
 - **Crash containment test:** fixed; cause in `ide-plan.md`, "libclang quarantine".
 - **GUI tests, 2026-12-31:** all 255 passed; six of them in a second run, as mouse or keyboard input had stopped them in the first.
 - **Release build and MSI, 2026-12-31:** made from 7356a94 (RH-5 included). The MSI's file table was checked against the staged files.
 - **Seen, not fixed:** `McpPipe.FinishedClientThreadsAreJoined` sometimes fails when the computer is very busy (a 20 ms wait in the test).
+  `DebugLines.OneBreakpointCoversEveryAddressOfItsLine` failed once on 2026-12-31 in a full run (one hit too many); 48 repeats under load passed.
 - Waiting for the user's own look: the merge editor and its Ask Claude, a real prompt through their `claude.exe`, an SSH key on a real git site.
 - Status of everything else: `feature-roadmap.md` and `bluesky/project-tracker.xlsx`.
 

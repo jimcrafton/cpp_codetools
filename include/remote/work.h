@@ -68,6 +68,8 @@ struct Fetched {
     std::string sum;
     std::string error;    // set: no bytes follow
 
+    static constexpr const char* kGone = "it is gone";   // the error when there is no such file
+
     std::string text() const;
     static bool read(const std::string& list, std::size_t& at, Fetched& out);
 };

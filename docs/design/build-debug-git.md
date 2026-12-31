@@ -17,8 +17,8 @@ thread-safe and doesn't notify anyone. Readers compare `version()`, so the UI, M
 
 Details worth knowing:
 
-- **`build::Process`** runs a child in a job object at below-normal priority. Cancelling ends the whole tree. It reads its pipe by
-  peeking, so a compiler helper that outlives the build can't keep the run open.
+- **`build::Process`** runs a child in a job object at below-normal priority. Cancelling ends the whole tree. It waits
+  for output and for the end of the process at once, so output arrives at once and a compiler helper that outlives the build can't keep the run open.
 - **The Visual Studio environment** is captured once from `vcvars64.bat` and cached (`devenv.h`).
 - **Every configure** first writes a File API query and asks for `compile_commands.json`.
 - **A folder with a `CMakeLists.txt` but no presets** gets built-in `default-debug` and `default-release`, in `out/build/<name>`.
@@ -32,6 +32,15 @@ Details worth knowing:
 - **The editors' flags on a host** come from `Backend::editing()`: a folder with a `compile_commands.json` that `remote::HostHeaders` made of the host's,
   naming copies of its headers. `BuildController::showHostEditing()` gives it to `cpptools::setProjectCompileDatabase(..., forHost)`, and
   `onCompileCommandsChanged` has the open files analyzed again. `CompileFlags::forHost` keeps this computer's include folders out of them.
+
+## A folder on a host
+
+The IDE works on a copy, so nothing else needs to know of hosts. `remote::HostCopy` (no UI, one worker thread) decides what goes which way: its records,
+in `<copy>.host` beside the copy, have for each file the SHA-256, the host's stamp and the text that both sides last had. `sync()` compares everything,
+`send()` only the files named, and `changed()` says without the host what waits. A file changed on both sides becomes a `Conflict` and is left alone until
+`keepMine()` or `takeTheirs()`. `HostFolderController` runs it, fed by a watcher on the copy and by `onSaved`; its own writes come back through the
+watcher and are found to be the same. That a folder is a host's copy is in the private state (`PrivateState::hostFolder`), never in the folder:
+otherwise a cloned project could name a host's folder to write into.
 
 ## Running
 

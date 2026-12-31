@@ -120,7 +120,7 @@ add_executable(profile_tests test_usage_sampler.cpp test_usage_history.cpp)
 target_link_libraries(profile_tests PRIVATE profile GTest::gtest_main)
 
 # remote_tests - the hosts of docs/remote-host-plan.md, against WSL when there is one (wslssh.h: over ssh too).
-add_executable(remote_tests test_remote.cpp test_remote_agent.cpp test_remote_push.cpp test_remote_folder.cpp test_remote_build.cpp test_remote_link.cpp test_remote_debug.cpp test_remote_terminal.cpp test_remote_cores.cpp test_remote_headers.cpp remotehost.h remotescreen.h tempfolder.h wslssh.h)
+add_executable(remote_tests test_remote.cpp test_remote_agent.cpp test_remote_push.cpp test_remote_folder.cpp test_remote_copy.cpp test_remote_build.cpp test_remote_link.cpp test_remote_debug.cpp test_remote_terminal.cpp test_remote_cores.cpp test_remote_headers.cpp remotehost.h remotescreen.h tempfolder.h wslssh.h)
 target_compile_definitions(remote_tests PRIVATE AGENT_PROGRAMS="${CODETOOLS_AGENT_DIR}" DAP_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/dap")
 if(TARGET codetools_agent)
     add_dependencies(remote_tests codetools_agent)

@@ -19,6 +19,8 @@ Some features need something more, and say so when it is missing:
 
 ## Open a project
 
+For a folder on a Linux host, see [Linux hosts](build-and-debug.md#linux-hosts).
+
 Choose **File > Open Folder...** (Ctrl+Alt+O) and pick the folder with your `CMakeLists.txt`. There is no project file to create. Next time,
 codetools opens the last folder by itself; others are under **File > Open Recent**.
 

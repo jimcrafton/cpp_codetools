@@ -31,6 +31,9 @@ the Terminal panel's Program tab.
 **Linux code shows errors, or `#ifdef __linux__` is faded.** Pick the host in the Build Host toolbar and build once: the editors need its headers and
 compile commands. If it stays, Output says why after "remote:". Building again picks up a library you installed there.
 
+**My change isn't on the host.** The status bar says what waits. Without a connection, use Tools > Connect to Host...; if it says *changed on both sides*,
+use Tools > Merge Changes on Host.... Output lists files that aren't sent, such as those git ignores there.
+
 **My program crashed on the host.** Start it with F5 to stop at the crash, or open what it left: **Debug > Open Core Dump on Host...**. When there is none,
 turn on **Options > Remote Hosts > Keep core dumps** and run it again.
 

@@ -9,8 +9,10 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <fstream>
 #include <random>
 #include <thread>
@@ -603,6 +605,56 @@ TEST(BuildProcess, ALineOverTheLimitIsDroppedAndTheNextOneArrives) {
     ASSERT_EQ(dropped.size(), 2u);
     EXPECT_GE(dropped[0], 3000u);
     EXPECT_GE(dropped[1], 1500u);
+}
+
+// The messages of a host's agent take this way: it used to look for output every 15 ms.
+TEST(BuildProcess, OutputArrivesWhenItIsWritten) {
+    ProcessOptions options;
+    options.rawCommandLine = "cmd.exe /d /v:on /c \"for /l %i in (1,1,60) do @(set /p x= & echo !x!)\"";
+    options.input = true;
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::size_t lines = 0;
+    Process process;
+    std::string error;
+    ASSERT_TRUE(process.start(options, [&](const std::string&) {
+        std::lock_guard<std::mutex> lock(mutex);
+        ++lines;
+        changed.notify_all();
+    }, {}, error)) << error;
+    double best = 1000;   // of many: the computer may be busy
+    for (std::size_t i = 1; i <= 60; ++i) {
+        const auto start = std::chrono::steady_clock::now();
+        ASSERT_TRUE(process.write("x\r\n"));
+        std::unique_lock<std::mutex> lock(mutex);
+        ASSERT_TRUE(changed.wait_for(lock, std::chrono::seconds(20), [&]() { return lines >= i; }));
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        best = i > 1 && ms < best ? ms : best;
+    }
+    process.wait();
+    EXPECT_LT(best, 5.0);
+}
+
+// Both pipes to the last byte, however soon after it the program ends.
+TEST(BuildProcess, NothingIsLostWhenTheProgramEnds) {
+    for (int run = 0; run < 15; ++run) {
+        std::string out;
+        std::string errors;
+        ProcessOptions options;
+        options.rawCommandLine = "cmd.exe /d /c \"for /l %i in (1,1,400) do @(echo out %i& echo err %i 1>&2)\"";
+        options.rawOutput = [&out](const char* data, std::size_t size) { out.append(data, size); };
+        options.rawErrors = [&errors](const char* data, std::size_t size) { errors.append(data, size); };
+        Process process;
+        std::string error;
+        int code = -1;
+        ASSERT_TRUE(process.start(options, {}, [&code](int exitCode) { code = exitCode; }, error)) << error;
+        process.wait();
+        EXPECT_EQ(code, 0);
+        EXPECT_EQ(std::count(out.begin(), out.end(), '\n'), 400);
+        EXPECT_EQ(std::count(errors.begin(), errors.end(), '\n'), 400);
+        EXPECT_NE(out.find("out 400"), std::string::npos);
+        EXPECT_NE(errors.find("err 400"), std::string::npos);
+    }
 }
 
 TEST(BuildProcess, WriteWithoutInputFails) {

@@ -147,6 +147,13 @@ bool FolderJob::read(const std::string& names, std::size_t limit) {
     return link_.sendData(channel_, "data", text.data(), text.size()) && link_.send(channel_, "result", "{\"ok\":true}");
 }
 
+bool FolderJob::ignored(const std::string& names) {
+    std::string found;
+    const bool git = folder_.ignored(env_, killed_, names, found);
+    found = git ? found : std::string();
+    return link_.sendData(channel_, "data", found.data(), found.size()) && link_.send(channel_, "result", git ? "{\"ok\":true,\"git\":true}" : "{\"ok\":true}");
+}
+
 void FolderJob::answer(const Change& change) {
     mcp::ResultBuilder fields(change.is == Change::Is::Done);
     fields.str("sum", change.sum).str("stamp", change.stamp);
@@ -165,6 +172,9 @@ bool FolderJob::serve(const Request& request) {
     std::string bytes;
     if (request.type == "read") {
         return request.size <= kMaxNames && take(request.size, bytes) && read(bytes, request.limit);
+    }
+    if (request.type == "ignored") {
+        return request.size <= kMaxNames && take(request.size, bytes) && ignored(bytes);
     }
     if (request.type == "write") {
         // All of it first: with half a file nothing is begun.

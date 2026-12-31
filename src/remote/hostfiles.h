@@ -5,6 +5,7 @@
 #include <fstream>
 #include <regex>
 #include <string>
+#include <vector>
 
 namespace remote {
 
@@ -38,6 +39,22 @@ inline bool windowsName(const std::string& part) {
     }
     static const std::regex device("(con|prn|aux|nul|com[0-9]|lpt[0-9])([.].*)?", std::regex::icase);
     return !std::regex_match(part, device);
+}
+
+// A line for the user: "Links are not sent: a, b and 3 more". None when there are no names.
+inline void note(std::vector<std::string>& notes, const std::vector<std::string>& names, const std::string& what) {
+    constexpr std::size_t kNamed = 5;
+    if (names.empty()) {
+        return;
+    }
+    std::string text = what + ": ";
+    for (std::size_t i = 0; i < names.size() && i < kNamed; ++i) {
+        text += (i == 0 ? "" : ", ") + names[i];
+    }
+    if (names.size() > kNamed) {
+        text += " and " + std::to_string(names.size() - kNamed) + " more";
+    }
+    notes.push_back(text);
 }
 
 inline bool writeFile(const std::filesystem::path& file, const std::string& bytes) {

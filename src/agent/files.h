@@ -71,6 +71,9 @@ public:
     // header.at is the caller's. bytes: when there is no header.error. A file that changes meanwhile is read again.
     void read(const std::string& path, std::size_t maxSize, remote::Fetched& header, std::string& bytes) const;
 
+    // Which of these paths (a NUL after each) git ignores there, in the same form. False: git can't say.
+    bool ignored(const build::Environment& env, const std::atomic<bool>& killed, const std::string& paths, std::string& found) const;
+
     // old: the sum of what is replaced; empty: no file may be there. executable: for a new file.
     // One that has the new content already is Done.
     Change write(const std::string& path, const std::string& old, const std::string& bytes, bool executable) const;

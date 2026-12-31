@@ -1,5 +1,6 @@
 #include "remote/push.h"
 
+#include "hostfiles.h"
 #include "remote/sha256.h"
 
 #include <git/client.h>
@@ -21,28 +22,12 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr std::size_t kMaxFiles = 200000;
-constexpr std::size_t kNamedInNote = 5;
 constexpr std::size_t kPiece = 256u * 1024u;
 constexpr int kPollMs = 100;
 
 std::string lower(std::string text) {
     std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return text;
-}
-
-// "3 links are not sent: a, b, c"
-void note(std::vector<std::string>& notes, const std::vector<std::string>& names, const std::string& what) {
-    if (names.empty()) {
-        return;
-    }
-    std::string text = what + ": ";
-    for (std::size_t i = 0; i < names.size() && i < kNamedInNote; ++i) {
-        text += (i == 0 ? "" : ", ") + names[i];
-    }
-    if (names.size() > kNamedInNote) {
-        text += " and " + std::to_string(names.size() - kNamedInNote) + " more";
-    }
-    notes.push_back(text);
 }
 
 bool ourFolder(const std::string& path) {
