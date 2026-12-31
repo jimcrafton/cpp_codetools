@@ -1,0 +1,58 @@
+#pragma once
+
+#include "../IdeContext.h"
+#include "ProfileRecorder.h"
+#include "ProfileStore.h"
+
+#include <newui/controllers.h>
+
+#include <filesystem>
+#include <string>
+
+namespace codetools
+{
+    class BuildController;
+    class ExplorerController;
+    class GitController;
+    class RunController;
+    class WorkspaceController;
+
+    // Debug > Profile, and Profile in the Products tab: builds a program, records its CPU use from its first instruction and keeps that as a
+    // .ctprofile (docs/profiler-plan.md, PF-1). RunController builds, starts and ends the program; MCP can't run these commands.
+    // Base: newui::Controller. Owner: the root view (createOwned).
+    class ProfileController : public newui::Controller
+    {
+    public:
+        // Adds profile.start and profile.stop.
+        void bind(IdeContext& context, RunController& run, BuildController& build, WorkspaceController& workspace, ExplorerController& explorer,
+                  GitController& git);
+        // The window is closing: drops what is being recorded. Before the program's Process goes.
+        void shutdown();
+
+    protected:
+        void beforeDestruction() override;
+
+    private:
+        enum class Stage { Idle, Starting, Recording, Finishing };
+
+        // `product`: that target; "" for the selected one.
+        void start(const std::string& product);
+        void record(const std::filesystem::path& program, unsigned long pid);   // which waits to be resumed
+        void recording();
+        void programEnded();
+        void done(const ProfileRecorder::Result& result);
+        void stage(Stage stage);
+        void say(const std::string& text);   // status bar and Output
+
+        IdeContext* context_ = nullptr;
+        RunController* runs_ = nullptr;
+        BuildController* build_ = nullptr;
+        WorkspaceController* workspace_ = nullptr;
+        GitController* git_ = nullptr;
+        std::filesystem::path collector_;   // VSDiagnostics.exe, once found
+        std::string program_;               // its file name
+        Stage stage_ = Stage::Idle;
+        ProfileStore store_;                // the folder's that was open at the start
+        ProfileRecorder recorder_;          // its thread posts here
+    };
+}

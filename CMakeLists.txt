@@ -1064,6 +1064,9 @@ add_executable(codetools
     ide/Askpass.cpp
     ide/remote/HostsController.cpp
     ide/remote/HostWorkController.cpp
+    ide/profile/ProfileController.cpp
+    ide/profile/ProfileRecorder.cpp
+    ide/profile/ProfileStore.cpp
     ide/profile/ProgramUsageController.cpp
     ide/profile/ProgramUsageModel.cpp
     ide/profile/ProgramUsagePanel.cpp
@@ -1158,7 +1161,7 @@ target_include_directories(codetools PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/extens
 target_link_libraries(codetools PRIVATE nativeeditcontrols_core mcp cppbuild claudepanel claudeview scripting git remote profile)
 target_compile_definitions(codetools PRIVATE CPPTOOLS_PYTHON_DEV_HOME="${CPPTOOLS_PYTHON_HOME}")
 # The bridge MCP clients start lives next to the IDE it launches.
-add_dependencies(codetools codetools_mcp codetools_askpass)
+add_dependencies(codetools codetools_mcp codetools_askpass codetools_profile)
 if(TARGET codetools_agent)
     add_dependencies(codetools codetools_agent)
     get_property(multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)

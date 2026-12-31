@@ -65,6 +65,24 @@ closed, and stays until the next start. After an hour older parts get coarser, b
 can't be measured. If you start a program while you look at this panel, codetools comes back to it after the build; otherwise it shows the
 program's output. Programs you debug (F5) or run on a host aren't shown yet.
 
+## See where a program spends its time
+
+**Debug > Profile**, or **Profile** in the menu of a program in the Products tab, builds the program and records its CPU use from its first
+instruction. Getting ready takes about two seconds. The recording ends when the program does, when you choose **Debug > Stop Profiling**, or
+after five minutes (**Performance > Longest profile** in the options). After Stop Profiling the program goes on running; Shift+F5 ends it.
+
+A few seconds later the Program tab of Output lists the 20 functions that took the most time. **Own** is time in the function itself, **Total**
+includes what it called. Programs it starts are not in the profile.
+
+Profile an optimized build with debug information. A Debug build spends its time in other places, and without a PDB there are no function names.
+
+Each profile is kept as a `.ctprofile` file with the folder's private state, in
+`%LOCALAPPDATA%\codetools\workspaces\<folder>\profiles\`; Output's IDE tab gives its full name. The newest 20 stay; rename one to keep it
+longer. It holds the paths of your source files, so think of that before you pass one on. `latest.diagsession` is the raw recording of the last
+one; Visual Studio opens it.
+
+This needs Visual Studio with its C++ tools and profiling tools on this computer (tested with 2026). Only you can start it: Claude and other MCP clients can't.
+
 ## Make an installer
 
 1. Set the path to `winstaller.exe` in Options.

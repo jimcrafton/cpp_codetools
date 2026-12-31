@@ -1796,6 +1796,7 @@ namespace CodeToolsVsix
         } else {
             add("Start &Debugging", ProductAction::Debug);
             add("Start &Without Debugging", ProductAction::Run);
+            add("&Profile", ProductAction::Profile);
             add("&Build", ProductAction::Build);
             menu->addChild(new newui::MenuItem("-"))->setSeparator(true);
             add("&Launch Settings...", ProductAction::LaunchSettings);

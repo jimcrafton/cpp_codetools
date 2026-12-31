@@ -61,6 +61,8 @@ namespace codetools
         bool gitTrusted() const { return private_.gitTrusted; }
         void setGitTrusted(bool trusted);
         bool hasFolder() const { return workspace_.has_value(); }
+        // Where the open folder's private state is kept (Workspace::privateFile); empty when none is open.
+        std::filesystem::path privateFolder() const { return workspace_ ? workspace_->privateFile().parent_path() : std::filesystem::path(); }
         // The hosts (remote::Host::shown()) the user has connected the open folder to.
         bool hostAllowed(const std::string& host) const;
         void allowHost(const std::string& host);

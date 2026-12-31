@@ -36,6 +36,7 @@
 #include "git/GitModel.h"
 #include "GoToController.h"
 #include "QuickPickController.h"
+#include "profile/ProfileController.h"
 #include "profile/ProgramUsageController.h"
 #include "ReferencesController.h"
 #include "RunController.h"
@@ -211,6 +212,8 @@ namespace codetools
             {"Debug/Start or Continue", "debug.continue"},
             {"Debug/Start Without Debugging", "run.start"},
             {"Debug/Run on Host", "run.host"},
+            {"Debug/Profile", "profile.start"},
+            {"Debug/Stop Profiling", "profile.stop"},
             {"Debug/Launch Settings...", "run.settings"},
             {"Debug/Start Debugging...", "debug.start"},
             {"Debug/Attach to Process...", "debug.attach"},
@@ -293,6 +296,7 @@ namespace codetools
         workspace_ = root.createOwned<WorkspaceController>(session_, sessionPath_);
         run_ = root.createOwned<RunController>();
         usage_ = root.createOwned<ProgramUsageController>();
+        profiler_ = root.createOwned<ProfileController>();
         newFile_ = root.createOwned<NewFileController>();
         newProject_ = root.createOwned<NewProjectController>();
         addTarget_ = root.createOwned<AddTargetController>();
@@ -395,6 +399,7 @@ namespace codetools
         parts.bob = bobService_;
         workspace_->bind(context_, parts);
         run_->bind(context_, *build_, *debugger_, *workspace_, *explorer_, *hostWork_);
+        profiler_->bind(context_, *run_, *build_, *workspace_, *explorer_, *git_);
         newFile_->bind(context_, *createHost, *explorer_);
         newProject_->bind(context_, *createHost, *explorer_, session_);
         addTarget_->bind(context_, *build_, *explorer_, *createHost);
@@ -856,6 +861,7 @@ namespace codetools
         // The debugger first: ending the session wakes debug_* calls waiting for a stop, so the pipe's threads can be joined.
         debugger_->shutdown();
         usage_->shutdown();   // it reads the program that run_ ends
+        profiler_->shutdown();   // records it
         run_->shutdown();
         hosts_->shutdown();
         hostWork_->shutdown();

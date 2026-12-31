@@ -11,7 +11,7 @@ set(CODETOOLS_GUI_AUTOMATION \"${CPPTOOLS_GUI_AUTOMATION}\")
 set(CODETOOLS_WINSTALLER \"${CPPCODETOOLS_WINSTALLER}\")" COMPONENT codetools)
 install(SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/cmake/installcheck.cmake" COMPONENT codetools)
 
-install(TARGETS codetools codetools_mcp codetools_askpass RUNTIME DESTINATION . COMPONENT codetools)
+install(TARGETS codetools codetools_mcp codetools_askpass codetools_profile RUNTIME DESTINATION . COMPONENT codetools)
 install(FILES "${CPPCODETOOLS_LIBCLANG_DLL}" DESTINATION . COMPONENT codetools)
 # For Build Installer in the installed IDE.
 install(PROGRAMS "${CPPCODETOOLS_WINSTALLER}" DESTINATION . COMPONENT codetools)

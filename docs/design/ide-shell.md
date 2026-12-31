@@ -23,7 +23,7 @@ A feature is a `newui::Controller` owned by the root view. It keeps its state, i
 |---|---|
 | Shell | `CommandsController`, `DocumentsController`, `ExplorerController`, `OutputController`, `ToolbarsController`, `WorkspaceController`, `QuickPickController` |
 | Language | `CppLanguageController`, `BobLanguageController`, `LanguageCommandsController`, `ReferencesController`, `GoToController`, `FindInFilesController`, `FormatController`, `BobClassesController` |
-| Build and run | `BuildController`, `RunController`, `DebuggerController`, `ProgramUsageController` (`ide/profile/`: the Performance panel) |
+| Build and run | `BuildController`, `RunController`, `DebuggerController`, `ProgramUsageController` (`ide/profile/`: the Performance panel), `ProfileController` (Debug > Profile) |
 | Creating | `NewFileController`, `NewProjectController`, `AddTargetController` |
 | Git (`ide/git/`) | `GitController` (status), then one each for changes, diffs, editor marks, history, branches, conflicts, merges, the repository view and SSH keys |
 | Remote hosts (`ide/remote/`) | `HostsController` (the connection), `HostWorkController` (push, run on the host, the backend that builds there) |

@@ -404,6 +404,10 @@ The Performance panel (US-0 to US-2) and heap snapshots (HS-0 to HS-2) have thei
 - **Recordings are zip files with 64-bit fields**, whatever their size.
 - **`.ctprofile` (PF-1, part 1):** `makeProfile` takes one process out of a trace, and every report is made from that, so a raw recording and its `.ctprofile` can't disagree. Stacks are a shared tree. Checksums of the sources are the compiler's own, from the PDB. The machine is the processor's name, not the computer's. 0.4 and 1.1 MB for the two recordings above; a report takes 0.1 s.
 - **Starting suspended:** `ProcessOptions::suspended` and `Process::resume()`. The collector attaches to a program that hasn't run yet, so its first instructions are in the profile.
+- **The IDE (PF-1, part 2):** `ProfileController`, `ProfileRecorder` (the steps, on a thread; no window needed to test it) and `ProfileStore`.
+  `RunController::profile()` starts the program suspended, `onProgramSuspended` says so, `resumeProgram()` lets it go; `onProgramStarted` comes then, so the Performance panel starts with the program.
+- **The collector's session** has a GUID, not a number, and `update /lifetimeProcess:<the IDE>`: it ends and removes its files a few seconds after the IDE is gone, however that went. The same option on `start` does nothing.
+- **The collector exits with 0 whatever happens** and its messages are translated. Only an answer about a session it has contains `{id}`; that is what is checked.
 - **Not done:** exported names for system DLLs (a module without a PDB is one row), and Microsoft's symbol server.
 
 **Order.** US-0 and US-1 first: small, useful at once, and independent of the trace reader. Then PF-0, on its own. PF-1 and PF-2 can run in parallel once the model's header is fixed, PF-2 on recordings from PF-0. PF-3 needs both. PF-4 can follow PF-1 with the plain report. HS-0 can follow PF-0, since it needs the reader's stacks and symbols; HS-1 follows PF-2, for its views.

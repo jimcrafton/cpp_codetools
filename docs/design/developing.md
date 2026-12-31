@@ -59,7 +59,7 @@ to its `main`.
 
 ```powershell
 cmake --preset ninja-release -DCPPTOOLS_GUI_AUTOMATION=OFF
-cmake --build --preset ninja-release --target codetools codetools_mcp claude_runtime
+cmake --build --preset ninja-release --target codetools codetools_mcp codetools_profile claude_runtime
 python tools/installer/package.py --winstaller <winstaller.exe>
 ```
 

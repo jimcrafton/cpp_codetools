@@ -11,6 +11,8 @@
 #include <newui/controllers.h>
 #include <newui/delegate.h>
 
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -27,6 +29,7 @@ namespace codetools
     // Program tab. In a folder without CMake (or after --debug-exe) the "Start Debugging..." dialog's last program instead.
     // The Products tab starts, builds and sets up one product the same way, whatever target is selected.
     // Run on Host sends the target's program to the connected host and runs it there.
+    // profile() is Ctrl+F5 with a program that waits before its first instruction (ProfileController).
     // Only these commands, the Products tab and a script's startDebugging start anything, and MCP cannot run them.
     class RunController : public newui::Controller
     {
@@ -48,7 +51,14 @@ namespace codetools
         const std::string& notStarted() const { return notStarted_; }
         // A program was started without the debugger, on this computer; its file name and pid (0: it has ended already). Main thread.
         newui::Delegate<RunController, const std::string&, unsigned long> onProgramStarted;
-        // It ended, or is about to be ended because this goes: once for each start, and before the next one. Main thread.
+        // Builds and starts a program as Ctrl+F5 does (`product`: that target, "" for the selected one), but it runs nothing yet: its exe and
+        // pid. resumeProgram() lets it run, and onProgramStarted comes then; endSuspended() ends it. Main thread.
+        void profile(const std::string& product) { begin(Mode::Profile, product); }
+        newui::Delegate<RunController, const std::filesystem::path&, unsigned long> onProgramSuspended;
+        bool resumeProgram();   // false: none waits
+        void endSuspended();
+        // It ended, or is about to be ended because this goes: once for each start, also of one that never ran, and before the next one.
+        // Main thread.
         newui::Delegate<RunController> onProgramEnded;
         // What it and everything it started use now; nullopt when it isn't running. Any thread, until onProgramEnded.
         std::optional<build::ProcessUsage> programUsage() const { return program_.usage(); }
@@ -63,7 +73,7 @@ namespace codetools
         void beforeDestruction() override;
 
     private:
-        enum class Mode { Debug, Run, Host };
+        enum class Mode { Debug, Run, Host, Profile };
         struct Pending
         {
             Mode mode = Mode::Debug;
@@ -85,7 +95,8 @@ namespace codetools
         void beginLaunchChoice(Mode mode);
         void buildFinished(const build::Status& status);
         void launch(Mode mode, const LaunchPlan& plan, const std::string& target);
-        void runProgram(const LaunchPlan& plan);
+        void runProgram(const LaunchPlan& plan, bool suspended = false);
+        void programStarted();
         // The Performance panel is what the user looks at, where Output would cover it.
         bool watchingUsage() const;
         void programEnded();   // says so, unless that was done
@@ -110,7 +121,9 @@ namespace codetools
         std::string programName_;
         std::uint64_t programRun_ = 0;   // counts the starts: an end posted by an earlier one is dropped
         bool backToUsage_ = false;       // it was when the start was asked for: the program's start goes back to it
-        bool programOpen_ = false;       // started was said, ended not yet
+        bool programOpen_ = false;       // started (or suspended) was said, ended not yet
+        bool programWaits_ = false;      // it is suspended
+        std::atomic<std::chrono::steady_clock::time_point> programSince_{ std::chrono::steady_clock::time_point() };   // it runs; read when it ends
         bool alwaysLaunchChoice_ = false;
         build::Process program_;   // last: destroyed first
     };

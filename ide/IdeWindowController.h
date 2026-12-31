@@ -59,6 +59,7 @@ namespace codetools
     class FindInFilesController;
     class GoToController;
     class QuickPickController;
+    class ProfileController;
     class ProgramUsageController;
     class ReferencesController;
     class ToolbarsController;
@@ -143,6 +144,7 @@ namespace codetools
         WorkspaceController* workspace_ = nullptr;
         RunController* run_ = nullptr;
         ProgramUsageController* usage_ = nullptr;   // owned (createOwned)
+        ProfileController* profiler_ = nullptr;     // owned (createOwned)
         NewFileController* newFile_ = nullptr;
         NewProjectController* newProject_ = nullptr;
         AddTargetController* addTarget_ = nullptr;

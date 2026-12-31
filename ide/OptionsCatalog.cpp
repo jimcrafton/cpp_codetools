@@ -106,7 +106,7 @@ namespace codetools
             { "Build/Tools and Directories", "Tools and Directories",
               "Folders for every project you open, separated by ; in a list. A change applies from the next build." },
             { "Debugger", "Debugger", "Debugging C++ and bob programs." },
-            { "Performance", "Performance", "The Performance panel: CPU and memory of the program you run." },
+            { "Performance", "Performance", "CPU and memory of the program you run, and Debug > Profile." },
             { "Terminal", "Terminal", "The Terminal panel." },
             { "Remote Hosts", "Remote Hosts", "The Linux and Mac computers you connect to. Opening a project never connects." },
             { "Claude", "Claude", "The Claude panel and what MCP clients may do in this window." },
@@ -202,6 +202,8 @@ namespace codetools
                        "List every frame in the call stack. Off: frames without source and bob's runtime are one row, which a click opens."),
             intOption(S::kPerformanceReadings, "Performance", "Readings per second",
                       "How often a program started with Ctrl+F5 is measured. Applies from the next start.", 1, 10, ""),
+            intOption(S::kLongestProfile, "Performance", "Longest profile",
+                      "Debug > Profile stops recording after this. The program goes on running.", 1, 60, "minutes"),
             textOption(S::kTerminalProfiles, "Terminal", "Profiles",
                        "The shells a new tab offers, separated by ; and the default first: PowerShell, Command Prompt, Developer PowerShell, "
                        "or your own as Name = command line."),

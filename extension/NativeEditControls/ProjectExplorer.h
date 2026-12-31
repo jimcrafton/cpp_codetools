@@ -51,7 +51,7 @@ namespace CodeToolsVsix
     class InlineEditField;
 
     // What is asked of a product in the Products view.
-    enum class ProductAction { Debug, Run, Build, LaunchSettings, MakeStartup };
+    enum class ProductAction { Debug, Run, Profile, Build, LaunchSettings, MakeStartup };
 
     class ProjectExplorer
     {

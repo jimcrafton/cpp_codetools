@@ -51,6 +51,7 @@
 | Toggle breakpoint | F9 |
 | Enable or disable breakpoint | Ctrl+F9 |
 | CPU and memory of the program | View > Performance (no key) |
+| Record where it spends its time | Debug > Profile, Debug > Stop Profiling (no keys) |
 
 **Git**
 
@@ -102,6 +103,7 @@ Only what you changed needs to be there:
 | `debug.breakOnBobTraps`, `debug.breakOnBobContracts` | `true` | Stops the debugger there |
 | `debug.showExternalCode` | `false` | Shows library functions in the call stack |
 | `performance.readingsPerSecond` | `4` | How often the Performance panel measures, 1 to 10. From the next start |
+| `performance.longestProfileMinutes` | `5` | Debug > Profile stops recording after this, 1 to 60 |
 | `terminal.profiles` | The three shells | `Name = command line`, separated by `;` |
 | `mcp.policy` | `"standard"` | Or `"read-only"`, `"full"` |
 | `claude.maxTurns` | `40` | Steps Claude may take for one prompt |
