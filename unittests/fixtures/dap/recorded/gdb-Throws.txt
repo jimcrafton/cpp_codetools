@@ -1,0 +1,85 @@
+=
+> {"seq":1,"type":"request","command":"initialize","arguments":{"adapterID":"codetools","clientID":"codetools","linesStartAt1":true,"columnsStartAt1":true,"pathFormat":"path","supportsVariableType":true,"supportsMemoryReferences":true}}
+< {"request_seq":1,"type":"response","command":"initialize","body":{"supportsTerminateRequest":true,"supportTerminateDebuggee":true,"supportsCancelRequest":true,"supportsLoadedSourcesRequest":true,"supportsLogPoints":true,"supportsConditionalBreakpoints":true,"supportsHitConditionalBreakpoints":true,"supportsFunctionBreakpoints":true,"supportsInstructionBreakpoints":true,"exceptionBreakpointFilters":[{"filter":"assert","label":"Ada assertions","supportsCondition":true},{"filter":"exception","label":"Ada exceptions","supportsCondition":true},{"filter":"throw","label":"C++ exceptions, when thrown","supportsCondition":true},{"filter":"rethrow","label":"C++ exceptions, when re-thrown","supportsCondition":true},{"filter":"catch","label":"C++ exceptions, when caught","supportsCondition":true}],"supportsExceptionFilterOptions":true,"supportsModulesRequest":true,"supportsDelayedStackTraceLoading":true,"supportsDisassembleRequest":true,"supportsValueFormattingOptions":true,"supportsEvaluateForHovers":true,"supportsSetExpression":true,"supportsSetVariable":true,"supportsConfigurationDoneRequest":true,"supportsBreakpointLocationsRequest":true,"supportsReadMemoryRequest":true,"supportsWriteMemoryRequest":true,"supportsSingleThreadExecutionRequests":true,"supportsSteppingGranularity":true},"success":true,"seq":1}
+< {"type":"event","event":"initialized","seq":2}
+> {"seq":2,"type":"request","command":"evaluate","arguments":{"expression":"set may-call-functions off","context":"repl"}}
+< {"request_seq":2,"type":"response","command":"evaluate","body":{"result":"","variablesReference":0},"success":true,"seq":3}
+> {"seq":3,"type":"request","command":"evaluate","arguments":{"expression":"set debuginfod enabled off","context":"repl"}}
+< {"request_seq":3,"type":"response","command":"evaluate","body":{"result":"","variablesReference":0},"success":true,"seq":4}
+> {"seq":4,"type":"request","command":"evaluate","arguments":{"expression":"file \"/tmp/codetools-dap/target\"","context":"repl"}}
+< {"type":"event","event":"module","body":{"reason":"new","module":{"id":"/tmp/codetools-dap/target","name":"/tmp/codetools-dap/target","path":"/tmp/codetools-dap/target"}},"seq":5}
+< {"request_seq":4,"type":"response","command":"evaluate","body":{"result":"Reading symbols from /tmp/codetools-dap/target...\n","variablesReference":0},"success":true,"seq":6}
+> {"seq":5,"type":"request","command":"evaluate","arguments":{"expression":"catch throw","context":"repl"}}
+< {"type":"event","event":"breakpoint","body":{"reason":"new","breakpoint":{"id":1,"verified":true,"instructionReference":"0x2480"}},"seq":7}
+< {"request_seq":5,"type":"response","command":"evaluate","body":{"result":"Catchpoint 1 (throw)\n","variablesReference":0},"success":true,"seq":8}
+> {"seq":6,"type":"request","command":"launch","arguments":{"args":["throw"],"cwd":"/tmp/codetools-dap","stopAtBeginningOfMainSubprogram":true}}
+> {"seq":7,"type":"request","command":"configurationDone","arguments":{}}
+< {"request_seq":6,"type":"response","command":"launch","success":true,"seq":9}
+< {"type":"event","event":"breakpoint","body":{"reason":"new","breakpoint":{"id":2,"verified":true,"source":{"name":"target.cpp","path":"/tmp/codetools-dap/target.cpp"},"line":26,"instructionReference":"0x28cd"}},"seq":10}
+< {"type":"event","event":"process","body":{"isLocalProcess":true,"startMethod":"process","name":"/tmp/codetools-dap/target","systemProcessId":4149315},"seq":11}
+< {"type":"event","event":"thread","body":{"reason":"started","threadId":1},"seq":12}
+< {"type":"event","event":"breakpoint","body":{"reason":"changed","breakpoint":{"id":1,"verified":true,"instructionReference":"0x555555556480"}},"seq":13}
+< {"type":"event","event":"breakpoint","body":{"reason":"changed","breakpoint":{"id":2,"verified":true,"source":{"name":"target.cpp","path":"/tmp/codetools-dap/target.cpp"},"line":26,"instructionReference":"0x5555555568cd"}},"seq":14}
+< {"type":"event","event":"module","body":{"reason":"new","module":{"id":"/lib64/ld-linux-x86-64.so.2","name":"/lib64/ld-linux-x86-64.so.2","path":"/lib64/ld-linux-x86-64.so.2"}},"seq":15}
+< {"type":"event","event":"module","body":{"reason":"new","module":{"id":"system-supplied DSO at 0x7ffff7fc3000","name":"system-supplied DSO at 0x7ffff7fc3000"}},"seq":16}
+< {"request_seq":7,"type":"response","command":"configurationDone","success":true,"seq":17}
+< {"type":"event","event":"module","body":{"reason":"new","module":{"id":"/lib/x86_64-linux-gnu/libstdc++.so.6","name":"/lib/x86_64-linux-gnu/libstdc++.so.6","path":"/lib/x86_64-linux-gnu/libstdc++.so.6"}},"seq":18}
+< {"type":"event","event":"module","body":{"reason":"new","module":{"id":"/lib/x86_64-linux-gnu/libgcc_s.so.1","name":"/lib/x86_64-linux-gnu/libgcc_s.so.1","path":"/lib/x86_64-linux-gnu/libgcc_s.so.1"}},"seq":19}
+< {"type":"event","event":"module","body":{"reason":"new","module":{"id":"/lib/x86_64-linux-gnu/libc.so.6","name":"/lib/x86_64-linux-gnu/libc.so.6","path":"/lib/x86_64-linux-gnu/libc.so.6"}},"seq":20}
+< {"type":"event","event":"module","body":{"reason":"new","module":{"id":"/lib/x86_64-linux-gnu/libm.so.6","name":"/lib/x86_64-linux-gnu/libm.so.6","path":"/lib/x86_64-linux-gnu/libm.so.6"}},"seq":21}
+< {"type":"event","event":"breakpoint","body":{"reason":"changed","breakpoint":{"id":1,"verified":true,"instructionReference":"0x7ffff7cbb35a"}},"seq":22}
+< {"type":"event","event":"breakpoint","body":{"reason":"changed","breakpoint":{"id":2,"verified":true,"source":{"name":"target.cpp","path":"/tmp/codetools-dap/target.cpp"},"line":26,"instructionReference":"0x5555555568cd"}},"seq":23}
+< {"type":"event","event":"stopped","body":{"threadId":1,"allThreadsStopped":true,"hitBreakpointIds":[2],"reason":"breakpoint"},"seq":24}
+< {"type":"event","event":"breakpoint","body":{"reason":"removed","breakpoint":{"id":2,"verified":true,"source":{"name":"target.cpp","path":"/tmp/codetools-dap/target.cpp"},"line":26,"instructionReference":"0x5555555568cd"}},"seq":25}
+> {"seq":8,"type":"request","command":"stackTrace","arguments":{"threadId":1,"startFrame":0,"levels":200}}
+< {"request_seq":8,"type":"response","command":"stackTrace","body":{"stackFrames":[{"id":0,"line":26,"column":0,"instructionPointerReference":"0x5555555568cd","moduleId":"/tmp/codetools-dap/target","source":{"name":"target.cpp","path":"/tmp/codetools-dap/target.cpp"},"name":"main"}]},"success":true,"seq":26}
+> {"seq":9,"type":"request","command":"continue","arguments":{"threadId":1}}
+< {"request_seq":9,"type":"response","command":"continue","body":{"allThreadsContinued":true},"success":true,"seq":27}
+< {"type":"event","event":"breakpoint","body":{"reason":"changed","breakpoint":{"id":1,"verified":true,"instructionReference":"0x7ffff7cbb35a"}},"seq":28}
+< {"type":"event","event":"stopped","body":{"threadId":1,"allThreadsStopped":true,"hitBreakpointIds":[1],"reason":"breakpoint"},"seq":29}
+> {"seq":10,"type":"request","command":"stackTrace","arguments":{"threadId":1,"startFrame":0,"levels":200}}
+< {"request_seq":10,"type":"response","command":"stackTrace","body":{"stackFrames":[{"id":0,"line":0,"column":0,"instructionPointerReference":"0x7ffff7cbb35a","moduleId":"/lib/x86_64-linux-gnu/libstdc++.so.6","name":"__cxa_throw"},{"id":1,"line":50,"column":0,"instructionPointerReference":"0x555555556a8a","moduleId":"/tmp/codetools-dap/target","source":{"name":"target.cpp","path":"/tmp/codetools-dap/target.cpp"},"name":"main"}]},"success":true,"seq":30}
+> {"seq":11,"type":"request","command":"disconnect","arguments":{"terminateDebuggee":true}}
+< {"type":"event","event":"thread","body":{"reason":"exited","threadId":1},"seq":31}
+< {"type":"event","event":"exited","body":{"exitCode":0},"seq":32}
+< {"type":"event","event":"terminated","seq":33}
+< {"request_seq":11,"type":"response","command":"disconnect","success":true,"seq":34}
+=
+> {"seq":1,"type":"request","command":"initialize","arguments":{"adapterID":"codetools","clientID":"codetools","linesStartAt1":true,"columnsStartAt1":true,"pathFormat":"path","supportsVariableType":true,"supportsMemoryReferences":true}}
+< {"request_seq":1,"type":"response","command":"initialize","body":{"supportsTerminateRequest":true,"supportTerminateDebuggee":true,"supportsCancelRequest":true,"supportsLoadedSourcesRequest":true,"supportsLogPoints":true,"supportsConditionalBreakpoints":true,"supportsHitConditionalBreakpoints":true,"supportsFunctionBreakpoints":true,"supportsInstructionBreakpoints":true,"exceptionBreakpointFilters":[{"filter":"assert","label":"Ada assertions","supportsCondition":true},{"filter":"exception","label":"Ada exceptions","supportsCondition":true},{"filter":"throw","label":"C++ exceptions, when thrown","supportsCondition":true},{"filter":"rethrow","label":"C++ exceptions, when re-thrown","supportsCondition":true},{"filter":"catch","label":"C++ exceptions, when caught","supportsCondition":true}],"supportsExceptionFilterOptions":true,"supportsModulesRequest":true,"supportsDelayedStackTraceLoading":true,"supportsDisassembleRequest":true,"supportsValueFormattingOptions":true,"supportsEvaluateForHovers":true,"supportsSetExpression":true,"supportsSetVariable":true,"supportsConfigurationDoneRequest":true,"supportsBreakpointLocationsRequest":true,"supportsReadMemoryRequest":true,"supportsWriteMemoryRequest":true,"supportsSingleThreadExecutionRequests":true,"supportsSteppingGranularity":true},"success":true,"seq":1}
+< {"type":"event","event":"initialized","seq":2}
+> {"seq":2,"type":"request","command":"evaluate","arguments":{"expression":"set may-call-functions off","context":"repl"}}
+< {"request_seq":2,"type":"response","command":"evaluate","body":{"result":"","variablesReference":0},"success":true,"seq":3}
+> {"seq":3,"type":"request","command":"evaluate","arguments":{"expression":"set debuginfod enabled off","context":"repl"}}
+< {"request_seq":3,"type":"response","command":"evaluate","body":{"result":"","variablesReference":0},"success":true,"seq":4}
+> {"seq":4,"type":"request","command":"evaluate","arguments":{"expression":"file \"/tmp/codetools-dap/target\"","context":"repl"}}
+< {"type":"event","event":"module","body":{"reason":"new","module":{"id":"/tmp/codetools-dap/target","name":"/tmp/codetools-dap/target","path":"/tmp/codetools-dap/target"}},"seq":5}
+< {"request_seq":4,"type":"response","command":"evaluate","body":{"result":"Reading symbols from /tmp/codetools-dap/target...\n","variablesReference":0},"success":true,"seq":6}
+> {"seq":5,"type":"request","command":"launch","arguments":{"args":["throw"],"cwd":"/tmp/codetools-dap","stopAtBeginningOfMainSubprogram":true}}
+> {"seq":6,"type":"request","command":"configurationDone","arguments":{}}
+< {"request_seq":5,"type":"response","command":"launch","success":true,"seq":7}
+< {"type":"event","event":"breakpoint","body":{"reason":"new","breakpoint":{"id":1,"verified":true,"source":{"name":"target.cpp","path":"/tmp/codetools-dap/target.cpp"},"line":26,"instructionReference":"0x28cd"}},"seq":8}
+< {"type":"event","event":"process","body":{"isLocalProcess":true,"startMethod":"process","name":"/tmp/codetools-dap/target","systemProcessId":4149334},"seq":9}
+< {"type":"event","event":"thread","body":{"reason":"started","threadId":1},"seq":10}
+< {"type":"event","event":"breakpoint","body":{"reason":"changed","breakpoint":{"id":1,"verified":true,"source":{"name":"target.cpp","path":"/tmp/codetools-dap/target.cpp"},"line":26,"instructionReference":"0x5555555568cd"}},"seq":11}
+< {"type":"event","event":"module","body":{"reason":"new","module":{"id":"/lib64/ld-linux-x86-64.so.2","name":"/lib64/ld-linux-x86-64.so.2","path":"/lib64/ld-linux-x86-64.so.2"}},"seq":12}
+< {"type":"event","event":"module","body":{"reason":"new","module":{"id":"system-supplied DSO at 0x7ffff7fc3000","name":"system-supplied DSO at 0x7ffff7fc3000"}},"seq":13}
+< {"request_seq":6,"type":"response","command":"configurationDone","success":true,"seq":14}
+< {"type":"event","event":"module","body":{"reason":"new","module":{"id":"/lib/x86_64-linux-gnu/libstdc++.so.6","name":"/lib/x86_64-linux-gnu/libstdc++.so.6","path":"/lib/x86_64-linux-gnu/libstdc++.so.6"}},"seq":15}
+< {"type":"event","event":"module","body":{"reason":"new","module":{"id":"/lib/x86_64-linux-gnu/libgcc_s.so.1","name":"/lib/x86_64-linux-gnu/libgcc_s.so.1","path":"/lib/x86_64-linux-gnu/libgcc_s.so.1"}},"seq":16}
+< {"type":"event","event":"module","body":{"reason":"new","module":{"id":"/lib/x86_64-linux-gnu/libc.so.6","name":"/lib/x86_64-linux-gnu/libc.so.6","path":"/lib/x86_64-linux-gnu/libc.so.6"}},"seq":17}
+< {"type":"event","event":"module","body":{"reason":"new","module":{"id":"/lib/x86_64-linux-gnu/libm.so.6","name":"/lib/x86_64-linux-gnu/libm.so.6","path":"/lib/x86_64-linux-gnu/libm.so.6"}},"seq":18}
+< {"type":"event","event":"breakpoint","body":{"reason":"changed","breakpoint":{"id":1,"verified":true,"source":{"name":"target.cpp","path":"/tmp/codetools-dap/target.cpp"},"line":26,"instructionReference":"0x5555555568cd"}},"seq":19}
+< {"type":"event","event":"stopped","body":{"threadId":1,"allThreadsStopped":true,"hitBreakpointIds":[1],"reason":"breakpoint"},"seq":20}
+< {"type":"event","event":"breakpoint","body":{"reason":"removed","breakpoint":{"id":1,"verified":true,"source":{"name":"target.cpp","path":"/tmp/codetools-dap/target.cpp"},"line":26,"instructionReference":"0x5555555568cd"}},"seq":21}
+> {"seq":7,"type":"request","command":"stackTrace","arguments":{"threadId":1,"startFrame":0,"levels":200}}
+< {"request_seq":7,"type":"response","command":"stackTrace","body":{"stackFrames":[{"id":0,"line":26,"column":0,"instructionPointerReference":"0x5555555568cd","moduleId":"/tmp/codetools-dap/target","source":{"name":"target.cpp","path":"/tmp/codetools-dap/target.cpp"},"name":"main"}]},"success":true,"seq":22}
+> {"seq":8,"type":"request","command":"continue","arguments":{"threadId":1}}
+< {"request_seq":8,"type":"response","command":"continue","body":{"allThreadsContinued":true},"success":true,"seq":23}
+< {"type":"event","event":"thread","body":{"reason":"exited","threadId":1},"seq":24}
+< {"type":"event","event":"exited","body":{"exitCode":0},"seq":25}
+< {"type":"event","event":"terminated","seq":26}
+> {"seq":9,"type":"request","command":"evaluate","arguments":{"expression":"output $_exitsignal","context":"repl"}}
+< {"request_seq":9,"type":"response","command":"evaluate","body":{"result":"void","variablesReference":0},"success":true,"seq":27}
+> {"seq":10,"type":"request","command":"disconnect","arguments":{"terminateDebuggee":true}}
+< {"request_seq":10,"type":"response","command":"disconnect","success":true,"seq":28}

@@ -1,0 +1,12 @@
+=
+> {"seq":1,"type":"request","command":"initialize","arguments":{"adapterID":"codetools","clientID":"codetools","linesStartAt1":true,"columnsStartAt1":true,"pathFormat":"path","supportsVariableType":true,"supportsMemoryReferences":true}}
+< {"request_seq":1,"type":"response","command":"initialize","body":{"supportsTerminateRequest":true,"supportTerminateDebuggee":true,"supportsCancelRequest":true,"supportsLoadedSourcesRequest":true,"supportsLogPoints":true,"supportsConditionalBreakpoints":true,"supportsHitConditionalBreakpoints":true,"supportsFunctionBreakpoints":true,"supportsInstructionBreakpoints":true,"exceptionBreakpointFilters":[{"filter":"assert","label":"Ada assertions","supportsCondition":true},{"filter":"exception","label":"Ada exceptions","supportsCondition":true},{"filter":"throw","label":"C++ exceptions, when thrown","supportsCondition":true},{"filter":"rethrow","label":"C++ exceptions, when re-thrown","supportsCondition":true},{"filter":"catch","label":"C++ exceptions, when caught","supportsCondition":true}],"supportsExceptionFilterOptions":true,"supportsModulesRequest":true,"supportsDelayedStackTraceLoading":true,"supportsDisassembleRequest":true,"supportsValueFormattingOptions":true,"supportsEvaluateForHovers":true,"supportsSetExpression":true,"supportsSetVariable":true,"supportsConfigurationDoneRequest":true,"supportsBreakpointLocationsRequest":true,"supportsReadMemoryRequest":true,"supportsWriteMemoryRequest":true,"supportsSingleThreadExecutionRequests":true,"supportsSteppingGranularity":true},"success":true,"seq":1}
+< {"type":"event","event":"initialized","seq":2}
+> {"seq":2,"type":"request","command":"evaluate","arguments":{"expression":"set may-call-functions off","context":"repl"}}
+< {"request_seq":2,"type":"response","command":"evaluate","body":{"result":"","variablesReference":0},"success":true,"seq":3}
+> {"seq":3,"type":"request","command":"evaluate","arguments":{"expression":"set debuginfod enabled off","context":"repl"}}
+< {"request_seq":3,"type":"response","command":"evaluate","body":{"result":"","variablesReference":0},"success":true,"seq":4}
+> {"seq":4,"type":"request","command":"evaluate","arguments":{"expression":"file \"/tmp/codetools-dap/nosuch\"","context":"repl"}}
+< {"request_seq":4,"type":"response","command":"evaluate","success":false,"message":"/tmp/codetools-dap/nosuch: No such file or directory.","seq":5}
+> {"seq":5,"type":"request","command":"disconnect","arguments":{"terminateDebuggee":true}}
+< {"request_seq":5,"type":"response","command":"disconnect","success":true,"seq":6}
