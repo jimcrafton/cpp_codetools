@@ -485,6 +485,11 @@ set(CPPDEBUG_DBGENG_DIR "$ENV{ProgramFiles\(x86\)}/Windows Kits/10/Debuggers/x64
     "Debugging Tools for Windows x64 folder (dbgeng.dll and friends, copied next to debugger executables)")
 add_library(cppdebug STATIC
     src/dbg/session.cpp
+    src/dbg/dapsession.cpp
+    src/dbg/dapreader.cpp
+    include/dbg/dapsession.h
+    include/dbg/dapreader.h
+    include/dbg/dappipe.h
     src/dbg/bobruntime.cpp
     src/dbg/codeview.cpp
     src/dbg/service.cpp
@@ -694,6 +699,8 @@ add_library(remote STATIC
     src/remote/push.cpp
     src/remote/elf.cpp
     src/remote/process.cpp
+    src/remote/debugpipe.cpp
+    include/remote/debugpipe.h
     src/remote/cmakebackend.cpp
     include/remote/cmakebackend.h
     include/remote/process.h

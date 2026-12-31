@@ -153,7 +153,9 @@ void snapshotMembers(B& b, const Snapshot& snap) {
         putNum(b, "breakpointId", snap.stop.breakpointId);
     }
     if (snap.stop.kind == StopKind::Exception) {
-        putStr(b, "exceptionCode", hex(snap.stop.exceptionCode));
+        if (snap.stop.exceptionCode != 0) {   // none for a signal: its name is the text
+            putStr(b, "exceptionCode", hex(snap.stop.exceptionCode));
+        }
         putBool(b, "firstChance", snap.stop.firstChance);
     }
     if (!snap.stop.text.empty()) {

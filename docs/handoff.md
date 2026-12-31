@@ -5,8 +5,8 @@ the move is done.*
 
 ## Where the work stands
 
-- **Remote hosts (feature 41):** RH-0 to RH-3 and the debugger interface of RH-4 are committed. Next is `dbg::DapSession`, not started, and only
-  when the user says so. Details and one open design point: `remote-host-plan.md`, "Where RH-4 stands".
+- **Remote hosts (feature 41):** RH-0 to RH-3 and the debugger interface of RH-4 are committed; `dbg::DapSession` is built and tested. Next is F5 on the
+  host, only when the user says so. Details and one open design point: `remote-host-plan.md`, "Where RH-4 stands".
 - **Installer (feature 40):** done. The MSI has never been installed anywhere; it waits for a clean PC.
 - **Crash containment test:** fixed; cause in `ide-plan.md`, "libclang quarantine".
 - **GUI tests not run since they or the code changed:** `CodetoolsRunGui.ACrashInLibclangStopsOneFileUntilItsTextChanges` (its pragma changed),

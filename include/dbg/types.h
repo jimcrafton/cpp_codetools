@@ -58,7 +58,7 @@ struct ModuleInfo {
     std::filesystem::path image;
     uint64_t base = 0;
     uint64_t size = 0;
-    std::string symbols; // "pdb", "export", "deferred", "none"
+    std::string symbols; // "pdb", "export", "deferred", "none"; "dwarf"; "" when the debugger doesn't say
 };
 
 struct ThreadInfo {
@@ -112,7 +112,7 @@ struct StopInfo {
     uint32_t breakpointId = 0;
     uint32_t exceptionCode = 0;
     bool firstChance = false;
-    std::string text; // Trap: what the runtime will say ("index out of range")
+    std::string text; // Trap: what the runtime will say ("index out of range"); Exception without a code: the signal's or the throw's name
 };
 
 struct Snapshot {

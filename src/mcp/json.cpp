@@ -50,6 +50,32 @@ json5::value jget(const json5::value& obj, std::string_view key) {
     return it == ov.end() ? json5::value(nullptr) : (*it).second;
 }
 
+bool tooDeep(std::string_view json, std::size_t maxDepth) {
+    std::size_t depth = 0;
+    bool quoted = false;
+    for (std::size_t i = 0; i < json.size(); ++i) {
+        const char c = json[i];
+        if (quoted) {
+            if (c == '\\') {
+                ++i;
+            } else if (c == '"') {
+                quoted = false;
+            }
+        } else if (c == '"') {
+            quoted = true;
+        } else if (c == '{' || c == '[') {
+            if (++depth > maxDepth) {
+                return true;
+            }
+        } else if ((c == '}' || c == ']') && depth > 0) {
+            --depth;
+        } else if (c == '\'' || c == '/') {
+            return true;   // JSON5's strings and comments: we don't write them, and they would fool this count
+        }
+    }
+    return false;
+}
+
 std::string toJsonText(const json5::document& doc) {
     json5::writer_params wp;
     wp.compact = true;

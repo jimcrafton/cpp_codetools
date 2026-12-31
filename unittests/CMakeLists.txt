@@ -112,12 +112,12 @@ if(MSVC)
 endif()
 
 # remote_tests - the hosts of docs/remote-host-plan.md, against WSL when there is one (wslssh.h: over ssh too).
-add_executable(remote_tests test_remote.cpp test_remote_agent.cpp test_remote_push.cpp test_remote_build.cpp test_remote_link.cpp remotehost.h tempfolder.h wslssh.h)
-target_compile_definitions(remote_tests PRIVATE AGENT_PROGRAMS="${CODETOOLS_AGENT_DIR}")
+add_executable(remote_tests test_remote.cpp test_remote_agent.cpp test_remote_push.cpp test_remote_build.cpp test_remote_link.cpp test_remote_debug.cpp remotehost.h tempfolder.h wslssh.h)
+target_compile_definitions(remote_tests PRIVATE AGENT_PROGRAMS="${CODETOOLS_AGENT_DIR}" DAP_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/dap")
 if(TARGET codetools_agent)
     add_dependencies(remote_tests codetools_agent)
 endif()
-target_link_libraries(remote_tests PRIVATE remote git GTest::gtest_main)
+target_link_libraries(remote_tests PRIVATE remote cppdebug git GTest::gtest_main)
 target_compile_definitions(remote_tests PRIVATE BOB_TEST_ROOT="${CPPCODETOOLS_BOB_ROOT}")
 if(MSVC)
     target_compile_options(remote_tests PRIVATE /utf-8)
@@ -222,12 +222,13 @@ if(MSVC)
     target_link_options(cppdebug_lines_fixture PRIVATE /DEBUG)
 endif()
 
-add_executable(cppdebug_tests test_debug_session.cpp test_debug_lines.cpp test_debug_bob.cpp test_debug_service.cpp test_debug_controller.cpp test_mcp.cpp
+add_executable(cppdebug_tests test_dap_session.cpp test_debug_session.cpp test_debug_lines.cpp test_debug_bob.cpp test_debug_service.cpp test_debug_controller.cpp test_mcp.cpp
     test_mcp_policy.cpp test_mcp_path_arguments.cpp ../extension/NativeEditControls/DebugController.cpp ../ide/McpPolicy.cpp
     ../ide/McpTools.cpp)
 add_dependencies(cppdebug_tests cppdebug_fixture cppdebug_fixture_dll cppdebug_lines_fixture)
 target_link_libraries(cppdebug_tests PRIVATE cppdebug GTest::gtest_main Threads::Threads)
 target_compile_definitions(cppdebug_tests PRIVATE
+    DAP_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/dap"
     DEBUG_FIXTURE_EXE="$<TARGET_FILE:cppdebug_fixture>"
     DEBUG_FIXTURE_DLL_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/debug_target/dll.cpp"
     DEBUG_FIXTURE_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/debug_target/target.cpp"

@@ -32,6 +32,9 @@ private:
 // zero-initialised value for a missing key, which reads as the number 0 and fails is_null().
 json5::value jget(const json5::value& obj, std::string_view key);
 
+// Text from outside, before it is read: the JSON reader calls itself for each level. JSON5's own strings and comments count as too deep.
+bool tooDeep(std::string_view json, std::size_t maxDepth);
+
 // Compact, quoted-key JSON (what goes on the wire).
 std::string toJsonText(const json5::document& doc);
 inline std::string toJsonText(const JsonReply& reply) {
