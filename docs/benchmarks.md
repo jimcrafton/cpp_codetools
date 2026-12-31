@@ -70,6 +70,8 @@ python tools\profile\profile_ide.py report out\profile\<folder>      # the table
 
 # The functions and their lines, without xperf (target codetools_profile). --inlined: inlined functions on their own; --by total; --json
 out\ninja\ninja-profile\codetools_profile.exe report out\profile\<folder>\recording.diagsession
+# One program's part of it, to keep: a few MB at most, needs no PDB, and report reads it in a moment
+out\ninja\ninja-profile\codetools_profile.exe convert out\profile\<folder>\recording.diagsession --out typing.ctprofile
 ```
 
 It needs Visual Studio (its `VSDiagnostics.exe` records, without administrator rights; `wpr` needs them), the Windows Performance Toolkit (`xperf` turns the

@@ -545,10 +545,14 @@ cppdebug_copy_dbgeng(cppdebug_mcp)
 # Standard library only.
 add_library(profile STATIC
     src/profile/etlevents.cpp
+    src/profile/profile.cpp
+    src/profile/profilefile.cpp
     src/profile/report.cpp
     src/profile/trace.cpp
     include/profile/etlevents.h
+    include/profile/profile.h
     include/profile/report.h
+    include/profile/symbols.h
     include/profile/trace.h
     src/profile/usagehistory.cpp
     src/profile/usagesampler.cpp

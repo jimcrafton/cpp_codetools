@@ -43,6 +43,7 @@ struct ProcessOptions {
     std::filesystem::path cwd;       // empty: this process's
     std::optional<Environment> env;  // empty: this process's
     bool lowPriority = true;
+    bool suspended = false;          // it runs nothing before Process::resume() (Windows only: elsewhere the start fails)
     bool input = false;              // stdin is a pipe fed by Process::write (else NUL)
     std::function<void(const char* data, std::size_t size)> rawOutput;   // set: stdout's bytes as they come, instead of lines
     std::function<void(const char* data, std::size_t size)> rawErrors;   // the same for stderr, which then has its own pipe
@@ -91,6 +92,8 @@ public:
 
     // False, with `error`, when the program cannot be started (no handler is called then).
     bool start(const ProcessOptions& options, LineHandler onLine, ExitHandler onExit, std::string& error);
+    // Lets a child that was started suspended run. False when none waits for it.
+    bool resume();
     // Ends the child and everything it started; the exit handler still runs (with exit code kKilledExitCode).
     void kill();
     // Blocks until the worker has delivered the exit.
@@ -120,6 +123,7 @@ private:
 #ifdef _WIN32
     void* job_ = nullptr;
     void* process_ = nullptr;
+    void* thread_ = nullptr;   // the child's first, while it is suspended
     void* readPipe_ = nullptr;
     void* errorPipe_ = nullptr;
 #else

@@ -1,7 +1,7 @@
 // Names and lines from PDB files (library `profile_read`).
 #pragma once
 
-#include <profile/report.h>
+#include <profile/symbols.h>
 
 #include <cstdint>
 #include <filesystem>
@@ -20,6 +20,7 @@ public:
     virtual ~PdbFile() = default;
     virtual PdbId id() const = 0;
     virtual std::vector<Location> at(std::uint32_t offset) = 0;   // as Symbols::at()
+    virtual Checksum checksum(const std::string& file) = 0;
 };
 
 // Throws std::runtime_error when the file can't be read.
@@ -32,6 +33,7 @@ public:
     explicit PdbSymbols(std::vector<std::filesystem::path> folders);
 
     std::vector<Location> at(const Module& module, std::uint64_t offset) override;
+    Checksum checksum(const Module& module, const std::string& file) override;
     // PDBs that were there but didn't fit, or couldn't be read: one line each.
     const std::vector<std::string>& problems() const { return problems_; }
 

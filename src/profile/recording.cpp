@@ -136,7 +136,15 @@ Trace readEtl(const std::filesystem::path& path) {
         throw std::runtime_error("the trace has " + std::to_string(reading.damaged) + " events that can't be read");
     }
     reading.builder.lostEvents(file.LogfileHeader.EventsLost);
-    return reading.builder.finish();
+    Trace made = reading.builder.finish();
+    constexpr ULONG kPerformanceCounter = 1;   // else the times are in 100 ns, or in cycles, which no collector we know uses
+    if (file.LogfileHeader.ReservedFlags == kPerformanceCounter && file.LogfileHeader.PerfFreq.QuadPart > 0) {
+        made.ticksPerSecond = static_cast<std::uint64_t>(file.LogfileHeader.PerfFreq.QuadPart);
+    }
+    constexpr std::int64_t kFrom1601To1970 = 11644473600;   // seconds
+    const std::int64_t started = file.LogfileHeader.StartTime.QuadPart / 10000000 - kFrom1601To1970;
+    made.startedAt = started > 0 ? static_cast<std::uint64_t>(started) : 0;
+    return made;
 }
 
 } // namespace

@@ -1,6 +1,7 @@
 // Recordings as files: damaged ones, and a real one made by Visual Studio's collector (skipped without it).
 #include <profile/pdbsymbols.h>
 #include <profile/recording.h>
+#include <profile/report.h>
 
 #include <build/devenv.h>
 #include <build/process.h>
@@ -29,10 +30,11 @@ std::string messageOf(const std::filesystem::path& file) {
     return "read";
 }
 
-double share(const profile::Report& report, const std::string& function) {
-    for (const profile::FunctionRow& row : report.rows) {
-        if (row.function.size() >= function.size() && row.function.compare(row.function.size() - function.size(), function.size(), function) == 0) {
-            return 100.0 * static_cast<double>(row.total) / static_cast<double>(report.samples);
+double share(const profile::Profile& profile, const std::string& function, bool inlined = false) {
+    for (const profile::FunctionRow& row : profile::makeReport(profile, inlined)) {
+        const std::string& name = profile.functions[row.function].name;
+        if (name.size() >= function.size() && name.compare(name.size() - function.size(), function.size(), function) == 0) {
+            return 100.0 * static_cast<double>(row.total) / static_cast<double>(profile.samples.size());
         }
     }
     return 0.0;
@@ -67,13 +69,10 @@ TEST(ProfileRecording, ARealOneGivesTheKnownShares) {
     build::ProcessOptions options;
     options.args = {PROFILE_LOAD_EXE};
     options.lowPriority = false;
+    options.suspended = true;   // so that its first instructions are recorded too
     std::atomic<bool> ready{false};
     std::string error;
     ASSERT_TRUE(load.start(options, [&](const std::string&) { ready = true; }, nullptr, error)) << error;
-    for (int i = 0; i < 1000 && !ready; ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    ASSERT_TRUE(ready);
     const unsigned long pid = load.pid();
     const auto collect = [&](const std::vector<std::string>& arguments) {
         build::ProcessOptions run;
@@ -89,7 +88,10 @@ TEST(ProfileRecording, ARealOneGivesTheKnownShares) {
     const std::filesystem::path file = folder.path() / "recording.diagsession";
     ASSERT_EQ(collect({"start", kSession, "/attach:" + std::to_string(pid), "/loadConfig:" + (collector / "AgentConfigs" / "CpuUsageHigh.json").u8string(),
                        "/scratchLocation:" + folder.path().u8string()}), 0) << error;
+    EXPECT_FALSE(ready);
+    ASSERT_TRUE(load.resume());
     std::this_thread::sleep_for(std::chrono::seconds(3));
+    EXPECT_TRUE(ready);
     ASSERT_EQ(collect({"stop", kSession, "/output:" + file.u8string()}), 0) << error;
     load.kill();
     load.wait();
@@ -99,29 +101,41 @@ TEST(ProfileRecording, ARealOneGivesTheKnownShares) {
     EXPECT_EQ(trace.sampleNs, 250000u);
     EXPECT_EQ(trace.lostEvents, 0u);
     profile::PdbSymbols symbols({});
-    const profile::Report report = profile::makeReport(trace, symbols);
-    EXPECT_EQ(report.process, "profile_load.exe");
-    EXPECT_GT(report.samples, 4000u);
+    const profile::Profile made = profile::makeProfile(trace, symbols);
+    EXPECT_TRUE(symbols.problems().empty());
+    EXPECT_GT(made.about.startedAt, 1700000000u);
+
+    // The file has all of it, without the PDB.
+    const std::filesystem::path saved = folder.path() / "a.ctprofile";
+    profile::saveProfile(made, saved);
+    profile::saveProfile(made, saved);   // over the old one
+    const profile::Profile report = profile::loadProfile(saved);
+    EXPECT_EQ(report.about.program, "profile_load.exe");
+    EXPECT_GT(report.samples.size(), 4000u);
     EXPECT_NEAR(share(report, "threeParts"), 75.0, 3.0);
     EXPECT_NEAR(share(report, "onePart"), 25.0, 3.0);
     EXPECT_GT(share(report, "main"), 98.0);
+    EXPECT_GT(share(report, "mainCRTStartup"), 98.0);
     EXPECT_EQ(share(report, "inlinedStep"), 0.0);
-    EXPECT_TRUE(symbols.problems().empty());
-    profile::ReportOptions inlined;
-    inlined.inlined = true;
-    const profile::Report withInlined = profile::makeReport(trace, symbols, inlined);
-    EXPECT_GT(share(withInlined, "inlinedStep"), 60.0);
-    for (const profile::FunctionRow& row : report.rows) {
-        if (row.function == "threeParts") {
-            EXPECT_NE(row.file.find("profile_load.cpp"), std::string::npos) << row.file;
+    EXPECT_GT(share(report, "inlinedStep", true), 60.0);
+    EXPECT_NEAR(static_cast<double>(report.samples.back().timeNs) / 1e9, static_cast<double>(report.samples.size()) * 250e-6, 1.0) << "one busy thread";
+    bool found = false;
+    for (const profile::FunctionRow& row : profile::makeReport(report)) {
+        if (report.functions[row.function].name == "threeParts") {
+            found = true;
+            ASSERT_NE(row.file, profile::Profile::kNone);
+            EXPECT_NE(report.files[row.file].path.find("profile_load.cpp"), std::string::npos);
             EXPECT_NE(row.line, 0u);
+            EXPECT_NE(report.files[row.file].checksum.kind, profile::Checksum::Kind::None);
+            EXPECT_GE(report.files[row.file].checksum.bytes.size(), 16u);
         }
     }
+    EXPECT_TRUE(found);
 
     // A PDB of another build is named, not used. Beside the exe is the right one, so it is still found.
     std::filesystem::copy_file(OTHER_PDB, folder.path() / "profile_load.pdb");
     profile::PdbSymbols other({folder.path()});
-    EXPECT_NEAR(share(profile::makeReport(trace, other), "threeParts"), 75.0, 3.0);
+    EXPECT_NEAR(share(profile::makeProfile(trace, other), "threeParts"), 75.0, 3.0);
     EXPECT_TRUE(other.problems().empty());
     profile::Trace moved = trace;
     for (profile::Module& module : moved.modules) {
@@ -129,7 +143,7 @@ TEST(ProfileRecording, ARealOneGivesTheKnownShares) {
         module.pdbPath = "\\\\server\\share\\profile_load.pdb";   // never followed
     }
     profile::PdbSymbols wrong({folder.path()});
-    EXPECT_EQ(share(profile::makeReport(moved, wrong), "threeParts"), 0.0);
+    EXPECT_EQ(share(profile::makeProfile(moved, wrong), "threeParts"), 0.0);
     ASSERT_FALSE(wrong.problems().empty());
     EXPECT_NE(wrong.problems().front().find("doesn't match"), std::string::npos) << wrong.problems().front();
 

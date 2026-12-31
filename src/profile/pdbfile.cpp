@@ -67,6 +67,19 @@ public:
         return locations;
     }
 
+    Checksum checksum(const std::string& file) override {
+        Checksum result;
+        DWORD kind = 0;
+        DWORD size = 0;
+        BYTE bytes[32] = {};
+        if (::SymGetSourceFileChecksumW(session(), kBase, std::filesystem::u8path(file).c_str(), &kind, bytes, sizeof(bytes), &size) &&
+            kind >= static_cast<DWORD>(Checksum::Kind::Md5) && kind <= static_cast<DWORD>(Checksum::Kind::Sha256) && size <= sizeof(bytes)) {
+            result.kind = static_cast<Checksum::Kind>(kind);   // CodeView's numbers
+            result.bytes.assign(bytes, bytes + size);
+        }
+        return result;
+    }
+
 private:
     static constexpr DWORD64 kBase = 0x10000000;
 

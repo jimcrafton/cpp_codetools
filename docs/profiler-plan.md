@@ -393,14 +393,17 @@ The Performance panel (US-0 to US-2) and heap snapshots (HS-0 to HS-2) have thei
 
 ### As built (PF-0, 2026-12-30)
 
-- **`profile`** has `Trace` and `TraceBuilder` (the joining), `addEtlEvent` (events from their bytes) and `makeReport`: std only. **`profile_read`** has `readRecording` and `PdbSymbols`; only `codetools_profile` and its tests link it.
-- **Checked against xperf** on a recording of codetools opening the 10 MB file (3,231 samples): the top 20 functions by own and by total time all agree to 0.00 points.
+- **`profile`** has `Trace` and `TraceBuilder` (the joining), `addEtlEvent` (events from their bytes), `Profile` and `makeReport`: std only. **`profile_read`** has `readRecording` and `PdbSymbols`; only `codetools_profile` and its tests link it.
+- **Checked against xperf** on recordings of codetools opening the 10 MB file (3,231 samples) and of typing in it (6,746): the top 20 functions by own and by total time all agree to 0.00 points.
+- **Code in no module** is one row, `(unknown)`: 8% of the typing recording. Probably code made at run time (Blend2D and the graphics driver do that); not looked into.
 - **DbgHelp reads the PDBs, not LLVM.** Both gave the same functions and lines. LLVM 23.1.2's own reader misses many inlined functions in what MSVC compiled (84 functions had other own times); DWARF for Linux is a separate matter.
 - **No cached stacks** in what Visual Studio's collector records. A trace that has them is refused with a message.
 - **Stacks go in and out of the kernel** more than once (window procedures), so a stack is never sorted into a kernel and a user part.
 - **The recording is of the whole PC**, but only the target has stacks; that is how the process is picked. Samples from before stacks were on are left out and counted.
-- **Merged functions** (`/OPT:ICF`) list their other names. That list costs most of the time: 3.8 s for a report with codetools' 362 MB PDB, about 0.6 s without. PF-1 should store it in the `.ctprofile`.
+- **Merged functions** (`/OPT:ICF`) list their other names. That list costs most of the time: 3.8 s for a report with codetools' 362 MB PDB, about 0.6 s without. It is stored in the `.ctprofile`.
 - **Recordings are zip files with 64-bit fields**, whatever their size.
+- **`.ctprofile` (PF-1, part 1):** `makeProfile` takes one process out of a trace, and every report is made from that, so a raw recording and its `.ctprofile` can't disagree. Stacks are a shared tree. Checksums of the sources are the compiler's own, from the PDB. The machine is the processor's name, not the computer's. 0.4 and 1.1 MB for the two recordings above; a report takes 0.1 s.
+- **Starting suspended:** `ProcessOptions::suspended` and `Process::resume()`. The collector attaches to a program that hasn't run yet, so its first instructions are in the profile.
 - **Not done:** exported names for system DLLs (a module without a PDB is one row), and Microsoft's symbol server.
 
 **Order.** US-0 and US-1 first: small, useful at once, and independent of the trace reader. Then PF-0, on its own. PF-1 and PF-2 can run in parallel once the model's header is fixed, PF-2 on recordings from PF-0. PF-3 needs both. PF-4 can follow PF-1 with the plain report. HS-0 can follow PF-0, since it needs the reader's stacks and symbols; HS-1 follows PF-2, for its views.

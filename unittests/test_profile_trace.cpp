@@ -5,7 +5,9 @@
 #include <gtest/gtest.h>
 
 #include <cstring>
+#include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace profile;
@@ -68,11 +70,58 @@ public:
         locations.push_back({"f" + std::to_string(offset / 0x100), "a.cpp", static_cast<std::uint32_t>(offset / 0x10 + 1), {}});
         return locations;
     }
+    Checksum checksum(const Module&, const std::string& file) override {
+        ++checksums;
+        return {Checksum::Kind::Md5, {static_cast<std::uint8_t>(file.size()), 0, 255}};
+    }
     std::size_t lookups = 0;
+    std::size_t checksums = 0;
 };
 
-const FunctionRow* rowOf(const Report& report, const std::string& function) {
-    for (const FunctionRow& row : report.rows) {
+// A row with its names.
+struct Row {
+    std::string module;
+    std::string function;
+    std::string file;
+    std::uint32_t line = 0;
+    std::size_t own = 0;
+    std::size_t total = 0;
+};
+
+struct Report {
+    explicit Report(const Profile& profile, bool inlined = false) {
+        for (const FunctionRow& row : makeReport(profile, inlined)) {
+            const Profile::Function& function = profile.functions[row.function];
+            rows.push_back({profile.modules[function.module], function.name, row.file == Profile::kNone ? "" : profile.files[row.file].path, row.line, row.own, row.total});
+        }
+    }
+    std::vector<Row> rows;
+};
+
+// Three samples of i.exe, with an inlined function, a module without symbols and a stack in common.
+Profile smallProfile() {
+    TraceBuilder builder;
+    builder.process(100, "i.exe");
+    builder.module(1, 100, 0x1000, 0x1000, "i.exe", true);
+    builder.module(1, 100, 0x5000, 0x1000, "b.dll", true);
+    std::uint64_t time = 10;
+    for (const std::vector<std::uint64_t>& stack : {std::vector<std::uint64_t>{0x1010, 0x1250}, std::vector<std::uint64_t>{0x5010, 0x1250}, std::vector<std::uint64_t>{0x1010, 0x1250}}) {
+        builder.sample(time, 5, stack.front());
+        builder.stack(time, 100, 5, stack);
+        time += 10;
+    }
+    builder.sampleInterval(1000);
+    const Trace trace = builder.finish();
+    FakeSymbols symbols;
+    Profile profile = makeProfile(trace, symbols);
+    profile.about.preset = "ninja-profile";
+    profile.about.note = "\xC3\xBC";
+    profile.functions[0].twins = {"one", "two"};
+    return profile;
+}
+
+const Row* rowOf(const Report& report, const std::string& function) {
+    for (const Row& row : report.rows) {
         if (row.function == function) {
             return &row;
         }
@@ -248,10 +297,12 @@ TEST(ProfileReport, CountsOwnAndTotalOncePerSample) {
     EXPECT_EQ(trace.busiestProcess(), 100u);
 
     FakeSymbols symbols;
-    const Report report = makeReport(trace, symbols);
-    EXPECT_EQ(report.process, "a.exe");
-    EXPECT_EQ(report.samples, 5u);
-    EXPECT_EQ(report.withoutStack, 1u);
+    const Profile profile = makeProfile(trace, symbols);
+    const Report report(profile);
+    EXPECT_EQ(profile.about.program, "a.exe");
+    EXPECT_EQ(profile.samples.size(), 5u);
+    EXPECT_EQ(profile.withoutStack, 1u);
+    EXPECT_EQ(profile.samples[1].timeNs, 100u) << "ticks of 100 ns, from the first sample";
     ASSERT_EQ(report.rows.size(), 5u);
     EXPECT_EQ(report.rows[0].function, "f0");
     EXPECT_EQ(report.rows[0].own, 3u);
@@ -261,7 +312,7 @@ TEST(ProfileReport, CountsOwnAndTotalOncePerSample) {
     EXPECT_EQ(rowOf(report, "f1")->total, 2u) << "once for the recursion, once as b.dll's caller";
     EXPECT_EQ(rowOf(report, "f2")->total, 3u);
     std::size_t unnamed = 0;
-    for (const FunctionRow& row : report.rows) {
+    for (const Row& row : report.rows) {
         if (row.function.empty()) {
             ++unnamed;
             EXPECT_EQ(row.own, 1u);
@@ -272,11 +323,8 @@ TEST(ProfileReport, CountsOwnAndTotalOncePerSample) {
     EXPECT_EQ(unnamed, 2u);
     EXPECT_LE(symbols.lookups, 8u) << "each address once";
 
-    ReportOptions other;
-    other.pid = 200;
-    EXPECT_EQ(makeReport(trace, symbols, other).samples, 1u);
-    other.pid = 300;
-    EXPECT_EQ(makeReport(trace, symbols, other).samples, 0u);
+    EXPECT_EQ(makeProfile(trace, symbols, 200).samples.size(), 1u);
+    EXPECT_TRUE(makeProfile(trace, symbols, 300).samples.empty());
 }
 
 TEST(ProfileReport, InlinedFunctionsGetTheirOwnRowsWhenAsked) {
@@ -286,16 +334,102 @@ TEST(ProfileReport, InlinedFunctionsGetTheirOwnRowsWhenAsked) {
     builder.stack(10, 100, 5, {0x1010});
     const Trace trace = builder.finish();
     FakeSymbols symbols;
-    const Report plain = makeReport(trace, symbols);
+    const Profile profile = makeProfile(trace, symbols);
+    const Report plain(profile);
     ASSERT_EQ(plain.rows.size(), 1u);
     EXPECT_EQ(plain.rows[0].function, "f0");
     EXPECT_EQ(plain.rows[0].own, 1u);
-    ReportOptions options;
-    options.inlined = true;
-    const Report report = makeReport(trace, symbols, options);
+    EXPECT_EQ(plain.rows[0].file, "a.cpp");
+    const Report report(profile, true);
     ASSERT_EQ(report.rows.size(), 2u);
     EXPECT_EQ(report.rows[0].function, "inner");
     EXPECT_EQ(report.rows[0].own, 1u);
     EXPECT_EQ(report.rows[1].own, 0u);
     EXPECT_EQ(report.rows[1].total, 1u);
+}
+
+TEST(ProfileFile, StacksShareTheirCallers) {
+    const Profile profile = smallProfile();
+    EXPECT_EQ(profile.samples.size(), 3u);
+    EXPECT_EQ(profile.nodes.size(), 4u) << "f2, f0 with inner in it, and b.dll";
+    EXPECT_EQ(profile.samples[0].node, profile.samples[2].node);
+    EXPECT_EQ(profile.files.size(), 2u);
+    EXPECT_EQ(profile.files[0].checksum.kind, Checksum::Kind::Md5);
+}
+
+TEST(ProfileFile, ComesBackAsItWas) {
+    const Profile profile = smallProfile();
+    const std::string bytes = encodeProfile(profile);
+    const Profile again = decodeProfile(bytes);
+    EXPECT_EQ(encodeProfile(again), bytes);
+    EXPECT_EQ(again.about.program, "i.exe");
+    EXPECT_EQ(again.about.pid, 100u);
+    EXPECT_EQ(again.about.preset, "ninja-profile");
+    EXPECT_EQ(again.about.note, "\xC3\xBC");
+    EXPECT_EQ(again.sampleNs, 1000u);
+    EXPECT_EQ(again.functions[0].twins, (std::vector<std::string>{"one", "two"}));
+    EXPECT_EQ(again.files[0].checksum.bytes, profile.files[0].checksum.bytes);
+    for (const bool inlined : {false, true}) {
+        const Report before(profile, inlined);
+        const Report after(again, inlined);
+        ASSERT_EQ(after.rows.size(), before.rows.size());
+        for (std::size_t i = 0; i < before.rows.size(); ++i) {
+            EXPECT_EQ(after.rows[i].function, before.rows[i].function);
+            EXPECT_EQ(after.rows[i].own, before.rows[i].own);
+            EXPECT_EQ(after.rows[i].line, before.rows[i].line);
+        }
+    }
+    EXPECT_NO_THROW(decodeProfile(encodeProfile(Profile{})));
+}
+
+TEST(ProfileFile, ADamagedOneIsRefused) {
+    const std::string bytes = encodeProfile(smallProfile());
+    for (std::size_t size = 0; size < bytes.size(); ++size) {
+        EXPECT_THROW(decodeProfile(bytes.substr(0, size)), std::runtime_error) << size;
+    }
+    for (std::size_t at = 0; at < bytes.size(); ++at) {
+        std::string changed = bytes;
+        changed[at] = static_cast<char>(changed[at] ^ 0x41);
+        EXPECT_THROW(decodeProfile(changed), std::runtime_error) << at;
+    }
+    EXPECT_THROW(decodeProfile(bytes + "x"), std::runtime_error);
+}
+
+TEST(ProfileFile, OneMadeToDoHarmIsReadSafely) {
+    // With a right hash: what is wrong has to be found by looking at it. Whatever is accepted can be reported and written.
+    const auto rehash = [](std::string bytes) {
+        std::uint64_t hash = 14695981039346656037u;
+        for (std::size_t i = 0; i + 8 < bytes.size(); ++i) {
+            hash = (hash ^ static_cast<unsigned char>(bytes[i])) * 1099511628211u;
+        }
+        for (std::size_t i = 0; i < 8; ++i) {
+            bytes[bytes.size() - 8 + i] = static_cast<char>(hash >> (8 * i) & 0xFF);
+        }
+        return bytes;
+    };
+    const std::string bytes = encodeProfile(smallProfile());
+    ASSERT_EQ(rehash(bytes), bytes);
+    std::size_t refused = 0;
+    for (std::size_t at = 8; at + 8 < bytes.size(); ++at) {
+        for (const int value : {0x00, 0x7F, 0xFF}) {
+            std::string changed = bytes;
+            changed[at] = static_cast<char>(value);
+            try {
+                const Profile profile = decodeProfile(rehash(changed));
+                makeReport(profile, true);
+                encodeProfile(profile);
+            } catch (const std::runtime_error&) {
+                ++refused;
+            }
+        }
+    }
+    EXPECT_GT(refused, 100u);
+
+    // A stack that calls itself.
+    Profile profile = smallProfile();
+    profile.nodes[0].caller = 0;
+    EXPECT_THROW(decodeProfile(encodeProfile(profile)), std::runtime_error);
+    profile = smallProfile();
+    profile.samples[0].node = 99;
+    EXPECT_THROW(decodeProfile(encodeProfile(profile)), std::runtime_error);
 }

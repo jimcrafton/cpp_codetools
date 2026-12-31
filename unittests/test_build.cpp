@@ -418,6 +418,36 @@ TEST(BuildProcess, UsageCoversTheTreeWhileItRuns) {
     EXPECT_FALSE(process.usage().has_value());
 }
 
+TEST(BuildProcess, ASuspendedStartRunsWhenResumed) {
+    Process process;
+    ProcessOptions options;
+    options.rawCommandLine = "cmd.exe /d /c \"echo ran\"";
+    options.suspended = true;
+    std::atomic<bool> ran{false};
+    std::atomic<int> exitCode{-1};
+    std::string error;
+    EXPECT_FALSE(process.resume()) << "nothing to resume";
+    ASSERT_TRUE(process.start(options, [&](const std::string&) { ran = true; }, [&](int code) { exitCode = code; }, error)) << error;
+    EXPECT_NE(process.pid(), 0u);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    EXPECT_FALSE(ran);
+    EXPECT_TRUE(process.running());
+    EXPECT_TRUE(process.resume());
+    EXPECT_FALSE(process.resume()) << "only once";
+    process.wait();
+    EXPECT_TRUE(ran);
+    EXPECT_EQ(exitCode, 0);
+
+    // Ended without having run.
+    ran = false;
+    ASSERT_TRUE(process.start(options, [&](const std::string&) { ran = true; }, [&](int code) { exitCode = code; }, error)) << error;
+    process.kill();
+    EXPECT_FALSE(process.resume());
+    process.wait();
+    EXPECT_FALSE(ran);
+    EXPECT_EQ(exitCode, Process::kKilledExitCode);
+}
+
 TEST(BuildProcess, UsageIsWithinFivePercentOfAKnownLoad) {
     // usage_load holds 100 MB and keeps one core busy.
     Process process;

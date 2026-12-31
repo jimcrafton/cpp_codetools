@@ -8,150 +8,51 @@
 
 namespace profile {
 
-namespace {
-
-// Rows while they are counted.
-class Rows {
-public:
-    Rows(Symbols& symbols, const Trace& trace, bool inlined) : symbols_(symbols), trace_(trace), inlined_(inlined) {}
-
-    struct Place {
-        std::size_t row = 0;
-        std::string file;
-        std::uint32_t line = 0;
-    };
-
-    // The rows of the code at `address`, innermost first; at least one.
-    const std::vector<Place>& at(std::uint32_t pid, std::uint64_t address, std::uint64_t time) {
-        const std::size_t module = trace_.moduleAt(pid, address, time);
-        const std::uint64_t offset = module == Trace::kNone ? 0 : address - trace_.modules[module].base;
-        const auto [found, added] = places_.try_emplace({module, offset});
-        if (added) {
-            find(module, offset, found->second);
-        }
-        return found->second;
+std::vector<FunctionRow> makeReport(const Profile& profile, bool inlined) {
+    std::vector<FunctionRow> rows(profile.functions.size());
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        rows[i].function = static_cast<std::uint32_t>(i);
     }
-
-    void addOwn(const Place& place) {
-        ++rows[place.row].own;
-        if (place.line != 0) {
-            ++lines_[place.row][{place.file, place.line}];
-        }
-    }
-
-    std::vector<FunctionRow> take() {
-        for (const auto& [row, lines] : lines_) {
-            std::size_t most = 0;
-            for (const auto& [where, count] : lines) {
-                if (count > most) {
-                    most = count;
-                    rows[row].file = where.first;
-                    rows[row].line = where.second;
+    std::vector<std::size_t> lastSample(rows.size(), 0);   // that a row was counted for, from 1
+    std::unordered_map<std::uint32_t, std::map<std::pair<std::uint32_t, std::uint32_t>, std::size_t>> lines;   // by function: file and line
+    for (std::size_t i = 0; i < profile.samples.size(); ++i) {
+        bool innermost = true;
+        for (std::uint32_t at = profile.samples[i].node; at != Profile::kNone; at = profile.nodes[at].caller) {
+            const Profile::Frame& frame = profile.frames[profile.nodes[at].frame];
+            if (frame.inlined && !inlined) {
+                continue;
+            }
+            FunctionRow& row = rows[frame.function];
+            if (innermost) {
+                innermost = false;
+                ++row.own;
+                if (frame.line != 0) {
+                    ++lines[frame.function][{frame.file, frame.line}];
                 }
             }
-        }
-        std::sort(rows.begin(), rows.end(), [](const FunctionRow& a, const FunctionRow& b) {
-            if (a.own != b.own) {
-                return a.own > b.own;
-            }
-            if (a.total != b.total) {
-                return a.total > b.total;
-            }
-            return std::tie(a.module, a.function) < std::tie(b.module, b.function);
-        });
-        return std::move(rows);
-    }
-
-    std::vector<FunctionRow> rows;
-
-private:
-    struct OffsetHash {
-        std::size_t operator()(const std::pair<std::size_t, std::uint64_t>& key) const {
-            return std::hash<std::uint64_t>()(key.second * 1000003u ^ key.first);
-        }
-    };
-
-    void find(std::size_t module, std::uint64_t offset, std::vector<Place>& places) {
-        if (module == Trace::kNone) {
-            places.push_back({row("(unknown)", ""), "", 0});
-            return;
-        }
-        const std::string name = trace_.modules[module].name();
-        std::vector<Location> locations = symbols_.at(trace_.modules[module], offset);
-        if (locations.empty()) {
-            places.push_back({row(name, ""), "", 0});
-            return;
-        }
-        if (!inlined_) {
-            locations.erase(locations.begin(), locations.end() - 1);
-        }
-        for (Location& location : locations) {
-            const std::size_t at = row(name, location.function);
-            if (rows[at].twins.empty()) {
-                rows[at].twins = std::move(location.twins);
-            }
-            places.push_back({at, std::move(location.file), location.line});
-        }
-    }
-
-    std::size_t row(const std::string& module, const std::string& function) {
-        const auto [found, added] = ids_.try_emplace({module, function}, rows.size());
-        if (added) {
-            FunctionRow made;
-            made.module = module;
-            made.function = function;
-            rows.push_back(std::move(made));
-        }
-        return found->second;
-    }
-
-    Symbols& symbols_;
-    const Trace& trace_;
-    const bool inlined_;
-    std::unordered_map<std::pair<std::size_t, std::uint64_t>, std::vector<Place>, OffsetHash> places_;
-    std::map<std::pair<std::string, std::string>, std::size_t> ids_;
-    std::unordered_map<std::size_t, std::map<std::pair<std::string, std::uint32_t>, std::size_t>> lines_;
-};
-
-} // namespace
-
-Report makeReport(const Trace& trace, Symbols& symbols, const ReportOptions& options) {
-    Report report;
-    report.pid = options.pid != 0 ? options.pid : trace.busiestProcess();
-    report.sampleNs = trace.sampleNs;
-    const auto process = trace.processes.find(report.pid);
-    if (process != trace.processes.end()) {
-        report.process = process->second;
-    }
-    Rows rows(symbols, trace, options.inlined);
-    std::vector<std::size_t> seen;
-    for (const Sample& sample : trace.samples) {
-        if (sample.pid != report.pid) {
-            continue;
-        }
-        if (sample.frameCount == 0) {
-            ++report.withoutStack;
-            continue;
-        }
-        ++report.samples;
-        seen.clear();
-        for (std::size_t i = 0; i < sample.frameCount; ++i) {
-            const std::uint64_t address = trace.frames[sample.firstFrame + i];
-            // A caller's address is where it goes on afterwards: the call is before it, maybe on another line.
-            const std::vector<Rows::Place>& places = rows.at(sample.pid, i == 0 || address == 0 ? address : address - 1, sample.time);
-            if (i == 0) {
-                rows.addOwn(places.front());
-            }
-            for (const Rows::Place& place : places) {
-                if (std::find(seen.begin(), seen.end(), place.row) == seen.end()) {
-                    seen.push_back(place.row);
-                    ++rows.rows[place.row].total;
-                }
+            if (lastSample[frame.function] != i + 1) {
+                lastSample[frame.function] = i + 1;
+                ++row.total;
             }
         }
     }
-    report.rows = rows.take();
-    return report;
+    for (const auto& [function, counts] : lines) {
+        std::size_t most = 0;
+        for (const auto& [where, count] : counts) {
+            if (count > most) {
+                most = count;
+                rows[function].file = where.first;
+                rows[function].line = where.second;
+            }
+        }
+    }
+    rows.erase(std::remove_if(rows.begin(), rows.end(), [](const FunctionRow& row) { return row.total == 0; }), rows.end());
+    std::sort(rows.begin(), rows.end(), [&](const FunctionRow& a, const FunctionRow& b) {
+        const Profile::Function& first = profile.functions[a.function];
+        const Profile::Function& second = profile.functions[b.function];
+        return std::tie(b.own, b.total, profile.modules[first.module], first.name) < std::tie(a.own, a.total, profile.modules[second.module], second.name);
+    });
+    return rows;
 }
 
 } // namespace profile

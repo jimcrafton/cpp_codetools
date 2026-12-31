@@ -46,6 +46,11 @@ std::vector<Location> PdbSymbols::at(const Module& module, std::uint64_t offset)
     return file->at(static_cast<std::uint32_t>(offset));
 }
 
+Checksum PdbSymbols::checksum(const Module& module, const std::string& file) {
+    PdbFile* const pdb = fileFor(module);
+    return pdb == nullptr ? Checksum{} : pdb->checksum(file);
+}
+
 PdbFile* PdbSymbols::fileFor(const Module& module) {
     if (!module.hasPdb) {
         return nullptr;

@@ -47,6 +47,8 @@ public:
     std::vector<Module> modules;           // by process, then base
     std::map<std::uint32_t, std::string> processes;   // the last program that had the id
     std::uint64_t sampleNs = 0;            // between two samples of a busy core; 0: the recording doesn't say
+    std::uint64_t ticksPerSecond = 10000000;   // of the times
+    std::uint64_t startedAt = 0;           // seconds since 1970, UTC; 0: not known
     std::uint64_t lostEvents = 0;
     std::uint64_t unknownThreads = 0;      // samples left out: no process is known for their thread
     std::uint64_t otherStacks = 0;         // stacks that belong to no sample
