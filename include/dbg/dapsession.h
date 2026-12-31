@@ -63,6 +63,7 @@ public:
     Result children(const std::string& expression, std::vector<Variable>& out, std::size_t maxChildren = kMaxChildren) override;
     // gdb doesn't call the program's functions for it; lldb does.
     EvalResult evaluate(const std::string& expression) override;
+    bool expressionsRunCode() const override;
     Result readMemory(std::uint64_t address, std::size_t length, std::vector<std::uint8_t>& out) override;
     Result registers(std::vector<RegisterValue>& out) override;
     Result modules(std::vector<ModuleInfo>& out) override;

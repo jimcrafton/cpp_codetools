@@ -752,7 +752,9 @@ struct DapSession::Impl {
                 signal = static_cast<std::uint32_t>(std::strtoul(ask("output $_siginfo.si_signo").c_str(), nullptr, 10));
             }
         }
-        const bool interrupted = reason == "pause" || ((signal == 2 || signal == 19) && (breakAsked || quiet));
+        // lldb-dap 20 on a busy computer: "step", though nothing steps.
+        const bool stopSign = signal == 2 || signal == 19 || (reason == "step" && !stepping);
+        const bool interrupted = reason == "pause" || (stopSign && (breakAsked || quiet));
 
         if (quiet) {
             quiet = false;
@@ -1711,6 +1713,10 @@ EvalResult DapSession::evaluate(const std::string& expression) {
         result.error = done.error;
     }
     return result;
+}
+
+bool DapSession::expressionsRunCode() const {
+    return !impl_->gdb();
 }
 
 Result DapSession::readMemory(std::uint64_t address, std::size_t length, std::vector<std::uint8_t>& out) {

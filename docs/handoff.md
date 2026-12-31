@@ -5,8 +5,9 @@ the move is done.*
 
 ## Where the work stands
 
-- **Remote hosts (feature 41):** RH-0 to RH-3 and the debugger interface of RH-4 are committed; `dbg::DapSession` is built and tested. Next is F5 on the
-  host, only when the user says so. Details and one open design point: `remote-host-plan.md`, "Where RH-4 stands".
+- **Remote hosts (feature 41):** RH-0 to RH-3 and `dbg::DapSession` are committed; F5 and Ctrl+F5 on the host are built (2026-12-30). Left of RH-4:
+  core dumps and program input, only when the user says so. Details: `remote-host-plan.md`,
+  "Where RH-4 stands".
 - **Installer (feature 40):** done. The MSI has never been installed anywhere; it waits for a clean PC.
 - **Crash containment test:** fixed; cause in `ide-plan.md`, "libclang quarantine".
 - **GUI tests, 2026-12-30:** `CodetoolsRunGui.*` and `CodetoolsDebugGui.*` run after the debugger interface change: all 13 passed.

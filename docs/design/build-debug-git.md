@@ -39,6 +39,11 @@ Run on Host builds the same way, then hands the program to `HostWorkController`:
 sends it to a folder of its own, and `remote::HostProcess` runs it with its output in the same tab. The agent keeps a list of what it was sent
 (hash, size, time) beside the work folder, which is how it tells a file changed on the host from one that is only old.
 
+F5 and Ctrl+F5 start a program on the host when it was built there (`RunTarget`'s `makeHostPlan` keeps it inside the project's work folder) or is a
+Linux program built here. For F5, `HostWorkController` asks the host what debuggers it has (`remote/debuggers.h`), makes a `dbg::DapSession` over the
+agent, and hands it over with `onDebugReady`. While connected, `run.start`, `debug.continue` and `debug.restart` are host commands
+(`Command::usesHost`): what they start is known only after the build, and a script or MCP may not start anything there.
+
 Launch settings are saved in the project folder, so a cloned repository can supply them. They are used only when the user starts
 something, and a program or working folder on another computer is refused before it is looked at.
 
@@ -49,12 +54,16 @@ DebugPanels, gutter marks   (UI)
         |
 DebugController             polls the snapshot, holds the Locals and Watch trees (UI thread, no views)
         |
-dbg::IDebugSession <------  dbg::DebugService   (debug_* commands for MCP and Python)
-        |
-dbg::DebugSession          Windows' debugger          dbg::DapSession     lldb-dap or gdb (not in the IDE yet)
+dbg::SwitchSession <------  dbg::DebugService   (debug_* commands for MCP and Python)
+        |                   one dbg::IDebugSession at a time
+dbg::DebugSession          Windows' debugger          dbg::DapSession     lldb-dap or gdb on a host
         |                                                     |
 engine thread: dbgeng                                 worker thread: DAP over a dbg::DapPipe
 ```
+
+`SwitchSession` stays in place while the debugger behind it changes, so nobody has to follow a new session. Only `launchOn()` (the user's F5 on a
+host) leaves Windows' debugger; launch, attach and open dump go back to it. Source breakpoints and the exception policy go along. lldb's expressions
+can call `system()`, so `DebugService` wants the full policy for them (`expressionsRunCode()`), and a breakpoint with a condition stays at home.
 
 dbgeng wants all its calls on one thread and blocks while the program runs. `DebugSession` hides that: it owns the engine thread, and its
 methods may be called from any other. Run-control calls return at once. `snapshot()` gives a versioned copy of the state, and

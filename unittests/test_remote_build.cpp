@@ -4,6 +4,7 @@
 #include "tempfolder.h"
 
 #include <remote/cmakebackend.h>
+#include <remote/debuggers.h>
 
 #include <build/presets.h>
 #include <build/session.h>
@@ -253,4 +254,101 @@ TEST_F(RemoteBuild, WhatCantBeBuiltThereSaysWhy) {
     ASSERT_EQ(session_.selected(), "default-debug");
     EXPECT_TRUE(run(build::Action::Build).succeeded) << outputOf(session_);
     EXPECT_EQ(there("out/build/default-debug/tiny"), "seven 7");
+}
+
+// F5 on the host: what was built there stops on the line of the file here, with its arguments, folder and variables.
+TEST_F(RemoteBuild, WhatWasBuiltThereIsDebuggedFromHere) {
+    project_.write("main.cpp", "#include <cstdio>\n#include <cstdlib>\n#include <unistd.h>\nint helper();\nint main(int argc, char** argv) {\n    char folder[1000];\n    int seven = helper();\n"
+                               "    std::printf(\"%s|%s|%s|%d|%s\\n\", getcwd(folder, 1000), argv[argc - 1], std::getenv(\"GREETING\"), seven, std::getenv(\"HOME\"));\n    return 3;\n}\n");
+    ASSERT_TRUE(run(build::Action::Build).succeeded) << outputOf(session_);
+    const std::string source = home_.folder() + "/.codetools/work/proj/src";
+    const std::shared_ptr<Agent> agent(std::shared_ptr<Agent>(), &host_->agent);
+    const std::atomic<bool> cancel{false};
+    std::string error;
+    const std::vector<HostTool> tools = toolsOn(agent, cancel, error);
+    ASSERT_EQ(error, "");
+    dbg::LaunchOptions options;
+    options.host = "Here";
+    options.exe = fs::u8path(source + "/out/linux/tiny");
+    options.args = shellQuote("a 'b' \\ $HOME");
+    options.cwd = fs::u8path(source + "/lib");
+    options.environment = hostEnvironment(agent, home_.folder(), {{"GREETING", "hi = there"}}, cancel, error);
+    ASSERT_EQ(error, "");
+
+    // The unpacked lldb needs its libraries, so it is a script: picked by hand, with a full path.
+    const std::string lldb = wsl("printf %s ~/.cache/codetools-tests/lldb/20/usr/lib");
+    std::vector<std::string> wanted;
+    if (wsl("command -v gdb") != "") {
+        wanted.push_back("gdb");
+    }
+    if (wsl("test -x " + lldb + "/llvm-20/bin/lldb-dap && echo yes") == "yes") {
+        const std::string libraries = lldb + "/x86_64-linux-gnu:" + lldb + "/llvm-20/lib";
+        const std::string python = lldb + "/python3/dist-packages:" + lldb + "/llvm-20/lib/python3/dist-packages";
+        wanted.push_back(home_.folder() + "/lldb-dap");
+        wsl("printf '%s\\n' '#!/bin/sh' 'export LD_LIBRARY_PATH=" + libraries + " PYTHONPATH=" + python + "' 'exec " + lldb + "/llvm-20/bin/lldb-dap' > " + wanted.back() + " && chmod +x " + wanted.back());
+    }
+    if (wanted.empty()) {
+        GTEST_SKIP() << "no gdb or lldb in WSL";
+    }
+    for (const std::string& name : wanted) {
+        SCOPED_TRACE(name);
+        const std::optional<HostDebugger> debugger = chooseDebugger(tools, name, error);
+        ASSERT_TRUE(debugger) << error;
+        const std::unique_ptr<dbg::DapSession> session = debugSession(agent, *debugger, home_.folder(), PathMap(project_.path(), source));
+        ASSERT_TRUE(session->addBreakpoint(project_.path() / "lib" / "helper.cpp", 1).ok);
+        ASSERT_TRUE(session->launch(options).ok);
+        dbg::Snapshot s = session->waitForStop();
+        ASSERT_EQ(s.state, dbg::SessionState::Paused) << s.error << session->console();
+        ASSERT_TRUE(session->resume().ok);
+        s = session->waitForStop();
+        ASSERT_EQ(s.stop.kind, dbg::StopKind::Breakpoint) << s.error << session->console();
+        EXPECT_EQ(s.current.file, project_.path() / "lib" / "helper.cpp");
+        EXPECT_EQ(s.current.line, 1u);
+        ASSERT_GE(s.stack.size(), 2u);
+        EXPECT_EQ(s.stack[1].where.file, project_.path() / "main.cpp");
+        ASSERT_TRUE(session->resume().ok);
+        s = session->waitForStop();
+        EXPECT_EQ(s.state, dbg::SessionState::Exited);
+        EXPECT_EQ(s.exitCode.value_or(0), 3u);
+        EXPECT_NE(session->console().find(source + "/lib|a 'b' \\ $HOME|hi = there|7|" + home_.folder()), std::string::npos) << session->console();
+    }
+}
+
+TEST(HostDebuggers, TheBestOneOrTheUsersOwn) {
+    using Adapter = dbg::DapSession::Adapter;
+    const HostTool gdb{"gdb", "/usr/bin/gdb", "GNU gdb (Ubuntu 15.1-1ubuntu1~24.04.1) 15.1"};
+    const HostTool fedora{"gdb", "/usr/bin/gdb", "GNU gdb (Fedora Linux) 16.2-1.fc41"};
+    const HostTool gdb12{"gdb", "/usr/bin/gdb", "GNU gdb (Ubuntu 12.1-0ubuntu1~22.04) 12.1"};
+    const HostTool lldb18{"lldb-dap", "/usr/bin/lldb-dap", "Ubuntu LLVM version 18.1.3"};
+    const HostTool lldb20{"lldb-dap-20", "/usr/bin/lldb-dap-20", "Ubuntu LLVM version 20.1.2"};
+    const HostTool lldb23{"lldb-dap", "/opt/lldb-dap", "LLVM version 23.1.8"};
+    const HostTool other{"cmake", "/usr/bin/cmake", "cmake version 99.0"};
+    std::string error;
+    const auto program = [&error](const std::vector<HostTool>& tools, const std::string& wanted = {}) {
+        error.clear();
+        const std::optional<HostDebugger> found = chooseDebugger(tools, wanted, error);
+        return found ? (found->adapter == Adapter::Gdb ? "gdb " : "lldb ") + found->program : std::string();
+    };
+    EXPECT_EQ(program({other, gdb, lldb20}), "lldb /usr/bin/lldb-dap-20");
+    EXPECT_EQ(program({lldb20, lldb23}), "lldb /opt/lldb-dap");
+    EXPECT_EQ(program({lldb18, gdb}), "gdb /usr/bin/gdb") << "that lldb-dap is too old";
+    EXPECT_EQ(program({lldb18, lldb20}), "lldb /usr/bin/lldb-dap-20");
+    EXPECT_EQ(program({fedora}), "gdb /usr/bin/gdb");
+    EXPECT_EQ(program({other}), "");
+    EXPECT_NE(error.find("install"), std::string::npos) << error;
+    EXPECT_EQ(program({lldb18, gdb12, {"lldb-dap-21", "/x", ""}}), "");
+    EXPECT_NE(error.find("Too old: /usr/bin/lldb-dap (Ubuntu LLVM version 18.1.3), /usr/bin/gdb"), std::string::npos) << error;
+    EXPECT_EQ(program({lldb20, gdb}, "gdb"), "gdb /usr/bin/gdb");
+    EXPECT_EQ(program({lldb18, gdb}, "lldb"), "lldb /usr/bin/lldb-dap") << "picked by hand";
+    EXPECT_EQ(program({}, "/opt/my tools/lldb-dap"), "lldb /opt/my tools/lldb-dap");
+    EXPECT_EQ(program({}, "gdb-16"), "gdb gdb-16");
+    for (const char* bad : {"bin/gdb", "rm", "/usr/bin/", "/gdb/sh"}) {
+        EXPECT_EQ(program({gdb}, bad), "") << bad;
+        EXPECT_NE(error.find(bad), std::string::npos) << error;
+    }
+    const std::string setting = "Dev box = gdb; Ubuntu=/opt/llvm/bin/lldb-dap ;; nonsense";
+    EXPECT_EQ(debuggerSetting(setting, "dev box"), "gdb");
+    EXPECT_EQ(debuggerSetting(setting, "Ubuntu"), "/opt/llvm/bin/lldb-dap");
+    EXPECT_EQ(debuggerSetting(setting, "nonsense"), "");
+    EXPECT_EQ(debuggerSetting("", "Ubuntu"), "");
 }

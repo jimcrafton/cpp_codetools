@@ -1650,6 +1650,9 @@ DebugSession::DebugSession() : impl_(std::make_unique<Impl>()) {}
 DebugSession::~DebugSession() = default;
 
 Result DebugSession::launch(const LaunchOptions& options) {
+    if (!options.host.empty()) {
+        return Result::fail("the program is on " + options.host + ", not on this computer");
+    }
     {
         std::lock_guard<std::mutex> lock(impl_->mu);
         if (impl_->snap.state != SessionState::Idle && impl_->snap.state != SessionState::Exited) {

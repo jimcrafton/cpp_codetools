@@ -17,7 +17,7 @@ constexpr std::size_t kMaxVersion = 200;
 const std::vector<std::vector<std::string>>& tools() {
     static const std::vector<std::vector<std::string>> names = {
         {"g++"}, {"clang++"}, {"cmake"}, {"ninja"}, {"make"}, {"git"},
-        {"lldb-dap", "lldb-dap-24", "lldb-dap-23", "lldb-dap-22", "lldb-dap-21", "lldb-dap-20"}, {"gdb"}};
+        {"lldb-dap"}, {"lldb-dap-24", "lldb-dap-23", "lldb-dap-22", "lldb-dap-21", "lldb-dap-20"}, {"gdb"}};
     return names;
 }
 
@@ -236,7 +236,7 @@ void ToolsJob::run() {
                     }
                 }
                 mcp::ResultBuilder fields;
-                fields.str("name", names.front()).str("path", path.string()).str("version", version);
+                fields.str("name", name).str("path", path.string()).str("version", version);
                 link_.send(channel_, "tool", fieldsOf(fields));
                 return;
             }

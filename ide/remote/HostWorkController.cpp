@@ -9,11 +9,16 @@
 #include "../WorkspaceController.h"
 #include "../git/GitController.h"
 
+#include <Settings.h>
+
 #include <remote/cmakebackend.h>
+#include <remote/debuggers.h>
 #include <remote/elf.h>
+#include <remote/shell.h>
 #include <remote/work.h>
 
 #include <newui/runloop.h>
+#include <newui/utils.h>
 
 #include <chrono>
 #include <cstdio>
@@ -158,13 +163,36 @@ namespace codetools
         const std::string host = hosts_->host().name;
         const std::string area = remote::kRunArea + remote::nameFrom(program.target.empty() ? program.exe.stem().u8string() : program.target);
         const std::string work = workspace_->hostWork();
-        const std::string there = hosts_->info().home + "/.codetools/work/" + work + "/" + area;
-        const std::string name = program.exe.filename().u8string();
-        context_->output->clearProgram();
-        context_->output->showProgram();
-        OutputController::appendProgram("> " + name + " on " + host);
+        const std::string source = workFolder() + "/" + remote::kSourceArea;
+        const std::string there = workFolder() + "/" + area;
+        const std::string name = program.there.empty() ? program.exe.filename().u8string() : program.there.substr(program.there.rfind('/') + 1);
+        using Settings = CodeToolsVsix::Settings;
+        const std::string wanted = remote::debuggerSetting(newui::wideToUtf8(Settings::instance().getString(Settings::kRemoteDebuggers)), host);
+        if (!program.debug)
+        {
+            context_->output->clearProgram();
+            context_->output->showProgram();
+            OutputController::appendProgram("> " + name + " on " + host);
+        }
+        if (!program.there.empty())
+        {
+            remote::HostProcessOptions options;
+            options.args = { program.there };
+            options.args.insert(options.args.end(), program.args.begin(), program.args.end());
+            options.cwd = program.cwdThere;
+            options.env.assign(program.env.begin(), program.env.end());
+            if (!program.debug)
+            {
+                launch(hosts_->agent(), host, name, options);
+                context_->commands->invalidate();
+                return true;
+            }
+            context_->status("Starting the debugger on " + host + "...");
+            start([this, agent = hosts_->agent(), info = hosts_->info(), program, host, wanted, options, source]() { return prepareDebug(agent, info, host, wanted, program, options, source); });
+            return true;
+        }
         context_->status("Sending " + name + " to " + host + "...");
-        start([this, agent = hosts_->agent(), info = hosts_->info(), folder = workspace_->folder(), program, host, area, work, there, name]() -> std::function<void()> {
+        start([this, agent = hosts_->agent(), info = hosts_->info(), folder = workspace_->folder(), program, host, area, work, there, name, wanted]() -> std::function<void()> {
             remote::PushResult result;
             const std::optional<remote::Program> needs = remote::readProgram(program.exe);
             result.error = needs ? remote::cannotRun(*needs, info) : "it is not a program for Linux";
@@ -182,8 +210,8 @@ namespace codetools
             }
             if (!result.error.empty())
             {
-                return [this, host, name, result]() {
-                    OutputController::appendProgram("== not started: " + result.error + " ==");
+                return [this, host, name, program, result]() {
+                    notStarted(program, result.error);
                     context_->status(name + " can't run on " + host + ": " + result.error);
                 };
             }
@@ -204,18 +232,85 @@ namespace codetools
             options.args = { there + "/" + name };
             options.args.insert(options.args.end(), program.args.begin(), program.args.end());
             options.env.assign(program.env.begin(), program.env.end());
-            return [this, agent, host, name, there, result, options]() {
+            std::function<void()> debug;
+            if (program.debug && result.error.empty() && result.conflicts.empty())
+            {
+                debug = prepareDebug(agent, info, host, wanted, program, options, {});
+            }
+            return [this, agent, host, name, there, program, result, options, debug]() {
                 report(host, there, result);
-                if (!result.error.empty() || cancel_)
+                if (!result.error.empty() || !result.conflicts.empty() || cancel_)
                 {
-                    OutputController::appendProgram(result.conflicts.empty() ? "== not started: " + (result.error.empty() ? "stopped" : result.error) + " =="
-                                                                             : "== not started: files it was sent with were changed on the host (Output, IDE tab) ==");
+                    notStarted(program, !result.conflicts.empty() ? "files it was sent with were changed on the host (Output, IDE tab)" : result.error.empty() ? "stopped" : result.error);
+                    return;
+                }
+                if (debug)
+                {
+                    debug();
                     return;
                 }
                 launch(agent, host, name, options);
             };
         });
         return true;
+    }
+
+    std::string HostWorkController::workFolder() const
+    {
+        return hosts_->info().home + "/.codetools/work/" + workspace_->hostWork();
+    }
+
+    void HostWorkController::notStarted(const Program& program, const std::string& why)
+    {
+        if (program.debug)
+        {
+            say("Not started: " + why);
+            return;
+        }
+        OutputController::appendProgram("== not started: " + why + " ==");
+    }
+
+    std::function<void()> HostWorkController::prepareDebug(const std::shared_ptr<remote::Agent>& agent, const remote::HostInfo& info, const std::string& host, const std::string& wanted,
+                                                           const Program& program, const remote::HostProcessOptions& there, const std::string& source)
+    {
+        std::string error;
+        std::optional<remote::HostDebugger> debugger;
+        std::vector<std::string> environment;
+        const std::vector<remote::HostTool> tools = remote::toolsOn(agent, cancel_, error);
+        if (error.empty())
+        {
+            debugger = remote::chooseDebugger(tools, wanted, error);
+            error = error.empty() ? "" : "no debugger on " + host + ": " + error;
+        }
+        if (error.empty() && !there.env.empty())
+        {
+            environment = remote::hostEnvironment(agent, info.home, there.env, cancel_, error);
+        }
+        if (!error.empty())
+        {
+            return [this, program, error]() { notStarted(program, error); };
+        }
+        return [this, agent, info, host, program, there, source, debugger = *debugger, environment]() {
+            if (cancel_)
+            {
+                notStarted(program, "stopped");
+                return;
+            }
+            DebugStart start;
+            start.target = program.target;
+            start.options.host = host;
+            start.options.exe = std::filesystem::u8path(there.args.front());
+            start.options.cwd = std::filesystem::u8path(there.cwd);
+            for (std::size_t i = 1; i < there.args.size(); ++i)
+            {
+                start.options.args += (i == 1 ? "" : " ") + remote::shellQuote(there.args[i]);   // DapSession splits them as a shell does
+            }
+            start.options.environment = environment;
+            start.debugger = remote::debugSession(agent, debugger, info.home,
+                                                  source.empty() ? std::nullopt : std::optional<remote::PathMap>(std::in_place, workspace_->folder(), source));
+            say("Debugging " + start.options.exe.filename().u8string() + " on " + host + " with " + debugger.program);
+            onDebugReady.syncCallFirst(*this, start);
+        };
     }
 
     void HostWorkController::launch(const std::shared_ptr<remote::Agent>& agent, const std::string& host, const std::string& name, const remote::HostProcessOptions& wanted)

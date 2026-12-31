@@ -488,6 +488,8 @@ add_library(cppdebug STATIC
     src/dbg/dapsession.cpp
     src/dbg/dapreader.cpp
     include/dbg/dapsession.h
+    src/dbg/switchsession.cpp
+    include/dbg/switchsession.h
     include/dbg/dapreader.h
     include/dbg/dappipe.h
     src/dbg/bobruntime.cpp
@@ -700,6 +702,8 @@ add_library(remote STATIC
     src/remote/elf.cpp
     src/remote/process.cpp
     src/remote/debugpipe.cpp
+    src/remote/debuggers.cpp
+    include/remote/debuggers.h
     include/remote/debugpipe.h
     src/remote/cmakebackend.cpp
     include/remote/cmakebackend.h
@@ -713,7 +717,7 @@ add_library(remote STATIC
     include/remote/link.h
     include/remote/agent.h)
 target_include_directories(remote PUBLIC include)
-target_link_libraries(remote PUBLIC cppbuild mcp PRIVATE git paths cmakemodel)
+target_link_libraries(remote PUBLIC cppbuild cppdebug mcp PRIVATE git paths cmakemodel)
 if(MSVC)
     target_compile_options(remote PRIVATE /utf-8)
 endif()

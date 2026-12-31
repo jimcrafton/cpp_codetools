@@ -287,7 +287,7 @@ namespace codetools
             {
                 for (const Tool& tool : tools)
                 {
-                    if (tool.name == name)
+                    if (tool.name == name || tool.name.rfind(name + "-", 0) == 0)   // lldb-dap-20
                     {
                         any = true;
                         OutputController::append(std::string("    ") + kind.title + ": " + (tool.version.empty() ? tool.name : tool.version) + "  (" + tool.path + ")");

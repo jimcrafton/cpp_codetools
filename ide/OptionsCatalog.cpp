@@ -205,6 +205,9 @@ namespace codetools
             textOption(S::kRemoteHosts, "Remote Hosts", "Hosts",
                        "The Linux and Mac computers you connect to, separated by ;. Such as Dev box = ssh me@devbox; Ubuntu = wsl Ubuntu. "
                        "ssh uses your own ssh config and keys."),
+            textOption(S::kRemoteDebuggers, "Remote Hosts", "Debuggers",
+                       "The debugger on a host, when you want another than the one codetools picks: Dev box = gdb; Ubuntu = /opt/llvm/bin/lldb-dap. "
+                       "Otherwise lldb-dap 20 or later, else gdb 14 or later."),
             intOption(S::kClaudeMaxTurns, "Claude/Panel", "Steps per prompt",
                       "Model calls per prompt before the panel stops and offers Continue.", 1, 500, "steps"),
             textOption(S::kClaudeModels, "Claude/Panel", "Models",

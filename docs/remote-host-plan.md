@@ -1,6 +1,6 @@
 # Remote host development: plan
 
-*Drafted 2026-12-29 against commit 6513e49; revised the same day: a small agent on the host comes first, and LLDB is the preferred debugger. Feature 41 in `feature-roadmap.md`. Built so far: RH-0 to RH-3, and the debugger's side of RH-4 ("Where RH-4 stands").*
+*Drafted 2026-12-29 against commit 6513e49; revised the same day: a small agent on the host comes first, and LLDB is the preferred debugger. Feature 41 in `feature-roadmap.md`. Built so far: RH-0 to RH-3, and RH-4 but for core dumps and program input ("Where RH-4 stands").*
 
 Goal: codetools on Windows pushes the open project to a Linux machine, builds it there with problems back in the editors, runs it, and debugs it with F5.
 
@@ -228,9 +228,12 @@ RH-2, RH-3 and RH-4.
 
 ### Where RH-4 stands (2026-12-30)
 
-Done: the interface (69b8514), and `dbg::DapSession` (`include/dbg/dapsession.h`), which nothing in the IDE uses yet. **Next, when the user says so:**
-`LaunchOptions` with the host and the program's path there, and F5 / Ctrl+F5 on the host.
+Done: the interface (69b8514), `dbg::DapSession` (116f366), and **F5 / Ctrl+F5 on the host** in the IDE. Left: core dumps, program input, RH-5.
 
+- **F5 on the host.** `LaunchOptions::host`, `dbg::SwitchSession`, `remote/debuggers.h` and `HostWorkController::onDebugReady`: how they fit together is
+  in `design/build-debug-git.md`. Tested in WSL (unit tests, and a GUI test with gdb) with gdb 15.1 and lldb-dap 20.1.2: a project built there stops on the line of the file here.
+- **The panels wait for the host.** Locals and watches are read on the UI thread at each stop, as for Windows' debugger. Each answer may take up to
+  10 s when the debugger hangs, and the window waits with it. Not measured over a slow network.
 - **The pieces.** `DapReader` splits the messages (32 MB each at most, 64 levels). `DapPipe` is the debugger's input and output: `remote::AgentPipe`
   on a host, `remote::LocalPipe` on this computer. `DapSession` has one worker thread, as `DebugSession` has. `terminate()` doesn't wait for a
   debugger that hangs.
@@ -257,17 +260,13 @@ What the debuggers do differently (spike rerun 2026-12-30), all handled inside `
 
 A program ended by a signal has the exit code 128 + signal, as in a shell.
 
-**To decide before Claude or scripts get such a session:** `evaluate` on lldb calls functions of the program, so `system("...")` runs a command on
-the host. That is as much as the console can do, but Claude may use `debug_evaluate` without a question. gdb is told not to call functions
-(`may-call-functions off`), and `$_shell` is refused. lldb-dap has no such setting that we know of; the choices are to put
-evaluate and breakpoint conditions on lldb behind the full level, or to refuse calls in the text.
+**Expressions on lldb** (decided 2026-12-30): `evaluate` on lldb calls functions of the program, so
+`system("...")` runs a command on the host. That is as much as the console can do, so `debug_evaluate`, `debug_children` and breakpoint conditions need
+the full level there (`IDebugSession::expressionsRunCode()`). A conditional breakpoint set earlier is left out on the host, because Claude may have set
+it. gdb is told not to call functions (`may-call-functions off`), and `$_shell` is refused, so nothing changes there.
 
 bob: LX-18 to LX-20 in its `docs/porting.md` (debug information for Linux, gdb, lldb) were not started on 2026-12-30, so a bob program can run on
 the host but not be debugged there yet.
-
-Open design point: `DebugService`, and `DebuggerHostController` through `DebuggerController::session()`, keep a reference to one session. Changing
-between the local and the host's debugger needs a session that stays put and forwards to the current one (or similar), and has to carry the
-breakpoints over.
 
 The debugger GUI tests ran on 2026-12-30 after the interface change: all 13 passed.
 Remote hosts so far were

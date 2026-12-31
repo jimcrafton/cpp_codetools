@@ -277,7 +277,22 @@ namespace codetools
 
     dbg::Result DebuggerController::launch(const dbg::LaunchOptions& options, const std::string& target)
     {
-        const dbg::Result result = debug_.start(options);
+        return started(debug_.start(options), options, target);
+    }
+
+    dbg::Result DebuggerController::launchOn(std::unique_ptr<dbg::IDebugSession> debugger, const dbg::LaunchOptions& options, const std::string& target)
+    {
+        const dbg::Result result = started(debug_.startOn(std::move(debugger), options), options, target);
+        if (const std::size_t held = debug_.breakpointsHeldBack(); result.ok && held > 0)
+        {
+            OutputController::append("debugger: " + std::to_string(held) + (held == 1 ? " breakpoint with a condition is" : " breakpoints with conditions are") +
+                                     " left out on " + options.host + ": its debugger's conditions can run commands there. Back on this computer you have " + (held == 1 ? "it" : "them") + " again.");
+        }
+        return result;
+    }
+
+    dbg::Result DebuggerController::started(const dbg::Result& result, const dbg::LaunchOptions& options, const std::string& target)
+    {
         launched_ = result.ok ? std::optional<Launch>(Launch{options, target}) : std::nullopt;
         report("Debug start", result);
         return result;

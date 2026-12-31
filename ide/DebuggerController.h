@@ -47,6 +47,8 @@ namespace codetools
         dbg::Result startLaunch();   // launchChoice()
         // A failure is in the Output panel too. `target`: what was built for it, empty for a program that was picked.
         dbg::Result launch(const dbg::LaunchOptions& options, const std::string& target = {});
+        // A program on a host (options.host), with a debugger that runs there. Only for the user's F5.
+        dbg::Result launchOn(std::unique_ptr<dbg::IDebugSession> debugger, const dbg::LaunchOptions& options, const std::string& target);
         struct Launch
         {
             dbg::LaunchOptions options;
@@ -94,6 +96,7 @@ namespace codetools
         void beforeDestruction() override;
 
     private:
+        dbg::Result started(const dbg::Result& result, const dbg::LaunchOptions& options, const std::string& target);
         void refreshMarks();
         void askLaunch();   // Start Debugging...
         void applySettings();

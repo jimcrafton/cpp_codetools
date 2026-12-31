@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dbg/isession.h"
+#include "dbg/switchsession.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -44,6 +45,10 @@ namespace CodeToolsVsix
         dbg::Result start(const std::filesystem::path& exe, const std::string& args = {});
         // Full form: an empty cwd means the exe's folder.
         dbg::Result start(const dbg::LaunchOptions& options);
+        // With another debugger, for a program that isn't on this computer: until the next start(), attach() or openDump().
+        dbg::Result startOn(std::unique_ptr<dbg::IDebugSession> debugger, const dbg::LaunchOptions& options);
+        // Breakpoints that wait at home meanwhile (dbg::SwitchSession).
+        std::size_t breakpointsHeldBack() const { return session_->heldBack(); }
         // Attach to a running process (symbolPath: folders with its symbols; defaults to nothing extra).
         dbg::Result attach(std::uint32_t pid, const paths::SymbolPath& symbolPath = {});
         // Open a crash dump for inspection only.
@@ -134,6 +139,8 @@ namespace CodeToolsVsix
         std::string selectedLanguage() const;
 
     private:
+        template <typename Launch>
+        dbg::Result startWith(dbg::LaunchOptions options, Launch launch);
         const dbg::BreakpointInfo* breakpointAt(const dbg::Snapshot& snapshot, const std::filesystem::path& file, std::uint32_t line) const;
         void reloadInspection(bool sameFrame);
         void report(const dbg::Snapshot& snapshot, bool newStop = false);
@@ -150,7 +157,7 @@ namespace CodeToolsVsix
         std::map<std::string, std::string> previous_;  // key -> value at the last stop, for the changed tint
         std::uint32_t selectedFrame_ = 0;
         dbg::Snapshot last_;
-        std::unique_ptr<dbg::IDebugSession> session_;   // never null
+        std::unique_ptr<dbg::SwitchSession> session_;   // never null
         ChangedHandler changed_;
         std::uint64_t reportedVersion_ = 0;
         bool runPastInitialBreak_ = false;   // set by a launch; poll() resumes once past the loader's first stop

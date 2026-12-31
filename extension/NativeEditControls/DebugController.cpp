@@ -12,7 +12,6 @@
 #include <algorithm>
 #include <cctype>
 #include <map>
-#include <stdexcept>
 #include <system_error>
 
 namespace CodeToolsVsix
@@ -34,12 +33,8 @@ namespace CodeToolsVsix
     {
     }
 
-    DebugController::DebugController(std::unique_ptr<dbg::IDebugSession> session) : session_(std::move(session))
+    DebugController::DebugController(std::unique_ptr<dbg::IDebugSession> session) : session_(std::make_unique<dbg::SwitchSession>(std::move(session)))
     {
-        if (session_ == nullptr)
-        {
-            throw std::runtime_error("DebugController::DebugController: no session");
-        }
     }
 
     const char* DebugController::stateName(dbg::SessionState state)
@@ -63,15 +58,25 @@ namespace CodeToolsVsix
         return start(options);
     }
 
-    dbg::Result DebugController::start(const dbg::LaunchOptions& given)
+    dbg::Result DebugController::start(const dbg::LaunchOptions& options)
     {
-        dbg::LaunchOptions options = given;
+        return startWith(options, [this](const dbg::LaunchOptions& all) { return session_->launch(all); });
+    }
+
+    dbg::Result DebugController::startOn(std::unique_ptr<dbg::IDebugSession> debugger, const dbg::LaunchOptions& options)
+    {
+        return startWith(options, [this, &debugger](const dbg::LaunchOptions& all) { return session_->launchOn(std::move(debugger), all); });
+    }
+
+    template <typename Launch>
+    dbg::Result DebugController::startWith(dbg::LaunchOptions options, Launch launch)
+    {
         if (options.cwd.empty())
         {
             options.cwd = options.exe.parent_path();
         }
         runPastInitialBreak_ = true;
-        const dbg::Result result = session_->launch(options);
+        const dbg::Result result = launch(options);
         if (!result.ok)
         {
             runPastInitialBreak_ = false;

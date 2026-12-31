@@ -84,6 +84,7 @@ List your machines in **Options > Remote Hosts**, separated by `;`: `Dev box = s
 | Tools > Push to Host | Saves your files and sends the project |
 | Debug > Run on Host | Builds the target here, sends the program, and runs it there. Its output is in Output's Program tab; Shift+F5 stops it |
 | Build > Build, with the host picked in the **Build Host** toolbar | Sends the project and builds it there (CMake) |
+| F5, Ctrl+F5, with the host picked in the Build Host toolbar | Builds there, and debugs or runs the program there |
 | Tools > Open Terminal on Host... | A shell there |
 
 **What is sent.** The files git knows, and new ones it doesn't ignore, to `~/.codetools/work/<project>-<id>/src`. Only what changed is sent, and a file you
@@ -95,8 +96,20 @@ them, delete them there, and push again.
 **Building on the host.** The Build Host toolbar shows while you are connected and the folder is a CMake project. Pick the host in it, and Configure,
 Build, Rebuild and Clean run there with the host's own CMake and compiler. Every build sends your changes first. Presets are those meant for the host
 (a `condition` on `${hostSystemName}`), and the build folder must be inside the project. Problems open your files here; one in a header of the host
-opens a read-only copy. Editors keep the flags of the preset you use on this computer. What is built there can't be started from codetools yet: use a
-terminal on the host. Disconnecting goes back to "This computer".
+opens a read-only copy. Editors keep the flags of the preset you use on this computer. Disconnecting goes back to "This computer".
+
+**F5 and Ctrl+F5 on the host.** With the host picked in the Build Host toolbar they build there and start the program there. A Linux program built
+here is sent and started there too, while you are connected. Breakpoints, stepping, the call stack, locals and watches work on your files here. The
+debugger is the host's own: `lldb-dap` 20 or later, else `gdb` 14 or later; install the package `lldb` or `gdb` there. To pick another, use
+**Options > Remote Hosts > Debuggers**: `Dev box = gdb; Ubuntu = /opt/llvm/bin/lldb-dap`.
+
+- **Launch Settings...** give the arguments, variables and working folder (one inside the project). A program with a window needs the host's
+  `DISPLAY` or `WAYLAND_DISPLAY` there, such as `DISPLAY=:0`.
+- What the program prints is in the Debug panel's console (F5) or Output's Program tab (Ctrl+F5). It can't read input yet.
+- Attach, crash dumps and Start Debugging... are for this computer. A program started by F5 there can't be detached.
+- bob programs run there, but without breakpoints until bobc writes debug information for Linux.
+- Only you can start something on the host. Claude and scripts can look at the stopped program and step it. With lldb, evaluating expressions and
+  conditional breakpoints need the full MCP policy, because lldb can run commands there; a breakpoint that already has a condition is left out.
 
 **Run on Host** works for any 64-bit Linux program built here. A program for another CPU, or one that needs a newer glibc than the host has, is
 refused before it is sent. **Launch Settings...** has the arguments and variables, and a list of files and folders of the project to send along. They
