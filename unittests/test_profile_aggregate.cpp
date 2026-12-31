@@ -222,6 +222,31 @@ TEST(ProfileAggregate, AgreesWithWalkingEveryStack) {
                 }
                 EXPECT_EQ(own, naive.own);
                 EXPECT_EQ(total, naive.total);
+                // Grouped by function they are the same; and by two functions together, counted the slow way.
+                std::vector<std::uint32_t> byFunction;
+                std::vector<std::uint32_t> byPair;
+                for (const Profile::Frame& frame : profile.frames) {
+                    byFunction.push_back(frame.function);
+                    byPair.push_back(frame.function / 2 == 1 ? kNone : frame.function / 2);
+                }
+                const std::vector<GroupSamples> grouped = *samplesOf(profile, tree, selection, byFunction, functions);
+                for (std::uint32_t function = 0; function < functions; ++function) {
+                    EXPECT_EQ(grouped[function].own, own.count(function) != 0 ? own[function] : 0u);
+                    EXPECT_EQ(grouped[function].total, total.count(function) != 0 ? total[function] : 0u);
+                }
+                Profile paired = profile;   // the same with each two functions made one
+                std::vector<bool> none(functions, false);
+                if (!hide) {
+                    for (Profile::Frame& frame : paired.frames) {
+                        frame.function /= 2;
+                    }
+                    Naive slow(paired, options, selection, none);
+                    const std::vector<GroupSamples> pairs = *samplesOf(profile, tree, selection, byPair, functions);
+                    for (std::uint32_t pair = 0; pair < (functions + 1) / 2; ++pair) {
+                        EXPECT_EQ(pairs[pair].own, pair == 1 ? 0u : slow.own[pair]);
+                        EXPECT_EQ(pairs[pair].total, pair == 1 ? 0u : slow.total[pair]);
+                    }
+                }
                 for (std::uint32_t function = 0; function < functions; ++function) {
                     Counts callers;
                     Counts callees;
@@ -263,6 +288,7 @@ TEST(ProfileAggregate, ANewerSelectionStopsIt) {
     add(profile, {0, 1});
     std::atomic<bool> cancelled{true};
     EXPECT_FALSE(aggregate(profile, CallTree(profile, {}), {}, &cancelled));
+    EXPECT_FALSE(samplesOf(profile, CallTree(profile, {}), {}, {0, 0}, 1, &cancelled));
     EXPECT_TRUE(CallTree(profile, {}, &cancelled).nodes().empty());
     cancelled = false;
     EXPECT_TRUE(aggregate(profile, CallTree(profile, {}, &cancelled), {}, &cancelled));

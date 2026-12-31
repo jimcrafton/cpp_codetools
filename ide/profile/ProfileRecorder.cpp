@@ -1,8 +1,10 @@
 #include "ProfileRecorder.h"
 
+#include "ProfileSource.h"
 #include "ProfileStore.h"
 
 #include <git/history.h>
+#include <profile/profile.h>
 
 #include <windows.h>
 

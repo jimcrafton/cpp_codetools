@@ -418,6 +418,7 @@ add_library(lex STATIC
     src/lex/json5_language.cpp
     src/lex/cpp_lexer.cpp
     src/lex/cpp_language.cpp
+    src/lex/cpp_loops.cpp
     src/lex/bob_lexer.cpp
     src/lex/bob_language.cpp
     src/lex/bob_outline.cpp
@@ -440,6 +441,7 @@ add_library(lex STATIC
     include/lex/json5_language.h
     include/lex/cpp_lexer.h
     include/lex/cpp_language.h
+    include/lex/cpp_loops.h
     include/lex/bob_lexer.h
     include/lex/bob_language.h
     include/lex/bob_outline.h

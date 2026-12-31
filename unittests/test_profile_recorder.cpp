@@ -302,6 +302,11 @@ TEST(ProfileRecorder, ARealRecordingOfASuspendedProgram) {
     };
     std::string table = reportOf(test.job.file);
     EXPECT_TRUE(has(table, "profile_load.exe!threeParts")) << table;
+    // Without a repository, the program's own sources are kept beside it.
+    const std::filesystem::path sources = ProfileStore::sourcesOf(test.job.file);
+    ASSERT_TRUE(std::filesystem::exists(sources));
+    EXPECT_FALSE(std::filesystem::is_empty(sources));
+    std::filesystem::remove_all(sources);
     EXPECT_FALSE(test.workLeft());
 
     // The same as the raw recording says.
@@ -329,6 +334,10 @@ TEST(ProfileStore, KeepsTheNewestAndWhatIsntItsOwn) {
     folder.write("before the fix.ctprofile", "x");
     folder.write("latest.diagsession", "x");
     folder.write("recording-old/a", "x");
+    folder.write("2026-01-01 10-00-34 a.sources/12", "x");   // its profile stays
+    folder.write("2026-01-01 10-00-12 a.sources/12", "x");   // goes now
+    folder.write("2025-01-01 10-00-12 b.sources/12", "x");   // was deleted by hand
+    folder.write("mine.sources/12", "x");
     folder.write("recording-new/a", "x");
     std::filesystem::last_write_time(folder.path() / "recording-old", std::filesystem::file_time_type::clock::now() - 48h);
     store.tidy();
@@ -340,6 +349,10 @@ TEST(ProfileStore, KeepsTheNewestAndWhatIsntItsOwn) {
     EXPECT_TRUE(std::filesystem::exists(folder.path() / "latest.diagsession"));
     EXPECT_FALSE(std::filesystem::exists(folder.path() / "recording-old"));
     EXPECT_TRUE(std::filesystem::exists(folder.path() / "recording-new"));
+    EXPECT_TRUE(std::filesystem::exists(ProfileStore::sourcesOf(files.front())));
+    EXPECT_FALSE(std::filesystem::exists(folder.path() / "2026-01-01 10-00-12 a.sources"));
+    EXPECT_FALSE(std::filesystem::exists(folder.path() / "2025-01-01 10-00-12 b.sources"));
+    EXPECT_TRUE(std::filesystem::exists(folder.path() / "mine.sources"));
 
     const ProfileStore none(folder.path() / "not there");
     none.tidy();

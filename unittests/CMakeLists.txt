@@ -81,6 +81,7 @@ add_executable(lex_tests
     lex/lexer_base_tests.cpp
     lex/json5_lexer_tests.cpp
     lex/cpp_lexer_tests.cpp
+    lex/cpp_loops_tests.cpp
     lex/json5_parser_tests.cpp
     lex/json5_edit_tests.cpp
     lex/json5_diff_tests.cpp

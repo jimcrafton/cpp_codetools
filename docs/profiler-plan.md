@@ -427,6 +427,13 @@ The Performance panel (US-0 to US-2) and heap snapshots (HS-0 to HS-2) have thei
 - **In a flame graph** calls too narrow to see are merged into one box, "12 more". Boxes and bands leave out namespaces and template arguments; the tooltip has the full name.
 - **Keys:** Alt+F2 and Shift+Alt+F2. The recorder no longer runs `codetools_profile report`; the tab shows the same numbers.
 
+### As built (PF-3, 2026-12-31)
+
+- **The numbers** (part 1): `profile::samplesOf` counts samples by any group of places in the code. A line, a loop and all instances of a template are such groups, so one count, checked against the slow one, serves all three (`ide/profile/ProfileCode.h`). On both recordings the lines add up to the function table exactly.
+- **Loops come from the tokens** (`lex::cpp::loopsIn`), not from the AST: for C++17 on Windows, Clang doesn't parse the body of a template that isn't used (`-fdelayed-template-parsing`), and turning that off would change the problems every editor shows. Loops made by a macro aren't seen.
+- **The text that was compiled** is looked for on disk, among the kept copies, then in the profile's commit, always by the compiler's checksum. When a recording ends, the sources that commit doesn't have are copied to `<name>.sources` beside the `.ctprofile`, named by checksum. A repository inside the folder (`3rdparty/newui`) counts as not committed.
+- **Declarations** are found by line in the project index. Functions the compiler generated, and code the index leaves out (vendored folders), keep the PDB's name.
+
 **Order.** US-0 and US-1 first: small, useful at once, and independent of the trace reader. Then PF-0, on its own. PF-1 and PF-2 can run in parallel once the model's header is fixed, PF-2 on recordings from PF-0. PF-3 needs both. PF-4 can follow PF-1 with the plain report. HS-0 can follow PF-0, since it needs the reader's stacks and symbols; HS-1 follows PF-2, for its views.
 
 ### When, and on which branch

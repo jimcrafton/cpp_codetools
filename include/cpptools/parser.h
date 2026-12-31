@@ -99,14 +99,6 @@ struct FunctionExtent {
     std::size_t end = 0;
 };
 
-// A for, while, do or range-for of a file, from its keyword to the end of its body. Lines are 1-based.
-struct LoopExtent {
-    std::string kind;            // "for", "while", "do", "range-for"
-    std::size_t line = 0;
-    std::size_t endLine = 0;     // of its last character
-    std::size_t depth = 1;       // 2: in one other loop
-};
-
 // Move-only RAII wrapper around a libclang CXIndex. CXIndex is itself a `void*` alias (see
 // clang-c/Index.h), so it doesn't fit std::unique_ptr's pointer-to-object model cleanly - a
 // small hand-rolled wrapper is simpler here, same reasoning newui's own ClipboardScope uses for
@@ -192,10 +184,6 @@ public:
     // Every function, method, constructor and destructor defined (with a body) in the file itself, in
     // file order; nested lambdas and local classes are part of their function. Empty before update().
     std::vector<FunctionExtent> functionDefinitions() const;
-
-    // The loops written in the file itself, in file order: outer ones before those in them. One a macro makes is where the macro is
-    // used. Empty before update().
-    std::vector<LoopExtent> loops() const;
 
     // Whether the symbol at byte `offset` is a local variable or parameter of a function.
     bool isLocalAt(std::size_t offset) const;

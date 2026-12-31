@@ -15,7 +15,7 @@ unless noted. Keep dependencies pointing the way the table shows: a library that
 | `mcp` | JSON-RPC/MCP server, named pipe, policy levels, JSON helpers | `paths`, newui's json5 headers | `cppdebug_tests` |
 | `cppdebug` (`dbg/`) | Debugger over dbgeng, the one over DAP, and the MCP commands | dbgeng, `mcp`, `paths` | `cppdebug_tests` |
 | `cppbuild` (`build/`) | Build backends, processes, diagnostics, installers | `cmakemodel`, `lex`, `mcp`, bob's front end (optional) | `cppbuild_tests` |
-| `profile` | What a running program costs: readings into points, and their history. What a CPU recording says: its events joined into samples with stacks (`Trace`), one program's part of it with names and lines (`Profile`, the `.ctprofile` file), and where its time went for a part of it (`aggregate.h`: functions, call tree, callers and callees, threads over time; a `CallTree` is made once, a `Selection` only counts again), which every view and report takes its numbers from | none (std only) | `profile_tests` |
+| `profile` | What a running program costs: readings into points, and their history. What a CPU recording says: its events joined into samples with stacks (`Trace`), one program's part of it with names and lines (`Profile`, the `.ctprofile` file), and where its time went for a part of it (`aggregate.h`: functions, call tree, callers and callees, threads over time, and `samplesOf` for any group of code places; a `CallTree` is made once, a `Selection` only counts again), which every view and report takes its numbers from | none (std only) | `profile_tests` |
 | `profile_read` | Reads a recording's file (`.etl`, `.diagsession`) and PDBs, for `codetools_profile` | `profile`, zlib (newui's), DbgHelp | `profile_read_tests` |
 | `remote` | Hosts over ssh and WSL, the agent's messages, push, builds, programs and debuggers on a host (`src/agent` is the other end) | `cppbuild`, `mcp`, `git`, `paths`, `cmakemodel` | `remote_tests`; `agent_tests` on Linux |
 | `git` | Runs `git.exe` and reads its formats; line alignment, merges | `cppbuild`, `claudepanel`, `paths` | `git_tests` |
@@ -34,6 +34,7 @@ Two parsers keep exact source ranges, which is what lets the IDE change one valu
 
 - `lex::json5`: a lossless parser, a structural diff, and `setValue` / `removeValue` (`json5_edit.h`). The settings file and
   `installer.json5` are edited this way, comments kept.
+- `lex::cpp::loopsIn`: the loops of a C++ text with their lines and depth, from its tokens (`cpp_loops.h`).
 - `lex::cmake::parse`: every command and argument with its range, tolerant of half-written files. `cmakemodel` edits on top of it.
 
 ## cpptools

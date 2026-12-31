@@ -101,7 +101,8 @@ In a bob folder nothing is asked; the profile says so when it was built with `-O
 
 Each profile is kept as a `.ctprofile` file with the folder's private state, in
 `%LOCALAPPDATA%\codetools\workspaces\<folder>\profiles\`; Output's IDE tab gives its full name. The newest 20 stay; rename one to keep it
-longer. It holds the paths of your source files, so think of that before you pass one on. `latest.diagsession` is the raw recording of the last
+longer. Sources you hadn't committed when you profiled are copied to a `.sources` folder of the same name, so that their lines can still be found
+after you edit them; they are deleted with the profile, so rename both. The profile itself has no source text. It holds the paths of your source files, so think of that before you pass one on. `latest.diagsession` is the raw recording of the last
 one; Visual Studio opens it.
 
 This needs Visual Studio with its C++ tools and profiling tools on this computer (tested with 2026). Only you can start it: Claude and other MCP clients can't.

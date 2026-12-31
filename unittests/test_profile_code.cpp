@@ -1,0 +1,277 @@
+// A profile's numbers on the code as it is now: finding the text that was compiled, lines after edits, loops, and templates as one.
+#include <profile/ProfileCode.h>
+
+#include <git/client.h>
+#include <git/history.h>
+
+#include <gtest/gtest.h>
+#include <windows.h>
+
+#include <bcrypt.h>
+
+#include "tempfolder.h"
+
+#include <algorithm>
+#include <memory>
+#include <string>
+#include <vector>
+
+using namespace codetools;
+using profile::Profile;
+
+namespace {
+
+constexpr std::uint32_t kNone = Profile::kNone;
+constexpr lex::cpp::Loop::Kind kFor = lex::cpp::Loop::Kind::For;
+
+profile::Checksum checksumOf(std::string text) {
+    profile::Checksum checksum;
+    checksum.kind = profile::Checksum::Kind::Sha256;
+    checksum.bytes.resize(32);
+    EXPECT_EQ(::BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, reinterpret_cast<PUCHAR>(text.data()), static_cast<ULONG>(text.size()), checksum.bytes.data(), 32), 0);
+    return checksum;
+}
+
+// Frames given as {function, line} of file 0; stacks outermost first.
+struct Made {
+    Profile profile;
+    std::uint32_t frame(std::uint32_t function, std::uint32_t line, bool inlined = false, std::uint32_t file = 0) {
+        profile.frames.push_back({function, file, line, inlined});
+        return static_cast<std::uint32_t>(profile.frames.size() - 1);
+    }
+    void stack(const std::vector<std::uint32_t>& frames, std::size_t times = 1) {
+        std::uint32_t caller = kNone;
+        for (const std::uint32_t frame : frames) {
+            profile.nodes.push_back({caller, frame});
+            caller = static_cast<std::uint32_t>(profile.nodes.size() - 1);
+        }
+        for (std::size_t i = 0; i < times; ++i) {
+            profile.samples.push_back({profile.samples.size() * 100, 1, caller});
+        }
+    }
+};
+
+std::string textOf(const SourceCost& cost) {
+    std::string text;
+    for (const SourceCost::Line& line : cost.lines) {
+        text += std::to_string(line.line) + ": " + std::to_string(line.samples.own) + "/" + std::to_string(line.samples.total) + "\n";
+    }
+    for (const SourceCost::Loop& loop : cost.loops) {
+        text += "loop " + std::to_string(loop.extent.line) + ": " + std::to_string(loop.samples.own) + "/" + std::to_string(loop.samples.total) + "\n";
+    }
+    return text;
+}
+
+profile::CallTree treeOf(const Profile& profile) {
+    profile::CallTree::Options options;
+    options.inlined = true;
+    return profile::CallTree(profile, options);
+}
+
+cpptools::IndexedSymbol symbol(const std::string& name, std::size_t first, std::size_t last, cpptools::SymbolKind kind = cpptools::SymbolKind::Function) {
+    cpptools::IndexedSymbol made;
+    made.usr = "usr:" + name;
+    made.name = name.substr(name.rfind(':') + 1);
+    made.qualifiedName = name;
+    made.kind = kind;
+    made.extentStart.line = first;
+    made.extentEnd.line = last;
+    made.isDefinition = true;
+    return made;
+}
+
+} // namespace
+
+TEST(ProfileSourceTest, LinesFollowEditsAndChangedOnesAreGone) {
+    const std::wstring before = L"a\r\nb\r\nc\r\nd\r\ne\r\n";
+    const LineMap same;
+    EXPECT_EQ(same.now(7), 7u);
+    EXPECT_FALSE(same.now(0));
+    const LineMap above(before, L"new\nnew\na\nb\nc\nd\ne\n");   // and other line ends
+    EXPECT_EQ(above.now(1), 3u);
+    EXPECT_EQ(above.now(5), 7u);
+    const LineMap inside(before, L"a\r\nb\r\nC!\r\nd\r\ne\r\n");
+    EXPECT_EQ(inside.now(2), 2u);
+    EXPECT_FALSE(inside.now(3));
+    EXPECT_EQ(inside.now(4), 4u);
+    const LineMap across(before, L"a\r\ne\r\nf\r\n");   // b to d taken out, one added below
+    EXPECT_EQ(across.now(1), 1u);
+    EXPECT_FALSE(across.now(2));
+    EXPECT_FALSE(across.now(4));
+    EXPECT_EQ(across.now(5), 2u);
+}
+
+TEST(ProfileSourceTest, TheCompiledTextIsFoundOnDiskKeptOrCommitted) {
+    const TempFolder folder("profile_code");
+    const std::string first = "int a;\nint b;\n";
+    const std::string firstWindows = "int a;\r\nint b;\r\n";
+    folder.write("repo/Src/Main.cpp", first);
+    folder.write("repo/Src/Other.cpp", first);
+    folder.git({"init", "-q", "repo"});
+    folder.git({"-C", "repo", "add", "-A"});
+    folder.git({"-C", "repo", "commit", "-q", "-m", "first"});
+    const git::Found found = git::findRepository(folder.path() / "repo");
+    ASSERT_TRUE(found.found) << found.problem;
+    SourcePlaces places;
+    places.git = std::make_shared<git::Client>(git::findGit(build::currentEnvironment(), {}), found.repository, folder.path() / "empty");
+    places.commit = git::headOf(*places.git);
+    places.kept = folder.path() / "kept";
+    ASSERT_EQ(places.commit.size(), 40u);
+
+    const std::string path = (folder.path() / "repo" / "Src" / "Main.cpp").u8string();
+    const Profile::SourceFile committed{path, checksumOf(first)};
+    EXPECT_EQ(compiledSource(committed, {}), first) << "still on disk";
+
+    // Profiled with changes no commit has: only that file is kept, and system sources never are.
+    const std::string second = "int a;\nint b2;\n";
+    folder.write("repo/Src/Main.cpp", second);
+    folder.write("Windows Kits/10/x.h", second);
+    folder.write("repo/new.cpp", "new\n");
+    Profile profile;
+    std::string lower = path;   // as some PDBs have it
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; });
+    std::string other = lower;
+    other.replace(other.rfind("main"), 4, "other");
+    profile.files = {{path, checksumOf(second)},
+                     {other, checksumOf(first)},
+                     {(folder.path() / "Windows Kits" / "10" / "x.h").u8string(), checksumOf(second)},
+                     {(folder.path() / "repo" / "new.cpp").u8string(), checksumOf("new\n")},
+                     {(folder.path() / "repo" / "gone.cpp").u8string(), checksumOf("gone")},
+                     {(folder.path() / "repo" / "new.cpp").u8string(), {}}};
+    EXPECT_EQ(keepSources(profile, places), 2u);
+    EXPECT_EQ(keepSources(profile, places), 0u) << "they are there";
+
+    folder.write("repo/Src/Main.cpp", "something else\n");
+    folder.write("repo/Src/Other.cpp", "something else\n");
+    EXPECT_EQ(compiledSource(profile.files[0], places), second);
+    EXPECT_EQ(compiledSource(committed, places), first) << "from the commit";
+    EXPECT_EQ(compiledSource({path, checksumOf(firstWindows)}, places), firstWindows) << "checked out with CRLF";
+    EXPECT_EQ(compiledSource(profile.files[1], places), first) << "whatever the case of its name";
+    EXPECT_FALSE(compiledSource({path, checksumOf("never seen")}, places));
+    EXPECT_FALSE(compiledSource({path, {}}, places)) << "no checksum";
+    EXPECT_FALSE(compiledSource({(folder.path() / "outside.cpp").u8string(), checksumOf(first)}, places));
+    places.commit = "--output=x";
+    EXPECT_FALSE(compiledSource(committed, places)) << "not a commit's id";
+}
+
+TEST(ProfileCodeTest, LinesAndLoopsAddUpWithInliningAndRecursion) {
+    // 1 int f() {  2 for {  3 for {  4 g();  5 } }  6 h(); }   g inlined, at 10; h at 20 calls f again.
+    Made made;
+    made.profile.modules = {"a.exe"};
+    made.profile.files = {{"C:\\code\\a.cpp", {}}, {"C:\\code\\b.cpp", {}}};
+    made.profile.functions = {{0, "f", {}}, {0, "g", {}}, {0, "h", {}}, {0, "other", {}}};
+    const std::uint32_t outer = made.frame(0, 2);
+    const std::uint32_t call = made.frame(0, 4);
+    const std::uint32_t inlined = made.frame(1, 10, true);
+    const std::uint32_t callH = made.frame(0, 6);
+    const std::uint32_t h = made.frame(2, 20);
+    const std::uint32_t other = made.frame(3, 4, false, 1);
+    made.stack({outer}, 1);
+    made.stack({call, inlined}, 5);
+    made.stack({callH, h, call, inlined}, 2);
+    made.stack({call, inlined, call, inlined}, 3);   // recursion: once
+    made.stack({other}, 7);                          // another file's line 4
+    const std::vector<lex::cpp::Loop> loops = {{kFor, 2, 5, 1}, {kFor, 3, 5, 2}, {kFor, 40, 50, 1}};
+    const profile::CallTree tree = treeOf(made.profile);
+    EXPECT_EQ(textOf(*costOf(made.profile, tree, {}, {{0u, LineMap()}}, loops)),
+              "2: 1/1\n4: 0/10\n6: 0/2\n10: 10/10\n20: 0/2\nloop 2: 1/11\nloop 3: 0/10\n");
+
+    // Two lines added above, and the inner loop's call changed since: its heat goes, and what is left stays right.
+    const std::wstring before = L"f\nfor\nfor\ng();\n}\nh();\n7\n8\n9\ng\n";
+    const LineMap moved(before, L"x\ny\nf\nfor\nfor\ng(1);\n}\nh();\n7\n8\n9\ng\n");
+    EXPECT_EQ(textOf(*costOf(made.profile, tree, {}, {{0u, moved}}, {{kFor, 4, 7, 1}, {kFor, 5, 7, 2}})),
+              "4: 1/1\n8: 0/2\n12: 10/10\n22: 0/2\nloop 4: 1/1\n");
+
+    // A part of the time.
+    profile::Selection selection;
+    selection.toNs = 300;
+    EXPECT_EQ(textOf(*costOf(made.profile, tree, selection, {{0u, LineMap()}}, loops)), "2: 1/1\n4: 0/2\n10: 2/2\nloop 2: 1/3\nloop 3: 0/2\n");
+    EXPECT_EQ(textOf(*costOf(made.profile, tree, {}, {}, loops)), "");
+    const std::atomic<bool> cancelled{true};
+    EXPECT_FALSE(costOf(made.profile, tree, {}, {{0u, LineMap()}}, loops, &cancelled));
+}
+
+TEST(ProfileCodeTest, InstancesOfATemplateAndLambdasAreOneDeclaration) {
+    Made made;
+    made.profile.modules = {"a.exe"};
+    made.profile.files = {{"C:\\code\\a.h", {}}, {"C:\\Program Files\\Windows Kits\\10\\x.h", {}}};
+    made.profile.functions = {{0, "sum<int>", {}}, {0, "sum<float>", {}}, {0, "run::<lambda_1>::operator()", {}}, {0, "run", {}},
+                              {0, "A::set", {}},   {0, "A::get", {}},     {0, "std::sort", {}},                    {0, "A::A", {}}};
+    const std::uint32_t ofInt = made.frame(0, 3);
+    const std::uint32_t ofFloat = made.frame(1, 4);
+    const std::uint32_t lambda = made.frame(2, 12);
+    const std::uint32_t run = made.frame(3, 14);
+    made.frame(4, 20);
+    made.frame(5, 20);
+    made.frame(6, 3, false, 1);
+    made.frame(7, 18);   // generated: the class's line
+    made.stack({run, lambda, ofInt}, 2);
+    made.stack({run, ofFloat, ofInt}, 3);   // one calls the other: once
+    const std::vector<cpptools::IndexedSymbol> symbols = {
+        symbol("sum", 2, 6), symbol("run", 10, 15), symbol("A", 18, 30, cpptools::SymbolKind::Class),
+        symbol("A::set", 20, 20, cpptools::SymbolKind::Method), symbol("A::get", 20, 20, cpptools::SymbolKind::Method)};
+    std::vector<std::string> asked;
+    const ProfileDeclarations found = declarationsOf(
+        made.profile,
+        [&](const std::string& path) {
+            asked.push_back(path);
+            return symbols;
+        },
+        [](std::uint32_t, std::size_t line) { return std::optional<std::size_t>(line); });
+    EXPECT_EQ(asked, std::vector<std::string>{"C:\\code\\a.h"}) << "once, and never for the system's";
+    ASSERT_EQ(found.all.size(), 4u);
+    EXPECT_EQ(found.ofFunction, (std::vector<std::uint32_t>{0, 0, 1, 1, 2, 3, kNone, kNone}));
+    EXPECT_EQ(found.all[0].functions, (std::vector<std::uint32_t>{0, 1}));
+    EXPECT_EQ(found.all[1].usr, "usr:run");
+    EXPECT_EQ(found.all[2].name, "A::set");
+
+    std::vector<std::uint32_t> groupOf;
+    for (const Profile::Frame& frame : made.profile.frames) {
+        groupOf.push_back(found.ofFunction[frame.function]);
+    }
+    const std::vector<profile::GroupSamples> samples = *profile::samplesOf(made.profile, treeOf(made.profile), {}, groupOf, found.all.size());
+    EXPECT_EQ(samples[0].own, 5u);
+    EXPECT_EQ(samples[0].total, 5u);
+    EXPECT_EQ(samples[1].own, 0u);
+    EXPECT_EQ(samples[1].total, 5u);
+
+    // A line that is gone names nothing.
+    const ProfileDeclarations gone = declarationsOf(made.profile, [&](const std::string&) { return symbols; }, [](std::uint32_t, std::size_t) { return std::nullopt; });
+    EXPECT_TRUE(gone.all.empty());
+}
+
+// With real libclang: the index's extents and the profile's lines fit together.
+TEST(ProfileCodeTest, TheIndexTellsTheDeclaration) {
+    const TempFolder folder("profile_index");
+    folder.write("a.cpp",
+                 "namespace n {\n"
+                 "template <typename T> T twice(T v) {\n"
+                 "    return v + v;\n"
+                 "}\n"
+                 "struct Box { int get() const { return 1; } };\n"
+                 "}\n"
+                 "int main() {\n"
+                 "    auto f = [] { return n::twice(1); };\n"
+                 "    return f() + (int)n::twice(2.0) + n::Box().get();\n"
+                 "}\n");
+    const std::string path = (folder.path() / "a.cpp").u8string();
+    cpptools::ProjectIndex index;
+    index.setRoots({folder.path().u8string()});
+    ASSERT_TRUE(index.updateFile(path));
+    Made made;
+    made.profile.modules = {"a.exe"};
+    made.profile.files = {{path, {}}};
+    made.profile.functions = {{0, "n::twice<int>", {}}, {0, "n::twice<double>", {}}, {0, "n::Box::get", {}}, {0, "main::<lambda_1>::operator()", {}}, {0, "main", {}}};
+    made.frame(0, 3);
+    made.frame(1, 3);
+    made.frame(2, 5);
+    made.frame(3, 8);
+    made.frame(4, 9);
+    const ProfileDeclarations found = declarationsOf(made.profile, [&](const std::string& file) { return index.symbolsIn(file); },
+                                                     [](std::uint32_t, std::size_t line) { return std::optional<std::size_t>(line); });
+    EXPECT_EQ(found.ofFunction, (std::vector<std::uint32_t>{0, 0, 1, 2, 2}));
+    ASSERT_EQ(found.all.size(), 3u);
+    EXPECT_EQ(found.all[0].name, "n::twice");
+    EXPECT_EQ(found.all[1].name, "n::Box::get");
+    EXPECT_EQ(found.all[2].name, "main");
+}
