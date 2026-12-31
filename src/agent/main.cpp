@@ -1,5 +1,6 @@
 // codetools_agent: does codetools' work on a Linux or Mac host (docs/remote-host-plan.md). codetools starts it over ssh or wsl.exe and speaks to it
 // on stdin and stdout (remote/link.h). It runs as the user, opens no port, and ends, with everything it started, when its input does.
+#include "folder.h"
 #include "jobs.h"
 #include "push.h"
 
@@ -83,7 +84,9 @@ int main(int argc, char** argv) {
         const bool process = message.type == "process";
         const bool push = message.type == "push";
         const bool terminal = message.type == "terminal";
-        if (!process && !push && !terminal && message.type != "tools") {
+        const bool folder = message.type == "folder";
+        const bool browse = message.type == "browse";
+        if (!process && !push && !terminal && !folder && !browse && message.type != "tools") {
             return true;   // for a job that has ended
         }
         link->open(message.channel);
@@ -100,10 +103,16 @@ int main(int argc, char** argv) {
             jobs[message.channel] = std::make_unique<agent::TerminalJob>(*link, message);
             return true;
         }
+        if (browse) {
+            jobs[message.channel] = std::make_unique<agent::BrowseJob>(*link, message);
+            return true;
+        }
         if (!env) {
             env = agent::loginEnvironment();
         }
-        if (process) {
+        if (folder) {
+            jobs[message.channel] = std::make_unique<agent::FolderJob>(*link, message, *env);
+        } else if (process) {
             jobs[message.channel] = std::make_unique<agent::ProcessJob>(*link, message, *env);
         } else {
             jobs[message.channel] = std::make_unique<agent::ToolsJob>(*link, message, *env);

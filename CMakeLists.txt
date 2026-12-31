@@ -724,6 +724,8 @@ add_library(remote STATIC
     src/remote/agent.cpp
     src/remote/work.cpp
     src/remote/push.cpp
+    src/remote/folder.cpp
+    include/remote/folder.h
     src/remote/elf.cpp
     src/remote/process.cpp
     src/remote/debugpipe.cpp

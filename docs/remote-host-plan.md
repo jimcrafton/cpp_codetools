@@ -310,13 +310,13 @@ the host, and when the host or a preset is picked. A build never waits for it.
 - **Not yet:** Mac hosts, the explorer's targets from the host, stepping into a copied header while debugging. The symbol index is not made again
   for the host. A project file whose name differs from a system header only in capitals (`String.h`) hides it, as in builds on Windows.
 
-### Opening a folder on the host (RH-6): design, for review
+### Opening a folder on the host (RH-6)
 
-*Written 2026-12-31. Nothing of it is built. Until it is approved, projects stay on Windows and are pushed.*
+*Designed and approved 2026-12-31. The agent's part (RH-6a) is built; nothing in the IDE uses it yet.*
 
 **Goal:** open `/home/me/project` on a connected host and work in it as in a folder here: edit, save, search, navigate, git, build, F5.
 
-**Recommended: a synced copy here.** The host's folder is the real one. The IDE works on a copy of its source files, and every save goes back.
+**A synced copy here.** The host's folder is the real one. The IDE works on a copy of its source files, and every save goes back.
 
 | | Synced copy | No copy, all remote |
 |---|---|---|
@@ -339,9 +339,9 @@ A third way, running the index and clangd on the host, needs LLVM in the agent f
 **The copy**
 
 - **What is copied:** what `git ls-files` lists, plus untracked files that aren't ignored. Without git: RH-2's walk with its excludes. Build output, `.git`,
-  links and files over a limit (proposal: 10 MB) aren't. The explorer shows that something was left out.
+  links and files over 10 MB aren't. The explorer shows that something was left out.
 - First copy with `tar`, as RH-5 does. Measured in WSL for 5,000 files (40 MB): listing 0.01 s, hashing 0.16 s, packing 0.1 s. Writing them here
-  took RH-5 4 to 6 s for as many. A limit (proposal: 50,000 files or 1 GB) asks before going on.
+  took RH-5 4 to 6 s for as many. Above 50,000 files or 1 GB it asks before going on.
 - A manifest keeps, for each file, the hash both sides last had in common. Everything below is decided by it.
 - Names that Windows can't have, or that differ only in capitals, are listed and not copied.
 
@@ -389,19 +389,34 @@ offered as a build host.
 6a to 6c are useful together, and each later step by itself. All is tested against WSL first. For a folder inside WSL, `\\wsl.localhost` isn't a way
 around this: codetools treats network paths as untrusted, and git and file watching are slow or missing there.
 
-**To decide before 6a**
+**Decided 2026-12-31:** the synced copy; sent on every save, since builds and terminals there expect it; limits of 10 MB per file, 50,000 files, 1 GB
+and 20 deletions; 6a to 6d first, git on the host (6e) after them.
 
-1. The synced copy, or all remote? Recommended: the synced copy.
-2. Send on every save, or only with a "Send" command? Recommended: every save, since builds and terminals there expect it.
-3. The limits: 10 MB per file, 50,000 files, 1 GB, 20 deletions.
-4. Is git on the host (6e) needed for a first version, or is a terminal there enough until then? Recommended: 6a to 6d first.
+**As built (RH-6a, 2026-12-31):**
+
+- On the host: `src/agent/files.cpp` (`ProjectFolder`: what is done to files) and `folder.cpp` (the jobs `folder` and `browse`). Here:
+  `remote::HostFolder` and `browse()` (`include/remote/folder.h`), blocking, for a worker thread. Shared rules and formats: `remote/work.h`.
+- `folder` stays open and takes one request after the other: list, read many, write, delete, rename, remove an empty folder. The answer to a conflict
+  has the hash of what is there now. Asking again after a lost answer is safe: what is already as wanted counts as done.
+- The list has a stamp per file (times, inode, size), so a later list shows what changed without reading it. Links and submodules are listed as such.
+- The folder is opened by its real path only. When there is a link in it, the agent says where it leads, and that is what the user must be asked about.
+  Also refused: `~/.ssh`, `~/.gnupg`, a folder with the home folder in it, and anything inside a `.git`.
+- `.git` and `.codetools` are never listed, read or written, at any depth.
+- A write goes over the file itself, not beside it, also when it has extended attributes or ACLs, or when the folder can't be written. Growth is
+  written first, and the old content is put back if it fails. A read-only file is refused.
+- A new file, or a new name, never replaces one that appears at the last moment. For a changed file a small gap is left, as designed.
+- Listing with git switches off `core.fsmonitor`, which names a program.
+- Tests: `agent_tests` on Linux (a stale hash, links, a real full disk of 64 KB), `remote_tests` through WSL.
+- **Measured** (WSL, Debug build): 5,000 files with 41 MB read in 1.8 s; a save takes 16 ms. Nearly all of that is `build::Process` on Windows, which
+  looks for output every 15 ms; `wsl.exe` itself needs 0.14 ms. Waiting for output instead would help each message to a host, debugging too.
+- **Not tested:** a Mac (its calls are written, never compiled), a network file system, a file with another owner.
 
 ## Security (extends `ide-mcp-security.md`)
 
 - Hosts live in the **user's** settings, never in the project's folder. Opening a project must not cause a connection; the first connection per project asks, and says that a helper program will be installed.
 - Host-key checking stays on; unknown keys are shown to the user. Agent forwarding is off unless the user's ssh config turns it on.
 - No listening ports on either side.
-- The agent runs as the signed-in user, never as root. File writes and deletes are limited to the project's work folder, with links resolved before the check. This guards against our own mistakes; it is not a sandbox, since a build can run anything.
+- The agent runs as the signed-in user, never as root. File writes and deletes are limited to the project's work folder, and to a folder that the user opened and confirmed (RH-6), never through a link. This guards against our own mistakes; it is not a sandbox, since a build can run anything.
 - codetools treats what the agent sends as untrusted: size limits, and no file written outside `.codetools/remote/<host>/` and the header cache.
 - **MCP / Claude:** it can use a host only after the user picked it for this project, and can't add or change hosts or run agent processes directly. Debugger console commands go behind the full policy level: gdb's `shell` and lldb's `platform shell` run anything on the host. Launch roots need a POSIX version limited to the pushed folder.
 - Files that git ignores (`.env`, keys) are already left out by the git file list; the no-git walk needs its own exclude list.
@@ -416,7 +431,7 @@ around this: codetools treats network paths as untrusted, and git and file watch
 | **RH-3 Build** | `build::Runner`, `RemoteCMakeBackend`, preset host name, path-mapped problems, cancel | Medium | A compile error on Linux is a squiggle on Windows; Cancel leaves nothing running there |
 | **RH-4 Run and debug** | `IDebugSession`, `DapSession`, remote F5 / Ctrl+F5, program input, core dumps | Large | F5 stops at a breakpoint in a Linux program with both LLDB and GDB; panels and MCP debug tools work |
 | **RH-5 Linux-aware editing** | Header cache, translated compile commands | Medium | No false errors in a POSIX source file |
-| **RH-6 Remote folders** | Files and git live on the host, a synced copy here; designed, not approved (see "Opening a folder on the host") | Very large | Its own steps, RH-6a to RH-6e |
+| **RH-6 Remote folders** | Files and git live on the host, a synced copy here (see "Opening a folder on the host"); RH-6a built | Very large | Its own steps, RH-6a to RH-6e |
 
 RH-0 to RH-3 are in order. RH-4's interface extraction can start any time, and so can RH-1's POSIX `Process`. RH-5 needs RH-3.
 
@@ -454,8 +469,7 @@ Agreed 2026-12-29:
 
 - **RH-6 is designed before any code** (2026-12-31). If it is built, codetools may write in a host folder that the user picked and confirmed once: never
   through a link out of it, and never over a file that changed there since it was read.
-
-Open: the four questions at the end of "Opening a folder on the host (RH-6)".
+- **RH-6 approved** (2026-12-31) with its recommendations, RH-6a to RH-6d first.
 
 ## References
 

@@ -1,6 +1,7 @@
 // Makes a work folder what codetools wants it to be, touching only what codetools put there itself.
 #pragma once
 
+#include "files.h"
 #include "jobs.h"
 
 #include <remote/work.h>
@@ -11,26 +12,6 @@
 #include <vector>
 
 namespace agent {
-
-// A folder's files, reached one name at a time and never through a link.
-class Folder {
-public:
-    Folder() = default;
-    ~Folder();
-    Folder(const Folder&) = delete;
-    Folder& operator=(const Folder&) = delete;
-
-    // `relative` in `base` (which may be reached through links), made when missing. False: errno says why.
-    bool open(const std::string& base, const std::string& relative);
-    int descriptor() const { return folder_; }
-    // The folder that `path` is in, as a descriptor the caller closes; `name`: the last part. -1: errno.
-    int parentOf(const std::string& path, std::string& name, bool make) const;
-    // Removes a file, and the folders that are empty without it.
-    bool remove(const std::string& path) const;
-
-private:
-    int folder_ = -1;
-};
 
 // "push" {work, area}. In: "data", the list of remote::Wanted, then "listed". Out: "data" {what: "send" | "conflict" | "delete"}, paths with a NUL
 // after each, then "plan" {send, conflicts, remove}. With a conflict (a file that isn't as we left it) nothing is changed, and it ends. Else in:
