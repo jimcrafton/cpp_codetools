@@ -67,6 +67,9 @@ cmake --build out\ninja\ninja-profile --target codetools
 python tools\profile\profile_ide.py open 10mb       # opening until quiet; sends no input
 python tools\profile\profile_ide.py typing 10mb     # 3 x 40 letters, 33 ms apart, at the top; takes the mouse and keyboard
 python tools\profile\profile_ide.py report out\profile\<folder>      # the tables again
+
+# The functions and their lines, without xperf (target codetools_profile). --inlined: inlined functions on their own; --by total; --json
+out\ninja\ninja-profile\codetools_profile.exe report out\profile\<folder>\recording.diagsession
 ```
 
 It needs Visual Studio (its `VSDiagnostics.exe` records, without administrator rights; `wpr` needs them), the Windows Performance Toolkit (`xperf` turns the

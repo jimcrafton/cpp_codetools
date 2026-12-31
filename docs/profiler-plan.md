@@ -1,6 +1,6 @@
 # Profiler: plan
 
-*Drafted 2026-12-30 against commit 69b8514. Proposed as roadmap feature 42 (the repo's `docs/feature-roadmap.md` uses numbers up to 41). Nothing here is built except `tools/profile/profile_ide.py`, which it grows from. No Windows API below was tried for this plan; points marked **(check)** need a test before code relies on them.*
+*Drafted 2026-12-30 against commit 69b8514. Proposed as roadmap feature 42 (the repo's `docs/feature-roadmap.md` uses numbers up to 41). Built so far: `tools/profile/profile_ide.py`, which it grows from, US-0, US-1 and PF-0. No Windows API below was tried for this plan; points marked **(check)** need a test before code relies on them.*
 
 Goal: press one key in codetools, run the selected program, and see where the time went: as a hot list, a flame graph and a timeline, and **on the code itself**, with Clang explaining what the hot code is.
 
@@ -378,7 +378,7 @@ A `ProfileHost` in `idehosts.h`, implemented in `ide/hosts/`, used by both.
 
 | Step | Content | Size | Done when |
 |---|---|---|---|
-| **PF-0 Reader spike** | `codetools_profile report <recording>`: unzip the `.etl` from an existing `.diagsession`, join stacks, modules, symbols; top functions with lines. LLVM against DbgHelp. Look for cached stacks | Medium, the riskiest | On the 10 MB typing recording, each of the top 20 functions is within 1 point of `profile_ide.py`'s figure |
+| **PF-0 Reader spike** (built) | `codetools_profile report <recording>`: unzip the `.etl` from an existing `.diagsession`, join stacks, modules, symbols; top functions with lines. LLVM against DbgHelp. Look for cached stacks | Medium, the riskiest | On the 10 MB typing recording, each of the top 20 functions is within 1 point of `profile_ide.py`'s figure |
 | **PF-1 Record** | Recorder A, `beforeResume`, profiling preset, `.ctprofile`, `ProfileController` with start and stop | Medium | Profile a target from the Products tab; a `.ctprofile` is kept |
 | **PF-2 Views** | Profile tab: hot list, call tree, details, flame graph, hide system code, search | Medium–large | 2 million samples: a new selection shows in under 200 ms |
 | **PF-3 On the code** | Checksum and line carry-over, declarations by `usr`, templates summed, loops, heat in the editor, hover | Medium–large | Heat stays on the right lines after edits above them; changed lines lose it |
@@ -390,6 +390,18 @@ A `ProfileHost` in `idehosts.h`, implemented in `ide/hosts/`, used by both.
 | Later | File I/O, live CPU profile, optimizer remarks, sample PGO | | |
 
 The Performance panel (US-0 to US-2) and heap snapshots (HS-0 to HS-2) have their own tables above.
+
+### As built (PF-0, 2026-12-30)
+
+- **`profile`** has `Trace` and `TraceBuilder` (the joining), `addEtlEvent` (events from their bytes) and `makeReport`: std only. **`profile_read`** has `readRecording` and `PdbSymbols`; only `codetools_profile` and its tests link it.
+- **Checked against xperf** on a recording of codetools opening the 10 MB file (3,231 samples): the top 20 functions by own and by total time all agree to 0.00 points.
+- **DbgHelp reads the PDBs, not LLVM.** Both gave the same functions and lines. LLVM 23.1.2's own reader misses many inlined functions in what MSVC compiled (84 functions had other own times); DWARF for Linux is a separate matter.
+- **No cached stacks** in what Visual Studio's collector records. A trace that has them is refused with a message.
+- **Stacks go in and out of the kernel** more than once (window procedures), so a stack is never sorted into a kernel and a user part.
+- **The recording is of the whole PC**, but only the target has stacks; that is how the process is picked. Samples from before stacks were on are left out and counted.
+- **Merged functions** (`/OPT:ICF`) list their other names. That list costs most of the time: 3.8 s for a report with codetools' 362 MB PDB, about 0.6 s without. PF-1 should store it in the `.ctprofile`.
+- **Recordings are zip files with 64-bit fields**, whatever their size.
+- **Not done:** exported names for system DLLs (a module without a PDB is one row), and Microsoft's symbol server.
 
 **Order.** US-0 and US-1 first: small, useful at once, and independent of the trace reader. Then PF-0, on its own. PF-1 and PF-2 can run in parallel once the model's header is fixed, PF-2 on recordings from PF-0. PF-3 needs both. PF-4 can follow PF-1 with the plain report. HS-0 can follow PF-0, since it needs the reader's stacks and symbols; HS-1 follows PF-2, for its views.
 

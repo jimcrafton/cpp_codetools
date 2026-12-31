@@ -44,6 +44,7 @@ Three more programs ship beside `codetools.exe`:
 
 | Program | Job |
 |---|---|
+| `codetools_profile.exe` | Lists the functions a CPU recording spent its time in. Not installed yet: the IDE will start it |
 | `codetools_mcp.exe` | Lets an MCP client talk to the running IDE: relays stdio to the IDE's named pipe |
 | `codetools_askpass.exe` | Started by git when it needs a password; asks the IDE to show the prompt |
 | `claude/python/python.exe` | The bundled CPython 3.13; runs the Claude panel's sidecar, and its DLL is embedded for scripting |

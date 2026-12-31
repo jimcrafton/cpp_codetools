@@ -541,8 +541,15 @@ endfunction()
 
 cppdebug_copy_dbgeng(cppdebug_mcp)
 
-# profile - what a running program costs: readings, points, history (docs/profiler-plan.md). Standard library only.
+# profile - what a running program costs: readings, points, history; and what a CPU recording says (docs/profiler-plan.md).
+# Standard library only.
 add_library(profile STATIC
+    src/profile/etlevents.cpp
+    src/profile/report.cpp
+    src/profile/trace.cpp
+    include/profile/etlevents.h
+    include/profile/report.h
+    include/profile/trace.h
     src/profile/usagehistory.cpp
     src/profile/usagesampler.cpp
     include/profile/usage.h
@@ -551,6 +558,27 @@ add_library(profile STATIC
 target_include_directories(profile PUBLIC include)
 if(MSVC)
     target_compile_options(profile PRIVATE /utf-8)
+endif()
+
+# profile_read - reads a recording's file and PDBs. Not for the IDE's own process: DbgHelp is for one thread at a time, and its
+# debugger uses it. The IDE starts codetools_profile.
+add_library(profile_read STATIC
+    src/profile/pdbfile.cpp
+    src/profile/pdbsymbols.cpp
+    src/profile/recording.cpp
+    src/profile/unzip.cpp
+    src/profile/unzip.h
+    include/profile/pdbsymbols.h
+    include/profile/recording.h)
+target_link_libraries(profile_read PUBLIC profile PRIVATE zlib_static advapi32 dbghelp ole32)
+if(MSVC)
+    target_compile_options(profile_read PRIVATE /utf-8)
+endif()
+
+add_executable(codetools_profile src/profiletool/main.cpp)
+target_link_libraries(codetools_profile PRIVATE profile_read)
+if(MSVC)
+    target_compile_options(codetools_profile PRIVATE /utf-8)
 endif()
 
 # cppbuild - the IDE's builds: a backend per kind of project (CMake: presets, configure, the File API), the VS build

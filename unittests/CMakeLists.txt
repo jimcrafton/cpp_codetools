@@ -115,9 +115,19 @@ add_executable(usage_load fixtures/usage_load/usage_load.cpp)
 add_dependencies(cppbuild_tests usage_load)
 target_compile_definitions(cppbuild_tests PRIVATE USAGE_LOAD_EXE="$<TARGET_FILE:usage_load>")
 
-# profile_tests - the usage sampler and its history, with made-up readings.
-add_executable(profile_tests test_usage_sampler.cpp test_usage_history.cpp)
+# profile_tests - the usage sampler and its history, and the joining and counting of a CPU recording, with made-up readings and events.
+add_executable(profile_tests test_usage_sampler.cpp test_usage_history.cpp test_profile_trace.cpp)
 target_link_libraries(profile_tests PRIVATE profile GTest::gtest_main)
+
+# profile_read_tests - recordings as files, and a real one of a program with known shares (skipped without Visual Studio's collector).
+add_subdirectory(fixtures/profile_load)
+add_executable(profile_read_tests test_profile_recording.cpp tempfolder.h)
+target_link_libraries(profile_read_tests PRIVATE profile_read cppbuild GTest::gtest_main)
+add_dependencies(profile_read_tests profile_load usage_load)
+target_compile_definitions(profile_read_tests PRIVATE PROFILE_LOAD_EXE="$<TARGET_FILE:profile_load>" OTHER_PDB="$<TARGET_PDB_FILE:usage_load>")
+if(MSVC)
+    target_compile_options(profile_read_tests PRIVATE /utf-8)
+endif()
 
 # remote_tests - the hosts of docs/remote-host-plan.md, against WSL when there is one (wslssh.h: over ssh too).
 add_executable(remote_tests test_remote.cpp test_remote_agent.cpp test_remote_push.cpp test_remote_build.cpp test_remote_link.cpp test_remote_debug.cpp remotehost.h tempfolder.h wslssh.h)
