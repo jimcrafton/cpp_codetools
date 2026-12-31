@@ -293,10 +293,25 @@ Sample-based PGO compiles again using a recorded profile. MSVC announced it in M
 
 | Step | Content | Size | Done when |
 |---|---|---|---|
-| **US-0** | `UsageSampler`, `UsageHistory`, on top of the `Process::usage()` seam; tests | Small | A test program that holds 100 MB and keeps one core busy reads within 5% for both |
-| **US-1** | Panel, model, controller; Ctrl+F5 | Small–medium | A run shows both graphs, children included; reading costs under 0.5% of a core |
+| **US-0** (built) | `UsageSampler`, `UsageHistory`, on top of the `Process::usage()` seam; tests | Small | A test program that holds 100 MB and keeps one core busy reads within 5% for both |
+| **US-1** (built) | Panel, model, controller; Ctrl+F5 | Small–medium | A run shows both graphs, children included; reading costs under 0.5% of a core |
 | **US-2** | F5: `processId`, paused shading, events on the axis; `usage_report`; extra counters | Small–medium | Stops are marked; attach works too |
 | Later | A program on a host: `/proc` readings through `codetools_agent` | Small | |
+
+### As built (US-0 and US-1, 2026-12-30)
+
+- **`profile`** has a third class, `UsageMeter`: it turns two readings into a point, so tests need no thread or real time. Every reading carries the
+  time it was taken at. `UsageHistory::thinned()` joins its entries to one a pixel at most, for the graphs.
+- **History** holds an hour's points at the chosen rate (14,400 at 4 a second). When it is full, pairs are joined, and later points are joined
+  alike, so the steps stay even.
+- **`build::Process::pid()`** is new: the panel's program row needs it.
+- **`RunController`** has `onProgramStarted` (name, pid), `onProgramEnded` and `programUsage()`. The end is said once for each start, always before the
+  next start, and before `shutdown()` ends the program: whoever reads it has stopped by then.
+- **`ProgramUsageController`** starts and stops the sampler on these. Its points are posted with the run's number; one of an earlier run is dropped.
+- **Hidden**, the model still records; the panel works out and draws nothing, and catches up when it is painted again.
+- **Setting:** `performance.readingsPerSecond`, 1 to 10, from the next start.
+- **A program that ends before a second reading** has no graph: "ended before it could be measured". A bob uefi target shows QEMU, which runs it.
+- **Cost:** 0.13 ms of CPU a reading for two processes (Debug build), so 0.05% of a core at 4 a second (`cppbuild_tests` prints it).
 
 ## Heap snapshots (HS)
 

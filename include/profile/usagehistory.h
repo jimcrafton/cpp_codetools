@@ -36,6 +36,9 @@ public:
     bool empty() const { return entries_.empty(); }
     // The entry at `time`, or the closest one; null when empty.
     const Entry* nearest(Clock::time_point time) const;
+    // The entries between `from` and `to`, joined so that there is one for each of `count` equal parts at most: what a graph
+    // that many pixels wide can show.
+    std::vector<Entry> thinned(Clock::time_point from, Clock::time_point to, std::size_t count) const;
     // The highest sum of the private bytes of the program and its children at one moment.
     std::uint64_t peakPrivateBytes() const { return peakPrivateBytes_; }
     // How many points a full entry is made of: 1, 2, 4, ...

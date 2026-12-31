@@ -72,7 +72,7 @@ Run test programs directly, not through `ctest`. Narrow with `--gtest_filter=`.
 
 | Program | Covers |
 |---|---|
-| `lex_tests`, `paths_tests`, `classmodel_tests`, `cmakemodel_tests`, `cppbuild_tests`, `git_tests`, `claudepanel_tests`, `scripting_tests` | The library of that name |
+| `lex_tests`, `paths_tests`, `classmodel_tests`, `cmakemodel_tests`, `cppbuild_tests`, `profile_tests`, `git_tests`, `claudepanel_tests`, `scripting_tests` | The library of that name |
 | `cpptools_tests`, `cpptools_codegen_tests`, `cpptools_analysis_tests` | The Clang-based libraries |
 | `cppdebug_tests` | The debugger and MCP |
 | `nativeeditcontrols_tests` | Editors, explorer, Designer, class edits |

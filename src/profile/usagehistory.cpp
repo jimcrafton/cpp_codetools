@@ -59,6 +59,30 @@ const UsageHistory::Entry* UsageHistory::nearest(Clock::time_point time) const {
     return time - before->to <= after->from - time ? &*before : &*after;
 }
 
+std::vector<UsageHistory::Entry> UsageHistory::thinned(Clock::time_point from, Clock::time_point to, std::size_t count) const {
+    std::vector<Entry> out;
+    if (count == 0 || to <= from) {
+        return out;
+    }
+    const std::chrono::duration<double> range = to - from;
+    std::size_t lastPart = 0;
+    for (const Entry& entry : entries_) {
+        if (entry.from < from || entry.to > to) {
+            continue;
+        }
+        const std::chrono::duration<double> since = entry.from - from;
+        std::size_t part = static_cast<std::size_t>(since / range * static_cast<double>(count));
+        part = part < count ? part : count - 1;
+        if (!out.empty() && part == lastPart) {
+            join(out.back(), entry);
+        } else {
+            out.push_back(entry);
+        }
+        lastPart = part;
+    }
+    return out;
+}
+
 void UsageHistory::join(Entry& entry, const Entry& later) {
     entry.to = later.to;
     entry.minCores = later.minCores < entry.minCores ? later.minCores : entry.minCores;

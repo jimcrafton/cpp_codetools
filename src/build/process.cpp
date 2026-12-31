@@ -414,6 +414,11 @@ bool Process::running() const {
     return running_;
 }
 
+unsigned long Process::pid() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return running_ && process_ != nullptr ? ::GetProcessId(process_) : 0;
+}
+
 bool Process::contains(unsigned long pid) const {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!running_ || job_ == nullptr || pid == 0) {

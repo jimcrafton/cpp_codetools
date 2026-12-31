@@ -88,6 +88,9 @@ namespace CodeToolsVsix
         static constexpr Def kBreakOnBobContracts{ "CodeTools.debug.breakOnBobContracts", "true" };
         static constexpr Def kShowExternalCode{ "CodeTools.debug.showExternalCode", "false" };
 
+        // The Performance panel (codetools IDE): readings a second of the running program's CPU and memory, 1..10.
+        static constexpr Def kPerformanceReadings{ "CodeTools.performance.readingsPerSecond", "4" };
+
         // GUI test automation. Only a DLL built with CPPTOOLS_VS_AUTOMATION acts on it; empty = off.
         static constexpr Def kAutomationPipe{ "CodeTools.automation.pipe", "" };
 
