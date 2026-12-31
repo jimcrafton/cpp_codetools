@@ -9,8 +9,7 @@ the move is done.*
   host, only when the user says so. Details and one open design point: `remote-host-plan.md`, "Where RH-4 stands".
 - **Installer (feature 40):** done. The MSI has never been installed anywhere; it waits for a clean PC.
 - **Crash containment test:** fixed; cause in `ide-plan.md`, "libclang quarantine".
-- **GUI tests not run since they or the code changed:** `CodetoolsRunGui.ACrashInLibclangStopsOneFileUntilItsTextChanges` (its pragma changed),
-  the other `CodetoolsRunGui.*` and `guitest/codetools_debug_tests.cpp` (debugger interface).
+- **GUI tests, 2026-12-30:** `CodetoolsRunGui.*` and `CodetoolsDebugGui.*` run after the debugger interface change: all 13 passed.
 - **Release build:** the last one is older than the debugger interface change.
 - **Seen, not fixed:** `McpPipe.FinishedClientThreadsAreJoined` sometimes fails when the computer is very busy (a 20 ms wait in the test).
 - Waiting for the user's own look: the merge editor and its Ask Claude, a real prompt through their `claude.exe`, an SSH key on a real git site.

@@ -269,7 +269,8 @@ Open design point: `DebugService`, and `DebuggerHostController` through `Debugge
 between the local and the host's debugger needs a session that stays put and forwards to the current one (or similar), and has to carry the
 breakpoints over.
 
-Not run since the interface change: the debugger GUI tests (`CodetoolsRunGui.*`, `guitest/codetools_debug_tests.cpp`). Remote hosts so far were
+The debugger GUI tests ran on 2026-12-30 after the interface change: all 13 passed.
+Remote hosts so far were
 tried only against WSL and a test sshd in it: not over a real network, on arm64 or on a Mac. No automated test checks that scripts are refused
 host commands.
 
