@@ -724,6 +724,8 @@ add_library(remote STATIC
     src/remote/debugpipe.cpp
     src/remote/terminal.cpp
     include/remote/terminal.h
+    src/remote/cores.cpp
+    include/remote/cores.h
     src/remote/debuggers.cpp
     include/remote/debuggers.h
     include/remote/debugpipe.h

@@ -83,6 +83,8 @@ namespace CodeToolsVsix
         static constexpr Def kRemoteDebuggers{ "CodeTools.remote.debuggers", "" };
         // A program on a host runs in the Terminal panel, where it can be typed to; false: its output goes to Output, without input.
         static constexpr Def kRemoteInTerminal{ "CodeTools.remote.programsInTerminal", "true" };
+        // A program run on a host without the debugger may leave a core dump when it crashes.
+        static constexpr Def kRemoteCoreDumps{ "CodeTools.remote.coreDumps", "false" };
 
         // The codetools IDE's toolbars as the user arranged them (ide/ToolbarsController.h, ToolbarLayout); empty: the default.
         static constexpr Def kToolbarsLayout{ "CodeTools.toolbars.layout", "" };

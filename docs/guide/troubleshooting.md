@@ -28,6 +28,9 @@ are, and codetools names them.
 **My program waits for input that I can't give.** Ctrl+F5 on this computer gives it no keyboard. Run it in the Terminal. On a host you type to it in
 the Terminal panel's Program tab.
 
+**My program crashed on the host.** Start it with F5 to stop at the crash, or open what it left: **Debug > Open Core Dump on Host...**. When there is none,
+turn on **Options > Remote Hosts > Keep core dumps** and run it again.
+
 ## Git
 
 **My change isn't in the list.** Save the file.

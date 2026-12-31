@@ -64,6 +64,7 @@ protected:
         // The same folder each time, for the recordings.
         wsl("mkdir -p " + std::string(kFolder) + " && cd " + kFolder + " && cp '" + source + "/target.cpp' . && c++ -g -O0 -pthread -o target target.cpp && cp target 'a copy'");
         built_ = wsl("test -x " + std::string(kFolder) + "/target && echo yes") == "yes";
+        wsl("cd " + std::string(kFolder) + " && sh '" + source + "/make_cores.sh'");
     }
     static void TearDownTestSuite() {
         delete host_;
@@ -145,6 +146,26 @@ TEST_P(RemoteDebug, Scenarios) {
         if (HasFatalFailure()) {
             ADD_FAILURE() << session.console();
             return;
+        }
+    }
+}
+
+TEST_P(RemoteDebug, ACoresCrashedThreadIsShownFirst) {
+    DapSession session(options());
+    LaunchOptions launch;
+    launch.core = std::string(kFolder) + "/many core";
+    ASSERT_TRUE(session.launch(launch).ok);
+    const Snapshot s = session.waitForStop();
+    ASSERT_EQ(s.state, SessionState::Paused) << say(s);
+    EXPECT_EQ(s.stops, 1u);
+    EXPECT_EQ(s.stack.at(0).function.rfind("crash", 0), 0u) << s.stack.at(0).function;
+    std::vector<ThreadInfo> threads;
+    ASSERT_TRUE(session.threads(threads).ok);
+    ASSERT_EQ(threads.size(), 3u);
+    for (const ThreadInfo& thread : threads) {
+        if (!thread.current) {
+            ASSERT_TRUE(session.selectThread(thread.engineId).ok);
+            EXPECT_NE(session.snapshot().stack.at(0).function.rfind("crash", 0), 0u);
         }
     }
 }

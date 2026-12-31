@@ -367,6 +367,56 @@ TEST_F(HostsGui, AProgramOnTheHostIsTypedToInTheTerminal) {
     }
 }
 
+// A program crashes there; what WSL kept of it is opened at the line of the file here.
+TEST_F(HostsGui, ACrashOnTheHostIsOpenedFromItsCoreDump) {
+    if (!canDebugThere()) {
+        GTEST_SKIP() << "no WSL, or no cmake, g++ and gdb in it";
+    }
+    if (wslssh::outputOf("wsl.exe -e cat /proc/sys/kernel/core_pattern").find("wsl-capture-crash") == std::string::npos) {
+        GTEST_SKIP() << "this WSL doesn't keep crashes";
+    }
+    const std::string text = "int main() {\n    int seven = 7;\n    volatile int* p = nullptr;\n    *p = seven;\n    return 0;\n}\n";
+    writeTiny(text);
+    guitest::App app(CODETOOLS_EXE, arguments("Here = wsl"));
+    openThere(app, text, 2);
+    ASSERT_FALSE(HasFatalFailure());
+    app.key(VK_F5, true);
+    ASSERT_TRUE(says(app, "The program in the terminal exited with code 139"));
+    // Its name has the program's path, and so the test's home folder.
+    const std::string mine = home_.substr(home_.rfind('/') + 1);
+    fs::path dump;
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() {
+        for (const fs::directory_entry& entry : fs::directory_iterator(fs::temp_directory_path() / "wsl-crashes")) {
+            if (entry.path().filename().string().find(mine) != std::string::npos) {
+                dump = entry.path();
+            }
+        }
+        return !dump.empty();
+    }));
+
+    app.chooseMenuItem("menuBar", "Debug", "Open Core Dump on Host...");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.find("quickPickText").visible; }));
+    app.type(std::wstring(mine.begin(), mine.end()));
+    app.key(VK_RETURN);
+    EXPECT_TRUE(debugger(app, "main.cpp:4")) << app.textOf("debugStatus") << "\n" << app.textOf("outputText");
+    EXPECT_NE(app.textOf("debugStatus").find("SIGSEGV"), std::string::npos) << app.textOf("debugStatus");
+    app.key(VK_F5);
+    EXPECT_TRUE(says(app, "a core dump can't run"));
+    app.key(VK_F5, false, true);
+    EXPECT_TRUE(debugger(app, "Exited")) << app.textOf("debugStatus");
+
+    app.chooseMenuItem("menuBar", "Debug", "Open Core Dump on Host...");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.find("quickPickText").visible; }));
+    app.type(L"Another");
+    app.key(VK_RETURN);
+    ::Sleep(500);   // the dialog
+    app.type(L"/etc/passwd");
+    app.key(VK_RETURN);
+    EXPECT_TRUE(says(app, "core dump can't be opened")) << app.textOf("debugStatus") << "\n" << app.textOf("outputText");
+    std::error_code ignored;
+    fs::remove(dump, ignored);
+}
+
 TEST_F(HostsGui, SshsQuestionsAreAskedInTheIde) {
     const wslssh::Host server("opensesame");
     if (!server.available()) {

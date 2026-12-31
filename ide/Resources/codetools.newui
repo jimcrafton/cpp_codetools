@@ -153,6 +153,7 @@
               { type: "MenuItem", text: "Start Debugging..." },
               { type: "MenuItem", text: "Attach to Process..." },
               { type: "MenuItem", text: "Open Crash Dump..." },
+              { type: "MenuItem", text: "Open Core Dump on Host..." },
               { type: "MenuItem", text: "", separator: true },
               { type: "MenuItem", text: "Step Over", shortcutText: "F10" },
               { type: "MenuItem", text: "Step Into", shortcutText: "F11" },

@@ -89,6 +89,8 @@ namespace codetools
         commands.add(withIcon("Images/icons/toolbar/debug-stop.svg", mcpSafe({"debug.stop", [this]() { stop(); }, [this]() { return busy(); }, newui::vkF5, newui::kmShift})));
         commands.add(maybeOnHost(withIcon("Images/icons/toolbar/debug-restart.svg", {"debug.restart", [this]() { restart(); },
                               [this]() { return debugger_->active() && debugger_->launched().has_value(); }, newui::vkF5, newui::kmCtrl | newui::kmShift}), true));
+        commands.add(hostCommand({"debug.openHostCore", [this]() { hostWork_->pickCore(); },
+                                  [this]() { return hostWork_->connected() && !debugger_->active() && !hostWork_->busy(); }}));
         commands.add(hostCommand({"run.host", [this]() { begin(Mode::Host); }, [this]() { return hostWork_->connected(); }}));
         commands.add({"run.settings", [this]() { editSettings({}); }});
     }

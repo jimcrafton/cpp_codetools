@@ -215,6 +215,7 @@ namespace codetools
             {"Debug/Start Debugging...", "debug.start"},
             {"Debug/Attach to Process...", "debug.attach"},
             {"Debug/Open Crash Dump...", "debug.openDump"},
+            {"Debug/Open Core Dump on Host...", "debug.openHostCore"},
             {"Debug/Step Over", "debug.stepOver"},
             {"Debug/Step Into", "debug.stepInto"},
             {"Debug/Step Out", "debug.stepOut"},
@@ -431,7 +432,7 @@ namespace codetools
         repository_->bind(context_, *git_, *gitDiffs_, *history_, *branches_, *changes_, *quickPick_, *sshKeys_);
         sshKeys_->bind(context_, *git_);
         hosts_->bind(context_, *quickPick_, *terminal_, *workspace_, { options_.sshConfig, options_.hostHome });
-        hostWork_->bind(context_, *hosts_, *git_, *workspace_, *build_, *terminal_);
+        hostWork_->bind(context_, *hosts_, *git_, *workspace_, *build_, *terminal_, *quickPick_);
         connect(changes_->onOpenConflicts, [this](ChangesController&, const std::string& file) {
             conflicts_->open(file);
             return newui::SyncReturn::Handled;

@@ -145,6 +145,7 @@ struct LaunchOptions {
     std::vector<std::string> environment;   // "NAME=value", all of it; empty: this process's (on a host: the debugger's)
     std::string host;   // the user's name for the computer that has exe and cwd, which are paths there; empty: this one
     bool terminalShown = false;   // the program's own terminal is in front of the user already
+    std::string core;   // a core dump on the host, a full path: opened to look at, instead of starting exe. Without exe, the program is found from it
 };
 
 } // namespace dbg

@@ -214,6 +214,9 @@ namespace codetools
             boolOption(S::kRemoteInTerminal, "Remote Hosts", "Run programs in the Terminal panel",
                        "You can type to them there. Off: their output goes to Output or the Debug console, and they get no input. "
                        "Applies from the next start."),
+            boolOption(S::kRemoteCoreDumps, "Remote Hosts", "Keep core dumps",
+                       "A program run on a host without the debugger may leave a core dump when it crashes, for Debug > Open Core Dump on Host. "
+                       "They can be large, and stay on the host until you delete them."),
             intOption(S::kClaudeMaxTurns, "Claude/Panel", "Steps per prompt",
                       "Model calls per prompt before the panel stops and offers Continue.", 1, 500, "steps"),
             textOption(S::kClaudeModels, "Claude/Panel", "Models",

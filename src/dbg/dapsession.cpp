@@ -386,7 +386,10 @@ struct DapSession::Impl {
         if (textOf(body, "category") == "telemetry") {
             return;
         }
-        std::string text = textOf(body, "output");
+        addToConsole(textOf(body, "output"));
+    }
+
+    void addToConsole(std::string text) {
         text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
         std::lock_guard<std::mutex> lock(mutex);
         console += text;
@@ -453,7 +456,7 @@ struct DapSession::Impl {
     // ---- the start ----
 
     // Another thread's: takes the session for a new program.
-    Result claim() {
+    Result claim(bool core = false) {
         {
             std::lock_guard<std::mutex> lock(mutex);
             if (snap.state != SessionState::Idle && snap.state != SessionState::Exited) {
@@ -465,13 +468,14 @@ struct DapSession::Impl {
             snap.processId.reset();
             snap.stop = {};
             ++snap.version;
+            ofCore = core;
         }
         changed.notify_all();
         return {};
     }
 
-    // program: for gdb, which gets it on the console.
-    void begin(bool attaching, const std::string& command, const std::string& arguments, const std::string& program = {}) {
+    // A new debugger that answers. False: finish() was called, or it is gone and that is on its way.
+    bool greet(bool attaching) {
         attached = attaching;
         configured = initialStop = quiet = breakAsked = stepping = policySent = false;
         thread = lastSignal = process = catchpoint = 0;
@@ -498,7 +502,7 @@ struct DapSession::Impl {
         std::string error;
         if (!pipe) {
             finish("no debugger");
-            return;
+            return false;
         }
         DapPipe::Events handlers;
         handlers.data = [this](const char* data, std::size_t size) { receive(data, size); };
@@ -506,7 +510,7 @@ struct DapSession::Impl {
         if (!pipe->start(std::move(handlers), error)) {
             pipe.reset();
             finish("the debugger can't be started: " + error);
-            return;
+            return false;
         }
         const Reply hello = request("initialize", std::string("{\"adapterID\":\"codetools\",\"clientID\":\"codetools\",\"linesStartAt1\":true,\"columnsStartAt1\":true,\"pathFormat\":\"path\","
                                                               "\"supportsVariableType\":true,\"supportsMemoryReferences\":true") +
@@ -516,14 +520,24 @@ struct DapSession::Impl {
             if (!pipeGone() && !cancelled) {
                 finish("the debugger can't be used: " + hello.error);
             }
-            return;
+            return false;
         }
         learn(hello.body());
         if (gdb()) {
-            // It starts the program with `launch` itself, so all it must know comes first. Without calls into the program, and
-            // without asking a server for symbols.
+            // Without calls into the program, and without asking a server for symbols.
             ask("set may-call-functions off");
             ask("set debuginfod enabled off");
+        }
+        return true;
+    }
+
+    // program: for gdb, which gets it on the console.
+    void begin(bool attaching, const std::string& command, const std::string& arguments, const std::string& program = {}) {
+        if (!greet(attaching)) {
+            return;
+        }
+        if (gdb()) {
+            // It starts the program with `launch` itself, so all it must know comes first.
             if (!attaching) {
                 // Its `launch` says yes to a program that isn't there, and can't have one with a space in its name.
                 const Reply loaded = evaluateOnConsole("file " + consoleWord(program), kStopTimeout);
@@ -552,6 +566,111 @@ struct DapSession::Impl {
         } else {
             send(command, arguments, kStartAnswer);   // answered after `initialized` and configurationDone
         }
+    }
+
+    // ---- a core dump ----
+
+    // program: empty: the one that the core names.
+    void openCore(const std::string& core, const std::string& program) {
+        if (!greet(true)) {
+            return;
+        }
+        if (!gdb()) {
+            send("attach", "{\"coreFile\":" + jsonText(core) + (program.empty() ? "" : ",\"program\":" + jsonText(program)) + "}", kStartAnswer);   // finds the program itself
+            return;
+        }
+        // gdb's DAP (15.1) has no request for it. Its listeners would take the core's threads for running ones, and a second core for the program's end.
+        ask("python gdb.events.new_thread.disconnect(gdb.dap.events._new_thread)");
+        ask("python gdb.events.exited.disconnect(gdb.dap.events._on_exit)");
+        Reply loaded = loadCore(core);
+        const std::string executable = loaded.ok && program.empty() ? programInCore() : program;
+        std::string said;
+        if (loaded.ok && !executable.empty()) {
+            said = ask("file " + consoleWord(executable), kStopTimeout);
+            loaded = loadCore(core);   // again: now it finds the libraries
+        }
+        if (!loaded.ok) {
+            if (!pipeGone() && !cancelled) {
+                finish(kNoCore + (": " + loaded.error));
+            }
+            return;
+        }
+        const std::string text = textOf(loaded.body(), "result");
+        addToConsole(said + text);
+        const std::uint32_t crashed = static_cast<std::uint32_t>(std::strtoul(ask("output $_gthread").c_str(), nullptr, 10));
+        const Reply threads = request("threads");
+        if (!threads.ok || itemsOf(threads.body(), "threads").empty()) {
+            if (!pipeGone() && !cancelled) {
+                finish("this gdb can't show a core dump here" + (threads.ok ? std::string() : ": " + threads.error) + ". lldb-dap can");
+            }
+            return;
+        }
+        const std::string ended = "Program terminated with signal ";
+        const std::size_t at = text.find(ended);
+        const std::size_t from = at == std::string::npos ? at : at + ended.size();
+        std::string why = at == std::string::npos ? std::string() : text.substr(from, text.find('\n', from) - from);
+        while (!why.empty() && why.back() == '.') {
+            why.pop_back();
+        }
+        stoppedInCore(crashed, why);
+    }
+
+    Reply loadCore(const std::string& core) {
+        // gdb 15 takes the rest of the line as it is; a later one may want quotes around a space.
+        Reply loaded = evaluateOnConsole("core-file " + core, kStopTimeout);
+        if (!loaded.ok && core.find(' ') != std::string::npos) {
+            const Reply quoted = evaluateOnConsole("core-file " + consoleWord(core), kStopTimeout);
+            loaded = quoted.ok ? quoted : loaded;
+        }
+        return loaded;
+    }
+
+    // The file that has the entry point in it. Empty: the core doesn't say.
+    std::string programInCore() {
+        const std::string table = ask("info auxv");
+        const std::size_t entryAt = table.find("AT_ENTRY");
+        const std::string line = entryAt == std::string::npos ? std::string() : table.substr(entryAt, table.find('\n', entryAt) - entryAt);
+        const std::size_t number = line.find("0x");
+        const std::optional<std::uint64_t> entry = number == std::string::npos ? std::nullopt : addressOf(line.substr(number, line.find_first_of(" \r", number) - number));
+        if (!entry) {
+            return {};
+        }
+        // "      0x555555554000     0x555555556000     0x2000        0x0 /home/me/a b"
+        const std::string mappings = ask("info proc mappings");
+        for (std::size_t start = 0; start < mappings.size();) {
+            const std::size_t end = std::min(mappings.find('\n', start), mappings.size());
+            const std::string row = mappings.substr(start, end - start);
+            start = end + 1;
+            const std::size_t first = row.find("0x");
+            const std::size_t second = first == std::string::npos ? first : row.find("0x", first + 2);
+            const std::size_t file = row.find('/');
+            if (second == std::string::npos || file == std::string::npos) {
+                continue;
+            }
+            const std::uint64_t low = addressOf(row.substr(first)).value_or(0);
+            const std::uint64_t high = addressOf(row.substr(second)).value_or(0);
+            if (*entry >= low && *entry < high) {
+                return row.substr(file, row.find_last_not_of(" \r") + 1 - file);
+            }
+        }
+        return {};
+    }
+
+    void stoppedInCore(std::uint32_t where, const std::string& why) {
+        initialStop = true;
+        thread = where;
+        forgetValues();
+        StopInfo stop;
+        stop.kind = StopKind::Exception;
+        stop.text = why.empty() ? "core dump" : why;
+        std::vector<StackFrame> stack = readStack();
+        publish([&](Snapshot& s) {
+            s.state = SessionState::Paused;
+            s.stop = stop;
+            ++s.stops;
+            show(s, std::move(stack));
+            s.breakpoints = infos();
+        });
     }
 
     bool pipeGone() {
@@ -660,7 +779,7 @@ struct DapSession::Impl {
             stopped(body);
         } else if (event.name == "continued") {
             // Ours are known; this is a console command's.
-            if (state() == SessionState::Paused) {
+            if (state() == SessionState::Paused && !ofCore) {
                 forgetValues();
                 publish([](Snapshot& s) { s.state = SessionState::Running; });
             }
@@ -729,7 +848,7 @@ struct DapSession::Impl {
         Reply reply;
         reply.message = answer.message;
         if (!flagOf(answer.message->doc(), "success")) {
-            finish(errorOf(reply));
+            finish(ofCore ? kNoCore + (": " + errorOf(reply)) : errorOf(reply));
             return;
         }
         // gdb says yes to an attach the system refused, and why only on its console.
@@ -770,6 +889,13 @@ struct DapSession::Impl {
         const std::string reason = textOf(body, "reason");
         const std::string description = textOf(body, "description");
         const std::uint32_t where = smallNumberOf(body, "threadId");
+        if (ofCore) {
+            // lldb-dap may say it for each thread; for all but the one that crashed, with the hint not to go there.
+            if (!initialStop && !flagOf(body, "preserveFocusHint")) {
+                stoppedInCore(where, description);
+            }
+            return;
+        }
         thread = where != 0 ? where : thread;
         forgetValues();
 
@@ -994,6 +1120,9 @@ struct DapSession::Impl {
     }
 
     void sendChanges() {
+        if (ofCore) {
+            return;   // nothing runs: breakpoints wait for the next program
+        }
         const std::set<std::string> files = std::move(filesToSend);
         filesToSend.clear();
         for (const std::string& file : files) {
@@ -1312,6 +1441,9 @@ struct DapSession::Impl {
             if (snap.state != SessionState::Paused) {
                 return Result::fail("target is not paused");
             }
+            if (ofCore) {
+                return Result::fail(kNotFromCore);   // some debuggers say yes, and nothing happens
+            }
             snap.state = SessionState::Running;
             snap.error.clear();
             ++snap.version;
@@ -1335,9 +1467,13 @@ struct DapSession::Impl {
         return {};
     }
 
+    static constexpr const char* kNotFromCore = "a core dump can't run";
+    static constexpr const char* kNoCore = "the core dump can't be opened (is it one, whole, and may you read it there?)";
+
     const Options options;
 
     mutable std::mutex mutex;
+    std::atomic<bool> ofCore{false};   // the target is a core dump
     std::condition_variable changed;
     Snapshot snap;
     std::string console;
@@ -1435,6 +1571,17 @@ bool DapSession::splitArguments(const std::string& line, std::vector<std::string
 }
 
 Result DapSession::launch(const LaunchOptions& options) {
+    if (!options.core.empty()) {
+        const std::string program = options.exe.empty() ? std::string() : impl_->hostFile(options.exe);
+        if (options.core[0] != '/' || (options.core + program).find_first_of("\r\n") != std::string::npos) {
+            return Result::fail("a core dump needs its full path on the host, without a line end");   // gdb's console: as below
+        }
+        const Result claimed = impl_->claim(true);
+        if (claimed.ok) {
+            impl_->post([impl = impl_.get(), core = options.core, program] { impl->openCore(core, program); });
+        }
+        return claimed;
+    }
     std::vector<std::string> words;
     if (!splitArguments(options.args, words)) {
         return Result::fail("a quote in the arguments isn't closed");
@@ -1592,6 +1739,9 @@ Result DapSession::addDataBreakpoint(const DataBreakpointSpec& spec, std::uint32
     Impl* impl = impl_.get();
     const std::uint32_t number = ++impl->lastBreakpoint;
     const Result result = impl->whenPaused([impl, spec, number] {
+        if (impl->ofCore) {
+            return Result::fail(Impl::kNotFromCore);
+        }
         if (!impl->gdb() && !impl->can("supportsDataBreakpoints")) {
             return Result::fail("this debugger has no data breakpoints");
         }

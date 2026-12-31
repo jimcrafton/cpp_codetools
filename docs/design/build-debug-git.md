@@ -52,6 +52,11 @@ in the terminal (`runInTerminal`). gdb has no such request, so the agent opens a
 the screen has no room for makes the program wait. Typed bytes go as hex in a message, not as data, so typing never waits for the host.
 The Terminal and Debug panels share a dock: `programPaused()` puts Debug in front at a stop, and `programContinued()` the terminal again.
 
+**A core dump on a host.** `remote::coresOn` (`remote/cores.h`) lists them with one shell script; a file counts by its ELF header, not its name.
+`HostWorkController::pickCore` shows them in the quick pick and hands `LaunchOptions::core` to a `DapSession`, the same way as F5. The session shows one stop, at the
+crash, and refuses to run on by itself, since lldb-dap 20 and gdb say yes to that. It sends no breakpoints. lldb-dap opens a core with `attach`; gdb has no request for
+it, so it is loaded on its console (the table in `remote-host-plan.md` has the details).
+
 Launch settings are saved in the project folder, so a cloned repository can supply them. They are used only when the user starts
 something, and a program or working folder on another computer is refused before it is looked at.
 

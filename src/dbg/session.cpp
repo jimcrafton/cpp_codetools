@@ -1653,6 +1653,9 @@ Result DebugSession::launch(const LaunchOptions& options) {
     if (!options.host.empty()) {
         return Result::fail("the program is on " + options.host + ", not on this computer");
     }
+    if (!options.core.empty()) {
+        return Result::fail("Windows' debugger opens no core dumps");
+    }
     {
         std::lock_guard<std::mutex> lock(impl_->mu);
         if (impl_->snap.state != SessionState::Idle && impl_->snap.state != SessionState::Exited) {

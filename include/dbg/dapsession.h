@@ -13,7 +13,7 @@
 
 namespace dbg {
 
-// Differences from DebugSession: no crash dumps, no execute data breakpoints; a program it launched can't be detached (it ends with the
+// Differences from DebugSession: a core dump of its own system (LaunchOptions::core) instead of Windows' crash dumps, no execute data breakpoints; a program it launched can't be detached (it ends with the
 // debugger); what the program prints is in console(), and it gets no input, unless it
 // has a terminal (Options::terminal). The debugger may be on another computer, so nothing it says is
 // trusted: no source file on a share, limited sizes.

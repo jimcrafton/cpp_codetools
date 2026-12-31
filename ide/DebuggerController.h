@@ -98,6 +98,9 @@ namespace codetools
         void beforeDestruction() override;
 
     private:
+        void begun(const char* what, const dbg::Result& result);   // a launch, an attach or a dump
+        void sayWhyItEnded();   // when it wasn't the program's own end
+        void sayRefusal(const dbg::Result& result);   // of a step or Continue, in the status line
         dbg::Result started(const dbg::Result& result, const dbg::LaunchOptions& options, const std::string& target);
         void refreshMarks();
         void askLaunch();   // Start Debugging...

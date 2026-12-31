@@ -5,8 +5,8 @@ the move is done.*
 
 ## Where the work stands
 
-- **Remote hosts (feature 41):** RH-0 to RH-3 and `dbg::DapSession` are committed; F5 and Ctrl+F5 on the host, and typing to a program
-  there, are built (2026-12-30). Left of RH-4: core dumps, only when the user says so. Details: `remote-host-plan.md`,
+- **Remote hosts (feature 41):** RH-0 to RH-3 and `dbg::DapSession` are committed; F5, Ctrl+F5 and typing to a program on the host
+  are committed; core dumps there are built (2026-12-31), which ends RH-4. RH-5 only when the user says so. Details: `remote-host-plan.md`,
   "Where RH-4 stands".
 - **Installer (feature 40):** done. The MSI has never been installed anywhere; it waits for a clean PC.
 - **Crash containment test:** fixed; cause in `ide-plan.md`, "libclang quarantine".

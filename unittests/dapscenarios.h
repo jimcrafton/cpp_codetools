@@ -347,10 +347,71 @@ inline void listsThreads(DapSession& session, const Program& program) {
     session.terminate();
 }
 
+inline void opensACore(DapSession& session, const Program& program) {
+    LaunchOptions launch;
+    launch.host = "there";
+    launch.core = program.folder + "/a core";
+    std::uint32_t id = 0;
+    ASSERT_TRUE(session.addBreakpoint(program.source(), lineOf("SUM"), &id).ok);
+    ASSERT_TRUE(session.launch(launch).ok);
+    Snapshot s = session.waitForStop();
+    ASSERT_EQ(s.state, SessionState::Paused) << say(s) << session.console();
+    EXPECT_EQ(s.stop.kind, StopKind::Exception);
+    EXPECT_NE(s.stop.text.find("SIGSEGV"), std::string::npos) << s.stop.text;
+    EXPECT_FALSE(s.processId.has_value()) << "it is no process any more";
+    EXPECT_EQ(s.current.line, lineOf("CRASH")) << say(s) << session.console();
+    EXPECT_EQ(s.current.file, program.source());
+    EXPECT_EQ(s.stack.at(0).module, "target");
+    std::vector<Variable> locals;
+    ASSERT_TRUE(session.locals(locals).ok);
+    ASSERT_NE(named(locals, "mode"), nullptr);
+    EXPECT_NE(named(locals, "mode")->value.find("crash"), std::string::npos) << named(locals, "mode")->value;
+    EXPECT_EQ(session.evaluate("argc").value, "2");
+    std::vector<RegisterValue> registers;
+    EXPECT_TRUE(session.registers(registers).ok);
+    std::vector<std::uint8_t> bytes;
+    EXPECT_TRUE(session.readMemory(s.stack.at(0).ip, 4, bytes).ok);
+    EXPECT_EQ(bytes.size(), 4u);
+    // Nothing runs, and nothing said yes to that.
+    for (const Result& result : {session.resume(), session.stepOver(), session.stepInto(), session.stepOut()}) {
+        EXPECT_FALSE(result.ok);
+        EXPECT_NE(result.error.find("core dump"), std::string::npos) << result.error;
+    }
+    DataBreakpointSpec data;
+    data.address = s.stack.at(0).ip;
+    EXPECT_FALSE(session.addDataBreakpoint(data).ok);
+    EXPECT_EQ(session.snapshot().state, SessionState::Paused);
+    ASSERT_TRUE(session.removeBreakpoint(id).ok);
+    session.terminate();
+    s = session.snapshot();
+    EXPECT_EQ(s.state, SessionState::Exited);
+    EXPECT_EQ(s.error, "");
+    EXPECT_FALSE(s.exitCode.has_value());
+    // The same session debugs a program again.
+    ASSERT_NO_FATAL_FAILURE(begin(session, program, "print"));
+    expectExit(run(session), 3);
+}
+
+inline void saysWhatIsNoCore(DapSession& session, const Program& program) {
+    LaunchOptions launch;
+    launch.core = "a core";
+    EXPECT_FALSE(session.launch(launch).ok);
+    launch.core = program.folder + "/x\nshell id";
+    EXPECT_FALSE(session.launch(launch).ok);
+    for (const char* name : {"/target.cpp", "/nosuch"}) {
+        launch.core = program.folder + name;
+        ASSERT_TRUE(session.launch(launch).ok);
+        const Snapshot s = session.waitForStop();
+        EXPECT_EQ(s.state, SessionState::Exited) << say(s);
+        EXPECT_NE(s.error.find("core dump"), std::string::npos) << s.error;
+    }
+}
+
 inline const std::vector<std::pair<std::string, std::function<void(DapSession&, const Program&)>>>& all() {
     static const std::vector<std::pair<std::string, std::function<void(DapSession&, const Program&)>>> list = {{"Inspects", inspects},
         {"RemembersWhatWasOpen", remembersWhatWasOpen}, {"Steps", steps}, {"Conditions", conditions}, {"Crashes", crashes}, {"Throws", throws},
-        {"PrintsAndExits", printsAndExits}, {"GivesTheEnvironment", givesTheEnvironment}, {"SaysWhatIsMissing", saysWhatIsMissing}, {"StartsOneWithASpaceInItsName", startsOneWithASpaceInItsName}, {"ListsThreads", listsThreads}};
+        {"PrintsAndExits", printsAndExits}, {"GivesTheEnvironment", givesTheEnvironment}, {"SaysWhatIsMissing", saysWhatIsMissing}, {"StartsOneWithASpaceInItsName", startsOneWithASpaceInItsName}, {"ListsThreads", listsThreads},
+        {"OpensACore", opensACore}, {"SaysWhatIsNoCore", saysWhatIsNoCore}};
     return list;
 }
 

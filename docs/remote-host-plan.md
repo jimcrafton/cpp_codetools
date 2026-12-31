@@ -1,6 +1,6 @@
 # Remote host development: plan
 
-*Drafted 2026-12-29 against commit 6513e49; revised the same day: a small agent on the host comes first, and LLDB is the preferred debugger. Feature 41 in `feature-roadmap.md`. Built so far: RH-0 to RH-3, and RH-4 but for core dumps ("Where RH-4 stands").*
+*Drafted 2026-12-29 against commit 6513e49; revised the same day: a small agent on the host comes first, and LLDB is the preferred debugger. Feature 41 in `feature-roadmap.md`. Built so far: RH-0 to RH-4 ("Where RH-4 stands").*
 
 Goal: codetools on Windows pushes the open project to a Linux machine, builds it there with problems back in the editors, runs it, and debugs it with F5.
 
@@ -228,7 +228,7 @@ RH-2, RH-3 and RH-4.
 
 ### Where RH-4 stands (2026-12-30)
 
-Done: the interface (69b8514), `dbg::DapSession` (116f366), and **F5 / Ctrl+F5 on the host** in the IDE. Then **program input**. Left: core dumps, RH-5.
+Done: the interface (69b8514), `dbg::DapSession` (116f366), and **F5 / Ctrl+F5 on the host** in the IDE. Then **program input** and **core dumps**, which ends RH-4. Left: RH-5.
 
 - **F5 on the host.** `LaunchOptions::host`, `dbg::SwitchSession`, `remote/debuggers.h` and `HostWorkController::onDebugReady`: how they fit together is
   in `design/build-debug-git.md`. Tested in WSL (unit tests, and a GUI test with gdb) with gdb 15.1 and lldb-dap 20.1.2: a project built there stops on the line of the file here.
@@ -241,7 +241,10 @@ Done: the interface (69b8514), `dbg::DapSession` (116f366), and **F5 / Ctrl+F5 o
   `CodeTools.remote.programsInTerminal` (on) goes back to output only. How it fits together is in `design/build-debug-git.md`. gdb's DAP has no
   `runInTerminal` (15.1), so gdb gets the name of a terminal that the agent opened. Tested in WSL with gdb 15.1, lldb-dap 20.1.2 and 23.1.8: typing,
   the size, Ctrl+C (the program stops in the debugger), Stop, and closing the tab.
-- **Not in it:** core dumps, execute data breakpoints, bob's traps. A program it launched can't be detached: the agent ends
+- **Core dumps.** Debug > Open Core Dump on Host. Tested with cores made by gdb, one thread and several, in gdb 15.1, lldb-dap 20.1.2 and
+  23.1.8. Not tried: Ubuntu's apport and systemd-coredump on a real machine (their folders are looked in, and compressed ones only named), a core from another computer
+  than the one its program and libraries are on.
+- **Not in it:** execute data breakpoints, bob's traps. A program it launched can't be detached: the agent ends
   what the debugger started.
 - **Tests.** Eleven scenarios (`unittests/dapscenarios.h`) run against lldb-dap 20.1.2, lldb-dap 23.1.8 and gdb 15.1 in WSL, through the agent
   (`remote_tests`), and against recordings of those runs (`cppdebug_tests`, no WSL needed). How to record: `unittests/fixtures/dap/README.md`.
@@ -259,6 +262,7 @@ What the debuggers do differently (spike rerun 2026-12-30), all handled inside `
 | `hitCondition` "3" | Third hit | Third hit | Fourth hit |
 | Break on throw | `cpp_throw` | `cpp_throw` | Its filter works but reports failure and can't be removed: `catch throw` on the console |
 | The program's terminal | `runInTerminal`; refused, it waits 20 s, so the session ends it | The same | None: `set inferior-tty` on the console |
+| A core dump | `attach` with `coreFile`; finds the program itself. Says yes to `continue` | The same; refuses `continue`. Several threads: a stop for each, `preserveFocusHint` on all but the crashed one | No request: `core-file` on the console, with two of its Python listeners taken off first, or it thinks the core runs. The program comes from `info auxv` and `info proc mappings` |
 | Data breakpoints | Yes, by an id of its own form | Yes | `watch -l` on the console |
 | Ended by a signal | Exit code is the signal | Exit code is the signal | Exit code 0; `$_exitsignal` has it |
 | Threads | System ids | System ids; may miss a new one, its console doesn't | 1, 2, ...; system ids on the console |
@@ -305,7 +309,7 @@ Without this, a file that includes `<unistd.h>` shows false errors, and `#ifdef 
 | **RH-1 Agent** | POSIX `Process`, framing, channels, install and version check, host info, static builds | Medium–large | The IDE lists the host's compiler, CMake and debugger versions through the agent; closing the connection leaves nothing running |
 | **RH-2 Push** | `RemotePath`, `PathMap`, `RemoteSync`, Push to Host; push and run a program built here | Small–medium | Edit one file, push, only that file is sent; delete and rename work; a file changed on the host stops the push; a bob program built here runs on the host with its output in the IDE |
 | **RH-3 Build** | `build::Runner`, `RemoteCMakeBackend`, preset host name, path-mapped problems, cancel | Medium | A compile error on Linux is a squiggle on Windows; Cancel leaves nothing running there |
-| **RH-4 Run and debug** | `IDebugSession`, `DapSession`, remote F5 / Ctrl+F5, core dumps later | Large | F5 stops at a breakpoint in a Linux program with both LLDB and GDB; panels and MCP debug tools work |
+| **RH-4 Run and debug** | `IDebugSession`, `DapSession`, remote F5 / Ctrl+F5, program input, core dumps | Large | F5 stops at a breakpoint in a Linux program with both LLDB and GDB; panels and MCP debug tools work |
 | **RH-5 Linux-aware editing** | Header cache, translated compile commands | Medium | No false errors in a POSIX source file |
 | **RH-6 Remote folders** (separate decision) | Files, git, index and search live on the host | Very large | — |
 

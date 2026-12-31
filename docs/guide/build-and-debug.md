@@ -120,10 +120,18 @@ debugger is the host's own: `lldb-dap` 20 or later, else `gdb` 14 or later; inst
 - The program runs in the **Terminal** panel's Program tab, where you type to it. Ctrl+C there ends it; under the debugger it stops it, as Break does.
   Closing the tab ends the program. With **Options > Remote Hosts > Run programs in the Terminal panel** off, what it prints is in the Debug panel's
   console (F5) or Output's Program tab (Ctrl+F5), and it gets no input.
-- Attach, crash dumps and Start Debugging... are for this computer. A program started by F5 there can't be detached.
+- Attach, Open Crash Dump... and Start Debugging... are for this computer. A program started by F5 there can't be detached.
 - bob programs run there, but without breakpoints until bobc writes debug information for Linux.
 - Only you can start something on the host. Claude and scripts can look at the stopped program and step it. With lldb, evaluating expressions and
   conditional breakpoints need the full MCP policy, because lldb can run commands there; a breakpoint that already has a condition is left out.
+
+**A crash on the host.** **Debug > Open Core Dump on Host...** lists the core dumps there, the newest first: in the project's folder on the host, in the
+folders where Ubuntu and systemd put them, and for WSL those Windows keeps in `%TEMP%\wsl-crashes`. **Another File...** takes any path on the host. You see the line it crashed
+on, the call stack, variables and threads; nothing can run. The program is found from the dump: it must still be where it ran, and not be built again since.
+
+- Most systems keep no dumps unless asked. **Options > Remote Hosts > Keep core dumps** asks for them when you start a program with Ctrl+F5 there (WSL needs no
+  setting). They can be large, and stay on the host until you delete them. Under F5 the debugger stops at the crash itself.
+- A dump marked *compressed* (systemd's) must be unpacked first: choose it, and the status line has the command.
 
 **Run on Host** works for any 64-bit Linux program built here. A program for another CPU, or one that needs a newer glibc than the host has, is
 refused before it is sent. **Launch Settings...** has the arguments and variables, and a list of files and folders of the project to send along. They
